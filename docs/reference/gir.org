@@ -61,7 +61,7 @@ Functions whose signatures cannot be expressed yet are left out of the module (c
 |----------------+--------------|
 | =direction="out"= / ="inout"= parameters | later (as tuple results) |
 | callback parameters, =scope= | later; signals already take closures (see [[file:../language/closures.org#signals][signals]]) |
-| =<property>= reads without a getter | 0.6.0 |
+| =<property>= reads without a getter | later (use the getter, or =g_object_get= in =inline c=) |
 | C arrays, =GArray=, =GPtrArray= of anything but =utf8=, =transfer container= arrays, =GList=, =GSList=, =GHashTable= | later, as =[T]= / ={K: V}= views (=GPtrArray= of =utf8= arrived in 0.12) |
 | varargs, =gpointer= | never (use =inline c=) |
 

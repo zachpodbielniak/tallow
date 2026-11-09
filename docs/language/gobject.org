@@ -37,7 +37,7 @@ fn main() {
 - =Gio.File.new_for_path("/")= — constructor; the result is =own= (=transfer full=) and is unreffed at scope end.
 - =f.get_basename()= — method sugar resolved from the class, its parents and its interfaces; the result is =?str= (=nullable=).
 - =.directory=, =.none= — enum and flags shorthand when the expected type is known.
-- Transfer and nullability annotations become ownership and =?T=; flow checking (moves, use after move) arrives in 0.4.0.
+- Transfer and nullability annotations become ownership and =?T=; flow checking (moves, use after move) applies to them as to any owned value (since 0.4.0).
 - =tallow build= links the repository's pkg-config packages.
 
 The complete mapping and what is not imported yet are in the [[file:../reference/gir.org][GIR reference]].

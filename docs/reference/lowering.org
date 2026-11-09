@@ -190,9 +190,3 @@ GIR rows were =tallow=-only while tallow0 existed. See [[file:gir.org][GIR refer
 | =.none= for a bitfield, =a \vert b= | =G_FILE_QUERY_INFO_NONE=, =a \vert b= | gir_calls |
 | a throwing GIR function with a scalar result, =kf.get_integer(g, k)?= | =tlw_r0 = g_key_file_get_integer(kf, g, k, &tlw_err);= then the error check (Tallow's own scalar =! GError= functions use an out parameter instead) | gir/scalar_throws |
 | =pub fn= in a library built with =-H= / =--gir= | prototype with GTK-Doc annotations in the header; a =<function>= with =transfer-ownership= in the =.gir= | gir/lib_shapes |
-
-* Planned rows
-:PROPERTIES:
-:CUSTOM_ID: planned
-:END:
-Rows for flow ownership, closures, interfaces, =@gtype=, async, bash features, Lua and bash inline blocks are added with the release that implements them; the design is in the language pages ([[file:../language/closures.org][closures]], [[file:../language/gobject.org][GObject]], [[file:../language/async.org][async]], [[file:../language/bash.org][bash]]).
