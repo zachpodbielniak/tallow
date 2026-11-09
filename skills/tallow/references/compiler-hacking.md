@@ -4,13 +4,17 @@
 
 | Pass | tallow0 (C) | tallow (Tallow) |
 |------|-------------|-----------------|
+| helpers | `stage0/tlw0-common.c` | `compiler/tallowc/util.tlw` |
 | tokens | `stage0/tlw0-lexer.c` | `compiler/tallowc/lexer.tlw` |
 | syntax tree | `stage0/tlw0-ast.h` | `compiler/tallowc/ast.tlw` |
 | parser | `stage0/tlw0-parser.c` | `compiler/tallowc/parser.tlw` |
+| compiler state, type table, lookup, loading | `stage0/tlw0-check.c` | `compiler/tallowc/types.tlw` |
 | names, types, modes, exhaustiveness | `stage0/tlw0-check.c` | `compiler/tallowc/check.tlw` |
 | C emission | `stage0/tlw0-emit.c` | `compiler/tallowc/emit.tlw` |
 | diagnostic table | `stage0/tlw0-common.c` | `compiler/tallowc/diag.tlw` |
 | driver | `stage0/main.c` | `compiler/tallowc/main.tlw` |
+
+Both compilers render identical C for the same input (apart from the header line); a change to one is mirrored in the other until tallow0 retires at 0.11.0. In tallowc, types/symbols/items are integer ids into tables on `Compiler` (item id = module * 65536 + index).
 
 Key ideas: whole-program compilation (root + imports + prelude in one C file); every expression gets a type and a *mode* (owned / own-local / borrowed / literal / value); the emitter turns expressions into C plus "pre-statements" and wraps statements that need temporaries in their own C block so owned temporaries die with the statement; output is re-indented at the end.
 

@@ -3,8 +3,9 @@
 
 #include <tallow-rt.h>
 
-/* ---- enums and tags ---- */
+/* ---- enums, tags and forward declarations ---- */
 
+typedef struct _Holder Holder;
 static inline void
 tlw_cleanup_Buf(
 	GString **p
@@ -13,10 +14,10 @@ tlw_cleanup_Buf(
 		tlw_buf_free(*p);
 }
 
+
 /* ---- types ---- */
 
 /* Holder (ownership.tlw:2) */
-typedef struct _Holder Holder;
 struct _Holder
 {
 	gchar *name;

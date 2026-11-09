@@ -1,0 +1,196 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallowc.diag - source files, locations and diagnostics.
+ *
+ * Every error has a stable code (E0101 ...) shared with tallow0's table
+ * and documented in docs/reference/diagnostics.org. Messages render as
+ *   path:line:col: error[CODE]: message
+ *    LINE | source text
+ *         | ^
+ * exactly like tallow0, so both compilers share the errors/ corpus.
+ */
+module tallowc.diag prefix "tc_diag";
+
+import tallowc.util;
+
+/* one loaded .tlw file; `bytes` gives O(1) indexing for the lexer */
+struct Source {
+	path: own str,
+	text: own str,
+	bytes: own [u8],
+}
+
+/* a position: source index into Diag.sources, 1-based line/col, byte offset */
+struct Loc {
+	src: i64,
+	line: i64,
+	col: i64,
+	off: i64,
+}
+
+fn loc_new(src: i64, line: i64, col: i64, off: i64) -> own Loc {
+	return Loc { src = src, line = line, col = col, off = off };
+}
+
+fn loc_copy(l: Loc) -> own Loc {
+	return Loc { src = l.src, line = l.line, col = l.col, off = l.off };
+}
+
+/* a location that points nowhere (no source line printed) */
+fn loc_none() -> own Loc {
+	return Loc { src = -1, line = 0, col = 0, off = 0 };
+}
+
+/* the error collector; it also owns every loaded source */
+struct Diag {
+	sources: own [Source],
+	out: own Buf,
+	errors: i64,
+	limit: i64,
+}
+
+fn diag_new() -> own Diag {
+	return Diag { sources = [], out = buf_new(), errors = 0, limit = 50 };
+}
+
+/* register a source and return its index */
+fn diag_add_source(d: Diag, path: str, text: str) -> i64 {
+	d.sources.push(Source { path = path.dup(), text = text.dup(), bytes = text.bytes() });
+	return d.sources.len() - 1;
+}
+
+/* print the line `l` points into and a caret under its column */
+fn diag_source_line(d: Diag, l: Loc) {
+	if l.src < 0 || l.src >= d.sources.len() {
+		return;
+	}
+	let s = d.sources[l.src];
+	let b = s.bytes;
+	if l.off > b.len() {
+		return;
+	}
+	var start = l.off;
+	while start > 0 && b[start - 1] != '\n' {
+		start -= 1;
+	}
+	var end = start;
+	while end < b.len() && b[end] != '\n' {
+		end += 1;
+	}
+	let text = bytes_slice(b, start, end);
+	d.out.push(" ${l.line:>5} | ${text}\n");
+	d.out.push("       | ");
+	var i = 1;
+	while i < l.col {
+		let at = start + i - 1;
+		if at < b.len() && b[at] == '\t' {
+			d.out.push_byte('\t');
+		} else {
+			d.out.push_byte(' ');
+		}
+		i += 1;
+	}
+	d.out.push("^\n");
+}
+
+/* record an error */
+fn diag_error(d: Diag, l: Loc, code: str, msg: str) {
+	d.errors += 1;
+	if d.errors > d.limit {
+		return;
+	}
+	if l.src >= 0 && l.src < d.sources.len() {
+		let path = d.sources[l.src].path;
+		d.out.push("${path}:${l.line}:${l.col}: error[${code}]: ${msg}\n");
+		diag_source_line(d, l);
+	} else {
+		d.out.push("tallow: error[${code}]: ${msg}\n");
+	}
+}
+
+/* attach a note to the previous error */
+fn diag_note(d: Diag, l: Loc, msg: str) {
+	if d.errors > d.limit {
+		return;
+	}
+	if l.src >= 0 && l.src < d.sources.len() {
+		let path = d.sources[l.src].path;
+		d.out.push("${path}:${l.line}:${l.col}: note: ${msg}\n");
+	} else {
+		d.out.push("  note: ${msg}\n");
+	}
+}
+
+/*
+ * diag_codes :: () -> own [str]
+ * The code table as "CODE title" lines; must match stage0/tlw0-common.c
+ * and docs/reference/diagnostics.org (tests compare them).
+ */
+diag_codes :: () -> own [str]
+diag_codes() = [
+	"E0101 unexpected character",
+	"E0102 unterminated string literal",
+	"E0103 unterminated block comment",
+	"E0104 invalid escape sequence",
+	"E0105 invalid number literal",
+	"E0106 invalid character literal",
+	"E0107 unterminated inline block",
+	"E0108 invalid interpolation",
+	"E0201 unexpected token",
+	"E0202 expected an expression",
+	"E0203 expected a type",
+	"E0204 expected a pattern",
+	"E0205 signature without a definition",
+	"E0206 definition does not match its signature",
+	"E0207 invalid assignment target",
+	"E0208 invalid format specification",
+	"E0209 feature not in this compiler's language subset",
+	"E0301 unknown name",
+	"E0302 unknown type",
+	"E0303 module not found",
+	"E0304 duplicate definition",
+	"E0305 ambiguous name",
+	"E0306 unknown variant",
+	"E0307 unknown field",
+	"E0308 unknown method",
+	"E0309 module declaration does not match its path",
+	"E0401 type mismatch",
+	"E0402 wrong number of arguments",
+	"E0403 not callable",
+	"E0404 cannot index this value",
+	"E0405 invalid operands",
+	"E0406 cannot infer type",
+	"E0407 assignment to an immutable binding",
+	"E0408 nullable value used where a value is required",
+	"E0409 missing field in constructor",
+	"E0410 cannot interpolate this type",
+	"E0411 condition is not bool",
+	"E0412 break or continue outside a loop",
+	"E0413 missing return",
+	"E0414 invalid cast",
+	"E0415 error handling outside a fallible function",
+	"E0416 unhandled fallible call",
+	"E0417 ? or ok/err on a call that cannot fail",
+	"E0418 duplicate field",
+	"E0419 unit value used as a value",
+	"E0501 non-exhaustive match",
+	"E0502 unreachable match arm",
+	"E0503 pattern does not match the scrutinee type",
+	"E0504 guard too complex",
+	"E0505 block arm produces no value",
+	"E0601 borrowed value used where an owned value is required",
+	"E0602 returning a borrow of a local or temporary",
+	"E0603 borrow of a temporary outlives its statement",
+	"E0604 use of a moved value",
+	"E0605 move out of a borrow",
+	"E0606 escaping closure captures a mutable outer variable",
+	"E0607 weak capture of a non-GObject value",
+	"E0608 impure call in a pure function",
+	"E0701 inline block binding is not a simple name",
+	"E0702 unknown inline language",
+	"E0801 invalid main signature",
+	"E0802 cannot read source file",
+	"E0803 GIR repository not found",
+	"E0804 await outside an async function",
+	"E0805 block() inside an async function",
+]

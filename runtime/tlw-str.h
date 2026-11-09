@@ -110,6 +110,7 @@ gchar     *tlw_str_from_i64(gint64 v);
 TlwOptI64  tlw_str_parse_i64(const gchar *s);
 TlwOptF64  tlw_str_parse_f64(const gchar *s);
 gchar     *tlw_str_trim(const gchar *s);
+gchar     *tlw_str_trim_start(const gchar *s);
 gchar     *tlw_str_upper(const gchar *s);
 gchar     *tlw_str_lower(const gchar *s);
 gchar     *tlw_str_replace(const gchar *s, const gchar *from, const gchar *to);
@@ -121,6 +122,62 @@ gchar     *tlw_str_dirname(const gchar *path);
 gchar     *tlw_str_path_join(const gchar *a, const gchar *b);
 gchar     *tlw_str_c_escape(const gchar *s);
 gchar     *tlw_str_dedent(const gchar *s);
+
+/**
+ * tlw_str_bytes:
+ * @s: a string
+ *
+ * The bytes of @s (without the terminating NUL) as an array, for O(1)
+ * indexing in byte-oriented code such as lexers.
+ *
+ * Returns: (transfer full) (element-type guint8): a #GArray of bytes
+ */
+GArray *
+tlw_str_bytes(
+	const gchar    *s
+);
+
+/**
+ * tlw_bytes_slice:
+ * @bytes: (element-type guint8): a byte array
+ * @start: first byte, clamped to [0, len]
+ * @end: one past the last byte, clamped to [start, len]
+ *
+ * Returns: (transfer full): the bytes [@start, @end) as a string
+ */
+gchar *
+tlw_bytes_slice(
+	GArray     *bytes,
+	gint64      start,
+	gint64      end
+);
+
+/**
+ * tlw_str_from_f64:
+ * @v: a double
+ *
+ * Shortest text that reads back as @v; always contains a '.', 'e',
+ * "inf" or "nan" so it is a valid C floating literal.
+ *
+ * Returns: (transfer full): the text
+ */
+gchar *
+tlw_str_from_f64(
+	gdouble     v
+);
+
+/**
+ * tlw_str_parse_u64_radix:
+ * @s: digits, without prefix
+ * @radix: 2 to 36
+ *
+ * Returns: the value, or none when @s is empty, has a bad digit or overflows
+ */
+TlwOptU64
+tlw_str_parse_u64_radix(
+	const gchar    *s,
+	gint64          radix
+);
 
 /**
  * tlw_str_split:

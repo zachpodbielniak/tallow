@@ -107,6 +107,24 @@ tlw_read_stdin(
 	GError        **error
 );
 
+/**
+ * tlw_run_command:
+ * @argv: (element-type utf8): program and arguments (argv[0] is looked up
+ *   in PATH)
+ * @out_result: (out): the exit status (128 + signal when killed)
+ * @error: return location for a #GError
+ *
+ * Runs a command with inherited stdin/stdout/stderr and waits for it.
+ *
+ * Returns: %TRUE when the command could be started
+ */
+gboolean
+tlw_run_command(
+	GPtrArray      *argv,
+	gint64         *out_result,
+	GError        **error
+);
+
 G_END_DECLS
 
 #endif /* TLW_IO_H */

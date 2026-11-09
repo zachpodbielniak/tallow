@@ -145,6 +145,15 @@ test_strings(
 	g_assert_cmpuint(fx.diag.errors, ==, 0);
 	done(&fx);
 
+	/* regression: an escaped quote does not end a character literal */
+	lex(&fx, "'\\'' '\\\\' x");
+	g_assert_cmpint(T(&fx, 0)->kind, ==, TLW0_TOK_CHAR);
+	g_assert_cmpstr(T(&fx, 0)->text, ==, "\\'");
+	g_assert_cmpstr(T(&fx, 1)->text, ==, "\\\\");
+	g_assert_cmpint(T(&fx, 2)->kind, ==, TLW0_TOK_IDENT);
+	g_assert_cmpuint(fx.diag.errors, ==, 0);
+	done(&fx);
+
 	lex(&fx, "\"unterminated\nfn");
 	g_assert_cmpuint(fx.diag.errors, >=, 1);
 	g_assert_nonnull(strstr(fx.diag.out->str, "E0102"));

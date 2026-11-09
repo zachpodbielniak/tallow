@@ -66,6 +66,11 @@ $(TALLOW0): $(STAGE0_OBJS) $(RT_STATIC)
 # ---------------------------------------------------------------------------
 
 GEN_CC = $(CC) $(GEN_WARNINGS) $(CFLAGS_BUILD) -Iruntime $(CFLAGS_DEPS)
+# configuration the compiler reads through `inline c` (compiler/tallowc/main.tlw)
+TALLOWC_DEFS = -DTLW_VERSION_STRING=\"$(VERSION)\" -DTLW_GIT_SHA=\"$(GIT_SHA)\" \
+               -DTLW_STD_DIR=\"$(STDDIR)\" -DTLW_DEV_STD_DIR=\"$(CURDIR)/std\" \
+               -DTLW_DEV_RT_DIR=\"$(CURDIR)/runtime\" -DTLW_DEV_OUT_DIR=\"$(CURDIR)/$(OUTDIR)\" \
+               -DTLW_DEV_EXTRA=\"$(filter -fsanitize%,$(CFLAGS_BUILD))\"
 GEN_LD = $(RT_STATIC) $(LDFLAGS) $(LDFLAGS_DEPS)
 TALLOWC_FLAGS := -I compiler --std std
 
@@ -93,7 +98,7 @@ endif
 
 $(STAGE1): $(STAGE1_C) $(RT_STATIC)
 	@echo "  CC      $@"
-	$(Q)$(GEN_CC) -o $@ $< $(GEN_LD)
+	$(Q)$(GEN_CC) $(TALLOWC_DEFS) -o $@ $< $(GEN_LD)
 
 $(STAGE2_C): $(STAGE1) $(TALLOWC_SRCS) $(STD_SRCS)
 	@$(MKDIR_P) $(dir $@)
@@ -102,7 +107,7 @@ $(STAGE2_C): $(STAGE1) $(TALLOWC_SRCS) $(STD_SRCS)
 
 $(STAGE2): $(STAGE2_C) $(RT_STATIC)
 	@echo "  CC      $@"
-	$(Q)$(GEN_CC) -o $@ $< $(GEN_LD)
+	$(Q)$(GEN_CC) $(TALLOWC_DEFS) -o $@ $< $(GEN_LD)
 
 $(STAGE3_C): $(STAGE2) $(TALLOWC_SRCS) $(STD_SRCS)
 	@$(MKDIR_P) $(dir $@)
@@ -157,6 +162,7 @@ tests: all $(TEST_BINS)
 	$(Q)bash tests/support/org-snippets.sh $(TALLOW0)
 	$(Q)if [ -x $(TALLOW) ]; then bash tests/support/org-snippets.sh $(TALLOW) --render-sub; fi
 	$(Q)bash tests/support/check-skill.sh
+	$(Q)if [ -n "$(TALLOWC_SRCS)" ]; then $(MAKE) --no-print-directory bootstrap-check; fi
 	@echo "  all tests passed"
 
 test: tests

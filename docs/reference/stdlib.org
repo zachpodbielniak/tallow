@@ -22,11 +22,15 @@ Imported into every module. All functions are =extern= bindings to [[file:runtim
 | =file_exists(p)=, =dir_exists(p)= | =-> bool= |
 | =mkdir_p(p)= | =! GError= |
 | =getenv(name)= | =-> ?str= |
+| =run_command(argv)= | =-> i64 ! GError= — run a program (inherited stdio), return its exit status |
+| =str_bytes(s)= | =-> own [u8]= — the bytes of a string, O(1) indexing |
+| =bytes_slice(b, i, j)= | =-> own str= — bytes [i, j) of a =[u8]= as a string |
+| =str_from_f64(v)= | =-> own str= — shortest round-trip text |
 | =buf_new()= | =-> own Buf= |
 | =str_from_byte(b)=, =str_from_i64(n)= | =-> own str= |
 
 ** str methods
-=len=, =starts_with=, =ends_with=, =contains=, =find=, =rfind=, =find_byte=, =rfind_byte= (=?i64=), =parse_i64=, =parse_f64= (=?=), =trim=, =upper=, =lower=, =replace=, =repeat=, =strip_prefix=, =strip_suffix=, =basename=, =dirname=, =path_join=, =c_escape=, =dedent= (=own str=), =split=, =lines= (=own [str]=), =cmp= (=int=), plus the builtin =dup=.
+=len=, =bytes=, =trim_start=, =parse_u64_radix= (=?u64=), =starts_with=, =ends_with=, =contains=, =find=, =rfind=, =find_byte=, =rfind_byte= (=?i64=), =parse_i64=, =parse_f64= (=?=), =trim=, =upper=, =lower=, =replace=, =repeat=, =strip_prefix=, =strip_suffix=, =basename=, =dirname=, =path_join=, =c_escape=, =dedent= (=own str=), =split=, =lines= (=own [str]=), =cmp= (=int=), plus the builtin =dup=.
 
 ** Buf methods
 =push(s)=, =push_byte(b)=, =push_i64(n)=, =push_indent(depth)=, =len()=, =str()= (borrow), =take()= (own, empties the buffer), =clear()=, =truncate(n)=.

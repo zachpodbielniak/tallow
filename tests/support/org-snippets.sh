@@ -21,8 +21,8 @@ snippets () {
 	fi
 
 	local compiler="${1}"
-	local sub=""
-	[[ "${2:-}" == "--render-sub" ]] && sub="check"
+	local -a mode_args=(--check)
+	[[ "${2:-}" == "--render-sub" ]] && mode_args=(check)
 	local root
 	root="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 	local work
@@ -57,7 +57,7 @@ snippets () {
 			then
 				in_block=0
 				count=$((count + 1))
-				if ! "${compiler}" ${sub} --std "${root}/std" --check "${file}" > "${work}/log" 2>&1
+				if ! "${compiler}" "${mode_args[@]}" --std "${root}/std" "${file}" > "${work}/log" 2>&1
 				then
 					echo "org-snippets: ${stem}.org example ${n} (${mode}) does not check:" >&2
 					cat "${work}/log" >&2

@@ -1,0 +1,1752 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallowc.parser - recursive descent for items and statements, precedence
+ * climbing for expressions. Mirrors stage0/tlw0-parser.c so both
+ * compilers accept the same programs with the same diagnostics.
+ */
+module tallowc.parser prefix "tc_parse";
+
+import tallowc.util;
+import tallowc.diag;
+import tallowc.lexer;
+import tallowc.ast;
+
+/* a `name :: ...` signature waiting for its definition */
+struct Sig {
+	name: own str,
+	loc: own Loc,
+	types: own [TypeExpr],
+	ret: ?TypeExpr,
+	fallible: bool,
+	used: bool,
+}
+
+struct Parser {
+	d: borrow Diag,
+	kw: borrow {str: TokKind},
+	src: i64,
+	toks: own [Token],
+	pos: i64,
+	no_struct: bool,
+	err_at: i64,
+	sigs: own {str: Sig},
+	sig_order: own [str],
+	pending: own [Expr],
+	got_value: bool,
+}
+
+/* ---- token helpers ---- */
+
+fn parser_tok(p: Parser) -> Token {
+	return p.toks[p.pos];
+}
+
+fn parser_tok_at(p: Parser, ahead: i64) -> Token {
+	var i = p.pos + ahead;
+	if i >= p.toks.len() {
+		i = p.toks.len() - 1;
+	}
+	return p.toks[i];
+}
+
+fn parser_at(p: Parser, k: TokKind) -> bool {
+	return p.toks[p.pos].kind == k;
+}
+
+fn parser_advance(p: Parser) -> Token {
+	let i = p.pos;
+	if p.toks[i].kind != TEof {
+		p.pos += 1;
+	}
+	return p.toks[i];
+}
+
+fn parser_accept(p: Parser, k: TokKind) -> bool {
+	if p.at(k) {
+		p.advance();
+		return true;
+	}
+	return false;
+}
+
+fn parser_at_ident(p: Parser, word: str) -> bool {
+	return p.at(TIdent) && p.tok().text == word;
+}
+
+fn describe(t: Token) -> str {
+	if t.kind == TIdent {
+		return t.text;
+	}
+	return tok_name(t.kind);
+}
+
+fn parser_here(p: Parser) -> own Loc {
+	return loc_copy(p.tok().loc);
+}
+
+/* expect a token; one mistake gives one error (cascades are suppressed) */
+fn parser_expect(p: Parser, k: TokKind, what: str) -> bool {
+	let t = p.tok();
+	if t.kind == k {
+		p.advance();
+		return true;
+	}
+	if p.err_at != 0 && t.loc.off + 1 <= p.err_at {
+		return false;
+	}
+	p.err_at = t.loc.off + 1;
+	var sp = "";
+	if what.len() > 0 {
+		sp = " ";
+	}
+	p.d.error(t.loc, "E0201", "expected ${tok_name(k)}${sp}${what}, found ${describe(t)}");
+	return false;
+}
+
+/* an identifier's text, or "" after reporting */
+fn parser_expect_ident(p: Parser, what: str) -> own str {
+	let t = p.tok();
+	if t.kind == TIdent {
+		p.advance();
+		return t.text.dup();
+	}
+	p.d.error(t.loc, "E0201", "expected ${what}, found ${describe(t)}");
+	return "".dup();
+}
+
+fn parser_subset_error(p: Parser, l: Loc, feature: str, version: str) {
+	p.d.error(l, "E0209", "${feature} is not implemented in this tallow yet; it arrives in tallow ${version}");
+}
+
+/* drop the rest of an expression after rejecting a construct */
+fn parser_skip_expr_tail(p: Parser) {
+	var depth = 0;
+	while !p.at(TEof) {
+		let k = p.tok().kind;
+		if depth == 0 && (k == Semi || k == Comma || k == RParen || k == RBracket || k == RBrace) {
+			return;
+		}
+		if k == LParen || k == LBracket || k == LBrace || k == DollarParen {
+			depth += 1;
+		} else if k == RParen || k == RBracket || k == RBrace {
+			depth -= 1;
+		}
+		p.advance();
+	}
+}
+
+/* skip to something that can start an item */
+fn parser_sync_item(p: Parser) {
+	while !p.at(TEof) {
+		let k = p.tok().kind;
+		if k == KwFn || k == KwType || k == KwStruct || k == KwExtern || k == KwImport {
+			return;
+		}
+		if k == TIdent && p.tok().loc.col == 1 {
+			return;
+		}
+		p.advance();
+	}
+}
+
+/* ---- strings ---- */
+
+/* decode escapes of raw literal bytes [from, to) of `b` */
+fn decode_escapes(d: Diag, b: [u8], from: i64, to: i64, l: Loc) -> own str {
+	var out = buf_new();
+	var i = from;
+	while i < to {
+		let c = b[i];
+		if c != '\\' {
+			out.push_byte(c);
+			i += 1;
+			continue;
+		}
+		i += 1;
+		if i >= to {
+			break;
+		}
+		let e = b[i];
+		match e {
+			'n' => out.push_byte('\n'),
+			't' => out.push_byte('\t'),
+			'r' => out.push_byte('\r'),
+			'0' => out.push_byte('\0'),
+			'\\' => out.push_byte('\\'),
+			'"' => out.push_byte('"'),
+			'\'' => out.push_byte('\''),
+			'$' => out.push_byte('$'),
+			'{' => out.push_byte('{'),
+			'}' => out.push_byte('}'),
+			_ => {
+				if e == 'x' && i + 2 < to + 1 && i + 2 < to && is_xdigit(b[i + 1]) && is_xdigit(b[i + 2]) {
+					out.push_byte((xdigit_value(b[i + 1]) * 16 + xdigit_value(b[i + 2])) as u8);
+					i += 2;
+				} else {
+					d.error(l, "E0104", "invalid escape sequence `\\${str_from_byte(e)}`");
+				}
+			}
+		}
+		i += 1;
+	}
+	return out.take();
+}
+
+/* the location of byte `off`, scanning forward from `from` */
+fn loc_at_offset(d: Diag, from: Loc, off: i64) -> own Loc {
+	let b = d.sources[from.src].bytes;
+	var line = from.line;
+	var col = from.col;
+	var i = from.off;
+	while i < off && i < b.len() {
+		if b[i] == '\n' {
+			line += 1;
+			col = 1;
+		} else {
+			col += 1;
+		}
+		i += 1;
+	}
+	return loc_new(from.src, line, col, off);
+}
+
+/* is `s` a valid interpolation format spec: [<>]?digits(.digits)?conv? */
+fn valid_spec(s: str) -> bool {
+	let b = s.bytes();
+	var i = 0;
+	let n = b.len();
+	if n == 0 {
+		return false;
+	}
+	if b[0] == '<' || b[0] == '>' {
+		i += 1;
+	}
+	while i < n && is_digit(b[i]) {
+		i += 1;
+	}
+	if i < n && b[i] == '.' {
+		i += 1;
+		if i >= n || !is_digit(b[i]) {
+			return false;
+		}
+		while i < n && is_digit(b[i]) {
+			i += 1;
+		}
+	}
+	if i < n {
+		let c = b[i];
+		if c == 'x' || c == 'X' || c == 'o' || c == 'e' || c == 'f' || c == 'g' || c == 'd' {
+			i += 1;
+		}
+	}
+	return i == n;
+}
+
+/* split a string token into literal parts and ${expr[:spec]} parts */
+fn parser_string(p: Parser, t: Token) -> own Expr {
+	var parts: [StrPart] = [];
+	var body_off = t.loc.off + 1;
+	if t.kind == THeredoc {
+		body_off = t.loc.off + 3;
+	}
+	let src_b = p.d.sources[t.loc.src].bytes;
+	let raw = t.text.bytes();
+	let n = raw.len();
+	var lit_start = 0;
+	var i = 0;
+	while i <= n {
+		var is_interp = false;
+		if i < n && raw[i] == '$' && i + 1 < n && raw[i + 1] == '{' {
+			is_interp = i == 0 || raw[i - 1] != '\\';
+		}
+		if i == n || is_interp {
+			if i > lit_start {
+				parts.push(StrPart { text = decode_escapes(p.d, src_b, body_off + lit_start, body_off + i, t.loc),
+					expr = none, spec = none, loc = loc_copy(t.loc) });
+			}
+			if i == n {
+				break;
+			}
+			/* find the matching '}' and the last top-level ':' */
+			var j = i + 2;
+			var depth = 1;
+			var colon = 0;
+			var in_str = false;
+			while j < n {
+				let c = raw[j];
+				if in_str {
+					if c == '\\' {
+						j += 1;
+					} else if c == '"' {
+						in_str = false;
+					}
+				} else if c == '"' {
+					in_str = true;
+				} else if c == '{' || c == '(' || c == '[' {
+					depth += 1;
+				} else if c == '}' || c == ')' || c == ']' {
+					depth -= 1;
+					if depth == 0 {
+						break;
+					}
+				} else if c == ':' && depth == 1 && j + 1 < n && raw[j + 1] != ':' && raw[j - 1] != ':' {
+					colon = j;
+				}
+				j += 1;
+			}
+			var inner_end = j;
+			var spec: ?str = none;
+			if colon != 0 {
+				let cand = bytes_slice(raw, colon + 1, j);
+				if valid_spec(cand) {
+					spec = some cand.dup();
+					inner_end = colon;
+				}
+			}
+			let inner_loc = loc_at_offset(p.d, t.loc, body_off + i + 2);
+			let e = parse_sub_expr(p, body_off + i + 2, body_off + inner_end, inner_loc);
+			var sp: ?str = none;
+			match spec {
+				some s => {
+					sp = some s.dup();
+				}
+				none => {}
+			}
+			parts.push(StrPart { text = none, expr = some e, spec = sp, loc = loc_copy(inner_loc) });
+			i = j + 1;
+			lit_start = i;
+			continue;
+		}
+		if raw[i] == '\\' {
+			i += 1;
+		}
+		i += 1;
+	}
+	return mk_expr(EStr { parts = parts }, loc_copy(t.loc));
+}
+
+/* parse an interpolated expression by re-lexing its byte range */
+fn parse_sub_expr(p: Parser, start: i64, end: i64, l: Loc) -> own Expr {
+	var sub = Parser { d = p.d, kw = p.kw, src = p.src,
+		toks = lex_range(p.d, p.kw, l.src, start, end, l.line, l.col), pos = 0, no_struct = false,
+		err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false };
+	if sub.toks.len() == 1 {
+		p.d.error(l, "E0108", "empty interpolation `\${}`");
+		return mk_expr(EBool { value = false }, loc_copy(l));
+	}
+	let e = parse_expr(sub);
+	if !sub.at(TEof) {
+		p.d.error(sub.tok().loc, "E0108", "unexpected ${describe(sub.tok())} in interpolation");
+	}
+	return e;
+}
+
+/* ---- types ---- */
+
+fn parser_path(p: Parser) -> own str {
+	let first = p.expect_ident("a name");
+	if first.len() == 0 {
+		return first;
+	}
+	var s = buf_new();
+	s.push(first);
+	/* after a dot any word is a path component, keywords included */
+	while p.at(Dot) && (p.tok_at(1).kind == TIdent || is_keyword(p.tok_at(1).kind)) {
+		p.advance();
+		s.push(".");
+		s.push(p.advance().text);
+	}
+	return s.take();
+}
+
+fn te_new(kind: TEKind, l: own Loc) -> own TypeExpr {
+	return TypeExpr { kind = kind, loc = l, q = QDefault, nullable = false, name = "", elem = none, key = none };
+}
+
+/* deep copy (a signature's types are shared by name with its definition) */
+fn te_copy(t: TypeExpr) -> own TypeExpr {
+	var c = te_new(t.kind, loc_copy(t.loc));
+	c.q = t.q;
+	c.nullable = t.nullable;
+	c.name = t.name.dup();
+	match t.elem {
+		some e => {
+			c.elem = some te_copy(e);
+		}
+		none => {}
+	}
+	match t.key {
+		some k => {
+			c.key = some te_copy(k);
+		}
+		none => {}
+	}
+	return c;
+}
+
+fn parse_type(p: Parser) -> own TypeExpr {
+	var q = QDefault;
+	var nullable = false;
+	let start = p.here();
+	while true {
+		if p.accept(KwOwn) {
+			q = QOwn;
+		} else if p.accept(KwBorrow) {
+			q = QBorrow;
+		} else if p.accept(Question) {
+			nullable = true;
+		} else {
+			break;
+		}
+	}
+	var te = te_new(TEUnit, loc_copy(start));
+	if p.at(LBracket) {
+		p.advance();
+		te = te_new(TEArray, loc_copy(start));
+		te.elem = some parse_type(p);
+		p.expect(RBracket, "after array element type");
+	} else if p.at(LBrace) {
+		p.advance();
+		te = te_new(TEMap, loc_copy(start));
+		te.key = some parse_type(p);
+		p.expect(Colon, "in map type");
+		te.elem = some parse_type(p);
+		p.expect(RBrace, "after map type");
+	} else if p.at(LParen) {
+		p.advance();
+		if !p.at(RParen) {
+			p.subset_error(start, "a tuple type", "0.5.0");
+		}
+		while !p.at(RParen) && !p.at(TEof) {
+			p.advance();
+		}
+		p.expect(RParen, "to close `()`");
+	} else if p.at(TIdent) {
+		te = te_new(TENamed, loc_copy(start));
+		te.name = parser_path(p);
+	} else if p.at(KwFn) {
+		p.subset_error(start, "a function type", "0.5.0");
+		p.advance();
+	} else {
+		let t = p.tok();
+		p.d.error(t.loc, "E0203", "expected a type, found ${describe(t)}");
+		if !p.at(TEof) {
+			p.advance();
+		}
+	}
+	te.q = q;
+	te.nullable = nullable;
+	return te;
+}
+
+/* `! GError` after a return type */
+fn parse_fallible(p: Parser) -> bool {
+	if !p.at(Bang) {
+		return false;
+	}
+	p.advance();
+	let t = p.tok();
+	if t.kind != TIdent || t.text != "GError" {
+		p.d.error(t.loc, "E0203", "only `GError` can follow `!` in a return type, found ${describe(t)}");
+		if t.kind == TIdent {
+			p.advance();
+		}
+		return true;
+	}
+	p.advance();
+	return true;
+}
+
+/* ---- expressions ---- */
+
+fn parse_args(p: Parser) -> own [Expr] {
+	var args: [Expr] = [];
+	let saved = p.no_struct;
+	p.no_struct = false;
+	while !p.at(RParen) && !p.at(TEof) {
+		args.push(parse_expr(p));
+		if !p.accept(Comma) {
+			break;
+		}
+	}
+	p.no_struct = saved;
+	p.expect(RParen, "to close the argument list");
+	return args;
+}
+
+fn parse_construct(p: Parser, l: Loc, name: str) -> own Expr {
+	var fields: [FieldInit] = [];
+	p.expect(LBrace, "");
+	let saved = p.no_struct;
+	p.no_struct = false;
+	while !p.at(RBrace) && !p.at(TEof) {
+		let fl = p.here();
+		let fname = p.expect_ident("a field name");
+		if fname.len() == 0 {
+			break;
+		}
+		if p.accept(Assign) {
+			fields.push(FieldInit { name = fname.dup(), value = parse_expr(p), loc = loc_copy(fl) });
+		} else {
+			/* shorthand `Name { x }` means `Name { x = x }` */
+			fields.push(FieldInit { name = fname.dup(), value = mk_expr(EIdent { name = fname.dup() }, loc_copy(fl)),
+				loc = loc_copy(fl) });
+		}
+		if !p.accept(Comma) {
+			break;
+		}
+	}
+	p.no_struct = saved;
+	p.expect(RBrace, "to close the constructor");
+	return mk_expr(EConstruct { name = name.dup(), fields = fields }, loc_copy(l));
+}
+
+/* a one-statement block for `pat => break` / `continue` / `return e` */
+fn parse_jump_arm(p: Parser) -> own Expr {
+	let kt = p.advance();
+	let l = loc_copy(kt.loc);
+	var stmts: [Stmt] = [];
+	if kt.kind == KwBreak {
+		stmts.push(mk_stmt(SBreak, loc_copy(l)));
+	} else if kt.kind == KwContinue {
+		stmts.push(mk_stmt(SContinue, loc_copy(l)));
+	} else {
+		var value: ?Expr = none;
+		if !p.at(Comma) && !p.at(RBrace) {
+			let saved = p.no_struct;
+			p.no_struct = false;
+			value = some parse_expr(p);
+			p.no_struct = saved;
+		}
+		stmts.push(mk_stmt(SReturn { value = value }, loc_copy(l)));
+	}
+	let blk = Block { stmts = stmts, loc = loc_copy(l), end_loc = loc_copy(l) };
+	if !p.accept(Comma) && !p.at(RBrace) {
+		p.d.error(p.tok().loc, "E0201", "expected `,` or `}` after a match arm, found ${describe(p.tok())}");
+	}
+	return mk_expr(EBlock { block = blk, value = none }, l);
+}
+
+fn parse_match(p: Parser) -> own Expr {
+	let mt = p.advance();
+	let l = loc_copy(mt.loc);
+	var saved = p.no_struct;
+	p.no_struct = true;
+	let scrut = parse_expr(p);
+	p.no_struct = saved;
+	var arms: [Arm] = [];
+	p.expect(LBrace, "to open the match arms");
+	while !p.at(RBrace) && !p.at(TEof) {
+		let before = p.pos;
+		let al = p.here();
+		let pat = parse_pattern(p);
+		var guard: ?Expr = none;
+		if p.at(KwIf) {
+			p.advance();
+			guard = some parse_expr(p);
+		}
+		p.expect(FatArrow, "after the pattern");
+		var body = mk_expr(EBool { value = false }, loc_copy(al));
+		if p.at(KwBreak) || p.at(KwContinue) || p.at(KwReturn) {
+			body = parse_jump_arm(p);
+		} else if p.at(LBrace) {
+			let bl = p.here();
+			let blk = parse_block_value(p, true);
+			var value: ?Expr = none;
+			if p.got_value {
+				p.got_value = false;
+				value = some p.pending.pop();
+			}
+			body = mk_expr(EBlock { block = blk, value = value }, bl);
+			p.accept(Comma);
+		} else {
+			saved = p.no_struct;
+			p.no_struct = false;
+			body = parse_expr(p);
+			p.no_struct = saved;
+			if !p.accept(Comma) && !p.at(RBrace) {
+				p.d.error(p.tok().loc, "E0201", "expected `,` or `}` after a match arm, found ${describe(p.tok())}");
+			}
+		}
+		arms.push(Arm { pat = pat, guard = guard, body = body, loc = al });
+		if p.pos == before {
+			p.advance();
+		}
+	}
+	p.expect(RBrace, "to close the match");
+	return mk_expr(EMatch { scrut = scrut, arms = arms }, l);
+}
+
+fn parse_inline(p: Parser) -> own Expr {
+	let it = p.advance();
+	let l = loc_copy(it.loc);
+	let lang = p.expect_ident("an inline language (c, lua, bash)");
+	var binds: [Expr] = [];
+	p.expect(LParen, "for the inline bindings");
+	while !p.at(RParen) && !p.at(TEof) {
+		let bt = p.tok();
+		if bt.kind != TIdent {
+			p.d.error(bt.loc, "E0701", "inline block bindings must be plain names, found ${describe(bt)}");
+			p.advance();
+		} else {
+			p.advance();
+			binds.push(mk_expr(EIdent { name = bt.text.dup() }, loc_copy(bt.loc)));
+		}
+		if !p.accept(Comma) {
+			break;
+		}
+	}
+	p.expect(RParen, "to close the inline bindings");
+	var result: ?TypeExpr = none;
+	if p.accept(Arrow) {
+		result = some parse_type(p);
+	}
+	let raw = p.tok();
+	if raw.kind != TRawBlock {
+		p.d.error(raw.loc, "E0107", "expected the inline block body `{ ... }`");
+		return mk_expr(EInline { lang = lang, binds = binds, result = result, raw = "".dup(), raw_loc = loc_copy(raw.loc) }, l);
+	}
+	p.advance();
+	return mk_expr(EInline { lang = lang, binds = binds, result = result, raw = raw.text.dup(), raw_loc = loc_copy(raw.loc) }, l);
+}
+
+fn placeholder(l: Loc) -> own Expr {
+	return mk_expr(EBool { value = false }, loc_copy(l));
+}
+
+fn parse_int_text(p: Parser, t: Token) -> own Expr {
+	let s = t.text;
+	var parsed: ?u64 = none;
+	if s.starts_with("0x") {
+		parsed = s[2..].parse_u64_radix(16);
+	} else if s.starts_with("0b") {
+		parsed = s[2..].parse_u64_radix(2);
+	} else if s.starts_with("0o") {
+		parsed = s[2..].parse_u64_radix(8);
+	} else {
+		parsed = s.parse_u64_radix(10);
+	}
+	var uval: u64 = 0;
+	match parsed {
+		some v => {
+			uval = v;
+		}
+		none => p.d.error(t.loc, "E0105", "invalid number literal `${s}`"),
+	}
+	let uns = uval > 9223372036854775807;
+	return mk_expr(EInt { ival = uval as i64, uval = uval, uns = uns }, loc_copy(t.loc));
+}
+
+fn parse_primary(p: Parser) -> own Expr {
+	let t = p.tok();
+	let l = loc_copy(t.loc);
+	match t.kind {
+		TInt => {
+			p.advance();
+			return parse_int_text(p, t);
+		}
+		TFloat => {
+			p.advance();
+			return mk_expr(EFloat { value = t.text.parse_f64() ?? 0.0 }, l);
+		}
+		TString => {
+			p.advance();
+			return parser_string(p, t);
+		}
+		THeredoc => {
+			p.advance();
+			p.subset_error(l, "a heredoc string", "0.8.0");
+			return parser_string(p, t);
+		}
+		TChar => {
+			p.advance();
+			let tb = t.text.bytes();
+			let bytes = decode_escapes(p.d, tb, 0, tb.len(), t.loc);
+			let raw_escape_zero = tb.len() >= 2 && tb[0] == '\\' && tb[1] == '0';
+			if tb.len() == 0 || (bytes.len() != 1 && !raw_escape_zero) {
+				p.d.error(t.loc, "E0106", "a character literal holds exactly one byte");
+			}
+			var v: i64 = 0;
+			if bytes.len() > 0 {
+				v = bytes[0] as i64;
+			}
+			return mk_expr(EChar { value = v }, l);
+		}
+		KwTrue => {
+			p.advance();
+			return mk_expr(EBool { value = true }, l);
+		}
+		KwFalse => {
+			p.advance();
+			return mk_expr(EBool { value = false }, l);
+		}
+		KwNone => {
+			p.advance();
+			return mk_expr(ENone, l);
+		}
+		KwSome => {
+			p.advance();
+			/* `some x.f()` wraps the whole postfix expression */
+			return mk_expr(ESome { inner = parse_unary(p) }, l);
+		}
+		LParen => {
+			p.advance();
+			let saved = p.no_struct;
+			p.no_struct = false;
+			if p.at(RParen) {
+				p.subset_error(l, "the unit value `()` as an expression", "0.5.0");
+				p.advance();
+				p.no_struct = saved;
+				return placeholder(l);
+			}
+			let e = parse_expr(p);
+			if p.at(Comma) {
+				p.subset_error(l, "a tuple", "0.5.0");
+			}
+			while !p.at(RParen) && !p.at(TEof) {
+				p.advance();
+			}
+			p.expect(RParen, "to close `(`");
+			p.no_struct = saved;
+			return e;
+		}
+		LBracket => {
+			p.advance();
+			var elems: [Expr] = [];
+			let saved = p.no_struct;
+			p.no_struct = false;
+			while !p.at(RBracket) && !p.at(TEof) {
+				elems.push(parse_expr(p));
+				if !p.accept(Comma) {
+					break;
+				}
+			}
+			p.no_struct = saved;
+			p.expect(RBracket, "to close the array literal");
+			return mk_expr(EArray { elems = elems }, l);
+		}
+		LBrace => {
+			p.advance();
+			var keys: [Expr] = [];
+			var vals: [Expr] = [];
+			let saved = p.no_struct;
+			p.no_struct = false;
+			while !p.at(RBrace) && !p.at(TEof) {
+				keys.push(parse_expr(p));
+				p.expect(Colon, "between map key and value");
+				vals.push(parse_expr(p));
+				if !p.accept(Comma) {
+					break;
+				}
+			}
+			p.no_struct = saved;
+			p.expect(RBrace, "to close the map literal");
+			return mk_expr(EMap { keys = keys, vals = vals }, l);
+		}
+		KwMatch => return parse_match(p),
+		KwInline => return parse_inline(p),
+		TIdent => {
+			p.advance();
+			if starts_upper(t.text) && p.at(LBrace) && !p.no_struct {
+				return parse_construct(p, l, t.text);
+			}
+			/* Type.Variant { ... } */
+			if starts_upper(t.text) && p.at(Dot) && p.tok_at(1).kind == TIdent && starts_upper(p.tok_at(1).text) &&
+			   p.tok_at(2).kind == LBrace && !p.no_struct {
+				p.advance();
+				let vname = p.advance().text;
+				return parse_construct(p, l, "${t.text}.${vname}");
+			}
+			return mk_expr(EIdent { name = t.text.dup() }, l);
+		}
+		Underscore => {
+			p.advance();
+			p.subset_error(l, "partial application with `_`", "0.5.0");
+			p.skip_expr_tail();
+			return placeholder(l);
+		}
+		Backslash => {
+			p.advance();
+			p.subset_error(l, "a lambda", "0.5.0");
+			p.skip_expr_tail();
+			return placeholder(l);
+		}
+		DollarParen => {
+			p.advance();
+			p.subset_error(l, "command substitution `$(...)`", "0.8.0");
+			p.skip_expr_tail();
+			return placeholder(l);
+		}
+		KwAwait => {
+			p.advance();
+			p.subset_error(l, "`await`", "0.7.0");
+			return parse_primary(p);
+		}
+		KwMove => {
+			p.advance();
+			p.subset_error(l, "`move`", "0.4.0");
+			return parse_primary(p);
+		}
+		Dot => {
+			p.advance();
+			p.subset_error(l, "enum shorthand `.name`", "0.3.0");
+			if p.at(TIdent) {
+				p.advance();
+			}
+			return placeholder(l);
+		}
+		_ => {
+			if p.err_at == 0 || t.loc.off + 1 > p.err_at {
+				p.err_at = t.loc.off + 1;
+				p.d.error(t.loc, "E0202", "expected an expression, found ${describe(t)}");
+			}
+			if !p.at(TEof) && !p.at(Semi) && !p.at(RBrace) {
+				p.advance();
+			}
+			return placeholder(l);
+		}
+	}
+}
+
+fn parse_postfix(p: Parser) -> own Expr {
+	var e = parse_primary(p);
+	while true {
+		let t = p.tok();
+		if t.kind == LParen {
+			p.advance();
+			let el = loc_copy(e.loc);
+			let args = parse_args(p);
+			e = mk_expr(ECall { callee = e, args = args }, el);
+		} else if t.kind == Dot {
+			p.advance();
+			let nt = p.tok();
+			let nl = loc_copy(nt.loc);
+			var name = "".dup();
+			if nt.kind == TInt {
+				p.subset_error(nt.loc, "tuple field access", "0.5.0");
+				p.advance();
+				name = nt.text.dup();
+			} else {
+				name = p.expect_ident("a field or method name");
+			}
+			e = mk_expr(EField { obj = e, name = name }, nl);
+		} else if t.kind == LBracket {
+			p.advance();
+			let saved = p.no_struct;
+			p.no_struct = false;
+			let il = loc_copy(t.loc);
+			if p.at(DotDot) {
+				p.advance();
+				let hi = parse_expr(p);
+				e = mk_expr(ESlice { obj = e, lo = mk_expr(EInt { ival = 0, uval = 0, uns = false }, loc_copy(il)), hi = some hi }, il);
+			} else {
+				let idx = parse_expr(p);
+				if p.accept(DotDot) {
+					var hi: ?Expr = none;
+					if !p.at(RBracket) {
+						hi = some parse_expr(p);
+					}
+					e = mk_expr(ESlice { obj = e, lo = idx, hi = hi }, il);
+				} else {
+					e = mk_expr(EIndex { obj = e, index = idx }, il);
+				}
+			}
+			p.no_struct = saved;
+			p.expect(RBracket, "to close the index");
+		} else if t.kind == Question {
+			p.advance();
+			e = mk_expr(ETry { call = e }, loc_copy(t.loc));
+		} else {
+			return e;
+		}
+	}
+	return e;
+}
+
+fn parse_unary(p: Parser) -> own Expr {
+	let t = p.tok();
+	if t.kind == Minus || t.kind == Bang || t.kind == Tilde {
+		p.advance();
+		let l = loc_copy(t.loc);
+		/* fold `-5` into a literal so i64::MIN is expressible */
+		if t.kind == Minus && p.at(TInt) {
+			let e = parse_postfix(p);
+			match e.k {
+				EInt { uval, .. } => return mk_expr(EInt { ival = 0 - (uval as i64), uval = uval, uns = false }, l),
+				_ => {}
+			}
+			return mk_expr(EUnary { op = OpNeg, operand = e }, l);
+		}
+		if t.kind == Minus && p.at(TFloat) {
+			let e = parse_postfix(p);
+			match e.k {
+				EFloat { value } => return mk_expr(EFloat { value = 0.0 - value }, l),
+				_ => {}
+			}
+			return mk_expr(EUnary { op = OpNeg, operand = e }, l);
+		}
+		let operand = parse_unary(p);
+		var op = OpBitNot;
+		if t.kind == Minus {
+			op = OpNeg;
+		} else if t.kind == Bang {
+			op = OpNot;
+		}
+		return mk_expr(EUnary { op = op, operand = operand }, l);
+	}
+	var e = parse_postfix(p);
+	/* `e as T` and `e is Variant` bind tighter than binary operators */
+	while true {
+		let k = p.tok();
+		if k.kind == KwAs {
+			p.advance();
+			let target = parse_type(p);
+			e = mk_expr(ECast { operand = e, target = target }, loc_copy(k.loc));
+		} else if k.kind == KwIs {
+			p.advance();
+			let name = parser_path(p);
+			e = mk_expr(EIs { operand = e, name = name }, loc_copy(k.loc));
+		} else {
+			return e;
+		}
+	}
+	return e;
+}
+
+/* binding power of a binary operator token (0: not binary) */
+fn binop_prec(k: TokKind) -> i64 {
+	return match k {
+		PipePipe => 2,
+		AmpAmp => 3,
+		EqEq => 4, NotEq => 4, Lt => 4, Le => 4, Gt => 4, Ge => 4,
+		Pipe => 5,
+		Caret => 6,
+		Amp => 7,
+		Shl => 8, Shr => 8,
+		Plus => 9, Minus => 9,
+		Star => 10, Slash => 10, Percent => 10,
+		_ => 0,
+	};
+}
+
+fn binop_op(k: TokKind) -> Op {
+	return match k {
+		PipePipe => OpOr, AmpAmp => OpAnd, EqEq => OpEq, NotEq => OpNe, Lt => OpLt, Le => OpLe,
+		Gt => OpGt, Ge => OpGe, Pipe => OpBitOr, Caret => OpBitXor, Amp => OpBitAnd, Shl => OpShl,
+		Shr => OpShr, Plus => OpAdd, Minus => OpSub, Star => OpMul, Slash => OpDiv, _ => OpMod,
+	};
+}
+
+fn parse_binary(p: Parser, min_prec: i64) -> own Expr {
+	var lhs = parse_unary(p);
+	while true {
+		let t = p.tok();
+		if t.kind == PipeGt {
+			p.subset_error(t.loc, "the pipeline operator `|>`", "0.5.0");
+			p.advance();
+			continue;
+		}
+		let prec = binop_prec(t.kind);
+		if prec == 0 || prec < min_prec {
+			return lhs;
+		}
+		p.advance();
+		/* comparisons are non-associative: parse the rhs one level up */
+		let rhs = parse_binary(p, prec + 1);
+		lhs = mk_expr(EBinary { op = binop_op(t.kind), lhs = lhs, rhs = rhs }, loc_copy(t.loc));
+	}
+	return lhs;
+}
+
+fn parse_expr(p: Parser) -> own Expr {
+	let lhs = parse_binary(p, 2);
+	/* `??` is the loosest operator and right-associative */
+	if p.at(QQ) {
+		let t = p.advance();
+		let rhs = parse_expr(p);
+		return mk_expr(ECoalesce { lhs = lhs, rhs = rhs }, loc_copy(t.loc));
+	}
+	return lhs;
+}
+
+/* ---- patterns ---- */
+
+fn parse_pattern(p: Parser) -> own Pattern {
+	let t = p.tok();
+	let l = loc_copy(t.loc);
+	match t.kind {
+		Underscore => {
+			p.advance();
+			return mk_pat(PWild, l);
+		}
+		TInt => return parse_int_pattern(p, false),
+		Minus => {
+			p.advance();
+			return parse_int_pattern(p, true);
+		}
+		TString => {
+			p.advance();
+			let s = parser_string(p, t);
+			var value = "".dup();
+			match s.k {
+				EStr { parts } => {
+					if parts.len() == 1 {
+						let part = parts[0];
+						match part.text {
+							some text => {
+								value = text.dup();
+							}
+							none => p.d.error(t.loc, "E0204", "a string pattern cannot interpolate"),
+						}
+					} else if parts.len() > 1 {
+						p.d.error(t.loc, "E0204", "a string pattern cannot interpolate");
+					}
+				}
+				_ => {}
+			}
+			return mk_pat(PStr { value = value }, l);
+		}
+		TChar => {
+			let c = parse_primary(p);
+			var v: i64 = 0;
+			match c.k {
+				EChar { value } => {
+					v = value;
+				}
+				_ => {}
+			}
+			return mk_pat(PChar { value = v }, l);
+		}
+		KwTrue => {
+			p.advance();
+			return mk_pat(PBool { value = true }, l);
+		}
+		KwFalse => {
+			p.advance();
+			return mk_pat(PBool { value = false }, l);
+		}
+		KwNone => {
+			p.advance();
+			return mk_pat(PNone, l);
+		}
+		KwSome => {
+			p.advance();
+			return mk_pat(PSome { sub = parse_pattern(p) }, l);
+		}
+		Dot => {
+			p.advance();
+			p.subset_error(l, "enum shorthand patterns `.name`", "0.3.0");
+			if p.at(TIdent) {
+				p.advance();
+			}
+			return mk_pat(PWild, l);
+		}
+		TIdent => {
+			let nk = p.tok_at(1).kind;
+			let is_ok = t.text == "ok";
+			if (is_ok || t.text == "err") && nk != FatArrow && nk != KwIf && nk != Comma {
+				p.advance();
+				let sub = parse_pattern(p);
+				if is_ok {
+					return mk_pat(POk { sub = sub }, l);
+				}
+				return mk_pat(PErr { sub = sub }, l);
+			}
+			if is_ok && nk == FatArrow {
+				p.advance();
+				return mk_pat(POk { sub = mk_pat(PWild, loc_copy(l)) }, l);
+			}
+			if starts_upper(t.text) {
+				let name = parser_path(p);
+				var fields: [FieldPat] = [];
+				if p.accept(LBrace) {
+					while !p.at(RBrace) && !p.at(TEof) {
+						if p.accept(DotDot) {
+							break;
+						}
+						let fl = p.here();
+						let fname = p.expect_ident("a field name");
+						if fname.len() == 0 {
+							break;
+						}
+						var sub: ?Pattern = none;
+						if p.accept(Assign) || p.accept(Colon) {
+							sub = some parse_pattern(p);
+						}
+						fields.push(FieldPat { name = fname, pat = sub, loc = fl });
+						if !p.accept(Comma) {
+							break;
+						}
+					}
+					p.expect(RBrace, "to close the variant pattern");
+				}
+				return mk_pat(PVariant { name = name, fields = fields }, l);
+			}
+			p.advance();
+			return mk_pat(PBind { name = t.text.dup() }, l);
+		}
+		_ => {
+			p.d.error(t.loc, "E0204", "expected a pattern, found ${describe(t)}");
+			if !p.at(TEof) {
+				p.advance();
+			}
+			return mk_pat(PWild, l);
+		}
+	}
+}
+
+fn parse_int_pattern(p: Parser, neg: bool) -> own Pattern {
+	let t = p.tok();
+	let l = loc_copy(t.loc);
+	var v: i64 = 0;
+	if p.expect(TInt, "in the pattern") {
+		let s = t.text;
+		if s.starts_with("0x") {
+			v = (s[2..].parse_u64_radix(16) ?? 0) as i64;
+		} else {
+			v = (s.parse_u64_radix(10) ?? 0) as i64;
+		}
+	}
+	if neg {
+		v = 0 - v;
+	}
+	return mk_pat(PInt { value = v }, l);
+}
+
+/* ---- statements ---- */
+
+fn is_block_like(e: Expr) -> bool {
+	return match e.k {
+		EMatch { .. } => true,
+		EInline { .. } => true,
+		_ => false,
+	};
+}
+
+fn parse_if(p: Parser) -> own Stmt {
+	let t = p.advance();
+	let l = loc_copy(t.loc);
+	let saved = p.no_struct;
+	p.no_struct = true;
+	let cond = parse_expr(p);
+	p.no_struct = saved;
+	let then_b = parse_block(p);
+	var else_s: ?Stmt = none;
+	if p.accept(KwElse) {
+		if p.at(KwIf) {
+			else_s = some parse_if(p);
+		} else {
+			let bl = p.here();
+			else_s = some mk_stmt(SBlock { body = parse_block(p) }, bl);
+		}
+	}
+	return mk_stmt(SIf { cond = cond, then_b = then_b, else_s = else_s }, l);
+}
+
+/*
+ * parse one statement; in arm mode a trailing expression before `}` is the
+ * block's value: it is left on p.pending with p.got_value set, and none
+ * a placeholder is returned for the caller to drop
+ */
+fn parse_stmt(p: Parser, arm_mode: bool) -> own Stmt {
+	let t = p.tok();
+	let l = loc_copy(t.loc);
+	match t.kind {
+		KwLet => return parse_let(p, false),
+		KwVar => return parse_let(p, true),
+		KwReturn => {
+			p.advance();
+			var v: ?Expr = none;
+			if !p.at(Semi) && !p.at(RBrace) {
+				v = some parse_expr(p);
+			}
+			if !p.accept(Semi) && !p.at(RBrace) {
+				p.expect(Semi, "after return");
+			}
+			return mk_stmt(SReturn { value = v }, l);
+		}
+		KwBreak => {
+			p.advance();
+			if !p.accept(Semi) && !p.at(RBrace) {
+				p.expect(Semi, "");
+			}
+			return mk_stmt(SBreak, l);
+		}
+		KwContinue => {
+			p.advance();
+			if !p.accept(Semi) && !p.at(RBrace) {
+				p.expect(Semi, "");
+			}
+			return mk_stmt(SContinue, l);
+		}
+		KwIf => return parse_if(p),
+		KwWhile => {
+			p.advance();
+			let saved = p.no_struct;
+			p.no_struct = true;
+			let cond = parse_expr(p);
+			p.no_struct = saved;
+			return mk_stmt(SWhile { cond = cond, body = parse_block(p) }, l);
+		}
+		KwFor => {
+			p.advance();
+			let name = p.expect_ident("a loop variable");
+			var name2: ?str = none;
+			if p.accept(Comma) {
+				name2 = some p.expect_ident("a second loop variable");
+			}
+			p.expect(KwIn, "in a for loop");
+			let saved = p.no_struct;
+			p.no_struct = true;
+			let iter = parse_expr(p);
+			var hi: ?Expr = none;
+			var range = false;
+			if p.accept(DotDot) {
+				range = true;
+				hi = some parse_expr(p);
+			}
+			p.no_struct = saved;
+			let body = parse_block(p);
+			return mk_stmt(SFor { name = name, name2 = name2, iter = iter, hi = hi, range = range, body = body }, l);
+		}
+		LBrace => return mk_stmt(SBlock { body = parse_block(p) }, l),
+		_ => {}
+	}
+	/* expression or assignment */
+	let e = parse_expr(p);
+	let op = p.tok();
+	let ok = op.kind;
+	if ok == Assign || ok == PlusEq || ok == MinusEq || ok == StarEq || ok == SlashEq || ok == PercentEq {
+		p.advance();
+		var o = OpMod;
+		if ok == PlusEq {
+			o = OpAdd;
+		} else if ok == MinusEq {
+			o = OpSub;
+		} else if ok == StarEq {
+			o = OpMul;
+		} else if ok == SlashEq {
+			o = OpDiv;
+		}
+		let assignable = match e.k {
+			EIdent { .. } => true,
+			EField { .. } => true,
+			EIndex { .. } => true,
+			_ => false,
+		};
+		let rhs = parse_expr(p);
+		if !assignable {
+			p.d.error(op.loc, "E0207", "can only assign to a name, a field or an index");
+		}
+		p.expect(Semi, "after the assignment");
+		return mk_stmt(SAssign { target = e, value = rhs, compound = ok != Assign, op = o }, loc_copy(op.loc));
+	}
+	let el = loc_copy(e.loc);
+	if p.accept(Semi) {
+		return mk_stmt(SExpr { e = e }, el);
+	}
+	if p.at(RBrace) && arm_mode {
+		/* trailing expression: the block's value (handed back through `done`) */
+		p.got_value = true;
+		p.pending.push(e);
+		return mk_stmt(SBreak, el);
+	}
+	let bl = is_block_like(e);
+	if !bl && !p.at(RBrace) {
+		p.expect(Semi, "after the expression");
+	}
+	return mk_stmt(SExpr { e = e }, el);
+}
+
+fn parse_let(p: Parser, mutable: bool) -> own Stmt {
+	let t = p.advance();
+	let l = loc_copy(t.loc);
+	var name = "".dup();
+	if p.at(LParen) {
+		p.subset_error(p.tok().loc, "tuple destructuring", "0.5.0");
+		while !p.at(Assign) && !p.at(TEof) {
+			p.advance();
+		}
+		name = "_".dup();
+	} else {
+		name = p.expect_ident("a binding name");
+	}
+	var texpr: ?TypeExpr = none;
+	if p.accept(Colon) {
+		texpr = some parse_type(p);
+	}
+	p.expect(Assign, "(every binding needs an initializer)");
+	let init = parse_expr(p);
+	p.expect(Semi, "after the binding");
+	return mk_stmt(SLet { name = name, mutable = mutable, texpr = texpr, init = init }, l);
+}
+
+fn parse_block(p: Parser) -> own Block {
+	return parse_block_value(p, false);
+}
+
+/* a `{ ... }` block; in arm mode a trailing value is left on p.pending */
+fn parse_block_value(p: Parser, arm_mode: bool) -> own Block {
+	let l = p.here();
+	var stmts: [Stmt] = [];
+	p.got_value = false;
+	if !p.expect(LBrace, "to open a block") {
+		return Block { stmts = stmts, loc = loc_copy(l), end_loc = loc_copy(l) };
+	}
+	while !p.at(RBrace) && !p.at(TEof) {
+		let before = p.pos;
+		let st = parse_stmt(p, arm_mode);
+		if p.got_value {
+			break;
+		}
+		stmts.push(st);
+		if p.pos == before {
+			p.advance();
+		}
+	}
+	let end_loc = p.here();
+	let got = p.got_value;
+	p.expect(RBrace, "to close the block");
+	p.got_value = got;
+	return Block { stmts = stmts, loc = loc_copy(l), end_loc = end_loc };
+}
+
+/* ---- items ---- */
+
+fn parse_params(p: Parser) -> own [Param] {
+	var params: [Param] = [];
+	p.expect(LParen, "to open the parameter list");
+	while !p.at(RParen) && !p.at(TEof) {
+		let l = p.here();
+		let name = p.expect_ident("a parameter name");
+		if name.len() == 0 {
+			break;
+		}
+		p.expect(Colon, "after the parameter name");
+		let te = parse_type(p);
+		params.push(Param { name = name, texpr = te, loc = l, ty = -1, ownp = false, sym = -1 });
+		if !p.accept(Comma) {
+			break;
+		}
+	}
+	p.expect(RParen, "to close the parameter list");
+	return params;
+}
+
+/* body := block | '=' expr ';'? ; an expression body becomes `{ return e; }` */
+fn parse_fn_body(p: Parser) -> own Block {
+	if p.at(LBrace) {
+		return parse_block(p);
+	}
+	let l = p.here();
+	var stmts: [Stmt] = [];
+	if !p.expect(Assign, "or `{` to start the function body") {
+		return Block { stmts = stmts, loc = loc_copy(l), end_loc = loc_copy(l) };
+	}
+	let e = parse_expr(p);
+	let el = loc_copy(e.loc);
+	stmts.push(mk_stmt(SReturn { value = some e }, el));
+	if p.at_ident("where") {
+		p.subset_error(p.tok().loc, "`where` bindings", "0.5.0");
+	}
+	p.accept(Semi);
+	return Block { stmts = stmts, loc = loc_copy(l), end_loc = loc_copy(l) };
+}
+
+fn parse_fn(p: Parser) -> own Item {
+	p.advance();
+	let l = p.here();
+	let name = p.expect_ident("a function name");
+	let params = parse_params(p);
+	var ret: ?TypeExpr = none;
+	if p.accept(Arrow) {
+		ret = some parse_type(p);
+	}
+	let fallible = parse_fallible(p);
+	let body = parse_fn_body(p);
+	return mk_item(IFn { params = params, ret = ret, fallible = fallible, body = body, from_sig = false }, l, name);
+}
+
+/* name :: A -> B -> R ! GError */
+fn parse_signature(p: Parser) {
+	let t = p.advance();
+	p.advance();
+	var types: [TypeExpr] = [];
+	if p.at(TIdent) && p.tok_at(1).kind == TIdent && p.tok_at(2).kind == FatArrow {
+		p.subset_error(p.tok().loc, "typeclass constraints", "0.6.0");
+		p.advance();
+		p.advance();
+		p.advance();
+	}
+	types.push(parse_type(p));
+	while p.accept(Arrow) {
+		types.push(parse_type(p));
+	}
+	let fallible = parse_fallible(p);
+	var ptypes: [TypeExpr] = [];
+	var ret: ?TypeExpr = none;
+	let n = types.len();
+	if n == 1 {
+		/* `f :: ()`: no parameters, unit result */
+		if types[0].kind != TEUnit {
+			ret = some te_copy(types[0]);
+		}
+	} else {
+		for i in 0..n - 1 {
+			let te = types[i];
+			/* `() -> R`: a lone unit parameter means no parameters */
+			if te.kind == TEUnit && n == 2 {
+				continue;
+			}
+			ptypes.push(te_copy(te));
+		}
+		if types[n - 1].kind != TEUnit {
+			ret = some te_copy(types[n - 1]);
+		}
+	}
+	if p.sigs.has(t.text) {
+		p.d.error(t.loc, "E0304", "duplicate signature for `${t.text}`");
+	} else {
+		p.sig_order.push(t.text.dup());
+	}
+	p.sigs[t.text] = Sig { name = t.text.dup(), loc = loc_copy(t.loc), types = ptypes, ret = ret,
+		fallible = fallible, used = false };
+	p.accept(Semi);
+}
+
+/* name(a, b) body : the definition of a pending signature, added to `m` */
+fn parse_definition(p: Parser, m: Module) {
+	let t = p.advance();
+	var names: [borrow str] = [];
+	var name_locs: [Loc] = [];
+	p.expect(LParen, "");
+	while !p.at(RParen) && !p.at(TEof) {
+		let nt = p.tok();
+		if nt.kind == TIdent && !starts_upper(nt.text) {
+			p.advance();
+		} else {
+			p.subset_error(nt.loc, "clause definitions with patterns", "0.5.0");
+			while !p.at(Comma) && !p.at(RParen) && !p.at(TEof) {
+				if p.at(LBrace) {
+					while !p.at(RBrace) && !p.at(TEof) {
+						p.advance();
+					}
+				}
+				p.advance();
+			}
+		}
+		names.push(nt.text);
+		name_locs.push(loc_copy(nt.loc));
+		if !p.accept(Comma) {
+			break;
+		}
+	}
+	p.expect(RParen, "");
+	if p.at(Pipe) {
+		p.subset_error(p.tok().loc, "guards", "0.5.0");
+	}
+	let body = parse_fn_body(p);
+	var params: [Param] = [];
+	match p.sigs[t.text] {
+		some sig => {
+			if sig.used {
+				p.subset_error(t.loc, "multiple clauses for one function", "0.5.0");
+				return;
+			}
+			sig.used = true;
+			if sig.types.len() != names.len() {
+				var plural = "s";
+				if sig.types.len() == 1 {
+					plural = "";
+				}
+				p.d.error(t.loc, "E0206", "`${t.text}` takes ${sig.types.len()} parameter${plural} by its signature but the definition names ${names.len()}");
+			}
+			var i = 0;
+			while i < names.len() && i < sig.types.len() {
+				params.push(Param { name = names[i].dup(), texpr = te_copy(sig.types[i]), loc = loc_copy(name_locs[i]),
+					ty = -1, ownp = false, sym = -1 });
+				i += 1;
+			}
+			var ret: ?TypeExpr = none;
+			match sig.ret {
+				some r => {
+					ret = some te_copy(r);
+				}
+				none => {}
+			}
+			m.items.push(mk_item(IFn { params = params, ret = ret, fallible = sig.fallible, body = body, from_sig = true },
+				loc_copy(t.loc), t.text));
+		}
+		none => {
+			p.d.error(t.loc, "E0206", "`${t.text}(...)` defines a function with no `${t.text} :: ...` signature before it");
+			m.items.push(mk_item(IFn { params = params, ret = none, fallible = false, body = body, from_sig = true },
+				loc_copy(t.loc), t.text));
+		}
+	}
+}
+
+fn parse_fields(p: Parser) -> own [Field] {
+	var fields: [Field] = [];
+	p.expect(LBrace, "to open the field list");
+	while !p.at(RBrace) && !p.at(TEof) {
+		let t = p.tok();
+		if t.kind == At {
+			p.subset_error(t.loc, "field attributes (@prop, @signal)", "0.6.0");
+			p.advance();
+			if p.at(TIdent) {
+				p.advance();
+			}
+			continue;
+		}
+		let l = loc_copy(t.loc);
+		let name = p.expect_ident("a field name");
+		if name.len() == 0 {
+			p.advance();
+			continue;
+		}
+		p.expect(Colon, "after the field name");
+		let te = parse_type(p);
+		fields.push(Field { name = name, texpr = te, loc = l, ty = -1, ownp = false });
+		if !p.accept(Comma) && !p.accept(Semi) {
+			break;
+		}
+	}
+	p.expect(RBrace, "to close the field list");
+	return fields;
+}
+
+fn parse_sum(p: Parser) -> own Item {
+	p.advance();
+	let l = p.here();
+	let name = p.expect_ident("a type name");
+	var variants: [Variant] = [];
+	if p.at(Lt) {
+		p.subset_error(p.tok().loc, "generic type parameters", "0.5.0");
+	}
+	p.expect(Assign, "after the type name");
+	p.accept(Pipe);
+	while true {
+		let vt = p.tok();
+		let vl = loc_copy(vt.loc);
+		let vname = p.expect_ident("a variant name");
+		if vname.len() == 0 {
+			break;
+		}
+		if !starts_upper(vname) {
+			p.d.error(vt.loc, "E0201", "variant names start with an upper-case letter: `${vname}`");
+		}
+		var fields: [Field] = [];
+		if p.at(LBrace) {
+			fields = parse_fields(p);
+		}
+		variants.push(Variant { name = vname, fields = fields, loc = vl });
+		if !p.accept(Pipe) {
+			break;
+		}
+	}
+	p.accept(Semi);
+	var is_enum = true;
+	for v in variants {
+		if v.fields.len() > 0 {
+			is_enum = false;
+		}
+	}
+	return mk_item(ISum { variants = variants, is_enum = is_enum }, l, name);
+}
+
+fn parse_extern(p: Parser) -> own Item {
+	let t = p.advance();
+	if p.at_ident("include") {
+		p.advance();
+		let s = p.tok();
+		var header = "glib.h".dup();
+		if p.expect(TString, "naming the C header") {
+			header = s.text.dup();
+		}
+		p.accept(Semi);
+		return mk_item(IInclude { header = header }, loc_copy(t.loc), "");
+	}
+	if p.at(KwType) {
+		p.advance();
+		let l = p.here();
+		let name = p.expect_ident("a type name");
+		p.expect(Assign, "before the C type name");
+		let s = p.tok();
+		var cname = "void".dup();
+		if p.expect(TString, "naming the C type") {
+			cname = s.text.dup();
+		}
+		var free_fn: ?str = none;
+		if p.at_ident("free") {
+			p.advance();
+			let f = p.tok();
+			if p.expect(TString, "naming the C free function") {
+				free_fn = some f.text.dup();
+			}
+		}
+		p.accept(Semi);
+		return mk_item(IExternType { cname = cname, free_fn = free_fn }, l, name);
+	}
+	p.expect(KwFn, "or `type` after extern");
+	let l = p.here();
+	let name = p.expect_ident("a function name");
+	let params = parse_params(p);
+	var ret: ?TypeExpr = none;
+	if p.accept(Arrow) {
+		ret = some parse_type(p);
+	}
+	let fallible = parse_fallible(p);
+	var cname = name.dup();
+	if p.accept(Assign) {
+		let s = p.tok();
+		if p.expect(TString, "naming the C function") {
+			cname = s.text.dup();
+		}
+	}
+	p.accept(Semi);
+	return mk_item(IExternFn { params = params, ret = ret, fallible = fallible, cname = cname }, l, name);
+}
+
+fn parse_const(p: Parser) -> own Item {
+	let t = p.advance();
+	if t.kind == KwVar {
+		p.d.error(t.loc, "E0201", "top-level bindings are constants: use `let`, not `var`");
+	}
+	let l = p.here();
+	let name = p.expect_ident("a constant name");
+	var texpr: ?TypeExpr = none;
+	if p.accept(Colon) {
+		texpr = some parse_type(p);
+	}
+	p.expect(Assign, "after the constant name");
+	let value = parse_expr(p);
+	p.expect(Semi, "after the constant");
+	return mk_item(IConst { texpr = texpr, value = value }, l, name);
+}
+
+/*
+ * parse_module :: borrow Diag -> borrow {str: TokKind} -> i64 -> own Module
+ * Tokenize and parse source `src`; errors go to `d`.
+ */
+fn parse_module(d: Diag, kw: {str: TokKind}, src: i64) -> own Module {
+	let n = d.sources[src].bytes.len();
+	var p = Parser { d = d, kw = kw, src = src, toks = lex_range(d, kw, src, 0, n, 1, 1), pos = 0,
+		no_struct = false, err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false };
+	var m = Module { name = none, prefix = none, type_prefix = "", src = src, imports = [], items = [],
+		names = {}, loc = p.here(), is_prelude = false };
+	if p.at(KwModule) {
+		p.advance();
+		m.loc = p.here();
+		m.name = some parser_path(p);
+		if p.at_ident("prefix") {
+			p.advance();
+			let s = p.tok();
+			if p.expect(TString, "naming the C prefix") {
+				m.prefix = some s.text.dup();
+			}
+		}
+		p.expect(Semi, "after the module declaration");
+	}
+	while !p.at(TEof) {
+		let before = p.pos;
+		let t = p.tok();
+		match t.kind {
+			KwImport => {
+				p.advance();
+				let il = p.here();
+				let path = parser_path(p);
+				if p.at(Comma) || p.at_ident("from") {
+					p.subset_error(il, "GIR imports (`import X from gir`)", "0.3.0");
+					while !p.at(Semi) && !p.at(TEof) {
+						p.advance();
+					}
+					p.accept(Semi);
+				} else {
+					var alias: ?str = none;
+					if p.accept(KwAs) {
+						alias = some p.expect_ident("an import alias");
+					}
+					p.expect(Semi, "after the import");
+					/* a malformed path was already reported; do not try to load it */
+					if path.len() > 0 {
+						m.imports.push(Import { path = path, alias = alias, loc = il, mod_id = -1 });
+					}
+				}
+			}
+			KwFn => m.items.push(parse_fn(p)),
+			KwPure => {
+				p.subset_error(t.loc, "`pure fn`", "0.5.0");
+				p.advance();
+			}
+			KwAsync => {
+				p.subset_error(t.loc, "`async fn`", "0.7.0");
+				p.advance();
+			}
+			KwType => m.items.push(parse_sum(p)),
+			KwStruct => {
+				p.advance();
+				let l = p.here();
+				let name = p.expect_ident("a struct name");
+				let fields = parse_fields(p);
+				p.accept(Semi);
+				m.items.push(mk_item(IStruct { fields = fields }, l, name));
+			}
+			KwExtern => m.items.push(parse_extern(p)),
+			KwLet => m.items.push(parse_const(p)),
+			KwVar => m.items.push(parse_const(p)),
+			KwIface => {
+				p.subset_error(t.loc, "interfaces (`iface` / `impl`)", "0.6.0");
+				p.advance();
+				p.sync_item();
+			}
+			KwImpl => {
+				p.subset_error(t.loc, "interfaces (`iface` / `impl`)", "0.6.0");
+				p.advance();
+				p.sync_item();
+			}
+			At => {
+				p.subset_error(t.loc, "attributes (`@gtype`, `@specialize`)", "0.6.0");
+				p.advance();
+			}
+			TIdent => {
+				let nk = p.tok_at(1).kind;
+				if t.text == "test" && nk == TString {
+					p.subset_error(t.loc, "`test` blocks", "0.8.0");
+					p.advance();
+					p.advance();
+					if p.at(LBrace) {
+						parse_block(p);
+					}
+				} else if nk == ColonColon {
+					parse_signature(p);
+				} else if nk == LParen {
+					parse_definition(p, m);
+				} else {
+					p.d.error(t.loc, "E0201", "expected an item (fn, type, struct, extern, let, import), found ${describe(t)}");
+					p.advance();
+					p.sync_item();
+				}
+			}
+			_ => {
+				p.d.error(t.loc, "E0201", "expected an item (fn, type, struct, extern, let, import), found ${describe(t)}");
+				p.advance();
+				p.sync_item();
+			}
+		}
+		if p.pos == before {
+			p.advance();
+		}
+	}
+	/* every :: signature needs a definition */
+	for name in p.sig_order {
+		match p.sigs[name] {
+			some sig => {
+				if !sig.used {
+					p.d.error(sig.loc, "E0205", "signature `${name} :: ...` has no definition");
+				}
+			}
+			none => {}
+		}
+	}
+	return m;
+}

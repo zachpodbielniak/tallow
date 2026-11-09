@@ -1,0 +1,2336 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallowc.emit - render a checked program as gnu89 C.
+ *
+ * The lowering follows docs/reference/lowering.org (the contract) and
+ * stage0/tlw0-emit.c:
+ *  - every Tallow block is a C block; `let` declarations are hoisted to
+ *    its top and assigned in place; owning locals use g_autofree /
+ *    g_autoptr so scope exit frees them; moves are g_steal_pointer();
+ *  - an expression may need statements first ("pre"); temporaries live
+ *    in a block wrapping just their statement, so owned temporaries are
+ *    freed when the statement ends;
+ *  - match lowers to an if / else-if chain.
+ * Lines are written unindented; reindent() fixes indentation at the end.
+ */
+module tallowc.emit prefix "tc_emit";
+
+import tallowc.util;
+import tallowc.diag;
+import tallowc.ast;
+import tallowc.types;
+
+type Want = WBorrow | WOwn | WAny;
+
+struct CVal {
+	code: own str,
+	owner: bool,
+}
+
+struct Em {
+	c: borrow Compiler,
+	fn_id: i64,
+	tmp: i64,
+	pres: own [Buf],
+	decls: own [Buf],
+	block_decls: own [Buf],
+	uses_err: bool,
+	inline_fns: own Buf,
+	inline_count: i64,
+}
+
+fn cv(code: own str, owner: bool) -> own CVal {
+	return CVal { code = code, owner = owner };
+}
+
+fn em_pre(em: Em) -> Buf {
+	return em.pres.last();
+}
+
+fn em_decls(em: Em) -> Buf {
+	return em.decls.last();
+}
+
+fn new_tmp(em: Em, stem: str) -> own str {
+	let n = "tlw_${stem}${em.tmp}";
+	em.tmp += 1;
+	return n;
+}
+
+/* C member name: never a C keyword */
+fn member(em: Em, s: str) -> own str {
+	if is_c_reserved(em.c.reserved, s) {
+		return "${s}_";
+	}
+	return s.dup();
+}
+
+fn c_string(s: str) -> own str {
+	return "\"${s.c_escape()}\"";
+}
+
+/* ---- types ---- */
+
+fn scalar_ctype(k: TKind) -> str {
+	return match k {
+		KBool => "gboolean", KI8 => "gint8", KI16 => "gint16", KI32 => "gint32", KI64 => "gint64",
+		KU8 => "guint8", KU16 => "guint16", KU32 => "guint32", KU64 => "guint64", KInt => "gint",
+		KF32 => "gfloat", KF64 => "gdouble", _ => "void",
+	};
+}
+
+fn opt_stem(k: TKind) -> str {
+	return match k {
+		KBool => "Bool", KI8 => "I8", KI16 => "I16", KI32 => "I32", KI64 => "I64", KU8 => "U8",
+		KU16 => "U16", KU32 => "U32", KU64 => "U64", KInt => "Int", KF32 => "F32", KF64 => "F64",
+		_ => "?",
+	};
+}
+
+fn opt_lower(k: TKind) -> own str {
+	return opt_stem(k).lower();
+}
+
+/* the C type of a value; `ownp` matters for str (gchar * vs const gchar *) */
+fn ctype(em: Em, t: i64, ownp: bool) -> own str {
+	let c = em.c;
+	let x = c.types[t];
+	if x.nullable && !is_pointer(c, t) {
+		if x.kind == KEnum {
+			return "${item_of(c, x.item).c_name}Opt";
+		}
+		return "TlwOpt${opt_stem(x.kind)}";
+	}
+	return match x.kind {
+		KUnit => "void".dup(),
+		KNever => "void".dup(),
+		KError => "void".dup(),
+		KStr => match ownp { true => "gchar *".dup(), false => "const gchar *".dup() },
+		KArray => match is_pointer(c, x.elem) { true => "GPtrArray *".dup(), false => "GArray *".dup() },
+		KMap => "GHashTable *".dup(),
+		KStruct => "${item_of(c, x.item).c_name} *",
+		KSum => "${item_of(c, x.item).c_name} *",
+		KEnum => item_of(c, x.item).c_name.dup(),
+		KExtern => "${item_of(c, x.item).c_name} *",
+		KGError => "GError *".dup(),
+		_ => scalar_ctype(x.kind).dup(),
+	};
+}
+
+/* a declarator: the pointer star attaches to the name */
+fn cdecl_var(em: Em, t: i64, ownp: bool, name: str) -> own str {
+	let ct = ctype(em, t, ownp);
+	if ct.ends_with("*") {
+		return "${ct}${name}";
+	}
+	return "${ct} ${name}";
+}
+
+/* the function releasing an owned value of type t ("" when none) */
+fn free_fn(em: Em, t: i64) -> own str {
+	let c = em.c;
+	let x = c.types[t];
+	return match x.kind {
+		KStr => "g_free".dup(),
+		KArray => match is_pointer(c, x.elem) { true => "g_ptr_array_unref".dup(), false => "g_array_unref".dup() },
+		KMap => "g_hash_table_unref".dup(),
+		KStruct => "${item_of(c, x.item).c_snake}_free",
+		KSum => "${item_of(c, x.item).c_snake}_free",
+		KExtern => item_free_fn(item_of(c, x.item)).dup(),
+		KGError => "g_error_free".dup(),
+		_ => "".dup(),
+	};
+}
+
+fn zero_of(em: Em, t: i64) -> own str {
+	let c = em.c;
+	let x = c.types[t];
+	if is_pointer(c, t) {
+		return "NULL".dup();
+	}
+	if x.nullable {
+		if x.kind == KEnum {
+			return "${item_of(c, x.item).c_snake}_opt_none()";
+		}
+		return "tlw_opt_${opt_lower(x.kind)}_none()";
+	}
+	if x.kind == KEnum {
+		return "(${item_of(c, x.item).c_name})0";
+	}
+	if is_float(c, t) {
+		return "0.0".dup();
+	}
+	return "0".dup();
+}
+
+/* a full declaration; owning pointers get automatic cleanup */
+fn decl_line(em: Em, t: i64, ownp: bool, name: str) -> own str {
+	let c = em.c;
+	let x = c.types[t];
+	if ownp && is_pointer(c, t) {
+		match x.kind {
+			KStr => return "g_autofree gchar *${name} = NULL;",
+			KArray => {
+				if is_pointer(c, x.elem) {
+					return "g_autoptr(GPtrArray) ${name} = NULL;";
+				}
+				return "g_autoptr(GArray) ${name} = NULL;";
+			}
+			KMap => return "g_autoptr(GHashTable) ${name} = NULL;",
+			KStruct => return "g_autoptr(${item_of(c, x.item).c_name}) ${name} = NULL;",
+			KSum => return "g_autoptr(${item_of(c, x.item).c_name}) ${name} = NULL;",
+			KGError => return "g_autoptr(GError) ${name} = NULL;",
+			KExtern => {
+				let it = item_of(c, x.item);
+				if item_free_fn(it).len() > 0 {
+					return "${it.c_name} *${name} __attribute__((cleanup(tlw_cleanup_${it.name}))) = NULL;";
+				}
+			}
+			_ => {}
+		}
+	}
+	return "${cdecl_var(em, t, ownp, name)} = ${zero_of(em, t)};";
+}
+
+/* GDestroyNotify for owned elements of a container */
+fn elem_free(em: Em, elem: i64, ownp: bool) -> own str {
+	if !is_pointer(em.c, elem) {
+		return "g_free".dup();
+	}
+	if !ownp {
+		return "NULL".dup();
+	}
+	let f = free_fn(em, elem);
+	if f.len() == 0 {
+		return "NULL".dup();
+	}
+	if f == "g_free" {
+		return f;
+	}
+	return "(GDestroyNotify)${f}";
+}
+
+fn opt_some(em: Em, inner: i64, v: str) -> own str {
+	let x = em.c.types[inner];
+	if x.kind == KEnum {
+		return "${item_of(em.c, x.item).c_snake}_opt_some(${v})";
+	}
+	return "tlw_opt_${opt_lower(x.kind)}_some(${v})";
+}
+
+fn opt_none(em: Em, inner: i64) -> own str {
+	let x = em.c.types[inner];
+	if x.kind == KEnum {
+		return "${item_of(em.c, x.item).c_snake}_opt_none()";
+	}
+	return "tlw_opt_${opt_lower(x.kind)}_none()";
+}
+
+/* declare a statement-scoped temporary and return its name */
+fn stmt_tmp(em: Em, t: i64, ownp: bool, stem: str) -> own str {
+	let n = new_tmp(em, stem);
+	em.decls().push("${decl_line(em, t, ownp, n)}\n");
+	return n;
+}
+
+fn stmt_tmp_raw(em: Em, ct: str, init: str, stem: str) -> own str {
+	let n = new_tmp(em, stem);
+	var sp = " ";
+	if ct.ends_with("*") {
+		sp = "";
+	}
+	em.decls().push("${ct}${sp}${n} = ${init};\n");
+	return n;
+}
+
+/* side-effect free and cheap to repeat: names and field reads */
+fn is_pure(c: Compiler, e: Expr) -> bool {
+	return match e.k {
+		EIdent { .. } => true,
+		EField { obj, .. } => obj.ty >= 0 && !is_error(c, obj.ty) && is_pure(c, obj),
+		_ => false,
+	};
+}
+
+/* evaluate e once into a borrowing temporary unless it is pure */
+fn emit_once(em: Em, e: Expr) -> own str {
+	let code = emit_val(em, e, WBorrow);
+	if is_pure(em.c, e) && !e.is_ctor {
+		return code;
+	}
+	let t = stmt_tmp(em, e.ty, false, "v");
+	em.pre().push("${t} = ${code};\n");
+	return t;
+}
+
+/* ---- literals ---- */
+
+fn int_literal(em: Em, e: Expr, ival: i64, uval: u64, uns: bool) -> own str {
+	if em.c.types[e.ty].kind == KU64 || uns {
+		return "G_GUINT64_CONSTANT(${uval})";
+	}
+	if ival == 0 - 9223372036854775807 - 1 {
+		return "G_MININT64".dup();
+	}
+	if ival > 2147483647 || ival < 0 - 2147483648 {
+		if ival < 0 {
+			return "(-G_GINT64_CONSTANT(${0 - ival}))";
+		}
+		return "G_GINT64_CONSTANT(${ival})";
+	}
+	if ival < 0 {
+		return "(${ival})";
+	}
+	return "${ival}";
+}
+
+fn float_text(v: f64) -> own str {
+	let s = str_from_f64(v);
+	if v < 0.0 {
+		return "(${s})";
+	}
+	return s;
+}
+
+fn char_literal(v: i64) -> own str {
+	if v >= 32 && v < 127 && v != 39 && v != 92 {
+		return "'${str_from_byte(v as u8)}'";
+	}
+	return match v {
+		10 => "'\\n'".dup(),
+		9 => "'\\t'".dup(),
+		13 => "'\\r'".dup(),
+		0 => "'\\0'".dup(),
+		39 => "'\\''".dup(),
+		92 => "'\\\\'".dup(),
+		_ => "((guint8)${v})",
+	};
+}
+
+/*
+ * format_piece: the printf conversion and argument for one interpolated
+ * value, honouring a spec such as `>8`, `<10`, `08`, `.2f`, `x`. Appends
+ * to the format text `f` and the argument list `args`.
+ */
+fn format_piece(em: Em, e: Expr, spec_opt: ?str, f: Buf, args: Buf) {
+	let c = em.c;
+	let t = e.ty;
+	let k = c.types[t].kind;
+	let spec = spec_opt ?? "";
+	let sb = spec.bytes();
+	var i = 0;
+	var flags = buf_new();
+	flags.push("%");
+	if sb.len() > 0 && sb[0] == '<' {
+		flags.push("-");
+		i = 1;
+	} else if sb.len() > 0 && sb[0] == '>' {
+		i = 1;
+	}
+	while i < sb.len() && (is_digit(sb[i]) || sb[i] == '.') {
+		flags.push_byte(sb[i]);
+		i += 1;
+	}
+	var conv: u8 = 0;
+	if i < sb.len() {
+		conv = sb[i];
+	}
+	let fl = flags.str();
+	let code = emit_val(em, e, WBorrow);
+	if k == KStr {
+		f.push("${fl}s");
+		args.push(", ${code}");
+	} else if k == KBool {
+		f.push("${fl}s");
+		args.push(", tlw_bool_str(${code})");
+	} else if is_float(c, t) {
+		var cc: u8 = 'g';
+		if conv == 'e' || conv == 'f' || conv == 'g' {
+			cc = conv;
+		}
+		f.push("${fl}${str_from_byte(cc)}");
+		args.push(", (gdouble)(${code})");
+	} else if k == KI64 || k == KU64 {
+		let hex = conv == 'x' || conv == 'X' || conv == 'o';
+		let uns = k == KU64 || hex;
+		var macro = buf_new();
+		if hex {
+			macro.push("G_GINT64_MODIFIER \"${str_from_byte(conv)}");
+		} else if uns {
+			macro.push("G_GUINT64_FORMAT \"");
+		} else {
+			macro.push("G_GINT64_FORMAT \"");
+		}
+		f.push("${fl}\" ${macro.str()}");
+		var ct = "gint64";
+		if uns {
+			ct = "guint64";
+		}
+		args.push(", (${ct})(${code})");
+	} else {
+		var uns = k == KU8 || k == KU16 || k == KU32;
+		var cc: u8 = 'd';
+		if uns {
+			cc = 'u';
+		}
+		if conv == 'x' || conv == 'X' || conv == 'o' {
+			cc = conv;
+			uns = true;
+		}
+		f.push("${fl}${str_from_byte(cc)}");
+		var ct = "gint";
+		if uns {
+			ct = "guint";
+		}
+		args.push(", (${ct})(${code})");
+	}
+}
+
+fn emit_string(em: Em, parts: [StrPart]) -> own CVal {
+	var interp = false;
+	for part in parts {
+		if part.expr != none {
+			interp = true;
+		}
+	}
+	if !interp {
+		var all = buf_new();
+		for part in parts {
+			all.push(part.text ?? "");
+		}
+		return cv(c_string(all.str()), false);
+	}
+	var f = buf_new();
+	var args = buf_new();
+	f.push("\"");
+	for part in parts {
+		match part.expr {
+			some pe => format_piece(em, pe, part.spec, f, args),
+			none => {
+				let esc = (part.text ?? "").c_escape();
+				f.push(esc.replace("%", "%%"));
+			}
+		}
+	}
+	f.push("\"");
+	let cleaned = f.str().replace(" \"\"", "");
+	return cv("g_strdup_printf(${cleaned}${args.str()})", false);
+}
+
+/* ---- calls ---- */
+
+fn want_for(ownp: bool) -> Want {
+	if ownp {
+		return WOwn;
+	}
+	return WBorrow;
+}
+
+/* the argument list of a call; the receiver (method calls) first */
+fn call_args(em: Em, e: Expr, callee: Expr, args: [Expr]) -> own str {
+	let c = em.c;
+	let params = item_params(c, item_of(c, e.item));
+	var s = buf_new();
+	var off = 0;
+	if e.is_method {
+		match callee.k {
+			EField { obj, .. } => s.push(emit_val(em, obj, want_for(params[0].ownp))),
+			_ => {}
+		}
+		off = 1;
+	}
+	for i, a in args {
+		if s.len() > 0 {
+			s.push(", ");
+		}
+		s.push(emit_val(em, a, want_for(params[i + off].ownp)));
+	}
+	return s.take();
+}
+
+/* the value a failing fallible function returns */
+fn fail_value(em: Em) -> str {
+	if em.fn_id < 0 {
+		return "";
+	}
+	if is_pointer(em.c, item_of(em.c, em.fn_id).ret_ty) {
+		return "NULL";
+	}
+	return "FALSE";
+}
+
+/* call a `! GError` function with &tlw_err; the result goes to a temporary */
+fn emit_fallible_call(em: Em, call: Expr) -> own CVal {
+	let c = em.c;
+	let f = item_of(c, call.item);
+	em.uses_err = true;
+	var args = "".dup();
+	match call.k {
+		ECall { callee, args = a } => {
+			args = call_args(em, call, callee, a);
+		}
+		_ => {}
+	}
+	var sep = "";
+	if args.len() > 0 {
+		sep = ", ";
+	}
+	let rk = c.types[f.ret_ty].kind;
+	if rk == KUnit {
+		em.pre().push("${f.c_name}(${args}${sep}&tlw_err);\n");
+		return cv("".dup(), false);
+	}
+	if is_pointer(c, f.ret_ty) {
+		let t = stmt_tmp(em, f.ret_ty, f.ret_own, "r");
+		em.pre().push("${t} = ${f.c_name}(${args}${sep}&tlw_err);\n");
+		return cv(t, f.ret_own);
+	}
+	let t = stmt_tmp(em, f.ret_ty, false, "r");
+	em.pre().push("${f.c_name}(${args}${sep}&${t}, &tlw_err);\n");
+	return cv(t, false);
+}
+
+fn emit_builtin(em: Em, e: Expr, callee: Expr, args: [Expr]) -> own CVal {
+	let c = em.c;
+	if e.builtin == BPanic {
+		em.pre().push("tlw_panic(${emit_val(em, args[0], WBorrow)});\n");
+		return cv("".dup(), false);
+	}
+	if e.builtin == BExit {
+		em.pre().push("tlw_exit(${emit_val(em, args[0], WBorrow)});\n");
+		return cv("".dup(), false);
+	}
+	if e.builtin == BAssert {
+		let a = args[0];
+		let path = c.d.sources[a.loc.src].path;
+		let msg = c_string("assertion failed at ${path}:${a.loc.line}");
+		em.pre().push("if (!(${emit_val(em, a, WBorrow)}))\ntlw_panic(${msg});\n");
+		return cv("".dup(), false);
+	}
+	if e.builtin == BFail {
+		let a = args[0];
+		if c.types[a.ty].kind == KGError {
+			em.pre().push("g_propagate_error(error, ${emit_val(em, a, WOwn)});\nreturn ${fail_value(em)};\n");
+		} else {
+			em.pre().push("g_set_error_literal(error, TLW_ERROR, TLW_ERROR_FAILED, ${emit_val(em, a, WBorrow)});\nreturn ${fail_value(em)};\n");
+		}
+		return cv("".dup(), false);
+	}
+	/* methods: the receiver is the callee's object */
+	match callee.k {
+		EField { obj, .. } => return emit_builtin_method(em, e, obj, args),
+		_ => return cv("0".dup(), false),
+	}
+}
+
+fn emit_builtin_method(em: Em, e: Expr, recv: Expr, args: [Expr]) -> own CVal {
+	let c = em.c;
+	let rt = recv.ty;
+	let x = c.types[rt];
+	let b = e.builtin;
+	if b == BDup {
+		return cv("g_strdup(${emit_val(em, recv, WBorrow)})", false);
+	}
+	if b == BOptUnwrap {
+		if is_pointer(c, rt) {
+			if recv.mode == MOwned {
+				return cv("((${ctype(em, e.ty, true)})tlw_unwrap(${emit_val(em, recv, WOwn)}))", false);
+			}
+			return cv("((${ctype(em, e.ty, false)})tlw_unwrap(${emit_val(em, recv, WBorrow)}))", false);
+		}
+		let a0 = emit_once(em, recv);
+		return cv("(${a0}.has ? ${a0}.val : (tlw_panic(\"unwrap of none\"), ${a0}.val))", false);
+	}
+	if b == BOptIsSome || b == BOptIsNone {
+		let a0 = emit_val(em, recv, WBorrow);
+		var op = "!=";
+		var neg = "";
+		if b == BOptIsNone {
+			op = "==";
+			neg = "!";
+		}
+		if is_pointer(c, rt) {
+			return cv("(${a0} ${op} NULL)", false);
+		}
+		return cv("(${neg}(${a0}).has)", false);
+	}
+	if b == BArrayLen {
+		return cv("((gint64)(${emit_val(em, recv, WBorrow)})->len)", false);
+	}
+	if b == BArrayIsEmpty {
+		return cv("((${emit_val(em, recv, WBorrow)})->len == 0)", false);
+	}
+	if b == BArrayPush {
+		let a0 = emit_once(em, recv);
+		let v = args[0];
+		if is_pointer(c, x.elem) {
+			return cv("g_ptr_array_add(${a0}, ${emit_val(em, v, want_for(x.elem_own))})", false);
+		}
+		let t = stmt_tmp(em, x.elem, false, "e");
+		em.pre().push("${t} = ${emit_val(em, v, WBorrow)};\n");
+		return cv("g_array_append_vals(${a0}, &${t}, 1)", false);
+	}
+	if b == BArrayPop {
+		let a0 = emit_once(em, recv);
+		if is_pointer(c, x.elem) {
+			return cv("((${ctype(em, x.elem, x.elem_own)})tlw_ptr_array_pop(${a0}))", false);
+		}
+		let t = stmt_tmp(em, x.elem, false, "e");
+		em.pre().push("${t} = g_array_index(${a0}, ${ctype(em, x.elem, false)}, tlw_array_pop_check(${a0}->len));\ng_array_set_size(${a0}, ${a0}->len - 1);\n");
+		return cv(t, false);
+	}
+	if b == BArrayLast {
+		let a0 = emit_once(em, recv);
+		if is_pointer(c, x.elem) {
+			return cv("((${ctype(em, x.elem, false)})tlw_ptr_array_last(${a0}))", false);
+		}
+		return cv("g_array_index(${a0}, ${ctype(em, x.elem, false)}, tlw_array_pop_check(${a0}->len))", false);
+	}
+	if b == BArrayInsert {
+		let a0 = emit_once(em, recv);
+		return cv("tlw_ptr_array_insert(${a0}, ${emit_val(em, args[0], WBorrow)}, ${emit_val(em, args[1], want_for(x.elem_own))})", false);
+	}
+	if b == BArrayRemove {
+		let a0 = emit_once(em, recv);
+		if is_pointer(c, x.elem) {
+			return cv("tlw_ptr_array_remove(${a0}, ${emit_val(em, args[0], WBorrow)})", false);
+		}
+		return cv("g_array_remove_index(${a0}, tlw_index(${emit_val(em, args[0], WBorrow)}, ${a0}->len))", false);
+	}
+	if b == BArrayClear {
+		let a0 = emit_val(em, recv, WBorrow);
+		if is_pointer(c, x.elem) {
+			return cv("g_ptr_array_set_size(${a0}, 0)", false);
+		}
+		return cv("g_array_set_size(${a0}, 0)", false);
+	}
+	if b == BArraySort {
+		return cv("tlw_str_array_sort(${emit_val(em, recv, WBorrow)})", false);
+	}
+	if b == BArrayJoin {
+		return cv("tlw_str_join(${emit_val(em, recv, WBorrow)}, ${emit_val(em, args[0], WBorrow)})", false);
+	}
+	if b == BMapLen {
+		return cv("((gint64)g_hash_table_size(${emit_val(em, recv, WBorrow)}))", false);
+	}
+	if b == BMapHas {
+		return map_key_call(em, "g_hash_table_contains", recv, args[0]);
+	}
+	if b == BMapRemove {
+		return map_key_call(em, "(void)g_hash_table_remove", recv, args[0]);
+	}
+	if b == BMapKeys {
+		if c.types[x.key].kind == KI64 {
+			return cv("tlw_map_i64_keys_sorted(${emit_val(em, recv, WBorrow)})", false);
+		}
+		return cv("tlw_map_keys_sorted(${emit_val(em, recv, WBorrow)})", false);
+	}
+	return cv("0".dup(), false);
+}
+
+fn map_key_call(em: Em, f: str, recv: Expr, key: Expr) -> own CVal {
+	let a0 = emit_val(em, recv, WBorrow);
+	let k = emit_val(em, key, WBorrow);
+	if em.c.types[em.c.types[recv.ty].key].kind == KI64 {
+		let t = stmt_tmp_raw(em, "gint64", "0", "k");
+		em.pre().push("${t} = ${k};\n");
+		return cv("${f}(${a0}, &${t})", false);
+	}
+	return cv("${f}(${a0}, ${k})", false);
+}
+
+/* ---- match ---- */
+
+fn variant_tag(em: Em, item: i64, idx: i64) -> own str {
+	let it = item_of(em.c, item);
+	let v = variant_of(em.c, item, idx);
+	return "${it.c_upper}_${upper_ascii(snake_case(v.name))}";
+}
+
+fn field_ty(fields: [Field], name: str) -> i64 {
+	let i = find_field(fields, name);
+	if i < 0 {
+		return -1;
+	}
+	return fields[i].ty;
+}
+
+/* condition testing pattern p against C expression acc of type ty ("" = always) */
+fn pat_cond(em: Em, p: Pattern, acc: str, ty: i64) -> own str {
+	let c = em.c;
+	match p.k {
+		PInt { value } => return "(${acc} == ${value})",
+		PChar { value } => return "(${acc} == ${char_literal(value)})",
+		PStr { value } => return "tlw_str_eq(${acc}, ${c_string(value)})",
+		PBool { value } => {
+			if value {
+				return "(${acc})";
+			}
+			return "(!${acc})";
+		}
+		PNone => {
+			if is_pointer(c, ty) {
+				return "(${acc} == NULL)";
+			}
+			return "(!(${acc}).has)";
+		}
+		PSome { sub } => {
+			let it = strip_null(c, ty);
+			var inner = "".dup();
+			var subc = "".dup();
+			if is_pointer(c, ty) {
+				subc = pat_cond(em, sub, acc, it);
+				inner = "(${acc} != NULL)";
+			} else {
+				subc = pat_cond(em, sub, "(${acc}).val", it);
+				inner = "(${acc}).has";
+			}
+			if subc.len() > 0 {
+				return "(${inner} && ${subc})";
+			}
+			return inner;
+		}
+		PVariant { fields, .. } => {
+			let it = item_of(c, p.vitem);
+			let tag = variant_tag(em, p.vitem, p.vidx);
+			if item_is_enum(it) {
+				return "(${acc} == ${tag})";
+			}
+			let v = variant_of(c, p.vitem, p.vidx);
+			var b = buf_new();
+			b.push("(${acc})->tag == ${tag}");
+			let vs = member(em, snake_case(v.name));
+			for fp in fields {
+				let fty = field_ty(v.fields, fp.name);
+				match fp.pat {
+					some sub => {
+						if fty >= 0 {
+							let subc = pat_cond(em, sub, "(${acc})->u.${vs}.${member(em, fp.name)}", fty);
+							if subc.len() > 0 {
+								b.push(" && ${subc}");
+							}
+						}
+					}
+					none => {}
+				}
+			}
+			return "(${b.str()})";
+		}
+		_ => return "".dup(),
+	}
+}
+
+/* binding assignments ("x = acc") of p; declarations go to the statement */
+fn pat_binds(em: Em, p: Pattern, acc: str, ty: i64, out: [str]) {
+	let c = em.c;
+	match p.k {
+		PBind { .. } => {
+			if p.sym < 0 || !c.syms[p.sym].used {
+				return;
+			}
+			let s = c.syms[p.sym];
+			em.decls().push("${decl_line(em, s.ty, false, s.c_name)}\n");
+			out.push("${s.c_name} = ${acc}");
+		}
+		PSome { sub } => {
+			if is_pointer(c, ty) {
+				pat_binds(em, sub, acc, strip_null(c, ty), out);
+			} else {
+				pat_binds(em, sub, "(${acc}).val", strip_null(c, ty), out);
+			}
+		}
+		PVariant { fields, .. } => {
+			if p.vitem < 0 || item_is_enum(item_of(c, p.vitem)) {
+				return;
+			}
+			let v = variant_of(c, p.vitem, p.vidx);
+			let vs = member(em, snake_case(v.name));
+			for fp in fields {
+				let fty = field_ty(v.fields, fp.name);
+				match fp.pat {
+					some sub => {
+						if fty >= 0 {
+							pat_binds(em, sub, "(${acc})->u.${vs}.${member(em, fp.name)}", fty, out);
+						}
+					}
+					none => {}
+				}
+			}
+		}
+		_ => {}
+	}
+}
+
+fn pat_total(p: Pattern) -> bool {
+	return match p.k {
+		PWild => true,
+		PBind { .. } => true,
+		PNone => true,
+		PBool { .. } => true,
+		PSome { sub } => sub.k is PWild || sub.k is PBind,
+		POk { sub } => sub.k is PWild || sub.k is PBind,
+		PErr { sub } => sub.k is PWild || sub.k is PBind,
+		PVariant { fields, .. } => fields_total(fields),
+		_ => false,
+	};
+}
+
+fn fields_total(fields: [FieldPat]) -> bool {
+	for fp in fields {
+		match fp.pat {
+			some sub => {
+				if !(sub.k is PWild || sub.k is PBind) {
+					return false;
+				}
+			}
+			none => {}
+		}
+	}
+	return true;
+}
+
+/* the body of one arm as C statements; with a target the value is stored */
+fn emit_arm_body(em: Em, body: Expr, target: str, want: Want, pdecls: str, pstmts: str) -> own str {
+	let c = em.c;
+	match body.k {
+		EBlock { block, value } => {
+			var tg = target;
+			if body.ty >= 0 && c.types[body.ty].kind == KNever {
+				tg = "";
+			}
+			return emit_block(em, block, "${pdecls}${pstmts}", value, tg, want);
+		}
+		_ => {}
+	}
+	/* expression arm: its own statement context */
+	em.pres.push(buf_new());
+	em.decls.push(buf_new());
+	var core = buf_new();
+	let bk = c.types[body.ty].kind;
+	if target.len() > 0 && bk != KNever && bk != KUnit {
+		core.push("${target} = ${emit_val(em, body, want)};\n");
+	} else {
+		let v = emit_raw(em, body);
+		if v.code.len() > 0 && !v.owner {
+			let ff = free_fn(em, body.ty);
+			if body.mode == MOwned && is_pointer(c, body.ty) && ff.len() > 0 {
+				core.push("${ff}(${v.code});\n");
+			} else if bk == KUnit || body.k is ECall {
+				core.push("${v.code};\n");
+			} else {
+				core.push("(void)(${v.code});\n");
+			}
+		}
+	}
+	let pre = em.pres.pop();
+	let decls = em.decls.pop();
+	return "{\n${pdecls}${decls.str()}${pstmts}${pre.str()}${core.str()}}\n";
+}
+
+/* lower a match to an if/else-if chain appended to the current pre */
+fn emit_match(em: Em, scrut: Expr, arms: [Arm], target: str, want: Want) {
+	let c = em.c;
+	let sty = scrut.ty;
+	var result = false;
+	for arm in arms {
+		if arm.pat.k is POk || arm.pat.k is PErr {
+			result = true;
+		}
+	}
+	var scode = "".dup();
+	if result {
+		let call = emit_fallible_call(em, scrut);
+		scode = call.code.dup();
+	} else {
+		scode = emit_once(em, scrut);
+	}
+	var first = true;
+	var closed = false;
+	for i, arm in arms {
+		let last = i + 1 == arms.len();
+		var binds: [str] = [];
+		var prologue = buf_new();
+		var pdecl = buf_new();
+		var cond = "".dup();
+		if result {
+			let p = arm.pat;
+			match p.k {
+				POk { sub } => {
+					cond = "(tlw_err == NULL)".dup();
+					if sub.k is PBind && sub.sym >= 0 && c.syms[sub.sym].used && c.types[scrut.ty].kind != KUnit {
+						let s = c.syms[sub.sym];
+						pdecl.push("${decl_line(em, s.ty, s.ownp, s.c_name)}\n");
+						if s.ownp {
+							prologue.push("${s.c_name} = g_steal_pointer(&${scode});\n");
+						} else {
+							prologue.push("${s.c_name} = ${scode};\n");
+						}
+					}
+				}
+				PErr { sub } => {
+					cond = "(tlw_err != NULL)".dup();
+					if sub.k is PBind && sub.sym >= 0 && c.syms[sub.sym].used {
+						pdecl.push("g_autoptr(GError) ${c.syms[sub.sym].c_name} = g_steal_pointer(&tlw_err);\n");
+					} else {
+						prologue.push("g_clear_error(&tlw_err);\n");
+					}
+				}
+				_ => prologue.push("g_clear_error(&tlw_err);\n"),
+			}
+		} else {
+			cond = pat_cond(em, arm.pat, scode, sty);
+			pat_binds(em, arm.pat, scode, sty, binds);
+			match arm.guard {
+				some g => {
+					var b = buf_new();
+					b.push(cond);
+					for bd in binds {
+						if b.len() > 0 {
+							b.push(" && ");
+						}
+						b.push("((void)(${bd}), TRUE)");
+					}
+					if b.len() > 0 {
+						b.push(" && ");
+					}
+					b.push("(${emit_val(em, g, WBorrow)})");
+					cond = b.take();
+					binds.clear();
+				}
+				none => {
+					for bd in binds {
+						prologue.push("${bd};\n");
+					}
+				}
+			}
+		}
+		/* the last total arm becomes a plain `else` */
+		if last && arm.guard == none && pat_total(arm.pat) && !first {
+			cond = "".dup();
+		}
+		let body = emit_arm_body(em, arm.body, target, want, pdecl.str(), prologue.str());
+		if cond.len() == 0 {
+			if first {
+				em.pre().push(body);
+			} else {
+				em.pre().push("else ${body}");
+			}
+			closed = true;
+			break;
+		}
+		if first {
+			em.pre().push("if (${cond}) ${body}");
+		} else {
+			em.pre().push("else if (${cond}) ${body}");
+		}
+		first = false;
+	}
+	if !closed && !first {
+		em.pre().push("else {\ntlw_unreachable();\n}\n");
+	}
+}
+
+/* ---- expressions ---- */
+
+fn emit_inline(em: Em, e: Expr, binds: [Expr], raw: str, raw_loc: Loc) -> own str {
+	let c = em.c;
+	let name = "tlw_inline_c${em.inline_count}";
+	em.inline_count += 1;
+	let rt = ctype(em, e.ty, e.mode == MOwned);
+	let path = c.d.sources[e.loc.src].path;
+	var f = buf_new();
+	f.push("/* inline c block from ${path}:${e.loc.line} */\nstatic inline ${rt}\n${name}(\n");
+	var call = buf_new();
+	if binds.len() == 0 {
+		f.push("void\n");
+	}
+	for i, a in binds {
+		var bname = "";
+		match a.k {
+			EIdent { name = n } => {
+				bname = n;
+			}
+			_ => {}
+		}
+		var comma = "";
+		if i + 1 < binds.len() {
+			comma = ",";
+		}
+		f.push("${cdecl_var(em, a.ty, false, bname)}${comma}\n");
+		if i > 0 {
+			call.push(", ");
+		}
+		call.push(emit_val(em, a, WBorrow));
+	}
+	f.push("){\n");
+	for a in binds {
+		match a.k {
+			EIdent { name = n } => f.push("(void)${n};\n"),
+			_ => {}
+		}
+	}
+	f.push("{\n");
+	if c.line_directives && raw_loc.src >= 0 {
+		f.push("#line ${raw_loc.line} \"${c.d.sources[raw_loc.src].path}\"\n");
+	}
+	f.push(raw);
+	if raw.len() > 0 && !raw.ends_with("\n") {
+		f.push("\n");
+	}
+	if c.line_directives {
+		f.push("/*TLW_LINE_RESTORE*/\n");
+	}
+	f.push("}\n}\n\n");
+	em.inline_fns.push(f.str());
+	return "${name}(${call.str()})";
+}
+
+fn emit_index(em: Em, e: Expr, obj: Expr, index: Expr) -> own CVal {
+	let c = em.c;
+	let t = obj.ty;
+	let x = c.types[t];
+	if x.kind == KStr {
+		return cv("tlw_str_at(${emit_val(em, obj, WBorrow)}, ${emit_val(em, index, WBorrow)})", false);
+	}
+	if x.kind == KArray {
+		let a = emit_once(em, obj);
+		let i = emit_val(em, index, WBorrow);
+		if is_pointer(c, x.elem) {
+			return cv("((${ctype(em, x.elem, x.elem_own)})g_ptr_array_index(${a}, tlw_index(${i}, ${a}->len)))", false);
+		}
+		return cv("g_array_index(${a}, ${ctype(em, x.elem, false)}, tlw_index(${i}, ${a}->len))", false);
+	}
+	/* map lookup */
+	let a = emit_val(em, obj, WBorrow);
+	var i = emit_val(em, index, WBorrow);
+	if c.types[x.key].kind == KI64 {
+		let k = stmt_tmp_raw(em, "gint64", "0", "k");
+		em.pre().push("${k} = ${i};\n");
+		i = "&${k}";
+	}
+	if is_pointer(c, x.elem) {
+		return cv("((${ctype(em, x.elem, false)})g_hash_table_lookup(${a}, ${i}))", false);
+	}
+	let p = stmt_tmp_raw(em, "gpointer", "NULL", "p");
+	let some_v = opt_some(em, x.elem, "*(${ctype(em, x.elem, false)} *)${p}");
+	return cv("((${p} = g_hash_table_lookup(${a}, ${i})) != NULL ? ${some_v} : ${opt_none(em, x.elem)})", false);
+}
+
+fn op_text(op: Op) -> str {
+	return match op {
+		OpAdd => "+", OpSub => "-", OpMul => "*", OpDiv => "/", OpMod => "%", OpEq => "==", OpNe => "!=",
+		OpLt => "<", OpLe => "<=", OpGt => ">", OpGe => ">=", OpAnd => "&&", OpOr => "||", OpBitAnd => "&",
+		OpBitOr => "|", OpBitXor => "^", OpShl => "<<", OpShr => ">>", OpNeg => "-", OpNot => "!",
+		OpBitNot => "~",
+	};
+}
+
+fn is_narrow(k: TKind) -> bool {
+	return k == KI8 || k == KI16 || k == KU8 || k == KU16;
+}
+
+/* binary operators; && and || with statement-needing operands short-circuit by hand */
+fn emit_binary(em: Em, op: Op, l: Expr, r: Expr) -> own CVal {
+	let c = em.c;
+	let lt = l.ty;
+	if op == OpAnd || op == OpOr {
+		let lc = emit_val(em, l, WBorrow);
+		em.pres.push(buf_new());
+		let rc = emit_val(em, r, WBorrow);
+		let rpre = em.pres.pop();
+		if rpre.len() == 0 {
+			return cv("(${lc} ${op_text(op)} ${rc})", false);
+		}
+		let t = stmt_tmp_raw(em, "gboolean", "FALSE", "b");
+		var neg = "!";
+		if op == OpAnd {
+			neg = "";
+		}
+		em.pre().push("${t} = ${lc};\nif (${neg}${t}) {\n${rpre.str()}${t} = ${rc};\n}\n");
+		return cv(t, false);
+	}
+	if (op == OpEq || op == OpNe) && (l.k is ENone || r.k is ENone) {
+		var x = l;
+		if l.k is ENone {
+			x = r;
+		}
+		let xc = emit_val(em, x, WBorrow);
+		if is_pointer(c, x.ty) {
+			return cv("(${xc} ${op_text(op)} NULL)", false);
+		}
+		if op == OpEq {
+			return cv("(!(${xc}).has)", false);
+		}
+		return cv("((${xc}).has)", false);
+	}
+	let lc = emit_val(em, l, WBorrow);
+	let rc = emit_val(em, r, WBorrow);
+	if c.types[lt].kind == KStr {
+		if op == OpEq {
+			return cv("tlw_str_eq(${lc}, ${rc})", false);
+		}
+		if op == OpNe {
+			return cv("(!tlw_str_eq(${lc}, ${rc}))", false);
+		}
+		return cv("(tlw_str_cmp(${lc}, ${rc}) ${op_text(op)} 0)", false);
+	}
+	/* narrow integer arithmetic is truncated back to its type */
+	let arith = op == OpAdd || op == OpSub || op == OpMul || op == OpDiv || op == OpMod ||
+	            op == OpBitAnd || op == OpBitOr || op == OpBitXor || op == OpShl || op == OpShr;
+	if arith && is_narrow(c.types[lt].kind) {
+		return cv("((${ctype(em, lt, false)})(${lc} ${op_text(op)} ${rc}))", false);
+	}
+	return cv("(${lc} ${op_text(op)} ${rc})", false);
+}
+
+fn emit_coalesce(em: Em, e: Expr, l: Expr, r: Expr) -> own CVal {
+	let c = em.c;
+	let at = l.ty;
+	var w = WBorrow;
+	if e.mode == MOwned {
+		w = WOwn;
+	}
+	var t = "".dup();
+	var a = "".dup();
+	if is_pointer(c, at) {
+		if l.mode == MOwned {
+			t = stmt_tmp(em, at, true, "c");
+			em.pre().push("${t} = ${emit_val(em, l, WOwn)};\n");
+			a = "g_steal_pointer(&${t})";
+		} else {
+			a = emit_val(em, l, w);
+			if !is_pure(c, l) {
+				t = stmt_tmp(em, at, false, "c");
+				em.pre().push("${t} = ${a};\n");
+			} else {
+				t = a.dup();
+			}
+		}
+	} else {
+		t = stmt_tmp(em, at, false, "c");
+		em.pre().push("${t} = ${emit_val(em, l, WBorrow)};\n");
+	}
+	em.pres.push(buf_new());
+	let b = emit_val(em, r, w);
+	let bpre = em.pres.pop();
+	var tval = "${t}.val";
+	if c.types[r.ty].nullable {
+		tval = t.dup();
+	}
+	if bpre.len() > 0 {
+		let res = stmt_tmp(em, e.ty, e.mode == MOwned, "c");
+		if is_pointer(c, at) {
+			em.pre().push("if (${t} != NULL) {\n${res} = ${a};\n} else {\n${bpre.str()}${res} = ${b};\n}\n");
+		} else {
+			em.pre().push("if (${t}.has) {\n${res} = ${tval};\n} else {\n${bpre.str()}${res} = ${b};\n}\n");
+		}
+		return cv(res, e.mode == MOwned);
+	}
+	if is_pointer(c, at) {
+		return cv("(${t} != NULL ? ${a} : ${b})", false);
+	}
+	return cv("(${t}.has ? ${tval} : ${b})", false);
+}
+
+fn emit_construct(em: Em, e: Expr, inits: [FieldInit]) -> own CVal {
+	let c = em.c;
+	var fields = c.empty_fields;
+	var fname = "".dup();
+	if e.vitem >= 0 {
+		let it = item_of(c, e.vitem);
+		let v = variant_of(c, e.vitem, e.vidx);
+		if item_is_enum(it) {
+			return cv(variant_tag(em, e.vitem, e.vidx), false);
+		}
+		fields = v.fields;
+		fname = "${it.c_snake}_new_${snake_case(v.name)}";
+	} else {
+		let it = item_of(c, c.types[e.ty].item);
+		fields = item_fields(c, it);
+		fname = "${it.c_snake}_new";
+	}
+	var args = buf_new();
+	for i, f in fields {
+		if i > 0 {
+			args.push(", ");
+		}
+		let gi = find_init(inits, f.name);
+		if gi >= 0 {
+			args.push(emit_val(em, inits[gi].value, want_for(f.ownp)));
+		} else {
+			args.push(zero_of(em, f.ty));
+		}
+	}
+	return cv("${fname}(${args.str()})", false);
+}
+
+fn find_init(inits: [FieldInit], name: str) -> i64 {
+	for i, fi in inits {
+		if fi.name == name {
+			return i;
+		}
+	}
+	return -1;
+}
+
+fn emit_array_lit(em: Em, e: Expr, elems: [Expr]) -> own CVal {
+	let c = em.c;
+	let x = c.types[e.ty];
+	var create = "".dup();
+	if is_pointer(c, x.elem) {
+		if x.elem_own {
+			create = "g_ptr_array_new_with_free_func(${elem_free(em, x.elem, x.elem_own)})";
+		} else {
+			create = "g_ptr_array_new()".dup();
+		}
+	} else {
+		create = "g_array_new(FALSE, TRUE, sizeof(${ctype(em, x.elem, false)}))";
+	}
+	if elems.len() == 0 {
+		return cv(create, false);
+	}
+	let tmp = stmt_tmp(em, e.ty, true, "a");
+	em.pre().push("${tmp} = ${create};\n");
+	for el in elems {
+		if is_pointer(c, x.elem) {
+			em.pre().push("g_ptr_array_add(${tmp}, ${emit_val(em, el, want_for(x.elem_own))});\n");
+		} else {
+			let v = stmt_tmp(em, x.elem, false, "e");
+			em.pre().push("${v} = ${emit_val(em, el, WBorrow)};\ng_array_append_vals(${tmp}, &${v}, 1);\n");
+		}
+	}
+	return cv(tmp, true);
+}
+
+fn map_value_code(em: Em, elem: i64, elem_own: bool, v: Expr) -> own str {
+	if is_pointer(em.c, elem) {
+		return emit_val(em, v, want_for(elem_own));
+	}
+	let bx = stmt_tmp(em, elem, false, "e");
+	em.pre().push("${bx} = ${emit_val(em, v, WBorrow)};\n");
+	return "g_memdup2(&${bx}, sizeof(${bx}))";
+}
+
+fn map_key_code(em: Em, key: i64, k: Expr) -> own str {
+	if em.c.types[key].kind == KI64 {
+		return "tlw_box_i64(${emit_val(em, k, WBorrow)})";
+	}
+	return "g_strdup(${emit_val(em, k, WBorrow)})";
+}
+
+fn emit_map_lit(em: Em, e: Expr, keys: [Expr], vals: [Expr]) -> own CVal {
+	let c = em.c;
+	let x = c.types[e.ty];
+	var mk = "tlw_str_map_new";
+	if c.types[x.key].kind == KI64 {
+		mk = "tlw_i64_map_new";
+	}
+	let create = "${mk}(${elem_free(em, x.elem, x.elem_own)})";
+	if keys.len() == 0 {
+		return cv(create, false);
+	}
+	let tmp = stmt_tmp(em, e.ty, true, "m");
+	em.pre().push("${tmp} = ${create};\n");
+	for i, k in keys {
+		let kc = map_key_code(em, x.key, k);
+		let vc = map_value_code(em, x.elem, x.elem_own, vals[i]);
+		em.pre().push("g_hash_table_replace(${tmp}, ${kc}, ${vc});\n");
+	}
+	return cv(tmp, true);
+}
+
+fn emit_raw(em: Em, e: Expr) -> own CVal {
+	let c = em.c;
+	if e.is_ctor {
+		return emit_construct(em, e, c.empty_inits);
+	}
+	match e.k {
+		EInt { ival, uval, uns } => {
+			if is_float(c, e.ty) {
+				return cv(float_text(ival as f64), false);
+			}
+			return cv(int_literal(em, e, ival, uval, uns), false);
+		}
+		EFloat { value } => return cv(float_text(value), false),
+		EChar { value } => return cv(char_literal(value), false),
+		EBool { value } => {
+			if value {
+				return cv("TRUE".dup(), false);
+			}
+			return cv("FALSE".dup(), false);
+		}
+		EStr { parts } => return emit_string(em, parts),
+		ENone => {
+			if is_pointer(c, e.ty) {
+				return cv("NULL".dup(), false);
+			}
+			return cv(opt_none(em, strip_null(c, e.ty)), false);
+		}
+		ESome { inner } => {
+			if is_pointer(c, e.ty) {
+				return emit_raw(em, inner);
+			}
+			return cv(opt_some(em, inner.ty, emit_val(em, inner, WBorrow)), false);
+		}
+		EIdent { name } => {
+			if e.sym >= 0 {
+				return cv(c.syms[e.sym].c_name.dup(), false);
+			}
+			return cv(name.dup(), false);
+		}
+		EField { obj, name } => {
+			if e.sym >= 0 {
+				return cv(c.syms[e.sym].c_name.dup(), false);
+			}
+			if c.types[obj.ty].kind == KGError {
+				if name == "code" {
+					return cv("((gint64)(${emit_val(em, obj, WBorrow)})->code)", false);
+				}
+				return cv("(${emit_val(em, obj, WBorrow)})->message", false);
+			}
+			return cv("(${emit_val(em, obj, WBorrow)})->${member(em, name)}", false);
+		}
+		ECall { callee, args } => {
+			if e.builtin != BNone {
+				return emit_builtin(em, e, callee, args);
+			}
+			if e.fallible {
+				return emit_fallible_call(em, e);
+			}
+			let a = call_args(em, e, callee, args);
+			return cv("${item_of(c, e.item).c_name}(${a})", false);
+		}
+		EIndex { obj, index } => return emit_index(em, e, obj, index),
+		ESlice { obj, lo, hi } => {
+			match hi {
+				some h => return cv("tlw_str_slice(${emit_val(em, obj, WBorrow)}, ${emit_val(em, lo, WBorrow)}, ${emit_val(em, h, WBorrow)})", false),
+				none => return cv("tlw_str_slice_from(${emit_val(em, obj, WBorrow)}, ${emit_val(em, lo, WBorrow)})", false),
+			}
+		}
+		EUnary { op, operand } => return cv("(${op_text(op)}${emit_val(em, operand, WBorrow)})", false),
+		EBinary { op, lhs, rhs } => return emit_binary(em, op, lhs, rhs),
+		ECast { operand, .. } => return cv("((${ctype(em, e.ty, false)})(${emit_val(em, operand, WBorrow)}))", false),
+		ETry { call } => {
+			let v = emit_fallible_call(em, call);
+			em.pre().push("if (tlw_err != NULL) {\ng_propagate_error(error, tlw_err);\nreturn ${fail_value(em)};\n}\n");
+			return v;
+		}
+		ECoalesce { lhs, rhs } => return emit_coalesce(em, e, lhs, rhs),
+		EConstruct { fields, .. } => return emit_construct(em, e, fields),
+		EArray { elems } => return emit_array_lit(em, e, elems),
+		EMap { keys, vals } => return emit_map_lit(em, e, keys, vals),
+		EMatch { scrut, arms } => {
+			let k = c.types[e.ty].kind;
+			if k == KUnit || k == KNever {
+				emit_match(em, scrut, arms, "", WAny);
+				return cv("".dup(), false);
+			}
+			let ownp = e.mode == MOwned;
+			let t = stmt_tmp(em, e.ty, ownp, "m");
+			emit_match(em, scrut, arms, t, want_for(ownp));
+			return cv(t, ownp);
+		}
+		EIs { operand, .. } => {
+			let tag = variant_tag(em, e.vitem, e.vidx);
+			if item_is_enum(item_of(c, e.vitem)) {
+				return cv("(${emit_val(em, operand, WBorrow)} == ${tag})", false);
+			}
+			return cv("((${emit_val(em, operand, WBorrow)})->tag == ${tag})", false);
+		}
+		EInline { binds, raw, raw_loc, .. } => return cv(emit_inline(em, e, binds, raw, raw_loc), false),
+		EBlock { block, value } => {
+			let k = c.types[e.ty].kind;
+			if k == KUnit || k == KNever {
+				em.pre().push(emit_block(em, block, "", value, "", WAny));
+				return cv("".dup(), false);
+			}
+			let ownp = e.mode == MOwned;
+			let t = stmt_tmp(em, e.ty, ownp, "k");
+			em.pre().push(emit_block(em, block, "", value, t, want_for(ownp)));
+			return cv(t, ownp);
+		}
+	}
+}
+
+/*
+ * emit_val: the C expression for e as the consumer wants it. WOwn moves
+ * or copies into an owning slot; WBorrow parks fresh owned values in a
+ * statement temporary so they are freed when the statement ends.
+ */
+fn emit_val(em: Em, e: Expr, want: Want) -> own str {
+	let c = em.c;
+	let v = emit_raw(em, e);
+	if e.ty < 0 || !is_pointer(c, e.ty) || want == WAny {
+		return v.code.dup();
+	}
+	if want == WOwn {
+		if v.owner {
+			return "g_steal_pointer(&${v.code})";
+		}
+		if e.mode == MLocalOwn {
+			return "g_steal_pointer(&${v.code})";
+		}
+		if e.mode == MLiteral {
+			return "g_strdup(${v.code})";
+		}
+		return v.code.dup();
+	}
+	if e.mode == MOwned && !v.owner && v.code != "NULL" {
+		let t = stmt_tmp(em, e.ty, true, "t");
+		return "(${t} = ${v.code})";
+	}
+	return v.code.dup();
+}
+
+/* ---- statements ---- */
+
+fn stmt_begin(em: Em) {
+	em.pres.push(buf_new());
+	em.decls.push(buf_new());
+}
+
+/* close a statement: wrap it in a block when it declared temporaries */
+fn stmt_end(em: Em, core: str, out: Buf) {
+	let pre = em.pres.pop();
+	let decls = em.decls.pop();
+	if decls.len() > 0 {
+		out.push("{\n${decls.str()}${pre.str()}${core}}\n");
+	} else {
+		out.push("${pre.str()}${core}");
+	}
+}
+
+fn emit_return_value(em: Em, value: ?Expr, core: Buf) {
+	let c = em.c;
+	let f = item_of(c, em.fn_id);
+	let rk = c.types[f.ret_ty].kind;
+	match value {
+		none => {
+			if item_fallible(f) {
+				core.push("return TRUE;\n");
+			} else {
+				core.push("return;\n");
+			}
+			return;
+		}
+		some v => {
+			if rk == KUnit {
+				let x = emit_raw(em, v);
+				if x.code.len() > 0 {
+					core.push("${x.code};\n");
+				}
+				if item_fallible(f) {
+					core.push("return TRUE;\n");
+				} else {
+					core.push("return;\n");
+				}
+				return;
+			}
+			if c.types[v.ty].kind == KNever {
+				let x = emit_raw(em, v);
+				if x.code.len() > 0 {
+					core.push("${x.code};\n");
+				}
+				return;
+			}
+			if item_fallible(f) && !is_pointer(c, f.ret_ty) {
+				core.push("*out_result = ${emit_val(em, v, WBorrow)};\nreturn TRUE;\n");
+				return;
+			}
+			core.push("return ${emit_val(em, v, want_for(f.ret_own))};\n");
+		}
+	}
+}
+
+fn assign_op_text(op: Op) -> str {
+	return match op {
+		OpAdd => "+=", OpSub => "-=", OpMul => "*=", OpDiv => "/=", _ => "%=",
+	};
+}
+
+/* assignment to a name, field or index */
+fn emit_assign(em: Em, target: Expr, value: Expr, compound: bool, op: Op, core: Buf) {
+	let c = em.c;
+	if compound {
+		let lhs = emit_val(em, target, WBorrow);
+		if is_narrow(c.types[target.ty].kind) {
+			core.push("${lhs} = (${ctype(em, target.ty, false)})(${lhs} ${op_text(op)} ${emit_val(em, value, WBorrow)});\n");
+		} else {
+			core.push("${lhs} ${assign_op_text(op)} ${emit_val(em, value, WBorrow)};\n");
+		}
+		return;
+	}
+	match target.k {
+		EIdent { name } => {
+			if target.sym >= 0 && c.syms[target.sym].ownp && is_pointer(c, c.syms[target.sym].ty) {
+				let s = c.syms[target.sym];
+				let v = emit_val(em, value, WOwn);
+				let tmp = stmt_tmp_raw(em, ctype(em, s.ty, true), "NULL", "n");
+				core.push("${tmp} = ${v};\ng_clear_pointer(&${s.c_name}, ${free_fn(em, s.ty)});\n${s.c_name} = ${tmp};\n");
+				return;
+			}
+			var cn = name.dup();
+			if target.sym >= 0 {
+				cn = c.syms[target.sym].c_name.dup();
+			}
+			core.push("${cn} = ${emit_val(em, value, WBorrow)};\n");
+		}
+		EField { obj, name } => {
+			var fown = false;
+			if c.types[obj.ty].kind == KStruct {
+				let fields = item_fields(c, item_of(c, c.types[obj.ty].item));
+				let fi = find_field(fields, name);
+				if fi >= 0 {
+					fown = fields[fi].ownp;
+				}
+			}
+			let o = emit_once(em, obj);
+			let mname = member(em, name);
+			if fown && is_pointer(c, target.ty) {
+				let tmp = stmt_tmp_raw(em, ctype(em, target.ty, true), "NULL", "n");
+				core.push("${tmp} = ${emit_val(em, value, WOwn)};\ng_clear_pointer(&(${o})->${mname}, ${free_fn(em, target.ty)});\n(${o})->${mname} = ${tmp};\n");
+				return;
+			}
+			core.push("(${o})->${mname} = ${emit_val(em, value, WBorrow)};\n");
+		}
+		EIndex { obj, index } => {
+			let ct = obj.ty;
+			let x = c.types[ct];
+			if x.kind == KArray {
+				let a = emit_once(em, obj);
+				if is_pointer(c, x.elem) {
+					core.push("tlw_ptr_array_set(${a}, ${emit_val(em, index, WBorrow)}, ${emit_val(em, value, want_for(x.elem_own))});\n");
+				} else {
+					core.push("g_array_index(${a}, ${ctype(em, x.elem, false)}, tlw_index(${emit_val(em, index, WBorrow)}, ${a}->len)) = ${emit_val(em, value, WBorrow)};\n");
+				}
+				return;
+			}
+			if x.kind == KMap {
+				let a = emit_val(em, obj, WBorrow);
+				let k = map_key_code(em, x.key, index);
+				let v = map_value_code(em, x.elem, x.elem_own, value);
+				core.push("g_hash_table_replace(${a}, ${k}, ${v});\n");
+			}
+		}
+		_ => {}
+	}
+}
+
+/* an expression used as a statement: drop (free) any owned result */
+fn emit_expr_stmt(em: Em, e: Expr, core: Buf) {
+	let c = em.c;
+	match e.k {
+		EMatch { scrut, arms } => {
+			emit_match(em, scrut, arms, "", WAny);
+			return;
+		}
+		_ => {}
+	}
+	let v = emit_raw(em, e);
+	if v.code.len() == 0 || v.owner {
+		return;
+	}
+	if e.ty >= 0 && is_pointer(c, e.ty) && e.mode == MOwned {
+		let ff = free_fn(em, e.ty);
+		if ff.len() > 0 {
+			core.push("${ff}(${v.code});\n");
+			return;
+		}
+	}
+	if e.k is ECall || e.k is EInline {
+		core.push("${v.code};\n");
+	} else {
+		core.push("(void)(${v.code});\n");
+	}
+}
+
+fn emit_for(em: Em, s: Stmt, iter: Expr, hi: ?Expr, range: bool, body: Block, out: Buf) {
+	let c = em.c;
+	stmt_begin(em);
+	var w = buf_new();
+	var pro = buf_new();
+	let it = s.iter_ty;
+	if range {
+		let sym = c.syms[s.sym];
+		em.decls().push("${decl_line(em, sym.ty, false, sym.c_name)}\n");
+		let lo = emit_val(em, iter, WBorrow);
+		let end = stmt_tmp(em, sym.ty, false, "end");
+		match hi {
+			some h => w.push("${end} = ${emit_val(em, h, WBorrow)};\n"),
+			none => {}
+		}
+		let b = emit_block(em, body, "", none, "", WAny);
+		w.push("for (${sym.c_name} = ${lo}; ${sym.c_name} < ${end}; ${sym.c_name}++) ${b}");
+	} else if c.types[it].kind == KArray {
+		let x = c.types[it];
+		let a = emit_once(em, iter);
+		let i = stmt_tmp_raw(em, "guint", "0", "i");
+		var xs = s.sym;
+		var idx_sym = -1;
+		if s.sym2 >= 0 {
+			xs = s.sym2;
+			idx_sym = s.sym;
+		}
+		if idx_sym >= 0 && c.syms[idx_sym].used {
+			em.decls().push("${decl_line(em, c.syms[idx_sym].ty, false, c.syms[idx_sym].c_name)}\n");
+			pro.push("${c.syms[idx_sym].c_name} = (gint64)${i};\n");
+		}
+		if c.syms[xs].used {
+			let xn = c.syms[xs].c_name;
+			em.decls().push("${decl_line(em, c.syms[xs].ty, false, xn)}\n");
+			if is_pointer(c, x.elem) {
+				pro.push("${xn} = (${ctype(em, x.elem, false)})g_ptr_array_index(${a}, ${i});\n");
+			} else {
+				pro.push("${xn} = g_array_index(${a}, ${ctype(em, x.elem, false)}, ${i});\n");
+			}
+		}
+		let b = emit_block(em, body, pro.str(), none, "", WAny);
+		w.push("for (${i} = 0; ${i} < ${a}->len; ${i}++) ${b}");
+	} else if c.types[it].kind == KMap {
+		let x = c.types[it];
+		let m = emit_once(em, iter);
+		let hn = stmt_tmp_raw(em, "GHashTableIter", "{ 0 }", "h");
+		let k = stmt_tmp_raw(em, "gpointer", "NULL", "k");
+		let want_v = s.sym2 >= 0 && c.syms[s.sym2].used;
+		var vref = "NULL".dup();
+		var v = "".dup();
+		if want_v {
+			v = stmt_tmp_raw(em, "gpointer", "NULL", "v");
+			vref = "&${v}";
+		}
+		if c.syms[s.sym].used {
+			let kn = c.syms[s.sym].c_name;
+			em.decls().push("${decl_line(em, c.syms[s.sym].ty, false, kn)}\n");
+			if c.types[x.key].kind == KI64 {
+				pro.push("${kn} = *(gint64 *)${k};\n");
+			} else {
+				pro.push("${kn} = (const gchar *)${k};\n");
+			}
+		}
+		if want_v {
+			let vn = c.syms[s.sym2].c_name;
+			em.decls().push("${decl_line(em, c.syms[s.sym2].ty, false, vn)}\n");
+			if is_pointer(c, x.elem) {
+				pro.push("${vn} = (${ctype(em, x.elem, false)})${v};\n");
+			} else {
+				pro.push("${vn} = *(${ctype(em, x.elem, false)} *)${v};\n");
+			}
+		}
+		let b = emit_block(em, body, pro.str(), none, "", WAny);
+		w.push("g_hash_table_iter_init(&${hn}, ${m});\nwhile (g_hash_table_iter_next(&${hn}, &${k}, ${vref})) ${b}");
+	} else {
+		/* the bytes of a string */
+		let str_c = emit_once(em, iter);
+		let i = stmt_tmp_raw(em, "gsize", "0", "i");
+		var cs = s.sym;
+		var idx_sym = -1;
+		if s.sym2 >= 0 {
+			cs = s.sym2;
+			idx_sym = s.sym;
+		}
+		if idx_sym >= 0 && c.syms[idx_sym].used {
+			em.decls().push("${decl_line(em, c.syms[idx_sym].ty, false, c.syms[idx_sym].c_name)}\n");
+			pro.push("${c.syms[idx_sym].c_name} = (gint64)${i};\n");
+		}
+		if c.syms[cs].used {
+			em.decls().push("${decl_line(em, c.syms[cs].ty, false, c.syms[cs].c_name)}\n");
+			pro.push("${c.syms[cs].c_name} = (guint8)${str_c}[${i}];\n");
+		}
+		let b = emit_block(em, body, pro.str(), none, "", WAny);
+		w.push("for (${i} = 0; ${str_c}[${i}] != '\\0'; ${i}++) ${b}");
+	}
+	/* a for loop always gets its own block so its variables stay local */
+	if em.decls().len() == 0 {
+		em.decls().push("/* for */\n");
+	}
+	stmt_end(em, w.str(), out);
+}
+
+fn emit_stmt(em: Em, s: Stmt, out: Buf) {
+	let c = em.c;
+	match s.k {
+		SFor { iter, hi, range, body, .. } => {
+			emit_for(em, s, iter, hi, range, body, out);
+			return;
+		}
+		SBlock { body } => {
+			out.push(emit_block(em, body, "", none, "", WAny));
+			return;
+		}
+		SBreak => {
+			out.push("break;\n");
+			return;
+		}
+		SContinue => {
+			out.push("continue;\n");
+			return;
+		}
+		_ => {}
+	}
+	stmt_begin(em);
+	var core = buf_new();
+	match s.k {
+		SLet { init, .. } => {
+			let sym = c.syms[s.sym];
+			em.block_decls.last().push("${decl_line(em, sym.ty, sym.ownp, sym.c_name)}\n");
+			core.push("${sym.c_name} = ${emit_val(em, init, want_for(sym.ownp))};\n");
+			if !sym.used {
+				core.push("(void)${sym.c_name};\n");
+			}
+		}
+		SAssign { target, value, compound, op } => emit_assign(em, target, value, compound, op, core),
+		SExpr { e } => emit_expr_stmt(em, e, core),
+		SReturn { value } => emit_return_value(em, value, core),
+		SIf { cond, then_b, else_s } => {
+			let cc = emit_val(em, cond, WBorrow);
+			let tb = emit_block(em, then_b, "", none, "", WAny);
+			core.push("if (${cc}) ${tb}");
+			match else_s {
+				some es => {
+					var eb = buf_new();
+					emit_stmt(em, es, eb);
+					let is_if = es.k is SIf;
+					if is_if && eb.str().starts_with("if (") {
+						core.push("else ${eb.str()}");
+					} else if es.k is SBlock {
+						core.push("else ${eb.str()}");
+					} else {
+						core.push("else {\n${eb.str()}}\n");
+					}
+				}
+				none => {}
+			}
+		}
+		SWhile { cond, body } => {
+			/* evaluate the condition in its own context to see if it is simple */
+			em.pres.push(buf_new());
+			em.decls.push(buf_new());
+			let cc = emit_val(em, cond, WBorrow);
+			let cpre = em.pres.pop();
+			let cdecls = em.decls.pop();
+			if cdecls.len() == 0 && cpre.len() == 0 {
+				let b = emit_block(em, body, "", none, "", WAny);
+				core.push("while (${cc}) ${b}");
+			} else {
+				let w = new_tmp(em, "w");
+				let pro = "{\n${cdecls.str()}${cpre.str()}${w} = ${cc};\n}\nif (!${w})\nbreak;\n";
+				em.decls().push("gboolean ${w} = FALSE;\n");
+				let b = emit_block(em, body, pro, none, "", WAny);
+				core.push("for (;;) ${b}");
+			}
+		}
+		_ => {}
+	}
+	stmt_end(em, core.str(), out);
+}
+
+/*
+ * emit_block: a C block for a Tallow block. `prologue` runs first (loop
+ * variables, pattern bindings); with a target the trailing value is
+ * stored there before the block's locals are freed.
+ */
+fn emit_block(em: Em, b: Block, prologue: str, value: ?Expr, target: str, want: Want) -> own str {
+	em.block_decls.push(buf_new());
+	var body = buf_new();
+	for s in b.stmts {
+		emit_stmt(em, s, body);
+	}
+	match value {
+		some v => {
+			stmt_begin(em);
+			var core = buf_new();
+			let vk = em.c.types[v.ty].kind;
+			if target.len() > 0 && vk != KNever && vk != KUnit {
+				core.push("${target} = ${emit_val(em, v, want)};\n");
+			} else {
+				emit_expr_stmt(em, v, core);
+			}
+			stmt_end(em, core.str(), body);
+		}
+		none => {}
+	}
+	let bd = em.block_decls.pop();
+	return "{\n${bd.str()}${prologue}${body.str()}}\n";
+}
+
+/* ---- items ---- */
+
+/* the C return type of a function (fallible scalars move to an out param) */
+fn fn_ret_ctype(em: Em, f: Item) -> own str {
+	let c = em.c;
+	if item_fallible(f) && !is_pointer(c, f.ret_ty) {
+		return "gboolean".dup();
+	}
+	if c.types[f.ret_ty].kind == KUnit {
+		return "void".dup();
+	}
+	return ctype(em, f.ret_ty, f.ret_own);
+}
+
+fn has_out_result(c: Compiler, f: Item) -> bool {
+	return item_fallible(f) && !is_pointer(c, f.ret_ty) && c.types[f.ret_ty].kind != KUnit;
+}
+
+fn param_cname(c: Compiler, prm: Param) -> own str {
+	if prm.sym >= 0 {
+		return c.syms[prm.sym].c_name.dup();
+	}
+	return prm.name.dup();
+}
+
+fn fn_signature(em: Em, f: Item, proto: bool) -> own str {
+	let c = em.c;
+	let params = item_params(c, f);
+	var s = buf_new();
+	s.push("${fn_ret_ctype(em, f)}\n${f.c_name}(\n");
+	var n = params.len();
+	if item_fallible(f) {
+		n += 1;
+	}
+	if has_out_result(c, f) {
+		n += 1;
+	}
+	if n == 0 {
+		s.push("void\n");
+	}
+	for i, prm in params {
+		var comma = "";
+		if i + 1 < n {
+			comma = ",";
+		}
+		s.push("${cdecl_var(em, prm.ty, prm.ownp, param_cname(c, prm))}${comma}\n");
+	}
+	if has_out_result(c, f) {
+		s.push("${cdecl_var(em, f.ret_ty, false, "*out_result")},\n");
+	}
+	if item_fallible(f) {
+		s.push("GError **error\n");
+	}
+	if proto {
+		s.push(");\n");
+	} else {
+		s.push("){\n");
+	}
+	return s.take();
+}
+
+/* gtk-doc comment from the signature: the public API documentation */
+fn fn_doc(em: Em, f: Item) -> own str {
+	let c = em.c;
+	var s = buf_new();
+	s.push("/*\n * ${f.c_name}:\n");
+	for prm in item_params(c, f) {
+		let tn = tname(c, prm.ty);
+		let pn = param_cname(c, prm);
+		if is_pointer(c, prm.ty) {
+			var tr = "none";
+			if prm.ownp {
+				tr = "full";
+			}
+			var nl = "";
+			if c.types[prm.ty].nullable {
+				nl = " (nullable)";
+			}
+			s.push(" * @${pn}: (transfer ${tr})${nl}: a `${tn}`\n");
+		} else {
+			s.push(" * @${pn}: a `${tn}`\n");
+		}
+	}
+	if has_out_result(c, f) {
+		s.push(" * @out_result: (out): the result on success\n");
+	}
+	if item_fallible(f) {
+		s.push(" * @error: return location for a #GError\n");
+	}
+	s.push(" *\n * Defined at ${c.d.sources[f.loc.src].path}:${f.loc.line}.\n");
+	let rk = c.types[f.ret_ty].kind;
+	if rk != KUnit || item_fallible(f) {
+		let tn = tname(c, f.ret_ty);
+		if item_fallible(f) && !is_pointer(c, f.ret_ty) {
+			s.push(" *\n * Returns: %TRUE on success, %FALSE with @error set\n");
+		} else if is_pointer(c, f.ret_ty) {
+			var tr = "none";
+			if f.ret_own {
+				tr = "full";
+			}
+			var nl = "";
+			if c.types[f.ret_ty].nullable || item_fallible(f) {
+				nl = " (nullable)";
+			}
+			s.push(" *\n * Returns: (transfer ${tr})${nl}: a `${tn}`\n");
+		} else {
+			s.push(" *\n * Returns: a `${tn}`\n");
+		}
+	}
+	s.push(" */\n");
+	return s.take();
+}
+
+fn emit_fn(em: Em, id: i64, out: Buf) {
+	let c = em.c;
+	let f = item_of(c, id);
+	em.fn_id = id;
+	em.tmp = 0;
+	em.uses_err = false;
+	em.decls.push(buf_new());
+	var pro = buf_new();
+	out.push(fn_doc(em, f));
+	out.push(fn_signature(em, f, false));
+	/* own parameters move into self-freeing locals */
+	for prm in item_params(c, f) {
+		if prm.sym < 0 {
+			continue;
+		}
+		let sname = c.syms[prm.sym].c_name.dup();
+		if !c.syms[prm.sym].used {
+			pro.push("(void)${sname};\n");
+			if prm.ownp {
+				let ff = free_fn(em, prm.ty);
+				if ff.len() > 0 {
+					pro.push("${ff}(${sname});\n");
+				}
+			}
+			continue;
+		}
+		if prm.ownp {
+			let local = "${sname}_owned";
+			em.decls().push("${decl_line(em, prm.ty, true, local)}\n");
+			pro.push("${local} = ${sname};\n");
+			c.syms[prm.sym].c_name = local.dup();
+		}
+	}
+	var fbody = "".dup();
+	match f.k {
+		IFn { body, .. } => {
+			fbody = emit_block(em, body, "", none, "", WAny);
+			/* body is "{\n...}\n"; with a prologue it stays nested */
+			var head = buf_new();
+			head.push(em.decls().str());
+			if em.uses_err {
+				head.push("GError *tlw_err = NULL;\n");
+			}
+			head.push(pro.str());
+			if head.len() > 0 {
+				out.push(head.str());
+				out.push(fbody);
+			} else {
+				out.push(fbody[2..fbody.len() - 2]);
+			}
+			var ends_return = false;
+			if body.stmts.len() > 0 {
+				ends_return = body.stmts[body.stmts.len() - 1].k is SReturn;
+			}
+			if item_fallible(f) && c.types[f.ret_ty].kind == KUnit && !ends_return {
+				out.push("return TRUE;\n");
+			} else if c.types[f.ret_ty].kind != KUnit && !ends_return {
+				out.push("tlw_unreachable();\n");
+			}
+		}
+		_ => {}
+	}
+	out.push("}\n\n");
+	em.decls.pop();
+	em.fn_id = -1;
+}
+
+fn emit_struct_helpers(em: Em, it: Item, protos: Buf, defs: Buf) {
+	let c = em.c;
+	let fields = item_fields(c, it);
+	var sig = buf_new();
+	sig.push("${it.c_name} *\n${it.c_snake}_new(\n");
+	if fields.len() == 0 {
+		sig.push("void\n");
+	}
+	for i, f in fields {
+		var comma = "";
+		if i + 1 < fields.len() {
+			comma = ",";
+		}
+		sig.push("${cdecl_var(em, f.ty, f.ownp, member(em, f.name))}${comma}\n");
+	}
+	protos.push("${sig.str()});\n");
+	defs.push("/*\n * ${it.c_snake}_new:\n *\n * Generated constructor for `${it.name}`; owned fields are taken over.\n *\n * Returns: (transfer full): a new `${it.name}`\n */\n${sig.str()}){\n${it.c_name} *self;\n\nself = g_new0(${it.c_name}, 1);\n");
+	for f in fields {
+		let m = member(em, f.name);
+		defs.push("self->${m} = ${m};\n");
+	}
+	defs.push("return self;\n}\n\n");
+	protos.push("void\n${it.c_snake}_free(\n${it.c_name} *self\n);\n");
+	defs.push("/*\n * ${it.c_snake}_free:\n * @self: (transfer full) (nullable): a `${it.name}`\n *\n * Generated destructor: frees the owned fields, then @self.\n */\nvoid\n${it.c_snake}_free(\n${it.c_name} *self\n){\nif (self == NULL)\nreturn;\n");
+	for f in fields {
+		if !f.ownp {
+			continue;
+		}
+		let ff = free_fn(em, f.ty);
+		if ff.len() > 0 {
+			defs.push("g_clear_pointer(&self->${member(em, f.name)}, ${ff});\n");
+		}
+	}
+	defs.push("g_free(self);\n}\n\n");
+	protos.push("G_DEFINE_AUTOPTR_CLEANUP_FUNC(${it.c_name}, ${it.c_snake}_free)\n\n");
+}
+
+fn emit_sum_helpers(em: Em, it: Item, protos: Buf, defs: Buf) {
+	let c = em.c;
+	let variants = item_variants(c, it);
+	for v in variants {
+		let vs = snake_case(v.name);
+		var sig = buf_new();
+		sig.push("${it.c_name} *\n${it.c_snake}_new_${vs}(\n");
+		if v.fields.len() == 0 {
+			sig.push("void\n");
+		}
+		for j, f in v.fields {
+			var comma = "";
+			if j + 1 < v.fields.len() {
+				comma = ",";
+			}
+			sig.push("${cdecl_var(em, f.ty, f.ownp, member(em, f.name))}${comma}\n");
+		}
+		protos.push("${sig.str()});\n");
+		defs.push("/*\n * ${it.c_snake}_new_${vs}:\n *\n * Generated constructor for `${it.name}.${v.name}`.\n *\n * Returns: (transfer full): a new `${it.name}`\n */\n${sig.str()}){\n${it.c_name} *self;\n\nself = g_new0(${it.c_name}, 1);\nself->tag = ${it.c_upper}_${upper_ascii(vs)};\n");
+		let mv = member(em, vs);
+		for f in v.fields {
+			let m = member(em, f.name);
+			defs.push("self->u.${mv}.${m} = ${m};\n");
+		}
+		defs.push("return self;\n}\n\n");
+	}
+	protos.push("void\n${it.c_snake}_free(\n${it.c_name} *self\n);\n");
+	defs.push("/*\n * ${it.c_snake}_free:\n * @self: (transfer full) (nullable): a `${it.name}`\n *\n * Generated destructor: frees the owned fields of the active variant.\n */\nvoid\n${it.c_snake}_free(\n${it.c_name} *self\n){\nif (self == NULL)\nreturn;\nswitch (self->tag) {\n");
+	for v in variants {
+		let vs = snake_case(v.name);
+		defs.push("case ${it.c_upper}_${upper_ascii(vs)}:\n");
+		let mv = member(em, vs);
+		for f in v.fields {
+			if !f.ownp {
+				continue;
+			}
+			let ff = free_fn(em, f.ty);
+			if ff.len() > 0 {
+				defs.push("g_clear_pointer(&self->u.${mv}.${member(em, f.name)}, ${ff});\n");
+			}
+		}
+		defs.push("break;\n");
+	}
+	defs.push("}\ng_free(self);\n}\n\n");
+	protos.push("G_DEFINE_AUTOPTR_CLEANUP_FUNC(${it.c_name}, ${it.c_snake}_free)\n\n");
+}
+
+fn emit_types(em: Em, enums: Buf, types: Buf) {
+	let c = em.c;
+	for md in c.modules {
+		for it in md.items {
+			let path = c.d.sources[it.loc.src].path;
+			match it.k {
+				ISum { variants, is_enum } => {
+					var tags = buf_new();
+					for k, v in variants {
+						var comma = "";
+						if k + 1 < variants.len() {
+							comma = ",";
+						}
+						tags.push("${it.c_upper}_${upper_ascii(snake_case(v.name))}${comma}\n");
+					}
+					if is_enum {
+						enums.push("/* ${it.name} (${path}:${it.loc.line}) */\ntypedef enum\n{\n${tags.str()}} ${it.c_name};\n\n");
+					} else {
+						enums.push("typedef enum\n{\n${tags.str()}} ${it.c_name}Tag;\n\n");
+						enums.push("typedef struct _${it.c_name} ${it.c_name};\n");
+						types.push("/* ${it.name} (${path}:${it.loc.line}) */\nstruct _${it.c_name}\n{\n${it.c_name}Tag tag;\nunion\n{\n");
+						for v in variants {
+							if v.fields.len() == 0 {
+								continue;
+							}
+							types.push("struct\n{\n");
+							for fd in v.fields {
+								types.push("${cdecl_var(em, fd.ty, fd.ownp, member(em, fd.name))};\n");
+							}
+							types.push("} ${member(em, snake_case(v.name))};\n");
+						}
+						types.push("} u;\n};\n\n");
+					}
+				}
+				IStruct { fields } => {
+					enums.push("typedef struct _${it.c_name} ${it.c_name};\n");
+					types.push("/* ${it.name} (${path}:${it.loc.line}) */\nstruct _${it.c_name}\n{\n");
+					if fields.len() == 0 {
+						types.push("gchar tlw_empty;\n");
+					}
+					for fd in fields {
+						types.push("${cdecl_var(em, fd.ty, fd.ownp, member(em, fd.name))};\n");
+					}
+					types.push("};\n\n");
+				}
+				IExternType { free_fn, .. } => {
+					match free_fn {
+						some ff => enums.push("static inline void\ntlw_cleanup_${it.name}(\n${it.c_name} **p\n){\nif (*p != NULL)\n${ff}(*p);\n}\n\n"),
+						none => {}
+					}
+				}
+				_ => {}
+			}
+		}
+	}
+	/* optionals of enums */
+	for id in c.opt_enums {
+		let it = item_of(c, id);
+		let n = it.c_name;
+		let sn = it.c_snake;
+		enums.push("typedef struct { gboolean has; ${n} val; } ${n}Opt;\nstatic inline ${n}Opt ${sn}_opt_some(${n} v) { ${n}Opt o; o.has = TRUE; o.val = v; return o; }\nstatic inline ${n}Opt ${sn}_opt_none(void) { ${n}Opt o; o.has = FALSE; o.val = (${n})0; return o; }\n\n");
+	}
+}
+
+/*
+ * reindent: re-indent generated C with tabs by brace + parenthesis depth;
+ * a line starting by closing one is printed a level out; the single
+ * statement after a brace-less `if (...)`, `else`, `for (...)` or
+ * `while (...)` gets one extra level. Strings, character literals and
+ * comments are skipped; comment continuation lines keep a leading space.
+ */
+fn reindent(src: str, out_name: str) -> own str {
+	var out = buf_new();
+	let lines = src.lines();
+	var depth = 0;
+	var lineno = 1;
+	var in_comment = false;
+	var hang = false;
+	for raw in lines {
+		let l = raw.trim_start();
+		if l == "/*TLW_LINE_RESTORE*/" {
+			out.push("#line ${lineno + 1} \"${out_name}\"\n");
+			lineno += 1;
+			continue;
+		}
+		let was_comment = in_comment;
+		var delta = 0;
+		var lead_close = 0;
+		var leading = true;
+		let b = l.bytes();
+		let n = b.len();
+		var i = 0;
+		while i < n {
+			let ch = b[i];
+			if in_comment {
+				if ch == '*' && i + 1 < n && b[i + 1] == '/' {
+					in_comment = false;
+					i += 1;
+				}
+				i += 1;
+				continue;
+			}
+			if ch == '/' && i + 1 < n && b[i + 1] == '*' {
+				in_comment = true;
+				i += 2;
+				continue;
+			}
+			if ch == '"' || ch == '\'' {
+				let q = ch;
+				i += 1;
+				while i < n && b[i] != q {
+					if b[i] == '\\' && i + 1 < n {
+						i += 1;
+					}
+					i += 1;
+				}
+				leading = false;
+				i += 1;
+				continue;
+			}
+			if ch == '{' || ch == '(' {
+				delta += 1;
+				leading = false;
+			} else if ch == '}' || ch == ')' {
+				if leading {
+					lead_close += 1;
+				} else {
+					delta -= 1;
+				}
+			} else if ch != ' ' && ch != '\t' {
+				leading = false;
+			}
+			i += 1;
+		}
+		var d = depth - lead_close;
+		if l.starts_with("case ") || l.starts_with("default:") {
+			d -= 1;
+		}
+		if hang && n > 0 && b[0] != '{' {
+			d += 1;
+		}
+		if d < 0 {
+			d = 0;
+		}
+		if n == 0 || b[0] == '#' {
+			out.push(l);
+		} else {
+			out.push_indent(d);
+			if was_comment && b[0] == '*' {
+				out.push(" ");
+			}
+			out.push(l);
+		}
+		out.push("\n");
+		lineno += 1;
+		depth = depth - lead_close + delta;
+		if depth < 0 {
+			depth = 0;
+		}
+		/* a brace-less control line indents exactly the next line */
+		var control = false;
+		if n > 0 && b[n - 1] == ')' {
+			control = l.starts_with("if (") || l.starts_with("else if (") || l.starts_with("for (") ||
+			          l.starts_with("while (");
+		}
+		hang = !was_comment && n > 0 && delta == 0 && lead_close == 0 && (control || l == "else");
+	}
+	return out.take();
+}
+
+fn emit_main_wrapper(em: Em, out: Buf) {
+	let c = em.c;
+	let f = item_of(c, c.main_item);
+	let has_args = item_params(c, f).len() == 1;
+	let scalar = c.types[f.ret_ty].kind != KUnit;
+	let fallible = item_fallible(f);
+	out.push("int\nmain(\nint argc,\nchar **argv\n){\n");
+	if has_args {
+		out.push("g_autoptr(GPtrArray) args = NULL;\n");
+	}
+	if fallible {
+		out.push("g_autoptr(GError) error = NULL;\n");
+		if scalar {
+			out.push("${ctype(em, f.ret_ty, false)} status = 0;\n");
+		}
+	}
+	out.push("\n");
+	if has_args {
+		out.push("args = tlw_args_new(argc, argv);\n");
+	} else {
+		out.push("(void)argc;\n");
+	}
+	if !fallible {
+		out.push("(void)argv;\n");
+	}
+	var a = "";
+	if has_args {
+		a = "args";
+	}
+	if fallible {
+		var a2 = "";
+		if has_args {
+			a2 = "args, ";
+		}
+		var st = "";
+		if scalar {
+			st = "&status, ";
+		}
+		out.push("if (!${f.c_name}(${a2}${st}&error)) {\ntlw_report_error(argv[0], error);\nreturn 1;\n}\n");
+		if scalar {
+			out.push("return (int)status;\n");
+		} else {
+			out.push("return 0;\n");
+		}
+	} else if scalar {
+		out.push("return (int)${f.c_name}(${a});\n");
+	} else {
+		out.push("${f.c_name}(${a});\nreturn 0;\n");
+	}
+	out.push("}\n");
+}
+
+/*
+ * emit_program :: borrow Compiler -> own str
+ * Render the whole checked program as one C translation unit.
+ */
+fn emit_program(c: Compiler) -> own str {
+	var em = Em { c = c, fn_id = -1, tmp = 0, pres = [buf_new()], decls = [buf_new()], block_decls = [buf_new()],
+		uses_err = false, inline_fns = buf_new(), inline_count = 0 };
+	var enums = buf_new();
+	var types = buf_new();
+	var protos = buf_new();
+	var helpers = buf_new();
+	var consts = buf_new();
+	var fns = buf_new();
+	var includes: {str: bool} = {};
+	var inc_list: [str] = [];
+	emit_types(em, enums, types);
+	for md in c.modules {
+		for it in md.items {
+			match it.k {
+				IStruct { .. } => emit_struct_helpers(em, it, protos, helpers),
+				ISum { is_enum, .. } => {
+					if !is_enum {
+						emit_sum_helpers(em, it, protos, helpers);
+					}
+				}
+				IInclude { header } => {
+					if !includes.has(header) {
+						includes[header] = true;
+						inc_list.push(header.dup());
+					}
+				}
+				IConst { value, .. } => {
+					let v = emit_raw(em, value);
+					if c.types[it.ty].kind == KStr {
+						consts.push("const gchar *const ${it.c_name} = ${v.code};\n");
+					} else {
+						consts.push("const ${ctype(em, it.ty, false)} ${it.c_name} = ${v.code};\n");
+					}
+				}
+				_ => {}
+			}
+		}
+	}
+	for md in c.modules {
+		for it in md.items {
+			if it.k is IFn {
+				protos.push(fn_signature(em, it, true));
+			}
+		}
+	}
+	for m, md in c.modules {
+		for i, it in md.items {
+			if it.k is IFn {
+				emit_fn(em, m * ITEM_SHIFT + i, fns);
+			}
+		}
+	}
+	var out = buf_new();
+	let root_path = c.d.sources[c.modules[c.root].src].path;
+	out.push("/* Generated by tallow from ${root_path}. Do not edit. */\n/* TALLOW: Tallow Ain't Like Lame Obsolete Wrappers. */\n\n");
+	out.push("#include <tallow-rt.h>\n");
+	for h in inc_list {
+		if h.starts_with("<") {
+			out.push("#include ${h}\n");
+		} else {
+			out.push("#include <${h}>\n");
+		}
+	}
+	out.push("\n");
+	if enums.len() > 0 {
+		out.push("/* ---- enums, tags and forward declarations ---- */\n\n${enums.str()}\n");
+	}
+	if types.len() > 0 {
+		out.push("/* ---- types ---- */\n\n${types.str()}");
+	}
+	if protos.len() > 0 {
+		out.push("/* ---- prototypes ---- */\n\n${protos.str()}\n");
+	}
+	if consts.len() > 0 {
+		out.push("/* ---- constants ---- */\n\n${consts.str()}\n");
+	}
+	if em.inline_fns.len() > 0 {
+		out.push("/* ---- inline blocks ---- */\n\n${em.inline_fns.str()}");
+	}
+	if helpers.len() > 0 {
+		out.push("/* ---- generated helpers ---- */\n\n${helpers.str()}");
+	}
+	if fns.len() > 0 {
+		out.push("/* ---- functions ---- */\n\n${fns.str()}");
+	}
+	if c.main_item >= 0 {
+		emit_main_wrapper(em, out);
+	}
+	return reindent(out.str(), c.out_name);
+}

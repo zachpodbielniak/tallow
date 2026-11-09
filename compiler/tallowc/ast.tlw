@@ -1,0 +1,258 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallowc.ast - the syntax tree.
+ *
+ * Nodes are structs whose `k` field holds the variant data (children are
+ * owned by their parents). The checker writes annotations into the
+ * struct fields (`ty`, `mode`, `sym`, ...); types, symbols and items are
+ * referred to by integer ids into tables owned by the compiler, so the
+ * tree never holds borrowed pointers into itself.
+ */
+module tallowc.ast prefix "tc_ast";
+
+import tallowc.diag;
+
+/* ---- operators, modes, builtins ---- */
+
+type Op =
+	| OpAdd | OpSub | OpMul | OpDiv | OpMod
+	| OpEq | OpNe | OpLt | OpLe | OpGt | OpGe
+	| OpAnd | OpOr
+	| OpBitAnd | OpBitOr | OpBitXor | OpShl | OpShr
+	| OpNeg | OpNot | OpBitNot;
+
+/* how a value is held: decides moves and temporaries */
+type Mode = MValue | MBorrowed | MOwned | MLocalOwn | MLiteral;
+
+type Builtin =
+	| BNone | BPanic | BExit | BAssert | BFail
+	| BArrayLen | BArrayPush | BArrayPop | BArrayLast | BArrayInsert | BArrayRemove
+	| BArrayClear | BArraySort | BArrayJoin | BArrayIsEmpty
+	| BMapLen | BMapHas | BMapRemove | BMapKeys
+	| BOptUnwrap | BOptIsSome | BOptIsNone | BDup;
+
+/* ---- syntactic types ---- */
+
+type OwnQ = QDefault | QOwn | QBorrow;
+type TEKind = TENamed | TEArray | TEMap | TEUnit;
+
+struct TypeExpr {
+	kind: TEKind,
+	loc: own Loc,
+	q: OwnQ,
+	nullable: bool,
+	name: own str,
+	elem: ?TypeExpr,
+	key: ?TypeExpr,
+}
+
+/* ---- expressions ---- */
+
+struct StrPart {
+	text: ?str,
+	expr: ?Expr,
+	spec: ?str,
+	loc: own Loc,
+}
+
+struct FieldInit {
+	name: own str,
+	value: own Expr,
+	loc: own Loc,
+}
+
+struct Arm {
+	pat: own Pattern,
+	guard: ?Expr,
+	body: own Expr,
+	loc: own Loc,
+}
+
+type ExprK =
+	| EInt { ival: i64, uval: u64, uns: bool }
+	| EFloat { value: f64 }
+	| EStr { parts: own [StrPart] }
+	| EChar { value: i64 }
+	| EBool { value: bool }
+	| ENone
+	| ESome { inner: own Expr }
+	| EIdent { name: own str }
+	| EField { obj: own Expr, name: own str }
+	| ECall { callee: own Expr, args: own [Expr] }
+	| EIndex { obj: own Expr, index: own Expr }
+	| ESlice { obj: own Expr, lo: own Expr, hi: ?Expr }
+	| EUnary { op: Op, operand: own Expr }
+	| EBinary { op: Op, lhs: own Expr, rhs: own Expr }
+	| ECast { operand: own Expr, target: own TypeExpr }
+	| ETry { call: own Expr }
+	| ECoalesce { lhs: own Expr, rhs: own Expr }
+	| EConstruct { name: own str, fields: own [FieldInit] }
+	| EArray { elems: own [Expr] }
+	| EMap { keys: own [Expr], vals: own [Expr] }
+	| EMatch { scrut: own Expr, arms: own [Arm] }
+	| EIs { operand: own Expr, name: own str }
+	| EInline { lang: own str, binds: own [Expr], result: ?TypeExpr, raw: own str, raw_loc: own Loc }
+	| EBlock { block: own Block, value: ?Expr };
+
+struct Expr {
+	k: own ExprK,
+	loc: own Loc,
+	/* checker annotations */
+	ty: i64,
+	mode: Mode,
+	sym: i64,
+	item: i64,
+	is_method: bool,
+	builtin: Builtin,
+	vitem: i64,
+	vidx: i64,
+	is_ctor: bool,
+	ctor_name: own str,
+	try_target: bool,
+	fallible: bool,
+}
+
+/* every expression is built through here so annotations start unset */
+fn mk_expr(k: own ExprK, l: own Loc) -> own Expr {
+	return Expr { k = k, loc = l, ty = -1, mode = MValue, sym = -1, item = -1, is_method = false,
+		builtin = BNone, vitem = -1, vidx = -1, is_ctor = false, ctor_name = "", try_target = false,
+		fallible = false };
+}
+
+/* ---- patterns ---- */
+
+struct FieldPat {
+	name: own str,
+	pat: ?Pattern,
+	loc: own Loc,
+}
+
+type PatK =
+	| PWild
+	| PBind { name: own str }
+	| PInt { value: i64 }
+	| PStr { value: own str }
+	| PChar { value: i64 }
+	| PBool { value: bool }
+	| PVariant { name: own str, fields: own [FieldPat] }
+	| PSome { sub: own Pattern }
+	| PNone
+	| POk { sub: own Pattern }
+	| PErr { sub: own Pattern };
+
+struct Pattern {
+	k: own PatK,
+	loc: own Loc,
+	sym: i64,
+	vitem: i64,
+	vidx: i64,
+}
+
+fn mk_pat(k: own PatK, l: own Loc) -> own Pattern {
+	return Pattern { k = k, loc = l, sym = -1, vitem = -1, vidx = -1 };
+}
+
+/* ---- statements ---- */
+
+struct Block {
+	stmts: own [Stmt],
+	loc: own Loc,
+	end_loc: own Loc,
+}
+
+type StmtK =
+	| SLet { name: own str, mutable: bool, texpr: ?TypeExpr, init: own Expr }
+	| SAssign { target: own Expr, value: own Expr, compound: bool, op: Op }
+	| SExpr { e: own Expr }
+	| SIf { cond: own Expr, then_b: own Block, else_s: ?Stmt }
+	| SWhile { cond: own Expr, body: own Block }
+	| SFor { name: own str, name2: ?str, iter: own Expr, hi: ?Expr, range: bool, body: own Block }
+	| SReturn { value: ?Expr }
+	| SBreak
+	| SContinue
+	| SBlock { body: own Block };
+
+struct Stmt {
+	k: own StmtK,
+	loc: own Loc,
+	sym: i64,
+	sym2: i64,
+	iter_ty: i64,
+}
+
+fn mk_stmt(k: own StmtK, l: own Loc) -> own Stmt {
+	return Stmt { k = k, loc = l, sym = -1, sym2 = -1, iter_ty = -1 };
+}
+
+/* ---- items ---- */
+
+struct Param {
+	name: own str,
+	texpr: own TypeExpr,
+	loc: own Loc,
+	ty: i64,
+	ownp: bool,
+	sym: i64,
+}
+
+struct Field {
+	name: own str,
+	texpr: own TypeExpr,
+	loc: own Loc,
+	ty: i64,
+	ownp: bool,
+}
+
+struct Variant {
+	name: own str,
+	fields: own [Field],
+	loc: own Loc,
+}
+
+type ItemK =
+	| IFn { params: own [Param], ret: ?TypeExpr, fallible: bool, body: own Block, from_sig: bool }
+	| IStruct { fields: own [Field] }
+	| ISum { variants: own [Variant], is_enum: bool }
+	| IExternFn { params: own [Param], ret: ?TypeExpr, fallible: bool, cname: own str }
+	| IExternType { cname: own str, free_fn: ?str }
+	| IConst { texpr: ?TypeExpr, value: own Expr }
+	| IInclude { header: own str };
+
+struct Item {
+	k: own ItemK,
+	loc: own Loc,
+	name: own str,
+	mod_id: i64,
+	/* checker annotations */
+	c_name: own str,
+	c_snake: own str,
+	c_upper: own str,
+	ty: i64,
+	ret_ty: i64,
+	ret_own: bool,
+	is_main: bool,
+}
+
+fn mk_item(k: own ItemK, l: own Loc, name: str) -> own Item {
+	return Item { k = k, loc = l, name = name.dup(), mod_id = -1, c_name = "", c_snake = "", c_upper = "",
+		ty = -1, ret_ty = -1, ret_own = false, is_main = false };
+}
+
+struct Import {
+	path: own str,
+	alias: ?str,
+	loc: own Loc,
+	mod_id: i64,
+}
+
+struct Module {
+	name: ?str,
+	prefix: ?str,
+	type_prefix: own str,
+	src: i64,
+	imports: own [Import],
+	items: own [Item],
+	names: own {str: i64},
+	loc: own Loc,
+	is_prelude: bool,
+}

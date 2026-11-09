@@ -122,3 +122,36 @@ tlw_read_stdin(
 	}
 	return g_string_free_and_steal(out);
 }
+
+gboolean
+tlw_run_command(
+	GPtrArray      *argv,
+	gint64         *out_result,
+	GError        **error
+){
+	g_autoptr(GSubprocess) proc = NULL;
+	g_autoptr(GPtrArray) v = NULL;
+	guint i;
+
+	if (argv->len == 0) {
+		g_set_error_literal(error, TLW_ERROR, TLW_ERROR_COMMAND, "empty command");
+		return FALSE;
+	}
+	/* a NULL-terminated copy of the vector */
+	v = g_ptr_array_sized_new(argv->len + 1);
+	for (i = 0; i < argv->len; i++)
+		g_ptr_array_add(v, g_ptr_array_index(argv, i));
+	g_ptr_array_add(v, NULL);
+	proc = g_subprocess_newv((const gchar * const *)v->pdata, G_SUBPROCESS_FLAGS_NONE, error);
+	if (proc == NULL)
+		return FALSE;
+	if (!g_subprocess_wait(proc, NULL, error))
+		return FALSE;
+	if (g_subprocess_get_if_exited(proc))
+		*out_result = g_subprocess_get_exit_status(proc);
+	else if (g_subprocess_get_if_signaled(proc))
+		*out_result = 128 + g_subprocess_get_term_sig(proc);
+	else
+		*out_result = 1;
+	return TRUE;
+}

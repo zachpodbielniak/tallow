@@ -15,6 +15,7 @@ Hermetic (no network, no host changes), zero warnings, and required before any t
 | Layer | Where | What |
 |-------+-------+------|
 | Unit | =tests/stage0/= | lexer, parser, checker (+ every diagnostic code), emitter details |
+| CLI | =tests/test-cli.c= | =--help= (with examples), =--version=, =--license=, usage errors and exit codes of both compilers; =tallow build= producing a program that runs |
 | Runtime | =tests/runtime/= | every libtallow-rt function, panics in subprocesses |
 | Corpus | =tests/test-corpus.c= | =run/=, =leaks/=, =errors/=, =lowering/= through every compiler built |
 | Robustness | =tests/test-robustness.c= | seeded mutants of every corpus file: no crash, no hang, never a silent rejection |

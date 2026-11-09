@@ -1,0 +1,532 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallowc.lexer - the tokenizer.
+ *
+ * A whole file (or, for an interpolation, a byte range of it) is turned
+ * into an array of tokens ending in Eof. String tokens keep their raw
+ * text; `${...}` regions are skipped over here and re-lexed by the parser
+ * at their real offsets. After `inline`, the first `{` at parenthesis
+ * depth 0 starts a raw block captured verbatim.
+ */
+module tallowc.lexer prefix "tc_lex";
+
+import tallowc.util;
+import tallowc.diag;
+
+type TokKind =
+	| TEof | TIdent | TInt | TFloat | TString | THeredoc | TChar | TRawBlock
+	| KwModule | KwImport | KwAs | KwExtern | KwFn | KwType | KwStruct | KwLet | KwVar
+	| KwReturn | KwIf | KwElse | KwMatch | KwWhile | KwFor | KwIn | KwBreak | KwContinue
+	| KwTrue | KwFalse | KwNone | KwSome | KwOwn | KwBorrow | KwMove | KwInline | KwIs
+	| KwPure | KwAsync | KwAwait | KwIface | KwImpl
+	| LParen | RParen | LBrace | RBrace | LBracket | RBracket | Comma | Semi | Colon
+	| ColonColon | Dot | DotDot | Arrow | FatArrow | Question | QQ | Bang | Assign
+	| PlusEq | MinusEq | StarEq | SlashEq | PercentEq | EqEq | NotEq | Lt | Le | Gt | Ge
+	| Plus | Minus | Star | Slash | Percent | AmpAmp | PipePipe | Amp | Pipe | Caret
+	| Tilde | Shl | Shr | PipeGt | Backslash | At | DollarParen | Underscore;
+
+struct Token {
+	kind: TokKind,
+	loc: own Loc,
+	text: own str,
+	len: i64,
+}
+
+/* keyword table, built once and shared by every lex call */
+keywords :: () -> own {str: TokKind}
+keywords() {
+	var m: {str: TokKind} = {};
+	m["module"] = KwModule;
+	m["import"] = KwImport;
+	m["as"] = KwAs;
+	m["extern"] = KwExtern;
+	m["fn"] = KwFn;
+	m["type"] = KwType;
+	m["struct"] = KwStruct;
+	m["let"] = KwLet;
+	m["var"] = KwVar;
+	m["return"] = KwReturn;
+	m["if"] = KwIf;
+	m["else"] = KwElse;
+	m["match"] = KwMatch;
+	m["while"] = KwWhile;
+	m["for"] = KwFor;
+	m["in"] = KwIn;
+	m["break"] = KwBreak;
+	m["continue"] = KwContinue;
+	m["true"] = KwTrue;
+	m["false"] = KwFalse;
+	m["none"] = KwNone;
+	m["some"] = KwSome;
+	m["own"] = KwOwn;
+	m["borrow"] = KwBorrow;
+	m["move"] = KwMove;
+	m["inline"] = KwInline;
+	m["is"] = KwIs;
+	m["pure"] = KwPure;
+	m["async"] = KwAsync;
+	m["await"] = KwAwait;
+	m["iface"] = KwIface;
+	m["impl"] = KwImpl;
+	return m;
+}
+
+/* is `k` a keyword token (used when keywords may act as path parts) */
+fn is_keyword(k: TokKind) -> bool {
+	let n = k as i64;
+	return n >= KwModule as i64 && n <= KwImpl as i64;
+}
+
+/* human-readable spelling for diagnostics (identical to tallow0's) */
+tok_name :: TokKind -> str
+tok_name(k) = match k {
+	TEof => "end of file", TIdent => "identifier", TInt => "integer", TFloat => "float",
+	TString => "string", THeredoc => "heredoc", TChar => "character", TRawBlock => "inline block",
+	KwModule => "`module`", KwImport => "`import`", KwAs => "`as`", KwExtern => "`extern`",
+	KwFn => "`fn`", KwType => "`type`", KwStruct => "`struct`", KwLet => "`let`", KwVar => "`var`",
+	KwReturn => "`return`", KwIf => "`if`", KwElse => "`else`", KwMatch => "`match`",
+	KwWhile => "`while`", KwFor => "`for`", KwIn => "`in`", KwBreak => "`break`",
+	KwContinue => "`continue`", KwTrue => "`true`", KwFalse => "`false`", KwNone => "`none`",
+	KwSome => "`some`", KwOwn => "`own`", KwBorrow => "`borrow`", KwMove => "`move`",
+	KwInline => "`inline`", KwIs => "`is`", KwPure => "`pure`", KwAsync => "`async`",
+	KwAwait => "`await`", KwIface => "`iface`", KwImpl => "`impl`",
+	LParen => "`(`", RParen => "`)`", LBrace => "`{`", RBrace => "`}`", LBracket => "`[`",
+	RBracket => "`]`", Comma => "`,`", Semi => "`;`", Colon => "`:`", ColonColon => "`::`",
+	Dot => "`.`", DotDot => "`..`", Arrow => "`->`", FatArrow => "`=>`", Question => "`?`",
+	QQ => "`??`", Bang => "`!`", Assign => "`=`", PlusEq => "`+=`", MinusEq => "`-=`",
+	StarEq => "`*=`", SlashEq => "`/=`", PercentEq => "`%=`", EqEq => "`==`", NotEq => "`!=`",
+	Lt => "`<`", Le => "`<=`", Gt => "`>`", Ge => "`>=`", Plus => "`+`", Minus => "`-`",
+	Star => "`*`", Slash => "`/`", Percent => "`%`", AmpAmp => "`&&`", PipePipe => "`||`",
+	Amp => "`&`", Pipe => "`|`", Caret => "`^`", Tilde => "`~`", Shl => "`<<`", Shr => "`>>`",
+	PipeGt => "`|>`", Backslash => "`\\`", At => "`@`", DollarParen => "`$(`",
+	Underscore => "`_`",
+}
+
+struct Lexer {
+	b: borrow [u8],
+	src: i64,
+	pos: i64,
+	end: i64,
+	line: i64,
+	col: i64,
+	toks: borrow [Token],
+	pending_inline: bool,
+	paren_depth: i64,
+}
+
+fn lexer_peek(lx: Lexer, ahead: i64) -> u8 {
+	let i = lx.pos + ahead;
+	if i >= lx.end {
+		return '\0';
+	}
+	return lx.b[i];
+}
+
+/* advance one byte, keeping line/column in step */
+fn lexer_bump(lx: Lexer) {
+	if lx.pos >= lx.end {
+		return;
+	}
+	if lx.b[lx.pos] == '\n' {
+		lx.line += 1;
+		lx.col = 1;
+	} else {
+		lx.col += 1;
+	}
+	lx.pos += 1;
+}
+
+fn lexer_here(lx: Lexer) -> own Loc {
+	return loc_new(lx.src, lx.line, lx.col, lx.pos);
+}
+
+fn lexer_push(lx: Lexer, kind: TokKind, l: Loc, text: str) {
+	lx.toks.push(Token { kind = kind, loc = loc_copy(l), text = text.dup(), len = lx.pos - l.off });
+}
+
+/* whitespace, block comments and a leading #! line */
+fn lexer_trivia(lx: Lexer, d: Diag) {
+	while true {
+		let c = lx.peek(0);
+		if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+			lx.bump();
+		} else if c == '#' && lx.peek(1) == '!' && lx.pos == 0 {
+			while lx.pos < lx.end && lx.peek(0) != '\n' {
+				lx.bump();
+			}
+		} else if c == '/' && lx.peek(1) == '*' {
+			let start = lx.here();
+			lx.bump();
+			lx.bump();
+			while lx.pos < lx.end && !(lx.peek(0) == '*' && lx.peek(1) == '/') {
+				lx.bump();
+			}
+			if lx.pos >= lx.end {
+				d.error(start, "E0103", "unterminated block comment");
+				return;
+			}
+			lx.bump();
+			lx.bump();
+		} else {
+			return;
+		}
+	}
+}
+
+/* positioned after `${` inside a string: skip to the matching `}` */
+fn lexer_interp(lx: Lexer, d: Diag, start: Loc) -> bool {
+	var depth = 1;
+	while lx.pos < lx.end {
+		let c = lx.peek(0);
+		if c == '"' {
+			let inner = lx.here();
+			lx.bump();
+			if !lexer_string_body(lx, d, inner, false) {
+				return false;
+			}
+			continue;
+		}
+		if c == '{' {
+			depth += 1;
+		} else if c == '}' {
+			depth -= 1;
+			if depth == 0 {
+				lx.bump();
+				return true;
+			}
+		} else if c == '\n' {
+			break;
+		}
+		lx.bump();
+	}
+	d.error(start, "E0108", "unterminated `\${` in string literal");
+	return false;
+}
+
+/* positioned after the opening quote(s): consume through the closing quote(s) */
+fn lexer_string_body(lx: Lexer, d: Diag, start: Loc, heredoc: bool) -> bool {
+	while lx.pos < lx.end {
+		let c = lx.peek(0);
+		if heredoc {
+			if c == '"' && lx.peek(1) == '"' && lx.peek(2) == '"' {
+				lx.bump();
+				lx.bump();
+				lx.bump();
+				return true;
+			}
+		} else if c == '"' {
+			lx.bump();
+			return true;
+		} else if c == '\n' {
+			break;
+		}
+		if c == '\\' {
+			lx.bump();
+			lx.bump();
+			continue;
+		}
+		if c == '$' && lx.peek(1) == '{' {
+			let istart = lx.here();
+			lx.bump();
+			lx.bump();
+			if !lexer_interp(lx, d, istart) {
+				return false;
+			}
+			continue;
+		}
+		lx.bump();
+	}
+	d.error(start, "E0102", "unterminated string literal");
+	return false;
+}
+
+fn lexer_string(lx: Lexer, d: Diag) {
+	let start = lx.here();
+	let heredoc = lx.peek(1) == '"' && lx.peek(2) == '"';
+	lx.bump();
+	if heredoc {
+		lx.bump();
+		lx.bump();
+	}
+	let body = lx.pos;
+	if !lexer_string_body(lx, d, start, heredoc) {
+		lx.push(TString, start, "");
+		return;
+	}
+	var close = lx.pos - 1;
+	var kind = TString;
+	if heredoc {
+		close = lx.pos - 3;
+		kind = THeredoc;
+	}
+	lx.push(kind, start, bytes_slice(lx.b, body, close));
+}
+
+fn lexer_char(lx: Lexer, d: Diag) {
+	let start = lx.here();
+	lx.bump();
+	let body = lx.pos;
+	/* an escape consumes the backslash and the escaped byte ('\'') */
+	if lx.peek(0) == '\\' {
+		lx.bump();
+		lx.bump();
+	}
+	while lx.pos < lx.end && lx.peek(0) != '\'' && lx.peek(0) != '\n' {
+		lx.bump();
+	}
+	if lx.peek(0) != '\'' {
+		d.error(start, "E0106", "unterminated character literal");
+		lx.push(TChar, start, "0");
+		return;
+	}
+	lx.bump();
+	lx.push(TChar, start, bytes_slice(lx.b, body, lx.pos - 1));
+}
+
+fn lexer_number(lx: Lexer, d: Diag) {
+	let start = lx.here();
+	var is_float = false;
+	var digits = buf_new();
+	let c0 = lx.peek(0);
+	let c1 = lx.peek(1);
+	if c0 == '0' && (c1 == 'x' || c1 == 'b' || c1 == 'o') {
+		digits.push_byte(c0);
+		digits.push_byte(c1);
+		lx.bump();
+		lx.bump();
+		while is_xdigit(lx.peek(0)) || lx.peek(0) == '_' {
+			if lx.peek(0) != '_' {
+				digits.push_byte(lx.peek(0));
+			}
+			lx.bump();
+		}
+	} else {
+		while is_digit(lx.peek(0)) || lx.peek(0) == '_' {
+			if lx.peek(0) != '_' {
+				digits.push_byte(lx.peek(0));
+			}
+			lx.bump();
+		}
+		/* a '.' followed by a digit makes a float; `0..n` stays an int */
+		if lx.peek(0) == '.' && is_digit(lx.peek(1)) {
+			is_float = true;
+			digits.push_byte('.');
+			lx.bump();
+			while is_digit(lx.peek(0)) || lx.peek(0) == '_' {
+				if lx.peek(0) != '_' {
+					digits.push_byte(lx.peek(0));
+				}
+				lx.bump();
+			}
+		}
+		let e = lx.peek(0);
+		if (e == 'e' || e == 'E') && (is_digit(lx.peek(1)) ||
+		    ((lx.peek(1) == '-' || lx.peek(1) == '+') && is_digit(lx.peek(2)))) {
+			is_float = true;
+			digits.push_byte('e');
+			lx.bump();
+			if lx.peek(0) == '-' || lx.peek(0) == '+' {
+				digits.push_byte(lx.peek(0));
+				lx.bump();
+			}
+			while is_digit(lx.peek(0)) {
+				digits.push_byte(lx.peek(0));
+				lx.bump();
+			}
+		}
+	}
+	if is_alpha(lx.peek(0)) || lx.peek(0) == '_' {
+		d.error(start, "E0105", "invalid number literal");
+		while is_alnum(lx.peek(0)) || lx.peek(0) == '_' {
+			lx.bump();
+		}
+	}
+	var kind = TInt;
+	if is_float {
+		kind = TFloat;
+	}
+	lx.push(kind, start, digits.str());
+}
+
+/* the `{` opening an inline block body: capture up to the matching `}` */
+fn lexer_raw_block(lx: Lexer, d: Diag) {
+	let start = lx.here();
+	lx.bump();
+	let body = lx.pos;
+	var depth = 1;
+	while lx.pos < lx.end {
+		let c = lx.peek(0);
+		if c == '"' {
+			lx.bump();
+			while lx.pos < lx.end && lx.peek(0) != '"' && lx.peek(0) != '\n' {
+				if lx.peek(0) == '\\' {
+					lx.bump();
+				}
+				lx.bump();
+			}
+			lx.bump();
+			continue;
+		}
+		if c == '/' && lx.peek(1) == '*' {
+			lx.bump();
+			lx.bump();
+			while lx.pos < lx.end && !(lx.peek(0) == '*' && lx.peek(1) == '/') {
+				lx.bump();
+			}
+			lx.bump();
+			lx.bump();
+			continue;
+		}
+		if c == '{' {
+			depth += 1;
+		} else if c == '}' {
+			depth -= 1;
+			if depth == 0 {
+				break;
+			}
+		}
+		lx.bump();
+	}
+	if lx.pos >= lx.end {
+		d.error(start, "E0107", "unterminated inline block");
+		lx.push(TRawBlock, start, "");
+		return;
+	}
+	let close = lx.pos;
+	lx.bump();
+	lx.push(TRawBlock, start, bytes_slice(lx.b, body, close));
+}
+
+/* two- and one-character punctuation, longest match first */
+fn lexer_punct(lx: Lexer) -> bool {
+	let c = lx.peek(0);
+	let n = lx.peek(1);
+	let start = lx.here();
+	var kind = TEof;
+	var width = 2;
+	if c == ':' && n == ':' { kind = ColonColon; }
+	else if c == '.' && n == '.' { kind = DotDot; }
+	else if c == '-' && n == '>' { kind = Arrow; }
+	else if c == '=' && n == '>' { kind = FatArrow; }
+	else if c == '?' && n == '?' { kind = QQ; }
+	else if c == '+' && n == '=' { kind = PlusEq; }
+	else if c == '-' && n == '=' { kind = MinusEq; }
+	else if c == '*' && n == '=' { kind = StarEq; }
+	else if c == '/' && n == '=' { kind = SlashEq; }
+	else if c == '%' && n == '=' { kind = PercentEq; }
+	else if c == '=' && n == '=' { kind = EqEq; }
+	else if c == '!' && n == '=' { kind = NotEq; }
+	else if c == '<' && n == '=' { kind = Le; }
+	else if c == '>' && n == '=' { kind = Ge; }
+	else if c == '&' && n == '&' { kind = AmpAmp; }
+	else if c == '|' && n == '|' { kind = PipePipe; }
+	else if c == '<' && n == '<' { kind = Shl; }
+	else if c == '>' && n == '>' { kind = Shr; }
+	else if c == '|' && n == '>' { kind = PipeGt; }
+	else if c == '$' && n == '(' { kind = DollarParen; }
+	else {
+		width = 1;
+		if c == '(' { kind = LParen; }
+		else if c == ')' { kind = RParen; }
+		else if c == '{' { kind = LBrace; }
+		else if c == '}' { kind = RBrace; }
+		else if c == '[' { kind = LBracket; }
+		else if c == ']' { kind = RBracket; }
+		else if c == ',' { kind = Comma; }
+		else if c == ';' { kind = Semi; }
+		else if c == ':' { kind = Colon; }
+		else if c == '.' { kind = Dot; }
+		else if c == '?' { kind = Question; }
+		else if c == '!' { kind = Bang; }
+		else if c == '=' { kind = Assign; }
+		else if c == '<' { kind = Lt; }
+		else if c == '>' { kind = Gt; }
+		else if c == '+' { kind = Plus; }
+		else if c == '-' { kind = Minus; }
+		else if c == '*' { kind = Star; }
+		else if c == '/' { kind = Slash; }
+		else if c == '%' { kind = Percent; }
+		else if c == '&' { kind = Amp; }
+		else if c == '|' { kind = Pipe; }
+		else if c == '^' { kind = Caret; }
+		else if c == '~' { kind = Tilde; }
+		else if c == '\\' { kind = Backslash; }
+		else if c == '@' { kind = At; }
+		else { return false; }
+	}
+	for i in 0..width {
+		lx.bump();
+	}
+	lx.push(kind, start, "");
+	if kind == LParen || kind == DollarParen {
+		lx.paren_depth += 1;
+	} else if kind == RParen && lx.paren_depth > 0 {
+		lx.paren_depth -= 1;
+	}
+	return true;
+}
+
+/*
+ * lex_range :: borrow Diag -> borrow {str: TokKind} -> i64 -> i64 -> i64 -> i64 -> i64 -> own [Token]
+ * Tokenize bytes [start, end) of source `src`, whose first byte sits at
+ * line/col. The result always ends in a TEof token.
+ */
+fn lex_range(d: Diag, kw: {str: TokKind}, src: i64, start: i64, end: i64, line: i64, col: i64) -> own [Token] {
+	let b = d.sources[src].bytes;
+	var toks: [Token] = [];
+	var lx = Lexer { b = b, src = src, pos = start, end = end, line = line, col = col, toks = toks,
+		pending_inline = false, paren_depth = 0 };
+	while true {
+		lexer_trivia(lx, d);
+		if lx.pos >= lx.end {
+			break;
+		}
+		let c = lx.peek(0);
+		if is_alpha(c) || c == '_' {
+			let s = lx.here();
+			let from = lx.pos;
+			while is_alnum(lx.peek(0)) || lx.peek(0) == '_' {
+				lx.bump();
+			}
+			let word = bytes_slice(b, from, lx.pos);
+			var kind = TIdent;
+			if word == "_" {
+				kind = Underscore;
+			} else {
+				match kw[word] {
+					some k => {
+						kind = k;
+					}
+					none => {}
+				}
+			}
+			lx.push(kind, s, word);
+			if kind == KwInline {
+				lx.pending_inline = true;
+				lx.paren_depth = 0;
+			}
+		} else if is_digit(c) {
+			lexer_number(lx, d);
+		} else if c == '"' {
+			lexer_string(lx, d);
+		} else if c == '\'' {
+			lexer_char(lx, d);
+		} else if c == '{' && lx.pending_inline && lx.paren_depth == 0 {
+			lx.pending_inline = false;
+			lexer_raw_block(lx, d);
+		} else if c == '/' && lx.peek(1) == '/' {
+			let s = lx.here();
+			d.error(s, "E0101", "`//` comments are not Tallow; use /* ... */");
+			while lx.pos < lx.end && lx.peek(0) != '\n' {
+				lx.bump();
+			}
+		} else if !lexer_punct(lx) {
+			let s = lx.here();
+			d.error(s, "E0101", "unexpected character `${str_from_byte(c)}`");
+			lx.bump();
+		}
+	}
+	let eof = lx.here();
+	lx.push(TEof, eof, "");
+	return toks;
+}

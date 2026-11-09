@@ -31,6 +31,24 @@ The whole program is compiled at once: the root file, every module it imports (t
 
 Both follow one lowering contract ([[file:../reference/lowering.org][the lowering table]]) and one diagnostics table; the test corpus runs through both and compares the program output.
 
+* Inside tallowc
+:PROPERTIES:
+:CUSTOM_ID: tallowc
+:END:
+| Module | File | Job |
+|--------+------+-----|
+| =tallowc.util= | =util.tlw= | byte classes, snake/Pascal case, reserved C names |
+| =tallowc.diag= | =diag.tlw= | sources, locations, the diagnostic table and renderer |
+| =tallowc.lexer= | =lexer.tlw= | tokens |
+| =tallowc.ast= | =ast.tlw= | the tree; annotations live in node structs |
+| =tallowc.parser= | =parser.tlw= | items, statements, Pratt expressions, interpolation |
+| =tallowc.types= | =types.tlw= | the =Compiler= state, type table, symbols, lookup, module loading |
+| =tallowc.check= | =check.tlw= | declarations, types, modes, exhaustiveness, divergence |
+| =tallowc.emit= | =emit.tlw= | C emission and re-indentation |
+| =tallowc.main= | =main.tlw= | the =tallow= driver |
+
+Types, symbols and items are integer ids into tables owned by =Compiler= (an item id is =module * 65536 + index=), so the tree never holds pointers into itself — the stage-0 subset has no flow ownership, and ids keep the compiler's own ownership simple. tallowc is a faithful port of tallow0: on the whole corpus the two render identical C apart from the header line.
+
 * The runtime
 :PROPERTIES:
 :CUSTOM_ID: runtime
