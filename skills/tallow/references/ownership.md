@@ -8,7 +8,7 @@ Every pointer slot owns or borrows.
 | result | borrow (`-> own T` to return a fresh value) |
 | struct / variant field | own (`borrow T` to hold a reference) |
 | array element / map value | own (`[borrow T]`) |
-| `let x = e` | own when `e` is fresh (call returning own, interpolation, constructor, literal array/map, moved own local), else borrow |
+| `let x = e` | own when `e` is fresh (call returning own, interpolation, constructor, literal array/map, moved own local) or `none`, else borrow |
 
 ## Expression modes
 

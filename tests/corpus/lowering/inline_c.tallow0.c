@@ -4,7 +4,7 @@
 #include <tallow-rt.h>
 #include <string.h>
 
-/* ---- enums and tags ---- */
+/* ---- enums, tags and forward declarations ---- */
 
 static inline void
 tlw_cleanup_Buf(
@@ -13,6 +13,7 @@ tlw_cleanup_Buf(
 	if (*p != NULL)
 		tlw_buf_free(*p);
 }
+
 
 /* ---- prototypes ---- */
 

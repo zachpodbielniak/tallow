@@ -44,6 +44,7 @@ typedef struct
 } SigInfo;
 
 static Tlw0Expr  *parse_expr(Parser *p);
+static Tlw0Expr  *parse_unary(Parser *p);
 static Tlw0Block *parse_block(Parser *p, gboolean arm_mode, Tlw0Expr **out_value);
 static Tlw0TypeExpr *parse_type(Parser *p);
 static Tlw0Pattern *parse_pattern(Parser *p);
@@ -814,7 +815,8 @@ parse_primary(
 	case TLW0_TOK_KW_SOME:
 		advance(p);
 		e = tlw0_expr_new(p->arena, TLW0_E_SOME, &t->loc);
-		e->a = parse_primary(p);
+		/* `some x.f()` wraps the whole postfix expression */
+		e->a = parse_unary(p);
 		return e;
 	case TLW0_TOK_LPAREN: {
 		gboolean saved;

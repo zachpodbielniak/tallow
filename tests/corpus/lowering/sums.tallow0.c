@@ -3,7 +3,7 @@
 
 #include <tallow-rt.h>
 
-/* ---- enums and tags ---- */
+/* ---- enums, tags and forward declarations ---- */
 
 /* Dir (sums.tlw:2) */
 typedef enum
@@ -19,6 +19,7 @@ typedef enum
 	TOK_END
 } TokTag;
 
+typedef struct _Tok Tok;
 static inline void
 tlw_cleanup_Buf(
 	GString **p
@@ -27,10 +28,10 @@ tlw_cleanup_Buf(
 		tlw_buf_free(*p);
 }
 
+
 /* ---- types ---- */
 
 /* Tok (sums.tlw:4) */
-typedef struct _Tok Tok;
 struct _Tok
 {
 	TokTag tag;

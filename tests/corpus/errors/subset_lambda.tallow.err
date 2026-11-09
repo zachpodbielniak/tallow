@@ -1,0 +1,4 @@
+subset_lambda.tlw:3:10: error[E0209]: a lambda is not implemented in this tallow yet; it arrives in tallow 0.5.0
+     3 | 	let f = \x -> x;
+       | 	        ^
+tallow: 1 error

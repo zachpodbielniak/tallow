@@ -1,0 +1,155 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallowc.util - naming helpers shared by the passes: snake_case and
+ * PascalCase conversion, byte classification, and the set of names that
+ * may not appear verbatim as C identifiers in generated code.
+ *
+ * TALLOW: Tallow Ain't Like Lame Obsolete Wrappers.
+ */
+module tallowc.util prefix "tc_util";
+
+/* ---- byte classes (ASCII only, like the C lexer) ---- */
+
+fn is_alpha(c: u8) -> bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+
+fn is_digit(c: u8) -> bool {
+	return c >= '0' && c <= '9';
+}
+
+fn is_alnum(c: u8) -> bool {
+	return is_alpha(c) || is_digit(c);
+}
+
+fn is_xdigit(c: u8) -> bool {
+	return is_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
+fn is_upper(c: u8) -> bool {
+	return c >= 'A' && c <= 'Z';
+}
+
+fn is_lower(c: u8) -> bool {
+	return c >= 'a' && c <= 'z';
+}
+
+fn to_lower(c: u8) -> u8 {
+	if is_upper(c) {
+		return c + 32;
+	}
+	return c;
+}
+
+fn to_upper(c: u8) -> u8 {
+	if is_lower(c) {
+		return c - 32;
+	}
+	return c;
+}
+
+fn xdigit_value(c: u8) -> i64 {
+	if is_digit(c) {
+		return (c - '0') as i64;
+	}
+	if c >= 'a' && c <= 'f' {
+		return (c - 'a') as i64 + 10;
+	}
+	return (c - 'A') as i64 + 10;
+}
+
+/* does `s` start with an upper-case letter (types and variants do) */
+fn starts_upper(s: str) -> bool {
+	if s.len() == 0 {
+		return false;
+	}
+	return is_upper(s[0]);
+}
+
+/*
+ * snake_case :: borrow str -> own str
+ * "TokenKind" -> "token_kind", "HTTPServer" -> "http_server", dots
+ * become underscores. Mirrors tlw0_snake_case exactly.
+ */
+snake_case :: str -> own str
+snake_case(name) {
+	let b = name.bytes();
+	var out = buf_new();
+	let n = b.len();
+	for i in 0..n {
+		let c = b[i];
+		if is_upper(c) {
+			if i > 0 && b[i - 1] != '_' {
+				let prev = b[i - 1];
+				var boundary = is_lower(prev) || is_digit(prev);
+				if !boundary && i + 1 < n {
+					boundary = is_lower(b[i + 1]) && is_upper(prev);
+				}
+				if boundary {
+					out.push_byte('_');
+				}
+			}
+			out.push_byte(to_lower(c));
+		} else if c == '.' {
+			out.push_byte('_');
+		} else {
+			out.push_byte(c);
+		}
+	}
+	return out.take();
+}
+
+/* "tallowc.lexer" -> "TallowcLexer", "my_mod" -> "MyMod" */
+pascal_case :: str -> own str
+pascal_case(name) {
+	let b = name.bytes();
+	var out = buf_new();
+	var up = true;
+	for c in b {
+		if c == '_' || c == '.' {
+			up = true;
+		} else {
+			if up {
+				out.push_byte(to_upper(c));
+			} else {
+				out.push_byte(c);
+			}
+			up = false;
+		}
+	}
+	return out.take();
+}
+
+/* ASCII upper-case copy */
+upper_ascii :: str -> own str
+upper_ascii(s) {
+	var out = buf_new();
+	for c in s {
+		out.push_byte(to_upper(c));
+	}
+	return out.take();
+}
+
+/*
+ * reserved_names :: () -> own {str: bool}
+ * Names generated C cannot use verbatim: C keywords, names GLib's headers
+ * declare, and the runtime's prefixes are checked separately.
+ */
+reserved_names :: () -> own {str: bool}
+reserved_names() {
+	var m: {str: bool} = {};
+	let words = "auto break case char const continue default do double else enum extern float for goto if int long register return short signed sizeof static struct switch typedef union unsigned void volatile while asm typeof inline restrict _Bool bool true false main errno error NULL TRUE FALSE stdin stdout stderr environ abort abs access alarm atoi bcmp bcopy bzero calloc close creat dup dup2 exit exp fabs fclose ffs floor fork free getenv index isalpha isdigit kill link log lseek malloc memchr memcmp memcpy memmove memset mkdir open pipe pow printf putc puts qsort rand read realloc remove rename rindex rmdir round signal sin cos sleep sqrt strcat strchr strcmp strcpy strdup strlen strncmp strstr system time tolower toupper unlink wait write select socket connect bind listen accept send recv random y0 y1 j0 j1 div ceil trunc truncate sync stat lstat fstat chdir chown chmod umask nice pause basename dirname clock exec execv execvp isatty ttyname symlink readlink utime labs max min assert offsetof va_list";
+	for w in words.split(" ") {
+		m[w] = true;
+	}
+	return m;
+}
+
+/* is `name` unusable as a C identifier in generated code */
+fn is_c_reserved(reserved: {str: bool}, name: str) -> bool {
+	if name.starts_with("g_") || name.starts_with("G_") || name.starts_with("tlw_") ||
+	   name.starts_with("TLW_") || name.starts_with("Tlw") || name.starts_with("__") {
+		return true;
+	}
+	return reserved.has(name);
+}

@@ -106,6 +106,9 @@ static void
 test_names(
 	void
 ){
+	/* regression: a function named like a generated helper (struct Loc -> loc_new) */
+	expect_ok("names-helper-collision", "struct Loc { a: i64 }\nfn loc_new(a: i64) -> own Loc { return Loc { a = a }; }\n"
+		"fn main() { let l = loc_new(1); print(\"${l.a}\"); }");
 	expect_ok("names-ok", "fn f(a: i64) -> i64 { let b = a; return b; }\nfn main() { print(\"${f(1)}\"); }");
 	expect_error("names-unknown", "fn main() { print(nope); }", "E0301");
 	expect_error("names-unknown-fn", "fn main() { nope(); }", "E0301");
@@ -183,6 +186,9 @@ test_ownership(
 	expect_error("own-push-borrow", "fn f(x: str) { var xs: [str] = []; xs.push(x); }", "E0601");
 	expect_ok("own-moves", "struct S { n: own str }\nfn f(x: str) -> own S { let c = x.dup(); return S { n = c }; }\n"
 		"fn main() { var xs: [borrow str] = []; xs.push(\"lit\"); var o: own str = \"x\"; o = \"${o}y\"; print(o); }");
+	/* regressions: `some x.f()` binds the call; `var v: ?T = none` owns */
+	expect_ok("own-some-postfix", "struct B { v: ?str }\nfn main() { var b = B { }; let s = \"x\"; b.v = some s.dup(); print(b.v ?? \"\"); }");
+	expect_ok("own-none-var", "struct B { v: own ?str }\nfn main() { var t: ?str = none; t = some \"a\".dup(); let b = B { v = t }; print(b.v ?? \"\"); }");
 	expect_ok("own-literal-promotes", "struct S { n: own str }\nfn main() { let s = S { n = \"lit\" }; print(s.n); }");
 }
 

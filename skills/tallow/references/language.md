@@ -91,4 +91,4 @@ Arrays: `len is_empty push pop last insert remove clear`, `sort`/`join` on `[str
 
 ## Prelude I/O
 
-`print printerr write write_err read_file write_file read_stdin file_exists dir_exists mkdir_p getenv`.
+`print printerr write write_err read_file write_file read_stdin file_exists dir_exists mkdir_p getenv run_command`; bytes: `s.bytes()` (`own [u8]`, O(1) indexing) and `bytes_slice(b, i, j)`.

@@ -228,6 +228,15 @@ tlw_str_trim(
 }
 
 gchar *
+tlw_str_trim_start(
+	const gchar    *s
+){
+	while (*s == ' ' || *s == '\t' || *s == '\n' || *s == '\r')
+		s++;
+	return g_strdup(s);
+}
+
+gchar *
 tlw_str_upper(
 	const gchar    *s
 ){
@@ -466,4 +475,57 @@ tlw_str_array_sort(
 	GPtrArray      *parts
 ){
 	g_ptr_array_sort(parts, cmp_str_ptr);
+}
+
+GArray *
+tlw_str_bytes(
+	const gchar    *s
+){
+	GArray *a;
+	gsize n;
+
+	n = strlen(s);
+	a = g_array_sized_new(FALSE, FALSE, sizeof(guint8), (guint)n);
+	g_array_append_vals(a, s, (guint)n);
+	return a;
+}
+
+gchar *
+tlw_bytes_slice(
+	GArray     *bytes,
+	gint64      start,
+	gint64      end
+){
+	clamp_range((gint64)bytes->len, &start, &end);
+	return g_strndup((const gchar *)bytes->data + start, (gsize)(end - start));
+}
+
+gchar *
+tlw_str_from_f64(
+	gdouble     v
+){
+	gchar buf[G_ASCII_DTOSTR_BUF_SIZE];
+
+	g_ascii_dtostr(buf, sizeof(buf), v);
+	if (strchr(buf, '.') == NULL && strchr(buf, 'e') == NULL && strchr(buf, 'n') == NULL &&
+	    strchr(buf, 'i') == NULL)
+		return g_strdup_printf("%s.0", buf);
+	return g_strdup(buf);
+}
+
+TlwOptU64
+tlw_str_parse_u64_radix(
+	const gchar    *s,
+	gint64          radix
+){
+	guint64 v;
+	gchar *end;
+
+	if (s == NULL || *s == '\0' || radix < 2 || radix > 36 || *s == '-' || *s == '+')
+		return tlw_opt_u64_none();
+	errno = 0;
+	v = g_ascii_strtoull(s, &end, (guint)radix);
+	if (errno != 0 || *end != '\0')
+		return tlw_opt_u64_none();
+	return tlw_opt_u64_some(v);
 }

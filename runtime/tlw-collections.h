@@ -19,7 +19,7 @@
 G_BEGIN_DECLS
 
 /**
- * tlw_ptr_array_set:
+ * tlw_ptr_array_set: (skip)
  * @array: a pointer array
  * @index: bounds-checked index
  * @value: (transfer full): new element
@@ -35,7 +35,7 @@ tlw_ptr_array_set(
 );
 
 /**
- * tlw_ptr_array_pop:
+ * tlw_ptr_array_pop: (skip)
  * @array: a non-empty pointer array
  *
  * `xs.pop()`: removes the last element and hands it to the caller without
@@ -49,7 +49,7 @@ tlw_ptr_array_pop(
 );
 
 /**
- * tlw_ptr_array_last:
+ * tlw_ptr_array_last: (skip)
  * @array: a non-empty pointer array
  *
  * Returns: (transfer none): the last element
@@ -60,7 +60,7 @@ tlw_ptr_array_last(
 );
 
 /**
- * tlw_ptr_array_insert:
+ * tlw_ptr_array_insert: (skip)
  * @array: a pointer array
  * @index: position in [0, len]
  * @value: (transfer full): element
@@ -73,7 +73,7 @@ tlw_ptr_array_insert(
 );
 
 /**
- * tlw_ptr_array_remove:
+ * tlw_ptr_array_remove: (skip)
  * @array: a pointer array
  * @index: bounds-checked index
  *
@@ -138,7 +138,7 @@ tlw_map_keys_sorted(
  * tlw_map_i64_keys_sorted:
  * @map: a map with gint64 keys
  *
- * Returns: (transfer full): a #GArray of gint64 keys, ascending
+ * Returns: (transfer full) (element-type gint64): the keys, ascending
  */
 GArray *
 tlw_map_i64_keys_sorted(

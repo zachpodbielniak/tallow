@@ -94,7 +94,8 @@ add         = mul ( ( '+' | '-' ) mul )* ;
 mul         = unary ( ( '*' | '/' | '%' ) unary )* ;
 unary       = ( '-' | '!' | '~' ) unary | postfix ( 'as' type | 'is' path )* ;
 postfix     = primary ( '(' args? ')' | '.' IDENT | '[' expr ']' | '[' expr? '..' expr? ']' | '?' )* ;
-primary     = INT | FLOAT | STRING | CHAR | 'true' | 'false' | 'none' | 'some' primary
+primary     = INT | FLOAT | STRING | CHAR | 'true' | 'false' | 'none'
+            | 'some' unary                          (* `some x.f()` wraps the call *)
             | IDENT | UIDENT '{' inits? '}' | UIDENT '.' UIDENT '{' inits? '}'
             | '(' expr ')' | '[' args? ']' | '{' ( expr ':' expr ( ',' expr ':' expr )* )? '}'
             | 'match' expr '{' arm* '}'

@@ -2553,8 +2553,10 @@ emit_types(
 						it->loc.src->path, it->loc.line, tags->str, it->c_name);
 				} else {
 					g_string_append_printf(enums, "typedef enum\n{\n%s} %sTag;\n\n", tags->str, it->c_name);
-					g_string_append_printf(types, "/* %s (%s:%d) */\ntypedef struct _%s %s;\nstruct _%s\n{\n%sTag tag;\nunion\n{\n",
-						it->name, it->loc.src->path, it->loc.line, it->c_name, it->c_name, it->c_name, it->c_name);
+					/* forward typedef first: types may refer to each other in any order */
+					g_string_append_printf(enums, "typedef struct _%s %s;\n", it->c_name, it->c_name);
+					g_string_append_printf(types, "/* %s (%s:%d) */\nstruct _%s\n{\n%sTag tag;\nunion\n{\n",
+						it->name, it->loc.src->path, it->loc.line, it->c_name, it->c_name);
 					for (k = 0; k < it->variants->len; k++) {
 						Tlw0Variant *v;
 						guint f;
@@ -2575,8 +2577,9 @@ emit_types(
 				}
 				g_string_free(tags, TRUE);
 			} else if (it->kind == TLW0_I_STRUCT) {
-				g_string_append_printf(types, "/* %s (%s:%d) */\ntypedef struct _%s %s;\nstruct _%s\n{\n", it->name,
-					it->loc.src->path, it->loc.line, it->c_name, it->c_name, it->c_name);
+				g_string_append_printf(enums, "typedef struct _%s %s;\n", it->c_name, it->c_name);
+				g_string_append_printf(types, "/* %s (%s:%d) */\nstruct _%s\n{\n", it->name,
+					it->loc.src->path, it->loc.line, it->c_name);
 				if (it->fields->len == 0)
 					g_string_append(types, "gchar tlw_empty;\n");
 				for (k = 0; k < it->fields->len; k++) {
@@ -2889,7 +2892,7 @@ tlw0_emit_program(
 	}
 	g_string_append(out, "\n");
 	if (enums->len > 0)
-		g_string_append_printf(out, "/* ---- enums and tags ---- */\n\n%s", enums->str);
+		g_string_append_printf(out, "/* ---- enums, tags and forward declarations ---- */\n\n%s\n", enums->str);
 	if (types->len > 0)
 		g_string_append_printf(out, "/* ---- types ---- */\n\n%s", types->str);
 	if (protos->len > 0)

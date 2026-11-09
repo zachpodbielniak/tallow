@@ -780,6 +780,16 @@ prefixed(
 	return tlw0_arena_take(prog->arena, g_strdup_printf("%s_%s", m->c_prefix, name));
 }
 
+/* claim a generated helper name (`foo_new`, `foo_free`, ...) at file scope */
+static void
+reserve_helper(
+	Tlw0Program    *prog,
+	const gchar    *snake,
+	const gchar    *suffix
+){
+	g_hash_table_add(prog->c_globals, g_strdup_printf("%s%s", snake, suffix));
+}
+
 /* first pass: per-module name tables, nominal types and C names */
 static void
 declare_items(
@@ -815,6 +825,8 @@ declare_items(
 			it->c_name = take_global(prog, tlw0_arena_take(prog->arena,
 				g_strdup_printf("%s%s", m->c_type_prefix, it->name)));
 			it->c_snake = prefixed(prog, m, snake);
+			reserve_helper(prog, it->c_snake, "_new");
+			reserve_helper(prog, it->c_snake, "_free");
 			break;
 		}
 		case TLW0_I_SUM: {
@@ -826,6 +838,19 @@ declare_items(
 				g_strdup_printf("%s%s", m->c_type_prefix, it->name)));
 			it->c_snake = prefixed(prog, m, snake);
 			it->c_upper = tlw0_arena_take(prog->arena, g_ascii_strup(it->c_snake, -1));
+			reserve_helper(prog, it->c_snake, "_free");
+			reserve_helper(prog, it->c_snake, "_opt_some");
+			reserve_helper(prog, it->c_snake, "_opt_none");
+			{
+				guint v;
+
+				for (v = 0; v < it->variants->len; v++) {
+					g_autofree gchar *vs = tlw0_snake_case(((Tlw0Variant *)g_ptr_array_index(it->variants, v))->name);
+					g_autofree gchar *suffix = g_strdup_printf("_new_%s", vs);
+
+					reserve_helper(prog, it->c_snake, suffix);
+				}
+			}
 			break;
 		}
 		case TLW0_I_EXTERN_TYPE:
@@ -837,6 +862,23 @@ declare_items(
 			it->c_name = it->cname;
 			g_hash_table_add(prog->c_globals, g_strdup(it->cname));
 			break;
+		case TLW0_I_FN:
+			/* named in the second pass, after generated helpers are reserved */
+			break;
+		default:
+			break;
+		}
+	}
+
+	/* second pass: functions and constants, so a user function such as
+	 * `loc_new` cannot take the name of struct Loc's generated constructor */
+	for (i = 0; i < m->items->len; i++) {
+		Tlw0Item *it;
+
+		it = g_ptr_array_index(m->items, i);
+		if (it->name == NULL || g_hash_table_lookup(m->names, it->name) != it)
+			continue;
+		switch (it->kind) {
 		case TLW0_I_FN:
 			if (m == prog->root && strcmp(it->name, "main") == 0) {
 				it->c_name = take_global(prog, "tlw_user_main");
@@ -2856,8 +2898,11 @@ check_stmt(
 			own = slot_own(s->type_expr, ty, FALSE);
 			check_expr(cx, s->expr, ty, TRUE);
 			/* unannotated ownership: an owned initializer makes an owning local */
+			/* unannotated ownership: an owned initializer, or `none` (nothing
+			 * to borrow yet), makes an owning local */
 			if (s->type_expr->own == TLW0_OWN_DEFAULT && tlw0_type_is_pointer(ty) &&
-			    (s->expr->mode == TLW0_MODE_OWNED || s->expr->mode == TLW0_MODE_LOCAL_OWN))
+			    (s->expr->mode == TLW0_MODE_OWNED || s->expr->mode == TLW0_MODE_LOCAL_OWN ||
+			     s->expr->kind == TLW0_E_NONE))
 				own = TRUE;
 			coerce(cx, s->expr, ty, own, "the initializer");
 			if (!own && tlw0_type_is_pointer(ty) && s->expr->mode == TLW0_MODE_OWNED)

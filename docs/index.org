@@ -40,7 +40,7 @@ fn main() {
 |-------+-------|
 | =tallow0= (stage 0, C) | the full stage-0 subset: structs, sum types, =match=, =?=, maps, arrays, interpolation, modules, =inline c= |
 | =libtallow-rt= | strings, =Buf=, collections, optionals, files, errors |
-| =tallow= (self-hosted) | see [[file:roadmap.org][the roadmap]] |
+| =tallow= / =tallowc= (self-hosted) | the same language as tallow0, written in Tallow; builds itself to a byte-identical fixpoint; =render=, =check=, =build= |
 
 * Documentation map
 :PROPERTIES:

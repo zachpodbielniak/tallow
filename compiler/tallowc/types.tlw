@@ -1,0 +1,586 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallowc.types - the compiler state shared by all passes: loaded
+ * modules, the type table, the symbol table, C name allocation, and the
+ * name-lookup rules (module, unqualified imports, prelude).
+ *
+ * Types, symbols and items are referred to by integer ids: a type id
+ * indexes `types`, a symbol id indexes `syms`, and an item id is
+ * module_index * 65536 + item_index.
+ */
+module tallowc.types prefix "tc_ty";
+
+import tallowc.util;
+import tallowc.diag;
+import tallowc.lexer;
+import tallowc.ast;
+import tallowc.parser;
+
+type TKind =
+	| KError | KUnit | KNever | KBool
+	| KI8 | KI16 | KI32 | KI64 | KU8 | KU16 | KU32 | KU64 | KInt
+	| KF32 | KF64 | KStr | KArray | KMap | KStruct | KSum | KEnum | KExtern | KGError;
+
+struct Type {
+	kind: TKind,
+	nullable: bool,
+	elem: i64,
+	key: i64,
+	elem_own: bool,
+	item: i64,
+}
+
+type SymKind = YLocal | YParam | YItem;
+
+struct Sym {
+	kind: SymKind,
+	name: own str,
+	ty: i64,
+	ownp: bool,
+	mutable: bool,
+	c_name: own str,
+	item: i64,
+	used: bool,
+	is_binding: bool,
+	is_loop: bool,
+}
+
+/* prebuilt type ids */
+let TY_ERROR = 0;
+let TY_UNIT = 1;
+let TY_NEVER = 2;
+let TY_BOOL = 3;
+let TY_I64 = 4;
+let TY_U8 = 5;
+let TY_INT = 6;
+let TY_F64 = 7;
+let TY_STR = 8;
+let TY_GERROR = 9;
+
+let ITEM_SHIFT = 65536;
+
+struct Compiler {
+	d: own Diag,
+	kw: own {str: TokKind},
+	search: own [str],
+	modules: own [Module],
+	by_name: own {str: i64},
+	root: i64,
+	prelude: i64,
+	main_item: i64,
+	c_globals: own {str: bool},
+	reserved: own {str: bool},
+	opt_enums: own [i64],
+	types: own [Type],
+	syms: own [Sym],
+	empty_params: own [Param],
+	empty_fields: own [Field],
+	empty_variants: own [Variant],
+	empty_inits: own [FieldInit],
+	/* checking state */
+	cur_mod: i64,
+	cur_fn: i64,
+	scopes: own [{str: i64}],
+	loop_depth: i64,
+	cnames: own {str: bool},
+	line_directives: bool,
+	out_name: own str,
+}
+
+fn compiler_new() -> own Compiler {
+	var c = Compiler { d = diag_new(), kw = keywords(), search = [], modules = [], by_name = {},
+		root = -1, prelude = -1, main_item = -1, c_globals = {}, reserved = reserved_names(),
+		opt_enums = [], types = [], syms = [], empty_params = [], empty_fields = [], empty_variants = [], empty_inits = [],
+		cur_mod = 0, cur_fn = -1, scopes = [], loop_depth = 0, cnames = {}, line_directives = true,
+		out_name = "<stdout>" };
+	/* the prebuilt types, in TY_* order */
+	mk_type(c, KError);
+	mk_type(c, KUnit);
+	mk_type(c, KNever);
+	mk_type(c, KBool);
+	mk_type(c, KI64);
+	mk_type(c, KU8);
+	mk_type(c, KInt);
+	mk_type(c, KF64);
+	mk_type(c, KStr);
+	mk_type(c, KGError);
+	return c;
+}
+
+/* ---- types ---- */
+
+fn mk_type(c: Compiler, kind: TKind) -> i64 {
+	c.types.push(Type { kind = kind, nullable = false, elem = -1, key = -1, elem_own = false, item = -1 });
+	return c.types.len() - 1;
+}
+
+fn tget(c: Compiler, t: i64) -> Type {
+	return c.types[t];
+}
+
+fn tkind(c: Compiler, t: i64) -> TKind {
+	return c.types[t].kind;
+}
+
+fn ty_copy(c: Compiler, t: i64) -> i64 {
+	let s = c.types[t];
+	c.types.push(Type { kind = s.kind, nullable = s.nullable, elem = s.elem, key = s.key, elem_own = s.elem_own,
+		item = s.item });
+	return c.types.len() - 1;
+}
+
+fn is_int(c: Compiler, t: i64) -> bool {
+	let k = c.types[t].kind as i64;
+	return k >= KI8 as i64 && k <= KInt as i64;
+}
+
+fn is_float(c: Compiler, t: i64) -> bool {
+	let k = c.types[t].kind;
+	return k == KF32 || k == KF64;
+}
+
+fn is_pointer(c: Compiler, t: i64) -> bool {
+	return match c.types[t].kind {
+		KStr => true, KArray => true, KMap => true, KStruct => true, KSum => true, KExtern => true,
+		KGError => true, _ => false,
+	};
+}
+
+fn is_scalar(c: Compiler, t: i64) -> bool {
+	return is_int(c, t) || is_float(c, t) || c.types[t].kind == KBool || c.types[t].kind == KEnum;
+}
+
+fn is_error(c: Compiler, t: i64) -> bool {
+	return t < 0 || c.types[t].kind == KError;
+}
+
+fn is_nullable(c: Compiler, t: i64) -> bool {
+	return c.types[t].nullable;
+}
+
+fn ty_equal(c: Compiler, a: i64, b: i64) -> bool {
+	if a == b {
+		return true;
+	}
+	let x = c.types[a];
+	let y = c.types[b];
+	if x.kind != y.kind || x.nullable != y.nullable {
+		return false;
+	}
+	return match x.kind {
+		KArray => x.elem_own == y.elem_own && ty_equal(c, x.elem, y.elem),
+		KMap => x.elem_own == y.elem_own && ty_equal(c, x.elem, y.elem) && ty_equal(c, x.key, y.key),
+		KStruct => x.item == y.item,
+		KSum => x.item == y.item,
+		KEnum => x.item == y.item,
+		KExtern => x.item == y.item,
+		_ => true,
+	};
+}
+
+fn strip_null(c: Compiler, t: i64) -> i64 {
+	if !c.types[t].nullable {
+		return t;
+	}
+	let n = ty_copy(c, t);
+	c.types[n].nullable = false;
+	return n;
+}
+
+fn with_null(c: Compiler, t: i64) -> i64 {
+	if c.types[t].nullable {
+		return t;
+	}
+	let n = ty_copy(c, t);
+	c.types[n].nullable = true;
+	return n;
+}
+
+fn prim_name(k: TKind) -> str {
+	return match k {
+		KError => "<error>", KUnit => "()", KNever => "never", KBool => "bool", KI8 => "i8", KI16 => "i16",
+		KI32 => "i32", KI64 => "i64", KU8 => "u8", KU16 => "u16", KU32 => "u32", KU64 => "u64",
+		KInt => "int", KF32 => "f32", KF64 => "f64", KStr => "str", KGError => "GError", _ => "?",
+	};
+}
+
+/* the Tallow spelling of a type, for diagnostics */
+fn tname(c: Compiler, t: i64) -> own str {
+	let x = c.types[t];
+	var s = buf_new();
+	if x.nullable {
+		s.push("?");
+	}
+	match x.kind {
+		KArray => {
+			var b = "";
+			if is_pointer(c, x.elem) && !x.elem_own {
+				b = "borrow ";
+			}
+			s.push("[${b}${tname(c, x.elem)}]");
+		}
+		KMap => {
+			var b = "";
+			if is_pointer(c, x.elem) && !x.elem_own {
+				b = "borrow ";
+			}
+			s.push("{${tname(c, x.key)}: ${b}${tname(c, x.elem)}}");
+		}
+		KStruct => s.push(item_of(c, x.item).name),
+		KSum => s.push(item_of(c, x.item).name),
+		KEnum => s.push(item_of(c, x.item).name),
+		KExtern => s.push(item_of(c, x.item).name),
+		_ => s.push(prim_name(x.kind)),
+	}
+	return s.take();
+}
+
+/* ---- items ---- */
+
+fn item_of(c: Compiler, id: i64) -> Item {
+	return c.modules[id / ITEM_SHIFT].items[id % ITEM_SHIFT];
+}
+
+fn item_params(c: Compiler, it: Item) -> [Param] {
+	return match it.k {
+		IFn { params, .. } => params,
+		IExternFn { params, .. } => params,
+		_ => c.empty_params,
+	};
+}
+
+fn item_fields(c: Compiler, it: Item) -> [Field] {
+	return match it.k {
+		IStruct { fields } => fields,
+		_ => c.empty_fields,
+	};
+}
+
+fn item_variants(c: Compiler, it: Item) -> [Variant] {
+	return match it.k {
+		ISum { variants, .. } => variants,
+		_ => c.empty_variants,
+	};
+}
+
+fn item_is_enum(it: Item) -> bool {
+	return match it.k {
+		ISum { is_enum, .. } => is_enum,
+		_ => false,
+	};
+}
+
+fn item_fallible(it: Item) -> bool {
+	return match it.k {
+		IFn { fallible, .. } => fallible,
+		IExternFn { fallible, .. } => fallible,
+		_ => false,
+	};
+}
+
+fn item_is_fn(it: Item) -> bool {
+	return match it.k {
+		IFn { .. } => true,
+		IExternFn { .. } => true,
+		_ => false,
+	};
+}
+
+fn item_is_type(it: Item) -> bool {
+	return match it.k {
+		IStruct { .. } => true,
+		ISum { .. } => true,
+		IExternType { .. } => true,
+		_ => false,
+	};
+}
+
+fn item_is_const(it: Item) -> bool {
+	return it.k is IConst;
+}
+
+fn item_free_fn(it: Item) -> str {
+	return match it.k {
+		IExternType { free_fn, .. } => free_fn ?? "",
+		_ => "",
+	};
+}
+
+fn variant_of(c: Compiler, item: i64, idx: i64) -> Variant {
+	return item_variants(c, item_of(c, item))[idx];
+}
+
+fn find_field(fields: [Field], name: str) -> i64 {
+	for i, f in fields {
+		if f.name == name {
+			return i;
+		}
+	}
+	return -1;
+}
+
+fn last_component(dotted: str) -> own str {
+	match dotted.rfind(".") {
+		some i => return dotted[i + 1..],
+		none => return dotted.dup(),
+	}
+}
+
+/* ---- symbols and scopes ---- */
+
+fn push_scope(c: Compiler) {
+	c.scopes.push({});
+}
+
+fn pop_scope(c: Compiler) {
+	c.scopes.pop();
+}
+
+/* a C name for a local, unique in the function and clear of globals */
+fn alloc_cname(c: Compiler, name: str) -> own str {
+	var base = name.dup();
+	if is_c_reserved(c.reserved, name) {
+		base = "${name}_";
+	}
+	var cand = base.dup();
+	var n = 2;
+	while c.cnames.has(cand) || c.c_globals.has(cand) {
+		cand = "${base}_${n}";
+		n += 1;
+	}
+	c.cnames[cand] = true;
+	return cand;
+}
+
+fn declare_local(c: Compiler, name: str, ty: i64, ownp: bool, mutable: bool, kind: SymKind) -> i64 {
+	let cname = alloc_cname(c, name);
+	c.syms.push(Sym { kind = kind, name = name.dup(), ty = ty, ownp = ownp && is_pointer(c, ty), mutable = mutable,
+		c_name = cname, item = -1, used = false, is_binding = false, is_loop = false });
+	let id = c.syms.len() - 1;
+	if name != "_" {
+		c.scopes.last()[name] = id;
+	}
+	return id;
+}
+
+fn lookup_local(c: Compiler, name: str) -> i64 {
+	var i = c.scopes.len() - 1;
+	while i >= 0 {
+		match c.scopes[i][name] {
+			some id => return id,
+			none => {}
+		}
+		i -= 1;
+	}
+	return -1;
+}
+
+/* a symbol standing for an item (constants) */
+fn item_symbol(c: Compiler, item: i64) -> i64 {
+	let it = item_of(c, item);
+	c.syms.push(Sym { kind = YItem, name = it.name.dup(), ty = it.ty, ownp = false, mutable = false,
+		c_name = it.c_name.dup(), item = item, used = true, is_binding = false, is_loop = false });
+	return c.syms.len() - 1;
+}
+
+/* ---- name lookup across modules ---- */
+
+/*
+ * lookup_item: an item visible unqualified in module `m`: its own items,
+ * then items of unqualified imports (ambiguity is an error), then the
+ * prelude. -1 when there is none.
+ */
+fn lookup_item(c: Compiler, m: i64, name: str, l: ?Loc) -> i64 {
+	let md = c.modules[m];
+	match md.names[name] {
+		some idx => return m * ITEM_SHIFT + idx,
+		none => {}
+	}
+	var found = -1;
+	for imp in md.imports {
+		if imp.mod_id < 0 || imp.alias != none {
+			continue;
+		}
+		match c.modules[imp.mod_id].names[name] {
+			some idx => {
+				let cand = imp.mod_id * ITEM_SHIFT + idx;
+				if found >= 0 && found != cand {
+					match l {
+						some at => {
+							let a = c.modules[found / ITEM_SHIFT].name ?? "";
+							let b = c.modules[imp.mod_id].name ?? "";
+							c.d.error(at, "E0305", "`${name}` is ambiguous: defined in both `${a}` and `${b}`; qualify it");
+							return found;
+						}
+						none => {}
+					}
+				}
+				found = cand;
+			}
+			none => {}
+		}
+	}
+	if found >= 0 {
+		return found;
+	}
+	if c.prelude >= 0 && m != c.prelude {
+		match c.modules[c.prelude].names[name] {
+			some idx => return c.prelude * ITEM_SHIFT + idx,
+			none => {}
+		}
+	}
+	return -1;
+}
+
+/* a module reachable by qualifier from `m`: `ast` or an `as` alias; -1 if none */
+fn lookup_module(c: Compiler, m: i64, name: str) -> i64 {
+	for imp in c.modules[m].imports {
+		if imp.mod_id < 0 {
+			continue;
+		}
+		match imp.alias {
+			some a => {
+				if a == name {
+					return imp.mod_id;
+				}
+			}
+			none => {
+				if last_component(imp.path) == name {
+					return imp.mod_id;
+				}
+			}
+		}
+	}
+	return -1;
+}
+
+/* resolve a possibly dotted name (`ast.Expr`) to an item; -1 if none */
+fn lookup_path(c: Compiler, path: str, l: ?Loc) -> i64 {
+	match path.rfind(".") {
+		none => return lookup_item(c, c.cur_mod, path, l),
+		some dot => {
+			let qual = path[0..dot];
+			let last = path[dot + 1..];
+			var m = lookup_module(c, c.cur_mod, qual);
+			if m < 0 {
+				m = c.by_name[qual] ?? -1;
+			}
+			if m < 0 {
+				return -1;
+			}
+			match c.modules[m].names[last] {
+				some idx => return m * ITEM_SHIFT + idx,
+				none => return -1,
+			}
+		}
+	}
+}
+
+/* ---- loading ---- */
+
+/* read and parse a file; -1 (after reporting) when it cannot be read */
+fn load_file(c: Compiler, path: str, l: Loc) -> i64 {
+	match read_file(path) {
+		ok text => {
+			let src = c.d.add_source(path, text);
+			c.modules.push(parse_module(c.d, c.kw, src));
+			return c.modules.len() - 1;
+		}
+		err e => {
+			c.d.error(l, "E0802", "cannot read ${path}: ${e.message}");
+			return -1;
+		}
+	}
+}
+
+/* find `a.b.c` as a/b/c.tlw on the search path */
+fn find_module_file(c: Compiler, dotted: str) -> own ?str {
+	let rel = "${dotted.replace(".", "/")}.tlw";
+	for dir in c.search {
+		let cand = dir.path_join(rel);
+		if file_exists(cand) && !dir_exists(cand) {
+			return some cand.dup();
+		}
+	}
+	return none;
+}
+
+fn register_module(c: Compiler, m: i64) {
+	match c.modules[m].name {
+		some n => {
+			c.by_name[n] = m;
+		}
+		none => {}
+	}
+}
+
+fn import_module(c: Compiler, dotted: str, l: Loc) -> i64 {
+	match c.by_name[dotted] {
+		some m => return m,
+		none => {}
+	}
+	let found = find_module_file(c, dotted);
+	match found {
+		none => {
+			c.d.error(l, "E0303", "module `${dotted}` not found on the search path");
+			return -1;
+		}
+		some path => {
+			let m = load_file(c, path, l);
+			if m < 0 {
+				return -1;
+			}
+			let md = c.modules[m];
+			let declared = md.name ?? "";
+			if declared != dotted {
+				var shown = declared.dup();
+				if md.name == none {
+					shown = "(none)".dup();
+				}
+				c.d.error(md.loc, "E0309", "${path} is imported as `${dotted}` but declares `module ${shown};`");
+				md.name = some dotted.dup();
+			}
+			register_module(c, m);
+			return m;
+		}
+	}
+}
+
+/*
+ * compiler_load :: borrow Compiler -> borrow str -> bool -> bool
+ * Parse the root file, every module it imports (breadth-first) and the
+ * prelude. FALSE when anything failed to load or parse.
+ */
+fn compiler_load(c: Compiler, path: str, use_prelude: bool) -> bool {
+	let none_loc = loc_none();
+	let root = load_file(c, path, none_loc);
+	if root < 0 {
+		return false;
+	}
+	c.search.insert(0, path.dirname());
+	c.root = root;
+	register_module(c, root);
+	var i = 0;
+	while i < c.modules.len() {
+		var j = 0;
+		while j < c.modules[i].imports.len() {
+			let imp_path = c.modules[i].imports[j].path.dup();
+			let il = loc_copy(c.modules[i].imports[j].loc);
+			let m = import_module(c, imp_path, il);
+			c.modules[i].imports[j].mod_id = m;
+			j += 1;
+		}
+		i += 1;
+	}
+	if use_prelude {
+		var p = c.by_name["tallow.prelude"] ?? -1;
+		if p < 0 {
+			p = import_module(c, "tallow.prelude", none_loc);
+		}
+		c.prelude = p;
+		if p >= 0 {
+			c.modules[p].is_prelude = true;
+		}
+	}
+	return c.d.errors == 0;
+}

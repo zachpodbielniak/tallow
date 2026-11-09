@@ -1,0 +1,2432 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallowc.check - declarations, name resolution, type checking,
+ * type-level ownership, match exhaustiveness and divergence.
+ *
+ * Every expression gets a type id and a mode (value, borrowed, owned,
+ * own local, literal); every pointer slot owns or borrows. Messages and
+ * codes are identical to stage0/tlw0-check.c.
+ */
+module tallowc.check prefix "tc_chk";
+
+import tallowc.util;
+import tallowc.diag;
+import tallowc.ast;
+import tallowc.types;
+
+/* ---- naming ---- */
+
+fn take_global(c: Compiler, want: str) -> own str {
+	var base = want.dup();
+	if is_c_reserved(c.reserved, want) && want != "main" && !want.starts_with("tlw_user_") {
+		base = "${want}_";
+	}
+	var cand = base.dup();
+	var n = 2;
+	while c.c_globals.has(cand) {
+		cand = "${base}_${n}";
+		n += 1;
+	}
+	c.c_globals[cand] = true;
+	return cand;
+}
+
+fn reserve_helper(c: Compiler, snake: str, suffix: str) {
+	c.c_globals["${snake}${suffix}"] = true;
+}
+
+fn module_prefix(c: Compiler, m: i64) -> own str {
+	let md = c.modules[m];
+	match md.prefix {
+		some pfx => return pfx.dup(),
+		none => {}
+	}
+	match md.name {
+		some n => return snake_case(n),
+		none => return "".dup(),
+	}
+}
+
+fn prefixed(c: Compiler, m: i64, name: str) -> own str {
+	let pfx = module_prefix(c, m);
+	if pfx.len() == 0 {
+		return name.dup();
+	}
+	return "${pfx}_${name}";
+}
+
+fn name_module(c: Compiler, m: i64) {
+	let pfx = module_prefix(c, m);
+	c.modules[m].type_prefix = pascal_case(pfx);
+}
+
+/* first pass: name tables, nominal types and C names of types */
+fn declare_items(c: Compiler, m: i64) {
+	let md = c.modules[m];
+	let tp = md.type_prefix;
+	for i, it in md.items {
+		if it.k is IInclude {
+			continue;
+		}
+		match md.names[it.name] {
+			some prev => {
+				c.d.error(it.loc, "E0304", "`${it.name}` is already defined");
+				c.d.note(md.items[prev].loc, "first defined here");
+				continue;
+			}
+			none => {}
+		}
+		md.names[it.name] = i;
+		it.mod_id = m;
+		let id = m * ITEM_SHIFT + i;
+		match it.k {
+			IStruct { .. } => {
+				it.ty = mk_type(c, KStruct);
+				c.types[it.ty].item = id;
+				it.c_name = take_global(c, "${tp}${it.name}");
+				it.c_snake = prefixed(c, m, snake_case(it.name));
+				reserve_helper(c, it.c_snake, "_new");
+				reserve_helper(c, it.c_snake, "_free");
+			}
+			ISum { is_enum, variants } => {
+				if is_enum {
+					it.ty = mk_type(c, KEnum);
+				} else {
+					it.ty = mk_type(c, KSum);
+				}
+				c.types[it.ty].item = id;
+				it.c_name = take_global(c, "${tp}${it.name}");
+				it.c_snake = prefixed(c, m, snake_case(it.name));
+				it.c_upper = upper_ascii(it.c_snake);
+				reserve_helper(c, it.c_snake, "_free");
+				reserve_helper(c, it.c_snake, "_opt_some");
+				reserve_helper(c, it.c_snake, "_opt_none");
+				for v in variants {
+					reserve_helper(c, it.c_snake, "_new_${snake_case(v.name)}");
+				}
+			}
+			IExternType { cname, .. } => {
+				it.ty = mk_type(c, KExtern);
+				c.types[it.ty].item = id;
+				it.c_name = cname.dup();
+			}
+			IExternFn { cname, .. } => {
+				it.c_name = cname.dup();
+				c.c_globals[cname] = true;
+			}
+			_ => {}
+		}
+	}
+	/* second pass: functions and constants, after generated helpers are reserved */
+	for i, it in md.items {
+		if it.k is IInclude || (md.names[it.name] ?? -1) != i {
+			continue;
+		}
+		match it.k {
+			IFn { .. } => {
+				if m == c.root && it.name == "main" {
+					it.c_name = take_global(c, "tlw_user_main");
+					it.is_main = true;
+					c.main_item = m * ITEM_SHIFT + i;
+				} else {
+					it.c_name = take_global(c, prefixed(c, m, it.name));
+				}
+			}
+			IConst { .. } => {
+				it.c_name = take_global(c, prefixed(c, m, upper_ascii(it.name)));
+			}
+			_ => {}
+		}
+	}
+}
+
+/* ---- syntactic types ---- */
+
+fn prim_kind(name: str) -> ?TKind {
+	return match name {
+		"bool" => some KBool, "i8" => some KI8, "i16" => some KI16, "i32" => some KI32, "i64" => some KI64,
+		"u8" => some KU8, "u16" => some KU16, "u32" => some KU32, "u64" => some KU64, "int" => some KInt,
+		"f32" => some KF32, "f64" => some KF64, "str" => some KStr, "GError" => some KGError,
+		_ => none,
+	};
+}
+
+fn note_opt_enum(c: Compiler, t: i64) {
+	let x = c.types[t];
+	if x.kind == KEnum && x.nullable {
+		for id in c.opt_enums {
+			if id == x.item {
+				return;
+			}
+		}
+		c.opt_enums.push(x.item);
+	}
+}
+
+fn resolve_type(c: Compiler, te: TypeExpr) -> i64 {
+	var t = TY_ERROR;
+	match te.kind {
+		TEUnit => return TY_UNIT,
+		TEArray => {
+			t = mk_type(c, KArray);
+			match te.elem {
+				some e => {
+					c.types[t].elem = resolve_type(c, e);
+					c.types[t].elem_own = e.q != QBorrow;
+				}
+				none => {}
+			}
+		}
+		TEMap => {
+			t = mk_type(c, KMap);
+			match te.key {
+				some k => {
+					c.types[t].key = resolve_type(c, k);
+				}
+				none => {}
+			}
+			match te.elem {
+				some e => {
+					c.types[t].elem = resolve_type(c, e);
+					c.types[t].elem_own = e.q != QBorrow;
+				}
+				none => {}
+			}
+			let kk = c.types[c.types[t].key].kind;
+			if kk != KStr && kk != KI64 && kk != KError {
+				match te.key {
+					some k => c.d.error(k.loc, "E0401", "map keys must be `str` or `i64`, not `${tname(c, c.types[t].key)}`"),
+					none => {}
+				}
+			}
+		}
+		TENamed => {
+			match prim_kind(te.name) {
+				some k => {
+					t = mk_type(c, k);
+				}
+				none => {
+					let id = lookup_path(c, te.name, some loc_copy(te.loc));
+					if id < 0 || !item_is_type(item_of(c, id)) {
+						c.d.error(te.loc, "E0302", "unknown type `${te.name}`");
+						return TY_ERROR;
+					}
+					t = ty_copy(c, item_of(c, id).ty);
+				}
+			}
+		}
+	}
+	if te.nullable {
+		c.types[t].nullable = true;
+		note_opt_enum(c, t);
+	}
+	return t;
+}
+
+/* ownership of a slot: explicit own/borrow, else the default */
+fn slot_own(c: Compiler, q: OwnQ, t: i64, dflt: bool) -> bool {
+	if !is_pointer(c, t) {
+		return false;
+	}
+	return match q {
+		QOwn => true,
+		QBorrow => false,
+		QDefault => dflt,
+	};
+}
+
+fn te_q(te: ?TypeExpr) -> OwnQ {
+	return match te {
+		some t => t.q,
+		none => QDefault,
+	};
+}
+
+/* second pass: field, parameter and result types */
+fn declare_signatures(c: Compiler, m: i64) {
+	c.cur_mod = m;
+	for it in c.modules[m].items {
+		match it.k {
+			IStruct { fields } => {
+				for j, f in fields {
+					f.ty = resolve_type(c, f.texpr);
+					f.ownp = slot_own(c, f.texpr.q, f.ty, true);
+					if c.types[f.ty].kind == KUnit {
+						c.d.error(f.loc, "E0401", "a field cannot have type `()`");
+					}
+					for k in 0..j {
+						if fields[k].name == f.name {
+							c.d.error(f.loc, "E0418", "duplicate field `${f.name}`");
+						}
+					}
+				}
+			}
+			ISum { variants, .. } => {
+				for j, v in variants {
+					for k in 0..j {
+						if variants[k].name == v.name {
+							c.d.error(v.loc, "E0304", "duplicate variant `${v.name}`");
+						}
+					}
+					for f in v.fields {
+						f.ty = resolve_type(c, f.texpr);
+						f.ownp = slot_own(c, f.texpr.q, f.ty, true);
+					}
+				}
+			}
+			IFn { params, ret, .. } => {
+				declare_params(c, params);
+				declare_ret(c, it, ret);
+			}
+			IExternFn { params, ret, .. } => {
+				declare_params(c, params);
+				declare_ret(c, it, ret);
+			}
+			_ => {}
+		}
+	}
+}
+
+fn declare_params(c: Compiler, params: [Param]) {
+	for prm in params {
+		prm.ty = resolve_type(c, prm.texpr);
+		prm.ownp = slot_own(c, prm.texpr.q, prm.ty, false);
+		if c.types[prm.ty].kind == KUnit {
+			c.d.error(prm.loc, "E0401", "a parameter cannot have type `()`");
+		}
+	}
+}
+
+fn declare_ret(c: Compiler, it: Item, ret: ?TypeExpr) {
+	match ret {
+		some r => {
+			it.ret_ty = resolve_type(c, r);
+			it.ret_own = slot_own(c, r.q, it.ret_ty, false);
+		}
+		none => {
+			it.ret_ty = TY_UNIT;
+			it.ret_own = false;
+		}
+	}
+}
+
+/* ---- expression helpers ---- */
+
+fn set(c: Compiler, e: Expr, ty: i64, mode: Mode) {
+	e.ty = ty;
+	if is_pointer(c, ty) || c.types[ty].kind == KError {
+		e.mode = mode;
+	} else {
+		e.mode = MValue;
+	}
+	if c.types[ty].nullable && !is_pointer(c, ty) {
+		e.mode = MValue;
+	}
+}
+
+/* can a value of type `from` go where `to` is expected */
+fn assignable(c: Compiler, from: i64, to: i64) -> bool {
+	if is_error(c, from) || is_error(c, to) || c.types[from].kind == KNever {
+		return true;
+	}
+	if ty_equal(c, from, to) {
+		return true;
+	}
+	if c.types[to].nullable && !c.types[from].nullable {
+		return ty_equal(c, strip_null(c, to), from);
+	}
+	return false;
+}
+
+/* check `e` against a slot of type `ty` that owns or borrows */
+fn coerce(c: Compiler, e: Expr, ty: i64, ownp: bool, what: str) {
+	check_expr(c, e, ty, true);
+	if c.types[e.ty].kind == KUnit && c.types[ty].kind != KUnit {
+		c.d.error(e.loc, "E0419", "${what} has no value (type `()`)");
+		return;
+	}
+	if !assignable(c, e.ty, ty) {
+		if c.types[e.ty].nullable && !c.types[ty].nullable && ty_equal(c, strip_null(c, e.ty), ty) {
+			c.d.error(e.loc, "E0408", "${what} may be `none` (type `${tname(c, e.ty)}`); handle it with `??`, `match` or `.unwrap()`");
+			return;
+		}
+		c.d.error(e.loc, "E0401", "${what}: expected `${tname(c, ty)}`, found `${tname(c, e.ty)}`");
+		return;
+	}
+	if !is_pointer(c, ty) || c.types[e.ty].kind == KNever {
+		return;
+	}
+	if ownp && e.mode == MBorrowed {
+		c.d.error(e.loc, "E0601", "${what} needs an owned `${tname(c, ty)}` but this value is borrowed; copy it with `.dup()`");
+	}
+}
+
+/* the variant index of `name` in sum item `id`, or -1 */
+fn variant_index(c: Compiler, id: i64, name: str) -> i64 {
+	for i, v in item_variants(c, item_of(c, id)) {
+		if v.name == name {
+			return i;
+		}
+	}
+	return -1;
+}
+
+/*
+ * find_variant: resolve a variant name, optionally `Type.Variant`; with a
+ * hint (the expected sum type) an unqualified name is looked up there
+ * first. Returns item * 4096 + index, or -1.
+ */
+fn find_variant(c: Compiler, name: str, hint: i64, l: Loc) -> i64 {
+	match name.rfind(".") {
+		some dot => {
+			let id = lookup_path(c, name[0..dot], some loc_copy(l));
+			if id < 0 || !(item_of(c, id).k is ISum) {
+				return -1;
+			}
+			let idx = variant_index(c, id, name[dot + 1..]);
+			if idx < 0 {
+				return -1;
+			}
+			return id * 4096 + idx;
+		}
+		none => {}
+	}
+	if hint >= 0 && (c.types[hint].kind == KSum || c.types[hint].kind == KEnum) {
+		let idx = variant_index(c, c.types[hint].item, name);
+		if idx >= 0 {
+			return c.types[hint].item * 4096 + idx;
+		}
+	}
+	/* search the current module, unqualified imports, the prelude */
+	var mods: [i64] = [c.cur_mod];
+	for imp in c.modules[c.cur_mod].imports {
+		if imp.mod_id >= 0 && imp.alias == none {
+			mods.push(imp.mod_id);
+		}
+	}
+	if c.prelude >= 0 {
+		mods.push(c.prelude);
+	}
+	var found = -1;
+	var found_idx = -1;
+	for m in mods {
+		for j, it in c.modules[m].items {
+			match it.k {
+				ISum { variants, .. } => {
+					for k, v in variants {
+						if v.name != name {
+							continue;
+						}
+						let id = m * ITEM_SHIFT + j;
+						if found >= 0 && found != id {
+							let fname = item_of(c, found).name;
+							c.d.error(l, "E0305", "variant `${name}` exists in both `${fname}` and `${it.name}`; write `${it.name}.${name}`");
+							return found * 4096 + found_idx;
+						}
+						found = id;
+						found_idx = k;
+					}
+				}
+				_ => {}
+			}
+		}
+	}
+	if found < 0 {
+		return -1;
+	}
+	return found * 4096 + found_idx;
+}
+
+fn find_init(fields: [FieldInit], name: str) -> i64 {
+	for i, fi in fields {
+		if fi.name == name {
+			return i;
+		}
+	}
+	return -1;
+}
+
+/* constructor: struct literal, variant with fields, or bare variant */
+fn check_construct(c: Compiler, e: Expr, name: str, inits: [FieldInit], hint: i64) {
+	var struct_id = -1;
+	let direct = lookup_path(c, name, none);
+	if direct >= 0 && item_of(c, direct).k is IStruct {
+		struct_id = direct;
+	}
+	var fields_item = -1;
+	var vidx = -1;
+	if struct_id >= 0 {
+		e.vitem = -1;
+		fields_item = struct_id;
+		set(c, e, item_of(c, struct_id).ty, MOwned);
+	} else {
+		var h = -1;
+		if hint >= 0 {
+			h = strip_null(c, hint);
+		}
+		let r = find_variant(c, name, h, e.loc);
+		if r < 0 {
+			c.d.error(e.loc, "E0306", "no struct or variant named `${name}`");
+			set(c, e, TY_ERROR, MOwned);
+			return;
+		}
+		fields_item = r / 4096;
+		vidx = r % 4096;
+		e.vitem = fields_item;
+		e.vidx = vidx;
+		set(c, e, item_of(c, fields_item).ty, MOwned);
+	}
+	let it = item_of(c, fields_item);
+	var shown = it.name.dup();
+	if vidx >= 0 {
+		shown = variant_of(c, fields_item, vidx).name.dup();
+	}
+	/* every given field exists once */
+	for i, fi in inits {
+		var fidx = -1;
+		if vidx >= 0 {
+			fidx = find_field(variant_of(c, fields_item, vidx).fields, fi.name);
+		} else {
+			fidx = find_field(item_fields(c, it), fi.name);
+		}
+		for k in 0..i {
+			if inits[k].name == fi.name {
+				c.d.error(fi.loc, "E0418", "field `${fi.name}` given twice");
+			}
+		}
+		if fidx < 0 {
+			c.d.error(fi.loc, "E0307", "`${shown}` has no field `${fi.name}`");
+			check_expr(c, fi.value, -1, true);
+			continue;
+		}
+		if vidx >= 0 {
+			let f = variant_of(c, fields_item, vidx).fields[fidx];
+			coerce(c, fi.value, f.ty, f.ownp, "field `${f.name}`");
+		} else {
+			let f = item_fields(c, it)[fidx];
+			coerce(c, fi.value, f.ty, f.ownp, "field `${f.name}`");
+		}
+	}
+	/* every non-nullable field is given */
+	if vidx >= 0 {
+		for f in variant_of(c, fields_item, vidx).fields {
+			if find_init(inits, f.name) < 0 && !c.types[f.ty].nullable {
+				c.d.error(e.loc, "E0409", "missing field `${f.name}`");
+			}
+		}
+	} else {
+		for f in item_fields(c, it) {
+			if find_init(inits, f.name) < 0 && !c.types[f.ty].nullable {
+				c.d.error(e.loc, "E0409", "missing field `${f.name}`");
+			}
+		}
+	}
+}
+
+fn interpolable(c: Compiler, t: i64) -> bool {
+	if c.types[t].nullable {
+		return false;
+	}
+	let k = c.types[t].kind;
+	return k == KStr || is_int(c, t) || is_float(c, t) || k == KBool || k == KError;
+}
+
+fn check_string(c: Compiler, e: Expr, parts: [StrPart]) {
+	var interp = false;
+	for part in parts {
+		match part.expr {
+			some pe => {
+				interp = true;
+				check_expr(c, pe, -1, true);
+				if !interpolable(c, pe.ty) {
+					var hint = "";
+					if c.types[pe.ty].nullable {
+						hint = "; handle `none` first (`?? \"...\"`)";
+					}
+					c.d.error(pe.loc, "E0410", "cannot interpolate a value of type `${tname(c, pe.ty)}`${hint}");
+				}
+				if part.spec != none && c.types[pe.ty].kind == KBool {
+					c.d.error(part.loc, "E0208", "a bool takes no format specification");
+				}
+			}
+			none => {}
+		}
+	}
+	if interp {
+		set(c, e, TY_STR, MOwned);
+	} else {
+		set(c, e, TY_STR, MLiteral);
+	}
+}
+
+/* the snake prefix and module for `x.m()` on a value of type `t` */
+fn method_prefix(c: Compiler, t: i64) -> own str {
+	let x = c.types[t];
+	return match x.kind {
+		KStr => "str".dup(),
+		KStruct => snake_case(item_of(c, x.item).name),
+		KSum => snake_case(item_of(c, x.item).name),
+		KEnum => snake_case(item_of(c, x.item).name),
+		KExtern => snake_case(item_of(c, x.item).name),
+		_ => match is_int(c, t) || is_float(c, t) || x.kind == KBool {
+			true => prim_name(x.kind).dup(),
+			false => "".dup(),
+		},
+	};
+}
+
+fn method_module(c: Compiler, t: i64) -> i64 {
+	let x = c.types[t];
+	return match x.kind {
+		KStruct => x.item / ITEM_SHIFT,
+		KSum => x.item / ITEM_SHIFT,
+		KEnum => x.item / ITEM_SHIFT,
+		KExtern => x.item / ITEM_SHIFT,
+		_ => -1,
+	};
+}
+
+/* find `prefix_method` for a method call; -1 if none */
+fn find_method(c: Compiler, t: i64, m: str) -> i64 {
+	let pfx = method_prefix(c, t);
+	if pfx.len() == 0 {
+		return -1;
+	}
+	let fname = "${pfx}_${m}";
+	var id = -1;
+	let tm = method_module(c, t);
+	if tm >= 0 {
+		match c.modules[tm].names[fname] {
+			some idx => {
+				id = tm * ITEM_SHIFT + idx;
+			}
+			none => {}
+		}
+	}
+	if id < 0 {
+		id = lookup_item(c, c.cur_mod, fname, none);
+	}
+	if id >= 0 && !item_is_fn(item_of(c, id)) {
+		return -1;
+	}
+	return id;
+}
+
+/* check call arguments against parameters (`recv` is the method receiver) */
+fn check_args(c: Compiler, call: Expr, args: [Expr], fn_id: i64, recv: ?Expr) {
+	let it = item_of(c, fn_id);
+	let params = item_params(c, it);
+	var off = 0;
+	if recv != none {
+		off = 1;
+	}
+	let nargs = args.len() + off;
+	if nargs != params.len() {
+		let shown = params.len() - off;
+		var plural = "s";
+		if shown == 1 {
+			plural = "";
+		}
+		c.d.error(call.loc, "E0402", "`${it.name}` takes ${shown} argument${plural}, ${args.len()} given");
+	}
+	match recv {
+		some r => {
+			if params.len() > 0 {
+				let prm = params[0];
+				coerce(c, r, prm.ty, prm.ownp, "the receiver");
+			}
+		}
+		none => {}
+	}
+	for i, a in args {
+		if i + off < params.len() {
+			let prm = params[i + off];
+			coerce(c, a, prm.ty, prm.ownp, "argument `${prm.name}` of `${it.name}`");
+		} else {
+			check_expr(c, a, -1, true);
+		}
+	}
+}
+
+fn finish_call(c: Compiler, e: Expr, fn_id: i64) {
+	let it = item_of(c, fn_id);
+	e.item = fn_id;
+	e.fallible = item_fallible(it);
+	if it.ret_own {
+		set(c, e, it.ret_ty, MOwned);
+	} else {
+		set(c, e, it.ret_ty, MBorrowed);
+	}
+	if e.fallible && !e.try_target {
+		c.d.error(e.loc, "E0416", "`${it.name}` can fail: propagate with `?` or handle it with `match ... { ok v => ..., err e => ... }`");
+	}
+}
+
+fn expect_args(c: Compiler, e: Expr, args: [Expr], n: i64, name: str) {
+	if args.len() != n {
+		var plural = "s";
+		if n == 1 {
+			plural = "";
+		}
+		c.d.error(e.loc, "E0402", "`${name}` takes ${n} argument${plural}, ${args.len()} given");
+	}
+}
+
+/* builtin methods on arrays, maps, optionals and `.dup()` */
+fn check_builtin_method(c: Compiler, e: Expr, args: [Expr], recv: Expr, m: str) -> bool {
+	let t = recv.ty;
+	let x = c.types[t];
+	if m == "dup" && x.kind == KStr && !x.nullable {
+		expect_args(c, e, args, 0, "dup");
+		e.builtin = BDup;
+		set(c, e, TY_STR, MOwned);
+		return true;
+	}
+	if x.nullable && (m == "unwrap" || m == "is_some" || m == "is_none") {
+		expect_args(c, e, args, 0, m);
+		if m == "unwrap" {
+			e.builtin = BOptUnwrap;
+			if recv.mode == MOwned {
+				set(c, e, strip_null(c, t), MOwned);
+			} else {
+				set(c, e, strip_null(c, t), MBorrowed);
+			}
+		} else {
+			if m == "is_some" {
+				e.builtin = BOptIsSome;
+			} else {
+				e.builtin = BOptIsNone;
+			}
+			set(c, e, TY_BOOL, MValue);
+		}
+		return true;
+	}
+	if x.nullable {
+		return false;
+	}
+	if x.kind == KArray {
+		if m == "len" {
+			expect_args(c, e, args, 0, m);
+			e.builtin = BArrayLen;
+			set(c, e, TY_I64, MValue);
+		} else if m == "is_empty" {
+			expect_args(c, e, args, 0, m);
+			e.builtin = BArrayIsEmpty;
+			set(c, e, TY_BOOL, MValue);
+		} else if m == "push" {
+			expect_args(c, e, args, 1, m);
+			e.builtin = BArrayPush;
+			if args.len() == 1 {
+				coerce(c, args[0], x.elem, x.elem_own, "the pushed element");
+			}
+			set(c, e, TY_UNIT, MValue);
+		} else if m == "pop" {
+			expect_args(c, e, args, 0, m);
+			e.builtin = BArrayPop;
+			if x.elem_own {
+				set(c, e, x.elem, MOwned);
+			} else {
+				set(c, e, x.elem, MBorrowed);
+			}
+		} else if m == "last" {
+			expect_args(c, e, args, 0, m);
+			e.builtin = BArrayLast;
+			set(c, e, x.elem, MBorrowed);
+		} else if m == "insert" {
+			expect_args(c, e, args, 2, m);
+			e.builtin = BArrayInsert;
+			if args.len() == 2 {
+				coerce(c, args[0], TY_I64, false, "the index");
+				coerce(c, args[1], x.elem, x.elem_own, "the inserted element");
+			}
+			if !is_pointer(c, x.elem) {
+				c.d.error(e.loc, "E0405", "`insert` needs an array of pointers");
+			}
+			set(c, e, TY_UNIT, MValue);
+		} else if m == "remove" {
+			expect_args(c, e, args, 1, m);
+			e.builtin = BArrayRemove;
+			if args.len() == 1 {
+				coerce(c, args[0], TY_I64, false, "the index");
+			}
+			set(c, e, TY_UNIT, MValue);
+		} else if m == "clear" {
+			expect_args(c, e, args, 0, m);
+			e.builtin = BArrayClear;
+			set(c, e, TY_UNIT, MValue);
+		} else if m == "sort" && c.types[x.elem].kind == KStr {
+			expect_args(c, e, args, 0, m);
+			e.builtin = BArraySort;
+			set(c, e, TY_UNIT, MValue);
+		} else if m == "join" && c.types[x.elem].kind == KStr {
+			expect_args(c, e, args, 1, m);
+			e.builtin = BArrayJoin;
+			if args.len() == 1 {
+				coerce(c, args[0], TY_STR, false, "the separator");
+			}
+			set(c, e, TY_STR, MOwned);
+		} else {
+			return false;
+		}
+		return true;
+	}
+	if x.kind == KMap {
+		if m == "len" {
+			expect_args(c, e, args, 0, m);
+			e.builtin = BMapLen;
+			set(c, e, TY_I64, MValue);
+		} else if m == "has" || m == "remove" {
+			expect_args(c, e, args, 1, m);
+			if m == "has" {
+				e.builtin = BMapHas;
+			} else {
+				e.builtin = BMapRemove;
+			}
+			if args.len() == 1 {
+				coerce(c, args[0], x.key, false, "the key");
+			}
+			if m == "has" {
+				set(c, e, TY_BOOL, MValue);
+			} else {
+				set(c, e, TY_UNIT, MValue);
+			}
+		} else if m == "keys" {
+			expect_args(c, e, args, 0, m);
+			e.builtin = BMapKeys;
+			let kt = mk_type(c, KArray);
+			c.types[kt].elem = x.key;
+			c.types[kt].elem_own = false;
+			set(c, e, kt, MOwned);
+		} else {
+			return false;
+		}
+		return true;
+	}
+	return false;
+}
+
+fn is_builtin_fn(n: str) -> bool {
+	return n == "panic" || n == "exit" || n == "assert" || n == "fail";
+}
+
+fn check_builtin_call(c: Compiler, e: Expr, args: [Expr], n: str) {
+	if n == "panic" {
+		e.builtin = BPanic;
+		expect_args(c, e, args, 1, n);
+		if args.len() == 1 {
+			coerce(c, args[0], TY_STR, false, "the panic message");
+		}
+		set(c, e, TY_NEVER, MValue);
+	} else if n == "exit" {
+		e.builtin = BExit;
+		expect_args(c, e, args, 1, n);
+		if args.len() == 1 {
+			coerce(c, args[0], TY_I64, false, "the exit status");
+		}
+		set(c, e, TY_NEVER, MValue);
+	} else if n == "assert" {
+		e.builtin = BAssert;
+		expect_args(c, e, args, 1, n);
+		if args.len() == 1 {
+			coerce(c, args[0], TY_BOOL, false, "the assertion");
+		}
+		set(c, e, TY_UNIT, MValue);
+	} else {
+		e.builtin = BFail;
+		expect_args(c, e, args, 1, n);
+		if c.cur_fn < 0 || !item_fallible(item_of(c, c.cur_fn)) {
+			c.d.error(e.loc, "E0415", "`fail` is only allowed in a function declared `! GError`");
+		}
+		if args.len() == 1 {
+			let a = args[0];
+			check_expr(c, a, TY_STR, true);
+			if c.types[a.ty].kind == KGError {
+				if a.mode != MLocalOwn && a.mode != MOwned {
+					c.d.error(a.loc, "E0601", "`fail(e)` passes the error on: it needs an owned `GError`");
+				}
+			} else if c.types[a.ty].kind != KStr && !is_error(c, a.ty) {
+				c.d.error(a.loc, "E0401", "`fail` takes a message `str` or a `GError`, found `${tname(c, a.ty)}`");
+			}
+		}
+		set(c, e, TY_NEVER, MValue);
+	}
+}
+
+fn check_all(c: Compiler, args: [Expr]) {
+	for a in args {
+		check_expr(c, a, -1, true);
+	}
+}
+
+fn check_call(c: Compiler, e: Expr, callee: Expr, args: [Expr]) {
+	match callee.k {
+		EIdent { name } => {
+			if lookup_local(c, name) >= 0 {
+				c.d.error(callee.loc, "E0403", "`${name}` is a local variable, not a function");
+				set(c, e, TY_ERROR, MValue);
+				return;
+			}
+			let id = lookup_item(c, c.cur_mod, name, some loc_copy(callee.loc));
+			if id >= 0 && item_is_fn(item_of(c, id)) {
+				check_args(c, e, args, id, none);
+				finish_call(c, e, id);
+				return;
+			}
+			if is_builtin_fn(name) {
+				check_builtin_call(c, e, args, name);
+				return;
+			}
+			if id >= 0 {
+				c.d.error(callee.loc, "E0403", "`${name}` is not a function");
+			} else {
+				c.d.error(callee.loc, "E0301", "unknown function `${name}`");
+			}
+			set(c, e, TY_ERROR, MValue);
+			check_all(c, args);
+			return;
+		}
+		EField { obj, name } => {
+			/* module-qualified function */
+			match obj.k {
+				EIdent { name = qual } => {
+					if lookup_local(c, qual) < 0 {
+						let m = lookup_module(c, c.cur_mod, qual);
+						if m >= 0 {
+							var id = -1;
+							match c.modules[m].names[name] {
+								some idx => {
+									id = m * ITEM_SHIFT + idx;
+								}
+								none => {}
+							}
+							if id < 0 || !item_is_fn(item_of(c, id)) {
+								c.d.error(callee.loc, "E0301", "module `${qual}` has no function `${name}`");
+								set(c, e, TY_ERROR, MValue);
+								return;
+							}
+							check_args(c, e, args, id, none);
+							finish_call(c, e, id);
+							return;
+						}
+					}
+				}
+				_ => {}
+			}
+			/* method call */
+			check_expr(c, obj, -1, true);
+			if is_error(c, obj.ty) {
+				set(c, e, TY_ERROR, MValue);
+				return;
+			}
+			e.is_method = true;
+			if check_builtin_method(c, e, args, obj, name) {
+				return;
+			}
+			let id = find_method(c, strip_null(c, obj.ty), name);
+			if id < 0 || c.types[obj.ty].nullable {
+				if c.types[obj.ty].nullable && id >= 0 {
+					c.d.error(obj.loc, "E0408", "method `${name}` called on a value that may be `none` (type `${tname(c, obj.ty)}`)");
+				} else {
+					c.d.error(callee.loc, "E0308", "type `${tname(c, obj.ty)}` has no method `${name}`");
+				}
+				set(c, e, TY_ERROR, MValue);
+				return;
+			}
+			check_args(c, e, args, id, some obj);
+			finish_call(c, e, id);
+			return;
+		}
+		_ => {}
+	}
+	c.d.error(e.loc, "E0403", "this expression cannot be called");
+	set(c, e, TY_ERROR, MValue);
+}
+
+/* result mode when two branch values merge (match arms, ??) */
+fn merge_mode(a: Mode, b: Mode) -> Mode {
+	if a == MValue {
+		return b;
+	}
+	if b == MValue {
+		return a;
+	}
+	if (a == MBorrowed || a == MLiteral) && (b == MBorrowed || b == MLiteral) {
+		if a == b {
+			return a;
+		}
+		return MBorrowed;
+	}
+	return MOwned;
+}
+
+fn check_ident(c: Compiler, e: Expr, name: str, expect: i64) {
+	let sid = lookup_local(c, name);
+	if sid >= 0 {
+		c.syms[sid].used = true;
+		e.sym = sid;
+		if c.syms[sid].ownp {
+			set(c, e, c.syms[sid].ty, MLocalOwn);
+		} else {
+			set(c, e, c.syms[sid].ty, MBorrowed);
+		}
+		return;
+	}
+	let id = lookup_item(c, c.cur_mod, name, some loc_copy(e.loc));
+	if id >= 0 && item_is_const(item_of(c, id)) {
+		e.sym = item_symbol(c, id);
+		let ity = item_of(c, id).ty;
+		if ity < 0 {
+			set(c, e, TY_ERROR, MValue);
+			return;
+		}
+		set(c, e, ity, MLiteral);
+		return;
+	}
+	if id >= 0 && item_is_fn(item_of(c, id)) {
+		c.d.error(e.loc, "E0209", "functions as values are not implemented in this tallow yet; they arrive in tallow 0.5.0");
+		set(c, e, TY_ERROR, MValue);
+		return;
+	}
+	if starts_upper(name) {
+		/* a bare variant such as `Eof` or `Red` */
+		e.is_ctor = true;
+		e.ctor_name = name.dup();
+		check_construct(c, e, name, c.empty_inits, expect);
+		return;
+	}
+	if lookup_module(c, c.cur_mod, name) >= 0 {
+		c.d.error(e.loc, "E0301", "`${name}` is a module, not a value");
+		set(c, e, TY_ERROR, MValue);
+		return;
+	}
+	c.d.error(e.loc, "E0301", "unknown name `${name}`");
+	set(c, e, TY_ERROR, MValue);
+}
+
+fn check_field(c: Compiler, e: Expr, obj: Expr, name: str, expect: i64) {
+	/* module.CONST / module.Variant / Type.Variant */
+	match obj.k {
+		EIdent { name = qual } => {
+			if lookup_local(c, qual) < 0 {
+				let m = lookup_module(c, c.cur_mod, qual);
+				if m >= 0 {
+					var id = -1;
+					match c.modules[m].names[name] {
+						some idx => {
+							id = m * ITEM_SHIFT + idx;
+						}
+						none => {}
+					}
+					if id >= 0 && item_is_const(item_of(c, id)) {
+						e.sym = item_symbol(c, id);
+						let ity = item_of(c, id).ty;
+						if ity < 0 {
+							set(c, e, TY_ERROR, MLiteral);
+						} else {
+							set(c, e, ity, MLiteral);
+						}
+						return;
+					}
+					if starts_upper(name) {
+						e.is_ctor = true;
+						e.ctor_name = "${qual}.${name}";
+						check_construct(c, e, e.ctor_name, c.empty_inits, expect);
+						return;
+					}
+					c.d.error(e.loc, "E0301", "module `${qual}` has no value `${name}`");
+					set(c, e, TY_ERROR, MValue);
+					return;
+				}
+				if starts_upper(qual) && starts_upper(name) {
+					e.is_ctor = true;
+					e.ctor_name = "${qual}.${name}";
+					check_construct(c, e, e.ctor_name, c.empty_inits, expect);
+					return;
+				}
+			}
+		}
+		_ => {}
+	}
+	check_expr(c, obj, -1, true);
+	let t = obj.ty;
+	if is_error(c, t) {
+		set(c, e, TY_ERROR, MValue);
+		return;
+	}
+	if c.types[t].nullable {
+		c.d.error(e.loc, "E0408", "field `${name}` read from a value that may be `none` (type `${tname(c, t)}`)");
+		set(c, e, TY_ERROR, MValue);
+		return;
+	}
+	let k = c.types[t].kind;
+	if k == KGError {
+		if name == "message" {
+			set(c, e, TY_STR, MBorrowed);
+			return;
+		}
+		if name == "code" {
+			set(c, e, TY_I64, MValue);
+			return;
+		}
+	}
+	if k == KStruct {
+		let fields = item_fields(c, item_of(c, c.types[t].item));
+		let fi = find_field(fields, name);
+		if fi >= 0 {
+			set(c, e, fields[fi].ty, MBorrowed);
+			return;
+		}
+	}
+	if k == KSum {
+		c.d.error(e.loc, "E0307", "`${item_of(c, c.types[t].item).name}` is a sum type: read its fields with `match`");
+	} else {
+		c.d.error(e.loc, "E0307", "type `${tname(c, t)}` has no field `${name}`");
+	}
+	set(c, e, TY_ERROR, MValue);
+}
+
+fn is_numeric_literal(e: Expr) -> bool {
+	return e.k is EInt || e.k is EFloat;
+}
+
+fn is_cmp(op: Op) -> bool {
+	return op == OpEq || op == OpNe || op == OpLt || op == OpLe || op == OpGt || op == OpGe;
+}
+
+fn check_binary(c: Compiler, e: Expr, op: Op, l: Expr, r: Expr, expect: i64) {
+	if op == OpAnd || op == OpOr {
+		coerce(c, l, TY_BOOL, false, "the left operand");
+		coerce(c, r, TY_BOOL, false, "the right operand");
+		set(c, e, TY_BOOL, MValue);
+		return;
+	}
+	/* an untyped literal takes the other side's type */
+	if is_numeric_literal(l) && !is_numeric_literal(r) {
+		check_expr(c, r, -1, true);
+		check_expr(c, l, r.ty, true);
+	} else if l.k is ENone {
+		check_expr(c, r, -1, true);
+		check_expr(c, l, r.ty, true);
+	} else {
+		var hint = expect;
+		if is_cmp(op) {
+			hint = -1;
+		}
+		check_expr(c, l, hint, true);
+		check_expr(c, r, l.ty, true);
+	}
+	if is_error(c, l.ty) || is_error(c, r.ty) {
+		if is_cmp(op) {
+			set(c, e, TY_BOOL, MValue);
+		} else {
+			set(c, e, TY_ERROR, MValue);
+		}
+		return;
+	}
+	let lt = l.ty;
+	let rt = r.ty;
+	if op == OpEq || op == OpNe {
+		/* x == none / x != none on optionals */
+		if (l.k is ENone && c.types[rt].nullable) || (r.k is ENone && c.types[lt].nullable) {
+			set(c, e, TY_BOOL, MValue);
+			return;
+		}
+		if !ty_equal(c, lt, rt) || c.types[lt].nullable || !(is_scalar(c, lt) || c.types[lt].kind == KStr) {
+			c.d.error(e.loc, "E0405", "cannot compare `${tname(c, lt)}` with `${tname(c, rt)}`");
+		}
+		set(c, e, TY_BOOL, MValue);
+		return;
+	}
+	if is_cmp(op) {
+		if !ty_equal(c, lt, rt) || c.types[lt].nullable ||
+		   !(is_int(c, lt) || is_float(c, lt) || c.types[lt].kind == KStr) {
+			c.d.error(e.loc, "E0405", "cannot order `${tname(c, lt)}` and `${tname(c, rt)}`");
+		}
+		set(c, e, TY_BOOL, MValue);
+		return;
+	}
+	let arith = op == OpAdd || op == OpSub || op == OpMul || op == OpDiv || op == OpMod;
+	if arith {
+		if !ty_equal(c, lt, rt) || c.types[lt].nullable || !(is_int(c, lt) || (is_float(c, lt) && op != OpMod)) {
+			var hint = "";
+			if c.types[lt].kind == KStr {
+				hint = " (join strings with interpolation: \"\${a}\${b}\")";
+			}
+			c.d.error(e.loc, "E0405", "invalid operands `${tname(c, lt)}` and `${tname(c, rt)}`${hint}");
+			set(c, e, TY_ERROR, MValue);
+			return;
+		}
+		set(c, e, lt, MValue);
+		return;
+	}
+	/* bitwise */
+	if !ty_equal(c, lt, rt) || !is_int(c, lt) || c.types[lt].nullable {
+		c.d.error(e.loc, "E0405", "bitwise operators need two integers of one type");
+		set(c, e, TY_ERROR, MValue);
+		return;
+	}
+	set(c, e, lt, MValue);
+}
+
+/* ---- expressions ---- */
+
+fn check_int(c: Compiler, e: Expr, ival: i64, uns: bool, expect: i64) {
+	if expect >= 0 && is_float(c, expect) && !c.types[expect].nullable {
+		/* an integer literal in a float slot is that float */
+		set(c, e, strip_null(c, expect), MValue);
+		return;
+	}
+	if expect >= 0 && is_int(c, expect) {
+		set(c, e, strip_null(c, expect), MValue);
+		let k = c.types[expect].kind;
+		let unsigned = k == KU8 || k == KU16 || k == KU32 || k == KU64;
+		if (k == KU8 && (ival < 0 || ival > 255)) || (unsigned && ival < 0 && !uns) {
+			c.d.error(e.loc, "E0401", "literal ${ival} does not fit `${tname(c, expect)}`");
+		}
+		return;
+	}
+	if uns {
+		set(c, e, mk_type(c, KU64), MValue);
+	} else {
+		set(c, e, TY_I64, MValue);
+	}
+}
+
+fn check_expr(c: Compiler, e: Expr, expect: i64, want_value: bool) {
+	/* checked once; literals may be re-typed by a later, better hint */
+	if e.ty >= 0 && !(e.k is EInt) && !(e.k is EFloat) && !(e.k is ENone) {
+		return;
+	}
+	match e.k {
+		EInt { ival, uns, .. } => check_int(c, e, ival, uns, expect),
+		EFloat { .. } => {
+			if expect >= 0 && c.types[expect].kind == KF32 {
+				set(c, e, mk_type(c, KF32), MValue);
+			} else {
+				set(c, e, TY_F64, MValue);
+			}
+		}
+		EChar { .. } => set(c, e, TY_U8, MValue),
+		EBool { .. } => set(c, e, TY_BOOL, MValue),
+		EStr { parts } => check_string(c, e, parts),
+		ENone => {
+			if expect < 0 || is_error(c, expect) {
+				c.d.error(e.loc, "E0406", "cannot tell which type this `none` has; annotate it");
+				set(c, e, TY_ERROR, MValue);
+			} else {
+				e.ty = with_null(c, expect);
+				e.mode = MValue;
+				note_opt_enum(c, e.ty);
+			}
+		}
+		ESome { inner } => {
+			var h = -1;
+			if expect >= 0 {
+				h = strip_null(c, expect);
+			}
+			check_expr(c, inner, h, true);
+			if c.types[inner.ty].nullable {
+				c.d.error(e.loc, "E0401", "`some` wraps a value that is already optional");
+			}
+			e.ty = with_null(c, inner.ty);
+			if is_pointer(c, e.ty) {
+				e.mode = inner.mode;
+			} else {
+				e.mode = MValue;
+			}
+			note_opt_enum(c, e.ty);
+		}
+		EIdent { name } => check_ident(c, e, name, expect),
+		EField { obj, name } => check_field(c, e, obj, name, expect),
+		ECall { callee, args } => check_call(c, e, callee, args),
+		EIndex { obj, index } => {
+			check_expr(c, obj, -1, true);
+			let t = obj.ty;
+			if is_error(c, t) {
+				check_expr(c, index, -1, true);
+				set(c, e, TY_ERROR, MValue);
+			} else if c.types[t].nullable {
+				c.d.error(e.loc, "E0408", "indexing a value that may be `none`");
+				set(c, e, TY_ERROR, MValue);
+			} else {
+				let k = c.types[t].kind;
+				if k == KStr {
+					coerce(c, index, TY_I64, false, "the index");
+					set(c, e, TY_U8, MValue);
+				} else if k == KArray {
+					coerce(c, index, TY_I64, false, "the index");
+					set(c, e, c.types[t].elem, MBorrowed);
+				} else if k == KMap {
+					coerce(c, index, c.types[t].key, false, "the key");
+					let elem = c.types[t].elem;
+					e.ty = with_null(c, elem);
+					if is_pointer(c, elem) {
+						e.mode = MBorrowed;
+					} else {
+						e.mode = MValue;
+					}
+					note_opt_enum(c, e.ty);
+				} else {
+					c.d.error(e.loc, "E0404", "cannot index a value of type `${tname(c, t)}`");
+					set(c, e, TY_ERROR, MValue);
+				}
+			}
+		}
+		ESlice { obj, lo, hi } => {
+			check_expr(c, obj, -1, true);
+			coerce(c, lo, TY_I64, false, "the slice start");
+			match hi {
+				some h => coerce(c, h, TY_I64, false, "the slice end"),
+				none => {}
+			}
+			if !is_error(c, obj.ty) && (c.types[obj.ty].kind != KStr || c.types[obj.ty].nullable) {
+				c.d.error(e.loc, "E0404", "only strings can be sliced, not `${tname(c, obj.ty)}`");
+			}
+			set(c, e, TY_STR, MOwned);
+		}
+		EUnary { op, operand } => {
+			if op == OpNot {
+				coerce(c, operand, TY_BOOL, false, "the operand of `!`");
+				set(c, e, TY_BOOL, MValue);
+			} else {
+				check_expr(c, operand, expect, true);
+				let t = operand.ty;
+				if !is_error(c, t) && (c.types[t].nullable || !(is_int(c, t) || (op == OpNeg && is_float(c, t)))) {
+					c.d.error(e.loc, "E0405", "invalid operand `${tname(c, t)}`");
+				}
+				set(c, e, t, MValue);
+			}
+		}
+		EBinary { op, lhs, rhs } => check_binary(c, e, op, lhs, rhs, expect),
+		ECast { operand, target } => {
+			let to = resolve_type(c, target);
+			check_expr(c, operand, to, true);
+			let from = operand.ty;
+			let fk = c.types[from].kind;
+			let ok_from = is_int(c, from) || is_float(c, from) || fk == KBool || fk == KEnum;
+			let ok_to = is_int(c, to) || is_float(c, to);
+			if !is_error(c, from) && !is_error(c, to) &&
+			   !(ok_from && ok_to && !c.types[from].nullable && !c.types[to].nullable) {
+				c.d.error(e.loc, "E0414", "cannot cast `${tname(c, from)}` to `${tname(c, to)}`");
+			}
+			set(c, e, to, MValue);
+		}
+		ETry { call } => {
+			if call.k is ECall {
+				call.try_target = true;
+			}
+			check_expr(c, call, expect, true);
+			if c.cur_fn < 0 || !item_fallible(item_of(c, c.cur_fn)) {
+				c.d.error(e.loc, "E0415", "`?` passes errors to the caller: the enclosing function must be declared `! GError`");
+			}
+			if !(call.k is ECall) || !call.fallible {
+				if !is_error(c, call.ty) {
+					c.d.error(e.loc, "E0417", "`?` needs a call to a function declared `! GError`");
+				}
+			}
+			e.ty = call.ty;
+			e.mode = call.mode;
+		}
+		ECoalesce { lhs, rhs } => check_coalesce(c, e, lhs, rhs, expect),
+		EConstruct { name, fields } => check_construct(c, e, name, fields, expect),
+		EArray { elems } => {
+			let at = mk_type(c, KArray);
+			if expect >= 0 && c.types[expect].kind == KArray {
+				c.types[at].elem = c.types[expect].elem;
+				c.types[at].elem_own = c.types[expect].elem_own;
+			} else if elems.len() > 0 {
+				check_expr(c, elems[0], -1, true);
+				c.types[at].elem = elems[0].ty;
+				c.types[at].elem_own = true;
+			} else {
+				c.d.error(e.loc, "E0406", "cannot tell the element type of `[]`; annotate it");
+				c.types[at].elem = TY_ERROR;
+			}
+			for el in elems {
+				coerce(c, el, c.types[at].elem, c.types[at].elem_own, "an array element");
+			}
+			set(c, e, at, MOwned);
+		}
+		EMap { keys, vals } => {
+			let mt = mk_type(c, KMap);
+			if expect >= 0 && c.types[expect].kind == KMap {
+				c.types[mt].key = c.types[expect].key;
+				c.types[mt].elem = c.types[expect].elem;
+				c.types[mt].elem_own = c.types[expect].elem_own;
+			} else if keys.len() > 0 {
+				check_expr(c, keys[0], -1, true);
+				check_expr(c, vals[0], -1, true);
+				c.types[mt].key = keys[0].ty;
+				c.types[mt].elem = vals[0].ty;
+				c.types[mt].elem_own = true;
+			} else {
+				c.d.error(e.loc, "E0406", "cannot tell the type of `{}`; annotate it");
+				c.types[mt].key = TY_ERROR;
+				c.types[mt].elem = TY_ERROR;
+			}
+			let kk = c.types[c.types[mt].key].kind;
+			if kk != KStr && kk != KI64 && kk != KError {
+				c.d.error(e.loc, "E0401", "map keys must be `str` or `i64`");
+			}
+			for i, k in keys {
+				coerce(c, k, c.types[mt].key, false, "a map key");
+				coerce(c, vals[i], c.types[mt].elem, c.types[mt].elem_own, "a map value");
+			}
+			set(c, e, mt, MOwned);
+		}
+		EMatch { scrut, arms } => check_match(c, e, scrut, arms, expect, want_value),
+		EIs { operand, name } => {
+			check_expr(c, operand, -1, true);
+			set(c, e, TY_BOOL, MValue);
+			let t = operand.ty;
+			if !is_error(c, t) {
+				let k = c.types[t].kind;
+				if (k != KSum && k != KEnum) || c.types[t].nullable {
+					c.d.error(e.loc, "E0405", "`is` tests a sum type, not `${tname(c, t)}`");
+				} else {
+					let r = find_variant(c, name, t, e.loc);
+					if r < 0 || r / 4096 != c.types[t].item {
+						c.d.error(e.loc, "E0306", "`${item_of(c, c.types[t].item).name}` has no variant `${name}`");
+					} else {
+						e.vitem = r / 4096;
+						e.vidx = r % 4096;
+					}
+				}
+			}
+		}
+		EInline { lang, binds, result, .. } => {
+			if lang != "c" {
+				if lang == "lua" || lang == "bash" {
+					c.d.error(e.loc, "E0209", "`inline ${lang}` is not implemented in this tallow yet; it arrives in tallow 0.10.0");
+				} else {
+					var shown = lang.dup();
+					if lang.len() == 0 {
+						shown = "?".dup();
+					}
+					c.d.error(e.loc, "E0702", "unknown inline language `${shown}`");
+				}
+			}
+			for b in binds {
+				check_expr(c, b, -1, true);
+			}
+			match result {
+				some r => {
+					let rt = resolve_type(c, r);
+					if slot_own(c, r.q, rt, false) {
+						set(c, e, rt, MOwned);
+					} else {
+						set(c, e, rt, MBorrowed);
+					}
+				}
+				none => set(c, e, TY_UNIT, MBorrowed),
+			}
+		}
+		EBlock { block, value } => {
+			push_scope(c);
+			check_block(c, block);
+			match value {
+				some v => {
+					check_expr(c, v, expect, want_value);
+					e.ty = v.ty;
+					e.mode = v.mode;
+					if e.mode == MLocalOwn {
+						e.mode = MOwned;
+					}
+				}
+				none => {
+					if block_diverges_c(c, block) {
+						set(c, e, TY_NEVER, MValue);
+					} else {
+						set(c, e, TY_UNIT, MValue);
+					}
+				}
+			}
+			pop_scope(c);
+		}
+	}
+	if e.ty < 0 {
+		set(c, e, TY_ERROR, MValue);
+	}
+}
+
+fn check_coalesce(c: Compiler, e: Expr, lhs: Expr, rhs: Expr, expect: i64) {
+	var h = -1;
+	if expect >= 0 {
+		h = with_null(c, expect);
+	}
+	check_expr(c, lhs, h, true);
+	if is_error(c, lhs.ty) {
+		check_expr(c, rhs, -1, true);
+		set(c, e, TY_ERROR, MValue);
+		return;
+	}
+	var inner = lhs.ty;
+	if !c.types[lhs.ty].nullable {
+		c.d.error(e.loc, "E0401", "the left side of `??` is never `none` (type `${tname(c, lhs.ty)}`)");
+	} else {
+		inner = strip_null(c, lhs.ty);
+	}
+	check_expr(c, rhs, inner, true);
+	var want = inner;
+	if c.types[rhs.ty].nullable {
+		want = lhs.ty;
+	}
+	if !assignable(c, rhs.ty, want) {
+		c.d.error(rhs.loc, "E0401", "`??` default: expected `${tname(c, inner)}`, found `${tname(c, rhs.ty)}`");
+	}
+	if c.types[rhs.ty].nullable {
+		e.ty = lhs.ty;
+	} else {
+		e.ty = inner;
+	}
+	if is_pointer(c, inner) {
+		e.mode = merge_mode(lhs.mode, rhs.mode);
+	} else {
+		e.mode = MValue;
+	}
+	if e.mode == MLocalOwn {
+		e.mode = MBorrowed;
+	}
+	if e.mode == MOwned && (lhs.mode == MBorrowed || rhs.mode == MBorrowed || lhs.mode == MLocalOwn ||
+	                        rhs.mode == MLocalOwn) {
+		c.d.error(e.loc, "E0601", "`??` mixes an owned and a borrowed value; `.dup()` the borrowed side");
+	}
+}
+
+/* ---- patterns and match ---- */
+
+fn pat_irrefutable(p: Pattern) -> bool {
+	return p.k is PWild || p.k is PBind;
+}
+
+/* every field sub-pattern binds or ignores: the arm covers its variant */
+fn variant_pat_total(fields: [FieldPat]) -> bool {
+	for fp in fields {
+		match fp.pat {
+			some sub => {
+				if !pat_irrefutable(sub) {
+					return false;
+				}
+			}
+			none => {}
+		}
+	}
+	return true;
+}
+
+fn bind_pattern(c: Compiler, p: Pattern, name: str, ty: i64, ownp: bool) {
+	p.sym = declare_local(c, name, ty, ownp, false, YLocal);
+	c.syms[p.sym].is_binding = true;
+}
+
+fn check_pattern(c: Compiler, p: Pattern, ty: i64) {
+	match p.k {
+		PWild => {}
+		PBind { name } => bind_pattern(c, p, name, ty, false),
+		PInt { .. } => {
+			if !is_error(c, ty) && (!is_int(c, ty) || c.types[ty].nullable) {
+				c.d.error(p.loc, "E0503", "an integer pattern cannot match `${tname(c, ty)}`");
+			}
+		}
+		PChar { .. } => {
+			if !is_error(c, ty) && (c.types[ty].kind != KU8 || c.types[ty].nullable) {
+				c.d.error(p.loc, "E0503", "a character pattern matches `u8`, not `${tname(c, ty)}`");
+			}
+		}
+		PStr { .. } => {
+			if !is_error(c, ty) && (c.types[ty].kind != KStr || c.types[ty].nullable) {
+				c.d.error(p.loc, "E0503", "a string pattern cannot match `${tname(c, ty)}`");
+			}
+		}
+		PBool { .. } => {
+			if !is_error(c, ty) && (c.types[ty].kind != KBool || c.types[ty].nullable) {
+				c.d.error(p.loc, "E0503", "a bool pattern cannot match `${tname(c, ty)}`");
+			}
+		}
+		PNone => {
+			if !is_error(c, ty) && !c.types[ty].nullable {
+				c.d.error(p.loc, "E0503", "`none` cannot match `${tname(c, ty)}`, which is never none");
+			}
+		}
+		PSome { sub } => {
+			if !is_error(c, ty) && !c.types[ty].nullable {
+				c.d.error(p.loc, "E0503", "`some` cannot match `${tname(c, ty)}`, which is never none");
+				check_pattern(c, sub, ty);
+			} else if is_error(c, ty) {
+				check_pattern(c, sub, ty);
+			} else {
+				check_pattern(c, sub, strip_null(c, ty));
+			}
+		}
+		POk { .. } => c.d.error(p.loc, "E0503", "`ok` patterns match a call to a `! GError` function"),
+		PErr { .. } => c.d.error(p.loc, "E0503", "`err` patterns match a call to a `! GError` function"),
+		PVariant { name, fields } => {
+			if is_error(c, ty) {
+				return;
+			}
+			let k = c.types[ty].kind;
+			if (k != KSum && k != KEnum) || c.types[ty].nullable {
+				c.d.error(p.loc, "E0503", "variant pattern `${name}` cannot match `${tname(c, ty)}`");
+				return;
+			}
+			let r = find_variant(c, name, ty, p.loc);
+			if r < 0 || r / 4096 != c.types[ty].item {
+				c.d.error(p.loc, "E0306", "`${item_of(c, c.types[ty].item).name}` has no variant `${name}`");
+				return;
+			}
+			p.vitem = r / 4096;
+			p.vidx = r % 4096;
+			let v = variant_of(c, p.vitem, p.vidx);
+			for fp in fields {
+				let fi = find_field(v.fields, fp.name);
+				if fi < 0 {
+					c.d.error(fp.loc, "E0307", "variant `${v.name}` has no field `${fp.name}`");
+					continue;
+				}
+				if fp.pat == none {
+					fp.pat = some mk_pat(PBind { name = fp.name.dup() }, loc_copy(fp.loc));
+				}
+				match fp.pat {
+					some sub => check_pattern(c, sub, v.fields[fi].ty),
+					none => {}
+				}
+			}
+		}
+	}
+}
+
+/* is this match an ok/err match over a fallible call */
+fn is_result_match(arms: [Arm]) -> bool {
+	for arm in arms {
+		if arm.pat.k is POk || arm.pat.k is PErr {
+			return true;
+		}
+	}
+	return false;
+}
+
+fn check_exhaustive(c: Compiler, e: Expr, arms: [Arm], ty: i64, result: bool) {
+	if is_error(c, ty) {
+		return;
+	}
+	var all = false;
+	var nseen = 0;
+	let k = c.types[ty].kind;
+	if result || c.types[ty].nullable || k == KBool {
+		nseen = 2;
+	} else if k == KSum || k == KEnum {
+		nseen = item_variants(c, item_of(c, c.types[ty].item)).len();
+	}
+	var seen: [bool] = [];
+	for i in 0..nseen + 1 {
+		seen.push(false);
+	}
+	for arm in arms {
+		let p = arm.pat;
+		if all {
+			c.d.error(arm.loc, "E0502", "this arm can never be reached: an earlier arm matches everything");
+			continue;
+		}
+		if arm.guard != none {
+			continue;
+		}
+		if pat_irrefutable(p) {
+			all = true;
+			continue;
+		}
+		var slot = -1;
+		if result {
+			match p.k {
+				POk { sub } => {
+					if pat_irrefutable(sub) {
+						slot = 0;
+					}
+				}
+				PErr { sub } => {
+					if pat_irrefutable(sub) {
+						slot = 1;
+					}
+				}
+				_ => {}
+			}
+		} else if c.types[ty].nullable {
+			match p.k {
+				PSome { sub } => {
+					if pat_irrefutable(sub) {
+						slot = 0;
+					}
+				}
+				PNone => {
+					slot = 1;
+				}
+				_ => {}
+			}
+		} else {
+			match p.k {
+				PVariant { fields, .. } => {
+					if p.vidx >= 0 && variant_pat_total(fields) {
+						slot = p.vidx;
+					}
+				}
+				PBool { value } => {
+					if value {
+						slot = 0;
+					} else {
+						slot = 1;
+					}
+				}
+				_ => {}
+			}
+		}
+		if slot >= 0 {
+			if seen[slot] {
+				c.d.error(arm.loc, "E0502", "this arm can never be reached: an earlier arm covers it");
+			}
+			seen[slot] = true;
+		}
+	}
+	if all {
+		return;
+	}
+	var missing = buf_new();
+	if nseen == 0 {
+		missing.push("_");
+	} else {
+		for i in 0..nseen {
+			if seen[i] {
+				continue;
+			}
+			var n = "";
+			if result {
+				n = match i == 0 { true => "ok _", false => "err _" };
+			} else if c.types[ty].nullable {
+				n = match i == 0 { true => "some _", false => "none" };
+			} else if k == KBool {
+				n = match i == 0 { true => "true", false => "false" };
+			} else {
+				n = variant_of(c, c.types[ty].item, i).name;
+			}
+			if missing.len() > 0 {
+				missing.push(", ");
+			}
+			missing.push(n);
+		}
+	}
+	if missing.len() > 0 {
+		c.d.error(e.loc, "E0501", "non-exhaustive match: missing ${missing.str()}");
+	}
+}
+
+/* does evaluating `e` need statements before it (match, ?, block, literals) */
+fn expr_has_pre(e: Expr) -> bool {
+	return match e.k {
+		EMatch { .. } => true,
+		ETry { .. } => true,
+		EBlock { .. } => true,
+		EArray { .. } => true,
+		EMap { .. } => true,
+		EStr { parts } => parts_have_pre(parts),
+		ESome { inner } => expr_has_pre(inner),
+		EField { obj, .. } => expr_has_pre(obj),
+		ECall { callee, args } => expr_has_pre(callee) || any_has_pre(args),
+		EIndex { obj, index } => expr_has_pre(obj) || expr_has_pre(index),
+		ESlice { obj, lo, hi } => expr_has_pre(obj) || expr_has_pre(lo) || opt_has_pre(hi),
+		EUnary { operand, .. } => expr_has_pre(operand),
+		EBinary { lhs, rhs, .. } => expr_has_pre(lhs) || expr_has_pre(rhs),
+		ECast { operand, .. } => expr_has_pre(operand),
+		ECoalesce { lhs, rhs } => expr_has_pre(lhs) || expr_has_pre(rhs),
+		EConstruct { fields, .. } => inits_have_pre(fields),
+		EIs { operand, .. } => expr_has_pre(operand),
+		EInline { binds, .. } => any_has_pre(binds),
+		_ => false,
+	};
+}
+
+fn opt_has_pre(e: ?Expr) -> bool {
+	return match e {
+		some x => expr_has_pre(x),
+		none => false,
+	};
+}
+
+fn any_has_pre(es: [Expr]) -> bool {
+	for x in es {
+		if expr_has_pre(x) {
+			return true;
+		}
+	}
+	return false;
+}
+
+fn parts_have_pre(parts: [StrPart]) -> bool {
+	for part in parts {
+		if opt_has_pre(part.expr) {
+			return true;
+		}
+	}
+	return false;
+}
+
+fn inits_have_pre(fields: [FieldInit]) -> bool {
+	for f in fields {
+		if expr_has_pre(f.value) {
+			return true;
+		}
+	}
+	return false;
+}
+
+fn check_match(c: Compiler, e: Expr, scrut: Expr, arms: [Arm], expect: i64, want_value: bool) {
+	let result = is_result_match(arms);
+	if result {
+		if scrut.k is ECall {
+			scrut.try_target = true;
+		}
+		check_expr(c, scrut, -1, true);
+		if !(scrut.k is ECall) || !scrut.fallible {
+			c.d.error(scrut.loc, "E0417", "`ok`/`err` arms need the scrutinee to be a call to a `! GError` function");
+		}
+	} else {
+		check_expr(c, scrut, -1, true);
+	}
+	let sty = scrut.ty;
+	var rty = -1;
+	var rmode = MValue;
+	var first = true;
+	for arm in arms {
+		push_scope(c);
+		if result {
+			let p = arm.pat;
+			match p.k {
+				POk { sub } => {
+					match sub.k {
+						PBind { name } => bind_pattern(c, sub, name, sty, scrut.mode == MOwned),
+						PWild => {}
+						_ => check_pattern(c, sub, sty),
+					}
+				}
+				PErr { sub } => {
+					match sub.k {
+						PBind { name } => bind_pattern(c, sub, name, TY_GERROR, true),
+						PWild => {}
+						_ => c.d.error(sub.loc, "E0504", "an `err` arm binds a name or `_`"),
+					}
+				}
+				_ => {
+					if !pat_irrefutable(p) {
+						c.d.error(p.loc, "E0503", "arms of an ok/err match are `ok ...`, `err ...` or `_`");
+					}
+				}
+			}
+		} else {
+			check_pattern(c, arm.pat, sty);
+		}
+		match arm.guard {
+			some g => {
+				coerce(c, g, TY_BOOL, false, "the guard");
+				if expr_has_pre(g) {
+					c.d.error(g.loc, "E0504", "a guard must be a simple expression (no match, `?` or inline block)");
+				}
+			}
+			none => {}
+		}
+		let body = arm.body;
+		if want_value {
+			var h = expect;
+			if rty >= 0 {
+				h = rty;
+			}
+			check_expr(c, body, h, true);
+			match body.k {
+				EBlock { value, .. } => {
+					if value == none && c.types[body.ty].kind != KNever &&
+					   !(expect >= 0 && c.types[expect].kind == KUnit) {
+						c.d.error(body.loc, "E0505", "this block arm produces no value: end it with an expression (no `;`) or `return`");
+					}
+				}
+				_ => {}
+			}
+			if c.types[body.ty].kind != KNever && !is_error(c, body.ty) {
+				if rty < 0 || c.types[rty].kind == KError {
+					rty = body.ty;
+					rmode = body.mode;
+				} else if !assignable(c, body.ty, rty) {
+					if assignable(c, rty, body.ty) {
+						rty = body.ty;
+					} else {
+						c.d.error(body.loc, "E0401", "match arms disagree: `${tname(c, rty)}` and `${tname(c, body.ty)}`");
+					}
+				}
+				if !first {
+					rmode = merge_mode(rmode, body.mode);
+				}
+				first = false;
+			}
+		} else {
+			check_expr(c, body, -1, false);
+		}
+		pop_scope(c);
+	}
+	check_exhaustive(c, e, arms, sty, result);
+	if want_value {
+		if rty < 0 {
+			var all_never = arms.len() > 0;
+			for arm in arms {
+				if c.types[arm.body.ty].kind != KNever {
+					all_never = false;
+				}
+			}
+			if all_never {
+				rty = TY_NEVER;
+			} else if expect >= 0 {
+				rty = expect;
+			} else {
+				rty = TY_UNIT;
+			}
+		}
+		if rmode == MLocalOwn {
+			rmode = MOwned;
+		}
+		/* mixing owned and borrowed arm values: borrowed ones must be dup'd */
+		if rmode == MOwned && is_pointer(c, rty) {
+			for arm in arms {
+				if arm.body.mode == MBorrowed && c.types[arm.body.ty].kind != KNever {
+					c.d.error(arm.body.loc, "E0601", "other arms produce an owned value; `.dup()` this borrowed one");
+				}
+			}
+		}
+		set(c, e, rty, rmode);
+	} else {
+		set(c, e, TY_UNIT, MValue);
+	}
+}
+
+/* ---- divergence ---- */
+
+fn expr_diverges(c: Compiler, e: Expr) -> bool {
+	if e.ty < 0 {
+		return false;
+	}
+	if c.types[e.ty].kind == KNever {
+		return true;
+	}
+	match e.k {
+		EMatch { arms, .. } => {
+			if arms.len() == 0 {
+				return false;
+			}
+			for arm in arms {
+				if !expr_diverges(c, arm.body) {
+					return false;
+				}
+			}
+			return true;
+		}
+		EBlock { block, value } => {
+			if block_diverges_c(c, block) {
+				return true;
+			}
+			return match value {
+				some v => expr_diverges(c, v),
+				none => false,
+			};
+		}
+		_ => return false,
+	}
+}
+
+fn contains_break(b: Block) -> bool {
+	for s in b.stmts {
+		match s.k {
+			SBreak => return true,
+			SIf { then_b, else_s, .. } => {
+				if contains_break(then_b) {
+					return true;
+				}
+				match else_s {
+					some es => {
+						if stmt_contains_break(es) {
+							return true;
+						}
+					}
+					none => {}
+				}
+			}
+			SBlock { body } => {
+				if contains_break(body) {
+					return true;
+				}
+			}
+			SExpr { e } => {
+				match e.k {
+					EMatch { arms, .. } => {
+						for arm in arms {
+							match arm.body.k {
+								EBlock { block, .. } => {
+									if contains_break(block) {
+										return true;
+									}
+								}
+								_ => {}
+							}
+						}
+					}
+					_ => {}
+				}
+			}
+			_ => {}
+		}
+	}
+	return false;
+}
+
+fn stmt_contains_break(s: Stmt) -> bool {
+	return match s.k {
+		SIf { then_b, else_s, .. } => contains_break(then_b) || opt_stmt_contains_break(else_s),
+		SBlock { body } => contains_break(body),
+		_ => false,
+	};
+}
+
+fn opt_stmt_contains_break(s: ?Stmt) -> bool {
+	return match s {
+		some x => stmt_contains_break(x),
+		none => false,
+	};
+}
+
+fn stmt_diverges_c(c: Compiler, s: Stmt) -> bool {
+	return match s.k {
+		SReturn { .. } => true,
+		SBreak => true,
+		SContinue => true,
+		SExpr { e } => expr_diverges(c, e),
+		SBlock { body } => block_diverges_c(c, body),
+		SIf { then_b, else_s, .. } => match else_s {
+			some es => block_diverges_c(c, then_b) && stmt_diverges_c(c, es),
+			none => false,
+		},
+		SWhile { cond, body } => match cond.k {
+			EBool { value } => value && !contains_break(body),
+			_ => false,
+		},
+		_ => false,
+	};
+}
+
+fn block_diverges_c(c: Compiler, b: Block) -> bool {
+	for s in b.stmts {
+		if stmt_diverges_c(c, s) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* ---- statements ---- */
+
+fn check_block(c: Compiler, b: Block) {
+	for s in b.stmts {
+		check_stmt(c, s);
+	}
+}
+
+fn find_struct_field(c: Compiler, t: i64, name: str) -> i64 {
+	if c.types[t].kind != KStruct {
+		return -1;
+	}
+	return find_field(item_fields(c, item_of(c, c.types[t].item)), name);
+}
+
+fn check_assign(c: Compiler, s: Stmt, target: Expr, value: Expr, compound: bool, op: Op) {
+	var is_name = false;
+	match target.k {
+		EIdent { name } => {
+			is_name = true;
+			check_expr(c, target, -1, true);
+			if target.sym >= 0 && c.syms[target.sym].kind == YItem {
+				c.d.error(target.loc, "E0407", "cannot assign to the constant `${name}`");
+				return;
+			}
+			if target.sym >= 0 && !c.syms[target.sym].mutable {
+				c.d.error(target.loc, "E0407", "`${name}` is immutable; declare it with `var`");
+			}
+		}
+		EField { obj, .. } => {
+			check_expr(c, target, -1, true);
+			if obj.ty >= 0 && c.types[obj.ty].kind == KGError {
+				c.d.error(target.loc, "E0207", "GError fields are read-only");
+			}
+		}
+		EIndex { .. } => check_expr(c, target, -1, true),
+		_ => {
+			check_expr(c, target, -1, true);
+			return;
+		}
+	}
+	if is_error(c, target.ty) {
+		check_expr(c, value, -1, true);
+		return;
+	}
+	let tt = target.ty;
+	if compound {
+		coerce(c, value, tt, false, "the right-hand side");
+		if !(is_int(c, tt) || (is_float(c, tt) && op != OpMod)) || c.types[tt].nullable {
+			c.d.error(s.loc, "E0405", "compound assignment needs a number, not `${tname(c, tt)}`");
+		}
+		return;
+	}
+	match target.k {
+		EIndex { obj, .. } => {
+			let ct = obj.ty;
+			let k = c.types[ct].kind;
+			if k == KMap {
+				coerce(c, value, c.types[ct].elem, c.types[ct].elem_own, "the map value");
+			} else if k == KArray {
+				coerce(c, value, c.types[ct].elem, c.types[ct].elem_own, "the array element");
+			} else {
+				c.d.error(target.loc, "E0207", "cannot assign into a `${tname(c, ct)}`");
+			}
+			return;
+		}
+		EField { obj, name } => {
+			let fi = find_struct_field(c, obj.ty, name);
+			var fown = false;
+			if fi >= 0 {
+				fown = item_fields(c, item_of(c, c.types[obj.ty].item))[fi].ownp;
+			}
+			coerce(c, value, tt, fi >= 0 && fown, "the field value");
+			if fi >= 0 && !fown && value.mode == MOwned {
+				c.d.error(value.loc, "E0603", "a borrowing field cannot hold a temporary; it would be freed at the end of the statement");
+			}
+			return;
+		}
+		_ => {}
+	}
+	/* plain variable */
+	var sown = false;
+	if target.sym >= 0 {
+		sown = c.syms[target.sym].ownp;
+	}
+	coerce(c, value, tt, sown, "the assigned value");
+	if is_name && target.sym >= 0 && !sown && is_pointer(c, tt) && value.mode == MOwned {
+		let n = c.syms[target.sym].name;
+		c.d.error(value.loc, "E0603", "`${n}` borrows, so it cannot hold this temporary; declare it `var ${n}: own ${tname(c, tt)} = ...`");
+	}
+}
+
+fn check_let(c: Compiler, s: Stmt, name: str, mutable: bool, texpr: ?TypeExpr, init: Expr) {
+	var ty = -1;
+	var ownp = false;
+	match texpr {
+		some te => {
+			ty = resolve_type(c, te);
+			ownp = slot_own(c, te.q, ty, false);
+			check_expr(c, init, ty, true);
+			/* unannotated ownership: an owned initializer, or `none`, owns */
+			if te.q == QDefault && is_pointer(c, ty) &&
+			   (init.mode == MOwned || init.mode == MLocalOwn || init.k is ENone) {
+				ownp = true;
+			}
+			coerce(c, init, ty, ownp, "the initializer");
+			if !ownp && is_pointer(c, ty) && init.mode == MOwned {
+				c.d.error(init.loc, "E0603", "`${name}` is declared `borrow` but its initializer is a temporary");
+			}
+		}
+		none => {
+			check_expr(c, init, -1, true);
+			ty = init.ty;
+			ownp = is_pointer(c, ty) && (init.mode == MOwned || init.mode == MLocalOwn);
+			if c.types[ty].kind == KNever {
+				ty = TY_ERROR;
+			}
+		}
+	}
+	if c.types[ty].kind == KUnit {
+		c.d.error(init.loc, "E0419", "the initializer of `${name}` has no value");
+		ty = TY_ERROR;
+	}
+	s.sym = declare_local(c, name, ty, ownp, mutable, YLocal);
+}
+
+fn check_for(c: Compiler, s: Stmt, name: str, name2: ?str, iter: Expr, hi: ?Expr, range: bool, body: Block) {
+	push_scope(c);
+	if range {
+		check_expr(c, iter, -1, true);
+		match hi {
+			some h => {
+				if iter.k is EInt {
+					check_expr(c, h, -1, true);
+					check_expr(c, iter, h.ty, true);
+				} else {
+					check_expr(c, h, iter.ty, true);
+				}
+				if !is_error(c, iter.ty) && (!is_int(c, iter.ty) || !ty_equal(c, iter.ty, h.ty)) {
+					c.d.error(s.loc, "E0401", "a range needs two integers of the same type");
+				}
+			}
+			none => {}
+		}
+		if name2 != none {
+			c.d.error(s.loc, "E0401", "a range loop takes one variable");
+		}
+		s.iter_ty = iter.ty;
+		s.sym = declare_local(c, name, iter.ty, false, false, YLocal);
+		c.syms[s.sym].is_loop = true;
+	} else {
+		check_expr(c, iter, -1, true);
+		let it = iter.ty;
+		s.iter_ty = it;
+		let k = c.types[it].kind;
+		let n2 = name2 ?? "";
+		let has2 = name2 != none;
+		if is_error(c, it) {
+			s.sym = declare_local(c, name, TY_ERROR, false, false, YLocal);
+			if has2 {
+				s.sym2 = declare_local(c, n2, TY_ERROR, false, false, YLocal);
+			}
+		} else if c.types[it].nullable {
+			c.d.error(iter.loc, "E0408", "iterating a value that may be `none`");
+			s.sym = declare_local(c, name, TY_ERROR, false, false, YLocal);
+		} else if k == KArray {
+			if has2 {
+				s.sym = declare_local(c, name, TY_I64, false, false, YLocal);
+				s.sym2 = declare_local(c, n2, c.types[it].elem, false, false, YLocal);
+			} else {
+				s.sym = declare_local(c, name, c.types[it].elem, false, false, YLocal);
+			}
+		} else if k == KMap {
+			s.sym = declare_local(c, name, c.types[it].key, false, false, YLocal);
+			if has2 {
+				s.sym2 = declare_local(c, n2, c.types[it].elem, false, false, YLocal);
+			}
+		} else if k == KStr {
+			if has2 {
+				s.sym = declare_local(c, name, TY_I64, false, false, YLocal);
+				s.sym2 = declare_local(c, n2, TY_U8, false, false, YLocal);
+			} else {
+				s.sym = declare_local(c, name, TY_U8, false, false, YLocal);
+			}
+		} else {
+			c.d.error(iter.loc, "E0404", "cannot iterate a value of type `${tname(c, it)}`");
+			s.sym = declare_local(c, name, TY_ERROR, false, false, YLocal);
+		}
+		if s.sym >= 0 {
+			c.syms[s.sym].is_loop = true;
+		}
+		if s.sym2 >= 0 {
+			c.syms[s.sym2].is_loop = true;
+		}
+	}
+	c.loop_depth += 1;
+	push_scope(c);
+	check_block(c, body);
+	pop_scope(c);
+	c.loop_depth -= 1;
+	pop_scope(c);
+}
+
+fn check_return(c: Compiler, s: Stmt, value: ?Expr) {
+	if c.cur_fn < 0 {
+		return;
+	}
+	let f = item_of(c, c.cur_fn);
+	let rt = f.ret_ty;
+	match value {
+		none => {
+			if c.types[rt].kind != KUnit && !is_error(c, rt) {
+				c.d.error(s.loc, "E0401", "`${f.name}` must return a `${tname(c, rt)}`");
+			}
+		}
+		some v => {
+			if c.types[rt].kind == KUnit {
+				check_expr(c, v, -1, true);
+				let vk = c.types[v.ty].kind;
+				if vk != KUnit && vk != KNever && !is_error(c, v.ty) {
+					c.d.error(v.loc, "E0401", "`${f.name}` returns nothing, but this is a `${tname(c, v.ty)}`");
+				}
+				return;
+			}
+			coerce(c, v, rt, f.ret_own, "the return value");
+			if !f.ret_own && is_pointer(c, rt) {
+				if v.mode == MOwned {
+					c.d.error(v.loc, "E0602", "`${f.name}` returns a borrow but this value is a temporary; declare `-> own ${tname(c, rt)}`");
+				} else if v.mode == MLocalOwn {
+					c.d.error(v.loc, "E0602", "returning a borrow of a local that is freed on return; declare `-> own ${tname(c, rt)}`");
+				}
+			}
+		}
+	}
+}
+
+fn check_stmt(c: Compiler, s: Stmt) {
+	match s.k {
+		SLet { name, mutable, texpr, init } => check_let(c, s, name, mutable, texpr, init),
+		SAssign { target, value, compound, op } => check_assign(c, s, target, value, compound, op),
+		SExpr { e } => check_expr(c, e, -1, false),
+		SIf { cond, then_b, else_s } => {
+			coerce(c, cond, TY_BOOL, false, "the condition");
+			if !is_error(c, cond.ty) && c.types[cond.ty].kind != KBool {
+				c.d.error(cond.loc, "E0411", "the condition is not `bool`");
+			}
+			push_scope(c);
+			check_block(c, then_b);
+			pop_scope(c);
+			match else_s {
+				some es => check_stmt(c, es),
+				none => {}
+			}
+		}
+		SWhile { cond, body } => {
+			coerce(c, cond, TY_BOOL, false, "the loop condition");
+			c.loop_depth += 1;
+			push_scope(c);
+			check_block(c, body);
+			pop_scope(c);
+			c.loop_depth -= 1;
+		}
+		SFor { name, name2, iter, hi, range, body } => check_for(c, s, name, name2, iter, hi, range, body),
+		SReturn { value } => check_return(c, s, value),
+		SBreak => {
+			if c.loop_depth == 0 {
+				c.d.error(s.loc, "E0412", "`break` outside a loop");
+			}
+		}
+		SContinue => {
+			if c.loop_depth == 0 {
+				c.d.error(s.loc, "E0412", "`continue` outside a loop");
+			}
+		}
+		SBlock { body } => {
+			push_scope(c);
+			check_block(c, body);
+			pop_scope(c);
+		}
+	}
+}
+
+/* ---- items ---- */
+
+fn check_fn(c: Compiler, id: i64) {
+	let it = item_of(c, id);
+	c.cur_fn = id;
+	c.cnames = {};
+	/* names the emitter uses inside every function */
+	c.cnames["error"] = true;
+	c.cnames["out_result"] = true;
+	push_scope(c);
+	match it.k {
+		IFn { params, body, .. } => {
+			for prm in params {
+				prm.sym = declare_local(c, prm.name, prm.ty, prm.ownp, false, YParam);
+			}
+			check_block(c, body);
+			let rt = it.ret_ty;
+			if c.types[rt].kind != KUnit && !is_error(c, rt) && !block_diverges_c(c, body) {
+				c.d.error(body.end_loc, "E0413", "`${it.name}` must return a `${tname(c, rt)}` on every path");
+			}
+		}
+		_ => {}
+	}
+	pop_scope(c);
+	c.cur_fn = -1;
+}
+
+fn check_main(c: Compiler, id: i64) {
+	let it = item_of(c, id);
+	var ok = true;
+	let params = item_params(c, it);
+	if params.len() > 1 {
+		ok = false;
+	}
+	if params.len() == 1 {
+		let prm = params[0];
+		let t = c.types[prm.ty];
+		if t.kind != KArray || c.types[t.elem].kind != KStr || prm.ownp {
+			ok = false;
+		}
+	}
+	let rk = c.types[it.ret_ty].kind;
+	if rk != KUnit && rk != KInt && rk != KI64 && rk != KI32 {
+		ok = false;
+	}
+	if !ok {
+		c.d.error(it.loc, "E0801", "`main` is `fn main()` or `fn main(args: [str])`, returning nothing or `int` (optionally `! GError`)");
+	}
+}
+
+fn check_const(c: Compiler, it: Item, texpr: ?TypeExpr, value: Expr) {
+	var ty = -1;
+	match texpr {
+		some te => {
+			ty = resolve_type(c, te);
+		}
+		none => {}
+	}
+	var lit = match value.k {
+		EInt { .. } => true,
+		EFloat { .. } => true,
+		EBool { .. } => true,
+		EChar { .. } => true,
+		_ => false,
+	};
+	match value.k {
+		EUnary { operand, .. } => {
+			if operand.k is EFloat {
+				lit = true;
+			}
+		}
+		_ => {}
+	}
+	check_expr(c, value, ty, true);
+	if value.k is EStr && value.mode == MLiteral {
+		lit = true;
+	}
+	if !lit {
+		c.d.error(value.loc, "E0401", "a constant must be a literal (number, bool, character or plain string)");
+	}
+	if ty >= 0 {
+		it.ty = ty;
+	} else {
+		it.ty = value.ty;
+	}
+}
+
+/*
+ * compiler_check :: borrow Compiler -> bool
+ * Resolve names and type-check every module. TRUE when no errors.
+ */
+fn compiler_check(c: Compiler) -> bool {
+	c.c_globals["main"] = true;
+	for m in 0..c.modules.len() {
+		name_module(c, m);
+	}
+	for m in 0..c.modules.len() {
+		c.cur_mod = m;
+		declare_items(c, m);
+	}
+	for m in 0..c.modules.len() {
+		declare_signatures(c, m);
+	}
+	for m in 0..c.modules.len() {
+		c.cur_mod = m;
+		for it in c.modules[m].items {
+			match it.k {
+				IConst { texpr, value } => check_const(c, it, texpr, value),
+				_ => {}
+			}
+		}
+	}
+	for m in 0..c.modules.len() {
+		c.cur_mod = m;
+		for i, it in c.modules[m].items {
+			if it.k is IFn {
+				check_fn(c, m * ITEM_SHIFT + i);
+			}
+		}
+	}
+	if c.main_item >= 0 {
+		check_main(c, c.main_item);
+	}
+	return c.d.errors == 0;
+}

@@ -29,7 +29,7 @@ Assigning to a =let= binding is E0407.
 :PROPERTIES:
 :CUSTOM_ID: binding-ownership
 :END:
-Without =own= / =borrow=, a pointer binding owns its value when the initializer is a fresh owned value (a call returning =own=, an interpolated string, a constructor, an array or map literal, or another owning binding being moved), and borrows otherwise (a literal, a parameter, a field, an element). A borrowing =var= cannot later be given a temporary (E0603); declare it =own=.
+Without =own= / =borrow=, a pointer binding owns its value when the initializer is =none= (there is nothing to borrow yet, so =var x: ?Foo = none;= can later take an owned value) or a fresh owned value (a call returning =own=, an interpolated string, a constructor, an array or map literal, or another owning binding being moved), and borrows otherwise (a literal, a parameter, a field, an element). A borrowing =var= cannot later be given a temporary (E0603); declare it =own=.
 
 * Shadowing
 :PROPERTIES:

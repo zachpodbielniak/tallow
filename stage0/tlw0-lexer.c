@@ -312,8 +312,11 @@ lex_char(
 	start = here(lx);
 	bump(lx);
 	body = lx->pos;
-	if (peek(lx, 0) == '\\')
+	/* an escape consumes the backslash and the escaped byte ('\'') */
+	if (peek(lx, 0) == '\\') {
 		bump(lx);
+		bump(lx);
+	}
 	while (lx->pos < lx->end && peek(lx, 0) != '\'' && peek(lx, 0) != '\n')
 		bump(lx);
 	if (peek(lx, 0) != '\'') {

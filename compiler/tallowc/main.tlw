@@ -1,0 +1,237 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallowc - the Tallow compiler, written in Tallow.
+ *
+ * TALLOW: Tallow Ain't Like Lame Obsolete Wrappers.
+ *
+ *   tallow render FILE.tlw [-o out.c]   render to C (tallowc = tallow render)
+ *   tallow check  FILE.tlw              type-check only
+ *   tallow build  FILE.tlw [-o prog]    render, then gcc against libtallow-rt
+ *   tallow version | --version | --license | --help
+ *
+ * Built by tallow0 (stage 1), then by itself (stage 2); stage 2 and
+ * stage 3 must render byte-identical C (docs/compiler/bootstrap.org).
+ */
+module tallowc.main prefix "tc_main";
+
+import tallowc.util;
+import tallowc.diag;
+import tallowc.types;
+import tallowc.check;
+import tallowc.emit;
+
+extern include "stdio.h";
+
+/* build-time configuration, baked in by the Makefile as -D macros */
+fn cfg(name: str) -> own str = inline c (name) -> own str {
+	if (g_strcmp0(name, "version") == 0)
+		return g_strdup(TLW_VERSION_STRING);
+	if (g_strcmp0(name, "sha") == 0)
+		return g_strdup(TLW_GIT_SHA);
+	if (g_strcmp0(name, "std") == 0)
+		return g_strdup(TLW_STD_DIR);
+	if (g_strcmp0(name, "dev_std") == 0)
+		return g_strdup(TLW_DEV_STD_DIR);
+	if (g_strcmp0(name, "dev_rt") == 0)
+		return g_strdup(TLW_DEV_RT_DIR);
+	if (g_strcmp0(name, "dev_out") == 0)
+		return g_strdup(TLW_DEV_OUT_DIR);
+	if (g_strcmp0(name, "dev_extra") == 0)
+		return g_strdup(TLW_DEV_EXTRA);
+	return g_strdup("");
+}
+
+fn license_text() -> str {
+	return "tallow - the Tallow compiler\nCopyright (C) 2026  Zach Podbielniak\n\nThis program is free software: you can redistribute it and/or modify\nit under the terms of the GNU Affero General Public License as published by\nthe Free Software Foundation, either version 3 of the License, or\n(at your option) any later version.\n\nThis program is distributed in the hope that it will be useful,\nbut WITHOUT ANY WARRANTY; without even the implied warranty of\nMERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the\nGNU Affero General Public License for more details.\n\nYou should have received a copy of the GNU Affero General Public License\nalong with this program.  If not, see <https://www.gnu.org/licenses/>.";
+}
+
+fn usage() -> str {
+	return "Usage:\n  tallow COMMAND [OPTION...] FILE.tlw\n\nCommands:\n  render     render FILE.tlw (and its imports) to C (tallowc is tallow render)\n  check      type-check only\n  build      render, then compile with gcc against libtallow-rt\n  version    print the version\n\nOptions:\n  -o FILE          output file (render: C, default stdout; build: executable)\n  -I DIR           add DIR to the module search path (repeatable)\n  --std DIR        standard library directory\n  --no-line        no #line directives\n  --no-prelude     do not load tallow.prelude\n  -v               show the gcc command (build)\n  -V, --version    print the version\n  --license        print the license (AGPLv3)\n  -h, --help       this help\n\nExamples:\n  tallow render hello.tlw -o hello.c\n  tallow build hello.tlw -o hello && ./hello\n  tallow check -I src src/main.tlw\n  tallowc hello.tlw > hello.c\n\nTALLOW: Tallow Ain't Like Lame Obsolete Wrappers.";
+}
+
+struct Opts {
+	command: own str,
+	file: own str,
+	output: own str,
+	includes: own [str],
+	std: own str,
+	no_line: bool,
+	no_prelude: bool,
+	verbose: bool,
+}
+
+fn report(c: Compiler) {
+	write_err(c.d.out.str());
+	if c.d.errors > c.d.limit {
+		printerr("tallow: ${c.d.errors - c.d.limit} more errors not shown");
+	}
+	var pl = "s";
+	if c.d.errors == 1 {
+		pl = "";
+	}
+	printerr("tallow: ${c.d.errors} error${pl}");
+}
+
+/* load + check; prints diagnostics and returns FALSE on errors */
+fn front(c: Compiler, o: Opts) -> bool {
+	for dir in o.includes {
+		c.search.push(dir.dup());
+	}
+	if o.std.len() > 0 {
+		c.search.push(o.std.dup());
+	} else if dir_exists(cfg("dev_std")) {
+		c.search.push(cfg("dev_std"));
+	} else {
+		c.search.push(cfg("std"));
+	}
+	c.line_directives = !o.no_line;
+	if o.output.len() > 0 {
+		c.out_name = o.output.dup();
+	}
+	if !compiler_load(c, o.file, !o.no_prelude) || !compiler_check(c) {
+		report(c);
+		return false;
+	}
+	return true;
+}
+
+fn cmd_render(o: Opts) -> int {
+	var c = compiler_new();
+	if !front(c, o) {
+		return 1;
+	}
+	let out = emit_program(c);
+	if o.output.len() == 0 {
+		write(out);
+		return 0;
+	}
+	match write_file(o.output, out) {
+		ok _ => return 0,
+		err e => {
+			printerr("tallow: cannot write ${o.output}: ${e.message}");
+			return 1;
+		}
+	}
+}
+
+fn cmd_check(o: Opts) -> int {
+	var c = compiler_new();
+	if !front(c, o) {
+		return 1;
+	}
+	return 0;
+}
+
+/* render to a temporary C file next to the output, then run gcc */
+fn cmd_build(o: Opts) -> int {
+	var c = compiler_new();
+	if !front(c, o) {
+		return 1;
+	}
+	var exe = o.output.dup();
+	if exe.len() == 0 {
+		exe = o.file.basename().strip_suffix(".tlw");
+	}
+	let c_file = "${exe}.c";
+	match write_file(c_file, emit_program(c)) {
+		ok _ => {}
+		err e => {
+			printerr("tallow: cannot write ${c_file}: ${e.message}");
+			return 1;
+		}
+	}
+	var flags = "".dup();
+	let rt = cfg("dev_rt");
+	if dir_exists(rt) && file_exists("${cfg("dev_out")}/libtallow-rt-1.0.a") {
+		/* a source-tree runtime built with sanitizers needs them at link time too */
+		flags = "${cfg("dev_extra")} -I${rt} ${cfg("dev_out")}/libtallow-rt-1.0.a $(pkg-config --cflags --libs gio-2.0) -lm";
+	} else {
+		flags = "$(pkg-config --cflags --libs tallow-rt-1.0)".dup();
+	}
+	let cmd = "gcc -std=gnu89 -O2 -g -o '${exe}' '${c_file}' ${flags}";
+	if o.verbose {
+		printerr(cmd);
+	}
+	match run_command(["sh", "-c", cmd]) {
+		ok status => {
+			if status != 0 {
+				printerr("tallow: gcc failed (status ${status}); the C is in ${c_file}");
+				return status as int;
+			}
+			return 0;
+		}
+		err e => {
+			printerr("tallow: cannot run gcc: ${e.message}");
+			return 1;
+		}
+	}
+}
+
+fn main(args: [str]) -> int {
+	var o = Opts { command = "render", file = "", output = "", includes = [], std = "", no_line = false,
+		no_prelude = false, verbose = false };
+	var i = 1;
+	/* `tallowc FILE` behaves as `tallow render FILE` */
+	let invoked = args[0].basename();
+	var have_command = invoked == "tallowc";
+	while i < args.len() {
+		let a = args[i];
+		if a == "-h" || a == "--help" {
+			print(usage());
+			return 0;
+		} else if a == "-V" || a == "--version" || (a == "version" && !have_command) {
+			print("tallow ${cfg("version")} (${cfg("sha")})");
+			return 0;
+		} else if a == "--license" {
+			print(license_text());
+			return 0;
+		} else if a == "-o" || a == "--output" {
+			i += 1;
+			if i < args.len() {
+				o.output = args[i].dup();
+			}
+		} else if a == "-I" || a == "--include" {
+			i += 1;
+			if i < args.len() {
+				o.includes.push(args[i].dup());
+			}
+		} else if a.starts_with("-I") {
+			o.includes.push(a[2..]);
+		} else if a == "--std" {
+			i += 1;
+			if i < args.len() {
+				o.std = args[i].dup();
+			}
+		} else if a == "--no-line" {
+			o.no_line = true;
+		} else if a == "--no-prelude" {
+			o.no_prelude = true;
+		} else if a == "-v" {
+			o.verbose = true;
+		} else if !have_command && (a == "render" || a == "check" || a == "build") {
+			o.command = a.dup();
+			have_command = true;
+		} else if a.starts_with("-") {
+			printerr("tallow: unknown option ${a} (try --help)");
+			return 2;
+		} else if o.file.len() == 0 {
+			o.file = a.dup();
+			have_command = true;
+		} else {
+			printerr("tallow: exactly one root FILE.tlw is required (try --help)");
+			return 2;
+		}
+		i += 1;
+	}
+	if o.file.len() == 0 {
+		printerr("tallow: exactly one root FILE.tlw is required (try --help)");
+		return 2;
+	}
+	if o.command == "check" {
+		return cmd_check(o);
+	}
+	if o.command == "build" {
+		return cmd_build(o);
+	}
+	return cmd_render(o);
+}

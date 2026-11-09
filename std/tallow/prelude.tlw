@@ -25,6 +25,7 @@ extern fn file_exists(path: str) -> bool = "tlw_file_exists";
 extern fn dir_exists(path: str) -> bool = "tlw_dir_exists";
 extern fn mkdir_p(path: str) ! GError = "tlw_mkdir_p";
 extern fn getenv(name: str) -> ?str = "tlw_getenv";
+extern fn run_command(argv: [str]) -> i64 ! GError = "tlw_run_command";
 
 /* ---- str methods ---- */
 
@@ -39,6 +40,7 @@ extern fn str_rfind_byte(s: str, b: u8) -> ?i64 = "tlw_str_rfind_byte";
 extern fn str_parse_i64(s: str) -> ?i64 = "tlw_str_parse_i64";
 extern fn str_parse_f64(s: str) -> ?f64 = "tlw_str_parse_f64";
 extern fn str_trim(s: str) -> own str = "tlw_str_trim";
+extern fn str_trim_start(s: str) -> own str = "tlw_str_trim_start";
 extern fn str_upper(s: str) -> own str = "tlw_str_upper";
 extern fn str_lower(s: str) -> own str = "tlw_str_lower";
 extern fn str_replace(s: str, from: str, to: str) -> own str = "tlw_str_replace";
@@ -55,6 +57,10 @@ extern fn str_lines(s: str) -> own [str] = "tlw_str_lines";
 extern fn str_cmp(a: str, b: str) -> int = "tlw_str_cmp";
 extern fn str_from_byte(b: u8) -> own str = "tlw_str_from_byte";
 extern fn str_from_i64(n: i64) -> own str = "tlw_str_from_i64";
+extern fn str_from_f64(v: f64) -> own str = "tlw_str_from_f64";
+extern fn str_parse_u64_radix(s: str, radix: i64) -> ?u64 = "tlw_str_parse_u64_radix";
+extern fn str_bytes(s: str) -> own [u8] = "tlw_str_bytes";
+extern fn bytes_slice(b: [u8], start: i64, end: i64) -> own str = "tlw_bytes_slice";
 
 /* ---- Buf: a string builder (GString) ---- */
 

@@ -24,7 +24,7 @@ G_BEGIN_DECLS
 #define TLW_ERROR (tlw_error_quark())
 
 /**
- * TlwErrorCode:
+ * TlwError:
  * @TLW_ERROR_FAILED: generic failure raised by `fail("message")`
  * @TLW_ERROR_COMMAND: an external command exited nonzero or died
  * @TLW_ERROR_PARSE: text could not be parsed into the declared type
@@ -41,7 +41,7 @@ typedef enum
 	TLW_ERROR_PARSE,
 	TLW_ERROR_INLINE,
 	TLW_ERROR_TEST
-} TlwErrorCode;
+} TlwError;
 
 GQuark
 tlw_error_quark(
