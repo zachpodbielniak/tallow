@@ -81,4 +81,4 @@ A tuple match is checked column by column with the usefulness algorithm used by 
 :PROPERTIES:
 :CUSTOM_ID: lowering
 :END:
-=match= lowers to an =if= / =else if= chain on the tag (so =break= and =continue= inside arms keep their loop meaning); the last total arm becomes =else=. Bindings are assigned at the top of their arm, or inside the condition when a guard needs them. See [[file:../reference/lowering.org#sums][the lowering table]].
+=match= lowers to an =if= / =else if= chain on the tag (so =break= and =continue= inside arms keep their loop meaning); the last total arm becomes =else=. Bindings are assigned at the top of their arm, or inside the condition when a guard needs them. See [[file:../reference/lowering.org::#sums][the lowering table]].

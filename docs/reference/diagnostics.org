@@ -24,28 +24,28 @@ Codes are stable: the hundreds digit names the stage (1 lexer, 2 parser, 3 names
 :CUSTOM_ID: codes
 :END:
 ** E0101 unexpected character
-A byte that starts no token, or a `//` comment. Tallow comments are `/* ... */`.
+A byte that starts no token, or a =//= comment. Tallow comments are =/* ... */=.
 
 ** E0102 unterminated string literal
-A `"` with no closing quote on the same line. Close it, or use a heredoc for multi-line text (0.8.0).
+A ="= with no closing quote on the same line. Close it, or use a heredoc for multi-line text (0.8.0).
 
 ** E0103 unterminated block comment
-A `/*` with no `*/`.
+A =/*= with no =*/=.
 
 ** E0104 invalid escape sequence
-Only `\n \t \r \0 \\ \" \' \$ \{ \} \xHH` are escapes.
+Only =\n \t \r \0 \\ \" \' \$ \{ \} \xHH= are escapes.
 
 ** E0105 invalid number literal
-Letters glued to digits (`12abc`) or a bad base prefix.
+Letters glued to digits (=12abc=) or a bad base prefix.
 
 ** E0106 invalid character literal
-A character literal holds exactly one byte: `'a'`, `'\n'`.
+A character literal holds exactly one byte: ='a'=, ='\n'=.
 
 ** E0107 unterminated inline block
-An `inline c (...) {` body with no matching `}`.
+An =inline c (...) {= body with no matching =}=.
 
 ** E0108 invalid interpolation
-`${}` is empty, unterminated, or contains more than one expression.
+=${}= is empty, unterminated, or contains more than one expression.
 
 ** E0201 unexpected token
 The parser expected something else; the message names it. One mistake produces one error: follow-on errors at the same place are suppressed.
@@ -54,16 +54,16 @@ The parser expected something else; the message names it. One mistake produces o
 An operator or keyword where a value was expected.
 
 ** E0203 expected a type
-Something that is not a type after `:` or `->`, or `!` followed by anything but `GError`.
+Something that is not a type after =:= or =->=, or =!= followed by anything but =GError=.
 
 ** E0204 expected a pattern
 A match arm starts with something that is not a pattern; string patterns cannot interpolate.
 
 ** E0205 signature without a definition
-`f :: ...` was declared but no `f(...)` definition follows in the module.
+=f :: ...= was declared but no =f(...)= definition follows in the module.
 
 ** E0206 definition does not match its signature
-`f(a, b)` names a different number of parameters than `f ::` declares, or has no signature at all.
+=f(a, b)= names a different number of parameters than =f ::= declares, or has no signature at all.
 
 ** E0207 invalid assignment target
 Only names, fields and index expressions can be assigned; GError fields are read-only.
@@ -72,7 +72,7 @@ Only names, fields and index expressions can be assigned; GError fields are read
 A format spec that does not apply to the value (a bool takes none).
 
 ** E0209 feature not in this compiler's language subset
-Emitted only by tallow0 (retired in 0.11.0), which accepted the stage-0 subset only (docs/compiler/subset.org). Kept so the code is never reused.
+A construct the language reserves but this tallow does not implement yet; the message names it. Current cases: tuples inside arrays, maps, struct fields or optionals and nested tuples; fallible or generic functions used as function values; some =async= result types; =@prop= types other than =str=, integers, =bool=, =f64= and =@gtype= objects; =@gtype(boxed)= fields that cannot be copied and boxed types with a parent; emitting a signal that has a result. Rewrite with a supported form (a struct instead of a tuple, a lambda around a fallible call). The retired tallow0 also used this code for everything outside the stage-0 subset ([[file:../compiler/subset.org][subset]]).
 
 ** E0301 unknown name
 A value, function or module name that resolves nowhere: not a local, not in the module, its imports or the prelude.
@@ -81,31 +81,31 @@ A value, function or module name that resolves nowhere: not a local, not in the 
 A type name that is neither built in nor declared.
 
 ** E0303 module not found
-`import a.b` found no `a/b.tlw` on the search path (`-I`, the root file's directory, the standard library).
+=import a.b= found no =a/b.tlw= on the search path (=-I=, the root file's directory, the standard library).
 
 ** E0304 duplicate definition
 Two items, variants or signatures share a name in one module.
 
 ** E0305 ambiguous name
-Two unqualified imports define the name, or two sums in scope share a variant name. Qualify it (`mod.name`, `Type.Variant`).
+Two unqualified imports define the name, or two sums in scope share a variant name. Qualify it (=mod.name=, =Type.Variant=).
 
 ** E0306 unknown variant
 No struct or variant of that name, or the variant belongs to another sum.
 
 ** E0307 unknown field
-The struct or variant has no such field; read a sum's fields through `match`.
+The struct or variant has no such field; read a sum's fields through =match=.
 
 ** E0308 unknown method
-`x.m()` found no `t_m` function for the type of `x`, and no builtin method of that name.
+=x.m()= found no =t_m= function for the type of =x=, and no builtin method of that name.
 
 ** E0309 module declaration does not match its path
-`a/b.tlw` must start `module a.b;`.
+=a/b.tlw= must start =module a.b;=.
 
 ** E0310 type does not implement the interface
-(0.6.0, tallow) A constrained type variable (=Describe a => ...=, =fn f<T: Describe>=) was bound to a type with no =impl Describe for T=. Add the impl, or pass a type that has one.
+(0.6.0) A constrained type variable (=Describe a => ...=, =fn f<T: Describe>=) was bound to a type with no =impl Describe for T=. Add the impl, or pass a type that has one.
 
 ** E0311 impl does not match its interface
-(0.6.0, tallow) An =impl= is missing a method of its interface, has a method the interface does not declare, or a method whose parameters, result or ownership differ from the interface's (with =Self= meaning the implementing type); or the type already implements that interface.
+(0.6.0) An =impl= is missing a method of its interface, has a method the interface does not declare, or a method whose parameters, result or ownership differ from the interface's (with =Self= meaning the implementing type); or the type already implements that interface.
 
 ** E0401 type mismatch
 The value's type is not the one the slot needs. The message shows both.
@@ -120,16 +120,16 @@ Calling a local variable, a constant or an expression.
 Indexing or iterating a type that has no elements, or slicing a non-string.
 
 ** E0405 invalid operands
-The operator does not apply to those types (strings join with interpolation, not `+`).
+The operator does not apply to those types (strings join with interpolation, not =+=).
 
 ** E0406 cannot infer type
-`[]`, `{}` or `none` with no type to adopt: annotate the binding or pass it where a type is expected.
+=[]=, ={}= or =none= with no type to adopt: annotate the binding or pass it where a type is expected.
 
 ** E0407 assignment to an immutable binding
-`let` bindings, parameters and constants cannot be assigned; use `var`.
+=let= bindings, parameters and constants cannot be assigned; use =var=.
 
 ** E0408 nullable value used where a value is required
-A `?T` used as a `T`: handle `none` first with `??`, `match`, `.unwrap()` or a `== none` test.
+A =?T= used as a =T=: handle =none= first with =??=, =match=, =.unwrap()= or a === none= test.
 
 ** E0409 missing field in constructor
 Every non-optional field needs a value.
@@ -138,25 +138,25 @@ Every non-optional field needs a value.
 Only strings, numbers and bools interpolate; handle optionals first and describe sums with a function.
 
 ** E0411 condition is not bool
-`if` and `while` conditions must be `bool`.
+=if= and =while= conditions must be =bool=.
 
 ** E0412 break or continue outside a loop
 
 
 ** E0413 missing return
-A function with a result can fall off its end. Add a `return`, or end with a `match` or `if`/`else` whose branches all return.
+A function with a result can fall off its end. Add a =return=, or end with a =match= or =if=/=else= whose branches all return.
 
 ** E0414 invalid cast
-`as` converts between numbers (and from bool/enum to a number) only.
+=as= converts between numbers (and from bool/enum to a number) only.
 
 ** E0415 error handling outside a fallible function
-`?` or `fail` in a function not declared `! GError`.
+=?= or =fail= in a function not declared =! GError=.
 
 ** E0416 unhandled fallible call
-A `! GError` function was called without `?` or an ok/err `match`.
+A =! GError= function was called without =?= or an ok/err =match=.
 
 ** E0417 ? or ok/err on a call that cannot fail
-The callee is not declared `! GError`.
+The callee is not declared =! GError=.
 
 ** E0418 duplicate field
 A field declared or given twice.
@@ -168,77 +168,77 @@ A call to a function that returns nothing used as a value.
 A =@gtype= struct registers a GType under its own name, and GLib refuses names shorter than three characters (=struct Q= fails at run time with "type name 'Q' is too short"). Rename the struct.
 
 ** E0501 non-exhaustive match
-Some values have no arm; the message lists them (variants, `true`/`false`, `some`/`none`, `ok`/`err`, or `_`).
+Some values have no arm; the message lists them (variants, =true=/=false=, =some=/=none=, =ok=/=err=, or =_=).
 
 ** E0502 unreachable match arm
 An earlier arm already matches everything this one does.
 
 ** E0503 pattern does not match the scrutinee type
-For example a string pattern on an integer, or `some` on a value that is never `none`.
+For example a string pattern on an integer, or =some= on a value that is never =none=.
 
 ** E0504 guard too complex
-A guard must be a simple expression (no `match`, `?` or inline block); an `err` arm binds a name or `_`.
+A guard must be a simple expression (no =match=, =?= or inline block); an =err= arm binds a name or =_=.
 
 ** E0505 block arm produces no value
-In a `match` used as a value, a block arm must end with an expression (no `;`) or diverge.
+In a =match= used as a value, a block arm must end with an expression (no =;=) or diverge.
 
 ** E0506 guards with where must end in otherwise
-(0.5.0, tallow) A clause with =where= bindings evaluates them before its guards, so the guards become an if chain inside one arm and cannot fall through to the next clause. End the guards with =| otherwise = ...=, or move the bindings into the guarded values.
+(0.5.0) A clause with =where= bindings evaluates them before its guards, so the guards become an if chain inside one arm and cannot fall through to the next clause. End the guards with =| otherwise = ...=, or move the bindings into the guarded values.
 
 ** E0601 borrowed value used where an owned value is required
-Moving a borrowed value into an owning slot (an `own` parameter or field, an owning container, an owning binding). Copy it explicitly with `.dup()` (strings) or `.ref()` (GObjects, tallow 0.4).
+Moving a borrowed value into an owning slot (an =own= parameter or field, an owning container, an owning binding). Copy it explicitly with =.dup()= (strings) or =.ref()= (GObjects, tallow 0.4).
 
 ** E0602 returning a borrow of a local or temporary
-The function returns a borrow but the value is freed on return. Declare the result `own`.
+The function returns a borrow but the value is freed on return. Declare the result =own=.
 
 ** E0603 borrow of a temporary outlives its statement
-A borrowing binding or field would point at a temporary that is freed at the end of the statement. Make the slot `own`.
+A borrowing binding or field would point at a temporary that is freed at the end of the statement. Make the slot =own=.
 
 ** E0604 use of a moved value
-(0.4.0, tallow) An owning local is read after it was moved — by =move x=, or implicitly by handing it to an owning slot (an =own= parameter, =xs.push(x)=, a field, an owning =let=, a match arm's value) — on some path to this use. Also reported at the move when a local from outside a loop is moved inside it and the next iteration would see it empty. Fix: move a copy (=x.dup()=, =obj.ref()=), assign the variable again before the use, or =break= / =return= after the move. Also reported when one call, constructor or literal both moves a local and reads it in another operand (=Pair { a = s.dup(), b = s }=): C evaluates operands in no fixed order, so the read could see the moved-out =NULL=; copy what you need into a local first.
+(0.4.0) An owning local is read after it was moved — by =move x=, or implicitly by handing it to an owning slot (an =own= parameter, =xs.push(x)=, a field, an owning =let=, a match arm's value) — on some path to this use. Also reported at the move when a local from outside a loop is moved inside it and the next iteration would see it empty. Fix: move a copy (=x.dup()=, =obj.ref()=), assign the variable again before the use, or =break= / =return= after the move. Also reported when one call, constructor or literal both moves a local and reads it in another operand (=Pair { a = s.dup(), b = s }=): C evaluates operands in no fixed order, so the read could see the moved-out =NULL=; copy what you need into a local first.
 
 ** E0605 move out of a borrow
-(0.4.0, tallow) =move= of something that is not an owning local: a borrowed parameter or binding, a field (bind it first), or a scalar (scalars are copied, there is nothing to move). Also: a lambda giving away one of its captures (=\\[s]() -> keep(s)= where =keep= takes =own=); the closure may run again, so move a copy.
+(0.4.0) =move= of something that is not an owning local: a borrowed parameter or binding, a field (bind it first), or a scalar (scalars are copied, there is nothing to move). Also: a lambda giving away one of its captures (=\\[s]() -> keep(s)= where =keep= takes =own=); the closure may run again, so move a copy.
 
 ** E0606 escaping closure captures a mutable outer variable
 Reserved. Tallow has no capture by reference (every capture copies, moves, owns state or holds a weak reference), so this cannot happen today.
 
 ** E0607 weak capture of a non-GObject value
-(0.5.0, tallow) =weak x= needs a GObject (an imported class or interface); and a weak capture is read with =x.upgrade()= (=?T=), not directly.
+(0.5.0) =weak x= needs a GObject (an imported class or interface); and a weak capture is read with =x.upgrade()= (=?T=), not directly.
 
 ** E0609 lambda uses a local it did not capture
-(0.5.0, tallow) A lambda sees only its parameters, its captures and module-level names. List the local in the capture brackets: =\\[base](x) -> x + base= (a copy), =\\[move xs]= (ownership), =\\[var n = 0]= (state).
+(0.5.0) A lambda sees only its parameters, its captures and module-level names. List the local in the capture brackets: =\\[base](x) -> x + base= (a copy), =\\[move xs]= (ownership), =\\[var n = 0]= (state).
 
 ** E0608 impure call in a pure function
-(0.5.0, tallow) A =pure= function calls only =pure= functions (the prelude's string functions are pure), calls no function values, has no =inline= blocks, and does not change its parameters (no =p.f = v=, =xs[i] = v= or =xs.push(v)= on a parameter). Locals it creates it may change freely. Remove the effect or drop =pure=.
+(0.5.0) A =pure= function calls only =pure= functions (the prelude's string functions are pure), calls no function values, has no =inline= blocks, and does not change its parameters (no =p.f = v=, =xs[i] = v= or =xs.push(v)= on a parameter). Locals it creates it may change freely. Remove the effect or drop =pure=.
 
 ** E0701 inline block binding is not a simple name
 Inline bindings are plain local names.
 
 ** E0702 unknown inline language
-`inline` takes `c` (and from 0.10.0 `lua`, `bash`).
+=inline= takes =c= (and from 0.10.0 =lua=, =bash=).
 
 ** E0703 value cannot cross an inline boundary
-(0.10.0, tallow) An =inline lua= binding or result must be =bool=, an integer, =f64=, =str=, =[str]=, =[i64]=, =[f64]=, ={str: str}= or ={str: i64}= (a result may also be =()=); an =inline bash= binding must be a scalar or =str=, and its result one of those, =[str]= (lines) or =()=. Convert the value first.
+(0.10.0) An =inline lua= binding or result must be =bool=, an integer, =f64=, =str=, =[str]=, =[i64]=, =[f64]=, ={str: str}= or ={str: i64}= (a result may also be =()=); an =inline bash= binding must be a scalar or =str=, and its result one of those, =[str]= (lines) or =()=. Convert the value first.
 
 ** E0801 invalid main signature
-`main` is `fn main()` or `fn main(args: [str])`, returning nothing or `int`/`i64`, optionally `! GError`.
+=main= is =fn main()= or =fn main(args: [str])=, returning nothing or =int=/=i64=, optionally =! GError=.
 
 ** E0802 cannot read source file
 The root file or an imported file could not be read.
 
 ** E0803 GIR repository not found
-(0.3.0, tallow) No =Ns-Ver.gir= in the GIR search path (=TALLOW_GIR_PATH=, =XDG_DATA_DIRS=/gir-1.0, =/usr/share/gir-1.0=); install the library's =-devel= package. Example: =import Nope from gir "Nope-1.0";=.
+(0.3.0) No =Ns-Ver.gir= in the GIR search path (=TALLOW_GIR_PATH=, =XDG_DATA_DIRS=/gir-1.0, =/usr/share/gir-1.0=); install the library's =-devel= package. Example: =import Nope from gir "Nope-1.0";=.
 
 ** E0804 await outside an async function
-(0.7.0, tallow) =await= waits inside a fiber; in synchronous code run the future with =block(...)=.
+(0.7.0) =await= waits inside a fiber; in synchronous code run the future with =block(...)=.
 
 ** E0806 inline lua without uses lua
-(0.10.0, tallow) A module with =inline lua= blocks declares it with =uses lua;= at the top, so the Lua dependency is visible where it is introduced.
+(0.10.0) A module with =inline lua= blocks declares it with =uses lua;= at the top, so the Lua dependency is visible where it is introduced.
 
 ** E0807 tallow built without Lua
-(0.10.0, tallow) This compiler was built with =LUA=none= (no =lua-devel= or =luajit-devel= found); install one and rebuild tallow, or use =inline bash= / =inline c=.
+(0.10.0) This compiler was built with =LUA=none= (no =lua-devel= or =luajit-devel= found); install one and rebuild tallow, or use =inline bash= / =inline c=.
 
 ** E0805 block() inside an async function
-(0.7.0, tallow) =block= iterates the main loop and would stall every fiber; use =await= inside an =async fn=.
+(0.7.0) =block= iterates the main loop and would stall every fiber; use =await= inside an =async fn=.
 

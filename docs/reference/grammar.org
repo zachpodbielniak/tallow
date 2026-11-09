@@ -26,12 +26,12 @@ import      = 'import' path ( 'as' IDENT )? ';'
 item        = fn | signature | definition | struct | sum | extern | const
             | attribute item | iface | impl | test                             [0.5+]
             ;
-fn          = ( 'pure' | 'async' )? 'fn' IDENT '(' params? ')' ret? body ;    [pure 0.5, async 0.7]
+fn          = ( 'pure' | 'async' )? 'fn' IDENT tparams? '(' params? ')' ret? body ;    [pure, tparams 0.5; async 0.7]
 params      = param ( ',' param )* ','? ;
 param       = IDENT ':' type | 'self' ;          (* bare `self` (iface, impl) is a borrowed Self *)
 ret         = '->' type ( '!' 'GError' )? | '!' 'GError' ;
 body        = block | '=' expr ( 'where' binds )* ';'? ;
-signature   = IDENT '::' ( constraints '=>' )? type ( '->' type )* ( '!' 'GError' )? ;
+signature   = 'pure'? IDENT '::' ( constraints '=>' )? type ( '->' type )* ( '!' 'GError' )? ;   [pure 0.5]
 constraints = IDENT IDENT | '(' IDENT IDENT ( ',' IDENT IDENT )* ')' ;      (* `Describe a`, 0.6 *)
 tparams     = '<' IDENT ( ':' IDENT )? ( ',' IDENT ( ':' IDENT )? )* '>' ;   (* after `fn name`, 0.5/0.6 *)
 iface       = 'iface' IDENT '{' ( 'fn' IDENT '(' params ')' ( '->' type )? ';' )* '}' ;   [0.6]
@@ -48,11 +48,12 @@ field       = '@prop'? IDENT ':' type ;
 signal      = '@signal' IDENT '(' params? ')' ( '->' type )? ;                           [0.6]
 sum         = 'type' IDENT '=' '|'? variant ( '|' variant )* ';'? ;
 variant     = IDENT ( '{' ( field ( ',' | ';' ) )* '}' )? ;
-extern      = 'extern' 'fn' IDENT '(' params? ')' ret? ( '=' STRING )? ';'
+extern      = 'pure'? 'extern' 'fn' IDENT '(' params? ')' ret? ( '=' STRING )? ';'
             | 'extern' 'type' IDENT '=' STRING ( 'free' STRING )? ';'
             | 'extern' 'include' STRING ';'
             ;
 const       = 'let' IDENT ( ':' type )? '=' literal ';' ;
+test        = 'test' STRING block ;                       (* run by `tallow test`; 0.8 *)
 #+end_example
 
 * Types
@@ -95,7 +96,7 @@ target      = IDENT | expr '.' IDENT | expr '[' expr ']' ;
 :END:
 #+begin_example
 expr        = pipeline ( '??' expr )? ;
-pipeline    = or ( '|>' ( postfix ) )* ;     (* x |> f(a) is f(x, a); 0.5 *)
+pipeline    = or ( '|>' or )* ;     (* the right side must be a call, a name, a field or a lambda: x |> f(a) is f(x, a); 0.5 *)
 or          = and ( '||' and )* ;
 and         = cmp ( '&&' cmp )* ;
 cmp         = bitor ( ( '==' | '!=' | '<' | '<=' | '>' | '>=' ) bitor )? ;
@@ -118,6 +119,7 @@ primary     = INT | FLOAT | STRING | CHAR | 'true' | 'false' | 'none'
             | 'await' unary                                                               [0.7]
             | '$(' command ')'                                                            [0.8]
             | HEREDOC | 'glob' STRING                                                   [0.8]
+            | '.' IDENT                    (* enum / flags member where the type is known *) [0.3]
             ;
 lambda      = ( '[' capture ( ',' capture )* ']' )? ( IDENT | '(' lparam ( ',' lparam )* ')' ) ( '->' expr | block ) ;
 capture     = IDENT ( '=' expr )? | 'move' IDENT | 'var' IDENT '=' expr | 'weak' IDENT ;
@@ -135,6 +137,7 @@ pattern     = '_' | IDENT | '-'? INT | CHAR | STRING | 'true' | 'false'
             | 'none' | 'some' pattern | 'ok' pattern | 'err' pattern
             | path ( '{' ( fpat ( ',' fpat )* ( ',' '..' )? | '..' ) '}' )?
             | '(' pattern ( ',' pattern )* ')'                  (* tuple; `(p)` is p *)
+            | '.' IDENT                          (* enum member of the scrutinee's type, 0.3 *)
             ;
 fpat        = IDENT ( ( '=' | ':' ) pattern )? ;
 #+end_example

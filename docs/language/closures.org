@@ -107,7 +107,7 @@ fn main() {
 :CUSTOM_ID: partial
 :END:
 - =f(2.0, _)= is the only way to make a partial application: a lambda of one parameter per =_= whose env holds the other arguments, evaluated once where it is written. The holes take the called function's parameter types. It works on named functions.
-- =x |> f(a)= is =f(x, a)=: first-argument insertion, no allocation (works since tallow 0.5; see [[file:functions.org#pipelines][pipelines]]).
+- =x |> f(a)= is =f(x, a)=: first-argument insertion, no allocation (works since tallow 0.5; see [[file:functions.org::#pipelines][pipelines]]).
 
 * Generated C
 :PROPERTIES:

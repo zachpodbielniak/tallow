@@ -28,6 +28,7 @@ Imported into every module. All functions are =extern= bindings to [[file:runtim
 | =str_from_f64(v)= | =-> own str= — shortest round-trip text |
 | =buf_new()= | =-> own Buf= |
 | =str_from_byte(b)=, =str_from_i64(n)= | =-> own str= |
+| =Proc= (extern type), =proc_status(p)=, =proc_stdout(p)=, =proc_stderr(p)= | the result of =$(...).proc()= (0.8): exit status (=int=), captured stdout and stderr (=str=); also as methods =p.status()=, =p.stdout()=, =p.stderr()= |
 
 ** str methods
 =len=, =bytes=, =trim_start=, =parse_u64_radix= (=?u64=), =starts_with=, =ends_with=, =contains=, =find=, =rfind=, =find_byte=, =rfind_byte= (=?i64=), =parse_i64=, =parse_f64= (=?=), =trim=, =upper=, =lower=, =replace=, =repeat=, =strip_prefix=, =strip_suffix=, =basename=, =dirname=, =path_join=, =c_escape=, =dedent= (=own str=), =split=, =lines= (=own [str]=), =cmp= (=int=), plus the builtin =dup=.
@@ -50,8 +51,6 @@ Imported into every module. All functions are =extern= bindings to [[file:runtim
 | Module | Contents | Since |
 |--------+----------+-------|
 | =tallow.list= (=L=) | =map=, =map_indexed=, =filter=, =fold=, =each=, =any=, =all=, =count=, =find=, =index_of=, =take=, =drop=, =reverse=, =range=, =sum= (see below) | 0.5.0 |
-| =tallow.sh= | =Proc=, command running, pipelines | 0.8.0 |
-| =tallow.test= | test registration helpers | 0.8.0 |
 
 * tallow.list
 :PROPERTIES:
@@ -87,3 +86,4 @@ fn main() {
 
 Borrowed results point into the input array, which must outlive them.
 
+Commands, pipelines and globs (0.8) are language syntax backed by the runtime's =tlw-sh= ([[file:runtime.org][runtime]]), and =test= blocks (0.8) are lowered to GTest by the compiler; neither needs an import.

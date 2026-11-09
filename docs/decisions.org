@@ -21,12 +21,12 @@
 | =str= | =own str= is =gchar *= with =g_autofree=; =borrow str= is =const gchar *=; copies are =.dup()= |
 | =[T]= | =GPtrArray= with an element free function for pointers, =GArray= for scalars |
 | =inline lua= | =LUA=puc\vert{}jit= at build time (=auto= picks PUC Lua 5.4 when present) |
-| Bash features | heredocs and =glob""= are core syntax; =$(...)=, pipelines, redirection are syntax over the =tallow.sh= runtime module |
+| Bash features | heredocs and =glob""= are core syntax; =$(...)=, pipelines, redirection are syntax over the runtime's =tlw-sh= ([[file:reference/runtime.org][runtime]]) |
 | =glob""= elements | plain paths (=own [str]=), not =Gio.File=; decided 2026-11-09 with 0.8 |
 | LSP JSON | a small JSON reader/writer in Tallow (=tallowc.json=) instead of json-glib, so the compiler needs no extra library; decided 2026-11-09 with 0.9 |
 | Name | final; no collision search |
 | libtallow | namespace =Tallow=, types =Tallow*=, functions =tallow_*= (distinct from the runtime's =TallowRt= / =Tlw= so GI languages never see two namespaces with one prefix); the compile is Tallow code (=compiler/libtallow/lib.tlw= rendered with =-H=), the GObject layer hand-written C; loading compiles C with libgccjit used as an in-process driver (=add_driver_option= on an empty context) or a =gcc= subprocess, caches by SHA-256, opens with =G_MODULE_BIND_LOCAL= and links =-Bsymbolic= |
-| C prefixes | types =Tlw*=, functions =tlw_*=, macros =TLW_*=; tallow0 internals =tlw0_= |
+| C prefixes | types =Tlw*=, functions =tlw_*=, macros =TLW_*=; libtallow =Tallow*= / =tallow_*= |
 
 * Why these
 :PROPERTIES:

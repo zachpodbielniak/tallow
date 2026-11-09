@@ -62,8 +62,8 @@ build/release/tallow render shapes.tlw -o shapes.c  # or read the C
 :PROPERTIES:
 :CUSTOM_ID: docs
 :END:
-- [[file:docs/getting-started/index.org][Getting started]]: install, hello world, a tour, Tallow for C programmers.
-- [[file:docs/language/index.org][The language]] and [[file:docs/reference/lowering.org][the lowering table]] (the contract).
+- [[file:docs/getting-started/index.org][Getting started]]: install, hello world, a tour, Tallow for C programmers, scripting, GTK, embedding.
+- [[file:docs/language/index.org][The language]] and [[file:docs/reference/index.org][the reference]]: grammar, [[file:docs/reference/lowering.org][the lowering table]] (the contract), CLI, diagnostics, standard library, runtime, GIR, libtallow.
 - [[file:docs/compiler/index.org][The compiler]], [[file:docs/development/index.org][development]], [[file:docs/roadmap.org][roadmap]].
 
 * License

@@ -92,7 +92,7 @@ Adjacent clauses → one fn whose body is a match on the params (tuple of them i
 
 ## Async (tallow 0.7, libdex)
 
-`async fn f(a: str) -> own str { let v = await g(1); .. }`; calls return `future<T>`; `await` only in async fns (E0804), rejections propagate; `fail`/`?` reject. Sync code: `block(f(x))?` or `match block(..) { ok/err }` (E0805 inside async). Futures carry (), bool, int, i64, u64, f64, own str, GObjects. Borrowed args copied (str/GObject/fn) else `own`. GIO `foo_async`+`foo_finish` → `x.foo_async(args)` future. C: `DexFuture *f(..)` + `f__fiber`; `tallow build` links libdex-1.
+`async fn f(a: str) -> own str { let v = await g(1); .. }`; calls return `future<T>` (a display name only; not writable in annotations); `await` only in async fns (E0804), rejections propagate; `fail`/`?` reject. Sync code: `block(f(x))?` or `match block(..) { ok/err }` (E0805 inside async). Futures carry (), bool, int, i64, u64, f64, own str, GObjects. Borrowed args copied (str/GObject/fn) else `own`. GIO `foo_async`+`foo_finish` → `x.foo_async(args)` future. C: `DexFuture *f(..)` + `f__fiber`; `tallow build` links libdex-1.
 
 ## Pure functions (tallow 0.5)
 

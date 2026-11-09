@@ -7,7 +7,7 @@
 #+version: 0.6.0
 
 #+begin_quote
-GIR imports work since 0.3.0, connecting to signals since 0.5.0 (see [[file:closures.org#signals][signals]]) and =@gtype= types since 0.6.0. Writing a header and GIR for a Tallow library works since 0.3.0 ([[#gir-export][below]]).
+GIR imports work since 0.3.0, connecting to signals since 0.5.0 (see [[file:closures.org::#signals][signals]]) and =@gtype= types since 0.6.0. Writing a header and GIR for a Tallow library works since 0.3.0 ([[#gir-export][below]]).
 #+end_quote
 
 * GIR imports

@@ -160,7 +160,7 @@ Pointer parameters borrow unless marked =own= (the callee takes ownership and fr
 :PROPERTIES:
 :CUSTOM_ID: main
 :END:
-=fn main()=, =fn main() -> int=, =fn main(args: [str]) -> int=, optionally =! GError=. A fallible =main= that fails prints =prog: error: message= and exits 1. The generated C =main= builds =args= from =argv=.
+=fn main()= or =fn main(args: [str])=, returning nothing, =int= or =i64= (the exit status), optionally =! GError= (E0801 otherwise). A fallible =main= that fails prints =prog: error: message= and exits 1. The generated C =main= builds =args= from =argv=.
 
 * Builtins
 :PROPERTIES:

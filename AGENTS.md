@@ -24,7 +24,7 @@ make install-skills            # install /tallow (SKILLS_LINK=1 to symlink)
 
 ## Key Files
 
-- `compiler/tallowc/` — the compiler in Tallow: `lexer`, `parser`, `ast`, `types`, `check`, `emit`, `gir`, `fmt`, `lsp`, `json`, `diag` (the code table), `main`
+- `compiler/tallowc/` — the compiler in Tallow: `util`, `diag` (the code table), `lexer`, `ast`, `parser`, `types`, `check`, `emit`, `xml`, `gir`, `fmt`, `json`, `lsp`, `main`
 - `compiler/libtallow/lib.tlw` + `libtallow/` — libtallow-1.0, the compiler as a GObject library (`TallowCompiler`, `TallowModule`; GIR `Tallow-1.0`); loads programs via libgccjit or gcc
 - `bootstrap/tallowc.c` — generated C of the compiler; stage 1 is built from it with gcc. Never hand-edit; `make regen-bootstrap`
 - `runtime/` — libtallow-rt (`tallow-rt.h` umbrella)

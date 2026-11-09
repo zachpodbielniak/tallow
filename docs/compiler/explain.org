@@ -6,7 +6,7 @@
 #+updated: 2026-11-08T23:30:00-0500
 #+version: 0.3.0
 
-=tallow explain= is the "predictable lowering" principle made executable: when in doubt about what a construct costs, ask the compiler. Available since 0.3.0 (=tallow= only).
+=tallow explain= is the "predictable lowering" principle made executable: when in doubt about what a construct costs, ask the compiler. Available since 0.3.0.
 
 * Usage
 :PROPERTIES:

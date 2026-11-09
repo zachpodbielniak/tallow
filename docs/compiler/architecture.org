@@ -12,7 +12,7 @@
 :END:
 #+begin_example
 .tlw ─ lex ─ parse ─ resolve + check (types, exhaustiveness, ownership) ─ emit ─┬─ .c / .h / .gir ─ gcc ─ binary
-                                                                                └─ (0.12) gcc -shared + dlopen in-process
+                                                                                └─ (0.12, libtallow) libgccjit or gcc -shared ─ GModule in-process
 #+end_example
 
 The whole program is compiled at once: the root file, every module it imports (transitively, found on the search path) and the prelude become one C translation unit. Function prototypes are emitted first, so modules may call each other freely.
@@ -36,8 +36,14 @@ The whole program is compiled at once: the root file, every module it imports (t
 | =tallowc.parser= | =parser.tlw= | items, statements, Pratt expressions, interpolation |
 | =tallowc.types= | =types.tlw= | the =Compiler= state, type table, symbols, lookup, module loading |
 | =tallowc.check= | =check.tlw= | declarations, types, modes, exhaustiveness, divergence |
-| =tallowc.emit= | =emit.tlw= | C emission and re-indentation |
-| =tallowc.main= | =main.tlw= | the =tallow= driver |
+| =tallowc.emit= | =emit.tlw= | C emission and re-indentation, headers (=-H=) |
+| =tallowc.xml= | =xml.tlw= | a small XML reader for =.gir= files |
+| =tallowc.gir= | =gir.tlw= | GIR import (repositories to modules) and GIR export (=--gir=) |
+| =tallowc.fmt= | =fmt.tlw= | =tallow fmt= |
+| =tallowc.json= | =json.tlw= | JSON reader / writer for the language server |
+| =tallowc.lsp= | =lsp.tlw= | =tallow lsp= |
+| =tallowc.main= | =main.tlw= | the =tallow= driver: subcommands, =run= cache, =test= runner, =gcc= invocation |
+| =libtallow.lib= | =compiler/libtallow/lib.tlw= | libtallow's entry point (=tlwlib_compile=), rendered with =-H= into the library ([[file:embedding.org][embedding]]) |
 
 Types, symbols and items are integer ids into tables owned by =Compiler= (an item id is =module * 65536 + index=), so the tree never holds pointers into itself — the stage-0 subset it was first written in had no flow ownership, and ids keep the compiler's own ownership simple. tallowc began as a faithful port of tallow0 (identical C on the whole corpus apart from the header line).
 
@@ -45,7 +51,7 @@ Types, symbols and items are integer ids into tables owned by =Compiler= (an ite
 :PROPERTIES:
 :CUSTOM_ID: runtime
 :END:
-=libtallow-rt= (=runtime/=) is the only library generated code needs beyond GLib: optionals, string helpers with Tallow semantics, =Buf=, bounds checks, file helpers, the error domain. Async (libdex), command running and Lua glue join it in later releases. See [[file:../reference/runtime.org][the runtime reference]].
+=libtallow-rt= (=runtime/=) is the only library generated code needs beyond GLib: optionals, string helpers with Tallow semantics, =Buf=, bounds checks, file helpers, the error domain, closures (=TlwClosure=, 0.5), =GApplication= running, and commands, pipelines and globs (=tlw-sh=, 0.8). The libdex glue for =async= (0.7) and the Lua state for =inline lua= (0.10) are generated into each program that uses them rather than living in the runtime. See [[file:../reference/runtime.org][the runtime reference]].
 
 * Design rules the code follows
 :PROPERTIES:

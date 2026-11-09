@@ -18,7 +18,7 @@ Hermetic (no network, no host changes), zero warnings, and required before any t
 | CLI | =tests/test-cli.c= | =--help= (with examples), =--version=, =--license=, usage errors and exit codes; =tallow build= producing a program that runs |
 | Runtime | =tests/runtime/= | every libtallow-rt function, panics in subprocesses |
 | libtallow | =tests/libtallow/= | check / render / load through =TallowCompiler=, both backends, the cache, toolchain errors, symbol isolation, and =embed.tlw= driving libtallow from Tallow through =Tallow-1.0.gir= |
-| Corpus | =tests/test-corpus.c= | =run/=, =leaks/=, =errors/=, =lowering/=, =gir/=, =explain/= through =tallow= |
+| Corpus | =tests/test-corpus.c= | =run/=, =leaks/=, =errors/=, =lowering/=, =gir/=, =explain/=, =fmt/= through =tallow= |
 | Robustness | =tests/test-robustness.c= | seeded mutants of every corpus file through =tallow check= subprocesses: exit 0 or 1 only (no crash, no hang), never a rejection without a diagnostic |
 | Fixpoint | =make bootstrap-check= (from 0.2.0) | stage 2 and stage 3 C identical |
 | Formatter | =tests/support/check-fmt.sh= | =tallow fmt= is idempotent over every source, keeps corpus programs' C identical, and =compiler/= / =std/= are formatted |
@@ -36,11 +36,11 @@ Hermetic (no network, no host changes), zero warnings, and required before any t
 |-----------+-------+---------|
 | =run/= | =NAME.tlw=, =NAME.out=, optional =.exit=, =.args=, =.stdin=, =.stderr= | render, =gcc -Werror=, run, compare |
 | =leaks/= | as =run/= | plus LeakSanitizer under =SANITIZE=1= |
-| =errors/= | =NAME.tlw=, =NAME.err= (or =NAME.COMPILER.err=) | rejected with exactly that output |
-| =lowering/= | =NAME.tlw=, =NAME.COMPILER.c= golden, optional =.out= | rendered C equals the golden, compiles, runs |
+| =errors/= | =NAME.tlw=, =NAME.err= (a per-compiler =NAME.tallow.err= overrides it) | rejected with exactly that output |
+| =lowering/= | =NAME.tlw=, =NAME.tallow.c= golden (named per compiler since the tallow0 days), optional =.out= | rendered C equals the golden, compiles, runs |
 | =gir/= | =NAME.tlw=, optional =.pkgs= (extra pkg-config packages), =.out= | renders, compiles against the packages, runs when =.out= exists; a =.consumer.c= makes it a library case: =-H= and =--gir=, =g-ir-compiler= on the GIR, the consumer compiled against the header and run |
-| =explain/= | =NAME.tlw=, =NAME.args= (one per line), =NAME.out= golden | =tallow explain ARGS NAME.tlw= prints the golden (tallow only) |
-| =fmt/= | =NAME.tlw=, =NAME.out= golden | =tallow fmt NAME.tlw= prints the golden (tallow only) |
+| =explain/= | =NAME.tlw=, =NAME.args= (one per line), =NAME.out= golden | =tallow explain ARGS NAME.tlw= prints the golden |
+| =fmt/= | =NAME.tlw=, =NAME.out= golden | =tallow fmt NAME.tlw= prints the golden |
 
 A first-line comment containing =@needs gtk= skips a case unless =TLW_TEST_GTK=1= (=@needs tallow= on older cases is a no-op left from the tallow0 days). =test-cli= also builds a GTK program with =tallow build= when =gtk4-devel= is installed. The suite sets =TALLOW_GIR_PATH= to =tests/fixtures/gir= (relative to the case directory), which holds deliberately broken repositories such as =Broken-1.0.gir=.
 
@@ -54,7 +54,7 @@ A first-line comment containing =@needs gtk= skips a case unless =TLW_TEST_GTK=1
 :PROPERTIES:
 :CUSTOM_ID: long
 :END:
-- =make DEBUG=1 SANITIZE=1 tests= — ASan + UBSan on =tallow=, the runtime and every generated corpus program (=G_DEBUG=gc-friendly=, suppressions in =tests/lsan.supp=).
+- =make DEBUG=1 SANITIZE=1 tests= (shorthand: =make tests-sanitize=) — ASan + UBSan on =tallow=, the runtime and every generated corpus program (=G_DEBUG=gc-friendly=, suppressions in =tests/lsan.supp=).
 - =make fuzz= — AFL++ against =tallow check=, seeded from the corpus (=american-fuzzy-lop=).
 - =make coverage= — gcov/lcov line coverage of =tallow= (its generated C) and the runtime (target ≥ 85%, reported, not gated).
 - =make test-valgrind= — the suite under valgrind.

@@ -22,10 +22,11 @@ Recursive descent for items and statements, precedence climbing for expressions 
 :PROPERTIES:
 :CUSTOM_ID: checker
 :END:
-1. Load: the root file, its imports breadth-first, the prelude.
-2. Name modules (C prefixes), declare items (types, C names, collisions resolved by suffixing).
-3. Resolve signatures: field, parameter and result types and their ownership.
-4. Check constants, then every function body: scopes, types, modes, exhaustiveness, divergence (missing return).
+1. Load: the root file, its imports breadth-first, the prelude; =from gir= imports are read from =.gir= files and converted into modules of extern types and functions (=gir.tlw=).
+2. Name modules (C prefixes), declare items (types, C names, collisions resolved by suffixing); hidden items are added for lambdas, signals, GInterface dispatchers and =test= blocks.
+3. Resolve signatures: field, parameter and result types and their ownership; type variables and constraints of generic functions; =@gtype= parents, properties and signals; =iface= method tables and =impl= blocks against them.
+4. Check constants, then every function body: scopes, types, modes, exhaustiveness, divergence (missing return); lambda bodies as functions of their own with their captures; flow-sensitive ownership (moves, use after move, operand order); =pure= rules.
+5. Instantiate generics: each use of an unconstrained generic (or an =@specialize=d one) at a new type re-parses the item's source range into a per-type copy (=name__type=) and checks it; constrained generics are checked once and get dictionaries.
 
 Every expression is annotated with its type and *mode*: value (scalar), borrowed, owned (a fresh value with no home), own-local (a movable owning binding), or literal. Slots are owning or borrowing; =coerce= checks a mode against a slot and reports E0601 / E0602 / E0603.
 

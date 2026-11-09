@@ -189,4 +189,4 @@ GIR rows were =tallow=-only while tallow0 existed. See [[file:gir.org][GIR refer
 | =.directory= where =Gio.FileType= is expected | =G_FILE_TYPE_DIRECTORY= (the GIR =c:identifier=) | gir_calls |
 | =.none= for a bitfield, =a \vert b= | =G_FILE_QUERY_INFO_NONE=, =a \vert b= | gir_calls |
 | a throwing GIR function with a scalar result, =kf.get_integer(g, k)?= | =tlw_r0 = g_key_file_get_integer(kf, g, k, &tlw_err);= then the error check (Tallow's own scalar =! GError= functions use an out parameter instead) | gir/scalar_throws |
-| =pub fn= in a library built with =-H= / =--gir= | prototype with GTK-Doc annotations in the header; a =<function>= with =transfer-ownership= in the =.gir= | gir/lib_shapes |
+| a function of the root module, rendered with =-H= / =--gir= | prototype with GTK-Doc annotations in the header; a =<function>= with =transfer-ownership= in the =.gir= | gir/lib_shapes |
