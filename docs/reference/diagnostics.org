@@ -201,7 +201,7 @@ A borrowing binding or field would point at a temporary that is freed at the end
 (0.5.0, tallow) A lambda sees only its parameters, its captures and module-level names. List the local in the capture brackets: =\\[base](x) -> x + base= (a copy), =\\[move xs]= (ownership), =\\[var n = 0]= (state).
 
 ** E0608 impure call in a pure function
-(0.5.0) A `pure fn` calls something that is not pure or touches mutable state.
+(0.5.0, tallow) A =pure= function calls only =pure= functions (the prelude's string functions are pure), calls no function values, has no =inline= blocks, and does not change its parameters (no =p.f = v=, =xs[i] = v= or =xs.push(v)= on a parameter). Locals it creates it may change freely. Remove the effect or drop =pure=.
 
 ** E0701 inline block binding is not a simple name
 Inline bindings are plain local names.

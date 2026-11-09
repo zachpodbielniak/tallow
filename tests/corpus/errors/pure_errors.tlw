@@ -1,0 +1,12 @@
+/* @needs tallow: a pure function cannot call impure functions or function values, nor change its parameters */
+pure fn bad(xs: [i64], f: fn(i64) -> i64) -> i64 {
+	print("x");
+	xs.push(1);
+	xs[0] = 2;
+	return f(1);
+}
+
+fn main() {
+	var xs: [i64] = [0];
+	print("${bad(xs, \x -> x)}");
+}

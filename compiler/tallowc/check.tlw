@@ -949,8 +949,33 @@ fn check_args(c: Compiler, call: Expr, args: [Expr], fn_id: i64, recv: ?Expr) {
 	}
 }
 
+/* ---- purity ---- */
+
+/* is the function being checked `pure`? */
+fn in_pure(c: Compiler) -> bool {
+	return c.cur_fn >= 0 && item_of(c, c.cur_fn).is_pure;
+}
+
+/* does a place (x.f[i]...) start at a parameter of the current function? */
+fn rooted_in_param(c: Compiler, e: Expr) -> bool {
+	match e.k {
+		EIdent { .. } => return e.sym >= 0 && c.syms[e.sym].kind == YParam,
+		EField { obj, .. } => return rooted_in_param(c, obj),
+		EIndex { obj, .. } => return rooted_in_param(c, obj),
+		_ => return false,
+	}
+}
+
+fn pure_error(c: Compiler, l: Loc, what: str) {
+	let f = item_of(c, c.cur_fn);
+	c.d.error(l, "E0608", "`${f.name}` is `pure`, so it cannot ${what}");
+}
+
 fn finish_call(c: Compiler, e: Expr, fn_id: i64) {
 	let it = item_of(c, fn_id);
+	if in_pure(c) && !it.is_pure {
+		pure_error(c, e.loc, "call `${it.name}`, which is not pure (mark it `pure fn` if it has no effects)");
+	}
 	e.item = fn_id;
 	e.fallible = item_fallible(it);
 	if it.ret_own {
@@ -1286,6 +1311,12 @@ fn check_call(c: Compiler, e: Expr, callee: Expr, args: [Expr]) {
 			}
 			e.is_method = true;
 			if check_builtin_method(c, e, args, obj, name) {
+				let b = e.builtin;
+				if in_pure(c) && rooted_in_param(c, obj) &&
+				   (b == BArrayPush || b == BArrayPop || b == BArrayInsert || b == BArrayRemove || b == BArrayClear ||
+				    b == BArraySort || b == BMapRemove) {
+					pure_error(c, e.loc, "change its parameter with `.${name}()`");
+				}
 				return;
 			}
 			let id = find_method(c, strip_null(c, obj.ty), name);
@@ -1620,6 +1651,7 @@ fn instantiate(c: Compiler, gid: i64, binds: {str: i64}) -> i64 {
 		if it.name == g.name && inst < 0 && it.k is IFn {
 			it.name = inst_name.dup();
 			it.is_instance = true;
+			it.is_pure = g.is_pure;
 			it.tparams.clear();
 			for tp in g.tparams {
 				it.tparams.push(tp.dup());
@@ -1734,6 +1766,9 @@ fn check_closure_call(c: Compiler, e: Expr, callee: Expr, args: [Expr]) {
 		}
 	}
 	e.builtin = BCallClosure;
+	if in_pure(c) {
+		pure_error(c, e.loc, "call a function value (it may have effects)");
+	}
 	if c.types[ft].elem_own {
 		set(c, e, c.types[ft].elem, MOwned);
 	} else {
@@ -2569,6 +2604,9 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 			}
 		}
 		EInline { lang, binds, result, .. } => {
+			if in_pure(c) {
+				pure_error(c, e.loc, "contain an `inline` block");
+			}
 			if lang != "c" {
 				if lang == "lua" || lang == "bash" {
 					c.d.error(e.loc, "E0209", "`inline ${lang}` is not implemented in this tallow yet; it arrives in tallow 0.10.0");
@@ -3571,6 +3609,13 @@ fn find_struct_field(c: Compiler, t: i64, name: str) -> i64 {
 }
 
 fn check_assign(c: Compiler, s: Stmt, target: Expr, value: Expr, compound: bool, op: Op) {
+	check_assign_k(c, s, target, value, compound, op);
+	if in_pure(c) && !(target.k is EIdent) && rooted_in_param(c, target) {
+		pure_error(c, target.loc, "assign into its parameter");
+	}
+}
+
+fn check_assign_k(c: Compiler, s: Stmt, target: Expr, value: Expr, compound: bool, op: Op) {
 	var is_name = false;
 	match target.k {
 		EIdent { name } => {

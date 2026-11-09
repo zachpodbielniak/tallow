@@ -1,0 +1,13 @@
+pure_errors.tlw:3:2: error[E0608]: `bad` is `pure`, so it cannot call `print`, which is not pure (mark it `pure fn` if it has no effects)
+     3 | 	print("x");
+       | 	^
+pure_errors.tlw:4:5: error[E0608]: `bad` is `pure`, so it cannot change its parameter with `.push()`
+     4 | 	xs.push(1);
+       | 	   ^
+pure_errors.tlw:5:4: error[E0608]: `bad` is `pure`, so it cannot assign into its parameter
+     5 | 	xs[0] = 2;
+       | 	  ^
+pure_errors.tlw:6:9: error[E0608]: `bad` is `pure`, so it cannot call a function value (it may have effects)
+     6 | 	return f(1);
+       | 	       ^
+tallow: 4 errors

@@ -1960,6 +1960,12 @@ tlw0_parse_module(
 			it = parse_fn(&p);
 			break;
 		case TLW0_TOK_KW_PURE:
+			/* `pure extern fn` (the prelude marks its pure functions): purity
+			 * is checked by tallow only, so stage 0 reads the extern */
+			if (tok_at(&p, 1)->kind == TLW0_TOK_KW_EXTERN) {
+				advance(&p);
+				continue;
+			}
 			subset_error(&p, &t->loc, "`pure fn`", "0.5.0");
 			advance(&p);
 			break;

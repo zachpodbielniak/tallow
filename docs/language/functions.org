@@ -89,6 +89,27 @@ fn main() {
 :END:
 =x |> f(a)= is =f(x, a)= and =x |> f= is =f(x)=: the left side becomes the first argument, with no allocation. =|>= binds looser than every binary operator and associates to the left, so =n |> double |> add(1)= is =add(double(n), 1)=. Only =??= is looser.
 
+* Pure functions (tallow 0.5)
+:PROPERTIES:
+:CUSTOM_ID: pure
+:END:
+#+begin_src tallow :tangle tallow
+pure fn shout(s: str) -> own str {
+	return "${s.upper()}!";
+}
+
+pure sign :: i64 -> i64
+sign(n)
+	| n < 0 = -1
+	| otherwise = 1
+
+fn main() {
+	print("${shout("hi")} ${sign(-3)}");
+}
+#+end_src
+
+=pure fn=, =pure name :: ...= and =pure extern fn= mark functions without effects. The C is unchanged; the checker enforces that a pure function calls only pure functions, calls no function values, contains no =inline= block and changes none of its parameters (E0608). It may build and change its own locals. The prelude's =str_*= functions, =bytes_slice= and =buf_new= / =buf_len= / =buf_str= are pure, as are =tallow.list='s =range=, =sum=, =take=, =drop= and =reverse=. tallow0 reads =pure extern fn= (for the shared prelude) but rejects =pure fn= (E0209).
+
 * Generic functions (tallow 0.5)
 :PROPERTIES:
 :CUSTOM_ID: generics

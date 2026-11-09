@@ -1,0 +1,29 @@
+/* @needs tallow: pure functions: calls to pure functions only, local mutation allowed */
+pure fn shout(s: str) -> own str {
+	return "${s.upper()}!";
+}
+
+pure classify :: i64 -> str
+classify(n)
+	| n < 0 = "neg"
+	| otherwise = "non-neg"
+
+pure fn total(xs: [i64]) -> i64 {
+	var t = 0;
+	var tmp: [i64] = [];
+	for x in xs {
+		t += x;
+		tmp.push(x);
+	}
+	return t + tmp.len();
+}
+
+pure fn big(n: i64) -> bool {
+	return n > 2;
+}
+
+fn main() {
+	print(shout("hi"));
+	print(classify(-1));
+	print("${total([1, 2, 3])}");
+}
