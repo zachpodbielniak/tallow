@@ -175,6 +175,143 @@ test_build_gir(
 	}
 }
 
+/*
+ * test_run:
+ *
+ * `tallow run` builds into $XDG_CACHE_HOME/tallow/run, passes the
+ * remaining arguments and returns the program's status; a second run
+ * reuses the binary and an edited source builds a new one.
+ */
+static void
+test_run(
+	void
+){
+	const TlwCompiler *list;
+	guint n;
+	guint i;
+
+	list = tlw_test_compilers(&n);
+	for (i = 0; i < n; i++) {
+		g_autofree gchar *dir = NULL;
+		g_autofree gchar *src = NULL;
+		g_autofree gchar *cache = NULL;
+		g_autofree gchar *cache_env = NULL;
+		g_autofree gchar *runs = NULL;
+		const gchar *argv[8];
+		TlwRun r;
+		GDir *d;
+		guint entries;
+
+		if (!list[i].render_sub)
+			continue;
+		dir = tlw_test_tmpdir("cli-run");
+		src = g_build_filename(dir, "script.tlw", NULL);
+		cache = g_build_filename(dir, "cache", NULL);
+		cache_env = g_strdup_printf("XDG_CACHE_HOME=%s", cache);
+		/* a fresh cache: the temporary directory outlives earlier runs */
+		argv[0] = "rm";
+		argv[1] = "-rf";
+		argv[2] = cache;
+		argv[3] = NULL;
+		tlw_test_run(argv, NULL, NULL, 60, &r);
+		tlw_run_clear(&r);
+		g_assert_true(g_file_set_contents(src,
+			"#!/usr/bin/env -S tallow run\nfn main(args: [str]) -> int {\n\tprint(\"${args.len() - 1} ${args[1]}\");\n\treturn 3;\n}\n",
+			-1, NULL));
+		argv[0] = "env";
+		argv[1] = cache_env;
+		argv[2] = list[i].path;
+		argv[3] = "run";
+		argv[4] = src;
+		argv[5] = "one";
+		argv[6] = "two";
+		argv[7] = NULL;
+		tlw_test_run(argv, NULL, NULL, 300, &r);
+		g_assert_cmpint(r.status, ==, 3);
+		g_assert_cmpstr(r.out, ==, "2 one\n");
+		tlw_run_clear(&r);
+		/* cached: same output */
+		argv[5] = "x";
+		argv[6] = NULL;
+		tlw_test_run(argv, NULL, NULL, 60, &r);
+		g_assert_cmpint(r.status, ==, 3);
+		g_assert_cmpstr(r.out, ==, "1 x\n");
+		tlw_run_clear(&r);
+		runs = g_build_filename(cache, "tallow", "run", NULL);
+		d = g_dir_open(runs, 0, NULL);
+		g_assert_nonnull(d);
+		entries = 0;
+		while (g_dir_read_name(d) != NULL)
+			entries++;
+		g_dir_close(d);
+		g_assert_cmpuint(entries, ==, 1);
+		/* an edit is a new key */
+		g_assert_true(g_file_set_contents(src, "fn main() {\n\tprint(\"edited\");\n}\n", -1, NULL));
+		tlw_test_run(argv, NULL, NULL, 300, &r);
+		g_assert_cmpint(r.status, ==, 0);
+		g_assert_cmpstr(r.out, ==, "edited\n");
+		tlw_run_clear(&r);
+	}
+}
+
+/*
+ * test_test:
+ *
+ * `tallow test DIR` runs the test blocks of every file below DIR: all of
+ * them, even after a failure; the status says whether any failed.
+ */
+static void
+test_test(
+	void
+){
+	const TlwCompiler *list;
+	guint n;
+	guint i;
+
+	list = tlw_test_compilers(&n);
+	for (i = 0; i < n; i++) {
+		g_autofree gchar *dir = NULL;
+		g_autofree gchar *good = NULL;
+		g_autofree gchar *bad = NULL;
+		g_autofree gchar *cache_env = NULL;
+		const gchar *argv[6];
+		TlwRun r;
+
+		if (!list[i].render_sub)
+			continue;
+		dir = tlw_test_tmpdir("cli-test");
+		good = g_build_filename(dir, "good.tlw", NULL);
+		bad = g_build_filename(dir, "sub", "bad.tlw", NULL);
+		cache_env = g_strdup_printf("XDG_CACHE_HOME=%s/cache", dir);
+		{
+			g_autofree gchar *sub = g_path_get_dirname(bad);
+
+			g_mkdir_with_parents(sub, 0700);
+		}
+		g_assert_true(g_file_set_contents(good,
+			"fn twice(n: i64) -> i64 {\n\treturn n * 2;\n}\n\ntest \"twice\" {\n\tassert(twice(2) == 4);\n}\n", -1, NULL));
+		g_assert_true(g_file_set_contents(bad,
+			"test \"fails\" {\n\tassert(1 == 2);\n}\n\ntest \"passes\" {\n\tassert(true);\n}\n", -1, NULL));
+		argv[0] = "env";
+		argv[1] = cache_env;
+		argv[2] = list[i].path;
+		argv[3] = "test";
+		argv[4] = good;
+		argv[5] = NULL;
+		tlw_test_run(argv, NULL, NULL, 300, &r);
+		g_assert_cmpint(r.status, ==, 0);
+		g_assert_nonnull(strstr(r.out, "ok 1 /good/twice"));
+		tlw_run_clear(&r);
+		argv[4] = dir;
+		tlw_test_run(argv, NULL, NULL, 300, &r);
+		g_assert_cmpint(r.status, !=, 0);
+		g_assert_nonnull(strstr(r.out, "not ok 1 /bad/fails"));
+		g_assert_nonnull(strstr(r.out, "ok 2 /bad/passes"));
+		g_assert_nonnull(strstr(r.out, "ok 1 /good/twice"));
+		tlw_run_clear(&r);
+	}
+}
+
 int
 main(
 	int     argc,
@@ -195,5 +332,7 @@ main(
 	}
 	g_test_add_func("/cli/tallow/build", test_build);
 	g_test_add_func("/cli/tallow/build-gir", test_build_gir);
+	g_test_add_func("/cli/tallow/run", test_run);
+	g_test_add_func("/cli/tallow/test", test_test);
 	return g_test_run();
 }

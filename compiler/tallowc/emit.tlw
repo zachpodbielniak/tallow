@@ -652,6 +652,11 @@ fn emit_builtin(em: Em, e: Expr, callee: Expr, args: [Expr]) -> own CVal {
 		let a = args[0];
 		let path = c.d.sources[a.loc.src].path;
 		let msg = c_string("assertion failed at ${path}:${a.loc.line}");
+		if em.fn_id >= 0 && item_of(c, em.fn_id).test_title.len() > 0 {
+			/* in a test: fail that test, not the whole run */
+			em.pre().push("if (!(${emit_val(em, a, WBorrow)})) {\ng_set_error_literal(error, TLW_ERROR, TLW_ERROR_TEST, ${msg});\nreturn FALSE;\n}\n");
+			return cv("".dup(), false);
+		}
 		em.pre().push("if (!(${emit_val(em, a, WBorrow)}))\ntlw_panic(${msg});\n");
 		return cv("".dup(), false);
 	}
@@ -2097,6 +2102,35 @@ fn emit_ginterface_impl(em: Em, m: i64, it: Item, iface_name: str, target: str) 
 	}
 	b.push("static void\n${ti.c_snake}_${ifc.c_snake}_init(\n${ifc.c_name}Interface *iface\n){\n${sets.str()}}\n\n");
 	return b.take();
+}
+
+/* ---- tests ---- */
+
+/*
+ * emit_test_main: one GTest case per `test` block of the root module
+ * (/module/title); a case fails with the error its body returned.
+ */
+fn emit_test_main(em: Em, out: Buf) {
+	let c = em.c;
+	let md = c.modules[c.root];
+	var stem = (md.name ?? "").replace(".", "/");
+	if stem.len() == 0 {
+		stem = c.d.sources[md.src].path.basename().strip_suffix(".tlw");
+	}
+	var adds = buf_new();
+	for i, it in md.items {
+		if it.test_title.len() == 0 || !(it.k is IFn) {
+			continue;
+		}
+		let case = "tlw_testcase${i}";
+		out.push("static void\n${case}(\nvoid\n){\nGError *error = NULL;\n\nif (!${it.c_name}(&error)) {\ng_test_message(\"%s\", error->message);\ng_test_fail();\ng_error_free(error);\n}\n}\n\n");
+		adds.push("g_test_add_func(${c_string("/${stem}/${it.test_title}")}, ${case});\n");
+	}
+	out.push("int\nmain(\nint argc,\nchar **argv\n){\ng_test_init(&argc, &argv, NULL);\n");
+	if c.uses_async {
+		out.push("dex_init();\n");
+	}
+	out.push("${adds.str()}return g_test_run();\n}\n");
 }
 
 /* ---- commands ---- */
@@ -3731,8 +3765,12 @@ fn emit_program(c: Compiler) -> own str {
 	}
 	var lprotos = buf_new();
 	var lhelpers = buf_new();
-	for md in c.modules {
+	for m, md in c.modules {
 		for it in md.items {
+			if it.test_title.len() > 0 && !(c.test_mode && m == c.root) {
+				/* tests are emitted by `tallow test` only */
+				continue;
+			}
 			if it.k is IFn && it.is_lambda {
 				/* lambdas: static, and only once checked (reachable) */
 				if it.lambda_checked {
@@ -3750,6 +3788,9 @@ fn emit_program(c: Compiler) -> own str {
 	for m, md in c.modules {
 		for i, it in md.items {
 			if it.k is IFn && it.is_lambda && !it.lambda_checked {
+				continue;
+			}
+			if it.test_title.len() > 0 && !(c.test_mode && m == c.root) {
 				continue;
 			}
 			if it.k is IFn && !it.is_generic {
@@ -3810,7 +3851,9 @@ fn emit_program(c: Compiler) -> own str {
 	if fns.len() > 0 {
 		out.push("/* ---- functions ---- */\n\n${fns.str()}");
 	}
-	if c.main_item >= 0 {
+	if c.test_mode {
+		emit_test_main(em, out);
+	} else if c.main_item >= 0 {
 		emit_main_wrapper(em, out);
 	}
 	/* the header a C consumer of a library module includes (-H) */

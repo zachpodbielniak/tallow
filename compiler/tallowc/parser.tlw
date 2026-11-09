@@ -2838,12 +2838,15 @@ fn parse_items(p: Parser, m: Module) {
 			TIdent => {
 				let nk = p.tok_at(1).kind;
 				if t.text == "test" && nk == TString {
-					p.subset_error(t.loc, "`test` blocks", "0.8.0");
+					/* test "title" { body }: a hidden fallible function */
 					p.advance();
-					p.advance();
-					if p.at(LBrace) {
-						parse_block(p);
-					}
+					let tt = p.advance();
+					let body = parse_block(p);
+					var tf = mk_item(IFn { params = [], ret = none, fallible = true, body = body, from_sig = false },
+						loc_copy(t.loc), "tlw_test${p.lambda_count}");
+					p.lambda_count += 1;
+					tf.test_title = tt.text.dup();
+					m.items.push(tf);
 				} else if nk == ColonColon {
 					parse_signature(p);
 				} else if nk == LParen {

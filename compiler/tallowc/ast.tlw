@@ -336,6 +336,8 @@ struct Item {
 	 * ("p" a Tallow argument, "cancel", "cb", "data") */
 	async_finish: own str,
 	async_args: own [str],
+	/* `test "title" { }`: a fallible unit function run by `tallow test` */
+	test_title: own str,
 }
 
 fn mk_item(k: own ItemK, l: own Loc, name: str) -> own Item {
@@ -346,7 +348,7 @@ fn mk_item(k: own ItemK, l: own Loc, name: str) -> own Item {
 		is_instance = false, inst_tys = [], fn_checked = false, is_pure = false, is_signal = false,
 		cap_weak = [], cons_iface = [], cons_tvar = [], specialize = false, is_dict = false, dict_tys = [], impl_self = "",
 		gtype = "", gtype_parent = "", signals = [], is_async = false, async_finish = "",
-		async_args = [] };
+		async_args = [], test_title = "" };
 }
 
 struct Import {

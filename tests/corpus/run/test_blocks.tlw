@@ -1,0 +1,12 @@
+/* @needs tallow: test blocks are checked but not built into a normal program */
+fn area(w: i64, h: i64) -> i64 {
+	return w * h;
+}
+
+test "area of a square" {
+	assert(area(3, 3) == 9);
+}
+
+fn main() {
+	print("${area(2, 5)}");
+}

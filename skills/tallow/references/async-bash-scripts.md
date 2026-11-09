@@ -27,7 +27,7 @@ let text = """
 
 ## Scripts (0.8.0)
 
-First line `#!/usr/bin/env -S tallow run`; `chmod +x`. `tallow run file.tlw args` caches the binary in `$XDG_CACHE_HOME/tallow/run/` keyed by source hash, imports, compiler version and flags.
+First line `#!/usr/bin/env -S tallow run`; `chmod +x`. `tallow run file.tlw args` caches the binary in `$XDG_CACHE_HOME/tallow/run/HASH/` (SHA-256 of all sources + compiler version); returns the program's status; `--rebuild`.
 
 ## test blocks (0.8.0)
 
@@ -37,4 +37,4 @@ test "split keeps empty fields" {
 	assert(p.len() == 3);
 }
 ```
-`tallow test PATHS [-p /module/name] [--tap]` renders tests as GTest cases. Bodies may use `?`.
+`tallow test PATHS [-p /module/name] [--tap]` builds the root module's tests as GTest cases `/module/title` (keep-going; status nonzero on failure). Test bodies may use `?`; `assert` fails just that test. Normal builds check but skip tests; `render --test` shows the runner C.

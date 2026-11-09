@@ -46,7 +46,7 @@ fn license_text() -> str {
 }
 
 fn usage() -> str {
-	return "Usage:\n  tallow COMMAND [OPTION...] FILE.tlw\n\nCommands:\n  render     render FILE.tlw (and its imports) to C (tallowc is tallow render)\n  check      type-check only\n  build      render, then compile with gcc against libtallow-rt\n  explain    show each item (or the one at -l LINE) beside the C it becomes\n  version    print the version\n\nOptions:\n  -o FILE          output file (render: C, default stdout; build: executable)\n  -H FILE          also write a C header for the program's types and functions\n  --gir FILE       also write a GIR description (FILE is Namespace-Version.gir)\n  -l LINE          explain: only the item containing LINE\n  --c-only         explain: print only the C\n  -I DIR           add DIR to the module search path (repeatable)\n  --std DIR        standard library directory\n  --no-line        no #line directives\n  --no-prelude     do not load tallow.prelude\n  -v               show the gcc command (build)\n  -V, --version    print the version\n  --license        print the license (AGPLv3)\n  -h, --help       this help\n\nExamples:\n  tallow render hello.tlw -o hello.c\n  tallow build hello.tlw -o hello && ./hello\n  tallow check -I src src/main.tlw\n  tallow explain shapes.tlw -l 12\n  tallow render lib.tlw -o lib.c -H lib.h --gir Lib-1.0.gir\n  tallowc hello.tlw > hello.c\n\nTALLOW: Tallow Ain't Like Lame Obsolete Wrappers.";
+	return "Usage:\n  tallow COMMAND [OPTION...] FILE.tlw\n\nCommands:\n  render     render FILE.tlw (and its imports) to C (tallowc is tallow render)\n  check      type-check only\n  build      render, then compile with gcc against libtallow-rt\n  explain    show each item (or the one at -l LINE) beside the C it becomes\n  run        build into a cache and run FILE with the remaining arguments\n  test       build and run the `test` blocks of PATHS (files or directories)\n  version    print the version\n\nOptions:\n  -o FILE          output file (render: C, default stdout; build: executable)\n  -H FILE          also write a C header for the program's types and functions\n  --gir FILE       also write a GIR description (FILE is Namespace-Version.gir)\n  -l LINE          explain: only the item containing LINE\n  --c-only         explain: print only the C\n  --rebuild        run, test: ignore the cache\n  --test           render, build: the test blocks and a GTest main\n  -p PATH, --tap   test: run one test path / TAP output\n  -I DIR           add DIR to the module search path (repeatable)\n  --std DIR        standard library directory\n  --no-line        no #line directives\n  --no-prelude     do not load tallow.prelude\n  -v               show the gcc command (build)\n  -V, --version    print the version\n  --license        print the license (AGPLv3)\n  -h, --help       this help\n\nExamples:\n  tallow render hello.tlw -o hello.c\n  tallow build hello.tlw -o hello && ./hello\n  tallow check -I src src/main.tlw\n  tallow explain shapes.tlw -l 12\n  tallow run script.tlw --verbose input.txt\n  tallow test src/ -p /lib/split --tap\n  tallow render lib.tlw -o lib.c -H lib.h --gir Lib-1.0.gir\n  tallowc hello.tlw > hello.c\n\nTALLOW: Tallow Ain't Like Lame Obsolete Wrappers.";
 }
 
 struct Opts {
@@ -62,6 +62,13 @@ struct Opts {
 	gir: own str,
 	line: i64,
 	c_only: bool,
+	/* tallow run: the script's own arguments (tallow test: the paths);
+	 * --rebuild ignores the cache; test_args go to the test runner */
+	prog_args: own [str],
+	rebuild: bool,
+	test_args: own [str],
+	/* render/build: emit the tests and a GTest main instead of main */
+	test: bool,
 }
 
 fn report(c: Compiler) {
@@ -89,6 +96,7 @@ fn front(c: Compiler, o: Opts) -> bool {
 		c.search.push(cfg("std"));
 	}
 	c.line_directives = !o.no_line;
+	c.test_mode = o.test;
 	if o.output.len() > 0 {
 		c.out_name = o.output.dup();
 	}
@@ -235,23 +243,243 @@ fn cmd_check(o: Opts) -> int {
 }
 
 /* render to a temporary C file next to the output, then run gcc */
-fn cmd_build(o: Opts) -> int {
-	var c = compiler_new();
-	if !front(c, o) {
-		return 1;
+/* a SHA-256 of text, hex */
+fn sha256(text: str) -> own str = inline c (text) -> own str {
+	return g_compute_checksum_for_string(G_CHECKSUM_SHA256, text, -1);
+}
+
+/* $XDG_CACHE_HOME (or ~/.cache) */
+fn user_cache_dir() -> own str = inline c () -> own str {
+	return g_strdup(g_get_user_cache_dir());
+}
+
+/* the module search path from the options */
+fn set_search(c: Compiler, o: Opts) {
+	for dir in o.includes {
+		c.search.push(dir.dup());
 	}
-	var exe = o.output.dup();
-	if exe.len() == 0 {
-		exe = o.file.basename().strip_suffix(".tlw");
+	if o.std.len() > 0 {
+		c.search.push(o.std.dup());
+	} else if dir_exists(cfg("dev_std")) {
+		c.search.push(cfg("dev_std"));
+	} else {
+		c.search.push(cfg("std"));
 	}
-	let c_file = "${exe}.c";
+}
+
+/*
+ * build_cached: the binary of a loaded program under
+ * $XDG_CACHE_HOME/tallow/run/HASH/prog, keyed by every source it reads,
+ * the compiler and the mode; built (checked, rendered, compiled) only on a
+ * miss. Returns "" after reporting a failure.
+ */
+fn build_cached(c: Compiler, o: Opts, mode: str) -> own str {
+	var key = buf_new();
+	key.push("tallow ${cfg("version")} ${cfg("sha")} ${mode}\n");
+	for s in c.d.sources {
+		key.push("${s.path}\n${s.text.len()}\n${s.text}\n");
+	}
+	let dir = "${user_cache_dir()}/tallow/run/${sha256(key.str())[0..32]}";
+	let exe = "${dir}/prog";
+	if !o.rebuild && file_exists(exe) {
+		return exe;
+	}
+	if !compiler_check(c) {
+		report(c);
+		return "".dup();
+	}
+	match mkdir_p(dir) {
+		ok _ => {}
+		err e => {
+			printerr("tallow: cannot create ${dir}: ${e.message}");
+			return "".dup();
+		}
+	}
+	let c_file = "${dir}/prog.c";
 	match write_file(c_file, emit_program(c)) {
 		ok _ => {}
 		err e => {
 			printerr("tallow: cannot write ${c_file}: ${e.message}");
+			return "".dup();
+		}
+	}
+	/* build to a temporary name so a failed build never leaves `prog` */
+	let tmp = "${dir}/prog.tmp";
+	let cmd = "gcc -std=gnu89 -O2 -g -o '${tmp}' '${c_file}' ${gcc_flags(c)} && mv -f '${tmp}' '${exe}'";
+	if o.verbose {
+		printerr(cmd);
+	}
+	match run_command(["sh", "-c", cmd]) {
+		ok status => {
+			if status != 0 {
+				printerr("tallow: gcc failed (status ${status}); the C is in ${c_file}");
+				return "".dup();
+			}
+		}
+		err e => {
+			printerr("tallow: cannot run gcc: ${e.message}");
+			return "".dup();
+		}
+	}
+	return exe;
+}
+
+/* run a binary with arguments; its exit status, or 1 */
+fn run_exe(exe: str, args: [str], what: str) -> int {
+	var argv: [str] = [exe.dup()];
+	for a in args {
+		argv.push(a.dup());
+	}
+	match run_command(argv) {
+		ok status => return status as int,
+		err e => {
+			printerr("tallow: cannot run ${what}: ${e.message}");
 			return 1;
 		}
 	}
+}
+
+/*
+ * tallow run FILE [ARGS]: load the program, hash every source it reads
+ * with the compiler version; build into the cache on a miss, then run it
+ * with ARGS and return its status.
+ */
+fn cmd_run(o: Opts) -> int {
+	var c = compiler_new();
+	set_search(c, o);
+	if !compiler_load(c, o.file, !o.no_prelude) {
+		report(c);
+		return 1;
+	}
+	let exe = build_cached(c, o, "run");
+	if exe.len() == 0 {
+		return 1;
+	}
+	return run_exe(exe, o.prog_args, o.file);
+}
+
+fn flush_stdout() = inline c () {
+	fflush(stdout);
+}
+
+/* the .tlw files under a directory, sorted, one per line */
+fn tlw_files_under(dir: str) -> own str = inline c (dir) -> own str {
+	GPtrArray *stack;
+	GPtrArray *found;
+	GString *out;
+	guint i;
+
+	stack = g_ptr_array_new_with_free_func(g_free);
+	found = g_ptr_array_new_with_free_func(g_free);
+	g_ptr_array_add(stack, g_strdup(dir));
+	while (stack->len > 0) {
+		gchar *d = g_ptr_array_steal_index(stack, stack->len - 1);
+		GDir *h = g_dir_open(d, 0, NULL);
+		const gchar *e;
+
+		if (h != NULL) {
+			while ((e = g_dir_read_name(h)) != NULL) {
+				gchar *p = g_build_filename(d, e, NULL);
+
+				if (e[0] == '.' || g_str_equal(e, "build") || g_str_equal(e, "trees")) {
+					g_free(p);
+				} else if (g_file_test(p, G_FILE_TEST_IS_DIR)) {
+					g_ptr_array_add(stack, p);
+				} else if (g_str_has_suffix(e, ".tlw")) {
+					g_ptr_array_add(found, p);
+				} else {
+					g_free(p);
+				}
+			}
+			g_dir_close(h);
+		}
+		g_free(d);
+	}
+	tlw_str_array_sort(found);
+	out = g_string_new(NULL);
+	for (i = 0; i < found->len; i++) {
+		g_string_append(out, g_ptr_array_index(found, i));
+		g_string_append_c(out, '\n');
+	}
+	g_ptr_array_unref(stack);
+	g_ptr_array_unref(found);
+	return g_string_free(out, FALSE);
+}
+
+/* does the root module of a loaded program have `test` blocks? */
+fn has_tests(c: Compiler) -> bool {
+	for it in c.modules[c.root].items {
+		if it.test_title.len() > 0 {
+			return true;
+		}
+	}
+	return false;
+}
+
+/*
+ * tallow test [PATHS] [-p PATH] [--tap]: every .tlw given (directories
+ * are searched) whose root module has `test` blocks is built with a GTest
+ * main and run; the status is nonzero when any test failed.
+ */
+fn cmd_test(o: Opts) -> int {
+	var files: [str] = [];
+	var paths: [str] = [];
+	for a in o.prog_args {
+		paths.push(a.dup());
+	}
+	if paths.len() == 0 {
+		paths.push(".".dup());
+	}
+	for p in paths {
+		if dir_exists(p) {
+			for f in tlw_files_under(p).lines() {
+				if f.len() > 0 {
+					files.push(f.dup());
+				}
+			}
+		} else {
+			files.push(p.dup());
+		}
+	}
+	var status = 0;
+	var ran = 0;
+	for f in files {
+		var c = compiler_new();
+		set_search(c, o);
+		c.test_mode = true;
+		if !compiler_load(c, f, !o.no_prelude) {
+			report(c);
+			status = 1;
+			continue;
+		}
+		if !has_tests(c) {
+			continue;
+		}
+		ran += 1;
+		print("# ${f}");
+		flush_stdout();
+		let exe = build_cached(c, o, "test");
+		if exe.len() == 0 {
+			status = 1;
+			continue;
+		}
+		/* every test runs even after a failure */
+		var targs: [str] = ["--keep-going".dup()];
+		for ta in o.test_args {
+			targs.push(ta.dup());
+		}
+		if run_exe(exe, targs, f) != 0 {
+			status = 1;
+		}
+	}
+	if ran == 0 {
+		printerr("tallow: no test blocks found");
+	}
+	return status as int;
+}
+
+/* the gcc flags a program needs: the runtime and its libraries */
+fn gcc_flags(c: Compiler) -> own str {
 	var flags = "".dup();
 	let rt = cfg("dev_rt");
 	if dir_exists(rt) && file_exists("${cfg("dev_out")}/libtallow-rt-1.0.a") {
@@ -277,6 +505,27 @@ fn cmd_build(o: Opts) -> int {
 	if pkgs.len() > 0 {
 		flags = "${flags} $(pkg-config --cflags --libs${pkgs})";
 	}
+	return flags;
+}
+
+fn cmd_build(o: Opts) -> int {
+	var c = compiler_new();
+	if !front(c, o) {
+		return 1;
+	}
+	var exe = o.output.dup();
+	if exe.len() == 0 {
+		exe = o.file.basename().strip_suffix(".tlw");
+	}
+	let c_file = "${exe}.c";
+	match write_file(c_file, emit_program(c)) {
+		ok _ => {}
+		err e => {
+			printerr("tallow: cannot write ${c_file}: ${e.message}");
+			return 1;
+		}
+	}
+	let flags = gcc_flags(c);
 	let cmd = "gcc -std=gnu89 -O2 -g -o '${exe}' '${c_file}' ${flags}";
 	if o.verbose {
 		printerr(cmd);
@@ -298,7 +547,8 @@ fn cmd_build(o: Opts) -> int {
 
 fn main(args: [str]) -> int {
 	var o = Opts { command = "render", file = "", output = "", includes = [], std = "", no_line = false,
-		no_prelude = false, verbose = false, header = "", gir = "", line = 0, c_only = false };
+		no_prelude = false, verbose = false, header = "", gir = "", line = 0, c_only = false, prog_args = [],
+		rebuild = false, test_args = [], test = false };
 	var i = 1;
 	/* `tallowc FILE` behaves as `tallow render FILE` */
 	let invoked = args[0].basename();
@@ -354,7 +604,24 @@ fn main(args: [str]) -> int {
 			o.no_prelude = true;
 		} else if a == "-v" {
 			o.verbose = true;
-		} else if !have_command && (a == "render" || a == "check" || a == "build" || a == "explain") {
+		} else if o.command == "test" && (a == "-p" || a == "-s") {
+			o.test_args.push(a.dup());
+			i += 1;
+			if i < args.len() {
+				o.test_args.push(args[i].dup());
+			}
+		} else if o.command == "test" && (a == "--tap" || a == "-q" || a == "--verbose") {
+			o.test_args.push(a.dup());
+		} else if o.command == "test" && !a.starts_with("-") {
+			o.prog_args.push(a.dup());
+		} else if o.command == "run" && o.file.len() > 0 {
+			/* everything after the script belongs to it */
+			o.prog_args.push(a.dup());
+		} else if a == "--test" {
+			o.test = true;
+		} else if a == "--rebuild" {
+			o.rebuild = true;
+		} else if !have_command && (a == "render" || a == "check" || a == "build" || a == "explain" || a == "run" || a == "test") {
 			o.command = a.dup();
 			have_command = true;
 		} else if a.starts_with("-") {
@@ -369,6 +636,9 @@ fn main(args: [str]) -> int {
 		}
 		i += 1;
 	}
+	if o.command == "test" {
+		return cmd_test(o);
+	}
 	if o.file.len() == 0 {
 		printerr("tallow: exactly one root FILE.tlw is required (try --help)");
 		return 2;
@@ -381,6 +651,9 @@ fn main(args: [str]) -> int {
 	}
 	if o.command == "explain" {
 		return cmd_explain(o);
+	}
+	if o.command == "run" {
+		return cmd_run(o);
 	}
 	return cmd_render(o);
 }

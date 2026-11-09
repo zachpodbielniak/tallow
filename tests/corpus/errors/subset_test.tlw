@@ -1,0 +1,7 @@
+/* @needs tallow0: test blocks are stage 2 */
+test "x" {
+	assert(true);
+}
+
+fn main() {
+}

@@ -39,12 +39,12 @@ The self-hosted compiler and driver. =tallowc= is a symlink that behaves as =tal
 | =tallow check FILE= | type-check only | 0.2.0 |
 | =tallow build FILE -o prog= | render, then =gcc= with the runtime flags and the pkg-config packages of imported GIR repositories | 0.2.0 |
 | =tallow explain [-l LINE] [--c-only] FILE= | each item (or the item at a line) beside the C it lowers to; see [[file:../compiler/explain.org][explain]] | 0.3.0 |
-| =tallow run FILE [ARGS]= | build into the cache and run; shebang-friendly | 0.8.0 |
-| =tallow test [PATHS]= | run =test= blocks as GTest cases | 0.8.0 |
+| =tallow run [OPTIONS] FILE [ARGS]= | build into =$XDG_CACHE_HOME/tallow/run= (keyed by the sources' SHA-256) and run with =ARGS=; its status; =--rebuild= ignores the cache | 0.8.0 |
+| =tallow test [PATHS] [-p PATH] [--tap]= | build and run the =test= blocks of each file (directories searched for =.tlw=); nonzero status when a test failed | 0.8.0 |
 | =tallow fmt [-w] [--check] FILES= | canonical formatting | 0.9.0 |
 | =tallow lsp= | language server on stdio (also installed as =tallow-lsp=) | 0.9.0 |
 | =tallow version= / =--version=, =--license=, =--help= | | 0.2.0 |
 
-Common options: =-I DIR=, =--std DIR=, =--no-line=, =--no-prelude=, =-v= (show the gcc command), =-o FILE=, =-H FILE=, =--gir FILE=, =-l LINE= and =--c-only= (explain).
+Common options: =-I DIR=, =--std DIR=, =--no-line=, =--no-prelude=, =-v= (show the gcc command), =-o FILE=, =-H FILE=, =--gir FILE=, =-l LINE= and =--c-only= (explain), =--test= (render/build the test runner), =--rebuild= (run/test).
 
 Environment: =TALLOW_GIR_PATH= adds directories searched for =.gir= files before =XDG_DATA_DIRS= (see [[file:gir.org][GIR]]).

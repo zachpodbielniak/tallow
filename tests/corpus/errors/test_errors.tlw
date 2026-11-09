@@ -1,0 +1,7 @@
+/* @needs tallow: a test block is checked like a function that can fail */
+test "uses an unknown name" {
+	assert(missing(1) == 2);
+}
+
+fn main() {
+}

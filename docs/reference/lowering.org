@@ -144,6 +144,8 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 | =$(..).proc()= | =tlw_cmd_run(tlw_cmd0)= (a =TlwProc *=) | leaks/commands |
 | =glob"${d}/**/*.org"= | =tlw_glob(pattern)= (=GPtrArray *= of paths) | leaks/commands |
 | ="""= heredoc | a string literal with the margin removed at compile time | leaks/commands |
+| =test "t" { .. }= (tallow 0.8) | with =--test= / =tallow test=: =gboolean tlw_test0(GError **error)= (an =assert= sets =TLW_ERROR_TEST= and returns), a case =tlw_testcase0= calling it and =g_test_fail()= on error, and =main= registering =/module/t=; otherwise nothing | run/test_blocks |
+| =#!= first line | skipped by the lexer | leaks/commands |
 | =double= used as a value | =tlw_closure_new((GCallback)tlw_fnval_double, NULL, NULL)= with a generated trampoline | leaks/closures |
 | =fn main(args: [str]) -> int= | =gint tlw_user_main(GPtrArray *args)= + a C =main= building =args= | values |
 
