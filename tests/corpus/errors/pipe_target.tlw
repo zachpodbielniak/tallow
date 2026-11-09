@@ -1,0 +1,5 @@
+/* @needs tallow: the right side of |> must be a function or a call */
+fn main() {
+	let n = 3 |> 4;
+	print("${n}");
+}

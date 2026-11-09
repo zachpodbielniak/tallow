@@ -801,8 +801,18 @@ fn pat_total(p: Pattern) -> bool {
 		POk { sub } => sub.k is PWild || sub.k is PBind,
 		PErr { sub } => sub.k is PWild || sub.k is PBind,
 		PVariant { fields, .. } => fields_total(fields),
+		PTuple { elems } => tuple_total(elems),
 		_ => false,
 	};
+}
+
+fn tuple_total(elems: [Pattern]) -> bool {
+	for e in elems {
+		if !pat_total(e) {
+			return false;
+		}
+	}
+	return true;
 }
 
 fn fields_total(fields: [FieldPat]) -> bool {
@@ -871,8 +881,20 @@ fn emit_match(em: Em, scrut: Expr, arms: [Arm], target: str, want: Want) {
 	if result {
 		let call = emit_fallible_call(em, scrut);
 		scode = call.code.dup();
-	} else {
+	} else if !(scrut.k is ETuple) {
 		scode = emit_once(em, scrut);
+	}
+	/* `match (a, b)`: each element evaluated once, matched by column */
+	var tcodes: [str] = [];
+	var ttys: [i64] = [];
+	match scrut.k {
+		ETuple { elems } => {
+			for el in elems {
+				tcodes.push(emit_once(em, el));
+				ttys.push(el.ty);
+			}
+		}
+		_ => {}
 	}
 	var first = true;
 	var closed = false;
@@ -908,8 +930,28 @@ fn emit_match(em: Em, scrut: Expr, arms: [Arm], target: str, want: Want) {
 				_ => prologue.push("g_clear_error(&tlw_err);\n"),
 			}
 		} else {
-			cond = pat_cond(em, arm.pat, scode, sty);
-			pat_binds(em, arm.pat, scode, sty, binds);
+			if scrut.k is ETuple {
+				match arm.pat.k {
+					PTuple { elems = pats } => {
+						var b = buf_new();
+						for i, sp in pats {
+							let sc = pat_cond(em, sp, tcodes[i], ttys[i]);
+							if sc.len() > 0 {
+								if b.len() > 0 {
+									b.push(" && ");
+								}
+								b.push(sc);
+							}
+							pat_binds(em, sp, tcodes[i], ttys[i], binds);
+						}
+						cond = b.take();
+					}
+					_ => {}
+				}
+			} else {
+				cond = pat_cond(em, arm.pat, scode, sty);
+				pat_binds(em, arm.pat, scode, sty, binds);
+			}
 			match arm.guard {
 				some g => {
 					var b = buf_new();
@@ -1373,6 +1415,7 @@ fn emit_raw(em: Em, e: Expr) -> own CVal {
 		}
 		EInline { binds, raw, raw_loc, .. } => return cv(emit_inline(em, e, binds, raw, raw_loc), false),
 		EEnumShort { .. } => return cv(variant_tag(em, e.vitem, e.vidx), false),
+		ETuple { .. } => return cv("".dup(), false),
 		EMove { operand } => {
 			/* `move x`: the local gives its value up and reads NULL afterwards */
 			let v = emit_raw(em, operand);

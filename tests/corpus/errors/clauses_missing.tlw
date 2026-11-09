@@ -1,0 +1,8 @@
+/* @needs tallow: clauses must cover every case; the message names one that is missing */
+both :: bool -> bool -> str
+both(true, true) = "both"
+both(false, _) = "not first"
+
+fn main() {
+	print(both(true, false));
+}

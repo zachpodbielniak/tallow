@@ -30,11 +30,13 @@ fn          = ( 'pure' | 'async' )? 'fn' IDENT '(' params? ')' ret? body ;    [p
 params      = param ( ',' param )* ','? ;
 param       = IDENT ':' type ;
 ret         = '->' type ( '!' 'GError' )? | '!' 'GError' ;
-body        = block | '=' expr ';'? ;
+body        = block | '=' expr ( 'where' binds )* ';'? ;
 signature   = IDENT '::' ( constraint '=>' )? type ( '->' type )* ( '!' 'GError' )? ;
-definition  = IDENT '(' IDENT ( ',' IDENT )* ')' body
-            | IDENT '(' pattern ( ',' pattern )* ')' guards? body ( 'where' binds )?   [0.5]
-            ;
+definition  = clause+ ;                     (* adjacent clauses of one name *)
+clause      = IDENT '(' ( pattern ( ',' pattern )* )? ')' ( block | ( guards | '=' expr ) ( 'where' binds )* ';'? ) ;
+guards      = ( '|' ( 'otherwise' | expr ) '=' expr )+ ;   (* a top-level `|` ends a guard expression *)
+binds       = IDENT '=' expr ( ',' IDENT '=' expr )* ;
+(* tallow0 accepts only one clause whose patterns are plain names, without guards or where *)
 struct      = 'struct' IDENT '{' ( field ( ',' | ';' ) )* '}' ;
 field       = attribute? IDENT ':' type ;
 sum         = 'type' IDENT '=' '|'? variant ( '|' variant )* ';'? ;
@@ -84,7 +86,8 @@ target      = IDENT | expr '.' IDENT | expr '[' expr ']' ;
 :CUSTOM_ID: expressions
 :END:
 #+begin_example
-expr        = or ( '??' expr )? ;
+expr        = pipeline ( '??' expr )? ;
+pipeline    = or ( '|>' ( postfix ) )* ;     (* x |> f(a) is f(x, a); 0.5 *)
 or          = and ( '||' and )* ;
 and         = cmp ( '&&' cmp )* ;
 cmp         = bitor ( ( '==' | '!=' | '<' | '<=' | '>' | '>=' ) bitor )? ;
@@ -97,10 +100,12 @@ postfix     = primary ( '(' args? ')' | '.' IDENT | '[' expr ']' | '[' expr? '..
 primary     = INT | FLOAT | STRING | CHAR | 'true' | 'false' | 'none'
             | 'some' unary                          (* `some x.f()` wraps the call *)
             | IDENT | UIDENT '{' inits? '}' | UIDENT '.' UIDENT '{' inits? '}'
-            | '(' expr ')' | '[' args? ']' | '{' ( expr ':' expr ( ',' expr ':' expr )* )? '}'
+            | '(' expr ')' | '(' expr ( ',' expr )+ ','? ')'     (* a tuple: match scrutinee only, 0.5 *)
+            | '[' args? ']' | '{' ( expr ':' expr ( ',' expr ':' expr )* )? '}'
             | 'match' expr '{' arm* '}'
             | 'inline' IDENT '(' ( IDENT ( ',' IDENT )* )? ')' ( '->' type )? RAW_BLOCK
-            | '\' lambda | expr '|>' call | '$(' command ')' | 'await' expr | 'move' expr   [0.4+]
+            | 'move' postfix                                                             [0.4]
+            | '\' lambda | '$(' command ')' | 'await' expr                               [0.5+]
             | HEREDOC | 'glob' STRING                                                   [0.8]
             ;
 inits       = IDENT ( '=' expr )? ( ',' IDENT ( '=' expr )? )* ','? ;
@@ -115,6 +120,7 @@ arm         = pattern ( 'if' expr )? '=>' ( expr | block | 'break' | 'continue' 
 pattern     = '_' | IDENT | '-'? INT | CHAR | STRING | 'true' | 'false'
             | 'none' | 'some' pattern | 'ok' pattern | 'err' pattern
             | path ( '{' ( fpat ( ',' fpat )* ( ',' '..' )? | '..' ) '}' )?
+            | '(' pattern ( ',' pattern )* ')'                  (* tuple; `(p)` is p *)
             ;
 fpat        = IDENT ( ( '=' | ':' ) pattern )? ;
 #+end_example

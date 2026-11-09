@@ -41,7 +41,7 @@ GIR =scope= annotations decide escaping: =call= keeps the env on the stack with 
 :CUSTOM_ID: partial
 :END:
 - =f(2.0, _)= is the only way to make a partial application: a closure whose env holds =2.0=.
-- =x |> f(a)= is =f(x, a)=: first-argument insertion, no allocation.
+- =x |> f(a)= is =f(x, a)=: first-argument insertion, no allocation (works since tallow 0.5; see [[file:functions.org#pipelines][pipelines]]).
 
 * Generated C
 :PROPERTIES:

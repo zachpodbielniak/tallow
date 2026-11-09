@@ -56,7 +56,7 @@ No parentheses around conditions; braces always. No ternary: use `match`.
 
 ## Expressions
 
-Precedence low→high: `??` · `||` · `&&` · comparisons (non-assoc) · `|` · `^` · `&` · `<< >>` · `+ -` · `* / %` · prefix `- ! ~`, `some e`, `e as T`, `e is V` · postfix call, `.f`, `.m()`, `[i]`, `[i..j]`, `?`.
+Precedence low→high: `??` · `|>` (tallow 0.5: `x |> f(a)` = `f(x, a)`) · `||` · `&&` · comparisons (non-assoc) · `|` · `^` · `&` · `<< >>` · `+ -` · `* / %` · prefix `- ! ~`, `some e`, `e as T`, `e is V` · postfix call, `.f`, `.m()`, `[i]`, `[i..j]`, `?`.
 Struct literal `P { x = 1.0, y, name = "n" }` (shorthand `y` = `y = y`); not allowed unparenthesised in `if`/`while`/`for`/`match` heads.
 
 ## Sum types and match
@@ -71,6 +71,22 @@ fn label(e: Entry) -> own str {
 }
 ```
 Patterns: `_`, `x`, literals (`1 -1 'c' "s" true`), `Variant`, `Variant { f, g = pat, .. }`, `Type.Variant {..}`, `some p`, `none`, `ok p`, `err e`. Guards `pat if cond` (simple expressions). Exhaustive (E0501 lists missing cases); arms after `_` are E0502. Block arms `{ stmts; value }` (value = last expr without `;`) or diverge with `return`; `=> break`, `=> continue`, `=> return e` are allowed directly. `e is Dir` tests a tag; enums compare with `==` and cast with `as i64`.
+
+Tuple scrutinee (tallow 0.5): `match (a, b) { (true, _) => .., (_, false) => .., _ => .. }`; tuples are not values yet (E0209).
+
+## Clauses, guards, where (tallow 0.5; never in `compiler/`)
+
+```tallow
+area :: Shape -> f64
+area(Circle { r }) = 3.0 * r * r
+area(Rect { w, h }) = s * s
+	where s = w * h
+classify :: i64 -> str
+classify(n)
+	| n < 0 = "negative"
+	| otherwise = "non-negative"
+```
+Adjacent clauses → one fn whose body is a match on the params (tuple of them if >1); params named by clause 1 (`arg0` where it has a pattern). Failing guards fall through to the next clause. `where` binds before guards → those guards must end in `otherwise` (E0506). Missing cases E0501 (exact for variants/bool/optional columns). A top-level `|` inside a guard ends it — parenthesize bitwise or.
 
 ## Optionals
 

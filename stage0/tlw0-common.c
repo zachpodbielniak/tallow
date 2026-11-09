@@ -149,6 +149,7 @@ static const Tlw0DiagCode diag_codes[] = {
 	{ "E0503", "pattern does not match the scrutinee type" },
 	{ "E0504", "guard too complex" },
 	{ "E0505", "block arm produces no value" },
+	{ "E0506", "guards with where must end in otherwise" },
 	{ "E0601", "borrowed value used where an owned value is required" },
 	{ "E0602", "returning a borrow of a local or temporary" },
 	{ "E0603", "borrow of a temporary outlives its statement" },

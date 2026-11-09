@@ -59,6 +59,7 @@ Patterns:
 | =Type.Variant { ... }= | qualified variant |
 | =some p=, =none= | an optional |
 | =ok p=, =err e= | the result of a call to a =! GError= function |
+| =(p1, p2)= | a tuple scrutinee =match (a, b) { .. }= element by element (tallow 0.5) |
 
 Guards (=pattern if cond=) must be simple expressions (E0504).
 
@@ -67,6 +68,8 @@ Guards (=pattern if cond=) must be simple expressions (E0504).
 :CUSTOM_ID: exhaustive
 :END:
 Every value must be covered: all variants (an arm with a guard or a refutable sub-pattern does not count), both =true= and =false=, both =some= and =none=, both =ok= and =err=, or a final =_=. Missing cases are E0501 and the message lists them; arms after a catch-all are E0502.
+
+A tuple match is checked column by column with the usefulness algorithm used by ML compilers: =(true, true)=, =(_, false)=, =(false, _)= is total; when it is not, E0501 names one missing combination such as =(true, false)=.
 
 * is
 :PROPERTIES:

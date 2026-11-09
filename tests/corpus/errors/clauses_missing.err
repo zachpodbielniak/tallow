@@ -1,0 +1,4 @@
+clauses_missing.tlw:3:1: error[E0501]: non-exhaustive match: missing (true, false)
+     3 | both(true, true) = "both"
+       | ^
+tallow: 1 error

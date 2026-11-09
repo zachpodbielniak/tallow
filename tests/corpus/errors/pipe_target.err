@@ -1,0 +1,4 @@
+pipe_target.tlw:3:15: error[E0202]: the right side of `|>` must be a function or a call
+     3 | 	let n = 3 |> 4;
+       | 	             ^
+tallow: 1 error

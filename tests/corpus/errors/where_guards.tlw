@@ -1,0 +1,10 @@
+/* @needs tallow: guards after `where` bindings cannot fall through, so they must end in otherwise */
+grade :: i64 -> str
+grade(n)
+	| n >= limit = "pass"
+	where limit = 50
+grade(_) = "fail"
+
+fn main() {
+	print(grade(70));
+}

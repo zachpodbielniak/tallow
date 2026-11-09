@@ -454,6 +454,9 @@ fn note_move(c: Compiler, e: Expr) {
 			if e.sym >= 0 && e.mode == MLocalOwn {
 				c.move_locs.push(loc_copy(e.loc));
 				c.moved[e.sym] = c.move_locs.len() - 1;
+				if c.arg_moves.len() > 0 {
+					c.arg_moves.last()[e.sym] = c.move_locs.len() - 1;
+				}
 			}
 		}
 		_ => {}
@@ -1217,6 +1220,10 @@ fn check_ident(c: Compiler, e: Expr, name: str, expect: i64) {
 	if sid >= 0 {
 		c.syms[sid].used = true;
 		e.sym = sid;
+		if c.arg_reads.len() > 0 {
+			let fr = c.arg_reads.last();
+			fr[sid] = (fr[sid] ?? 0) + 1;
+		}
 		if c.moved.has(sid) {
 			let li = c.moved[sid] ?? 0;
 			let ml = c.move_locs[li];
@@ -1453,7 +1460,47 @@ fn check_int(c: Compiler, e: Expr, ival: i64, uns: bool, expect: i64) {
 	}
 }
 
+/* the frame of an expression whose operands C evaluates in no fixed order */
+fn opens_arg_frame(e: Expr) -> bool {
+	return e.k is ECall || e.k is EConstruct || e.k is EArray || e.k is EMap;
+}
+
+/*
+ * close_arg_frame: report locals moved by the frame and read again in it,
+ * then fold the frame into the enclosing one (its operands are operands
+ * of the outer call too).
+ */
+fn close_arg_frame(c: Compiler) {
+	let reads = c.arg_reads.pop();
+	let moves = c.arg_moves.pop();
+	for k in moves.keys() {
+		if (reads[k] ?? 0) >= 2 {
+			let li = moves[k] ?? 0;
+			let n = c.syms[k].name;
+			c.d.error(c.move_locs[li], "E0604", "`${n}` is moved here and read by another operand of the same call; C evaluates operands in no fixed order, so bind what you need from `${n}` first");
+		}
+	}
+	if c.arg_reads.len() > 0 {
+		let outer = c.arg_reads.last();
+		for k, v in reads {
+			outer[k] = (outer[k] ?? 0) + v;
+		}
+		moves_union(c.arg_moves.last(), moves);
+	}
+}
+
 fn check_expr(c: Compiler, e: Expr, expect: i64, want_value: bool) {
+	if opens_arg_frame(e) {
+		c.arg_reads.push({});
+		c.arg_moves.push({});
+		check_expr_k(c, e, expect, want_value);
+		close_arg_frame(c);
+		return;
+	}
+	check_expr_k(c, e, expect, want_value);
+}
+
+fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 	/* checked once; literals may be re-typed by a later, better hint */
 	if e.ty >= 0 && !(e.k is EInt) && !(e.k is EFloat) && !(e.k is ENone) {
 		return;
@@ -1706,6 +1753,13 @@ fn check_expr(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 				_ => c.d.error(e.loc, "E0605", "only an owning local variable can be moved; bind the value with `let` first"),
 			}
 		}
+		ETuple { elems } => {
+			for el in elems {
+				check_expr(c, el, -1, true);
+			}
+			c.d.error(e.loc, "E0209", "a tuple as a value is not implemented in this tallow yet; it arrives in tallow 0.5.0 (a tuple can be matched: `match (a, b) { ... }`)");
+			set(c, e, TY_ERROR, MValue);
+		}
 		EEnumShort { name } => {
 			var t = -1;
 			if expect >= 0 {
@@ -1802,7 +1856,17 @@ fn check_coalesce(c: Compiler, e: Expr, lhs: Expr, rhs: Expr, expect: i64) {
 /* ---- patterns and match ---- */
 
 fn pat_irrefutable(p: Pattern) -> bool {
-	return p.k is PWild || p.k is PBind;
+	match p.k {
+		PTuple { elems } => {
+			for e in elems {
+				if !pat_irrefutable(e) {
+					return false;
+				}
+			}
+			return true;
+		}
+		_ => return p.k is PWild || p.k is PBind,
+	}
 }
 
 /* every field sub-pattern binds or ignores: the arm covers its variant */
@@ -1828,6 +1892,7 @@ fn bind_pattern(c: Compiler, p: Pattern, name: str, ty: i64, ownp: bool) {
 fn check_pattern(c: Compiler, p: Pattern, ty: i64) {
 	match p.k {
 		PWild => {}
+		PTuple { .. } => c.d.error(p.loc, "E0503", "a tuple pattern needs a tuple scrutinee: `match (a, b) { ... }`"),
 		PBind { name } => bind_pattern(c, p, name, ty, false),
 		PInt { .. } => {
 			if !is_error(c, ty) && (!is_int(c, ty) || c.types[ty].nullable) {
@@ -1925,6 +1990,237 @@ fn is_result_match(arms: [Arm]) -> bool {
 		}
 	}
 	return false;
+}
+
+/* a pattern against the elements of a tuple scrutinee */
+fn check_tuple_pattern(c: Compiler, p: Pattern, scrut: Expr) {
+	match scrut.k {
+		ETuple { elems } => {
+			match p.k {
+				PWild => {}
+				PTuple { elems = pats } => {
+					if pats.len() != elems.len() {
+						c.d.error(p.loc, "E0503", "this tuple pattern has ${pats.len()} elements but the scrutinee has ${elems.len()}");
+						return;
+					}
+					for i, sp in pats {
+						check_pattern(c, sp, elems[i].ty);
+					}
+				}
+				_ => c.d.error(p.loc, "E0503", "the scrutinee is a tuple of ${elems.len()}; match it with `(p1, p2, ...)` or `_`"),
+			}
+		}
+		_ => {}
+	}
+}
+
+/* the number of top-level shapes a value of type ty can take (0: unbounded) */
+fn shape_count(c: Compiler, ty: i64) -> i64 {
+	let k = c.types[ty].kind;
+	if c.types[ty].nullable || k == KBool {
+		return 2;
+	}
+	if k == KSum || k == KEnum {
+		return item_variants(c, item_of(c, c.types[ty].item)).len();
+	}
+	return 0;
+}
+
+/* which shape a pattern covers completely, or -1 */
+fn shape_slot(c: Compiler, p: Pattern, ty: i64) -> i64 {
+	if c.types[ty].nullable {
+		match p.k {
+			PSome { sub } => {
+				if pat_irrefutable(sub) {
+					return 0;
+				}
+			}
+			PNone => return 1,
+			_ => {}
+		}
+		return -1;
+	}
+	match p.k {
+		PVariant { fields, .. } => {
+			if p.vidx >= 0 && variant_pat_total(fields) {
+				return p.vidx;
+			}
+		}
+		PBool { value } => {
+			if value {
+				return 0;
+			}
+			return 1;
+		}
+		PEnumShort { .. } => {
+			if p.vidx >= 0 {
+				return p.vidx;
+			}
+		}
+		_ => {}
+	}
+	return -1;
+}
+
+/* how shape i of type ty is written in a "missing" message */
+fn shape_name(c: Compiler, ty: i64, i: i64) -> own str {
+	if c.types[ty].nullable {
+		return match i == 0 { true => "some _", false => "none" }.dup();
+	}
+	if c.types[ty].kind == KBool {
+		return match i == 0 { true => "true", false => "false" }.dup();
+	}
+	return variant_of(c, c.types[ty].item, i).name.dup();
+}
+
+/* the pattern an arm puts in column `col` of a tuple match */
+fn col_pat(p: Pattern, col: i64) -> Pattern {
+	match p.k {
+		PTuple { elems } => {
+			if col < elems.len() {
+				return elems[col];
+			}
+		}
+		_ => {}
+	}
+	return p;
+}
+
+/*
+ * tuple_useful: is a value that matches none of the arms in `rows` (arm
+ * indices) possible, looking at columns col.. only? The usefulness test
+ * for the all-wildcard row: a column whose type has finitely many shapes
+ * (variants, bool, some/none) and where every shape appears is split per
+ * shape; otherwise only rows with a wildcard there carry on. A row whose
+ * pattern covers part of a shape (a literal, a refutable sub-pattern) is
+ * dropped, which keeps the answer safe: such matches need a final `_`.
+ * On a `true` result `wit` holds a missing case.
+ */
+fn tuple_useful(c: Compiler, arms: [Arm], rows: [i64], col: i64, tys: [i64], wit: [str]) -> bool {
+	if col == tys.len() {
+		return rows.len() == 0;
+	}
+	let ty = tys[col];
+	let n = shape_count(c, ty);
+	if n > 0 {
+		var used: [bool] = [];
+		for i in 0..n {
+			used.push(false);
+		}
+		for r in rows {
+			let sp = col_pat(arms[r].pat, col);
+			if !pat_irrefutable(sp) {
+				let slot = shape_slot(c, sp, ty);
+				if slot >= 0 {
+					used[slot] = true;
+				}
+			}
+		}
+		var complete = true;
+		var first_unused = -1;
+		for i in 0..n {
+			if !used[i] {
+				complete = false;
+				if first_unused < 0 {
+					first_unused = i;
+				}
+			}
+		}
+		if complete {
+			for s in 0..n {
+				var sub: [i64] = [];
+				for r in rows {
+					let sp = col_pat(arms[r].pat, col);
+					if pat_irrefutable(sp) || shape_slot(c, sp, ty) == s {
+						sub.push(r);
+					}
+				}
+				if tuple_useful(c, arms, sub, col + 1, tys, wit) {
+					wit[col] = shape_name(c, ty, s);
+					return true;
+				}
+			}
+			return false;
+		}
+		var rest: [i64] = [];
+		for r in rows {
+			if pat_irrefutable(col_pat(arms[r].pat, col)) {
+				rest.push(r);
+			}
+		}
+		if tuple_useful(c, arms, rest, col + 1, tys, wit) {
+			wit[col] = shape_name(c, ty, first_unused);
+			return true;
+		}
+		return false;
+	}
+	var rest: [i64] = [];
+	for r in rows {
+		if pat_irrefutable(col_pat(arms[r].pat, col)) {
+			rest.push(r);
+		}
+	}
+	if tuple_useful(c, arms, rest, col + 1, tys, wit) {
+		wit[col] = "_".dup();
+		return true;
+	}
+	return false;
+}
+
+/*
+ * check_exhaustive_tuple: arms after one that matches everything are
+ * unreachable (E0502); the unguarded arms must leave no case uncovered
+ * (E0501, naming one missing case).
+ */
+fn check_exhaustive_tuple(c: Compiler, e: Expr, arms: [Arm], scrut: Expr) {
+	var tys: [i64] = [];
+	match scrut.k {
+		ETuple { elems } => {
+			for el in elems {
+				tys.push(el.ty);
+			}
+		}
+		_ => {}
+	}
+	for t in tys {
+		if t < 0 || is_error(c, t) {
+			return;
+		}
+	}
+	var all = false;
+	var rows: [i64] = [];
+	for i, arm in arms {
+		if all {
+			c.d.error(arm.loc, "E0502", "this arm can never be reached: an earlier arm matches everything");
+			continue;
+		}
+		if arm.guard != none {
+			continue;
+		}
+		match arm.pat.k {
+			PTuple { elems } => {
+				if elems.len() != tys.len() {
+					continue;
+				}
+			}
+			PWild => {}
+			_ => continue,
+		}
+		if pat_irrefutable(arm.pat) {
+			all = true;
+		}
+		rows.push(i);
+	}
+	if all {
+		return;
+	}
+	var wit: [str] = [];
+	for t in tys {
+		wit.push("_".dup());
+	}
+	if tuple_useful(c, arms, rows, 0, tys, wit) {
+		c.d.error(e.loc, "E0501", "non-exhaustive match: missing (${wit.join(", ")})");
+	}
 }
 
 fn check_exhaustive(c: Compiler, e: Expr, arms: [Arm], ty: i64, result: bool) {
@@ -2113,9 +2409,21 @@ fn check_match(c: Compiler, e: Expr, scrut: Expr, arms: [Arm], expect: i64, want
 		if !(scrut.k is ECall) || !scrut.fallible {
 			c.d.error(scrut.loc, "E0417", "`ok`/`err` arms need the scrutinee to be a call to a `! GError` function");
 		}
+	} else if scrut.k is ETuple {
+		/* `match (a, b)`: the elements are matched column by column */
+		match scrut.k {
+			ETuple { elems } => {
+				for el in elems {
+					check_expr(c, el, -1, true);
+				}
+			}
+			_ => {}
+		}
+		set(c, scrut, TY_UNIT, MValue);
 	} else {
 		check_expr(c, scrut, -1, true);
 	}
+	let tuple = scrut.k is ETuple;
 	let sty = scrut.ty;
 	var rty = -1;
 	var rmode = MValue;
@@ -2150,6 +2458,8 @@ fn check_match(c: Compiler, e: Expr, scrut: Expr, arms: [Arm], expect: i64, want
 					}
 				}
 			}
+		} else if tuple {
+			check_tuple_pattern(c, arm.pat, scrut);
 		} else {
 			check_pattern(c, arm.pat, sty);
 		}
@@ -2212,7 +2522,11 @@ fn check_match(c: Compiler, e: Expr, scrut: Expr, arms: [Arm], expect: i64, want
 	} else if arms.len() == 0 {
 		c.moved = before;
 	}
-	check_exhaustive(c, e, arms, sty, result);
+	if tuple {
+		check_exhaustive_tuple(c, e, arms, scrut);
+	} else {
+		check_exhaustive(c, e, arms, sty, result);
+	}
 	if want_value {
 		if rty < 0 {
 			var all_never = arms.len() > 0;

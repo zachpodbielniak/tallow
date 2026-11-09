@@ -94,7 +94,8 @@ type ExprK =
 	| EInline { lang: own str, binds: own [Expr], result: ?TypeExpr, raw: own str, raw_loc: own Loc }
 	| EBlock { block: own Block, value: ?Expr }
 	| EEnumShort { name: own str }
-	| EMove { operand: own Expr };
+	| EMove { operand: own Expr }
+	| ETuple { elems: own [Expr] };
 
 struct Expr {
 	k: own ExprK,
@@ -141,7 +142,8 @@ type PatK =
 	| PNone
 	| POk { sub: own Pattern }
 	| PErr { sub: own Pattern }
-	| PEnumShort { name: own str };
+	| PEnumShort { name: own str }
+	| PTuple { elems: own [Pattern] };
 
 struct Pattern {
 	k: own PatK,
