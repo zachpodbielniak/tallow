@@ -4,17 +4,58 @@
 #+categories: tallow docs language
 #+created: 2026-11-08T21:00:00-0500
 #+updated: 2026-11-08T21:00:00-0500
-#+version: 0.0.1
+#+version: 0.5.0
 
-#+begin_quote
-*Planned for 0.5.0.* This page describes the design; examples become runnable with that release.
-#+end_quote
+Lambdas, captures, function types, partial application and function values work since tallow 0.5 (=tallow= only; tallow0 rejects them with E0209). =weak= captures and connecting closures to GIR signals arrive with signals, later in 0.5.
+
+* In one example
+:PROPERTIES:
+:CUSTOM_ID: example
+:END:
+#+begin_src tallow :tangle tallow
+fn apply(f: fn(i64) -> i64, x: i64) -> i64 {
+	return f(x);
+}
+
+fn scale(k: i64, x: i64) -> i64 {
+	return k * x;
+}
+
+fn make_greeter(greeting: str) -> own fn(str) -> own str {
+	return \[greeting](name) -> "${greeting}, ${name}!";
+}
+
+fn counter() -> own fn() -> i64 {
+	return \[var n = 0]() {
+		n += 1;
+		return n;
+	};
+}
+
+fn main() {
+	print("${apply(\x -> x + 1, 41)}");    /* types from fn(i64) -> i64 */
+	print("${apply(scale(3, _), 5)}");      /* partial application */
+	let hi = make_greeter("hello");
+	print(hi("zach"));
+	let next = counter();
+	next();
+	print("${next()} ${4 |> scale(_, 5)}");
+}
+#+end_src
+
+* Function types
+:PROPERTIES:
+:CUSTOM_ID: types
+:END:
+=fn(A, B) -> R= is the type of a function value. Parameters borrow and the result borrows unless written =own= (=fn(own str) -> own str=); =fn(A)= returns nothing. A function value is a reference-counted =TlwClosure *= (=own= by default when fresh, freed with =tlw_closure_unref=); copying one into a capture takes a reference. In a =::= signature write a function-typed parameter in parentheses: =twice :: (fn(i64) -> i64) -> i64 -> i64=.
+
+Calling one is an ordinary call =f(x)=. A named Tallow function can be passed where a function type is expected (=apply(double, 21)=); the compiler generates a trampoline =tlw_fnval_double(gpointer env, gint64 a0)=. Functions that can fail (=! GError=) are not function values yet.
 
 * Lambdas
 :PROPERTIES:
 :CUSTOM_ID: lambdas
 :END:
-=\x -> expr= with no captures is a bare static function (=user_data= is =NULL=). A capture list goes in brackets before the parameters:
+=\x -> expr=, =\(a, b) -> expr= or =\(x: i64) { block }= is a lambda. Parameter types come from an annotation, from the function type expected where the lambda is written, or, for a partial application, from the called function; otherwise E0406. The result type is the expected one, or else the type of the first =return= (the expression of =\x -> e=). A lambda sees only its parameters, its captures and module-level names (E0609). With no captures it is a bare static function and its env is =NULL=. A capture list goes in brackets before the parameters (the signal example below needs =weak= captures and GIR signals, which come later in 0.5):
 
 #+begin_src tallow
 button.clicked.connect(\[weak label, greeting, var count = 0](btn) {
@@ -28,23 +69,28 @@ button.clicked.connect(\[weak label, greeting, var count = 0](btn) {
 
 | Capture | Meaning | C |
 |---------+---------+---|
-| =x= | copy (=g_strdup=) or ref (=g_object_ref=) | env field + free in destroy notify |
-| =move x= | take ownership | =g_steal_pointer(&x)= |
+| =x= or =x = expr= | a copy made where the lambda is written: scalars by value, =str= =g_strdup=, GObjects =g_object_ref=, function values =tlw_closure_ref=; a fresh value is moved in; other pointers need =move= (E0601) | env field, freed by the env's destroy notify |
+| =move x= | take ownership; =x= is empty afterwards (E0604 on use) | =g_steal_pointer(&x)= |
 | =weak x= | a =GWeakRef=; =x.upgrade()= is =?T= | =g_weak_ref_init= / =_clear= |
 | =var x = init= | closure-owned mutable state | env field |
 | outer =var= by reference | only for non-escaping lambdas (GIR =scope call=) | pointer in a stack env |
 
-GIR =scope= annotations decide escaping: =call= keeps the env on the stack with no destroy notify; =async= and =notified= put it on the heap with a generated destroy notify whose signature matches =GDestroyNotify= / =GClosureNotify= exactly (no function-pointer casts).
+A closure may run many times, so it cannot give a capture away (E0605); it can lend it, or move a =.dup()=. Because every capture is a copy or a move, closures never dangle: returning one, storing it, or calling it after the function that made it has returned is safe.
+
+When passing closures to C libraries (signals, later in 0.5), GIR =scope= annotations decide escaping: =call= keeps the env on the stack with no destroy notify; =async= and =notified= put it on the heap with a generated destroy notify whose signature matches =GDestroyNotify= / =GClosureNotify= exactly (no function-pointer casts).
 
 * Partial application and pipelines
 :PROPERTIES:
 :CUSTOM_ID: partial
 :END:
-- =f(2.0, _)= is the only way to make a partial application: a closure whose env holds =2.0=.
+- =f(2.0, _)= is the only way to make a partial application: a lambda of one parameter per =_= whose env holds the other arguments, evaluated once where it is written. The holes take the called function's parameter types. It works on named functions.
 - =x |> f(a)= is =f(x, a)=: first-argument insertion, no allocation (works since tallow 0.5; see [[file:functions.org#pipelines][pipelines]]).
 
 * Generated C
 :PROPERTIES:
 :CUSTOM_ID: c
 :END:
+Each lambda is a =static= function whose first parameter is the environment: =static gint64 tlw_lambda0_(gpointer tlw_env_p, gint64 x)=, which starts with =TlwLambda0Env *tlw_env = (TlwLambda0Env *)tlw_env_p;= and reads captures as =tlw_env->name=. Making the closure fills a fresh =TlwLambda0Env= and calls =tlw_closure_new((GCallback)tlw_lambda0_, env, tlw_lambda0__env_free)=. A call casts the =GCallback= back to the exact type: =((gint64 (*)(gpointer, gint64))(f)->fn)((f)->env, x)= (casts to and from =void (*)(void)= are exempt from =-Wcast-function-type=).
+
+For signals (later in 0.5):
 The counter example above becomes =TlwLambda0Env { GWeakRef label; gchar *greeting; gint64 count; }=, =tlw_lambda0_env_free(gpointer data, GClosure *closure)= and =tlw_lambda0(GtkButton *btn, gpointer user_data)=, connected with =g_signal_connect_data(button, "clicked", G_CALLBACK(tlw_lambda0), env, tlw_lambda0_env_free, (GConnectFlags)0)=.

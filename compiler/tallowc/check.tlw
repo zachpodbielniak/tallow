@@ -188,6 +188,26 @@ fn resolve_type(c: Compiler, te: TypeExpr) -> i64 {
 	var t = TY_ERROR;
 	match te.kind {
 		TEUnit => return TY_UNIT,
+		TEFn => {
+			/* fn(A, B) -> R: parameters borrow and the result borrows unless `own` */
+			var ptys: [i64] = [];
+			var pown: [bool] = [];
+			for e in te.elems {
+				let et = resolve_type(c, e);
+				ptys.push(et);
+				pown.push(e.q == QOwn && is_owner_type(c, et));
+			}
+			var rt = TY_UNIT;
+			var rown = false;
+			match te.elem {
+				some r => {
+					rt = resolve_type(c, r);
+					rown = r.q == QOwn && is_owner_type(c, rt);
+				}
+				none => {}
+			}
+			t = fn_type(c, ptys, pown, rt, rown);
+		}
 		TETuple => {
 			t = mk_type(c, KTuple);
 			for e in te.elems {
@@ -322,6 +342,9 @@ fn declare_signatures(c: Compiler, m: i64) {
 				}
 			}
 			IFn { params, ret, .. } => {
+				if it.is_lambda {
+					continue;
+				}
 				declare_params(c, params);
 				declare_ret(c, it, ret);
 			}
@@ -478,6 +501,10 @@ fn note_move(c: Compiler, e: Expr) {
 	match e.k {
 		ESome { inner } => note_move(c, inner),
 		EIdent { .. } => {
+			if e.sym >= 0 && e.mode == MLocalOwn && c.syms[e.sym].is_capture {
+				c.d.error(e.loc, "E0605", "a lambda may run again, so it cannot give away its capture `${c.syms[e.sym].name}`; move a copy (`.dup()`)");
+				return;
+			}
 			if e.sym >= 0 && e.mode == MLocalOwn {
 				c.move_locs.push(loc_copy(e.loc));
 				c.moved[e.sym] = c.move_locs.len() - 1;
@@ -1117,7 +1144,18 @@ fn check_all(c: Compiler, args: [Expr]) {
 fn check_call(c: Compiler, e: Expr, callee: Expr, args: [Expr]) {
 	match callee.k {
 		EIdent { name } => {
-			if lookup_local(c, name) >= 0 {
+			let csid = lookup_local(c, name);
+			if csid >= 0 && c.types[c.syms[csid].ty].kind == KFn {
+				check_closure_call(c, e, callee, args);
+				return;
+			}
+			if csid < 0 && lookup_outer_local(c, name) >= 0 {
+				c.d.error(callee.loc, "E0609", "`${name}` belongs to the function around this lambda; a lambda sees only its parameters and captures: write `\\[${name}](...)`");
+				set(c, e, TY_ERROR, MValue);
+				check_all(c, args);
+				return;
+			}
+			if csid >= 0 {
 				c.d.error(callee.loc, "E0403", "`${name}` is a local variable, not a function");
 				set(c, e, TY_ERROR, MValue);
 				return;
@@ -1225,8 +1263,274 @@ fn check_call(c: Compiler, e: Expr, callee: Expr, args: [Expr]) {
 		}
 		_ => {}
 	}
-	c.d.error(e.loc, "E0403", "this expression cannot be called");
-	set(c, e, TY_ERROR, MValue);
+	/* any other expression of a function type: `(\x -> x)(1)`, `f(a, _)(b)` */
+	check_closure_call(c, e, callee, args);
+}
+
+/* fn_type: the type of a closure value */
+fn fn_type(c: Compiler, ptys: [i64], pown: [bool], ret: i64, ret_own: bool) -> i64 {
+	let t = mk_type(c, KFn);
+	for i, p in ptys {
+		c.types[t].elems.push(p);
+		c.types[t].elems_own.push(pown[i]);
+	}
+	c.types[t].elem = ret;
+	c.types[t].elem_own = ret_own;
+	return t;
+}
+
+/* calling a closure value: its arguments follow its type */
+fn check_closure_call(c: Compiler, e: Expr, callee: Expr, args: [Expr]) {
+	check_expr(c, callee, -1, true);
+	let ft = callee.ty;
+	if is_error(c, ft) {
+		set(c, e, TY_ERROR, MValue);
+		check_all(c, args);
+		return;
+	}
+	if c.types[ft].kind != KFn {
+		c.d.error(callee.loc, "E0403", "this expression cannot be called (it is a `${tname(c, ft)}`)");
+		set(c, e, TY_ERROR, MValue);
+		check_all(c, args);
+		return;
+	}
+	if c.types[ft].nullable {
+		c.d.error(callee.loc, "E0408", "this function value may be `none`; unwrap it first");
+	}
+	let n = c.types[ft].elems.len();
+	if args.len() != n {
+		var plural = "s";
+		if n == 1 {
+			plural = "";
+		}
+		c.d.error(e.loc, "E0402", "this `${tname(c, ft)}` takes ${n} argument${plural}, ${args.len()} given");
+	}
+	for i, a in args {
+		if i < n {
+			coerce(c, a, c.types[ft].elems[i], c.types[ft].elems_own[i], "argument ${i + 1}");
+		} else {
+			check_expr(c, a, -1, true);
+		}
+	}
+	e.builtin = BCallClosure;
+	if c.types[ft].elem_own {
+		set(c, e, c.types[ft].elem, MOwned);
+	} else {
+		set(c, e, c.types[ft].elem, MBorrowed);
+	}
+}
+
+/* a copy of a {str: bool} set */
+fn names_copy(m: {str: bool}) -> own {str: bool} {
+	var out: {str: bool} = {};
+	for k, v in m {
+		out[k] = v;
+	}
+	return out;
+}
+
+/*
+ * check_capture: a capture is evaluated where the lambda is written. A
+ * copied pointer must be copyable: strings are g_strdup'd, GObjects and
+ * closures referenced; anything else must be fresh or moved in.
+ */
+fn check_capture(c: Compiler, cap: Cap) {
+	check_expr(c, cap.value, -1, true);
+	let t = cap.value.ty;
+	cap.ty = t;
+	if is_error(c, t) {
+		return;
+	}
+	let k = c.types[t].kind;
+	if k == KUnit || k == KNever || is_tuple(c, t) {
+		c.d.error(cap.loc, "E0209", "capturing a `${tname(c, t)}` is not implemented in this tallow yet");
+		cap.ty = TY_ERROR;
+		return;
+	}
+	if cap.kind == CapWeak {
+		if k != KExtern || !is_gobject_item(item_of(c, c.types[t].item)) {
+			c.d.error(cap.loc, "E0607", "`weak ${cap.name}` needs a GObject; this is a `${tname(c, t)}`");
+		} else {
+			c.d.error(cap.loc, "E0209", "weak captures are not implemented in this tallow yet; capture a reference with `${cap.name}`");
+		}
+		cap.ty = TY_ERROR;
+		return;
+	}
+	if !is_pointer(c, t) {
+		return;
+	}
+	cap.ownp = true;
+	let m = cap.value.mode;
+	if m == MOwned {
+		return;
+	}
+	let copyable = k == KStr || k == KFn || (k == KExtern && is_gobject_item(item_of(c, c.types[t].item)));
+	if !copyable {
+		c.d.error(cap.loc, "E0601", "a lambda cannot copy a `${tname(c, t)}`; capture `move ${cap.name}` or pass a fresh value");
+	}
+}
+
+/*
+ * check_lambda: a lambda's hidden function is checked here, in a scope that
+ * sees only its captures and parameters (E0609 for the rest). Parameter
+ * types come from annotations, the expected `fn(...)` type, or, for a
+ * partial application, the called function. Without an expected result
+ * type the first `return` (the body of `\x -> e`) decides it.
+ */
+fn check_lambda(c: Compiler, e: Expr, name: str, caps: [Cap], holes: [i64], expect: i64) {
+	var id = -1;
+	match c.modules[c.cur_mod].names[name] {
+		some idx => {
+			id = c.cur_mod * ITEM_SHIFT + idx;
+		}
+		none => {}
+	}
+	if id < 0 {
+		set(c, e, TY_ERROR, MValue);
+		return;
+	}
+	e.item = id;
+	let it = item_of(c, id);
+	var fty = -1;
+	if expect >= 0 && c.types[expect].kind == KFn {
+		fty = expect;
+	}
+	/* captures, in the enclosing function */
+	for cap in caps {
+		check_capture(c, cap);
+	}
+	/* the called function of a partial application types the holes */
+	var callee_fn = -1;
+	if holes.len() > 0 {
+		match it.k {
+			IFn { body, .. } => {
+				if body.stmts.len() == 1 {
+					match body.stmts[0].k {
+						SReturn { value } => {
+							match value {
+								some v => {
+									match v.k {
+										ECall { callee, .. } => {
+											match callee.k {
+												EIdent { name = cn } => {
+													let fid = lookup_item(c, c.cur_mod, cn, none);
+													if fid >= 0 && item_is_fn(item_of(c, fid)) {
+														callee_fn = fid;
+													}
+												}
+												_ => {}
+											}
+										}
+										_ => {}
+									}
+								}
+								none => {}
+							}
+						}
+						_ => {}
+					}
+				}
+			}
+			_ => {}
+		}
+	}
+	let params = item_params(c, it);
+	if fty >= 0 && c.types[fty].elems.len() != params.len() {
+		c.d.error(e.loc, "E0401", "this lambda takes ${params.len()} parameters but `${tname(c, fty)}` takes ${c.types[fty].elems.len()}");
+		fty = -1;
+	}
+	if !it.lambda_checked {
+		for i, prm in params {
+			if prm.texpr.kind != TEUnit {
+				prm.ty = resolve_type(c, prm.texpr);
+				prm.ownp = slot_own(c, prm.texpr.q, prm.ty, false);
+			} else if fty >= 0 {
+				prm.ty = c.types[fty].elems[i];
+				prm.ownp = c.types[fty].elems_own[i];
+			} else if callee_fn >= 0 && i < holes.len() && holes[i] < item_params(c, item_of(c, callee_fn)).len() {
+				let cp = item_params(c, item_of(c, callee_fn))[holes[i]];
+				prm.ty = cp.ty;
+				prm.ownp = cp.ownp;
+			} else {
+				c.d.error(prm.loc, "E0406", "cannot infer the type of lambda parameter `${prm.name}`; annotate it (`\\(${prm.name}: T) -> ...`) or pass the lambda where a `fn(...)` is expected");
+				prm.ty = TY_ERROR;
+			}
+		}
+		if fty >= 0 {
+			it.ret_ty = c.types[fty].elem;
+			it.ret_own = c.types[fty].elem_own;
+		} else {
+			/* inferred from the first return */
+			it.ret_ty = -2;
+			it.ret_own = false;
+		}
+		check_lambda_body(c, id, caps);
+		it.lambda_checked = true;
+	}
+	var ptys: [i64] = [];
+	var pown: [bool] = [];
+	for prm in params {
+		ptys.push(prm.ty);
+		pown.push(prm.ownp);
+	}
+	set(c, e, fn_type(c, ptys, pown, it.ret_ty, it.ret_own), MOwned);
+}
+
+/* check the hidden function of a lambda as its own function, then restore */
+fn check_lambda_body(c: Compiler, id: i64, caps: [Cap]) {
+	let it = item_of(c, id);
+	let saved_fn = c.cur_fn;
+	let saved_names = names_copy(c.cnames);
+	let saved_moved = moves_copy(c.moved);
+	let saved_depth = c.loop_depth;
+	let saved_floor = c.scope_floor;
+	c.cur_fn = id;
+	c.cnames = {};
+	c.cnames["error"] = true;
+	c.cnames["out_result"] = true;
+	c.cnames["tlw_env"] = true;
+	c.cnames["tlw_env_p"] = true;
+	c.moved = {};
+	c.loop_depth = 0;
+	c.arg_reads.push({});
+	c.arg_moves.push({});
+	c.scope_floor = c.scopes.len();
+	push_scope(c);
+	/* captures are fields of the environment */
+	for cap in caps {
+		let sid = declare_local(c, cap.name, cap.ty, cap.ownp, cap.kind == CapVar, YLocal);
+		let field = c.syms[sid].c_name.dup();
+		c.syms[sid].c_name = "tlw_env->${field}";
+		c.syms[sid].is_capture = true;
+		cap.sym = sid;
+		it.cap_names.push(field);
+		it.cap_tys.push(cap.ty);
+		it.cap_own.push(cap.ownp);
+	}
+	match it.k {
+		IFn { params, body, .. } => {
+			for prm in params {
+				prm.sym = declare_local(c, prm.name, prm.ty, prm.ownp, false, YParam);
+			}
+			check_block(c, body);
+			if it.ret_ty == -2 {
+				it.ret_ty = TY_UNIT;
+			}
+			let rt = it.ret_ty;
+			if c.types[rt].kind != KUnit && !is_error(c, rt) && !block_diverges_c(c, body) {
+				c.d.error(body.end_loc, "E0413", "this lambda must return a `${tname(c, rt)}` on every path");
+			}
+		}
+		_ => {}
+	}
+	pop_scope(c);
+	c.scope_floor = saved_floor;
+	c.arg_reads.pop();
+	c.arg_moves.pop();
+	c.cur_fn = saved_fn;
+	c.cnames = saved_names;
+	c.moved = saved_moved;
+	c.loop_depth = saved_depth;
 }
 
 /* result mode when two branch values merge (match arms, ??) */
@@ -1281,8 +1585,22 @@ fn check_ident(c: Compiler, e: Expr, name: str, expect: i64) {
 		return;
 	}
 	if id >= 0 && item_is_fn(item_of(c, id)) {
-		c.d.error(e.loc, "E0209", "functions as values are not implemented in this tallow yet; they arrive in tallow 0.5.0");
-		set(c, e, TY_ERROR, MValue);
+		/* a named function as a value: a closure around a trampoline */
+		let fit = item_of(c, id);
+		if item_fallible(fit) || fit.is_lambda || !(fit.k is IFn) {
+			c.d.error(e.loc, "E0209", "`${name}` cannot be used as a value: only plain Tallow functions that cannot fail are function values in this tallow");
+			set(c, e, TY_ERROR, MValue);
+			return;
+		}
+		var ptys: [i64] = [];
+		var pown: [bool] = [];
+		for prm in item_params(c, fit) {
+			ptys.push(prm.ty);
+			pown.push(prm.ownp);
+		}
+		e.item = id;
+		e.builtin = BFnValue;
+		set(c, e, fn_type(c, ptys, pown, fit.ret_ty, fit.ret_own), MOwned);
 		return;
 	}
 	if starts_upper(name) {
@@ -1294,6 +1612,11 @@ fn check_ident(c: Compiler, e: Expr, name: str, expect: i64) {
 	}
 	if lookup_module(c, c.cur_mod, name) >= 0 {
 		c.d.error(e.loc, "E0301", "`${name}` is a module, not a value");
+		set(c, e, TY_ERROR, MValue);
+		return;
+	}
+	if lookup_outer_local(c, name) >= 0 {
+		c.d.error(e.loc, "E0609", "`${name}` belongs to the function around this lambda; a lambda sees only its parameters and captures: write `\\[${name}](...)`");
 		set(c, e, TY_ERROR, MValue);
 		return;
 	}
@@ -1876,6 +2199,11 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 			}
 		}
 		ETuple { elems } => check_tuple_value(c, e, elems, expect),
+		ELambda { name, caps, holes } => check_lambda(c, e, name, caps, holes, expect),
+		EHole => {
+			c.d.error(e.loc, "E0202", "`_` stands for a missing argument only inside a call: `f(a, _)`");
+			set(c, e, TY_ERROR, MValue);
+		}
 		EEnumShort { name } => {
 			var t = -1;
 			if expect >= 0 {
@@ -3036,6 +3364,27 @@ fn check_return(c: Compiler, s: Stmt, value: ?Expr) {
 		return;
 	}
 	let f = item_of(c, c.cur_fn);
+	if f.ret_ty == -2 {
+		/* a lambda without an expected type: this return decides it */
+		match value {
+			none => {
+				f.ret_ty = TY_UNIT;
+			}
+			some v => {
+				check_expr(c, v, -1, true);
+				if is_error(c, v.ty) || c.types[v.ty].kind == KNever {
+					f.ret_ty = TY_ERROR;
+					return;
+				}
+				f.ret_ty = v.ty;
+				f.ret_own = is_owner_type(c, v.ty) && (v.mode == MOwned || v.mode == MLocalOwn);
+				if v.mode == MLocalOwn {
+					note_move(c, v);
+				}
+			}
+		}
+		return;
+	}
 	let rt = f.ret_ty;
 	match value {
 		none => {
@@ -3254,7 +3603,8 @@ fn compiler_check(c: Compiler) -> bool {
 	for m in 0..c.modules.len() {
 		c.cur_mod = m;
 		for i, it in c.modules[m].items {
-			if it.k is IFn {
+			/* lambdas are checked where they appear */
+			if it.k is IFn && !it.is_lambda {
 				check_fn(c, m * ITEM_SHIFT + i);
 			}
 		}

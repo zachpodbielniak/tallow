@@ -1,20 +1,22 @@
-# Closures, partial application, pipelines (0.5.0)
+# Closures, partial application, pipelines (tallow 0.5; never in `compiler/`)
 
 ```tallow
-let doubled = sizes |> L.map(scale(2.0, _));          /* |> inserts the first arg; _ makes a closure */
-xs |> L.each(\x -> print("${x}"));                     /* no captures: bare static fn */
-button.clicked.connect(\[weak label, greeting, var count = 0](btn) {
-	count += 1;
-	match label.upgrade() { some l => l.set_text("${greeting} ${count}"), none => {} };
-});
+fn apply(f: fn(i64) -> i64, x: i64) -> i64 { return f(x); }
+apply(\x -> x + 1, 41);                    /* param types from fn(i64) -> i64 */
+apply(double, 21);                         /* named fn as a value (trampoline) */
+apply(scale(3, _), 5);                     /* partial application: captures 3 */
+4 |> scale(_, 5);                          /* |> fills the hole */
+fn greeter(g: str) -> own fn(str) -> own str { return \[g](n) -> "${g}, ${n}"; }
+fn counter() -> own fn() -> i64 { return \[var n = 0]() { n += 1; return n; }; }
 ```
 
 | Capture | Effect |
 |---------|--------|
-| `x` | copy: `g_strdup` / `g_object_ref`, released by the generated destroy notify |
-| `move x` | ownership moves into the env |
-| `weak x` | `GWeakRef`; `x.upgrade()` is `?T` |
+| `x`, `x = e` | copy made at creation: scalar value, `g_strdup`, `g_object_ref`, `tlw_closure_ref`; fresh values move in; other pointers need `move` (E0601) |
+| `move x` | ownership moves into the env; later use of `x` is E0604 |
 | `var x = init` | closure-owned mutable state |
-| outer `var` by reference | only for non-escaping callbacks (GIR `scope call`), else E0606 |
+| `weak x` | (later in 0.5, with signals) `GWeakRef` |
 
-Lowering: `TlwLambdaNEnv` struct, `tlw_lambdaN` body, `tlw_lambdaN_env_free(gpointer, GClosure *)` with the exact notify signature (no function-pointer casts), `g_signal_connect_data(...)`. `scope call` envs live on the stack.
+Rules: a lambda sees only params, captures and module names (E0609). Untyped params need an expected `fn(...)` type, an annotation `\(x: i64) -> ..`, or a partial's callee (E0406). Result type = expected, else the first `return`. A closure cannot move a capture out (E0605). Block lambdas cannot annotate the result (`-> T {` is not syntax); they infer it. `! GError` functions are not values yet (E0209). In `::` signatures parenthesize fn types: `(fn(i64) -> i64) -> i64`.
+
+Lowering: `fn(..)` = `TlwClosure *` (refcounted, runtime `tlw-closure.h`); lambda = `static R tlw_lambdaN_(gpointer tlw_env_p, ..)` + `TlwLambdaNEnv` + `tlw_lambdaN__env_free`; call = `((R (*)(gpointer, A))(f)->fn)((f)->env, a)`.

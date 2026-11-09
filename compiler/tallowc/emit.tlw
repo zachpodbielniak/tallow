@@ -39,6 +39,9 @@ struct Em {
 	inline_count: i64,
 	cleanups: own {str: bool},
 	cleanup_defs: own Buf,
+	/* trampolines of functions used as values, defined after the prototypes */
+	trampolines: own {str: bool},
+	late_defs: own Buf,
 }
 
 fn cv(code: own str, owner: bool) -> own CVal {
@@ -116,6 +119,7 @@ fn ctype(em: Em, t: i64, ownp: bool) -> own str {
 		KExtern => "${item_of(c, x.item).c_name} *",
 		KGError => "GError *".dup(),
 		KTuple => "TlwTuple${x.tuple_id}",
+		KFn => "TlwClosure *".dup(),
 		_ => scalar_ctype(x.kind).dup(),
 	};
 }
@@ -141,6 +145,7 @@ fn free_fn(em: Em, t: i64) -> own str {
 		KSum => "${item_of(c, x.item).c_snake}_free",
 		KExtern => item_free_fn(item_of(c, x.item)).dup(),
 		KGError => "g_error_free".dup(),
+		KFn => "tlw_closure_unref".dup(),
 		_ => "".dup(),
 	};
 }
@@ -189,6 +194,7 @@ fn decl_line(em: Em, t: i64, ownp: bool, name: str) -> own str {
 			KStruct => return "g_autoptr(${item_of(c, x.item).c_name}) ${name} = NULL;",
 			KSum => return "g_autoptr(${item_of(c, x.item).c_name}) ${name} = NULL;",
 			KGError => return "g_autoptr(GError) ${name} = NULL;",
+			KFn => return "g_autoptr(TlwClosure) ${name} = NULL;",
 			KExtern => {
 				let it = item_of(c, x.item);
 				let ff = item_free_fn(it);
@@ -521,6 +527,9 @@ fn emit_fallible_call(em: Em, call: Expr) -> own CVal {
 
 fn emit_builtin(em: Em, e: Expr, callee: Expr, args: [Expr]) -> own CVal {
 	let c = em.c;
+	if e.builtin == BCallClosure {
+		return emit_closure_call(em, e, callee, args);
+	}
 	if e.builtin == BPanic {
 		em.pre().push("tlw_panic(${emit_val(em, args[0], WBorrow)});\n");
 		return cv("".dup(), false);
@@ -1361,6 +1370,9 @@ fn emit_raw(em: Em, e: Expr) -> own CVal {
 			return cv(opt_some(em, inner.ty, emit_val(em, inner, WBorrow)), false);
 		}
 		EIdent { name } => {
+			if e.builtin == BFnValue {
+				return emit_fn_value(em, e);
+			}
 			if e.sym >= 0 {
 				return cv(c.syms[e.sym].c_name.dup(), false);
 			}
@@ -1434,6 +1446,8 @@ fn emit_raw(em: Em, e: Expr) -> own CVal {
 		}
 		EInline { binds, raw, raw_loc, .. } => return cv(emit_inline(em, e, binds, raw, raw_loc), false),
 		EEnumShort { .. } => return cv(variant_tag(em, e.vitem, e.vidx), false),
+		ELambda { caps, .. } => return emit_lambda(em, e, caps),
+		EHole => return cv("".dup(), false),
 		ETuple { elems } => {
 			/* a tuple value (a tuple scrutinee is lowered by emit_match) */
 			let x = c.types[e.ty];
@@ -1520,6 +1534,143 @@ fn tuple_val(em: Em, e: Expr, v: CVal, want: Want) -> own str {
 		return "(${t} = ${v.code})";
 	}
 	return v.code.dup();
+}
+
+/* ---- closures ---- */
+
+fn lambda_env_type(f: Item) -> own str {
+	return "${pascal_case(f.c_name)}Env";
+}
+
+/* the env struct of a lambda (types section) */
+fn lambda_env_struct(em: Em, f: Item) -> own str {
+	let et = lambda_env_type(f);
+	var b = buf_new();
+	b.push("/* captures of ${f.c_name} */\ntypedef struct\n{\n");
+	for i, n in f.cap_names {
+		b.push("${cdecl_var(em, f.cap_tys[i], f.cap_own[i], n)};\n");
+	}
+	b.push("} ${et};\n\n");
+	return b.take();
+}
+
+/* the GDestroyNotify of a lambda's env: frees what the captures own */
+fn lambda_env_free(em: Em, f: Item) -> own str {
+	let c = em.c;
+	let et = lambda_env_type(f);
+	var b = buf_new();
+	b.push("static void\n${f.c_name}_env_free(\ngpointer data\n){\n${et} *env = (${et} *)data;\n\n");
+	for i, n in f.cap_names {
+		let t = f.cap_tys[i];
+		if f.cap_own[i] && is_pointer(c, t) {
+			let ff = free_fn(em, t);
+			if ff.len() > 0 {
+				b.push("if (env->${n} != NULL)\n${ff}(env->${n});\n");
+			}
+		}
+	}
+	b.push("g_free(env);\n}\n\n");
+	return b.take();
+}
+
+/*
+ * emit_lambda: a closure value. The env is filled here, where the lambda
+ * is written: copies (g_strdup, g_object_ref, tlw_closure_ref) for
+ * borrowed values, moves for owned ones, plain values for scalars.
+ */
+fn emit_lambda(em: Em, e: Expr, caps: [Cap]) -> own CVal {
+	let c = em.c;
+	let f = item_of(c, e.item);
+	if f.cap_names.len() == 0 {
+		return cv("tlw_closure_new((GCallback)${f.c_name}, NULL, NULL)", false);
+	}
+	let et = lambda_env_type(f);
+	let env = stmt_tmp_raw(em, "${et} *", "NULL", "env");
+	em.pre().push("${env} = g_new0(${et}, 1);\n");
+	for i, cap in caps {
+		if i >= f.cap_names.len() {
+			break;
+		}
+		let field = f.cap_names[i];
+		let t = cap.ty;
+		var v = "".dup();
+		if !is_pointer(c, t) {
+			v = emit_val(em, cap.value, WBorrow);
+		} else if cap.value.mode == MOwned {
+			v = emit_val(em, cap.value, WOwn);
+		} else {
+			let k = c.types[t].kind;
+			let b = emit_val(em, cap.value, WBorrow);
+			if k == KStr {
+				v = "g_strdup(${b})";
+			} else if k == KFn {
+				v = "tlw_closure_ref(${b})";
+			} else {
+				v = "((${ctype(em, t, true)})g_object_ref(${b}))";
+			}
+		}
+		em.pre().push("${env}->${field} = ${v};\n");
+	}
+	return cv("tlw_closure_new((GCallback)${f.c_name}, ${env}, ${f.c_name}_env_free)", false);
+}
+
+/* the C function pointer type of a closure value of type t */
+fn closure_fp_type(em: Em, t: i64) -> own str {
+	let c = em.c;
+	let x = c.types[t];
+	var b = buf_new();
+	b.push("${ctype(em, x.elem, x.elem_own)} (*)(gpointer");
+	for i, p in x.elems {
+		b.push(", ${ctype(em, p, x.elems_own[i])}");
+	}
+	b.push(")");
+	return b.take();
+}
+
+/* calling a closure: cast its GCallback back to the exact type */
+fn emit_closure_call(em: Em, e: Expr, callee: Expr, args: [Expr]) -> own CVal {
+	let c = em.c;
+	let t = callee.ty;
+	let x = c.types[t];
+	let f = emit_once(em, callee);
+	var b = buf_new();
+	b.push("((${closure_fp_type(em, t)})(${f})->fn)((${f})->env");
+	for i, a in args {
+		var aown = false;
+		if i < x.elems_own.len() {
+			aown = x.elems_own[i];
+		}
+		b.push(", ${emit_val(em, a, want_for(aown))}");
+	}
+	b.push(")");
+	return cv(b.take(), false);
+}
+
+/* a named function as a value: a trampoline with the env parameter */
+fn emit_fn_value(em: Em, e: Expr) -> own CVal {
+	let c = em.c;
+	let f = item_of(c, e.item);
+	let tn = "tlw_fnval_${f.c_name}";
+	if !em.trampolines.has(tn) {
+		em.trampolines[tn] = true;
+		var b = buf_new();
+		var call = buf_new();
+		b.push("static ${fn_ret_ctype(em, f)}\n${tn}(\ngpointer env");
+		for i, prm in item_params(c, f) {
+			b.push(",\n${cdecl_var(em, prm.ty, prm.ownp, "a${i}")}");
+			if i > 0 {
+				call.push(", ");
+			}
+			call.push("a${i}");
+		}
+		var ret = "return ";
+		if c.types[f.ret_ty].kind == KUnit {
+			ret = "";
+		}
+		b.push("\n){\n(void)env;\n${ret}${f.c_name}(${call.str()});\n}\n\n");
+		em.late_defs.push(b.str());
+	}
+	return cv("tlw_closure_new((GCallback)${tn}, NULL, NULL)", false);
 }
 
 /* ---- statements ---- */
@@ -1966,15 +2117,28 @@ fn fn_signature(em: Em, f: Item, proto: bool) -> own str {
 	let c = em.c;
 	let params = item_params(c, f);
 	var s = buf_new();
+	if f.is_lambda {
+		s.push("static ");
+	}
 	s.push("${fn_ret_ctype(em, f)}\n${f.c_name}(\n");
 	var n = params.len();
+	if f.is_lambda {
+		/* the environment comes first; the closure call passes it */
+		n += 1;
+		var comma = "";
+		if n > 1 {
+			comma = ",";
+		}
+		s.push("gpointer tlw_env_p${comma}\n");
+		n -= 1;
+	}
 	if item_fallible(f) {
 		n += 1;
 	}
 	if has_out_result(c, f) {
 		n += 1;
 	}
-	if n == 0 {
+	if n == 0 && !f.is_lambda {
 		s.push("void\n");
 	}
 	for i, prm in params {
@@ -2058,8 +2222,21 @@ fn emit_fn(em: Em, id: i64, out: Buf) {
 	em.uses_err = false;
 	em.decls.push(buf_new());
 	var pro = buf_new();
-	out.push(fn_doc(em, f));
+	if f.is_lambda {
+		let path = c.d.sources[f.loc.src].path;
+		out.push("/* lambda at ${path}:${f.loc.line} */\n");
+	} else {
+		out.push(fn_doc(em, f));
+	}
 	out.push(fn_signature(em, f, false));
+	if f.is_lambda {
+		if f.cap_names.len() > 0 {
+			let et = lambda_env_type(f);
+			em.decls().push("${et} *tlw_env = (${et} *)tlw_env_p;\n");
+		} else {
+			pro.push("(void)tlw_env_p;\n");
+		}
+	}
 	/* own parameters move into self-freeing locals */
 	for prm in item_params(c, f) {
 		if prm.sym < 0 {
@@ -2469,7 +2646,8 @@ fn emit_main_wrapper(em: Em, out: Buf) {
  */
 fn emit_program(c: Compiler) -> own str {
 	var em = Em { c = c, fn_id = -1, tmp = 0, pres = [buf_new()], decls = [buf_new()], block_decls = [buf_new()],
-		uses_err = false, inline_fns = buf_new(), inline_count = 0, cleanups = {}, cleanup_defs = buf_new() };
+		uses_err = false, inline_fns = buf_new(), inline_count = 0, cleanups = {}, cleanup_defs = buf_new(),
+		trampolines = {}, late_defs = buf_new() };
 	var enums = buf_new();
 	var types = buf_new();
 	var protos = buf_new();
@@ -2520,15 +2698,29 @@ fn emit_program(c: Compiler) -> own str {
 			}
 		}
 	}
+	var lprotos = buf_new();
+	var lhelpers = buf_new();
 	for md in c.modules {
 		for it in md.items {
-			if it.k is IFn {
+			if it.k is IFn && it.is_lambda {
+				/* lambdas: static, and only once checked (reachable) */
+				if it.lambda_checked {
+					lprotos.push(fn_signature(em, it, true));
+					if it.cap_names.len() > 0 {
+						types.push(lambda_env_struct(em, it));
+						lhelpers.push(lambda_env_free(em, it));
+					}
+				}
+			} else if it.k is IFn {
 				protos.push(fn_signature(em, it, true));
 			}
 		}
 	}
 	for m, md in c.modules {
 		for i, it in md.items {
+			if it.k is IFn && it.is_lambda && !it.lambda_checked {
+				continue;
+			}
 			if it.k is IFn {
 				var one = buf_new();
 				emit_fn(em, m * ITEM_SHIFT + i, one);
@@ -2577,6 +2769,9 @@ fn emit_program(c: Compiler) -> own str {
 	}
 	if helpers.len() > 0 {
 		out.push("/* ---- generated helpers ---- */\n\n${helpers.str()}");
+	}
+	if lprotos.len() > 0 || em.late_defs.len() > 0 {
+		out.push("/* ---- lambdas and function values ---- */\n\n${lprotos.str()}\n${lhelpers.str()}${em.late_defs.str()}");
 	}
 	if fns.len() > 0 {
 		out.push("/* ---- functions ---- */\n\n${fns.str()}");
@@ -2732,7 +2927,8 @@ fn gir_callable(c: Compiler, f: Item) -> bool {
  */
 fn emit_gir(c: Compiler, ns: str, version: str, header: str) -> own str {
 	var em = Em { c = c, fn_id = -1, tmp = 0, pres = [buf_new()], decls = [buf_new()], block_decls = [buf_new()],
-		uses_err = false, inline_fns = buf_new(), inline_count = 0, cleanups = {}, cleanup_defs = buf_new() };
+		uses_err = false, inline_fns = buf_new(), inline_count = 0, cleanups = {}, cleanup_defs = buf_new(),
+		trampolines = {}, late_defs = buf_new() };
 	let md = c.modules[c.root];
 	var pfx = snake_case(md.name ?? ns);
 	match md.prefix {

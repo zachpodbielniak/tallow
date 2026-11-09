@@ -187,6 +187,7 @@ diag_codes() = [
 	"E0606 escaping closure captures a mutable outer variable",
 	"E0607 weak capture of a non-GObject value",
 	"E0608 impure call in a pure function",
+	"E0609 lambda uses a local it did not capture",
 	"E0701 inline block binding is not a simple name",
 	"E0702 unknown inline language",
 	"E0801 invalid main signature",

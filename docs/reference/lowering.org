@@ -113,6 +113,12 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 | =let (s, d) = f();= | =tlw_d0 = f(); s = g_steal_pointer(&tlw_d0.f0); d = tlw_d0.f1;= (the temporary clears what is left) | tuples |
 | =t.0= | =(t).f0= | tuples |
 | =return t;= (owning tuple local) | =return tlw_tuple0_steal(&t);= | leaks/tuples |
+| =fn(A) -> R= (tallow 0.5) | =TlwClosure *= (=g_autoptr(TlwClosure)= when owned) | closures |
+| =\\[tag, var n = 0](x) { .. }= | =static R tlw_lambda0_(gpointer tlw_env_p, A x)= + =TlwLambda0Env { tag; n; }= + =tlw_lambda0__env_free=; the value is =tlw_closure_new((GCallback)tlw_lambda0_, env, tlw_lambda0__env_free)= after filling =env= | closures |
+| =\\x -> e= without captures | =tlw_closure_new((GCallback)tlw_lambda1_, NULL, NULL)= | closures |
+| =f(x)= on a function value | =((R (*)(gpointer, A))(f)->fn)((f)->env, x)= | closures |
+| =add(1, _)= | a lambda capturing =1= that calls =add(tlw_env->tlw_p0, tlw_h0)= | closures |
+| =double= used as a value | =tlw_closure_new((GCallback)tlw_fnval_double, NULL, NULL)= with a generated trampoline | leaks/closures |
 | =fn main(args: [str]) -> int= | =gint tlw_user_main(GPtrArray *args)= + a C =main= building =args= | values |
 
 * Loops

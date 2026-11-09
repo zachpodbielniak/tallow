@@ -87,4 +87,4 @@ g-ir-compiler Shapes-1.0.gir -o Shapes-1.0.typelib
 | =-> i64 ! GError= | =throws="1"= |
 | =?T= | =nullable="1"= |
 
-The test suite renders [[file:../../tests/corpus/gir/lib_shapes.tlw][lib_shapes.tlw]] with both flags, validates the =.gir= with =g-ir-compiler=, and compiles and runs a hand-written C consumer against the header. Sum types with payloads and maps are emitted as opaque records. Functions with tuple parameters or results are left out of the GIR (a struct passed by value is not introspectable); they stay in the header.
+The test suite renders [[file:../../tests/corpus/gir/lib_shapes.tlw][lib_shapes.tlw]] with both flags, validates the =.gir= with =g-ir-compiler=, and compiles and runs a hand-written C consumer against the header. Sum types with payloads and maps are emitted as opaque records. Functions with tuple or function-typed (=fn(...)=) parameters or results are left out of the GIR (a struct passed by value and a =TlwClosure= are not introspectable callbacks); they stay in the header.

@@ -20,7 +20,7 @@ import tallowc.gir;
 type TKind =
 	| KError | KUnit | KNever | KBool
 	| KI8 | KI16 | KI32 | KI64 | KU8 | KU16 | KU32 | KU64 | KInt
-	| KF32 | KF64 | KStr | KArray | KMap | KStruct | KSum | KEnum | KExtern | KGError | KTuple;
+	| KF32 | KF64 | KStr | KArray | KMap | KStruct | KSum | KEnum | KExtern | KGError | KTuple | KFn;
 
 struct Type {
 	kind: TKind,
@@ -48,6 +48,8 @@ struct Sym {
 	used: bool,
 	is_binding: bool,
 	is_loop: bool,
+	/* a lambda capture: an env field, never moved out */
+	is_capture: bool,
 }
 
 /* prebuilt type ids */
@@ -114,6 +116,8 @@ struct Compiler {
 	arg_moves: own [{i64: i64}],
 	/* one representative type id per distinct tuple type */
 	tuples: own [i64],
+	/* locals below this scope belong to the function around a lambda */
+	scope_floor: i64,
 }
 
 fn compiler_new() -> own Compiler {
@@ -122,7 +126,7 @@ fn compiler_new() -> own Compiler {
 		opt_enums = [], types = [], syms = [], empty_params = [], empty_fields = [], empty_variants = [], empty_inits = [],
 		cur_mod = 0, cur_fn = -1, scopes = [], loop_depth = 0, cnames = {}, line_directives = true,
 		out_name = "<stdout>", header_text = "", chunks = {}, moved = {}, move_locs = [], loop_brk = [], loop_cont = [],
-		loop_first_sym = [], arg_reads = [], arg_moves = [], tuples = [] };
+		loop_first_sym = [], arg_reads = [], arg_moves = [], tuples = [], scope_floor = 0 };
 	/* the prebuilt types, in TY_* order */
 	mk_type(c, KError);
 	mk_type(c, KUnit);
@@ -179,7 +183,7 @@ fn is_float(c: Compiler, t: i64) -> bool {
 fn is_pointer(c: Compiler, t: i64) -> bool {
 	return match c.types[t].kind {
 		KStr => true, KArray => true, KMap => true, KStruct => true, KSum => true, KExtern => true,
-		KGError => true, _ => false,
+		KGError => true, KFn => true, _ => false,
 	};
 }
 
@@ -212,6 +216,7 @@ fn ty_equal(c: Compiler, a: i64, b: i64) -> bool {
 		KEnum => x.item == y.item,
 		KExtern => x.item == y.item,
 		KTuple => tuple_equal(c, x, y),
+		KFn => tuple_equal(c, x, y) && x.elem_own == y.elem_own && ty_equal(c, x.elem, y.elem),
 		_ => true,
 	};
 }
@@ -318,6 +323,26 @@ fn tname(c: Compiler, t: i64) -> own str {
 		KSum => s.push(item_of(c, x.item).name),
 		KEnum => s.push(item_of(c, x.item).name),
 		KExtern => s.push(item_of(c, x.item).name),
+		KFn => {
+			s.push("fn(");
+			for i, e in x.elems {
+				if i > 0 {
+					s.push(", ");
+				}
+				if x.elems_own[i] && is_pointer(c, e) {
+					s.push("own ");
+				}
+				s.push(tname(c, e));
+			}
+			s.push(")");
+			if x.elem >= 0 && c.types[x.elem].kind != KUnit {
+				var o = "";
+				if x.elem_own && is_pointer(c, x.elem) {
+					o = "own ";
+				}
+				s.push(" -> ${o}${tname(c, x.elem)}");
+			}
+		}
 		KTuple => {
 			s.push("(");
 			for i, e in x.elems {
@@ -453,7 +478,8 @@ fn alloc_cname(c: Compiler, name: str) -> own str {
 fn declare_local(c: Compiler, name: str, ty: i64, ownp: bool, mutable: bool, kind: SymKind) -> i64 {
 	let cname = alloc_cname(c, name);
 	c.syms.push(Sym { kind = kind, name = name.dup(), ty = ty, ownp = ownp && is_owner_type(c, ty), mutable = mutable,
-		c_name = cname, item = -1, used = false, is_binding = false, is_loop = false });
+		c_name = cname, item = -1, used = false, is_binding = false, is_loop = false,
+		is_capture = false });
 	let id = c.syms.len() - 1;
 	if name != "_" {
 		c.scopes.last()[name] = id;
@@ -463,6 +489,19 @@ fn declare_local(c: Compiler, name: str, ty: i64, ownp: bool, mutable: bool, kin
 
 fn lookup_local(c: Compiler, name: str) -> i64 {
 	var i = c.scopes.len() - 1;
+	while i >= c.scope_floor {
+		match c.scopes[i][name] {
+			some id => return id,
+			none => {}
+		}
+		i -= 1;
+	}
+	return -1;
+}
+
+/* a local of an enclosing function, hidden by a lambda's scope floor */
+fn lookup_outer_local(c: Compiler, name: str) -> i64 {
+	var i = c.scope_floor - 1;
 	while i >= 0 {
 		match c.scopes[i][name] {
 			some id => return id,
@@ -477,7 +516,8 @@ fn lookup_local(c: Compiler, name: str) -> i64 {
 fn item_symbol(c: Compiler, item: i64) -> i64 {
 	let it = item_of(c, item);
 	c.syms.push(Sym { kind = YItem, name = it.name.dup(), ty = it.ty, ownp = false, mutable = false,
-		c_name = it.c_name.dup(), item = item, used = true, is_binding = false, is_loop = false });
+		c_name = it.c_name.dup(), item = item, used = true, is_binding = false, is_loop = false,
+		is_capture = false });
 	return c.syms.len() - 1;
 }
 

@@ -35,6 +35,9 @@ struct Parser {
 	got_value: bool,
 	/* inside a guard: a top-level `|` starts the next guard, not a bitwise or */
 	no_pipe: bool,
+	/* the hidden functions of lambdas, appended to the module at the end */
+	lambdas: own [Item],
+	lambda_count: i64,
 }
 
 /* ---- token helpers ---- */
@@ -327,20 +330,176 @@ fn parser_string(p: Parser, t: Token) -> own Expr {
 	return mk_expr(EStr { parts = parts }, loc_copy(t.loc));
 }
 
+/* append every item of `from` to `into`, in order, leaving `from` empty */
+fn move_items(from: [Item], into: [Item]) {
+	var rev: [Item] = [];
+	while from.len() > 0 {
+		rev.push(from.pop());
+	}
+	while rev.len() > 0 {
+		into.push(rev.pop());
+	}
+}
+
 /* parse an interpolated expression by re-lexing its byte range */
 fn parse_sub_expr(p: Parser, start: i64, end: i64, l: Loc) -> own Expr {
 	var sub = Parser { d = p.d, kw = p.kw, src = p.src,
 		toks = lex_range(p.d, p.kw, l.src, start, end, l.line, l.col), pos = 0, no_struct = false,
-		err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false, no_pipe = false };
+		err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false, no_pipe = false, lambdas = [],
+		lambda_count = 0 };
 	if sub.toks.len() == 1 {
 		p.d.error(l, "E0108", "empty interpolation `\${}`");
 		return mk_expr(EBool { value = false }, loc_copy(l));
 	}
+	sub.lambda_count = p.lambda_count;
 	let e = parse_expr(sub);
 	if !sub.at(TEof) {
 		p.d.error(sub.tok().loc, "E0108", "unexpected ${describe(sub.tok())} in interpolation");
 	}
+	/* lambdas written inside `${...}` belong to the enclosing module */
+	p.lambda_count = sub.lambda_count;
+	move_items(sub.lambdas, p.lambdas);
 	return e;
+}
+
+/* ---- lambdas ---- */
+
+/* register a lambda's hidden function and return its name */
+fn new_lambda(p: Parser, l: Loc, params: own [Param], body: own Block) -> own str {
+	let name = "tlw_lambda${p.lambda_count}";
+	p.lambda_count += 1;
+	var it = mk_item(IFn { params = params, ret = none, fallible = false, body = body, from_sig = false }, loc_copy(l), name);
+	it.is_lambda = true;
+	p.lambdas.push(it);
+	return name;
+}
+
+/* a parameter whose type comes from the expected function type */
+fn infer_param(name: str, l: Loc) -> own Param {
+	return Param { name = name.dup(), texpr = te_new(TEUnit, loc_copy(l)), loc = loc_copy(l), ty = -1, ownp = false,
+		sym = -1 };
+}
+
+/*
+ * parse_lambda: `\x -> e`, `\(a, b: str) -> e`, `\[caps](x) { block }`.
+ * Captures: `x` and `x = e` copy a value in, `move x` moves an owning
+ * local in, `var x = e` is state owned by the closure, `weak x` holds a
+ * GWeakRef to a GObject.
+ */
+fn parse_lambda(p: Parser) -> own Expr {
+	let l = p.here();
+	p.advance();
+	var caps: [Cap] = [];
+	if p.accept(LBracket) {
+		while !p.at(RBracket) && !p.at(TEof) {
+			let cl = p.here();
+			if p.accept(KwMove) {
+				let n = p.expect_ident("a captured name");
+				let v = mk_expr(EMove { operand = mk_expr(EIdent { name = n.dup() }, loc_copy(cl)) }, loc_copy(cl));
+				caps.push(Cap { name = n, kind = CapMove, value = v, loc = cl, sym = -1, ty = -1, ownp = false });
+			} else if p.accept(KwVar) {
+				let n = p.expect_ident("a state name");
+				p.expect(Assign, "after `var name` in a capture (state needs an initial value)");
+				let v = parse_expr(p);
+				caps.push(Cap { name = n, kind = CapVar, value = v, loc = cl, sym = -1, ty = -1, ownp = false });
+			} else if p.at_ident("weak") && p.tok_at(1).kind == TIdent {
+				p.advance();
+				let n = p.expect_ident("a captured name");
+				let v = mk_expr(EIdent { name = n.dup() }, loc_copy(cl));
+				caps.push(Cap { name = n, kind = CapWeak, value = v, loc = cl, sym = -1, ty = -1, ownp = false });
+			} else {
+				let n = p.expect_ident("a captured name");
+				if n.len() == 0 {
+					break;
+				}
+				var v = mk_expr(EIdent { name = n.dup() }, loc_copy(cl));
+				if p.accept(Assign) {
+					v = parse_expr(p);
+				}
+				caps.push(Cap { name = n, kind = CapCopy, value = v, loc = cl, sym = -1, ty = -1, ownp = false });
+			}
+			if !p.accept(Comma) {
+				break;
+			}
+		}
+		p.expect(RBracket, "to close the capture list");
+	}
+	var params: [Param] = [];
+	if p.accept(LParen) {
+		while !p.at(RParen) && !p.at(TEof) {
+			let pl = p.here();
+			let n = p.expect_ident("a parameter name");
+			var prm = infer_param(n, pl);
+			if p.accept(Colon) {
+				prm.texpr = parse_type(p);
+			}
+			params.push(prm);
+			if !p.accept(Comma) {
+				break;
+			}
+		}
+		p.expect(RParen, "to close the lambda parameters");
+	} else if p.at(TIdent) {
+		let pt = p.advance();
+		params.push(infer_param(pt.text, pt.loc));
+	} else {
+		p.d.error(p.tok().loc, "E0201", "expected lambda parameters: `\\x -> ...` or `\\(a, b) -> ...`");
+	}
+	let saved = p.no_struct;
+	let saved_pipe = p.no_pipe;
+	p.no_struct = false;
+	p.no_pipe = false;
+	var body = Block { stmts = [], loc = loc_copy(l), end_loc = loc_copy(l) };
+	if p.accept(Arrow) {
+		let v = parse_expr(p);
+		let vl = loc_copy(v.loc);
+		var stmts: [Stmt] = [mk_stmt(SReturn { value = some v }, vl)];
+		body = Block { stmts = stmts, loc = loc_copy(l), end_loc = loc_copy(l) };
+	} else if p.at(LBrace) {
+		body = parse_block(p);
+	} else {
+		p.d.error(p.tok().loc, "E0201", "expected `->` or `{` to start the lambda body");
+	}
+	p.no_struct = saved;
+	p.no_pipe = saved_pipe;
+	let name = new_lambda(p, l, params, body);
+	return mk_expr(ELambda { name = name, caps = caps, holes = [] }, l);
+}
+
+/*
+ * parse_partial: `f(a, _, b)` is a lambda of one parameter per hole that
+ * calls f; the other arguments are evaluated once, here, and captured.
+ */
+fn parse_partial(p: Parser, callee: own Expr, args: own [Expr], l: Loc) -> own Expr {
+	var rev: [Expr] = [];
+	while args.len() > 0 {
+		rev.push(args.pop());
+	}
+	var caps: [Cap] = [];
+	var holes: [i64] = [];
+	var params: [Param] = [];
+	var call_args: [Expr] = [];
+	var i = 0;
+	while rev.len() > 0 {
+		let a = rev.pop();
+		let al = loc_copy(a.loc);
+		if a.k is EHole {
+			let hn = "tlw_h${holes.len()}";
+			holes.push(i);
+			params.push(infer_param(hn, al));
+			call_args.push(mk_expr(EIdent { name = hn }, loc_copy(al)));
+		} else {
+			let pn = "tlw_p${i}";
+			caps.push(Cap { name = pn.dup(), kind = CapCopy, value = a, loc = loc_copy(al), sym = -1, ty = -1, ownp = false });
+			call_args.push(mk_expr(EIdent { name = pn }, loc_copy(al)));
+		}
+		i += 1;
+	}
+	let call = mk_expr(ECall { callee = callee, args = call_args }, loc_copy(l));
+	var stmts: [Stmt] = [mk_stmt(SReturn { value = some call }, loc_copy(l))];
+	let body = Block { stmts = stmts, loc = loc_copy(l), end_loc = loc_copy(l) };
+	let name = new_lambda(p, l, params, body);
+	return mk_expr(ELambda { name = name, caps = caps, holes = holes }, loc_copy(l));
 }
 
 /* ---- types ---- */
@@ -450,8 +609,20 @@ fn parse_type(p: Parser) -> own TypeExpr {
 		te = te_new(TENamed, loc_copy(start));
 		te.name = parser_path(p);
 	} else if p.at(KwFn) {
-		p.subset_error(start, "a function type", "0.5.0");
+		/* `fn(A, B) -> R`: a closure type */
 		p.advance();
+		te = te_new(TEFn, loc_copy(start));
+		p.expect(LParen, "after `fn` in a function type");
+		while !p.at(RParen) && !p.at(TEof) {
+			te.elems.push(parse_type(p));
+			if !p.accept(Comma) {
+				break;
+			}
+		}
+		p.expect(RParen, "to close the parameter types");
+		if p.accept(Arrow) {
+			te.elem = some parse_type(p);
+		}
 	} else {
 		let t = p.tok();
 		p.d.error(t.loc, "E0203", "expected a type, found ${describe(t)}");
@@ -802,17 +973,11 @@ fn parse_primary(p: Parser) -> own Expr {
 			return mk_expr(EIdent { name = t.text.dup() }, l);
 		}
 		Underscore => {
+			/* a hole: `f(a, _)` is a partial application */
 			p.advance();
-			p.subset_error(l, "partial application with `_`", "0.5.0");
-			p.skip_expr_tail();
-			return placeholder(l);
+			return mk_expr(EHole, l);
 		}
-		Backslash => {
-			p.advance();
-			p.subset_error(l, "a lambda", "0.5.0");
-			p.skip_expr_tail();
-			return placeholder(l);
-		}
+		Backslash => return parse_lambda(p),
 		DollarParen => {
 			p.advance();
 			p.subset_error(l, "command substitution `$(...)`", "0.8.0");
@@ -857,7 +1022,17 @@ fn parse_postfix(p: Parser) -> own Expr {
 			p.advance();
 			let el = loc_copy(e.loc);
 			let args = parse_args(p);
-			e = mk_expr(ECall { callee = e, args = args }, el);
+			var holes = false;
+			for a in args {
+				if a.k is EHole {
+					holes = true;
+				}
+			}
+			if holes {
+				e = parse_partial(p, e, args, el);
+			} else {
+				e = mk_expr(ECall { callee = e, args = args }, el);
+			}
 		} else if t.kind == Dot {
 			p.advance();
 			let nt = p.tok();
@@ -1016,6 +1191,10 @@ fn parse_pipeline(p: Parser) -> own Expr {
 				lhs = mk_expr(ECall { callee = rhs, args = [lhs] }, l);
 			}
 			EField { .. } => {
+				lhs = mk_expr(ECall { callee = rhs, args = [lhs] }, l);
+			}
+			ELambda { .. } => {
+				/* `x |> f(_, a)`: call the partial application with x */
 				lhs = mk_expr(ECall { callee = rhs, args = [lhs] }, l);
 			}
 			_ => {
@@ -2005,7 +2184,8 @@ fn parse_const(p: Parser) -> own Item {
 fn parse_module(d: Diag, kw: {str: TokKind}, src: i64) -> own Module {
 	let n = d.sources[src].bytes.len();
 	var p = Parser { d = d, kw = kw, src = src, toks = lex_range(d, kw, src, 0, n, 1, 1), pos = 0,
-		no_struct = false, err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false, no_pipe = false };
+		no_struct = false, err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false, no_pipe = false, lambdas = [],
+		lambda_count = 0 };
 	var m = Module { name = none, prefix = none, type_prefix = "", src = src, imports = [], items = [],
 		names = {}, loc = p.here(), is_prelude = false, is_gir = false, c_includes = [], packages = [] };
 	if p.at(KwModule) {
@@ -2141,6 +2321,7 @@ fn parse_module(d: Diag, kw: {str: TokKind}, src: i64) -> own Module {
 			p.advance();
 		}
 	}
+	move_items(p.lambdas, m.items);
 	/* every :: signature needs a definition */
 	for name in p.sig_order {
 		match p.sigs[name] {
