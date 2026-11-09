@@ -117,6 +117,13 @@ test_str_split_join(
 	g_autoptr(GPtrArray) lines2 = tlw_str_lines("");
 	g_autofree gchar *joined = NULL;
 
+	/* regression: slicing an empty byte array gives "", not NULL */
+	{
+		g_autoptr(GArray) empty = tlw_str_bytes("");
+		g_autofree gchar *es = tlw_bytes_slice(empty, 0, 0);
+
+		g_assert_cmpstr(es, ==, "");
+	}
 	g_assert_cmpuint(parts->len, ==, 4);
 	g_assert_cmpstr(g_ptr_array_index(parts, 2), ==, "");
 	g_assert_cmpuint(bytes->len, ==, 3);

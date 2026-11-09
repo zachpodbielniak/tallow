@@ -1,0 +1,8 @@
+/* @needs tallow: `.name` needs an expected enum type that has the member */
+type Color = Red | Green;
+
+fn main() {
+	let c: Color = .blue;
+	let d = .red;
+	print("${c == Red} ${d == Red}");
+}

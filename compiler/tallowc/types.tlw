@@ -15,6 +15,7 @@ import tallowc.diag;
 import tallowc.lexer;
 import tallowc.ast;
 import tallowc.parser;
+import tallowc.gir;
 
 type TKind =
 	| KError | KUnit | KNever | KBool
@@ -85,6 +86,9 @@ struct Compiler {
 	cnames: own {str: bool},
 	line_directives: bool,
 	out_name: own str,
+	/* outputs beside the C: the header (-H) and per-item C (explain) */
+	header_text: own str,
+	chunks: own {i64: str},
 }
 
 fn compiler_new() -> own Compiler {
@@ -92,7 +96,7 @@ fn compiler_new() -> own Compiler {
 		root = -1, prelude = -1, main_item = -1, c_globals = {}, reserved = reserved_names(),
 		opt_enums = [], types = [], syms = [], empty_params = [], empty_fields = [], empty_variants = [], empty_inits = [],
 		cur_mod = 0, cur_fn = -1, scopes = [], loop_depth = 0, cnames = {}, line_directives = true,
-		out_name = "<stdout>" };
+		out_name = "<stdout>", header_text = "", chunks = {} };
 	/* the prebuilt types, in TY_* order */
 	mk_type(c, KError);
 	mk_type(c, KUnit);
@@ -566,7 +570,13 @@ fn compiler_load(c: Compiler, path: str, use_prelude: bool) -> bool {
 		while j < c.modules[i].imports.len() {
 			let imp_path = c.modules[i].imports[j].path.dup();
 			let il = loc_copy(c.modules[i].imports[j].loc);
-			let m = import_module(c, imp_path, il);
+			var m = -1;
+			if c.modules[i].imports[j].gir {
+				let version = c.modules[i].imports[j].version.dup();
+				m = gir_load(c, imp_path, version, il);
+			} else {
+				m = import_module(c, imp_path, il);
+			}
 			c.modules[i].imports[j].mod_id = m;
 			j += 1;
 		}

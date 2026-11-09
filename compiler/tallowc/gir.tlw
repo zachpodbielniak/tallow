@@ -1,0 +1,511 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallowc.gir - GIR repositories as Tallow modules.
+ *
+ * `import Gtk from gir "Gtk-4.0";` reads Gtk-4.0.gir (and, transitively,
+ * every repository it includes) at compile time and turns its namespace
+ * into a module the rest of the compiler treats like any other:
+ *
+ *   class / interface / record   -> extern type (C type, free function,
+ *                                   parent class and interfaces)
+ *   method / constructor /       -> extern fn `type_name(self, ...)`, so
+ *   static function                 `obj.method()` resolves by the usual
+ *                                   method rule and `Ns.Type.fn()` works
+ *   namespace function           -> extern fn
+ *   enumeration / bitfield       -> enum sum whose variants carry their C
+ *                                   identifiers
+ *
+ * Transfer annotations become ownership (`full` = own, `none` = borrow;
+ * floating results are borrowed and sunk by their container), `nullable`
+ * becomes ?T, `throws` becomes ! GError. Functions whose signature cannot
+ * be expressed yet (out parameters, callbacks, varargs, untyped pointers,
+ * arrays) are left out; docs/reference/gir.org lists the rules.
+ */
+module tallowc.gir prefix "tc_gir";
+
+import tallowc.util;
+import tallowc.diag;
+import tallowc.ast;
+import tallowc.types;
+import tallowc.xml;
+
+/* directories searched for .gir files */
+fn gir_dirs() -> own [str] {
+	var dirs: [str] = [];
+	match getenv("TALLOW_GIR_PATH") {
+		some p => {
+			for d in p.split(":") {
+				if d.len() > 0 {
+					dirs.push(d.dup());
+				}
+			}
+		}
+		none => {}
+	}
+	match getenv("XDG_DATA_DIRS") {
+		some p => {
+			for d in p.split(":") {
+				if d.len() > 0 {
+					dirs.push("${d}/gir-1.0");
+				}
+			}
+		}
+		none => {}
+	}
+	dirs.push("/usr/local/share/gir-1.0");
+	dirs.push("/usr/share/gir-1.0");
+	return dirs;
+}
+
+/* the path of Ns-Version.gir; with no version the highest present wins */
+fn find_gir(ns: str, version: str) -> own ?str {
+	for d in gir_dirs() {
+		if version.len() > 0 {
+			let p = "${d}/${ns}-${version}.gir";
+			if file_exists(p) {
+				return some p.dup();
+			}
+			continue;
+		}
+		match run_listing(d, ns) {
+			some p => return some p.dup(),
+			none => {}
+		}
+	}
+	return none;
+}
+
+/* the highest-sorting Ns-*.gir in a directory */
+fn run_listing(dir: str, ns: str) -> own ?str = inline c (dir, ns) -> own ?str {
+	GDir *d;
+	const gchar *e;
+	gchar *best = NULL;
+	gchar *prefix;
+
+	d = g_dir_open(dir, 0, NULL);
+	if (d == NULL)
+		return NULL;
+	prefix = g_strdup_printf("%s-", ns);
+	while ((e = g_dir_read_name(d)) != NULL) {
+		if (g_str_has_prefix(e, prefix) && g_str_has_suffix(e, ".gir") &&
+		    (best == NULL || g_strcmp0(e, best) > 0)) {
+			g_free(best);
+			best = g_strdup(e);
+		}
+	}
+	g_dir_close(d);
+	g_free(prefix);
+	if (best == NULL)
+		return NULL;
+	{
+		gchar *full = g_build_filename(dir, best, NULL);
+		g_free(best);
+		return full;
+	}
+}
+
+/* map a GIR type name to a Tallow type name ("" when unsupported) */
+fn map_type_name(name: str) -> own str {
+	let prim = match name {
+		"utf8" => "str", "filename" => "str", "gboolean" => "bool", "gint" => "int", "guint" => "u32",
+		"gint8" => "i8", "guint8" => "u8", "gint16" => "i16", "guint16" => "u16", "gint32" => "i32",
+		"guint32" => "u32", "gint64" => "i64", "guint64" => "u64", "glong" => "i64", "gulong" => "u64",
+		"gsize" => "u64", "gssize" => "i64", "gfloat" => "f32", "gdouble" => "f64", "gchar" => "i8",
+		"guchar" => "u8", "GType" => "u64", "gunichar" => "u32", "GLib.Error" => "GError",
+		"none" => "()",
+		_ => "",
+	};
+	return prim.dup();
+}
+
+/* GIR conversion state for one namespace */
+struct GirConv {
+	ns: own str,
+	local_types: own {str: bool},
+	names: own {str: bool},
+	items: borrow [Item],
+	src: i64,
+}
+
+/* qualify and check a type reference; "" when it cannot be used */
+fn conv_type_name(c: Compiler, g: GirConv, name: str) -> own str {
+	let prim = map_type_name(name);
+	if prim.len() > 0 {
+		return prim;
+	}
+	if name.contains(".") {
+		/* another namespace: it must be loaded and define the type */
+		let dot = name.find(".") ?? 0;
+		let ns = name[0..dot];
+		let tn = name[dot + 1..];
+		let m = c.by_name[ns] ?? -1;
+		if m < 0 || !c.modules[m].names.has(tn) {
+			return "".dup();
+		}
+		return name.dup();
+	}
+	if g.local_types.has(name) {
+		return name.dup();
+	}
+	return "".dup();
+}
+
+fn first_kid(n: XNode, name: str) -> ?XNode {
+	for k in n.kids {
+		if k.name == name {
+			return some k;
+		}
+	}
+	return none;
+}
+
+/*
+ * a TypeExpr for a <parameter> / <return-value> node, or none when the
+ * value cannot be expressed (arrays, callbacks, varargs, gpointer)
+ */
+fn conv_value_type(c: Compiler, g: GirConv, v: XNode, is_return: bool) -> own ?TypeExpr {
+	var tn = "".dup();
+	var found = false;
+	for k in v.kids {
+		if k.name == "type" {
+			tn = conv_type_name(c, g, xattr(k, "name"));
+			found = true;
+		} else if k.name == "array" || k.name == "varargs" || k.name == "callback" {
+			return none;
+		}
+	}
+	if !found || tn.len() == 0 {
+		return none;
+	}
+	let l = loc_new(g.src, 1, 1, 0);
+	if tn == "()" {
+		return some TypeExpr { kind = TEUnit, loc = l, q = QDefault, nullable = false, name = "", elem = none, key = none };
+	}
+	var q = QBorrow;
+	let transfer = xattr(v, "transfer-ownership");
+	if transfer == "full" || (transfer == "container" && is_return) {
+		q = QOwn;
+	}
+	let nullable = xattr(v, "nullable") == "1" || xattr(v, "allow-none") == "1";
+	return some TypeExpr { kind = TENamed, loc = l, q = q, nullable = nullable, name = tn, elem = none, key = none };
+}
+
+fn conv_add_item(g: GirConv, it: own Item) {
+	g.names[it.name] = true;
+	if it.k is IExternType || it.k is ISum {
+		g.local_types[it.name] = true;
+	}
+	g.items.push(it);
+}
+
+/*
+ * convert a <function>/<method>/<constructor> into an extern fn named
+ * `name`; `self_type` (non-empty for methods) becomes the first parameter
+ */
+fn conv_callable(c: Compiler, g: GirConv, f: XNode, name: str, self_type: str) {
+	conv_callable_as(c, g, f, name, self_type, "");
+}
+
+/* with `ctor_type`, the result is retyped to that class (constructors) */
+fn conv_callable_as(c: Compiler, g: GirConv, f: XNode, name: str, self_type: str, ctor_type: str) {
+	if g.names.has(name) || xattr(f, "introspectable") == "0" || xattr(f, "shadowed-by").len() > 0 {
+		return;
+	}
+	let cname = xattr(f, "c:identifier");
+	if cname.len() == 0 {
+		return;
+	}
+	var params: [Param] = [];
+	var ret: ?TypeExpr = none;
+	var ret_ok = true;
+	var ret_bool = false;
+	match first_kid(f, "return-value") {
+		some rv => {
+			match conv_value_type(c, g, rv, true) {
+				some te => {
+					ret_bool = te.name == "bool";
+					if te.kind != TEUnit {
+						var r = te_clone(te);
+						if ctor_type.len() > 0 && r.name != ctor_type {
+							r.name = ctor_type.dup();
+						}
+						ret = some r;
+					}
+				}
+				none => {
+					ret_ok = false;
+				}
+			}
+		}
+		none => {}
+	}
+	if !ret_ok {
+		return;
+	}
+	let throws = xattr(f, "throws") == "1";
+	match first_kid(f, "parameters") {
+		some ps => {
+			for p in ps.kids {
+				if p.name == "instance-parameter" {
+					if self_type.len() == 0 {
+						return;
+					}
+					params.push(Param { name = "self".dup(), texpr = TypeExpr { kind = TENamed, loc = loc_new(g.src, 1, 1, 0),
+						q = QBorrow, nullable = false, name = self_type.dup(), elem = none, key = none },
+						loc = loc_new(g.src, 1, 1, 0), ty = -1, ownp = false, sym = -1 });
+					continue;
+				}
+				if p.name != "parameter" {
+					continue;
+				}
+				let dir = xattr(p, "direction");
+				if (dir.len() > 0 && dir != "in") || xattr(p, "closure").len() > 0 || xattr(p, "scope").len() > 0 {
+					return;
+				}
+				match conv_value_type(c, g, p, false) {
+					some te => {
+						if te.kind == TEUnit {
+							return;
+						}
+						var pname = xattr(p, "name").dup();
+						if pname.len() == 0 || pname == "..." {
+							return;
+						}
+						params.push(Param { name = pname, texpr = te_clone(te), loc = loc_new(g.src, 1, 1, 0), ty = -1,
+							ownp = false, sym = -1 });
+					}
+					none => return,
+				}
+			}
+		}
+		none => {}
+	}
+	/* a throwing function's result must fit GLib's conventions: a pointer,
+	 * or a gboolean meaning success (then it is a `! GError` unit) */
+	if throws && ret_bool {
+		ret = none;
+	} else if throws {
+		match ret {
+			some r => {
+				if map_type_name(r.name).len() > 0 && r.name != "str" {
+					return;
+				}
+			}
+			none => {}
+		}
+	}
+	var it = mk_item(IExternFn { params = params, ret = ret, fallible = throws, cname = cname.dup() },
+		loc_new(g.src, 1, 1, 0), name);
+	it.gir_ctor = ctor_type.len() > 0;
+	conv_add_item(g, it);
+}
+
+fn te_clone(t: TypeExpr) -> own TypeExpr {
+	return TypeExpr { kind = t.kind, loc = loc_copy(t.loc), q = t.q, nullable = t.nullable, name = t.name.dup(),
+		elem = none, key = none };
+}
+
+/* the function freeing a value of a record / boxed type ("" if none) */
+fn record_free(n: XNode) -> own str {
+	let unref = xattr(n, "glib:unref-function");
+	if unref.len() > 0 {
+		return unref.dup();
+	}
+	for k in n.kids {
+		if k.name == "method" && (xattr(k, "name") == "free" || xattr(k, "name") == "unref") {
+			return xattr(k, "c:identifier").dup();
+		}
+	}
+	return "".dup();
+}
+
+fn conv_type(c: Compiler, g: GirConv, n: XNode) {
+	let name = xattr(n, "name");
+	let ctype = xattr(n, "c:type");
+	if name.len() == 0 || ctype.len() == 0 || g.names.has(name) {
+		return;
+	}
+	var free_fn: ?str = none;
+	var is_object = n.name == "class" || n.name == "interface";
+	if is_object {
+		let fundamental_unref = xattr(n, "glib:unref-function");
+		if fundamental_unref.len() > 0 {
+			free_fn = some fundamental_unref.dup();
+		} else {
+			free_fn = some "g_object_unref".dup();
+		}
+	} else {
+		let f = record_free(n);
+		if f.len() > 0 {
+			free_fn = some f.dup();
+		}
+	}
+	var it = mk_item(IExternType { cname = ctype.dup(), free_fn = free_fn }, loc_new(g.src, 1, 1, 0), name);
+	if n.name == "class" {
+		let parent = xattr(n, "parent");
+		if parent.len() > 0 {
+			if parent.contains(".") {
+				it.gir_parent = parent.dup();
+			} else {
+				it.gir_parent = "${g.ns}.${parent}";
+			}
+		}
+		for k in n.kids {
+			if k.name == "implements" {
+				let iname = xattr(k, "name");
+				if iname.contains(".") {
+					it.gir_ifaces.push(iname.dup());
+				} else {
+					it.gir_ifaces.push("${g.ns}.${iname}");
+				}
+			}
+		}
+	}
+	conv_add_item(g, it);
+}
+
+fn conv_type_members(c: Compiler, g: GirConv, n: XNode) {
+	let name = xattr(n, "name");
+	let prefix = snake_case(name);
+	for k in n.kids {
+		let kn = xattr(k, "name");
+		if k.name == "method" {
+			conv_callable(c, g, k, "${prefix}_${kn}", name);
+		} else if k.name == "constructor" {
+			if n.name == "class" {
+				conv_callable_as(c, g, k, "${prefix}_${kn}", "", name);
+			} else {
+				conv_callable(c, g, k, "${prefix}_${kn}", "");
+			}
+		} else if k.name == "function" {
+			conv_callable(c, g, k, "${prefix}_${kn}", "");
+		}
+	}
+}
+
+fn conv_enum(g: GirConv, n: XNode) {
+	let name = xattr(n, "name");
+	let ctype = xattr(n, "c:type");
+	if name.len() == 0 || ctype.len() == 0 || g.names.has(name) {
+		return;
+	}
+	var variants: [Variant] = [];
+	var seen: {str: bool} = {};
+	for k in n.kids {
+		if k.name != "member" {
+			continue;
+		}
+		let vn = pascal_case(xattr(k, "name"));
+		if vn.len() == 0 || seen.has(vn) {
+			continue;
+		}
+		seen[vn] = true;
+		variants.push(Variant { name = vn, fields = [], loc = loc_new(g.src, 1, 1, 0), cname = xattr(k, "c:identifier").dup() });
+	}
+	if variants.len() == 0 {
+		return;
+	}
+	var it = mk_item(ISum { variants = variants, is_enum = true }, loc_new(g.src, 1, 1, 0), name);
+	it.is_flags = n.name == "bitfield";
+	it.c_name = ctype.dup();
+	conv_add_item(g, it);
+}
+
+fn gir_parse(path: str) -> own XNode ! GError {
+	let text = read_file(path)?;
+	return xml_parse(text)?;
+}
+
+/*
+ * gir_load :: borrow Compiler -> borrow str -> borrow str -> borrow Loc -> i64
+ * Load namespace `ns` (and what it includes) as a module; -1 after an error.
+ */
+fn gir_load(c: Compiler, ns: str, version: str, l: Loc) -> i64 {
+	match c.by_name[ns] {
+		some m => return m,
+		none => {}
+	}
+	let found = find_gir(ns, version);
+	match found {
+		some path => {
+			match gir_parse(path) {
+				ok root => return gir_convert(c, ns, path, root, l),
+				err e => {
+					c.d.error(l, "E0803", "cannot read ${path}: ${e.message}");
+					return -1;
+				}
+			}
+		}
+		none => {
+			var shown = ns.dup();
+			if version.len() > 0 {
+				shown = "${ns}-${version}";
+			}
+			c.d.error(l, "E0803", "GIR repository `${shown}` not found (install its -devel package; searched TALLOW_GIR_PATH, XDG_DATA_DIRS/gir-1.0, /usr/share/gir-1.0)");
+			return -1;
+		}
+	}
+}
+
+fn gir_convert(c: Compiler, ns: str, path: str, root: XNode, l: Loc) -> i64 {
+	/* included repositories first: their types may appear in signatures */
+	var imports: [Import] = [];
+	var packages: [str] = [];
+	var c_includes: [str] = [];
+	for k in root.kids {
+		if k.name == "include" {
+			let iname = xattr(k, "name");
+			let m = gir_load(c, iname, xattr(k, "version"), l);
+			if m >= 0 {
+				imports.push(Import { path = iname.dup(), alias = some iname.dup(), loc = loc_copy(l), mod_id = m,
+					gir = true, version = xattr(k, "version").dup() });
+			}
+		} else if k.name == "package" {
+			packages.push(xattr(k, "name").dup());
+		} else if k.name == "c:include" {
+			c_includes.push(xattr(k, "name").dup());
+		}
+	}
+	let src = c.d.add_source(path, "");
+	var items: [Item] = [];
+	match first_kid(root, "namespace") {
+		some nsn => {
+			var g = GirConv { ns = ns.dup(), local_types = {}, names = {}, items = items, src = src };
+			/* pass 1: the types themselves (only those actually converted are
+			 * usable in signatures) */
+			for k in nsn.kids {
+				let kind = k.name;
+				if xattr(k, "glib:is-gtype-struct-for").len() > 0 {
+					continue;
+				}
+				if kind == "class" || kind == "interface" || kind == "record" {
+					conv_type(c, g, k);
+				} else if kind == "enumeration" || kind == "bitfield" {
+					conv_enum(g, k);
+				}
+			}
+			/* pass 2: methods, constructors, functions */
+			for k in nsn.kids {
+				let kind = k.name;
+				if kind == "class" || kind == "interface" || kind == "record" {
+					if xattr(k, "glib:is-gtype-struct-for").len() == 0 && g.local_types.has(xattr(k, "name")) {
+						conv_type_members(c, g, k);
+					}
+				} else if kind == "function" {
+					conv_callable(c, g, k, xattr(k, "name"), "");
+				}
+			}
+		}
+		none => {}
+	}
+	var names: {str: i64} = {};
+	for i, it in items {
+		names[it.name] = i;
+	}
+	c.modules.push(Module { name = some ns.dup(), prefix = none, type_prefix = "", src = src, imports = imports,
+		items = items, names = names, loc = loc_copy(l), is_prelude = false, is_gir = true, c_includes = c_includes,
+		packages = packages });
+	let m = c.modules.len() - 1;
+	c.by_name[ns] = m;
+	return m;
+}

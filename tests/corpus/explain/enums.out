@@ -1,0 +1,36 @@
+──── name (enums.tlw:4-9) ────
+name :: Color -> str
+name(c) = match c {
+	Red => "red",
+	Green => "green",
+	Blue => "blue",
+}
+──── C ────
+/*
+ * name:
+ * @c: a `Color`
+ *
+ * Defined at enums.tlw:4.
+ *
+ * Returns: (transfer none): a `str`
+ */
+const gchar *
+name(
+	Color c
+){
+	{
+		const gchar *tlw_m0 = NULL;
+		if ((c == COLOR_RED)) {
+			tlw_m0 = "red";
+		}
+		else if ((c == COLOR_GREEN)) {
+			tlw_m0 = "green";
+		}
+		else {
+			tlw_m0 = "blue";
+		}
+		return tlw_m0;
+	}
+}
+
+

@@ -1,4 +1,0 @@
-subset_gir.tlw:2:8: error[E0209]: GIR imports (`import X from gir`) is not implemented in this tallow yet; it arrives in tallow 0.3.0
-     2 | import Gtk from gir "Gtk-4.0";
-       |        ^
-tallow: 1 error

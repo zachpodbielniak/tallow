@@ -3,36 +3,88 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs reference
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-08T21:00:00-0500
-#+version: 0.0.1
+#+updated: 2026-11-08T23:30:00-0500
+#+version: 0.3.0
 
-#+begin_quote
-*Planned for 0.3.0.*
-#+end_quote
+GIR is Tallow's module system for C libraries: =import Gio from gir;= makes a GObject library usable with no hand-written bindings, and =--gir= describes a Tallow library so other languages can use it. Both directions are implemented by =tallow= since 0.3.0. tallow0 does not read GIR (E0209), so =compiler/= never imports it.
 
 * Reading GIR
 :PROPERTIES:
 :CUSTOM_ID: reading
 :END:
-=import Gtk from gir "Gtk-4.0";= parses =Gtk-4.0.gir= (and its =<include>=s) from =$XDG_DATA_DIRS/gir-1.0= and =/usr/share/gir-1.0= with GMarkup at compile time. Nothing is loaded at run time.
+** Import forms
+#+begin_src tallow
+import Gtk from gir "Gtk-4.0";   /* an exact version */
+import GLib, Gio from gir;       /* the newest installed version of each */
+#+end_src
 
-| GIR | Tallow |
-|-----+--------|
-| =<class>=, =<interface>=, =<record>= | a nominal type =Gtk.Button=; methods, constructors (=Gtk.Button.new=), static functions |
-| =<enumeration>=, =<bitfield>= | an enum type; members as =.name= shorthand where the type is known |
-| =<function>= | =Gtk.init()= |
-| =<signal>= | =obj.clicked.connect(f)=, =obj.clicked.emit(...)= |
-| =<property>= | =obj.label= reads (=g_object_get=) when no getter exists |
-| =transfer-ownership= | =full= → =own=, =none= → =borrow=, =floating= → sunk by the receiver |
-| =nullable= / =allow-none= | =?T= |
-| =direction="out"= | multiple results (0.5.0 tuples) |
-| =throws="1"= | =! GError= |
-| =scope="call\vert{}async\vert{}notified"= | closure escape rules (0.5.0) |
-| =utf8=, =filename= | =str= |
-| =GLib.List=, =GLib.SList=, arrays | =[T]= views |
+** Search path
+The compiler looks for =Ns-Ver.gir= (or, without a version, the highest-sorting =Ns-*.gir= of the first directory that has one) in this order:
+
+1. every directory in =TALLOW_GIR_PATH= (colon-separated);
+2. =DIR/gir-1.0= for every =DIR= in =XDG_DATA_DIRS=;
+3. =/usr/local/share/gir-1.0=, =/usr/share/gir-1.0=.
+
+A missing repository is E0803; install the library's =-devel= package (=gobject-introspection-devel= provides GLib, GObject and Gio). Each =<include>= is loaded the same way, so =Gtk-4.0= pulls in =Gdk=, =Gio=, =GObject=, =GLib= and the rest.
+
+** Parsing
+The XML is read at compile time by =tallowc.xml=, a small reader written in Tallow: elements and attributes only, with documentation subtrees (=<doc>=, =<source-position>=, ...) skipped so a multi-megabyte =.gir= stays small in memory. Nothing GIR-related is loaded at run time; the generated C calls the library's symbols directly.
+
+** What becomes what
+| GIR | Tallow | C |
+|-----+--------+---|
+| =<class>=, =<interface>= | type =Gio.File=, owned through =g_object_unref= | =GFile *= |
+| =<record>= with a free / unref method | type with that cleanup | =GBytes *= |
+| =<constructor>= | =Gio.File.new_for_path(p)=, typed as its own class even when GIR says =Gtk.Widget= | =(GtkWindow *)gtk_window_new()= |
+| =<method>= | =f.get_basename()=, found on the class, its parents or its interfaces | =g_file_get_basename(f)=, receiver cast to the declaring type when inherited |
+| =<function>= in a type | =Ns.Type.fn(..)= | =ns_type_fn(..)= |
+| =<function>= in the namespace | =GLib.get_monotonic_time()= | =g_get_monotonic_time()= |
+| =<enumeration>= | enum; members as =Gio.FileType.Directory= or =.directory= where the type is known | =G_FILE_TYPE_DIRECTORY= |
+| =<bitfield>= | flags enum; =\vert=, =&= and =^= combine members | =G_FILE_QUERY_INFO_NONE= |
+| =transfer-ownership="full"= | =own= (result freed with its cleanup) | =__attribute__((cleanup(..)))= / temp |
+| =transfer-ownership="none"= | =borrow= | |
+| =transfer-ownership="floating"= | borrowed; sunk by the container it is added to | |
+| =nullable= / =allow-none= | =?T= (pass =none= for a nullable argument) | =NULL= |
+| =throws="1"= | =! GError=, used with =?= or =match= | trailing =GError **= |
+| =utf8=, =filename= | =str= | =gchar *= |
+| =gboolean=, =gint=, =guint=, =gint64=, =gdouble=, ... | =bool=, =i32=, =u32=, =i64=, =f64=, ... | |
+
+The upcast rule is general: wherever a =Gtk.Widget= is expected a =Gtk.Button= (a subclass) or an implementor of an interface is accepted, and the emitted C casts it.
+
+** Not yet imported
+Functions whose signatures cannot be expressed yet are left out of the module (calling one is E0301 "unknown name" or E0306 for a missing member). They arrive with the features they need:
+
+| Signature uses | Arrives with |
+|----------------+--------------|
+| =direction="out"= / ="inout"= parameters | tuples, 0.5.0 |
+| callbacks, =scope= | closures, 0.5.0 |
+| =<signal>= (=obj.clicked.connect(f)=) | closures, 0.5.0 |
+| =<property>= reads without a getter | 0.6.0 |
+| C arrays, =GList=, =GSList=, =GHashTable= parameters | as =[T]= / ={K: V}= views, 0.4.0 |
+| varargs, =gpointer= | never (use =inline c=) |
+
+** Building
+=tallow build= adds =pkg-config --cflags --libs= for every =<package>= named by an imported repository (=gtk4= for =Gtk-4.0=), so a GTK program needs no extra flags. With =tallow render=, pass those flags to gcc yourself.
 
 * Writing GIR
 :PROPERTIES:
 :CUSTOM_ID: writing
 :END:
-=tallow render --gir Ns-1.0.gir= emits a GIR file for a library module from the same signatures that produce the header and gtk-doc comments; =g-ir-compiler= validates it in the test suite. Tuples as public results become =(out)= parameters so the API stays introspectable.
+#+begin_src sh
+tallow render shapes.tlw -o shapes.c -H shapes.h --gir Shapes-1.0.gir
+g-ir-compiler Shapes-1.0.gir -o Shapes-1.0.typelib
+#+end_src
+
+=-H= writes a header with every type and function of the root module, each with GTK-Doc comments carrying =(transfer full)=, =(transfer none)= and =(nullable)= annotations. =--gir FILE= writes the GIR description of the same signatures; =FILE= must be named =Namespace-Version.gir=, and the namespace's C prefix is the module's =prefix=.
+
+| Tallow | GIR |
+|--------+-----|
+| =module shapes.lib prefix "shapes";= | =<namespace name="Shapes" c:identifier-prefixes="Shapes" c:symbol-prefixes="shapes">= |
+| =type Kind = Circle \vert Square;= | =<enumeration>= with a =<member>= per variant |
+| =struct Shape { .. }= | =<record>= with =<field>=s |
+| =fn make(..) -> own Shape= | =<function>= with =<return-value transfer-ownership="full">= |
+| =fn describe(s: Shape) -> own str= | =<parameter>= with =transfer-ownership="none"= |
+| =-> i64 ! GError= | =throws="1"= |
+| =?T= | =nullable="1"= |
+
+The test suite renders [[file:../../tests/corpus/gir/lib_shapes.tlw][lib_shapes.tlw]] with both flags, validates the =.gir= with =g-ir-compiler=, and compiles and runs a hand-written C consumer against the header. Sum types with payloads and maps are emitted as opaque records; public results that are tuples will become =(out)= parameters with tuples in 0.5.0.

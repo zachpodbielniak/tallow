@@ -1,0 +1,18 @@
+/* @needs tallow: GIR calls, method sugar on an interface, nullable results, enum shorthand, ownership from transfer annotations */
+import GLib, Gio from gir;
+
+fn kind_name(k: Gio.FileType) -> str {
+	return match k {
+		.directory => "directory",
+		.regular => "regular",
+		_ => "other",
+	};
+}
+
+fn main() {
+	let f = Gio.File.new_for_path("/");
+	let name = f.get_basename() ?? "?";
+	print(name);
+	print(kind_name(f.query_file_type(.none, none)));
+	print("${GLib.get_monotonic_time() > 0}");
+}

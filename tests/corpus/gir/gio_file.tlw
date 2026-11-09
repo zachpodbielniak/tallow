@@ -1,0 +1,20 @@
+/* @needs tallow: GIR imports, method sugar, inherited methods, enum shorthand */
+import GLib, Gio from gir;
+
+fn main() -> int {
+	let f = Gio.File.new_for_path("/tmp/tallow-gir-test.txt");
+	print(f.get_basename() ?? "?");
+	let parent = f.get_parent();
+	match parent {
+		some p => print(p.get_path() ?? "?"),
+		none => print("no parent"),
+	}
+	let host = GLib.get_host_name();
+	print("${host.len() > 0}");
+	let kind = Gio.File.new_for_path("/").query_file_type(.none, none);
+	match kind {
+		.directory => print("root is a directory"),
+		_ => print("root is something else"),
+	}
+	return 0;
+}

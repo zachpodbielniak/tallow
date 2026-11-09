@@ -1,0 +1,9 @@
+/* explain --c-only: a sum type and its generated helpers */
+type Shape =
+	| Circle { r: f64 }
+	| Rect { w: f64, h: f64 };
+
+fn main() {
+	let s = Circle { r = 1.0 };
+	print("${s is Circle}");
+}

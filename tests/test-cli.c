@@ -115,6 +115,66 @@ test_build(
 	}
 }
 
+/*
+ * test_build_gir:
+ *
+ * `tallow build` links the pkg-config packages named by every imported GIR
+ * repository: a GTK 4 program builds with no extra flags. Skipped without
+ * gtk4-devel; the program prints "no display" or, when GTK finds a
+ * display anyway, "built".
+ */
+static void
+test_build_gir(
+	void
+){
+	const TlwCompiler *list;
+	guint n;
+	guint i;
+	gint status;
+
+	if (!g_spawn_command_line_sync("pkg-config --exists gtk4", NULL, NULL, &status, NULL) ||
+	    !g_spawn_check_wait_status(status, NULL)) {
+		g_test_skip("gtk4 development files not installed");
+		return;
+	}
+	list = tlw_test_compilers(&n);
+	for (i = 0; i < n; i++) {
+		g_autofree gchar *dir = NULL;
+		g_autofree gchar *exe = NULL;
+		g_autofree gchar *src = NULL;
+		const gchar *argv[8];
+		TlwRun r;
+
+		if (!list[i].render_sub)
+			continue;
+		dir = tlw_test_tmpdir("cli-build-gir");
+		exe = g_build_filename(dir, "window", NULL);
+		src = g_build_filename(TLW_TEST_SRCDIR, "tests", "corpus", "gir", "gtk_window.tlw", NULL);
+		argv[0] = list[i].path;
+		argv[1] = "build";
+		argv[2] = src;
+		argv[3] = "-o";
+		argv[4] = exe;
+		argv[5] = NULL;
+		tlw_test_run(argv, NULL, NULL, 300, &r);
+		if (r.status != 0)
+			g_error("tallow build of a GTK program failed:\n%s", r.err);
+		tlw_run_clear(&r);
+		argv[0] = "env";
+		argv[1] = "-u";
+		argv[2] = "DISPLAY";
+		argv[3] = "-u";
+		argv[4] = "WAYLAND_DISPLAY";
+		argv[5] = exe;
+		argv[6] = NULL;
+		tlw_test_run(argv, NULL, NULL, 30, &r);
+		g_assert_cmpint(r.status, ==, 0);
+		/* GTK may still find a compositor socket without the variables */
+		g_assert_true(g_strcmp0(r.out, "no display\n") == 0 || g_strcmp0(r.out, "built\n") == 0);
+		tlw_run_clear(&r);
+	}
+}
+
 int
 main(
 	int     argc,
@@ -134,5 +194,6 @@ main(
 		g_test_add_data_func(p2, &list[i], test_usage_errors);
 	}
 	g_test_add_func("/cli/tallow/build", test_build);
+	g_test_add_func("/cli/tallow/build-gir", test_build_gir);
 	return g_test_run();
 }

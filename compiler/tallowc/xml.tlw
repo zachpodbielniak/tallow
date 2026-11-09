@@ -1,0 +1,259 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallowc.xml - a small XML reader for GIR repositories.
+ *
+ * Elements and attributes only: text content, comments, processing
+ * instructions and the documentation subtrees GIR is full of (<doc>,
+ * <doc-deprecated>, <source-position>, ...) are skipped, which keeps the
+ * tree for a multi-megabyte .gir small. Entities in attribute values are
+ * decoded. The input is trusted to be well-formed (GIR files are
+ * machine-generated); a malformed file produces an error, never a crash.
+ */
+module tallowc.xml prefix "tc_xml";
+
+import tallowc.util;
+
+struct XNode {
+	name: own str,
+	attrs: own {str: str},
+	kids: own [XNode],
+}
+
+struct XReader {
+	b: borrow [u8],
+	pos: i64,
+	err: own str,
+}
+
+/* elements whose whole subtree is ignored */
+fn skipped_element(name: str) -> bool {
+	return name == "doc" || name == "doc-deprecated" || name == "doc-version" || name == "doc-stability" ||
+	       name == "source-position" || name == "attribute" || name == "docsection";
+}
+
+fn xr_peek(r: XReader, ahead: i64) -> u8 {
+	let i = r.pos + ahead;
+	if i >= r.b.len() {
+		return '\0';
+	}
+	return r.b[i];
+}
+
+fn xr_starts(r: XReader, s: str) -> bool {
+	let n = s.len();
+	if r.pos + n > r.b.len() {
+		return false;
+	}
+	for i in 0..n {
+		if r.b[r.pos + i] != s[i] {
+			return false;
+		}
+	}
+	return true;
+}
+
+/* advance past `s` (which must follow) or past the end */
+fn xr_skip_past(r: XReader, s: str) {
+	while r.pos < r.b.len() && !xr_starts(r, s) {
+		r.pos += 1;
+	}
+	r.pos += s.len();
+}
+
+fn xr_space(r: XReader) {
+	while r.pos < r.b.len() {
+		let c = r.b[r.pos];
+		if c != ' ' && c != '\t' && c != '\n' && c != '\r' {
+			return;
+		}
+		r.pos += 1;
+	}
+}
+
+fn is_name_byte(c: u8) -> bool {
+	return is_alnum(c) || c == ':' || c == '-' || c == '_' || c == '.';
+}
+
+fn xr_name(r: XReader) -> own str {
+	let start = r.pos;
+	while r.pos < r.b.len() && is_name_byte(r.b[r.pos]) {
+		r.pos += 1;
+	}
+	return bytes_slice(r.b, start, r.pos);
+}
+
+/* decode &lt; &gt; &amp; &quot; &apos; and numeric entities */
+fn decode_entities(s: str) -> own str {
+	if !s.contains("&") {
+		return s.dup();
+	}
+	var out = s.replace("&lt;", "<");
+	out = out.replace("&gt;", ">");
+	out = out.replace("&quot;", "\"");
+	out = out.replace("&apos;", "'");
+	out = out.replace("&#10;", "\n");
+	out = out.replace("&amp;", "&");
+	return out;
+}
+
+/* skip text, comments, PIs and doctype until the next element or end tag */
+fn xr_skip_misc(r: XReader) {
+	while r.pos < r.b.len() {
+		if xr_starts(r, "<!--") {
+			xr_skip_past(r, "-->");
+		} else if xr_starts(r, "<?") {
+			xr_skip_past(r, "?>");
+		} else if xr_starts(r, "<!") {
+			xr_skip_past(r, ">");
+		} else if r.b[r.pos] == '<' {
+			return;
+		} else {
+			r.pos += 1;
+		}
+	}
+}
+
+/* skip an element whose start tag name was read; positioned after the name */
+fn xr_skip_element(r: XReader) {
+	var depth = 1;
+	/* finish the current start tag */
+	while r.pos < r.b.len() && r.b[r.pos] != '>' {
+		if r.b[r.pos] == '"' {
+			r.pos += 1;
+			while r.pos < r.b.len() && r.b[r.pos] != '"' {
+				r.pos += 1;
+			}
+		}
+		r.pos += 1;
+	}
+	if r.pos > 0 && r.pos < r.b.len() && r.b[r.pos - 1] == '/' {
+		r.pos += 1;
+		return;
+	}
+	r.pos += 1;
+	while r.pos < r.b.len() && depth > 0 {
+		xr_skip_misc(r);
+		if r.pos >= r.b.len() {
+			return;
+		}
+		if xr_starts(r, "</") {
+			xr_skip_past(r, ">");
+			depth -= 1;
+		} else {
+			/* a nested start tag */
+			r.pos += 1;
+			var self_close = false;
+			while r.pos < r.b.len() && r.b[r.pos] != '>' {
+				if r.b[r.pos] == '"' {
+					r.pos += 1;
+					while r.pos < r.b.len() && r.b[r.pos] != '"' {
+						r.pos += 1;
+					}
+				}
+				r.pos += 1;
+			}
+			self_close = r.b[r.pos - 1] == '/';
+			r.pos += 1;
+			if !self_close {
+				depth += 1;
+			}
+		}
+	}
+}
+
+/* parse one element starting at '<'; appends to `into` unless skipped */
+fn xr_element(r: XReader, into: [XNode]) -> bool {
+	r.pos += 1;
+	let name = xr_name(r);
+	if name.len() == 0 {
+		r.err = "expected an element name at byte ${r.pos}".dup();
+		return false;
+	}
+	if skipped_element(name) {
+		xr_skip_element(r);
+		return true;
+	}
+	var node = XNode { name = name, attrs = {}, kids = [] };
+	/* attributes */
+	while true {
+		xr_space(r);
+		if r.pos >= r.b.len() {
+			r.err = "unterminated start tag <${name}>".dup();
+			return false;
+		}
+		let c = r.b[r.pos];
+		if c == '/' {
+			r.pos += 2;
+			into.push(node);
+			return true;
+		}
+		if c == '>' {
+			r.pos += 1;
+			break;
+		}
+		let an = xr_name(r);
+		if an.len() == 0 {
+			r.err = "bad attribute in <${name}> at byte ${r.pos}".dup();
+			return false;
+		}
+		xr_space(r);
+		if xr_peek(r, 0) != '=' {
+			r.err = "attribute ${an} without a value".dup();
+			return false;
+		}
+		r.pos += 1;
+		xr_space(r);
+		let q = xr_peek(r, 0);
+		r.pos += 1;
+		let vs = r.pos;
+		while r.pos < r.b.len() && r.b[r.pos] != q {
+			r.pos += 1;
+		}
+		let raw = bytes_slice(r.b, vs, r.pos);
+		r.pos += 1;
+		node.attrs[an] = decode_entities(raw);
+	}
+	/* children until the end tag */
+	while true {
+		xr_skip_misc(r);
+		if r.pos >= r.b.len() {
+			r.err = "unterminated element <${name}>".dup();
+			return false;
+		}
+		if xr_starts(r, "</") {
+			xr_skip_past(r, ">");
+			into.push(node);
+			return true;
+		}
+		if !xr_element(r, node.kids) {
+			return false;
+		}
+	}
+	return false;
+}
+
+/*
+ * xml_parse :: borrow str -> own XNode ! GError
+ * Parse a document and return its root element.
+ */
+fn xml_parse(text: str) -> own XNode ! GError {
+	let b = text.bytes();
+	var r = XReader { b = b, pos = 0, err = "" };
+	var roots: [XNode] = [];
+	xr_skip_misc(r);
+	if r.pos >= b.len() {
+		fail("empty XML document");
+	}
+	if !xr_element(r, roots) {
+		fail("XML: ${r.err}");
+	}
+	if roots.len() == 0 {
+		fail("XML: no root element");
+	}
+	return roots.pop();
+}
+
+/* attribute value or "" */
+fn xattr(n: XNode, name: str) -> str {
+	return n.attrs[name] ?? "";
+}

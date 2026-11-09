@@ -37,6 +37,8 @@ struct Em {
 	uses_err: bool,
 	inline_fns: own Buf,
 	inline_count: i64,
+	cleanups: own {str: bool},
+	cleanup_defs: own Buf,
 }
 
 fn cv(code: own str, owner: bool) -> own CVal {
@@ -182,8 +184,14 @@ fn decl_line(em: Em, t: i64, ownp: bool, name: str) -> own str {
 			KGError => return "g_autoptr(GError) ${name} = NULL;",
 			KExtern => {
 				let it = item_of(c, x.item);
-				if item_free_fn(it).len() > 0 {
-					return "${it.c_name} *${name} __attribute__((cleanup(tlw_cleanup_${it.name}))) = NULL;";
+				let ff = item_free_fn(it);
+				if ff.len() > 0 {
+					/* the cleanup helper is generated on first use */
+					if !em.cleanups.has(it.c_name) {
+						em.cleanups[it.c_name] = true;
+						em.cleanup_defs.push("static inline void\ntlw_cleanup_${it.c_name}(\n${it.c_name} **p\n){\nif (*p != NULL)\n${ff}(*p);\n}\n\n");
+					}
+					return "${it.c_name} *${name} __attribute__((cleanup(tlw_cleanup_${it.c_name}))) = NULL;";
 				}
 			}
 			_ => {}
@@ -434,7 +442,7 @@ fn call_args(em: Em, e: Expr, callee: Expr, args: [Expr]) -> own str {
 	var off = 0;
 	if e.is_method {
 		match callee.k {
-			EField { obj, .. } => s.push(emit_val(em, obj, want_for(params[0].ownp))),
+			EField { obj, .. } => s.push(upcast(em, obj, params[0].ty, emit_val(em, obj, want_for(params[0].ownp)))),
 			_ => {}
 		}
 		off = 1;
@@ -443,9 +451,19 @@ fn call_args(em: Em, e: Expr, callee: Expr, args: [Expr]) -> own str {
 		if s.len() > 0 {
 			s.push(", ");
 		}
-		s.push(emit_val(em, a, want_for(params[i + off].ownp)));
+		s.push(upcast(em, a, params[i + off].ty, emit_val(em, a, want_for(params[i + off].ownp))));
 	}
 	return s.take();
+}
+
+/* cast a GObject value to the ancestor / interface type a parameter wants */
+fn upcast(em: Em, a: Expr, to: i64, code: str) -> own str {
+	let c = em.c;
+	if a.ty < 0 || to < 0 || c.types[a.ty].kind != KExtern || c.types[to].kind != KExtern ||
+	   c.types[a.ty].item == c.types[to].item {
+		return code.dup();
+	}
+	return "((${ctype(em, to, false)})(${code}))";
 }
 
 /* the value a failing fallible function returns */
@@ -482,7 +500,11 @@ fn emit_fallible_call(em: Em, call: Expr) -> own CVal {
 	}
 	if is_pointer(c, f.ret_ty) {
 		let t = stmt_tmp(em, f.ret_ty, f.ret_own, "r");
-		em.pre().push("${t} = ${f.c_name}(${args}${sep}&tlw_err);\n");
+		var cast = "".dup();
+		if f.gir_ctor {
+			cast = "(${ctype(em, f.ret_ty, f.ret_own)})";
+		}
+		em.pre().push("${t} = ${cast}${f.c_name}(${args}${sep}&tlw_err);\n");
 		return cv(t, f.ret_own);
 	}
 	let t = stmt_tmp(em, f.ret_ty, false, "r");
@@ -644,6 +666,9 @@ fn map_key_call(em: Em, f: str, recv: Expr, key: Expr) -> own CVal {
 fn variant_tag(em: Em, item: i64, idx: i64) -> own str {
 	let it = item_of(em.c, item);
 	let v = variant_of(em.c, item, idx);
+	if v.cname.len() > 0 {
+		return v.cname.dup();
+	}
 	return "${it.c_upper}_${upper_ascii(snake_case(v.name))}";
 }
 
@@ -659,6 +684,7 @@ fn field_ty(fields: [Field], name: str) -> i64 {
 fn pat_cond(em: Em, p: Pattern, acc: str, ty: i64) -> own str {
 	let c = em.c;
 	match p.k {
+		PEnumShort { .. } => return "(${acc} == ${variant_tag(em, p.vitem, p.vidx)})",
 		PInt { value } => return "(${acc} == ${value})",
 		PChar { value } => return "(${acc} == ${char_literal(value)})",
 		PStr { value } => return "tlw_str_eq(${acc}, ${c_string(value)})",
@@ -767,6 +793,7 @@ fn pat_total(p: Pattern) -> bool {
 		PBind { .. } => true,
 		PNone => true,
 		PBool { .. } => true,
+		PEnumShort { .. } => true,
 		PSome { sub } => sub.k is PWild || sub.k is PBind,
 		POk { sub } => sub.k is PWild || sub.k is PBind,
 		PErr { sub } => sub.k is PWild || sub.k is PBind,
@@ -1298,7 +1325,11 @@ fn emit_raw(em: Em, e: Expr) -> own CVal {
 				return emit_fallible_call(em, e);
 			}
 			let a = call_args(em, e, callee, args);
-			return cv("${item_of(c, e.item).c_name}(${a})", false);
+			let f = item_of(c, e.item);
+			if f.gir_ctor {
+				return cv("((${ctype(em, f.ret_ty, f.ret_own)})${f.c_name}(${a}))", false);
+			}
+			return cv("${f.c_name}(${a})", false);
 		}
 		EIndex { obj, index } => return emit_index(em, e, obj, index),
 		ESlice { obj, lo, hi } => {
@@ -1338,6 +1369,7 @@ fn emit_raw(em: Em, e: Expr) -> own CVal {
 			return cv("((${emit_val(em, operand, WBorrow)})->tag == ${tag})", false);
 		}
 		EInline { binds, raw, raw_loc, .. } => return cv(emit_inline(em, e, binds, raw, raw_loc), false),
+		EEnumShort { .. } => return cv(variant_tag(em, e.vitem, e.vidx), false),
 		EBlock { block, value } => {
 			let k = c.types[e.ty].kind;
 			if k == KUnit || k == KNever {
@@ -2020,6 +2052,9 @@ fn emit_sum_helpers(em: Em, it: Item, protos: Buf, defs: Buf) {
 fn emit_types(em: Em, enums: Buf, types: Buf) {
 	let c = em.c;
 	for md in c.modules {
+		if md.is_gir {
+			continue;
+		}
 		for it in md.items {
 			let path = c.d.sources[it.loc.src].path;
 			match it.k {
@@ -2061,12 +2096,6 @@ fn emit_types(em: Em, enums: Buf, types: Buf) {
 						types.push("${cdecl_var(em, fd.ty, fd.ownp, member(em, fd.name))};\n");
 					}
 					types.push("};\n\n");
-				}
-				IExternType { free_fn, .. } => {
-					match free_fn {
-						some ff => enums.push("static inline void\ntlw_cleanup_${it.name}(\n${it.c_name} **p\n){\nif (*p != NULL)\n${ff}(*p);\n}\n\n"),
-						none => {}
-					}
 				}
 				_ => {}
 			}
@@ -2245,7 +2274,7 @@ fn emit_main_wrapper(em: Em, out: Buf) {
  */
 fn emit_program(c: Compiler) -> own str {
 	var em = Em { c = c, fn_id = -1, tmp = 0, pres = [buf_new()], decls = [buf_new()], block_decls = [buf_new()],
-		uses_err = false, inline_fns = buf_new(), inline_count = 0 };
+		uses_err = false, inline_fns = buf_new(), inline_count = 0, cleanups = {}, cleanup_defs = buf_new() };
 	var enums = buf_new();
 	var types = buf_new();
 	var protos = buf_new();
@@ -2255,13 +2284,27 @@ fn emit_program(c: Compiler) -> own str {
 	var includes: {str: bool} = {};
 	var inc_list: [str] = [];
 	emit_types(em, enums, types);
-	for md in c.modules {
-		for it in md.items {
+	for m, md in c.modules {
+		for i, it in md.items {
 			match it.k {
-				IStruct { .. } => emit_struct_helpers(em, it, protos, helpers),
+				IStruct { .. } => {
+					var hp = buf_new();
+					var hd = buf_new();
+					emit_struct_helpers(em, it, hp, hd);
+					c.chunks[m * ITEM_SHIFT + i] = "${type_chunk(em, it)}${reindent(hd.str(), "")}";
+					protos.push(hp.str());
+					helpers.push(hd.str());
+				}
 				ISum { is_enum, .. } => {
 					if !is_enum {
-						emit_sum_helpers(em, it, protos, helpers);
+						var hp = buf_new();
+						var hd = buf_new();
+						emit_sum_helpers(em, it, hp, hd);
+						c.chunks[m * ITEM_SHIFT + i] = "${type_chunk(em, it)}${reindent(hd.str(), "")}";
+						protos.push(hp.str());
+						helpers.push(hd.str());
+					} else if !md.is_gir {
+						c.chunks[m * ITEM_SHIFT + i] = type_chunk(em, it);
 					}
 				}
 				IInclude { header } => {
@@ -2292,7 +2335,10 @@ fn emit_program(c: Compiler) -> own str {
 	for m, md in c.modules {
 		for i, it in md.items {
 			if it.k is IFn {
-				emit_fn(em, m * ITEM_SHIFT + i, fns);
+				var one = buf_new();
+				emit_fn(em, m * ITEM_SHIFT + i, one);
+				c.chunks[m * ITEM_SHIFT + i] = reindent(one.str(), c.out_name);
+				fns.push(one.str());
 			}
 		}
 	}
@@ -2300,6 +2346,16 @@ fn emit_program(c: Compiler) -> own str {
 	let root_path = c.d.sources[c.modules[c.root].src].path;
 	out.push("/* Generated by tallow from ${root_path}. Do not edit. */\n/* TALLOW: Tallow Ain't Like Lame Obsolete Wrappers. */\n\n");
 	out.push("#include <tallow-rt.h>\n");
+	for md in c.modules {
+		if md.is_gir && gir_used(c, md) {
+			for h in md.c_includes {
+				if !includes.has(h) {
+					includes[h] = true;
+					inc_list.push(h.dup());
+				}
+			}
+		}
+	}
 	for h in inc_list {
 		if h.starts_with("<") {
 			out.push("#include ${h}\n");
@@ -2308,6 +2364,7 @@ fn emit_program(c: Compiler) -> own str {
 		}
 	}
 	out.push("\n");
+	enums.push(em.cleanup_defs.str());
 	if enums.len() > 0 {
 		out.push("/* ---- enums, tags and forward declarations ---- */\n\n${enums.str()}\n");
 	}
@@ -2332,5 +2389,232 @@ fn emit_program(c: Compiler) -> own str {
 	if c.main_item >= 0 {
 		emit_main_wrapper(em, out);
 	}
+	/* the header a C consumer of a library module includes (-H) */
+	var h = buf_new();
+	let guard = "TLW_${upper_ascii(snake_case(c.modules[c.root].name ?? "program"))}_H";
+	h.push("/* Generated by tallow from ${root_path}. Do not edit. */\n\n#ifndef ${guard}\n#define ${guard}\n\n#include <tallow-rt.h>\n");
+	for hh in inc_list {
+		if hh.starts_with("<") {
+			h.push("#include ${hh}\n");
+		} else {
+			h.push("#include <${hh}>\n");
+		}
+	}
+	h.push("\nG_BEGIN_DECLS\n\n");
+	if enums.len() > 0 {
+		h.push(enums.str());
+		h.push("\n");
+	}
+	h.push(types.str());
+	h.push(protos.str());
+	h.push("\nG_END_DECLS\n\n#endif /* ${guard} */\n");
+	c.header_text = reindent(h.str(), "out.h");
 	return reindent(out.str(), c.out_name);
+}
+
+/* is a GIR module imported by a non-GIR module (its headers are needed) */
+fn gir_used(c: Compiler, md: Module) -> bool {
+	for other in c.modules {
+		if other.is_gir {
+			continue;
+		}
+		for imp in other.imports {
+			if imp.gir && (imp.alias ?? "") == (md.name ?? "") {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+/* the C type declaration of one struct / sum / enum item (for explain) */
+fn type_chunk(em: Em, it: Item) -> own str {
+	var e = buf_new();
+	var t = buf_new();
+	let c = em.c;
+	match it.k {
+		ISum { variants, is_enum } => {
+			var tags = buf_new();
+			for k, v in variants {
+				var comma = "";
+				if k + 1 < variants.len() {
+					comma = ",";
+				}
+				tags.push("${it.c_upper}_${upper_ascii(snake_case(v.name))}${comma}\n");
+			}
+			if is_enum {
+				e.push("typedef enum\n{\n${tags.str()}} ${it.c_name};\n\n");
+			} else {
+				e.push("typedef enum\n{\n${tags.str()}} ${it.c_name}Tag;\n\ntypedef struct _${it.c_name} ${it.c_name};\nstruct _${it.c_name}\n{\n${it.c_name}Tag tag;\nunion\n{\n");
+				for v in variants {
+					if v.fields.len() == 0 {
+						continue;
+					}
+					e.push("struct\n{\n");
+					for fd in v.fields {
+						e.push("${cdecl_var(em, fd.ty, fd.ownp, member(em, fd.name))};\n");
+					}
+					e.push("} ${member(em, snake_case(v.name))};\n");
+				}
+				e.push("} u;\n};\n\n");
+			}
+		}
+		IStruct { fields } => {
+			e.push("typedef struct _${it.c_name} ${it.c_name};\nstruct _${it.c_name}\n{\n");
+			for fd in fields {
+				e.push("${cdecl_var(em, fd.ty, fd.ownp, member(em, fd.name))};\n");
+			}
+			e.push("};\n\n");
+		}
+		_ => {}
+	}
+	t.push(e.str());
+	return reindent(t.str(), "");
+}
+
+/* ---- GIR emission (--gir Ns-Ver.gir) ---- */
+
+/* the GIR type name of a Tallow type ("" when not introspectable) */
+fn gir_type_name(c: Compiler, t: i64) -> own str {
+	let x = c.types[t];
+	return match x.kind {
+		KBool => "gboolean".dup(), KI8 => "gint8".dup(), KI16 => "gint16".dup(), KI32 => "gint32".dup(),
+		KI64 => "gint64".dup(), KU8 => "guint8".dup(), KU16 => "guint16".dup(), KU32 => "guint32".dup(),
+		KU64 => "guint64".dup(), KInt => "gint".dup(), KF32 => "gfloat".dup(), KF64 => "gdouble".dup(),
+		KStr => "utf8".dup(), KUnit => "none".dup(),
+		KStruct => item_of(c, x.item).name.dup(),
+		KSum => item_of(c, x.item).name.dup(),
+		KEnum => item_of(c, x.item).name.dup(),
+		_ => "".dup(),
+	};
+}
+
+fn xml_escape(s: str) -> own str {
+	var o = s.replace("&", "&amp;");
+	o = o.replace("<", "&lt;");
+	o = o.replace(">", "&gt;");
+	o = o.replace("\"", "&quot;");
+	return o;
+}
+
+/* one <type> element */
+fn gir_type_elem(em: Em, t: i64, ownp: bool) -> own str {
+	let c = em.c;
+	let tn = gir_type_name(c, t);
+	if c.types[t].kind == KUnit {
+		return "<type name=\"none\" c:type=\"void\"/>".dup();
+	}
+	return "<type name=\"${tn}\" c:type=\"${xml_escape(ctype(em, strip_null(c, t), ownp).trim())}\"/>";
+}
+
+fn gir_transfer(c: Compiler, t: i64, ownp: bool) -> str {
+	if is_pointer(c, t) && ownp {
+		return "full";
+	}
+	return "none";
+}
+
+/* can this function be described in GIR */
+fn gir_callable(c: Compiler, f: Item) -> bool {
+	for p in item_params(c, f) {
+		if gir_type_name(c, p.ty).len() == 0 {
+			return false;
+		}
+		if !is_pointer(c, p.ty) && c.types[p.ty].nullable {
+			return false;
+		}
+	}
+	if gir_type_name(c, f.ret_ty).len() == 0 {
+		return false;
+	}
+	return !(c.types[f.ret_ty].nullable && !is_pointer(c, f.ret_ty));
+}
+
+/*
+ * emit_gir :: borrow Compiler -> borrow str -> borrow str -> borrow str -> own str
+ * The GIR description of the root module's public API: functions,
+ * enums, and structs / sums as opaque records.
+ */
+fn emit_gir(c: Compiler, ns: str, version: str, header: str) -> own str {
+	var em = Em { c = c, fn_id = -1, tmp = 0, pres = [buf_new()], decls = [buf_new()], block_decls = [buf_new()],
+		uses_err = false, inline_fns = buf_new(), inline_count = 0, cleanups = {}, cleanup_defs = buf_new() };
+	let md = c.modules[c.root];
+	var pfx = snake_case(md.name ?? ns);
+	match md.prefix {
+		some pp => {
+			pfx = pp.dup();
+		}
+		none => {}
+	}
+	var o = buf_new();
+	o.push("<?xml version=\"1.0\"?>\n<!-- Generated by tallow. Do not edit. -->\n");
+	o.push("<repository version=\"1.2\"\n            xmlns=\"http://www.gtk.org/introspection/core/1.0\"\n            xmlns:c=\"http://www.gtk.org/introspection/c/1.0\"\n            xmlns:glib=\"http://www.gtk.org/introspection/glib/1.0\">\n");
+	o.push("  <include name=\"GLib\" version=\"2.0\"/>\n");
+	o.push("  <c:include name=\"${xml_escape(header)}\"/>\n");
+	o.push("  <namespace name=\"${ns}\" version=\"${version}\" shared-library=\"\" c:identifier-prefixes=\"${md.type_prefix}\" c:symbol-prefixes=\"${pfx}\">\n");
+	for it in md.items {
+		match it.k {
+			IStruct { .. } => o.push("    <record name=\"${it.name}\" c:type=\"${it.c_name}\" disguised=\"1\" opaque=\"1\"/>\n"),
+			ISum { variants, is_enum } => {
+				if is_enum {
+					o.push("    <enumeration name=\"${it.name}\" c:type=\"${it.c_name}\">\n");
+					for k, v in variants {
+						o.push("      <member name=\"${snake_case(v.name)}\" value=\"${k}\" c:identifier=\"${it.c_upper}_${upper_ascii(snake_case(v.name))}\"/>\n");
+					}
+					o.push("    </enumeration>\n");
+				} else {
+					o.push("    <record name=\"${it.name}\" c:type=\"${it.c_name}\" disguised=\"1\" opaque=\"1\"/>\n");
+				}
+			}
+			_ => {}
+		}
+	}
+	for it in md.items {
+		match it.k {
+			IFn { .. } => {
+				if it.is_main || !gir_callable(c, it) {
+					continue;
+				}
+				var gname = it.c_name.dup();
+				if gname.starts_with("${pfx}_") {
+					gname = gname[pfx.len() + 1..];
+				}
+				var throws = "";
+				if item_fallible(it) {
+					throws = " throws=\"1\"";
+				}
+				o.push("    <function name=\"${gname}\" c:identifier=\"${it.c_name}\"${throws}>\n");
+				let rt = it.ret_ty;
+				let out_result = item_fallible(it) && !is_pointer(c, rt) && c.types[rt].kind != KUnit;
+				if item_fallible(it) && !is_pointer(c, rt) {
+					o.push("      <return-value transfer-ownership=\"none\"><type name=\"gboolean\" c:type=\"gboolean\"/></return-value>\n");
+				} else {
+					var nl = "";
+					if c.types[rt].nullable || (item_fallible(it) && is_pointer(c, rt)) {
+						nl = " nullable=\"1\"";
+					}
+					o.push("      <return-value transfer-ownership=\"${gir_transfer(c, rt, it.ret_own)}\"${nl}>${gir_type_elem(em, rt, it.ret_own)}</return-value>\n");
+				}
+				let params = item_params(c, it);
+				if params.len() > 0 || out_result {
+					o.push("      <parameters>\n");
+					for p in params {
+						var nl = "";
+						if c.types[p.ty].nullable {
+							nl = " nullable=\"1\"";
+						}
+						o.push("        <parameter name=\"${p.name}\" transfer-ownership=\"${gir_transfer(c, p.ty, p.ownp)}\"${nl}>${gir_type_elem(em, p.ty, p.ownp)}</parameter>\n");
+					}
+					if out_result {
+						o.push("        <parameter name=\"out_result\" direction=\"out\" caller-allocates=\"0\" transfer-ownership=\"full\"><type name=\"${gir_type_name(c, rt)}\" c:type=\"${ctype(em, rt, false)}*\"/></parameter>\n");
+					}
+					o.push("      </parameters>\n");
+				}
+				o.push("    </function>\n");
+			}
+			_ => {}
+		}
+	}
+	o.push("  </namespace>\n</repository>\n");
+	return o.take();
 }

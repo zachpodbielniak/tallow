@@ -27,7 +27,7 @@ make install-skills            # install /tallow (SKILLS_LINK=1 to symlink)
 - `compiler/tallowc/` — the self-hosted compiler in Tallow (subset-only until v0.11.0)
 - `runtime/` — libtallow-rt (`tallow-rt.h` umbrella)
 - `std/tallow/` — prelude and standard modules
-- `tests/` — GTest units (`stage0/`, `runtime/`, `test-cli.c`, `test-corpus.c`, `test-robustness.c`), `tests/corpus/{lowering,run,errors,leaks,gir}`, `tests/support/*.sh`
+- `tests/` — GTest units (`stage0/`, `runtime/`, `test-cli.c`, `test-corpus.c`, `test-robustness.c`), `tests/corpus/{lowering,run,errors,leaks,gir,explain}`, `tests/support/*.sh`
 - `docs/reference/lowering.org` — **the contract**: every construct and the C it becomes
 - `config.mk` / `rules.mk` / `Makefile` — build
 

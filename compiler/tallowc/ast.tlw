@@ -92,7 +92,8 @@ type ExprK =
 	| EMatch { scrut: own Expr, arms: own [Arm] }
 	| EIs { operand: own Expr, name: own str }
 	| EInline { lang: own str, binds: own [Expr], result: ?TypeExpr, raw: own str, raw_loc: own Loc }
-	| EBlock { block: own Block, value: ?Expr };
+	| EBlock { block: own Block, value: ?Expr }
+	| EEnumShort { name: own str };
 
 struct Expr {
 	k: own ExprK,
@@ -138,7 +139,8 @@ type PatK =
 	| PSome { sub: own Pattern }
 	| PNone
 	| POk { sub: own Pattern }
-	| PErr { sub: own Pattern };
+	| PErr { sub: own Pattern }
+	| PEnumShort { name: own str };
 
 struct Pattern {
 	k: own PatK,
@@ -207,6 +209,7 @@ struct Variant {
 	name: own str,
 	fields: own [Field],
 	loc: own Loc,
+	cname: own str,
 }
 
 type ItemK =
@@ -231,11 +234,21 @@ struct Item {
 	ret_ty: i64,
 	ret_own: bool,
 	is_main: bool,
+	/* GIR types: parent class and implemented interfaces (qualified names,
+	 * resolved to item ids by the checker) */
+	gir_parent: own str,
+	gir_ifaces: own [str],
+	parent_id: i64,
+	iface_ids: own [i64],
+	is_flags: bool,
+	/* a GIR constructor retyped to return its own class (C result is cast) */
+	gir_ctor: bool,
 }
 
 fn mk_item(k: own ItemK, l: own Loc, name: str) -> own Item {
 	return Item { k = k, loc = l, name = name.dup(), mod_id = -1, c_name = "", c_snake = "", c_upper = "",
-		ty = -1, ret_ty = -1, ret_own = false, is_main = false };
+		ty = -1, ret_ty = -1, ret_own = false, is_main = false, gir_parent = "", gir_ifaces = [], parent_id = -1,
+		iface_ids = [], is_flags = false, gir_ctor = false };
 }
 
 struct Import {
@@ -243,6 +256,8 @@ struct Import {
 	alias: ?str,
 	loc: own Loc,
 	mod_id: i64,
+	gir: bool,
+	version: own str,
 }
 
 struct Module {
@@ -255,4 +270,7 @@ struct Module {
 	names: own {str: i64},
 	loc: own Loc,
 	is_prelude: bool,
+	is_gir: bool,
+	c_includes: own [str],
+	packages: own [str],
 }

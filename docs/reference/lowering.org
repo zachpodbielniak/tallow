@@ -123,8 +123,24 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 | =inline c (x) -> u32 { .. }= | =static inline guint32 tlw_inline_c0(guint64 x) { (void)x; { #line N "f.tlw" .. } }= and a call | inline_c |
 | =extern include "h"= | =#include <h>= | inline_c |
 
+* GIR imports and exports
+:PROPERTIES:
+:CUSTOM_ID: gir
+:END:
+GIR rows are produced by =tallow= only (tallow0 rejects =from gir= with E0209). See [[file:gir.org][GIR reference]].
+| Tallow | C | Golden |
+|--------+---+--------|
+| =import Gio from gir;= | =#include= of every =c:include= in the repository; no code for unused items | gir_calls |
+| =Gio.File.new_for_path(p)= (constructor / static fn) | =g_file_new_for_path(p)=; a constructor typed as a parent class is cast: =(GtkWindow *)gtk_window_new()= | gir_calls |
+| =f.get_basename()= (method, incl. inherited and interface) | =g_file_get_basename(f)=; the receiver is upcast when the method is declared on a parent or interface | gir_calls |
+| =let f = ..= of a =transfer full= object | =GFile *f __attribute__((cleanup(tlw_cleanup_GFile))) = NULL;= with a =static inline= cleanup helper emitted once, on first use | gir_calls |
+| =x ?? d= on a =nullable= =transfer full= string | temp =tlw_c0 = g_file_get_basename(f);= then the value or =d= | gir_calls |
+| =.directory= where =Gio.FileType= is expected | =G_FILE_TYPE_DIRECTORY= (the GIR =c:identifier=) | gir_calls |
+| =.none= for a bitfield, =a \vert b= | =G_FILE_QUERY_INFO_NONE=, =a \vert b= | gir_calls |
+| =pub fn= in a library built with =-H= / =--gir= | prototype with GTK-Doc annotations in the header; a =<function>= with =transfer-ownership= in the =.gir= | gir/lib_shapes |
+
 * Planned rows
 :PROPERTIES:
 :CUSTOM_ID: planned
 :END:
-Rows for GIR calls, flow ownership, closures, interfaces, =@gtype=, async, bash features, Lua and bash inline blocks are added with the release that implements them; the design is in the language pages ([[file:../language/closures.org][closures]], [[file:../language/gobject.org][GObject]], [[file:../language/async.org][async]], [[file:../language/bash.org][bash]]).
+Rows for flow ownership, closures, interfaces, =@gtype=, async, bash features, Lua and bash inline blocks are added with the release that implements them; the design is in the language pages ([[file:../language/closures.org][closures]], [[file:../language/gobject.org][GObject]], [[file:../language/async.org][async]], [[file:../language/bash.org][bash]]).

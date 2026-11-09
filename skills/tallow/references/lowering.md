@@ -1,6 +1,6 @@
 # Lowering (what C each construct becomes)
 
-Authoritative table: `docs/reference/lowering.org`; every row is pinned by a golden in `tests/corpus/lowering/`. Ask the compiler with `tallow explain FILE -l LINE` (0.3+) or read `tallow render --no-line`.
+Authoritative table: `docs/reference/lowering.org`; every row is pinned by a golden in `tests/corpus/lowering/`. Ask the compiler with `tallow explain FILE -l LINE`  or read `tallow render --no-line`.
 
 | Tallow | C |
 |--------|---|
@@ -29,5 +29,9 @@ Authoritative table: `docs/reference/lowering.org`; every row is pinned by a gol
 | `a == b` (str) | `tlw_str_eq(a, b)` |
 | `inline c (x) -> u32 {..}` | `static inline guint32 tlw_inline_c0(guint64 x)` + `#line` |
 | `fn main(args: [str]) -> int` | `gint tlw_user_main(GPtrArray *args)` + C `main` |
+| `Gio.File.new_for_path(p)` (GIR, tallow) | `g_file_new_for_path(p)`; parent-typed ctors cast: `(GtkWindow *)gtk_window_new()` |
+| `let f = <GIR own>` | `GFile *f __attribute__((cleanup(tlw_cleanup_GFile))) = NULL;` + one static cleanup helper |
+| `f.method()` inherited / iface | `g_file_..(f)` with the receiver cast to the declaring type |
+| `.directory` / flags `.a \| .b` | `G_FILE_TYPE_DIRECTORY` / `A \| B` |
 
 Generated code: gnu89, decls hoisted, tabs, zero warnings under `-Wall -Wextra -Wshadow -Wcast-function-type -Wdeclaration-after-statement`. Names: module prefix (`module a.b` → `a_b_fn`, `AB` type prefix); reserved C names get `_` (`index` → `index_`); shadowed locals get `_2`.

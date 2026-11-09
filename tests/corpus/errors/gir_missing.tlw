@@ -1,0 +1,5 @@
+/* @needs tallow: a GIR repository that is not installed */
+import NoSuchLibrary from gir "NoSuchLibrary-9.9";
+
+fn main() {
+}

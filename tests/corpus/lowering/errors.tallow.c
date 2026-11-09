@@ -3,17 +3,6 @@
 
 #include <tallow-rt.h>
 
-/* ---- enums, tags and forward declarations ---- */
-
-static inline void
-tlw_cleanup_Buf(
-	GString **p
-){
-	if (*p != NULL)
-		tlw_buf_free(*p);
-}
-
-
 /* ---- prototypes ---- */
 
 gchar *

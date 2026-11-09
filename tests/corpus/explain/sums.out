@@ -1,0 +1,86 @@
+typedef enum
+{
+	SHAPE_CIRCLE,
+	SHAPE_RECT
+} ShapeTag;
+
+typedef struct _Shape Shape;
+struct _Shape
+{
+	ShapeTag tag;
+	union
+	{
+		struct
+		{
+			gdouble r;
+		} circle;
+		struct
+		{
+			gdouble w;
+			gdouble h;
+		} rect;
+	} u;
+};
+
+/*
+ * shape_new_circle:
+ *
+ * Generated constructor for `Shape.Circle`.
+ *
+ * Returns: (transfer full): a new `Shape`
+ */
+Shape *
+shape_new_circle(
+	gdouble r
+){
+	Shape *self;
+
+	self = g_new0(Shape, 1);
+	self->tag = SHAPE_CIRCLE;
+	self->u.circle.r = r;
+	return self;
+}
+
+/*
+ * shape_new_rect:
+ *
+ * Generated constructor for `Shape.Rect`.
+ *
+ * Returns: (transfer full): a new `Shape`
+ */
+Shape *
+shape_new_rect(
+	gdouble w,
+	gdouble h
+){
+	Shape *self;
+
+	self = g_new0(Shape, 1);
+	self->tag = SHAPE_RECT;
+	self->u.rect.w = w;
+	self->u.rect.h = h;
+	return self;
+}
+
+/*
+ * shape_free:
+ * @self: (transfer full) (nullable): a `Shape`
+ *
+ * Generated destructor: frees the owned fields of the active variant.
+ */
+void
+shape_free(
+	Shape *self
+){
+	if (self == NULL)
+		return;
+	switch (self->tag) {
+	case SHAPE_CIRCLE:
+		break;
+	case SHAPE_RECT:
+		break;
+	}
+	g_free(self);
+}
+
+

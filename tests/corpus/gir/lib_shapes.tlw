@@ -1,0 +1,31 @@
+/* @needs tallow: a library module rendered with -H and --gir; a C consumer links against it */
+module shapes.lib prefix "shapes";
+
+type Kind = Circle | Square;
+
+struct Shape {
+	kind: Kind,
+	size: f64,
+}
+
+fn make(kind: Kind, size: f64) -> own Shape {
+	return Shape { kind = kind, size = size };
+}
+
+area :: borrow Shape -> f64
+area(s) = match s.kind {
+	Circle => 3.0 * s.size * s.size,
+	Square => s.size * s.size,
+}
+
+fn describe(s: Shape) -> own str {
+	let name = match s.kind { Circle => "circle", Square => "square" };
+	return "${name} of size ${s.size}";
+}
+
+fn checked_size(n: i64) -> i64 ! GError {
+	if n < 0 {
+		fail("negative size ${n}");
+	}
+	return n * 2;
+}

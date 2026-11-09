@@ -14,9 +14,14 @@
  *                      per-compiler NAME.COMPILER.err when diagnostics differ)
  *   lowering/NAME.tlw  rendered C equals the golden NAME.COMPILER.c, compiles
  *                      with -Werror, and runs against NAME.out when present
+ *   explain/NAME.tlw   `tallow explain NAME.args... NAME.tlw` prints NAME.out
+ *   gir/NAME.tlw       uses GIR repositories: renders and compiles (NAME.pkgs
+ *                      lists extra pkg-config packages); runs against NAME.out
+ *                      when present
  *
  * A first-line comment `@needs tallow` skips a case for tallow0 (features
- * outside the stage-0 subset); `@needs gtk` skips unless TLW_TEST_GTK=1.
+ * outside the stage-0 subset), `@needs tallow0` skips it for tallow (an
+ * error only stage 0 reports); `@needs gtk` skips unless TLW_TEST_GTK=1.
  */
 
 #include "tlw-test.h"
@@ -26,7 +31,7 @@
 typedef struct
 {
 	const TlwCompiler *compiler;
-	gchar             *kind;   /* run, leaks, errors, lowering */
+	gchar             *kind;   /* run, leaks, errors, lowering, gir, explain */
 	gchar             *dir;    /* absolute corpus directory */
 	gchar             *name;   /* case name without .tlw */
 } Case;
@@ -96,6 +101,62 @@ run_binary(
 	tlw_run_clear(&r);
 }
 
+/* run a shell command in `dir`, failing the test on a nonzero status */
+static gboolean
+shell_ok(
+	const gchar    *dir,
+	const gchar    *cmd,
+	const gchar    *what
+){
+	const gchar *argv[4];
+	TlwRun r;
+	gboolean ok;
+
+	argv[0] = "/bin/sh";
+	argv[1] = "-c";
+	argv[2] = cmd;
+	argv[3] = NULL;
+	tlw_test_run(argv, dir, NULL, 120, &r);
+	ok = r.status == 0;
+	if (!ok) {
+		g_test_message("%s failed (%d):\n%s%s", what, r.status, r.out, r.err);
+		g_test_fail();
+	}
+	tlw_run_clear(&r);
+	return ok;
+}
+
+static void
+test_library(
+	const Case     *c,
+	const gchar    *tlw,
+	const gchar    *tmp,
+	const gchar    *consumer
+){
+	g_autofree gchar *std = g_build_filename(TLW_TEST_SRCDIR, "std", NULL);
+	g_autofree gchar *base = g_path_get_basename(c->name);
+	g_autofree gchar *render = NULL;
+	g_autofree gchar *gir = NULL;
+	g_autofree gchar *build = NULL;
+
+	render = g_strdup_printf("'%s' render --std '%s' --no-line '%s' -o '%s.c' -H '%s.h' --gir Lib-1.0.gir",
+		c->compiler->path, std, tlw, base, base);
+	if (!shell_ok(tmp, render, "render -H --gir"))
+		return;
+	gir = g_strdup("g-ir-compiler Lib-1.0.gir -o Lib-1.0.typelib");
+	if (!shell_ok(tmp, gir, "g-ir-compiler on the emitted GIR"))
+		return;
+	build = g_strdup_printf("gcc %s -I. -c '%s.c' -o lib.o && gcc %s -I. '%s' lib.o -o consumer %s",
+		g_getenv("TLW_GEN_CFLAGS"), base, g_getenv("TLW_GEN_CFLAGS"), consumer, g_getenv("TLW_GEN_LIBS"));
+	if (!shell_ok(tmp, build, "compiling the library and its C consumer"))
+		return;
+	{
+		g_autofree gchar *exe = g_build_filename(tmp, "consumer", NULL);
+
+		run_binary(c, exe);
+	}
+}
+
 static void
 test_case(
 	gconstpointer   data
@@ -119,12 +180,52 @@ test_case(
 		g_test_skip("outside the stage-0 subset");
 		return;
 	}
+	if (strcmp(c->compiler->name, "tallow") == 0 && needs(src, "tallow0")) {
+		g_test_skip("tallow0-only case (tallow implements this feature)");
+		return;
+	}
 	if (needs(src, "gtk") && g_strcmp0(g_getenv("TLW_TEST_GTK"), "1") != 0) {
 		g_test_skip("GTK case (make test-gtk)");
 		return;
 	}
 	tag = g_strdup_printf("%s-%s-%s", c->compiler->name, c->kind, c->name);
 	tmp = tlw_test_tmpdir(tag);
+
+	/* explain: `tallow explain ARGS NAME.tlw` output equals NAME.out */
+	if (strcmp(c->kind, "explain") == 0) {
+		g_autofree gchar *args_path = side(c, "args");
+		g_autofree gchar *args_text = tlw_test_read(args_path);
+		g_autofree gchar *out_path = side(c, "out");
+		g_autofree gchar *std = g_build_filename(TLW_TEST_SRCDIR, "std", NULL);
+		g_autoptr(GPtrArray) argv = g_ptr_array_new_with_free_func(g_free);
+
+		if (!c->compiler->render_sub) {
+			g_test_skip("explain is a tallow subcommand");
+			return;
+		}
+		g_ptr_array_add(argv, g_strdup(c->compiler->path));
+		g_ptr_array_add(argv, g_strdup("explain"));
+		g_ptr_array_add(argv, g_strdup("--std"));
+		g_ptr_array_add(argv, g_strdup(std));
+		if (args_text != NULL) {
+			g_auto(GStrv) lines = g_strsplit(args_text, "\n", -1);
+			guint i;
+
+			for (i = 0; lines[i] != NULL; i++)
+				if (lines[i][0] != '\0')
+					g_ptr_array_add(argv, g_strdup(lines[i]));
+		}
+		g_ptr_array_add(argv, g_strdup(rel));
+		g_ptr_array_add(argv, NULL);
+		tlw_test_run((const gchar * const *)argv->pdata, c->dir, NULL, 60, &r);
+		if (r.status != 0) {
+			g_test_message("explain failed:\n%s", r.err);
+			g_test_fail();
+		}
+		tlw_test_golden(out_path, r.out);
+		tlw_run_clear(&r);
+		return;
+	}
 
 	/* errors: must fail with exactly the expected diagnostics */
 	if (strcmp(c->kind, "errors") == 0) {
@@ -157,6 +258,15 @@ test_case(
 		return;
 	}
 
+	/* a library with a C consumer: -H and --gir, g-ir-compiler, link, run */
+	if (strcmp(c->kind, "gir") == 0 && c->compiler->render_sub) {
+		g_autofree gchar *consumer = side(c, "consumer.c");
+
+		if (g_file_test(consumer, G_FILE_TEST_EXISTS)) {
+			test_library(c, tlw, tmp, consumer);
+			return;
+		}
+	}
 	c_file = g_build_filename(tmp, "out.c", NULL);
 	exe = g_build_filename(tmp, "prog", NULL);
 	tlw_test_render(c->compiler, tlw, c->dir, c_file, &r);
@@ -187,7 +297,14 @@ test_case(
 		tlw_test_golden(golden, norm);
 	}
 
-	tlw_test_build_c(c_file, exe, &r);
+	{
+		g_autofree gchar *pkgs_path = side(c, "pkgs");
+		g_autofree gchar *pkgs = tlw_test_read(pkgs_path);
+
+		if (pkgs != NULL)
+			g_strstrip(pkgs);
+		tlw_test_build_c_pkgs(c_file, exe, pkgs, &r);
+	}
 	if (r.status != 0) {
 		g_test_message("%s: generated C does not compile warning-free:\n%s", c->name, r.err);
 		g_test_fail();
@@ -198,7 +315,8 @@ test_case(
 	{
 		g_autofree gchar *out_path = side(c, "out");
 
-		if (strcmp(c->kind, "lowering") != 0 || g_file_test(out_path, G_FILE_TEST_EXISTS))
+		if ((strcmp(c->kind, "lowering") != 0 && strcmp(c->kind, "gir") != 0) ||
+		    g_file_test(out_path, G_FILE_TEST_EXISTS))
 			run_binary(c, exe);
 	}
 }
@@ -271,6 +389,8 @@ main(
 		add_dir(&compilers[i], "leaks", keep);
 		add_dir(&compilers[i], "errors", keep);
 		add_dir(&compilers[i], "lowering", keep);
+		add_dir(&compilers[i], "gir", keep);
+		add_dir(&compilers[i], "explain", keep);
 	}
 	rc = g_test_run();
 	return rc;
