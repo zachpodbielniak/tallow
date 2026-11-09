@@ -19,7 +19,8 @@
 | =make regen-bootstrap= | write =bootstrap/tallowc.c= (0.11.0) |
 | =make GIR=1 gir= | =TallowRt-1.0.gir= and =Tallow-1.0.gir= with their typelibs (=make tests= builds them too when GObject Introspection is installed, except under =SANITIZE=1=) |
 | =make GCCJIT=0= | build libtallow without libgccjit (default =auto=: on when =/usr/include/libgccjit.h= exists); loading then always uses =gcc= |
-| =make fuzz=, =make coverage=, =make test-valgrind=, =make test-gtk= | opt-in long runs |
+| =make fuzz=, =make coverage=, =make test-valgrind= | opt-in long runs |
+| =make test-gtk= | only the GTK corpus cases (=gir/gtk_window=, =gir/gtk_counter=): render and compile against =gtk4-devel=; they are part of =make tests= too, and running the windows needs a display, so that is done by hand |
 | =make install= / =uninstall= | =PREFIX=, =DESTDIR= honoured |
 | =make install-skills= / =uninstall-skills= | the =/tallow= skill into =~/.agents/skills= with links from =~/.claude/skills= and =~/.grok/skills= (=SKILLS_LINK=1= symlinks the source tree) |
 | =make list-packages=, =check-deps=, =show-config=, =help= | |

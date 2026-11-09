@@ -50,7 +50,7 @@ Which features work depends on the version (see the roadmap table in [references
 | Embedding the compiler in a host (libtallow, `TallowCompiler`, load + run in process) | [references/embedding.md](references/embedding.md) |
 | What tallow0 accepted (historical) | [references/subset.md](references/subset.md) |
 
-Start new files from [templates/](templates/): `hello.tlw.template`, `module.tlw.template`, `script.tlw.template`, `gtk-app.tlw.template`, and `Makefile.template` for a project built from `.tlw` sources.
+Start new files from [templates/](templates/): `hello.tlw.template`, `module.tlw.template`, `script.tlw.template`, `gtk-app.tlw.template`, `Makefile.template` for a project built from `.tlw` sources, and `corpus-case.tlw.template` for a new test-corpus case.
 
 Core rules that prevent most errors:
 - `let` is immutable, `var` mutable; every binding is initialised; no ternary — `match` is an expression.

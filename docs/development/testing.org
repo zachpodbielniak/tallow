@@ -44,7 +44,7 @@ Hermetic (no network, no host changes), zero warnings, and required before any t
 
 Any case may have =NAME.pkgs=: extra pkg-config packages (one line, space separated) its generated C is compiled and linked with; =@lua= stands for the configured Lua package (=lowering/async.pkgs=, =lowering/inline_scripts.pkgs=, most =gir/= cases).
 
-A first-line comment containing =@needs gtk= skips a case unless =TLW_TEST_GTK=1= (=@needs tallow= on older cases is a no-op left from the tallow0 days). =test-cli= also builds a GTK program with =tallow build= when =gtk4-devel= is installed. The suite sets =TALLOW_GIR_PATH= to =tests/fixtures/gir= (relative to the case directory), which holds deliberately broken repositories such as =Broken-1.0.gir=.
+A first-line comment containing =@needs gtk= skips a case unless =TLW_TEST_GTK=1= (for a future case that must open a window; none does today, since the GTK cases only render and compile). =@needs tallow= on older cases is a no-op left from the tallow0 days. =test-cli= also builds a GTK program with =tallow build= when =gtk4-devel= is installed. The suite sets =TALLOW_GIR_PATH= to =tests/fixtures/gir= (relative to the case directory), which holds deliberately broken repositories such as =Broken-1.0.gir=.
 
 * Goldens
 :PROPERTIES:
@@ -58,7 +58,7 @@ A first-line comment containing =@needs gtk= skips a case unless =TLW_TEST_GTK=1
 :END:
 - =make DEBUG=1 SANITIZE=1 tests= (shorthand: =make tests-sanitize=) — ASan + UBSan on =tallow=, the runtime and every generated corpus program (=G_DEBUG=gc-friendly=, suppressions in =tests/lsan.supp=).
 - =make fuzz= — AFL++ against =tallow check=, seeded from the corpus (=american-fuzzy-lop=).
-- =make coverage= — gcov/lcov line coverage of =tallow= (its generated C) and the runtime (target ≥ 85%, reported, not gated).
+- =make coverage= — gcov/lcov line coverage of the runtime and the test programs' own objects (=build/*/obj=), target ≥ 85%, reported, not gated. The stage binaries (the compiler's generated C) are built outside =obj/= and are not measured yet.
 - =make test-valgrind= — the suite under valgrind.
 - =TLW_ROBUST_ITERS=1000 build/release/tests/test-robustness= — a longer mutation run; =--seed= reproduces one.
 
