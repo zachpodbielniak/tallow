@@ -1,8 +1,0 @@
-/* @needs tallow0: interfaces are stage 2 */
-iface Show {
-	fn show(self) -> own str;
-}
-
-fn main() {
-	print("x");
-}

@@ -31,7 +31,7 @@ On Immutablue / Hyacinth Macaw, add these to the image build rather than layerin
 #+begin_src sh
 git clone git@git-ssh.podbielniak.com:zachpodbielniak/tallow.git
 cd tallow
-make -j8          # libtallow-rt, tallow0, and the self-hosted tallow
+make -j8          # libtallow-rt, then tallow from bootstrap/tallowc.c (stage 1) and itself (stage 2)
 make tests        # the hermetic test suite
 make check-deps   # which optional features were found
 #+end_src
@@ -43,7 +43,7 @@ Outputs land in =build/release/= (=make DEBUG=1= uses =build/debug/=).
 :CUSTOM_ID: install
 :END:
 #+begin_src sh
-make install PREFIX=$HOME/.local     # tallow0, tallow, tallowc, libtallow-rt, headers, std
+make install PREFIX=$HOME/.local     # tallow, tallowc, tallow-lsp, libtallow-rt, headers, std
 make install-skills                  # the /tallow agent skill (SKILLS_LINK=1 to symlink)
 #+end_src
 

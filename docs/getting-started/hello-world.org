@@ -29,8 +29,7 @@ fn main(args: [str]) -> int {
 :CUSTOM_ID: render
 :END:
 #+begin_src sh
-tallow0 hello.tlw -o hello.c          # stage-0 compiler
-tallow render hello.tlw -o hello.c    # self-hosted compiler (same output contract)
+tallow render hello.tlw -o hello.c    # or: tallowc hello.tlw -o hello.c
 #+end_src
 
 * Read the C

@@ -1,14 +1,15 @@
 # tallow — notes for coding agents
 
-TALLOW: **Tallow Ain't Like Lame Obsolete Wrappers.** A procedural language that renders down to gnu89 C on GLib/GObject, with GIR as its module system and ownership in the type system. Stage 0 `tallow0` (C, `stage0/`) is the bootstrap compiler for a fixed subset; the real compiler `tallow` / `tallowc` is written in Tallow (`compiler/`) and self-hosts to a byte-identical fixpoint. Generated programs link `libtallow-rt` (`runtime/`). The standard library is Tallow under `std/`. Docs are org-mode in `docs/`; start at `docs/index.org`. The `/tallow` skill in `skills/tallow/` documents using, building and extending the language.
+TALLOW: **Tallow Ain't Like Lame Obsolete Wrappers.** A procedural language that renders down to gnu89 C on GLib/GObject, with GIR as its module system and ownership in the type system. The compiler `tallow` / `tallowc` is written in Tallow (`compiler/`), builds from its own checked-in generated C (`bootstrap/tallowc.c`) and self-hosts to a byte-identical fixpoint. (The stage-0 C compiler `tallow0` was retired in v0.11.0; it lives in git history and the `v0.10.0` tag.) Generated programs link `libtallow-rt` (`runtime/`). The standard library is Tallow under `std/`. Docs are org-mode in `docs/`; start at `docs/index.org`. The `/tallow` skill in `skills/tallow/` documents using, building and extending the language.
 
 ## Build
 
 ```bash
-make -j8                       # runtime, tallow0, stage1, stage2 -> build/release/tallow
+make -j8                       # runtime, stage1 (gcc on bootstrap/), stage2 -> build/release/tallow
 make tests                     # hermetic suite: unit, corpus, diagnostics, skill (must pass)
 make DEBUG=1 SANITIZE=1 tests  # ASan/UBSan, leak-checked corpus
 make bootstrap-check           # stage2 and stage3 C byte-identical
+make regen-bootstrap           # verified stage3 C -> bootstrap/tallowc.c
 make GIR=1 gir                 # TallowRt GIR + typelib
 make list-packages             # Fedora packages
 make install-skills            # install /tallow (SKILLS_LINK=1 to symlink)
@@ -16,27 +17,27 @@ make install-skills            # install /tallow (SKILLS_LINK=1 to symlink)
 
 ## Code Style
 
-- C standard `-std=gnu89`, gcc only. Zero warnings in tallow0, the runtime **and every piece of generated C** (tests compile generated C with `-Werror`). Fix code, never flags.
+- C standard `-std=gnu89`, gcc only. Zero warnings in the runtime, the tests **and every piece of generated C** (tests compile generated C with `-Werror`). Fix code, never flags.
 - Comments `/* */` only. TAB indentation (4-column width). `snake_case` functions/variables, `PascalCase` types, `UPPER_CASE` macros. Tallow sources follow the same naming.
 - `g_autoptr()` / `g_autofree` / `g_steal_pointer()`; GTK-Doc/GIR annotations on public API; SPDX `AGPL-3.0-or-later` headers on every file.
 - Runtime: include only `<tallow-rt.h>`; individual headers have `TALLOW_RT_INSIDE` guards.
 
 ## Key Files
 
-- `stage0/` — tallow0: `tlw0-lexer`, `tlw0-parser`, `tlw0-check` (names, types, exhaustiveness, type-level ownership), `tlw0-emit` (C), `main.c`
-- `compiler/tallowc/` — the self-hosted compiler in Tallow (subset-only until v0.11.0)
+- `compiler/tallowc/` — the compiler in Tallow: `lexer`, `parser`, `ast`, `types`, `check`, `emit`, `gir`, `fmt`, `lsp`, `json`, `diag` (the code table), `main`
+- `bootstrap/tallowc.c` — generated C of the compiler; stage 1 is built from it with gcc. Never hand-edit; `make regen-bootstrap`
 - `runtime/` — libtallow-rt (`tallow-rt.h` umbrella)
 - `std/tallow/` — prelude and standard modules
-- `tests/` — GTest units (`stage0/`, `runtime/`, `test-cli.c`, `test-corpus.c`, `test-robustness.c`), `tests/corpus/{lowering,run,errors,leaks,gir,explain}`, `tests/support/*.sh`
+- `tests/` — GTest units (`runtime/`, `test-check.c`, `test-cli.c`, `test-corpus.c`, `test-robustness.c`), `tests/corpus/{lowering,run,errors,leaks,gir,explain,fmt}`, `tests/support/*.sh`
 - `docs/reference/lowering.org` — **the contract**: every construct and the C it becomes
 - `config.mk` / `rules.mk` / `Makefile` — build
 
 ## Rules
 
 - **The lowering table is the contract.** A new construct lands in one commit with: its row in `docs/reference/lowering.org`, a `tests/corpus/lowering/` golden, a `run/` or `errors/` case, and the matching `skills/tallow/references/` update.
-- **Subset rule (until v0.11.0):** `compiler/` must build with tallow0. `make tests` builds it with tallow0, so a stage-2-only construct in `compiler/` fails the build.
+- **Bootstrap rule:** `compiler/` may use any construct the checked-in `bootstrap/tallowc.c` compiles. To use a new construct in `compiler/`, land it first, run `make regen-bootstrap` and commit `bootstrap/`, then use it. Regenerate `bootstrap/` before tagging a release whose compiler output changed (the subset rule that tied `compiler/` to tallow0 was lifted in v0.11.0).
 - **Fixpoint (from v0.2.0):** `make bootstrap-check` must pass before any tag.
-- New diagnostics get a stable code in `stage0/tlw0-common.c` (and tallowc's table) plus an entry in `docs/reference/diagnostics.org`; `tests/support/check-diagnostics.sh` compares them.
+- New diagnostics get a stable code in `compiler/tallowc/diag.tlw` plus an entry in `docs/reference/diagnostics.org`; `tests/support/check-diagnostics.sh` compares them and requires a test for every emitted code (`tests/corpus/errors/` or `tests/test-check.c`).
 - Goldens regenerate only with `TLW_UPDATE_GOLDEN=1 make tests`; review the diff in the commit.
 - Every bug fix lands with a regression case (corpus or unit) that fails before the fix.
 - Behaviour changes come with tests, the matching `docs/**/*.org` update and the skill update in the same commit.

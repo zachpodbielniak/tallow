@@ -1,0 +1,18 @@
+#+title: bootstrap/
+#+description: The checked-in generated C of the self-hosted compiler, and when to regenerate it
+#+authors: Zach Podbielniak
+#+categories: tallow bootstrap
+#+created: 2026-11-09T09:00:00-0500
+#+updated: 2026-11-09T09:00:00-0500
+#+version: 0.11.0
+
+* What this is
+=tallowc.c= is the C that =tallow= renders from =compiler/tallowc/main.tlw= (and its modules). =make= compiles it with =gcc= into stage 1, which then compiles the real compiler sources; this is how Tallow builds from a fresh checkout without a Tallow compiler already installed. Since 0.11.0 it replaces =tallow0=, the hand-written stage-0 compiler (still in git history and the =v0.10.0= tag).
+
+* Rules
+- Never edit =tallowc.c= by hand. It is generated; the next regeneration overwrites any edit.
+- Regenerate with =make regen-bootstrap=. It builds stages 1 to 3, requires the stage 2 / stage 3 fixpoint, and copies stage 3's C here.
+- Regenerate before =compiler/= starts using a construct this file cannot compile (land the construct first, regenerate, then use it), and before a release whose compiler output changed.
+- Review the diff like a golden: it should reflect the change in =compiler/= and nothing else.
+
+See =docs/compiler/bootstrap.org= for the stages and the two-step change rule.

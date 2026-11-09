@@ -10,7 +10,7 @@
 :PROPERTIES:
 :CUSTOM_ID: contract
 :END:
-If a row cannot be filled in with C you would have written by hand, the construct does not ship. Every row names the golden case in =tests/corpus/lowering/= that pins it (=NAME.tlw= → =NAME.tallow0.c= and, from 0.2.0, =NAME.tallow.c=); =tests/support/check-lowering.sh= fails the build if a row names a missing case or a case is not named by any row.
+If a row cannot be filled in with C you would have written by hand, the construct does not ship. Every row names the golden case in =tests/corpus/lowering/= that pins it (=NAME.tlw= → =NAME.tallow.c=; until 0.11.0 also =NAME.tallow0.c=); =tests/support/check-lowering.sh= fails the build if a row names a missing case or a case is not named by any row.
 
 Generated code is gnu89: declarations at the top of each block, =/* */= comments only, no designated initializers, tab indentation. Naming: types =PascalCase= with the module's Pascal prefix, functions =snake_case= with the module prefix, tags =UPPER_CASE=. A root module without =module= has no prefix; examples here drop prefixes.
 
@@ -178,7 +178,7 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 :PROPERTIES:
 :CUSTOM_ID: gir
 :END:
-GIR rows are produced by =tallow= only (tallow0 rejects =from gir= with E0209). See [[file:gir.org][GIR reference]].
+GIR rows were =tallow=-only while tallow0 existed. See [[file:gir.org][GIR reference]].
 | Tallow | C | Golden |
 |--------+---+--------|
 | =import Gio from gir;= | =#include= of every =c:include= in the repository; no code for unused items | gir_calls |

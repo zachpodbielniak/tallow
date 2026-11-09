@@ -17,7 +17,7 @@ file.tlw:12:9: error[E0501]: non-exhaustive match: missing Blue
 tallow: 1 error
 #+end_example
 
-Codes are stable: the hundreds digit names the stage (1 lexer, 2 parser, 3 names, 4 types, 5 match, 6 ownership, 7 inline blocks, 8 program). tallow0 and tallow share the table; =tests/support/check-diagnostics.sh= fails the build if this page and the compiler disagree, and every code tallow0 can emit has a test in =tests/corpus/errors/= or =tests/stage0/=.
+Codes are stable: the hundreds digit names the stage (1 lexer, 2 parser, 3 names, 4 types, 5 match, 6 ownership, 7 inline blocks, 8 program). The table lives in =compiler/tallowc/diag.tlw=; =tests/support/check-diagnostics.sh= fails the build if this page and the compiler disagree, or if a code the compiler emits has no test in =tests/corpus/errors/= or =tests/*.c= (=tests/test-check.c= holds one small case per lexer, parser and checker code).
 
 * Codes
 :PROPERTIES:
@@ -72,7 +72,7 @@ Only names, fields and index expressions can be assigned; GError fields are read
 A format spec that does not apply to the value (a bool takes none).
 
 ** E0209 feature not in this compiler's language subset
-tallow0 accepts the stage-0 subset only (docs/compiler/subset.org); the message names the release that brings the feature. Use `tallow`, or rewrite with subset constructs.
+Emitted only by tallow0 (retired in 0.11.0), which accepted the stage-0 subset only (docs/compiler/subset.org). Kept so the code is never reused.
 
 ** E0301 unknown name
 A value, function or module name that resolves nowhere: not a local, not in the module, its imports or the prelude.

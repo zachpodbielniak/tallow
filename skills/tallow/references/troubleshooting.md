@@ -6,7 +6,7 @@ All codes: `docs/reference/diagnostics.org`. Format `file:line:col: error[CODE]:
 |------|-------------|-----|
 | E0101 | `//` comment or stray byte | use `/* */` |
 | E0201 | missing `;`, `}` or `)` | read the "expected X, found Y"; only the first error matters |
-| E0209 | feature beyond tallow0's subset | use `tallow`, or rewrite with subset constructs (see subset.md) |
+| E0209 | only the retired tallow0 emitted it (feature beyond its subset) | upgrade: use `tallow` 0.11+ |
 | E0301 | unknown name | typo, missing `import`, or the name lives in another module (`mod.name`) |
 | E0303 | module not found | add `-I DIR`; file must be `a/b.tlw` for `import a.b` |
 | E0305 | ambiguous | qualify: `mod.name` or `Type.Variant` |
@@ -32,4 +32,4 @@ All codes: `docs/reference/diagnostics.org`. Format `file:line:col: error[CODE]:
 - **Leaks / use-after-free:** build with `make DEBUG=1 SANITIZE=1` and run the program with `G_DEBUG=gc-friendly`; LeakSanitizer reports the allocation site in generated C. Most leaks are a borrow/own annotation mistake in an `extern` or `inline c` boundary.
 - **`tallow: panic: index N out of range`**: an out-of-bounds `xs[i]` / `s[i]`; panics abort by design.
 - **Nondeterministic output (fixpoint fails):** iterating a map to produce output; iterate `m.keys()` (sorted) instead.
-- **Slow `make tests`:** most time is gcc compiling corpus programs; `build/release/tests/test-corpus -p /corpus/tallow0/run` runs one slice.
+- **Slow `make tests`:** most time is gcc compiling corpus programs; `build/release/tests/test-corpus -p /corpus/tallow/run` runs one slice (see testing.md for the env).

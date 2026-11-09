@@ -1,4 +1,0 @@
-subset_lambda.tlw:3:10: error[E0209]: a lambda is not part of the stage-0 subset (tallow0); it arrives in tallow 0.5.0
-     3 | 	let f = \x -> x;
-       | 	        ^
-tallow: 1 error

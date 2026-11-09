@@ -81,7 +81,7 @@ tlw_test_read(
 
 /**
  * TlwCompiler:
- * @name: "tallow0" or "tallow"
+ * @name: "tallow"
  * @path: executable
  * @render_sub: TRUE when the compiler takes a `render` subcommand
  */
@@ -96,7 +96,8 @@ typedef struct
  * tlw_test_compilers:
  * @out_n: (out): count
  *
- * The compilers under test: tallow0 (TLW_TALLOW0) and, when built,
+ * The compilers under test (since 0.11.0 only tallow, TLW_TALLOW); a list so
+ * a second compiler can be compared again. Formerly tallow0 and, when built,
  * the self-hosted tallow (TLW_TALLOW).
  *
  * Returns: (transfer none): static array

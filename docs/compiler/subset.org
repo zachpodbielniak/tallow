@@ -1,10 +1,12 @@
 #+title: The stage-0 subset
-#+description: Exactly what tallow0 accepts, and therefore what compiler/ may use until 0.11.0
+#+description: What tallow0 accepted, and therefore what compiler/ could use until 0.11.0 (historical)
 #+authors: Zach Podbielniak
 #+categories: tallow docs compiler
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-08T21:00:00-0500
-#+version: 0.0.1
+#+updated: 2026-11-09T09:00:00-0500
+#+version: 0.11.0
+
+/Historical./ tallow0 was retired in 0.11.0 and the subset rule is lifted: =compiler/= may now use any construct the checked-in =bootstrap/tallowc.c= compiles (see [[file:bootstrap.org::#two-step][two-step changes]]). This page records the line tallow0 drew, which explains why the compiler sources look the way they do.
 
 * In the subset
 :PROPERTIES:
@@ -22,7 +24,7 @@
 :PROPERTIES:
 :CUSTOM_ID: out
 :END:
-Rejected with E0209 naming the release that brings them: clause definitions with patterns, guards on clauses, =where=, lambdas, partial application, =|>=, tuples, user generics, =pure fn=, =iface= / =impl=, attributes (=@gtype=, =@prop=, =@signal=, =@specialize=), GIR imports, enum shorthand =.name=, =move=, =async= / =await=, =$(...)=, heredocs, =glob""=, =test= blocks, =inline lua= / =inline bash=.
+tallow0 rejected these with E0209 naming the release that brings them: clause definitions with patterns, guards on clauses, =where=, lambdas, partial application, =|>=, tuples, user generics, =pure fn=, =iface= / =impl=, attributes (=@gtype=, =@prop=, =@signal=, =@specialize=), GIR imports, enum shorthand =.name=, =move=, =async= / =await=, =$(...)=, heredocs, =glob""=, =test= blocks, =inline lua= / =inline bash=.
 
 * Why this line
 :PROPERTIES:

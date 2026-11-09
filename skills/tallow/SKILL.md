@@ -2,17 +2,17 @@
 name: tallow
 description: >
   Write, compile, run, test and debug Tallow (.tlw) programs, and build, test,
-  extend or release the Tallow compilers (tallow0, tallow/tallowc) and libtallow-rt:
+  extend or release the Tallow compiler (tallow/tallowc) and libtallow-rt:
   syntax, ownership, lowering to C, GIR, diagnostics, bootstrap. Use for "tallow" or .tlw.
 ---
 
 # Skill: Tallow
 
-Tallow — **Tallow Ain't Like Lame Obsolete Wrappers** — is a procedural language that renders down to readable gnu89 C on GLib/GObject. Programs are `.tlw` files; the compiler writes the C you would have written by hand (g_autoptr ownership, GError propagation, tagged unions, GLib containers) and `gcc` builds it against `libtallow-rt`. Two compilers exist while the language bootstraps: `tallow0` (C, the stage-0 subset) and `tallow`/`tallowc` (written in Tallow, the whole language). This skill is the one place to learn how to use, write, build, test and extend it.
+Tallow — **Tallow Ain't Like Lame Obsolete Wrappers** — is a procedural language that renders down to readable gnu89 C on GLib/GObject. Programs are `.tlw` files; the compiler writes the C you would have written by hand (g_autoptr ownership, GError propagation, tagged unions, GLib containers) and `gcc` builds it against `libtallow-rt`. The compiler, `tallow`/`tallowc`, is written in Tallow and builds from its own checked-in C (`bootstrap/tallowc.c`); the stage-0 C compiler `tallow0` was retired in 0.11.0. This skill is the one place to learn how to use, write, build, test and extend it.
 
 ## When to Use
 
-- The user mentions Tallow, `.tlw` files, `tallow0`, `tallow`, `tallowc`, `libtallow-rt`, "render to C", or asks to write something "in tallow".
+- The user mentions Tallow, `.tlw` files, `tallow`, `tallowc`, `libtallow-rt`, "render to C", or asks to write something "in tallow".
 - Writing or fixing a Tallow program, script, library module or test.
 - Explaining what C a construct becomes, or why the compiler rejected something (`error[E0xxx]`).
 - Building, testing, installing or releasing the tallow source tree; adding a language construct; working on the bootstrap.
@@ -20,7 +20,7 @@ Tallow — **Tallow Ain't Like Lame Obsolete Wrappers** — is a procedural lang
 
 ## Prerequisites
 
-- For writing and running programs: `tallow` (or `tallow0`) on `PATH`, or a source tree built with `make` (binaries in `build/release/`), plus `gcc` and `pkg-config tallow-rt-1.0`.
+- For writing and running programs: `tallow` on `PATH`, or a source tree built with `make` (binaries in `build/release/`), plus `gcc` and `pkg-config tallow-rt-1.0`.
 - For building the tree: Fedora packages from `make list-packages` (core: `gcc make pkgconf-pkg-config glib2-devel ShellCheck`). Never install host packages without asking; report package names.
 - The repository's `AGENTS.md` and `docs/` (org-mode) are authoritative when present.
 
@@ -29,10 +29,10 @@ Tallow — **Tallow Ain't Like Lame Obsolete Wrappers** — is a procedural lang
 ### 1. Find out what is available
 
 ```bash
-command -v tallow tallow0 && tallow --version    # installed?
+command -v tallow && tallow --version    # installed?
 make -C ~/source/projects/tallow show-config      # or a source tree
 ```
-Which features work depends on the version (see the roadmap table in [references/language.md](references/language.md)). `tallow0` rejects post-subset features with **E0209**, naming the release that adds them; use `tallow` for those.
+Which features work depends on the version (see the roadmap table in [references/language.md](references/language.md)).
 
 ### 2. Write Tallow — read the reference for the area
 
@@ -47,7 +47,7 @@ Which features work depends on the version (see the roadmap table in [references
 | Lambdas, captures, pipelines (0.5) | [references/closures.md](references/closures.md) |
 | `async`/`await` (0.7), `$(...)`, globs, heredocs, scripts, `test` blocks (0.8) | [references/async-bash-scripts.md](references/async-bash-scripts.md) |
 | `inline c` / `lua` / `bash` | [references/inline.md](references/inline.md) |
-| What tallow0 accepts | [references/subset.md](references/subset.md) |
+| What tallow0 accepted (historical) | [references/subset.md](references/subset.md) |
 
 Start new files from [templates/](templates/): `hello.tlw.template`, `module.tlw.template`, `script.tlw.template`, `gtk-app.tlw.template`, and `Makefile.template` for a project built from `.tlw` sources.
 
@@ -62,8 +62,8 @@ Core rules that prevent most errors:
 ### 3. Compile, run and inspect
 
 ```bash
-tallow check prog.tlw                        # or: tallow0 --check prog.tlw
-tallow render prog.tlw -o prog.c             # or: tallow0 prog.tlw -o prog.c
+tallow check prog.tlw
+tallow render prog.tlw -o prog.c             # or: tallowc prog.tlw -o prog.c
 tallow build prog.tlw -o prog && ./prog      # render + gcc
 gcc -std=gnu89 prog.c $(pkg-config --cflags --libs tallow-rt-1.0) -o prog   # by hand
 tallow explain -l 12 prog.tlw                # the C for the item at line 12
@@ -81,12 +81,12 @@ Diagnostics look like `file:line:col: error[E0501]: message` with a caret. Look 
 Read [references/building.md](references/building.md) and the repo's `AGENTS.md` first. Work in a worktree under `trees/`.
 ```bash
 make -j8 && make tests                 # must pass, zero warnings
-make DEBUG=1 SANITIZE=1 tests          # leaks / UB in tallow0, runtime and generated code
+make DEBUG=1 SANITIZE=1 tests          # leaks / UB in tallow, runtime and generated code
 make bootstrap-check                   # stage2 == stage3 C (from 0.2.0)
 TLW_UPDATE_GOLDEN=1 make tests         # regenerate goldens, then review the diff
 ```
 - Adding or changing a construct: follow [references/compiler-hacking.md](references/compiler-hacking.md) (lowering row + golden + run/errors case + docs + this skill, one commit).
-- Bootstrap stages, the subset rule, the fixpoint, retiring tallow0: [references/bootstrap.md](references/bootstrap.md).
+- Bootstrap stages, `bootstrap/tallowc.c`, `make regen-bootstrap`, the fixpoint, two-step changes: [references/bootstrap.md](references/bootstrap.md).
 - Tests (layers, corpus layout, goldens, robustness, fuzzing): [references/testing.md](references/testing.md).
 - Releasing (version bump in the merge commit, annotated tag, push): [references/releasing.md](references/releasing.md).
 
@@ -140,8 +140,8 @@ Then `tallow build wc.tlw -o wc && printf 'a b a\n' | ./wc` prints `     2 a` an
 
 ## Constraints
 
-- Never claim a feature works on a version that does not have it; check with `tallow --version` and the roadmap, and expect E0209 from tallow0 for post-subset features.
+- Never claim a feature works on a version that does not have it; check with `tallow --version` and the roadmap.
 - Do not silence warnings in generated or hand-written C; fix the lowering or the source.
 - Do not edit goldens by hand; regenerate with `TLW_UPDATE_GOLDEN=1` and review.
 - Do not install host packages, push, tag or bump versions unless the task is a release done per `AGENTS.md`.
-- Keep `compiler/` within the stage-0 subset until 0.11.0.
+- `compiler/` may only use constructs the checked-in `bootstrap/tallowc.c` compiles: land a construct, `make regen-bootstrap`, then use it. Never hand-edit `bootstrap/`.

@@ -1,4 +1,0 @@
-subset_async.tlw:2:1: error[E0209]: `async fn` is not part of the stage-0 subset (tallow0); it arrives in tallow 0.7.0
-     2 | async fn one() -> i64 {
-       | ^
-tallow0: 1 error

@@ -4,13 +4,12 @@
 # org-snippets.sh - compile every Tallow example in the docs so they
 # cannot drift from the compiler. A block opened with
 #   #+begin_src tallow :tangle check
-# must type-check; `:tangle run` must also compile and run warning-free;
-# `:tangle tallow` blocks use features beyond the stage-0 subset and are
-# checked only by tallow (--render-sub); blocks without :tangle are
-# illustrative and skipped.
+# must type-check (`tallow check`); `:tangle run` and `:tangle tallow` are
+# checked the same way (`tallow` once marked blocks beyond the tallow0
+# subset); blocks without :tangle are illustrative and skipped.
 #
-# Usage: bash tests/support/org-snippets.sh COMPILER [--render-sub]
-# Example: bash tests/support/org-snippets.sh build/release/tallow0
+# Usage: bash tests/support/org-snippets.sh TALLOW
+# Example: bash tests/support/org-snippets.sh build/release/tallow
 
 set -euo pipefail
 
@@ -18,18 +17,11 @@ snippets () {
 	if [[ $# -lt 1 ]]
 	then
 		echo 'snippets requires a compiler path'
-		echo 'org-snippets.sh <compiler> [--render-sub]'
+		echo 'org-snippets.sh <tallow>'
 		exit 1
 	fi
 
 	local compiler="${1}"
-	local -a mode_args=(--check)
-	local full=0
-	if [[ "${2:-}" == "--render-sub" ]]
-	then
-		mode_args=(check)
-		full=1
-	fi
 	local root
 	root="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 	local work
@@ -63,9 +55,8 @@ snippets () {
 			if [[ ${in_block} -eq 1 && "${line}" =~ ^[[:space:]]*\#\+end_src ]]
 			then
 				in_block=0
-				[[ "${mode}" == "tallow" && ${full} -eq 0 ]] && continue
 				count=$((count + 1))
-				if ! "${compiler}" "${mode_args[@]}" --std "${root}/std" "${file}" > "${work}/log" 2>&1
+				if ! "${compiler}" check --std "${root}/std" "${file}" > "${work}/log" 2>&1
 				then
 					echo "org-snippets: ${stem}.org example ${n} (${mode}) does not check:" >&2
 					cat "${work}/log" >&2

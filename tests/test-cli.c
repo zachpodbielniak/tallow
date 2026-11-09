@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /*
- * test-cli.c - command-line behaviour of tallow0 and tallow: help with
+ * test-cli.c - command-line behaviour of tallow (and tallowc, tallow-lsp): help with
  * examples, version, license, usage errors and exit codes, and
  * `tallow build` producing a runnable program.
  */

@@ -6,7 +6,7 @@
 #+updated: 2026-11-08T21:00:00-0500
 #+version: 0.5.0
 
-Lambdas, captures, function types, partial application and function values work since tallow 0.5 (=tallow= only; tallow0 rejects them with E0209). So do =weak= captures and connecting closures to GIR signals.
+Lambdas, captures, function types, partial application and function values work since tallow 0.5. So do =weak= captures and connecting closures to GIR signals.
 
 * In one example
 :PROPERTIES:

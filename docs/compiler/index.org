@@ -11,8 +11,8 @@
 :CUSTOM_ID: pages
 :END:
 - [[file:architecture.org][Architecture]] — the pipeline, the two compilers, the runtime.
-- [[file:subset.org][The stage-0 subset]] — what tallow0 accepts; what =compiler/= may use until 0.11.0.
+- [[file:subset.org][The stage-0 subset]] — what tallow0 accepted (historical; the rule was lifted in 0.11.0).
 - [[file:passes.org][Passes]] — lexer, parser, checker, emitter: data structures and invariants.
-- [[file:bootstrap.org][Bootstrap]] — stages 0–3, the fixpoint, retiring tallow0.
+- [[file:bootstrap.org][Bootstrap]] — stages 1–3 from =bootstrap/tallowc.c=, the fixpoint, =make regen-bootstrap=, two-step changes, how tallow0 was retired.
 - [[file:adding-a-construct.org][Adding a construct]] — the checklist.
 - [[file:explain.org][tallow explain]], [[file:fmt.org][tallow fmt]], [[file:lsp.org][tallow-lsp]].

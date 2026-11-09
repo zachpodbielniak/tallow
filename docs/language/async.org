@@ -6,7 +6,7 @@
 #+updated: 2026-11-09T03:00:00-0500
 #+version: 0.7.0
 
-Async functions run on libdex fibers since tallow 0.7 (=tallow= only; tallow0 rejects them with E0209). They need =libdex-devel=; =tallow build= links =libdex-1= when a program uses them.
+Async functions run on libdex fibers since tallow 0.7. They need =libdex-devel=; =tallow build= links =libdex-1= when a program uses them.
 
 * async and await
 :PROPERTIES:

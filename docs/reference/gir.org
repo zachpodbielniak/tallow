@@ -6,7 +6,7 @@
 #+updated: 2026-11-08T23:30:00-0500
 #+version: 0.3.0
 
-GIR is Tallow's module system for C libraries: =import Gio from gir;= makes a GObject library usable with no hand-written bindings, and =--gir= describes a Tallow library so other languages can use it. Both directions are implemented by =tallow= since 0.3.0. tallow0 does not read GIR (E0209), so =compiler/= never imports it.
+GIR is Tallow's module system for C libraries: =import Gio from gir;= makes a GObject library usable with no hand-written bindings, and =--gir= describes a Tallow library so other languages can use it. Both directions are implemented by =tallow= since 0.3.0.
 
 * Reading GIR
 :PROPERTIES:

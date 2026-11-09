@@ -12,7 +12,7 @@
 :END:
 | Topic | Decision |
 |-------+----------|
-| tallow0 lifetime | retired at 0.11.0 into generated C under =bootstrap/=; until then =compiler/= may use only subset features |
+| tallow0 lifetime | retired at 0.11.0 into generated C under =bootstrap/= (done); until then =compiler/= could use only subset features, since then anything the checked-in compiler supports |
 | Stage-0 subset | =fn=, =::= signatures with block or ~= expr~ bodies, structs, sum types, =match= (exhaustive), =let= / =var=, =?T= / =??=, =[T]=, ={K: V}=, =! GError= with =?=, interpolation, loops, =extern=, =inline c=, file modules |
 | Capture syntax | bracket list: =\[weak label, greeting, var count = 0](btn) { ... }=; =\x -> ...= with no captures |
 | =$(...)= type | context-typed: status position (=&&=, =\vert\vert=, =if=, =while=) is =bool=; value position is =own str ! GError=; =.proc()= gives a =Proc= |
