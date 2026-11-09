@@ -135,6 +135,8 @@ struct Compiler {
 	test_mode: bool,
 	/* source texts that replace files (the language server's buffers) */
 	overrides: own {str: str},
+	/* the program has inline lua blocks: link the Lua tallow was built with */
+	uses_lua: bool,
 }
 
 fn compiler_new() -> own Compiler {
@@ -143,7 +145,8 @@ fn compiler_new() -> own Compiler {
 		opt_enums = [], types = [], syms = [], empty_params = [], empty_fields = [], empty_variants = [], empty_inits = [],
 		cur_mod = 0, cur_fn = -1, scopes = [], loop_depth = 0, cnames = {}, line_directives = true,
 		out_name = "<stdout>", header_text = "", chunks = {}, moved = {}, move_locs = [], loop_brk = [], loop_cont = [],
-		loop_first_sym = [], arg_reads = [], arg_moves = [], tuples = [], scope_floor = 0, tvars = {}, instances = {}, impls = {}, uses_async = false, test_mode = false, overrides = {} };
+		loop_first_sym = [], arg_reads = [], arg_moves = [], tuples = [], scope_floor = 0, tvars = {}, instances = {}, impls = {}, uses_async = false, test_mode = false, overrides = {},
+		uses_lua = false };
 	/* the prebuilt types, in TY_* order */
 	mk_type(c, KError);
 	mk_type(c, KUnit);

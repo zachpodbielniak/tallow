@@ -1266,6 +1266,112 @@ fn check_command(c: Compiler, e: Expr, words: [Expr], targets: [Expr], expect: i
 	}
 }
 
+/* a value Lua can take or give back: scalars, str, [str], [i64], [f64], {str: str}, {str: i64} */
+fn lua_marshals(c: Compiler, t: i64, result: bool) -> bool {
+	if is_error(c, t) {
+		return true;
+	}
+	let x = c.types[t];
+	if x.nullable {
+		return false;
+	}
+	let k = x.kind;
+	if k == KBool || k == KI64 || k == KInt || k == KI32 || k == KF64 || k == KStr {
+		return true;
+	}
+	if k == KUnit {
+		return result;
+	}
+	if k == KArray {
+		let ek = c.types[x.elem].kind;
+		return ek == KStr || ek == KI64 || ek == KF64;
+	}
+	if k == KMap {
+		let ek = c.types[x.elem].kind;
+		return c.types[x.key].kind == KStr && (ek == KStr || ek == KI64);
+	}
+	return false;
+}
+
+/* a value bash takes as an argument, or prints back */
+fn bash_marshals(c: Compiler, t: i64, result: bool) -> bool {
+	if is_error(c, t) {
+		return true;
+	}
+	let x = c.types[t];
+	if x.nullable {
+		return false;
+	}
+	let k = x.kind;
+	if k == KBool || k == KI64 || k == KInt || k == KF64 || k == KStr {
+		return true;
+	}
+	if result && k == KUnit {
+		return true;
+	}
+	return result && k == KArray && c.types[x.elem].kind == KStr;
+}
+
+/*
+ * check_script_inline: `inline lua (a) -> T { .. }` / `inline bash`. The
+ * block runs in another language, so it can fail like a call (a Lua error,
+ * a value of the wrong shape, a nonzero bash exit: TLW_ERROR_INLINE). Its
+ * values cross the boundary by copy; the result is always fresh.
+ */
+fn check_script_inline(c: Compiler, e: Expr, lang: str, binds: [Expr], result: ?TypeExpr) {
+	if lang == "lua" {
+		if !c.modules[c.cur_mod].uses_lua {
+			c.d.error(e.loc, "E0806", "a module with `inline lua` declares it: add `uses lua;` at the top");
+		}
+		if cfg_lua_pkg().len() == 0 {
+			c.d.error(e.loc, "E0807", "this tallow was built without Lua (LUA=none); install lua-devel or luajit-devel and rebuild it");
+		}
+		c.uses_lua = true;
+	}
+	for b in binds {
+		check_expr(c, b, -1, true);
+		var ok = true;
+		if lang == "lua" {
+			ok = lua_marshals(c, b.ty, false);
+		} else {
+			ok = bash_marshals(c, b.ty, false);
+		}
+		if !ok {
+			c.d.error(b.loc, "E0703", "`inline ${lang}` cannot take a `${tname(c, b.ty)}`");
+		}
+	}
+	var rt = TY_UNIT;
+	match result {
+		some r => {
+			rt = resolve_type(c, r);
+		}
+		none => {}
+	}
+	var rok = true;
+	if lang == "lua" {
+		rok = lua_marshals(c, rt, true);
+	} else {
+		rok = bash_marshals(c, rt, true);
+	}
+	if !rok {
+		c.d.error(e.loc, "E0703", "`inline ${lang}` cannot return a `${tname(c, rt)}`");
+	}
+	e.fallible = true;
+	if is_pointer(c, rt) {
+		set(c, e, rt, MOwned);
+	} else {
+		set(c, e, rt, MValue);
+	}
+	if !e.try_target {
+		c.d.error(e.loc, "E0416", "an `inline ${lang}` block can fail: propagate with `?` or handle it with `match ... { ok v => ..., err e => ... }`");
+	}
+}
+
+/* the Lua pkg-config package this tallow was built with ("" for none) */
+fn cfg_lua_pkg() -> own str = inline c () -> own str {
+	return g_strdup(TLW_LUA_PKG);
+}
+
 /* errors can leave the current function: `! GError`, or an async fn (its future rejects) */
 fn can_fail(c: Compiler) -> bool {
 	if c.cur_fn < 0 {
@@ -3317,14 +3423,14 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 			set(c, e, to, MValue);
 		}
 		ETry { call } => {
-			if call.k is ECall || call.k is ECommand {
+			if call.k is ECall || call.k is ECommand || call.k is EInline {
 				call.try_target = true;
 			}
 			check_expr(c, call, expect, true);
 			if !can_fail(c) {
 				c.d.error(e.loc, "E0415", "`?` passes errors to the caller: the enclosing function must be declared `! GError`");
 			}
-			if !(call.k is ECall || call.k is ECommand) || !call.fallible {
+			if !(call.k is ECall || call.k is ECommand || call.k is EInline) || !call.fallible {
 				if !is_error(c, call.ty) {
 					c.d.error(e.loc, "E0417", "`?` needs a call to a function declared `! GError`");
 				}
@@ -3403,10 +3509,12 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 			if in_pure(c) {
 				pure_error(c, e.loc, "contain an `inline` block");
 			}
+			if lang == "lua" || lang == "bash" {
+				check_script_inline(c, e, lang, binds, result);
+				return;
+			}
 			if lang != "c" {
-				if lang == "lua" || lang == "bash" {
-					c.d.error(e.loc, "E0209", "`inline ${lang}` is not implemented in this tallow yet; it arrives in tallow 0.10.0");
-				} else {
+				{
 					var shown = lang.dup();
 					if lang.len() == 0 {
 						shown = "?".dup();
@@ -4142,11 +4250,11 @@ fn inits_have_pre(fields: [FieldInit]) -> bool {
 fn check_match(c: Compiler, e: Expr, scrut: Expr, arms: [Arm], expect: i64, want_value: bool) {
 	let result = is_result_match(arms);
 	if result {
-		if scrut.k is ECall || scrut.k is ECommand {
+		if scrut.k is ECall || scrut.k is ECommand || scrut.k is EInline {
 			scrut.try_target = true;
 		}
 		check_expr(c, scrut, -1, true);
-		if !(scrut.k is ECall || scrut.k is ECommand) || !scrut.fallible {
+		if !(scrut.k is ECall || scrut.k is ECommand || scrut.k is EInline) || !scrut.fallible {
 			c.d.error(scrut.loc, "E0417", "`ok`/`err` arms need the scrutinee to be a call to a `! GError` function");
 		}
 	} else if scrut.k is ETuple {

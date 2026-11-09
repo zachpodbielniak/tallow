@@ -4,7 +4,7 @@
 #+categories: tallow docs language
 #+created: 2026-11-08T21:00:00-0500
 #+updated: 2026-11-08T21:00:00-0500
-#+version: 0.0.1
+#+version: 0.10.0
 
 * inline c
 :PROPERTIES:
@@ -30,25 +30,33 @@ The ownership written after =->= is trusted: an =own= result must be a fresh all
 :PROPERTIES:
 :CUSTOM_ID: lua-bash
 :END:
-#+begin_quote
-*Planned for 0.10.0.*
-#+end_quote
+Since tallow 0.10 (=tallow= only; tallow0 rejects them).
 
-#+begin_src tallow
-word_counts :: borrow str -> own {str: i64}
-word_counts(text) = inline lua (text) -> own {str: i64} {
-	local t = {}
-	for w in text:gmatch("%a+") do t[w] = (t[w] or 0) + 1 end
-	return t
+#+begin_src tallow :tangle tallow
+uses lua;
+
+word_counts :: str -> own {str: i64} ! GError
+word_counts(text) {
+	return inline lua (text) -> own {str: i64} {
+		local t = {}
+		for w in text:gmatch("%a+") do t[w] = (t[w] or 0) + 1 end
+		return t
+	}?;
 }
 
-let n = inline bash (dir) -> i64 {
-	shopt -s globstar
-	files=("${1}"/**/*.org)
-	echo "${#files[@]}"
-};
+fn main() -> int ! GError {
+	let counts = word_counts("a b a")?;
+	let dir = "/";
+	let n = inline bash (dir) -> i64 {
+		ls -1 "$1" | wc -l
+	}?;
+	print("${counts["a"] ?? 0} ${n}");
+	return 0;
+}
 #+end_src
 
-- Lua: PUC Lua 5.4 or LuaJIT, chosen at build time (=LUA=puc\vert{}jit=); a module that uses it declares =uses lua;=. Marshaling is generated from the boundary types; a type mismatch is a =TLW_ERROR_INLINE= error, not a crash.
-- bash: =bash -c= with the bindings as =$1=, =$2=, ... (never spliced into the script); stdout is parsed into the declared type.
-- =inline <lang>= is a backend plugin interface: =c= is built in, =lua= and =bash= are the first plugins.
+- Both are expressions that can fail like a call: use =?= or =match ... { ok v => .., err e => .. }= (E0416 otherwise). A Lua error, a value of the wrong shape, unparsable bash output or a nonzero bash exit is a =TLW_ERROR_INLINE= / =TLW_ERROR_COMMAND= error, never a crash.
+- Values cross the boundary by copy (E0703 for others). Lua takes and returns =bool=, integers, =f64=, =str=, =[str]= / =[i64]= / =[f64]= (Lua sequences), ={str: str}= / ={str: i64}= (Lua tables), and may return =()=. bash takes scalars and =str= as =$1=, =$2=, ... (always separate arguments, never spliced into the script) and its stdout, trailing newlines removed, becomes the result: =str=, an integer, =f64=, =bool= (=true= / =false= / =1= / =0=), =[str]= (lines) or =()= (then the output passes through).
+- Lua: PUC Lua 5.4 or LuaJIT 2.1, chosen when tallow is built (=LUA=auto\vert{}puc\vert{}jit\vert{}none=; =auto= prefers PUC). The program has one Lua state, created on first use; each block's chunk is loaded once. A module that uses Lua declares =uses lua;= (E0806); a tallow built without Lua reports E0807. =tallow build= links the Lua package.
+- The generated C: a =static= function =tlw_inline_lua0(bindings..., GError **error)= that pushes the bindings, =lua_pcall=s the chunk (=local text = ...= prepended) and converts the result with type checks; =tlw_inline_bash0= runs =bash -c BLOCK tallow-inline ARGS= through the runtime's =TlwCmd= and parses stdout.
+- =inline <lang>= is the plugin point: =c= is built in, =lua= and =bash= are the two script backends.

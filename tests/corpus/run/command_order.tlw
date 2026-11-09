@@ -1,0 +1,7 @@
+/* @needs tallow: output printed before a command runs comes first (stdout is flushed before spawning) */
+fn main() {
+	print("first");
+	if $(echo second) {
+		print("third");
+	}
+}

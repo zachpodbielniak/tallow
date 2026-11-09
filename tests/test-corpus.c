@@ -327,6 +327,20 @@ test_case(
 
 		if (pkgs != NULL)
 			g_strstrip(pkgs);
+		/* `@lua` is the Lua package tallow was built with */
+		if (pkgs != NULL && strstr(pkgs, "@lua") != NULL) {
+			const gchar *lua = g_getenv("TLW_LUA_PKG");
+			GString *s;
+
+			if (lua == NULL || lua[0] == '\0') {
+				g_test_skip("tallow was built without Lua");
+				return;
+			}
+			s = g_string_new(pkgs);
+			g_string_replace(s, "@lua", lua, 0);
+			g_free(pkgs);
+			pkgs = g_string_free(s, FALSE);
+		}
 		tlw_test_build_c_pkgs(c_file, exe, pkgs, &r);
 	}
 	if (r.status != 0) {

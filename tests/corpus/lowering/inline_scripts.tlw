@@ -1,0 +1,10 @@
+/* @needs tallow: inline lua is a static function running a Lua chunk; inline bash runs bash -c with $1.. */
+uses lua;
+
+fn main() -> int ! GError {
+	let n = 20;
+	let twice = inline lua (n) -> i64 { return n * 2 }?;
+	let s = inline bash (twice) -> str { echo "got $1" }?;
+	print(s);
+	return 0;
+}

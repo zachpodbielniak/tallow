@@ -215,6 +215,9 @@ Inline bindings are plain local names.
 ** E0702 unknown inline language
 `inline` takes `c` (and from 0.10.0 `lua`, `bash`).
 
+** E0703 value cannot cross an inline boundary
+(0.10.0, tallow) An =inline lua= binding or result must be =bool=, an integer, =f64=, =str=, =[str]=, =[i64]=, =[f64]=, ={str: str}= or ={str: i64}= (a result may also be =()=); an =inline bash= binding must be a scalar or =str=, and its result one of those, =[str]= (lines) or =()=. Convert the value first.
+
 ** E0801 invalid main signature
 `main` is `fn main()` or `fn main(args: [str])`, returning nothing or `int`/`i64`, optionally `! GError`.
 
@@ -226,6 +229,12 @@ The root file or an imported file could not be read.
 
 ** E0804 await outside an async function
 (0.7.0, tallow) =await= waits inside a fiber; in synchronous code run the future with =block(...)=.
+
+** E0806 inline lua without uses lua
+(0.10.0, tallow) A module with =inline lua= blocks declares it with =uses lua;= at the top, so the Lua dependency is visible where it is introduced.
+
+** E0807 tallow built without Lua
+(0.10.0, tallow) This compiler was built with =LUA=none= (no =lua-devel= or =luajit-devel= found); install one and rebuild tallow, or use =inline bash= / =inline c=.
 
 ** E0805 block() inside an async function
 (0.7.0, tallow) =block= iterates the main loop and would stall every fiber; use =await= inside an =async fn=.

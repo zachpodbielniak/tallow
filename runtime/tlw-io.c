@@ -137,6 +137,8 @@ tlw_run_command(
 		g_set_error_literal(error, TLW_ERROR, TLW_ERROR_COMMAND, "empty command");
 		return FALSE;
 	}
+	fflush(stdout);
+	fflush(stderr);
 	/* a NULL-terminated copy of the vector */
 	v = g_ptr_array_sized_new(argv->len + 1);
 	for (i = 0; i < argv->len; i++)

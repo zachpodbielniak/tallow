@@ -549,6 +549,9 @@ fn gcc_flags(c: Compiler) -> own str {
 	if c.uses_async {
 		pkgs = "${pkgs} libdex-1";
 	}
+	if c.uses_lua {
+		pkgs = "${pkgs} ${cfg_lua_pkg()}";
+	}
 	if pkgs.len() > 0 {
 		flags = "${flags} $(pkg-config --cflags --libs${pkgs})";
 	}
