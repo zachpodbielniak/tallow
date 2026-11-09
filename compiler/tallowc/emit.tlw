@@ -144,7 +144,10 @@ fn free_fn(em: Em, t: i64) -> own str {
 		KStr => "g_free".dup(),
 		KArray => match is_pointer(c, x.elem) { true => "g_ptr_array_unref".dup(), false => "g_array_unref".dup() },
 		KMap => "g_hash_table_unref".dup(),
-		KStruct => "${item_of(c, x.item).c_snake}_free",
+		KStruct => match item_is_gobject_type(item_of(c, x.item)) {
+			true => "g_object_unref".dup(),
+			false => "${item_of(c, x.item).c_snake}_free",
+		},
 		KSum => "${item_of(c, x.item).c_snake}_free",
 		KExtern => item_free_fn(item_of(c, x.item)).dup(),
 		KGError => "g_error_free".dup(),
@@ -481,8 +484,12 @@ fn call_args(em: Em, e: Expr, callee: Expr, args: [Expr]) -> own str {
 /* cast a GObject value to the ancestor / interface type a parameter wants */
 fn upcast(em: Em, a: Expr, to: i64, code: str) -> own str {
 	let c = em.c;
-	if a.ty < 0 || to < 0 || c.types[a.ty].kind != KExtern || c.types[to].kind != KExtern ||
-	   c.types[a.ty].item == c.types[to].item {
+	if a.ty < 0 || to < 0 || is_error(c, a.ty) || is_error(c, to) {
+		return code.dup();
+	}
+	let ak = c.types[a.ty].kind;
+	let tk = c.types[to].kind;
+	if (ak != KExtern && ak != KStruct) || (tk != KExtern && tk != KStruct) || c.types[a.ty].item == c.types[to].item {
 		return code.dup();
 	}
 	return "((${ctype(em, to, false)})(${code}))";
@@ -550,6 +557,36 @@ fn emit_builtin(em: Em, e: Expr, callee: Expr, args: [Expr]) -> own CVal {
 				}
 				b.push(")");
 				return cv(b.take(), false);
+			}
+			_ => {}
+		}
+	}
+	if e.builtin == BSignalEmit {
+		/* x.sig.emit(a): g_signal_emit with the declaring type's signal id */
+		match callee.k {
+			EField { obj, .. } => {
+				match obj.k {
+					EField { obj = recv, .. } => {
+						let sit = item_of(c, e.item);
+						let ps = item_params(c, sit);
+						let owner = item_of(c, c.types[ps[0].ty].item);
+						var sname = "".dup();
+						match sit.k {
+							IExternFn { cname, .. } => {
+								sname = cname.replace("-", "_");
+							}
+							_ => {}
+						}
+						var b = buf_new();
+						b.push("g_signal_emit(${emit_val(em, recv, WBorrow)}, ${owner.c_snake}_signals[${owner.c_upper}_SIG_${upper_ascii(sname)}], 0");
+						for a in args {
+							b.push(", ${emit_val(em, a, WBorrow)}");
+						}
+						b.push(")");
+						return cv(b.take(), false);
+					}
+					_ => {}
+				}
 			}
 			_ => {}
 		}
@@ -1444,6 +1481,10 @@ fn emit_raw(em: Em, e: Expr) -> own CVal {
 				}
 				return cv("(${emit_val(em, obj, WBorrow)})->message", false);
 			}
+			if e.vitem >= 0 && c.types[obj.ty].kind == KStruct && e.vitem != c.types[obj.ty].item {
+				/* a field of a @gtype parent */
+				return cv("((${item_of(c, e.vitem).c_name} *)(${emit_val(em, obj, WBorrow)}))->${member(em, name)}", false);
+			}
 			return cv("(${emit_val(em, obj, WBorrow)})->${member(em, name)}", false);
 		}
 		ECall { callee, args } => {
@@ -1652,7 +1693,368 @@ fn emit_impl_vtable(em: Em, m: i64, it: Item, iface_name: str, target: str) -> o
 		}
 		_ => {}
 	}
-	b.push("/* impl ${ifc.name} for ${target} */\nstatic const ${ifc.c_name}Vtable ${stem}_vtable = {\n${slots.str()}\n};\n\n");
+	b.push("/* impl ${ifc.name} for ${target} */\nconst ${ifc.c_name}Vtable ${stem}_vtable = {\n${slots.str()}\n};\n\n");
+	return b.take();
+}
+
+/* ---- GObject types ---- */
+
+/* a GInterface method parameter: Self is the interface's own pointer type */
+fn gi_ctype(em: Em, t: i64, ownp: bool, owner: Item) -> own str {
+	if em.c.types[t].kind == KParam {
+		return "${owner.c_name} *";
+	}
+	return ctype(em, t, ownp);
+}
+
+/* the GType of a property / signal value */
+fn gtype_of(em: Em, t: i64) -> own str {
+	let c = em.c;
+	let k = gvalue_kind(c, t);
+	if k == "string" {
+		return "G_TYPE_STRING".dup();
+	}
+	if k == "int64" {
+		return "G_TYPE_INT64".dup();
+	}
+	if k == "int" {
+		return "G_TYPE_INT".dup();
+	}
+	if k == "uint64" {
+		return "G_TYPE_UINT64".dup();
+	}
+	if k == "boolean" {
+		return "G_TYPE_BOOLEAN".dup();
+	}
+	if k == "double" {
+		return "G_TYPE_DOUBLE".dup();
+	}
+	if k == "object" {
+		return "TLW_TYPE_${item_of(c, c.types[t].item).c_upper}";
+	}
+	return "G_TYPE_POINTER".dup();
+}
+
+/* the GParamSpec of a property */
+fn param_spec(em: Em, f: Field) -> own str {
+	let c = em.c;
+	let n = f.name.replace("_", "-");
+	let k = gvalue_kind(c, f.ty);
+	let flags = "G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS";
+	if k == "string" {
+		return "g_param_spec_string(\"${n}\", NULL, NULL, NULL, ${flags})";
+	}
+	if k == "int64" {
+		return "g_param_spec_int64(\"${n}\", NULL, NULL, G_MININT64, G_MAXINT64, 0, ${flags})";
+	}
+	if k == "int" {
+		return "g_param_spec_int(\"${n}\", NULL, NULL, G_MININT, G_MAXINT, 0, ${flags})";
+	}
+	if k == "uint64" {
+		return "g_param_spec_uint64(\"${n}\", NULL, NULL, 0, G_MAXUINT64, 0, ${flags})";
+	}
+	if k == "boolean" {
+		return "g_param_spec_boolean(\"${n}\", NULL, NULL, FALSE, ${flags})";
+	}
+	if k == "double" {
+		return "g_param_spec_double(\"${n}\", NULL, NULL, -G_MAXDOUBLE, G_MAXDOUBLE, 0.0, ${flags})";
+	}
+	return "g_param_spec_object(\"${n}\", NULL, NULL, ${gtype_of(em, f.ty)}, ${flags})";
+}
+
+/*
+ * emit_gtype_helpers: everything a @gtype(final|derivable) struct needs:
+ * G_DEFINE_*_TYPE (implementing its GInterfaces), finalize freeing owned
+ * fields, properties (specs, get/set_property, getters, setters notifying),
+ * signals (g_signal_new in class_init), init, and `_new(fields)`.
+ */
+fn emit_gtype_helpers(em: Em, it: Item, protos: Buf, defs: Buf) {
+	let c = em.c;
+	let fields = item_fields(c, it);
+	let n = it.c_name;
+	let s = it.c_snake;
+	let u = it.c_upper;
+	var ptype = "G_TYPE_OBJECT".dup();
+	if it.parent_id >= 0 {
+		ptype = "TLW_TYPE_${item_of(c, it.parent_id).c_upper}";
+	}
+	/* _new and the property accessors */
+	var sig = buf_new();
+	sig.push("${n} *\n${s}_new(\n");
+	if fields.len() == 0 {
+		sig.push("void\n");
+	}
+	for i, f in fields {
+		var comma = "";
+		if i + 1 < fields.len() {
+			comma = ",";
+		}
+		sig.push("${cdecl_var(em, f.ty, f.ownp, member(em, f.name))}${comma}\n");
+	}
+	protos.push("${sig.str()});\n");
+	var nprops = 0;
+	for f in fields {
+		if f.is_prop {
+			nprops += 1;
+			protos.push("${ctype(em, f.ty, false)}\n${s}_get_${f.name}(\n${n} *self\n);\nvoid\n${s}_set_${f.name}(\n${n} *self,\n${cdecl_var(em, f.ty, false, "value")}\n);\n");
+		}
+	}
+	/* ids */
+	if nprops > 0 {
+		defs.push("enum\n{\n${u}_PROP_0,\n");
+		for f in fields {
+			if f.is_prop {
+				defs.push("${u}_PROP_${upper_ascii(f.name)},\n");
+			}
+		}
+		defs.push("${u}_N_PROPS\n};\n\nstatic GParamSpec *${s}_props[${u}_N_PROPS];\n\n");
+	}
+	if it.signals.len() > 0 {
+		defs.push("enum\n{\n");
+		for sg in it.signals {
+			defs.push("${u}_SIG_${upper_ascii(sg.name)},\n");
+		}
+		defs.push("${u}_N_SIGNALS\n};\n\nstatic guint ${s}_signals[${u}_N_SIGNALS];\n\n");
+	}
+	/* the type, with its interfaces */
+	var code = buf_new();
+	for iid in it.iface_ids {
+		let ii = item_of(c, iid);
+		defs.push("static void ${s}_${ii.c_snake}_init(${ii.c_name}Interface *iface);\n");
+		code.push("\nG_IMPLEMENT_INTERFACE(TLW_TYPE_${ii.c_upper}, ${s}_${ii.c_snake}_init)");
+	}
+	var dt = "G_DEFINE_FINAL_TYPE";
+	if it.gtype == "derivable" {
+		dt = "G_DEFINE_TYPE";
+	}
+	if code.len() > 0 {
+		defs.push("\n${dt}_WITH_CODE(${n}, ${s}, ${ptype},${code.str()})\n\n");
+	} else {
+		defs.push("${dt}(${n}, ${s}, ${ptype})\n\n");
+	}
+	/* finalize */
+	defs.push("static void\n${s}_finalize(\nGObject *object\n){\n${n} *self = (${n} *)object;\n\n(void)self;\n");
+	for f in fields {
+		if f.ownp {
+			let ff = free_fn(em, f.ty);
+			if ff.len() > 0 {
+				defs.push("g_clear_pointer(&self->${member(em, f.name)}, ${ff});\n");
+			}
+		}
+	}
+	defs.push("G_OBJECT_CLASS(${s}_parent_class)->finalize(object);\n}\n\n");
+	/* properties */
+	if nprops > 0 {
+		defs.push("static void\n${s}_get_property(\nGObject *object,\nguint prop_id,\nGValue *value,\nGParamSpec *pspec\n){\n${n} *self = (${n} *)object;\n\nswitch (prop_id) {\n");
+		for f in fields {
+			if f.is_prop {
+				let k = gvalue_kind(c, f.ty);
+				defs.push("case ${u}_PROP_${upper_ascii(f.name)}:\ng_value_set_${k}(value, self->${member(em, f.name)});\nbreak;\n");
+			}
+		}
+		defs.push("default:\nG_OBJECT_WARN_INVALID_PROPERTY_ID(object, prop_id, pspec);\nbreak;\n}\n}\n\n");
+		defs.push("static void\n${s}_set_property(\nGObject *object,\nguint prop_id,\nconst GValue *value,\nGParamSpec *pspec\n){\n${n} *self = (${n} *)object;\n\nswitch (prop_id) {\n");
+		for f in fields {
+			if f.is_prop {
+				let k = gvalue_kind(c, f.ty);
+				var get = "g_value_get_${k}(value)";
+				if k == "object" {
+					get = "(${ctype(em, f.ty, false)})g_value_get_object(value)";
+				}
+				defs.push("case ${u}_PROP_${upper_ascii(f.name)}:\n${s}_set_${f.name}(self, ${get});\nbreak;\n");
+			}
+		}
+		defs.push("default:\nG_OBJECT_WARN_INVALID_PROPERTY_ID(object, prop_id, pspec);\nbreak;\n}\n}\n\n");
+	}
+	/* class_init */
+	defs.push("static void\n${s}_class_init(\n${n}Class *klass\n){\nGObjectClass *object_class = G_OBJECT_CLASS(klass);\n\nobject_class->finalize = ${s}_finalize;\n");
+	if nprops > 0 {
+		defs.push("object_class->get_property = ${s}_get_property;\nobject_class->set_property = ${s}_set_property;\n");
+		for f in fields {
+			if f.is_prop {
+				defs.push("${s}_props[${u}_PROP_${upper_ascii(f.name)}] = ${param_spec(em, f)};\n");
+			}
+		}
+		defs.push("g_object_class_install_properties(object_class, ${u}_N_PROPS, ${s}_props);\n");
+	}
+	for sg in it.signals {
+		var types = buf_new();
+		var np = 0;
+		for k, prm in sg.params {
+			if k == 0 && prm.name == "self" {
+				continue;
+			}
+			np += 1;
+		}
+		/* the signal's parameter types come from its hidden item */
+		let hid = signal_item_id(c, it, sg.name);
+		var rt = "G_TYPE_NONE".dup();
+		if hid >= 0 {
+			let hi = item_of(c, hid);
+			for k, prm in item_params(c, hi) {
+				if k > 0 {
+					types.push(", ${gtype_of(em, prm.ty)}");
+				}
+			}
+			if c.types[hi.ret_ty].kind != KUnit {
+				rt = gtype_of(em, hi.ret_ty);
+			}
+		}
+		defs.push("${s}_signals[${u}_SIG_${upper_ascii(sg.name)}] = g_signal_new(\"${sg.name.replace("_", "-")}\", TLW_TYPE_${u}, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL, ${rt}, ${np}${types.str()});\n");
+	}
+	defs.push("}\n\nstatic void\n${s}_init(\n${n} *self\n){\n(void)self;\n}\n\n");
+	/* _new */
+	defs.push("/*\n * ${s}_new:\n *\n * Generated constructor for the GObject `${it.name}`; owned fields are taken over.\n *\n * Returns: (transfer full): a new `${it.name}`\n */\n${sig.str()}){\n${n} *self;\n\nself = (${n} *)g_object_new(TLW_TYPE_${u}, NULL);\n");
+	for f in fields {
+		let mn = member(em, f.name);
+		defs.push("self->${mn} = ${mn};\n");
+	}
+	defs.push("return self;\n}\n\n");
+	/* accessors */
+	for f in fields {
+		if !f.is_prop {
+			continue;
+		}
+		let mn = member(em, f.name);
+		let pid = "${u}_PROP_${upper_ascii(f.name)}";
+		defs.push("${ctype(em, f.ty, false)}\n${s}_get_${f.name}(\n${n} *self\n){\nreturn self->${mn};\n}\n\n");
+		defs.push("void\n${s}_set_${f.name}(\n${n} *self,\n${cdecl_var(em, f.ty, false, "value")}\n){\n");
+		let k = gvalue_kind(c, f.ty);
+		if k == "string" {
+			defs.push("if (g_strcmp0(self->${mn}, value) == 0)\nreturn;\ng_free(self->${mn});\nself->${mn} = g_strdup(value);\n");
+		} else if k == "object" {
+			defs.push("if (!g_set_object(&self->${mn}, value))\nreturn;\n");
+		} else {
+			defs.push("if (self->${mn} == value)\nreturn;\nself->${mn} = value;\n");
+		}
+		defs.push("g_object_notify_by_pspec(G_OBJECT(self), ${s}_props[${pid}]);\n}\n\n");
+	}
+}
+
+/* the hidden item of a struct's @signal */
+fn signal_item_id(c: Compiler, it: Item, name: str) -> i64 {
+	let tm = it.mod_id;
+	match c.modules[tm].names["${snake_case(it.name)}_::${name}"] {
+		some idx => return tm * ITEM_SHIFT + idx,
+		none => return -1,
+	}
+}
+
+/* a @gtype(boxed) struct: a copy function and G_DEFINE_BOXED_TYPE */
+fn emit_boxed_helpers(em: Em, it: Item, protos: Buf, defs: Buf) {
+	let c = em.c;
+	let n = it.c_name;
+	let s = it.c_snake;
+	protos.push("#define TLW_TYPE_${it.c_upper} (${s}_get_type())\nGType\n${s}_get_type(\nvoid\n);\n${n} *\n${s}_copy(\nconst ${n} *self\n);\n");
+	defs.push("/*\n * ${s}_copy:\n * @self: a `${it.name}`\n *\n * Returns: (transfer full): a copy of @self\n */\n${n} *\n${s}_copy(\nconst ${n} *self\n){\n${n} *copy;\n\ncopy = g_new0(${n}, 1);\n");
+	for f in item_fields(c, it) {
+		let mn = member(em, f.name);
+		if c.types[f.ty].kind == KStr && f.ownp {
+			defs.push("copy->${mn} = g_strdup(self->${mn});\n");
+		} else {
+			defs.push("copy->${mn} = self->${mn};\n");
+		}
+	}
+	defs.push("return copy;\n}\n\nG_DEFINE_BOXED_TYPE(${n}, ${s}, ${s}_copy, ${s}_free)\n\n");
+}
+
+/* a GInterface: G_DEFINE_INTERFACE and the dispatchers `iface_m(self, ...)` */
+fn emit_ginterface(em: Em, it: Item) -> own str {
+	let c = em.c;
+	var b = buf_new();
+	b.push("G_DEFINE_INTERFACE(${it.c_name}, ${it.c_snake}, G_TYPE_OBJECT)\n\nstatic void\n${it.c_snake}_default_init(\n${it.c_name}Interface *iface\n){\n(void)iface;\n}\n\n");
+	match it.k {
+		IIface { methods } => {
+			for im in methods {
+				let dn = "${snake_case(it.name)}_${im.name}";
+				var did = -1;
+				match c.modules[it.mod_id].names[dn] {
+					some idx => {
+						did = it.mod_id * ITEM_SHIFT + idx;
+					}
+					none => {}
+				}
+				if did < 0 {
+					continue;
+				}
+				let d = item_of(c, did);
+				b.push("${ctype(em, im.ret_ty, im.ret_own)}\n${d.c_name}(\n${it.c_name} *self");
+				var call = buf_new();
+				for k, prm in im.params {
+					if k > 0 {
+						b.push(",\n${cdecl_var(em, prm.ty, prm.ownp, "a${k}")}");
+						call.push(", a${k}");
+					}
+				}
+				var ret = "return ";
+				if c.types[im.ret_ty].kind == KUnit {
+					ret = "";
+				}
+				var guard = "g_return_if_fail(TLW_IS_${it.c_upper}(self));";
+				if ret.len() > 0 {
+					guard = "g_return_val_if_fail(TLW_IS_${it.c_upper}(self), ${zero_of(em, im.ret_ty)});";
+				}
+				b.push("\n){\n${it.c_name}Interface *iface;\n\n${guard}\niface = TLW_${it.c_upper}_GET_IFACE(self);\n${ret}iface->${member(em, im.name)}(self${call.str()});\n}\n\n");
+			}
+		}
+		_ => {}
+	}
+	return b.take();
+}
+
+/* a GInterface implemented by a @gtype struct: its interface init */
+fn emit_ginterface_impl(em: Em, m: i64, it: Item, iface_name: str, target: str) -> own str {
+	let c = em.c;
+	if it.ty < 0 || is_error(c, it.ty) {
+		return "".dup();
+	}
+	let saved = c.cur_mod;
+	c.cur_mod = m;
+	let iid = lookup_path(c, iface_name, none);
+	c.cur_mod = saved;
+	if iid < 0 || item_of(c, iid).gtype.len() == 0 {
+		return "".dup();
+	}
+	let ifc = item_of(c, iid);
+	let ti = item_of(c, c.types[it.ty].item);
+	var b = buf_new();
+	var sets = buf_new();
+	match ifc.k {
+		IIface { methods } => {
+			for im in methods {
+				let fname = "${snake_case(last_component(target))}_${im.name}";
+				var fid = -1;
+				match c.modules[m].names[fname] {
+					some idx => {
+						fid = m * ITEM_SHIFT + idx;
+					}
+					none => {}
+				}
+				if fid < 0 {
+					continue;
+				}
+				let f = item_of(c, fid);
+				let th = "${ti.c_snake}_${ifc.c_snake}_${im.name}_gi";
+				b.push("static ${ctype(em, im.ret_ty, im.ret_own)}\n${th}(\n${ifc.c_name} *self");
+				var call = buf_new();
+				call.push("(${ti.c_name} *)self");
+				for k, prm in im.params {
+					if k > 0 {
+						b.push(",\n${cdecl_var(em, prm.ty, prm.ownp, "a${k}")}");
+						call.push(", a${k}");
+					}
+				}
+				var ret = "return ";
+				if c.types[im.ret_ty].kind == KUnit {
+					ret = "";
+				}
+				b.push("\n){\n${ret}${f.c_name}(${call.str()});\n}\n\n");
+				sets.push("iface->${member(em, im.name)} = ${th};\n");
+			}
+		}
+		_ => {}
+	}
+	b.push("static void\n${ti.c_snake}_${ifc.c_snake}_init(\n${ifc.c_name}Interface *iface\n){\n${sets.str()}}\n\n");
 	return b.take();
 }
 
@@ -1970,15 +2372,31 @@ fn emit_assign(em: Em, target: Expr, value: Expr, compound: bool, op: Op, core: 
 		}
 		EField { obj, name } => {
 			var fown = false;
+			var prop = false;
+			var owner = -1;
 			if c.types[obj.ty].kind == KStruct {
-				let fields = item_fields(c, item_of(c, c.types[obj.ty].item));
+				owner = c.types[obj.ty].item;
+				if target.vitem >= 0 {
+					owner = target.vitem;
+				}
+				let fields = item_fields(c, item_of(c, owner));
 				let fi = find_field(fields, name);
 				if fi >= 0 {
 					fown = fields[fi].ownp;
+					prop = fields[fi].is_prop;
 				}
 			}
-			let o = emit_once(em, obj);
+			var o = emit_once(em, obj);
 			let mname = member(em, name);
+			if prop {
+				/* a property: the setter copies and notifies */
+				let oi = item_of(c, owner);
+				core.push("${oi.c_snake}_set_${name}((${oi.c_name} *)(${o}), ${emit_val(em, value, WBorrow)});\n");
+				return;
+			}
+			if owner >= 0 && owner != c.types[obj.ty].item {
+				o = "((${item_of(c, owner).c_name} *)(${o}))";
+			}
 			if fown && is_pointer(c, target.ty) {
 				let tmp = stmt_tmp_raw(em, ctype(em, target.ty, true), "NULL", "n");
 				core.push("${tmp} = ${emit_val(em, value, WOwn)};\ng_clear_pointer(&(${o})->${mname}, ${free_fn(em, target.ty)});\n(${o})->${mname} = ${tmp};\n");
@@ -2619,6 +3037,21 @@ fn emit_types(em: Em, enums: Buf, types: Buf) {
 					}
 				}
 				IIface { methods } => {
+					if it.gtype.len() > 0 {
+						/* a GInterface: G_DECLARE_INTERFACE and its class struct */
+						enums.push("G_DECLARE_INTERFACE(${it.c_name}, ${it.c_snake}, TLW, ${it.c_upper}, GObject)\n#define TLW_TYPE_${it.c_upper} (${it.c_snake}_get_type())\n");
+						types.push("/* GInterface ${it.name} (${path}:${it.loc.line}) */\nstruct _${it.c_name}Interface\n{\nGTypeInterface parent_iface;\n");
+						for im in methods {
+							types.push("${ctype(em, im.ret_ty, im.ret_own)} (*${member(em, im.name)})(${it.c_name} *self");
+							for k, prm in im.params {
+								if k > 0 {
+									types.push(", ${gi_ctype(em, prm.ty, prm.ownp, it)}");
+								}
+							}
+							types.push(");\n");
+						}
+						types.push("};\n\n");
+					}
 					/* the vtable: one function pointer per method, Self erased */
 					enums.push("typedef struct _${it.c_name}Vtable ${it.c_name}Vtable;\n");
 					types.push("/* interface ${it.name} (${path}:${it.loc.line}) */\nstruct _${it.c_name}Vtable\n{\n");
@@ -2634,6 +3067,28 @@ fn emit_types(em: Em, enums: Buf, types: Buf) {
 					types.push("};\n\n");
 				}
 				IStruct { fields } => {
+					if it.gtype == "final" || it.gtype == "derivable" {
+						/* a GObject type: G_DECLARE_*_TYPE, then the instance struct */
+						var pname = "GObject".dup();
+						if it.parent_id >= 0 {
+							pname = item_of(c, it.parent_id).c_name.dup();
+						}
+						/* declared by hand: G_DECLARE_DERIVABLE_TYPE would own the
+						 * instance struct, and both macros need the parent class early */
+						let n = it.c_name;
+						enums.push("typedef struct _${n} ${n};\ntypedef struct _${n}Class ${n}Class;\nGType\n${it.c_snake}_get_type(\nvoid\n) G_GNUC_CONST;\n#define TLW_TYPE_${it.c_upper} (${it.c_snake}_get_type())\nG_DEFINE_AUTOPTR_CLEANUP_FUNC(${n}, g_object_unref)\n");
+						var pad = "";
+						if it.gtype == "derivable" {
+							pad = "gpointer padding[8];\n";
+						}
+						types.push("struct _${n}Class\n{\n${pname}Class parent_class;\n${pad}};\n\n");
+						types.push("/* ${it.name} (${path}:${it.loc.line}) */\nstruct _${it.c_name}\n{\n${pname} parent_instance;\n");
+						for fd in fields {
+							types.push("${cdecl_var(em, fd.ty, fd.ownp, member(em, fd.name))};\n");
+						}
+						types.push("};\n\n");
+						continue;
+					}
 					enums.push("typedef struct _${it.c_name} ${it.c_name};\n");
 					types.push("/* ${it.name} (${path}:${it.loc.line}) */\nstruct _${it.c_name}\n{\n");
 					if fields.len() == 0 {
@@ -2881,7 +3336,14 @@ fn emit_program(c: Compiler) -> own str {
 				IStruct { .. } => {
 					var hp = buf_new();
 					var hd = buf_new();
-					emit_struct_helpers(em, it, hp, hd);
+					if it.gtype == "final" || it.gtype == "derivable" {
+						emit_gtype_helpers(em, it, hp, hd);
+					} else {
+						emit_struct_helpers(em, it, hp, hd);
+						if it.gtype == "boxed" {
+							emit_boxed_helpers(em, it, hp, hd);
+						}
+					}
 					c.chunks[m * ITEM_SHIFT + i] = "${type_chunk(em, it)}${reindent(hd.str(), "")}";
 					protos.push(hp.str());
 					helpers.push(hd.str());
@@ -2900,6 +3362,12 @@ fn emit_program(c: Compiler) -> own str {
 				}
 				IImpl { iface_name, target, .. } => {
 					helpers.push(emit_impl_vtable(em, m, it, iface_name, target));
+					helpers.push(emit_ginterface_impl(em, m, it, iface_name, target));
+				}
+				IIface { .. } => {
+					if it.gtype.len() > 0 {
+						helpers.push(emit_ginterface(em, it));
+					}
 				}
 				IInclude { header } => {
 					if !includes.has(header) {

@@ -28,14 +28,17 @@ print("${GLib.get_monotonic_time() > 0}");  /* namespace function */
 
 `tallow render lib.tlw -o lib.c -H lib.h --gir Lib-1.0.gir` writes a header with GTK-Doc transfer/nullable annotations and a GIR file (namespace = file name, prefix = module `prefix`). Validate: `g-ir-compiler Lib-1.0.gir -o Lib-1.0.typelib`. Test pattern: `tests/corpus/gir/lib_shapes.tlw` + `.consumer.c`.
 
-## Defining GObject types (planned 0.6)
+## Defining GObject types (tallow 0.6)
 
 ```tallow
 @gtype(final)
 struct Scanner {
-	@prop   root: own str;
-	@signal found(entry: borrow Entry);
+	@prop root: own str,
+	@signal found(path: str);
 }
-let s = Scanner { root = "." };       /* g_object_new */
+let s = Scanner { root = "." };       /* scanner_new: g_object_new + fields */
+s.root = "/tmp";                      /* scanner_set_root: notify */
+s.found.connect(\(sc, p) { print(p); });
+s.found.emit("x");                    /* g_signal_emit */
 ```
 `@gtype(final|derivable|boxed)`; `@prop` → GParamSpec + getter/setter + notify; `@signal` → `g_signal_new`. `iface` on `@gtype` types is a GInterface; on plain types a static dictionary. `@specialize` opts into per-type copies.

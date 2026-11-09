@@ -1,0 +1,33 @@
+/* @needs tallow: @prop needs @gtype and a property type; parents must be derivable; boxed fields copy */
+struct Plain {
+	@prop n: i64,
+}
+
+@gtype(final)
+struct Leaf {
+	@prop items: [str],
+}
+
+@gtype(final)
+struct Child : Leaf {
+	n: i64,
+}
+
+@gtype(boxed)
+struct Box {
+	items: own [str],
+}
+
+@gtype iface Named {
+	fn name(self) -> own str;
+}
+
+impl Named for Plain {
+	fn name(self) -> own str {
+		return "p".dup();
+	}
+}
+
+fn main() {
+	print("x");
+}

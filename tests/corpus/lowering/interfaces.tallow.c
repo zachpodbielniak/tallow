@@ -95,7 +95,7 @@ point_show_show_thunk(
 }
 
 /* impl Show for Point */
-static const ShowVtable point_show_vtable = {
+const ShowVtable point_show_vtable = {
 	point_show_show_thunk
 };
 
