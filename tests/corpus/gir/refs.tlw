@@ -1,0 +1,19 @@
+/* @needs tallow: `.ref()` copies a GObject reference; both owners unref independently */
+import Gio from gir;
+
+struct Holder {
+	file: own Gio.File,
+}
+
+fn hold(f: Gio.File) -> own Holder {
+	return Holder { file = f.ref() };
+}
+
+fn main() {
+	let f = Gio.File.new_for_path("/tmp/tallow-ref");
+	let h = hold(f);
+	let g = f.ref();
+	print(f.get_basename() ?? "?");
+	print(h.file.get_basename() ?? "?");
+	print("${g.equal(h.file)}");
+}

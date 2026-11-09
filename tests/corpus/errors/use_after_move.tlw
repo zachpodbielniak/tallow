@@ -1,0 +1,10 @@
+/* @needs tallow: an owning local handed to an `own` parameter is empty afterwards */
+fn consume(s: own str) {
+	print(s);
+}
+
+fn main() {
+	let s = "hello".dup();
+	consume(s);
+	print(s);
+}

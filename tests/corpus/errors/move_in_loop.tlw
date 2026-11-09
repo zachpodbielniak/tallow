@@ -1,0 +1,9 @@
+/* @needs tallow: a local moved inside a loop would be moved again by the next iteration */
+fn main() {
+	let name = "x".dup();
+	var names: [str] = [];
+	for i in 0..3 {
+		names.push(name);
+	}
+	print("${names.len()}");
+}

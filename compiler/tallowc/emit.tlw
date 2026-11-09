@@ -553,6 +553,9 @@ fn emit_builtin_method(em: Em, e: Expr, recv: Expr, args: [Expr]) -> own CVal {
 	if b == BDup {
 		return cv("g_strdup(${emit_val(em, recv, WBorrow)})", false);
 	}
+	if b == BRef {
+		return cv("((${ctype(em, e.ty, true)})g_object_ref(${emit_val(em, recv, WBorrow)}))", false);
+	}
 	if b == BOptUnwrap {
 		if is_pointer(c, rt) {
 			if recv.mode == MOwned {
@@ -1370,6 +1373,14 @@ fn emit_raw(em: Em, e: Expr) -> own CVal {
 		}
 		EInline { binds, raw, raw_loc, .. } => return cv(emit_inline(em, e, binds, raw, raw_loc), false),
 		EEnumShort { .. } => return cv(variant_tag(em, e.vitem, e.vidx), false),
+		EMove { operand } => {
+			/* `move x`: the local gives its value up and reads NULL afterwards */
+			let v = emit_raw(em, operand);
+			if e.mode != MOwned {
+				return cv(v.code.dup(), false);
+			}
+			return cv("g_steal_pointer(&${v.code})", false);
+		}
 		EBlock { block, value } => {
 			let k = c.types[e.ty].kind;
 			if k == KUnit || k == KNever {
@@ -1569,7 +1580,9 @@ fn emit_expr_stmt(em: Em, e: Expr, core: Buf) {
 			return;
 		}
 	}
-	if e.k is ECall || e.k is EInline {
+	/* a call whose value was parked in a temporary (scalar `xs.pop()`) is
+	 * just that name: discard it explicitly */
+	if (e.k is ECall || e.k is EInline) && v.code.contains("(") {
 		core.push("${v.code};\n");
 	} else {
 		core.push("(void)(${v.code});\n");

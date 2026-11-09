@@ -1,0 +1,15 @@
+/* @needs tallow: `move x` steals the local; implicit moves into `own` slots do the same */
+fn consume(s: own str) -> i64 {
+	return s.len();
+}
+
+fn main() {
+	let a = "a".dup();
+	let n = consume(move a);
+	let b = "b".dup();
+	var xs: [str] = [];
+	xs.push(b);
+	let c = "c".dup();
+	print(move c);
+	print("${n} ${xs.len()}");
+}

@@ -16,7 +16,7 @@ GIR imports work since 0.3.0 (signals and properties arrive with 0.5.0 / 0.6.0);
 :END:
 =import Gtk from gir "Gtk-4.0";= (or =import GLib, Gio from gir;= for the default versions) reads =/usr/share/gir-1.0/Gtk-4.0.gir= at compile time. Classes, records, enums, flags, functions, methods, constructors, signals and properties become usable with no hand-written bindings; the output calls the C symbols directly.
 
-#+begin_src tallow
+#+begin_src tallow :tangle tallow
 import GLib, Gio from gir;
 
 fn kind_name(k: Gio.FileType) -> str {

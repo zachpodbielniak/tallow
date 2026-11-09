@@ -27,8 +27,19 @@ Every pointer slot owns or borrows.
 | fresh value passed to a borrowing param | fine: held in a statement-scoped `g_autofree`/`g_autoptr` temporary |
 | owned value as a statement (`f();`) | freed immediately |
 | reassigning an own var | old value freed after the new one is computed |
-| (0.4) use after move | E0604 |
-| (0.4) `move x` of a borrow | E0605 |
+| use after a move on any path (tallow 0.4) | E0604 → move `x.dup()`/`obj.ref()`, reassign, or return/break after the move |
+| outer local moved inside a loop | E0604 at the move (next iteration sees it empty) |
+| `move` of a borrow / field / scalar | E0605 |
+
+## Moves (tallow 0.4; not in the subset — never in `compiler/`)
+
+```tallow
+let n = consume(move s);    /* explicit: g_steal_pointer(&s); s empty after */
+xs.push(t);                 /* implicit move of an own local */
+s = "again";                /* reassignment refills s */
+let g = f.ref();            /* GObject copy: g_object_ref */
+```
+Branches join conservatively (moved on any live path = moved); diverging paths (`return`, `break`, `continue`, diverging arms) are dropped.
 
 ## C shape
 

@@ -1,0 +1,4 @@
+use_after_move.tlw:9:8: error[E0604]: `s` was moved at line 8; it is empty here. Move a copy (`s.dup()`) there, or assign `s` again first
+     9 | 	print(s);
+       | 	      ^
+tallow: 1 error

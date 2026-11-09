@@ -783,9 +783,10 @@ fn parse_primary(p: Parser) -> own Expr {
 			return parse_primary(p);
 		}
 		KwMove => {
+			/* `move x`: hand an owned local on explicitly (tallow 0.4) */
 			p.advance();
-			p.subset_error(l, "`move`", "0.4.0");
-			return parse_primary(p);
+			let operand = parse_postfix(p);
+			return mk_expr(EMove { operand = operand }, l);
 		}
 		Dot => {
 			/* `.vertical`: an enum member of the expected type */

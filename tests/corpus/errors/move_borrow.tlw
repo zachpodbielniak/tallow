@@ -1,0 +1,19 @@
+/* @needs tallow: `move` needs an owning local; borrows and fields cannot be moved */
+struct User {
+	name: own str,
+}
+
+fn take(s: own str) -> own str {
+	return s;
+}
+
+fn f(s: str, u: User, n: i64) -> own str {
+	let a = take(move s);
+	let b = take(move u.name);
+	let c = move n;
+	return "${a}${b}${c}";
+}
+
+fn main() {
+	print(f("a", User { name = "b".dup() }, 1));
+}

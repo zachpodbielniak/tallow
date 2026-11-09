@@ -89,6 +89,17 @@ struct Compiler {
 	/* outputs beside the C: the header (-H) and per-item C (explain) */
 	header_text: own str,
 	chunks: own {i64: str},
+	/*
+	 * flow-sensitive ownership: `moved` maps a local's symbol to the index
+	 * in `move_locs` of the move that emptied it, on some path to here.
+	 * Each enclosing loop has the states reaching its `break`s and
+	 * `continue`s and the first symbol declared inside it.
+	 */
+	moved: own {i64: i64},
+	move_locs: own [Loc],
+	loop_brk: own [{i64: i64}],
+	loop_cont: own [{i64: i64}],
+	loop_first_sym: own [i64],
 }
 
 fn compiler_new() -> own Compiler {
@@ -96,7 +107,8 @@ fn compiler_new() -> own Compiler {
 		root = -1, prelude = -1, main_item = -1, c_globals = {}, reserved = reserved_names(),
 		opt_enums = [], types = [], syms = [], empty_params = [], empty_fields = [], empty_variants = [], empty_inits = [],
 		cur_mod = 0, cur_fn = -1, scopes = [], loop_depth = 0, cnames = {}, line_directives = true,
-		out_name = "<stdout>", header_text = "", chunks = {} };
+		out_name = "<stdout>", header_text = "", chunks = {}, moved = {}, move_locs = [], loop_brk = [], loop_cont = [],
+		loop_first_sym = [] };
 	/* the prebuilt types, in TY_* order */
 	mk_type(c, KError);
 	mk_type(c, KUnit);

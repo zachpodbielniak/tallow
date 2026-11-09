@@ -174,7 +174,7 @@ A guard must be a simple expression (no `match`, `?` or inline block); an `err` 
 In a `match` used as a value, a block arm must end with an expression (no `;`) or diverge.
 
 ** E0601 borrowed value used where an owned value is required
-Moving a borrowed value into an owning slot (an `own` parameter or field, an owning container, an owning binding). Copy it explicitly with `.dup()` (strings) or `.ref()` (objects).
+Moving a borrowed value into an owning slot (an `own` parameter or field, an owning container, an owning binding). Copy it explicitly with `.dup()` (strings) or `.ref()` (GObjects, tallow 0.4).
 
 ** E0602 returning a borrow of a local or temporary
 The function returns a borrow but the value is freed on return. Declare the result `own`.
@@ -183,10 +183,10 @@ The function returns a borrow but the value is freed on return. Declare the resu
 A borrowing binding or field would point at a temporary that is freed at the end of the statement. Make the slot `own`.
 
 ** E0604 use of a moved value
-(0.4.0) A value used after it was moved; `.dup()` it before the move or restructure.
+(0.4.0, tallow) An owning local is read after it was moved — by =move x=, or implicitly by handing it to an owning slot (an =own= parameter, =xs.push(x)=, a field, an owning =let=, a match arm's value) — on some path to this use. Also reported at the move when a local from outside a loop is moved inside it and the next iteration would see it empty. Fix: move a copy (=x.dup()=, =obj.ref()=), assign the variable again before the use, or =break= / =return= after the move.
 
 ** E0605 move out of a borrow
-(0.4.0) `move x` where `x` is borrowed.
+(0.4.0, tallow) =move= of something that is not an owning local: a borrowed parameter or binding, a field (bind it first), or a scalar (scalars are copied, there is nothing to move).
 
 ** E0606 escaping closure captures a mutable outer variable
 (0.5.0) An outer `var` captured by reference in a lambda the callee may keep (GIR `scope async`/`notified`). Capture `var x = init` in the bracket list instead.
