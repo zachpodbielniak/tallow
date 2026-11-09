@@ -23,6 +23,7 @@
 | =inline lua= | =LUA=puc\vert{}jit= at build time (=auto= picks PUC Lua 5.4 when present) |
 | Bash features | heredocs and =glob""= are core syntax; =$(...)=, pipelines, redirection are syntax over the =tallow.sh= runtime module |
 | =glob""= elements | plain paths (=own [str]=), not =Gio.File=; decided 2026-11-09 with 0.8 |
+| LSP JSON | a small JSON reader/writer in Tallow (=tallowc.json=) instead of json-glib, so the compiler needs no extra library; decided 2026-11-09 with 0.9 |
 | Name | final; no collision search |
 | C prefixes | types =Tlw*=, functions =tlw_*=, macros =TLW_*=; tallow0 internals =tlw0_= |
 

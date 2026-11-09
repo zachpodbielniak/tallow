@@ -29,7 +29,7 @@ Clean and build in sequence (=make clean && make -j8=), never =make -j clean all
 :PROPERTIES:
 :CUSTOM_ID: packages
 :END:
-=make list-packages= prints the Fedora packages by feature: core (=gcc make pkgconf-pkg-config glib2-devel ShellCheck=), GIR (=gobject-introspection-devel=), async (=libdex-devel=), LSP (=json-glib-devel=), Lua (=lua-devel lua-lgi luajit-devel=), extras (=libffi-devel gtk4-devel=), tooling (=lcov american-fuzzy-lop valgrind=). Optional features switch off when their package is missing; =make check-deps= reports which.
+=make list-packages= prints the Fedora packages by feature: core (=gcc make pkgconf-pkg-config glib2-devel ShellCheck=), GIR (=gobject-introspection-devel=), async (=libdex-devel=), Lua (=lua-devel lua-lgi luajit-devel=), extras (=libffi-devel gtk4-devel=), tooling (=lcov american-fuzzy-lop valgrind=). Optional features switch off when their package is missing; =make check-deps= reports which.
 
 * Layout
 :PROPERTIES:

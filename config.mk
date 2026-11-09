@@ -80,14 +80,13 @@ MKDIR_P      := mkdir -p
 #
 # Fedora packages (always): gcc make pkgconf-pkg-config glib2-devel ShellCheck
 # Fedora packages (features): gobject-introspection-devel libdex-devel
-#   json-glib-devel lua-devel lua-lgi luajit-devel libffi-devel gtk4-devel
+#   lua-devel lua-lgi luajit-devel libffi-devel gtk4-devel
 # Fedora packages (opt-in tooling): lcov american-fuzzy-lop valgrind
 # `make list-packages` prints the full list.
 # ---------------------------------------------------------------------------
 
 DEPS_CORE := glib-2.0 gobject-2.0 gio-2.0 gmodule-2.0
 DEPS_DEX  := libdex-1
-DEPS_JSON := json-glib-1.0
 
 define check_dep
 $(if $(shell $(PKG_CONFIG) --exists $(1) && echo yes),,$(error Missing pkg-config module '$(1)'; run `make list-packages` for the Fedora package))
@@ -100,7 +99,6 @@ ifneq ($(filter-out $(SKIP_DEP_CHECK_GOALS),$(or $(MAKECMDGOALS),all)),)
 endif
 
 HAVE_DEX  := $(shell $(PKG_CONFIG) --exists $(DEPS_DEX) && echo 1 || echo 0)
-HAVE_JSON := $(shell $(PKG_CONFIG) --exists $(DEPS_JSON) && echo 1 || echo 0)
 HAVE_GIR  := $(shell $(PKG_CONFIG) --exists gobject-introspection-1.0 && echo 1 || echo 0)
 
 ifeq ($(LUA),auto)
@@ -185,7 +183,7 @@ SKILLS_LINK ?= 0
 PKGS_CORE    := gcc make pkgconf-pkg-config glib2-devel ShellCheck
 PKGS_GIR     := gobject-introspection-devel
 PKGS_ASYNC   := libdex-devel
-PKGS_LSP     := json-glib-devel
+PKGS_LSP     :=
 PKGS_LUA     := lua-devel lua-lgi luajit-devel
 PKGS_EXTRA   := libffi-devel gtk4-devel
 PKGS_TOOLING := lcov american-fuzzy-lop valgrind

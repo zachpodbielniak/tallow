@@ -211,7 +211,8 @@ install: all
 		$(DESTDIR)$(RTINCLUDEDIR) $(DESTDIR)$(STDDIR)/tallow
 	$(INSTALL) -m 755 $(TALLOW0) $(DESTDIR)$(BINDIR)/tallow0
 	if [ -f $(TALLOW) ]; then $(INSTALL) -m 755 $(TALLOW) $(DESTDIR)$(BINDIR)/tallow; \
-		ln -sf tallow $(DESTDIR)$(BINDIR)/tallowc; fi
+		ln -sf tallow $(DESTDIR)$(BINDIR)/tallowc; \
+		ln -sf tallow $(DESTDIR)$(BINDIR)/tallow-lsp; fi
 	$(INSTALL) -m 644 $(RT_STATIC) $(DESTDIR)$(LIBDIR)/
 	$(INSTALL) -m 755 $(RT_SHARED) $(DESTDIR)$(LIBDIR)/lib$(RT_NAME).so.0
 	ln -sf lib$(RT_NAME).so.0 $(DESTDIR)$(LIBDIR)/lib$(RT_NAME).so
@@ -220,7 +221,7 @@ install: all
 	$(INSTALL) -m 644 $(STD_SRCS) $(DESTDIR)$(STDDIR)/tallow/
 
 uninstall:
-	rm -f $(DESTDIR)$(BINDIR)/tallow0 $(DESTDIR)$(BINDIR)/tallow $(DESTDIR)$(BINDIR)/tallowc
+	rm -f $(DESTDIR)$(BINDIR)/tallow0 $(DESTDIR)$(BINDIR)/tallow $(DESTDIR)$(BINDIR)/tallowc $(DESTDIR)$(BINDIR)/tallow-lsp
 	rm -f $(DESTDIR)$(LIBDIR)/lib$(RT_NAME).* $(DESTDIR)$(PKGCONFIGDIR)/$(RT_NAME).pc
 	rm -rf $(DESTDIR)$(RTINCLUDEDIR) $(DESTDIR)$(STDDIR)
 
@@ -283,14 +284,13 @@ check-deps:
 		if $(PKG_CONFIG) --exists $$d; then echo "  ok      $$d"; else echo "  MISSING $$d"; fi; \
 	done
 	@echo "  libdex:  $(if $(filter 1,$(HAVE_DEX)),yes,no (async disabled))"
-	@echo "  json:    $(if $(filter 1,$(HAVE_JSON)),yes,no (tallow-lsp disabled))"
 	@echo "  lua:     $(LUA_FLAVOUR)"
 
 list-packages:
 	@echo "core:      $(PKGS_CORE)"
 	@echo "gir:       $(PKGS_GIR)"
 	@echo "async:     $(PKGS_ASYNC)"
-	@echo "lsp:       $(PKGS_LSP)"
+	@echo "lsp:       (none: the JSON reader is part of tallow)"
 	@echo "lua:       $(PKGS_LUA)"
 	@echo "extra:     $(PKGS_EXTRA)"
 	@echo "tooling:   $(PKGS_TOOLING)"
@@ -299,7 +299,7 @@ show-config:
 	@echo "tallow $(VERSION) ($(GIT_SHA))"
 	@echo "build:     $(BUILD_TYPE)  out: $(OUTDIR)"
 	@echo "prefix:    $(PREFIX)"
-	@echo "lua:       $(LUA_FLAVOUR)  dex: $(HAVE_DEX)  json: $(HAVE_JSON)"
+	@echo "lua:       $(LUA_FLAVOUR)  dex: $(HAVE_DEX)"
 	@echo "CFLAGS:    $(CFLAGS)"
 
 help:

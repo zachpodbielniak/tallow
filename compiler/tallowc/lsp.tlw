@@ -1,0 +1,354 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallowc.lsp - `tallow lsp` / `tallow-lsp`: a language server on stdio.
+ *
+ * JSON-RPC 2.0 framed with Content-Length headers. The server keeps the
+ * open documents' text and recompiles a document (with the edited text in
+ * place of the file) whenever it changes:
+ *
+ *   textDocument/publishDiagnostics  every compiler error in the document
+ *   textDocument/hover               an item's declaration and the C
+ *                                    prototype (or type) it lowers to
+ *   textDocument/definition          where the item under the cursor is
+ *   textDocument/formatting          `tallow fmt` as one edit
+ *
+ * Positions are 0-based lines and byte columns (ASCII-exact).
+ */
+module tallowc.lsp prefix "tc_lsp";
+
+import tallowc.util;
+import tallowc.diag;
+import tallowc.ast;
+import tallowc.types;
+import tallowc.check;
+import tallowc.emit;
+import tallowc.fmt;
+import tallowc.json;
+
+/* one framed message from stdin, or none at end of input */
+fn lsp_read() -> own ?str = inline c () -> own ?str {
+	gchar line[512];
+	glong length = -1;
+	gchar *body;
+	gsize got;
+
+	while (fgets(line, sizeof line, stdin) != NULL) {
+		if (line[0] == '\r' || line[0] == '\n')
+			break;
+		if (g_ascii_strncasecmp(line, "Content-Length:", 15) == 0)
+			length = strtol(line + 15, NULL, 10);
+	}
+	if (length < 0)
+		return NULL;
+	body = g_malloc((gsize)length + 1);
+	got = fread(body, 1, (gsize)length, stdin);
+	body[got] = '\0';
+	return body;
+}
+
+/* send one framed message */
+fn lsp_write(body: str) = inline c (body) {
+	printf("Content-Length: %zu\r\n\r\n%s", strlen(body), body);
+	fflush(stdout);
+}
+
+/* file:///a%20b -> /a b */
+fn uri_path(uri: str) -> own str = inline c (uri) -> own str {
+	gchar *path = g_filename_from_uri(uri, NULL, NULL);
+
+	return path != NULL ? path : g_strdup(uri);
+}
+
+fn path_uri(path: str) -> own str = inline c (path) -> own str {
+	gchar *abs = g_canonicalize_filename(path, NULL);
+	gchar *uri = g_filename_to_uri(abs, NULL, NULL);
+
+	g_free(abs);
+	return uri != NULL ? uri : g_strdup(path);
+}
+
+/* the server's state: open documents by URI */
+struct Server {
+	docs: own {str: str},
+	search: own [str],
+	shutdown: bool,
+}
+
+/* compile a document with its open text standing in for the file */
+fn compile_doc(sv: Server, uri: str) -> own Compiler {
+	var c = compiler_new();
+	for d in sv.search {
+		c.search.push(d.dup());
+	}
+	for u, text in sv.docs {
+		c.overrides[uri_path(u)] = text.dup();
+	}
+	let path = uri_path(uri);
+	if compiler_load(c, path, true) {
+		compiler_check(c);
+	}
+	return c;
+}
+
+fn range_json(line: i64, col: i64, end_col: i64) -> own str {
+	var l = line - 1;
+	if l < 0 {
+		l = 0;
+	}
+	var ch = col - 1;
+	if ch < 0 {
+		ch = 0;
+	}
+	return "{\"start\":{\"line\":${l},\"character\":${ch}},\"end\":{\"line\":${l},\"character\":${end_col}}}";
+}
+
+/* publish the document's diagnostics */
+fn publish(sv: Server, uri: str) {
+	let c = compile_doc(sv, uri);
+	let path = uri_path(uri);
+	var items = buf_new();
+	for r in c.d.recs {
+		if r.src < 0 || r.src >= c.d.sources.len() || c.d.sources[r.src].path != path {
+			continue;
+		}
+		if items.len() > 0 {
+			items.push(",");
+		}
+		items.push("{\"range\":${range_json(r.line, r.col, r.col)},\"severity\":1,\"code\":${json_quote(r.code)},\"source\":\"tallow\",\"message\":${json_quote(r.msg)}}");
+	}
+	lsp_write("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":${json_quote(uri)},\"diagnostics\":[${items.str()}]}}");
+}
+
+/* the identifier around a 0-based line / column */
+fn word_at(text: str, line: i64, col: i64) -> own str {
+	let lines = text.split("\n");
+	if line < 0 || line >= lines.len() {
+		return "".dup();
+	}
+	let l = lines[line];
+	var a = col;
+	if a > l.len() {
+		a = l.len();
+	}
+	while a > 0 && (is_alnum(l[a - 1]) || l[a - 1] == '_') {
+		a -= 1;
+	}
+	var b = col;
+	if b < 0 {
+		b = 0;
+	}
+	while b < l.len() && (is_alnum(l[b]) || l[b] == '_') {
+		b += 1;
+	}
+	if b <= a {
+		return "".dup();
+	}
+	return l[a..b];
+}
+
+/* an item named `name`: the root module first, then every other module */
+fn find_named_item(c: Compiler, name: str) -> i64 {
+	if c.root >= 0 {
+		match c.modules[c.root].names[name] {
+			some idx => return c.root * ITEM_SHIFT + idx,
+			none => {}
+		}
+	}
+	for m, md in c.modules {
+		match md.names[name] {
+			some idx => return m * ITEM_SHIFT + idx,
+			none => {}
+		}
+	}
+	return -1;
+}
+
+/* the source lines of an item's head: from its location to `{` or `=` */
+fn item_head(c: Compiler, it: Item) -> own str {
+	if it.loc.src < 0 || it.loc.src >= c.d.sources.len() {
+		return it.name.dup();
+	}
+	let lines = c.d.sources[it.loc.src].text.split("\n");
+	var out = buf_new();
+	var i = it.loc.line - 1;
+	var n = 0;
+	while i >= 0 && i < lines.len() && n < 6 {
+		let l = lines[i].trim();
+		if out.len() > 0 {
+			out.push("\n");
+		}
+		out.push(l);
+		n += 1;
+		if l.contains("{") || l.ends_with(";") || (l.contains(" = ") && !l.contains("::")) {
+			break;
+		}
+		i += 1;
+	}
+	return out.take();
+}
+
+/* the C an item becomes, up to its body */
+fn item_c(c: Compiler, id: i64) -> own str {
+	let chunk = c.chunks[id] ?? "";
+	var out = buf_new();
+	for l in chunk.split("\n") {
+		if l.starts_with("/*") || l.starts_with(" *") {
+			continue;
+		}
+		if l == "){" {
+			out.push(")");
+			break;
+		}
+		if out.len() > 0 {
+			out.push("\n");
+		}
+		out.push(l);
+		if out.len() > 2000 {
+			break;
+		}
+	}
+	return out.take();
+}
+
+fn hover(sv: Server, id_text: str, params: ?Json) {
+	let uri = jo_str(jo_get(params, "textDocument"), "uri");
+	let pos = jo_get(params, "position");
+	let text = sv.docs[uri] ?? "";
+	let word = word_at(text, jo_int(pos, "line"), jo_int(pos, "character"));
+	var c = compile_doc(sv, uri);
+	let id = find_named_item(c, word);
+	if word.len() == 0 || id < 0 {
+		lsp_write("{\"jsonrpc\":\"2.0\",\"id\":${id_text},\"result\":null}");
+		return;
+	}
+	var value = "```tallow\n${item_head(c, item_of(c, id))}\n```";
+	if c.d.errors == 0 {
+		emit_program(c);
+		let cc = item_c(c, id);
+		if cc.len() > 0 {
+			value = "${value}\n```c\n${cc}\n```";
+		}
+	}
+	lsp_write("{\"jsonrpc\":\"2.0\",\"id\":${id_text},\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":${json_quote(value)}}}}");
+}
+
+fn definition(sv: Server, id_text: str, params: ?Json) {
+	let uri = jo_str(jo_get(params, "textDocument"), "uri");
+	let pos = jo_get(params, "position");
+	let text = sv.docs[uri] ?? "";
+	let word = word_at(text, jo_int(pos, "line"), jo_int(pos, "character"));
+	let c = compile_doc(sv, uri);
+	let id = find_named_item(c, word);
+	if word.len() == 0 || id < 0 || item_of(c, id).loc.src < 0 {
+		lsp_write("{\"jsonrpc\":\"2.0\",\"id\":${id_text},\"result\":null}");
+		return;
+	}
+	let it = item_of(c, id);
+	let target = path_uri(c.d.sources[it.loc.src].path);
+	lsp_write("{\"jsonrpc\":\"2.0\",\"id\":${id_text},\"result\":{\"uri\":${json_quote(target)},\"range\":${range_json(it.loc.line, it.loc.col, it.loc.col)}}}");
+}
+
+fn formatting(sv: Server, id_text: str, params: ?Json) {
+	let uri = jo_str(jo_get(params, "textDocument"), "uri");
+	let text = sv.docs[uri] ?? "";
+	let formatted = format_source(text);
+	if formatted == text {
+		lsp_write("{\"jsonrpc\":\"2.0\",\"id\":${id_text},\"result\":[]}");
+		return;
+	}
+	let nlines = text.split("\n").len();
+	lsp_write("{\"jsonrpc\":\"2.0\",\"id\":${id_text},\"result\":[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":${nlines},\"character\":0}},\"newText\":${json_quote(formatted)}}]}");
+}
+
+/* one message; false once the client asked the server to exit */
+fn handle(sv: Server, msg: Json) -> bool {
+	let method = json_str(msg, "method");
+	var id_text = "".dup();
+	match json_get(msg, "id") {
+		some idv => {
+			id_text = json_text(idv);
+		}
+		none => {}
+	}
+	let params = json_get(msg, "params");
+	if method == "initialize" {
+		lsp_write("{\"jsonrpc\":\"2.0\",\"id\":${id_text},\"result\":{\"capabilities\":{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"documentFormattingProvider\":true},\"serverInfo\":{\"name\":\"tallow-lsp\"}}}");
+	} else if method == "textDocument/didOpen" {
+		let td = jo_get(params, "textDocument");
+		let uri = jo_str(td, "uri");
+		sv.docs[uri] = jo_str(td, "text").dup();
+		publish(sv, uri);
+	} else if method == "textDocument/didChange" {
+		let uri = jo_str(jo_get(params, "textDocument"), "uri");
+		match jo_get(params, "contentChanges") {
+			some changes => {
+				match changes {
+					JArr { items } => {
+						if items.len() > 0 {
+							sv.docs[uri] = json_str(items[items.len() - 1], "text").dup();
+						}
+					}
+					_ => {}
+				}
+			}
+			none => {}
+		}
+		publish(sv, uri);
+	} else if method == "textDocument/didClose" {
+		let uri = jo_str(jo_get(params, "textDocument"), "uri");
+		sv.docs.remove(uri);
+		lsp_write("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":${json_quote(uri)},\"diagnostics\":[]}}");
+	} else if method == "textDocument/hover" {
+		hover(sv, id_text, params);
+	} else if method == "textDocument/definition" {
+		definition(sv, id_text, params);
+	} else if method == "textDocument/formatting" {
+		formatting(sv, id_text, params);
+	} else if method == "shutdown" {
+		sv.shutdown = true;
+		lsp_write("{\"jsonrpc\":\"2.0\",\"id\":${id_text},\"result\":null}");
+	} else if method == "exit" {
+		return false;
+	} else if id_text.len() > 0 {
+		lsp_write("{\"jsonrpc\":\"2.0\",\"id\":${id_text},\"error\":{\"code\":-32601,\"message\":${json_quote("method not found: ${method}")}}}");
+	}
+	return true;
+}
+
+/*
+ * lsp_serve :: borrow [str] -> int
+ * Serve until `exit` or the end of input; 0 after a shutdown request.
+ */
+fn lsp_serve(search: [str]) -> int {
+	var sv = Server { docs = {}, search = [], shutdown = false };
+	for s in search {
+		sv.search.push(s.dup());
+	}
+	while true {
+		var body = "".dup();
+		var done = false;
+		match lsp_read() {
+			some b => {
+				body = b.dup();
+			}
+			none => {
+				done = true;
+			}
+		}
+		if done {
+			break;
+		}
+		match json_parse(body) {
+			ok msg => {
+				if !handle(sv, msg) {
+					break;
+				}
+			}
+			err e => lsp_write("{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":${json_quote(e.message)}}}"),
+		}
+	}
+	if sv.shutdown {
+		return 0;
+	}
+	return 1;
+}
