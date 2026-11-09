@@ -11,6 +11,13 @@ hostname() = inline c () -> own str {
 	return g_strdup("example");
 }
 
+/* an extern type with a free function: owning locals get a cleanup */
+extern type Bytes = "GBytes" free "g_bytes_unref";
+extern fn bytes_new(data: str, size: u64) -> own Bytes = "g_bytes_new";
+extern fn bytes_size(b: Bytes) -> u64 = "g_bytes_get_size";
+
 fn main() {
 	print("${popcount(255)} ${hostname()}");
+	let b = bytes_new("abc", 3);
+	print("${bytes_size(b)}");
 }

@@ -36,9 +36,9 @@ The whole program is compiled at once: the root file, every module it imports (t
 | =tallowc.parser= | =parser.tlw= | items, statements, Pratt expressions, interpolation |
 | =tallowc.types= | =types.tlw= | the =Compiler= state, type table, symbols, lookup, module loading |
 | =tallowc.check= | =check.tlw= | declarations, types, modes, exhaustiveness, divergence |
-| =tallowc.emit= | =emit.tlw= | C emission and re-indentation, headers (=-H=) |
+| =tallowc.emit= | =emit.tlw= | C emission and re-indentation, the header (=-H=) and the GIR (=--gir=) |
 | =tallowc.xml= | =xml.tlw= | a small XML reader for =.gir= files |
-| =tallowc.gir= | =gir.tlw= | GIR import (repositories to modules) and GIR export (=--gir=) |
+| =tallowc.gir= | =gir.tlw= | GIR import: repositories become modules of extern types and functions |
 | =tallowc.fmt= | =fmt.tlw= | =tallow fmt= |
 | =tallowc.json= | =json.tlw= | JSON reader / writer for the language server |
 | =tallowc.lsp= | =lsp.tlw= | =tallow lsp= |

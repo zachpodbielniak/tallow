@@ -16,7 +16,7 @@ Tokenizes a whole file up front. String tokens keep their raw text; =${...}= reg
 :PROPERTIES:
 :CUSTOM_ID: parser
 :END:
-Recursive descent for items and statements, precedence climbing for expressions (see [[file:../reference/grammar.org][the grammar]]). =::= signatures are held until their definition. Struct literals are disabled in =if= / =while= / =for= / =match= heads. Error recovery: one mistake gives one error (follow-on errors at the same token are suppressed), rejected constructs skip the rest of the expression, and a bad item resyncs at the next item keyword.
+Recursive descent for items and statements, precedence climbing for expressions (see [[file:../reference/grammar.org][the grammar]]). =::= signatures are held until their definition. Struct literals are disabled in =if= / =while= / =for= / =match= heads. Error recovery: a second "expected ..." error at the same token is suppressed, rejected constructs skip the rest of the expression (an unsupported =<...>= after =type Name= is skipped whole), and a bad item resyncs at the next item keyword. Some mistakes still produce a few follow-on errors (for example an unclosed parenthesis also reports at the end of the file); fix the first one first.
 
 * Checker
 :PROPERTIES:

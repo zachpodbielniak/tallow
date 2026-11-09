@@ -155,7 +155,7 @@ diag_codes() = [
 	"E0206 definition does not match its signature",
 	"E0207 invalid assignment target",
 	"E0208 invalid format specification",
-	"E0209 feature not in this compiler's language subset",
+	"E0209 not implemented in this tallow yet",
 	"E0301 unknown name",
 	"E0302 unknown type",
 	"E0303 module not found",

@@ -58,7 +58,7 @@ No parentheses around conditions; braces always. No ternary: use `match`.
 
 ## Expressions
 
-Precedence low→high: `??` · `|>` (tallow 0.5: `x |> f(a)` = `f(x, a)`) · `||` · `&&` · comparisons (non-assoc) · `|` · `^` · `&` · `<< >>` · `+ -` · `* / %` · prefix `- ! ~`, `some e`, `e as T`, `e is V` · postfix call, `.f`, `.m()`, `[i]`, `[i..j]`, `?`.
+Precedence low→high: `??` · `|>` (tallow 0.5: `x |> f(a)` = `f(x, a)`) · `||` · `&&` · comparisons · `|` · `^` · `&` · `<< >>` · `+ -` · `* / %` · prefix `- ! ~`, `some e`, `e as T`, `e is V` · postfix call, `.f`, `.m()`, `[i]`, `[i..j]`, `?`.
 Struct literal `P { x = 1.0, y, name = "n" }` (shorthand `y` = `y = y`); not allowed unparenthesised in `if`/`while`/`for`/`match` heads.
 
 ## Sum types and match
@@ -72,11 +72,11 @@ fn label(e: Entry) -> own str {
 	};
 }
 ```
-Patterns: `_`, `x`, literals (`1 -1 'c' "s" true`), `Variant`, `Variant { f, g = pat, .. }`, `Type.Variant {..}`, `some p`, `none`, `ok p`, `err e`. Guards `pat if cond` (simple expressions). Exhaustive (E0501 lists missing cases); arms after `_` are E0502. Block arms `{ stmts; value }` (value = last expr without `;`) or diverge with `return`; `=> break`, `=> continue`, `=> return e` are allowed directly. `e is Dir` tests a tag; enums compare with `==` and cast with `as i64`.
+Patterns: `_`, `x`, literals (`1 -1 'c' "s" true`), `Variant`, `Variant { f, g = pat, .. }`, `Type.Variant {..}`, `some p`, `none`, `ok p`, `err e`, `.Member` (enum shorthand), `(p1, p2)` (tuples). Guards `pat if cond` (simple expressions). Exhaustive (E0501 lists missing cases); arms after `_` are E0502. Block arms `{ stmts; value }` (value = last expr without `;`) or diverge with `return`; `=> break`, `=> continue`, `=> return e` are allowed directly. `e is Dir` tests a tag; enums compare with `==` and cast with `as i64`.
 
 Tuples (tallow 0.5): `fn f() -> (own str, i64)`, `return (a, n)`, `let (s, n) = f();` (`_` skips), `t.0`, `match (a, b) { (true, _) => .. }`. C: value struct `TlwTupleN {f0, f1}`; pointer elements own by default; owning tuple locals clear at scope end. Not in arrays/maps/fields/optionals/nested (E0209); left out of `--gir`.
 
-## Clauses, guards, where (tallow 0.5; never in `compiler/`)
+## Clauses, guards, where (tallow 0.5)
 
 ```tallow
 area :: Shape -> f64
@@ -127,7 +127,7 @@ Dictionary passing: one C fn with `const DescribeVtable *tlw_dict_a`; `x.describ
 
 ## Collections
 
-Arrays: `len is_empty push pop last insert remove clear`, `sort`/`join` on `[str]`; `xs[i]` bounds-checked; `[]` needs a known type. Maps: `m[k]` (optional), `m[k] = v`, `has remove len keys` (sorted). `[borrow str]` holds borrowed strings.
+Arrays: `len is_empty push pop last remove clear`, `insert` (pointer elements only), `sort`/`join` on `[str]`; `xs[i]` bounds-checked; `[]` needs a known type. Maps: `m[k]` (optional), `m[k] = v`, `has remove len keys` (sorted). `[borrow str]` holds borrowed strings.
 
 ## Prelude I/O
 

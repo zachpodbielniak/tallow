@@ -6,7 +6,7 @@ All codes: `docs/reference/diagnostics.org`. Format `file:line:col: error[CODE]:
 |------|-------------|-----|
 | E0101 | `//` comment or stray byte | use `/* */` |
 | E0201 | missing `;`, `}` or `)` | read the "expected X, found Y"; only the first error matters |
-| E0209 | only the retired tallow0 emitted it (feature beyond its subset) | upgrade: use `tallow` 0.11+ |
+| E0209 | a reserved construct this tallow does not implement yet (tuple in an array, fallible fn as a value, signal with a result, ...) | rewrite with a supported form; see docs/reference/diagnostics.org |
 | E0301 | unknown name | typo, missing `import`, or the name lives in another module (`mod.name`) |
 | E0303 | module not found | add `-I DIR`; file must be `a/b.tlw` for `import a.b` |
 | E0305 | ambiguous | qualify: `mod.name` or `Type.Variant` |

@@ -1,8 +1,11 @@
-/* lowering: constants, interpolation formats, ?? on pointers and scalars, slices */
+/* lowering: constants, interpolation formats, ?? on pointers and scalars, slices,
+ * narrow arithmetic, enum optionals, string indexing and equality, main's status */
 let LIMIT = 10;
 let NAME = "tallow";
 
-fn main(args: [str]) {
+type Color = Red | Green;
+
+fn main(args: [str]) -> int {
 	let first = args[0];
 	let maybe = "12".parse_i64();
 	let n = maybe ?? 0;
@@ -10,4 +13,10 @@ fn main(args: [str]) {
 	print("${s} ${n + LIMIT} ${1.5} ${true}");
 	let ok = first.ends_with("prog") || first.len() > 0;
 	print(match ok { true => "ok", false => "no" });
+	let b: u8 = 200;
+	let w: u8 = b + 100;
+	let c: ?Color = some Red;
+	let is_red = match c { some Red => true, _ => false };
+	print("${w} ${is_red} ${s[0]} ${s == "tal"}");
+	return 0;
 }

@@ -216,6 +216,10 @@ test_control(
 	/* regression: a type-variable return or parameter on main crashed the checker */
 	expect_error("ctl-main-tvar-ret", "fn main() -> nti {\n\treturn 0;\n}\n", "E0801");
 	expect_error("ctl-main-tvar-arg", "fn main(args: a) { }", "E0801");
+	/* regressions: an invalid escape is reported at the backslash, with the
+	 * escape spelled out; type parameters on a `type` give one error */
+	expect_error("escape-caret", "fn main() { let s = \"ab\\q\"; }", "main.tlw:1:24: error[E0104]: invalid escape sequence `\\q`");
+	expect_error("type-params-once", "type Opt<T> = Some { v: T } | Nothing;\nfn main() { }\n", "tallow: 1 error");
 	/* regressions: a 1-2 character @gtype name failed only at run time; emitting a
 	 * signal with a result produced C that gcc rejects */
 	expect_error("gtype-short-name", "@gtype\nstruct Q { n: i64 }\nfn main() { }\n", "E0420");

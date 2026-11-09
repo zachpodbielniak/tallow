@@ -129,8 +129,8 @@ fn parser_expect_ident(p: Parser, what: str) -> own str {
 	return "".dup();
 }
 
-fn parser_subset_error(p: Parser, l: Loc, feature: str, version: str) {
-	p.d.error(l, "E0209", "${feature} is not implemented in this tallow yet; it arrives in tallow ${version}");
+fn parser_subset_error(p: Parser, l: Loc, feature: str) {
+	p.d.error(l, "E0209", "${feature} is not implemented in this tallow yet");
 }
 
 /* drop the rest of an expression after rejecting a construct */
@@ -198,7 +198,9 @@ fn decode_escapes(d: Diag, b: [u8], from: i64, to: i64, l: Loc) -> own str {
 					out.push_byte((xdigit_value(b[i + 1]) * 16 + xdigit_value(b[i + 2])) as u8);
 					i += 2;
 				} else {
-					d.error(l, "E0104", "invalid escape sequence `\\${str_from_byte(e)}`");
+					/* point at the backslash; the message spells it without a `\\${` form */
+					let bs = "\\";
+					d.error(loc_at_offset(d, l, i - 1), "E0104", "invalid escape sequence `${bs}${str_from_byte(e)}`");
 				}
 			}
 		}
@@ -271,8 +273,10 @@ fn parser_string(p: Parser, t: Token) -> own Expr {
 	var i = 0;
 	while i <= n {
 		var is_interp = false;
+		/* escape pairs are skipped below, so a `$` reached here is never escaped
+		 * (`\\${x}` is a backslash followed by an interpolation) */
 		if i < n && raw[i] == '$' && i + 1 < n && raw[i + 1] == '{' {
-			is_interp = i == 0 || raw[i - 1] != '\\';
+			is_interp = true;
 		}
 		if i == n || is_interp {
 			if i > lit_start {
@@ -1260,7 +1264,7 @@ fn parse_primary(p: Parser) -> own Expr {
 			let saved = p.no_struct;
 			p.no_struct = false;
 			if p.at(RParen) {
-				p.subset_error(l, "the unit value `()` as an expression", "0.5.0");
+				p.subset_error(l, "the unit value `()` as an expression");
 				p.advance();
 				p.no_struct = saved;
 				return placeholder(l);
@@ -2530,7 +2534,12 @@ fn parse_sum(p: Parser) -> own Item {
 	let name = p.expect_ident("a type name");
 	var variants: [Variant] = [];
 	if p.at(Lt) {
-		p.subset_error(p.tok().loc, "generic type parameters", "0.5.0");
+		p.subset_error(p.tok().loc, "type parameters on a `type` (generic functions take them: `fn f<T>(..)`)");
+		/* skip the parameter list so the rest of the item parses */
+		while !p.at(Gt) && !p.at(TEof) && !p.at(Assign) {
+			p.advance();
+		}
+		p.accept(Gt);
 	}
 	p.expect(Assign, "after the type name");
 	p.accept(Pipe);

@@ -3,9 +3,23 @@
 
 #include <tallow-rt.h>
 
+/* ---- enums, tags and forward declarations ---- */
+
+/* Color (values.tlw:6) */
+typedef enum
+{
+	COLOR_RED,
+	COLOR_GREEN
+} Color;
+
+typedef struct { gboolean has; Color val; } ColorOpt;
+static inline ColorOpt color_opt_some(Color v) { ColorOpt o; o.has = TRUE; o.val = v; return o; }
+static inline ColorOpt color_opt_none(void) { ColorOpt o; o.has = FALSE; o.val = (Color)0; return o; }
+
+
 /* ---- prototypes ---- */
 
-void
+gint
 tlw_user_main(
 	GPtrArray *args
 );
@@ -21,9 +35,11 @@ const gchar *const NAME = "tallow";
  * tlw_user_main:
  * @args: (transfer none): a `[str]`
  *
- * Defined at values.tlw:5.
+ * Defined at values.tlw:8.
+ *
+ * Returns: a `int`
  */
-void
+gint
 tlw_user_main(
 	GPtrArray *args
 ){
@@ -32,6 +48,10 @@ tlw_user_main(
 	gint64 n = 0;
 	g_autofree gchar *s = NULL;
 	gboolean ok = 0;
+	guint8 b = 0;
+	guint8 w = 0;
+	ColorOpt c = color_opt_none();
+	gboolean is_red = 0;
 	first = ((gchar *)g_ptr_array_index(args, tlw_index(0, args->len)));
 	maybe = tlw_str_parse_i64("12");
 	{
@@ -55,6 +75,24 @@ tlw_user_main(
 		}
 		tlw_print(tlw_m2);
 	}
+	b = 200;
+	w = ((guint8)(b + 100));
+	c = color_opt_some(COLOR_RED);
+	{
+		gboolean tlw_m3 = 0;
+		if (((c).has && ((c).val == COLOR_RED))) {
+			tlw_m3 = TRUE;
+		}
+		else {
+			tlw_m3 = FALSE;
+		}
+		is_red = tlw_m3;
+	}
+	{
+		g_autofree gchar *tlw_t4 = NULL;
+		tlw_print((tlw_t4 = g_strdup_printf("%u %s %u %s", (guint)(w), tlw_bool_str(is_red), (guint)(tlw_str_at(s, 0)), tlw_bool_str(tlw_str_eq(s, "tal")))));
+	}
+	return 0;
 }
 
 int
@@ -66,6 +104,5 @@ main(
 
 	args = tlw_args_new(argc, argv);
 	(void)argv;
-	tlw_user_main(args);
-	return 0;
+	return (int)tlw_user_main(args);
 }

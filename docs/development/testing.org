@@ -38,9 +38,11 @@ Hermetic (no network, no host changes), zero warnings, and required before any t
 | =leaks/= | as =run/= | plus LeakSanitizer under =SANITIZE=1= |
 | =errors/= | =NAME.tlw=, =NAME.err= (a per-compiler =NAME.tallow.err= overrides it) | rejected with exactly that output |
 | =lowering/= | =NAME.tlw=, =NAME.tallow.c= golden (named per compiler since the tallow0 days), optional =.out= | rendered C equals the golden, compiles, runs |
-| =gir/= | =NAME.tlw=, optional =.pkgs= (extra pkg-config packages), =.out= | renders, compiles against the packages, runs when =.out= exists; a =.consumer.c= makes it a library case: =-H= and =--gir=, =g-ir-compiler= on the GIR, the consumer compiled against the header and run |
+| =gir/= | =NAME.tlw=, optional =.pkgs=, =.out= | renders, compiles against the packages, runs when =.out= exists; a =.consumer.c= makes it a library case: =-H= and =--gir=, =g-ir-compiler= on the GIR, the consumer compiled against the header and run |
 | =explain/= | =NAME.tlw=, =NAME.args= (one per line), =NAME.out= golden | =tallow explain ARGS NAME.tlw= prints the golden |
 | =fmt/= | =NAME.tlw=, =NAME.out= golden | =tallow fmt NAME.tlw= prints the golden |
+
+Any case may have =NAME.pkgs=: extra pkg-config packages (one line, space separated) its generated C is compiled and linked with; =@lua= stands for the configured Lua package (=lowering/async.pkgs=, =lowering/inline_scripts.pkgs=, most =gir/= cases).
 
 A first-line comment containing =@needs gtk= skips a case unless =TLW_TEST_GTK=1= (=@needs tallow= on older cases is a no-op left from the tallow0 days). =test-cli= also builds a GTK program with =tallow build= when =gtk4-devel= is installed. The suite sets =TALLOW_GIR_PATH= to =tests/fixtures/gir= (relative to the case directory), which holds deliberately broken repositories such as =Broken-1.0.gir=.
 

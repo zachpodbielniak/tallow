@@ -251,6 +251,13 @@ test_run(
 		g_assert_cmpint(r.status, ==, 0);
 		g_assert_cmpstr(r.out, ==, "edited\n");
 		tlw_run_clear(&r);
+		/* regression: a file without main is a clear error, not a linker failure */
+		g_assert_true(g_file_set_contents(src, "fn helper() -> i64 = 1;\n", -1, NULL));
+		tlw_test_run(argv, NULL, NULL, 60, &r);
+		g_assert_cmpint(r.status, ==, 1);
+		g_assert_nonnull(strstr(r.err, "has no `fn main()`"));
+		g_assert_null(strstr(r.err, "undefined reference"));
+		tlw_run_clear(&r);
 	}
 }
 

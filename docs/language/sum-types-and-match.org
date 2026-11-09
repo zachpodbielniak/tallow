@@ -57,6 +57,7 @@ Patterns:
 | =42=, =-1=, ='c'=, ="text"=, =true= | that literal |
 | =Variant=, =Variant { f, g = pat, .. }= | that variant; fields bind or match sub-patterns |
 | =Type.Variant { ... }= | qualified variant |
+| =.Member= | a member of the scrutinee's enum type: =.Red= for a Tallow =Color=, =.directory= for a GIR enum such as =Gio.FileType= (0.3) |
 | =some p=, =none= | an optional |
 | =ok p=, =err e= | the result of a call to a =! GError= function |
 | =(p1, p2)= | a tuple scrutinee =match (a, b) { .. }= element by element (tallow 0.5) |

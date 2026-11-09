@@ -30,7 +30,7 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 | =[T]= (scalars) | =GArray *= | | loops |
 | ={K: V}= | =GHashTable *= via =tlw_str_map_new= / =tlw_i64_map_new= | scalar values boxed with =g_memdup2= | loops |
 | =struct P { .. }= | =typedef struct _P P;= + =p_new(...)= + =p_free= + =G_DEFINE_AUTOPTR_CLEANUP_FUNC= | owned fields freed with =g_clear_pointer= | ownership |
-| =extern type B = "CT" free "f"= | =CT *= | owning locals get =__attribute__((cleanup(tlw_cleanup_B)))= | inline_c |
+| =extern type B = "CT" free "f"= | =CT *= | owning locals get =__attribute__((cleanup(tlw_cleanup_CT)))= (named after the C type, e.g. =tlw_cleanup_GBytes=) | inline_c |
 
 * Ownership
 :PROPERTIES:
@@ -64,7 +64,7 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 | =match g() { ok v => .., err e => .. }= | =tlw_r0 = g(&tlw_err); if ((tlw_err == NULL)) { v = g_steal_pointer(&tlw_r0); .. } else { g_autoptr(GError) e = g_steal_pointer(&tlw_err); .. }= | errors |
 | =fail("m")= | =g_set_error_literal(error, TLW_ERROR, TLW_ERROR_FAILED, "m"); return NULL;= | errors |
 | =fail(e)= | =g_propagate_error(error, g_steal_pointer(&e)); return ..;= | errors |
-| =e.message=, =e.code= | =e->message=, =(gint64)e->code= | errors |
+| =e.message=, =e.code= | =(e)->message=, =(gint64)(e)->code= | errors |
 
 * Sum types and matching
 :PROPERTIES:
@@ -118,7 +118,7 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 | =\\x -> e= without captures | =tlw_closure_new((GCallback)tlw_lambda1_, NULL, NULL)= | closures |
 | =f(x)= on a function value | =((R (*)(gpointer, A))(f)->fn)((f)->env, x)= | closures |
 | =add(1, _)= | a lambda capturing =1= that calls =add(tlw_env->tlw_p0, tlw_h0)= | closures |
-| =map :: [a] -> ..= used with =[i64]= and =str= (tallow 0.5) | one C function per distinct binding, named =map__i64__str=; the generic itself emits nothing | generics |
+| =first :: [a] -> a -> a= used with =[i64]= and =[str]= (tallow 0.5) | one C function per distinct binding, named =first__i64= and =first__str= (a two-variable generic such as =tallow.list.map= gives =map__i64__str=); the generic itself emits nothing | generics |
 | =pure fn f(..)= / =pure f :: ..= (tallow 0.5) | the same C as =fn=; purity is checked only (E0608) | run/pure |
 | =obj.clicked.connect(f)= (tallow 0.5) | =g_signal_connect_data(obj, "clicked", G_CALLBACK(tlw_signal_tramp0), closure, tlw_signal_closure_notify, (GConnectFlags)0)=; the trampoline has the signal's C signature and calls the closure | signals |
 | =\\[weak x](..)=, =x.upgrade()= | env field =GWeakRef x= (=g_weak_ref_init= / =g_weak_ref_clear=); =((T *)g_weak_ref_get(&tlw_env->x))= | signals |
@@ -146,7 +146,7 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 | ="""= heredoc | a string literal with the margin removed at compile time | leaks/commands |
 | =test "t" { .. }= (tallow 0.8) | with =--test= / =tallow test=: =gboolean tlw_test0(GError **error)= (an =assert= sets =TLW_ERROR_TEST= and returns), a case =tlw_testcase0= calling it and =g_test_fail()= on error, and =main= registering =/module/t=; otherwise nothing | run/test_blocks |
 | =#!= first line | skipped by the lexer | leaks/commands |
-| =double= used as a value | =tlw_closure_new((GCallback)tlw_fnval_double, NULL, NULL)= with a generated trampoline | leaks/closures |
+| =double= used as a value | =tlw_closure_new((GCallback)tlw_fnval_double_, NULL, NULL)= with a generated trampoline (=tlw_fnval_= + the function's C name) | leaks/closures |
 | =fn main(args: [str]) -> int= | =gint tlw_user_main(GPtrArray *args)= + a C =main= building =args= | values |
 
 * Loops

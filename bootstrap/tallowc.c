@@ -2401,6 +2401,11 @@ gchar *
 tc_main_gcc_flags(
 	TcTyCompiler *c
 );
+gboolean
+tc_main_has_main(
+	TcTyCompiler *c,
+	TcMainOpts *o
+);
 gint
 tc_main_cmd_build(
 	TcMainOpts *o
@@ -4618,8 +4623,7 @@ void
 tc_parse_parser_subset_error(
 	TcParseParser *p,
 	TcDiagLoc *l,
-	const gchar *feature,
-	const gchar *version
+	const gchar *feature
 );
 void
 tc_parse_parser_skip_expr_tail(
@@ -5249,7 +5253,7 @@ tlw_inline_c2(
 	}
 }
 
-/* inline c block from compiler/tallowc/main.tlw:408 */
+/* inline c block from compiler/tallowc/main.tlw:411 */
 static inline void
 tlw_inline_c3(
 	void
@@ -5260,7 +5264,7 @@ tlw_inline_c3(
 	}
 }
 
-/* inline c block from compiler/tallowc/main.tlw:413 */
+/* inline c block from compiler/tallowc/main.tlw:416 */
 static inline gchar *
 tlw_inline_c4(
 	const gchar *dir
@@ -9795,6 +9799,9 @@ tc_main_build_cached(
 			tc_main_report(c);
 			return g_strdup("");
 		}
+		if ((tlw_str_eq(mode, "run") && (!tc_main_has_main(c, o)))) {
+			return g_strdup("");
+		}
 		tlw_mkdir_p(dir, &tlw_err);
 		if ((tlw_err == NULL)) {
 		}
@@ -9867,7 +9874,7 @@ tc_main_build_cached(
  * @args: (transfer none): a `[str]`
  * @what: (transfer none): a `str`
  *
- * Defined at compiler/tallowc/main.tlw:375.
+ * Defined at compiler/tallowc/main.tlw:378.
  *
  * Returns: a `int`
  */
@@ -9919,7 +9926,7 @@ tc_main_run_exe(
  * tc_main_cmd_run:
  * @o: (transfer none): a `Opts`
  *
- * Defined at compiler/tallowc/main.tlw:394.
+ * Defined at compiler/tallowc/main.tlw:397.
  *
  * Returns: a `int`
  */
@@ -9945,7 +9952,7 @@ tc_main_cmd_run(
 /*
  * tc_main_flush_stdout:
  *
- * Defined at compiler/tallowc/main.tlw:408.
+ * Defined at compiler/tallowc/main.tlw:411.
  */
 void
 tc_main_flush_stdout(
@@ -9959,7 +9966,7 @@ tc_main_flush_stdout(
  * tc_main_tlw_files_under:
  * @dir: (transfer none): a `str`
  *
- * Defined at compiler/tallowc/main.tlw:413.
+ * Defined at compiler/tallowc/main.tlw:416.
  *
  * Returns: (transfer full): a `str`
  */
@@ -9974,7 +9981,7 @@ tc_main_tlw_files_under(
  * tc_main_has_tests:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at compiler/tallowc/main.tlw:457.
+ * Defined at compiler/tallowc/main.tlw:460.
  *
  * Returns: a `bool`
  */
@@ -10001,7 +10008,7 @@ tc_main_has_tests(
  * tc_main_cmd_test:
  * @o: (transfer none): a `Opts`
  *
- * Defined at compiler/tallowc/main.tlw:471.
+ * Defined at compiler/tallowc/main.tlw:474.
  *
  * Returns: a `int`
  */
@@ -10113,7 +10120,7 @@ tc_main_cmd_test(
  * tc_main_gcc_flags:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at compiler/tallowc/main.tlw:529.
+ * Defined at compiler/tallowc/main.tlw:532.
  *
  * Returns: (transfer full): a `str`
  */
@@ -10207,10 +10214,34 @@ tc_main_gcc_flags(
 }
 
 /*
+ * tc_main_has_main:
+ * @c: (transfer none): a `Compiler`
+ * @o: (transfer none): a `Opts`
+ *
+ * Defined at compiler/tallowc/main.tlw:565.
+ *
+ * Returns: a `bool`
+ */
+gboolean
+tc_main_has_main(
+	TcTyCompiler *c,
+	TcMainOpts *o
+){
+	if ((((c)->main_item >= 0) || (o)->test)) {
+		return TRUE;
+	}
+	{
+		g_autofree gchar *tlw_t0 = NULL;
+		tlw_printerr((tlw_t0 = g_strdup_printf("tallow: %s has no `fn main()`; `run` and `build` need one (`check` and `render` also take libraries)", (o)->file)));
+	}
+	return FALSE;
+}
+
+/*
  * tc_main_cmd_build:
  * @o: (transfer none): a `Opts`
  *
- * Defined at compiler/tallowc/main.tlw:561.
+ * Defined at compiler/tallowc/main.tlw:573.
  *
  * Returns: a `int`
  */
@@ -10227,6 +10258,9 @@ tc_main_cmd_build(
 		g_autofree gchar *cmd = NULL;
 		c = tc_ty_compiler_new_2();
 		if ((!tc_main_front(c, o))) {
+			return 1;
+		}
+		if ((!tc_main_has_main(c, o))) {
 			return 1;
 		}
 		exe = g_strdup((o)->output);
@@ -10296,7 +10330,7 @@ tc_main_cmd_build(
  * tlw_user_main:
  * @args: (transfer none): a `[str]`
  *
- * Defined at compiler/tallowc/main.tlw:598.
+ * Defined at compiler/tallowc/main.tlw:613.
  *
  * Returns: a `int`
  */
@@ -11083,7 +11117,7 @@ tc_diag_diag_codes(
 		g_ptr_array_add(tlw_a0, g_strdup("E0206 definition does not match its signature"));
 		g_ptr_array_add(tlw_a0, g_strdup("E0207 invalid assignment target"));
 		g_ptr_array_add(tlw_a0, g_strdup("E0208 invalid format specification"));
-		g_ptr_array_add(tlw_a0, g_strdup("E0209 feature not in this compiler's language subset"));
+		g_ptr_array_add(tlw_a0, g_strdup("E0209 not implemented in this tallow yet"));
 		g_ptr_array_add(tlw_a0, g_strdup("E0301 unknown name"));
 		g_ptr_array_add(tlw_a0, g_strdup("E0302 unknown type"));
 		g_ptr_array_add(tlw_a0, g_strdup("E0303 module not found"));
@@ -36852,7 +36886,6 @@ tc_parse_parser_expect_ident(
  * @p: (transfer none): a `Parser`
  * @l: (transfer none): a `Loc`
  * @feature: (transfer none): a `str`
- * @version: (transfer none): a `str`
  *
  * Defined at compiler/tallowc/parser.tlw:132.
  */
@@ -36860,12 +36893,11 @@ void
 tc_parse_parser_subset_error(
 	TcParseParser *p,
 	TcDiagLoc *l,
-	const gchar *feature,
-	const gchar *version
+	const gchar *feature
 ){
 	{
 		g_autofree gchar *tlw_t0 = NULL;
-		tc_diag_diag_error((p)->d, l, "E0209", (tlw_t0 = g_strdup_printf("%s is not implemented in this tallow yet; it arrives in tallow %s", feature, version)));
+		tc_diag_diag_error((p)->d, l, "E0209", (tlw_t0 = g_strdup_printf("%s is not implemented in this tallow yet", feature)));
 	}
 }
 
@@ -36994,7 +37026,14 @@ tc_parse_decode_escapes(
 				i += 2;
 			}
 			else {
-				tc_diag_diag_error(d, l, "E0104", "invalid escape sequence `\\${str_from_byte(e)}`");
+				const gchar *bs = NULL;
+				bs = "\\";
+				{
+					g_autoptr(TcDiagLoc) tlw_t0 = NULL;
+					g_autofree gchar *tlw_t1 = NULL;
+					g_autofree gchar *tlw_t2 = NULL;
+					tc_diag_diag_error(d, (tlw_t0 = tc_parse_loc_at_offset(d, l, (i - 1))), "E0104", (tlw_t2 = g_strdup_printf("invalid escape sequence `%s%s`", bs, (tlw_t1 = tlw_str_from_byte(e)))));
+				}
 			}
 		}
 		i += 1;
@@ -37008,7 +37047,7 @@ tc_parse_decode_escapes(
  * @from: (transfer none): a `Loc`
  * @off: a `i64`
  *
- * Defined at compiler/tallowc/parser.tlw:211.
+ * Defined at compiler/tallowc/parser.tlw:213.
  *
  * Returns: (transfer full): a `Loc`
  */
@@ -37043,7 +37082,7 @@ tc_parse_loc_at_offset(
  * tc_parse_valid_spec:
  * @s: (transfer none): a `str`
  *
- * Defined at compiler/tallowc/parser.tlw:229.
+ * Defined at compiler/tallowc/parser.tlw:231.
  *
  * Returns: a `bool`
  */
@@ -37090,7 +37129,7 @@ tc_parse_valid_spec(
  * @p: (transfer none): a `Parser`
  * @t: (transfer none): a `Token`
  *
- * Defined at compiler/tallowc/parser.tlw:261.
+ * Defined at compiler/tallowc/parser.tlw:263.
  *
  * Returns: (transfer full): a `Expr`
  */
@@ -37120,7 +37159,7 @@ tc_parse_parser_string(
 		gboolean is_interp = 0;
 		is_interp = FALSE;
 		if (((((i < n) && (g_array_index(raw, guint8, tlw_index(i, raw->len)) == '$')) && ((i + 1) < n)) && (g_array_index(raw, guint8, tlw_index((i + 1), raw->len)) == '{'))) {
-			is_interp = ((i == 0) || (g_array_index(raw, guint8, tlw_index((i - 1), raw->len)) != '\\'));
+			is_interp = TRUE;
 		}
 		if (((i == n) || is_interp)) {
 			gint64 j = 0;
@@ -37220,7 +37259,7 @@ tc_parse_parser_string(
  * @from: (transfer none): a `[Item]`
  * @into: (transfer none): a `[Item]`
  *
- * Defined at compiler/tallowc/parser.tlw:344.
+ * Defined at compiler/tallowc/parser.tlw:348.
  */
 void
 tc_parse_move_items(
@@ -37242,7 +37281,7 @@ tc_parse_move_items(
  * @e: (transfer none): a `Expr`
  * @raw: (transfer none): a `str`
  *
- * Defined at compiler/tallowc/parser.tlw:359.
+ * Defined at compiler/tallowc/parser.tlw:363.
  */
 void
 tc_parse_dedent_heredoc(
@@ -37350,7 +37389,7 @@ tc_parse_dedent_heredoc(
  * @p: (transfer none): a `Parser`
  * @t: (transfer none): a `Token`
  *
- * Defined at compiler/tallowc/parser.tlw:421.
+ * Defined at compiler/tallowc/parser.tlw:425.
  *
  * Returns: (transfer full): a `Expr`
  */
@@ -37588,7 +37627,7 @@ tc_parse_parse_command(
  * @end: a `i64`
  * @l: (transfer none): a `Loc`
  *
- * Defined at compiler/tallowc/parser.tlw:589.
+ * Defined at compiler/tallowc/parser.tlw:593.
  *
  * Returns: (transfer full): a `Expr`
  */
@@ -37625,7 +37664,7 @@ tc_parse_parse_sub_expr(
  * @params: (transfer none): a `[Param]`
  * @l: (transfer none): a `Loc`
  *
- * Defined at compiler/tallowc/parser.tlw:613.
+ * Defined at compiler/tallowc/parser.tlw:617.
  *
  * Returns: (transfer full): a `[Param]`
  */
@@ -37679,7 +37718,7 @@ tc_parse_self_params(
  * @sg: (transfer none): a `IfaceMethod`
  * @l: (transfer none): a `Loc`
  *
- * Defined at compiler/tallowc/parser.tlw:633.
+ * Defined at compiler/tallowc/parser.tlw:637.
  *
  * Returns: (transfer full): a `Item`
  */
@@ -37720,7 +37759,7 @@ tc_parse_signal_item(
  * @iname: (transfer none): a `str`
  * @im: (transfer none): a `IfaceMethod`
  *
- * Defined at compiler/tallowc/parser.tlw:649.
+ * Defined at compiler/tallowc/parser.tlw:653.
  *
  * Returns: (transfer full): a `Item`
  */
@@ -37764,7 +37803,7 @@ tc_parse_dispatch_item(
  * tc_parse_parse_iface:
  * @p: (transfer none): a `Parser`
  *
- * Defined at compiler/tallowc/parser.tlw:664.
+ * Defined at compiler/tallowc/parser.tlw:668.
  *
  * Returns: (transfer full): a `Item`
  */
@@ -37819,7 +37858,7 @@ tc_parse_parse_iface(
  * @p: (transfer none): a `Parser`
  * @m: (transfer none): a `Module`
  *
- * Defined at compiler/tallowc/parser.tlw:697.
+ * Defined at compiler/tallowc/parser.tlw:701.
  */
 void
 tc_parse_parse_impl(
@@ -37901,7 +37940,7 @@ tc_parse_parse_impl(
  * @params: (transfer full): a `[Param]`
  * @body: (transfer full): a `Block`
  *
- * Defined at compiler/tallowc/parser.tlw:734.
+ * Defined at compiler/tallowc/parser.tlw:738.
  *
  * Returns: (transfer full): a `str`
  */
@@ -37933,7 +37972,7 @@ tc_parse_new_lambda(
  * @name: (transfer none): a `str`
  * @l: (transfer none): a `Loc`
  *
- * Defined at compiler/tallowc/parser.tlw:744.
+ * Defined at compiler/tallowc/parser.tlw:748.
  *
  * Returns: (transfer full): a `Param`
  */
@@ -37949,7 +37988,7 @@ tc_parse_infer_param(
  * tc_parse_parse_lambda:
  * @p: (transfer none): a `Parser`
  *
- * Defined at compiler/tallowc/parser.tlw:755.
+ * Defined at compiler/tallowc/parser.tlw:759.
  *
  * Returns: (transfer full): a `Expr`
  */
@@ -38098,7 +38137,7 @@ tc_parse_parse_lambda(
  * @args: (transfer full): a `[Expr]`
  * @l: (transfer none): a `Loc`
  *
- * Defined at compiler/tallowc/parser.tlw:839.
+ * Defined at compiler/tallowc/parser.tlw:843.
  *
  * Returns: (transfer full): a `Expr`
  */
@@ -38174,7 +38213,7 @@ tc_parse_parse_partial(
  * tc_parse_parser_path:
  * @p: (transfer none): a `Parser`
  *
- * Defined at compiler/tallowc/parser.tlw:873.
+ * Defined at compiler/tallowc/parser.tlw:877.
  *
  * Returns: (transfer full): a `str`
  */
@@ -38203,7 +38242,7 @@ tc_parse_parser_path(
  * @kind: a `TEKind`
  * @l: (transfer full): a `Loc`
  *
- * Defined at compiler/tallowc/parser.tlw:889.
+ * Defined at compiler/tallowc/parser.tlw:893.
  *
  * Returns: (transfer full): a `TypeExpr`
  */
@@ -38223,7 +38262,7 @@ tc_parse_te_new(
  * tc_parse_te_copy:
  * @t: (transfer none): a `TypeExpr`
  *
- * Defined at compiler/tallowc/parser.tlw:894.
+ * Defined at compiler/tallowc/parser.tlw:898.
  *
  * Returns: (transfer full): a `TypeExpr`
  */
@@ -38284,7 +38323,7 @@ tc_parse_te_copy(
  * tc_parse_parse_type:
  * @p: (transfer none): a `Parser`
  *
- * Defined at compiler/tallowc/parser.tlw:917.
+ * Defined at compiler/tallowc/parser.tlw:921.
  *
  * Returns: (transfer full): a `TypeExpr`
  */
@@ -38457,7 +38496,7 @@ tc_parse_parse_type(
  * tc_parse_parse_fallible:
  * @p: (transfer none): a `Parser`
  *
- * Defined at compiler/tallowc/parser.tlw:1005.
+ * Defined at compiler/tallowc/parser.tlw:1009.
  *
  * Returns: a `bool`
  */
@@ -38489,7 +38528,7 @@ tc_parse_parse_fallible(
  * tc_parse_parse_args:
  * @p: (transfer none): a `Parser`
  *
- * Defined at compiler/tallowc/parser.tlw:1024.
+ * Defined at compiler/tallowc/parser.tlw:1028.
  *
  * Returns: (transfer full): a `[Expr]`
  */
@@ -38523,7 +38562,7 @@ tc_parse_parse_args(
  * @l: (transfer none): a `Loc`
  * @name: (transfer none): a `str`
  *
- * Defined at compiler/tallowc/parser.tlw:1042.
+ * Defined at compiler/tallowc/parser.tlw:1046.
  *
  * Returns: (transfer full): a `Expr`
  */
@@ -38566,7 +38605,7 @@ tc_parse_parse_construct(
  * tc_parse_parse_jump_arm:
  * @p: (transfer none): a `Parser`
  *
- * Defined at compiler/tallowc/parser.tlw:1070.
+ * Defined at compiler/tallowc/parser.tlw:1074.
  *
  * Returns: (transfer full): a `Expr`
  */
@@ -38618,7 +38657,7 @@ tc_parse_parse_jump_arm(
  * tc_parse_parse_match:
  * @p: (transfer none): a `Parser`
  *
- * Defined at compiler/tallowc/parser.tlw:1095.
+ * Defined at compiler/tallowc/parser.tlw:1099.
  *
  * Returns: (transfer full): a `Expr`
  */
@@ -38722,7 +38761,7 @@ tc_parse_parse_match(
  * tc_parse_parse_inline:
  * @p: (transfer none): a `Parser`
  *
- * Defined at compiler/tallowc/parser.tlw:1145.
+ * Defined at compiler/tallowc/parser.tlw:1149.
  *
  * Returns: (transfer full): a `Expr`
  */
@@ -38782,7 +38821,7 @@ tc_parse_parse_inline(
  * tc_parse_placeholder:
  * @l: (transfer none): a `Loc`
  *
- * Defined at compiler/tallowc/parser.tlw:1178.
+ * Defined at compiler/tallowc/parser.tlw:1182.
  *
  * Returns: (transfer full): a `Expr`
  */
@@ -38798,7 +38837,7 @@ tc_parse_placeholder(
  * @p: (transfer none): a `Parser`
  * @t: (transfer none): a `Token`
  *
- * Defined at compiler/tallowc/parser.tlw:1182.
+ * Defined at compiler/tallowc/parser.tlw:1186.
  *
  * Returns: (transfer full): a `Expr`
  */
@@ -38854,7 +38893,7 @@ tc_parse_parse_int_text(
  * tc_parse_parse_primary:
  * @p: (transfer none): a `Parser`
  *
- * Defined at compiler/tallowc/parser.tlw:1205.
+ * Defined at compiler/tallowc/parser.tlw:1209.
  *
  * Returns: (transfer full): a `Expr`
  */
@@ -38931,7 +38970,7 @@ tc_parse_parse_primary(
 		saved = (p)->no_struct;
 		(p)->no_struct = FALSE;
 		if (tc_parse_parser_at(p, TC_LEX_TOK_KIND_R_PAREN)) {
-			tc_parse_parser_subset_error(p, l, "the unit value `()` as an expression", "0.5.0");
+			tc_parse_parser_subset_error(p, l, "the unit value `()` as an expression");
 			tc_parse_parser_advance(p);
 			(p)->no_struct = saved;
 			return tc_parse_placeholder(l);
@@ -39083,7 +39122,7 @@ tc_parse_parse_primary(
  * tc_parse_parse_postfix:
  * @p: (transfer none): a `Parser`
  *
- * Defined at compiler/tallowc/parser.tlw:1390.
+ * Defined at compiler/tallowc/parser.tlw:1394.
  *
  * Returns: (transfer full): a `Expr`
  */
@@ -39234,7 +39273,7 @@ tc_parse_parse_postfix(
  * tc_parse_parse_unary:
  * @p: (transfer none): a `Parser`
  *
- * Defined at compiler/tallowc/parser.tlw:1455.
+ * Defined at compiler/tallowc/parser.tlw:1459.
  *
  * Returns: (transfer full): a `Expr`
  */
@@ -39326,7 +39365,7 @@ tc_parse_parse_unary(
  * tc_parse_binop_prec:
  * @k: a `TokKind`
  *
- * Defined at compiler/tallowc/parser.tlw:1506.
+ * Defined at compiler/tallowc/parser.tlw:1510.
  *
  * Returns: a `i64`
  */
@@ -39401,7 +39440,7 @@ tc_parse_binop_prec(
  * tc_parse_binop_op:
  * @k: a `TokKind`
  *
- * Defined at compiler/tallowc/parser.tlw:1521.
+ * Defined at compiler/tallowc/parser.tlw:1525.
  *
  * Returns: a `Op`
  */
@@ -39474,7 +39513,7 @@ tc_parse_binop_op(
  * @p: (transfer none): a `Parser`
  * @min_prec: a `i64`
  *
- * Defined at compiler/tallowc/parser.tlw:1529.
+ * Defined at compiler/tallowc/parser.tlw:1533.
  *
  * Returns: (transfer full): a `Expr`
  */
@@ -39513,7 +39552,7 @@ tc_parse_parse_binary(
  * tc_parse_parse_pipeline:
  * @p: (transfer none): a `Parser`
  *
- * Defined at compiler/tallowc/parser.tlw:1552.
+ * Defined at compiler/tallowc/parser.tlw:1556.
  *
  * Returns: (transfer full): a `Expr`
  */
@@ -39593,7 +39632,7 @@ tc_parse_parse_pipeline(
  * tc_parse_parse_expr:
  * @p: (transfer none): a `Parser`
  *
- * Defined at compiler/tallowc/parser.tlw:1582.
+ * Defined at compiler/tallowc/parser.tlw:1586.
  *
  * Returns: (transfer full): a `Expr`
  */
@@ -39617,7 +39656,7 @@ tc_parse_parse_expr(
  * tc_parse_parse_pattern:
  * @p: (transfer none): a `Parser`
  *
- * Defined at compiler/tallowc/parser.tlw:1595.
+ * Defined at compiler/tallowc/parser.tlw:1599.
  *
  * Returns: (transfer full): a `Pattern`
  */
@@ -39807,7 +39846,7 @@ tc_parse_parse_pattern(
  * @p: (transfer none): a `Parser`
  * @neg: a `bool`
  *
- * Defined at compiler/tallowc/parser.tlw:1732.
+ * Defined at compiler/tallowc/parser.tlw:1736.
  *
  * Returns: (transfer full): a `Pattern`
  */
@@ -39851,7 +39890,7 @@ tc_parse_parse_int_pattern(
  * tc_parse_is_block_like:
  * @e: (transfer none): a `Expr`
  *
- * Defined at compiler/tallowc/parser.tlw:1752.
+ * Defined at compiler/tallowc/parser.tlw:1756.
  *
  * Returns: a `bool`
  */
@@ -39878,7 +39917,7 @@ tc_parse_is_block_like(
  * tc_parse_parse_if:
  * @p: (transfer none): a `Parser`
  *
- * Defined at compiler/tallowc/parser.tlw:1760.
+ * Defined at compiler/tallowc/parser.tlw:1764.
  *
  * Returns: (transfer full): a `Stmt`
  */
@@ -39928,7 +39967,7 @@ tc_parse_parse_if(
  * @p: (transfer none): a `Parser`
  * @arm_mode: a `bool`
  *
- * Defined at compiler/tallowc/parser.tlw:1785.
+ * Defined at compiler/tallowc/parser.tlw:1789.
  *
  * Returns: (transfer full): a `Stmt`
  */
@@ -40104,7 +40143,7 @@ tc_parse_parse_stmt(
  * @p: (transfer none): a `Parser`
  * @mutable: a `bool`
  *
- * Defined at compiler/tallowc/parser.tlw:1895.
+ * Defined at compiler/tallowc/parser.tlw:1899.
  *
  * Returns: (transfer full): a `Stmt`
  */
@@ -40170,7 +40209,7 @@ tc_parse_parse_let(
  * tc_parse_parse_block:
  * @p: (transfer none): a `Parser`
  *
- * Defined at compiler/tallowc/parser.tlw:1931.
+ * Defined at compiler/tallowc/parser.tlw:1935.
  *
  * Returns: (transfer full): a `Block`
  */
@@ -40186,7 +40225,7 @@ tc_parse_parse_block(
  * @p: (transfer none): a `Parser`
  * @arm_mode: a `bool`
  *
- * Defined at compiler/tallowc/parser.tlw:1936.
+ * Defined at compiler/tallowc/parser.tlw:1940.
  *
  * Returns: (transfer full): a `Block`
  */
@@ -40229,7 +40268,7 @@ tc_parse_parse_block_value(
  * tc_parse_parse_params:
  * @p: (transfer none): a `Parser`
  *
- * Defined at compiler/tallowc/parser.tlw:1963.
+ * Defined at compiler/tallowc/parser.tlw:1967.
  *
  * Returns: (transfer full): a `[Param]`
  */
@@ -40280,7 +40319,7 @@ tc_parse_parse_params(
  * tc_parse_parse_fn_body:
  * @p: (transfer none): a `Parser`
  *
- * Defined at compiler/tallowc/parser.tlw:1990.
+ * Defined at compiler/tallowc/parser.tlw:1994.
  *
  * Returns: (transfer full): a `Block`
  */
@@ -40329,7 +40368,7 @@ tc_parse_parse_fn_body(
  * tc_parse_parse_fn:
  * @p: (transfer none): a `Parser`
  *
- * Defined at compiler/tallowc/parser.tlw:2022.
+ * Defined at compiler/tallowc/parser.tlw:2026.
  *
  * Returns: (transfer full): a `Item`
  */
@@ -40408,7 +40447,7 @@ tc_parse_parse_fn(
  * tc_parse_parse_signature:
  * @p: (transfer none): a `Parser`
  *
- * Defined at compiler/tallowc/parser.tlw:2062.
+ * Defined at compiler/tallowc/parser.tlw:2066.
  */
 void
 tc_parse_parse_signature(
@@ -40503,7 +40542,7 @@ tc_parse_parse_signature(
  * tc_parse_pat_copy:
  * @p: (transfer none): a `Pattern`
  *
- * Defined at compiler/tallowc/parser.tlw:2125.
+ * Defined at compiler/tallowc/parser.tlw:2129.
  *
  * Returns: (transfer full): a `Pattern`
  */
@@ -40622,7 +40661,7 @@ tc_parse_pat_copy(
  * @v: (transfer full): a `Expr`
  * @unit: a `bool`
  *
- * Defined at compiler/tallowc/parser.tlw:2164.
+ * Defined at compiler/tallowc/parser.tlw:2168.
  *
  * Returns: (transfer full): a `Stmt`
  */
@@ -40647,7 +40686,7 @@ tc_parse_clause_result(
  * tc_parse_one_stmt_block:
  * @s: (transfer full): a `Stmt`
  *
- * Defined at compiler/tallowc/parser.tlw:2172.
+ * Defined at compiler/tallowc/parser.tlw:2176.
  *
  * Returns: (transfer full): a `Block`
  */
@@ -40676,7 +40715,7 @@ tc_parse_one_stmt_block(
  * @p: (transfer none): a `Parser`
  * @name: (transfer none): a `str`
  *
- * Defined at compiler/tallowc/parser.tlw:2179.
+ * Defined at compiler/tallowc/parser.tlw:2183.
  *
  * Returns: a `bool`
  */
@@ -40693,7 +40732,7 @@ tc_parse_at_clause_of(
  * @p: (transfer none): a `Parser`
  * @m: (transfer none): a `Module`
  *
- * Defined at compiler/tallowc/parser.tlw:2199.
+ * Defined at compiler/tallowc/parser.tlw:2203.
  */
 void
 tc_parse_parse_definition(
@@ -41205,7 +41244,7 @@ tc_parse_parse_definition(
  * tc_parse_parse_fields:
  * @p: (transfer none): a `Parser`
  *
- * Defined at compiler/tallowc/parser.tlw:2477.
+ * Defined at compiler/tallowc/parser.tlw:2481.
  *
  * Returns: (transfer full): a `[Field]`
  */
@@ -41286,7 +41325,7 @@ tc_parse_parse_fields(
  * tc_parse_parse_sum:
  * @p: (transfer none): a `Parser`
  *
- * Defined at compiler/tallowc/parser.tlw:2527.
+ * Defined at compiler/tallowc/parser.tlw:2531.
  *
  * Returns: (transfer full): a `Item`
  */
@@ -41303,7 +41342,11 @@ tc_parse_parse_sum(
 	name = tc_parse_parser_expect_ident(p, "a type name");
 	variants = g_ptr_array_new_with_free_func((GDestroyNotify)tc_ast_variant_free);
 	if (tc_parse_parser_at(p, TC_LEX_TOK_KIND_LT)) {
-		tc_parse_parser_subset_error(p, (tc_parse_parser_tok(p))->loc, "generic type parameters", "0.5.0");
+		tc_parse_parser_subset_error(p, (tc_parse_parser_tok(p))->loc, "type parameters on a `type` (generic functions take them: `fn f<T>(..)`)");
+		while ((((!tc_parse_parser_at(p, TC_LEX_TOK_KIND_GT)) && (!tc_parse_parser_at(p, TC_LEX_TOK_KIND_T_EOF))) && (!tc_parse_parser_at(p, TC_LEX_TOK_KIND_ASSIGN)))) {
+			tc_parse_parser_advance(p);
+		}
+		tc_parse_parser_accept(p, TC_LEX_TOK_KIND_GT);
 	}
 	tc_parse_parser_expect(p, TC_LEX_TOK_KIND_ASSIGN, "after the type name");
 	tc_parse_parser_accept(p, TC_LEX_TOK_KIND_PIPE);
@@ -41357,7 +41400,7 @@ tc_parse_parse_sum(
  * tc_parse_parse_extern:
  * @p: (transfer none): a `Parser`
  *
- * Defined at compiler/tallowc/parser.tlw:2566.
+ * Defined at compiler/tallowc/parser.tlw:2575.
  *
  * Returns: (transfer full): a `Item`
  */
@@ -41462,7 +41505,7 @@ tc_parse_parse_extern(
  * tc_parse_parse_const:
  * @p: (transfer none): a `Parser`
  *
- * Defined at compiler/tallowc/parser.tlw:2619.
+ * Defined at compiler/tallowc/parser.tlw:2628.
  *
  * Returns: (transfer full): a `Item`
  */
@@ -41507,7 +41550,7 @@ tc_parse_parse_const(
  * @col: a `i64`
  * @lambda_base: a `i64`
  *
- * Defined at compiler/tallowc/parser.tlw:2646.
+ * Defined at compiler/tallowc/parser.tlw:2655.
  *
  * Returns: (transfer full): a `Module`
  */
@@ -41537,7 +41580,7 @@ tc_parse_parse_fragment(
  * @p: (transfer none): a `Parser`
  * @m: (transfer none): a `Module`
  *
- * Defined at compiler/tallowc/parser.tlw:2661.
+ * Defined at compiler/tallowc/parser.tlw:2670.
  */
 void
 tc_parse_parse_items(
@@ -41964,7 +42007,7 @@ tc_parse_parse_items(
  * @kw: (transfer none): a `{str: TokKind}`
  * @src: a `i64`
  *
- * Defined at compiler/tallowc/parser.tlw:2901.
+ * Defined at compiler/tallowc/parser.tlw:2910.
  *
  * Returns: (transfer full): a `Module`
  */
@@ -42042,7 +42085,7 @@ tc_parse_parse_module(
  * tc_parse_parser_member_name:
  * @p: (transfer none): a `Parser`
  *
- * Defined at compiler/tallowc/parser.tlw:2940.
+ * Defined at compiler/tallowc/parser.tlw:2949.
  *
  * Returns: (transfer full): a `str`
  */

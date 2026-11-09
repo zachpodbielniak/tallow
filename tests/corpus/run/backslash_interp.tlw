@@ -1,0 +1,5 @@
+/* a backslash before an interpolation is a literal backslash: "\\${x}" */
+fn main() {
+	let n = 5;
+	print("a\\${n}b \\\\${n} \${n}");
+}
