@@ -779,7 +779,8 @@ emit_builtin(
 		a0 = emit_once(em, recv);
 		v = g_ptr_array_index(e->args, 0);
 		if (tlw0_type_is_pointer(rt->elem))
-			return cv(fmt(em, "g_ptr_array_add(%s, %s)", a0,
+			/* a borrowed `const gchar *` is stored as a plain gpointer */
+			return cv(fmt(em, "g_ptr_array_add(%s, %s%s)", a0, rt->elem_own ? "" : "(gpointer)",
 				emit_val(em, v, rt->elem_own ? WANT_OWN : WANT_BORROW)), FALSE);
 		{
 			const gchar *t;
@@ -809,8 +810,8 @@ emit_builtin(
 			ctype(em, rt->elem, FALSE), a0), FALSE);
 	case TLW0_B_ARRAY_INSERT:
 		a0 = emit_once(em, recv);
-		return cv(fmt(em, "tlw_ptr_array_insert(%s, %s, %s)", a0,
-			emit_val(em, g_ptr_array_index(e->args, 0), WANT_BORROW),
+		return cv(fmt(em, "tlw_ptr_array_insert(%s, %s, %s%s)", a0,
+			emit_val(em, g_ptr_array_index(e->args, 0), WANT_BORROW), rt->elem_own ? "" : "(gpointer)",
 			emit_val(em, g_ptr_array_index(e->args, 1), rt->elem_own ? WANT_OWN : WANT_BORROW)), FALSE);
 	case TLW0_B_ARRAY_REMOVE:
 		a0 = emit_once(em, recv);
@@ -1399,8 +1400,10 @@ emit_coalesce(
 		} else {
 			a = emit_val(em, e->a, w);
 			if (!is_pure(e->a)) {
+				/* evaluated once: the temporary is both the test and the value */
 				t = stmt_tmp(em, at, FALSE, "c");
 				g_string_append_printf(em->pre, "%s = %s;\n", t, a);
+				a = t;
 			} else {
 				t = a;
 			}

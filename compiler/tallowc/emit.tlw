@@ -605,7 +605,12 @@ fn emit_builtin_method(em: Em, e: Expr, recv: Expr, args: [Expr]) -> own CVal {
 		let a0 = emit_once(em, recv);
 		let v = args[0];
 		if is_pointer(c, x.elem) {
-			return cv("g_ptr_array_add(${a0}, ${emit_val(em, v, want_for(x.elem_own))})", false);
+			/* a borrowed `const gchar *` is stored as a plain gpointer */
+			var cast = "";
+			if !x.elem_own {
+				cast = "(gpointer)";
+			}
+			return cv("g_ptr_array_add(${a0}, ${cast}${emit_val(em, v, want_for(x.elem_own))})", false);
 		}
 		let t = stmt_tmp(em, x.elem, false, "e");
 		em.pre().push("${t} = ${emit_val(em, v, WBorrow)};\n");
@@ -629,7 +634,11 @@ fn emit_builtin_method(em: Em, e: Expr, recv: Expr, args: [Expr]) -> own CVal {
 	}
 	if b == BArrayInsert {
 		let a0 = emit_once(em, recv);
-		return cv("tlw_ptr_array_insert(${a0}, ${emit_val(em, args[0], WBorrow)}, ${emit_val(em, args[1], want_for(x.elem_own))})", false);
+		var cast = "";
+		if !x.elem_own {
+			cast = "(gpointer)";
+		}
+		return cv("tlw_ptr_array_insert(${a0}, ${emit_val(em, args[0], WBorrow)}, ${cast}${emit_val(em, args[1], want_for(x.elem_own))})", false);
 	}
 	if b == BArrayRemove {
 		let a0 = emit_once(em, recv);
@@ -1197,8 +1206,10 @@ fn emit_coalesce(em: Em, e: Expr, l: Expr, r: Expr) -> own CVal {
 		} else {
 			a = emit_val(em, l, w);
 			if !is_pure(c, l) {
+				/* evaluated once: the temporary is both the test and the value */
 				t = stmt_tmp(em, at, false, "c");
 				em.pre().push("${t} = ${a};\n");
+				a = t.dup();
 			} else {
 				t = a.dup();
 			}
@@ -2711,7 +2722,7 @@ fn emit_program(c: Compiler) -> own str {
 						lhelpers.push(lambda_env_free(em, it));
 					}
 				}
-			} else if it.k is IFn {
+			} else if it.k is IFn && !it.is_generic {
 				protos.push(fn_signature(em, it, true));
 			}
 		}
@@ -2721,7 +2732,7 @@ fn emit_program(c: Compiler) -> own str {
 			if it.k is IFn && it.is_lambda && !it.lambda_checked {
 				continue;
 			}
-			if it.k is IFn {
+			if it.k is IFn && !it.is_generic {
 				var one = buf_new();
 				emit_fn(em, m * ITEM_SHIFT + i, one);
 				c.chunks[m * ITEM_SHIFT + i] = reindent(one.str(), c.out_name);
@@ -2906,6 +2917,10 @@ fn gir_transfer(c: Compiler, t: i64, ownp: bool) -> str {
 
 /* can this function be described in GIR */
 fn gir_callable(c: Compiler, f: Item) -> bool {
+	/* generics have no C function of their own; lambdas are static */
+	if f.is_generic || f.is_lambda {
+		return false;
+	}
 	for p in item_params(c, f) {
 		if gir_type_name(c, p.ty).len() == 0 {
 			return false;

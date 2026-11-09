@@ -118,6 +118,7 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 | =\\x -> e= without captures | =tlw_closure_new((GCallback)tlw_lambda1_, NULL, NULL)= | closures |
 | =f(x)= on a function value | =((R (*)(gpointer, A))(f)->fn)((f)->env, x)= | closures |
 | =add(1, _)= | a lambda capturing =1= that calls =add(tlw_env->tlw_p0, tlw_h0)= | closures |
+| =map :: [a] -> ..= used with =[i64]= and =str= (tallow 0.5) | one C function per distinct binding, named =map__i64__str=; the generic itself emits nothing | generics |
 | =double= used as a value | =tlw_closure_new((GCallback)tlw_fnval_double, NULL, NULL)= with a generated trampoline | leaks/closures |
 | =fn main(args: [str]) -> int= | =gint tlw_user_main(GPtrArray *args)= + a C =main= building =args= | values |
 

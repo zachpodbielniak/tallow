@@ -1,0 +1,36 @@
+/* @needs tallow: generic functions (:: type variables and fn<T>) instantiated per type, with lambdas */
+map :: [a] -> (fn(a) -> b) -> own [b]
+map(xs, f) {
+	var out: [b] = [];
+	for x in xs {
+		out.push(f(x));
+	}
+	return out;
+}
+
+fn first<T>(xs: [T], dflt: T) -> T {
+	if xs.len() == 0 {
+		return dflt;
+	}
+	return xs[0];
+}
+
+fold :: [a] -> b -> (fn(b, a) -> b) -> b
+fold(xs, init, f) {
+	var acc = init;
+	for x in xs {
+		acc = f(acc, x);
+	}
+	return acc;
+}
+
+fn main() {
+	let ns = [1, 2, 3];
+	let doubled = map(ns, \x -> x * 2);
+	let names = map(ns, \x -> "n${x}");
+	print(names.join(","));
+	print("${first(doubled, 0)} ${first(names, "none")}");
+	print("${fold(ns, 0, \(acc, x) -> acc + x)}");
+	let lens = ns |> map(\x -> x * 10) |> fold(0, \(a, b) -> a + b);
+	print("${lens}");
+}

@@ -49,6 +49,41 @@ Imported into every module. All functions are =extern= bindings to [[file:runtim
 :END:
 | Module | Contents | Since |
 |--------+----------+-------|
-| =tallow.list= (=L=) | =map=, =filter=, =each=, =find=, =fold=, =sort_by= | 0.5.0 |
+| =tallow.list= (=L=) | =map=, =map_indexed=, =filter=, =fold=, =each=, =any=, =all=, =count=, =find=, =index_of=, =take=, =drop=, =reverse=, =range=, =sum= (see below) | 0.5.0 |
 | =tallow.sh= | =Proc=, command running, pipelines | 0.8.0 |
 | =tallow.test= | test registration helpers | 0.8.0 |
+
+* tallow.list
+:PROPERTIES:
+:CUSTOM_ID: list
+:END:
+=import tallow.list as L;= (=tallow= only). Every function is generic and is instantiated per element type it is used with.
+
+| Function | Signature | Result |
+|----------+-----------+--------|
+| =map= | =[a] -> (fn(a) -> b) -> own [b]= | =f= of every element |
+| =map_indexed= | =[a] -> (fn(i64, a) -> b) -> own [b]= | =f(i, x)= of every element |
+| =filter= | =[a] -> (fn(a) -> bool) -> own [borrow a]= | the elements =keep= accepts, borrowed |
+| =fold= | =[a] -> b -> (fn(b, a) -> b) -> b= | left fold |
+| =each= | =[a] -> (fn(a)) -> ()= | calls =f= on every element |
+| =any= / =all= / =count= | =[a] -> (fn(a) -> bool) -> bool= / =bool= / =i64= | |
+| =find= | =[a] -> (fn(a) -> bool) -> ?a= | the first match, borrowed |
+| =index_of= | =[a] -> (fn(a) -> bool) -> i64= | its index or -1 |
+| =take= / =drop= | =[a] -> i64 -> own [borrow a]= | the first n / all but the first n, borrowed |
+| =reverse= | =[a] -> own [borrow a]= | reversed, borrowed |
+| =range= | =i64 -> i64 -> own [i64]= | =lo .. hi - 1= |
+| =sum= | =[i64] -> i64= | |
+
+#+begin_src tallow :tangle tallow
+import tallow.list as L;
+
+fn main() {
+	let words = ["apple", "fig", "banana"];
+	let long = words |> L.filter(\w -> w.len() > 3);
+	print("${long.len()} ${L.sum(L.range(1, 5))}");
+	L.each(L.map(words, \w -> w.upper()), print);
+}
+#+end_src
+
+Borrowed results point into the input array, which must outlive them.
+

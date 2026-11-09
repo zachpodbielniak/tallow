@@ -1,0 +1,14 @@
+/* @needs tallow: a generic function becomes one C function per type it is used with */
+first :: [a] -> a -> a
+first(xs, dflt) {
+	if xs.len() == 0 {
+		return dflt;
+	}
+	return xs[0];
+}
+
+fn main() {
+	let ns = [7, 8];
+	let ss = ["s"];
+	print("${first(ns, 0)} ${first(ss, "none")}");
+}

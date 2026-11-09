@@ -13,6 +13,7 @@ import tallowc.util;
 import tallowc.diag;
 import tallowc.ast;
 import tallowc.types;
+import tallowc.parser;
 
 /* ---- naming ---- */
 
@@ -189,7 +190,8 @@ fn resolve_type(c: Compiler, te: TypeExpr) -> i64 {
 	match te.kind {
 		TEUnit => return TY_UNIT,
 		TEFn => {
-			/* fn(A, B) -> R: parameters borrow and the result borrows unless `own` */
+			/* fn(A, B) -> R: parameters borrow unless `own`; a pointer result is
+			 * owned (closures return fresh values) unless `borrow` */
 			var ptys: [i64] = [];
 			var pown: [bool] = [];
 			for e in te.elems {
@@ -202,7 +204,7 @@ fn resolve_type(c: Compiler, te: TypeExpr) -> i64 {
 			match te.elem {
 				some r => {
 					rt = resolve_type(c, r);
-					rown = r.q == QOwn && is_owner_type(c, rt);
+					rown = r.q != QBorrow && is_owner_type(c, rt);
 				}
 				none => {}
 			}
@@ -255,6 +257,17 @@ fn resolve_type(c: Compiler, te: TypeExpr) -> i64 {
 			}
 		}
 		TENamed => {
+			match c.tvars[te.name] {
+				some bound => {
+					t = ty_copy(c, bound);
+					if te.nullable {
+						c.types[t].nullable = true;
+						note_opt_enum(c, t);
+					}
+					return t;
+				}
+				none => {}
+			}
 			match prim_kind(te.name) {
 				some k => {
 					t = mk_type(c, k);
@@ -343,6 +356,18 @@ fn declare_signatures(c: Compiler, m: i64) {
 			}
 			IFn { params, ret, .. } => {
 				if it.is_lambda {
+					continue;
+				}
+				/* lowercase type names that are not types are type variables */
+				for prm in params {
+					collect_tvars(c, prm.texpr, it.tparams);
+				}
+				match ret {
+					some r => collect_tvars(c, r, it.tparams),
+					none => {}
+				}
+				if it.tparams.len() > 0 && !it.is_instance {
+					it.is_generic = true;
 					continue;
 				}
 				declare_params(c, params);
@@ -557,6 +582,14 @@ fn loop_leave(c: Compiler, entry: {i64: i64}, body_live: bool) {
 
 fn coerce(c: Compiler, e: Expr, ty: i64, ownp: bool, what: str) {
 	check_expr(c, e, ty, true);
+	coerce_after(c, e, ty, ownp, what);
+}
+
+/* coerce for an expression that is already checked */
+fn coerce_after(c: Compiler, e: Expr, ty: i64, ownp: bool, what: str) {
+	if is_error(c, e.ty) || is_error(c, ty) {
+		return;
+	}
 	if c.types[e.ty].kind == KUnit && c.types[ty].kind != KUnit {
 		c.d.error(e.loc, "E0419", "${what} has no value (type `()`)");
 		return;
@@ -1161,6 +1194,10 @@ fn check_call(c: Compiler, e: Expr, callee: Expr, args: [Expr]) {
 				return;
 			}
 			let id = lookup_item(c, c.cur_mod, name, some loc_copy(callee.loc));
+			if id >= 0 && item_of(c, id).is_generic {
+				check_generic_call(c, e, args, none, id);
+				return;
+			}
 			if id >= 0 && item_is_fn(item_of(c, id)) {
 				check_args(c, e, args, id, none);
 				finish_call(c, e, id);
@@ -1196,6 +1233,10 @@ fn check_call(c: Compiler, e: Expr, callee: Expr, args: [Expr]) {
 							if id < 0 || !item_is_fn(item_of(c, id)) {
 								c.d.error(callee.loc, "E0301", "module `${qual}` has no function `${name}`");
 								set(c, e, TY_ERROR, MValue);
+								return;
+							}
+							if item_of(c, id).is_generic {
+								check_generic_call(c, e, args, none, id);
 								return;
 							}
 							check_args(c, e, args, id, none);
@@ -1257,6 +1298,10 @@ fn check_call(c: Compiler, e: Expr, callee: Expr, args: [Expr]) {
 				set(c, e, TY_ERROR, MValue);
 				return;
 			}
+			if item_of(c, id).is_generic {
+				check_generic_call(c, e, args, some obj, id);
+				return;
+			}
 			check_args(c, e, args, id, some obj);
 			finish_call(c, e, id);
 			return;
@@ -1265,6 +1310,382 @@ fn check_call(c: Compiler, e: Expr, callee: Expr, args: [Expr]) {
 	}
 	/* any other expression of a function type: `(\x -> x)(1)`, `f(a, _)(b)` */
 	check_closure_call(c, e, callee, args);
+}
+
+/* ---- generics ---- */
+
+/* collect the type variables a type expression mentions into `out` */
+fn collect_tvars(c: Compiler, te: TypeExpr, out: [str]) {
+	match te.kind {
+		TENamed => {
+			if te.name.len() > 0 && is_lower(te.name[0]) && !te.name.contains(".") && prim_kind(te.name) == none &&
+			   lookup_path(c, te.name, none) < 0 {
+				for o in out {
+					if o == te.name {
+						return;
+					}
+				}
+				out.push(te.name.dup());
+			}
+		}
+		_ => {}
+	}
+	match te.elem {
+		some e => collect_tvars(c, e, out),
+		none => {}
+	}
+	match te.key {
+		some k => collect_tvars(c, k, out),
+		none => {}
+	}
+	for e in te.elems {
+		collect_tvars(c, e, out);
+	}
+}
+
+fn has_name(xs: [str], n: str) -> bool {
+	for x in xs {
+		if x == n {
+			return true;
+		}
+	}
+	return false;
+}
+
+/*
+ * unify: bind the type variables of a parameter's type expression from the
+ * type of the argument given for it. Mismatches are left to coerce.
+ */
+fn unify(c: Compiler, te: TypeExpr, t: i64, tps: [str], binds: {str: i64}) {
+	if t < 0 || is_error(c, t) {
+		return;
+	}
+	let x = c.types[t];
+	match te.kind {
+		TENamed => {
+			if has_name(tps, te.name) && !binds.has(te.name) {
+				var b = t;
+				if te.nullable && x.nullable {
+					b = strip_null(c, t);
+				}
+				if x.kind != KNever {
+					binds[te.name] = b;
+				}
+			}
+			return;
+		}
+		TEArray => {
+			if x.kind == KArray {
+				match te.elem {
+					some e => unify(c, e, x.elem, tps, binds),
+					none => {}
+				}
+			}
+		}
+		TEMap => {
+			if x.kind == KMap {
+				match te.key {
+					some k => unify(c, k, x.key, tps, binds),
+					none => {}
+				}
+				match te.elem {
+					some e => unify(c, e, x.elem, tps, binds),
+					none => {}
+				}
+			}
+		}
+		TETuple => {
+			if x.kind == KTuple {
+				for i, e in te.elems {
+					if i < x.elems.len() {
+						unify(c, e, x.elems[i], tps, binds);
+					}
+				}
+			}
+		}
+		TEFn => {
+			if x.kind == KFn {
+				for i, e in te.elems {
+					if i < x.elems.len() {
+						unify(c, e, x.elems[i], tps, binds);
+					}
+				}
+				match te.elem {
+					some r => unify(c, r, x.elem, tps, binds),
+					none => {}
+				}
+			}
+		}
+		_ => {}
+	}
+}
+
+/* every type variable of te is bound */
+fn te_bound(te: TypeExpr, tps: [str], binds: {str: i64}) -> bool {
+	if te.kind == TENamed && has_name(tps, te.name) && !binds.has(te.name) {
+		return false;
+	}
+	match te.elem {
+		some e => {
+			if !te_bound(e, tps, binds) {
+				return false;
+			}
+		}
+		none => {}
+	}
+	match te.key {
+		some k => {
+			if !te_bound(k, tps, binds) {
+				return false;
+			}
+		}
+		none => {}
+	}
+	for e in te.elems {
+		if !te_bound(e, tps, binds) {
+			return false;
+		}
+	}
+	return true;
+}
+
+fn tvars_copy(m: {str: i64}) -> own {str: i64} {
+	var out: {str: i64} = {};
+	for k, v in m {
+		out[k] = v;
+	}
+	return out;
+}
+
+/* resolve te under the bindings (in the generic's module), or -1 */
+fn resolve_bound(c: Compiler, te: TypeExpr, tps: [str], binds: {str: i64}, gm: i64) -> i64 {
+	if !te_bound(te, tps, binds) {
+		/* a function type whose result is still open: params decide, -1 result */
+		if te.kind == TEFn {
+			for e in te.elems {
+				if !te_bound(e, tps, binds) {
+					return -1;
+				}
+			}
+			let saved = tvars_copy(c.tvars);
+			let saved_mod = c.cur_mod;
+			c.tvars = tvars_copy(binds);
+			c.cur_mod = gm;
+			var ptys: [i64] = [];
+			var pown: [bool] = [];
+			for e in te.elems {
+				let et = resolve_type(c, e);
+				ptys.push(et);
+				pown.push(e.q == QOwn && is_owner_type(c, et));
+			}
+			c.tvars = saved;
+			c.cur_mod = saved_mod;
+			return fn_type(c, ptys, pown, -1, false);
+		}
+		return -1;
+	}
+	let saved = tvars_copy(c.tvars);
+	let saved_mod = c.cur_mod;
+	c.tvars = tvars_copy(binds);
+	c.cur_mod = gm;
+	let t = resolve_type(c, te);
+	c.tvars = saved;
+	c.cur_mod = saved_mod;
+	return t;
+}
+
+/* argument k of a call whose receiver (if any) is argument 0 */
+fn call_arg(args: [Expr], recv: ?Expr, k: i64) -> Expr {
+	match recv {
+		some r => {
+			if k == 0 {
+				return r;
+			}
+			return args[k - 1];
+		}
+		none => return args[k],
+	}
+}
+
+/*
+ * check_generic_call: bind the type variables from the arguments (plain
+ * arguments first, then lambdas, which get the partly bound function type
+ * as their expected type), make or reuse the instance, then check the
+ * arguments' ownership against it.
+ */
+fn check_generic_call(c: Compiler, e: Expr, args: [Expr], recv: ?Expr, gid: i64) {
+	let g = item_of(c, gid);
+	let params = item_params(c, g);
+	var n = args.len();
+	if recv != none {
+		n += 1;
+	}
+	if n != params.len() {
+		c.d.error(e.loc, "E0402", "`${g.name}` takes ${params.len()} argument${match params.len() == 1 { true => "", false => "s" }}, ${n} given");
+		for k in 0..n {
+			check_expr(c, call_arg(args, recv, k), -1, true);
+		}
+		set(c, e, TY_ERROR, MValue);
+		return;
+	}
+	let gm = gid / ITEM_SHIFT;
+	var binds: {str: i64} = {};
+	for k in 0..n {
+		let a = call_arg(args, recv, k);
+		if a.k is ELambda {
+			continue;
+		}
+		check_expr(c, a, resolve_bound(c, params[k].texpr, g.tparams, binds, gm), true);
+		unify(c, params[k].texpr, a.ty, g.tparams, binds);
+	}
+	for k in 0..n {
+		let a = call_arg(args, recv, k);
+		if !(a.k is ELambda) {
+			continue;
+		}
+		check_expr(c, a, resolve_bound(c, params[k].texpr, g.tparams, binds, gm), true);
+		unify(c, params[k].texpr, a.ty, g.tparams, binds);
+	}
+	var missing = buf_new();
+	for tp in g.tparams {
+		if !binds.has(tp) {
+			if missing.len() > 0 {
+				missing.push(", ");
+			}
+			missing.push("`${tp}`");
+		}
+	}
+	if missing.len() > 0 {
+		c.d.error(e.loc, "E0406", "cannot infer the type variable ${missing.str()} of `${g.name}` from these arguments");
+		set(c, e, TY_ERROR, MValue);
+		return;
+	}
+	let inst = instantiate(c, gid, binds);
+	if inst < 0 {
+		set(c, e, TY_ERROR, MValue);
+		return;
+	}
+	let ip = item_params(c, item_of(c, inst));
+	for k in 0..n {
+		if k < ip.len() {
+			let a = call_arg(args, recv, k);
+			var what = "argument `${ip[k].name}` of `${g.name}`";
+			if recv != none && k == 0 {
+				what = "the receiver";
+			}
+			coerce_after(c, a, ip[k].ty, ip[k].ownp, what);
+		}
+	}
+	finish_call(c, e, inst);
+}
+
+/*
+ * instantiate: the instance of generic `gid` for these bindings, made on
+ * first use by re-parsing the generic's source range. The instance is an
+ * ordinary function named `name__type__type` in the generic's module; its
+ * body is checked by the main loop with the type variables bound.
+ */
+fn instantiate(c: Compiler, gid: i64, binds: {str: i64}) -> i64 {
+	let g = item_of(c, gid);
+	var key = buf_new();
+	var suffix = buf_new();
+	key.push("${gid}:");
+	var tys: [i64] = [];
+	for tp in g.tparams {
+		let t = binds[tp] ?? TY_ERROR;
+		tys.push(t);
+		key.push("${tname(c, t)},");
+		suffix.push("__${mangle_type(c, t)}");
+	}
+	match c.instances[key.str()] {
+		some id => return id,
+		none => {}
+	}
+	let m = gid / ITEM_SHIFT;
+	let md = c.modules[m];
+	let frag = parse_fragment(c.d, c.kw, md.src, g.src_off, g.src_end, g.src_line, g.src_col, md.lambda_next);
+	md.lambda_next = frag.lambda_next;
+	var inst = -1;
+	let inst_name = "${g.name}${suffix.str()}";
+	var rev: [Item] = [];
+	while frag.items.len() > 0 {
+		rev.push(frag.items.pop());
+	}
+	while rev.len() > 0 {
+		var it = rev.pop();
+		if it.k is IInclude {
+			continue;
+		}
+		let idx = md.items.len();
+		if it.name == g.name && inst < 0 && it.k is IFn {
+			it.name = inst_name.dup();
+			it.is_instance = true;
+			it.tparams.clear();
+			for tp in g.tparams {
+				it.tparams.push(tp.dup());
+			}
+			for t in tys {
+				it.inst_tys.push(t);
+			}
+			inst = m * ITEM_SHIFT + idx;
+		}
+		it.mod_id = m;
+		it.c_name = take_global(c, prefixed(c, m, it.name));
+		md.names[it.name] = idx;
+		md.items.push(it);
+	}
+	if inst < 0 {
+		return -1;
+	}
+	c.instances[key.str()] = inst;
+	/* the signature, with the type variables bound, in the generic's module */
+	let ii = item_of(c, inst);
+	let saved = tvars_copy(c.tvars);
+	let saved_mod = c.cur_mod;
+	c.tvars = tvars_copy(binds);
+	c.cur_mod = m;
+	match ii.k {
+		IFn { params, ret, .. } => {
+			declare_params(c, params);
+			declare_ret(c, ii, ret);
+		}
+		_ => {}
+	}
+	c.tvars = saved;
+	c.cur_mod = saved_mod;
+	return inst;
+}
+
+/* a C-safe spelling of a type for instance names: [i64] -> arr_i64 */
+fn mangle_type(c: Compiler, t: i64) -> own str {
+	let x = c.types[t];
+	var s = buf_new();
+	if x.nullable {
+		s.push("opt_");
+	}
+	match x.kind {
+		KArray => s.push("arr_${mangle_type(c, x.elem)}"),
+		KMap => s.push("map_${mangle_type(c, x.key)}_${mangle_type(c, x.elem)}"),
+		KTuple => {
+			s.push("tup");
+			for e in x.elems {
+				s.push("_${mangle_type(c, e)}");
+			}
+		}
+		KFn => {
+			s.push("fn");
+			for e in x.elems {
+				s.push("_${mangle_type(c, e)}");
+			}
+			s.push("_to_${mangle_type(c, x.elem)}");
+		}
+		KStruct => s.push(snake_case(item_of(c, x.item).name)),
+		KSum => s.push(snake_case(item_of(c, x.item).name)),
+		KEnum => s.push(snake_case(item_of(c, x.item).name)),
+		KExtern => s.push(snake_case(item_of(c, x.item).name)),
+		_ => s.push(prim_name(x.kind)),
+	}
+	return s.take();
 }
 
 /* fn_type: the type of a closure value */
@@ -1456,7 +1877,7 @@ fn check_lambda(c: Compiler, e: Expr, name: str, caps: [Cap], holes: [i64], expe
 				prm.ty = TY_ERROR;
 			}
 		}
-		if fty >= 0 {
+		if fty >= 0 && c.types[fty].elem >= 0 {
 			it.ret_ty = c.types[fty].elem;
 			it.ret_own = c.types[fty].elem_own;
 		} else {
@@ -1587,8 +2008,8 @@ fn check_ident(c: Compiler, e: Expr, name: str, expect: i64) {
 	if id >= 0 && item_is_fn(item_of(c, id)) {
 		/* a named function as a value: a closure around a trampoline */
 		let fit = item_of(c, id);
-		if item_fallible(fit) || fit.is_lambda || !(fit.k is IFn) {
-			c.d.error(e.loc, "E0209", "`${name}` cannot be used as a value: only plain Tallow functions that cannot fail are function values in this tallow");
+		if item_fallible(fit) || fit.is_lambda || fit.is_generic || fit.gir_ctor || !(fit.k is IFn || fit.k is IExternFn) {
+			c.d.error(e.loc, "E0209", "`${name}` cannot be used as a value: only functions that cannot fail and are not generic are function values in this tallow");
 			set(c, e, TY_ERROR, MValue);
 			return;
 		}
@@ -3490,6 +3911,12 @@ fn check_stmt(c: Compiler, s: Stmt) {
 
 fn check_fn(c: Compiler, id: i64) {
 	let it = item_of(c, id);
+	if it.is_instance {
+		c.tvars = {};
+		for i, tp in it.tparams {
+			c.tvars[tp] = it.inst_tys[i];
+		}
+	}
 	c.cur_fn = id;
 	c.cnames = {};
 	/* names the emitter uses inside every function */
@@ -3512,6 +3939,7 @@ fn check_fn(c: Compiler, id: i64) {
 	}
 	pop_scope(c);
 	c.cur_fn = -1;
+	c.tvars = {};
 }
 
 fn check_main(c: Compiler, id: i64) {
@@ -3600,12 +4028,22 @@ fn compiler_check(c: Compiler) -> bool {
 			}
 		}
 	}
-	for m in 0..c.modules.len() {
-		c.cur_mod = m;
-		for i, it in c.modules[m].items {
-			/* lambdas are checked where they appear */
-			if it.k is IFn && !it.is_lambda {
-				check_fn(c, m * ITEM_SHIFT + i);
+	/* instances of generics are added while checking: go until none is new */
+	var again = true;
+	while again {
+		again = false;
+		for m in 0..c.modules.len() {
+			c.cur_mod = m;
+			var i = 0;
+			while i < c.modules[m].items.len() {
+				let it = c.modules[m].items[i];
+				/* lambdas are checked where they appear, generics per instance */
+				if it.k is IFn && !it.is_lambda && !it.is_generic && !it.fn_checked {
+					it.fn_checked = true;
+					check_fn(c, m * ITEM_SHIFT + i);
+					again = true;
+				}
+				i += 1;
 			}
 		}
 	}

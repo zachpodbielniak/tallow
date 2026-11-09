@@ -1,0 +1,13 @@
+/* `[borrow str]` holds borrowed strings: push and insert compile warning-free (no discarded const) */
+fn main(args: [str]) {
+	var view: [borrow str] = [];
+	let name = "zach";
+	view.push(name);
+	view.insert(0, "first");
+	for i, a in args {
+		if i > 0 {
+			view.push(a);
+		}
+	}
+	print(view.join(","));
+}

@@ -1644,6 +1644,17 @@ fn parse_fn(p: Parser) -> own Item {
 	p.advance();
 	let l = p.here();
 	let name = p.expect_ident("a function name");
+	/* fn name<T, U>(...): type parameters */
+	var tparams: [str] = [];
+	if p.accept(Lt) {
+		while !p.at(Gt) && !p.at(TEof) {
+			tparams.push(p.expect_ident("a type parameter"));
+			if !p.accept(Comma) {
+				break;
+			}
+		}
+		p.expect(Gt, "to close the type parameters");
+	}
 	let params = parse_params(p);
 	var ret: ?TypeExpr = none;
 	if p.accept(Arrow) {
@@ -1651,7 +1662,9 @@ fn parse_fn(p: Parser) -> own Item {
 	}
 	let fallible = parse_fallible(p);
 	let body = parse_fn_body(p);
-	return mk_item(IFn { params = params, ret = ret, fallible = fallible, body = body, from_sig = false }, l, name);
+	var it = mk_item(IFn { params = params, ret = ret, fallible = fallible, body = body, from_sig = false }, l, name);
+	it.tparams = tparams;
+	return it;
 }
 
 /* name :: A -> B -> R ! GError */
@@ -2181,29 +2194,32 @@ fn parse_const(p: Parser) -> own Item {
  * parse_module :: borrow Diag -> borrow {str: TokKind} -> i64 -> own Module
  * Tokenize and parse source `src`; errors go to `d`.
  */
-fn parse_module(d: Diag, kw: {str: TokKind}, src: i64) -> own Module {
-	let n = d.sources[src].bytes.len();
-	var p = Parser { d = d, kw = kw, src = src, toks = lex_range(d, kw, src, 0, n, 1, 1), pos = 0,
+/*
+ * parse_fragment: the items in bytes [start, end) of a source, as a module
+ * fragment. Generic functions are re-parsed this way, once per instance,
+ * so each instance has its own AST to annotate. Lambda numbering goes on
+ * from `lambda_base` so names stay unique in the module.
+ */
+fn parse_fragment(d: Diag, kw: {str: TokKind}, src: i64, start: i64, end: i64, line: i64, col: i64,
+		lambda_base: i64) -> own Module {
+	var p = Parser { d = d, kw = kw, src = src, toks = lex_range(d, kw, src, start, end, line, col), pos = 0,
 		no_struct = false, err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false, no_pipe = false, lambdas = [],
-		lambda_count = 0 };
+		lambda_count = lambda_base };
 	var m = Module { name = none, prefix = none, type_prefix = "", src = src, imports = [], items = [],
-		names = {}, loc = p.here(), is_prelude = false, is_gir = false, c_includes = [], packages = [] };
-	if p.at(KwModule) {
-		p.advance();
-		m.loc = p.here();
-		m.name = some parser_path(p);
-		if p.at_ident("prefix") {
-			p.advance();
-			let s = p.tok();
-			if p.expect(TString, "naming the C prefix") {
-				m.prefix = some s.text.dup();
-			}
-		}
-		p.expect(Semi, "after the module declaration");
-	}
+		names = {}, loc = p.here(), is_prelude = false, is_gir = false, c_includes = [], packages = [], lambda_next = 0 };
+	parse_items(p, m);
+	move_items(p.lambdas, m.items);
+	m.lambda_next = p.lambda_count;
+	return m;
+}
+
+/* parse items until the end of the tokens, adding them to m */
+fn parse_items(p: Parser, m: Module) {
 	while !p.at(TEof) {
 		let before = p.pos;
+		let first_item = m.items.len();
 		let t = p.tok();
+		let item_loc = loc_copy(t.loc);
 		match t.kind {
 			KwImport => {
 				p.advance();
@@ -2320,8 +2336,51 @@ fn parse_module(d: Diag, kw: {str: TokKind}, src: i64) -> own Module {
 		if p.pos == before {
 			p.advance();
 		}
+		/* the source range of each new item (generics are re-parsed from it) */
+		for k in first_item..m.items.len() {
+			let it = m.items[k];
+			if it.src_end < 0 {
+				var from = loc_copy(item_loc);
+				match it.k {
+					IFn { from_sig, .. } => {
+						if from_sig {
+							from = loc_copy(it.loc);
+						}
+					}
+					_ => {}
+				}
+				it.src_off = from.off;
+				it.src_line = from.line;
+				it.src_col = from.col;
+				it.src_end = p.tok().loc.off;
+			}
+		}
 	}
+}
+
+fn parse_module(d: Diag, kw: {str: TokKind}, src: i64) -> own Module {
+	let n = d.sources[src].bytes.len();
+	var p = Parser { d = d, kw = kw, src = src, toks = lex_range(d, kw, src, 0, n, 1, 1), pos = 0,
+		no_struct = false, err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false, no_pipe = false, lambdas = [],
+		lambda_count = 0 };
+	var m = Module { name = none, prefix = none, type_prefix = "", src = src, imports = [], items = [],
+		names = {}, loc = p.here(), is_prelude = false, is_gir = false, c_includes = [], packages = [], lambda_next = 0 };
+	if p.at(KwModule) {
+		p.advance();
+		m.loc = p.here();
+		m.name = some parser_path(p);
+		if p.at_ident("prefix") {
+			p.advance();
+			let s = p.tok();
+			if p.expect(TString, "naming the C prefix") {
+				m.prefix = some s.text.dup();
+			}
+		}
+		p.expect(Semi, "after the module declaration");
+	}
+	parse_items(p, m);
 	move_items(p.lambdas, m.items);
+	m.lambda_next = p.lambda_count;
 	/* every :: signature needs a definition */
 	for name in p.sig_order {
 		match p.sigs[name] {

@@ -504,7 +504,7 @@ fn gir_convert(c: Compiler, ns: str, path: str, root: XNode, l: Loc) -> i64 {
 	}
 	c.modules.push(Module { name = some ns.dup(), prefix = none, type_prefix = "", src = src, imports = imports,
 		items = items, names = names, loc = loc_copy(l), is_prelude = false, is_gir = true, c_includes = c_includes,
-		packages = packages });
+		packages = packages, lambda_next = 0 });
 	let m = c.modules.len() - 1;
 	c.by_name[ns] = m;
 	return m;

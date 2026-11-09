@@ -17,6 +17,7 @@ fn counter() -> own fn() -> i64 { return \[var n = 0]() { n += 1; return n; }; }
 | `var x = init` | closure-owned mutable state |
 | `weak x` | (later in 0.5, with signals) `GWeakRef` |
 
+Fn types: params borrow unless `own`; a pointer result is owned unless `-> borrow R`.
 Rules: a lambda sees only params, captures and module names (E0609). Untyped params need an expected `fn(...)` type, an annotation `\(x: i64) -> ..`, or a partial's callee (E0406). Result type = expected, else the first `return`. A closure cannot move a capture out (E0605). Block lambdas cannot annotate the result (`-> T {` is not syntax); they infer it. `! GError` functions are not values yet (E0209). In `::` signatures parenthesize fn types: `(fn(i64) -> i64) -> i64`.
 
 Lowering: `fn(..)` = `TlwClosure *` (refcounted, runtime `tlw-closure.h`); lambda = `static R tlw_lambdaN_(gpointer tlw_env_p, ..)` + `TlwLambdaNEnv` + `tlw_lambdaN__env_free`; call = `((R (*)(gpointer, A))(f)->fn)((f)->env, a)`.

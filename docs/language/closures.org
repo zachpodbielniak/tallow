@@ -47,7 +47,7 @@ fn main() {
 :PROPERTIES:
 :CUSTOM_ID: types
 :END:
-=fn(A, B) -> R= is the type of a function value. Parameters borrow and the result borrows unless written =own= (=fn(own str) -> own str=); =fn(A)= returns nothing. A function value is a reference-counted =TlwClosure *= (=own= by default when fresh, freed with =tlw_closure_unref=); copying one into a capture takes a reference. In a =::= signature write a function-typed parameter in parentheses: =twice :: (fn(i64) -> i64) -> i64 -> i64=.
+=fn(A, B) -> R= is the type of a function value. Parameters borrow unless written =own=; a pointer result is owned unless written =borrow= (=fn(str) -> str= returns a fresh string, =fn(str) -> borrow str= a borrowed one); =fn(A)= returns nothing. A function value is a reference-counted =TlwClosure *= (=own= by default when fresh, freed with =tlw_closure_unref=); copying one into a capture takes a reference. In a =::= signature write a function-typed parameter in parentheses: =twice :: (fn(i64) -> i64) -> i64 -> i64=.
 
 Calling one is an ordinary call =f(x)=. A named Tallow function can be passed where a function type is expected (=apply(double, 21)=); the compiler generates a trampoline =tlw_fnval_double(gpointer env, gint64 a0)=. Functions that can fail (=! GError=) are not function values yet.
 
