@@ -11422,6 +11422,9 @@ tc_ty_ty_equal(
 	if ((a == b)) {
 		return TRUE;
 	}
+	if (((a < 0) || (b < 0))) {
+		return FALSE;
+	}
 	x = ((TcTyType *)g_ptr_array_index((c)->types, tlw_index(a, (c)->types->len)));
 	y = ((TcTyType *)g_ptr_array_index((c)->types, tlw_index(b, (c)->types->len)));
 	if ((((x)->kind != (y)->kind) || ((x)->nullable != (y)->nullable))) {
@@ -11472,7 +11475,7 @@ tc_ty_ty_equal(
  * @x: (transfer none): a `Type`
  * @y: (transfer none): a `Type`
  *
- * Defined at compiler/tallowc/types.tlw:246.
+ * Defined at compiler/tallowc/types.tlw:250.
  *
  * Returns: a `bool`
  */
@@ -11505,7 +11508,7 @@ tc_ty_tuple_equal(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at compiler/tallowc/types.tlw:258.
+ * Defined at compiler/tallowc/types.tlw:262.
  *
  * Returns: a `bool`
  */
@@ -11522,7 +11525,7 @@ tc_ty_is_tuple(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at compiler/tallowc/types.tlw:263.
+ * Defined at compiler/tallowc/types.tlw:267.
  *
  * Returns: a `bool`
  */
@@ -11556,7 +11559,7 @@ tc_ty_tuple_owns(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at compiler/tallowc/types.tlw:277.
+ * Defined at compiler/tallowc/types.tlw:281.
  *
  * Returns: a `bool`
  */
@@ -11573,7 +11576,7 @@ tc_ty_is_owner_type(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at compiler/tallowc/types.tlw:285.
+ * Defined at compiler/tallowc/types.tlw:289.
  */
 void
 tc_ty_register_tuple(
@@ -11612,7 +11615,7 @@ tc_ty_register_tuple(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at compiler/tallowc/types.tlw:296.
+ * Defined at compiler/tallowc/types.tlw:300.
  *
  * Returns: a `i64`
  */
@@ -11639,7 +11642,7 @@ tc_ty_strip_null(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at compiler/tallowc/types.tlw:305.
+ * Defined at compiler/tallowc/types.tlw:309.
  *
  * Returns: a `i64`
  */
@@ -11665,7 +11668,7 @@ tc_ty_with_null(
  * tc_ty_prim_name:
  * @k: a `TKind`
  *
- * Defined at compiler/tallowc/types.tlw:314.
+ * Defined at compiler/tallowc/types.tlw:318.
  *
  * Returns: (transfer none): a `str`
  */
@@ -11738,7 +11741,7 @@ tc_ty_prim_name(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at compiler/tallowc/types.tlw:323.
+ * Defined at compiler/tallowc/types.tlw:327.
  *
  * Returns: (transfer full): a `str`
  */
@@ -11865,7 +11868,7 @@ tc_ty_tname(
  * @c: (transfer none): a `Compiler`
  * @id: a `i64`
  *
- * Defined at compiler/tallowc/types.tlw:387.
+ * Defined at compiler/tallowc/types.tlw:391.
  *
  * Returns: (transfer none): a `Item`
  */
@@ -11886,7 +11889,7 @@ tc_ty_item_of(
  * @c: (transfer none): a `Compiler`
  * @it: (transfer none): a `Item`
  *
- * Defined at compiler/tallowc/types.tlw:391.
+ * Defined at compiler/tallowc/types.tlw:395.
  *
  * Returns: (transfer none): a `[Param]`
  */
@@ -11919,7 +11922,7 @@ tc_ty_item_params(
  * @c: (transfer none): a `Compiler`
  * @it: (transfer none): a `Item`
  *
- * Defined at compiler/tallowc/types.tlw:399.
+ * Defined at compiler/tallowc/types.tlw:403.
  *
  * Returns: (transfer none): a `[Field]`
  */
@@ -11947,7 +11950,7 @@ tc_ty_item_fields(
  * @c: (transfer none): a `Compiler`
  * @it: (transfer none): a `Item`
  *
- * Defined at compiler/tallowc/types.tlw:406.
+ * Defined at compiler/tallowc/types.tlw:410.
  *
  * Returns: (transfer none): a `[Variant]`
  */
@@ -11974,7 +11977,7 @@ tc_ty_item_variants(
  * tc_ty_item_is_enum:
  * @it: (transfer none): a `Item`
  *
- * Defined at compiler/tallowc/types.tlw:413.
+ * Defined at compiler/tallowc/types.tlw:417.
  *
  * Returns: a `bool`
  */
@@ -12000,7 +12003,7 @@ tc_ty_item_is_enum(
  * tc_ty_item_fallible:
  * @it: (transfer none): a `Item`
  *
- * Defined at compiler/tallowc/types.tlw:420.
+ * Defined at compiler/tallowc/types.tlw:424.
  *
  * Returns: a `bool`
  */
@@ -12031,7 +12034,7 @@ tc_ty_item_fallible(
  * tc_ty_item_is_fn:
  * @it: (transfer none): a `Item`
  *
- * Defined at compiler/tallowc/types.tlw:428.
+ * Defined at compiler/tallowc/types.tlw:432.
  *
  * Returns: a `bool`
  */
@@ -12058,7 +12061,7 @@ tc_ty_item_is_fn(
  * tc_ty_item_is_iface:
  * @it: (transfer none): a `Item`
  *
- * Defined at compiler/tallowc/types.tlw:436.
+ * Defined at compiler/tallowc/types.tlw:440.
  *
  * Returns: a `bool`
  */
@@ -12073,7 +12076,7 @@ tc_ty_item_is_iface(
  * tc_ty_item_is_type:
  * @it: (transfer none): a `Item`
  *
- * Defined at compiler/tallowc/types.tlw:440.
+ * Defined at compiler/tallowc/types.tlw:444.
  *
  * Returns: a `bool`
  */
@@ -12106,7 +12109,7 @@ tc_ty_item_is_type(
  * tc_ty_item_is_const:
  * @it: (transfer none): a `Item`
  *
- * Defined at compiler/tallowc/types.tlw:450.
+ * Defined at compiler/tallowc/types.tlw:454.
  *
  * Returns: a `bool`
  */
@@ -12121,7 +12124,7 @@ tc_ty_item_is_const(
  * tc_ty_item_free_fn:
  * @it: (transfer none): a `Item`
  *
- * Defined at compiler/tallowc/types.tlw:454.
+ * Defined at compiler/tallowc/types.tlw:458.
  *
  * Returns: (transfer none): a `str`
  */
@@ -12159,7 +12162,7 @@ tc_ty_item_free_fn(
  * tc_ty_item_is_gobject_type:
  * @it: (transfer none): a `Item`
  *
- * Defined at compiler/tallowc/types.tlw:463.
+ * Defined at compiler/tallowc/types.tlw:467.
  *
  * Returns: a `bool`
  */
@@ -12176,7 +12179,7 @@ tc_ty_item_is_gobject_type(
  * @item: a `i64`
  * @idx: a `i64`
  *
- * Defined at compiler/tallowc/types.tlw:467.
+ * Defined at compiler/tallowc/types.tlw:471.
  *
  * Returns: (transfer none): a `Variant`
  */
@@ -12198,7 +12201,7 @@ tc_ty_variant_of(
  * @fields: (transfer none): a `[Field]`
  * @name: (transfer none): a `str`
  *
- * Defined at compiler/tallowc/types.tlw:471.
+ * Defined at compiler/tallowc/types.tlw:475.
  *
  * Returns: a `i64`
  */
@@ -12226,7 +12229,7 @@ tc_ty_find_field(
  * tc_ty_last_component:
  * @dotted: (transfer none): a `str`
  *
- * Defined at compiler/tallowc/types.tlw:480.
+ * Defined at compiler/tallowc/types.tlw:484.
  *
  * Returns: (transfer full): a `str`
  */
@@ -12253,7 +12256,7 @@ tc_ty_last_component(
  * tc_ty_push_scope:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at compiler/tallowc/types.tlw:489.
+ * Defined at compiler/tallowc/types.tlw:493.
  */
 void
 tc_ty_push_scope(
@@ -12266,7 +12269,7 @@ tc_ty_push_scope(
  * tc_ty_pop_scope:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at compiler/tallowc/types.tlw:493.
+ * Defined at compiler/tallowc/types.tlw:497.
  */
 void
 tc_ty_pop_scope(
@@ -12280,7 +12283,7 @@ tc_ty_pop_scope(
  * @c: (transfer none): a `Compiler`
  * @name: (transfer none): a `str`
  *
- * Defined at compiler/tallowc/types.tlw:498.
+ * Defined at compiler/tallowc/types.tlw:502.
  *
  * Returns: (transfer full): a `str`
  */
@@ -12329,7 +12332,7 @@ tc_ty_alloc_cname(
  * @mutable: a `bool`
  * @kind: a `SymKind`
  *
- * Defined at compiler/tallowc/types.tlw:513.
+ * Defined at compiler/tallowc/types.tlw:517.
  *
  * Returns: a `i64`
  */
@@ -12362,7 +12365,7 @@ tc_ty_declare_local(
  * @c: (transfer none): a `Compiler`
  * @name: (transfer none): a `str`
  *
- * Defined at compiler/tallowc/types.tlw:525.
+ * Defined at compiler/tallowc/types.tlw:529.
  *
  * Returns: a `i64`
  */
@@ -12396,7 +12399,7 @@ tc_ty_lookup_local(
  * @c: (transfer none): a `Compiler`
  * @name: (transfer none): a `str`
  *
- * Defined at compiler/tallowc/types.tlw:538.
+ * Defined at compiler/tallowc/types.tlw:542.
  *
  * Returns: a `i64`
  */
@@ -12430,7 +12433,7 @@ tc_ty_lookup_outer_local(
  * @c: (transfer none): a `Compiler`
  * @item: a `i64`
  *
- * Defined at compiler/tallowc/types.tlw:551.
+ * Defined at compiler/tallowc/types.tlw:555.
  *
  * Returns: a `i64`
  */
@@ -12452,7 +12455,7 @@ tc_ty_item_symbol(
  * @name: (transfer none): a `str`
  * @l: (transfer none) (nullable): a `?Loc`
  *
- * Defined at compiler/tallowc/types.tlw:566.
+ * Defined at compiler/tallowc/types.tlw:570.
  *
  * Returns: a `i64`
  */
@@ -12556,7 +12559,7 @@ tc_ty_lookup_item(
  * @m: a `i64`
  * @name: (transfer none): a `str`
  *
- * Defined at compiler/tallowc/types.tlw:609.
+ * Defined at compiler/tallowc/types.tlw:613.
  *
  * Returns: a `i64`
  */
@@ -12604,7 +12607,7 @@ tc_ty_lookup_module(
  * @path: (transfer none): a `str`
  * @l: (transfer none) (nullable): a `?Loc`
  *
- * Defined at compiler/tallowc/types.tlw:631.
+ * Defined at compiler/tallowc/types.tlw:635.
  *
  * Returns: a `i64`
  */
@@ -12664,7 +12667,7 @@ tc_ty_lookup_path(
  * @path: (transfer none): a `str`
  * @l: (transfer none): a `Loc`
  *
- * Defined at compiler/tallowc/types.tlw:655.
+ * Defined at compiler/tallowc/types.tlw:659.
  *
  * Returns: a `i64`
  */
@@ -12719,7 +12722,7 @@ tc_ty_load_file(
  * @c: (transfer none): a `Compiler`
  * @dotted: (transfer none): a `str`
  *
- * Defined at compiler/tallowc/types.tlw:679.
+ * Defined at compiler/tallowc/types.tlw:683.
  *
  * Returns: (transfer full) (nullable): a `?str`
  */
@@ -12753,7 +12756,7 @@ tc_ty_find_module_file(
  * @c: (transfer none): a `Compiler`
  * @m: a `i64`
  *
- * Defined at compiler/tallowc/types.tlw:690.
+ * Defined at compiler/tallowc/types.tlw:694.
  */
 void
 tc_ty_register_module(
@@ -12783,7 +12786,7 @@ tc_ty_register_module(
  * @dotted: (transfer none): a `str`
  * @l: (transfer none): a `Loc`
  *
- * Defined at compiler/tallowc/types.tlw:699.
+ * Defined at compiler/tallowc/types.tlw:703.
  *
  * Returns: a `i64`
  */
@@ -12862,7 +12865,7 @@ tc_ty_import_module(
  * @path: (transfer none): a `str`
  * @use_prelude: a `bool`
  *
- * Defined at compiler/tallowc/types.tlw:736.
+ * Defined at compiler/tallowc/types.tlw:740.
  *
  * Returns: a `bool`
  */
@@ -12957,7 +12960,7 @@ tc_ty_compiler_load(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at compiler/tallowc/types.tlw:777.
+ * Defined at compiler/tallowc/types.tlw:781.
  *
  * Returns: (transfer full): a `str`
  */
@@ -13000,7 +13003,7 @@ tc_ty_gvalue_kind(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at compiler/tallowc/types.tlw:810.
+ * Defined at compiler/tallowc/types.tlw:814.
  *
  * Returns: (transfer full): a `str`
  */
@@ -13050,7 +13053,7 @@ tc_ty_future_kind(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at compiler/tallowc/types.tlw:845.
+ * Defined at compiler/tallowc/types.tlw:849.
  *
  * Returns: a `i64`
  */
@@ -23614,7 +23617,6 @@ tc_chk_check_main(
 	TcAstItem *it = NULL;
 	gboolean ok = 0;
 	GPtrArray *params = NULL;
-	TcTyTKind rk = (TcTyTKind)0;
 	it = tc_ty_item_of(c, id);
 	ok = TRUE;
 	params = tc_ty_item_params(c, it);
@@ -23623,16 +23625,27 @@ tc_chk_check_main(
 	}
 	if ((((gint64)(params)->len) == 1)) {
 		TcAstParam *prm = NULL;
-		TcTyType *t = NULL;
 		prm = ((TcAstParam *)g_ptr_array_index(params, tlw_index(0, params->len)));
-		t = ((TcTyType *)g_ptr_array_index((c)->types, tlw_index((prm)->ty, (c)->types->len)));
-		if (((((t)->kind != TC_TY_T_KIND_K_ARRAY) || ((((TcTyType *)g_ptr_array_index((c)->types, tlw_index((t)->elem, (c)->types->len))))->kind != TC_TY_T_KIND_K_STR)) || (prm)->ownp)) {
+		if ((((prm)->ty < 0) || (prm)->ownp)) {
 			ok = FALSE;
 		}
+		else {
+			TcTyType *t = NULL;
+			t = ((TcTyType *)g_ptr_array_index((c)->types, tlw_index((prm)->ty, (c)->types->len)));
+			if (((((t)->kind != TC_TY_T_KIND_K_ARRAY) || ((t)->elem < 0)) || ((((TcTyType *)g_ptr_array_index((c)->types, tlw_index((t)->elem, (c)->types->len))))->kind != TC_TY_T_KIND_K_STR))) {
+				ok = FALSE;
+			}
+		}
 	}
-	rk = (((TcTyType *)g_ptr_array_index((c)->types, tlw_index((it)->ret_ty, (c)->types->len))))->kind;
-	if (((((rk != TC_TY_T_KIND_K_UNIT) && (rk != TC_TY_T_KIND_K_INT)) && (rk != TC_TY_T_KIND_KI64)) && (rk != TC_TY_T_KIND_KI32))) {
+	if (((it)->ret_ty < 0)) {
 		ok = FALSE;
+	}
+	else {
+		TcTyTKind rk = (TcTyTKind)0;
+		rk = (((TcTyType *)g_ptr_array_index((c)->types, tlw_index((it)->ret_ty, (c)->types->len))))->kind;
+		if (((((rk != TC_TY_T_KIND_K_UNIT) && (rk != TC_TY_T_KIND_K_INT)) && (rk != TC_TY_T_KIND_KI64)) && (rk != TC_TY_T_KIND_KI32))) {
+			ok = FALSE;
+		}
 	}
 	if ((!ok)) {
 		tc_diag_diag_error((c)->d, (it)->loc, "E0801", "`main` is `fn main()` or `fn main(args: [str])`, returning nothing or `int` (optionally `! GError`)");
@@ -23646,7 +23659,7 @@ tc_chk_check_main(
  * @texpr: (transfer none) (nullable): a `?TypeExpr`
  * @value: (transfer none): a `Expr`
  *
- * Defined at compiler/tallowc/check.tlw:4966.
+ * Defined at compiler/tallowc/check.tlw:4975.
  */
 void
 tc_chk_check_const(
@@ -23716,7 +23729,7 @@ tc_chk_check_const(
  * tc_chk_compiler_check:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at compiler/tallowc/check.tlw:5007.
+ * Defined at compiler/tallowc/check.tlw:5016.
  *
  * Returns: a `bool`
  */

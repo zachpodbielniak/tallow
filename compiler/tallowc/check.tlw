@@ -4947,16 +4947,25 @@ fn check_main(c: Compiler, id: i64) {
 	if params.len() > 1 {
 		ok = false;
 	}
+	/* a generic main has unresolved (-1) types: it is simply invalid */
 	if params.len() == 1 {
 		let prm = params[0];
-		let t = c.types[prm.ty];
-		if t.kind != KArray || c.types[t.elem].kind != KStr || prm.ownp {
+		if prm.ty < 0 || prm.ownp {
 			ok = false;
+		} else {
+			let t = c.types[prm.ty];
+			if t.kind != KArray || t.elem < 0 || c.types[t.elem].kind != KStr {
+				ok = false;
+			}
 		}
 	}
-	let rk = c.types[it.ret_ty].kind;
-	if rk != KUnit && rk != KInt && rk != KI64 && rk != KI32 {
+	if it.ret_ty < 0 {
 		ok = false;
+	} else {
+		let rk = c.types[it.ret_ty].kind;
+		if rk != KUnit && rk != KInt && rk != KI64 && rk != KI32 {
+			ok = false;
+		}
 	}
 	if !ok {
 		c.d.error(it.loc, "E0801", "`main` is `fn main()` or `fn main(args: [str])`, returning nothing or `int` (optionally `! GError`)");

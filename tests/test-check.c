@@ -213,6 +213,12 @@ test_control(
 	expect_error("ctl-immutable", "fn main() { let x = 1; x = 2; }", "E0407");
 	expect_error("ctl-const", "let C = 1;\nfn main() { C = 2; }", "E0407");
 	expect_error("ctl-main", "fn main(a: i64) { }", "E0801");
+	/* regression: a type-variable return or parameter on main crashed the checker */
+	expect_error("ctl-main-tvar-ret", "fn main() -> nti {\n\treturn 0;\n}\n", "E0801");
+	expect_error("ctl-main-tvar-arg", "fn main(args: a) { }", "E0801");
+	/* regression: a type-variable return on an impl method crashed ty_equal */
+	expect_error("impl-tvar-ret", "struct P { x: i64 }\niface Show {\n\tfn show(self) -> own str;\n}\n"
+		"impl Show for P {\n\tfn show(self) -> foo {\n\t\treturn \"x\";\n\t}\n}\nfn main() { }\n", "E0311");
 	expect_error("ctl-return-unit", "fn f() { return 1; }", "E0401");
 	expect_ok("ctl-diverge", "fn f(n: i64) -> i64 { if n > 0 { return 1; } else { return 2; } }\n"
 		"fn g() -> i64 { while true { } }\nfn h() -> i64 { panic(\"x\"); }");

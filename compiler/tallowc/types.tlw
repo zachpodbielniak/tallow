@@ -223,6 +223,10 @@ fn ty_equal(c: Compiler, a: i64, b: i64) -> bool {
 	if a == b {
 		return true;
 	}
+	/* an unresolved type (-1, e.g. an unbound type variable) equals nothing */
+	if a < 0 || b < 0 {
+		return false;
+	}
 	let x = c.types[a];
 	let y = c.types[b];
 	if x.kind != y.kind || x.nullable != y.nullable {
