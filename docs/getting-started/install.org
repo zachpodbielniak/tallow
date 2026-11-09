@@ -21,6 +21,7 @@ Tallow needs only GCC, GNU make and GLib to build and to compile programs. Optio
 | libtallow's in-process backend | =libgccjit-devel= (else it uses a =gcc= subprocess) |
 | =inline lua= | =lua-devel lua-lgi= or =luajit-devel= |
 | GTK examples | =gtk4-devel= |
+| reserved for the planned bytecode VM (backlog; nothing uses it yet) | =libffi-devel= |
 | opt-in tooling | =lcov american-fuzzy-lop valgrind= |
 
 On Immutablue / Hyacinth Macaw, add these to the image build rather than layering them by hand.

@@ -186,6 +186,7 @@ diag_codes() = [
 	"E0417 ? or ok/err on a call that cannot fail",
 	"E0418 duplicate field",
 	"E0419 unit value used as a value",
+	"E0420 invalid GType name",
 	"E0501 non-exhaustive match",
 	"E0502 unreachable match arm",
 	"E0503 pattern does not match the scrutinee type",

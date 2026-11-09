@@ -2499,6 +2499,10 @@ fn resolve_gtypes(c: Compiler, m: i64) {
 		if !(it.k is IStruct) {
 			continue;
 		}
+		/* the GType is registered under the struct's name; GLib needs 3+ characters */
+		if it.gtype.len() > 0 && it.name.len() < 3 {
+			c.d.error(it.loc, "E0420", "`${it.name}` is too short to name a GType (GLib needs at least 3 characters)");
+		}
 		if it.gtype == "boxed" && it.gtype_parent.len() > 0 {
 			c.d.error(it.loc, "E0209", "a @gtype(boxed) struct has no parent type");
 		}
@@ -2545,6 +2549,12 @@ fn try_signal_emit(c: Compiler, e: Expr, recv: Expr, member: str, args: [Expr]) 
 	}
 	if in_pure(c) {
 		pure_error(c, e.loc, "emit a signal");
+	}
+	/* g_signal_emit returns nothing; a result would need a GValue accumulator */
+	if c.types[sit.ret_ty].kind != KUnit {
+		c.d.error(e.loc, "E0209", "emitting `${member}`, a signal with a result, is not implemented in this tallow yet; handlers can still be connected");
+		set(c, e, TY_ERROR, MValue);
+		return true;
 	}
 	e.builtin = BSignalEmit;
 	e.item = sid;

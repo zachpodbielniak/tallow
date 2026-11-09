@@ -13,7 +13,7 @@
 - Source files are UTF-8 with the extension =.tlw=. A leading =#!= line is ignored, so scripts can be executable.
 - Comments are =/* ... */= only (not nested). =//= is an error (E0101).
 - Identifiers: =[A-Za-z_][A-Za-z0-9_]*=. Types and variants start upper-case; functions and bindings lower-case. =_= alone is the wildcard.
-- Keywords: =module import as extern fn type struct let var return if else match while for in break continue true false none some own borrow move inline is pure async await iface impl=. The words =ok=, =err=, =free=, =prefix=, =where=, =test=, =weak= are contextual and stay usable as names.
+- Keywords: =module import as extern fn type struct let var return if else match while for in break continue true false none some own borrow move inline is pure async await iface impl=. The words =ok=, =err=, =free=, =prefix=, =where=, =otherwise=, =test=, =weak=, =uses=, =block= and =glob= are contextual and stay usable as names.
 - Integers: =42=, =1_000=, =0xff=, =0b1010=, =0o17=. Floats: =3.5=, =1e9=, =2.5e-3=. Characters: ='a'=, ='\n'= (a =u8=).
 - Strings: ="..."= with escapes =\n \t \r \0 \\ \" \' \$ \{ \} \xHH= and =${expr}= / =${expr:spec}= interpolation. Heredocs ="""..."""= (0.8.0).
 
@@ -21,7 +21,14 @@
 :PROPERTIES:
 :CUSTOM_ID: items
 :END:
-A module is an optional =module a.b;= line, imports, then items: functions (=fn= or =::= signature + definition), =struct=, =type= (sum), =extern fn=, =extern type=, =extern include=, and top-level =let= constants.
+A module is an optional =module a.b;= line, imports (=import a.b;=, =import Gio from gir;=), an optional =uses lua;=, then items:
+
+- functions: =fn f(..) { }=, or a =::= signature followed by a block, an ~= expr~ body or pattern clauses with guards and =where= (0.5); generic with type variables (=fn first<T>(xs: [T]) -> T=, =f :: [a] -> a=) and constraints (=Show a => ..=); prefixed with =pure= (0.5) or =async= (0.7);
+- =struct= and =type= (sum types, with or without payloads); =@gtype=, =@gtype(final | derivable | boxed)= on a struct, =@prop= on its fields and =@signal name(..);= members (0.6);
+- =iface Name { fn m(self) -> T; }= and =impl Name for Type { .. }= (0.6); =@specialize= / =@specialize(T)= on a constrained function;
+- =extern fn= (optionally =pure=), =extern type=, =extern include=;
+- top-level =let= constants;
+- =test "name" { .. }= blocks (0.8), run by =tallow test=.
 
 #+begin_src tallow :tangle check
 module demo.syntax;
@@ -48,7 +55,7 @@ apply(op, p) = match op {
 :PROPERTIES:
 :CUSTOM_ID: statements
 :END:
-=let= / =var= bindings (always initialized), assignment (=x = e=, =x += e=, =a.f = e=, =xs[i] = e=), expression statements, =if= / =else if= / =else=, =while=, =for x in xs=, =for i, x in xs=, =for k, v in m=, =for i in a..b=, =break=, =continue=, =return=, and nested ={ }= blocks. Conditions take no parentheses; bodies always take braces.
+=let= / =var= bindings (always initialized; =let (a, b) = pair;= destructures a tuple), assignment (=x = e=, =x += e=, =a.f = e=, =xs[i] = e=), expression statements, =if= / =else if= / =else=, =while=, =for x in xs=, =for i, x in xs=, =for k, v in m=, =for i in a..b=, =break=, =continue=, =return=, and nested ={ }= blocks. Conditions take no parentheses; bodies always take braces.
 
 * Expressions and precedence
 :PROPERTIES:
@@ -59,17 +66,20 @@ From loosest to tightest:
 | Level | Operators |
 |-------+-----------|
 | 1 | =??= (right-associative) |
-| 2 | =\vert\vert= |
-| 3 | =&&= |
-| 4 | ~== != < <= > >=~ (non-associative) |
-| 5 | =\vert= |
-| 6 | =^= |
-| 7 | =&= |
-| 8 | =<< >>= |
-| 9 | =+ -= |
-| 10 | =* / %= |
-| 11 | prefix =- ! ~=, =some e=, then =e as T=, =e is Variant= |
-| 12 | postfix =f(x)=, =e.name=, =e.m(x)=, =e[i]=, =e[i..j]=, =e?= |
+| 2 | =\vert>= pipeline (left-associative): =x \vert> f(a)= is =f(x, a)= (0.5) |
+| 3 | =\vert\vert= |
+| 4 | =&&= |
+| 5 | ~== != < <= > >=~ (non-associative) |
+| 6 | =\vert= |
+| 7 | =^= |
+| 8 | =&= |
+| 9 | =<< >>= |
+| 10 | =+ -= |
+| 11 | =* / %= |
+| 12 | prefix =- ! ~=, =some e=, =await e= (0.7), then =e as T=, =e is Variant= |
+| 13 | postfix =f(x)=, =e.name=, =e.m(x)=, =e[i]=, =e[i..j]=, =e?= |
+
+So =1 + 2 \vert> double= is =double(3)=, and =a ?? b \vert> f= is =a ?? f(b)=. A lambda =\x -> e= / =\[captures](x) { .. }= (0.5) is a primary expression whose =->= body extends as far right as possible; parenthesise it inside a larger expression.
 
 There is no ternary operator; use =match= (it is an expression).
 

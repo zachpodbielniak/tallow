@@ -17,7 +17,16 @@ Tallow — *Tallow Ain't Like Lame Obsolete Wrappers* — is a procedural langua
 3. [[file:tour.org][A guided tour]] — thirty minutes over bindings, structs, sum types and =match=, errors, collections, strings and modules, each beside the C it lowers to.
 4. [[file:from-c.org][Tallow for C programmers]] — what you stop writing.
 5. [[file:scripting.org][Scripting]] — =tallow run= and shebang scripts (0.8.0).
-6. [[file:first-gtk-app.org][Your first GTK app]] — closures, signals and GIR imports (0.5.0 / 0.6.0).
+6. [[file:first-gtk-app.org][Your first GTK app]] — closures, signals and GIR imports (0.5.0).
 7. [[file:embedding.org][Embedding Tallow]] — load and call Tallow code from your own C program with libtallow (0.12.0).
 
 There is one compiler, =tallow=, written in Tallow; it builds from its own checked-in C, so all you need is =gcc= and GLib.
+
+* Tools you will want early
+:PROPERTIES:
+:CUSTOM_ID: tools
+:END:
+- =tallow explain FILE= (or =-l LINE=) shows each item beside the C it becomes — the fastest way to learn the lowering ([[file:../compiler/explain.org][explain]]).
+- =tallow fmt -w FILES= re-indents source with tabs and collapses runs of blank lines; it never changes tokens ([[file:../compiler/fmt.org][fmt]]).
+- =tallow lsp= (also =tallow-lsp=) is a language server: diagnostics as you type, hover with the type and C prototype, go to definition, formatting. Point your editor's LSP client at it for =.tlw= files ([[file:../compiler/lsp.org][lsp]]).
+- =tallow render FILE -o lib.c -H lib.h --gir Ns-1.0.gir= turns a module into a C library with a header and a GIR ([[file:../language/gobject.org::#gir-export][exporting]]).

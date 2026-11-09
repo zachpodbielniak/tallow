@@ -183,4 +183,5 @@ A file starting =module a.b;= lives at =a/b.tlw= on the search path (=-I=). =imp
 :CUSTOM_ID: next
 :END:
 - [[file:../language/index.org][The language reference]] covers each construct in depth.
+- This tour stops at the core of 0.1. Beyond it: [[file:../language/ownership.org][ownership]] (=move=, use after move), [[file:../language/functions.org][clauses, guards, =\vert>=, generics and =pure fn=]], [[file:../language/closures.org][lambdas and captures]], [[file:../language/interfaces.org][interfaces]], [[file:../language/gobject.org][GIR and =@gtype=]], [[file:../language/async.org][=async= / =await=]], [[file:../language/bash.org][commands and globs]] and [[file:scripting.org][scripts]], [[file:../language/testing.org][=test= blocks]], [[file:../language/inline-blocks.org][inline Lua and bash]].
 - [[file:../reference/lowering.org][The lowering table]] lists the C every construct becomes.

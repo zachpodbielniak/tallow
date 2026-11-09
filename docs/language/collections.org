@@ -32,11 +32,14 @@ fn main() {
 | =push(x)= | moves =x= in when the array owns its elements |
 | =pop()= | removes and returns the last element (owned) |
 | =last()= | borrows the last element |
-| =insert(i, x)=, =remove(i)=, =clear()= | |
+| =insert(i, x)= | arrays of pointers (=[str]=, structs, objects) only; E0405 on scalar arrays |
+| =remove(i)=, =clear()= | remove and free; they return nothing |
 | =sort()=, =join(sep)= | =[str]= only |
 | =xs[i]=, =xs[i] = v= | bounds-checked; replacing frees the old element |
 
 =[]= needs a known type: annotate the binding or pass it where one is expected (E0406).
+
+For =map=, =filter=, =fold=, =each=, =any=, =all=, =find=, =take=, =drop=, =reverse=, =range= and =sum= over arrays, import =tallow.list= (0.5; see [[file:../reference/stdlib.org][the standard library]]).
 
 * Maps
 :PROPERTIES:

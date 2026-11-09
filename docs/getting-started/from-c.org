@@ -43,5 +43,9 @@
 | =[str]= | =GPtrArray *= with =g_free= |
 | =[i64]= | =GArray *= of =gint64= |
 | ={str: i64}= | =GHashTable *= (=g_str_hash=, boxed values) |
+| =btn.clicked.connect(\[weak label](b) { .. })= (0.5) | an env struct, a =GWeakRef=, a trampoline, =g_signal_connect_data= and its destroy notify |
+| =@gtype struct Counter { @prop count: i64, @signal changed(n: i64); }= (0.6) | the =G_DECLARE_FINAL_TYPE= / =G_DEFINE_TYPE= block, =class_init= with =GParamSpec=s and =g_signal_new=, getters, setters and =notify= |
+| =async fn= / =await f.load_contents_async(..)= (0.7) | the =_async= / =_finish= pair, a =GAsyncReadyCallback=, and the state you carry between them (a libdex fiber instead) |
+| =$(git rev-parse HEAD)?= (0.8) | =GSubprocess=, pipes, reading stdout, checking the exit status |
 
 The full list is [[file:../reference/lowering.org][the lowering table]].

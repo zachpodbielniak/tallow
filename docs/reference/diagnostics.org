@@ -164,6 +164,9 @@ A field declared or given twice.
 ** E0419 unit value used as a value
 A call to a function that returns nothing used as a value.
 
+** E0420 invalid GType name
+A =@gtype= struct registers a GType under its own name, and GLib refuses names shorter than three characters (=struct Q= fails at run time with "type name 'Q' is too short"). Rename the struct.
+
 ** E0501 non-exhaustive match
 Some values have no arm; the message lists them (variants, `true`/`false`, `some`/`none`, `ok`/`err`, or `_`).
 

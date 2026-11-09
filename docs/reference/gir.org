@@ -86,7 +86,7 @@ g-ir-compiler Shapes-1.0.gir -o Shapes-1.0.typelib
 | =struct Shape { .. }= | =<record>= with =<field>=s |
 | =fn make(..) -> own Shape= | =<function>= with =<return-value transfer-ownership="full">= |
 | =fn describe(s: Shape) -> own str= | =<parameter>= with =transfer-ownership="none"= |
-| =-> i64 ! GError= | =throws="1"= |
+| =-> i64 ! GError= | =throws="1"=, a =gboolean= result and an =out= parameter for the value (Tallow's C convention) |
 | =?T= | =nullable="1"= |
 
-The test suite renders [[file:../../tests/corpus/gir/lib_shapes.tlw][lib_shapes.tlw]] with both flags, validates the =.gir= with =g-ir-compiler=, and compiles and runs a hand-written C consumer against the header. Sum types with payloads and maps are emitted as opaque records. Functions with tuple or function-typed (=fn(...)=) parameters or results are left out of the GIR (a struct passed by value and a =TlwClosure= are not introspectable callbacks); they stay in the header.
+The test suite renders [[file:../../tests/corpus/gir/lib_shapes.tlw][lib_shapes.tlw]] with both flags, validates the =.gir= with =g-ir-compiler=, and compiles and runs a hand-written C consumer against the header. Sum types with payloads and maps are emitted as opaque records. Functions with tuple or function-typed (=fn(...)=) parameters or results are left out of the GIR (a struct passed by value and a =TlwClosure= are not introspectable callbacks); they stay in the header. A =@gtype= class is emitted as an opaque =<record>= for now (no =<class>= with properties, signals or methods yet).

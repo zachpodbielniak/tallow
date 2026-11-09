@@ -7,7 +7,7 @@
 #+version: 0.6.0
 
 #+begin_quote
-GIR imports work since 0.3.0, connecting to signals since 0.5.0 (see [[file:closures.org#signals][signals]]) and =@gtype= types since 0.6.0 (=tallow= only).
+GIR imports work since 0.3.0, connecting to signals since 0.5.0 (see [[file:closures.org#signals][signals]]) and =@gtype= types since 0.6.0. Writing a header and GIR for a Tallow library works since 0.3.0 ([[#gir-export][below]]).
 #+end_quote
 
 * GIR imports
@@ -41,6 +41,24 @@ fn main() {
 - =tallow build= links the repository's pkg-config packages.
 
 The complete mapping and what is not imported yet are in the [[file:../reference/gir.org][GIR reference]].
+
+* Exporting a library: =-H= and =--gir=
+:PROPERTIES:
+:CUSTOM_ID: gir-export
+:END:
+The other direction: a Tallow module can be a C library other code (C, or any GObject Introspection language) links against.
+
+#+begin_src sh
+tallow render shapes.tlw -o shapes.c -H shapes.h --gir Shapes-1.0.gir
+g-ir-compiler Shapes-1.0.gir -o Shapes-1.0.typelib
+#+end_src
+
+- =-H FILE= writes a header declaring every type and function of the root module, with GTK-Doc comments carrying =(transfer full)=, =(transfer none)= and =(nullable)= from the signatures' =own= / =borrow= / =?T=.
+- =--gir Ns-Ver.gir= writes the GIR of the same signatures; the namespace and version come from the file name, the C prefix from the module's =prefix= (=module shapes prefix "shapes";=).
+- Structs become records, sum types without payloads enumerations, functions =<function>=s with their transfer annotations; a scalar =! GError= function is a =gboolean= result plus an =out= parameter, as in its C.
+- Left out of the GIR (they stay in the header): functions with tuple or =fn(...)= parameters or results. A =@gtype= class is described as an opaque record — its properties, signals and methods are not yet emitted as a GIR =<class>=; C callers use the header, and GI languages reach it through =GObject= APIs.
+
+The full mapping is in [[file:../reference/gir.org::#writing][the GIR reference]]; =tests/corpus/gir/lib_shapes.tlw= is built this way and used from C.
 
 * @gtype types
 :PROPERTIES:

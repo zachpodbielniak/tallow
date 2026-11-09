@@ -10,7 +10,7 @@
 Since 0.5.0 the counter below builds and runs as written (=tallow build counter.tlw -o counter && ./counter=); it uses GIR imports, a lambda with captures and signals. The simpler window first shows what works with plain GIR calls.
 #+end_quote
 
-* A window today (0.3.0)
+* A window with plain GIR calls
 :PROPERTIES:
 :CUSTOM_ID: today
 :END:
@@ -92,4 +92,4 @@ fn main(args: [str]) -> int {
 - =label.upgrade()= is =g_weak_ref_get=, typed =?Gtk.Label=, so the dead case must be handled.
 - Floating widgets (GIR =transfer floating=) are sunk by their parents; no unref is generated.
 
-The full generated C is in [[file:../language/closures.org][closures]].
+How each piece lowers is in [[file:../language/closures.org][closures]]; =tallow explain counter.tlw= prints the full generated C beside each item.

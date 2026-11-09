@@ -69,6 +69,8 @@ tlw_user_main(
 :CUSTOM_ID: build
 :END:
 #+begin_src sh
+# after `make install` (see install.org), so pkg-config finds tallow-rt-1.0;
+# or let tallow do it: tallow build hello.tlw -o hello
 gcc -std=gnu89 hello.c $(pkg-config --cflags --libs tallow-rt-1.0) -o hello
 ./hello            # hello, world
 ./hello tallow     # hello, tallow
