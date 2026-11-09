@@ -182,8 +182,10 @@ TEST_ENV := TLW_TALLOW=$(CURDIR)/$(TALLOW) TLW_LUA_PKG='$(LUA_PKG)' \
             LSAN_OPTIONS=suppressions=$(CURDIR)/tests/lsan.supp:print_suppressions=0
 
 # with GObject Introspection available, the suite also builds the GIRs
-# (test-libtallow embeds the compiler from Tallow through Tallow-1.0.gir)
-ifeq ($(HAVE_GIR),1)
+# (test-libtallow embeds the compiler from Tallow through Tallow-1.0.gir);
+# not under SANITIZE=1, where g-ir-scanner cannot run the ASan-built
+# libraries to introspect them (the test then skips)
+ifeq ($(HAVE_GIR)$(SANITIZE),10)
 TESTS_GIR := gir
 endif
 

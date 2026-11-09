@@ -18260,6 +18260,11 @@ tc_chk_check_dict_method(
 	gint64 idx = 0;
 	x = ((TcTyType *)g_ptr_array_index((c)->types, tlw_index((obj)->ty, (c)->types->len)));
 	idx = (-1);
+	if (((x)->item < 0)) {
+		tc_chk_set(c, e, tc_ty_TY_ERROR, TC_AST_MODE_M_VALUE);
+		tc_chk_check_all(c, args);
+		return;
+	}
 	{
 		TcAstItemK *tlw_v0 = NULL;
 		GPtrArray *methods = NULL;
@@ -18355,7 +18360,7 @@ tc_chk_check_dict_method(
  * @c: (transfer none): a `Compiler`
  * @recv_: (transfer none): a `Expr`
  *
- * Defined at compiler/tallowc/check.tlw:2452.
+ * Defined at compiler/tallowc/check.tlw:2458.
  *
  * Returns: a `bool`
  */
@@ -18383,7 +18388,7 @@ tc_chk_signal_receiver_ok(
  * @t: a `i64`
  * @member: (transfer none): a `str`
  *
- * Defined at compiler/tallowc/check.tlw:2460.
+ * Defined at compiler/tallowc/check.tlw:2466.
  *
  * Returns: a `i64`
  */
@@ -18430,7 +18435,7 @@ tc_chk_find_signal(
  * @it: (transfer none): a `Item`
  * @f: (transfer none): a `Field`
  *
- * Defined at compiler/tallowc/check.tlw:2476.
+ * Defined at compiler/tallowc/check.tlw:2482.
  */
 void
 tc_chk_check_gtype_field(
@@ -18472,7 +18477,7 @@ tc_chk_check_gtype_field(
  * @c: (transfer none): a `Compiler`
  * @m: a `i64`
  *
- * Defined at compiler/tallowc/check.tlw:2490.
+ * Defined at compiler/tallowc/check.tlw:2496.
  */
 void
 tc_chk_resolve_gtypes(
@@ -18524,7 +18529,7 @@ tc_chk_resolve_gtypes(
  * @member: (transfer none): a `str`
  * @args: (transfer none): a `[Expr]`
  *
- * Defined at compiler/tallowc/check.tlw:2519.
+ * Defined at compiler/tallowc/check.tlw:2525.
  *
  * Returns: a `bool`
  */
@@ -18587,7 +18592,7 @@ tc_chk_try_signal_emit(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at compiler/tallowc/check.tlw:2550.
+ * Defined at compiler/tallowc/check.tlw:2556.
  *
  * Returns: a `bool`
  */
@@ -18631,7 +18636,7 @@ tc_chk_is_application(
  * @member: (transfer none): a `str`
  * @args: (transfer none): a `[Expr]`
  *
- * Defined at compiler/tallowc/check.tlw:2576.
+ * Defined at compiler/tallowc/check.tlw:2582.
  *
  * Returns: a `bool`
  */
@@ -18727,7 +18732,7 @@ tc_chk_try_signal_connect(
  * @ret: a `i64`
  * @ret_own: a `bool`
  *
- * Defined at compiler/tallowc/check.tlw:2611.
+ * Defined at compiler/tallowc/check.tlw:2617.
  *
  * Returns: a `i64`
  */
@@ -18784,7 +18789,7 @@ tc_chk_fn_type(
  * @callee: (transfer none): a `Expr`
  * @args: (transfer none): a `[Expr]`
  *
- * Defined at compiler/tallowc/check.tlw:2623.
+ * Defined at compiler/tallowc/check.tlw:2629.
  */
 void
 tc_chk_check_closure_call(
@@ -18866,7 +18871,7 @@ tc_chk_check_closure_call(
  * tc_chk_names_copy:
  * @m: (transfer none): a `{str: bool}`
  *
- * Defined at compiler/tallowc/check.tlw:2667.
+ * Defined at compiler/tallowc/check.tlw:2673.
  *
  * Returns: (transfer full): a `{str: bool}`
  */
@@ -18901,7 +18906,7 @@ tc_chk_names_copy(
  * @c: (transfer none): a `Compiler`
  * @cap: (transfer none): a `Cap`
  *
- * Defined at compiler/tallowc/check.tlw:2680.
+ * Defined at compiler/tallowc/check.tlw:2686.
  */
 void
 tc_chk_check_capture(
@@ -18967,7 +18972,7 @@ tc_chk_check_capture(
  * @holes: (transfer none): a `[i64]`
  * @expect: a `i64`
  *
- * Defined at compiler/tallowc/check.tlw:2723.
+ * Defined at compiler/tallowc/check.tlw:2729.
  */
 void
 tc_chk_check_lambda(
@@ -19159,7 +19164,7 @@ tc_chk_check_lambda(
  * @id: a `i64`
  * @caps: (transfer none): a `[Cap]`
  *
- * Defined at compiler/tallowc/check.tlw:2823.
+ * Defined at compiler/tallowc/check.tlw:2829.
  */
 void
 tc_chk_check_lambda_body(
@@ -19319,7 +19324,7 @@ tc_chk_check_lambda_body(
  * @a: a `Mode`
  * @b: a `Mode`
  *
- * Defined at compiler/tallowc/check.tlw:2882.
+ * Defined at compiler/tallowc/check.tlw:2888.
  *
  * Returns: a `Mode`
  */
@@ -19350,7 +19355,7 @@ tc_chk_merge_mode(
  * @name: (transfer none): a `str`
  * @expect: a `i64`
  *
- * Defined at compiler/tallowc/check.tlw:2898.
+ * Defined at compiler/tallowc/check.tlw:2904.
  */
 void
 tc_chk_check_ident(
@@ -19521,7 +19526,7 @@ tc_chk_check_ident(
  * @name: (transfer none): a `str`
  * @expect: a `i64`
  *
- * Defined at compiler/tallowc/check.tlw:2977.
+ * Defined at compiler/tallowc/check.tlw:2983.
  */
 void
 tc_chk_check_field(
@@ -19703,7 +19708,7 @@ tc_chk_check_field(
  * tc_chk_is_numeric_literal:
  * @e: (transfer none): a `Expr`
  *
- * Defined at compiler/tallowc/check.tlw:3088.
+ * Defined at compiler/tallowc/check.tlw:3094.
  *
  * Returns: a `bool`
  */
@@ -19718,7 +19723,7 @@ tc_chk_is_numeric_literal(
  * tc_chk_is_cmp:
  * @op: a `Op`
  *
- * Defined at compiler/tallowc/check.tlw:3092.
+ * Defined at compiler/tallowc/check.tlw:3098.
  *
  * Returns: a `bool`
  */
@@ -19738,7 +19743,7 @@ tc_chk_is_cmp(
  * @r: (transfer none): a `Expr`
  * @expect: a `i64`
  *
- * Defined at compiler/tallowc/check.tlw:3096.
+ * Defined at compiler/tallowc/check.tlw:3102.
  */
 void
 tc_chk_check_binary(
@@ -19852,7 +19857,7 @@ tc_chk_check_binary(
  * @uns: a `bool`
  * @expect: a `i64`
  *
- * Defined at compiler/tallowc/check.tlw:3174.
+ * Defined at compiler/tallowc/check.tlw:3180.
  */
 void
 tc_chk_check_int(
@@ -19896,7 +19901,7 @@ tc_chk_check_int(
  * @elems: (transfer none): a `[Expr]`
  * @expect: a `i64`
  *
- * Defined at compiler/tallowc/check.tlw:3201.
+ * Defined at compiler/tallowc/check.tlw:3207.
  */
 void
 tc_chk_check_tuple_value(
@@ -19990,7 +19995,7 @@ tc_chk_check_tuple_value(
  * @mutable: a `bool`
  * @init: (transfer none): a `Expr`
  *
- * Defined at compiler/tallowc/check.tlw:3236.
+ * Defined at compiler/tallowc/check.tlw:3242.
  */
 void
 tc_chk_check_let_tuple(
@@ -20063,7 +20068,7 @@ tc_chk_check_let_tuple(
  * tc_chk_opens_arg_frame:
  * @e: (transfer none): a `Expr`
  *
- * Defined at compiler/tallowc/check.tlw:3267.
+ * Defined at compiler/tallowc/check.tlw:3273.
  *
  * Returns: a `bool`
  */
@@ -20078,7 +20083,7 @@ tc_chk_opens_arg_frame(
  * tc_chk_close_arg_frame:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at compiler/tallowc/check.tlw:3276.
+ * Defined at compiler/tallowc/check.tlw:3282.
  */
 void
 tc_chk_close_arg_frame(
@@ -20158,7 +20163,7 @@ tc_chk_close_arg_frame(
  * @expect: a `i64`
  * @want_value: a `bool`
  *
- * Defined at compiler/tallowc/check.tlw:3295.
+ * Defined at compiler/tallowc/check.tlw:3301.
  */
 void
 tc_chk_check_expr(
@@ -20184,7 +20189,7 @@ tc_chk_check_expr(
  * @expect: a `i64`
  * @want_value: a `bool`
  *
- * Defined at compiler/tallowc/check.tlw:3306.
+ * Defined at compiler/tallowc/check.tlw:3312.
  */
 void
 tc_chk_check_expr_k(
@@ -20853,7 +20858,7 @@ tc_chk_check_expr_k(
  * @rhs: (transfer none): a `Expr`
  * @expect: a `i64`
  *
- * Defined at compiler/tallowc/check.tlw:3653.
+ * Defined at compiler/tallowc/check.tlw:3659.
  */
 void
 tc_chk_check_coalesce(
@@ -20924,7 +20929,7 @@ tc_chk_check_coalesce(
  * tc_chk_pat_irrefutable:
  * @p: (transfer none): a `Pattern`
  *
- * Defined at compiler/tallowc/check.tlw:3699.
+ * Defined at compiler/tallowc/check.tlw:3705.
  *
  * Returns: a `bool`
  */
@@ -20959,7 +20964,7 @@ tc_chk_pat_irrefutable(
  * tc_chk_variant_pat_total:
  * @fields: (transfer none): a `[FieldPat]`
  *
- * Defined at compiler/tallowc/check.tlw:3714.
+ * Defined at compiler/tallowc/check.tlw:3720.
  *
  * Returns: a `bool`
  */
@@ -20996,7 +21001,7 @@ tc_chk_variant_pat_total(
  * @ty: a `i64`
  * @ownp: a `bool`
  *
- * Defined at compiler/tallowc/check.tlw:3728.
+ * Defined at compiler/tallowc/check.tlw:3734.
  */
 void
 tc_chk_bind_pattern(
@@ -21020,7 +21025,7 @@ tc_chk_bind_pattern(
  * @p: (transfer none): a `Pattern`
  * @ty: a `i64`
  *
- * Defined at compiler/tallowc/check.tlw:3733.
+ * Defined at compiler/tallowc/check.tlw:3739.
  */
 void
 tc_chk_check_pattern(
@@ -21206,7 +21211,7 @@ tc_chk_check_pattern(
  * tc_chk_is_result_match:
  * @arms: (transfer none): a `[Arm]`
  *
- * Defined at compiler/tallowc/check.tlw:3827.
+ * Defined at compiler/tallowc/check.tlw:3833.
  *
  * Returns: a `bool`
  */
@@ -21232,7 +21237,7 @@ tc_chk_is_result_match(
  * @c: (transfer none): a `Compiler`
  * @scrut: (transfer none): a `Expr`
  *
- * Defined at compiler/tallowc/check.tlw:3837.
+ * Defined at compiler/tallowc/check.tlw:3843.
  *
  * Returns: (transfer full): a `[i64]`
  */
@@ -21289,7 +21294,7 @@ tc_chk_scrut_tys(
  * @p: (transfer none): a `Pattern`
  * @tys: (transfer none): a `[i64]`
  *
- * Defined at compiler/tallowc/check.tlw:3857.
+ * Defined at compiler/tallowc/check.tlw:3863.
  */
 void
 tc_chk_check_tuple_pattern(
@@ -21339,7 +21344,7 @@ tc_chk_check_tuple_pattern(
  * @c: (transfer none): a `Compiler`
  * @ty: a `i64`
  *
- * Defined at compiler/tallowc/check.tlw:3875.
+ * Defined at compiler/tallowc/check.tlw:3881.
  *
  * Returns: a `i64`
  */
@@ -21365,7 +21370,7 @@ tc_chk_shape_count(
  * @p: (transfer none): a `Pattern`
  * @ty: a `i64`
  *
- * Defined at compiler/tallowc/check.tlw:3887.
+ * Defined at compiler/tallowc/check.tlw:3893.
  *
  * Returns: a `i64`
  */
@@ -21425,7 +21430,7 @@ tc_chk_shape_slot(
  * @ty: a `i64`
  * @i: a `i64`
  *
- * Defined at compiler/tallowc/check.tlw:3923.
+ * Defined at compiler/tallowc/check.tlw:3929.
  *
  * Returns: (transfer full): a `str`
  */
@@ -21471,7 +21476,7 @@ tc_chk_shape_name(
  * @p: (transfer none): a `Pattern`
  * @col: a `i64`
  *
- * Defined at compiler/tallowc/check.tlw:3934.
+ * Defined at compiler/tallowc/check.tlw:3940.
  *
  * Returns: (transfer none): a `Pattern`
  */
@@ -21503,7 +21508,7 @@ tc_chk_col_pat(
  * @tys: (transfer none): a `[i64]`
  * @wit: (transfer none): a `[str]`
  *
- * Defined at compiler/tallowc/check.tlw:3956.
+ * Defined at compiler/tallowc/check.tlw:3962.
  *
  * Returns: a `bool`
  */
@@ -21655,7 +21660,7 @@ tc_chk_tuple_useful(
  * @arms: (transfer none): a `[Arm]`
  * @tys: (transfer none): a `[i64]`
  *
- * Defined at compiler/tallowc/check.tlw:4032.
+ * Defined at compiler/tallowc/check.tlw:4038.
  */
 void
 tc_chk_check_exhaustive_tuple(
@@ -21744,7 +21749,7 @@ tc_chk_check_exhaustive_tuple(
  * @ty: a `i64`
  * @result: a `bool`
  *
- * Defined at compiler/tallowc/check.tlw:4074.
+ * Defined at compiler/tallowc/check.tlw:4080.
  */
 void
 tc_chk_check_exhaustive(
@@ -21958,7 +21963,7 @@ tc_chk_check_exhaustive(
  * tc_chk_expr_has_pre:
  * @e: (transfer none): a `Expr`
  *
- * Defined at compiler/tallowc/check.tlw:4192.
+ * Defined at compiler/tallowc/check.tlw:4198.
  *
  * Returns: a `bool`
  */
@@ -22071,7 +22076,7 @@ tc_chk_expr_has_pre(
  * tc_chk_opt_has_pre:
  * @e: (transfer none) (nullable): a `?Expr`
  *
- * Defined at compiler/tallowc/check.tlw:4216.
+ * Defined at compiler/tallowc/check.tlw:4222.
  *
  * Returns: a `bool`
  */
@@ -22097,7 +22102,7 @@ tc_chk_opt_has_pre(
  * tc_chk_any_has_pre:
  * @es: (transfer none): a `[Expr]`
  *
- * Defined at compiler/tallowc/check.tlw:4223.
+ * Defined at compiler/tallowc/check.tlw:4229.
  *
  * Returns: a `bool`
  */
@@ -22122,7 +22127,7 @@ tc_chk_any_has_pre(
  * tc_chk_parts_have_pre:
  * @parts: (transfer none): a `[StrPart]`
  *
- * Defined at compiler/tallowc/check.tlw:4232.
+ * Defined at compiler/tallowc/check.tlw:4238.
  *
  * Returns: a `bool`
  */
@@ -22147,7 +22152,7 @@ tc_chk_parts_have_pre(
  * tc_chk_inits_have_pre:
  * @fields: (transfer none): a `[FieldInit]`
  *
- * Defined at compiler/tallowc/check.tlw:4241.
+ * Defined at compiler/tallowc/check.tlw:4247.
  *
  * Returns: a `bool`
  */
@@ -22177,7 +22182,7 @@ tc_chk_inits_have_pre(
  * @expect: a `i64`
  * @want_value: a `bool`
  *
- * Defined at compiler/tallowc/check.tlw:4250.
+ * Defined at compiler/tallowc/check.tlw:4256.
  */
 void
 tc_chk_check_match(
@@ -22442,7 +22447,7 @@ tc_chk_check_match(
  * @c: (transfer none): a `Compiler`
  * @e: (transfer none): a `Expr`
  *
- * Defined at compiler/tallowc/check.tlw:4414.
+ * Defined at compiler/tallowc/check.tlw:4420.
  *
  * Returns: a `bool`
  */
@@ -22508,7 +22513,7 @@ tc_chk_expr_diverges(
  * tc_chk_contains_break:
  * @b: (transfer none): a `Block`
  *
- * Defined at compiler/tallowc/check.tlw:4446.
+ * Defined at compiler/tallowc/check.tlw:4452.
  *
  * Returns: a `bool`
  */
@@ -22594,7 +22599,7 @@ tc_chk_contains_break(
  * tc_chk_stmt_contains_break:
  * @s: (transfer none): a `Stmt`
  *
- * Defined at compiler/tallowc/check.tlw:4491.
+ * Defined at compiler/tallowc/check.tlw:4497.
  *
  * Returns: a `bool`
  */
@@ -22627,7 +22632,7 @@ tc_chk_stmt_contains_break(
  * tc_chk_opt_stmt_contains_break:
  * @s: (transfer none) (nullable): a `?Stmt`
  *
- * Defined at compiler/tallowc/check.tlw:4499.
+ * Defined at compiler/tallowc/check.tlw:4505.
  *
  * Returns: a `bool`
  */
@@ -22654,7 +22659,7 @@ tc_chk_opt_stmt_contains_break(
  * @c: (transfer none): a `Compiler`
  * @s: (transfer none): a `Stmt`
  *
- * Defined at compiler/tallowc/check.tlw:4506.
+ * Defined at compiler/tallowc/check.tlw:4512.
  *
  * Returns: a `bool`
  */
@@ -22728,7 +22733,7 @@ tc_chk_stmt_diverges_c(
  * @c: (transfer none): a `Compiler`
  * @b: (transfer none): a `Block`
  *
- * Defined at compiler/tallowc/check.tlw:4525.
+ * Defined at compiler/tallowc/check.tlw:4531.
  *
  * Returns: a `bool`
  */
@@ -22755,7 +22760,7 @@ tc_chk_block_diverges_c(
  * @c: (transfer none): a `Compiler`
  * @b: (transfer none): a `Block`
  *
- * Defined at compiler/tallowc/check.tlw:4536.
+ * Defined at compiler/tallowc/check.tlw:4542.
  */
 void
 tc_chk_check_block(
@@ -22778,7 +22783,7 @@ tc_chk_check_block(
  * @t: a `i64`
  * @name: (transfer none): a `str`
  *
- * Defined at compiler/tallowc/check.tlw:4542.
+ * Defined at compiler/tallowc/check.tlw:4548.
  *
  * Returns: a `i64`
  */
@@ -22803,7 +22808,7 @@ tc_chk_find_struct_field(
  * @compound: a `bool`
  * @op: a `Op`
  *
- * Defined at compiler/tallowc/check.tlw:4549.
+ * Defined at compiler/tallowc/check.tlw:4555.
  */
 void
 tc_chk_check_assign(
@@ -22829,7 +22834,7 @@ tc_chk_check_assign(
  * @compound: a `bool`
  * @op: a `Op`
  *
- * Defined at compiler/tallowc/check.tlw:4556.
+ * Defined at compiler/tallowc/check.tlw:4562.
  */
 void
 tc_chk_check_assign_k(
@@ -23011,7 +23016,7 @@ tc_chk_check_assign_k(
  * @texpr: (transfer none) (nullable): a `?TypeExpr`
  * @init: (transfer none): a `Expr`
  *
- * Defined at compiler/tallowc/check.tlw:4647.
+ * Defined at compiler/tallowc/check.tlw:4653.
  */
 void
 tc_chk_check_let(
@@ -23077,7 +23082,7 @@ tc_chk_check_let(
  * @range: a `bool`
  * @body: (transfer none): a `Block`
  *
- * Defined at compiler/tallowc/check.tlw:4684.
+ * Defined at compiler/tallowc/check.tlw:4690.
  */
 void
 tc_chk_check_for(
@@ -23219,7 +23224,7 @@ tc_chk_check_for(
  * @s: (transfer none): a `Stmt`
  * @value: (transfer none) (nullable): a `?Expr`
  *
- * Defined at compiler/tallowc/check.tlw:4766.
+ * Defined at compiler/tallowc/check.tlw:4772.
  */
 void
 tc_chk_check_return(
@@ -23308,7 +23313,7 @@ tc_chk_check_return(
  * @c: (transfer none): a `Compiler`
  * @s: (transfer none): a `Stmt`
  *
- * Defined at compiler/tallowc/check.tlw:4820.
+ * Defined at compiler/tallowc/check.tlw:4826.
  */
 void
 tc_chk_check_stmt(
@@ -23471,7 +23476,7 @@ tc_chk_check_stmt(
  * @c: (transfer none): a `Compiler`
  * @id: a `i64`
  *
- * Defined at compiler/tallowc/check.tlw:4895.
+ * Defined at compiler/tallowc/check.tlw:4901.
  */
 void
 tc_chk_check_fn(
@@ -23614,7 +23619,7 @@ tc_chk_check_fn(
  * @c: (transfer none): a `Compiler`
  * @id: a `i64`
  *
- * Defined at compiler/tallowc/check.tlw:4943.
+ * Defined at compiler/tallowc/check.tlw:4949.
  */
 void
 tc_chk_check_main(
@@ -23666,7 +23671,7 @@ tc_chk_check_main(
  * @texpr: (transfer none) (nullable): a `?TypeExpr`
  * @value: (transfer none): a `Expr`
  *
- * Defined at compiler/tallowc/check.tlw:4975.
+ * Defined at compiler/tallowc/check.tlw:4981.
  */
 void
 tc_chk_check_const(
@@ -23736,7 +23741,7 @@ tc_chk_check_const(
  * tc_chk_compiler_check:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at compiler/tallowc/check.tlw:5016.
+ * Defined at compiler/tallowc/check.tlw:5022.
  *
  * Returns: a `bool`
  */

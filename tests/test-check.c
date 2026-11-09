@@ -216,6 +216,10 @@ test_control(
 	/* regression: a type-variable return or parameter on main crashed the checker */
 	expect_error("ctl-main-tvar-ret", "fn main() -> nti {\n\treturn 0;\n}\n", "E0801");
 	expect_error("ctl-main-tvar-arg", "fn main(args: a) { }", "E0801");
+	/* regression: a method call through a constraint on an unknown interface crashed */
+	expect_error("iface-unknown-constraint", "struct P { x: i64 }\niface Show {\n\tfn show(self) -> own str;\n}\n"
+		"impl Show for P {\n\tfn show(self) -> own str {\n\t\treturn \"p\".dup();\n\t}\n}\n"
+		"first :: Shw a => [a] -> own str\nfirst(xs) {\n\treturn xs[0].show();\n}\nfn main() { }\n", "E0302");
 	/* regression: a type-variable return on an impl method crashed ty_equal */
 	expect_error("impl-tvar-ret", "struct P { x: i64 }\niface Show {\n\tfn show(self) -> own str;\n}\n"
 		"impl Show for P {\n\tfn show(self) -> foo {\n\t\treturn \"x\";\n\t}\n}\nfn main() { }\n", "E0311");
