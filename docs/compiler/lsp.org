@@ -3,27 +3,31 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs compiler
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-08T21:00:00-0500
-#+version: 0.0.1
+#+updated: 2026-11-09T06:00:00-0500
+#+version: 0.9.0
 
-#+begin_quote
-*Planned for 0.9.0.* Requires =json-glib-devel=.
-#+end_quote
+=tallow lsp= (installed also as =tallow-lsp=) is a language server on stdin/stdout since tallow 0.9. It is written in Tallow (=compiler/tallowc/lsp.tlw=, with the JSON reader =compiler/tallowc/json.tlw=) and needs no library beyond the compiler's.
 
 * Features
 :PROPERTIES:
 :CUSTOM_ID: features
 :END:
-- Diagnostics on open / change (the same codes and messages as the compiler).
-- Hover: the type of the expression or binding under the cursor, and for a function its C prototype.
-- Go to definition for items, locals, fields and variants (across modules).
-- Formatting through =tallow fmt=.
-- Document symbols.
+- *Diagnostics* (=textDocument/publishDiagnostics=) on open and on every change: the compiler's errors in that document, with their codes (=E0301=, ...) and messages. The open text replaces the file on disk for the compile, including when one open document imports another.
+- *Hover* on an item's name (functions, types, constants; in the document or any module it loads): the item's declaration and, when the program compiles, the C it lowers to up to the body (a function's prototype, a type's typedef).
+- *Go to definition* for items, across modules.
+- *Formatting* (=textDocument/formatting=): =tallow fmt= as one whole-document edit (none when already formatted).
+- =shutdown= / =exit=; unknown requests answer =-32601=; malformed JSON =-32700=.
+
+Text sync is full-document. Positions are 0-based lines and byte columns, exact for ASCII text. Hover and definition work on item names; locals and fields are not resolved yet.
 
 * Editors
 :PROPERTIES:
 :CUSTOM_ID: editors
 :END:
-=tallow lsp= speaks JSON-RPC over stdio. In Emacs / cmacs: =(add-to-list 'eglot-server-programs '(tallow-mode . ("tallow" "lsp")))=. Neovim: =vim.lsp.start({ name = "tallow", cmd = { "tallow", "lsp" } })=.
+In Emacs / cmacs with eglot: =(add-to-list 'eglot-server-programs '(tallow-mode . ("tallow" "lsp")))=. Neovim: =vim.lsp.start({ name = "tallow", cmd = { "tallow", "lsp" } })=.
 
-The test suite drives scripted sessions (=tests/corpus/lsp/=) through the server.
+* Tests
+:PROPERTIES:
+:CUSTOM_ID: tests
+:END:
+=/cli/tallow/lsp= in =tests/test-cli.c= drives a scripted session (initialize, open with an error, a fixing change, hover, definition, formatting, an unknown method, shutdown, exit) and checks every reply.

@@ -15,6 +15,7 @@
  *   lowering/NAME.tlw  rendered C equals the golden NAME.COMPILER.c, compiles
  *                      with -Werror, and runs against NAME.out when present
  *   explain/NAME.tlw   `tallow explain NAME.args... NAME.tlw` prints NAME.out
+ *   fmt/NAME.tlw       `tallow fmt NAME.tlw` prints NAME.out
  *   gir/NAME.tlw       uses GIR repositories: renders and compiles (NAME.pkgs
  *                      lists extra pkg-config packages); runs against NAME.out
  *                      when present
@@ -227,6 +228,29 @@ test_case(
 		return;
 	}
 
+	/* fmt: `tallow fmt NAME.tlw` prints NAME.out */
+	if (strcmp(c->kind, "fmt") == 0) {
+		g_autofree gchar *out_path = side(c, "out");
+		const gchar *argv[4];
+
+		if (!c->compiler->render_sub) {
+			g_test_skip("fmt is a tallow subcommand");
+			return;
+		}
+		argv[0] = c->compiler->path;
+		argv[1] = "fmt";
+		argv[2] = rel;
+		argv[3] = NULL;
+		tlw_test_run(argv, c->dir, NULL, 60, &r);
+		if (r.status != 0) {
+			g_test_message("fmt failed:\n%s", r.err);
+			g_test_fail();
+		}
+		tlw_test_golden(out_path, r.out);
+		tlw_run_clear(&r);
+		return;
+	}
+
 	/* errors: must fail with exactly the expected diagnostics */
 	if (strcmp(c->kind, "errors") == 0) {
 		g_autofree gchar *per = NULL;
@@ -391,6 +415,7 @@ main(
 		add_dir(&compilers[i], "lowering", keep);
 		add_dir(&compilers[i], "gir", keep);
 		add_dir(&compilers[i], "explain", keep);
+		add_dir(&compilers[i], "fmt", keep);
 	}
 	rc = g_test_run();
 	return rc;

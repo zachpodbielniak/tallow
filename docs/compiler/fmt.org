@@ -1,30 +1,45 @@
 #+title: tallow fmt
-#+description: The canonical formatter
+#+description: The layout formatter
 #+authors: Zach Podbielniak
 #+categories: tallow docs compiler
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-08T21:00:00-0500
-#+version: 0.0.1
+#+updated: 2026-11-09T05:00:00-0500
+#+version: 0.9.0
 
-#+begin_quote
-*Planned for 0.9.0.*
-#+end_quote
+=tallow fmt= gives Tallow source its canonical layout. It ships with tallow 0.9 and lives in =compiler/tallowc/fmt.tlw=.
 
 * Usage
 :PROPERTIES:
 :CUSTOM_ID: usage
 :END:
 #+begin_src sh
-tallow fmt file.tlw          # print formatted source
-tallow fmt -w src/**/*.tlw   # rewrite in place
-tallow fmt --check src/      # exit 1 if anything would change (CI)
+tallow fmt file.tlw             # print the formatted source
+tallow fmt -w src/*.tlw         # rewrite files that change
+tallow fmt --check src/*.tlw    # list files that are not formatted; exit 1 if any
 #+end_src
 
 * Rules
 :PROPERTIES:
 :CUSTOM_ID: rules
 :END:
-- Tabs for indentation, one statement per line, a space around binary operators and after commas.
-- Comments are kept where they were, attached to the following item or statement.
-- Match arms are aligned on =>= within a match; struct fields on =:=.
-- Idempotent: formatting formatted code changes nothing, and =parse(fmt(x)) == parse(x)=. Both are tested over the whole corpus and =compiler/=.
+The formatter changes only whitespace between tokens; it never reorders, joins or splits code, so a formatted program renders to the same C.
+
+- Indentation is one tab per enclosing level. A line that leaves brackets (={=, =(=, =[=) open opens one level, however many it opened; a line that starts by closing a level is outdented.
+- On a continuation line — the previous code line did not end with ={=, =}= or =;=, or the line starts with =|=, =&=, =.= or =?= — any indentation beyond the level (aligned operands, sum-type variants, clause guards, =where=) is kept as written after the tabs. Elsewhere extra indentation is removed.
+- Trailing whitespace is removed, runs of blank lines become one, blank lines at the start and end of the file go, the file ends with exactly one newline, CRLF becomes LF.
+- Lines that begin inside a string, a heredoc or a block comment are copied unchanged (heredoc text is significant); trailing whitespace after a closing quote or =*/= still goes.
+- A =#!= first line is kept.
+
+Not done (yet): spacing inside a line, breaking long lines, aligning =>= or =:=. Those would need the token stream with comments attached; the conservative rules above are what can be guaranteed not to change a program.
+
+* Guarantees and tests
+:PROPERTIES:
+:CUSTOM_ID: tests
+:END:
+=tests/support/check-fmt.sh= (part of =make tests=) checks, over every =.tlw= in the corpus, =compiler/= and =std/=:
+
+- idempotence: =fmt(fmt(x)) = fmt(x)=;
+- program equivalence: every corpus program that renders renders to the same C (without =#line=) after formatting;
+- =compiler/= and =std/= are formatted (=tallow fmt --check=).
+
+=tests/corpus/fmt/NAME.tlw= with the golden =NAME.out= pins the exact output.

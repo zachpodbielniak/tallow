@@ -1,0 +1,7 @@
+/* gcc predefines unix, linux and i386 as macros in gnu89 mode: locals with those names still work */
+fn main() {
+	let unix = "u";
+	let linux = 2;
+	let i386 = true;
+	print("${unix} ${linux} ${i386}");
+}

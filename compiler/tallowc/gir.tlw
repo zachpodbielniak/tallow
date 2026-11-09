@@ -88,7 +88,7 @@ fn run_listing(dir: str, ns: str) -> own ?str = inline c (dir, ns) -> own ?str {
 	prefix = g_strdup_printf("%s-", ns);
 	while ((e = g_dir_read_name(d)) != NULL) {
 		if (g_str_has_prefix(e, prefix) && g_str_has_suffix(e, ".gir") &&
-		    (best == NULL || g_strcmp0(e, best) > 0)) {
+			(best == NULL || g_strcmp0(e, best) > 0)) {
 			g_free(best);
 			best = g_strdup(e);
 		}
@@ -552,7 +552,7 @@ fn conv_signal(c: Compiler, g: GirConv, k: XNode, prefix: str, type_name: str) {
 						/* handlers return plain values only (gboolean, enums, ints) */
 						let rn = te.name;
 						if !(rn == "bool" || rn == "int" || rn == "u32" || rn == "i32" || rn == "i64" || rn == "u64" ||
-						     rn == "f64") {
+							 rn == "f64") {
 							return;
 						}
 						ret = some te_clone(te);

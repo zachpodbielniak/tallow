@@ -1,0 +1,24 @@
+
+
+/* messy: spaces, wrong depth, trailing blanks */
+fn  area(w: i64,
+        h: i64) -> i64 {
+    let s = """
+  keep   this
+    as is
+  """;   
+
+
+
+        if w > 0 {
+  return w * h;
+      }
+    return 0;
+}
+
+classify :: i64 -> str
+classify(n)
+	| n < 0 = "neg"
+	| otherwise = "pos"
+
+

@@ -1223,7 +1223,7 @@ fn check_async_sig(c: Compiler, it: Item, params: [Param]) {
 		}
 		let k = c.types[prm.ty].kind;
 		let ok = k == KStr || k == KFn || (c.types[prm.ty].item >= 0 && (k == KExtern || k == KStruct) &&
-		         is_gobject_item(item_of(c, c.types[prm.ty].item)));
+			     is_gobject_item(item_of(c, c.types[prm.ty].item)));
 		if !ok {
 			c.d.error(prm.loc, "E0601", "async fn `${it.name}` keeps `${prm.name}` until it runs; a borrowed `${tname(c, prm.ty)}` cannot be copied, take it as `own`");
 		}
@@ -1554,7 +1554,7 @@ fn check_call(c: Compiler, e: Expr, callee: Expr, args: [Expr]) {
 				let b = e.builtin;
 				if in_pure(c) && rooted_in_param(c, obj) &&
 				   (b == BArrayPush || b == BArrayPop || b == BArrayInsert || b == BArrayRemove || b == BArrayClear ||
-				    b == BArraySort || b == BMapRemove) {
+					b == BArraySort || b == BMapRemove) {
 					pure_error(c, e.loc, "change its parameter with `.${name}()`");
 				}
 				return;
@@ -3581,7 +3581,7 @@ fn check_coalesce(c: Compiler, e: Expr, lhs: Expr, rhs: Expr, expect: i64) {
 		e.mode = MBorrowed;
 	}
 	if e.mode == MOwned && (lhs.mode == MBorrowed || rhs.mode == MBorrowed || lhs.mode == MLocalOwn ||
-	                        rhs.mode == MLocalOwn) {
+		                    rhs.mode == MLocalOwn) {
 		c.d.error(e.loc, "E0601", "`??` mixes an owned and a borrowed value; `.dup()` the borrowed side");
 	}
 }

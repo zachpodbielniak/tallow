@@ -312,6 +312,84 @@ test_test(
 	}
 }
 
+/* append one Content-Length framed message */
+static void
+frame(
+	GString        *in,
+	const gchar    *body
+){
+	g_string_append_printf(in, "Content-Length: %u\r\n\r\n%s", (guint)strlen(body), body);
+}
+
+/*
+ * test_lsp:
+ *
+ * A scripted language-server session: diagnostics on open, cleared on a
+ * fixing change, hover with the C prototype, definition, formatting, an
+ * unknown method, shutdown and exit.
+ */
+static void
+test_lsp(
+	void
+){
+	const TlwCompiler *list;
+	guint n;
+	guint i;
+
+	list = tlw_test_compilers(&n);
+	for (i = 0; i < n; i++) {
+		g_autofree gchar *dir = NULL;
+		g_autofree gchar *src = NULL;
+		g_autofree gchar *uri = NULL;
+		g_autoptr(GString) in = NULL;
+		g_autofree gchar *msg = NULL;
+		const gchar *argv[3];
+		TlwRun r;
+		const gchar *good = "fn double(n: i64) -> i64 {\\n\\treturn n * 2;\\n}\\n\\nfn main() {\\n\\tprint(\\\"${double(2)}\\\");\\n}\\n";
+		const gchar *bad = "fn double(n: i64) -> i64 {\\n\\treturn n * 2;\\n}\\n\\nfn main() {\\n\\tprint(\\\"${doubel(2)}\\\");\\n}\\n";
+
+		if (!list[i].render_sub)
+			continue;
+		dir = tlw_test_tmpdir("cli-lsp");
+		src = g_build_filename(dir, "prog.tlw", NULL);
+		g_assert_true(g_file_set_contents(src, "fn main() {\n}\n", -1, NULL));
+		uri = g_filename_to_uri(src, NULL, NULL);
+		in = g_string_new(NULL);
+		frame(in, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}");
+		msg = g_strdup_printf("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":\"%s\",\"text\":\"%s\"}}}", uri, bad);
+		frame(in, msg);
+		g_free(msg);
+		msg = g_strdup_printf("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didChange\",\"params\":{\"textDocument\":{\"uri\":\"%s\"},\"contentChanges\":[{\"text\":\"%s\"}]}}", uri, good);
+		frame(in, msg);
+		g_free(msg);
+		msg = g_strdup_printf("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"textDocument/hover\",\"params\":{\"textDocument\":{\"uri\":\"%s\"},\"position\":{\"line\":5,\"character\":11}}}", uri);
+		frame(in, msg);
+		g_free(msg);
+		msg = g_strdup_printf("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"textDocument/definition\",\"params\":{\"textDocument\":{\"uri\":\"%s\"},\"position\":{\"line\":5,\"character\":11}}}", uri);
+		frame(in, msg);
+		g_free(msg);
+		msg = g_strdup_printf("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"textDocument/formatting\",\"params\":{\"textDocument\":{\"uri\":\"%s\"}}}", uri);
+		frame(in, msg);
+		frame(in, "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"no/such\"}");
+		frame(in, "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"shutdown\"}");
+		frame(in, "{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}");
+		argv[0] = list[i].path;
+		argv[1] = "lsp";
+		argv[2] = NULL;
+		tlw_test_run(argv, NULL, in->str, 120, &r);
+		g_assert_cmpint(r.status, ==, 0);
+		g_assert_nonnull(strstr(r.out, "\"hoverProvider\":true"));
+		g_assert_nonnull(strstr(r.out, "\"code\":\"E0301\""));
+		g_assert_nonnull(strstr(r.out, "\"diagnostics\":[]"));
+		g_assert_nonnull(strstr(r.out, "double_("));
+		g_assert_nonnull(strstr(r.out, "\"id\":3,\"result\":{\"uri\""));
+		g_assert_nonnull(strstr(r.out, "\"id\":4,\"result\":[]"));
+		g_assert_nonnull(strstr(r.out, "-32601"));
+		g_assert_nonnull(strstr(r.out, "\"id\":6,\"result\":null"));
+		tlw_run_clear(&r);
+	}
+}
+
 int
 main(
 	int     argc,
@@ -334,5 +412,6 @@ main(
 	g_test_add_func("/cli/tallow/build-gir", test_build_gir);
 	g_test_add_func("/cli/tallow/run", test_run);
 	g_test_add_func("/cli/tallow/test", test_test);
+	g_test_add_func("/cli/tallow/lsp", test_lsp);
 	return g_test_run();
 }

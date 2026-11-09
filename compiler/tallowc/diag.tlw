@@ -41,16 +41,26 @@ fn loc_none() -> own Loc {
 	return Loc { src = -1, line = 0, col = 0, off = 0 };
 }
 
+/* one reported error, for tools (the language server) */
+struct DiagRec {
+	src: i64,
+	line: i64,
+	col: i64,
+	code: own str,
+	msg: own str,
+}
+
 /* the error collector; it also owns every loaded source */
 struct Diag {
 	sources: own [Source],
 	out: own Buf,
 	errors: i64,
 	limit: i64,
+	recs: own [DiagRec],
 }
 
 fn diag_new() -> own Diag {
-	return Diag { sources = [], out = buf_new(), errors = 0, limit = 50 };
+	return Diag { sources = [], out = buf_new(), errors = 0, limit = 50, recs = [] };
 }
 
 /* register a source and return its index */
@@ -99,6 +109,7 @@ fn diag_error(d: Diag, l: Loc, code: str, msg: str) {
 	if d.errors > d.limit {
 		return;
 	}
+	d.recs.push(DiagRec { src = l.src, line = l.line, col = l.col, code = code.dup(), msg = msg.dup() });
 	if l.src >= 0 && l.src < d.sources.len() {
 		let path = d.sources[l.src].path;
 		d.out.push("${path}:${l.line}:${l.col}: error[${code}]: ${msg}\n");

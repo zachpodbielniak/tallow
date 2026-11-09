@@ -1,0 +1,383 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallowc.json - a small JSON reader and writer for the language server.
+ *
+ * Values are a sum type; objects keep their keys in order. The reader
+ * accepts RFC 8259 JSON (\uXXXX escapes, surrogate pairs included); the
+ * writer quotes strings and serializes values back. Written in Tallow so
+ * the compiler needs no JSON library.
+ */
+module tallowc.json prefix "tc_json";
+
+import tallowc.util;
+
+type Json =
+	| JNull
+	| JBool { b: bool }
+	| JNum { n: f64 }
+	| JStr { s: own str }
+	| JArr { items: own [Json] }
+	| JObj { keys: own [str], vals: own [Json] };
+
+struct JReader {
+	b: borrow [u8],
+	pos: i64,
+	err: own str,
+}
+
+fn jr_space(r: JReader) {
+	while r.pos < r.b.len() {
+		let c = r.b[r.pos];
+		if c != ' ' && c != '\t' && c != '\n' && c != '\r' {
+			return;
+		}
+		r.pos += 1;
+	}
+}
+
+fn jr_peek(r: JReader) -> u8 {
+	if r.pos >= r.b.len() {
+		return '\0';
+	}
+	return r.b[r.pos];
+}
+
+/* does the text at the cursor start with s? (then skip it) */
+fn jr_word(r: JReader, s: str) -> bool {
+	if r.pos + s.len() > r.b.len() {
+		return false;
+	}
+	for i in 0..s.len() {
+		if r.b[r.pos + i] != s[i] {
+			return false;
+		}
+	}
+	r.pos += s.len();
+	return true;
+}
+
+fn hex4(r: JReader) -> i64 {
+	var v = 0;
+	for i in 0..4 {
+		if r.pos >= r.b.len() {
+			return -1;
+		}
+		let d = xdigit_value(r.b[r.pos]);
+		if d < 0 {
+			return -1;
+		}
+		v = v * 16 + d;
+		r.pos += 1;
+	}
+	return v;
+}
+
+/* append a code point as UTF-8 */
+fn push_utf8(out: Buf, cp: i64) {
+	if cp < 0x80 {
+		out.push_byte(cp as u8);
+	} else if cp < 0x800 {
+		out.push_byte((0xC0 | (cp >> 6)) as u8);
+		out.push_byte((0x80 | (cp & 0x3F)) as u8);
+	} else if cp < 0x10000 {
+		out.push_byte((0xE0 | (cp >> 12)) as u8);
+		out.push_byte((0x80 | ((cp >> 6) & 0x3F)) as u8);
+		out.push_byte((0x80 | (cp & 0x3F)) as u8);
+	} else {
+		out.push_byte((0xF0 | (cp >> 18)) as u8);
+		out.push_byte((0x80 | ((cp >> 12) & 0x3F)) as u8);
+		out.push_byte((0x80 | ((cp >> 6) & 0x3F)) as u8);
+		out.push_byte((0x80 | (cp & 0x3F)) as u8);
+	}
+}
+
+/* a string; the cursor is on the opening quote */
+fn jr_string(r: JReader) -> own str {
+	r.pos += 1;
+	var out = buf_new();
+	while r.pos < r.b.len() {
+		let c = r.b[r.pos];
+		if c == '"' {
+			r.pos += 1;
+			return out.take();
+		}
+		if c != '\\' {
+			out.push_byte(c);
+			r.pos += 1;
+			continue;
+		}
+		r.pos += 1;
+		let e = jr_peek(r);
+		r.pos += 1;
+		if e == 'n' {
+			out.push_byte('\n');
+		} else if e == 't' {
+			out.push_byte('\t');
+		} else if e == 'r' {
+			out.push_byte('\r');
+		} else if e == 'b' {
+			out.push_byte(8);
+		} else if e == 'f' {
+			out.push_byte(12);
+		} else if e == 'u' {
+			var cp = hex4(r);
+			if cp >= 0xD800 && cp < 0xDC00 && jr_word(r, "\\u") {
+				let lo = hex4(r);
+				if lo >= 0xDC00 && lo < 0xE000 {
+					cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+				}
+			}
+			if cp < 0 {
+				r.err = "bad \\u escape".dup();
+				return out.take();
+			}
+			push_utf8(out, cp);
+		} else {
+			out.push_byte(e);
+		}
+	}
+	r.err = "unterminated string".dup();
+	return out.take();
+}
+
+fn jr_value(r: JReader) -> own Json {
+	jr_space(r);
+	let c = jr_peek(r);
+	if c == '{' {
+		r.pos += 1;
+		var keys: [str] = [];
+		var vals: [Json] = [];
+		jr_space(r);
+		if jr_peek(r) == '}' {
+			r.pos += 1;
+			return JObj { keys = keys, vals = vals };
+		}
+		while r.err.len() == 0 {
+			jr_space(r);
+			if jr_peek(r) != '"' {
+				r.err = "expected a key at byte ${r.pos}".dup();
+				break;
+			}
+			keys.push(jr_string(r));
+			jr_space(r);
+			if jr_peek(r) != ':' {
+				r.err = "expected `:` at byte ${r.pos}".dup();
+				break;
+			}
+			r.pos += 1;
+			vals.push(jr_value(r));
+			jr_space(r);
+			if jr_peek(r) == ',' {
+				r.pos += 1;
+				continue;
+			}
+			if jr_peek(r) == '}' {
+				r.pos += 1;
+				break;
+			}
+			r.err = "expected `,` or `}` at byte ${r.pos}".dup();
+		}
+		return JObj { keys = keys, vals = vals };
+	}
+	if c == '[' {
+		r.pos += 1;
+		var items: [Json] = [];
+		jr_space(r);
+		if jr_peek(r) == ']' {
+			r.pos += 1;
+			return JArr { items = items };
+		}
+		while r.err.len() == 0 {
+			items.push(jr_value(r));
+			jr_space(r);
+			if jr_peek(r) == ',' {
+				r.pos += 1;
+				continue;
+			}
+			if jr_peek(r) == ']' {
+				r.pos += 1;
+				break;
+			}
+			r.err = "expected `,` or `]` at byte ${r.pos}".dup();
+		}
+		return JArr { items = items };
+	}
+	if c == '"' {
+		return JStr { s = jr_string(r) };
+	}
+	if jr_word(r, "true") {
+		return JBool { b = true };
+	}
+	if jr_word(r, "false") {
+		return JBool { b = false };
+	}
+	if jr_word(r, "null") {
+		return JNull;
+	}
+	let start = r.pos;
+	while r.pos < r.b.len() {
+		let d = r.b[r.pos];
+		if is_digit(d) || d == '-' || d == '+' || d == '.' || d == 'e' || d == 'E' {
+			r.pos += 1;
+		} else {
+			break;
+		}
+	}
+	if r.pos == start {
+		r.err = "unexpected byte at ${r.pos}".dup();
+		return JNull;
+	}
+	let text = bytes_slice(r.b, start, r.pos);
+	return JNum { n = text.parse_f64() ?? 0.0 };
+}
+
+/*
+ * json_parse :: borrow str -> own Json ! GError
+ * Parse one JSON document.
+ */
+fn json_parse(text: str) -> own Json ! GError {
+	let b = text.bytes();
+	var r = JReader { b = b, pos = 0, err = "" };
+	let v = jr_value(r);
+	if r.err.len() > 0 {
+		fail("JSON: ${r.err}");
+	}
+	return v;
+}
+
+/* the member `key` of an object, if any */
+fn json_get(o: Json, key: str) -> ?Json {
+	match o {
+		JObj { keys, vals } => {
+			for i, k in keys {
+				if k == key {
+					return some vals[i];
+				}
+			}
+		}
+		_ => {}
+	}
+	return none;
+}
+
+/* a string member, or "" */
+fn json_str(o: Json, key: str) -> str {
+	match json_get(o, key) {
+		some v => {
+			match v {
+				JStr { s } => return s,
+				_ => {}
+			}
+		}
+		none => {}
+	}
+	return "";
+}
+
+/* a number member as an integer, or -1 */
+fn json_int(o: Json, key: str) -> i64 {
+	match json_get(o, key) {
+		some v => {
+			match v {
+				JNum { n } => return n as i64,
+				_ => {}
+			}
+		}
+		none => {}
+	}
+	return -1;
+}
+
+/* the same accessors on a member that may be missing */
+fn jo_get(o: ?Json, key: str) -> ?Json {
+	match o {
+		some v => return json_get(v, key),
+		none => return none,
+	}
+}
+
+fn jo_str(o: ?Json, key: str) -> str {
+	match o {
+		some v => return json_str(v, key),
+		none => return "",
+	}
+}
+
+fn jo_int(o: ?Json, key: str) -> i64 {
+	match o {
+		some v => return json_int(v, key),
+		none => return -1,
+	}
+}
+
+/* a string as a JSON literal */
+fn json_quote(s: str) -> own str {
+	var out = buf_new();
+	out.push("\"");
+	for i in 0..s.len() {
+		let c = s[i];
+		if c == '"' {
+			out.push("\\\"");
+		} else if c == '\\' {
+			out.push("\\\\");
+		} else if c == '\n' {
+			out.push("\\n");
+		} else if c == '\r' {
+			out.push("\\r");
+		} else if c == '\t' {
+			out.push("\\t");
+		} else if c < 0x20 {
+			out.push("\\u00");
+			out.push_byte("0123456789abcdef"[(c >> 4) as i64]);
+			out.push_byte("0123456789abcdef"[(c & 15) as i64]);
+		} else {
+			out.push_byte(c);
+		}
+	}
+	out.push("\"");
+	return out.take();
+}
+
+/* a value back as JSON text */
+fn json_text(v: Json) -> own str {
+	match v {
+		JNull => return "null".dup(),
+		JBool { b } => {
+			if b {
+				return "true".dup();
+			}
+			return "false".dup();
+		}
+		JNum { n } => {
+			if n == ((n as i64) as f64) {
+				return "${n as i64}";
+			}
+			return str_from_f64(n);
+		}
+		JStr { s } => return json_quote(s),
+		JArr { items } => {
+			var out = buf_new();
+			out.push("[");
+			for i, it in items {
+				if i > 0 {
+					out.push(",");
+				}
+				out.push(json_text(it));
+			}
+			out.push("]");
+			return out.take();
+		}
+		JObj { keys, vals } => {
+			var out = buf_new();
+			out.push("{");
+			for i, k in keys {
+				if i > 0 {
+					out.push(",");
+				}
+				out.push("${json_quote(k)}:${json_text(vals[i])}");
+			}
+			out.push("}");
+			return out.take();
+		}
+	}
+}
