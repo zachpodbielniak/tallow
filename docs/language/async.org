@@ -1,42 +1,62 @@
 #+title: Async
-#+description: async fn and await on libdex fibers
+#+description: async fn and await on libdex fibers, GIO async methods, block()
 #+authors: Zach Podbielniak
 #+categories: tallow docs language
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-08T21:00:00-0500
-#+version: 0.0.1
+#+updated: 2026-11-09T03:00:00-0500
+#+version: 0.7.0
 
-#+begin_quote
-*Planned for 0.7.0.* This page describes the design; examples become runnable with that release.
-#+end_quote
+Async functions run on libdex fibers since tallow 0.7 (=tallow= only; tallow0 rejects them with E0209). They need =libdex-devel=; =tallow build= links =libdex-1= when a program uses them.
 
 * async and await
 :PROPERTIES:
 :CUSTOM_ID: async
 :END:
 #+begin_src tallow
-async fn scan(dir: borrow Gio.File) -> own [str] ! GError {
-	let iter = await dir.enumerate_children_async("standard::name", .none)?;
-	var out: [str] = [];
-	for info in await iter.next_files_async(64)? {
-		out.push(info.get_name().dup());
-	}
-	return out;
+import GLib, Gio from gir;
+
+async fn describe(path: str) -> own str {
+	let f = Gio.File.new_for_path(path);
+	let info = await f.query_info_async("standard::name,standard::type", .none, 0);
+	let kind = match info.get_file_type() {
+		.directory => "directory",
+		_ => "other",
+	};
+	return "${info.get_name()} is a ${kind}";
 }
 
-fn main() -> int {
-	let names = match block(scan(Gio.File.new_for_path("."))) {
-		ok n  => n,
-		err e => { printerr(e.message); return 1; }
+async fn checked(n: i64) -> i64 {
+	if n < 0 {
+		fail("negative: ${n}");
+	}
+	return n;
+}
+
+fn main() -> int ! GError {
+	print(block(describe("/"))?);
+	match block(checked(-1)) {
+		ok v => print("${v}"),
+		err e => print("failed: ${e.message}"),
 	};
-	print("${names.len()} entries");
 	return 0;
 }
 #+end_src
 
-- =async fn f(a) -> T= becomes =DexFuture *f(A a)= that spawns a fiber running the body; arguments are packed into a generated struct.
-- =await fut= is =dex_await_object= (or the typed =dex_await_*= for =T=); =await fut?= propagates the error.
-- Any GIO =_async= / =_finish= pair is awaitable through a generated adapter.
-- =block(fut)= runs a future to completion from synchronous code by iterating the main context (=tlw_block=). It is an error inside an =async fn= (E0805); =await= outside one is E0804.
+- Calling =async fn f(a) -> T= returns a =future<T>= at once; the body runs in a fiber on the default (main) scheduler.
+- =await fut= (only inside an =async fn=, else E0804) waits for a future and gives its value. A rejected future leaves the waiting fiber with the same error, as if =?= followed it.
+- Inside an async fn, =fail(...)= and =?= reject its future; an async fn is not declared =! GError=.
+- =block(fut)= (only outside async fns, else E0805) runs the main context until the future settles. It can fail like a call: use =?= or =match ... { ok v => .., err e => .. }= (E0416 otherwise).
+- A future carries =()=, =bool=, =int=, =i64=, =u64=, =f64=, an owned =str= or a GObject (E0209 for other result types).
+- An async fn keeps its arguments until its fiber runs: borrowed strings are copied, GObjects and function values referenced; other borrowed pointers must be passed =own= (E0601).
+- A GIO method pair =foo_async= / =foo_finish= is a method =x.foo_async(args)= returning a future: the cancellable, callback and user data disappear, and the finish's result (when it has no out parameters) is the future's value.
 
-Requires =libdex-devel=.
+* Lowering
+:PROPERTIES:
+:CUSTOM_ID: lowering
+:END:
+- =async fn f(a: A) -> T= is a public =DexFuture *f(A a)= that fills a generated =FAsyncEnv= with its arguments and returns =dex_scheduler_spawn(NULL, 0, f__fiber, env, f__env_free)=. The body is =static DexFuture *f__fiber(gpointer tlw_env_p)=, reading arguments as =tlw_env->a=.
+- =return v= is =return dex_future_new_for_int64(v);= (=_take_string=, =_take_object=, =_for_boolean=, ...; =dex_future_new_true()= for =()=); an error is =return dex_future_new_for_error(g_steal_pointer(&tlw_aerr));=.
+- =await fut= is =dex_await_int64(fut, &tlw_err)= (or the typed variant) followed by the usual propagation.
+- =block(fut)= calls a generated =tlw_block_<kind>(fut, &tlw_err)= that iterates =g_main_context_iteration= while the future is pending, then reads its value.
+- A GIO pair gets =tlw_gio_<c name>(self, args)= that starts the operation with a =DexPromise= (its cancellable passed on) and a ready callback calling =_finish= and resolving or rejecting the promise.
+- A program that uses async includes =<libdex.h>= and calls =dex_init()= first in =main=.

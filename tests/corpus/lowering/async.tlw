@@ -1,0 +1,14 @@
+/* @needs tallow: an async fn spawns a fiber; await is dex_await_*; block iterates the main loop */
+async fn double(n: i64) -> i64 {
+	return n * 2;
+}
+
+async fn label(name: str) -> own str {
+	let n = await double(21);
+	return "${name}=${n}";
+}
+
+fn main() -> int ! GError {
+	print(block(label("answer"))?);
+	return 0;
+}

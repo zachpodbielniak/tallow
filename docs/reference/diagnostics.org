@@ -225,8 +225,8 @@ The root file or an imported file could not be read.
 (0.3.0, tallow) No =Ns-Ver.gir= in the GIR search path (=TALLOW_GIR_PATH=, =XDG_DATA_DIRS=/gir-1.0, =/usr/share/gir-1.0=); install the library's =-devel= package. Example: =import Nope from gir "Nope-1.0";=.
 
 ** E0804 await outside an async function
-(0.7.0)
+(0.7.0, tallow) =await= waits inside a fiber; in synchronous code run the future with =block(...)=.
 
 ** E0805 block() inside an async function
-(0.7.0) Use `await` inside fibers.
+(0.7.0, tallow) =block= iterates the main loop and would stall every fiber; use =await= inside an =async fn=.
 

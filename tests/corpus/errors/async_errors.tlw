@@ -1,0 +1,23 @@
+/* @needs tallow: await only in async fns, block only outside them, futures carry simple values */
+async fn one() -> i64 {
+	return 1;
+}
+
+async fn nums() -> own [i64] {
+	return [1];
+}
+
+async fn keep(xs: [i64]) -> i64 {
+	return xs.len();
+}
+
+async fn inner() -> i64 {
+	let v = block(one())?;
+	return v;
+}
+
+fn main() {
+	let x = await one();
+	let y = block(one());
+	print("x");
+}

@@ -1,0 +1,8 @@
+/* @needs tallow0: async is stage 2 */
+async fn one() -> i64 {
+	return 1;
+}
+
+fn main() {
+	print("x");
+}

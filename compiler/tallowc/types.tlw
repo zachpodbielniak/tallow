@@ -20,7 +20,7 @@ import tallowc.gir;
 type TKind =
 	| KError | KUnit | KNever | KBool
 	| KI8 | KI16 | KI32 | KI64 | KU8 | KU16 | KU32 | KU64 | KInt
-	| KF32 | KF64 | KStr | KArray | KMap | KStruct | KSum | KEnum | KExtern | KGError | KTuple | KFn | KParam;
+	| KF32 | KF64 | KStr | KArray | KMap | KStruct | KSum | KEnum | KExtern | KGError | KTuple | KFn | KParam | KFuture;
 
 struct Type {
 	kind: TKind,
@@ -129,6 +129,8 @@ struct Compiler {
 	instances: own {str: i64},
 	/* interfaces: "iface item:type item" -> impl item */
 	impls: own {str: i64},
+	/* the program uses async fns or block(): include and init libdex */
+	uses_async: bool,
 }
 
 fn compiler_new() -> own Compiler {
@@ -137,7 +139,7 @@ fn compiler_new() -> own Compiler {
 		opt_enums = [], types = [], syms = [], empty_params = [], empty_fields = [], empty_variants = [], empty_inits = [],
 		cur_mod = 0, cur_fn = -1, scopes = [], loop_depth = 0, cnames = {}, line_directives = true,
 		out_name = "<stdout>", header_text = "", chunks = {}, moved = {}, move_locs = [], loop_brk = [], loop_cont = [],
-		loop_first_sym = [], arg_reads = [], arg_moves = [], tuples = [], scope_floor = 0, tvars = {}, instances = {}, impls = {} };
+		loop_first_sym = [], arg_reads = [], arg_moves = [], tuples = [], scope_floor = 0, tvars = {}, instances = {}, impls = {}, uses_async = false };
 	/* the prebuilt types, in TY_* order */
 	mk_type(c, KError);
 	mk_type(c, KUnit);
@@ -194,7 +196,7 @@ fn is_float(c: Compiler, t: i64) -> bool {
 fn is_pointer(c: Compiler, t: i64) -> bool {
 	return match c.types[t].kind {
 		KStr => true, KArray => true, KMap => true, KStruct => true, KSum => true, KExtern => true,
-		KGError => true, KFn => true, KParam => true, _ => false,
+		KGError => true, KFn => true, KParam => true, KFuture => true, _ => false,
 	};
 }
 
@@ -228,6 +230,7 @@ fn ty_equal(c: Compiler, a: i64, b: i64) -> bool {
 		KExtern => x.item == y.item,
 		KTuple => tuple_equal(c, x, y),
 		KParam => x.item == y.item,
+		KFuture => ty_equal(c, x.elem, y.elem),
 		KFn => tuple_equal(c, x, y) && x.elem_own == y.elem_own && ty_equal(c, x.elem, y.elem),
 		_ => true,
 	};
@@ -336,6 +339,7 @@ fn tname(c: Compiler, t: i64) -> own str {
 		KEnum => s.push(item_of(c, x.item).name),
 		KExtern => s.push(item_of(c, x.item).name),
 		KParam => s.push(x.pname),
+		KFuture => s.push("future<${tname(c, x.elem)}>"),
 		KFn => {
 			s.push("fn(");
 			for i, e in x.elems {
@@ -781,4 +785,49 @@ fn gvalue_kind(c: Compiler, t: i64) -> own str {
 		return "object".dup();
 	}
 	return "".dup();
+}
+
+/*
+ * future_kind: how a future carries a T (the dex_future_new_* / dex_await_*
+ * family), "unit" for (), "" when it cannot yet
+ */
+fn future_kind(c: Compiler, t: i64) -> own str {
+	if is_error(c, t) || c.types[t].nullable {
+		return "".dup();
+	}
+	let k = c.types[t].kind;
+	if k == KUnit {
+		return "unit".dup();
+	}
+	if k == KBool {
+		return "boolean".dup();
+	}
+	if k == KI64 {
+		return "int64".dup();
+	}
+	if k == KInt || k == KI32 {
+		return "int".dup();
+	}
+	if k == KU64 {
+		return "uint64".dup();
+	}
+	if k == KF64 {
+		return "double".dup();
+	}
+	if k == KStr {
+		return "string".dup();
+	}
+	if (k == KExtern || k == KStruct) && c.types[t].item >= 0 {
+		let it = item_of(c, c.types[t].item);
+		if item_is_gobject_type(it) || item_free_fn(it) == "g_object_unref" {
+			return "object".dup();
+		}
+	}
+	return "".dup();
+}
+
+fn future_type(c: Compiler, t: i64) -> i64 {
+	let f = mk_type(c, KFuture);
+	c.types[f].elem = t;
+	return f;
 }

@@ -369,7 +369,15 @@ fn conv_type_members(c: Compiler, g: GirConv, n: XNode) {
 	let prefix = snake_case(name);
 	for k in n.kids {
 		let kn = xattr(k, "name");
-		if k.name == "method" {
+		if k.name == "method" && kn.ends_with("_async") {
+			/* foo_async + foo_finish: a method returning a future */
+			let base = kn[0..kn.len() - 6];
+			for f in n.kids {
+				if f.name == "method" && xattr(f, "name") == "${base}_finish" {
+					conv_async_pair(c, g, k, f, "${prefix}_${kn}", name);
+				}
+			}
+		} else if k.name == "method" {
 			conv_callable(c, g, k, "${prefix}_${kn}", name);
 		} else if k.name == "constructor" {
 			if n.name == "class" {
@@ -383,6 +391,106 @@ fn conv_type_members(c: Compiler, g: GirConv, n: XNode) {
 			conv_signal(c, g, k, prefix, name);
 		}
 	}
+}
+
+/*
+ * conv_async_pair: a GIO `_async` method whose `_finish` takes only the
+ * result (and throws) and returns a value a future can carry. The Tallow
+ * method drops the cancellable, callback and user data; the emitter
+ * writes a DexPromise adapter.
+ */
+fn conv_async_pair(c: Compiler, g: GirConv, a: XNode, f: XNode, name: str, self_type: str) {
+	if g.names.has(name) || xattr(a, "introspectable") == "0" {
+		return;
+	}
+	let acname = xattr(a, "c:identifier");
+	let fcname = xattr(f, "c:identifier");
+	if acname.len() == 0 || fcname.len() == 0 {
+		return;
+	}
+	/* the finish: (self, GAsyncResult) -> value */
+	match first_kid(f, "parameters") {
+		some ps => {
+			for p in ps.kids {
+				if p.name == "parameter" && xattr(p, "name") != "res" && xattr(p, "name") != "result" {
+					return;
+				}
+			}
+		}
+		none => {}
+	}
+	var ret: ?TypeExpr = none;
+	match first_kid(f, "return-value") {
+		some rv => {
+			match conv_value_type(c, g, rv, true) {
+				some te => {
+					if te.kind != TEUnit {
+						var r = te_clone(te);
+						r.q = QOwn;
+						ret = some r;
+					}
+				}
+				none => return,
+			}
+		}
+		none => {}
+	}
+	var params: [Param] = [];
+	var layout: [str] = [];
+	params.push(Param { name = "self".dup(), texpr = TypeExpr { kind = TENamed, loc = loc_new(g.src, 1, 1, 0),
+		q = QBorrow, nullable = false, name = self_type.dup(), elem = none, key = none, elems = [] },
+		loc = loc_new(g.src, 1, 1, 0), ty = -1, ownp = false, sym = -1 });
+	match first_kid(a, "parameters") {
+		some ps => {
+			for p in ps.kids {
+				if p.name != "parameter" {
+					continue;
+				}
+				let pn = xattr(p, "name");
+				var tn = "".dup();
+				match first_kid(p, "type") {
+					some ty => {
+						tn = xattr(ty, "name").dup();
+					}
+					none => {}
+				}
+				if tn == "Gio.Cancellable" || tn == "Cancellable" {
+					layout.push("cancel".dup());
+					continue;
+				}
+				if tn == "Gio.AsyncReadyCallback" || tn == "AsyncReadyCallback" {
+					layout.push("cb".dup());
+					continue;
+				}
+				if xattr(p, "closure").len() > 0 || pn == "user_data" {
+					layout.push("data".dup());
+					continue;
+				}
+				let dir = xattr(p, "direction");
+				if dir.len() > 0 && dir != "in" {
+					return;
+				}
+				match conv_value_type(c, g, p, false) {
+					some te => {
+						if te.kind == TEUnit {
+							return;
+						}
+						params.push(Param { name = pn.dup(), texpr = te_clone(te), loc = loc_new(g.src, 1, 1, 0), ty = -1,
+							ownp = false, sym = -1 });
+						layout.push("p".dup());
+					}
+					none => return,
+				}
+			}
+		}
+		none => return,
+	}
+	var it = mk_item(IExternFn { params = params, ret = ret, fallible = false, cname = acname.dup() },
+		loc_new(g.src, 1, 1, 0), name);
+	it.is_async = true;
+	it.async_finish = fcname.dup();
+	it.async_args = layout;
+	conv_add_item(g, it);
 }
 
 /*

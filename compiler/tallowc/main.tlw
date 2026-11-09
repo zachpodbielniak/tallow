@@ -271,6 +271,9 @@ fn cmd_build(o: Opts) -> int {
 			}
 		}
 	}
+	if c.uses_async {
+		pkgs = "${pkgs} libdex-1";
+	}
 	if pkgs.len() > 0 {
 		flags = "${flags} $(pkg-config --cflags --libs${pkgs})";
 	}

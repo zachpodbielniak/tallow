@@ -115,7 +115,8 @@ primary     = INT | FLOAT | STRING | CHAR | 'true' | 'false' | 'none'
             | 'move' postfix                                                             [0.4]
             | '\' lambda                                                                  [0.5]
             | '_'                                       (* a hole: only as a call argument, 0.5 *)
-            | '$(' command ')' | 'await' expr                                           [0.7+]
+            | 'await' unary                                                               [0.7]
+            | '$(' command ')'                                                            [0.8]
             | HEREDOC | 'glob' STRING                                                   [0.8]
             ;
 lambda      = ( '[' capture ( ',' capture )* ']' )? ( IDENT | '(' lparam ( ',' lparam )* ')' ) ( '->' expr | block ) ;
