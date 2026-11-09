@@ -17,7 +17,7 @@
 | =make DEBUG=1 SANITIZE=1 tests= | the suite under ASan/UBSan with leak checking, in =build/debug-sanitize/= |
 | =make bootstrap-check= | stage 2 and stage 3 C byte-identical |
 | =make regen-bootstrap= | write =bootstrap/tallowc.c= (0.11.0) |
-| =make GIR=1 gir= | =TallowRt-1.0.gir= and =Tallow-1.0.gir= with their typelibs (=make tests= builds them too when GObject Introspection is installed) |
+| =make GIR=1 gir= | =TallowRt-1.0.gir= and =Tallow-1.0.gir= with their typelibs (=make tests= builds them too when GObject Introspection is installed, except under =SANITIZE=1=) |
 | =make GCCJIT=0= | build libtallow without libgccjit (default =auto=: on when =/usr/include/libgccjit.h= exists); loading then always uses =gcc= |
 | =make fuzz=, =make coverage=, =make test-valgrind=, =make test-gtk= | opt-in long runs |
 | =make install= / =uninstall= | =PREFIX=, =DESTDIR= honoured |

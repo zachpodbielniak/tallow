@@ -2396,6 +2396,12 @@ fn check_dict_call(c: Compiler, e: Expr, args: [Expr], recv: ?Expr, gid: i64) {
 fn check_dict_method(c: Compiler, e: Expr, obj: Expr, name: str, args: [Expr]) {
 	let x = c.types[obj.ty];
 	var idx = -1;
+	/* a constraint naming an unknown interface (already E0302) has no item */
+	if x.item < 0 {
+		set(c, e, TY_ERROR, MValue);
+		check_all(c, args);
+		return;
+	}
 	match item_of(c, x.item).k {
 		IIface { methods } => {
 			for i, im in methods {
