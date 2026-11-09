@@ -6,12 +6,12 @@
 #+updated: 2026-11-08T21:00:00-0500
 #+version: 0.0.1
 
-* C (tallow0, runtime, tests)
+* C (runtime, tests, generated C)
 :PROPERTIES:
 :CUSTOM_ID: c
 :END:
 - =-std=gnu89=, gcc, zero warnings under the flags in =config.mk= (=-Wall -Wextra -Wshadow -Wformat=2 -Wmissing-prototypes -Wstrict-prototypes -Wdeclaration-after-statement -Wundef -Wwrite-strings -Wcast-function-type -Wunused-parameter=). Fix the code, never the flags.
-- Tabs (4-column width). =/* */= comments only. =snake_case= functions and variables, =PascalCase= types, =UPPER_CASE= macros; =tlw_= / =Tlw= for the runtime, =tlw0_= / =Tlw0= for tallow0.
+- Tabs (4-column width). =/* */= comments only. =snake_case= functions and variables, =PascalCase= types, =UPPER_CASE= macros; =tlw_= / =Tlw= for the runtime (the retired tallow0 used =tlw0_= / =Tlw0=).
 - Declarations at the top of each block; =g_autoptr= / =g_autofree= / =g_steal_pointer=.
 - Function layout: return type on its own line, one parameter per line, =){= on the line after the parameters.
 - Public functions carry GTK-Doc comments with GIR annotations; every file starts with the SPDX =AGPL-3.0-or-later= line.

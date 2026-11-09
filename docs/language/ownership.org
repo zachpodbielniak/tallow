@@ -71,7 +71,7 @@ fn main(args: [str]) {
 | moved, then =break=, =continue= with a reassignment, or =return= | fine |
 | =move= of a borrow, a field or a scalar | E0605 |
 
-Paths that end (=return=, =break=, =continue=, a =fail=, a diverging arm) do not flow on, so moving on an early-exit branch is fine. The analysis is per function and does not look into values captured by closures (0.5.0). tallow0 does not run it, and =compiler/= must not write =move= (subset); stage 2 still checks =compiler/= itself when it rebuilds it.
+Paths that end (=return=, =break=, =continue=, a =fail=, a diverging arm) do not flow on, so moving on an early-exit branch is fine. The analysis is per function and does not look into values captured by closures (0.5.0). Stage 2 checks =compiler/= itself when it rebuilds it.
 
 * Temporaries
 :PROPERTIES:

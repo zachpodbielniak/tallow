@@ -162,7 +162,7 @@ ifeq ($(SANITIZE),1)
     LDFLAGS_SAN  := -fsanitize=address,undefined
 endif
 
-CFLAGS_INC := -Iruntime -Istage0 -I$(OUTDIR)/include
+CFLAGS_INC := -Iruntime -I$(OUTDIR)/include
 
 CFLAGS  := $(CFLAGS_BASE) $(CFLAGS_BUILD) $(CFLAGS_INC) $(CFLAGS_DEPS)
 LDFLAGS := $(LDFLAGS_SAN)

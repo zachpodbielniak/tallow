@@ -17,19 +17,11 @@
 
 The whole program is compiled at once: the root file, every module it imports (transitively, found on the search path) and the prelude become one C translation unit. Function prototypes are emitted first, so modules may call each other freely.
 
-* The two compilers
+* The compiler and its bootstrap
 :PROPERTIES:
 :CUSTOM_ID: compilers
 :END:
-| | tallow0 | tallow |
-|-+---------+--------|
-| Language | C (gnu89, GLib) | Tallow |
-| Lives in | =stage0/= | =compiler/tallowc/= |
-| Accepts | [[file:subset.org][the stage-0 subset]] | the whole language |
-| Job | build tallow, nothing else | everything |
-| Until | 0.11.0, then replaced by =bootstrap/tallowc.c= | — |
-
-Both follow one lowering contract ([[file:../reference/lowering.org][the lowering table]]) and one diagnostics table; the test corpus runs through both and compares the program output.
+=tallow= is written in Tallow (=compiler/tallowc/=) and builds itself: stage 1 is compiled by =gcc= from the checked-in =bootstrap/tallowc.c=, stage 2 by stage 1, and stage 3's C must equal stage 2's (see [[file:bootstrap.org][bootstrap]]). Until 0.11.0 stage 1 came from =tallow0=, a C compiler for [[file:subset.org][the stage-0 subset]] under =stage0/=; the two followed one lowering contract and one diagnostics table, and the corpus ran through both.
 
 * Inside tallowc
 :PROPERTIES:
@@ -47,7 +39,7 @@ Both follow one lowering contract ([[file:../reference/lowering.org][the lowerin
 | =tallowc.emit= | =emit.tlw= | C emission and re-indentation |
 | =tallowc.main= | =main.tlw= | the =tallow= driver |
 
-Types, symbols and items are integer ids into tables owned by =Compiler= (an item id is =module * 65536 + index=), so the tree never holds pointers into itself — the stage-0 subset has no flow ownership, and ids keep the compiler's own ownership simple. tallowc is a faithful port of tallow0: on the whole corpus the two render identical C apart from the header line.
+Types, symbols and items are integer ids into tables owned by =Compiler= (an item id is =module * 65536 + index=), so the tree never holds pointers into itself — the stage-0 subset it was first written in had no flow ownership, and ids keep the compiler's own ownership simple. tallowc began as a faithful port of tallow0 (identical C on the whole corpus apart from the header line).
 
 * The runtime
 :PROPERTIES:

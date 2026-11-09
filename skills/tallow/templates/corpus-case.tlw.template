@@ -1,5 +1,5 @@
 /* {{what this case pins down}}
- * (add @needs tallow to this comment if tallow0's subset cannot compile it)
+ * (add @needs gtk to this comment if it needs a display)
  *
  * Place in tests/corpus/{run,leaks,errors,lowering}/NAME.tlw with NAME.out
  * (run/leaks/lowering) or NAME.err (errors); generate goldens with

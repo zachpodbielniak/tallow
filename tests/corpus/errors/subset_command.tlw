@@ -1,4 +1,0 @@
-/* @needs tallow0: commands are stage 2 */
-fn main() {
-	let s = $(echo hi)?;
-}

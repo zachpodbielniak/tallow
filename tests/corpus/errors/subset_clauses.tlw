@@ -1,8 +1,0 @@
-/* @needs tallow0: clause definitions with patterns are stage 2 */
-fib :: i64 -> i64
-fib(0) = 0
-fib(n) = n
-
-fn main() {
-	print("${fib(3)}");
-}

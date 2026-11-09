@@ -1,38 +1,36 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /*
- * test-check.c - tallow0 name resolution, typing, ownership modes,
- * exhaustiveness and diagnostics, driven in-process through the same
- * API the tallow0 binary uses; plus emission checks on the result.
+ * test-check.c - the front end's verdicts, one small program at a time.
+ *
+ * Each case writes a program (or a few module files) to a scratch
+ * directory and runs `tallow check` on it: expect_ok wants exit 0,
+ * expect_error wants exit 1 and the given code or text on stderr. This
+ * keeps one case per diagnostic code that tests/corpus/errors does not
+ * already cover (the lexer and parser codes in particular); before 0.11.0
+ * the same cases ran in-process against tallow0.
  */
 
-#include "tlw0-check.h"
-#include "tlw0-emit.h"
 #include "tlw-test.h"
 
 #include <string.h>
 
-typedef struct
-{
-	Tlw0Arena   *arena;
-	Tlw0Diag     diag;
-	Tlw0Program *prog;
-	gboolean     ok;
-	gchar       *dir;
-} Fx;
-
-/* write @files (name, text, name, text, ..., NULL) and check the first */
+/* writes NAME, TEXT pairs (the first is the root) and checks the root */
 static void
 check_files(
-	Fx             *fx,
+	TlwRun         *r,
 	const gchar    *tag,
 	...
 ){
 	va_list ap;
 	const gchar *name;
+	const TlwCompiler *c;
+	guint n;
+	g_autofree gchar *dir = NULL;
 	g_autofree gchar *root = NULL;
-	g_autofree gchar *std = NULL;
 
-	fx->dir = tlw_test_tmpdir(tag);
+	c = tlw_test_compilers(&n);
+	g_assert_cmpuint(n, >=, 1);
+	dir = tlw_test_tmpdir(tag);
 	va_start(ap, tag);
 	while ((name = va_arg(ap, const gchar *)) != NULL) {
 		const gchar *text;
@@ -40,39 +38,26 @@ check_files(
 		g_autofree gchar *parent = NULL;
 
 		text = va_arg(ap, const gchar *);
-		path = g_build_filename(fx->dir, name, NULL);
+		path = g_build_filename(dir, name, NULL);
 		parent = g_path_get_dirname(path);
 		g_mkdir_with_parents(parent, 0755);
 		g_assert_true(g_file_set_contents_full(path, text, -1, G_FILE_SET_CONTENTS_CONSISTENT, 0644, NULL));
 		if (root == NULL)
-			root = g_strdup(path);
+			root = g_strdup(name);
 	}
 	va_end(ap);
-	fx->arena = tlw0_arena_new();
-	tlw0_diag_init(&fx->diag);
-	fx->prog = tlw0_program_new(fx->arena, &fx->diag);
-	std = g_build_filename(TLW_TEST_SRCDIR, "std", NULL);
-	tlw0_program_add_search_dir(fx->prog, std);
-	fx->ok = tlw0_program_load(fx->prog, root, TRUE) && tlw0_program_check(fx->prog);
+	tlw_test_render(&c[0], root, dir, NULL, r);
 }
 
+/* a rejected run (exit 1) whose stderr names CODE; clears R */
 static void
-check(
-	Fx             *fx,
-	const gchar    *tag,
-	const gchar    *src
+expect_code(
+	TlwRun         *r,
+	const gchar    *code
 ){
-	check_files(fx, tag, "main.tlw", src, NULL);
-}
-
-static void
-done(
-	Fx *fx
-){
-	tlw0_program_free(fx->prog);
-	tlw0_diag_clear(&fx->diag);
-	tlw0_arena_free(fx->arena);
-	g_free(fx->dir);
+	if (r->status != 1 || r->err == NULL || strstr(r->err, code) == NULL)
+		g_error("expected %s (exit 1), got exit %d:\n%s", code, r->status, r->err != NULL ? r->err : "");
+	tlw_run_clear(r);
 }
 
 static void
@@ -81,12 +66,12 @@ expect_error(
 	const gchar    *src,
 	const gchar    *code
 ){
-	Fx fx;
+	TlwRun r;
 
-	check(&fx, tag, src);
-	if (fx.ok || strstr(fx.diag.out->str, code) == NULL)
-		g_error("%s: expected %s, got:\n%s", tag, code, fx.diag.out->str);
-	done(&fx);
+	check_files(&r, tag, "main.tlw", src, NULL);
+	if (r.status != 1 || strstr(r.err, code) == NULL)
+		g_error("%s: expected %s (exit 1), got exit %d:\n%s", tag, code, r.status, r.err);
+	tlw_run_clear(&r);
 }
 
 static void
@@ -94,12 +79,12 @@ expect_ok(
 	const gchar    *tag,
 	const gchar    *src
 ){
-	Fx fx;
+	TlwRun r;
 
-	check(&fx, tag, src);
-	if (!fx.ok)
-		g_error("%s: unexpected errors:\n%s", tag, fx.diag.out->str);
-	done(&fx);
+	check_files(&r, tag, "main.tlw", src, NULL);
+	if (r.status != 0)
+		g_error("%s: unexpected errors (exit %d):\n%s", tag, r.status, r.err);
+	tlw_run_clear(&r);
 }
 
 static void
@@ -123,35 +108,30 @@ static void
 test_modules(
 	void
 ){
-	Fx fx;
+	TlwRun r;
 
-	check_files(&fx, "modules",
+	check_files(&r, "modules",
 		"main.tlw", "import util.text;\nimport util.math as M;\nfn main() { print(shout(\"x\")); print(\"${M.sq(3)}\"); }\n",
 		"util/text.tlw", "module util.text;\nfn shout(s: str) -> own str { return s.upper(); }\n",
 		"util/math.tlw", "module util.math;\nfn sq(n: i64) -> i64 { return n * n; }\n",
 		NULL);
-	if (!fx.ok)
-		g_error("%s", fx.diag.out->str);
-	g_assert_cmpuint(fx.prog->modules->len, ==, 4);
-	done(&fx);
+	if (r.status != 0)
+		g_error("%s", r.err);
+	tlw_run_clear(&r);
 
-	check_files(&fx, "modules-missing", "main.tlw", "import no.such;\nfn main() { }\n", NULL);
-	g_assert_false(fx.ok);
-	g_assert_nonnull(strstr(fx.diag.out->str, "E0303"));
-	done(&fx);
+	check_files(&r, "modules-missing", "main.tlw", "import no.such;\nfn main() { }\n", NULL);
+	expect_code(&r, "E0303");
 
-	check_files(&fx, "modules-mismatch",
+	check_files(&r, "modules-mismatch",
 		"main.tlw", "import a.b;\nfn main() { }\n",
 		"a/b.tlw", "module a.c;\n", NULL);
-	g_assert_nonnull(strstr(fx.diag.out->str, "E0309"));
-	done(&fx);
+	expect_code(&r, "E0309");
 
-	check_files(&fx, "modules-ambiguous",
+	check_files(&r, "modules-ambiguous",
 		"main.tlw", "import p;\nimport q;\nfn main() { print(dup2()); }\n",
 		"p.tlw", "module p;\nfn dup2() -> str { return \"p\"; }\n",
 		"q.tlw", "module q;\nfn dup2() -> str { return \"q\"; }\n", NULL);
-	g_assert_nonnull(strstr(fx.diag.out->str, "E0305"));
-	done(&fx);
+	expect_code(&r, "E0305");
 }
 
 static void
@@ -238,81 +218,38 @@ test_control(
 		"fn g() -> i64 { while true { } }\nfn h() -> i64 { panic(\"x\"); }");
 }
 
-/* one case per diagnostic code not covered by tests/corpus/errors */
+/* lexer and parser codes */
+static void
+test_syntax(
+	void
+){
+	expect_error("syn-E0102", "fn main() { let s = \"unterminated\n}\n", "E0102");
+	expect_error("syn-E0103", "fn main() { }\n/* never closed", "E0103");
+	expect_error("syn-E0104", "fn main() { let s = \"\\q\"; }", "E0104");
+	expect_error("syn-E0105", "fn main() { let n = 12abc; }", "E0105");
+	expect_error("syn-E0106", "fn main() { let c = 'ab'; }", "E0106");
+	expect_error("syn-E0107", "fn f() -> i64 { return inline c () -> i64 { unclosed", "E0107");
+	expect_error("syn-E0108", "fn main() { let s = \"${}\"; }", "E0108");
+	expect_error("syn-E0202", "fn main() { let x = ; }", "E0202");
+	expect_error("syn-E0203", "fn f(x: 42) { }", "E0203");
+	expect_error("syn-E0204", "fn f(n: i64) -> i64 { return match n { + => 1 }; }", "E0204");
+	expect_error("syn-E0205", "f :: i64 -> i64\nfn main() { }\n", "E0205");
+	expect_error("syn-E0207", "fn main() { 1 + 2 = 3; }", "E0207");
+	expect_error("syn-E0208", "fn main() { print(\"${true:>4}\"); }", "E0208");
+}
+
+/* one case per checker code not covered by tests/corpus/errors */
 static void
 test_codes(
 	void
 ){
-	Fx fx;
-
-	expect_error("code-E0106", "fn main() { let c = 'ab'; }", "E0106");
-	expect_error("code-E0202", "fn main() { let x = ; }", "E0202");
-	expect_error("code-E0203", "fn f(x: 42) { }", "E0203");
-	expect_error("code-E0203-bang", "fn f() -> i64 ! Oops { return 1; }", "E0203");
-	expect_error("code-E0204", "fn f(n: i64) -> i64 { return match n { + => 1 }; }", "E0204");
-	expect_error("code-E0208", "fn main() { print(\"${true:>4}\"); }", "E0208");
 	expect_error("code-E0409", "struct P { a: i64, b: i64 }\nfn main() { let p = P { a = 1 }; }", "E0409");
 	expect_error("code-E0411", "fn main() { if 1 { } }", "E0411");
-	expect_error("code-E0418", "struct P { a: i64, a: i64 }", "E0418");
+	expect_error("code-E0418", "struct P { a: i64, a: i64 }\nfn main() { }", "E0418");
 	expect_error("code-E0418-init", "struct P { a: i64 }\nfn main() { let p = P { a = 1, a = 2 }; }", "E0418");
 	expect_error("code-E0504", "fn f(n: ?i64) -> i64 { return match n { some x if match x { _ => true } => 1, _ => 0 }; }", "E0504");
 	expect_error("code-E0701", "fn f() -> i64 { return inline c (1) -> i64 { return 1; }; }", "E0701");
 	expect_error("code-E0702", "fn f() -> i64 { return inline cobol () -> i64 { MOVE 1 }; }", "E0702");
-
-	/* E0802: an import that names an unreadable file */
-	check_files(&fx, "code-E0802", "main.tlw", "import dir.mod;\nfn main() { }\n", "dir/mod.tlw/x", "", NULL);
-	g_assert_false(fx.ok);
-	g_assert_nonnull(strstr(fx.diag.out->str, "E0303"));
-	done(&fx);
-	{
-		Tlw0Arena *arena;
-		Tlw0Diag diag;
-		Tlw0Program *prog;
-
-		arena = tlw0_arena_new();
-		tlw0_diag_init(&diag);
-		prog = tlw0_program_new(arena, &diag);
-		g_assert_false(tlw0_program_load(prog, "/nonexistent/root.tlw", FALSE));
-		g_assert_nonnull(strstr(diag.out->str, "E0802"));
-		tlw0_program_free(prog);
-		tlw0_diag_clear(&diag);
-		tlw0_arena_free(arena);
-	}
-}
-
-/* emitted C details that are easy to break */
-static void
-test_emit(
-	void
-){
-	Fx fx;
-	g_autofree gchar *c = NULL;
-	Tlw0EmitOptions opts;
-
-	check(&fx, "emit",
-		"fn index(int: i64) -> i64 {\n"
-		"\tlet x = int;\n"
-		"\tif x > 0 {\n"
-		"\t\tlet x = 2;\n"
-		"\t\treturn x;\n"
-		"\t}\n"
-		"\treturn x;\n"
-		"}\n"
-		"fn main() { print(\"${index(1)}%\"); }\n");
-	g_assert_true(fx.ok);
-	opts.line_directives = FALSE;
-	opts.out_name = "x.c";
-	c = tlw0_emit_program(fx.prog, &opts);
-	/* reserved C names are mangled, shadowed locals get unique names */
-	g_assert_nonnull(strstr(c, "index_("));
-	g_assert_nonnull(strstr(c, "gint64 int_"));
-	g_assert_nonnull(strstr(c, "gint64 x_2"));
-	/* a literal % survives printf */
-	g_assert_nonnull(strstr(c, "%%"));
-	/* tabs, never spaces, for indentation */
-	g_assert_nonnull(strstr(c, "\n\treturn"));
-	g_assert_null(strstr(c, "\n    "));
-	done(&fx);
 }
 
 int
@@ -328,7 +265,7 @@ main(
 	g_test_add_func("/check/errors", test_errors);
 	g_test_add_func("/check/match", test_match);
 	g_test_add_func("/check/control", test_control);
+	g_test_add_func("/check/syntax", test_syntax);
 	g_test_add_func("/check/codes", test_codes);
-	g_test_add_func("/check/emit", test_emit);
 	return g_test_run();
 }

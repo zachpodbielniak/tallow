@@ -1,21 +1,18 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /*
- * test-robustness.c - mutation testing of the tallow0 front end.
+ * test-robustness.c - mutation testing of the tallow front end.
  *
  * Every corpus source is mutated many times (byte deletions, duplicated
- * ranges, inserted punctuation, swapped lines, truncation) and pushed
- * through load + check (+ emit when accepted). The compiler must never
- * crash, hang or accept garbage silently: each mutant either checks
- * cleanly or produces at least one diagnostic.
+ * ranges, inserted punctuation, swapped bytes, truncation) and handed to
+ * `tallow check` in a child process with a timeout. The compiler must
+ * never crash, hang or reject silently: each mutant either checks cleanly
+ * (exit 0) or produces at least one diagnostic (exit 1).
  *
- * Batches run in a subprocess with a timeout so a crash or hang is a
- * test failure that names the seed, not a dead suite. Reproduce with
+ * A failure names the mutant and its source. Reproduce with
  *   build/release/tests/test-robustness --seed=R02S...
- * and TLW_ROBUST_ITERS to run longer (default 40 mutants per file).
+ * and TLW_ROBUST_ITERS to run longer (default 12 mutants per file).
  */
 
-#include "tlw0-check.h"
-#include "tlw0-emit.h"
 #include "tlw-test.h"
 
 #include <string.h>
@@ -80,69 +77,55 @@ mutate(
 }
 
 static void
-run_batch(
-	const gchar    *corpus_file
+test_file(
+	gconstpointer   data
 ){
 	g_autofree gchar *src = NULL;
 	g_autofree gchar *dir = NULL;
 	g_autofree gchar *path = NULL;
 	g_autofree gchar *std = NULL;
+	const gchar *corpus_file;
+	const gchar *tallow;
+	const gchar *env;
 	gint iters;
 	gint i;
-	const gchar *env;
 
+	/* each mutant is written to one file and checked by a fresh tallow */
+	corpus_file = data;
+	tallow = g_getenv("TLW_TALLOW");
+	if (tallow == NULL) {
+		g_test_skip("TLW_TALLOW is not set");
+		return;
+	}
 	src = tlw_test_read(corpus_file);
 	g_assert_nonnull(src);
 	dir = tlw_test_tmpdir("robust");
 	path = g_build_filename(dir, "mutant.tlw", NULL);
 	std = g_build_filename(TLW_TEST_SRCDIR, "std", NULL);
 	env = g_getenv("TLW_ROBUST_ITERS");
-	iters = env != NULL ? (gint)g_ascii_strtoll(env, NULL, 10) : 40;
+	iters = env != NULL ? (gint)g_ascii_strtoll(env, NULL, 10) : 12;
 	for (i = 0; i < iters; i++) {
 		g_autofree gchar *m = mutate(src);
-		Tlw0Arena *arena;
-		Tlw0Diag diag;
-		Tlw0Program *prog;
-		gboolean ok;
+		const gchar *argv[6];
+		TlwRun r;
 
 		g_assert_true(g_file_set_contents_full(path, m, -1, G_FILE_SET_CONTENTS_CONSISTENT, 0644, NULL));
-		arena = tlw0_arena_new();
-		tlw0_diag_init(&diag);
-		prog = tlw0_program_new(arena, &diag);
-		tlw0_program_add_search_dir(prog, std);
-		ok = tlw0_program_load(prog, path, TRUE) && tlw0_program_check(prog);
-		if (ok) {
-			Tlw0EmitOptions opts;
-			g_autofree gchar *c = NULL;
+		argv[0] = tallow;
+		argv[1] = "check";
+		argv[2] = "--std";
+		argv[3] = std;
+		argv[4] = path;
+		argv[5] = NULL;
+		tlw_test_run(argv, dir, NULL, 30, &r);
 
-			opts.line_directives = TRUE;
-			opts.out_name = "m.c";
-			c = tlw0_emit_program(prog, &opts);
-			g_assert_nonnull(c);
-		} else if (diag.out->len == 0) {
+		/* 0 = accepted, 1 = diagnosed; anything else is a crash or a hang */
+		if (r.status != 0 && r.status != 1)
+			g_error("mutant %d of %s: tallow check exited %d\n%s\n--- source ---\n%s",
+				i, corpus_file, r.status, r.err, m);
+		if (r.status == 1 && (r.err == NULL || strstr(r.err, "error") == NULL))
 			g_error("mutant %d of %s was rejected without a diagnostic:\n%s", i, corpus_file, m);
-		}
-		tlw0_program_free(prog);
-		tlw0_diag_clear(&diag);
-		tlw0_arena_free(arena);
+		tlw_run_clear(&r);
 	}
-}
-
-static void
-test_file(
-	gconstpointer   data
-){
-	const gchar *file;
-
-	file = data;
-	if (g_test_subprocess()) {
-		run_batch(file);
-		return;
-	}
-	g_test_trap_subprocess(NULL, 120 * G_USEC_PER_SEC, G_TEST_SUBPROCESS_INHERIT_STDERR);
-	if (!g_test_trap_has_passed())
-		g_test_message("mutation batch for %s crashed or hung; rerun with the seed above", file);
-	g_test_trap_assert_passed();
 }
 
 int

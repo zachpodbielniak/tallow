@@ -1,14 +1,8 @@
 # Command line
 
-## tallow0 (stage 0)
-
-```
-tallow0 [-o OUT.c] [-I DIR]... [--std DIR] [--check] [--no-line] [--no-prelude] FILE.tlw
-tallow0 --version | --license | --help
-```
-Exit 0 ok, 1 compile errors (stderr), 2 usage.
-
 ## tallow (self-hosted; `tallowc` = `tallow render`)
+
+Exit 0 ok, 1 compile errors (stderr), 2 usage; `run`/`test` return the program's status. (`tallow0`, the stage-0 CLI, was retired in 0.11.0.)
 
 | Command | Since |
 |---------|-------|

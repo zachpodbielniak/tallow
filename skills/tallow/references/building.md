@@ -1,10 +1,11 @@
 # Building the tallow tree
 
 ```bash
-make -j8                         # runtime, tallow0, stage1/stage2 tallow -> build/release/
+make -j8                         # runtime, stage1 (gcc on bootstrap/), stage2 tallow -> build/release/
 make tests                       # hermetic suite, must pass with zero warnings
 make DEBUG=1 SANITIZE=1 tests    # ASan/UBSan + leak checks -> build/debug-sanitize/
-make bootstrap-check             # stage2 == stage3 C (0.2.0+)
+make bootstrap-check             # stage2 == stage3 C
+make regen-bootstrap             # verified stage3 C -> bootstrap/tallowc.c
 make GIR=1 gir                   # TallowRt-1.0.gir + typelib
 make install PREFIX=$HOME/.local
 make install-skills              # this skill -> ~/.agents/skills/tallow (+ links); SKILLS_LINK=1 symlinks
@@ -14,11 +15,11 @@ Clean then build in sequence: `make clean && make -j8` (never `make -j clean all
 
 | Path | What |
 |------|------|
-| `stage0/` | tallow0 (C): lexer, parser, check, emit, main |
-| `compiler/tallowc/` | the self-hosted compiler (Tallow, subset-only until 0.11) |
+| `compiler/tallowc/` | the compiler (Tallow) |
+| `bootstrap/` | `tallowc.c`: the compiler's generated C, stage 1 source (never hand-edit) |
 | `runtime/` | libtallow-rt (`tallow-rt.h`) |
 | `std/tallow/` | prelude + std modules |
-| `tests/` | `stage0/`, `runtime/` units; `corpus/{run,leaks,errors,lowering}`; `support/*.sh` |
+| `tests/` | `test-check.c`, `test-cli.c`, `test-corpus.c`, `test-robustness.c`, `runtime/`; `corpus/{run,leaks,errors,lowering,gir,explain,fmt}`; `support/*.sh` |
 | `docs/` | org-mode docs; `reference/lowering.org` is the contract |
 | `skills/tallow/` | this skill |
 

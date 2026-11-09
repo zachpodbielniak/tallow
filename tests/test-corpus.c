@@ -2,8 +2,8 @@
 /*
  * test-corpus.c - end-to-end tests over tests/corpus/.
  *
- * Every case runs once per compiler under test (tallow0, and the
- * self-hosted tallow once it is built):
+ * Every case runs once per compiler under test (since 0.11.0 only the
+ * self-hosted tallow; tallow0 ran the same corpus before it was retired):
  *
  *   run/NAME.tlw       render, gcc -Werror, run; compare NAME.out (stdout),
  *                      NAME.exit (status, default 0), NAME.stderr (optional);
@@ -20,9 +20,9 @@
  *                      lists extra pkg-config packages); runs against NAME.out
  *                      when present
  *
- * A first-line comment `@needs tallow` skips a case for tallow0 (features
- * outside the stage-0 subset), `@needs tallow0` skips it for tallow (an
- * error only stage 0 reports); `@needs gtk` skips unless TLW_TEST_GTK=1.
+ * A first-line comment `@needs gtk` skips a case unless TLW_TEST_GTK=1.
+ * `@needs tallow` is a leftover marker from the stage-0 days (the case used
+ * features outside the tallow0 subset) and no longer changes anything.
  */
 
 #include "tlw-test.h"
@@ -177,14 +177,6 @@ test_case(
 	tlw = g_build_filename(c->dir, rel, NULL);
 	src = tlw_test_read(tlw);
 	g_assert_nonnull(src);
-	if (strcmp(c->compiler->name, "tallow0") == 0 && needs(src, "tallow")) {
-		g_test_skip("outside the stage-0 subset");
-		return;
-	}
-	if (strcmp(c->compiler->name, "tallow") == 0 && needs(src, "tallow0")) {
-		g_test_skip("tallow0-only case (tallow implements this feature)");
-		return;
-	}
 	if (needs(src, "gtk") && g_strcmp0(g_getenv("TLW_TEST_GTK"), "1") != 0) {
 		g_test_skip("GTK case (make test-gtk)");
 		return;
@@ -265,19 +257,7 @@ test_case(
 		ext = g_strdup_printf("%s.err", c->compiler->name);
 		per = side(c, ext);
 		errp = g_file_test(per, G_FILE_TEST_EXISTS) ? g_strdup(per) : side(c, "err");
-		/* the compiler's own name ends the summary line; normalise it */
-		{
-			g_autofree gchar *norm = NULL;
-			gchar *tallow0_tag;
-
-			norm = g_strdup(r.err);
-			tallow0_tag = strstr(norm, "tallow0: ");
-			while (tallow0_tag != NULL) {
-				memmove(tallow0_tag + 6, tallow0_tag + 7, strlen(tallow0_tag + 7) + 1);
-				tallow0_tag = strstr(tallow0_tag + 1, "tallow0: ");
-			}
-			tlw_test_golden(errp, norm);
-		}
+		tlw_test_golden(errp, r.err);
 		tlw_run_clear(&r);
 		return;
 	}

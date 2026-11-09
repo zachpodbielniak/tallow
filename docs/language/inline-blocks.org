@@ -30,7 +30,7 @@ The ownership written after =->= is trusted: an =own= result must be a fresh all
 :PROPERTIES:
 :CUSTOM_ID: lua-bash
 :END:
-Since tallow 0.10 (=tallow= only; tallow0 rejects them).
+Since tallow 0.10.
 
 #+begin_src tallow :tangle tallow
 uses lua;

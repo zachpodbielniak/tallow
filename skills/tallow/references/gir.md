@@ -1,6 +1,6 @@
 # GIR and GObject (GIR 0.3 / @gtype 0.6)
 
-Full mapping: `docs/reference/gir.org`. `tallow` only — tallow0 rejects `from gir` (E0209), so never use it in `compiler/`.
+Full mapping: `docs/reference/gir.org`.
 
 ## Importing (works now)
 

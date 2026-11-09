@@ -4,7 +4,7 @@ Source of truth: `docs/language/*.org` in the tallow tree. Versions: features ma
 
 | Release | Adds |
 |---------|------|
-| 0.1.0 | tallow0: the stage-0 subset below |
+| 0.1.0 | the core language (built by tallow0, retired in 0.11) |
 | 0.2.0 | self-hosted `tallow` (same language) |
 | 0.3.0 | GIR imports, `.h`/`.gir` emission, `tallow explain` |
 | 0.4.0 | flow ownership (`move`, use-after-move) |
@@ -14,6 +14,7 @@ Source of truth: `docs/language/*.org` in the tallow tree. Versions: features ma
 | 0.8.0 | `$(...)`, pipelines, globs, heredocs, `tallow run`, `test` blocks |
 | 0.9.0 | `tallow fmt`, `tallow-lsp` |
 | 0.10.0 | `inline lua`, `inline bash` |
+| 0.11.0 | builds from checked-in `bootstrap/tallowc.c`; tallow0 gone (no language change) |
 
 ## Lexical
 
@@ -94,7 +95,7 @@ Adjacent clauses → one fn whose body is a match on the params (tuple of them i
 
 ## Pure functions (tallow 0.5)
 
-`pure fn f(..)`, `pure f :: ..`, `pure extern fn`. Checked only (same C): calls only pure fns, no fn-value calls, no `inline`, no mutation of params (locals are fine) → else E0608. Prelude `str_*`, `bytes_slice`, `buf_new/len/str` are pure. tallow0 accepts only `pure extern fn`.
+`pure fn f(..)`, `pure f :: ..`, `pure extern fn`. Checked only (same C): calls only pure fns, no fn-value calls, no `inline`, no mutation of params (locals are fine) → else E0608. Prelude `str_*`, `bytes_slice`, `buf_new/len/str` are pure.
 
 ## Interfaces (tallow 0.6)
 

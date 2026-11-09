@@ -81,7 +81,7 @@ fn main() {
 - A clause's guards are tried in order; when all fail, matching falls through to the next clause, as in Haskell.
 - =where x = e, y = e= binds names visible in the clause's guards and values (also after =fn f(..) = e=). With =where=, the bindings are computed before the guards, so the guards of that clause must end in =otherwise= (E0506).
 - Clauses must cover every case (E0501 names a missing one, such as =(true, false)=). The check is exact for variants, =bool= and optionals; literal patterns need a final catch-all clause.
-- A single clause with plain parameter names and no guards is an ordinary function, so tallow0 programs are unchanged. tallow0 rejects every other shape (E0209).
+- A single clause with plain parameter names and no guards is an ordinary function.
 
 * Pipelines (tallow 0.5)
 :PROPERTIES:
@@ -108,7 +108,7 @@ fn main() {
 }
 #+end_src
 
-=pure fn=, =pure name :: ...= and =pure extern fn= mark functions without effects. The C is unchanged; the checker enforces that a pure function calls only pure functions, calls no function values, contains no =inline= block and changes none of its parameters (E0608). It may build and change its own locals. The prelude's =str_*= functions, =bytes_slice= and =buf_new= / =buf_len= / =buf_str= are pure, as are =tallow.list='s =range=, =sum=, =take=, =drop= and =reverse=. tallow0 reads =pure extern fn= (for the shared prelude) but rejects =pure fn= (E0209).
+=pure fn=, =pure name :: ...= and =pure extern fn= mark functions without effects. The C is unchanged; the checker enforces that a pure function calls only pure functions, calls no function values, contains no =inline= block and changes none of its parameters (E0608). It may build and change its own locals. The prelude's =str_*= functions, =bytes_slice= and =buf_new= / =buf_len= / =buf_str= are pure, as are =tallow.list='s =range=, =sum=, =take=, =drop= and =reverse=.
 
 * Generic functions (tallow 0.5)
 :PROPERTIES:

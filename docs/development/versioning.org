@@ -27,6 +27,7 @@ The authoritative text is the Versioning section of =AGENTS.md=; this page summa
 git merge --no-ff --no-commit feat/x
 $EDITOR config.mk                        # bump
 make clean && make -j8 && make tests     # + make bootstrap-check (0.2.0+), make GIR=1 gir
+make regen-bootstrap                     # when the compiler's output changed (0.11.0+); commit bootstrap/
 git commit                               # the message names the version
 git tag -a v0.2.0 -m 'v0.2.0'
 git push origin master v0.2.0

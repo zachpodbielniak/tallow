@@ -13,7 +13,7 @@
 A construct lands in one commit with all of:
 
 1. *Design the lowering.* Write the row (or rows) in [[file:../reference/lowering.org][the lowering table]]: the Tallow form and the C you would write by hand. If no hand-written C fits, the construct does not ship.
-2. *Grammar.* Add it to [[file:../reference/grammar.org][the grammar]] and the parser (=compiler/tallowc/parser.tlw=; also =stage0/tlw0-parser.c= only if it belongs to the subset — otherwise tallow0 must reject it with E0209 naming the release).
+2. *Grammar.* Add it to [[file:../reference/grammar.org][the grammar]] and the parser (=compiler/tallowc/parser.tlw=). To /use/ the construct inside =compiler/= itself, land it first, run =make regen-bootstrap=, then use it (see [[file:bootstrap.org::#two-step][two-step changes]]).
 3. *Checker.* Types, modes, new diagnostics. A new diagnostic gets a code in both tables and an entry in [[file:../reference/diagnostics.org][diagnostics]].
 4. *Emitter.* Generate exactly the C in the row; keep output deterministic.
 5. *Tests.*

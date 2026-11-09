@@ -1,8 +1,0 @@
-/* @needs tallow0: tuples are stage 2 */
-fn pair() -> (i64, i64) {
-	return (1, 2);
-}
-
-fn main() {
-	print("x");
-}

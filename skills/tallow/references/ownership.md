@@ -31,7 +31,7 @@ Every pointer slot owns or borrows.
 | outer local moved inside a loop | E0604 at the move (next iteration sees it empty) |
 | `move` of a borrow / field / scalar | E0605 |
 
-## Moves (tallow 0.4; not in the subset — never in `compiler/`)
+## Moves (tallow 0.4)
 
 ```tallow
 let n = consume(move s);    /* explicit: g_steal_pointer(&s); s empty after */

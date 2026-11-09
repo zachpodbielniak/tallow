@@ -11,11 +11,6 @@ $(OBJDIR)/runtime/%.o: runtime/%.c
 	@echo "  CC      $<"
 	$(Q)$(CC) $(CFLAGS) -DTALLOW_RT_COMPILATION -c $< -o $@
 
-$(OBJDIR)/stage0/%.o: stage0/%.c
-	@$(MKDIR_P) $(dir $@)
-	@echo "  CC      $<"
-	$(Q)$(CC) $(CFLAGS) -c $< -o $@
-
 $(OBJDIR)/tests/%.o: tests/%.c
 	@$(MKDIR_P) $(dir $@)
 	@echo "  CC      $<"
@@ -52,18 +47,12 @@ $(RT_PC): Makefile config.mk
 	     echo "Cflags: -I\$${includedir}"; } > $@
 
 # ---------------------------------------------------------------------------
-# tallow0 (stage 0)
-# ---------------------------------------------------------------------------
-
-$(TALLOW0): $(STAGE0_OBJS) $(RT_STATIC)
-	@echo "  LD      $@"
-	$(Q)$(CC) $(LDFLAGS) -o $@ $(STAGE0_OBJS) $(RT_STATIC) $(LDFLAGS_DEPS)
-
-# ---------------------------------------------------------------------------
-# Self-hosted compiler: stage 1 is tallowc built by tallow0 (or, once stage
-# 0 is retired, from bootstrap/tallowc.c); stage 2 is tallowc built by
-# stage 1; stage 3 is the C stage 2 renders of itself. The fixpoint check
-# compares stage 2's and stage 3's C byte for byte.
+# Self-hosted compiler: stage 1 is bootstrap/tallowc.c (checked-in C that
+# an earlier tallow rendered of itself) compiled with gcc; stage 2 is
+# tallowc built by stage 1 from compiler/; stage 3 is the C stage 2 renders
+# of itself. The fixpoint check compares stage 2's and stage 3's C byte for
+# byte. tallow0, the C stage-0 compiler, was retired at 0.11.0 (it lives
+# in git history and the v0.10.x tags).
 # ---------------------------------------------------------------------------
 
 GEN_CC = $(CC) $(GEN_WARNINGS) $(CFLAGS_BUILD) -Iruntime $(CFLAGS_DEPS)
@@ -85,17 +74,10 @@ endif
 stage1: $(STAGE1)
 stage2: $(STAGE2)
 
-ifeq ($(BOOTSTRAP_C),)
-$(STAGE1_C): $(TALLOW0) $(TALLOWC_SRCS) $(STD_SRCS)
-	@$(MKDIR_P) $(dir $@)
-	@echo "  TALLOW0 $(TALLOWC_MAIN)"
-	$(Q)$(TALLOW0) $(TALLOWC_FLAGS) --no-line $(TALLOWC_MAIN) -o $@
-else
 $(STAGE1_C): $(BOOTSTRAP_C)
 	@$(MKDIR_P) $(dir $@)
-	@echo "  COPY    $<"
+	@echo "  BOOT    $<"
 	$(Q)cp $< $@
-endif
 
 $(STAGE1): $(STAGE1_C) $(RT_STATIC)
 	@echo "  CC      $@"
@@ -132,10 +114,10 @@ regen-bootstrap: $(STAGE3_C) bootstrap-check
 # Tests
 # ---------------------------------------------------------------------------
 
-$(OUTDIR)/tests/%: $(OBJDIR)/tests/%.o $(STAGE0_LIB_OBJS) $(RT_STATIC) $(TEST_SUPPORT_OBJS)
+$(OUTDIR)/tests/%: $(OBJDIR)/tests/%.o $(RT_STATIC) $(TEST_SUPPORT_OBJS)
 	@$(MKDIR_P) $(dir $@)
 	@echo "  LD      $@"
-	$(Q)$(CC) $(LDFLAGS) -o $@ $< $(TEST_SUPPORT_OBJS) $(STAGE0_LIB_OBJS) $(RT_STATIC) $(LDFLAGS_DEPS)
+	$(Q)$(CC) $(LDFLAGS) -o $@ $< $(TEST_SUPPORT_OBJS) $(RT_STATIC) $(LDFLAGS_DEPS)
 
 $(OBJDIR)/tests/support/%.o: tests/support/%.c
 	@$(MKDIR_P) $(dir $@)
@@ -145,7 +127,7 @@ $(OBJDIR)/tests/support/%.o: tests/support/%.c
 		-c $< -o $@
 
 GEN_CFLAGS_CORE := $(shell $(PKG_CONFIG) --cflags $(DEPS_CORE) 2>/dev/null)
-TEST_ENV := TLW_TALLOW0=$(CURDIR)/$(TALLOW0) TLW_TALLOW=$(CURDIR)/$(TALLOW) TLW_LUA_PKG='$(LUA_PKG)' \
+TEST_ENV := TLW_TALLOW=$(CURDIR)/$(TALLOW) TLW_LUA_PKG='$(LUA_PKG)' \
             TLW_GEN_CFLAGS='$(GEN_WARNINGS) $(CFLAGS_BUILD) -Werror -I$(CURDIR)/runtime $(GEN_CFLAGS_CORE)' \
             TLW_GEN_LIBS='$(CURDIR)/$(RT_STATIC) $(LDFLAGS) $(LDFLAGS_DEPS)' \
             TALLOW_GIR_PATH=../../fixtures/gir G_DEBUG=gc-friendly ASAN_OPTIONS=detect_leaks=1 \
@@ -160,8 +142,7 @@ tests: all $(TEST_BINS)
 	done
 	$(Q)bash tests/support/check-diagnostics.sh
 	$(Q)bash tests/support/check-lowering.sh
-	$(Q)bash tests/support/org-snippets.sh $(TALLOW0)
-	$(Q)if [ -x $(TALLOW) ]; then bash tests/support/org-snippets.sh $(TALLOW) --render-sub; fi
+	$(Q)bash tests/support/org-snippets.sh $(TALLOW)
 	$(Q)if [ -x $(TALLOW) ]; then bash tests/support/check-fmt.sh $(TALLOW); fi
 	$(Q)bash tests/support/check-skill.sh
 	$(Q)if [ -n "$(TALLOWC_SRCS)" ]; then $(MAKE) --no-print-directory bootstrap-check; fi
@@ -177,8 +158,8 @@ test-valgrind: all $(TEST_BINS)
 		$(TEST_ENV) TLW_TEST_VALGRIND=1 valgrind --error-exitcode=1 --leak-check=full -q $$t || exit 1; \
 	done
 
-fuzz: $(TALLOW0)
-	$(Q)bash tests/support/fuzz.sh $(TALLOW0)
+fuzz: $(TALLOW)
+	$(Q)bash tests/support/fuzz.sh $(TALLOW)
 
 coverage:
 	$(MAKE) clean
@@ -209,7 +190,6 @@ gir: $(RT_SHARED)
 install: all
 	$(INSTALL) -d $(DESTDIR)$(BINDIR) $(DESTDIR)$(LIBDIR) $(DESTDIR)$(PKGCONFIGDIR) \
 		$(DESTDIR)$(RTINCLUDEDIR) $(DESTDIR)$(STDDIR)/tallow
-	$(INSTALL) -m 755 $(TALLOW0) $(DESTDIR)$(BINDIR)/tallow0
 	if [ -f $(TALLOW) ]; then $(INSTALL) -m 755 $(TALLOW) $(DESTDIR)$(BINDIR)/tallow; \
 		ln -sf tallow $(DESTDIR)$(BINDIR)/tallowc; \
 		ln -sf tallow $(DESTDIR)$(BINDIR)/tallow-lsp; fi
@@ -305,16 +285,15 @@ show-config:
 help:
 	@echo "tallow $(VERSION) - TALLOW: Tallow Ain't Like Lame Obsolete Wrappers"
 	@echo ""
-	@echo "  all              runtime, tallow0 and the self-hosted tallow (default)"
+	@echo "  all              runtime and tallow, bootstrapped from bootstrap/tallowc.c (default)"
 	@echo "  runtime          libtallow-rt (static, shared, pkg-config)"
-	@echo "  tallow0          the stage-0 bootstrap compiler"
 	@echo "  stage1 stage2    individual bootstrap stages"
 	@echo "  tests            hermetic test suite (unit, corpus, diagnostics, skill)"
 	@echo "  tests-sanitize   tests under ASan/UBSan (DEBUG=1 SANITIZE=1)"
 	@echo "  bootstrap-check  stage2 and stage3 C must be byte-identical"
 	@echo "  regen-bootstrap  write bootstrap/tallowc.c from a verified stage3"
 	@echo "  gir              TallowRt GIR + typelib (GIR=1)"
-	@echo "  fuzz             long AFL++ run against tallow0 (opt-in)"
+	@echo "  fuzz             long AFL++ run against tallow (opt-in)"
 	@echo "  coverage         gcov/lcov line coverage report (opt-in)"
 	@echo "  test-valgrind    tests under valgrind (opt-in)"
 	@echo "  test-gtk         GTK examples (needs a display, opt-in)"

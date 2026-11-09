@@ -1,6 +1,0 @@
-/* GIR imports arrive in tallow 0.3.0 (@needs tallow0: tallow implements them) */
-import Gtk from gir "Gtk-4.0";
-
-fn main() {
-	print("x");
-}

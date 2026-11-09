@@ -3,8 +3,8 @@
 #
 # check-diagnostics.sh - every diagnostic code the compilers define is
 # documented in docs/reference/diagnostics.org, and every documented code
-# exists. Also checks that each code tallow0 can emit has an errors/ case
-# or a unit test mentioning it.
+# exists. Also checks that each code the compiler emits has an errors/ case
+# or a test mentioning it.
 #
 # Usage: bash tests/support/check-diagnostics.sh
 # Example: make tests  (runs this after the GTest binaries)
@@ -12,7 +12,7 @@
 set -euo pipefail
 
 root="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-table="${root}/stage0/tlw0-common.c"
+table="${root}/compiler/tallowc/diag.tlw"
 doc="${root}/docs/reference/diagnostics.org"
 
 check_diagnostics () {
@@ -24,7 +24,7 @@ check_diagnostics () {
 
 	local code_list
 	local doc_list
-	code_list="$(grep -oE '\{ "E[0-9]{4}"' "${table}" | grep -oE 'E[0-9]{4}' | sort -u)"
+	code_list="$(grep -oE '^	"E[0-9]{4} ' "${table}" | grep -oE 'E[0-9]{4}' | sort -u)"
 	doc_list="$(grep -oE '^\*\* E[0-9]{4}' "${doc}" | grep -oE 'E[0-9]{4}' | sort -u)"
 
 	local missing_doc
@@ -46,15 +46,18 @@ check_diagnostics () {
 		status=1
 	fi
 
-	# every code used in tallow0's sources is tested somewhere
+	# every code the compiler emits is tested somewhere, except the few that
+	# depend on the machine (a missing Lua) or cannot be provoked from a file
 	local used
-	used="$(grep -ohE '"E[0-9]{4}"' "${root}"/stage0/tlw0-{lexer,parser,check,emit}.c | tr -d '"' | sort -u)"
+	used="$(grep -ohE '"E[0-9]{4}"' "${root}"/compiler/tallowc/*.tlw | tr -d '"' | sort -u)"
+	local exempt=" E0807 E0802 "
 	local code
 	for code in ${used}
 	do
-		if ! grep -rqs "${code}" "${root}/tests/corpus/errors" "${root}/tests/stage0"
+		[[ "${exempt}" == *" ${code} "* ]] && continue
+		if ! grep -rqs "${code}" "${root}/tests/corpus/errors" "${root}/tests"/*.c
 		then
-			echo "check-diagnostics: ${code} is emitted by tallow0 but no test exercises it" >&2
+			echo "check-diagnostics: ${code} is emitted by tallow but no test exercises it" >&2
 			status=1
 		fi
 	done

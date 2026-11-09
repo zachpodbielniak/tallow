@@ -162,17 +162,10 @@ tlw_test_compilers(
 	static gboolean init = FALSE;
 
 	if (!init) {
-		const gchar *t0;
 		const gchar *t;
 
-		t0 = g_getenv("TLW_TALLOW0");
+		/* tallow0 was retired at 0.11.0: tallow is the compiler under test */
 		t = g_getenv("TLW_TALLOW");
-		if (t0 != NULL && g_file_test(t0, G_FILE_TEST_IS_EXECUTABLE)) {
-			list[n].name = "tallow0";
-			list[n].path = t0;
-			list[n].render_sub = FALSE;
-			n++;
-		}
 		if (t != NULL && g_file_test(t, G_FILE_TEST_IS_EXECUTABLE)) {
 			list[n].name = "tallow";
 			list[n].path = t;

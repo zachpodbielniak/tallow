@@ -1,24 +1,24 @@
 #!/bin/bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# fuzz.sh - long opt-in fuzzing of tallow0 with AFL++ (`make fuzz`).
+# fuzz.sh - long opt-in fuzzing of tallow with AFL++ (`make fuzz`).
 # Seeds are the corpus sources; findings land in build/fuzz/out.
 #
-# Usage: bash tests/support/fuzz.sh PATH/TO/tallow0 [seconds]
+# Usage: bash tests/support/fuzz.sh PATH/TO/tallow [seconds]
 # Example: make fuzz            # one hour
-#          bash tests/support/fuzz.sh build/release/tallow0 600
+#          bash tests/support/fuzz.sh build/release/tallow 600
 
 set -euo pipefail
 
 run_fuzz () {
 	if [[ $# -lt 1 ]]
 	then
-		echo 'run_fuzz requires the tallow0 path'
-		echo 'fuzz.sh <tallow0> [seconds]'
+		echo 'run_fuzz requires the tallow path'
+		echo 'fuzz.sh <tallow> [seconds]'
 		exit 1
 	fi
 
-	local tallow0="${1}"
+	local tallow="${1}"
 	local seconds="${2:-3600}"
 	local root
 	root="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -33,7 +33,7 @@ run_fuzz () {
 	mkdir -p "${work}/in" "${work}/out"
 	cp "${root}"/tests/corpus/*/*.tlw "${work}/in/"
 	AFL_SKIP_CPUFREQ=1 timeout "${seconds}" afl-fuzz -i "${work}/in" -o "${work}/out" -- \
-		"${tallow0}" --std "${root}/std" --check @@ || true
+		"${tallow}" check --std "${root}/std" @@ || true
 	echo "fuzz.sh: crashes (if any) are in ${work}/out/default/crashes"
 }
 
