@@ -1,7 +1,7 @@
 # Testing
 
 `make tests` (hermetic, zero warnings, required before tags) runs:
-- GTest units: `tests/test-check.c` (small programs through `tallow check`; one case per lexer/parser/checker code not in `errors/`), `tests/test-cli.c`, `tests/runtime/test-runtime.c`.
+- GTest units: `tests/test-check.c` (small programs through `tallow check`; one case per lexer/parser/checker code not in `errors/`), `tests/test-cli.c`, `tests/runtime/test-runtime.c`, `tests/libtallow/test-libtallow.c` (libtallow, both backends, GIR embedding).
 - `tests/test-corpus.c`: every case through `tallow` (`/corpus/tallow/<kind>/<name>`).
 - `tests/test-robustness.c`: seeded mutants of every corpus file through `tallow check`: exit 0 or 1 only (no crash/hang), a diagnostic when rejected (`TLW_ROBUST_ITERS`, `--seed`).
 - `tests/support/check-lowering.sh` (every lowering row names an existing golden and vice versa), `check-diagnostics.sh` (code table ⇔ docs; every emitted code tested), `org-snippets.sh` (`#+begin_src tallow :tangle check|run` blocks in docs (and `:tangle tallow`) pass `tallow check`), `check-fmt.sh` (fmt idempotent, same C, compiler/ and std/ formatted — run `tallow fmt -w` on what you edit), `check-skill.sh` (this skill: frontmatter, links, sizes, install round trip), `shellcheck`.

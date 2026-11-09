@@ -28,7 +28,7 @@ test "split keeps empty fields" {
 :END:
 #+begin_src sh
 tallow test src/                 # every .tlw under src/ that has tests
-tallow test lib.tlw -p /lib/split
+tallow test lib.tlw -p '/lib/split keeps empty fields'   # one test: its full path
 tallow test --tap lib.tlw        # TAP output for CI
 tallow render --test lib.tlw     # the C of the test runner
 #+end_src

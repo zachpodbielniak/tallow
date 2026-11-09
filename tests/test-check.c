@@ -216,6 +216,8 @@ test_control(
 	/* regression: a type-variable return or parameter on main crashed the checker */
 	expect_error("ctl-main-tvar-ret", "fn main() -> nti {\n\treturn 0;\n}\n", "E0801");
 	expect_error("ctl-main-tvar-arg", "fn main(args: a) { }", "E0801");
+	/* regression: assigning a tuple element passed check and emitted (t)->0 */
+	expect_error("tuple-elem-assign", "fn main() {\n\tvar t = (1, 2);\n\tt.0 = 3;\n}\n", "assigning to a tuple element");
 	/* regressions: an invalid escape is reported at the backslash, with the
 	 * escape spelled out; type parameters on a `type` give one error */
 	expect_error("escape-caret", "fn main() { let s = \"ab\\q\"; }", "main.tlw:1:24: error[E0104]: invalid escape sequence `\\q`");

@@ -56,7 +56,7 @@ Imported into every module. All functions are =extern= bindings to [[file:runtim
 :PROPERTIES:
 :CUSTOM_ID: list
 :END:
-=import tallow.list as L;= (since 0.5). Every function is generic and is instantiated per element type it is used with.
+=import tallow.list as L;= (since 0.5). The functions over element types are generic and instantiated per element type they are used with; =range= (=i64 -> i64 -> own [i64]=) and =sum= (=[i64] -> i64=) are plain functions.
 
 | Function | Signature | Result |
 |----------+-----------+--------|

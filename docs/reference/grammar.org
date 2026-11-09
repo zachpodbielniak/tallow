@@ -88,7 +88,7 @@ stmt        = ( 'let' | 'var' ) IDENT ( ':' type )? '=' expr ';'
             | block
             | expr ';'?                              (* ';' optional after match / inline *)
             ;
-target      = IDENT | expr '.' IDENT | expr '[' expr ']' ;
+target      = IDENT | expr '.' IDENT | expr '[' expr ']' ;   (* `t.0 = v` parses but is E0209: build a new tuple *)
 #+end_example
 
 * Expressions

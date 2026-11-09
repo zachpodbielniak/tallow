@@ -9225,7 +9225,7 @@ const gchar *
 tc_main_usage(
 	void
 ){
-	return "Usage:\n  tallow COMMAND [OPTION...] FILE.tlw\n\nCommands:\n  render     render FILE.tlw (and its imports) to C (tallowc is tallow render)\n  check      type-check only\n  build      render, then compile with gcc against libtallow-rt\n  explain    show each item (or the one at -l LINE) beside the C it becomes\n  run        build into a cache and run FILE with the remaining arguments\n  test       build and run the `test` blocks of PATHS (files or directories)\n  fmt        print FILES formatted (-w: rewrite them, --check: list unformatted)\n  lsp        a language server on stdin/stdout (also installed as tallow-lsp)\n  version    print the version\n\nOptions:\n  -o FILE          output file (render: C, default stdout; build: executable)\n  -H FILE          also write a C header for the program's types and functions\n  --gir FILE       also write a GIR description (FILE is Namespace-Version.gir)\n  -l LINE          explain: only the item containing LINE\n  --c-only         explain: print only the C\n  --rebuild        run, test: ignore the cache\n  --test           render, build: the test blocks and a GTest main\n  -p PATH, --tap   test: run one test path / TAP output\n  -I DIR           add DIR to the module search path (repeatable)\n  --std DIR        standard library directory\n  --no-line        no #line directives\n  --no-prelude     do not load tallow.prelude\n  -v               show the gcc command (build)\n  -V, --version    print the version\n  --license        print the license (AGPLv3)\n  -h, --help       this help\n\nExamples:\n  tallow render hello.tlw -o hello.c\n  tallow build hello.tlw -o hello && ./hello\n  tallow check -I src src/main.tlw\n  tallow explain shapes.tlw -l 12\n  tallow run script.tlw --verbose input.txt\n  tallow test src/ -p /lib/split --tap\n  tallow fmt -w src/*.tlw\n  tallow render lib.tlw -o lib.c -H lib.h --gir Lib-1.0.gir\n  tallowc hello.tlw > hello.c\n\nTALLOW: Tallow Ain't Like Lame Obsolete Wrappers.";
+	return "Usage:\n  tallow COMMAND [OPTION...] FILE.tlw\n\nCommands:\n  render     render FILE.tlw (and its imports) to C (tallowc is tallow render)\n  check      type-check only\n  build      render, then compile with gcc against libtallow-rt\n  explain    show each item (or the one at -l LINE) beside the C it becomes\n  run        build into a cache and run FILE with the remaining arguments\n  test       build and run the `test` blocks of PATHS (files or directories)\n  fmt        print FILES formatted (-w: rewrite them, --check: list unformatted)\n  lsp        a language server on stdin/stdout (also installed as tallow-lsp)\n  version    print the version\n\nOptions:\n  -o FILE          output file (render: C, default stdout; build: executable)\n  -H FILE          also write a C header for the program's types and functions\n  --gir FILE       also write a GIR description (FILE is Namespace-Version.gir)\n  -l LINE          explain: only the item containing LINE\n  --c-only         explain: print only the C\n  --rebuild        run, test: ignore the cache\n  --test           render, build: the test blocks and a GTest main\n  -p PATH, --tap   test: run one test path / TAP output\n  -I DIR           add DIR to the module search path (repeatable)\n  --std DIR        standard library directory\n  --no-line        no #line directives\n  --no-prelude     do not load tallow.prelude\n  -v               show the gcc command (build)\n  -V, --version    print the version\n  --license        print the license (AGPLv3)\n  -h, --help       this help\n\nExamples:\n  tallow render hello.tlw -o hello.c\n  tallow build hello.tlw -o hello && ./hello\n  tallow check -I src src/main.tlw\n  tallow explain shapes.tlw -l 12\n  tallow run script.tlw --verbose input.txt\n  tallow test src/ --tap\n  tallow test lib.tlw -p '/lib/split keeps empty fields'\n  tallow fmt -w src/*.tlw\n  tallow render lib.tlw -o lib.c -H lib.h --gir Lib-1.0.gir\n  tallowc hello.tlw > hello.c\n\nTALLOW: Tallow Ain't Like Lame Obsolete Wrappers.";
 }
 
 /*
@@ -22960,6 +22960,10 @@ tc_chk_check_assign_k(
 			if ((((obj)->ty >= 0) && ((((TcTyType *)g_ptr_array_index((c)->types, tlw_index((obj)->ty, (c)->types->len))))->kind == TC_TY_T_KIND_KG_ERROR))) {
 				tc_diag_diag_error((c)->d, (target)->loc, "E0207", "GError fields are read-only");
 			}
+			if ((((obj)->ty >= 0) && tc_ty_is_tuple(c, (obj)->ty))) {
+				tc_diag_diag_error((c)->d, (target)->loc, "E0209", "assigning to a tuple element is not implemented in this tallow yet; build a new tuple");
+				return;
+			}
 		}
 		else if ((((target)->k)->tag == TC_AST_EXPR_K_E_INDEX)) {
 			tc_chk_check_expr(c, target, (-1), TRUE);
@@ -23065,7 +23069,7 @@ tc_chk_check_assign_k(
  * @texpr: (transfer none) (nullable): a `?TypeExpr`
  * @init: (transfer none): a `Expr`
  *
- * Defined at compiler/tallowc/check.tlw:4663.
+ * Defined at compiler/tallowc/check.tlw:4668.
  */
 void
 tc_chk_check_let(
@@ -23131,7 +23135,7 @@ tc_chk_check_let(
  * @range: a `bool`
  * @body: (transfer none): a `Block`
  *
- * Defined at compiler/tallowc/check.tlw:4700.
+ * Defined at compiler/tallowc/check.tlw:4705.
  */
 void
 tc_chk_check_for(
@@ -23273,7 +23277,7 @@ tc_chk_check_for(
  * @s: (transfer none): a `Stmt`
  * @value: (transfer none) (nullable): a `?Expr`
  *
- * Defined at compiler/tallowc/check.tlw:4782.
+ * Defined at compiler/tallowc/check.tlw:4787.
  */
 void
 tc_chk_check_return(
@@ -23362,7 +23366,7 @@ tc_chk_check_return(
  * @c: (transfer none): a `Compiler`
  * @s: (transfer none): a `Stmt`
  *
- * Defined at compiler/tallowc/check.tlw:4836.
+ * Defined at compiler/tallowc/check.tlw:4841.
  */
 void
 tc_chk_check_stmt(
@@ -23525,7 +23529,7 @@ tc_chk_check_stmt(
  * @c: (transfer none): a `Compiler`
  * @id: a `i64`
  *
- * Defined at compiler/tallowc/check.tlw:4911.
+ * Defined at compiler/tallowc/check.tlw:4916.
  */
 void
 tc_chk_check_fn(
@@ -23668,7 +23672,7 @@ tc_chk_check_fn(
  * @c: (transfer none): a `Compiler`
  * @id: a `i64`
  *
- * Defined at compiler/tallowc/check.tlw:4959.
+ * Defined at compiler/tallowc/check.tlw:4964.
  */
 void
 tc_chk_check_main(
@@ -23720,7 +23724,7 @@ tc_chk_check_main(
  * @texpr: (transfer none) (nullable): a `?TypeExpr`
  * @value: (transfer none): a `Expr`
  *
- * Defined at compiler/tallowc/check.tlw:4991.
+ * Defined at compiler/tallowc/check.tlw:4996.
  */
 void
 tc_chk_check_const(
@@ -23790,7 +23794,7 @@ tc_chk_check_const(
  * tc_chk_compiler_check:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at compiler/tallowc/check.tlw:5032.
+ * Defined at compiler/tallowc/check.tlw:5037.
  *
  * Returns: a `bool`
  */
@@ -43464,7 +43468,7 @@ tc_gir_gir_load(
 				}
 				{
 					g_autofree gchar *tlw_t5 = NULL;
-					tc_diag_diag_error((c)->d, l, "E0803", (tlw_t5 = g_strdup_printf("GIR repository `%s` not found (install its -devel package; searched TALLOW_GIR_PATH, XDG_DATA_DIRS/gir-1.0, /usr/share/gir-1.0)", shown)));
+					tc_diag_diag_error((c)->d, l, "E0803", (tlw_t5 = g_strdup_printf("GIR repository `%s` not found (install its -devel package; searched TALLOW_GIR_PATH, XDG_DATA_DIRS/gir-1.0, /usr/local/share/gir-1.0, /usr/share/gir-1.0)", shown)));
 				}
 				return (-1);
 			}

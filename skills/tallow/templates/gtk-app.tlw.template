@@ -1,4 +1,4 @@
-/* {{name}} - a GTK 4 window (needs tallow 0.6.0+ and gtk4-devel) */
+/* {{name}} - a GTK 4 window (needs tallow 0.5.0+ and gtk4-devel) */
 import Gtk from gir "Gtk-4.0";
 
 fn on_activate(app: borrow Gtk.Application) {

@@ -11,6 +11,7 @@ Version: `VERSION_MAJOR/MINOR/MICRO` in `config.mk`; annotated tag `vX.Y.Z` on t
 git merge --no-ff --no-commit feat/x
 $EDITOR config.mk                                     # bump
 make clean && make -j8 && make tests                  # + bootstrap-check, GIR=1 gir
+make regen-bootstrap                                  # when the compiler's output changed; commit bootstrap/
 git commit                                            # message names the version
 git tag -a vX.Y.Z -m 'vX.Y.Z'
 git push origin master vX.Y.Z
