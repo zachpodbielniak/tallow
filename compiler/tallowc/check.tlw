@@ -3472,8 +3472,10 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 			for el in elems {
 				coerce(c, el, c.types[at].elem, c.types[at].elem_own, "an array element");
 			}
-			/* an inferred element type skips resolve_type's tuple check */
-			if is_tuple(c, c.types[at].elem) {
+			/* an inferred element type skips resolve_type's tuple check (an
+			 * annotated one was already reported there) */
+			let inferred = !(expect >= 0 && c.types[expect].kind == KArray);
+			if inferred && is_tuple(c, c.types[at].elem) {
 				c.d.error(e.loc, "E0209", "tuples inside arrays and maps are not implemented in this tallow yet; use a struct");
 			}
 			set(c, e, at, MOwned);
@@ -3495,7 +3497,7 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 				c.types[mt].key = TY_ERROR;
 				c.types[mt].elem = TY_ERROR;
 			}
-			if is_tuple(c, c.types[mt].elem) {
+			if !(expect >= 0 && c.types[expect].kind == KMap) && is_tuple(c, c.types[mt].elem) {
 				c.d.error(e.loc, "E0209", "tuples inside arrays and maps are not implemented in this tallow yet; use a struct");
 			}
 			let kk = c.types[c.types[mt].key].kind;
