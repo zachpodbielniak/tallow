@@ -1,0 +1,13 @@
+tuple_misuse.tlw:3:10: error[E0601]: tuple element 0 needs an owned `str` but this value is borrowed; copy it with `.dup()`
+     3 | 	return (s, 1);
+       | 	        ^
+tuple_misuse.tlw:8:13: error[E0307]: the tuple `(str, i64)` has no element `.2`
+     8 | 	print("${t.2}");
+       | 	           ^
+tuple_misuse.tlw:9:2: error[E0401]: this tuple has 2 elements but 3 names are bound
+     9 | 	let (a, b, c) = f("b");
+       | 	^
+tuple_misuse.tlw:10:10: error[E0209]: tuples inside arrays and maps are not implemented in this tallow yet; use a struct
+    10 | 	var xs: [(i64, i64)] = [];
+       | 	        ^
+tallow: 4 errors

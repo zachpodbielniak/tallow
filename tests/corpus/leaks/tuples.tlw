@@ -1,0 +1,37 @@
+/* @needs tallow: tuples: multiple results, destructuring, .N, matching, reassignment and moves */
+fn split(s: str) -> (own str, own str, i64) {
+	let i = s.find(":") ?? 0;
+	return (s[0..i], s[i + 1..s.len()], i);
+}
+
+divmod :: i64 -> i64 -> (i64, i64)
+divmod(a, b) = (a / b, a % b)
+
+fn describe(p: (i64, i64)) -> own str {
+	return match p {
+		(0, _) => "zero quotient",
+		(q, 0) => "exact ${q}",
+		(q, r) => "${q} rem ${r}",
+	};
+}
+
+fn main() {
+	let (k, v, at) = split("name:zach");
+	print("${k}=${v} at ${at}");
+	let t = split("a:b");
+	print(t.0);
+	print("${t.2}");
+	let (q, _) = divmod(17, 5);
+	print("${q}");
+	print(describe(divmod(17, 5)));
+	print(describe(divmod(10, 5)));
+	print(describe((0, 3)));
+	split("x:y");
+	var acc = ("".dup(), 0);
+	for i in 0..3 {
+		acc = ("${acc.0}${i}", acc.1 + i);
+	}
+	print("${acc.0} ${acc.1}");
+	let moved = acc;
+	print(moved.0);
+}

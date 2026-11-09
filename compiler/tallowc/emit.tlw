@@ -115,6 +115,7 @@ fn ctype(em: Em, t: i64, ownp: bool) -> own str {
 		KEnum => item_of(c, x.item).c_name.dup(),
 		KExtern => "${item_of(c, x.item).c_name} *",
 		KGError => "GError *".dup(),
+		KTuple => "TlwTuple${x.tuple_id}",
 		_ => scalar_ctype(x.kind).dup(),
 	};
 }
@@ -147,6 +148,9 @@ fn free_fn(em: Em, t: i64) -> own str {
 fn zero_of(em: Em, t: i64) -> own str {
 	let c = em.c;
 	let x = c.types[t];
+	if x.kind == KTuple {
+		return "tlw_tuple${x.tuple_id}_zero()";
+	}
 	if is_pointer(c, t) {
 		return "NULL".dup();
 	}
@@ -169,6 +173,9 @@ fn zero_of(em: Em, t: i64) -> own str {
 fn decl_line(em: Em, t: i64, ownp: bool, name: str) -> own str {
 	let c = em.c;
 	let x = c.types[t];
+	if ownp && tuple_owns(c, t) {
+		return "TlwTuple${x.tuple_id} ${name} __attribute__((cleanup(tlw_tuple${x.tuple_id}_clear))) = tlw_tuple${x.tuple_id}_zero();";
+	}
 	if ownp && is_pointer(c, t) {
 		match x.kind {
 			KStr => return "g_autofree gchar *${name} = NULL;",
@@ -884,6 +891,7 @@ fn emit_match(em: Em, scrut: Expr, arms: [Arm], target: str, want: Want) {
 	} else if !(scrut.k is ETuple) {
 		scode = emit_once(em, scrut);
 	}
+	let tuple_scrut = scrut.k is ETuple || is_tuple(c, sty);
 	/* `match (a, b)`: each element evaluated once, matched by column */
 	var tcodes: [str] = [];
 	var ttys: [i64] = [];
@@ -894,7 +902,15 @@ fn emit_match(em: Em, scrut: Expr, arms: [Arm], target: str, want: Want) {
 				ttys.push(el.ty);
 			}
 		}
-		_ => {}
+		_ => {
+			/* a tuple value: its elements */
+			if is_tuple(c, sty) {
+				for i, et in c.types[sty].elems {
+					tcodes.push("(${scode}).f${i}");
+					ttys.push(et);
+				}
+			}
+		}
 	}
 	var first = true;
 	var closed = false;
@@ -930,7 +946,7 @@ fn emit_match(em: Em, scrut: Expr, arms: [Arm], target: str, want: Want) {
 				_ => prologue.push("g_clear_error(&tlw_err);\n"),
 			}
 		} else {
-			if scrut.k is ETuple {
+			if tuple_scrut {
 				match arm.pat.k {
 					PTuple { elems = pats } => {
 						var b = buf_new();
@@ -1354,6 +1370,9 @@ fn emit_raw(em: Em, e: Expr) -> own CVal {
 			if e.sym >= 0 {
 				return cv(c.syms[e.sym].c_name.dup(), false);
 			}
+			if is_tuple(c, obj.ty) {
+				return cv("(${emit_val(em, obj, WBorrow)}).f${e.vidx}", false);
+			}
 			if c.types[obj.ty].kind == KGError {
 				if name == "code" {
 					return cv("((gint64)(${emit_val(em, obj, WBorrow)})->code)", false);
@@ -1415,7 +1434,18 @@ fn emit_raw(em: Em, e: Expr) -> own CVal {
 		}
 		EInline { binds, raw, raw_loc, .. } => return cv(emit_inline(em, e, binds, raw, raw_loc), false),
 		EEnumShort { .. } => return cv(variant_tag(em, e.vitem, e.vidx), false),
-		ETuple { .. } => return cv("".dup(), false),
+		ETuple { elems } => {
+			/* a tuple value (a tuple scrutinee is lowered by emit_match) */
+			let x = c.types[e.ty];
+			var b = buf_new();
+			for i, el in elems {
+				if i > 0 {
+					b.push(", ");
+				}
+				b.push(emit_val(em, el, want_for(x.elems_own[i] && is_pointer(c, x.elems[i]))));
+			}
+			return cv("tlw_tuple${x.tuple_id}_make(${b.str()})", false);
+		}
 		EMove { operand } => {
 			/* `move x`: the local gives its value up and reads NULL afterwards */
 			let v = emit_raw(em, operand);
@@ -1446,6 +1476,9 @@ fn emit_raw(em: Em, e: Expr) -> own CVal {
 fn emit_val(em: Em, e: Expr, want: Want) -> own str {
 	let c = em.c;
 	let v = emit_raw(em, e);
+	if e.ty >= 0 && is_tuple(c, e.ty) && want != WAny {
+		return tuple_val(em, e, v, want);
+	}
 	if e.ty < 0 || !is_pointer(c, e.ty) || want == WAny {
 		return v.code.dup();
 	}
@@ -1462,6 +1495,27 @@ fn emit_val(em: Em, e: Expr, want: Want) -> own str {
 		return v.code.dup();
 	}
 	if e.mode == MOwned && !v.owner && v.code != "NULL" {
+		let t = stmt_tmp(em, e.ty, true, "t");
+		return "(${t} = ${v.code})";
+	}
+	return v.code.dup();
+}
+
+/*
+ * tuple_val: tuples are values. An owning slot steals from an owning
+ * local (or temporary), so it reads zero afterwards; a borrowing use of a
+ * fresh tuple parks it in a statement temporary that clears it.
+ */
+fn tuple_val(em: Em, e: Expr, v: CVal, want: Want) -> own str {
+	let c = em.c;
+	let id = c.types[e.ty].tuple_id;
+	if want == WOwn {
+		if v.owner || e.mode == MLocalOwn {
+			return "tlw_tuple${id}_steal(&${v.code})";
+		}
+		return v.code.dup();
+	}
+	if e.mode == MOwned && !v.owner && tuple_owns(c, e.ty) {
 		let t = stmt_tmp(em, e.ty, true, "t");
 		return "(${t} = ${v.code})";
 	}
@@ -1520,7 +1574,7 @@ fn emit_return_value(em: Em, value: ?Expr, core: Buf) {
 				return;
 			}
 			if item_fallible(f) && !is_pointer(c, f.ret_ty) {
-				core.push("*out_result = ${emit_val(em, v, WBorrow)};\nreturn TRUE;\n");
+				core.push("*out_result = ${emit_val(em, v, want_for(f.ret_own))};\nreturn TRUE;\n");
 				return;
 			}
 			core.push("return ${emit_val(em, v, want_for(f.ret_own))};\n");
@@ -1548,6 +1602,15 @@ fn emit_assign(em: Em, target: Expr, value: Expr, compound: bool, op: Op, core: 
 	}
 	match target.k {
 		EIdent { name } => {
+			if target.sym >= 0 && c.syms[target.sym].ownp && tuple_owns(c, c.syms[target.sym].ty) {
+				/* the new value first (it may read the old one), then free the old */
+				let s = c.syms[target.sym];
+				let id = c.types[s.ty].tuple_id;
+				let v = emit_val(em, value, WOwn);
+				let tmp = stmt_tmp_raw(em, ctype(em, s.ty, true), "tlw_tuple${id}_zero()", "n");
+				core.push("${tmp} = ${v};\ntlw_tuple${id}_clear(&${s.c_name});\n${s.c_name} = ${tmp};\n");
+				return;
+			}
 			if target.sym >= 0 && c.syms[target.sym].ownp && is_pointer(c, c.syms[target.sym].ty) {
 				let s = c.syms[target.sym];
 				let v = emit_val(em, value, WOwn);
@@ -1614,6 +1677,12 @@ fn emit_expr_stmt(em: Em, e: Expr, core: Buf) {
 	}
 	let v = emit_raw(em, e);
 	if v.code.len() == 0 || v.owner {
+		return;
+	}
+	if e.ty >= 0 && tuple_owns(c, e.ty) && e.mode == MOwned {
+		/* a discarded tuple still frees what it owns */
+		let t = stmt_tmp(em, e.ty, true, "t");
+		core.push("${t} = ${v.code};\n");
 		return;
 	}
 	if e.ty >= 0 && is_pointer(c, e.ty) && e.mode == MOwned {
@@ -1764,6 +1833,33 @@ fn emit_stmt(em: Em, s: Stmt, out: Buf) {
 			core.push("${sym.c_name} = ${emit_val(em, init, want_for(sym.ownp))};\n");
 			if !sym.used {
 				core.push("(void)${sym.c_name};\n");
+			}
+		}
+		SLetTuple { init, .. } => {
+			/* the tuple in a temporary; owned elements are stolen into the names */
+			let owned = init.mode == MOwned || init.mode == MLocalOwn;
+			var tmp = "".dup();
+			if is_tuple(c, init.ty) {
+				tmp = stmt_tmp(em, init.ty, owned, "d");
+				core.push("${tmp} = ${emit_val(em, init, want_for(owned))};\n");
+			}
+			for i, sid in s.syms {
+				if sid < 0 {
+					continue;
+				}
+				let sym = c.syms[sid];
+				em.block_decls.last().push("${decl_line(em, sym.ty, sym.ownp, sym.c_name)}\n");
+				if tmp.len() == 0 {
+					continue;
+				}
+				if sym.ownp {
+					core.push("${sym.c_name} = g_steal_pointer(&${tmp}.f${i});\n");
+				} else {
+					core.push("${sym.c_name} = ${tmp}.f${i};\n");
+				}
+				if !sym.used {
+					core.push("(void)${sym.c_name};\n");
+				}
 			}
 		}
 		SAssign { target, value, compound, op } => emit_assign(em, target, value, compound, op, core),
@@ -2163,6 +2259,49 @@ fn emit_types(em: Em, enums: Buf, types: Buf) {
 		let n = it.c_name;
 		let sn = it.c_snake;
 		enums.push("typedef struct { gboolean has; ${n} val; } ${n}Opt;\nstatic inline ${n}Opt ${sn}_opt_some(${n} v) { ${n}Opt o; o.has = TRUE; o.val = v; return o; }\nstatic inline ${n}Opt ${sn}_opt_none(void) { ${n}Opt o; o.has = FALSE; o.val = (${n})0; return o; }\n\n");
+	}
+	emit_tuple_types(em, types);
+}
+
+/*
+ * emit_tuple_types: each distinct tuple type is a value struct with
+ * elements f0, f1, ... and static inline helpers: _make (build), _zero
+ * (the empty value), _steal (move out, leaving zero) and, when an element
+ * owns a pointer, _clear (free what it owns; the cleanup of owning locals).
+ */
+fn emit_tuple_types(em: Em, types: Buf) {
+	let c = em.c;
+	for k, t in c.tuples {
+		let x = c.types[t];
+		let n = "TlwTuple${k}";
+		let sn = "tlw_tuple${k}";
+		types.push("/* tuple ${tname(c, t)} */\ntypedef struct\n{\n");
+		for i, el in x.elems {
+			types.push("${cdecl_var(em, el, x.elems_own[i], "f${i}")};\n");
+		}
+		types.push("} ${n};\n\n");
+		var params = buf_new();
+		var sets = buf_new();
+		var zeros = buf_new();
+		var clears = buf_new();
+		for i, el in x.elems {
+			var comma = "";
+			if i + 1 < x.elems.len() {
+				comma = ",";
+			}
+			params.push("${cdecl_var(em, el, x.elems_own[i], "a${i}")}${comma}\n");
+			sets.push("t.f${i} = a${i};\n");
+			zeros.push("t.f${i} = ${zero_of(em, el)};\n");
+			if x.elems_own[i] && is_pointer(c, el) {
+				clears.push("if (t->f${i} != NULL) {\n${free_fn(em, el)}(t->f${i});\nt->f${i} = NULL;\n}\n");
+			}
+		}
+		types.push("static inline ${n}\n${sn}_make(\n${params.str()}){\n${n} t;\n\n${sets.str()}return t;\n}\n\n");
+		types.push("static inline ${n}\n${sn}_zero(\nvoid\n){\n${n} t;\n\n${zeros.str()}return t;\n}\n\n");
+		if clears.len() > 0 {
+			types.push("static inline void\n${sn}_clear(\n${n} *t\n){\n${clears.str()}}\n\n");
+		}
+		types.push("static inline ${n}\n${sn}_steal(\n${n} *t\n){\n${n} r;\n\nr = *t;\n*t = ${sn}_zero();\nreturn r;\n}\n\n");
 	}
 }
 

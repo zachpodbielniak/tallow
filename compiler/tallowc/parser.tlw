@@ -362,7 +362,7 @@ fn parser_path(p: Parser) -> own str {
 }
 
 fn te_new(kind: TEKind, l: own Loc) -> own TypeExpr {
-	return TypeExpr { kind = kind, loc = l, q = QDefault, nullable = false, name = "", elem = none, key = none };
+	return TypeExpr { kind = kind, loc = l, q = QDefault, nullable = false, name = "", elem = none, key = none, elems = [] };
 }
 
 /* deep copy (a signature's types are shared by name with its definition) */
@@ -382,6 +382,9 @@ fn te_copy(t: TypeExpr) -> own TypeExpr {
 			c.key = some te_copy(k);
 		}
 		none => {}
+	}
+	for e in t.elems {
+		c.elems.push(te_copy(e));
 	}
 	return c;
 }
@@ -415,14 +418,34 @@ fn parse_type(p: Parser) -> own TypeExpr {
 		te.elem = some parse_type(p);
 		p.expect(RBrace, "after map type");
 	} else if p.at(LParen) {
+		/* `()` is unit, `(T)` is T, `(T, U, ...)` a tuple */
 		p.advance();
 		if !p.at(RParen) {
-			p.subset_error(start, "a tuple type", "0.5.0");
+			var elems: [TypeExpr] = [];
+			while !p.at(RParen) && !p.at(TEof) {
+				elems.push(parse_type(p));
+				if !p.accept(Comma) {
+					break;
+				}
+			}
+			if elems.len() == 1 {
+				te = elems.pop();
+			} else {
+				te = te_new(TETuple, loc_copy(start));
+				te.elems = elems;
+			}
 		}
-		while !p.at(RParen) && !p.at(TEof) {
-			p.advance();
+		p.expect(RParen, "to close the type");
+		if te.kind != TETuple && te.kind != TEUnit {
+			/* `(T)`: the qualifiers before the parenthesis apply */
+			if q != QDefault {
+				te.q = q;
+			}
+			if nullable {
+				te.nullable = true;
+			}
+			return te;
 		}
-		p.expect(RParen, "to close `()`");
 	} else if p.at(TIdent) {
 		te = te_new(TENamed, loc_copy(start));
 		te.name = parser_path(p);
@@ -841,7 +864,7 @@ fn parse_postfix(p: Parser) -> own Expr {
 			let nl = loc_copy(nt.loc);
 			var name = "".dup();
 			if nt.kind == TInt {
-				p.subset_error(nt.loc, "tuple field access", "0.5.0");
+				/* `t.0`: a tuple element */
 				p.advance();
 				name = nt.text.dup();
 			} else {
@@ -1322,11 +1345,24 @@ fn parse_let(p: Parser, mutable: bool) -> own Stmt {
 	let l = loc_copy(t.loc);
 	var name = "".dup();
 	if p.at(LParen) {
-		p.subset_error(p.tok().loc, "tuple destructuring", "0.5.0");
-		while !p.at(Assign) && !p.at(TEof) {
-			p.advance();
+		/* `let (a, b) = e;`: destructure a tuple */
+		p.advance();
+		var names: [str] = [];
+		while !p.at(RParen) && !p.at(TEof) {
+			if p.accept(Underscore) {
+				names.push("_".dup());
+			} else {
+				names.push(p.expect_ident("a binding name"));
+			}
+			if !p.accept(Comma) {
+				break;
+			}
 		}
-		name = "_".dup();
+		p.expect(RParen, "to close the destructuring");
+		p.expect(Assign, "(every binding needs an initializer)");
+		let tinit = parse_expr(p);
+		p.expect(Semi, "after the binding");
+		return mk_stmt(SLetTuple { names = names, mutable = mutable, init = tinit }, l);
 	} else {
 		name = p.expect_ident("a binding name");
 	}

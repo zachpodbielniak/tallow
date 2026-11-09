@@ -107,6 +107,12 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 | =.. where s = e= | =s= is a local of the arm (hoisted), assigned before the value; with guards they become an =if= chain inside the arm | clauses |
 | =match (a, b) { (true, _) => .. }= / clauses of several parameters | each element evaluated once; the arm condition is the conjunction of the column tests: =if ((arg0) && (arg1))= | clauses |
 | =x \vert> f(a)=, =x \vert> f= | =f(x, a)=, =f(x)=: the left side becomes the first argument | clauses |
+| tuple type =(own str, i64)= (tallow 0.5) | =typedef struct { gchar *f0; gint64 f1; } TlwTuple0;= plus =static inline= =tlw_tuple0_make=, =_zero=, =_steal= and, when an element owns a pointer, =_clear= | tuples |
+| =(a, b)= | =tlw_tuple0_make(a, b)= (owned elements are moved or copied in) | tuples |
+| =let t = f();= (owning tuple) | =TlwTuple0 t __attribute__((cleanup(tlw_tuple0_clear))) = tlw_tuple0_zero();= | tuples |
+| =let (s, d) = f();= | =tlw_d0 = f(); s = g_steal_pointer(&tlw_d0.f0); d = tlw_d0.f1;= (the temporary clears what is left) | tuples |
+| =t.0= | =(t).f0= | tuples |
+| =return t;= (owning tuple local) | =return tlw_tuple0_steal(&t);= | leaks/tuples |
 | =fn main(args: [str]) -> int= | =gint tlw_user_main(GPtrArray *args)= + a C =main= building =args= | values |
 
 * Loops
