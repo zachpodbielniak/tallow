@@ -45,6 +45,8 @@ tlw_user_main(
 ){
 	gboolean who = 0;
 	const gchar *name = NULL;
+
+	who = (((gint64)(args)->len) > 1);
 	{
 		const gchar *tlw_m0 = NULL;
 		if ((who)) {

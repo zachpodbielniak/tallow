@@ -74,7 +74,7 @@ fn label(e: Entry) -> own str {
 ```
 Patterns: `_`, `x`, literals (`1 -1 'c' "s" true`), `Variant`, `Variant { f, g = pat, .. }`, `Type.Variant {..}`, `some p`, `none`, `ok p`, `err e`, `.Member` (enum shorthand), `(p1, p2)` (tuples). Guards `pat if cond` (simple expressions). Exhaustive (E0501 lists missing cases); arms after `_` are E0502. Block arms `{ stmts; value }` (value = last expr without `;`) or diverge with `return`; `=> break`, `=> continue`, `=> return e` are allowed directly. `e is Dir` tests a tag; enums compare with `==` and cast with `as i64`.
 
-Tuples (tallow 0.5): `fn f() -> (own str, i64)`, `return (a, n)`, `let (s, n) = f();` (`_` skips), `t.0`, `match (a, b) { (true, _) => .. }`. C: value struct `TlwTupleN {f0, f1}`; pointer elements own by default; owning tuple locals clear at scope end. Not in arrays/maps/fields/optionals/nested (E0209); left out of `--gir`.
+Tuples (tallow 0.5): `fn f() -> (own str, i64)`, `return (a, n)`, `let (s, n) = f();` (`_` skips), `t.0`, `match (a, b) { (true, _) => .. }`. C: value struct `TlwTupleN {f0, f1}`; pointer elements own by default; owning tuple locals clear at scope end. Not in arrays/maps/fields/optionals/nested, and no `t.0 = v` (E0209); left out of `--gir`.
 
 ## Clauses, guards, where (tallow 0.5)
 
@@ -123,7 +123,7 @@ Dictionary passing: one C fn with `const DescribeVtable *tlw_dict_a`; `x.describ
 
 ## Strings
 
-`len starts_with ends_with contains find rfind find_byte rfind_byte parse_i64 parse_f64 trim upper lower replace repeat strip_prefix strip_suffix split lines basename dirname path_join c_escape dedent cmp dup`; `s[i]` → `u8`; `s[i..j]`, `s[i..]` → owned copies. `Buf`: `buf_new() push push_byte push_i64 push_indent len str take clear truncate`.
+`len bytes starts_with ends_with contains find rfind find_byte rfind_byte parse_i64 parse_f64 parse_u64_radix trim trim_start upper lower replace repeat strip_prefix strip_suffix split lines basename dirname path_join c_escape dedent cmp dup`; `s[i]` → `u8`; `s[i..j]`, `s[i..]` → owned copies. `Buf`: `buf_new() push push_byte push_i64 push_indent len str take clear truncate`.
 
 ## Collections
 

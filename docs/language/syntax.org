@@ -69,7 +69,7 @@ From loosest to tightest:
 | 2 | =\vert>= pipeline (left-associative): =x \vert> f(a)= is =f(x, a)= (0.5) |
 | 3 | =\vert\vert= |
 | 4 | =&&= |
-| 5 | ~== != < <= > >=~ (non-associative) |
+| 5 | ~== != < <= > >=~ (left to right; =1 < 2 < 3= then fails to type-check, E0405) |
 | 6 | =\vert= |
 | 7 | =^= |
 | 8 | =&= |

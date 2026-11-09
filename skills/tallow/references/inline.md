@@ -17,7 +17,7 @@ hostname() = inline c () -> own str {
 - `-> own T` promises a fresh allocation; the checker trusts the boundary and does not look inside.
 - Need a header? `extern include "x.h";` at the top level.
 
-## inline lua / inline bash (0.10.0, tallow only)
+## inline lua / inline bash (0.10.0)
 
 ```tallow
 uses lua;                                    /* required for inline lua (E0806) */

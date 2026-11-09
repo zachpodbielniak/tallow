@@ -670,7 +670,7 @@ fn gir_load(c: Compiler, ns: str, version: str, l: Loc) -> i64 {
 			if version.len() > 0 {
 				shown = "${ns}-${version}";
 			}
-			c.d.error(l, "E0803", "GIR repository `${shown}` not found (install its -devel package; searched TALLOW_GIR_PATH, XDG_DATA_DIRS/gir-1.0, /usr/share/gir-1.0)");
+			c.d.error(l, "E0803", "GIR repository `${shown}` not found (install its -devel package; searched TALLOW_GIR_PATH, XDG_DATA_DIRS/gir-1.0, /usr/local/share/gir-1.0, /usr/share/gir-1.0)");
 			return -1;
 		}
 	}

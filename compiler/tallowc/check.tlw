@@ -4598,6 +4598,11 @@ fn check_assign_k(c: Compiler, s: Stmt, target: Expr, value: Expr, compound: boo
 			if obj.ty >= 0 && c.types[obj.ty].kind == KGError {
 				c.d.error(target.loc, "E0207", "GError fields are read-only");
 			}
+			/* t.0 = v would need the element's old value freed in place */
+			if obj.ty >= 0 && is_tuple(c, obj.ty) {
+				c.d.error(target.loc, "E0209", "assigning to a tuple element is not implemented in this tallow yet; build a new tuple");
+				return;
+			}
 		}
 		EIndex { .. } => check_expr(c, target, -1, true),
 		_ => {

@@ -50,7 +50,7 @@ The XML is read at compile time by =tallowc.xml=, a small reader written in Tall
 | =throws="1"= | =! GError=, used with =?= or =match=; a scalar result comes back directly (=kf.get_integer(g, k)?=), a =gboolean= result becomes =()= | trailing =GError **=; =tlw_r = g_key_file_get_integer(kf, g, k, &tlw_err)= |
 | =utf8=, =filename= | =str= | =gchar *= |
 | =GLib.PtrArray= of =utf8= (0.12) | =[str]=: borrowed as a parameter, =own [str]= as a =transfer full= result | =GPtrArray *= |
-| =gboolean=, =gint=, =guint=, =gint64=, =gdouble=, ... | =bool=, =i32=, =u32=, =i64=, =f64=, ... | |
+| =gboolean=, =gint=, =guint=, =gint64=, =gdouble=, ... | =bool=, =int=, =u32=, =i64=, =f64=, ... | |
 
 The upcast rule is general: wherever a =Gtk.Widget= is expected a =Gtk.Button= (a subclass) or an implementor of an interface is accepted, and the emitted C casts it.
 

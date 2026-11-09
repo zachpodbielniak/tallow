@@ -21,7 +21,7 @@ Clean then build in sequence: `make clean && make -j8` (never `make -j clean all
 | `runtime/` | libtallow-rt (`tallow-rt.h`) |
 | `compiler/libtallow/`, `libtallow/` | libtallow-1.0: Tallow entry (`lib.tlw`, rendered `-H`) + GObject layer (`tallow.h`) |
 | `std/tallow/` | prelude + std modules |
-| `tests/` | `test-check.c`, `test-cli.c`, `test-corpus.c`, `test-robustness.c`, `runtime/`; `corpus/{run,leaks,errors,lowering,gir,explain,fmt}`; `support/*.sh` |
+| `tests/` | `test-check.c`, `test-cli.c`, `test-corpus.c`, `test-robustness.c`, `runtime/`, `libtallow/`; `corpus/{run,leaks,errors,lowering,gir,explain,fmt}`; `support/*.sh` |
 | `docs/` | org-mode docs; `reference/lowering.org` is the contract |
 | `skills/tallow/` | this skill |
 
