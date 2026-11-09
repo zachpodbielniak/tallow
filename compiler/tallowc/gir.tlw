@@ -161,7 +161,7 @@ fn first_kid(n: XNode, name: str) -> ?XNode {
 
 /*
  * a TypeExpr for a <parameter> / <return-value> node, or none when the
- * value cannot be expressed (arrays, callbacks, varargs, gpointer)
+ * value cannot be expressed (C arrays, callbacks, varargs, gpointer)
  */
 fn conv_value_type(c: Compiler, g: GirConv, v: XNode, is_return: bool) -> own ?TypeExpr {
 	var tn = "".dup();
@@ -170,7 +170,9 @@ fn conv_value_type(c: Compiler, g: GirConv, v: XNode, is_return: bool) -> own ?T
 		if k.name == "type" {
 			tn = conv_type_name(c, g, xattr(k, "name"));
 			found = true;
-		} else if k.name == "array" || k.name == "varargs" || k.name == "callback" {
+		} else if k.name == "array" {
+			return conv_str_array(g, v, k, is_return);
+		} else if k.name == "varargs" || k.name == "callback" {
 			return none;
 		}
 	}
@@ -188,6 +190,39 @@ fn conv_value_type(c: Compiler, g: GirConv, v: XNode, is_return: bool) -> own ?T
 	}
 	let nullable = xattr(v, "nullable") == "1" || xattr(v, "allow-none") == "1";
 	return some TypeExpr { kind = TENamed, loc = l, q = q, nullable = nullable, name = tn, elem = none, key = none, elems = [] };
+}
+
+/*
+ * a GLib.PtrArray of utf8 is a Tallow [str] (both are a GPtrArray of
+ * gchar *): borrowed as a parameter, own [str] as a (transfer full)
+ * result. Other arrays (C arrays, GArray, element types other than utf8,
+ * transfer container) cannot be expressed yet.
+ */
+fn conv_str_array(g: GirConv, v: XNode, arr: XNode, is_return: bool) -> own ?TypeExpr {
+	if xattr(arr, "name") != "GLib.PtrArray" {
+		return none;
+	}
+	var elem_utf8 = false;
+	for k in arr.kids {
+		if k.name == "type" && xattr(k, "name") == "utf8" {
+			elem_utf8 = true;
+		}
+	}
+	let transfer = xattr(v, "transfer-ownership");
+	if !elem_utf8 || transfer == "container" {
+		return none;
+	}
+	var q = QBorrow;
+	if transfer == "full" {
+		q = QOwn;
+	} else if is_return {
+		/* a borrowed array result would need a borrowed-element view */
+		return none;
+	}
+	let l = loc_new(g.src, 1, 1, 0);
+	let elem = TypeExpr { kind = TENamed, loc = loc_copy(l), q = QDefault, nullable = false, name = "str", elem = none, key = none, elems = [] };
+	let nullable = xattr(v, "nullable") == "1" || xattr(v, "allow-none") == "1";
+	return some TypeExpr { kind = TEArray, loc = l, q = q, nullable = nullable, name = "", elem = some elem, key = none, elems = [] };
 }
 
 fn conv_add_item(g: GirConv, it: own Item) {
@@ -300,9 +335,17 @@ fn conv_callable_as(c: Compiler, g: GirConv, f: XNode, name: str, self_type: str
 	conv_add_item(g, it);
 }
 
+/* deep copy: an imported [str] keeps its element type */
 fn te_clone(t: TypeExpr) -> own TypeExpr {
+	var elem: ?TypeExpr = none;
+	match t.elem {
+		some e => {
+			elem = some te_clone(e);
+		}
+		none => {}
+	}
 	return TypeExpr { kind = t.kind, loc = loc_copy(t.loc), q = t.q, nullable = t.nullable, name = t.name.dup(),
-		elem = none, key = none, elems = [] };
+		elem = elem, key = none, elems = [] };
 }
 
 /* the function freeing a value of a record / boxed type ("" if none) */

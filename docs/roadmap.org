@@ -26,7 +26,7 @@ Each milestone's completion sets the minor version below (see [[file:development
 | 0.9.0 | Tooling | =tallow fmt=, =tallow-lsp= |
 | 0.10.0 | Inline plugins | =inline lua= (PUC or LuaJIT), =inline bash= |
 | 0.11.0 | Retire tallow0 | =bootstrap/tallowc.c= regenerated from a verified stage 3 (=make regen-bootstrap=); stage 1 built from it with =gcc=; =stage0/= removed; the subset rule lifted |
-| 0.12.0 | Embedding | =libtallow= (the compiler as a GObject library) and in-process compile + =dlopen= for cmacs |
+| 0.12.0 | Embedding | =libtallow-1.0= (the compiler as a GObject library, =Tallow-1.0.gir=): check, render, and load programs in process — C compiled by libgccjit (or gcc) to a cached shared object opened with GModule |
 | 1.0.0 | — | only on the maintainer's call |
 
 * Backlog after 0.12
@@ -34,5 +34,4 @@ Each milestone's completion sets the minor version below (see [[file:development
 :CUSTOM_ID: backlog
 :END:
 - A true bytecode VM (libgirepository + libffi) for hosts without a C compiler, with the whole corpus run through both backends and diffed.
-- =libgccjit= as an alternative in-process backend (the =gcc= + =dlopen= path ships first).
 - Monomorphization chosen by the compiler for internal functions.

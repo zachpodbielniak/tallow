@@ -1,0 +1,470 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * test-libtallow.c - libtallow: TallowCompiler and TallowModule.
+ *
+ * Checks, renders and loads programs through the library the way an
+ * embedding host (cmacs) does: in process, from files and from source
+ * text, with both backends (libgccjit when built with it, and gcc), and
+ * through the load cache. Programs that print run in a trapped subprocess
+ * so their output can be compared.
+ */
+
+#include "tallow.h"
+#include "tlw-test.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <glib/gstdio.h>
+
+static const gchar *hello_src =
+	"fn answer(n: i64) -> i64 {\n"
+	"\treturn n * 2;\n"
+	"}\n"
+	"\n"
+	"fn main(args: [str]) -> int {\n"
+	"\tprint(\"hello ${answer(21)} ${args.len()}\");\n"
+	"\treturn 3;\n"
+	"}\n";
+
+/* #line directives map inline blocks back to the source */
+static const gchar *inline_src =
+	"fn seven() -> i64 = inline c () -> i64 {\n"
+	"\treturn 7;\n"
+	"}\n"
+	"\n"
+	"fn main() {\n"
+	"\tprint(\"${seven()}\");\n"
+	"}\n";
+
+static const gchar *broken_src =
+	"fn main() {\n"
+	"\tprint(nope);\n"
+	"}\n";
+
+/*
+ * The host exports a function named like the program's (the test binary
+ * links with -rdynamic): a loaded module must still call its own.
+ */
+gint64 answer(gint64 n);
+
+gint64
+answer(
+	gint64  n
+){
+	return -n;
+}
+
+/* removes PATH and everything under it (a test's own scratch directory) */
+static void
+remove_tree(
+	const gchar    *path
+){
+	g_autoptr(GDir) d = NULL;
+	const gchar *name;
+
+	d = g_dir_open(path, 0, NULL);
+	if (d != NULL) {
+		while ((name = g_dir_read_name(d)) != NULL) {
+			g_autofree gchar *child = g_build_filename(path, name, NULL);
+
+			if (g_file_test(child, G_FILE_TEST_IS_DIR) && !g_file_test(child, G_FILE_TEST_IS_SYMLINK))
+				remove_tree(child);
+			else
+				g_unlink(child);
+		}
+	}
+	g_rmdir(path);
+}
+
+/*
+ * A compiler whose cache lives in a directory under the build tree,
+ * emptied by the parent test (a trapped child keeps what the parent made).
+ */
+static TallowCompiler *
+new_compiler(
+	const gchar    *tag
+){
+	TallowCompiler *c;
+	g_autofree gchar *dir = NULL;
+	g_autofree gchar *std = NULL;
+
+	c = tallow_compiler_new();
+	dir = tlw_test_tmpdir(tag);
+	if (!g_test_subprocess()) {
+		remove_tree(dir);
+		g_mkdir_with_parents(dir, 0755);
+	}
+	tallow_compiler_set_cache_dir(c, dir);
+	std = g_build_filename(TLW_TEST_SRCDIR, "std", NULL);
+	tallow_compiler_set_std_dir(c, std);
+	return c;
+}
+
+static void
+test_check(
+	void
+){
+	g_autoptr(TallowCompiler) c = NULL;
+	g_autoptr(GError) error = NULL;
+	GPtrArray *diags;
+	TallowDiagnostic *d;
+
+	c = new_compiler("lib-check");
+	g_assert_true(tallow_compiler_check_source(c, "hello.tlw", hello_src, &error));
+	g_assert_no_error(error);
+	g_assert_cmpuint(tallow_compiler_get_diagnostics(c)->len, ==, 0);
+	g_assert_cmpstr(tallow_compiler_get_report(c), ==, "");
+
+	/* errors: FAILED with the report, and structured diagnostics */
+	g_assert_false(tallow_compiler_check_source(c, "broken.tlw", broken_src, &error));
+	g_assert_error(error, TALLOW_COMPILER_ERROR, TALLOW_COMPILER_ERROR_FAILED);
+	g_assert_nonnull(strstr(error->message, "E0301"));
+	diags = tallow_compiler_get_diagnostics(c);
+	g_assert_cmpuint(diags->len, ==, 1);
+	d = (TallowDiagnostic *)g_ptr_array_index(diags, 0);
+	g_assert_cmpstr(d->file, ==, "broken.tlw");
+	g_assert_cmpint(d->line, ==, 2);
+	g_assert_cmpint(d->col, ==, 8);
+	g_assert_cmpstr(d->code, ==, "E0301");
+	g_assert_nonnull(strstr(tallow_compiler_get_report(c), "broken.tlw:2:8: error[E0301]"));
+
+	/* boxed copy */
+	{
+		g_autoptr(TallowDiagnostic) copy = tallow_diagnostic_copy(d);
+
+		g_assert_cmpstr(copy->message, ==, d->message);
+		g_assert_true(copy->message != d->message);
+	}
+}
+
+static void
+test_check_file(
+	void
+){
+	g_autoptr(TallowCompiler) c = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *hello = NULL;
+	g_autofree gchar *path = NULL;
+
+	c = new_compiler("lib-check-file");
+	hello = g_build_filename(TLW_TEST_SRCDIR, "tests", "corpus", "run", "hello.tlw", NULL);
+	g_assert_true(tallow_compiler_check_file(c, hello, &error));
+	g_assert_no_error(error);
+
+	/* a missing file is a diagnostic, not a crash */
+	path = g_build_filename(TLW_TEST_SRCDIR, "tests", "no-such-file.tlw", NULL);
+	g_assert_false(tallow_compiler_check_file(c, path, &error));
+	g_assert_error(error, TALLOW_COMPILER_ERROR, TALLOW_COMPILER_ERROR_FAILED);
+}
+
+static void
+test_render(
+	void
+){
+	g_autoptr(TallowCompiler) c = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *with_lines = NULL;
+	g_autofree gchar *plain = NULL;
+
+	c = new_compiler("lib-render");
+	plain = tallow_compiler_render_source(c, "hello.tlw", hello_src, &error);
+	g_assert_no_error(error);
+	g_assert_nonnull(strstr(plain, "\nanswer(\n"));
+	g_assert_nonnull(strstr(tallow_compiler_get_header(c), "answer("));
+	g_clear_pointer(&plain, g_free);
+
+	with_lines = tallow_compiler_render_source(c, "inline.tlw", inline_src, &error);
+	g_assert_no_error(error);
+	g_assert_nonnull(strstr(with_lines, "#line 1 \"inline.tlw\""));
+
+	tallow_compiler_set_line_directives(c, FALSE);
+	g_assert_false(tallow_compiler_get_line_directives(c));
+	plain = tallow_compiler_render_source(c, "inline.tlw", inline_src, &error);
+	g_assert_no_error(error);
+	g_assert_null(strstr(plain, "#line"));
+
+	g_assert_null(tallow_compiler_render_source(c, "broken.tlw", broken_src, &error));
+	g_assert_error(error, TALLOW_COMPILER_ERROR, TALLOW_COMPILER_ERROR_FAILED);
+}
+
+static void
+test_properties(
+	void
+){
+	g_autoptr(TallowCompiler) c = NULL;
+	g_autofree gchar *std = NULL;
+	g_autofree gchar *cache = NULL;
+	TallowBackend backend;
+
+	c = tallow_compiler_new();
+	g_object_set(c, "std-dir", "/tmp/elsewhere", "backend", TALLOW_BACKEND_GCC, NULL);
+	g_object_get(c, "std-dir", &std, "backend", &backend, "cache-dir", &cache, NULL);
+	g_assert_cmpstr(std, ==, "/tmp/elsewhere");
+	g_assert_cmpint(backend, ==, TALLOW_BACKEND_GCC);
+	g_assert_true(g_str_has_suffix(cache, "/tallow/jit"));
+
+	/* NULL restores the defaults */
+	tallow_compiler_set_std_dir(c, NULL);
+	g_assert_true(g_str_has_suffix(tallow_compiler_get_std_dir(c), "std"));
+}
+
+/* load hello with BACKEND and run it in a subprocess; checks the cache */
+static void
+load_and_run(
+	TallowBackend   backend,
+	const gchar    *tag
+){
+	g_autoptr(TallowCompiler) c = NULL;
+	g_autoptr(TallowModule) m = NULL;
+	g_autoptr(TallowModule) again = NULL;
+	g_autoptr(GError) error = NULL;
+	gint64 (*answer_fn)(gint64);
+
+	c = new_compiler(tag);
+	tallow_compiler_set_backend(c, backend);
+	if (g_test_subprocess()) {
+		g_autoptr(GPtrArray) args = g_ptr_array_new();
+		gint status;
+
+		g_ptr_array_add(args, (gpointer)"a");
+		g_ptr_array_add(args, (gpointer)"b");
+		m = tallow_compiler_load_source(c, "hello.tlw", hello_src, &error);
+		g_assert_no_error(error);
+		status = tallow_module_run_main(m, args, &error);
+		g_assert_no_error(error);
+		fflush(stdout);
+		exit(status == 3 ? 0 : 1);
+	}
+	m = tallow_compiler_load_source(c, "hello.tlw", hello_src, &error);
+	g_assert_no_error(error);
+	g_assert_nonnull(m);
+	g_assert_false(tallow_module_get_from_cache(m));
+	g_assert_true(g_str_has_suffix(tallow_module_get_path(m), "/module.so"));
+	g_assert_true(tallow_module_has_main(m));
+
+	/* a plain C call into the program */
+	answer_fn = (gint64 (*)(gint64))tallow_module_lookup(m, "answer");
+	g_assert_nonnull(answer_fn);
+	g_assert_cmpint(answer_fn(5), ==, 10);
+	g_assert_null(tallow_module_lookup(m, "no_such_symbol"));
+
+	/* the same C again comes from the cache */
+	again = tallow_compiler_load_source(c, "hello.tlw", hello_src, &error);
+	g_assert_no_error(error);
+	g_assert_true(tallow_module_get_from_cache(again));
+	g_assert_cmpstr(tallow_module_get_path(again), ==, tallow_module_get_path(m));
+
+	/* main, with its output and status (the child loads from the cache) */
+	g_test_trap_subprocess(NULL, 60 * G_USEC_PER_SEC, G_TEST_SUBPROCESS_DEFAULT);
+	g_test_trap_assert_passed();
+	g_test_trap_assert_stdout("hello 42 3\n");
+}
+
+static void
+test_load_gcc(
+	void
+){
+	load_and_run(TALLOW_BACKEND_GCC, "lib-load-gcc");
+}
+
+static void
+test_load_gccjit(
+	void
+){
+	if (!tallow_compiler_have_gccjit()) {
+		g_test_skip("libtallow was built without libgccjit");
+		return;
+	}
+	load_and_run(TALLOW_BACKEND_GCCJIT, "lib-load-gccjit");
+}
+
+static void
+test_load_errors(
+	void
+){
+	g_autoptr(TallowCompiler) c = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autoptr(TallowModule) m = NULL;
+	g_autoptr(TallowModule) lib = NULL;
+
+	c = new_compiler("lib-load-errors");
+	m = tallow_compiler_load_source(c, "broken.tlw", broken_src, &error);
+	g_assert_null(m);
+	g_assert_error(error, TALLOW_COMPILER_ERROR, TALLOW_COMPILER_ERROR_FAILED);
+	g_clear_error(&error);
+
+	/* a program without main loads, but run_main reports it */
+	tallow_compiler_set_backend(c, TALLOW_BACKEND_GCC);
+	lib = tallow_compiler_load_source(c, "lib.tlw", "fn twice(n: i64) -> i64 {\n\treturn n + n;\n}\n", &error);
+	g_assert_no_error(error);
+	g_assert_false(tallow_module_has_main(lib));
+	g_assert_cmpint(tallow_module_run_main(lib, NULL, &error), ==, -1);
+	g_assert_error(error, TALLOW_COMPILER_ERROR, TALLOW_COMPILER_ERROR_LOAD);
+}
+
+/* C the toolchain rejects (an inline c block) is a TOOLCHAIN error on both backends */
+static void
+test_toolchain_error(
+	void
+){
+	static const gchar *bad_c =
+		"fn bad() -> i64 = inline c () -> i64 {\n"
+		"\treturn no_such_c_identifier;\n"
+		"}\n"
+		"\n"
+		"fn main() {\n"
+		"\tprint(\"${bad()}\");\n"
+		"}\n";
+	static const TallowBackend backends[] = { TALLOW_BACKEND_GCC, TALLOW_BACKEND_GCCJIT };
+	gsize i;
+
+	/* in a child: libgccjit's gcc writes the C error to stderr, kept out of the log */
+	if (!g_test_subprocess()) {
+		g_test_trap_subprocess(NULL, 120 * G_USEC_PER_SEC, G_TEST_SUBPROCESS_DEFAULT);
+		g_test_trap_assert_passed();
+		return;
+	}
+	for (i = 0; i < G_N_ELEMENTS(backends); i++) {
+		g_autoptr(TallowCompiler) c = NULL;
+		g_autoptr(TallowModule) m = NULL;
+		g_autoptr(GError) error = NULL;
+
+		if (backends[i] == TALLOW_BACKEND_GCCJIT && !tallow_compiler_have_gccjit())
+			continue;
+		c = new_compiler(i == 0 ? "lib-bad-gcc" : "lib-bad-gccjit");
+		tallow_compiler_set_backend(c, backends[i]);
+		m = tallow_compiler_load_source(c, "bad.tlw", bad_c, &error);
+		g_assert_null(m);
+		g_assert_error(error, TALLOW_COMPILER_ERROR, TALLOW_COMPILER_ERROR_TOOLCHAIN);
+		g_assert_nonnull(strstr(error->message, backends[i] == TALLOW_BACKEND_GCC ? "no_such_c_identifier" : "libgccjit"));
+	}
+}
+
+static void
+test_load_file(
+	void
+){
+	g_autoptr(TallowCompiler) c = NULL;
+	g_autoptr(TallowModule) m = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *path = NULL;
+
+	c = new_compiler("lib-load-file");
+	path = g_build_filename(TLW_TEST_SRCDIR, "tests", "corpus", "run", "hello.tlw", NULL);
+	m = tallow_compiler_load_file(c, path, &error);
+	g_assert_no_error(error);
+	if (g_test_subprocess()) {
+		tallow_module_run_main(m, NULL, &error);
+		fflush(stdout);
+		exit(0);
+	}
+	g_test_trap_subprocess(NULL, 60 * G_USEC_PER_SEC, G_TEST_SUBPROCESS_DEFAULT);
+	g_test_trap_assert_passed();
+	g_test_trap_assert_stdout("hello, world\n");
+}
+
+/*
+ * A Tallow program drives libtallow through Tallow-1.0.gir: tallow renders
+ * tests/libtallow/embed.tlw (GIR import, [str] arguments, a throwing gint
+ * result), gcc links it against libtallow, and it checks and loads a
+ * program of its own.
+ */
+static void
+test_gir_embed(
+	void
+){
+	g_autofree gchar *gir = NULL;
+	g_autofree gchar *dir = NULL;
+	g_autofree gchar *src = NULL;
+	g_autofree gchar *c_file = NULL;
+	g_autofree gchar *exe = NULL;
+	g_autofree gchar *std = NULL;
+	g_autofree gchar *cache = NULL;
+	g_autofree gchar *env_gir = NULL;
+	g_autofree gchar *cmd = NULL;
+	const gchar *tallow;
+	const gchar *render[10];
+	const gchar *sh[4];
+	const gchar *run[4];
+	TlwRun r;
+
+	tallow = g_getenv("TLW_TALLOW");
+	gir = g_build_filename(TLW_TEST_OUTDIR, "Tallow-1.0.gir", NULL);
+	if (tallow == NULL || !g_file_test(gir, G_FILE_TEST_EXISTS)) {
+		g_test_skip("needs TLW_TALLOW and Tallow-1.0.gir (make GIR=1 gir)");
+		return;
+	}
+	dir = tlw_test_tmpdir("lib-gir-embed");
+	remove_tree(dir);
+	g_mkdir_with_parents(dir, 0755);
+	src = g_build_filename(TLW_TEST_SRCDIR, "tests", "libtallow", "embed.tlw", NULL);
+	c_file = g_build_filename(dir, "embed.c", NULL);
+	exe = g_build_filename(dir, "embed", NULL);
+	std = g_build_filename(TLW_TEST_SRCDIR, "std", NULL);
+	cache = g_build_filename(dir, "cache", NULL);
+
+	/* render with the GIR directory on TALLOW_GIR_PATH */
+	env_gir = g_strdup_printf("TALLOW_GIR_PATH=%s", TLW_TEST_OUTDIR);
+	render[0] = "env";
+	render[1] = env_gir;
+	render[2] = tallow;
+	render[3] = "render";
+	render[4] = "--std";
+	render[5] = std;
+	render[6] = src;
+	render[7] = "-o";
+	render[8] = c_file;
+	render[9] = NULL;
+	tlw_test_run(render, NULL, NULL, 60, &r);
+	if (r.status != 0)
+		g_error("render failed:\n%s", r.err);
+	tlw_run_clear(&r);
+
+	/* the generated C must build warning-free against libtallow */
+	cmd = g_strdup_printf("gcc %s -I'%s/libtallow' -I'%s/runtime' '%s' -o '%s' -L'%s' -ltallow-1.0 -ltallow-rt-1.0 "
+		"-Wl,-rpath,'%s' $(pkg-config --cflags --libs gio-2.0 gmodule-2.0)",
+		g_getenv("TLW_GEN_CFLAGS") != NULL ? g_getenv("TLW_GEN_CFLAGS") : "-std=gnu89 -Werror",
+		TLW_TEST_SRCDIR, TLW_TEST_SRCDIR, c_file, exe, TLW_TEST_OUTDIR, TLW_TEST_OUTDIR);
+	sh[0] = "sh";
+	sh[1] = "-c";
+	sh[2] = cmd;
+	sh[3] = NULL;
+	tlw_test_run(sh, NULL, NULL, 120, &r);
+	if (r.status != 0)
+		g_error("gcc failed:\n%s", r.err);
+	tlw_run_clear(&r);
+
+	/* first run compiles the inner program, the second loads it from the cache */
+	run[0] = exe;
+	run[1] = std;
+	run[2] = cache;
+	run[3] = NULL;
+	tlw_test_run(run, NULL, NULL, 120, &r);
+	g_assert_cmpint(r.status, ==, 0);
+	g_assert_cmpstr(r.out, ==, "rejected, names E0301: true\ncached: false\nfrom the loaded module\nstatus 0\n");
+	tlw_run_clear(&r);
+	tlw_test_run(run, NULL, NULL, 120, &r);
+	g_assert_cmpint(r.status, ==, 0);
+	g_assert_nonnull(strstr(r.out, "cached: true\n"));
+	tlw_run_clear(&r);
+}
+
+int
+main(
+	int     argc,
+	char  **argv
+){
+	g_test_init(&argc, &argv, NULL);
+	g_test_add_func("/libtallow/check", test_check);
+	g_test_add_func("/libtallow/check-file", test_check_file);
+	g_test_add_func("/libtallow/render", test_render);
+	g_test_add_func("/libtallow/properties", test_properties);
+	g_test_add_func("/libtallow/load-gcc", test_load_gcc);
+	g_test_add_func("/libtallow/load-gccjit", test_load_gccjit);
+	g_test_add_func("/libtallow/load-errors", test_load_errors);
+	g_test_add_func("/libtallow/toolchain-error", test_toolchain_error);
+	g_test_add_func("/libtallow/load-file", test_load_file);
+	g_test_add_func("/libtallow/gir-embed", test_gir_embed);
+	return g_test_run();
+}

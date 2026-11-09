@@ -10,7 +10,7 @@ make tests                     # hermetic suite: unit, corpus, diagnostics, skil
 make DEBUG=1 SANITIZE=1 tests  # ASan/UBSan, leak-checked corpus
 make bootstrap-check           # stage2 and stage3 C byte-identical
 make regen-bootstrap           # verified stage3 C -> bootstrap/tallowc.c
-make GIR=1 gir                 # TallowRt GIR + typelib
+make GIR=1 gir                 # TallowRt and Tallow GIRs + typelibs
 make list-packages             # Fedora packages
 make install-skills            # install /tallow (SKILLS_LINK=1 to symlink)
 ```
@@ -25,10 +25,11 @@ make install-skills            # install /tallow (SKILLS_LINK=1 to symlink)
 ## Key Files
 
 - `compiler/tallowc/` — the compiler in Tallow: `lexer`, `parser`, `ast`, `types`, `check`, `emit`, `gir`, `fmt`, `lsp`, `json`, `diag` (the code table), `main`
+- `compiler/libtallow/lib.tlw` + `libtallow/` — libtallow-1.0, the compiler as a GObject library (`TallowCompiler`, `TallowModule`; GIR `Tallow-1.0`); loads programs via libgccjit or gcc
 - `bootstrap/tallowc.c` — generated C of the compiler; stage 1 is built from it with gcc. Never hand-edit; `make regen-bootstrap`
 - `runtime/` — libtallow-rt (`tallow-rt.h` umbrella)
 - `std/tallow/` — prelude and standard modules
-- `tests/` — GTest units (`runtime/`, `test-check.c`, `test-cli.c`, `test-corpus.c`, `test-robustness.c`), `tests/corpus/{lowering,run,errors,leaks,gir,explain,fmt}`, `tests/support/*.sh`
+- `tests/` — GTest units (`runtime/`, `libtallow/`, `test-check.c`, `test-cli.c`, `test-corpus.c`, `test-robustness.c`), `tests/corpus/{lowering,run,errors,leaks,gir,explain,fmt}`, `tests/support/*.sh`
 - `docs/reference/lowering.org` — **the contract**: every construct and the C it becomes
 - `config.mk` / `rules.mk` / `Makefile` — build
 

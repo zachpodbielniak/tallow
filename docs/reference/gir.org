@@ -47,8 +47,9 @@ The XML is read at compile time by =tallowc.xml=, a small reader written in Tall
 | =transfer-ownership="none"= | =borrow= | |
 | =transfer-ownership="floating"= | borrowed; sunk by the container it is added to | |
 | =nullable= / =allow-none= | =?T= (pass =none= for a nullable argument) | =NULL= |
-| =throws="1"= | =! GError=, used with =?= or =match= | trailing =GError **= |
+| =throws="1"= | =! GError=, used with =?= or =match=; a scalar result comes back directly (=kf.get_integer(g, k)?=), a =gboolean= result becomes =()= | trailing =GError **=; =tlw_r = g_key_file_get_integer(kf, g, k, &tlw_err)= |
 | =utf8=, =filename= | =str= | =gchar *= |
+| =GLib.PtrArray= of =utf8= (0.12) | =[str]=: borrowed as a parameter, =own [str]= as a =transfer full= result | =GPtrArray *= |
 | =gboolean=, =gint=, =guint=, =gint64=, =gdouble=, ... | =bool=, =i32=, =u32=, =i64=, =f64=, ... | |
 
 The upcast rule is general: wherever a =Gtk.Widget= is expected a =Gtk.Button= (a subclass) or an implementor of an interface is accepted, and the emitted C casts it.
@@ -61,7 +62,7 @@ Functions whose signatures cannot be expressed yet are left out of the module (c
 | =direction="out"= / ="inout"= parameters | later (as tuple results) |
 | callback parameters, =scope= | later; signals already take closures (see [[file:../language/closures.org#signals][signals]]) |
 | =<property>= reads without a getter | 0.6.0 |
-| C arrays, =GList=, =GSList=, =GHashTable= parameters | as =[T]= / ={K: V}= views, 0.4.0 |
+| C arrays, =GArray=, =GPtrArray= of anything but =utf8=, =transfer container= arrays, =GList=, =GSList=, =GHashTable= | later, as =[T]= / ={K: V}= views (=GPtrArray= of =utf8= arrived in 0.12) |
 | varargs, =gpointer= | never (use =inline c=) |
 
 ** Building

@@ -1,0 +1,59 @@
+#+title: Embedding
+#+description: How libtallow wraps the compiler, and how it compiles and loads programs in process with libgccjit or gcc
+#+authors: Zach Podbielniak
+#+categories: tallow docs compiler
+#+created: 2026-11-09T12:00:00-0500
+#+updated: 2026-11-09T12:00:00-0500
+#+version: 0.12.0
+
+* What it is for
+:PROPERTIES:
+:CUSTOM_ID: why
+:END:
+cmacs (and any other GLib host) wants to treat Tallow the way crispy treats C: hand it source, get back something callable, without a separate build step and without leaving the process. =libtallow-1.0= provides that: =TallowCompiler= checks and renders programs with the same front end and emitter as the =tallow= command, and loads them by compiling the C to a shared object and opening it as a =TallowModule=. The API is in [[file:../reference/libtallow.org][the libtallow reference]].
+
+* Layers
+:PROPERTIES:
+:CUSTOM_ID: layers
+:END:
+| Layer | File | Language |
+|-------+------+----------|
+| entry point | =compiler/libtallow/lib.tlw= (=module libtallow.lib prefix "tlwlib"=) | Tallow |
+| its C | =build/*/libtallow/tlwlib.c= + =tlwlib.h=, rendered with =-H= | generated |
+| the GObject API | =libtallow/tallow-compiler.c=, =tallow-module.c= | C |
+| exports | =libtallow/libtallow.map=: only =tallow_*= | linker version script |
+
+=tlwlib_compile()= is the whole compiler behind one call: a fresh =Compiler=, the search path, an override for unsaved source text (the same mechanism the language server uses), load, check, optionally emit, then everything a host needs in a plain =Outcome= struct — =ok=, the C, the header, the formatted report, a =[Diagnostic]= and the pkg-config packages the C needs. The C side copies that into GObject properties and boxed =TallowDiagnostic=s. The generated compiler code (=tc_*=, =tlwlib_*=) stays internal to the shared library; libtallow links =libtallow-rt-1.0.so= dynamically so a loaded program and the library share one runtime (one set of registered GTypes).
+
+* Loading
+:PROPERTIES:
+:CUSTOM_ID: loading
+:END:
+1. Render the program (=FAILED= with the diagnostics on errors).
+2. Flags: =-Wl,-Bsymbolic=; the source tree's runtime (=-I runtime -L OUT -Wl,-rpath,OUT -ltallow-rt-1.0=) when libtallow runs from the tree, else =pkg-config tallow-rt-1.0=; =pkg-config --cflags --libs gio-2.0= plus every package the program's GIR imports, async (=libdex-1=) or Lua need; =-lm=.
+3. Cache key: SHA-256 of the C, the flags and the backend (first 32 hex digits). =CACHE/KEY/module.so= already there → open it (=from-cache= is =TRUE=).
+4. Otherwise write =CACHE/KEY/module.c= and compile it to =module.so.PID.tmp= with the backend, then rename it into place (a concurrent reader never sees half a file) and open it.
+
+** The libgccjit backend
+libgccjit builds code from its own IR, not from C source. libtallow uses it as an in-process compiler driver instead: it acquires an empty JIT context, passes the rendered =module.c= and the flags with =gcc_jit_context_add_driver_option()=, and asks for =GCC_JIT_OUTPUT_KIND_DYNAMIC_LIBRARY=. The driver that links the (empty) JIT output also compiles =module.c=, so the result is the program as a shared object — no =gcc= process for the driver, and no temporary assembler file of libtallow's own. gcc's diagnostics for the C go to the process's stderr; the =GError= carries libgccjit's first error.
+
+** The gcc backend
+=gcc -std=gnu89 -O2 -fPIC -shared -o module.so.PID.tmp module.c FLAGS= as a subprocess, with its stderr in the =TOOLCHAIN= error. It is the fallback when libtallow is built without libgccjit (=GCCJIT=0=, or =libgccjit.h= not found) and the explicit choice with =TALLOW_BACKEND_GCC=. It is the crispy approach.
+
+** Why =-Bsymbolic= and =BIND_LOCAL=
+Every Tallow program defines =main= and =tlw_user_main=, and top-level functions keep their names. Without =-Bsymbolic= a module's internal calls to those symbols bind to whatever the global scope offers first; a host that is itself a Tallow program exports =tlw_user_main=, so the module's =main= would call the host's. =G_MODULE_BIND_LOCAL= keeps one module's symbols out of the next module's lookups. =test-libtallow= proves both (its binary exports an =answer= of its own).
+
+* Caveats
+:PROPERTIES:
+:CUSTOM_ID: caveats
+:END:
+- A loaded program runs in the host: =exit=, a panic, a failed =assert= or a crash ends the host. Use a subprocess for untrusted code.
+- A module is closed when its last reference goes; addresses from =lookup()= die with it.
+- The cache is never pruned by libtallow; it is safe to delete at any time.
+- One =TallowCompiler= per thread at a time; separate compilers are independent.
+
+* Tests
+:PROPERTIES:
+:CUSTOM_ID: tests
+:END:
+=tests/libtallow/test-libtallow.c=: check and render (structured and formatted diagnostics, header, =#line= on/off), properties, loading with both backends (lookup, cache hit, =run_main= output and status in a trapped subprocess), a program without =main=, C the toolchain rejects (both backends), a file load, and =embed.tlw= — a Tallow program that drives libtallow through =Tallow-1.0.gir= (run when =make GIR=1 gir= has produced it; =make tests= builds the GIRs whenever GObject Introspection is installed).

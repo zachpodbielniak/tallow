@@ -17,12 +17,12 @@ b.append(Gtk.Label.new("x"));        /* subclass upcast is automatic */
 print("${GLib.get_monotonic_time() > 0}");  /* namespace function */
 ```
 - Search path: `TALLOW_GIR_PATH`, then `$XDG_DATA_DIRS/gir-1.0`, `/usr/local/share/gir-1.0`, `/usr/share/gir-1.0`. Missing → E0803 (install the `-devel` package; `gobject-introspection-devel` has GLib/GObject/Gio).
-- Ownership: `full` = own (auto-unref via a generated `tlw_cleanup_<CType>`), `none` = borrow, `floating` = borrowed, sunk by its container. `nullable` → `?T`, `throws` → `! GError` (use `?`).
+- Ownership: `full` = own (auto-unref via a generated `tlw_cleanup_<CType>`), `none` = borrow, `floating` = borrowed, sunk by its container. `nullable` → `?T`, `throws` → `! GError` (use `?`; a scalar result comes back directly, `gboolean` → `()`). `GLib.PtrArray` of utf8 ↔ `[str]` (0.12; borrowed param, `own` for transfer full).
 - Methods resolve on the class, its parents and interfaces; the receiver is cast in C.
 - `.member` needs a known expected type, else E0406; a wrong member is E0306.
 - `tallow build` links each repository's `<package>` via pkg-config (`gtk4`). With `render`, add the flags yourself.
 - Signals (0.5): `button.clicked.connect(\[weak label](btn) { .. })`; see closures.md. `app.run(args)` on GApplication subclasses.
-- **Not imported yet** (calling one = unknown name): out params, callback params, C arrays/GList params, property reads without getter (0.6); varargs/gpointer → never (use `inline c`).
+- **Not imported yet** (calling one = unknown name): out params, callback params, C arrays/GArray/GList/other PtrArrays, property reads without getter (0.6); varargs/gpointer → never (use `inline c`).
 
 ## Emitting (works now)
 

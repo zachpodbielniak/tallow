@@ -1,0 +1,141 @@
+#+title: libtallow
+#+description: The C / GObject Introspection API of libtallow-1.0: TallowCompiler, TallowModule, TallowDiagnostic
+#+authors: Zach Podbielniak
+#+categories: tallow docs reference
+#+created: 2026-11-09T12:00:00-0500
+#+updated: 2026-11-09T12:00:00-0500
+#+version: 0.12.0
+
+* Overview
+:PROPERTIES:
+:CUSTOM_ID: overview
+:END:
+=libtallow-1.0= is the Tallow compiler as a GObject library. A host (cmacs, a plugin system, a test harness) checks, renders and loads Tallow programs in its own process. Include =<tallow.h>=, link =pkg-config --cflags --libs tallow-1.0=. GObject Introspection: namespace =Tallow=, version =1.0= (=Tallow-1.0.gir= / =.typelib=, built by =make GIR=1 gir=), so any GI language — Tallow included — can drive it. How it works, and when to use which backend: [[file:../compiler/embedding.org][embedding]].
+
+| Type | Kind | |
+|------+------+-|
+| =TallowCompiler= | final GObject | options, check, render, load |
+| =TallowModule= | final GObject | a loaded program (a =GModule=) |
+| =TallowDiagnostic= | boxed struct | one diagnostic: =file=, =line=, =col=, =code=, =message= |
+| =TallowBackend= | enum | =AUTO=, =GCCJIT=, =GCC= |
+| =TallowCompilerError= | error enum (=TALLOW_COMPILER_ERROR=) | =FAILED=, =TOOLCHAIN=, =LOAD=, =IO= |
+
+* TallowCompiler
+:PROPERTIES:
+:CUSTOM_ID: compiler
+:END:
+** Properties
+| Property | Type | Default | Meaning |
+|----------+------+---------+---------|
+| =std-dir= | string | the source tree's =std/= when libtallow runs from it, else the installed one | standard library; =NULL= restores the default |
+| =line-directives= | boolean | =TRUE= | =#line= directives around =inline= blocks |
+| =backend= | =TallowBackend= | =AUTO= | how loading compiles C (=AUTO= = =GCCJIT= when built with libgccjit, else =GCC=) |
+| =cache-dir= | string | =$XDG_CACHE_HOME/tallow/jit= | where loaded shared objects are cached; =NULL= restores the default |
+
+Plus =tallow_compiler_add_include_dir()= (module search path, like =-I=) and =tallow_compiler_have_gccjit()= (static: was libtallow built with libgccjit).
+
+** Methods
+| Function | Returns | Does |
+|----------+---------+------|
+| =tallow_compiler_new()= | =TallowCompiler *= (full) | a compiler with the defaults |
+| =check_file(path, error)= / =check_source(path, source, error)= | =gboolean= | load + type-check; =source= stands in for the file at =path= (an unsaved buffer, or text that never had a file) |
+| =render_file(path, error)= / =render_source(path, source, error)= | =gchar *= (full) | the C; the header is then =get_header()= |
+| =load_file(path, error)= / =load_source(path, source, error)= | =TallowModule *= (full) | render, compile to a shared object (cached), open it |
+| =get_header()= | =const gchar *= | the header of the last successful render |
+| =get_report()= | =const gchar *= | the last compile's diagnostics, formatted like the command line (=file:line:col: error[CODE]: ...= with the source line and caret) |
+| =get_diagnostics()= | =GPtrArray *= of =TallowDiagnostic= (none) | the last compile's diagnostics, structured |
+
+Every compile replaces the report and the diagnostics. On errors the =GError= is =TALLOW_COMPILER_ERROR_FAILED= and its message is the report.
+
+** Errors
+| Code | When |
+|------+------|
+| =FAILED= | the program has errors (diagnostics) |
+| =TOOLCHAIN= | the rendered C did not compile (an =inline c= block with a C error), or =gcc= / =pkg-config= could not run. With =GCC= the message carries gcc's output; with =GCCJIT= gcc's messages go to the process's stderr and the message is libgccjit's first error. =#line= maps them to the =.tlw= source |
+| =LOAD= | =g_module_open= failed, or =run_main= on a module without =main= |
+| =IO= | the cache directory or a file in it could not be written |
+
+* TallowModule
+:PROPERTIES:
+:CUSTOM_ID: module
+:END:
+| Function / property | |
+|---------------------+-|
+| =path= (=get_path()=) | the shared object (=CACHE/KEY/module.so=) |
+| =from-cache= (=get_from_cache()=) | =TRUE= when this load reused a cached shared object |
+| =lookup(symbol)= | the address of a C symbol the program defines (not introspectable); top-level functions keep their names (=fn answer(n: i64) -> i64= is =gint64 answer(gint64)=) |
+| =has_main()= | whether the program defines =main= |
+| =run_main(args, error)= | calls the program's =main= with =argv[0]= = the module's file name and =args= (=GPtrArray= of =utf8=, nullable) after it; returns its status, or -1 with =LOAD= when there is no =main= |
+
+The shared object is opened with =G_MODULE_BIND_LOCAL= and linked =-Bsymbolic=, so a program's symbols never collide with the host's or another program's (a host that is itself a Tallow program exports =tlw_user_main= too). The module is closed when its last reference goes; do not keep pointers from =lookup()= past that.
+
+=run_main= runs in the calling thread. A program that calls =exit=, panics, or fails an =assert= ends the host process; run untrusted programs in a subprocess.
+
+* Example (C)
+:PROPERTIES:
+:CUSTOM_ID: example-c
+:END:
+#+begin_src c
+#include <tallow.h>
+
+int
+main(
+	void
+){
+	g_autoptr(TallowCompiler) compiler = NULL;
+	g_autoptr(TallowModule) module = NULL;
+	g_autoptr(GError) error = NULL;
+	gint64 (*twice)(gint64);
+
+	compiler = tallow_compiler_new();
+	module = tallow_compiler_load_source(compiler, "twice.tlw",
+		"fn twice(n: i64) -> i64 {\n\treturn n * 2;\n}\n", &error);
+	if (module == NULL) {
+		g_printerr("%s\n", error->message);
+		return 1;
+	}
+	twice = (gint64 (*)(gint64))tallow_module_lookup(module, "twice");
+	g_print("%" G_GINT64_FORMAT "\n", twice(21));
+	return 0;
+}
+#+end_src
+
+Build: =gcc -std=gnu89 host.c $(pkg-config --cflags --libs tallow-1.0 tallow-rt-1.0) -o host=.
+
+* Example (Tallow, through the GIR)
+:PROPERTIES:
+:CUSTOM_ID: example-tallow
+:END:
+=tests/libtallow/embed.tlw= (run by =test-libtallow=):
+
+#+begin_src tallow
+import Tallow from gir "Tallow-1.0";
+
+fn main(args: [str]) -> int ! GError {
+	let c = Tallow.Compiler.new();
+	c.set_std_dir(args[1]);
+	c.set_cache_dir(args[2]);
+	match c.check_source("x.tlw", "fn main() { print(nope); }") {
+		ok _ => print("accepted"),
+		err e => {
+			let named = e.message.contains("E0301");
+			print("rejected, names E0301: ${named}");
+		}
+	}
+	let m = c.load_source("y.tlw", "fn main() {\n\tprint(\"from the loaded module\");\n}\n")?;
+	print("cached: ${m.get_from_cache()}");
+	let status = m.run_main(["z"])?;
+	print("status ${status}");
+	return 0;
+}
+#+end_src
+
+Render with =TALLOW_GIR_PATH= pointing at the directory holding =Tallow-1.0.gir= and link =-ltallow-1.0 -ltallow-rt-1.0=.
+
+* Not in the API (yet)
+:PROPERTIES:
+:CUSTOM_ID: not-yet
+:END:
+- =explain=, =fmt= and the language server stay command-line features (=tallow explain=, =tallow fmt=, =tallow lsp=).
+- Asynchronous compiles (a =GTask= variant) — compiles are fast enough to run on a worker thread the host owns; each =TallowCompiler= must be used from one thread at a time.
+- Calling arbitrary program functions through introspection: programs do not carry their own GIR at load time; render one with =tallow render --gir= if a host needs it.

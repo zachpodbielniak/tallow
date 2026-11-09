@@ -562,6 +562,11 @@ fn emit_fallible_call(em: Em, call: Expr) -> own CVal {
 		return cv(t, f.ret_own);
 	}
 	let t = stmt_tmp(em, f.ret_ty, false, "r");
+	if c.modules[call.item / ITEM_SHIFT].is_gir {
+		/* a GIR function returns its scalar and reports through GError ** */
+		em.pre().push("${t} = ${f.c_name}(${args}${sep}&tlw_err);\n");
+		return cv(t, false);
+	}
 	em.pre().push("${f.c_name}(${args}${sep}&${t}, &tlw_err);\n");
 	return cv(t, false);
 }

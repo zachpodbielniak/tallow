@@ -25,6 +25,7 @@
 | =glob""= elements | plain paths (=own [str]=), not =Gio.File=; decided 2026-11-09 with 0.8 |
 | LSP JSON | a small JSON reader/writer in Tallow (=tallowc.json=) instead of json-glib, so the compiler needs no extra library; decided 2026-11-09 with 0.9 |
 | Name | final; no collision search |
+| libtallow | namespace =Tallow=, types =Tallow*=, functions =tallow_*= (distinct from the runtime's =TallowRt= / =Tlw= so GI languages never see two namespaces with one prefix); the compile is Tallow code (=compiler/libtallow/lib.tlw= rendered with =-H=), the GObject layer hand-written C; loading compiles C with libgccjit used as an in-process driver (=add_driver_option= on an empty context) or a =gcc= subprocess, caches by SHA-256, opens with =G_MODULE_BIND_LOCAL= and links =-Bsymbolic= |
 | C prefixes | types =Tlw*=, functions =tlw_*=, macros =TLW_*=; tallow0 internals =tlw0_= |
 
 * Why these

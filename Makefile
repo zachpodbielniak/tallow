@@ -27,6 +27,18 @@ RT_STATIC := $(OUTDIR)/lib$(RT_NAME).a
 RT_SHARED := $(OUTDIR)/lib$(RT_NAME).so
 RT_PC     := $(OUTDIR)/$(RT_NAME).pc
 
+# libtallow: the compiler as a GObject library. compiler/libtallow/lib.tlw
+# is rendered (with -H) into tlwlib.c/.h; libtallow/*.c wrap it.
+LIB_NAME    := tallow-$(API_VERSION)
+LIB_TLW     := $(sort $(wildcard compiler/libtallow/*.tlw))
+LIB_SRCS    := $(sort $(wildcard libtallow/*.c))
+LIB_HDRS    := libtallow/tallow.h libtallow/tallow-compiler.h libtallow/tallow-module.h
+LIB_GEN_C   := $(OUTDIR)/libtallow/tlwlib.c
+LIB_GEN_H   := $(OUTDIR)/libtallow/tlwlib.h
+LIB_OBJS    := $(patsubst %.c,$(OBJDIR)/%.o,$(LIB_SRCS)) $(OBJDIR)/libtallow/tlwlib.o
+LIB_SHARED  := $(OUTDIR)/lib$(LIB_NAME).so
+LIB_PC      := $(OUTDIR)/$(LIB_NAME).pc
+
 # the self-hosted compiler: Tallow sources under compiler/
 TALLOWC_SRCS := $(sort $(wildcard compiler/tallowc/*.tlw compiler/tallowc/*/*.tlw))
 TALLOWC_MAIN := compiler/tallowc/main.tlw
@@ -41,26 +53,28 @@ TALLOW       := $(OUTDIR)/tallow
 # bootstrap/tallowc.c: the generated C of tallowc that starts the chain
 BOOTSTRAP_C  := bootstrap/tallowc.c
 
-TEST_SRCS := $(sort $(wildcard tests/runtime/test-*.c tests/test-*.c))
+TEST_SRCS := $(sort $(wildcard tests/runtime/test-*.c tests/libtallow/test-*.c tests/test-*.c))
 TEST_BINS := $(patsubst tests/%.c,$(OUTDIR)/tests/%,$(TEST_SRCS))
 TEST_SUPPORT_SRCS := $(sort $(wildcard tests/support/*.c))
 TEST_SUPPORT_OBJS := $(patsubst %.c,$(OBJDIR)/%.o,$(TEST_SUPPORT_SRCS))
 
 VERSION_H := $(OUTDIR)/include/tlw-version.h
 
-.PHONY: all runtime stage1 stage2 compiler tests test tests-unit tests-corpus \
+.PHONY: all runtime libtallow stage1 stage2 compiler tests test tests-unit tests-corpus \
         bootstrap-check regen-bootstrap gir install uninstall install-skills uninstall-skills \
         clean distclean help list-packages show-config check-deps fuzz coverage test-gtk \
         test-valgrind tests-sanitize
 
-all: runtime compiler
+all: runtime compiler libtallow
 
 runtime: $(RT_STATIC) $(RT_SHARED) $(RT_PC)
+
+libtallow: $(LIB_SHARED) $(LIB_PC)
 
 include rules.mk
 
 # keep intermediate objects
 .SECONDARY:
 
--include $(RT_OBJS:.o=.d) $(TEST_SUPPORT_OBJS:.o=.d) \
+-include $(RT_OBJS:.o=.d) $(LIB_OBJS:.o=.d) $(TEST_SUPPORT_OBJS:.o=.d) \
          $(patsubst $(OUTDIR)/tests/%,$(OBJDIR)/tests/%.d,$(TEST_BINS))
