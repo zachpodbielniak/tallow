@@ -19,6 +19,7 @@ struct Sig {
 	ret: ?TypeExpr,
 	fallible: bool,
 	used: bool,
+	is_pure: bool,
 }
 
 struct Parser {
@@ -1710,7 +1711,7 @@ fn parse_signature(p: Parser) {
 		p.sig_order.push(t.text.dup());
 	}
 	p.sigs[t.text] = Sig { name = t.text.dup(), loc = loc_copy(t.loc), types = ptypes, ret = ret,
-		fallible = fallible, used = false };
+		fallible = fallible, used = false, is_pure = false };
 	p.accept(Semi);
 }
 
@@ -2001,6 +2002,7 @@ fn parse_definition(p: Parser, m: Module) {
 	var params: [Param] = [];
 	var ret: ?TypeExpr = none;
 	var fallible = false;
+	var def_pure = false;
 	var item_loc = loc_copy(t.loc);
 	match p.sigs[fname] {
 		some sig => {
@@ -2017,6 +2019,7 @@ fn parse_definition(p: Parser, m: Module) {
 				none => {}
 			}
 			fallible = sig.fallible;
+			def_pure = sig.is_pure;
 			/* the item starts at its signature (explain shows both lines) */
 			item_loc = loc_copy(sig.loc);
 		}
@@ -2047,8 +2050,9 @@ fn parse_definition(p: Parser, m: Module) {
 		var stmts: [Stmt] = [mk_stmt(SExpr { e = mt }, loc_copy(t.loc))];
 		body = Block { stmts = stmts, loc = loc_copy(t.loc), end_loc = loc_copy(t.loc) };
 	}
-	m.items.push(mk_item(IFn { params = params, ret = ret, fallible = fallible, body = body, from_sig = true },
-		item_loc, fname));
+	var def = mk_item(IFn { params = params, ret = ret, fallible = fallible, body = body, from_sig = true }, item_loc, fname);
+	def.is_pure = def_pure;
+	m.items.push(def);
 }
 
 fn parse_fields(p: Parser) -> own [Field] {
@@ -2275,8 +2279,28 @@ fn parse_items(p: Parser, m: Module) {
 			}
 			KwFn => m.items.push(parse_fn(p)),
 			KwPure => {
-				p.subset_error(t.loc, "`pure fn`", "0.5.0");
+				/* pure fn / pure extern fn / pure name :: sig */
 				p.advance();
+				if p.at(KwFn) {
+					var pf = parse_fn(p);
+					pf.is_pure = true;
+					m.items.push(pf);
+				} else if p.at(KwExtern) {
+					var pe = parse_extern(p);
+					pe.is_pure = true;
+					m.items.push(pe);
+				} else if p.at(TIdent) && p.tok_at(1).kind == ColonColon {
+					let sn = p.tok().text.dup();
+					parse_signature(p);
+					match p.sigs[sn] {
+						some sg => {
+							sg.is_pure = true;
+						}
+						none => {}
+					}
+				} else {
+					p.d.error(p.tok().loc, "E0201", "expected `fn`, `extern fn` or a `name ::` signature after `pure`");
+				}
 			}
 			KwAsync => {
 				p.subset_error(t.loc, "`async fn`", "0.7.0");

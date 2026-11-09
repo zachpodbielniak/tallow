@@ -120,7 +120,7 @@ index_of(xs, p) {
 }
 
 /* the first n elements (borrowed) */
-take :: [a] -> i64 -> own [borrow a]
+pure take :: [a] -> i64 -> own [borrow a]
 take(xs, n) {
 	var out: [borrow a] = [];
 	for i, x in xs {
@@ -133,7 +133,7 @@ take(xs, n) {
 }
 
 /* all but the first n elements (borrowed) */
-drop :: [a] -> i64 -> own [borrow a]
+pure drop :: [a] -> i64 -> own [borrow a]
 drop(xs, n) {
 	var out: [borrow a] = [];
 	for i, x in xs {
@@ -145,7 +145,7 @@ drop(xs, n) {
 }
 
 /* the elements in reverse order (borrowed) */
-reverse :: [a] -> own [borrow a]
+pure reverse :: [a] -> own [borrow a]
 reverse(xs) {
 	var out: [borrow a] = [];
 	var i = xs.len() - 1;
@@ -157,7 +157,7 @@ reverse(xs) {
 }
 
 /* lo, lo + 1, ..., hi - 1 */
-range :: i64 -> i64 -> own [i64]
+pure range :: i64 -> i64 -> own [i64]
 range(lo, hi) {
 	var out: [i64] = [];
 	for i in lo..hi {
@@ -167,7 +167,7 @@ range(lo, hi) {
 }
 
 /* the sum of an array of integers */
-sum :: [i64] -> i64
+pure sum :: [i64] -> i64
 sum(xs) {
 	var total = 0;
 	for x in xs {

@@ -88,6 +88,10 @@ classify(n)
 ```
 Adjacent clauses → one fn whose body is a match on the params (tuple of them if >1); params named by clause 1 (`arg0` where it has a pattern). Failing guards fall through to the next clause. `where` binds before guards → those guards must end in `otherwise` (E0506). Missing cases E0501 (exact for variants/bool/optional columns). A top-level `|` inside a guard ends it — parenthesize bitwise or.
 
+## Pure functions (tallow 0.5)
+
+`pure fn f(..)`, `pure f :: ..`, `pure extern fn`. Checked only (same C): calls only pure fns, no fn-value calls, no `inline`, no mutation of params (locals are fine) → else E0608. Prelude `str_*`, `bytes_slice`, `buf_new/len/str` are pure. tallow0 accepts only `pure extern fn`.
+
 ## Generics (tallow 0.5)
 
 `map :: [a] -> (fn(a) -> b) -> own [b]` (lowercase non-type names are type variables) or `fn first<T>(xs: [T], d: T) -> T`. Bound per call from arguments (lambdas last); E0406 if not inferable. One C function per binding: `map__i64__str`. Errors in an instance point at the generic's lines. `std`: `import tallow.list as L;` — map, map_indexed, filter, fold, each, any, all, count, find, index_of, take, drop, reverse, range, sum (selection results are `[borrow a]`).
