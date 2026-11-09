@@ -1,0 +1,28 @@
+/* lowering: for over [T] (GPtrArray / GArray), {K: V}, ranges, while */
+fn main() {
+	let names = ["a", "b"];
+	let nums: [i64] = [1, 2, 3];
+	var total = 0;
+	for n in nums {
+		total += n;
+	}
+	for i, s in names {
+		print("${i}=${s}");
+	}
+	var i = 0;
+	while i < 3 {
+		i += 1;
+		if i == 2 {
+			continue;
+		}
+		print("i ${i}");
+	}
+	for k in 0..2 {
+		print("k ${k}");
+	}
+	let m = {"x": 1};
+	for key, v in m {
+		print("${key}:${v}");
+	}
+	print("total ${total}");
+}

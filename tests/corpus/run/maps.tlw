@@ -1,0 +1,15 @@
+/* typed table literals: {str: i64} is a GHashTable */
+fn main() {
+	var counts: {str: i64} = {};
+	let words = "the cat and the hat and the bat".split(" ");
+	for w in words {
+		counts[w] = (counts[w] ?? 0) + 1;
+	}
+	for k in counts.keys() {
+		print("${k:<4}${counts[k] ?? 0}");
+	}
+	print("has cat: ${counts.has("cat")}, has dog: ${counts.has("dog")}");
+	let ids = {1: "one", 2: "two"};
+	print(ids[2] ?? "?");
+	print(ids[3] ?? "none");
+}

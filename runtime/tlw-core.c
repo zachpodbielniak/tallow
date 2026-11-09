@@ -1,0 +1,183 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tlw-core.c - error domain, aborts, bounds checks, boxing and argv glue.
+ */
+
+#ifndef TALLOW_RT_COMPILATION
+#define TALLOW_RT_COMPILATION
+#endif
+#include "tallow-rt.h"
+
+#include <stdlib.h>
+#include <stdio.h>
+
+G_DEFINE_QUARK(tallow-error-quark, tlw_error)
+
+void
+tlw_unreachable(
+	void
+){
+	tlw_panic("reached code the compiler proved unreachable");
+}
+
+void
+tlw_panic(
+	const gchar    *message
+){
+	fflush(stdout);
+	fprintf(stderr, "tallow: panic: %s\n", message != NULL ? message : "(null)");
+	fflush(stderr);
+	abort();
+}
+
+guint
+tlw_index(
+	gint64      index,
+	guint       len
+){
+	gchar buf[96];
+
+	/* negative or past-the-end: a programming error, not a GError */
+	if (index < 0 || (guint64)index >= (guint64)len) {
+		g_snprintf(buf, sizeof(buf), "index %" G_GINT64_FORMAT " out of range (length %u)",
+			index, len);
+		tlw_panic(buf);
+	}
+	return (guint)index;
+}
+
+void
+tlw_exit(
+	gint64      code
+){
+	fflush(stdout);
+	fflush(stderr);
+	exit((int)code);
+}
+
+const gchar *
+tlw_bool_str(
+	gboolean    value
+){
+	return value ? "true" : "false";
+}
+
+GPtrArray *
+tlw_args_new(
+	gint        argc,
+	gchar     **argv
+){
+	GPtrArray *args;
+	gint i;
+
+	/* borrowed strings: no element free function */
+	args = g_ptr_array_sized_new((guint)argc + 1);
+	for (i = 0; i < argc; i++)
+		g_ptr_array_add(args, argv[i]);
+	/* keep a NULL terminator past the end so tlw_args_argv() can hand
+	 * the vector straight to C APIs expecting argv */
+	g_ptr_array_add(args, NULL);
+	g_ptr_array_set_size(args, (guint)argc);
+	return args;
+}
+
+gchar **
+tlw_args_argv(
+	GPtrArray  *args,
+	gint       *out_argc
+){
+	if (out_argc != NULL)
+		*out_argc = (gint)args->len;
+	return (gchar **)args->pdata;
+}
+
+gpointer
+tlw_box_i64(
+	gint64      v
+){
+	gint64 *p;
+
+	p = g_new(gint64, 1);
+	*p = v;
+	return p;
+}
+
+gpointer
+tlw_box_u64(
+	guint64     v
+){
+	guint64 *p;
+
+	p = g_new(guint64, 1);
+	*p = v;
+	return p;
+}
+
+gpointer
+tlw_box_f64(
+	gdouble     v
+){
+	gdouble *p;
+
+	p = g_new(gdouble, 1);
+	*p = v;
+	return p;
+}
+
+gpointer
+tlw_box_int(
+	gint        v
+){
+	gint *p;
+
+	p = g_new(gint, 1);
+	*p = v;
+	return p;
+}
+
+gpointer
+tlw_box_bool(
+	gboolean    v
+){
+	gboolean *p;
+
+	p = g_new(gboolean, 1);
+	*p = v;
+	return p;
+}
+
+guint
+tlw_i64_hash(
+	gconstpointer   key
+){
+	return g_int64_hash(key);
+}
+
+gboolean
+tlw_i64_equal(
+	gconstpointer   a,
+	gconstpointer   b
+){
+	return g_int64_equal(a, b);
+}
+
+gpointer
+tlw_unwrap(
+	gconstpointer   p
+){
+	if (p == NULL)
+		tlw_panic("unwrap of none");
+	return (gpointer)p;
+}
+
+void
+tlw_report_error(
+	const gchar    *prog,
+	const GError   *error
+){
+	g_autofree gchar *base = NULL;
+
+	base = g_path_get_basename(prog != NULL ? prog : "tallow");
+	fflush(stdout);
+	fprintf(stderr, "%s: error: %s\n", base, error != NULL ? error->message : "unknown error");
+}

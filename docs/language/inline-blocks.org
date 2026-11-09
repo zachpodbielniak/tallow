@@ -1,0 +1,54 @@
+#+title: Inline blocks
+#+description: Embedding C, Lua and bash with typed boundaries
+#+authors: Zach Podbielniak
+#+categories: tallow docs language
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+* inline c
+:PROPERTIES:
+:CUSTOM_ID: c
+:END:
+=inline c (bindings) -> T { C code }= is an expression. The listed bindings are passed in as parameters and the block's =return= is its value. The body is wrapped in a generated =static inline= function, never pasted raw, so GCC type-checks the boundary and the block's locals cannot leak into Tallow. =#line= directives point GCC errors back into the =.tlw= file.
+
+#+begin_src tallow :tangle check
+popcount :: u64 -> u32
+popcount(x) = inline c (x) -> u32 {
+	return (guint32)__builtin_popcountll(x);
+}
+
+hostname :: () -> own str
+hostname() = inline c () -> own str {
+	return g_strdup(g_get_host_name());
+}
+#+end_src
+
+The ownership written after =->= is trusted: an =own= result must be a fresh allocation. The checker treats the block as an unchecked zone.
+
+* inline lua and inline bash
+:PROPERTIES:
+:CUSTOM_ID: lua-bash
+:END:
+#+begin_quote
+*Planned for 0.10.0.*
+#+end_quote
+
+#+begin_src tallow
+word_counts :: borrow str -> own {str: i64}
+word_counts(text) = inline lua (text) -> own {str: i64} {
+	local t = {}
+	for w in text:gmatch("%a+") do t[w] = (t[w] or 0) + 1 end
+	return t
+}
+
+let n = inline bash (dir) -> i64 {
+	shopt -s globstar
+	files=("${1}"/**/*.org)
+	echo "${#files[@]}"
+};
+#+end_src
+
+- Lua: PUC Lua 5.4 or LuaJIT, chosen at build time (=LUA=puc\vert{}jit=); a module that uses it declares =uses lua;=. Marshaling is generated from the boundary types; a type mismatch is a =TLW_ERROR_INLINE= error, not a crash.
+- bash: =bash -c= with the bindings as =$1=, =$2=, ... (never spliced into the script); stdout is parsed into the declared type.
+- =inline <lang>= is a backend plugin interface: =c= is built in, =lua= and =bash= are the first plugins.

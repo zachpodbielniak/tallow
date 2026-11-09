@@ -1,0 +1,24 @@
+#+title: Contributing
+#+description: Worktrees, commits and the definition of done
+#+authors: Zach Podbielniak
+#+categories: tallow docs development
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+* Workflow
+:PROPERTIES:
+:CUSTOM_ID: workflow
+:END:
+1. =git worktree add trees/<name> -b <type>/<name> master= and work there, never in the main checkout.
+2. Conventional Commits: =feat(parser): ...=, =fix(emit): ...=, =docs: ...=, =test: ...=, =refactor: ...=.
+3. Land with =git merge --no-ff=, bump and tag per [[file:versioning.org][versioning]], push the bump with its tag.
+
+* Done means
+:PROPERTIES:
+:CUSTOM_ID: done
+:END:
+- =make clean && make -j8 && make tests= pass with zero warnings (and =make bootstrap-check= from 0.2.0).
+- Behaviour changes carry tests (a regression test for every fix), the matching =docs/**/*.org= update and the =skills/tallow/= update in the same commit.
+- A new construct follows [[file:../compiler/adding-a-construct.org][the checklist]].
+- Missing host packages are reported (Fedora names) and added to [[file:building.org][building]], never installed by hand.

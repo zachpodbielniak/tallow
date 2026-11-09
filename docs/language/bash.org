@@ -1,0 +1,54 @@
+#+title: Bash features
+#+description: Command substitution, pipelines, redirection, globs and heredocs without word splitting
+#+authors: Zach Podbielniak
+#+categories: tallow docs language
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+#+begin_quote
+*Planned for 0.8.0.* This page describes the design; examples become runnable with that release.
+#+end_quote
+
+* Commands
+:PROPERTIES:
+:CUSTOM_ID: commands
+:END:
+#+begin_src tallow
+let head = $(git -C ${repo} rev-parse --short HEAD)?;      /* own str ! GError */
+let todos = $(rg -l "TODO" ${dir} | sort | head -n 20)?.lines();
+$(git diff --quiet) || $(git commit -am "chore: snapshot")?;
+$(make clean tests) > "build.log" 2>&1 ?;
+#+end_src
+
+- Words become an argv array; =${x}= is always exactly one argument. No =/bin/sh= runs.
+- Value position: =own str ! GError= — stdout, trailing newline removed; a nonzero exit is a =TLW_ERROR_COMMAND= error with the stderr text.
+- Status position (=&&=, =||=, =if=, =while=): =bool= (exit status zero); never an error.
+- =.proc()=: =Proc { status: i64, stdout: own str, stderr: own str }=.
+- Pipelines wire each stage's stdout to the next stage's stdin with =GSubprocessLauncher=; any stage failing fails the pipeline (pipefail).
+- Redirections: => "file"=, =>> "file"=, =< "file"=, =2>&1=.
+
+* Globs
+:PROPERTIES:
+:CUSTOM_ID: globs
+:END:
+=for f in glob"${notes}/**/*.org" { ... }= walks with =GFileEnumerator=; =**= is globstar, extglob forms =@(a|b)=, =!(x)= are supported. Elements are =Gio.File= values (0.3.0) or paths (=glob_paths""=).
+
+* Heredocs
+:PROPERTIES:
+:CUSTOM_ID: heredocs
+:END:
+#+begin_src tallow
+let report = """
+	repo:  ${repo}
+	head:  ${head}
+	""";
+#+end_src
+
+A multi-line interpolated string; the margin (the indentation of the closing quotes) is stripped at compile time, and a newline right after the opening quotes is dropped.
+
+* What is left out on purpose
+:PROPERTIES:
+:CUSTOM_ID: skip
+:END:
+Word splitting, =IFS=, and the cryptic parameter expansions (=${x%.*}=): use =s.strip_suffix(".org")=, =path.basename()=.

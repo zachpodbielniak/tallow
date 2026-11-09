@@ -1,0 +1,130 @@
+#+title: The lowering table
+#+description: Every Tallow construct and the C it generates: the contract the compilers are tested against
+#+authors: Zach Podbielniak
+#+categories: tallow docs reference lowering contract
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+* The contract
+:PROPERTIES:
+:CUSTOM_ID: contract
+:END:
+If a row cannot be filled in with C you would have written by hand, the construct does not ship. Every row names the golden case in =tests/corpus/lowering/= that pins it (=NAME.tlw= → =NAME.tallow0.c= and, from 0.2.0, =NAME.tallow.c=); =tests/support/check-lowering.sh= fails the build if a row names a missing case or a case is not named by any row.
+
+Generated code is gnu89: declarations at the top of each block, =/* */= comments only, no designated initializers, tab indentation. Naming: types =PascalCase= with the module's Pascal prefix, functions =snake_case= with the module prefix, tags =UPPER_CASE=. A root module without =module= has no prefix; examples here drop prefixes.
+
+* Types
+:PROPERTIES:
+:CUSTOM_ID: types
+:END:
+| Tallow | C | Notes | Golden |
+|--------+---+-------+--------|
+| =i8= .. =i64=, =u8= .. =u64= | =gint8= .. =gint64=, =guint8= .. =guint64= | narrow arithmetic is cast back: =((guint8)(a + b))= | values |
+| =int=, =f32=, =f64=, =bool= | =gint=, =gfloat=, =gdouble=, =gboolean= | | values |
+| =own str= / =borrow str= | =gchar *= declared =g_autofree= / =const gchar *= | | ownership |
+| ="literal"= | =const gchar *= literal | =g_strdup= only where an owned string is needed | ownership |
+| =?T= (pointer) | nullable =T *= | =none= is =NULL= | values |
+| =?T= (scalar) | =TlwOptI64= etc. (={ has, val }=) | =tlw_opt_i64_some(v)= / =_none()=; enums get a generated =ColorOpt= | values |
+| =[T]= (pointer elements) | =GPtrArray *= with the element free function | =[borrow T]= has none | loops |
+| =[T]= (scalars) | =GArray *= | | loops |
+| ={K: V}= | =GHashTable *= via =tlw_str_map_new= / =tlw_i64_map_new= | scalar values boxed with =g_memdup2= | loops |
+| =struct P { .. }= | =typedef struct _P P;= + =p_new(...)= + =p_free= + =G_DEFINE_AUTOPTR_CLEANUP_FUNC= | owned fields freed with =g_clear_pointer= | ownership |
+| =extern type B = "CT" free "f"= | =CT *= | owning locals get =__attribute__((cleanup(tlw_cleanup_B)))= | inline_c |
+
+* Ownership
+:PROPERTIES:
+:CUSTOM_ID: ownership
+:END:
+| Tallow | C | Golden |
+|--------+---+--------|
+| =let x = f();= (=f= returns =own T=) | =g_autoptr(T) x = NULL;= hoisted, =x = f();= in place | ownership |
+| =let s = "${a}";= | =g_autofree gchar *s = NULL;= ... =s = g_strdup_printf(...);= | ownership |
+| =return x;= (=x= owns) | =return g_steal_pointer(&x);= | ownership |
+| =g(x)= where =g= takes =own T= | =g(g_steal_pointer(&x))= | ownership |
+| =g(f())= where =g= borrows and =f= returns =own= | ={ g_autoptr(T) tlw_t0 = NULL; g((tlw_t0 = f())); }= — freed at the end of the statement | ownership |
+| =x.dup()= | =g_strdup(x)= | ownership |
+| =x = e;= (=x= owns) | =tlw_n0 = e; g_clear_pointer(&x, free); x = tlw_n0;= | leaks/reassign |
+| =own= parameter | =g_autoptr(T) x_owned = x;= at function entry | ownership |
+| owned value as a statement | =free_fn(f());= | ownership |
+
+* Errors
+:PROPERTIES:
+:CUSTOM_ID: errors
+:END:
+| Tallow | C | Golden |
+|--------+---+--------|
+| =f :: A -> own T ! GError= | =T *f(A a, GError **error)=, =NULL= on failure | errors |
+| =f :: A -> () ! GError= | =gboolean f(A a, GError **error)= | errors |
+| =f :: A -> i64 ! GError= | =gboolean f(A a, gint64 *out_result, GError **error)= | errors |
+| =let v = g()?;= | =tlw_r0 = g(&tlw_err); if (tlw_err != NULL) { g_propagate_error(error, tlw_err); return NULL; }= | errors |
+| =match g() { ok v => .., err e => .. }= | =tlw_r0 = g(&tlw_err); if ((tlw_err == NULL)) { v = g_steal_pointer(&tlw_r0); .. } else { g_autoptr(GError) e = g_steal_pointer(&tlw_err); .. }= | errors |
+| =fail("m")= | =g_set_error_literal(error, TLW_ERROR, TLW_ERROR_FAILED, "m"); return NULL;= | errors |
+| =fail(e)= | =g_propagate_error(error, g_steal_pointer(&e)); return ..;= | errors |
+| =e.message=, =e.code= | =e->message=, =(gint64)e->code= | errors |
+
+* Sum types and matching
+:PROPERTIES:
+:CUSTOM_ID: sums
+:END:
+| Tallow | C | Golden |
+|--------+---+--------|
+| =type Dir = North \vert{} South= | =typedef enum { DIR_NORTH, DIR_SOUTH } Dir;= | sums |
+| =type Tok = Num { .. } \vert{} End= | =TokTag= enum + =struct _Tok { TokTag tag; union { struct { .. } num; } u; }= | sums |
+| =Num { value = 3 }= | =tok_new_num(3)= | sums |
+| =End= | =tok_new_end()= | sums |
+| =match t { Num { value } => .., .. }= | =if (((t)->tag == TOK_NUM)) { value = (t)->u.num.value; .. } else if .. else { .. }= | sums |
+| guard =Num { value } if value < 0= | =if (((t)->tag == TOK_NUM) && ((void)(value = (t)->u.num.value), TRUE) && ((value < 0)))= | sums |
+| last total arm | plain =else=; a non-total chain ends in =else { tlw_unreachable(); }= | sums |
+| =t is End= | =((t)->tag == TOK_END)= | sums |
+| =d == North= | =(d == DIR_NORTH)= | sums |
+| =match o { some x => .., none => .. }= | =(o != NULL)= / =(o).has= tests | values |
+| match as a value | result temporary assigned in each arm | sums |
+
+* Functions and expressions
+:PROPERTIES:
+:CUSTOM_ID: functions
+:END:
+| Tallow | C | Golden |
+|--------+---+--------|
+| =f :: borrow A -> own B= | prototype + gtk-doc comment with =(transfer none)= / =(transfer full)= | ownership |
+| =obj.method(a)= | =t_method(obj, a)= | values |
+| ="${a} has ${n}"= | =g_strdup_printf("%s has %" G_GINT64_FORMAT, a, (gint64)(n))= | values |
+| ="${x:>8}"=, =${f:.2f}= | =%8s=, =%.2f= | values |
+| =a ?? b= (pointer) | =(a != NULL ? a : b)= (=a= evaluated once) | values |
+| =a ?? b= (scalar) | =tlw_c0 = a;= then =(tlw_c0.has ? tlw_c0.val : b)= | values |
+| =s[i..j]= | =tlw_str_slice(s, i, j)= | values |
+| =s[i]= | =tlw_str_at(s, i)= | values |
+| =xs[i]= | =g_ptr_array_index(xs, tlw_index(i, xs->len))= | loops |
+| =a == b= on =str= | =tlw_str_eq(a, b)= | values |
+| =e as i64= | =((gint64)(e))= | values |
+| constants | =const gint64 LIMIT = 10;=, =const gchar *const NAME = "..";= | values |
+| =fn main(args: [str]) -> int= | =gint tlw_user_main(GPtrArray *args)= + a C =main= building =args= | values |
+
+* Loops
+:PROPERTIES:
+:CUSTOM_ID: loops
+:END:
+| Tallow | C | Golden |
+|--------+---+--------|
+| =for x in xs= (=GPtrArray=) | =for (tlw_i0 = 0; tlw_i0 < xs->len; tlw_i0++) { x = (T *)g_ptr_array_index(xs, tlw_i0); .. }= | loops |
+| =for x in xs= (=GArray=) | =x = g_array_index(xs, T, tlw_i0);= | loops |
+| =for i, x in xs= | adds =i = (gint64)tlw_i0;= | loops |
+| =for k, v in m= | =g_hash_table_iter_init(&tlw_h0, m); while (g_hash_table_iter_next(&tlw_h0, &tlw_k0, &tlw_v0)) { .. }= | loops |
+| =for i in a..b= | =tlw_end0 = b; for (i = a; i < tlw_end0; i++)= | loops |
+| =while c { }= | =while (c) { }=; a condition needing statements becomes =for (;;) { { .. tlw_w0 = c; } if (!tlw_w0) break; .. }= | loops |
+
+* Inline blocks
+:PROPERTIES:
+:CUSTOM_ID: inline
+:END:
+| Tallow | C | Golden |
+|--------+---+--------|
+| =inline c (x) -> u32 { .. }= | =static inline guint32 tlw_inline_c0(guint64 x) { (void)x; { #line N "f.tlw" .. } }= and a call | inline_c |
+| =extern include "h"= | =#include <h>= | inline_c |
+
+* Planned rows
+:PROPERTIES:
+:CUSTOM_ID: planned
+:END:
+Rows for GIR calls, flow ownership, closures, interfaces, =@gtype=, async, bash features, Lua and bash inline blocks are added with the release that implements them; the design is in the language pages ([[file:../language/closures.org][closures]], [[file:../language/gobject.org][GObject]], [[file:../language/async.org][async]], [[file:../language/bash.org][bash]]).

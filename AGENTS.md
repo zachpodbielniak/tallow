@@ -1,0 +1,76 @@
+# tallow — notes for coding agents
+
+TALLOW: **Tallow Ain't Like Lame Obsolete Wrappers.** A procedural language that renders down to gnu89 C on GLib/GObject, with GIR as its module system and ownership in the type system. Stage 0 `tallow0` (C, `stage0/`) is the bootstrap compiler for a fixed subset; the real compiler `tallow` / `tallowc` is written in Tallow (`compiler/`) and self-hosts to a byte-identical fixpoint. Generated programs link `libtallow-rt` (`runtime/`). The standard library is Tallow under `std/`. Docs are org-mode in `docs/`; start at `docs/index.org`. The `/tallow` skill in `skills/tallow/` documents using, building and extending the language.
+
+## Build
+
+```bash
+make -j8                       # runtime, tallow0, stage1, stage2 -> build/release/tallow
+make tests                     # hermetic suite: unit, corpus, diagnostics, skill (must pass)
+make DEBUG=1 SANITIZE=1 tests  # ASan/UBSan, leak-checked corpus
+make bootstrap-check           # stage2 and stage3 C byte-identical
+make GIR=1 gir                 # TallowRt GIR + typelib
+make list-packages             # Fedora packages
+make install-skills            # install /tallow (SKILLS_LINK=1 to symlink)
+```
+
+## Code Style
+
+- C standard `-std=gnu89`, gcc only. Zero warnings in tallow0, the runtime **and every piece of generated C** (tests compile generated C with `-Werror`). Fix code, never flags.
+- Comments `/* */` only. TAB indentation (4-column width). `snake_case` functions/variables, `PascalCase` types, `UPPER_CASE` macros. Tallow sources follow the same naming.
+- `g_autoptr()` / `g_autofree` / `g_steal_pointer()`; GTK-Doc/GIR annotations on public API; SPDX `AGPL-3.0-or-later` headers on every file.
+- Runtime: include only `<tallow-rt.h>`; individual headers have `TALLOW_RT_INSIDE` guards.
+
+## Key Files
+
+- `stage0/` — tallow0: `tlw0-lexer`, `tlw0-parser`, `tlw0-check` (names, types, exhaustiveness, type-level ownership), `tlw0-emit` (C), `main.c`
+- `compiler/tallowc/` — the self-hosted compiler in Tallow (subset-only until v0.11.0)
+- `runtime/` — libtallow-rt (`tallow-rt.h` umbrella)
+- `std/tallow/` — prelude and standard modules
+- `tests/` — GTest units, `tests/corpus/{lowering,run,errors,leaks,gir}`, `tests/support/*.sh`
+- `docs/reference/lowering.org` — **the contract**: every construct and the C it becomes
+- `config.mk` / `rules.mk` / `Makefile` — build
+
+## Rules
+
+- **The lowering table is the contract.** A new construct lands in one commit with: its row in `docs/reference/lowering.org`, a `tests/corpus/lowering/` golden, a `run/` or `errors/` case, and the matching `skills/tallow/references/` update.
+- **Subset rule (until v0.11.0):** `compiler/` must build with tallow0. `make tests` builds it with tallow0, so a stage-2-only construct in `compiler/` fails the build.
+- **Fixpoint (from v0.2.0):** `make bootstrap-check` must pass before any tag.
+- New diagnostics get a stable code in `stage0/tlw0-common.c` (and tallowc's table) plus an entry in `docs/reference/diagnostics.org`; `tests/support/check-diagnostics.sh` compares them.
+- Goldens regenerate only with `TLW_UPDATE_GOLDEN=1 make tests`; review the diff in the commit.
+- Every bug fix lands with a regression case (corpus or unit) that fails before the fix.
+- Behaviour changes come with tests, the matching `docs/**/*.org` update and the skill update in the same commit.
+
+## Workflow
+
+- Work happens in a git worktree under `trees/<name>` on its own branch (`git worktree add trees/<name> -b <branch> master`), never in the main checkout.
+- Commits follow Conventional Commits (`feat(scope): ...`, `fix`, `docs`, `test`, `refactor`, ...). Do not push unless asked, except that a version bump is always pushed with its tag (see Versioning).
+- Never mutate the host system to get a package: report the Fedora package name instead and add it to `docs/development/building.org`.
+
+## Versioning
+
+The version lives in `config.mk` (`VERSION_MAJOR`, `VERSION_MINOR`, `VERSION_MICRO`) and every release on master carries an annotated tag `v<MAJOR>.<MINOR>.<MICRO>` (e.g. `v0.1.0`) on the commit that sets it. `v0.0.1` is the initial scaffold.
+
+- **Micro** (+1): every change landing on master that changes what is built: bug fixes, patches, small features, options, polish (`fix`, `perf`, small `feat`, `refactor`). Changes that touch only docs, tests or tooling (`docs`, `test`, `ci`, `chore`) do not bump; they ride with the next release.
+- **Minor** (+1, micro back to 0): a major feature: a new subsystem, a milestone, or anything that breaks compatibility with earlier versions (language syntax or semantics, the lowering contract, CLI flags or output, runtime ABI, GIR API).
+- **Major**: never bumped without asking the user first.
+- `API_VERSION` (the `tallow-rt-1.0` pkg-config name / GIR namespace version) and the shared-library soname are separate and not changed by these bumps.
+
+One bump per landing, the highest kind it contains: an integration that merges several branches bumps once (minor if any is a major feature, else micro).
+
+- **Every landing is released at once.** Each landing on master that changes the build bumps micro (or minor), is tagged and pushed immediately; nothing that changes the build waits on master untagged for a later release.
+- **Milestones set the minor.** `docs/roadmap.org` assigns versions to milestones (tallow0 = 0.1.0, self-host = 0.2.0, ...). A milestone's completion bumps the minor to the version the roadmap gives it, micro back to 0. Branches merged before the milestone completes are micros of the previous minor. Tag the milestone right after `make clean all`, `make tests`, `make bootstrap-check` (from 0.2.0) and `make GIR=1 gir` pass with zero warnings; long opt-in suites (`make DEBUG=1 SANITIZE=1 tests`, `make fuzz`, `make coverage`) run afterwards, and every fix they need lands as its own tagged and pushed micro.
+- **Merging a branch** (the usual case): bump in the merge commit itself, so the tag marks the merge and the branch never carries a version:
+
+  ```bash
+  git merge --no-ff --no-commit feat/x     # resolve conflicts if any
+  $EDITOR config.mk                        # bump VERSION_MINOR or VERSION_MICRO
+  make clean all && make tests             # the targets the change needs
+  git commit                               # merge message names the new version
+  git tag -a v0.2.0 -m 'v0.2.0'
+  git push origin master v0.2.0
+  ```
+
+  Fast-forward merges have no commit to hold the bump; use `--no-ff`. A merge that lands only docs/tests may fast-forward and is not tagged.
+- **Working directly on master**: bump `config.mk` in the change's own commit (or, for a run of commits, in the last one), then tag that commit and push it with the tag.
+- Tag only a commit whose `config.mk` matches the tag, after its build and tests pass; never move or delete a pushed tag; a broken release is fixed by the next micro.

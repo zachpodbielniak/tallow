@@ -1,0 +1,31 @@
+#+title: The language
+#+description: Index of the Tallow language reference
+#+authors: Zach Podbielniak
+#+categories: tallow docs language
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+* Pages
+:PROPERTIES:
+:CUSTOM_ID: pages
+:END:
+| Page | Covers | Since |
+|------+--------+-------|
+| [[file:syntax.org][Syntax]] | lexical structure, comments, items, statements, precedence | 0.1.0 |
+| [[file:types.org][Types]] | scalars, =str=, optionals, containers, structs, sums, externs | 0.1.0 |
+| [[file:bindings.org][Bindings]] | =let=, =var=, shadowing, constants | 0.1.0 |
+| [[file:functions.org][Functions]] | =fn=, =::= signatures, clauses, guards, =where=, methods | 0.1.0 / 0.5.0 |
+| [[file:sum-types-and-match.org][Sum types and match]] | variants, patterns, guards, exhaustiveness | 0.1.0 |
+| [[file:errors.org][Errors]] | =! GError=, =?=, =fail=, ok/err matching | 0.1.0 |
+| [[file:ownership.org][Ownership]] | =own=, =borrow=, =move=, copies, GIR transfer | 0.1.0 / 0.4.0 |
+| [[file:strings-and-interpolation.org][Strings]] | literals, escapes, interpolation, format specs, slices, =Buf= | 0.1.0 |
+| [[file:collections.org][Collections]] | =[T]=, ={K: V}=, iteration | 0.1.0 |
+| [[file:modules.org][Modules]] | =module=, =import=, search path, prelude, =extern= | 0.1.0 |
+| [[file:closures.org][Closures]] | lambdas, captures, partial application, pipelines | 0.5.0 |
+| [[file:interfaces.org][Interfaces]] | =iface=, =impl=, dictionaries, GInterface, =@specialize= | 0.6.0 |
+| [[file:gobject.org][GObject]] | =@gtype=, =@prop=, =@signal=, GIR imports | 0.3.0 / 0.6.0 |
+| [[file:async.org][Async]] | =async fn=, =await=, =block= | 0.7.0 |
+| [[file:bash.org][Bash features]] | =$(...)=, pipelines, redirection, globs, heredocs | 0.8.0 |
+| [[file:inline-blocks.org][Inline blocks]] | =inline c=, =inline lua=, =inline bash= | 0.1.0 / 0.10.0 |
+| [[file:testing.org][Testing]] | =test= blocks and =tallow test= | 0.8.0 |

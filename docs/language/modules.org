@@ -1,0 +1,50 @@
+#+title: Modules
+#+description: module declarations, imports, the search path, the prelude and extern bindings
+#+authors: Zach Podbielniak
+#+categories: tallow docs language
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+* Files and modules
+:PROPERTIES:
+:CUSTOM_ID: files
+:END:
+=module tallowc.lexer;= at the top of =tallowc/lexer.tlw= names the module; the declared name must match the path it is imported by (E0309). A program's root file may omit =module=. =module m prefix "abc";= sets the C prefix for its symbols (default: the snake_case module path, so =tallowc.lexer= gives =tallowc_lexer_next=).
+
+* Imports
+:PROPERTIES:
+:CUSTOM_ID: imports
+:END:
+- =import a.b;= — every item of =a.b= usable unqualified and as =b.name=.
+- =import a.b as X;= — only as =X.name=.
+- Two unqualified imports defining one name make that name ambiguous at its use (E0305).
+- Modules are searched in the root file's directory, then each =-I DIR=, then the standard library.
+
+Imports may form cycles; a program is compiled as a whole.
+
+* The prelude
+:PROPERTIES:
+:CUSTOM_ID: prelude
+:END:
+=std/tallow/prelude.tlw= is imported into every module: =print=, =printerr=, file helpers, the =str= methods and =Buf=. Names you define shadow it.
+
+* extern
+:PROPERTIES:
+:CUSTOM_ID: extern
+:END:
+#+begin_src tallow :tangle check
+extern include "math.h";
+extern fn c_sqrt(x: f64) -> f64 = "sqrt";
+extern type Buf2 = "GString" free "tlw_buf_free";
+
+fn main() {
+	print("${c_sqrt(16.0)}");
+}
+#+end_src
+
+- =extern include "h"= adds =#include <h>=.
+- =extern fn name(params) -> R ! GError = "c_name";= binds a C function; the Tallow types and ownership describe its C signature.
+- =extern type T = "CType" free "c_free";= names an opaque pointer type.
+
+From 0.3.0 most externs are unnecessary: =import X from gir "Ns-Ver";= reads the library's GIR.

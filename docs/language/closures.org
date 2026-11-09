@@ -1,0 +1,50 @@
+#+title: Closures
+#+description: Lambdas, bracket captures, partial application and pipelines
+#+authors: Zach Podbielniak
+#+categories: tallow docs language
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+#+begin_quote
+*Planned for 0.5.0.* This page describes the design; examples become runnable with that release.
+#+end_quote
+
+* Lambdas
+:PROPERTIES:
+:CUSTOM_ID: lambdas
+:END:
+=\x -> expr= with no captures is a bare static function (=user_data= is =NULL=). A capture list goes in brackets before the parameters:
+
+#+begin_src tallow
+button.clicked.connect(\[weak label, greeting, var count = 0](btn) {
+	count += 1;
+	match label.upgrade() {
+		some l => l.set_text("${greeting} ${count} times"),
+		none   => {},
+	};
+});
+#+end_src
+
+| Capture | Meaning | C |
+|---------+---------+---|
+| =x= | copy (=g_strdup=) or ref (=g_object_ref=) | env field + free in destroy notify |
+| =move x= | take ownership | =g_steal_pointer(&x)= |
+| =weak x= | a =GWeakRef=; =x.upgrade()= is =?T= | =g_weak_ref_init= / =_clear= |
+| =var x = init= | closure-owned mutable state | env field |
+| outer =var= by reference | only for non-escaping lambdas (GIR =scope call=) | pointer in a stack env |
+
+GIR =scope= annotations decide escaping: =call= keeps the env on the stack with no destroy notify; =async= and =notified= put it on the heap with a generated destroy notify whose signature matches =GDestroyNotify= / =GClosureNotify= exactly (no function-pointer casts).
+
+* Partial application and pipelines
+:PROPERTIES:
+:CUSTOM_ID: partial
+:END:
+- =f(2.0, _)= is the only way to make a partial application: a closure whose env holds =2.0=.
+- =x |> f(a)= is =f(x, a)=: first-argument insertion, no allocation.
+
+* Generated C
+:PROPERTIES:
+:CUSTOM_ID: c
+:END:
+The counter example above becomes =TlwLambda0Env { GWeakRef label; gchar *greeting; gint64 count; }=, =tlw_lambda0_env_free(gpointer data, GClosure *closure)= and =tlw_lambda0(GtkButton *btn, gpointer user_data)=, connected with =g_signal_connect_data(button, "clicked", G_CALLBACK(tlw_lambda0), env, tlw_lambda0_env_free, (GConnectFlags)0)=.

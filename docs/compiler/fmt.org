@@ -1,0 +1,30 @@
+#+title: tallow fmt
+#+description: The canonical formatter
+#+authors: Zach Podbielniak
+#+categories: tallow docs compiler
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+#+begin_quote
+*Planned for 0.9.0.*
+#+end_quote
+
+* Usage
+:PROPERTIES:
+:CUSTOM_ID: usage
+:END:
+#+begin_src sh
+tallow fmt file.tlw          # print formatted source
+tallow fmt -w src/**/*.tlw   # rewrite in place
+tallow fmt --check src/      # exit 1 if anything would change (CI)
+#+end_src
+
+* Rules
+:PROPERTIES:
+:CUSTOM_ID: rules
+:END:
+- Tabs for indentation, one statement per line, a space around binary operators and after commas.
+- Comments are kept where they were, attached to the following item or statement.
+- Match arms are aligned on =>= within a match; struct fields on =:=.
+- Idempotent: formatting formatted code changes nothing, and =parse(fmt(x)) == parse(x)=. Both are tested over the whole corpus and =compiler/=.

@@ -1,0 +1,9 @@
+/* a fallible call needs ? or an ok/err match */
+fn load(path: str) -> own str ! GError {
+	return read_file(path)?;
+}
+
+fn main() {
+	let s = load("x");
+	print(s);
+}

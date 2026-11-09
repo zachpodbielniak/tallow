@@ -1,0 +1,36 @@
+#+title: Passes
+#+description: Lexer, parser, checker and emitter: data structures and invariants
+#+authors: Zach Podbielniak
+#+categories: tallow docs compiler
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+* Lexer
+:PROPERTIES:
+:CUSTOM_ID: lexer
+:END:
+Tokenizes a whole file up front. String tokens keep their raw text; =${...}= regions (with nested braces and strings) are skipped over, not tokenized, and re-lexed by the parser at their real offsets so diagnostics inside interpolations point at the right column. After =inline=, the first top-level ={= starts a raw block captured verbatim (braces counted outside C strings and comments).
+
+* Parser
+:PROPERTIES:
+:CUSTOM_ID: parser
+:END:
+Recursive descent for items and statements, precedence climbing for expressions (see [[file:../reference/grammar.org][the grammar]]). =::= signatures are held until their definition. Struct literals are disabled in =if= / =while= / =for= / =match= heads. Error recovery: one mistake gives one error (follow-on errors at the same token are suppressed), subset rejections skip the rest of the expression, and a bad item resyncs at the next item keyword.
+
+* Checker
+:PROPERTIES:
+:CUSTOM_ID: checker
+:END:
+1. Load: the root file, its imports breadth-first, the prelude.
+2. Name modules (C prefixes), declare items (types, C names, collisions resolved by suffixing).
+3. Resolve signatures: field, parameter and result types and their ownership.
+4. Check constants, then every function body: scopes, types, modes, exhaustiveness, divergence (missing return).
+
+Every expression is annotated with its type and *mode*: value (scalar), borrowed, owned (a fresh value with no home), own-local (a movable owning binding), or literal. Slots are owning or borrowing; =coerce= checks a mode against a slot and reports E0601 / E0602 / E0603.
+
+* Emitter
+:PROPERTIES:
+:CUSTOM_ID: emitter
+:END:
+Each expression lowers to a C expression plus optional /pre-statements/ (for =match= values, =?=, array literals, short-circuit operands that need statements). Temporaries are declared in a block wrapping only their statement, so owned temporaries are freed when the statement ends. =let= declarations are hoisted to the top of their C block. The emitter writes unindented lines; a final pass re-indents with tabs from brace and parenthesis depth.

@@ -1,0 +1,35 @@
+#+title: Versioning
+#+description: Release numbering, tags and pushes
+#+authors: Zach Podbielniak
+#+categories: tallow docs development
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+The authoritative text is the Versioning section of =AGENTS.md=; this page summarises it.
+
+* Numbers
+:PROPERTIES:
+:CUSTOM_ID: numbers
+:END:
+=VERSION_MAJOR= / =_MINOR= / =_MICRO= live in =config.mk=; every release on master is an annotated tag =vX.Y.Z= on the commit that sets it.
+
+- *Micro*: every landing that changes what is built (fixes, small features, refactors). Docs/tests/tooling-only changes do not bump.
+- *Minor*: a milestone from [[file:../roadmap.org][the roadmap]] (which assigns the number), a new subsystem, or any incompatibility (syntax, semantics, the lowering contract, CLI, runtime ABI, GIR API).
+- *Major*: never without the maintainer's explicit approval.
+- =API_VERSION= (=tallow-rt-1.0=) and the runtime soname change independently.
+
+* Releasing
+:PROPERTIES:
+:CUSTOM_ID: releasing
+:END:
+#+begin_src sh
+git merge --no-ff --no-commit feat/x
+$EDITOR config.mk                        # bump
+make clean && make -j8 && make tests     # + make bootstrap-check (0.2.0+), make GIR=1 gir
+git commit                               # the message names the version
+git tag -a v0.2.0 -m 'v0.2.0'
+git push origin master v0.2.0
+#+end_src
+
+Every landing is released at once; nothing that changes the build waits untagged. Never move or delete a pushed tag; a broken release is fixed by the next micro.

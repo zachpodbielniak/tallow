@@ -1,0 +1,4 @@
+immutable.tlw:4:2: error[E0407]: `n` is immutable; declare it with `var`
+     4 | 	n = 2;
+       | 	^
+tallow: 1 error

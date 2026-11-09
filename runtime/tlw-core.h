@@ -1,0 +1,183 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tlw-core.h - error domain, aborts, bounds checks, boxing and the
+ * program entry glue used by generated code.
+ */
+
+#if !defined(TALLOW_RT_INSIDE) && !defined(TALLOW_RT_COMPILATION)
+#error "Only <tallow-rt.h> can be included directly."
+#endif
+
+#ifndef TLW_CORE_H
+#define TLW_CORE_H
+
+#include <glib.h>
+
+G_BEGIN_DECLS
+
+/**
+ * TLW_ERROR:
+ *
+ * Error domain for errors raised by Tallow code with `fail("...")` and by
+ * the runtime itself.
+ */
+#define TLW_ERROR (tlw_error_quark())
+
+/**
+ * TlwErrorCode:
+ * @TLW_ERROR_FAILED: generic failure raised by `fail("message")`
+ * @TLW_ERROR_COMMAND: an external command exited nonzero or died
+ * @TLW_ERROR_PARSE: text could not be parsed into the declared type
+ * @TLW_ERROR_INLINE: an inline block (lua, bash) failed or returned the
+ *   wrong type
+ * @TLW_ERROR_TEST: a `test` block assertion failed
+ *
+ * Error codes in the #TLW_ERROR domain.
+ */
+typedef enum
+{
+	TLW_ERROR_FAILED,
+	TLW_ERROR_COMMAND,
+	TLW_ERROR_PARSE,
+	TLW_ERROR_INLINE,
+	TLW_ERROR_TEST
+} TlwErrorCode;
+
+GQuark
+tlw_error_quark(
+	void
+);
+
+/**
+ * tlw_unreachable:
+ *
+ * Marks a point the compiler proved cannot be reached (after an exhaustive
+ * `match` whose arms all return). Aborts with a message if reached anyway.
+ */
+G_GNUC_NORETURN void
+tlw_unreachable(
+	void
+);
+
+/**
+ * tlw_panic:
+ * @message: what went wrong
+ *
+ * Prints "tallow: panic: @message" to stderr and aborts. Used by
+ * `panic("...")` and failed runtime checks.
+ */
+G_GNUC_NORETURN void
+tlw_panic(
+	const gchar    *message
+);
+
+/**
+ * tlw_index:
+ * @index: index requested by Tallow code
+ * @len: length of the container
+ *
+ * Bounds check for `xs[i]`. Panics when @index is negative or not below
+ * @len.
+ *
+ * Returns: @index as a #guint
+ */
+guint
+tlw_index(
+	gint64      index,
+	guint       len
+);
+
+/**
+ * tlw_exit:
+ * @code: process exit status
+ *
+ * Flushes stdout/stderr and exits the process.
+ */
+G_GNUC_NORETURN void
+tlw_exit(
+	gint64      code
+);
+
+/**
+ * tlw_bool_str:
+ * @value: a boolean
+ *
+ * Returns: (transfer none): "true" or "false", used by interpolation
+ */
+const gchar *
+tlw_bool_str(
+	gboolean    value
+);
+
+/**
+ * tlw_args_new:
+ * @argc: argument count from main()
+ * @argv: (array length=argc): argument vector from main()
+ *
+ * Builds the `args: [str]` view handed to a Tallow `main`. The array does
+ * not own the strings; they belong to the C runtime.
+ *
+ * Returns: (transfer full) (element-type utf8): a #GPtrArray of borrowed
+ *   strings, %NULL terminated past its length
+ */
+GPtrArray *
+tlw_args_new(
+	gint        argc,
+	gchar     **argv
+);
+
+/**
+ * tlw_args_argv:
+ * @args: (element-type utf8): an args array from tlw_args_new()
+ * @out_argc: (out): receives the count
+ *
+ * Lowers `[str]` back to argc/argv for C APIs that want them.
+ *
+ * Returns: (transfer none): the NULL-terminated vector inside @args
+ */
+gchar **
+tlw_args_argv(
+	GPtrArray  *args,
+	gint       *out_argc
+);
+
+/**
+ * tlw_unwrap:
+ * @p: (nullable): a pointer from an optional
+ *
+ * `x.unwrap()` on a pointer optional: panics on %NULL.
+ *
+ * Returns: (transfer none): @p
+ */
+gpointer
+tlw_unwrap(
+	gconstpointer   p
+);
+
+/**
+ * tlw_report_error:
+ * @prog: argv[0]
+ * @error: the error a fallible `main` returned
+ *
+ * Prints "prog: error: message" to stderr.
+ */
+void
+tlw_report_error(
+	const gchar    *prog,
+	const GError   *error
+);
+
+/* boxing for scalar values stored in GHashTable / map values */
+gpointer tlw_box_i64(gint64 v);
+gpointer tlw_box_u64(guint64 v);
+gpointer tlw_box_f64(gdouble v);
+gpointer tlw_box_int(gint v);
+gpointer tlw_box_bool(gboolean v);
+
+/* int64 keys for {i64: V} maps */
+guint    tlw_i64_hash(gconstpointer key);
+gboolean tlw_i64_equal(gconstpointer a, gconstpointer b);
+
+G_END_DECLS
+
+#endif /* TLW_CORE_H */

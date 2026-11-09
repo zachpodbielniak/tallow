@@ -1,0 +1,324 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# rules.mk - reusable compile, link, bootstrap, test and install recipes.
+
+# ---------------------------------------------------------------------------
+# Objects
+# ---------------------------------------------------------------------------
+
+$(OBJDIR)/runtime/%.o: runtime/%.c
+	@$(MKDIR_P) $(dir $@)
+	@echo "  CC      $<"
+	$(Q)$(CC) $(CFLAGS) -DTALLOW_RT_COMPILATION -c $< -o $@
+
+$(OBJDIR)/stage0/%.o: stage0/%.c
+	@$(MKDIR_P) $(dir $@)
+	@echo "  CC      $<"
+	$(Q)$(CC) $(CFLAGS) -c $< -o $@
+
+$(OBJDIR)/tests/%.o: tests/%.c
+	@$(MKDIR_P) $(dir $@)
+	@echo "  CC      $<"
+	$(Q)$(CC) $(CFLAGS) -Itests/support -DTLW_TEST_SRCDIR=\"$(CURDIR)\" \
+		-DTLW_TEST_OUTDIR=\"$(CURDIR)/$(OUTDIR)\" -DTLW_TEST_SANITIZE=$(SANITIZE) \
+		-c $< -o $@
+
+# ---------------------------------------------------------------------------
+# Runtime library
+# ---------------------------------------------------------------------------
+
+$(RT_STATIC): $(RT_OBJS)
+	@echo "  AR      $@"
+	$(Q)rm -f $@
+	$(Q)$(AR) rcs $@ $^
+
+$(RT_SHARED): $(RT_OBJS)
+	@echo "  LD      $@"
+	$(Q)$(CC) -shared -Wl,-soname,lib$(RT_NAME).so.0 $(LDFLAGS) -o $@ $^ $(LDFLAGS_DEPS)
+
+$(RT_PC): Makefile config.mk
+	@$(MKDIR_P) $(dir $@)
+	@echo "  GEN     $@"
+	$(Q){ echo "prefix=$(PREFIX)"; \
+	     echo "libdir=$(LIBDIR)"; \
+	     echo "includedir=$(RTINCLUDEDIR)"; \
+	     echo ""; \
+	     echo "Name: $(RT_NAME)"; \
+	     echo "Description: Tallow runtime: glue every rendered Tallow program links against"; \
+	     echo "Version: $(VERSION)"; \
+	     echo "Requires: glib-2.0 gobject-2.0 gio-2.0"; \
+	     echo "Libs: -L\$${libdir} -l$(RT_NAME) -lm"; \
+	     echo "Cflags: -I\$${includedir}"; } > $@
+
+# ---------------------------------------------------------------------------
+# tallow0 (stage 0)
+# ---------------------------------------------------------------------------
+
+$(TALLOW0): $(STAGE0_OBJS) $(RT_STATIC)
+	@echo "  LD      $@"
+	$(Q)$(CC) $(LDFLAGS) -o $@ $(STAGE0_OBJS) $(RT_STATIC) $(LDFLAGS_DEPS)
+
+# ---------------------------------------------------------------------------
+# Self-hosted compiler: stage 1 is tallowc built by tallow0 (or, once stage
+# 0 is retired, from bootstrap/tallowc.c); stage 2 is tallowc built by
+# stage 1; stage 3 is the C stage 2 renders of itself. The fixpoint check
+# compares stage 2's and stage 3's C byte for byte.
+# ---------------------------------------------------------------------------
+
+GEN_CC = $(CC) $(GEN_WARNINGS) $(CFLAGS_BUILD) -Iruntime $(CFLAGS_DEPS)
+GEN_LD = $(RT_STATIC) $(LDFLAGS) $(LDFLAGS_DEPS)
+TALLOWC_FLAGS := -I compiler --std std
+
+ifneq ($(TALLOWC_SRCS),)
+compiler: $(TALLOW)
+else
+compiler:
+	@true
+endif
+
+stage1: $(STAGE1)
+stage2: $(STAGE2)
+
+ifeq ($(BOOTSTRAP_C),)
+$(STAGE1_C): $(TALLOW0) $(TALLOWC_SRCS) $(STD_SRCS)
+	@$(MKDIR_P) $(dir $@)
+	@echo "  TALLOW0 $(TALLOWC_MAIN)"
+	$(Q)$(TALLOW0) $(TALLOWC_FLAGS) --no-line $(TALLOWC_MAIN) -o $@
+else
+$(STAGE1_C): $(BOOTSTRAP_C)
+	@$(MKDIR_P) $(dir $@)
+	@echo "  COPY    $<"
+	$(Q)cp $< $@
+endif
+
+$(STAGE1): $(STAGE1_C) $(RT_STATIC)
+	@echo "  CC      $@"
+	$(Q)$(GEN_CC) -o $@ $< $(GEN_LD)
+
+$(STAGE2_C): $(STAGE1) $(TALLOWC_SRCS) $(STD_SRCS)
+	@$(MKDIR_P) $(dir $@)
+	@echo "  STAGE1  $(TALLOWC_MAIN)"
+	$(Q)$(STAGE1) render $(TALLOWC_FLAGS) --no-line $(TALLOWC_MAIN) -o $@
+
+$(STAGE2): $(STAGE2_C) $(RT_STATIC)
+	@echo "  CC      $@"
+	$(Q)$(GEN_CC) -o $@ $< $(GEN_LD)
+
+$(STAGE3_C): $(STAGE2) $(TALLOWC_SRCS) $(STD_SRCS)
+	@$(MKDIR_P) $(dir $@)
+	@echo "  STAGE2  $(TALLOWC_MAIN)"
+	$(Q)$(STAGE2) render $(TALLOWC_FLAGS) --no-line $(TALLOWC_MAIN) -o $@
+
+$(TALLOW): $(STAGE2)
+	$(Q)cp $< $@
+	$(Q)ln -sf tallow $(OUTDIR)/tallowc
+
+bootstrap-check: $(STAGE2_C) $(STAGE3_C)
+	@echo "  FIXPT   stage2 vs stage3"
+	$(Q)cmp $(STAGE2_C) $(STAGE3_C) && echo "  fixpoint reached: stage2 and stage3 C are byte-identical"
+
+regen-bootstrap: $(STAGE3_C) bootstrap-check
+	@$(MKDIR_P) bootstrap
+	$(Q)cp $(STAGE3_C) bootstrap/tallowc.c
+	@echo "  WROTE   bootstrap/tallowc.c"
+
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
+
+$(OUTDIR)/tests/%: $(OBJDIR)/tests/%.o $(STAGE0_LIB_OBJS) $(RT_STATIC) $(TEST_SUPPORT_OBJS)
+	@$(MKDIR_P) $(dir $@)
+	@echo "  LD      $@"
+	$(Q)$(CC) $(LDFLAGS) -o $@ $< $(TEST_SUPPORT_OBJS) $(STAGE0_LIB_OBJS) $(RT_STATIC) $(LDFLAGS_DEPS)
+
+$(OBJDIR)/tests/support/%.o: tests/support/%.c
+	@$(MKDIR_P) $(dir $@)
+	@echo "  CC      $<"
+	$(Q)$(CC) $(CFLAGS) -Itests/support -DTLW_TEST_SRCDIR=\"$(CURDIR)\" \
+		-DTLW_TEST_OUTDIR=\"$(CURDIR)/$(OUTDIR)\" -DTLW_TEST_SANITIZE=$(SANITIZE) \
+		-c $< -o $@
+
+GEN_CFLAGS_CORE := $(shell $(PKG_CONFIG) --cflags $(DEPS_CORE) 2>/dev/null)
+TEST_ENV := TLW_TALLOW0=$(CURDIR)/$(TALLOW0) TLW_TALLOW=$(CURDIR)/$(TALLOW) \
+            TLW_GEN_CFLAGS='$(GEN_WARNINGS) $(CFLAGS_BUILD) -Werror -I$(CURDIR)/runtime $(GEN_CFLAGS_CORE)' \
+            TLW_GEN_LIBS='$(CURDIR)/$(RT_STATIC) $(LDFLAGS) $(LDFLAGS_DEPS)' \
+            G_DEBUG=gc-friendly ASAN_OPTIONS=detect_leaks=1 \
+            LSAN_OPTIONS=suppressions=$(CURDIR)/tests/lsan.supp:print_suppressions=0
+
+tests: all $(TEST_BINS)
+	@echo "  TEST    shellcheck"
+	$(Q)shellcheck tests/support/*.sh
+	$(Q)set -e; for t in $(TEST_BINS); do \
+		echo "  TEST    $$t"; \
+		$(TEST_ENV) $$t; \
+	done
+	$(Q)bash tests/support/check-diagnostics.sh
+	$(Q)bash tests/support/check-lowering.sh
+	$(Q)bash tests/support/org-snippets.sh $(TALLOW0)
+	$(Q)if [ -x $(TALLOW) ]; then bash tests/support/org-snippets.sh $(TALLOW) --render-sub; fi
+	$(Q)bash tests/support/check-skill.sh
+	@echo "  all tests passed"
+
+test: tests
+
+tests-sanitize:
+	$(MAKE) DEBUG=1 SANITIZE=1 tests
+
+test-valgrind: all $(TEST_BINS)
+	$(Q)for t in $(TEST_BINS); do \
+		$(TEST_ENV) TLW_TEST_VALGRIND=1 valgrind --error-exitcode=1 --leak-check=full -q $$t || exit 1; \
+	done
+
+fuzz: $(TALLOW0)
+	$(Q)bash tests/support/fuzz.sh $(TALLOW0)
+
+coverage:
+	$(MAKE) clean
+	$(MAKE) CFLAGS_BUILD="-O0 -g --coverage" LDFLAGS="--coverage" tests
+	$(Q)lcov --capture --directory $(OBJDIR) --output-file $(OUTDIR)/coverage.info
+	$(Q)lcov --summary $(OUTDIR)/coverage.info
+
+test-gtk: all
+	$(Q)TLW_TEST_GTK=1 $(TEST_ENV) $(OUTDIR)/tests/test-corpus -p /corpus/gtk
+
+# ---------------------------------------------------------------------------
+# GIR for the runtime (make GIR=1 gir)
+# ---------------------------------------------------------------------------
+
+gir: $(RT_SHARED)
+	@echo "  GIR     TallowRt-$(API_VERSION).gir"
+	$(Q)$(GIR_SCANNER) --warn-all --warn-error --namespace=TallowRt --nsversion=$(API_VERSION) \
+		--identifier-prefix=Tlw --symbol-prefix=tlw --include=GLib-2.0 --include=GObject-2.0 \
+		--include=Gio-2.0 --library=$(RT_NAME) --library-path=$(OUTDIR) \
+		-DTALLOW_RT_COMPILATION -Iruntime $(CFLAGS_DEPS) \
+		--output=$(OUTDIR)/TallowRt-$(API_VERSION).gir $(RT_HDRS) $(RT_SRCS) >/dev/null
+	$(Q)$(GIR_COMPILER) --output=$(OUTDIR)/TallowRt-$(API_VERSION).typelib $(OUTDIR)/TallowRt-$(API_VERSION).gir
+
+# ---------------------------------------------------------------------------
+# Install
+# ---------------------------------------------------------------------------
+
+install: all
+	$(INSTALL) -d $(DESTDIR)$(BINDIR) $(DESTDIR)$(LIBDIR) $(DESTDIR)$(PKGCONFIGDIR) \
+		$(DESTDIR)$(RTINCLUDEDIR) $(DESTDIR)$(STDDIR)/tallow
+	$(INSTALL) -m 755 $(TALLOW0) $(DESTDIR)$(BINDIR)/tallow0
+	if [ -f $(TALLOW) ]; then $(INSTALL) -m 755 $(TALLOW) $(DESTDIR)$(BINDIR)/tallow; \
+		ln -sf tallow $(DESTDIR)$(BINDIR)/tallowc; fi
+	$(INSTALL) -m 644 $(RT_STATIC) $(DESTDIR)$(LIBDIR)/
+	$(INSTALL) -m 755 $(RT_SHARED) $(DESTDIR)$(LIBDIR)/lib$(RT_NAME).so.0
+	ln -sf lib$(RT_NAME).so.0 $(DESTDIR)$(LIBDIR)/lib$(RT_NAME).so
+	$(INSTALL) -m 644 $(RT_PC) $(DESTDIR)$(PKGCONFIGDIR)/
+	$(INSTALL) -m 644 $(RT_HDRS) $(DESTDIR)$(RTINCLUDEDIR)/
+	$(INSTALL) -m 644 $(STD_SRCS) $(DESTDIR)$(STDDIR)/tallow/
+
+uninstall:
+	rm -f $(DESTDIR)$(BINDIR)/tallow0 $(DESTDIR)$(BINDIR)/tallow $(DESTDIR)$(BINDIR)/tallowc
+	rm -f $(DESTDIR)$(LIBDIR)/lib$(RT_NAME).* $(DESTDIR)$(PKGCONFIGDIR)/$(RT_NAME).pc
+	rm -rf $(DESTDIR)$(RTINCLUDEDIR) $(DESTDIR)$(STDDIR)
+
+# ---------------------------------------------------------------------------
+# Agent skill
+#
+# Mirrors agent-skills/scripts/install.sh: the bundle is copied (or, with
+# SKILLS_LINK=1, symlinked from this tree) into $(AGENTS_HOME)/skills and
+# then symlinked from each agent's skills directory. A target that exists
+# but is not this skill is left alone and reported.
+# ---------------------------------------------------------------------------
+
+SKILL_NAME := tallow
+SKILL_SRC  := $(CURDIR)/skills/$(SKILL_NAME)
+SKILL_DST  := $(AGENTS_HOME)/skills/$(SKILL_NAME)
+SKILL_LINKS := $(CLAUDE_DIR)/skills/$(SKILL_NAME) $(GROK_DIR)/skills/$(SKILL_NAME)
+
+install-skills:
+	@test -f "$(SKILL_SRC)/SKILL.md" || { echo "missing $(SKILL_SRC)/SKILL.md"; exit 1; }
+	@$(MKDIR_P) "$(AGENTS_HOME)/skills"
+	@dst="$(SKILL_DST)"; \
+	if [ -L "$$dst" ]; then rm -f "$$dst" || exit 1; \
+	elif [ -e "$$dst" ]; then \
+		grep -qx "name: $(SKILL_NAME)" "$$dst/SKILL.md" 2>/dev/null || \
+			{ echo "$$dst exists and is not the $(SKILL_NAME) skill; leaving it"; exit 1; }; \
+		rm -rf "$$dst" || exit 1; \
+	fi; \
+	if [ "$(SKILLS_LINK)" = "1" ]; then ln -s "$(SKILL_SRC)" "$$dst" || exit 1; \
+	else cp -R "$(SKILL_SRC)" "$$dst" && chmod -R u+rwX,go+rX "$$dst" || exit 1; fi; \
+	echo "  INSTALL $$dst"
+	@for link in $(SKILL_LINKS); do \
+		$(MKDIR_P) "$$(dirname "$$link")"; \
+		if [ -L "$$link" ]; then rm -f "$$link"; \
+		elif [ -e "$$link" ]; then \
+			grep -qx "name: $(SKILL_NAME)" "$$link/SKILL.md" 2>/dev/null || \
+				{ echo "$$link exists and is not the $(SKILL_NAME) skill; leaving it"; exit 1; }; \
+			rm -rf "$$link" || exit 1; \
+		fi; \
+		ln -s "$(SKILL_DST)" "$$link" && echo "  LINK    $$link -> $(SKILL_DST)" || exit 1; \
+	done
+
+uninstall-skills:
+	@for p in $(SKILL_LINKS) $(SKILL_DST); do \
+		if [ -L "$$p" ]; then rm -f "$$p" && echo "  REMOVE  $$p"; \
+		elif [ -e "$$p" ] && grep -qx "name: $(SKILL_NAME)" "$$p/SKILL.md" 2>/dev/null; then \
+			rm -rf "$$p" && echo "  REMOVE  $$p"; fi; \
+	done
+
+# ---------------------------------------------------------------------------
+# Housekeeping
+# ---------------------------------------------------------------------------
+
+clean:
+	rm -rf build
+
+distclean: clean
+
+check-deps:
+	@for d in $(DEPS_CORE); do \
+		if $(PKG_CONFIG) --exists $$d; then echo "  ok      $$d"; else echo "  MISSING $$d"; fi; \
+	done
+	@echo "  libdex:  $(if $(filter 1,$(HAVE_DEX)),yes,no (async disabled))"
+	@echo "  json:    $(if $(filter 1,$(HAVE_JSON)),yes,no (tallow-lsp disabled))"
+	@echo "  lua:     $(LUA_FLAVOUR)"
+
+list-packages:
+	@echo "core:      $(PKGS_CORE)"
+	@echo "gir:       $(PKGS_GIR)"
+	@echo "async:     $(PKGS_ASYNC)"
+	@echo "lsp:       $(PKGS_LSP)"
+	@echo "lua:       $(PKGS_LUA)"
+	@echo "extra:     $(PKGS_EXTRA)"
+	@echo "tooling:   $(PKGS_TOOLING)"
+
+show-config:
+	@echo "tallow $(VERSION) ($(GIT_SHA))"
+	@echo "build:     $(BUILD_TYPE)  out: $(OUTDIR)"
+	@echo "prefix:    $(PREFIX)"
+	@echo "lua:       $(LUA_FLAVOUR)  dex: $(HAVE_DEX)  json: $(HAVE_JSON)"
+	@echo "CFLAGS:    $(CFLAGS)"
+
+help:
+	@echo "tallow $(VERSION) - TALLOW: Tallow Ain't Like Lame Obsolete Wrappers"
+	@echo ""
+	@echo "  all              runtime, tallow0 and the self-hosted tallow (default)"
+	@echo "  runtime          libtallow-rt (static, shared, pkg-config)"
+	@echo "  tallow0          the stage-0 bootstrap compiler"
+	@echo "  stage1 stage2    individual bootstrap stages"
+	@echo "  tests            hermetic test suite (unit, corpus, diagnostics, skill)"
+	@echo "  tests-sanitize   tests under ASan/UBSan (DEBUG=1 SANITIZE=1)"
+	@echo "  bootstrap-check  stage2 and stage3 C must be byte-identical"
+	@echo "  regen-bootstrap  write bootstrap/tallowc.c from a verified stage3"
+	@echo "  gir              TallowRt GIR + typelib (GIR=1)"
+	@echo "  fuzz             long AFL++ run against tallow0 (opt-in)"
+	@echo "  coverage         gcov/lcov line coverage report (opt-in)"
+	@echo "  test-valgrind    tests under valgrind (opt-in)"
+	@echo "  test-gtk         GTK examples (needs a display, opt-in)"
+	@echo "  install          binaries, runtime, headers, std library"
+	@echo "  install-skills   install the /tallow agent skill (SKILLS_LINK=1 to symlink)"
+	@echo "  list-packages    Fedora build packages"
+	@echo "  check-deps       report which optional dependencies were found"
+	@echo "  show-config      print the build configuration"
+	@echo "  clean            remove build/"
+	@echo ""
+	@echo "Examples:"
+	@echo "  make -j8 && make tests"
+	@echo "  make DEBUG=1 SANITIZE=1 tests"
+	@echo "  make bootstrap-check"
+	@echo "  make install PREFIX=\$$HOME/.local"

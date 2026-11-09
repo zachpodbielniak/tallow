@@ -1,0 +1,54 @@
+#+title: Tallow
+#+description: Tallow Ain't Like Lame Obsolete Wrappers: a procedural language that renders down to gnu89 C on GLib/GObject
+#+authors: Zach Podbielniak
+#+categories: tallow docs index
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+* Tallow Ain't Like Lame Obsolete Wrappers
+:PROPERTIES:
+:CUSTOM_ID: tallow
+:END:
+*TALLOW* is a recursive acronym: *Tallow Ain't Like Lame Obsolete Wrappers*. Like beef tallow, a Tallow program is /rendered down/ into plain C: =gnu89=, GLib/GObject underneath, zero warnings, no runtime you could not have written by hand.
+
+It is not Vala. There is no mandatory class model; GObject is opt-in plumbing. It is procedural first like C, takes its types from Haskell (sum types, pattern matching, signatures, typeclasses), its ergonomics from Lua (interpolation, typed tables, multiple returns) and its process plumbing from bash (=$(...)=, pipelines, globstar), and it puts ownership in the type system so the =g_autoptr= / =g_steal_pointer= bookkeeping is checked instead of remembered.
+
+#+begin_src tallow :tangle check
+/* render with: tallow0 hello.tlw -o hello.c */
+fn main() {
+	let who = "world";
+	print("hello, ${who}");
+}
+#+end_src
+
+* Design principles
+:PROPERTIES:
+:CUSTOM_ID: principles
+:END:
+- *Predictable lowering.* For every construct you can predict the C it becomes; [[file:reference/lowering.org][the lowering table]] is the contract and every row has a golden test.
+- *Ownership checking is the reason to exist.* =own= / =borrow= / =move= are part of the type system and map onto GIR transfer annotations.
+- *Zero warnings in generated C*, under =-Wall -Wextra -Wcast-function-type -Wunused-parameter -Wshadow -Wdeclaration-after-statement=.
+- *GObject is opt-in.* Plain structs and functions are first class.
+- *Explicit boundaries.* Inline C, Lua and bash declare their typed inputs and outputs.
+
+* Status
+:PROPERTIES:
+:CUSTOM_ID: status
+:END:
+| Piece | State |
+|-------+-------|
+| =tallow0= (stage 0, C) | the full stage-0 subset: structs, sum types, =match=, =?=, maps, arrays, interpolation, modules, =inline c= |
+| =libtallow-rt= | strings, =Buf=, collections, optionals, files, errors |
+| =tallow= (self-hosted) | see [[file:roadmap.org][the roadmap]] |
+
+* Documentation map
+:PROPERTIES:
+:CUSTOM_ID: map
+:END:
+- [[file:getting-started/index.org][Getting started]] — install, hello world, a guided tour, Tallow for C programmers.
+- [[file:language/index.org][The language]] — every construct, with the C it becomes.
+- [[file:reference/index.org][Reference]] — grammar, the lowering contract, CLI, diagnostics, standard library, runtime API.
+- [[file:compiler/index.org][The compiler]] — architecture, the stage-0 subset, bootstrap, how to add a construct.
+- [[file:development/index.org][Development]] — building, testing, versioning, style.
+- [[file:roadmap.org][Roadmap]] and [[file:decisions.org][design decisions]].

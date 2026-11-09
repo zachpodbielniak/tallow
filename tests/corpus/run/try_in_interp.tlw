@@ -1,0 +1,20 @@
+/* ? inside interpolation, from the skill's errors reference */
+fn port(s: str) -> i64 ! GError {
+	let n = s.parse_i64() ?? 0;
+	if n < 1 || n > 65535 {
+		fail("bad port: ${s}");
+	}
+	return n;
+}
+
+fn pair(a: str, b: str) -> own str ! GError {
+	return "${port(a)?}:${port(b)?}";
+}
+
+fn main() -> int {
+	match pair("80", "x") {
+		ok v  => print(v),
+		err e => { printerr(e.message); return 1; }
+	}
+	return 0;
+}

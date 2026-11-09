@@ -1,0 +1,44 @@
+#+title: Design decisions
+#+description: Settled answers to the open questions in the Tallow design, with the reasoning
+#+authors: Zach Podbielniak
+#+categories: tallow design decisions
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+* Locked decisions
+:PROPERTIES:
+:CUSTOM_ID: decisions
+:END:
+| Topic | Decision |
+|-------+----------|
+| tallow0 lifetime | retired at 0.11.0 into generated C under =bootstrap/=; until then =compiler/= may use only subset features |
+| Stage-0 subset | =fn=, =::= signatures with block or ~= expr~ bodies, structs, sum types, =match= (exhaustive), =let= / =var=, =?T= / =??=, =[T]=, ={K: V}=, =! GError= with =?=, interpolation, loops, =extern=, =inline c=, file modules |
+| Capture syntax | bracket list: =\[weak label, greeting, var count = 0](btn) { ... }=; =\x -> ...= with no captures |
+| =$(...)= type | context-typed: status position (=&&=, =\vert\vert=, =if=, =while=) is =bool=; value position is =own str ! GError=; =.proc()= gives a =Proc= |
+| Typeclass dispatch | GInterface for =@gtype= types, static dictionaries otherwise; monomorphization only with =@specialize= |
+| =str= | =own str= is =gchar *= with =g_autofree=; =borrow str= is =const gchar *=; copies are =.dup()= |
+| =[T]= | =GPtrArray= with an element free function for pointers, =GArray= for scalars |
+| =inline lua= | =LUA=puc\vert{}jit= at build time (=auto= picks PUC Lua 5.4 when present) |
+| Bash features | heredocs and =glob""= are core syntax; =$(...)=, pipelines, redirection are syntax over the =tallow.sh= runtime module |
+| Name | final; no collision search |
+| C prefixes | types =Tlw*=, functions =tlw_*=, macros =TLW_*=; tallow0 internals =tlw0_= |
+
+* Why these
+:PROPERTIES:
+:CUSTOM_ID: why
+:END:
+** Bracket captures
+They sit next to the parameters, are visible at a glance, and make every copy, ref, move and weak reference explicit, which is what the ownership checker needs to see.
+
+** Context-typed =$(...)=
+The position decides the type syntactically, so the lowering stays predictable: =a && b= never allocates a string and =let s = $(cmd)?= never silently ignores a failure.
+
+** =@specialize= only
+A public function's C signature (and therefore its GIR) must not change because the optimizer felt like it. Monomorphization is opt-in so the generated API is stable.
+
+** =gchar *= strings and GLib containers
+Zero conversion at every GLib/GIR boundary. Copies are explicit, so no row of the lowering table hides an allocation.
+
+** Build-time Lua choice
+Aarch64 hosts (Asahi) may lack LuaJIT; PUC Lua has current semantics. =auto= keeps one build command working everywhere.

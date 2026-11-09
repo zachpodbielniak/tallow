@@ -1,0 +1,19 @@
+/* {{module}} - {{description}}
+ *
+ * Lives at {{module_path}}.tlw on the search path; import with `import {{module}};`.
+ */
+module {{module}};
+
+/* a record with an owned field */
+struct {{Type}} {
+	name: own str,
+	count: i64,
+}
+
+/* constructor helper: copies the borrowed name */
+{{type}}_make :: borrow str -> own {{Type}}
+{{type}}_make(name) = {{Type}} { name = name.dup(), count = 0 }
+
+/* methods: `x.describe()` resolves to {{type}}_describe(x) */
+{{type}}_describe :: borrow {{Type}} -> own str
+{{type}}_describe(x) = "${x.name} (${x.count})"

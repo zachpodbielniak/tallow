@@ -1,0 +1,64 @@
+#+title: Collections
+#+description: Arrays [T] and maps {K: V}: literals, methods, iteration, ownership
+#+authors: Zach Podbielniak
+#+categories: tallow docs language
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+* Arrays
+:PROPERTIES:
+:CUSTOM_ID: arrays
+:END:
+=[T]= is a =GPtrArray= for pointer elements and a =GArray= for scalars. An array owns its pointer elements unless declared =[borrow T]=.
+
+#+begin_src tallow :tangle check
+fn main() {
+	var xs: [i64] = [3, 1, 2];
+	xs.push(4);
+	let last = xs.pop();
+	var names: [str] = ["b", "a"];
+	names.sort();
+	for i, n in names {
+		print("${i}: ${n}");
+	}
+	print("${xs.len()} ${last} ${names.join("+")}");
+}
+#+end_src
+
+| Method | Notes |
+|--------+-------|
+| =len()=, =is_empty()= | |
+| =push(x)= | moves =x= in when the array owns its elements |
+| =pop()= | removes and returns the last element (owned) |
+| =last()= | borrows the last element |
+| =insert(i, x)=, =remove(i)=, =clear()= | |
+| =sort()=, =join(sep)= | =[str]= only |
+| =xs[i]=, =xs[i] = v= | bounds-checked; replacing frees the old element |
+
+=[]= needs a known type: annotate the binding or pass it where one is expected (E0406).
+
+* Maps
+:PROPERTIES:
+:CUSTOM_ID: maps
+:END:
+={K: V}= is a =GHashTable=; keys are =str= or =i64=.
+
+#+begin_src tallow :tangle check
+fn main() {
+	var ages: {str: i64} = {"ann": 31};
+	ages["bob"] = 27;
+	let a = ages["ann"] ?? 0;
+	if ages.has("bob") {
+		ages.remove("bob");
+	}
+	for name in ages.keys() {
+		print("${name} ${ages[name] ?? 0} ${a}");
+	}
+}
+#+end_src
+
+- =m[k]= is an optional (=?V=): the key may be missing.
+- =m[k] = v= inserts or replaces (the key is copied in, an owned value is moved in).
+- =keys()= returns the keys sorted, so output is deterministic; =for k, v in m= iterates in hash order.
+- =len()=, =has(k)=, =remove(k)=.

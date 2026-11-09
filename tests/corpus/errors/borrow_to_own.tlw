@@ -1,0 +1,13 @@
+/* a borrowed value cannot be moved into an owning slot */
+struct Named {
+	name: own str,
+}
+
+fn wrap(n: str) -> own Named {
+	return Named { name = n };
+}
+
+fn main() {
+	let w = wrap("x");
+	print(w.name);
+}

@@ -1,0 +1,23 @@
+#+title: tallow explain
+#+description: Show the C each item lowers to, side by side
+#+authors: Zach Podbielniak
+#+categories: tallow docs compiler
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+#+begin_quote
+*Planned for 0.3.0.*
+#+end_quote
+
+* Usage
+:PROPERTIES:
+:CUSTOM_ID: usage
+:END:
+#+begin_src sh
+tallow explain area.tlw            # every item, source then C
+tallow explain area.tlw -l 12      # only the item containing line 12
+tallow explain --c-only area.tlw   # just the lowered C of each item
+#+end_src
+
+For each item =explain= prints the Tallow source of the item followed by the C the emitter produced for it (functions, generated helpers, type declarations), separated by a rule. It is the "predictable lowering" principle made executable: when in doubt about what a construct costs, ask the compiler. Goldens in =tests/corpus/explain/= pin its output.

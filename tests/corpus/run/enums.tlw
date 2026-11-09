@@ -1,0 +1,26 @@
+/* payload-free sums are C enums; == works on them */
+type Color = Red | Green | Blue;
+
+name :: Color -> str
+name(c) = match c {
+	Red => "red",
+	Green => "green",
+	Blue => "blue",
+}
+
+fn next(c: Color) -> Color {
+	return match c { Red => Green, Green => Blue, Blue => Red };
+}
+
+fn main() {
+	var c = Red;
+	for i in 0..4 {
+		print("${i}: ${name(c)}");
+		c = next(c);
+	}
+	if c == Green {
+		print("ended on green");
+	}
+	let n = Blue as i64;
+	print("blue is ${n}");
+}

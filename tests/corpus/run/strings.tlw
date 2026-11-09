@@ -1,0 +1,29 @@
+/* str methods, slicing, bytes, Buf */
+fn main() {
+	let s = "Tallow Ain't Like Lame Obsolete Wrappers";
+	print("len ${s.len()}");
+	print(s[0..6]);
+	print(s[23..]);
+	print("upper ${s.upper()}");
+	let words = s.split(" ");
+	var initials = buf_new();
+	for w in words {
+		initials.push_byte(w[0]);
+	}
+	print(initials.str());
+	print("starts ${s.starts_with("Tallow")} ends ${s.ends_with("x")}");
+	match s.find("Lame") {
+		some i => print("Lame at ${i}"),
+		none => print("no Lame"),
+	}
+	var digits = 0;
+	for c in "a1b22c333" {
+		if c >= '0' && c <= '9' {
+			digits += 1;
+		}
+	}
+	print("digits ${digits}");
+	print("${3.5:.2f}|${42:>6}|${7:06}|${255:x}|${"ab":<4}|");
+	print(", ".dup());
+	print(words.join("_"));
+}

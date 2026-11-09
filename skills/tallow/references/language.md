@@ -1,0 +1,94 @@
+# Tallow language reference (condensed)
+
+Source of truth: `docs/language/*.org` in the tallow tree. Versions: features marked (0.x) need that release.
+
+| Release | Adds |
+|---------|------|
+| 0.1.0 | tallow0: the stage-0 subset below |
+| 0.2.0 | self-hosted `tallow` (same language) |
+| 0.3.0 | GIR imports, `.h`/`.gir` emission, `tallow explain` |
+| 0.4.0 | flow ownership (`move`, use-after-move) |
+| 0.5.0 | clauses, guards, `where`, lambdas, `|>`, `_` partials, tuples, generics, `pure fn` |
+| 0.6.0 | `iface`/`impl`, `@gtype`, `@prop`, `@signal`, `@specialize` |
+| 0.7.0 | `async`/`await`, `block` |
+| 0.8.0 | `$(...)`, pipelines, globs, heredocs, `tallow run`, `test` blocks |
+| 0.9.0 | `tallow fmt`, `tallow-lsp` |
+| 0.10.0 | `inline lua`, `inline bash` |
+
+## Lexical
+
+`/* */` comments only (`//` is E0101). Tabs. `#!` first line allowed. Literals: `42 1_000 0xff 0b101 3.5 1e9 'c' "s"`. Escapes `\n \t \r \0 \\ \" \' \$ \{ \} \xHH`. Interpolation `"${expr}"`, `"${expr:spec}"` with spec `[<>]?0?width(.prec)?[xXoefgd]?`.
+
+## Items
+
+```tallow
+module app.util prefix "au";       /* optional; must match path app/util.tlw */
+import app.model;                   /* unqualified + model.x */
+import app.io as IO;                /* IO.x only */
+extern include "math.h";
+extern fn c_sqrt(x: f64) -> f64 = "sqrt";
+extern type Buf2 = "GString" free "tlw_buf_free";
+let LIMIT = 10;                     /* constant: literal only */
+struct Point { x: f64, y: f64, name: own str }
+type Shape = | Circle { r: f64 } | Rect { w: f64, h: f64 };
+type Color = Red | Green | Blue;    /* C enum */
+fn area(s: Shape) -> f64 { ... }
+scale :: f64 -> f64 -> f64          /* signature = public API */
+scale(k, x) = k * x
+host :: () -> own str               /* () -> R: no params */
+host() { return "h".dup(); }
+```
+
+## Types
+
+`i8..i64 u8..u64 int f32 f64 bool str ?T [T] {str: V} {i64: V}`, structs, sums, extern types, `GError`. Pointer types: `str`, arrays, maps, structs, sums with payloads, externs, `GError`. Qualifiers: `own T`, `borrow T`, `?T` (any order). No implicit numeric conversion: `n as i64`. Literals adopt the context's type (default `i64`).
+
+## Statements
+
+```tallow
+let a = 1; var b: i64 = 2; b += a;
+if c { } else if d { } else { }
+while c { break; continue; }
+for x in xs { }  for i, x in xs { }  for k, v in m { }  for i in 0..n { }  for c in s { } /* bytes */
+return v;
+```
+No parentheses around conditions; braces always. No ternary: use `match`.
+
+## Expressions
+
+Precedence low→high: `??` · `||` · `&&` · comparisons (non-assoc) · `|` · `^` · `&` · `<< >>` · `+ -` · `* / %` · prefix `- ! ~`, `some e`, `e as T`, `e is V` · postfix call, `.f`, `.m()`, `[i]`, `[i..j]`, `?`.
+Struct literal `P { x = 1.0, y, name = "n" }` (shorthand `y` = `y = y`); not allowed unparenthesised in `if`/`while`/`for`/`match` heads.
+
+## Sum types and match
+
+```tallow
+fn label(e: Entry) -> own str {
+	return match e {
+		File { name, size } if size > 1024 => "${name} (big)",
+		File { name, .. }                  => name.dup(),
+		Dir { name }                       => "${name}/",
+	};
+}
+```
+Patterns: `_`, `x`, literals (`1 -1 'c' "s" true`), `Variant`, `Variant { f, g = pat, .. }`, `Type.Variant {..}`, `some p`, `none`, `ok p`, `err e`. Guards `pat if cond` (simple expressions). Exhaustive (E0501 lists missing cases); arms after `_` are E0502. Block arms `{ stmts; value }` (value = last expr without `;`) or diverge with `return`. `e is Dir` tests a tag; enums compare with `==` and cast with `as i64`.
+
+## Optionals
+
+`x ?? default`, `match x { some v => .., none => .. }`, `x.unwrap()` (panics), `x.is_some()`, `x == none`. Maps index to optionals: `m[k] ?? 0`.
+
+## Functions and methods
+
+`x.m(a)` → `typename_m(x, a)` looked up in the type's module, current scope, prelude (`s.trim()` → `str_trim(s)`). Builtins: `panic(msg)`, `exit(code)`, `assert(cond)`, `fail(msg|err)`.
+`main`: `fn main()`, `fn main(args: [str]) -> int`, optional `! GError` (failure prints `prog: error: msg`, exit 1).
+
+## Strings
+
+`len starts_with ends_with contains find rfind find_byte rfind_byte parse_i64 parse_f64 trim upper lower replace repeat strip_prefix strip_suffix split lines basename dirname path_join c_escape dedent cmp dup`; `s[i]` → `u8`; `s[i..j]`, `s[i..]` → owned copies. `Buf`: `buf_new() push push_byte push_i64 push_indent len str take clear truncate`.
+
+## Collections
+
+Arrays: `len is_empty push pop last insert remove clear`, `sort`/`join` on `[str]`; `xs[i]` bounds-checked; `[]` needs a known type. Maps: `m[k]` (optional), `m[k] = v`, `has remove len keys` (sorted). `[borrow str]` holds borrowed strings.
+
+## Prelude I/O
+
+`print printerr write write_err read_file write_file read_stdin file_exists dir_exists mkdir_p getenv`.

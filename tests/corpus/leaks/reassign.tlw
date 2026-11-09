@@ -1,0 +1,11 @@
+/* own locals reassigned in a loop free their previous value */
+fn main() {
+	var s: own str = "start";
+	for i in 0..100 {
+		s = "${s}.";
+		if i % 50 == 0 {
+			s = "reset ${i}";
+		}
+	}
+	print("${s.len()}");
+}

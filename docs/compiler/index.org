@@ -1,0 +1,18 @@
+#+title: The compiler
+#+description: Index of the compiler internals documentation
+#+authors: Zach Podbielniak
+#+categories: tallow docs compiler
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+* Pages
+:PROPERTIES:
+:CUSTOM_ID: pages
+:END:
+- [[file:architecture.org][Architecture]] — the pipeline, the two compilers, the runtime.
+- [[file:subset.org][The stage-0 subset]] — what tallow0 accepts; what =compiler/= may use until 0.11.0.
+- [[file:passes.org][Passes]] — lexer, parser, checker, emitter: data structures and invariants.
+- [[file:bootstrap.org][Bootstrap]] — stages 0–3, the fixpoint, retiring tallow0.
+- [[file:adding-a-construct.org][Adding a construct]] — the checklist.
+- [[file:explain.org][tallow explain]], [[file:fmt.org][tallow fmt]], [[file:lsp.org][tallow-lsp]].

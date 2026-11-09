@@ -1,0 +1,25 @@
+/* early returns through ? free everything live at that point */
+fn step(n: i64) -> own str ! GError {
+	let label = "step ${n}";
+	if n == 3 {
+		fail("boom at ${label}");
+	}
+	return label.dup();
+}
+
+fn run() -> own [str] ! GError {
+	var out: [str] = [];
+	for i in 0..10 {
+		let s = step(i)?;
+		out.push(s);
+	}
+	return out;
+}
+
+fn main() -> int {
+	match run() {
+		ok v => print("ok ${v.len()}"),
+		err e => print(e.message),
+	}
+	return 0;
+}

@@ -1,0 +1,34 @@
+#+title: Scripting
+#+description: tallow run, shebang scripts, command substitution and globs
+#+authors: Zach Podbielniak
+#+categories: tallow docs getting-started scripting
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+#+begin_quote
+*Planned for 0.8.0.* This page describes the design; it becomes runnable with that release.
+#+end_quote
+
+* Scripts
+:PROPERTIES:
+:CUSTOM_ID: scripts
+:END:
+A file whose first line is =#!/usr/bin/env -S tallow run= is a script. =tallow run FILE [ARGS]= renders it, builds it with =gcc= and runs it. The binary is cached under =$XDG_CACHE_HOME/tallow/run/= keyed by a hash of the source, its imports, the compiler version and the flags, so the second run starts immediately.
+
+#+begin_src tallow
+#!/usr/bin/env -S tallow run
+fn main(args: [str]) -> int ! GError {
+	let head = $(git rev-parse --short HEAD)?;
+	print("at ${head}");
+	return 0;
+}
+#+end_src
+
+* Commands
+:PROPERTIES:
+:CUSTOM_ID: commands
+:END:
+=$(cmd a ${x})= runs a command with an argv built from the words; every =${x}= is exactly one argument, never re-split, so a filename with spaces stays one argument. In value position it is =own str ! GError= (stdout without the trailing newline; a nonzero exit is an error carrying stderr). In status position (=&&=, =||=, =if=, =while=) it is =bool=. =.proc()= gives the full =Proc { status, stdout, stderr }=.
+
+See [[file:../language/bash.org][bash features]] for pipelines, redirection, globs and heredocs.

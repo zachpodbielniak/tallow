@@ -1,0 +1,22 @@
+#+title: Getting started
+#+description: Start here: what Tallow is and the five-minute path through the docs
+#+authors: Zach Podbielniak
+#+categories: tallow docs getting-started
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+* Start here
+:PROPERTIES:
+:CUSTOM_ID: start
+:END:
+Tallow — *Tallow Ain't Like Lame Obsolete Wrappers* — is a procedural language that compiles ("renders") to readable gnu89 C on GLib. You write =.tlw= files; the compiler writes the C you would have written by hand, and =gcc= builds it.
+
+1. [[file:install.org][Install]] — the Fedora packages, =make=, =make install=.
+2. [[file:hello-world.org][Hello, world]] — write, render, read the C, build, run.
+3. [[file:tour.org][A guided tour]] — thirty minutes over bindings, structs, sum types and =match=, errors, collections, strings and modules, each beside the C it lowers to.
+4. [[file:from-c.org][Tallow for C programmers]] — what you stop writing.
+5. [[file:scripting.org][Scripting]] — =tallow run= and shebang scripts (0.8.0).
+6. [[file:first-gtk-app.org][Your first GTK app]] — closures, signals and GIR imports (0.5.0 / 0.6.0).
+
+Two compilers exist while the language bootstraps: =tallow0= (in C, the stage-0 subset) and =tallow= (written in Tallow, the whole language). Everything in the first four pages works with both.

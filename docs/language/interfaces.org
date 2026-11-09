@@ -1,0 +1,39 @@
+#+title: Interfaces
+#+description: iface and impl: typeclasses as GInterfaces or static dictionaries
+#+authors: Zach Podbielniak
+#+categories: tallow docs language
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+#+begin_quote
+*Planned for 0.6.0.* This page describes the design; examples become runnable with that release.
+#+end_quote
+
+* Declaring and implementing
+:PROPERTIES:
+:CUSTOM_ID: declare
+:END:
+#+begin_src tallow
+iface Describe {
+	fn describe(self: borrow Self) -> own str;
+}
+
+impl Describe for Entry {
+	fn describe(self) -> own str = match self {
+		File { name, size }   => "${name} (${size} bytes)",
+		Dir  { name }         => "${name}/",
+		Link { name, target } => "${name} -> ${target}",
+	};
+}
+
+describe_all :: Describe a => borrow [a] -> own [str]
+#+end_src
+
+* Dispatch
+:PROPERTIES:
+:CUSTOM_ID: dispatch
+:END:
+- For =@gtype= types an =iface= is a real GInterface (=G_DECLARE_INTERFACE=, a vtable struct, a dispatch wrapper) and appears in the GIR.
+- For plain structs and sums it is dictionary passing: each =impl= is a static =const DescribeVtable=, and a constraint =Describe a => ...= adds a =const DescribeVtable *dict= parameter.
+- =@specialize= (or =@specialize(Entry)=) on a constrained function generates a per-type copy without the dictionary. The compiler never specializes on its own, so public C signatures stay stable.

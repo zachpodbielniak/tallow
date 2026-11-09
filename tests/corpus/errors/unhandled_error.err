@@ -1,0 +1,4 @@
+unhandled_error.tlw:7:10: error[E0416]: `load` can fail: propagate with `?` or handle it with `match ... { ok v => ..., err e => ... }`
+     7 | 	let s = load("x");
+       | 	        ^
+tallow: 1 error

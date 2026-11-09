@@ -1,0 +1,4 @@
+/* names must resolve */
+fn main() {
+	print(greeting);
+}

@@ -1,0 +1,33 @@
+/* nested owned trees are freed through generated destructors */
+type Tree =
+	| Leaf { value: i64 }
+	| Node { left: own Tree, right: own Tree, label: own str };
+
+fn build(depth: i64) -> own Tree {
+	if depth == 0 {
+		return Leaf { value = 1 };
+	}
+	return Node { left = build(depth - 1), right = build(depth - 1), label = "d${depth}" };
+}
+
+fn sum(t: Tree) -> i64 {
+	return match t {
+		Leaf { value } => value,
+		Node { left, right, .. } => sum(left) + sum(right),
+	};
+}
+
+fn main() {
+	let t = build(6);
+	print("${sum(t)}");
+	var trees: [Tree] = [];
+	for i in 0..10 {
+		trees.push(build(i % 3));
+	}
+	let last = trees.pop();
+	print("${sum(last)} ${trees.len()}");
+	var m: {str: Tree} = {};
+	m["a"] = build(2);
+	m["a"] = build(3);
+	print("${m.len()}");
+}

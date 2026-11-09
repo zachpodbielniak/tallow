@@ -1,0 +1,73 @@
+#+title: Tallow
+#+description: Tallow Ain't Like Lame Obsolete Wrappers — a procedural language that renders down to gnu89 C on GLib/GObject
+#+authors: Zach Podbielniak
+#+categories: tallow readme
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+* Tallow Ain't Like Lame Obsolete Wrappers
+:PROPERTIES:
+:CUSTOM_ID: tallow
+:END:
+*TALLOW* is a recursive acronym — *Tallow Ain't Like Lame Obsolete Wrappers* — and a procedural language that, like beef tallow, is /rendered down/ into plain C: =gnu89= on GLib/GObject, with GIR as its module system and ownership in the type system. Procedural first like C; sum types, pattern matching and signatures from Haskell; interpolation and typed tables from Lua; process plumbing from bash; zero warnings in the C it writes.
+
+#+begin_src tallow
+type Shape =
+	| Circle { r: f64 }
+	| Rect   { w: f64, h: f64 };
+
+area :: borrow Shape -> f64
+area(s) = match s {
+	Circle { r }  => 3.14159 * r * r,
+	Rect { w, h } => w * h,
+}
+
+fn main() {
+	for s in [Circle { r = 1.0 }, Rect { w = 2.0, h = 3.0 }] {
+		print("${area(s):.2f}");
+	}
+}
+#+end_src
+
+* Quick start
+:PROPERTIES:
+:CUSTOM_ID: quick-start
+:END:
+#+begin_src sh
+make -j8 && make tests                        # needs gcc, make, glib2-devel
+build/release/tallow0 shapes.tlw -o shapes.c   # render to C
+gcc -std=gnu89 -Iruntime shapes.c build/release/libtallow-rt-1.0.a \
+    $(pkg-config --cflags --libs gio-2.0) -lm -o shapes
+./shapes
+#+end_src
+
+=make install= installs =tallow0=, =tallow= / =tallowc=, =libtallow-rt= (=pkg-config tallow-rt-1.0=) and the standard library; =make install-skills= installs the =/tallow= agent skill.
+
+* Layout
+:PROPERTIES:
+:CUSTOM_ID: layout
+:END:
+| Path | |
+|------+-|
+| =stage0/= | =tallow0=, the bootstrap compiler in C (the stage-0 subset) |
+| =compiler/= | =tallow=, the real compiler, written in Tallow |
+| =runtime/= | =libtallow-rt=, the thin runtime generated programs link |
+| =std/= | the prelude and standard modules |
+| =tests/= | unit tests, the corpus (run, leaks, errors, lowering goldens), support scripts |
+| =docs/= | org-mode documentation — start at [[file:docs/index.org][docs/index.org]] |
+| =skills/tallow/= | the =/tallow= agent skill |
+
+* Documentation
+:PROPERTIES:
+:CUSTOM_ID: docs
+:END:
+- [[file:docs/getting-started/index.org][Getting started]]: install, hello world, a tour, Tallow for C programmers.
+- [[file:docs/language/index.org][The language]] and [[file:docs/reference/lowering.org][the lowering table]] (the contract).
+- [[file:docs/compiler/index.org][The compiler]], [[file:docs/development/index.org][development]], [[file:docs/roadmap.org][roadmap]].
+
+* License
+:PROPERTIES:
+:CUSTOM_ID: license
+:END:
+AGPL-3.0-or-later. See =LICENSE=.

@@ -1,0 +1,32 @@
+#+title: Style
+#+description: C and Tallow code style
+#+authors: Zach Podbielniak
+#+categories: tallow docs development
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+* C (tallow0, runtime, tests)
+:PROPERTIES:
+:CUSTOM_ID: c
+:END:
+- =-std=gnu89=, gcc, zero warnings under the flags in =config.mk= (=-Wall -Wextra -Wshadow -Wformat=2 -Wmissing-prototypes -Wstrict-prototypes -Wdeclaration-after-statement -Wundef -Wwrite-strings -Wcast-function-type -Wunused-parameter=). Fix the code, never the flags.
+- Tabs (4-column width). =/* */= comments only. =snake_case= functions and variables, =PascalCase= types, =UPPER_CASE= macros; =tlw_= / =Tlw= for the runtime, =tlw0_= / =Tlw0= for tallow0.
+- Declarations at the top of each block; =g_autoptr= / =g_autofree= / =g_steal_pointer=.
+- Function layout: return type on its own line, one parameter per line, =){= on the line after the parameters.
+- Public functions carry GTK-Doc comments with GIR annotations; every file starts with the SPDX =AGPL-3.0-or-later= line.
+
+* Tallow (compiler/, std/, examples)
+:PROPERTIES:
+:CUSTOM_ID: tallow
+:END:
+- Tabs; =/* */= comments; =snake_case= functions and bindings, =PascalCase= types and variants.
+- Prefer =::= signatures for public functions (they document the API); =fn= for local helpers.
+- Write ownership in signatures explicitly (=own=, =borrow=) whenever a pointer crosses a function boundary.
+- =match= over chains of =is= tests; exhaustive matches over =_= where the variants are known.
+
+* Shell (tests/support)
+:PROPERTIES:
+:CUSTOM_ID: shell
+:END:
+Bash 5, ShellCheck-clean, =set -euo pipefail=, =name () { ... }= functions, usage and an example in the header comment.

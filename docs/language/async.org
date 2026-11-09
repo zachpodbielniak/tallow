@@ -1,0 +1,42 @@
+#+title: Async
+#+description: async fn and await on libdex fibers
+#+authors: Zach Podbielniak
+#+categories: tallow docs language
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+#+begin_quote
+*Planned for 0.7.0.* This page describes the design; examples become runnable with that release.
+#+end_quote
+
+* async and await
+:PROPERTIES:
+:CUSTOM_ID: async
+:END:
+#+begin_src tallow
+async fn scan(dir: borrow Gio.File) -> own [str] ! GError {
+	let iter = await dir.enumerate_children_async("standard::name", .none)?;
+	var out: [str] = [];
+	for info in await iter.next_files_async(64)? {
+		out.push(info.get_name().dup());
+	}
+	return out;
+}
+
+fn main() -> int {
+	let names = match block(scan(Gio.File.new_for_path("."))) {
+		ok n  => n,
+		err e => { printerr(e.message); return 1; }
+	};
+	print("${names.len()} entries");
+	return 0;
+}
+#+end_src
+
+- =async fn f(a) -> T= becomes =DexFuture *f(A a)= that spawns a fiber running the body; arguments are packed into a generated struct.
+- =await fut= is =dex_await_object= (or the typed =dex_await_*= for =T=); =await fut?= propagates the error.
+- Any GIO =_async= / =_finish= pair is awaitable through a generated adapter.
+- =block(fut)= runs a future to completion from synchronous code by iterating the main context (=tlw_block=). It is an error inside an =async fn= (E0805); =await= outside one is E0804.
+
+Requires =libdex-devel=.

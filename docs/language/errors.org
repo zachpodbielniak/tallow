@@ -1,0 +1,67 @@
+#+title: Errors
+#+description: GError-based error handling: ! GError, ?, fail, and ok/err
+#+authors: Zach Podbielniak
+#+categories: tallow docs language
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+* Fallible functions
+:PROPERTIES:
+:CUSTOM_ID: fallible
+:END:
+A =! GError= suffix on the result adds a =GError **error= parameter. The C shape follows GLib convention:
+
+| Tallow | C |
+|--------+---|
+| =-> own T ! GError= | =T *f(..., GError **error)=, =NULL= on failure |
+| =! GError= (no result) | =gboolean f(..., GError **error)= |
+| =-> i64 ! GError= | =gboolean f(..., gint64 *out_result, GError **error)= |
+
+* Raising and propagating
+:PROPERTIES:
+:CUSTOM_ID: raising
+:END:
+#+begin_src tallow :tangle check
+fn port(s: str) -> i64 ! GError {
+	let n = s.parse_i64() ?? 0;
+	if n < 1 {
+		fail("not a port: ${s}");
+	}
+	return n;
+}
+
+fn pair(a: str, b: str) -> own str ! GError {
+	let x = port(a)?;
+	let y = port(b)?;
+	return "${x}:${y}";
+}
+#+end_src
+
+- =fail("msg")= sets a =TLW_ERROR= / =TLW_ERROR_FAILED= error and returns the failure value.
+- =fail(e)= passes on an owned =GError= (from an =err e= arm).
+- =call()?= returns early with the callee's error; everything owned so far is freed by the scope cleanup.
+- Calling a fallible function without =?= or an ok/err =match= is E0416; =?= outside a =! GError= function is E0415.
+
+* Handling
+:PROPERTIES:
+:CUSTOM_ID: handling
+:END:
+#+begin_src tallow :tangle check
+fn load(path: str) -> own str ! GError {
+	return read_file(path)?;
+}
+
+fn main() -> int {
+	match load("/etc/hostname") {
+		ok text => print(text.trim()),
+		err e   => {
+			printerr("cannot read: ${e.message}");
+			return 1;
+		}
+	}
+	return 0;
+}
+#+end_src
+
+=e.message= is the text and =e.code= the integer code. The =err= binding owns the error; =err _= frees it.

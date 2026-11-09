@@ -1,0 +1,4 @@
+unreachable_arm.tlw:5:3: error[E0502]: this arm can never be reached: an earlier arm matches everything
+     5 | 		1 => "one",
+       | 		^
+tallow: 1 error

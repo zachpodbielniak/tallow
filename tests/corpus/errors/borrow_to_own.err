@@ -1,0 +1,4 @@
+borrow_to_own.tlw:7:24: error[E0601]: field `name` needs an owned `str` but this value is borrowed; copy it with `.dup()`
+     7 | 	return Named { name = n };
+       | 	                      ^
+tallow: 1 error

@@ -1,0 +1,52 @@
+#+title: Strings and interpolation
+#+description: String literals, escapes, interpolation with format specs, slicing, bytes and Buf
+#+authors: Zach Podbielniak
+#+categories: tallow docs language
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+* Literals
+:PROPERTIES:
+:CUSTOM_ID: literals
+:END:
+A plain literal is a borrowed =const gchar *=; it is =g_strdup='d only where an owned string is required. Escapes: =\n \t \r \0 \\ \" \' \$ \{ \} \xHH=.
+
+* Interpolation
+:PROPERTIES:
+:CUSTOM_ID: interpolation
+:END:
+="${a} has ${n} items"= is =g_strdup_printf("%s has %" G_GINT64_FORMAT " items", a, (gint64)(n))= — an owned string. The printf conversion comes from the static type of each value; strings, integers, floats and bools interpolate, optionals must be handled first (E0410).
+
+| Spec | Meaning | Example |
+|------+---------+---------|
+| =>8= / =8= | right-align in 8 columns | ="${n:>8}"= |
+| =<8= | left-align | ="${name:<10}"= |
+| =08= | zero-pad | ="${n:08}"= |
+| =.2f=, =e=, =g= | float precision / style | ="${x:.2f}"= |
+| =x=, =X=, =o= | hex / octal integers | ="${flags:x}"= |
+
+#+begin_src tallow :tangle check
+fn main() {
+	let n = 42;
+	print("[${n:>6}] [${n:<6}] [${n:06}] [${n:x}] [${3.14159:.2f}] [${"ab":>4}]");
+}
+#+end_src
+
+* Methods
+:PROPERTIES:
+:CUSTOM_ID: methods
+:END:
+=len= (bytes), =starts_with=, =ends_with=, =contains=, =find= / =rfind= (=?i64=), =find_byte=, =parse_i64= / =parse_f64= (=?=), =trim=, =upper=, =lower=, =replace=, =repeat=, =strip_prefix=, =strip_suffix=, =split= (=own [str]=), =lines=, =basename=, =dirname=, =path_join=, =c_escape=, =dedent=, =dup=. The full list with signatures is [[file:../reference/stdlib.org][the standard library]].
+
+* Bytes and slices
+:PROPERTIES:
+:CUSTOM_ID: bytes
+:END:
+=s[i]= is the byte at =i= (=u8=, bounds-checked). =s[i..j]= and =s[i..]= are owned copies of a byte range (clamped). =for c in s= walks bytes; =for i, c in s= adds the index.
+
+* Buf
+:PROPERTIES:
+:CUSTOM_ID: buf
+:END:
+=buf_new()= returns an owned string builder (a =GString=): =push=, =push_byte=, =push_i64=, =push_indent=, =len=, =str= (borrow), =take= (move the contents out), =clear=, =truncate=.

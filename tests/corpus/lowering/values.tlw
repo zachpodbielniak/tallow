@@ -1,0 +1,13 @@
+/* lowering: constants, interpolation formats, ?? on pointers and scalars, slices */
+let LIMIT = 10;
+let NAME = "tallow";
+
+fn main(args: [str]) {
+	let first = args[0];
+	let maybe = "12".parse_i64();
+	let n = maybe ?? 0;
+	let s = NAME[0..3];
+	print("${s} ${n + LIMIT} ${1.5} ${true}");
+	let ok = first.ends_with("prog") || first.len() > 0;
+	print(match ok { true => "ok", false => "no" });
+}

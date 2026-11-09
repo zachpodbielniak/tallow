@@ -1,0 +1,4 @@
+syntax.tlw:4:2: error[E0201]: expected `;` after the binding, found print
+     4 | 	print("${x}");
+       | 	^
+tallow: 1 error

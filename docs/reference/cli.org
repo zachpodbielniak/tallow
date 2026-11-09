@@ -1,0 +1,48 @@
+#+title: Command line
+#+description: tallow0 and the tallow driver: every subcommand and option
+#+authors: Zach Podbielniak
+#+categories: tallow docs reference
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+* tallow0
+:PROPERTIES:
+:CUSTOM_ID: tallow0
+:END:
+The stage-0 bootstrap compiler. It renders a program written in [[file:../compiler/subset.org][the subset]] to one C file.
+
+#+begin_example
+tallow0 [OPTION...] FILE.tlw
+  -o, --output=FILE    write C to FILE (default: stdout)
+  -I, --include=DIR    add DIR to the module search path (repeatable)
+      --std=DIR        standard library directory (default: source tree, then installed)
+  -c, --check          type-check only; write nothing
+      --no-line        no #line directives (stable output for goldens)
+      --no-prelude     do not load tallow.prelude
+  -V, --version        print the version
+      --license        print the license (AGPLv3)
+  -h, --help           help with examples
+#+end_example
+
+Exit status: 0 success, 1 compile errors (diagnostics on stderr), 2 usage error.
+
+* tallow
+:PROPERTIES:
+:CUSTOM_ID: tallow
+:END:
+The self-hosted compiler and driver. =tallowc= is a symlink that behaves as =tallow render=.
+
+| Subcommand | Does | Since |
+|------------+------+-------|
+| =tallow render FILE -o out.c= | render to C (=-H out.h= for a header) | 0.2.0 |
+| =tallow check FILE= | type-check only | 0.2.0 |
+| =tallow build FILE -o prog= | render, then =gcc= with the runtime flags | 0.2.0 |
+| =tallow explain FILE [-l LINE]= | each item (or the item at a line) beside the C it lowers to | 0.3.0 |
+| =tallow run FILE [ARGS]= | build into the cache and run; shebang-friendly | 0.8.0 |
+| =tallow test [PATHS]= | run =test= blocks as GTest cases | 0.8.0 |
+| =tallow fmt [-w] [--check] FILES= | canonical formatting | 0.9.0 |
+| =tallow lsp= | language server on stdio (also installed as =tallow-lsp=) | 0.9.0 |
+| =tallow version= / =--version=, =--license=, =--help= | | 0.2.0 |
+
+Common options: =-I DIR=, =--std DIR=, =--no-line=, =--no-prelude=, =-v= (show the gcc command).

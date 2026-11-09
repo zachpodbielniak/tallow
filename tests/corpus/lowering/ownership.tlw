@@ -1,0 +1,21 @@
+/* lowering: own/borrow locals, moves, explicit copies */
+struct Holder {
+	name: own str,
+	tag: borrow str,
+}
+
+fn make(n: str) -> own Holder {
+	let copy = n.dup();
+	return Holder { name = copy, tag = "fixed" };
+}
+
+fn take(h: own Holder) -> i64 {
+	return h.name.len();
+}
+
+fn main() {
+	let h = make("abc");
+	print(h.name);
+	let n = take(make("four"));
+	print("${n}");
+}

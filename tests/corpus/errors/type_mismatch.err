@@ -1,0 +1,4 @@
+type_mismatch.tlw:7:16: error[E0401]: argument `n` of `twice`: expected `i64`, found `str`
+     7 | 	let s = twice("four");
+       | 	              ^
+tallow: 1 error

@@ -1,0 +1,10 @@
+/* command-line arguments arrive as `args: [str]` */
+fn main(args: [str]) -> int {
+	print("argc=${args.len()}");
+	for i, a in args {
+		if i > 0 {
+			print("arg ${i}: ${a}");
+		}
+	}
+	return (args.len() - 1) as int;
+}

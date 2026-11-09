@@ -1,0 +1,27 @@
+/* {{name}} - a GTK 4 window (needs tallow 0.6.0+ and gtk4-devel) */
+import Gtk from gir "Gtk-4.0";
+
+fn on_activate(app: borrow Gtk.Application) {
+	let window = Gtk.ApplicationWindow.new(app);
+	let label  = Gtk.Label.new("clicked 0 times");
+	let button = Gtk.Button.new_with_label("Click me");
+	let box    = Gtk.Box.new(.vertical, 6);
+
+	button.clicked.connect(\[weak label, var count = 0](btn) {
+		count += 1;
+		match label.upgrade() {
+			some l => l.set_text("clicked ${count} times"),
+			none   => {},
+		};
+	});
+	box.append(label);
+	box.append(button);
+	window.set_child(box);
+	window.present();
+}
+
+fn main(args: [str]) -> int {
+	let app = Gtk.Application.new("{{app_id}}", .default_flags);
+	app.activate.connect(on_activate);
+	return app.run(args);
+}

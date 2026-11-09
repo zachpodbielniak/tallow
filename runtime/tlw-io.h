@@ -1,0 +1,112 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tlw-io.h - printing, files and environment for Tallow programs.
+ */
+
+#if !defined(TALLOW_RT_INSIDE) && !defined(TALLOW_RT_COMPILATION)
+#error "Only <tallow-rt.h> can be included directly."
+#endif
+
+#ifndef TLW_IO_H
+#define TLW_IO_H
+
+#include <glib.h>
+
+G_BEGIN_DECLS
+
+/**
+ * tlw_print:
+ * @s: text
+ *
+ * `print(s)`: writes @s and a newline to stdout.
+ */
+void
+tlw_print(
+	const gchar    *s
+);
+
+/**
+ * tlw_printerr:
+ * @s: text
+ *
+ * `printerr(s)`: writes @s and a newline to stderr.
+ */
+void
+tlw_printerr(
+	const gchar    *s
+);
+
+void tlw_write(const gchar *s);
+void tlw_write_err(const gchar *s);
+
+/**
+ * tlw_file_read:
+ * @path: file to read
+ * @error: return location for a #GError
+ *
+ * Returns: (transfer full): the file contents, or %NULL with @error set
+ */
+gchar *
+tlw_file_read(
+	const gchar    *path,
+	GError        **error
+);
+
+/**
+ * tlw_file_write:
+ * @path: file to replace
+ * @contents: new contents
+ * @error: return location for a #GError
+ *
+ * Writes atomically (temporary file + rename) without forcing an fsync.
+ *
+ * Returns: %TRUE on success
+ */
+gboolean
+tlw_file_write(
+	const gchar    *path,
+	const gchar    *contents,
+	GError        **error
+);
+
+gboolean tlw_file_exists(const gchar *path);
+gboolean tlw_dir_exists(const gchar *path);
+
+/**
+ * tlw_mkdir_p:
+ * @path: directory
+ * @error: return location for a #GError
+ *
+ * Returns: %TRUE when @path exists as a directory afterwards
+ */
+gboolean
+tlw_mkdir_p(
+	const gchar    *path,
+	GError        **error
+);
+
+/**
+ * tlw_getenv:
+ * @name: variable name
+ *
+ * Returns: (transfer none) (nullable): the value, or %NULL when unset
+ */
+const gchar *
+tlw_getenv(
+	const gchar    *name
+);
+
+/**
+ * tlw_read_stdin:
+ * @error: return location for a #GError
+ *
+ * Returns: (transfer full): everything on stdin
+ */
+gchar *
+tlw_read_stdin(
+	GError        **error
+);
+
+G_END_DECLS
+
+#endif /* TLW_IO_H */

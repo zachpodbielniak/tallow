@@ -1,0 +1,38 @@
+#+title: Roadmap
+#+description: Tallow milestones and the minor version each one sets
+#+authors: Zach Podbielniak
+#+categories: tallow roadmap versioning
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+* Milestones
+:PROPERTIES:
+:CUSTOM_ID: milestones
+:END:
+Each milestone's completion sets the minor version below (see [[file:development/versioning.org][versioning]]). Branches merged before a milestone completes are micros of the previous minor.
+
+| Version | Milestone | Done when |
+|---------+-----------+-----------|
+| 0.0.1 | Scaffold | build files, AGENTS.md, docs tree, =/tallow= skill, =make install-skills=, passing =make tests= |
+| 0.1.0 | tallow0 | the full stage-0 subset renders warning-free C; lowering goldens for every subset row; run, errors and leaks corpora; unit and robustness tests |
+| 0.2.0 | Self-host | =compiler/= (subset only) built by tallow0 → stage 1 → stage 2; stage 2 and stage 3 C byte-identical (=make bootstrap-check=); the corpus passes on both compilers |
+| 0.3.0 | GIR in/out | =import X from gir=, method sugar on GIR types, =.h= and =.gir= emission validated by =g-ir-compiler=; =tallow explain= |
+| 0.4.0 | Ownership | =own= / =borrow= / =move= flow checking, use-after-move, banned implicit copies, GIR transfer full/none/floating |
+| 0.5.0 | Haskell layer | clause definitions, guards, =where=, pipelines, lambdas with bracket captures, partial application, =pure fn=, generics, tuples, =std/tallow/list= |
+| 0.6.0 | Types | =iface= / =impl=, =@gtype=, =@prop=, =@signal=, =@specialize= |
+| 0.7.0 | Async | =async fn= / =await= on libdex, GIO async adapters, =block()= |
+| 0.8.0 | Bash and scripting | heredocs, =glob""=, =$(...)=, pipelines, redirection; =tallow run= scripts; =test= blocks and =tallow test= |
+| 0.9.0 | Tooling | =tallow fmt=, =tallow-lsp= |
+| 0.10.0 | Inline plugins | =inline lua= (PUC or LuaJIT), =inline bash= |
+| 0.11.0 | Retire tallow0 | =bootstrap/tallowc.c= regenerated from a verified stage 3; =stage0/= removed |
+| 0.12.0 | Embedding | =libtallow= (the compiler as a GObject library) and in-process compile + =dlopen= for cmacs |
+| 1.0.0 | — | only on the maintainer's call |
+
+* Backlog after 0.12
+:PROPERTIES:
+:CUSTOM_ID: backlog
+:END:
+- A true bytecode VM (libgirepository + libffi) for hosts without a C compiler, with the whole corpus run through both backends and diffed.
+- =libgccjit= as an alternative in-process backend (the =gcc= + =dlopen= path ships first).
+- Monomorphization chosen by the compiler for internal functions.

@@ -1,0 +1,47 @@
+#+title: Tallow for C programmers
+#+description: What a GLib C programmer stops writing, and what each Tallow line becomes
+#+authors: Zach Podbielniak
+#+categories: tallow docs getting-started c glib
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+* What you stop writing
+:PROPERTIES:
+:CUSTOM_ID: stop
+:END:
+| You used to write | In Tallow |
+|-------------------+-----------|
+| =g_autofree gchar *s = g_strdup_printf("%s has %" G_GINT64_FORMAT, a, n);= | ="${a} has ${n}"= |
+| =GError *tmp = NULL; x = f(&tmp); if (tmp) { g_propagate_error(error, tmp); return NULL; }= | =let x = f()?;= |
+| =return g_steal_pointer(&x);= | =return x;= (moves) |
+| tagged struct + enum + =switch= + constructor + free function | =type T = \vert A { .. } \vert B;= and =match= |
+| =G_DEFINE_AUTOPTR_CLEANUP_FUNC(T, t_free)= | generated |
+| header prototypes and gtk-doc for every function | generated from the signature |
+| =if (index >= arr->len) g_error(...)= | =xs[i]= is bounds-checked |
+| =GHashTableIter it; gpointer k, v; ...= | =for k, v in m { }= |
+
+* What stays the same
+:PROPERTIES:
+:CUSTOM_ID: same
+:END:
+- The generated C is gnu89 with the GLib types you know (=gint64=, =gchar *=, =GPtrArray *=, =GHashTable *=, =GError *=).
+- Calls are plain C calls; there is no virtual dispatch unless you ask for an interface.
+- You can drop to C at any point with =inline c (bindings) -> T { ... }=.
+- Generated code compiles warning-free under the same flags as hand-written code.
+
+* Mapping of types
+:PROPERTIES:
+:CUSTOM_ID: types
+:END:
+| Tallow | C |
+|--------+---|
+| =i64=, =u8=, =f64=, =bool=, =int= | =gint64=, =guint8=, =gdouble=, =gboolean=, =gint= |
+| =own str= / =borrow str= | =gchar *= (=g_autofree=) / =const gchar *= |
+| =?i64= | =TlwOptI64= (={ has, val }=) |
+| =?Foo= | nullable =Foo *= |
+| =[str]= | =GPtrArray *= with =g_free= |
+| =[i64]= | =GArray *= of =gint64= |
+| ={str: i64}= | =GHashTable *= (=g_str_hash=, boxed values) |
+
+The full list is [[file:../reference/lowering.org][the lowering table]].

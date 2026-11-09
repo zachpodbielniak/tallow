@@ -1,0 +1,4 @@
+line_comment.tlw:3:2: error[E0101]: `//` comments are not Tallow; use /* ... */
+     3 | 	// nope
+       | 	^
+tallow: 1 error

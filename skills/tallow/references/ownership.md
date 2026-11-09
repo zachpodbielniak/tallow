@@ -1,0 +1,44 @@
+# Ownership
+
+Every pointer slot owns or borrows.
+
+| Slot | Default |
+|------|---------|
+| parameter | borrow (`own T` to take ownership) |
+| result | borrow (`-> own T` to return a fresh value) |
+| struct / variant field | own (`borrow T` to hold a reference) |
+| array element / map value | own (`[borrow T]`) |
+| `let x = e` | own when `e` is fresh (call returning own, interpolation, constructor, literal array/map, moved own local), else borrow |
+
+## Expression modes
+
+- **owned**: fresh value, no home yet (interpolation, `own` call, constructor, `.dup()`, slice).
+- **own local**: an owning binding; moves when passed to an owning slot (`g_steal_pointer`).
+- **borrowed**: param, field, element, `last()`.
+- **literal**: `"text"` — borrowed, `g_strdup`'d automatically when an owned str is required.
+
+## Rules and errors
+
+| Situation | Result |
+|-----------|--------|
+| borrowed value into an owning slot | E0601 → `.dup()` it, or make the source own |
+| return a temporary / an own local from a borrow-returning fn | E0602 → declare `-> own T` |
+| a borrowing var/field given a temporary | E0603 → make the slot `own` |
+| fresh value passed to a borrowing param | fine: held in a statement-scoped `g_autofree`/`g_autoptr` temporary |
+| owned value as a statement (`f();`) | freed immediately |
+| reassigning an own var | old value freed after the new one is computed |
+| (0.4) use after move | E0604 |
+| (0.4) `move x` of a borrow | E0605 |
+
+## C shape
+
+`own str` → `g_autofree gchar *`, `borrow str` → `const gchar *`, own struct → `g_autoptr(T)`, extern → cleanup attribute. Moves are `g_steal_pointer(&x)`. GIR: own = `(transfer full)`, borrow = `(transfer none)`.
+
+## Patterns
+
+```tallow
+struct User { name: own str }
+fn make(n: str) -> own User { return User { name = n.dup() }; }
+fn rename(u: User, n: str) { u.name = n.dup(); }          /* old name freed */
+fn take(u: own User) -> i64 { return u.name.len(); }    /* u freed on return */
+```

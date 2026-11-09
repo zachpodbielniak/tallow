@@ -1,0 +1,28 @@
+/* lowering: fallible pointer, unit and scalar returns; ? and ok/err */
+fn name_of(n: i64) -> own str ! GError {
+	if n < 0 {
+		fail("negative");
+	}
+	return "n${n}";
+}
+
+fn check(n: i64) ! GError {
+	let s = name_of(n)?;
+	print(s);
+}
+
+fn double(n: i64) -> i64 ! GError {
+	check(n)?;
+	return n * 2;
+}
+
+fn main() {
+	match double(4) {
+		ok v => print("${v}"),
+		err e => print(e.message),
+	}
+	match double(-1) {
+		ok v => print("${v}"),
+		err e => print(e.message),
+	}
+}

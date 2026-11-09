@@ -1,0 +1,119 @@
+#+title: Grammar
+#+description: EBNF of the Tallow language as accepted by the compilers
+#+authors: Zach Podbielniak
+#+categories: tallow docs reference
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+* Notation
+:PROPERTIES:
+:CUSTOM_ID: notation
+:END:
+=X?= optional, =X*= zero or more, =X+= one or more, =( )= grouping, ='t'= a literal token. Constructs marked =[0.x]= are rejected by tallow0 with E0209.
+
+* Modules and items
+:PROPERTIES:
+:CUSTOM_ID: items
+:END:
+#+begin_example
+module      = ( 'module' path ( 'prefix' STRING )? ';' )? import* item* ;
+path        = IDENT ( '.' IDENT )* ;
+import      = 'import' path ( 'as' IDENT )? ';'
+            | 'import' IDENT ( ',' IDENT )* 'from' 'gir' STRING? ';'          [0.3]
+            | 'uses' IDENT ';'                                                [0.10]
+            ;
+item        = fn | signature | definition | struct | sum | extern | const
+            | attribute item | iface | impl | test                             [0.5+]
+            ;
+fn          = ( 'pure' | 'async' )? 'fn' IDENT '(' params? ')' ret? body ;    [pure 0.5, async 0.7]
+params      = param ( ',' param )* ','? ;
+param       = IDENT ':' type ;
+ret         = '->' type ( '!' 'GError' )? | '!' 'GError' ;
+body        = block | '=' expr ';'? ;
+signature   = IDENT '::' ( constraint '=>' )? type ( '->' type )* ( '!' 'GError' )? ;
+definition  = IDENT '(' IDENT ( ',' IDENT )* ')' body
+            | IDENT '(' pattern ( ',' pattern )* ')' guards? body ( 'where' binds )?   [0.5]
+            ;
+struct      = 'struct' IDENT '{' ( field ( ',' | ';' ) )* '}' ;
+field       = attribute? IDENT ':' type ;
+sum         = 'type' IDENT '=' '|'? variant ( '|' variant )* ';'? ;
+variant     = IDENT ( '{' ( field ( ',' | ';' ) )* '}' )? ;
+extern      = 'extern' 'fn' IDENT '(' params? ')' ret? ( '=' STRING )? ';'
+            | 'extern' 'type' IDENT '=' STRING ( 'free' STRING )? ';'
+            | 'extern' 'include' STRING ';'
+            ;
+const       = 'let' IDENT ( ':' type )? '=' literal ';' ;
+#+end_example
+
+* Types
+:PROPERTIES:
+:CUSTOM_ID: types
+:END:
+#+begin_example
+type        = ( 'own' | 'borrow' | '?' )* base ;
+base        = path                                   (* i64, str, Token, ast.Expr *)
+            | '[' type ']'
+            | '{' type ':' type '}'
+            | '(' ')'
+            | '(' type ( ',' type )+ ')'             [0.5]
+            | 'fn' '(' types? ')' ( '->' type )?     [0.5]
+            ;
+#+end_example
+
+* Statements
+:PROPERTIES:
+:CUSTOM_ID: statements
+:END:
+#+begin_example
+block       = '{' stmt* '}' ;
+stmt        = ( 'let' | 'var' ) IDENT ( ':' type )? '=' expr ';'
+            | target ( '=' | '+=' | '-=' | '*=' | '/=' | '%=' ) expr ';'
+            | 'if' expr block ( 'else' ( 'if' ... | block ) )?
+            | 'while' expr block
+            | 'for' IDENT ( ',' IDENT )? 'in' expr ( '..' expr )? block
+            | 'return' expr? ';' | 'break' ';' | 'continue' ';'
+            | block
+            | expr ';'?                              (* ';' optional after match / inline *)
+            ;
+target      = IDENT | expr '.' IDENT | expr '[' expr ']' ;
+#+end_example
+
+* Expressions
+:PROPERTIES:
+:CUSTOM_ID: expressions
+:END:
+#+begin_example
+expr        = or ( '??' expr )? ;
+or          = and ( '||' and )* ;
+and         = cmp ( '&&' cmp )* ;
+cmp         = bitor ( ( '==' | '!=' | '<' | '<=' | '>' | '>=' ) bitor )? ;
+bitor       = bitxor ( '|' bitxor )* ;   bitxor = bitand ( '^' bitand )* ;
+bitand      = shift ( '&' shift )* ;     shift  = add ( ( '<<' | '>>' ) add )* ;
+add         = mul ( ( '+' | '-' ) mul )* ;
+mul         = unary ( ( '*' | '/' | '%' ) unary )* ;
+unary       = ( '-' | '!' | '~' ) unary | postfix ( 'as' type | 'is' path )* ;
+postfix     = primary ( '(' args? ')' | '.' IDENT | '[' expr ']' | '[' expr? '..' expr? ']' | '?' )* ;
+primary     = INT | FLOAT | STRING | CHAR | 'true' | 'false' | 'none' | 'some' primary
+            | IDENT | UIDENT '{' inits? '}' | UIDENT '.' UIDENT '{' inits? '}'
+            | '(' expr ')' | '[' args? ']' | '{' ( expr ':' expr ( ',' expr ':' expr )* )? '}'
+            | 'match' expr '{' arm* '}'
+            | 'inline' IDENT '(' ( IDENT ( ',' IDENT )* )? ')' ( '->' type )? RAW_BLOCK
+            | '\' lambda | expr '|>' call | '$(' command ')' | 'await' expr | 'move' expr   [0.4+]
+            | HEREDOC | 'glob' STRING                                                   [0.8]
+            ;
+inits       = IDENT ( '=' expr )? ( ',' IDENT ( '=' expr )? )* ','? ;
+arm         = pattern ( 'if' expr )? '=>' ( expr ','? | block ','? ) ;
+#+end_example
+
+* Patterns
+:PROPERTIES:
+:CUSTOM_ID: patterns
+:END:
+#+begin_example
+pattern     = '_' | IDENT | '-'? INT | CHAR | STRING | 'true' | 'false'
+            | 'none' | 'some' pattern | 'ok' pattern | 'err' pattern
+            | path ( '{' ( fpat ( ',' fpat )* ( ',' '..' )? | '..' ) '}' )?
+            ;
+fpat        = IDENT ( ( '=' | ':' ) pattern )? ;
+#+end_example

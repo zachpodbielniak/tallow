@@ -1,0 +1,7 @@
+# LeakSanitizer suppressions for `make SANITIZE=1 tests`.
+# Only leaks inside system libraries we do not control belong here.
+
+# GLib type system and quark tables live for the whole process.
+leak:g_quark_from_static_string
+leak:g_type_register_static
+leak:g_type_class_ref

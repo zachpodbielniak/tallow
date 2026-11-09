@@ -1,0 +1,4 @@
+missing_return.tlw:6:1: error[E0413]: `sign` must return a `i64` on every path
+     6 | }
+       | ^
+tallow: 1 error

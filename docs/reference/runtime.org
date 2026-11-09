@@ -1,0 +1,34 @@
+#+title: Runtime
+#+description: The libtallow-rt C API that generated code calls
+#+authors: Zach Podbielniak
+#+categories: tallow docs reference
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+* Linking
+:PROPERTIES:
+:CUSTOM_ID: linking
+:END:
+Generated C includes =<tallow-rt.h>= and links =libtallow-rt-1.0= (=pkg-config tallow-rt-1.0=). The runtime is thin glue over GLib; =make GIR=1 gir= builds =TallowRt-1.0.gir= from its annotations.
+
+* API
+:PROPERTIES:
+:CUSTOM_ID: api
+:END:
+| Header | Functions |
+|--------+-----------|
+| =tlw-types.h= | =TlwOptI8= .. =TlwOptBool=, =tlw_opt_*_some= / =_none= |
+| =tlw-core.h= | =TLW_ERROR=, =TlwErrorCode=, =tlw_panic=, =tlw_unreachable=, =tlw_index=, =tlw_exit=, =tlw_bool_str=, =tlw_args_new=, =tlw_args_argv=, =tlw_unwrap=, =tlw_report_error=, =tlw_box_*=, =tlw_i64_hash= / =_equal= |
+| =tlw-str.h= | =tlw_str_len=, =_at=, =_slice=, =_slice_from=, =_eq=, =_cmp=, =_starts_with=, =_ends_with=, =_contains=, =_find=, =_rfind=, =_find_byte=, =_rfind_byte=, =_dup=, =_from_byte=, =_from_i64=, =_parse_i64=, =_parse_f64=, =_trim=, =_upper=, =_lower=, =_replace=, =_repeat=, =_strip_prefix=, =_strip_suffix=, =_basename=, =_dirname=, =_path_join=, =_c_escape=, =_dedent=, =_split=, =_lines=, =_join=, =tlw_str_array_sort= |
+| =tlw-buf.h= | =tlw_buf_new=, =_free=, =_push=, =_push_byte=, =_push_i64=, =_push_indent=, =_len=, =_str=, =_clear=, =_truncate=, =_take= |
+| =tlw-collections.h= | =tlw_ptr_array_set=, =_pop=, =_last=, =_insert=, =_remove=, =tlw_array_pop_check=, =tlw_str_map_new=, =tlw_i64_map_new=, =tlw_map_keys_sorted=, =tlw_map_i64_keys_sorted= |
+| =tlw-io.h= | =tlw_print=, =tlw_printerr=, =tlw_write=, =tlw_write_err=, =tlw_file_read=, =tlw_file_write=, =tlw_file_exists=, =tlw_dir_exists=, =tlw_mkdir_p=, =tlw_getenv=, =tlw_read_stdin= |
+
+Every function is documented with GTK-Doc / GIR annotations in its header.
+
+* Panics
+:PROPERTIES:
+:CUSTOM_ID: panics
+:END:
+Programming errors (an index out of range, =unwrap= of =none=, =pop= on an empty array, reaching code proved unreachable) print =tallow: panic: ...= and abort. Recoverable failures are =GError=s.

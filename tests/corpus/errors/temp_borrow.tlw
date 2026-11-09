@@ -1,0 +1,6 @@
+/* a borrowing var cannot hold a temporary */
+fn main() {
+	var s = "a";
+	s = "${s}b";
+	print(s);
+}

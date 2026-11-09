@@ -1,0 +1,9 @@
+#!/usr/bin/env -S tallow run
+/* {{name}} - {{description}} (needs tallow 0.8.0+ for `tallow run` and $(...)) */
+
+fn main(args: [str]) -> int ! GError {
+	let root = match args.len() > 1 { true => args[1], false => "." };
+	let head = $(git -C ${root} rev-parse --short HEAD)?;
+	print("${root} at ${head}");
+	return 0;
+}

@@ -1,0 +1,186 @@
+#+title: A guided tour
+#+description: Thirty minutes over the core of Tallow, each construct beside the C it becomes
+#+authors: Zach Podbielniak
+#+categories: tallow docs getting-started tour
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+Every example on this page is compiled by the test suite (=tests/support/org-snippets.sh=), so it works with the compiler you have.
+
+* Bindings and types
+:PROPERTIES:
+:CUSTOM_ID: bindings
+:END:
+=let= is immutable, =var= is mutable. Integer types are fixed width (=i8= .. =i64=, =u8= .. =u64=); =int= exists only for C interop. A literal takes the type its context needs, else =i64=.
+
+#+begin_src tallow :tangle check
+fn main() {
+	let limit = 10;          /* i64 */
+	var total: u32 = 0;      /* explicit type */
+	for i in 0..limit {
+		total += 1;
+	}
+	let ratio = 2.5;         /* f64 */
+	let ok = total > 5;      /* bool */
+	print("${total} ${ratio} ${ok}");
+}
+#+end_src
+
+Lowers to =gint64 limit;=, =guint32 total;= ... — declarations hoisted to the top of the block, assignments in place.
+
+* Functions and signatures
+:PROPERTIES:
+:CUSTOM_ID: functions
+:END:
+Write C-style =fn= definitions, or a Haskell-style signature followed by a definition. The signature is the public API: it becomes the C prototype and the gtk-doc comment.
+
+#+begin_src tallow :tangle check
+fn add(a: i64, b: i64) -> i64 {
+	return a + b;
+}
+
+scale :: f64 -> f64 -> f64
+scale(k, x) = k * x
+
+fn main() {
+	print("${add(2, 3)} ${scale(2.0, 4.0)}");
+}
+#+end_src
+
+Calls stay =f(x, y)=; there is no juxtaposition and no implicit currying.
+
+* Structs
+:PROPERTIES:
+:CUSTOM_ID: structs
+:END:
+A struct is a heap value with a generated constructor and destructor. Pointer fields own their values unless marked =borrow=.
+
+#+begin_src tallow :tangle check
+struct Point {
+	x: f64,
+	y: f64,
+	label: own str,
+}
+
+fn main() {
+	let p = Point { x = 1.0, y = 2.0, label = "origin-ish" };
+	print("${p.label}: ${p.x}, ${p.y}");
+}
+#+end_src
+
+=Point { ... }= is =point_new(1.0, 2.0, g_strdup("origin-ish"))=; =p= is declared =g_autoptr(Point)= so =point_free= runs when it leaves scope.
+
+* Sum types and match
+:PROPERTIES:
+:CUSTOM_ID: sums
+:END:
+A sum type is a tagged struct; =match= checks exhaustiveness. Payload-free sums are plain C enums.
+
+#+begin_src tallow :tangle check
+type Shape =
+	| Circle { r: f64 }
+	| Rect   { w: f64, h: f64 };
+
+area :: borrow Shape -> f64
+area(s) = match s {
+	Circle { r }  => 3.14159 * r * r,
+	Rect { w, h } => w * h,
+}
+
+fn main() {
+	let shapes = [Circle { r = 1.0 }, Rect { w = 2.0, h = 3.0 }];
+	for s in shapes {
+		print("${area(s):.2f}");
+	}
+}
+#+end_src
+
+Leave out an arm and the compiler says =error[E0501]: non-exhaustive match: missing Rect=.
+
+* Optionals
+:PROPERTIES:
+:CUSTOM_ID: optionals
+:END:
+=?T= may be =none=. For pointers it is a nullable pointer; for scalars a small struct (=TlwOptI64=). You must handle =none= before using the value: =??= supplies a default, =match= takes it apart, =.unwrap()= panics on =none=.
+
+#+begin_src tallow :tangle check
+fn main() {
+	let port = "8080".parse_i64() ?? 80;
+	match "x".parse_i64() {
+		some n => print("number ${n}"),
+		none   => print("not a number"),
+	}
+	print("${port}");
+}
+#+end_src
+
+* Errors
+:PROPERTIES:
+:CUSTOM_ID: errors
+:END:
+A =! GError= return type adds a =GError **error= parameter. =?= propagates, =fail(...)= raises, =match= with =ok= / =err= handles.
+
+#+begin_src tallow :tangle check
+fn parse_port(s: str) -> i64 ! GError {
+	let n = s.parse_i64() ?? 0;
+	if n < 1 || n > 65535 {
+		fail("bad port: ${s}");
+	}
+	return n;
+}
+
+fn main() {
+	match parse_port("99999") {
+		ok p  => print("port ${p}"),
+		err e => printerr(e.message),
+	}
+}
+#+end_src
+
+* Collections
+:PROPERTIES:
+:CUSTOM_ID: collections
+:END:
+=[T]= is a =GPtrArray= (or =GArray= for scalars); ={K: V}= is a =GHashTable=. Both are statically typed.
+
+#+begin_src tallow :tangle check
+fn main() {
+	var counts: {str: i64} = {};
+	for w in "a b a c a".split(" ") {
+		counts[w] = (counts[w] ?? 0) + 1;
+	}
+	for k in counts.keys() {
+		print("${k} ${counts[k] ?? 0}");
+	}
+}
+#+end_src
+
+* Strings
+:PROPERTIES:
+:CUSTOM_ID: strings
+:END:
+Interpolation =${x}= takes a format spec after a colon: =${n:>8}=, =${f:.2f}=, =${n:x}=. Slices =s[i..j]= are byte offsets. =Buf= builds strings.
+
+#+begin_src tallow :tangle check
+fn main() {
+	let s = "rendered down";
+	var b = buf_new();
+	b.push(s[0..8]);
+	b.push_byte('!');
+	print("${b.str():>12}|");
+}
+#+end_src
+
+* Modules
+:PROPERTIES:
+:CUSTOM_ID: modules
+:END:
+A file starting =module a.b;= lives at =a/b.tlw= on the search path (=-I=). =import a.b;= brings its names in unqualified (and as =b.name=); =import a.b as X;= only as =X.name=. Everything in =tallow.prelude= is always in scope.
+
+* Where next
+:PROPERTIES:
+:CUSTOM_ID: next
+:END:
+- [[file:../language/index.org][The language reference]] covers each construct in depth.
+- [[file:../reference/lowering.org][The lowering table]] lists the C every construct becomes.

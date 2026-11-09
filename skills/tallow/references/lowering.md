@@ -1,0 +1,33 @@
+# Lowering (what C each construct becomes)
+
+Authoritative table: `docs/reference/lowering.org`; every row is pinned by a golden in `tests/corpus/lowering/`. Ask the compiler with `tallow explain FILE -l LINE` (0.3+) or read `tallow render --no-line`.
+
+| Tallow | C |
+|--------|---|
+| `i64 u8 f64 bool int` | `gint64 guint8 gdouble gboolean gint` |
+| `own str` / `borrow str` | `g_autofree gchar *` / `const gchar *` |
+| `?i64` / `?Foo` | `TlwOptI64 {has,val}` / nullable `Foo *` |
+| `[str]` / `[i64]` / `{str: V}` | `GPtrArray *` (g_free) / `GArray *` / `GHashTable *` |
+| `struct P {..}` | `typedef struct _P P;` + `p_new(fields...)` + `p_free` + `G_DEFINE_AUTOPTR_CLEANUP_FUNC` |
+| `type T = A {..} \| B` | `TTag` enum + `struct _T { TTag tag; union {..} u; }` + `t_new_a(..)`, `t_new_b()`, `t_free` |
+| `type C = R \| G` | `typedef enum { C_R, C_G } C;` |
+| `let x = f()` (own) | `g_autoptr(T) x = NULL;` hoisted; `x = f();` |
+| `return x` (own local) | `return g_steal_pointer(&x);` |
+| `g(f())`, g borrows | `{ g_autofree .. tlw_t0 = NULL; g((tlw_t0 = f())); }` |
+| `"${a} ${n}"` | `g_strdup_printf("%s %" G_GINT64_FORMAT, a, (gint64)(n))` |
+| `x ?? d` | `(x != NULL ? x : d)` / `tlw_c0 = x; (tlw_c0.has ? tlw_c0.val : d)` |
+| `v = f()?` | `tlw_r0 = f(&tlw_err); if (tlw_err != NULL) { g_propagate_error(error, tlw_err); return NULL; }` |
+| `match f() { ok v => .., err e => .. }` | `if ((tlw_err == NULL)) {..} else { g_autoptr(GError) e = g_steal_pointer(&tlw_err); .. }` |
+| `fail("m")` | `g_set_error_literal(error, TLW_ERROR, TLW_ERROR_FAILED, "m"); return NULL;` |
+| `match s { A {x} => .., B => .. }` | `if (((s)->tag == T_A)) { x = (s)->u.a.x; .. } else { .. }` |
+| guard `A {x} if x > 0` | `((s)->tag == T_A && ((void)(x = ..), TRUE) && ((x > 0)))` |
+| `xs[i]` | `g_ptr_array_index(xs, tlw_index(i, xs->len))` |
+| `for x in xs` | `for (tlw_i0 = 0; tlw_i0 < xs->len; tlw_i0++) { x = ..; }` |
+| `for k, v in m` | `GHashTableIter` loop (hash order; use `m.keys()` for sorted) |
+| `for i in a..b` | `tlw_end0 = b; for (i = a; i < tlw_end0; i++)` |
+| `s[i..j]` | `tlw_str_slice(s, i, j)` |
+| `a == b` (str) | `tlw_str_eq(a, b)` |
+| `inline c (x) -> u32 {..}` | `static inline guint32 tlw_inline_c0(guint64 x)` + `#line` |
+| `fn main(args: [str]) -> int` | `gint tlw_user_main(GPtrArray *args)` + C `main` |
+
+Generated code: gnu89, decls hoisted, tabs, zero warnings under `-Wall -Wextra -Wshadow -Wcast-function-type -Wdeclaration-after-statement`. Names: module prefix (`module a.b` → `a_b_fn`, `AB` type prefix); reserved C names get `_` (`index` → `index_`); shadowed locals get `_2`.

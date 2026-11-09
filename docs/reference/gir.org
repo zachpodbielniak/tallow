@@ -1,0 +1,38 @@
+#+title: GIR
+#+description: How GIR repositories map to Tallow imports and what Tallow emits
+#+authors: Zach Podbielniak
+#+categories: tallow docs reference
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+#+begin_quote
+*Planned for 0.3.0.*
+#+end_quote
+
+* Reading GIR
+:PROPERTIES:
+:CUSTOM_ID: reading
+:END:
+=import Gtk from gir "Gtk-4.0";= parses =Gtk-4.0.gir= (and its =<include>=s) from =$XDG_DATA_DIRS/gir-1.0= and =/usr/share/gir-1.0= with GMarkup at compile time. Nothing is loaded at run time.
+
+| GIR | Tallow |
+|-----+--------|
+| =<class>=, =<interface>=, =<record>= | a nominal type =Gtk.Button=; methods, constructors (=Gtk.Button.new=), static functions |
+| =<enumeration>=, =<bitfield>= | an enum type; members as =.name= shorthand where the type is known |
+| =<function>= | =Gtk.init()= |
+| =<signal>= | =obj.clicked.connect(f)=, =obj.clicked.emit(...)= |
+| =<property>= | =obj.label= reads (=g_object_get=) when no getter exists |
+| =transfer-ownership= | =full= → =own=, =none= → =borrow=, =floating= → sunk by the receiver |
+| =nullable= / =allow-none= | =?T= |
+| =direction="out"= | multiple results (0.5.0 tuples) |
+| =throws="1"= | =! GError= |
+| =scope="call\vert{}async\vert{}notified"= | closure escape rules (0.5.0) |
+| =utf8=, =filename= | =str= |
+| =GLib.List=, =GLib.SList=, arrays | =[T]= views |
+
+* Writing GIR
+:PROPERTIES:
+:CUSTOM_ID: writing
+:END:
+=tallow render --gir Ns-1.0.gir= emits a GIR file for a library module from the same signatures that produce the header and gtk-doc comments; =g-ir-compiler= validates it in the test suite. Tuples as public results become =(out)= parameters so the API stays introspectable.

@@ -1,0 +1,13 @@
+/* a match must cover every variant */
+type Color = Red | Green | Blue;
+
+fn name(c: Color) -> str {
+	return match c {
+		Red => "red",
+		Green => "green",
+	};
+}
+
+fn main() {
+	print(name(Blue));
+}

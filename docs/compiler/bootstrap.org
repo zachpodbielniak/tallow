@@ -1,0 +1,39 @@
+#+title: Bootstrap
+#+description: Stages 0 to 3, the fixpoint check, and retiring tallow0
+#+authors: Zach Podbielniak
+#+categories: tallow docs compiler
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+* Stages
+:PROPERTIES:
+:CUSTOM_ID: stages
+:END:
+| Stage | Built by | From | Output |
+|-------+----------+------+--------|
+| 0 | gcc | =stage0/*.c= | =build/*/tallow0= |
+| 1 | tallow0 (later: =bootstrap/tallowc.c=) | =compiler/tallowc/*.tlw= | =build/*/stage1/tallow= |
+| 2 | stage 1 | =compiler/tallowc/*.tlw= | =build/*/stage2/tallow= (installed as =tallow=) |
+| 3 | stage 2 | =compiler/tallowc/*.tlw= | =build/*/stage3/tallowc.c= (C only) |
+
+* The fixpoint
+:PROPERTIES:
+:CUSTOM_ID: fixpoint
+:END:
+Stage 2 and stage 3 are the same compiler source compiled by compilers that both came from that source, so their C output must be byte-identical. =make bootstrap-check= compares =stage2/tallowc.c= with =stage3/tallowc.c=; =make tests= runs it too. A difference means nondeterminism (hash-order iteration, uninitialised memory, pointer-dependent naming) or a stage-1 miscompile, and blocks every release from 0.2.0.
+
+* The subset rule
+:PROPERTIES:
+:CUSTOM_ID: subset-rule
+:END:
+Until 0.11.0 stage 1 is built by tallow0, so =compiler/= may only use [[file:subset.org][subset]] constructs. New language features land in =compiler/= as /implementations/ first; =compiler/= starts /using/ them only after tallow0 is retired.
+
+* Retiring tallow0 (0.11.0)
+:PROPERTIES:
+:CUSTOM_ID: retire
+:END:
+1. =make regen-bootstrap= checks the fixpoint and copies stage 3's C to =bootstrap/tallowc.c=.
+2. The Makefile builds stage 1 from =bootstrap/tallowc.c= with plain =gcc= when it exists.
+3. =stage0/= is deleted (it lives on in git history and the =v0.10.x= tags); its unit tests go with it, and the corpus keeps running on =tallow=.
+4. Afterwards, a change to =compiler/= that the checked-in C cannot compile is landed in two steps: implement with the old feature set, regenerate =bootstrap/=, then use the new feature.

@@ -1,0 +1,147 @@
+---
+name: tallow
+description: >
+  Write, compile, run, test and debug Tallow (.tlw) programs, and build, test,
+  extend or release the Tallow compilers (tallow0, tallow/tallowc) and libtallow-rt:
+  syntax, ownership, lowering to C, GIR, diagnostics, bootstrap. Use for "tallow" or .tlw.
+---
+
+# Skill: Tallow
+
+Tallow — **Tallow Ain't Like Lame Obsolete Wrappers** — is a procedural language that renders down to readable gnu89 C on GLib/GObject. Programs are `.tlw` files; the compiler writes the C you would have written by hand (g_autoptr ownership, GError propagation, tagged unions, GLib containers) and `gcc` builds it against `libtallow-rt`. Two compilers exist while the language bootstraps: `tallow0` (C, the stage-0 subset) and `tallow`/`tallowc` (written in Tallow, the whole language). This skill is the one place to learn how to use, write, build, test and extend it.
+
+## When to Use
+
+- The user mentions Tallow, `.tlw` files, `tallow0`, `tallow`, `tallowc`, `libtallow-rt`, "render to C", or asks to write something "in tallow".
+- Writing or fixing a Tallow program, script, library module or test.
+- Explaining what C a construct becomes, or why the compiler rejected something (`error[E0xxx]`).
+- Building, testing, installing or releasing the tallow source tree; adding a language construct; working on the bootstrap.
+- Debugging generated C (warnings, leaks, crashes) or GIR imports.
+
+## Prerequisites
+
+- For writing and running programs: `tallow` (or `tallow0`) on `PATH`, or a source tree built with `make` (binaries in `build/release/`), plus `gcc` and `pkg-config tallow-rt-1.0`.
+- For building the tree: Fedora packages from `make list-packages` (core: `gcc make pkgconf-pkg-config glib2-devel ShellCheck`). Never install host packages without asking; report package names.
+- The repository's `AGENTS.md` and `docs/` (org-mode) are authoritative when present.
+
+## Instructions
+
+### 1. Find out what is available
+
+```bash
+command -v tallow tallow0 && tallow --version    # installed?
+make -C ~/source/projects/tallow show-config      # or a source tree
+```
+Which features work depends on the version (see the roadmap table in [references/language.md](references/language.md)). `tallow0` rejects post-subset features with **E0209**, naming the release that adds them; use `tallow` for those.
+
+### 2. Write Tallow — read the reference for the area
+
+| Task | Read |
+|------|------|
+| Syntax, types, bindings, functions, modules, strings, collections | [references/language.md](references/language.md) |
+| `own`/`borrow`, moves, `.dup()`, temporaries, E06xx | [references/ownership.md](references/ownership.md) |
+| `! GError`, `?`, `fail`, `ok`/`err` | [references/errors.md](references/errors.md) |
+| Sum types, `match`, patterns, exhaustiveness | [references/language.md](references/language.md#sum-types-and-match) |
+| What C a construct becomes | [references/lowering.md](references/lowering.md) |
+| GIR imports, GObject, `@gtype` (0.3/0.6) | [references/gir.md](references/gir.md) |
+| Lambdas, captures, pipelines (0.5) | [references/closures.md](references/closures.md) |
+| `async`/`await` (0.7), `$(...)`, globs, heredocs, scripts, `test` blocks (0.8) | [references/async-bash-scripts.md](references/async-bash-scripts.md) |
+| `inline c` / `lua` / `bash` | [references/inline.md](references/inline.md) |
+| What tallow0 accepts | [references/subset.md](references/subset.md) |
+
+Start new files from [templates/](templates/): `hello.tlw.template`, `module.tlw.template`, `script.tlw.template`, `gtk-app.tlw.template`, and `Makefile.template` for a project built from `.tlw` sources.
+
+Core rules that prevent most errors:
+- `let` is immutable, `var` mutable; every binding is initialised; no ternary — `match` is an expression.
+- Pointer params/results **borrow** unless written `own`; fields and container elements **own**. Copy borrowed strings with `.dup()`.
+- `?T` must be handled (`??`, `match some/none`, `.unwrap()`, `== none`) before use.
+- A `! GError` call needs `?` (inside a `! GError` function) or `match f() { ok v => .., err e => .. }`.
+- `match` must be exhaustive; arms are `pat => expr,` or `pat => { stmts; value }`.
+- Comments are `/* */` only; indentation is tabs.
+
+### 3. Compile, run and inspect
+
+```bash
+tallow check prog.tlw                        # or: tallow0 --check prog.tlw
+tallow render prog.tlw -o prog.c             # or: tallow0 prog.tlw -o prog.c
+tallow build prog.tlw -o prog && ./prog      # render + gcc
+gcc -std=gnu89 prog.c $(pkg-config --cflags --libs tallow-rt-1.0) -o prog   # by hand
+tallow explain prog.tlw -l 12                # (0.3) the C for the item at line 12
+tallow run script.tlw args...                # (0.8) cached build + run
+tallow test src/                             # (0.8) test blocks
+```
+Use `-I DIR` for module directories. Full options: [references/cli.md](references/cli.md).
+
+### 4. Fix diagnostics
+
+Diagnostics look like `file:line:col: error[E0501]: message` with a caret. Look the code up in [references/troubleshooting.md](references/troubleshooting.md) (common codes with fixes) or `docs/reference/diagnostics.org` (all codes). Fix the first error first; the parser suppresses cascades.
+
+### 5. Work on the tallow source tree
+
+Read [references/building.md](references/building.md) and the repo's `AGENTS.md` first. Work in a worktree under `trees/`.
+```bash
+make -j8 && make tests                 # must pass, zero warnings
+make DEBUG=1 SANITIZE=1 tests          # leaks / UB in tallow0, runtime and generated code
+make bootstrap-check                   # stage2 == stage3 C (from 0.2.0)
+TLW_UPDATE_GOLDEN=1 make tests         # regenerate goldens, then review the diff
+```
+- Adding or changing a construct: follow [references/compiler-hacking.md](references/compiler-hacking.md) (lowering row + golden + run/errors case + docs + this skill, one commit).
+- Bootstrap stages, the subset rule, the fixpoint, retiring tallow0: [references/bootstrap.md](references/bootstrap.md).
+- Tests (layers, corpus layout, goldens, robustness, fuzzing): [references/testing.md](references/testing.md).
+- Releasing (version bump in the merge commit, annotated tag, push): [references/releasing.md](references/releasing.md).
+
+### 6. Verify
+
+Run the program or the relevant `make` targets and report what ran. For generated-code problems compile the C with `-Wall -Wextra -Werror` and run under `-fsanitize=address,undefined`; see [references/troubleshooting.md](references/troubleshooting.md).
+
+## Output Format
+
+- Tallow sources: `.tlw` files using tabs and `/* */` comments, with explicit `own`/`borrow` on pointer-crossing signatures.
+- For compiler work: code + tests (`tests/corpus/...`, unit tests) + `docs/**/*.org` + `skills/tallow/references/*.md` in the same change, Conventional Commit messages.
+- A short report: what was written or changed, the commands run and their results, any Fedora packages needed.
+
+## Examples
+
+### Example: write and run a small program
+
+**Input:** "Write a tallow program that counts words from stdin."
+
+**Result:** `wc.tlw`:
+```tallow
+fn main() -> int ! GError {
+	let text = read_stdin()?;
+	var counts: {str: i64} = {};
+	for line in text.lines() {
+		for w in line.split(" ") {
+			if w.len() > 0 {
+				counts[w] = (counts[w] ?? 0) + 1;
+			}
+		}
+	}
+	for w in counts.keys() {
+		print("${counts[w] ?? 0:>6} ${w}");
+	}
+	return 0;
+}
+```
+Then `tallow build wc.tlw -o wc && printf 'a b a\n' | ./wc` prints `     2 a` and `     1 b`.
+
+### Example: explain a rejection
+
+**Input:** `error[E0601]: field 'name' needs an owned 'str' but this value is borrowed`
+
+**Result:** The parameter borrows the string and the struct field owns it; write `User { name = name.dup() }` or make the parameter `own str` so the caller moves it in.
+
+### Example: add a construct to the compiler
+
+**Input:** "Add a `str.count(sub)` method."
+
+**Result:** add `extern fn str_count(s: str, sub: str) -> i64 = "tlw_str_count";` to `std/tallow/prelude.tlw`, implement and document `tlw_str_count` in `runtime/tlw-str.{h,c}` with a runtime unit test, add a `tests/corpus/run/` case, update `docs/reference/stdlib.org`, `docs/reference/runtime.org` and `references/language.md`, then `make tests`.
+
+## Constraints
+
+- Never claim a feature works on a version that does not have it; check with `tallow --version` and the roadmap, and expect E0209 from tallow0 for post-subset features.
+- Do not silence warnings in generated or hand-written C; fix the lowering or the source.
+- Do not edit goldens by hand; regenerate with `TLW_UPDATE_GOLDEN=1` and review.
+- Do not install host packages, push, tag or bump versions unless the task is a release done per `AGENTS.md`.
+- Keep `compiler/` within the stage-0 subset until 0.11.0.

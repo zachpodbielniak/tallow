@@ -1,0 +1,10 @@
+/* every path of a non-unit function returns */
+fn sign(n: i64) -> i64 {
+	if n < 0 {
+		return -1;
+	}
+}
+
+fn main() {
+	print("${sign(3)}");
+}

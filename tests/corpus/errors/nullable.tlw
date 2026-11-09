@@ -1,0 +1,6 @@
+/* ?T must be handled before use */
+fn main() {
+	let n = "42".parse_i64();
+	let m: i64 = n;
+	print("${m}");
+}

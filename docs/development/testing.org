@@ -1,0 +1,61 @@
+#+title: Testing
+#+description: The test suites, the corpus, goldens, sanitizers and fuzzing
+#+authors: Zach Podbielniak
+#+categories: tallow docs development
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+* make tests
+:PROPERTIES:
+:CUSTOM_ID: make-tests
+:END:
+Hermetic (no network, no host changes), zero warnings, and required before any tag. It runs:
+
+| Layer | Where | What |
+|-------+-------+------|
+| Unit | =tests/stage0/= | lexer, parser, checker (+ every diagnostic code), emitter details |
+| Runtime | =tests/runtime/= | every libtallow-rt function, panics in subprocesses |
+| Corpus | =tests/test-corpus.c= | =run/=, =leaks/=, =errors/=, =lowering/= through every compiler built |
+| Robustness | =tests/test-robustness.c= | seeded mutants of every corpus file: no crash, no hang, never a silent rejection |
+| Fixpoint | =make bootstrap-check= (from 0.2.0) | stage 2 and stage 3 C identical |
+| Contract | =tests/support/check-lowering.sh= | every lowering-table row names an existing golden, every golden is named |
+| Diagnostics | =tests/support/check-diagnostics.sh= | code table ⇔ =diagnostics.org=; every emitted code tested |
+| Docs | =tests/support/org-snippets.sh= | every =:tangle check= / =:tangle run= example in =docs/= compiles |
+| Skill | =tests/support/check-skill.sh= | frontmatter, links, sizes, install round trip into a temp =HOME= |
+| Shell | =shellcheck tests/support/*.sh= | |
+
+* The corpus
+:PROPERTIES:
+:CUSTOM_ID: corpus
+:END:
+| Directory | Files | Checked |
+|-----------+-------+---------|
+| =run/= | =NAME.tlw=, =NAME.out=, optional =.exit=, =.args=, =.stdin=, =.stderr= | render, =gcc -Werror=, run, compare |
+| =leaks/= | as =run/= | plus LeakSanitizer under =SANITIZE=1= |
+| =errors/= | =NAME.tlw=, =NAME.err= (or =NAME.COMPILER.err=) | rejected with exactly that output |
+| =lowering/= | =NAME.tlw=, =NAME.COMPILER.c= golden, optional =.out= | rendered C equals the golden, compiles, runs |
+
+A first-line comment containing =@needs tallow= skips a case for tallow0; =@needs gtk= skips it unless =TLW_TEST_GTK=1=.
+
+* Goldens
+:PROPERTIES:
+:CUSTOM_ID: goldens
+:END:
+=TLW_UPDATE_GOLDEN=1 make tests= rewrites goldens (and missing =.out= files) instead of comparing. Review the diff before committing; a golden change is a lowering change.
+
+* Sanitizers, fuzzing, coverage
+:PROPERTIES:
+:CUSTOM_ID: long
+:END:
+- =make DEBUG=1 SANITIZE=1 tests= — ASan + UBSan on tallow0, the runtime and every generated corpus program (=G_DEBUG=gc-friendly=, suppressions in =tests/lsan.supp=).
+- =make fuzz= — AFL++ against tallow0, seeded from the corpus (=american-fuzzy-lop=).
+- =make coverage= — gcov/lcov line coverage of tallow0 and the runtime (target ≥ 85%, reported, not gated).
+- =make test-valgrind= — the suite under valgrind.
+- =TLW_ROBUST_ITERS=1000 build/release/tests/test-robustness= — a longer mutation run; =--seed= reproduces one.
+
+* Regressions
+:PROPERTIES:
+:CUSTOM_ID: regressions
+:END:
+Every bug fix lands with a test that fails before the fix: a corpus case when it is observable from Tallow, a unit test otherwise.

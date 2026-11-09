@@ -1,0 +1,46 @@
+#+title: Architecture
+#+description: The compilation pipeline, the two compilers and the runtime
+#+authors: Zach Podbielniak
+#+categories: tallow docs compiler
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+* Pipeline
+:PROPERTIES:
+:CUSTOM_ID: pipeline
+:END:
+#+begin_example
+.tlw ─ lex ─ parse ─ resolve + check (types, exhaustiveness, ownership) ─ emit ─┬─ .c / .h / .gir ─ gcc ─ binary
+                                                                                └─ (0.12) gcc -shared + dlopen in-process
+#+end_example
+
+The whole program is compiled at once: the root file, every module it imports (transitively, found on the search path) and the prelude become one C translation unit. Function prototypes are emitted first, so modules may call each other freely.
+
+* The two compilers
+:PROPERTIES:
+:CUSTOM_ID: compilers
+:END:
+| | tallow0 | tallow |
+|-+---------+--------|
+| Language | C (gnu89, GLib) | Tallow |
+| Lives in | =stage0/= | =compiler/tallowc/= |
+| Accepts | [[file:subset.org][the stage-0 subset]] | the whole language |
+| Job | build tallow, nothing else | everything |
+| Until | 0.11.0, then replaced by =bootstrap/tallowc.c= | — |
+
+Both follow one lowering contract ([[file:../reference/lowering.org][the lowering table]]) and one diagnostics table; the test corpus runs through both and compares the program output.
+
+* The runtime
+:PROPERTIES:
+:CUSTOM_ID: runtime
+:END:
+=libtallow-rt= (=runtime/=) is the only library generated code needs beyond GLib: optionals, string helpers with Tallow semantics, =Buf=, bounds checks, file helpers, the error domain. Async (libdex), command running and Lua glue join it in later releases. See [[file:../reference/runtime.org][the runtime reference]].
+
+* Design rules the code follows
+:PROPERTIES:
+:CUSTOM_ID: rules
+:END:
+- Nothing hidden: every allocation and refcount change in generated C corresponds to something visible in the source (a constructor, an interpolation, =.dup()=, an owned temporary).
+- Deterministic output: the same input gives byte-identical C (the fixpoint depends on it). Maps are never iterated to produce output; keys are sorted.
+- Diagnostics have stable codes and point at the right column, including inside interpolations.

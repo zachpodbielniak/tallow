@@ -1,0 +1,81 @@
+#+title: Sum types and match
+#+description: Variants, constructors, patterns, guards and exhaustiveness
+#+authors: Zach Podbielniak
+#+categories: tallow docs language
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+* Declaring
+:PROPERTIES:
+:CUSTOM_ID: declaring
+:END:
+#+begin_src tallow :tangle check
+type Entry =
+	| File { name: own str, size: u64 }
+	| Dir  { name: own str }
+	| Link { name: own str, target: own str };
+
+type Color = Red | Green | Blue;
+#+end_src
+
+- With payloads: a tagged struct (=EntryTag tag= + =union=), a constructor per variant (=entry_new_file(name, size)=), =entry_free= and an autoptr cleanup.
+- Without payloads: a C =enum= passed by value; ~==~ works on it and =as i64= gives the tag number.
+- Variant names are unqualified when unique; write =Entry.File= when two sums in scope share a variant name.
+
+* Constructing
+:PROPERTIES:
+:CUSTOM_ID: constructing
+:END:
+=File { name = n, size = 3 }=, =Dir { name }= (shorthand for ~name = name~), a bare =Red=. Every non-optional field must be given (E0409); optional fields default to =none=.
+
+* match
+:PROPERTIES:
+:CUSTOM_ID: match
+:END:
+=match= is an expression. Arms are =pattern => expr= or =pattern => { statements; value }= (a block's last expression without =;= is its value; a block that returns or fails needs no value).
+
+#+begin_src tallow :tangle check
+type Entry =
+	| File { name: own str, size: u64 }
+	| Dir  { name: own str };
+
+fn label(e: Entry) -> own str {
+	return match e {
+		File { name, size } if size > 1024 => "${name} (big)",
+		File { name, .. }                  => name.dup(),
+		Dir { name }                       => "${name}/",
+	};
+}
+#+end_src
+
+Patterns:
+| Pattern | Matches |
+|---------+---------|
+| =_= | anything |
+| =name= | anything, binding it (a borrow) |
+| =42=, =-1=, ='c'=, ="text"=, =true= | that literal |
+| =Variant=, =Variant { f, g = pat, .. }= | that variant; fields bind or match sub-patterns |
+| =Type.Variant { ... }= | qualified variant |
+| =some p=, =none= | an optional |
+| =ok p=, =err e= | the result of a call to a =! GError= function |
+
+Guards (=pattern if cond=) must be simple expressions (E0504).
+
+* Exhaustiveness
+:PROPERTIES:
+:CUSTOM_ID: exhaustive
+:END:
+Every value must be covered: all variants (an arm with a guard or a refutable sub-pattern does not count), both =true= and =false=, both =some= and =none=, both =ok= and =err=, or a final =_=. Missing cases are E0501 and the message lists them; arms after a catch-all are E0502.
+
+* is
+:PROPERTIES:
+:CUSTOM_ID: is
+:END:
+=e is Dir= is a =bool= tag test.
+
+* Lowering
+:PROPERTIES:
+:CUSTOM_ID: lowering
+:END:
+=match= lowers to an =if= / =else if= chain on the tag (so =break= and =continue= inside arms keep their loop meaning); the last total arm becomes =else=. Bindings are assigned at the top of their arm, or inside the condition when a guard needs them. See [[file:../reference/lowering.org#sums][the lowering table]].

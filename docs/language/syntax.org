@@ -1,0 +1,78 @@
+#+title: Syntax
+#+description: Lexical structure and grammar overview of Tallow
+#+authors: Zach Podbielniak
+#+categories: tallow docs language
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+* Lexical structure
+:PROPERTIES:
+:CUSTOM_ID: lexical
+:END:
+- Source files are UTF-8 with the extension =.tlw=. A leading =#!= line is ignored, so scripts can be executable.
+- Comments are =/* ... */= only (not nested). =//= is an error (E0101).
+- Identifiers: =[A-Za-z_][A-Za-z0-9_]*=. Types and variants start upper-case; functions and bindings lower-case. =_= alone is the wildcard.
+- Keywords: =module import as extern fn type struct let var return if else match while for in break continue true false none some own borrow move inline is pure async await iface impl=. The words =ok=, =err=, =free=, =prefix=, =where=, =test=, =weak= are contextual and stay usable as names.
+- Integers: =42=, =1_000=, =0xff=, =0b1010=, =0o17=. Floats: =3.5=, =1e9=, =2.5e-3=. Characters: ='a'=, ='\n'= (a =u8=).
+- Strings: ="..."= with escapes =\n \t \r \0 \\ \" \' \$ \{ \} \xHH= and =${expr}= / =${expr:spec}= interpolation. Heredocs ="""..."""= (0.8.0).
+
+* Items
+:PROPERTIES:
+:CUSTOM_ID: items
+:END:
+A module is an optional =module a.b;= line, imports, then items: functions (=fn= or =::= signature + definition), =struct=, =type= (sum), =extern fn=, =extern type=, =extern include=, and top-level =let= constants.
+
+#+begin_src tallow :tangle check
+module demo.syntax;
+
+extern include "math.h";
+
+let VERSION = "1";
+
+struct Pair {
+	a: i64,
+	b: i64,
+}
+
+type Op = Add | Sub;
+
+apply :: Op -> borrow Pair -> i64
+apply(op, p) = match op {
+	Add => p.a + p.b,
+	Sub => p.a - p.b,
+}
+#+end_src
+
+* Statements
+:PROPERTIES:
+:CUSTOM_ID: statements
+:END:
+=let= / =var= bindings (always initialized), assignment (=x = e=, =x += e=, =a.f = e=, =xs[i] = e=), expression statements, =if= / =else if= / =else=, =while=, =for x in xs=, =for i, x in xs=, =for k, v in m=, =for i in a..b=, =break=, =continue=, =return=, and nested ={ }= blocks. Conditions take no parentheses; bodies always take braces.
+
+* Expressions and precedence
+:PROPERTIES:
+:CUSTOM_ID: precedence
+:END:
+From loosest to tightest:
+
+| Level | Operators |
+|-------+-----------|
+| 1 | =??= (right-associative) |
+| 2 | =\vert\vert= |
+| 3 | =&&= |
+| 4 | ~== != < <= > >=~ (non-associative) |
+| 5 | =\vert= |
+| 6 | =^= |
+| 7 | =&= |
+| 8 | =<< >>= |
+| 9 | =+ -= |
+| 10 | =* / %= |
+| 11 | prefix =- ! ~=, =some e=, then =e as T=, =e is Variant= |
+| 12 | postfix =f(x)=, =e.name=, =e.m(x)=, =e[i]=, =e[i..j]=, =e?= |
+
+There is no ternary operator; use =match= (it is an expression).
+
+In =if=, =while=, =for= and =match= heads a struct literal must be parenthesised, as in Rust, so ={= always opens the body.
+
+The full EBNF is [[file:../reference/grammar.org][the grammar]].

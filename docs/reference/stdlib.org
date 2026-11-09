@@ -1,0 +1,50 @@
+#+title: Standard library
+#+description: The prelude and the std/tallow modules
+#+authors: Zach Podbielniak
+#+categories: tallow docs reference
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+* tallow.prelude
+:PROPERTIES:
+:CUSTOM_ID: prelude
+:END:
+Imported into every module. All functions are =extern= bindings to [[file:runtime.org][libtallow-rt]].
+
+| Function | Type |
+|----------+------|
+| =print(s)=, =printerr(s)= | line to stdout / stderr |
+| =write(s)=, =write_err(s)= | no newline |
+| =read_file(path)= | =-> own str ! GError= |
+| =write_file(path, contents)= | =! GError= (atomic rename) |
+| =read_stdin()= | =-> own str ! GError= |
+| =file_exists(p)=, =dir_exists(p)= | =-> bool= |
+| =mkdir_p(p)= | =! GError= |
+| =getenv(name)= | =-> ?str= |
+| =buf_new()= | =-> own Buf= |
+| =str_from_byte(b)=, =str_from_i64(n)= | =-> own str= |
+
+** str methods
+=len=, =starts_with=, =ends_with=, =contains=, =find=, =rfind=, =find_byte=, =rfind_byte= (=?i64=), =parse_i64=, =parse_f64= (=?=), =trim=, =upper=, =lower=, =replace=, =repeat=, =strip_prefix=, =strip_suffix=, =basename=, =dirname=, =path_join=, =c_escape=, =dedent= (=own str=), =split=, =lines= (=own [str]=), =cmp= (=int=), plus the builtin =dup=.
+
+** Buf methods
+=push(s)=, =push_byte(b)=, =push_i64(n)=, =push_indent(depth)=, =len()=, =str()= (borrow), =take()= (own, empties the buffer), =clear()=, =truncate(n)=.
+
+* Builtin methods
+:PROPERTIES:
+:CUSTOM_ID: builtins
+:END:
+- Arrays: =len=, =is_empty=, =push=, =pop=, =last=, =insert=, =remove=, =clear=, =sort= and =join= (=[str]=).
+- Maps: =len=, =has=, =remove=, =keys= (sorted).
+- Optionals: =unwrap=, =is_some=, =is_none=.
+
+* Modules under std/tallow
+:PROPERTIES:
+:CUSTOM_ID: modules
+:END:
+| Module | Contents | Since |
+|--------+----------+-------|
+| =tallow.list= (=L=) | =map=, =filter=, =each=, =find=, =fold=, =sort_by= | 0.5.0 |
+| =tallow.sh= | =Proc=, command running, pipelines | 0.8.0 |
+| =tallow.test= | test registration helpers | 0.8.0 |

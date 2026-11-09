@@ -1,0 +1,4 @@
+/* the smallest program: print a line */
+fn main() {
+	print("hello, world");
+}

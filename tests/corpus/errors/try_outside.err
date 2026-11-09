@@ -1,0 +1,4 @@
+try_outside.tlw:3:24: error[E0415]: `?` passes errors to the caller: the enclosing function must be declared `! GError`
+     3 | 	let s = read_file("x")?;
+       | 	                      ^
+tallow: 1 error

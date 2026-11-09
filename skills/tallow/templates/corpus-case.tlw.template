@@ -1,0 +1,10 @@
+/* {{what this case pins down}}
+ * (add @needs tallow to this comment if tallow0's subset cannot compile it)
+ *
+ * Place in tests/corpus/{run,leaks,errors,lowering}/NAME.tlw with NAME.out
+ * (run/leaks/lowering) or NAME.err (errors); generate goldens with
+ * TLW_UPDATE_GOLDEN=1 make tests and review the diff.
+ */
+fn main() {
+	print("expected output");
+}

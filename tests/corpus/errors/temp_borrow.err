@@ -1,0 +1,4 @@
+temp_borrow.tlw:4:6: error[E0603]: `s` borrows, so it cannot hold this temporary; declare it `var s: own str = ...`
+     4 | 	s = "${s}b";
+       | 	    ^
+tallow: 1 error

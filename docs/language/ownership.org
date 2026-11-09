@@ -1,0 +1,55 @@
+#+title: Ownership
+#+description: own, borrow, moves, copies, temporaries and GIR transfer
+#+authors: Zach Podbielniak
+#+categories: tallow docs language
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+* The model
+:PROPERTIES:
+:CUSTOM_ID: model
+:END:
+Every pointer slot either *owns* its value or *borrows* it.
+- =own T= — the holder frees it. Leaving scope frees it (=g_autofree= / =g_autoptr=); returning it or passing it to an =own= parameter /moves/ it (=g_steal_pointer=). Maps to GIR =(transfer full)=.
+- =borrow T= — a reference valid while its owner lives. Maps to GIR =(transfer none)=.
+
+Defaults when unwritten: parameters and results borrow; struct and variant fields own; container elements own; a =let= owns when its initializer is fresh.
+
+* Moves and copies
+:PROPERTIES:
+:CUSTOM_ID: moves
+:END:
+#+begin_src tallow :tangle check
+struct User {
+	name: own str,
+}
+
+fn make(name: str) -> own User {
+	/* `name` is borrowed: copying is explicit */
+	return User { name = name.dup() };
+}
+
+fn main() {
+	let u = make("zach");          /* u owns the User */
+	var names: [str] = [];
+	names.push(u.name.dup());      /* the array owns the copy */
+	print(names.join(","));
+}
+#+end_src
+
+- Copying a borrowed string is =.dup()= (=g_strdup=); a GObject copy will be =.ref()= (0.3.0). Implicit copies do not exist: passing a borrowed value where an owned one is required is E0601. A string /literal/ is the one exception: it is =g_strdup='d where ownership is needed.
+- Returning an owning local moves it; returning a borrow of a local or of a temporary is E0602.
+
+* Temporaries
+:PROPERTIES:
+:CUSTOM_ID: temporaries
+:END:
+A fresh owned value used where a borrow is enough (=print("${x}")=) is held in a temporary declared =g_autofree= / =g_autoptr= in a block wrapping just that statement, so it is freed when the statement ends — including inside loops. A borrowing slot that would outlive the statement cannot hold such a temporary (E0603).
+
+* What the checker does when
+:PROPERTIES:
+:CUSTOM_ID: phases
+:END:
+- *0.1.0 (tallow0):* ownership is part of each slot's type; the checker rejects moving a borrow into an owner, borrowing a temporary past its statement, and returning borrows of locals.
+- *0.4.0 (tallow):* flow-sensitive checking: use after move (E0604), moving out of a borrow (E0605), =move x= in expressions, and transfer annotations read from GIR (=full=, =none=, =floating=, =container=) for every imported library.

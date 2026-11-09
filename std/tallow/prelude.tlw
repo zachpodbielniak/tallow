@@ -1,0 +1,72 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallow.prelude - imported into every module implicitly.
+ *
+ * Everything here is an `extern` binding to libtallow-rt (tallow-rt.h),
+ * which every generated program includes. Method calls resolve through
+ * these names: `s.starts_with(p)` is `str_starts_with(s, p)`,
+ * `b.push(s)` is `buf_push(b, s)`.
+ */
+module tallow.prelude prefix "tlw_prelude";
+
+/* ---- output and process ---- */
+
+extern fn print(s: str) = "tlw_print";
+extern fn printerr(s: str) = "tlw_printerr";
+extern fn write(s: str) = "tlw_write";
+extern fn write_err(s: str) = "tlw_write_err";
+
+/* ---- files and environment ---- */
+
+extern fn read_file(path: str) -> own str ! GError = "tlw_file_read";
+extern fn write_file(path: str, contents: str) ! GError = "tlw_file_write";
+extern fn read_stdin() -> own str ! GError = "tlw_read_stdin";
+extern fn file_exists(path: str) -> bool = "tlw_file_exists";
+extern fn dir_exists(path: str) -> bool = "tlw_dir_exists";
+extern fn mkdir_p(path: str) ! GError = "tlw_mkdir_p";
+extern fn getenv(name: str) -> ?str = "tlw_getenv";
+
+/* ---- str methods ---- */
+
+extern fn str_len(s: str) -> i64 = "tlw_str_len";
+extern fn str_starts_with(s: str, prefix: str) -> bool = "tlw_str_starts_with";
+extern fn str_ends_with(s: str, suffix: str) -> bool = "tlw_str_ends_with";
+extern fn str_contains(s: str, needle: str) -> bool = "tlw_str_contains";
+extern fn str_find(s: str, needle: str) -> ?i64 = "tlw_str_find";
+extern fn str_rfind(s: str, needle: str) -> ?i64 = "tlw_str_rfind";
+extern fn str_find_byte(s: str, b: u8) -> ?i64 = "tlw_str_find_byte";
+extern fn str_rfind_byte(s: str, b: u8) -> ?i64 = "tlw_str_rfind_byte";
+extern fn str_parse_i64(s: str) -> ?i64 = "tlw_str_parse_i64";
+extern fn str_parse_f64(s: str) -> ?f64 = "tlw_str_parse_f64";
+extern fn str_trim(s: str) -> own str = "tlw_str_trim";
+extern fn str_upper(s: str) -> own str = "tlw_str_upper";
+extern fn str_lower(s: str) -> own str = "tlw_str_lower";
+extern fn str_replace(s: str, from: str, to: str) -> own str = "tlw_str_replace";
+extern fn str_repeat(s: str, n: i64) -> own str = "tlw_str_repeat";
+extern fn str_strip_prefix(s: str, prefix: str) -> own str = "tlw_str_strip_prefix";
+extern fn str_strip_suffix(s: str, suffix: str) -> own str = "tlw_str_strip_suffix";
+extern fn str_basename(s: str) -> own str = "tlw_str_basename";
+extern fn str_dirname(s: str) -> own str = "tlw_str_dirname";
+extern fn str_path_join(s: str, other: str) -> own str = "tlw_str_path_join";
+extern fn str_c_escape(s: str) -> own str = "tlw_str_c_escape";
+extern fn str_dedent(s: str) -> own str = "tlw_str_dedent";
+extern fn str_split(s: str, sep: str) -> own [str] = "tlw_str_split";
+extern fn str_lines(s: str) -> own [str] = "tlw_str_lines";
+extern fn str_cmp(a: str, b: str) -> int = "tlw_str_cmp";
+extern fn str_from_byte(b: u8) -> own str = "tlw_str_from_byte";
+extern fn str_from_i64(n: i64) -> own str = "tlw_str_from_i64";
+
+/* ---- Buf: a string builder (GString) ---- */
+
+extern type Buf = "GString" free "tlw_buf_free";
+
+extern fn buf_new() -> own Buf = "tlw_buf_new";
+extern fn buf_push(b: Buf, s: str) = "tlw_buf_push";
+extern fn buf_push_byte(b: Buf, byte: u8) = "tlw_buf_push_byte";
+extern fn buf_push_i64(b: Buf, n: i64) = "tlw_buf_push_i64";
+extern fn buf_push_indent(b: Buf, depth: i64) = "tlw_buf_push_indent";
+extern fn buf_len(b: Buf) -> i64 = "tlw_buf_len";
+extern fn buf_str(b: Buf) -> str = "tlw_buf_str";
+extern fn buf_take(b: Buf) -> own str = "tlw_buf_take";
+extern fn buf_clear(b: Buf) = "tlw_buf_clear";
+extern fn buf_truncate(b: Buf, len: i64) = "tlw_buf_truncate";

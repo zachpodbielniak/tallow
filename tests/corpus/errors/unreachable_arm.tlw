@@ -1,0 +1,11 @@
+/* arms after a catch-all never run */
+fn f(n: i64) -> str {
+	return match n {
+		_ => "any",
+		1 => "one",
+	};
+}
+
+fn main() {
+	print(f(1));
+}

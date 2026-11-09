@@ -1,0 +1,30 @@
+/* `! GError`, `?` propagation, `fail`, and ok/err matching */
+fn parse_port(s: str) -> i64 ! GError {
+	let n = s.parse_i64() ?? -1;
+	if n < 1 || n > 65535 {
+		fail("bad port: ${s}");
+	}
+	return n;
+}
+
+fn parse_pair(a: str, b: str) -> own str ! GError {
+	let x = parse_port(a)?;
+	let y = parse_port(b)?;
+	return "${x}-${y}";
+}
+
+fn main() -> int {
+	match parse_pair("80", "443") {
+		ok v => print("ok: ${v}"),
+		err e => print("err: ${e.message}"),
+	}
+	match parse_pair("80", "99999") {
+		ok v => print("ok: ${v}"),
+		err e => print("err: ${e.message}"),
+	}
+	match parse_port("x") {
+		ok _ => print("unexpected"),
+		err _ => print("x is not a port"),
+	}
+	return 0;
+}

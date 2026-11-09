@@ -1,0 +1,35 @@
+#+title: Testing
+#+description: test blocks and tallow test
+#+authors: Zach Podbielniak
+#+categories: tallow docs language
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+#+begin_quote
+*Planned for 0.8.0.* This page describes the design; examples become runnable with that release.
+#+end_quote
+
+* test blocks
+:PROPERTIES:
+:CUSTOM_ID: blocks
+:END:
+#+begin_src tallow
+test "split keeps empty fields" {
+	let parts = "a,,b".split(",");
+	assert(parts.len() == 3);
+	assert(parts[1] == "");
+}
+#+end_src
+
+=test "name" { ... }= blocks may appear at the top level of any module. They are compiled only by =tallow test=, which renders each module's tests as GTest cases (=g_test_add_func("/module/name", ...)=), builds one runner and runs it. =assert= failures report the source location; a test body may use =?= (a failing call fails the test).
+
+* tallow test
+:PROPERTIES:
+:CUSTOM_ID: command
+:END:
+#+begin_src sh
+tallow test src/                 # every .tlw under src/
+tallow test lib.tlw -p /lib/split
+tallow test --tap lib.tlw        # TAP output for CI
+#+end_src

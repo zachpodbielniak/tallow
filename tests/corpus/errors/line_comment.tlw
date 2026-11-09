@@ -1,0 +1,5 @@
+/* only block comments are Tallow */
+fn main() {
+	// nope
+	print("x");
+}

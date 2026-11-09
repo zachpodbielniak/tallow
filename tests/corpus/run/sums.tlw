@@ -1,0 +1,34 @@
+/* sum types, constructors, match with bindings, exhaustiveness */
+type Entry =
+	| File { name: own str, size: u64 }
+	| Dir  { name: own str }
+	| Link { name: own str, target: own str };
+
+fn describe(e: Entry) -> own str {
+	return match e {
+		File { name, size } => "${name} (${size} bytes)",
+		Dir { name }        => "${name}/",
+		Link { name, target } => "${name} -> ${target}",
+	};
+}
+
+fn is_dir(e: Entry) -> bool {
+	return e is Dir;
+}
+
+fn main() {
+	var entries: [Entry] = [];
+	entries.push(File { name = "a.txt", size = 12 });
+	entries.push(Dir { name = "src" });
+	entries.push(Link { name = "b", target = "a.txt" });
+	for e in entries {
+		print(describe(e));
+	}
+	var dirs = 0;
+	for e in entries {
+		if is_dir(e) {
+			dirs += 1;
+		}
+	}
+	print("dirs: ${dirs}");
+}

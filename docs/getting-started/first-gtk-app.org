@@ -1,0 +1,57 @@
+#+title: Your first GTK app
+#+description: A counter window: GIR imports, closures with captures, signals
+#+authors: Zach Podbielniak
+#+categories: tallow docs getting-started gtk
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+#+begin_quote
+*Planned for 0.5.0 / 0.6.0*: needs GIR imports (0.3.0), ownership (0.4.0) and closures (0.5.0).
+#+end_quote
+
+* The program
+:PROPERTIES:
+:CUSTOM_ID: program
+:END:
+#+begin_src tallow
+import Gtk from gir "Gtk-4.0";
+
+fn on_activate(app: borrow Gtk.Application) {
+	let window = Gtk.ApplicationWindow.new(app);
+	let box    = Gtk.Box.new(.vertical, 6);
+	let label  = Gtk.Label.new("clicked 0 times");
+	let button = Gtk.Button.new_with_label("Click me");
+	let greeting = "clicked";
+
+	/* weak GObject ref, copied string, closure-owned mutable state */
+	button.clicked.connect(\[weak label, greeting, var count = 0](btn) {
+		count += 1;
+		match label.upgrade() {
+			some l => l.set_text("${greeting} ${count} times"),
+			none   => {},
+		};
+	});
+
+	box.append(label);
+	box.append(button);
+	window.set_child(box);
+	window.present();
+}
+
+fn main(args: [str]) -> int {
+	let app = Gtk.Application.new("org.example.Counter", .default_flags);
+	app.activate.connect(on_activate);
+	return app.run(args);
+}
+#+end_src
+
+* What it becomes
+:PROPERTIES:
+:CUSTOM_ID: lowering
+:END:
+- The lambda becomes a static function plus a generated =TlwLambda0Env= struct holding a =GWeakRef=, a =g_strdup='d string and the counter, connected with =g_signal_connect_data= and a destroy notify with the exact =GClosureNotify= signature.
+- =label.upgrade()= is =g_weak_ref_get=, typed =?Gtk.Label=, so the dead case must be handled.
+- Floating widgets (GIR =transfer floating=) are sunk by their parents; no unref is generated.
+
+The full generated C is in [[file:../language/closures.org][closures]].

@@ -1,0 +1,19 @@
+#+title: Reference
+#+description: Index of the Tallow reference pages
+#+authors: Zach Podbielniak
+#+categories: tallow docs reference
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+* Pages
+:PROPERTIES:
+:CUSTOM_ID: pages
+:END:
+- [[file:grammar.org][Grammar]] — the EBNF.
+- [[file:lowering.org][The lowering table]] — every construct and its C; the contract.
+- [[file:cli.org][Command line]] — =tallow0= and every =tallow= subcommand.
+- [[file:diagnostics.org][Diagnostics]] — every error code with its fix.
+- [[file:stdlib.org][Standard library]] — the prelude and =std/tallow= modules.
+- [[file:runtime.org][Runtime]] — the =libtallow-rt= C API generated code calls.
+- [[file:gir.org][GIR]] — how imported and emitted GIR map to Tallow (0.3.0).

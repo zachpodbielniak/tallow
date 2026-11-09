@@ -1,0 +1,60 @@
+#+title: Types
+#+description: Scalars, strings, optionals, containers, structs, sums and extern types
+#+authors: Zach Podbielniak
+#+categories: tallow docs language
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+* Scalars
+:PROPERTIES:
+:CUSTOM_ID: scalars
+:END:
+| Tallow | C | Notes |
+|--------+---+-------|
+| =i8 i16 i32 i64= | =gint8= .. =gint64= | fixed width |
+| =u8 u16 u32 u64= | =guint8= .. =guint64= | ='c'= literals are =u8= |
+| =int= | =gint= | C interop only (=main=, APIs that say =gint=) |
+| =f32 f64= | =gfloat gdouble= | |
+| =bool= | =gboolean= | =true= / =false= |
+
+Arithmetic needs both operands of one type; convert with =as= (=n as i64=, =c as i64=, =color as i64=). An untyped literal takes the other operand's or the slot's type.
+
+* Pointer types and ownership
+:PROPERTIES:
+:CUSTOM_ID: pointers
+:END:
+=str=, =[T]=, ={K: V}=, structs, sums with payloads, extern types and =GError= are pointers. A pointer slot either *owns* its value (frees it) or *borrows* it. Write =own T= / =borrow T=; the defaults are: parameters and returns borrow, struct and variant fields own, container elements own. See [[file:ownership.org][ownership]].
+
+* Optionals
+:PROPERTIES:
+:CUSTOM_ID: optionals
+:END:
+=?T= adds =none=. Pointer optionals are nullable pointers; scalar optionals are =TlwOptI64= style structs (={ has, val }=). A =?T= cannot be used as a =T= until handled: =??=, =match= (=some x= / =none=), =.unwrap()=, =.is_some()=, =x == none=.
+
+* Containers
+:PROPERTIES:
+:CUSTOM_ID: containers
+:END:
+- =[T]= — =GPtrArray *= for pointer elements (with the element free function when owning), =GArray *= for scalars. =[borrow str]= holds borrowed strings.
+- ={K: V}= — =GHashTable *=. Keys are =str= (copied in) or =i64= (boxed). Scalar values are boxed.
+
+See [[file:collections.org][collections]].
+
+* Structs, sums, enums
+:PROPERTIES:
+:CUSTOM_ID: nominal
+:END:
+=struct= declares a heap record with a generated constructor and destructor; =type= declares a sum; a sum whose variants carry no fields is a C =enum= passed by value. See [[file:sum-types-and-match.org][sum types]].
+
+* Extern types
+:PROPERTIES:
+:CUSTOM_ID: extern
+:END:
+=extern type Buf = "GString" free "tlw_buf_free";= names an opaque C pointer type and the function that releases it. Owning locals of extern types get a generated cleanup attribute.
+
+* Unit and never
+:PROPERTIES:
+:CUSTOM_ID: unit
+:END:
+A function without =->= returns unit (=void=). =panic=, =exit= and =fail= have type /never/: they do not return, so a branch ending in them counts as returning.

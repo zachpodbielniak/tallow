@@ -1,0 +1,44 @@
+#+title: Bindings
+#+description: let, var, shadowing and constants
+#+authors: Zach Podbielniak
+#+categories: tallow docs language
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+* let and var
+:PROPERTIES:
+:CUSTOM_ID: let-var
+:END:
+=let= binds immutably, =var= mutably. Every binding has an initializer. An annotation fixes the type and may state ownership.
+
+#+begin_src tallow :tangle check
+fn main() {
+	let a = 1;
+	var b: i64 = a;
+	b += 2;
+	var name: own str = "x";
+	name = "${name}y";
+	print("${b} ${name}");
+}
+#+end_src
+
+Assigning to a =let= binding is E0407.
+
+* Ownership of a binding
+:PROPERTIES:
+:CUSTOM_ID: binding-ownership
+:END:
+Without =own= / =borrow=, a pointer binding owns its value when the initializer is a fresh owned value (a call returning =own=, an interpolated string, a constructor, an array or map literal, or another owning binding being moved), and borrows otherwise (a literal, a parameter, a field, an element). A borrowing =var= cannot later be given a temporary (E0603); declare it =own=.
+
+* Shadowing
+:PROPERTIES:
+:CUSTOM_ID: shadowing
+:END:
+A new =let= of the same name shadows the old one from that point on; the generated C gives each its own name (=x=, =x_2=), so =-Wshadow= stays quiet.
+
+* Constants
+:PROPERTIES:
+:CUSTOM_ID: constants
+:END:
+Top-level =let NAME = literal;= declares a constant: a number, bool, character or plain string. It lowers to a =const= global with the module prefix.

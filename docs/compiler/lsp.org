@@ -1,0 +1,29 @@
+#+title: tallow-lsp
+#+description: The language server
+#+authors: Zach Podbielniak
+#+categories: tallow docs compiler
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+#+begin_quote
+*Planned for 0.9.0.* Requires =json-glib-devel=.
+#+end_quote
+
+* Features
+:PROPERTIES:
+:CUSTOM_ID: features
+:END:
+- Diagnostics on open / change (the same codes and messages as the compiler).
+- Hover: the type of the expression or binding under the cursor, and for a function its C prototype.
+- Go to definition for items, locals, fields and variants (across modules).
+- Formatting through =tallow fmt=.
+- Document symbols.
+
+* Editors
+:PROPERTIES:
+:CUSTOM_ID: editors
+:END:
+=tallow lsp= speaks JSON-RPC over stdio. In Emacs / cmacs: =(add-to-list 'eglot-server-programs '(tallow-mode . ("tallow" "lsp")))=. Neovim: =vim.lsp.start({ name = "tallow", cmd = { "tallow", "lsp" } })=.
+
+The test suite drives scripted sessions (=tests/corpus/lsp/=) through the server.

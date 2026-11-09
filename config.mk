@@ -1,0 +1,191 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# config.mk - feature, dependency and flag selection for tallow.
+#
+# TALLOW: Tallow Ain't Like Lame Obsolete Wrappers.
+#
+# This file only decides *what* gets built and *how* it is compiled. The
+# reusable recipes live in rules.mk and the target/source orchestration in
+# the Makefile. Override anything on the command line:
+#   make DEBUG=1
+#   make DEBUG=1 SANITIZE=1 tests
+#   make PREFIX=/usr install
+
+PROJECT_NAME  := tallow
+VERSION_MAJOR := 0
+VERSION_MINOR := 0
+VERSION_MICRO := 1
+VERSION       := $(VERSION_MAJOR).$(VERSION_MINOR).$(VERSION_MICRO)
+API_VERSION   := 1.0
+RT_NAME       := tallow-rt-$(API_VERSION)
+
+GIT_SHA := $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
+
+# ---------------------------------------------------------------------------
+# Install layout
+# ---------------------------------------------------------------------------
+
+PREFIX        ?= /usr/local
+BINDIR        ?= $(PREFIX)/bin
+LIBDIR_SUFFIX := $(shell if [ -d /usr/lib64 ]; then echo lib64; else echo lib; fi)
+LIBDIR        ?= $(PREFIX)/$(LIBDIR_SUFFIX)
+INCLUDEDIR    ?= $(PREFIX)/include
+DATADIR       ?= $(PREFIX)/share
+PKGCONFIGDIR  ?= $(LIBDIR)/pkgconfig
+GIRDIR        ?= $(DATADIR)/gir-1.0
+TYPELIBDIR    ?= $(LIBDIR)/girepository-1.0
+STDDIR        ?= $(DATADIR)/tallow/std
+RTINCLUDEDIR  ?= $(INCLUDEDIR)/tallow-rt-$(API_VERSION)
+
+# ---------------------------------------------------------------------------
+# Build type
+# ---------------------------------------------------------------------------
+
+DEBUG    ?= 0
+SANITIZE ?= 0
+GIR      ?= 0
+V        ?= 0
+# inline lua flavour: puc (Lua 5.4) or jit (LuaJIT); auto picks puc when
+# its pkg-config module exists, else jit, else none (inline lua disabled)
+LUA      ?= auto
+
+ifeq ($(DEBUG),1)
+    BUILD_TYPE := debug
+else
+    BUILD_TYPE := release
+endif
+
+ifeq ($(V),1)
+    Q :=
+else
+    Q := @
+endif
+
+# Sanitized builds get their own tree: make does not notice a change of
+# compiler flags, so sharing one would silently mix plain and
+# instrumented objects.
+OUTDIR := build/$(BUILD_TYPE)$(if $(filter 1,$(SANITIZE)),-sanitize)
+OBJDIR := $(OUTDIR)/obj
+
+CC           := gcc
+AR           := ar
+PKG_CONFIG   ?= pkg-config
+GIR_SCANNER  ?= g-ir-scanner
+GIR_COMPILER ?= g-ir-compiler
+INSTALL      := install
+MKDIR_P      := mkdir -p
+
+# ---------------------------------------------------------------------------
+# System dependencies (pkg-config names)
+#
+# Fedora packages (always): gcc make pkgconf-pkg-config glib2-devel ShellCheck
+# Fedora packages (features): gobject-introspection-devel libdex-devel
+#   json-glib-devel lua-devel lua-lgi luajit-devel libffi-devel gtk4-devel
+# Fedora packages (opt-in tooling): lcov american-fuzzy-lop valgrind
+# `make list-packages` prints the full list.
+# ---------------------------------------------------------------------------
+
+DEPS_CORE := glib-2.0 gobject-2.0 gio-2.0 gmodule-2.0
+DEPS_DEX  := libdex-1
+DEPS_JSON := json-glib-1.0
+
+define check_dep
+$(if $(shell $(PKG_CONFIG) --exists $(1) && echo yes),,$(error Missing pkg-config module '$(1)'; run `make list-packages` for the Fedora package))
+endef
+
+SKIP_DEP_CHECK_GOALS := clean distclean install-skills uninstall-skills help \
+                        list-packages show-config
+ifneq ($(filter-out $(SKIP_DEP_CHECK_GOALS),$(or $(MAKECMDGOALS),all)),)
+    $(foreach dep,$(DEPS_CORE),$(call check_dep,$(dep)))
+endif
+
+HAVE_DEX  := $(shell $(PKG_CONFIG) --exists $(DEPS_DEX) && echo 1 || echo 0)
+HAVE_JSON := $(shell $(PKG_CONFIG) --exists $(DEPS_JSON) && echo 1 || echo 0)
+HAVE_GIR  := $(shell $(PKG_CONFIG) --exists gobject-introspection-1.0 && echo 1 || echo 0)
+
+ifeq ($(LUA),auto)
+    LUA_FLAVOUR := $(shell if $(PKG_CONFIG) --exists lua5.4 || $(PKG_CONFIG) --exists lua; then echo puc; elif $(PKG_CONFIG) --exists luajit; then echo jit; else echo none; fi)
+else
+    LUA_FLAVOUR := $(LUA)
+endif
+ifeq ($(LUA_FLAVOUR),puc)
+    LUA_PKG := $(shell if $(PKG_CONFIG) --exists lua5.4; then echo lua5.4; else echo lua; fi)
+else ifeq ($(LUA_FLAVOUR),jit)
+    LUA_PKG := luajit
+else
+    LUA_PKG :=
+endif
+
+CFLAGS_DEPS  := $(shell $(PKG_CONFIG) --cflags $(DEPS_CORE) 2>/dev/null)
+LDFLAGS_DEPS := $(shell $(PKG_CONFIG) --libs $(DEPS_CORE) 2>/dev/null) -lm
+
+ifeq ($(HAVE_DEX),1)
+    CFLAGS_DEPS  += $(shell $(PKG_CONFIG) --cflags $(DEPS_DEX)) -DTLW_HAVE_DEX=1
+    LDFLAGS_DEPS += $(shell $(PKG_CONFIG) --libs $(DEPS_DEX))
+endif
+ifneq ($(LUA_PKG),)
+    CFLAGS_LUA  := $(shell $(PKG_CONFIG) --cflags $(LUA_PKG)) -DTLW_HAVE_LUA=1 -DTLW_LUA_FLAVOUR=\"$(LUA_FLAVOUR)\"
+    LDFLAGS_LUA := $(shell $(PKG_CONFIG) --libs $(LUA_PKG))
+    CFLAGS_DEPS  += $(CFLAGS_LUA)
+    LDFLAGS_DEPS += $(LDFLAGS_LUA)
+endif
+
+# ---------------------------------------------------------------------------
+# Compiler flags
+# ---------------------------------------------------------------------------
+
+WARNINGS := -Wall -Wextra -Wshadow -Wformat=2 -Wpointer-arith \
+            -Wmissing-prototypes -Wstrict-prototypes -Wdeclaration-after-statement \
+            -Wundef -Wwrite-strings -Wcast-function-type -Wunused-parameter
+
+# The flags every piece of *generated* C must compile cleanly under; the
+# test suite adds -Werror so a warning in generated code fails the run.
+GEN_WARNINGS := -std=gnu89 -Wall -Wextra -Wcast-function-type -Wunused-parameter \
+                -Wshadow -Wformat=2 -Wdeclaration-after-statement
+
+CFLAGS_BASE := -std=gnu89 $(WARNINGS) -fPIC -MMD -MP \
+               -DTLW_VERSION_STRING=\"$(VERSION)\" \
+               -DTLW_GIT_SHA=\"$(GIT_SHA)\" \
+               -DTLW_STD_DIR=\"$(STDDIR)\" \
+               -DTLW_DEV_STD_DIR=\"$(CURDIR)/std\" \
+               -DTLW_DEV_RT_DIR=\"$(CURDIR)/runtime\" \
+               -DTLW_DEV_OUT_DIR=\"$(CURDIR)/$(OUTDIR)\" \
+               -DTLW_RT_INCLUDE_DIR=\"$(RTINCLUDEDIR)\" \
+               -DTLW_LIB_DIR=\"$(LIBDIR)\"
+
+ifeq ($(DEBUG),1)
+    CFLAGS_BUILD := -g -O0
+else
+    CFLAGS_BUILD := -O2 -g
+endif
+
+ifeq ($(SANITIZE),1)
+    CFLAGS_BUILD += -fsanitize=address,undefined -fno-omit-frame-pointer
+    LDFLAGS_SAN  := -fsanitize=address,undefined
+endif
+
+CFLAGS_INC := -Iruntime -Istage0 -I$(OUTDIR)/include
+
+CFLAGS  := $(CFLAGS_BASE) $(CFLAGS_BUILD) $(CFLAGS_INC) $(CFLAGS_DEPS)
+LDFLAGS := $(LDFLAGS_SAN)
+
+# ---------------------------------------------------------------------------
+# Agent skill install locations (mirrors agent-skills/scripts/install.sh)
+# ---------------------------------------------------------------------------
+
+AGENTS_HOME ?= $(HOME)/.agents
+CLAUDE_DIR  ?= $(HOME)/.claude
+GROK_DIR    ?= $(HOME)/.grok
+SKILLS_LINK ?= 0
+
+# ---------------------------------------------------------------------------
+# Fedora packages, by feature (printed by `make list-packages`)
+# ---------------------------------------------------------------------------
+
+PKGS_CORE    := gcc make pkgconf-pkg-config glib2-devel ShellCheck
+PKGS_GIR     := gobject-introspection-devel
+PKGS_ASYNC   := libdex-devel
+PKGS_LSP     := json-glib-devel
+PKGS_LUA     := lua-devel lua-lgi luajit-devel
+PKGS_EXTRA   := libffi-devel gtk4-devel
+PKGS_TOOLING := lcov american-fuzzy-lop valgrind

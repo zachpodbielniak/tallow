@@ -1,0 +1,5 @@
+/* lambdas are stage 2: tallow0 rejects them with E0209 */
+fn main() {
+	let f = \x -> x;
+	print("x");
+}

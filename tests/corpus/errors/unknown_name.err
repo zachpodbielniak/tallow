@@ -1,0 +1,4 @@
+unknown_name.tlw:3:8: error[E0301]: unknown name `greeting`
+     3 | 	print(greeting);
+       | 	      ^
+tallow: 1 error

@@ -1,0 +1,5 @@
+/* ? needs an enclosing ! GError function */
+fn main() {
+	let s = read_file("x")?;
+	print(s);
+}

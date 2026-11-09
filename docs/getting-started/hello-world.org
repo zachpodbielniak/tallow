@@ -1,0 +1,78 @@
+#+title: Hello, world
+#+description: Write a Tallow program, render it to C, read the C, build and run it
+#+authors: Zach Podbielniak
+#+categories: tallow docs getting-started
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+* Write it
+:PROPERTIES:
+:CUSTOM_ID: write
+:END:
+Save as =hello.tlw=:
+
+#+begin_src tallow :tangle run
+fn main(args: [str]) -> int {
+	let who = args.len() > 1;
+	let name = match who {
+		true => args[1],
+		false => "world",
+	};
+	print("hello, ${name}");
+	return 0;
+}
+#+end_src
+
+* Render it
+:PROPERTIES:
+:CUSTOM_ID: render
+:END:
+#+begin_src sh
+tallow0 hello.tlw -o hello.c          # stage-0 compiler
+tallow render hello.tlw -o hello.c    # self-hosted compiler (same output contract)
+#+end_src
+
+* Read the C
+:PROPERTIES:
+:CUSTOM_ID: read
+:END:
+The output is ordinary gnu89 GLib code. The interesting part:
+
+#+begin_src c
+gint
+tlw_user_main(
+	GPtrArray *args
+){
+	gboolean who = 0;
+	const gchar *name = NULL;
+	{
+		const gchar *tlw_m0 = NULL;
+		if ((who)) {
+			tlw_m0 = ((gchar *)g_ptr_array_index(args, tlw_index(1, args->len)));
+		}
+		else {
+			tlw_m0 = "world";
+		}
+		name = tlw_m0;
+	}
+	...
+	tlw_print((tlw_t1 = g_strdup_printf("hello, %s", name)));
+#+end_src
+
+- =match= became an =if= / =else= chain storing into a temporary.
+- The interpolated string became =g_strdup_printf=; it is an owned temporary, so it lives in a =g_autofree= variable scoped to that one statement.
+- =args[1]= is bounds-checked by =tlw_index=.
+- Your =main= became =tlw_user_main=; a generated C =main= builds =args= from =argv=.
+
+* Build and run
+:PROPERTIES:
+:CUSTOM_ID: build
+:END:
+#+begin_src sh
+gcc -std=gnu89 hello.c $(pkg-config --cflags --libs tallow-rt-1.0) -o hello
+./hello            # hello, world
+./hello tallow     # hello, tallow
+#+end_src
+
+From 0.8.0 =tallow run hello.tlw= does render + build + run in one step with a cache.

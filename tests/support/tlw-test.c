@@ -1,0 +1,237 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tlw-test.c - shared helpers for the tallow test suite.
+ */
+
+#include "tlw-test.h"
+
+#include <string.h>
+#include <gio/gio.h>
+
+void
+tlw_run_clear(
+	TlwRun *r
+){
+	g_clear_pointer(&r->out, g_free);
+	g_clear_pointer(&r->err, g_free);
+}
+
+/*
+ * tlw_test_run:
+ * Spawn @argv under coreutils `timeout` (a hung compiler is a failed
+ * test, not a hung suite), feed stdin and drain stdout/stderr through a
+ * GSubprocess so large outputs cannot deadlock.
+ */
+void
+tlw_test_run(
+	const gchar * const *argv,
+	const gchar         *cwd,
+	const gchar         *stdin_text,
+	guint                timeout_s,
+	TlwRun              *r
+){
+	g_autoptr(GSubprocessLauncher) launcher = NULL;
+	g_autoptr(GSubprocess) proc = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autoptr(GPtrArray) full = NULL;
+	g_autofree gchar *secs = NULL;
+	guint i;
+	gchar *out;
+	gchar *err;
+
+	memset(r, 0, sizeof(*r));
+	secs = g_strdup_printf("%u", timeout_s);
+	full = g_ptr_array_new();
+	g_ptr_array_add(full, (gpointer)"timeout");
+	g_ptr_array_add(full, (gpointer)"-k");
+	g_ptr_array_add(full, (gpointer)"5");
+	g_ptr_array_add(full, secs);
+	for (i = 0; argv[i] != NULL; i++)
+		g_ptr_array_add(full, (gpointer)argv[i]);
+	g_ptr_array_add(full, NULL);
+	launcher = g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_STDIN_PIPE |
+		G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_PIPE);
+	if (cwd != NULL)
+		g_subprocess_launcher_set_cwd(launcher, cwd);
+	proc = g_subprocess_launcher_spawnv(launcher, (const gchar * const *)full->pdata, &error);
+	if (proc == NULL) {
+		r->status = -1;
+		r->out = g_strdup("");
+		r->err = g_strdup(error->message);
+		return;
+	}
+	out = NULL;
+	err = NULL;
+	if (!g_subprocess_communicate_utf8(proc, stdin_text != NULL ? stdin_text : "", NULL,
+	                                   &out, &err, &error)) {
+		r->status = -1;
+		r->out = out != NULL ? out : g_strdup("");
+		r->err = g_strdup_printf("%s\n(communicate failed: %s)", err != NULL ? err : "", error->message);
+		g_free(err);
+		return;
+	}
+	r->out = out != NULL ? out : g_strdup("");
+	r->err = err != NULL ? err : g_strdup("");
+	if (g_subprocess_get_if_exited(proc))
+		r->status = g_subprocess_get_exit_status(proc);
+	else if (g_subprocess_get_if_signaled(proc))
+		r->status = 128 + g_subprocess_get_term_sig(proc);
+	else
+		r->status = -1;
+}
+
+gchar *
+tlw_test_tmpdir(
+	const gchar    *tag
+){
+	gchar *dir;
+	g_autofree gchar *base = NULL;
+
+	base = g_build_filename(TLW_TEST_OUTDIR, "tests", "tmp", NULL);
+	g_mkdir_with_parents(base, 0755);
+	dir = g_build_filename(base, tag, NULL);
+	g_mkdir_with_parents(dir, 0755);
+	return dir;
+}
+
+gchar *
+tlw_test_read(
+	const gchar    *path
+){
+	gchar *s;
+
+	if (!g_file_get_contents(path, &s, NULL, NULL))
+		return NULL;
+	return s;
+}
+
+static gchar *
+unified_diff(
+	const gchar    *expected_path,
+	const gchar    *actual
+){
+	g_autofree gchar *tmp = NULL;
+	TlwRun r;
+	const gchar *argv[6];
+	gchar *res;
+
+	tmp = g_build_filename(TLW_TEST_OUTDIR, "tests", "tmp", "actual.txt", NULL);
+	g_file_set_contents_full(tmp, actual, -1, G_FILE_SET_CONTENTS_CONSISTENT, 0644, NULL);
+	argv[0] = "diff";
+	argv[1] = "-u";
+	argv[2] = expected_path;
+	argv[3] = tmp;
+	argv[4] = NULL;
+	tlw_test_run(argv, NULL, NULL, 10, &r);
+	res = g_strdup(r.out);
+	tlw_run_clear(&r);
+	return res;
+}
+
+void
+tlw_test_golden(
+	const gchar    *path,
+	const gchar    *actual
+){
+	g_autofree gchar *expected = NULL;
+
+	if (g_strcmp0(g_getenv("TLW_UPDATE_GOLDEN"), "1") == 0) {
+		g_assert_true(g_file_set_contents_full(path, actual, -1, G_FILE_SET_CONTENTS_CONSISTENT, 0644, NULL));
+		return;
+	}
+	expected = tlw_test_read(path);
+	if (expected == NULL) {
+		g_test_message("missing golden %s (run with TLW_UPDATE_GOLDEN=1)", path);
+		g_test_fail();
+		return;
+	}
+	if (strcmp(expected, actual) != 0) {
+		g_autofree gchar *d = unified_diff(path, actual);
+
+		g_test_message("golden mismatch for %s:\n%s", path, d);
+		g_test_fail();
+	}
+}
+
+const TlwCompiler *
+tlw_test_compilers(
+	guint  *out_n
+){
+	static TlwCompiler list[2];
+	static guint n = 0;
+	static gboolean init = FALSE;
+
+	if (!init) {
+		const gchar *t0;
+		const gchar *t;
+
+		t0 = g_getenv("TLW_TALLOW0");
+		t = g_getenv("TLW_TALLOW");
+		if (t0 != NULL && g_file_test(t0, G_FILE_TEST_IS_EXECUTABLE)) {
+			list[n].name = "tallow0";
+			list[n].path = t0;
+			list[n].render_sub = FALSE;
+			n++;
+		}
+		if (t != NULL && g_file_test(t, G_FILE_TEST_IS_EXECUTABLE)) {
+			list[n].name = "tallow";
+			list[n].path = t;
+			list[n].render_sub = TRUE;
+			n++;
+		}
+		init = TRUE;
+	}
+	*out_n = n;
+	return list;
+}
+
+void
+tlw_test_render(
+	const TlwCompiler  *c,
+	const gchar        *tlw,
+	const gchar        *cwd,
+	const gchar        *out_c,
+	TlwRun             *r
+){
+	const gchar *argv[12];
+	guint i;
+	g_autofree gchar *std = NULL;
+
+	std = g_build_filename(TLW_TEST_SRCDIR, "std", NULL);
+	i = 0;
+	argv[i++] = c->path;
+	if (c->render_sub)
+		argv[i++] = out_c != NULL ? "render" : "check";
+	argv[i++] = "--std";
+	argv[i++] = std;
+	argv[i++] = "--no-line";
+	if (out_c == NULL) {
+		if (!c->render_sub)
+			argv[i++] = "--check";
+	} else {
+		argv[i++] = "-o";
+		argv[i++] = out_c;
+	}
+	argv[i++] = tlw;
+	argv[i] = NULL;
+	tlw_test_run(argv, cwd, NULL, 60, r);
+}
+
+void
+tlw_test_build_c(
+	const gchar    *c_file,
+	const gchar    *exe,
+	TlwRun         *r
+){
+	g_autofree gchar *cmd = NULL;
+	const gchar *argv[4];
+
+	/* the flag strings come from the build; let the shell split them */
+	cmd = g_strdup_printf("gcc %s -o '%s' '%s' %s", g_getenv("TLW_GEN_CFLAGS"), exe, c_file,
+		g_getenv("TLW_GEN_LIBS"));
+	argv[0] = "/bin/sh";
+	argv[1] = "-c";
+	argv[2] = cmd;
+	argv[3] = NULL;
+	tlw_test_run(argv, NULL, NULL, 120, r);
+}

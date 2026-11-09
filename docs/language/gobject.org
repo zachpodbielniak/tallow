@@ -1,0 +1,44 @@
+#+title: GObject
+#+description: GIR imports, method sugar on GObjects, and opt-in @gtype types
+#+authors: Zach Podbielniak
+#+categories: tallow docs language
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+#+begin_quote
+*Planned for 0.3.0 (GIR imports) and 0.6.0 (@gtype).* This page describes the design; examples become runnable with that release.
+#+end_quote
+
+* GIR imports
+:PROPERTIES:
+:CUSTOM_ID: gir
+:END:
+=import Gtk from gir "Gtk-4.0";= (or =import GLib, Gio from gir;= for the default versions) reads =/usr/share/gir-1.0/Gtk-4.0.gir= at compile time. Classes, records, enums, flags, functions, methods, constructors, signals and properties become usable with no hand-written bindings; the output calls the C symbols directly.
+
+- =Gtk.Button.new_with_label("x")= — constructor.
+- =button.set_label("y")= — method sugar resolved from the GIR class hierarchy.
+- =.vertical= — enum shorthand when the expected type is known.
+- Transfer and nullability annotations become ownership and =?T= (0.4.0 checks them).
+
+* @gtype types
+:PROPERTIES:
+:CUSTOM_ID: gtype
+:END:
+#+begin_src tallow
+@gtype(final)
+struct Scanner {
+	@prop   root: own str;
+	@signal found(entry: borrow Entry);
+}
+#+end_src
+
+| Attribute | Generates |
+|-----------+-----------|
+| =@gtype(final)= | =G_DECLARE_FINAL_TYPE=, =G_DEFINE_FINAL_TYPE=, instance struct, =finalize= freeing owned fields |
+| =@gtype(derivable) struct X : Parent= | =G_DECLARE_DERIVABLE_TYPE= and a class struct |
+| =@gtype(boxed)= | a boxed GType with copy/free |
+| =@prop name: T= | =GParamSpec=, =get_property= / =set_property=, =scanner_get_root= / =scanner_set_root=, =notify= on set |
+| =@signal found(args)= | =g_signal_new= in =class_init=, =self.found.emit(e)=, =s.found.connect(f)= |
+
+=Scanner { root = r }= on a =@gtype= struct is =g_object_new(TYPE_SCANNER, "root", r, NULL)=.

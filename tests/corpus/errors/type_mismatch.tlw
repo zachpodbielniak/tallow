@@ -1,0 +1,9 @@
+/* arguments are checked against parameter types */
+fn twice(n: i64) -> i64 {
+	return n * 2;
+}
+
+fn main() {
+	let s = twice("four");
+	print("${s}");
+}

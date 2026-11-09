@@ -1,0 +1,14 @@
+/* {{name}}.tlw - {{description}}
+ *
+ * Build: tallow build {{name}}.tlw -o {{name}}
+ *    or: tallow0 {{name}}.tlw -o {{name}}.c && gcc -std=gnu89 {{name}}.c $(pkg-config --cflags --libs tallow-rt-1.0) -o {{name}}
+ */
+
+fn main(args: [str]) -> int ! GError {
+	if args.len() < 2 {
+		printerr("usage: {{name}} NAME");
+		return 2;
+	}
+	print("hello, ${args[1]}");
+	return 0;
+}

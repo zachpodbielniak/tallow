@@ -1,0 +1,124 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tlw-io.c - printing, files and environment.
+ */
+
+#ifndef TALLOW_RT_COMPILATION
+#define TALLOW_RT_COMPILATION
+#endif
+#include "tallow-rt.h"
+
+#include <stdio.h>
+#include <errno.h>
+#include <string.h>
+#include <glib/gstdio.h>
+
+void
+tlw_print(
+	const gchar    *s
+){
+	fputs(s, stdout);
+	fputc('\n', stdout);
+}
+
+void
+tlw_printerr(
+	const gchar    *s
+){
+	/* keep ordering sane when stdout and stderr share a terminal */
+	fflush(stdout);
+	fputs(s, stderr);
+	fputc('\n', stderr);
+}
+
+void
+tlw_write(
+	const gchar    *s
+){
+	fputs(s, stdout);
+}
+
+void
+tlw_write_err(
+	const gchar    *s
+){
+	fflush(stdout);
+	fputs(s, stderr);
+}
+
+gchar *
+tlw_file_read(
+	const gchar    *path,
+	GError        **error
+){
+	gchar *contents;
+
+	contents = NULL;
+	if (!g_file_get_contents(path, &contents, NULL, error))
+		return NULL;
+	return contents;
+}
+
+gboolean
+tlw_file_write(
+	const gchar    *path,
+	const gchar    *contents,
+	GError        **error
+){
+	return g_file_set_contents_full(path, contents, -1, G_FILE_SET_CONTENTS_CONSISTENT, 0644, error);
+}
+
+gboolean
+tlw_file_exists(
+	const gchar    *path
+){
+	return g_file_test(path, G_FILE_TEST_EXISTS);
+}
+
+gboolean
+tlw_dir_exists(
+	const gchar    *path
+){
+	return g_file_test(path, G_FILE_TEST_IS_DIR);
+}
+
+gboolean
+tlw_mkdir_p(
+	const gchar    *path,
+	GError        **error
+){
+	int saved;
+
+	if (g_mkdir_with_parents(path, 0755) == 0)
+		return TRUE;
+	saved = errno;
+	g_set_error(error, G_FILE_ERROR, g_file_error_from_errno(saved),
+		"cannot create directory %s: %s", path, g_strerror(saved));
+	return FALSE;
+}
+
+const gchar *
+tlw_getenv(
+	const gchar    *name
+){
+	return g_getenv(name);
+}
+
+gchar *
+tlw_read_stdin(
+	GError        **error
+){
+	GString *out;
+	gchar buf[4096];
+	gsize n;
+
+	out = g_string_new(NULL);
+	while ((n = fread(buf, 1, sizeof(buf), stdin)) > 0)
+		g_string_append_len(out, buf, (gssize)n);
+	if (ferror(stdin)) {
+		g_set_error(error, G_IO_ERROR, G_IO_ERROR_FAILED, "cannot read stdin");
+		g_string_free(out, TRUE);
+		return NULL;
+	}
+	return g_string_free_and_steal(out);
+}

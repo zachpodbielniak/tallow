@@ -1,0 +1,59 @@
+#+title: Install
+#+description: Fedora packages, building from source, installing, and the /tallow agent skill
+#+authors: Zach Podbielniak
+#+categories: tallow docs install
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+* Packages
+:PROPERTIES:
+:CUSTOM_ID: packages
+:END:
+Tallow needs only GCC, GNU make and GLib to build and to compile programs. Optional features pull in more; =make list-packages= prints them.
+
+| Feature | Fedora packages |
+|---------+-----------------|
+| core (always) | =gcc make pkgconf-pkg-config glib2-devel ShellCheck= |
+| GIR import / export | =gobject-introspection-devel= |
+| =async= / =await= | =libdex-devel= |
+| =tallow-lsp= | =json-glib-devel= |
+| =inline lua= | =lua-devel lua-lgi= or =luajit-devel= |
+| GTK examples | =gtk4-devel= |
+| opt-in tooling | =lcov american-fuzzy-lop valgrind= |
+
+On Immutablue / Hyacinth Macaw, add these to the image build rather than layering them by hand.
+
+* Build
+:PROPERTIES:
+:CUSTOM_ID: build
+:END:
+#+begin_src sh
+git clone git@git-ssh.podbielniak.com:zachpodbielniak/tallow.git
+cd tallow
+make -j8          # libtallow-rt, tallow0, and the self-hosted tallow
+make tests        # the hermetic test suite
+make check-deps   # which optional features were found
+#+end_src
+
+Outputs land in =build/release/= (=make DEBUG=1= uses =build/debug/=).
+
+* Install
+:PROPERTIES:
+:CUSTOM_ID: install
+:END:
+#+begin_src sh
+make install PREFIX=$HOME/.local     # tallow0, tallow, tallowc, libtallow-rt, headers, std
+make install-skills                  # the /tallow agent skill (SKILLS_LINK=1 to symlink)
+#+end_src
+
+=pkg-config --cflags --libs tallow-rt-1.0= then gives the flags for building rendered C.
+
+* Uninstall
+:PROPERTIES:
+:CUSTOM_ID: uninstall
+:END:
+#+begin_src sh
+make uninstall PREFIX=$HOME/.local
+make uninstall-skills
+#+end_src

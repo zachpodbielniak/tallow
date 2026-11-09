@@ -1,0 +1,25 @@
+/* lowering: enum, tagged sum, constructors, match, is, guards */
+type Dir = North | South;
+
+type Tok =
+	| Num { value: i64 }
+	| Word { text: own str }
+	| End;
+
+fn show(t: Tok) -> own str {
+	return match t {
+		Num { value } if value < 0 => "neg",
+		Num { value } => "num ${value}",
+		Word { text } => text.dup(),
+		End => "end".dup(),
+	};
+}
+
+fn main() {
+	let d = South;
+	let toks = [Num { value = 3 }, Num { value = -2 }, Word { text = "hi" }, End];
+	for t in toks {
+		print(show(t));
+	}
+	print("${toks[3] is End} ${d == North}");
+}

@@ -1,0 +1,31 @@
+#+title: The stage-0 subset
+#+description: Exactly what tallow0 accepts, and therefore what compiler/ may use until 0.11.0
+#+authors: Zach Podbielniak
+#+categories: tallow docs compiler
+#+created: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-08T21:00:00-0500
+#+version: 0.0.1
+
+* In the subset
+:PROPERTIES:
+:CUSTOM_ID: in
+:END:
+- Modules: =module a.b (prefix "x")?;=, =import a.b;=, =import a.b as X;=, the implicit prelude.
+- Items: =fn=, =::= signatures with one definition (block or ~= expr~ body, parameters named, no patterns), =struct=, =type= sums (with or without payloads), =extern fn=, =extern type=, =extern include=, top-level =let= constants.
+- Types: fixed-width integers, =int=, floats, =bool=, =str=, =?T=, =[T]=, ={str: V}=, ={i64: V}=, =own= / =borrow=, structs, sums, extern types, =GError=.
+- Statements: =let=, =var=, assignment and compound assignment, =if= / =else if= / =else=, =while=, =for= over arrays, maps, strings and ranges (with an index variable), =break=, =continue=, =return=, blocks.
+- Expressions: literals, interpolation with format specs, arithmetic, comparison, logic, bit operators, =as=, =is=, =??=, =some= / =none=, calls, method calls, field access, indexing, string slices, struct and variant construction, array and map literals, =match= (as statement or value, with guards and nested patterns), =?=, =inline c=.
+- Builtins: =panic=, =exit=, =assert=, =fail=; builtin methods on arrays, maps, optionals; =.dup()=.
+- Ownership: type-level only (see [[file:../language/ownership.org][ownership]]).
+
+* Not in the subset
+:PROPERTIES:
+:CUSTOM_ID: out
+:END:
+Rejected with E0209 naming the release that brings them: clause definitions with patterns, guards on clauses, =where=, lambdas, partial application, =|>=, tuples, user generics, =pure fn=, =iface= / =impl=, attributes (=@gtype=, =@prop=, =@signal=, =@specialize=), GIR imports, enum shorthand =.name=, =move=, =async= / =await=, =$(...)=, heredocs, =glob""=, =test= blocks, =inline lua= / =inline bash=.
+
+* Why this line
+:PROPERTIES:
+:CUSTOM_ID: why
+:END:
+A compiler is mostly AST matching and string building, so sum types, =match=, maps, arrays, interpolation, =Buf= and =?= error propagation are in; they keep =compiler/= readable. Everything else would only make tallow0 bigger, and tallow0 is thrown away at 0.11.0.
