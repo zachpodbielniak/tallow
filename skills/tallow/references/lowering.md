@@ -29,6 +29,11 @@ Authoritative table: `docs/reference/lowering.org`; every row is pinned by a gol
 | `a == b` (str) | `tlw_str_eq(a, b)` |
 | `inline c (x) -> u32 {..}` | `static inline guint32 tlw_inline_c0(guint64 x)` + `#line` |
 | `fn main(args: [str]) -> int` | `gint tlw_user_main(GPtrArray *args)` + C `main` |
+| clauses `f(P1) = a` / `f(P2) = b` | one fn; body `if (cond P1) { return a; } else if .. else { return b; }` |
+| guard `\| g = v` | arm guard `cond && (g)`; `otherwise` = unguarded arm |
+| `where s = e` | arm-local `s`, assigned before the value |
+| `match (a, b)` | elements evaluated once; conjunction of column tests |
+| `x \|> f(a)` | `f(x, a)` |
 | `Gio.File.new_for_path(p)` (GIR, tallow) | `g_file_new_for_path(p)`; parent-typed ctors cast: `(GtkWindow *)gtk_window_new()` |
 | `let f = <GIR own>` | `GFile *f __attribute__((cleanup(tlw_cleanup_GFile))) = NULL;` + one static cleanup helper |
 | `f.method()` inherited / iface | `g_file_..(f)` with the receiver cast to the declaring type |

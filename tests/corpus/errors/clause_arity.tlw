@@ -1,0 +1,8 @@
+/* @needs tallow: every clause names as many parameters as the signature */
+add :: i64 -> i64 -> i64
+add(0, b) = b
+add(a) = a
+
+fn main() {
+	print("${add(1, 2)}");
+}

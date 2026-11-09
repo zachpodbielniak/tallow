@@ -1,0 +1,4 @@
+where_guards.tlw:4:6: error[E0506]: guards of a clause with `where` must end in `| otherwise = ...`
+     4 | 	| n >= limit = "pass"
+       | 	    ^
+tallow: 1 error

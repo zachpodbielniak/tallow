@@ -4,7 +4,7 @@
 #+categories: tallow docs language
 #+created: 2026-11-08T21:00:00-0500
 #+updated: 2026-11-08T21:00:00-0500
-#+version: 0.0.1
+#+version: 0.5.0
 
 * Two ways to define a function
 :PROPERTIES:
@@ -37,7 +37,57 @@ hostname() {
 - Ownership and errors live in the signature: =read :: borrow str -> own str ! GError=.
 - The signature is the public API: it becomes the C prototype and the gtk-doc comment with GIR annotations (=(transfer full)=, =(nullable)=, =(out)=).
 
-From 0.5.0 a signature may be followed by several clauses that pattern-match their arguments, with guards and =where= bindings (see [[file:sum-types-and-match.org][match]]).
+* Clauses, guards and where (tallow 0.5)
+:PROPERTIES:
+:CUSTOM_ID: clauses
+:END:
+A signature may be followed by several adjacent clauses that pattern-match their arguments, Haskell style:
+
+#+begin_src tallow :tangle tallow
+type Shape =
+	| Circle { r: f64 }
+	| Rect { w: f64, h: f64 };
+
+area :: Shape -> f64
+area(Circle { r }) = 3.0 * r * r
+area(Rect { w, h }) = s * s
+	where s = w * h
+
+classify :: i64 -> str
+classify(n)
+	| n < 0 = "negative"
+	| n == 0 = "zero"
+	| otherwise = "positive"
+
+fib :: i64 -> i64
+fib(0) = 0
+fib(1) = 1
+fib(n) = fib(n - 1) + fib(n - 2)
+
+both :: bool -> bool -> str
+both(true, true) = "both"
+both(_, false) = "not second"
+both(false, _) = "not first"
+
+fn main() {
+	print("${area(Circle { r = 1.0 })} ${fib(10)}");
+	print(classify(-3) |> str_trim);
+	print(both(true, false));
+}
+#+end_src
+
+- Each clause is =name(patterns) = value=, =name(patterns) { block }=, or =name(patterns)= followed by guards =| cond = value=. =otherwise= is the guard that always holds.
+- The clauses become *one* C function whose body is a =match= on the parameters (several parameters are matched as a tuple, column by column). Parameters are named by the first clause; where it has a pattern the name is =arg0=, =arg1=, ...
+- A clause's guards are tried in order; when all fail, matching falls through to the next clause, as in Haskell.
+- =where x = e, y = e= binds names visible in the clause's guards and values (also after =fn f(..) = e=). With =where=, the bindings are computed before the guards, so the guards of that clause must end in =otherwise= (E0506).
+- Clauses must cover every case (E0501 names a missing one, such as =(true, false)=). The check is exact for variants, =bool= and optionals; literal patterns need a final catch-all clause.
+- A single clause with plain parameter names and no guards is an ordinary function, so tallow0 programs are unchanged. tallow0 rejects every other shape (E0209).
+
+* Pipelines (tallow 0.5)
+:PROPERTIES:
+:CUSTOM_ID: pipelines
+:END:
+=x |> f(a)= is =f(x, a)= and =x |> f= is =f(x)=: the left side becomes the first argument, with no allocation. =|>= binds looser than every binary operator and associates to the left, so =n |> double |> add(1)= is =add(double(n), 1)=. Only =??= is looser.
 
 * Calls and methods
 :PROPERTIES:

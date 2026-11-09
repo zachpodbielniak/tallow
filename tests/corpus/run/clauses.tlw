@@ -1,0 +1,56 @@
+/* @needs tallow: clauses with patterns, guards, where, tuple clauses and |> */
+type Shape =
+	| Circle { r: f64 }
+	| Rect { w: f64, h: f64 }
+	| Tri { a: f64, b: f64, c: f64 };
+
+area :: Shape -> f64
+area(Circle { r }) = 3.0 * r * r
+area(Rect { w, h }) = w * h
+area(Tri { a, b, c }) = s * (s - a) * (s - b) * (s - c)
+	where s = (a + b + c) / 2.0
+
+classify :: i64 -> str
+classify(n)
+	| n < 0 = "negative"
+	| n == 0 = "zero"
+	| otherwise = "positive"
+
+fib :: i64 -> i64
+fib(0) = 0
+fib(1) = 1
+fib(n) = fib(n - 1) + fib(n - 2)
+
+both :: bool -> bool -> str
+both(true, true) = "both"
+both(_, false) = "not second"
+both(false, _) = "not first"
+
+double :: i64 -> i64
+double(x) = y + y
+	where y = x
+
+add :: i64 -> i64 -> i64
+add(a, b) = a + b
+
+say :: str -> ()
+say(s) = print(s)
+
+grade :: i64 -> str
+grade(n)
+	| n >= 90 = big
+	| otherwise = small
+	where big = "A", small = "B"
+
+fn main() {
+	print("${area(Rect { w = 2.0, h = 3.0 })} ${area(Circle { r = 1.0 })}");
+	print(classify(-3));
+	print(classify(0) |> say_it);
+	print("${fib(10)} ${10 |> double |> add(1)}");
+	print(both(true, false));
+	say(grade(95));
+}
+
+fn say_it(s: str) -> str {
+	return s;
+}

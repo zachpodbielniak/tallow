@@ -1,0 +1,11 @@
+/* @needs tallow: a local moved by a call and read by another operand of it (C has no operand order) */
+struct Pair {
+	a: own str,
+	b: own str,
+}
+
+fn main() {
+	let s = "x".dup();
+	let p = Pair { a = s.dup(), b = s };
+	print(p.a);
+}

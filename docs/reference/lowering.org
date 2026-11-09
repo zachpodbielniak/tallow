@@ -102,6 +102,11 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 | =a == b= on =str= | =tlw_str_eq(a, b)= | values |
 | =e as i64= | =((gint64)(e))= | values |
 | constants | =const gint64 LIMIT = 10;=, =const gchar *const NAME = "..";= | values |
+| clauses =f(Circle { r }) = ..= / =f(Rect { w, h }) = ..= (tallow 0.5) | one C function; parameters named by the first clause (=arg0= where it has a pattern); the body is the match on them, each clause an arm ending in =return= | clauses |
+| guards =f(n) \vert n < 0 = a \vert otherwise = b= | one arm per guard with the guard in its condition; =otherwise= is an unguarded arm, so failing guards fall through to the next clause | clauses |
+| =.. where s = e= | =s= is a local of the arm (hoisted), assigned before the value; with guards they become an =if= chain inside the arm | clauses |
+| =match (a, b) { (true, _) => .. }= / clauses of several parameters | each element evaluated once; the arm condition is the conjunction of the column tests: =if ((arg0) && (arg1))= | clauses |
+| =x \vert> f(a)=, =x \vert> f= | =f(x, a)=, =f(x)=: the left side becomes the first argument | clauses |
 | =fn main(args: [str]) -> int= | =gint tlw_user_main(GPtrArray *args)= + a C =main= building =args= | values |
 
 * Loops

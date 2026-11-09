@@ -1,0 +1,4 @@
+clause_arity.tlw:4:1: error[E0206]: every clause of `add` takes 2 parameters; this one has 1
+     4 | add(a) = a
+       | ^
+tallow: 1 error

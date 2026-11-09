@@ -173,6 +173,9 @@ A guard must be a simple expression (no `match`, `?` or inline block); an `err` 
 ** E0505 block arm produces no value
 In a `match` used as a value, a block arm must end with an expression (no `;`) or diverge.
 
+** E0506 guards with where must end in otherwise
+(0.5.0, tallow) A clause with =where= bindings evaluates them before its guards, so the guards become an if chain inside one arm and cannot fall through to the next clause. End the guards with =| otherwise = ...=, or move the bindings into the guarded values.
+
 ** E0601 borrowed value used where an owned value is required
 Moving a borrowed value into an owning slot (an `own` parameter or field, an owning container, an owning binding). Copy it explicitly with `.dup()` (strings) or `.ref()` (GObjects, tallow 0.4).
 
@@ -183,7 +186,7 @@ The function returns a borrow but the value is freed on return. Declare the resu
 A borrowing binding or field would point at a temporary that is freed at the end of the statement. Make the slot `own`.
 
 ** E0604 use of a moved value
-(0.4.0, tallow) An owning local is read after it was moved — by =move x=, or implicitly by handing it to an owning slot (an =own= parameter, =xs.push(x)=, a field, an owning =let=, a match arm's value) — on some path to this use. Also reported at the move when a local from outside a loop is moved inside it and the next iteration would see it empty. Fix: move a copy (=x.dup()=, =obj.ref()=), assign the variable again before the use, or =break= / =return= after the move.
+(0.4.0, tallow) An owning local is read after it was moved — by =move x=, or implicitly by handing it to an owning slot (an =own= parameter, =xs.push(x)=, a field, an owning =let=, a match arm's value) — on some path to this use. Also reported at the move when a local from outside a loop is moved inside it and the next iteration would see it empty. Fix: move a copy (=x.dup()=, =obj.ref()=), assign the variable again before the use, or =break= / =return= after the move. Also reported when one call, constructor or literal both moves a local and reads it in another operand (=Pair { a = s.dup(), b = s }=): C evaluates operands in no fixed order, so the read could see the moved-out =NULL=; copy what you need into a local first.
 
 ** E0605 move out of a borrow
 (0.4.0, tallow) =move= of something that is not an owning local: a borrowed parameter or binding, a field (bind it first), or a scalar (scalars are copied, there is nothing to move).
