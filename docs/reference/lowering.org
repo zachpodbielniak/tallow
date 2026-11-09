@@ -123,6 +123,10 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 | =obj.clicked.connect(f)= (tallow 0.5) | =g_signal_connect_data(obj, "clicked", G_CALLBACK(tlw_signal_tramp0), closure, tlw_signal_closure_notify, (GConnectFlags)0)=; the trampoline has the signal's C signature and calls the closure | signals |
 | =\\[weak x](..)=, =x.upgrade()= | env field =GWeakRef x= (=g_weak_ref_init= / =g_weak_ref_clear=); =((T *)g_weak_ref_get(&tlw_env->x))= | signals |
 | =app.run(args)= | =tlw_application_run(app, args)= | gir/gtk_counter |
+| =iface Show { fn show(self) -> own str; }= (tallow 0.6) | =struct _ShowVtable { gchar *(*show)(gpointer self); };= | interfaces |
+| =impl Show for Point { fn show(self) .. }= | =point_show(Point *self)= (so =p.show()= is a direct call), a thunk =point_show_show_thunk(gpointer self)= and =static const ShowVtable point_show_vtable = { .. };= | interfaces |
+| =show_first :: Show a => [a] -> ..= | one C function: =a= values are =gpointer= and a =const ShowVtable *tlw_dict_a= parameter is added; =x.show()= is =tlw_dict_a->show(x)=; callers pass =&point_show_vtable= | interfaces |
+| =@specialize= on a constrained function | per-type instances (=total__entry=) calling the impl methods directly, no vtable | leaks/interfaces |
 | =double= used as a value | =tlw_closure_new((GCallback)tlw_fnval_double, NULL, NULL)= with a generated trampoline | leaks/closures |
 | =fn main(args: [str]) -> int= | =gint tlw_user_main(GPtrArray *args)= + a C =main= building =args= | values |
 

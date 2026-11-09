@@ -30,7 +30,7 @@ type Builtin =
 	| BArrayClear | BArraySort | BArrayJoin | BArrayIsEmpty
 	| BMapLen | BMapHas | BMapRemove | BMapKeys
 	| BOptUnwrap | BOptIsSome | BOptIsNone | BDup | BRef
-	| BCallClosure | BFnValue | BSignalConnect | BWeakUpgrade | BAppRun;
+	| BCallClosure | BFnValue | BSignalConnect | BWeakUpgrade | BAppRun | BDictCall;
 
 /* ---- syntactic types ---- */
 
@@ -135,13 +135,15 @@ struct Expr {
 	ctor_name: own str,
 	try_target: bool,
 	fallible: bool,
+	/* a call to a dictionary-passing function: the vtables to pass */
+	dicts: own [str],
 }
 
 /* every expression is built through here so annotations start unset */
 fn mk_expr(k: own ExprK, l: own Loc) -> own Expr {
 	return Expr { k = k, loc = l, ty = -1, mode = MValue, sym = -1, item = -1, is_method = false,
 		builtin = BNone, vitem = -1, vidx = -1, is_ctor = false, ctor_name = "", try_target = false,
-		fallible = false };
+		fallible = false, dicts = [] };
 }
 
 /* ---- patterns ---- */
@@ -247,7 +249,20 @@ type ItemK =
 	| IExternFn { params: own [Param], ret: ?TypeExpr, fallible: bool, cname: own str }
 	| IExternType { cname: own str, free_fn: ?str }
 	| IConst { texpr: ?TypeExpr, value: own Expr }
-	| IInclude { header: own str };
+	| IInclude { header: own str }
+	| IIface { methods: own [IfaceMethod] }
+	| IImpl { iface_name: own str, target: own str, methods: own [str] };
+
+/* a method an `iface` requires: `fn name(self, ...) -> R;` */
+struct IfaceMethod {
+	name: own str,
+	params: own [Param],
+	ret: ?TypeExpr,
+	loc: own Loc,
+	/* checker: resolved with Self erased */
+	ret_ty: i64,
+	ret_own: bool,
+}
 
 struct Item {
 	k: own ItemK,
@@ -295,6 +310,16 @@ struct Item {
 	is_signal: bool,
 	/* lambda captures held as GWeakRef */
 	cap_weak: own [bool],
+	/* constraints `Iface a =>` (parallel lists) and @specialize */
+	cons_iface: own [str],
+	cons_tvar: own [str],
+	specialize: bool,
+	/* a constrained generic compiled once with dictionaries: the erased
+	 * type of each type parameter */
+	is_dict: bool,
+	dict_tys: own [i64],
+	/* an impl method: the type `Self` stands for */
+	impl_self: own str,
 }
 
 fn mk_item(k: own ItemK, l: own Loc, name: str) -> own Item {
@@ -303,7 +328,7 @@ fn mk_item(k: own ItemK, l: own Loc, name: str) -> own Item {
 		iface_ids = [], is_flags = false, gir_ctor = false, is_lambda = false, lambda_checked = false, cap_names = [],
 		cap_tys = [], cap_own = [], src_off = -1, src_line = 1, src_col = 1, src_end = -1, tparams = [], is_generic = false,
 		is_instance = false, inst_tys = [], fn_checked = false, is_pure = false, is_signal = false,
-		cap_weak = [] };
+		cap_weak = [], cons_iface = [], cons_tvar = [], specialize = false, is_dict = false, dict_tys = [], impl_self = "" };
 }
 
 struct Import {

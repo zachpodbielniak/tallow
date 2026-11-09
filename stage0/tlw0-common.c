@@ -125,6 +125,8 @@ static const Tlw0DiagCode diag_codes[] = {
 	{ "E0307", "unknown field" },
 	{ "E0308", "unknown method" },
 	{ "E0309", "module declaration does not match its path" },
+	{ "E0310", "type does not implement the interface" },
+	{ "E0311", "impl does not match its interface" },
 	{ "E0401", "type mismatch" },
 	{ "E0402", "wrong number of arguments" },
 	{ "E0403", "not callable" },

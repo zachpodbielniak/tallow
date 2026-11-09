@@ -20,7 +20,7 @@ import tallowc.gir;
 type TKind =
 	| KError | KUnit | KNever | KBool
 	| KI8 | KI16 | KI32 | KI64 | KU8 | KU16 | KU32 | KU64 | KInt
-	| KF32 | KF64 | KStr | KArray | KMap | KStruct | KSum | KEnum | KExtern | KGError | KTuple | KFn;
+	| KF32 | KF64 | KStr | KArray | KMap | KStruct | KSum | KEnum | KExtern | KGError | KTuple | KFn | KParam;
 
 struct Type {
 	kind: TKind,
@@ -33,6 +33,9 @@ struct Type {
 	elems: own [i64],
 	elems_own: own [bool],
 	tuple_id: i64,
+	/* KParam: the type variable's name (its dictionary is tlw_dict_<name>);
+	 * item is the interface constraining it */
+	pname: own str,
 }
 
 type SymKind = YLocal | YParam | YItem;
@@ -124,6 +127,8 @@ struct Compiler {
 	 * every instance made so far ("item:type,type" -> item id) */
 	tvars: own {str: i64},
 	instances: own {str: i64},
+	/* interfaces: "iface item:type item" -> impl item */
+	impls: own {str: i64},
 }
 
 fn compiler_new() -> own Compiler {
@@ -132,7 +137,7 @@ fn compiler_new() -> own Compiler {
 		opt_enums = [], types = [], syms = [], empty_params = [], empty_fields = [], empty_variants = [], empty_inits = [],
 		cur_mod = 0, cur_fn = -1, scopes = [], loop_depth = 0, cnames = {}, line_directives = true,
 		out_name = "<stdout>", header_text = "", chunks = {}, moved = {}, move_locs = [], loop_brk = [], loop_cont = [],
-		loop_first_sym = [], arg_reads = [], arg_moves = [], tuples = [], scope_floor = 0, tvars = {}, instances = {} };
+		loop_first_sym = [], arg_reads = [], arg_moves = [], tuples = [], scope_floor = 0, tvars = {}, instances = {}, impls = {} };
 	/* the prebuilt types, in TY_* order */
 	mk_type(c, KError);
 	mk_type(c, KUnit);
@@ -151,7 +156,7 @@ fn compiler_new() -> own Compiler {
 
 fn mk_type(c: Compiler, kind: TKind) -> i64 {
 	c.types.push(Type { kind = kind, nullable = false, elem = -1, key = -1, elem_own = false, item = -1, elems = [],
-		elems_own = [], tuple_id = -1 });
+		elems_own = [], tuple_id = -1, pname = "" });
 	return c.types.len() - 1;
 }
 
@@ -172,7 +177,7 @@ fn ty_copy(c: Compiler, t: i64) -> i64 {
 		eo.push(s.elems_own[i]);
 	}
 	c.types.push(Type { kind = s.kind, nullable = s.nullable, elem = s.elem, key = s.key, elem_own = s.elem_own,
-		item = s.item, elems = es, elems_own = eo, tuple_id = s.tuple_id });
+		item = s.item, elems = es, elems_own = eo, tuple_id = s.tuple_id, pname = s.pname.dup() });
 	return c.types.len() - 1;
 }
 
@@ -189,7 +194,7 @@ fn is_float(c: Compiler, t: i64) -> bool {
 fn is_pointer(c: Compiler, t: i64) -> bool {
 	return match c.types[t].kind {
 		KStr => true, KArray => true, KMap => true, KStruct => true, KSum => true, KExtern => true,
-		KGError => true, KFn => true, _ => false,
+		KGError => true, KFn => true, KParam => true, _ => false,
 	};
 }
 
@@ -222,6 +227,7 @@ fn ty_equal(c: Compiler, a: i64, b: i64) -> bool {
 		KEnum => x.item == y.item,
 		KExtern => x.item == y.item,
 		KTuple => tuple_equal(c, x, y),
+		KParam => x.item == y.item,
 		KFn => tuple_equal(c, x, y) && x.elem_own == y.elem_own && ty_equal(c, x.elem, y.elem),
 		_ => true,
 	};
@@ -329,6 +335,7 @@ fn tname(c: Compiler, t: i64) -> own str {
 		KSum => s.push(item_of(c, x.item).name),
 		KEnum => s.push(item_of(c, x.item).name),
 		KExtern => s.push(item_of(c, x.item).name),
+		KParam => s.push(x.pname),
 		KFn => {
 			s.push("fn(");
 			for i, e in x.elems {
@@ -413,6 +420,10 @@ fn item_is_fn(it: Item) -> bool {
 		IExternFn { .. } => true,
 		_ => false,
 	};
+}
+
+fn item_is_iface(it: Item) -> bool {
+	return it.k is IIface;
 }
 
 fn item_is_type(it: Item) -> bool {

@@ -1995,7 +1995,23 @@ tlw0_parse_module(
 		case TLW0_TOK_KW_IMPL:
 			subset_error(&p, &t->loc, "interfaces (`iface` / `impl`)", "0.6.0");
 			advance(&p);
-			sync_item(&p);
+			/* skip the whole `{ ... }` body so its methods cause no cascade */
+			while (!at(&p, TLW0_TOK_LBRACE) && !at(&p, TLW0_TOK_EOF))
+				advance(&p);
+			{
+				gint depth;
+
+				depth = 0;
+				while (!at(&p, TLW0_TOK_EOF)) {
+					if (at(&p, TLW0_TOK_LBRACE))
+						depth++;
+					else if (at(&p, TLW0_TOK_RBRACE))
+						depth--;
+					advance(&p);
+					if (depth == 0)
+						break;
+				}
+			}
 			break;
 		case TLW0_TOK_AT:
 			subset_error(&p, &t->loc, "attributes (`@gtype`, `@specialize`)", "0.6.0");

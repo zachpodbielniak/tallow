@@ -1,0 +1,39 @@
+/* @needs tallow: missing impls, impls that do not match, unknown methods on a type variable */
+struct A {
+	n: i64,
+}
+
+struct B {
+	n: i64,
+}
+
+iface Size {
+	fn size(self) -> i64;
+	fn name(self) -> own str;
+}
+
+impl Size for A {
+	fn size(self) -> str {
+		return "x";
+	}
+	fn extra(self) -> i64 {
+		return 1;
+	}
+}
+
+total :: Size a => [a] -> i64
+total(xs) {
+	var t = 0;
+	for x in xs {
+		t += x.size() + x.length();
+	}
+	return t;
+}
+
+mixed :: Size a => [a] -> b -> i64
+mixed(xs, y) = 0
+
+fn main() {
+	let bs = [B { n = 1 }];
+	print("${total(bs)}");
+}

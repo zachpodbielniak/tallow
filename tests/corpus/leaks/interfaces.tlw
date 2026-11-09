@@ -1,0 +1,73 @@
+/* @needs tallow: iface/impl on plain types: dictionary passing, fn<T: I>, @specialize, method sugar on impls */
+type Entry =
+	| File { name: str, size: i64 }
+	| Dir { name: str };
+
+struct Point {
+	x: i64,
+	y: i64,
+}
+
+iface Describe {
+	fn describe(self) -> own str;
+	fn weight(self, scale: i64) -> i64;
+}
+
+impl Describe for Entry {
+	fn describe(self) -> own str = match self {
+		File { name, size } => "${name} (${size} bytes)",
+		Dir { name } => "${name}/",
+	};
+	fn weight(self, scale: i64) -> i64 = match self {
+		File { size, .. } => size * scale,
+		Dir { .. } => 0,
+	};
+}
+
+impl Describe for Point {
+	fn describe(self) -> own str {
+		return "(${self.x}, ${self.y})";
+	}
+	fn weight(self, scale: i64) -> i64 {
+		return (self.x + self.y) * scale;
+	}
+}
+
+describe_all :: Describe a => [a] -> own [str]
+describe_all(xs) {
+	var out: [str] = [];
+	for x in xs {
+		out.push(x.describe());
+	}
+	return out;
+}
+
+fn heaviest<T: Describe>(xs: [T]) -> i64 {
+	var best = 0;
+	for x in xs {
+		let w = x.weight(2);
+		if w > best {
+			best = w;
+		}
+	}
+	return best;
+}
+
+@specialize
+total :: Describe a => [a] -> i64
+total(xs) {
+	var t = 0;
+	for x in xs {
+		t += x.weight(1);
+	}
+	return t;
+}
+
+fn main() {
+	let es = [File { name = "a.txt", size = 10 }, Dir { name = "src" }];
+	let ps = [Point { x = 1, y = 2 }, Point { x = 5, y = 5 }];
+	print(describe_all(es).join(", "));
+	print(describe_all(ps).join(", "));
+	print("${heaviest(es)} ${heaviest(ps)} ${total(es)} ${total(ps)}");
+	print(es[1].describe());
+}

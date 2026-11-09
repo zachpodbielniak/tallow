@@ -20,6 +20,9 @@ struct Sig {
 	fallible: bool,
 	used: bool,
 	is_pure: bool,
+	cons_iface: own [str],
+	cons_tvar: own [str],
+	specialize: bool,
 }
 
 struct Parser {
@@ -39,6 +42,8 @@ struct Parser {
 	/* the hidden functions of lambdas, appended to the module at the end */
 	lambdas: own [Item],
 	lambda_count: i64,
+	/* `@specialize` seen, for the next function */
+	attr_specialize: bool,
 }
 
 /* ---- token helpers ---- */
@@ -347,7 +352,7 @@ fn parse_sub_expr(p: Parser, start: i64, end: i64, l: Loc) -> own Expr {
 	var sub = Parser { d = p.d, kw = p.kw, src = p.src,
 		toks = lex_range(p.d, p.kw, l.src, start, end, l.line, l.col), pos = 0, no_struct = false,
 		err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false, no_pipe = false, lambdas = [],
-		lambda_count = 0 };
+		lambda_count = 0, attr_specialize = false };
 	if sub.toks.len() == 1 {
 		p.d.error(l, "E0108", "empty interpolation `\${}`");
 		return mk_expr(EBool { value = false }, loc_copy(l));
@@ -361,6 +366,76 @@ fn parse_sub_expr(p: Parser, start: i64, end: i64, l: Loc) -> own Expr {
 	p.lambda_count = sub.lambda_count;
 	move_items(sub.lambdas, p.lambdas);
 	return e;
+}
+
+/* ---- interfaces ---- */
+
+/* iface Name { fn m(self, ...) -> R; ... } */
+fn parse_iface(p: Parser) -> own Item {
+	p.advance();
+	let l = p.here();
+	let name = p.expect_ident("an interface name");
+	var methods: [IfaceMethod] = [];
+	p.expect(LBrace, "to open the interface");
+	while !p.at(RBrace) && !p.at(TEof) {
+		let ml = p.here();
+		if !p.expect(KwFn, "to declare an interface method") {
+			p.advance();
+			continue;
+		}
+		let mn = p.expect_ident("a method name");
+		let params = parse_params(p);
+		var ret: ?TypeExpr = none;
+		if p.accept(Arrow) {
+			ret = some parse_type(p);
+		}
+		p.expect(Semi, "after the method signature");
+		if params.len() == 0 || params[0].name != "self" {
+			p.d.error(ml, "E0206", "interface method `${mn}` must take `self` first");
+		}
+		methods.push(IfaceMethod { name = mn, params = params, ret = ret, loc = ml, ret_ty = -1, ret_own = false });
+	}
+	p.expect(RBrace, "to close the interface");
+	return mk_item(IIface { methods = methods }, l, name);
+}
+
+/*
+ * impl Iface for Type { fn m(self, ...) -> R { ... } ... }: each method is
+ * an ordinary function `type_m` (so `x.m()` works on the type), plus an
+ * IImpl item the checker turns into a vtable.
+ */
+fn parse_impl(p: Parser, m: Module) {
+	p.advance();
+	let l = p.here();
+	let iname = parser_path(p);
+	if !p.accept(KwFor) {
+		p.d.error(p.tok().loc, "E0201", "expected `for` in `impl ${iname} for Type`");
+	}
+	let target = parser_path(p);
+	var names: [str] = [];
+	p.expect(LBrace, "to open the impl");
+	while !p.at(RBrace) && !p.at(TEof) {
+		if !p.at(KwFn) {
+			p.d.error(p.tok().loc, "E0201", "expected `fn` in an impl, found ${describe(p.tok())}");
+			p.advance();
+			continue;
+		}
+		var f = parse_fn(p);
+		names.push(f.name.dup());
+		var tlast = target.dup();
+		match target.rfind(".") {
+			some di => {
+				tlast = target[di + 1..];
+			}
+			none => {}
+		}
+		f.name = "${snake_case(tlast)}_${f.name}";
+		f.impl_self = target.dup();
+		m.items.push(f);
+	}
+	p.expect(RBrace, "to close the impl");
+	m.items.push(mk_item(IImpl { iface_name = iname.dup(), target = target.dup(), methods = names }, l,
+		"impl ${iname} for ${target}"));
 }
 
 /* ---- lambdas ---- */
@@ -1597,8 +1672,14 @@ fn parse_params(p: Parser) -> own [Param] {
 		if name.len() == 0 {
 			break;
 		}
-		p.expect(Colon, "after the parameter name");
-		let te = parse_type(p);
+		var te = te_new(TENamed, loc_copy(l));
+		if name == "self" && !p.at(Colon) {
+			/* `self` in an iface or impl: a borrowed Self */
+			te.name = "Self".dup();
+		} else {
+			p.expect(Colon, "after the parameter name");
+			te = parse_type(p);
+		}
 		params.push(Param { name = name, texpr = te, loc = l, ty = -1, ownp = false, sym = -1 });
 		if !p.accept(Comma) {
 			break;
@@ -1645,11 +1726,19 @@ fn parse_fn(p: Parser) -> own Item {
 	p.advance();
 	let l = p.here();
 	let name = p.expect_ident("a function name");
-	/* fn name<T, U>(...): type parameters */
+	/* fn name<T, U: Iface>(...): type parameters */
 	var tparams: [str] = [];
+	var cons_iface: [str] = [];
+	var cons_tvar: [str] = [];
 	if p.accept(Lt) {
 		while !p.at(Gt) && !p.at(TEof) {
-			tparams.push(p.expect_ident("a type parameter"));
+			let tp = p.expect_ident("a type parameter");
+			if p.accept(Colon) {
+				/* `T: Describe` constrains T */
+				cons_iface.push(p.expect_ident("an interface"));
+				cons_tvar.push(tp.dup());
+			}
+			tparams.push(tp);
 			if !p.accept(Comma) {
 				break;
 			}
@@ -1665,6 +1754,10 @@ fn parse_fn(p: Parser) -> own Item {
 	let body = parse_fn_body(p);
 	var it = mk_item(IFn { params = params, ret = ret, fallible = fallible, body = body, from_sig = false }, l, name);
 	it.tparams = tparams;
+	it.cons_iface = cons_iface;
+	it.cons_tvar = cons_tvar;
+	it.specialize = p.attr_specialize;
+	p.attr_specialize = false;
 	return it;
 }
 
@@ -1673,11 +1766,25 @@ fn parse_signature(p: Parser) {
 	let t = p.advance();
 	p.advance();
 	var types: [TypeExpr] = [];
+	/* `Describe a =>` or `(Describe a, Ord b) =>` */
+	var cons_iface: [str] = [];
+	var cons_tvar: [str] = [];
 	if p.at(TIdent) && p.tok_at(1).kind == TIdent && p.tok_at(2).kind == FatArrow {
-		p.subset_error(p.tok().loc, "typeclass constraints", "0.6.0");
+		cons_iface.push(p.advance().text.dup());
+		cons_tvar.push(p.advance().text.dup());
 		p.advance();
+	} else if p.at(LParen) && p.tok_at(1).kind == TIdent && p.tok_at(2).kind == TIdent &&
+	          (p.tok_at(3).kind == Comma || p.tok_at(3).kind == RParen) {
 		p.advance();
-		p.advance();
+		while p.at(TIdent) {
+			cons_iface.push(p.advance().text.dup());
+			cons_tvar.push(p.expect_ident("a type variable"));
+			if !p.accept(Comma) {
+				break;
+			}
+		}
+		p.expect(RParen, "to close the constraints");
+		p.expect(FatArrow, "after the constraints");
 	}
 	types.push(parse_type(p));
 	while p.accept(Arrow) {
@@ -1711,7 +1818,9 @@ fn parse_signature(p: Parser) {
 		p.sig_order.push(t.text.dup());
 	}
 	p.sigs[t.text] = Sig { name = t.text.dup(), loc = loc_copy(t.loc), types = ptypes, ret = ret,
-		fallible = fallible, used = false, is_pure = false };
+		fallible = fallible, used = false, is_pure = false,
+		cons_iface = cons_iface, cons_tvar = cons_tvar, specialize = p.attr_specialize };
+	p.attr_specialize = false;
 	p.accept(Semi);
 }
 
@@ -2003,6 +2112,9 @@ fn parse_definition(p: Parser, m: Module) {
 	var ret: ?TypeExpr = none;
 	var fallible = false;
 	var def_pure = false;
+	var def_ci: [str] = [];
+	var def_ct: [str] = [];
+	var def_spec = false;
 	var item_loc = loc_copy(t.loc);
 	match p.sigs[fname] {
 		some sig => {
@@ -2020,6 +2132,13 @@ fn parse_definition(p: Parser, m: Module) {
 			}
 			fallible = sig.fallible;
 			def_pure = sig.is_pure;
+			for ci in sig.cons_iface {
+				def_ci.push(ci.dup());
+			}
+			for ct in sig.cons_tvar {
+				def_ct.push(ct.dup());
+			}
+			def_spec = sig.specialize;
 			/* the item starts at its signature (explain shows both lines) */
 			item_loc = loc_copy(sig.loc);
 		}
@@ -2052,6 +2171,9 @@ fn parse_definition(p: Parser, m: Module) {
 	}
 	var def = mk_item(IFn { params = params, ret = ret, fallible = fallible, body = body, from_sig = true }, item_loc, fname);
 	def.is_pure = def_pure;
+	def.cons_iface = def_ci;
+	def.cons_tvar = def_ct;
+	def.specialize = def_spec;
 	m.items.push(def);
 }
 
@@ -2208,7 +2330,7 @@ fn parse_fragment(d: Diag, kw: {str: TokKind}, src: i64, start: i64, end: i64, l
 		lambda_base: i64) -> own Module {
 	var p = Parser { d = d, kw = kw, src = src, toks = lex_range(d, kw, src, start, end, line, col), pos = 0,
 		no_struct = false, err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false, no_pipe = false, lambdas = [],
-		lambda_count = lambda_base };
+		lambda_count = lambda_base, attr_specialize = false };
 	var m = Module { name = none, prefix = none, type_prefix = "", src = src, imports = [], items = [],
 		names = {}, loc = p.here(), is_prelude = false, is_gir = false, c_includes = [], packages = [], lambda_next = 0 };
 	parse_items(p, m);
@@ -2318,19 +2440,25 @@ fn parse_items(p: Parser, m: Module) {
 			KwExtern => m.items.push(parse_extern(p)),
 			KwLet => m.items.push(parse_const(p)),
 			KwVar => m.items.push(parse_const(p)),
-			KwIface => {
-				p.subset_error(t.loc, "interfaces (`iface` / `impl`)", "0.6.0");
-				p.advance();
-				p.sync_item();
-			}
-			KwImpl => {
-				p.subset_error(t.loc, "interfaces (`iface` / `impl`)", "0.6.0");
-				p.advance();
-				p.sync_item();
-			}
+			KwIface => m.items.push(parse_iface(p)),
+			KwImpl => parse_impl(p, m),
 			At => {
-				p.subset_error(t.loc, "attributes (`@gtype`, `@specialize`)", "0.6.0");
 				p.advance();
+				let an = p.tok();
+				if an.kind == TIdent && an.text == "specialize" {
+					/* @specialize or @specialize(T, ...): per-type copies */
+					p.advance();
+					if p.accept(LParen) {
+						while !p.at(RParen) && !p.at(TEof) {
+							p.advance();
+						}
+						p.expect(RParen, "to close @specialize");
+					}
+					p.attr_specialize = true;
+				} else {
+					p.subset_error(t.loc, "attributes (`@gtype`)", "0.6.0");
+					p.advance();
+				}
 			}
 			TIdent => {
 				let nk = p.tok_at(1).kind;
@@ -2386,7 +2514,7 @@ fn parse_module(d: Diag, kw: {str: TokKind}, src: i64) -> own Module {
 	let n = d.sources[src].bytes.len();
 	var p = Parser { d = d, kw = kw, src = src, toks = lex_range(d, kw, src, 0, n, 1, 1), pos = 0,
 		no_struct = false, err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false, no_pipe = false, lambdas = [],
-		lambda_count = 0 };
+		lambda_count = 0, attr_specialize = false };
 	var m = Module { name = none, prefix = none, type_prefix = "", src = src, imports = [], items = [],
 		names = {}, loc = p.here(), is_prelude = false, is_gir = false, c_includes = [], packages = [], lambda_next = 0 };
 	if p.at(KwModule) {
