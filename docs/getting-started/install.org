@@ -17,7 +17,8 @@ Tallow needs only GCC, GNU make and GLib to build and to compile programs. Optio
 | core (always) | =gcc make pkgconf-pkg-config glib2-devel ShellCheck= |
 | GIR import / export | =gobject-introspection-devel= |
 | =async= / =await= | =libdex-devel= |
-| =tallow-lsp= | =json-glib-devel= |
+| =tallow-lsp= | none (its JSON reader is built in) |
+| libtallow's in-process backend | =libgccjit-devel= (else it uses a =gcc= subprocess) |
 | =inline lua= | =lua-devel lua-lgi= or =luajit-devel= |
 | GTK examples | =gtk4-devel= |
 | opt-in tooling | =lcov american-fuzzy-lop valgrind= |
@@ -43,11 +44,11 @@ Outputs land in =build/release/= (=make DEBUG=1= uses =build/debug/=).
 :CUSTOM_ID: install
 :END:
 #+begin_src sh
-make install PREFIX=$HOME/.local     # tallow, tallowc, tallow-lsp, libtallow-rt, headers, std
+make install PREFIX=$HOME/.local     # tallow, tallowc, tallow-lsp, libtallow, libtallow-rt, headers, std
 make install-skills                  # the /tallow agent skill (SKILLS_LINK=1 to symlink)
 #+end_src
 
-=pkg-config --cflags --libs tallow-rt-1.0= then gives the flags for building rendered C.
+=pkg-config --cflags --libs tallow-rt-1.0= then gives the flags for building rendered C, and =pkg-config --cflags --libs tallow-1.0= those for a program that embeds the compiler ([[file:embedding.org][embedding]]).
 
 * Uninstall
 :PROPERTIES:

@@ -1,0 +1,75 @@
+#+title: Embedding Tallow
+#+description: Run Tallow code inside your own C or GLib program with libtallow: check it, load it, call it
+#+authors: Zach Podbielniak
+#+categories: tallow docs getting-started
+#+created: 2026-11-09T14:00:00-0500
+#+updated: 2026-11-09T14:00:00-0500
+#+version: 0.12.1
+
+* What you get
+:PROPERTIES:
+:CUSTOM_ID: what
+:END:
+=libtallow= (0.12) is the Tallow compiler as a library. Your program hands it Tallow source — a file, or text from an editor buffer — and gets back diagnostics, the rendered C, or a loaded module whose functions you can call directly. No separate build step and no extra process: the C is compiled in process by libgccjit (or by =gcc= when libtallow was built without it) and cached, so loading the same code again is instant.
+
+* Build it
+:PROPERTIES:
+:CUSTOM_ID: build
+:END:
+=make= builds =libtallow-1.0.so= next to the compiler; =make install= installs it with =tallow-1.0.pc= and the headers. For the in-process backend you need =libgccjit-devel= (see [[file:install.org][install]]); without it libtallow falls back to a =gcc= subprocess with the same results.
+
+* A host in C
+:PROPERTIES:
+:CUSTOM_ID: host
+:END:
+#+begin_src c
+#include <tallow.h>
+
+int
+main(
+	void
+){
+	g_autoptr(TallowCompiler) compiler = NULL;
+	g_autoptr(TallowModule) module = NULL;
+	g_autoptr(GError) error = NULL;
+	gint64 (*twice)(gint64);
+
+	compiler = tallow_compiler_new();
+	module = tallow_compiler_load_source(compiler, "twice.tlw",
+		"fn twice(n: i64) -> i64 {\n\treturn n * 2;\n}\n", &error);
+	if (module == NULL) {
+		g_printerr("%s\n", error->message);
+		return 1;
+	}
+	twice = (gint64 (*)(gint64))tallow_module_lookup(module, "twice");
+	g_print("%" G_GINT64_FORMAT "\n", twice(21));
+	return 0;
+}
+#+end_src
+
+#+begin_src sh
+gcc -std=gnu89 host.c $(pkg-config --cflags --libs tallow-1.0 tallow-rt-1.0) -o host
+./host            # 42; the second run loads twice.tlw from the cache
+#+end_src
+
+- A Tallow =fn twice(n: i64) -> i64= is the C function =gint64 twice(gint64)=; top-level functions keep their names.
+- If the source has errors, =error->message= is the same report =tallow check= prints, and =tallow_compiler_get_diagnostics()= has them one by one (file, line, column, code, message) for an editor to underline.
+- =tallow_module_run_main(module, args, &error)= runs the program's =main= instead.
+
+* Check as you type
+:PROPERTIES:
+:CUSTOM_ID: check
+:END:
+=tallow_compiler_check_source(compiler, path, buffer_text, &error)= type-checks unsaved text as if it were the file at =path= (its imports still come from disk). It does not compile any C, so it is cheap enough to run on every pause in typing.
+
+* From Tallow itself
+:PROPERTIES:
+:CUSTOM_ID: tallow
+:END:
+libtallow has a GIR (=Tallow-1.0=, built by =make GIR=1 gir=), so a Tallow program can drive the compiler too: =import Tallow from gir "Tallow-1.0";= then =Tallow.Compiler.new()=, =c.load_source(...)?=, =m.run_main(["arg"])?=. The full example is in [[file:../reference/libtallow.org::#example-tallow][the libtallow reference]].
+
+* Mind the host
+:PROPERTIES:
+:CUSTOM_ID: caveats
+:END:
+Loaded code runs in your process: if it calls =exit=, panics or crashes, your program goes with it. Load code you trust; run anything else with =tallow run= in a subprocess. More in [[file:../compiler/embedding.org][how embedding works]].

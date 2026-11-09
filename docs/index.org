@@ -47,7 +47,7 @@ fn main() {
 :PROPERTIES:
 :CUSTOM_ID: map
 :END:
-- [[file:getting-started/index.org][Getting started]] — install, hello world, a guided tour, Tallow for C programmers.
+- [[file:getting-started/index.org][Getting started]] — install, hello world, a guided tour, Tallow for C programmers, scripting, GTK, embedding.
 - [[file:language/index.org][The language]] — every construct, with the C it becomes.
 - [[file:reference/index.org][Reference]] — grammar, the lowering contract, CLI, diagnostics, standard library, runtime API.
 - [[file:compiler/index.org][The compiler]] — architecture, bootstrap, how to add a construct.
