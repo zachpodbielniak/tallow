@@ -18,7 +18,7 @@ Exit 0 ok, 1 compile errors (stderr), 2 usage.
 | `tallow explain [-l LINE] [--c-only] FILE` (item source, then its C) | 0.3 |
 | `tallow run [--rebuild] FILE [ARGS...]` (cache: `$XDG_CACHE_HOME/tallow/run/HASH`) | 0.8 |
 | `tallow test [PATHS] [-p PATH] [--tap]` (dirs searched; keep-going) | 0.8 |
-| `tallow fmt [-w] [--check] FILES` | 0.9 |
+| `tallow fmt [-w] [--check] FILES` (indentation/blank lines only; tokens never change) | 0.9 |
 | `tallow lsp` (also `tallow-lsp`) | 0.9 |
 | `tallow version`, `--version`, `--license`, `--help` | 0.2 |
 

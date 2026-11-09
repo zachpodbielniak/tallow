@@ -338,6 +338,8 @@ static const gchar *const c_reserved[] = {
 	/* names generated code and GLib headers rely on */
 	"main", "errno", "error", "NULL", "TRUE", "FALSE", "stdin", "stdout",
 	"stderr", "environ",
+	/* predefined by gcc in gnu89 mode (-std=gnu89 keeps them) */
+	"unix", "linux", "i386",
 	/* common libc / POSIX functions declared by GLib's includes */
 	"abort", "abs", "access", "alarm", "atoi", "bcmp", "bcopy", "bzero",
 	"calloc", "close", "creat", "dup", "dup2", "exit", "exp", "fabs",

@@ -162,6 +162,7 @@ tests: all $(TEST_BINS)
 	$(Q)bash tests/support/check-lowering.sh
 	$(Q)bash tests/support/org-snippets.sh $(TALLOW0)
 	$(Q)if [ -x $(TALLOW) ]; then bash tests/support/org-snippets.sh $(TALLOW) --render-sub; fi
+	$(Q)if [ -x $(TALLOW) ]; then bash tests/support/check-fmt.sh $(TALLOW); fi
 	$(Q)bash tests/support/check-skill.sh
 	$(Q)if [ -n "$(TALLOWC_SRCS)" ]; then $(MAKE) --no-print-directory bootstrap-check; fi
 	@echo "  all tests passed"

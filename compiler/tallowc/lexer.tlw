@@ -369,7 +369,7 @@ fn lexer_number(lx: Lexer, d: Diag) {
 		}
 		let e = lx.peek(0);
 		if (e == 'e' || e == 'E') && (is_digit(lx.peek(1)) ||
-		    ((lx.peek(1) == '-' || lx.peek(1) == '+') && is_digit(lx.peek(2)))) {
+			((lx.peek(1) == '-' || lx.peek(1) == '+') && is_digit(lx.peek(2)))) {
 			is_float = true;
 			digits.push_byte('e');
 			lx.bump();
