@@ -30,7 +30,7 @@ type Builtin =
 	| BArrayClear | BArraySort | BArrayJoin | BArrayIsEmpty
 	| BMapLen | BMapHas | BMapRemove | BMapKeys
 	| BOptUnwrap | BOptIsSome | BOptIsNone | BDup | BRef
-	| BCallClosure | BFnValue | BSignalConnect | BWeakUpgrade | BAppRun | BDictCall | BSignalEmit;
+	| BCallClosure | BFnValue | BSignalConnect | BWeakUpgrade | BAppRun | BDictCall | BSignalEmit | BBlock;
 
 /* ---- syntactic types ---- */
 
@@ -117,6 +117,7 @@ type ExprK =
 	| EMove { operand: own Expr }
 	| ETuple { elems: own [Expr] }
 	| ELambda { name: own str, caps: own [Cap], holes: own [i64] }
+	| EAwait { operand: own Expr }
 	| EHole;
 
 struct Expr {
@@ -327,6 +328,12 @@ struct Item {
 	gtype: own str,
 	gtype_parent: own str,
 	signals: own [IfaceMethod],
+	/* `async fn`: callers get a future; the body runs in a libdex fiber */
+	is_async: bool,
+	/* a GIO `_async` method: its `_finish` and how the C call is laid out
+	 * ("p" a Tallow argument, "cancel", "cb", "data") */
+	async_finish: own str,
+	async_args: own [str],
 }
 
 fn mk_item(k: own ItemK, l: own Loc, name: str) -> own Item {
@@ -336,7 +343,8 @@ fn mk_item(k: own ItemK, l: own Loc, name: str) -> own Item {
 		cap_tys = [], cap_own = [], src_off = -1, src_line = 1, src_col = 1, src_end = -1, tparams = [], is_generic = false,
 		is_instance = false, inst_tys = [], fn_checked = false, is_pure = false, is_signal = false,
 		cap_weak = [], cons_iface = [], cons_tvar = [], specialize = false, is_dict = false, dict_tys = [], impl_self = "",
-		gtype = "", gtype_parent = "", signals = [] };
+		gtype = "", gtype_parent = "", signals = [], is_async = false, async_finish = "",
+		async_args = [] };
 }
 
 struct Import {

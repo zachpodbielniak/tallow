@@ -1,0 +1,21 @@
+/* @needs tallow: a GIO _async/_finish pair awaited as a future (query_info_async) */
+import GLib, Gio from gir;
+
+async fn describe(path: str) -> own str {
+	let f = Gio.File.new_for_path(path);
+	let info = await f.query_info_async("standard::name,standard::type", .none, 0);
+	let kind = match info.get_file_type() {
+		.directory => "directory",
+		_ => "other",
+	};
+	return "${info.get_name()} is a ${kind}";
+}
+
+fn main() -> int ! GError {
+	print(block(describe("/"))?);
+	match block(describe("/no/such/path")) {
+		ok s => print(s),
+		err e => print("error: ${e.code > 0}"),
+	};
+	return 0;
+}

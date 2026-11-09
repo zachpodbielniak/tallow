@@ -88,6 +88,10 @@ classify(n)
 ```
 Adjacent clauses → one fn whose body is a match on the params (tuple of them if >1); params named by clause 1 (`arg0` where it has a pattern). Failing guards fall through to the next clause. `where` binds before guards → those guards must end in `otherwise` (E0506). Missing cases E0501 (exact for variants/bool/optional columns). A top-level `|` inside a guard ends it — parenthesize bitwise or.
 
+## Async (tallow 0.7, libdex)
+
+`async fn f(a: str) -> own str { let v = await g(1); .. }`; calls return `future<T>`; `await` only in async fns (E0804), rejections propagate; `fail`/`?` reject. Sync code: `block(f(x))?` or `match block(..) { ok/err }` (E0805 inside async). Futures carry (), bool, int, i64, u64, f64, own str, GObjects. Borrowed args copied (str/GObject/fn) else `own`. GIO `foo_async`+`foo_finish` → `x.foo_async(args)` future. C: `DexFuture *f(..)` + `f__fiber`; `tallow build` links libdex-1.
+
 ## Pure functions (tallow 0.5)
 
 `pure fn f(..)`, `pure f :: ..`, `pure extern fn`. Checked only (same C): calls only pure fns, no fn-value calls, no `inline`, no mutation of params (locals are fine) → else E0608. Prelude `str_*`, `bytes_slice`, `buf_new/len/str` are pure. tallow0 accepts only `pure extern fn`.

@@ -409,6 +409,9 @@ fn declare_signatures(c: Compiler, m: i64) {
 				declare_params(c, params);
 				declare_ret(c, it, ret);
 				c.tvars = {};
+				if it.is_async {
+					check_async_sig(c, it, params);
+				}
 			}
 			IExternFn { params, ret, .. } => {
 				declare_params(c, params);
@@ -1018,6 +1021,14 @@ fn finish_call(c: Compiler, e: Expr, fn_id: i64) {
 	}
 	e.item = fn_id;
 	e.fallible = item_fallible(it);
+	if it.is_async {
+		c.uses_async = true;
+		if future_kind(c, it.ret_ty).len() == 0 && !is_error(c, it.ret_ty) {
+			c.d.error(e.loc, "E0209", "`${it.name}` returns `${tname(c, it.ret_ty)}`, which a future cannot carry yet");
+		}
+		set(c, e, future_type(c, it.ret_ty), MOwned);
+		return;
+	}
 	if it.ret_own {
 		set(c, e, it.ret_ty, MOwned);
 	} else {
@@ -1190,10 +1201,81 @@ fn check_builtin_method(c: Compiler, e: Expr, args: [Expr], recv: Expr, m: str) 
 }
 
 fn is_builtin_fn(n: str) -> bool {
-	return n == "panic" || n == "exit" || n == "assert" || n == "fail";
+	return n == "panic" || n == "exit" || n == "assert" || n == "fail" || n == "block";
+}
+
+/*
+ * check_async_sig: an async fn returns a future of a type a future can
+ * carry, and keeps its arguments until its fiber runs: borrowed pointers
+ * must be copyable (str, GObjects, function values) or taken `own`.
+ */
+fn check_async_sig(c: Compiler, it: Item, params: [Param]) {
+	c.uses_async = true;
+	if item_fallible(it) {
+		c.d.error(it.loc, "E0209", "an async fn rejects its future on errors; drop `! GError` from `${it.name}`");
+	}
+	if future_kind(c, it.ret_ty).len() == 0 && !is_error(c, it.ret_ty) {
+		c.d.error(it.loc, "E0209", "an async fn returning `${tname(c, it.ret_ty)}` is not implemented in this tallow yet (bool, int, i64, u64, f64, str, GObjects or nothing)");
+	}
+	for prm in params {
+		if !is_pointer(c, prm.ty) || prm.ownp {
+			continue;
+		}
+		let k = c.types[prm.ty].kind;
+		let ok = k == KStr || k == KFn || (c.types[prm.ty].item >= 0 && (k == KExtern || k == KStruct) &&
+		         is_gobject_item(item_of(c, c.types[prm.ty].item)));
+		if !ok {
+			c.d.error(prm.loc, "E0601", "async fn `${it.name}` keeps `${prm.name}` until it runs; a borrowed `${tname(c, prm.ty)}` cannot be copied, take it as `own`");
+		}
+	}
+}
+
+/* errors can leave the current function: `! GError`, or an async fn (its future rejects) */
+fn can_fail(c: Compiler) -> bool {
+	if c.cur_fn < 0 {
+		return false;
+	}
+	let f = item_of(c, c.cur_fn);
+	return item_fallible(f) || f.is_async;
+}
+
+fn in_async(c: Compiler) -> bool {
+	return c.cur_fn >= 0 && item_of(c, c.cur_fn).is_async;
 }
 
 fn check_builtin_call(c: Compiler, e: Expr, args: [Expr], n: str) {
+	if n == "block" {
+		/* block(future): run the main loop until it settles; fallible */
+		e.builtin = BBlock;
+		e.fallible = true;
+		c.uses_async = true;
+		expect_args(c, e, args, 1, n);
+		if in_async(c) {
+			c.d.error(e.loc, "E0805", "`block` would stop every fiber; inside an async fn use `await`");
+		}
+		var rt = TY_ERROR;
+		if args.len() == 1 {
+			let a = args[0];
+			check_expr(c, a, -1, true);
+			if !is_error(c, a.ty) {
+				if c.types[a.ty].kind != KFuture {
+					c.d.error(a.loc, "E0401", "`block` takes a future (the result of an async fn), found `${tname(c, a.ty)}`");
+				} else {
+					rt = c.types[a.ty].elem;
+					coerce_after(c, a, a.ty, true, "the future");
+				}
+			}
+		}
+		if is_pointer(c, rt) {
+			set(c, e, rt, MOwned);
+		} else {
+			set(c, e, rt, MValue);
+		}
+		if !e.try_target {
+			c.d.error(e.loc, "E0416", "`block` can fail: propagate with `?` or handle it with `match ... { ok v => ..., err e => ... }`");
+		}
+		return;
+	}
 	if n == "panic" {
 		e.builtin = BPanic;
 		expect_args(c, e, args, 1, n);
@@ -1218,7 +1300,7 @@ fn check_builtin_call(c: Compiler, e: Expr, args: [Expr], n: str) {
 	} else {
 		e.builtin = BFail;
 		expect_args(c, e, args, 1, n);
-		if c.cur_fn < 0 || !item_fallible(item_of(c, c.cur_fn)) {
+		if !can_fail(c) {
 			c.d.error(e.loc, "E0415", "`fail` is only allowed in a function declared `! GError`");
 		}
 		if args.len() == 1 {
@@ -3176,7 +3258,7 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 				call.try_target = true;
 			}
 			check_expr(c, call, expect, true);
-			if c.cur_fn < 0 || !item_fallible(item_of(c, c.cur_fn)) {
+			if !can_fail(c) {
 				c.d.error(e.loc, "E0415", "`?` passes errors to the caller: the enclosing function must be declared `! GError`");
 			}
 			if !(call.k is ECall) || !call.fallible {
@@ -3310,6 +3392,29 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 		}
 		ETuple { elems } => check_tuple_value(c, e, elems, expect),
 		ELambda { name, caps, holes } => check_lambda(c, e, name, caps, holes, expect),
+		EAwait { operand } => {
+			check_expr(c, operand, -1, true);
+			if !in_async(c) {
+				c.d.error(e.loc, "E0804", "`await` is only allowed in an `async fn`; in synchronous code use `block(...)`");
+			}
+			if is_error(c, operand.ty) {
+				set(c, e, TY_ERROR, MValue);
+				return;
+			}
+			if c.types[operand.ty].kind != KFuture {
+				c.d.error(operand.loc, "E0401", "`await` takes a future (the result of an async fn), found `${tname(c, operand.ty)}`");
+				set(c, e, TY_ERROR, MValue);
+				return;
+			}
+			/* the future is consumed */
+			coerce_after(c, operand, operand.ty, true, "the awaited future");
+			let rt = c.types[operand.ty].elem;
+			if is_pointer(c, rt) {
+				set(c, e, rt, MOwned);
+			} else {
+				set(c, e, rt, MValue);
+			}
+		}
 		EHole => {
 			c.d.error(e.loc, "E0202", "`_` stands for a missing argument only inside a call: `f(a, _)`");
 			set(c, e, TY_ERROR, MValue);
@@ -4630,6 +4735,15 @@ fn check_fn(c: Compiler, id: i64) {
 		IFn { params, body, .. } => {
 			for prm in params {
 				prm.sym = declare_local(c, prm.name, prm.ty, prm.ownp, false, YParam);
+				if it.is_async {
+					/* the fiber reads its arguments from its environment */
+					let field = c.syms[prm.sym].c_name.dup();
+					c.syms[prm.sym].c_name = "tlw_env->${field}";
+					it.cap_names.push(field);
+					it.cap_tys.push(prm.ty);
+					it.cap_own.push(is_pointer(c, prm.ty));
+					it.cap_weak.push(false);
+				}
 			}
 			check_block(c, body);
 			let rt = it.ret_ty;

@@ -1,0 +1,42 @@
+/* @needs tallow: async fn, await, fail in a fiber, block(...) with ? and ok/err */
+async fn square(n: i64) -> i64 {
+	return n * n;
+}
+
+async fn greet(name: str) -> own str {
+	return "hello, ${name}";
+}
+
+async fn checked(n: i64) -> i64 {
+	if n < 0 {
+		fail("negative: ${n}");
+	}
+	return n;
+}
+
+async fn total(xs: own [i64]) -> i64 {
+	var sum = 0;
+	for x in xs {
+		sum += await square(x);
+	}
+	let g = await greet("fiber");
+	print(g);
+	let bad = await checked(-1);
+	return sum + bad;
+}
+
+async fn run() {
+	print("${await square(7)}");
+}
+
+fn main() -> int ! GError {
+	block(run())?;
+	let s = block(greet("world"))?;
+	print(s);
+	match block(total([1, 2, 3])) {
+		ok v => print("total ${v}"),
+		err e => print("failed: ${e.message}"),
+	};
+	print("${block(checked(5))?}");
+	return 0;
+}

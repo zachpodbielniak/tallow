@@ -1,0 +1,16 @@
+async_errors.tlw:6:10: error[E0209]: an async fn returning `[i64]` is not implemented in this tallow yet (bool, int, i64, u64, f64, str, GObjects or nothing)
+     6 | async fn nums() -> own [i64] {
+       |          ^
+async_errors.tlw:10:15: error[E0601]: async fn `keep` keeps `xs` until it runs; a borrowed `[i64]` cannot be copied, take it as `own`
+    10 | async fn keep(xs: [i64]) -> i64 {
+       |               ^
+async_errors.tlw:15:10: error[E0805]: `block` would stop every fiber; inside an async fn use `await`
+    15 | 	let v = block(one())?;
+       | 	        ^
+async_errors.tlw:20:10: error[E0804]: `await` is only allowed in an `async fn`; in synchronous code use `block(...)`
+    20 | 	let x = await one();
+       | 	        ^
+async_errors.tlw:21:10: error[E0416]: `block` can fail: propagate with `?` or handle it with `match ... { ok v => ..., err e => ... }`
+    21 | 	let y = block(one());
+       | 	        ^
+tallow: 5 errors

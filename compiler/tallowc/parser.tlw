@@ -1117,9 +1117,10 @@ fn parse_primary(p: Parser) -> own Expr {
 			return placeholder(l);
 		}
 		KwAwait => {
+			/* `await e`: wait for a future inside an async fn */
 			p.advance();
-			p.subset_error(l, "`await`", "0.7.0");
-			return parse_primary(p);
+			let operand = parse_unary(p);
+			return mk_expr(EAwait { operand = operand }, l);
 		}
 		KwMove => {
 			/* `move x`: hand an owned local on explicitly (tallow 0.4) */
@@ -2502,8 +2503,14 @@ fn parse_items(p: Parser, m: Module) {
 				}
 			}
 			KwAsync => {
-				p.subset_error(t.loc, "`async fn`", "0.7.0");
 				p.advance();
+				if p.at(KwFn) {
+					var af = parse_fn(p);
+					af.is_async = true;
+					m.items.push(af);
+				} else {
+					p.d.error(p.tok().loc, "E0201", "expected `fn` after `async`");
+				}
 			}
 			KwType => m.items.push(parse_sum(p)),
 			KwStruct => {
