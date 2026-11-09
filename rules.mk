@@ -148,7 +148,7 @@ GEN_CFLAGS_CORE := $(shell $(PKG_CONFIG) --cflags $(DEPS_CORE) 2>/dev/null)
 TEST_ENV := TLW_TALLOW0=$(CURDIR)/$(TALLOW0) TLW_TALLOW=$(CURDIR)/$(TALLOW) \
             TLW_GEN_CFLAGS='$(GEN_WARNINGS) $(CFLAGS_BUILD) -Werror -I$(CURDIR)/runtime $(GEN_CFLAGS_CORE)' \
             TLW_GEN_LIBS='$(CURDIR)/$(RT_STATIC) $(LDFLAGS) $(LDFLAGS_DEPS)' \
-            G_DEBUG=gc-friendly ASAN_OPTIONS=detect_leaks=1 \
+            TALLOW_GIR_PATH=../../fixtures/gir G_DEBUG=gc-friendly ASAN_OPTIONS=detect_leaks=1 \
             LSAN_OPTIONS=suppressions=$(CURDIR)/tests/lsan.supp:print_suppressions=0
 
 tests: all $(TEST_BINS)

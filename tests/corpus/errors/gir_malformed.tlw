@@ -1,0 +1,4 @@
+/* @needs tallow: a malformed GIR file is reported with the element it broke in */
+import Broken from gir "Broken-1.0";
+
+fn main() {}

@@ -1,0 +1,42 @@
+/* @needs tallow: moves that are legal: reassignment revives a local, diverging branches, break after a move, `move` */
+fn consume(s: own str) -> i64 {
+	return s.len();
+}
+
+fn pick(args: [str]) -> own str {
+	var s = "first".dup();
+	if args.len() > 100 {
+		consume(s);
+		return "never".dup();
+	}
+	let n = consume(s);
+	s = "second ${n}";
+	return s;
+}
+
+fn main(args: [str]) {
+	print(pick(args));
+	var keep: [str] = [];
+	let one = "one".dup();
+	for i in 0..10 {
+		if i == 2 {
+			keep.push(one);
+			break;
+		}
+	}
+	var buf = "".dup();
+	for i in 0..3 {
+		let t = "t${i}";
+		keep.push(move t);
+		buf = "${buf}+";
+	}
+	let moved = move buf;
+	print(moved);
+	print(keep.join(","));
+	let opt: ?str = some "x".dup();
+	let val = match opt {
+		some v => v.dup(),
+		none => "none".dup(),
+	};
+	print(val);
+}

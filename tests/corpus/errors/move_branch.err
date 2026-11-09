@@ -1,0 +1,4 @@
+move_branch.tlw:12:8: error[E0604]: `s` was moved at line 10; it is empty here. Move a copy (`s.dup()`) there, or assign `s` again first
+    12 | 	print(s);
+       | 	      ^
+tallow: 1 error

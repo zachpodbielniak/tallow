@@ -22,7 +22,7 @@ Hermetic (no network, no host changes), zero warnings, and required before any t
 | Fixpoint | =make bootstrap-check= (from 0.2.0) | stage 2 and stage 3 C identical |
 | Contract | =tests/support/check-lowering.sh= | every lowering-table row names an existing golden, every golden is named |
 | Diagnostics | =tests/support/check-diagnostics.sh= | code table ⇔ =diagnostics.org=; every emitted code tested |
-| Docs | =tests/support/org-snippets.sh= | every =:tangle check= / =:tangle run= example in =docs/= compiles |
+| Docs | =tests/support/org-snippets.sh= | every =:tangle check= / =:tangle run= example in =docs/= checks with both compilers; =:tangle tallow= examples (features beyond the subset) with =tallow= only |
 | Skill | =tests/support/check-skill.sh= | frontmatter, links, sizes, install round trip into a temp =HOME= |
 | Shell | =shellcheck tests/support/*.sh= | |
 
@@ -39,7 +39,7 @@ Hermetic (no network, no host changes), zero warnings, and required before any t
 | =gir/= | =NAME.tlw=, optional =.pkgs= (extra pkg-config packages), =.out= | renders, compiles against the packages, runs when =.out= exists; a =.consumer.c= makes it a library case: =-H= and =--gir=, =g-ir-compiler= on the GIR, the consumer compiled against the header and run |
 | =explain/= | =NAME.tlw=, =NAME.args= (one per line), =NAME.out= golden | =tallow explain ARGS NAME.tlw= prints the golden (tallow only) |
 
-A first-line comment containing =@needs tallow= skips a case for tallow0, =@needs tallow0= skips it for tallow (an error only stage 0 reports), and =@needs gtk= skips it unless =TLW_TEST_GTK=1=. =test-cli= also builds a GTK program with =tallow build= when =gtk4-devel= is installed.
+A first-line comment containing =@needs tallow= skips a case for tallow0, =@needs tallow0= skips it for tallow (an error only stage 0 reports), and =@needs gtk= skips it unless =TLW_TEST_GTK=1=. =test-cli= also builds a GTK program with =tallow build= when =gtk4-devel= is installed. The suite sets =TALLOW_GIR_PATH= to =tests/fixtures/gir= (relative to the case directory), which holds deliberately broken repositories such as =Broken-1.0.gir=.
 
 * Goldens
 :PROPERTIES:

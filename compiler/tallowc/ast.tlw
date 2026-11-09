@@ -29,7 +29,7 @@ type Builtin =
 	| BArrayLen | BArrayPush | BArrayPop | BArrayLast | BArrayInsert | BArrayRemove
 	| BArrayClear | BArraySort | BArrayJoin | BArrayIsEmpty
 	| BMapLen | BMapHas | BMapRemove | BMapKeys
-	| BOptUnwrap | BOptIsSome | BOptIsNone | BDup;
+	| BOptUnwrap | BOptIsSome | BOptIsNone | BDup | BRef;
 
 /* ---- syntactic types ---- */
 
@@ -93,7 +93,8 @@ type ExprK =
 	| EIs { operand: own Expr, name: own str }
 	| EInline { lang: own str, binds: own [Expr], result: ?TypeExpr, raw: own str, raw_loc: own Loc }
 	| EBlock { block: own Block, value: ?Expr }
-	| EEnumShort { name: own str };
+	| EEnumShort { name: own str }
+	| EMove { operand: own Expr };
 
 struct Expr {
 	k: own ExprK,

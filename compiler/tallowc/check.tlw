@@ -423,6 +423,81 @@ fn qualified_item(c: Compiler, q: str) -> i64 {
 }
 
 /* check `e` against a slot of type `ty` that owns or borrows */
+/* ---- flow-sensitive ownership (moves) ---- */
+
+/* a copy of a moved-set */
+fn moves_copy(m: {i64: i64}) -> own {i64: i64} {
+	var out: {i64: i64} = {};
+	for k, v in m {
+		out[k] = v;
+	}
+	return out;
+}
+
+/* add every move of `m` that `into` lacks */
+fn moves_union(into: {i64: i64}, m: {i64: i64}) {
+	for k, v in m {
+		if !into.has(k) {
+			into[k] = v;
+		}
+	}
+}
+
+/*
+ * note_move: e (an owning local read in MLocalOwn mode) is handed to an
+ * owning slot, so the local is empty from here on along this path.
+ */
+fn note_move(c: Compiler, e: Expr) {
+	match e.k {
+		ESome { inner } => note_move(c, inner),
+		EIdent { .. } => {
+			if e.sym >= 0 && e.mode == MLocalOwn {
+				c.move_locs.push(loc_copy(e.loc));
+				c.moved[e.sym] = c.move_locs.len() - 1;
+			}
+		}
+		_ => {}
+	}
+}
+
+/* enter a loop: its break/continue states start empty */
+fn loop_enter(c: Compiler) {
+	c.loop_depth += 1;
+	c.loop_brk.push({});
+	c.loop_cont.push({});
+	c.loop_first_sym.push(c.syms.len());
+}
+
+/*
+ * loop_leave: `entry` is the state before the loop, the current state is
+ * the end of the body. A local from outside the loop that is moved at the
+ * end of an iteration (fallthrough or `continue`) is used again by the
+ * next one: E0604 at the move. The state after the loop joins the entry
+ * (the body may not run), the end of the body and every `break`.
+ */
+fn loop_leave(c: Compiler, entry: {i64: i64}, body_live: bool) {
+	var end = moves_copy(c.loop_cont.last());
+	if body_live {
+		moves_union(end, c.moved);
+	}
+	let first = c.loop_first_sym.last();
+	for k in end.keys() {
+		if k < first && !entry.has(k) {
+			let li = end[k] ?? 0;
+			let n = c.syms[k].name;
+			c.d.error(c.move_locs[li], "E0604", "`${n}` is moved inside a loop and the next iteration uses it again; assign `${n}` a new value before the iteration ends, `break` after the move, or move a `.dup()`");
+		}
+	}
+	var exit = moves_copy(entry);
+	moves_union(exit, end);
+	moves_union(exit, c.loop_brk.last());
+	c.moved = exit;
+	c.loop_brk.pop();
+	c.loop_cont.pop();
+	c.loop_first_sym.pop();
+	c.loop_depth -= 1;
+}
+
 fn coerce(c: Compiler, e: Expr, ty: i64, ownp: bool, what: str) {
 	check_expr(c, e, ty, true);
 	if c.types[e.ty].kind == KUnit && c.types[ty].kind != KUnit {
@@ -442,6 +517,9 @@ fn coerce(c: Compiler, e: Expr, ty: i64, ownp: bool, what: str) {
 	}
 	if ownp && e.mode == MBorrowed {
 		c.d.error(e.loc, "E0601", "${what} needs an owned `${tname(c, ty)}` but this value is borrowed; copy it with `.dup()`");
+	}
+	if ownp {
+		note_move(c, e);
 	}
 }
 
@@ -802,6 +880,14 @@ fn expect_args(c: Compiler, e: Expr, args: [Expr], n: i64, name: str) {
 }
 
 /* builtin methods on arrays, maps, optionals and `.dup()` */
+/* an extern type released with g_object_unref (a GObject class or interface) */
+fn is_gobject_item(it: Item) -> bool {
+	match it.k {
+		IExternType { free_fn, .. } => return (free_fn ?? "") == "g_object_unref",
+		_ => return false,
+	}
+}
+
 fn check_builtin_method(c: Compiler, e: Expr, args: [Expr], recv: Expr, m: str) -> bool {
 	let t = recv.ty;
 	let x = c.types[t];
@@ -809,6 +895,13 @@ fn check_builtin_method(c: Compiler, e: Expr, args: [Expr], recv: Expr, m: str) 
 		expect_args(c, e, args, 0, "dup");
 		e.builtin = BDup;
 		set(c, e, TY_STR, MOwned);
+		return true;
+	}
+	/* `obj.ref()`: a new owning reference to a GObject (g_object_ref) */
+	if m == "ref" && x.kind == KExtern && !x.nullable && is_gobject_item(item_of(c, x.item)) {
+		expect_args(c, e, args, 0, "ref");
+		e.builtin = BRef;
+		set(c, e, t, MOwned);
 		return true;
 	}
 	if x.nullable && (m == "unwrap" || m == "is_some" || m == "is_none") {
@@ -1124,6 +1217,13 @@ fn check_ident(c: Compiler, e: Expr, name: str, expect: i64) {
 	if sid >= 0 {
 		c.syms[sid].used = true;
 		e.sym = sid;
+		if c.moved.has(sid) {
+			let li = c.moved[sid] ?? 0;
+			let ml = c.move_locs[li];
+			c.d.error(e.loc, "E0604", "`${name}` was moved at line ${ml.line}; it is empty here. Move a copy (`${name}.dup()`) there, or assign `${name}` again first");
+			/* one report per move */
+			c.moved.remove(sid);
+		}
 		if c.syms[sid].ownp {
 			set(c, e, c.syms[sid].ty, MLocalOwn);
 		} else {
@@ -1582,6 +1682,30 @@ fn check_expr(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 				none => set(c, e, TY_UNIT, MBorrowed),
 			}
 		}
+		EMove { operand } => {
+			check_expr(c, operand, expect, true);
+			e.ty = operand.ty;
+			e.mode = operand.mode;
+			if is_error(c, operand.ty) {
+				return;
+			}
+			if !is_pointer(c, operand.ty) {
+				c.d.error(e.loc, "E0605", "nothing to move: a `${tname(c, operand.ty)}` is a plain value and is copied");
+				return;
+			}
+			/* after an E0605 the value counts as owned: no cascading E0601 */
+			e.mode = MOwned;
+			match operand.k {
+				EIdent { name } => {
+					if operand.mode == MLocalOwn {
+						note_move(c, operand);
+					} else {
+						c.d.error(e.loc, "E0605", "cannot move `${name}`: it is borrowed, so its owner frees it; move a copy with `${name}.dup()`, or take it as `own`");
+					}
+				}
+				_ => c.d.error(e.loc, "E0605", "only an owning local variable can be moved; bind the value with `let` first"),
+			}
+		}
 		EEnumShort { name } => {
 			var t = -1;
 			if expect >= 0 {
@@ -1611,6 +1735,7 @@ fn check_expr(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 					e.ty = v.ty;
 					e.mode = v.mode;
 					if e.mode == MLocalOwn {
+						note_move(c, v);
 						e.mode = MOwned;
 					}
 				}
@@ -1995,7 +2120,12 @@ fn check_match(c: Compiler, e: Expr, scrut: Expr, arms: [Arm], expect: i64, want
 	var rty = -1;
 	var rmode = MValue;
 	var first = true;
+	/* each arm starts from the state after the scrutinee; live arms join */
+	let before = moves_copy(c.moved);
+	var after: {i64: i64} = {};
+	var live = false;
 	for arm in arms {
+		c.moved = moves_copy(before);
 		push_scope(c);
 		if result {
 			let p = arm.pat;
@@ -2064,10 +2194,23 @@ fn check_match(c: Compiler, e: Expr, scrut: Expr, arms: [Arm], expect: i64, want
 				}
 				first = false;
 			}
+			/* an owning local as the arm's value is moved into the result */
+			if body.mode == MLocalOwn {
+				note_move(c, body);
+			}
 		} else {
 			check_expr(c, body, -1, false);
 		}
 		pop_scope(c);
+		if body.ty < 0 || c.types[body.ty].kind != KNever {
+			moves_union(after, c.moved);
+			live = true;
+		}
+	}
+	if live {
+		c.moved = after;
+	} else if arms.len() == 0 {
+		c.moved = before;
 	}
 	check_exhaustive(c, e, arms, sty, result);
 	if want_value {
@@ -2245,7 +2388,17 @@ fn check_assign(c: Compiler, s: Stmt, target: Expr, value: Expr, compound: bool,
 	match target.k {
 		EIdent { name } => {
 			is_name = true;
+			/* assigning to a moved local is not a use of it */
+			let tsid = lookup_local(c, name);
+			var prev = -1;
+			if tsid >= 0 && c.moved.has(tsid) {
+				prev = c.moved[tsid] ?? -1;
+				c.moved.remove(tsid);
+			}
 			check_expr(c, target, -1, true);
+			if prev >= 0 {
+				c.moved[tsid] = prev;
+			}
 			if target.sym >= 0 && c.syms[target.sym].kind == YItem {
 				c.d.error(target.loc, "E0407", "cannot assign to the constant `${name}`");
 				return;
@@ -2311,6 +2464,10 @@ fn check_assign(c: Compiler, s: Stmt, target: Expr, value: Expr, compound: bool,
 		sown = c.syms[target.sym].ownp;
 	}
 	coerce(c, value, tt, sown, "the assigned value");
+	/* the variable holds a value again */
+	if is_name && target.sym >= 0 {
+		c.moved.remove(target.sym);
+	}
 	if is_name && target.sym >= 0 && !sown && is_pointer(c, tt) && value.mode == MOwned {
 		let n = c.syms[target.sym].name;
 		c.d.error(value.loc, "E0603", "`${n}` borrows, so it cannot hold this temporary; declare it `var ${n}: own ${tname(c, tt)} = ...`");
@@ -2339,6 +2496,9 @@ fn check_let(c: Compiler, s: Stmt, name: str, mutable: bool, texpr: ?TypeExpr, i
 			check_expr(c, init, -1, true);
 			ty = init.ty;
 			ownp = is_pointer(c, ty) && (init.mode == MOwned || init.mode == MLocalOwn);
+			if ownp {
+				note_move(c, init);
+			}
 			if c.types[ty].kind == KNever {
 				ty = TY_ERROR;
 			}
@@ -2352,6 +2512,8 @@ fn check_let(c: Compiler, s: Stmt, name: str, mutable: bool, texpr: ?TypeExpr, i
 }
 
 fn check_for(c: Compiler, s: Stmt, name: str, name2: ?str, iter: Expr, hi: ?Expr, range: bool, body: Block) {
+	/* the loop variables are fresh each iteration */
+	let first_sym = c.syms.len();
 	push_scope(c);
 	if range {
 		check_expr(c, iter, -1, true);
@@ -2420,11 +2582,14 @@ fn check_for(c: Compiler, s: Stmt, name: str, name2: ?str, iter: Expr, hi: ?Expr
 			c.syms[s.sym2].is_loop = true;
 		}
 	}
-	c.loop_depth += 1;
+	let entry = moves_copy(c.moved);
+	loop_enter(c);
+	c.loop_first_sym.pop();
+	c.loop_first_sym.push(first_sym);
 	push_scope(c);
 	check_block(c, body);
 	pop_scope(c);
-	c.loop_depth -= 1;
+	loop_leave(c, entry, !block_diverges_c(c, body));
 	pop_scope(c);
 }
 
@@ -2471,32 +2636,58 @@ fn check_stmt(c: Compiler, s: Stmt) {
 			if !is_error(c, cond.ty) && c.types[cond.ty].kind != KBool {
 				c.d.error(cond.loc, "E0411", "the condition is not `bool`");
 			}
+			/* each branch starts from the state after the condition */
+			let before = moves_copy(c.moved);
+			var after: {i64: i64} = {};
+			var live = false;
 			push_scope(c);
 			check_block(c, then_b);
 			pop_scope(c);
+			if !block_diverges_c(c, then_b) {
+				moves_union(after, c.moved);
+				live = true;
+			}
+			c.moved = moves_copy(before);
 			match else_s {
-				some es => check_stmt(c, es),
-				none => {}
+				some es => {
+					check_stmt(c, es);
+					if !stmt_diverges_c(c, es) {
+						moves_union(after, c.moved);
+						live = true;
+					}
+				}
+				none => {
+					moves_union(after, before);
+					live = true;
+				}
+			}
+			if live {
+				c.moved = after;
 			}
 		}
 		SWhile { cond, body } => {
 			coerce(c, cond, TY_BOOL, false, "the loop condition");
-			c.loop_depth += 1;
+			let entry = moves_copy(c.moved);
+			loop_enter(c);
 			push_scope(c);
 			check_block(c, body);
 			pop_scope(c);
-			c.loop_depth -= 1;
+			loop_leave(c, entry, !block_diverges_c(c, body));
 		}
 		SFor { name, name2, iter, hi, range, body } => check_for(c, s, name, name2, iter, hi, range, body),
 		SReturn { value } => check_return(c, s, value),
 		SBreak => {
 			if c.loop_depth == 0 {
 				c.d.error(s.loc, "E0412", "`break` outside a loop");
+			} else {
+				moves_union(c.loop_brk.last(), c.moved);
 			}
 		}
 		SContinue => {
 			if c.loop_depth == 0 {
 				c.d.error(s.loc, "E0412", "`continue` outside a loop");
+			} else {
+				moves_union(c.loop_cont.last(), c.moved);
 			}
 		}
 		SBlock { body } => {
@@ -2516,6 +2707,7 @@ fn check_fn(c: Compiler, id: i64) {
 	/* names the emitter uses inside every function */
 	c.cnames["error"] = true;
 	c.cnames["out_result"] = true;
+	c.moved = {};
 	push_scope(c);
 	match it.k {
 		IFn { params, body, .. } => {

@@ -1,0 +1,4 @@
+move_in_loop.tlw:6:14: error[E0604]: `name` is moved inside a loop and the next iteration uses it again; assign `name` a new value before the iteration ends, `break` after the move, or move a `.dup()`
+     6 | 		names.push(name);
+       | 		           ^
+tallow: 1 error

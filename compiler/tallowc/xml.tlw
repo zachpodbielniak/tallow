@@ -178,7 +178,7 @@ fn xr_element(r: XReader, into: [XNode]) -> bool {
 	while true {
 		xr_space(r);
 		if r.pos >= r.b.len() {
-			r.err = "unterminated start tag <${name}>".dup();
+			r.err = "unterminated start tag <${node.name}>".dup();
 			return false;
 		}
 		let c = r.b[r.pos];
@@ -193,7 +193,7 @@ fn xr_element(r: XReader, into: [XNode]) -> bool {
 		}
 		let an = xr_name(r);
 		if an.len() == 0 {
-			r.err = "bad attribute in <${name}> at byte ${r.pos}".dup();
+			r.err = "bad attribute in <${node.name}> at byte ${r.pos}".dup();
 			return false;
 		}
 		xr_space(r);
@@ -217,7 +217,7 @@ fn xr_element(r: XReader, into: [XNode]) -> bool {
 	while true {
 		xr_skip_misc(r);
 		if r.pos >= r.b.len() {
-			r.err = "unterminated element <${name}>".dup();
+			r.err = "unterminated element <${node.name}>".dup();
 			return false;
 		}
 		if xr_starts(r, "</") {

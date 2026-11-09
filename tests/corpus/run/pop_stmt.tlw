@@ -1,0 +1,6 @@
+/* a scalar pop() used as a statement discards the value without a warning */
+fn main() {
+	var xs: [i64] = [1, 2, 3];
+	xs.pop();
+	print("${xs.len()}");
+}

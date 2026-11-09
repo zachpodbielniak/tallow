@@ -1,0 +1,13 @@
+/* @needs tallow: a move on one branch leaves the local maybe-empty after the `if` */
+fn keep(xs: [str], s: own str) {
+	xs.push(s);
+}
+
+fn main(args: [str]) {
+	var xs: [str] = [];
+	let s = "a".dup();
+	if args.len() > 5 {
+		keep(xs, s);
+	}
+	print(s);
+}

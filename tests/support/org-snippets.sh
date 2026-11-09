@@ -5,7 +5,9 @@
 # cannot drift from the compiler. A block opened with
 #   #+begin_src tallow :tangle check
 # must type-check; `:tangle run` must also compile and run warning-free;
-# blocks without :tangle are illustrative and skipped.
+# `:tangle tallow` blocks use features beyond the stage-0 subset and are
+# checked only by tallow (--render-sub); blocks without :tangle are
+# illustrative and skipped.
 #
 # Usage: bash tests/support/org-snippets.sh COMPILER [--render-sub]
 # Example: bash tests/support/org-snippets.sh build/release/tallow0
@@ -22,7 +24,12 @@ snippets () {
 
 	local compiler="${1}"
 	local -a mode_args=(--check)
-	[[ "${2:-}" == "--render-sub" ]] && mode_args=(check)
+	local full=0
+	if [[ "${2:-}" == "--render-sub" ]]
+	then
+		mode_args=(check)
+		full=1
+	fi
 	local root
 	root="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 	local work
@@ -44,7 +51,7 @@ snippets () {
 		local src_doc="${doc}"
 		while IFS= read -r line
 		do
-			if [[ ${in_block} -eq 0 && "${line}" =~ ^[[:space:]]*\#\+begin_src\ tallow.*:tangle\ (check|run) ]]
+			if [[ ${in_block} -eq 0 && "${line}" =~ ^[[:space:]]*\#\+begin_src\ tallow.*:tangle\ (check|run|tallow)([[:space:]]|$) ]]
 			then
 				mode="${BASH_REMATCH[1]}"
 				n=$((n + 1))
@@ -56,6 +63,7 @@ snippets () {
 			if [[ ${in_block} -eq 1 && "${line}" =~ ^[[:space:]]*\#\+end_src ]]
 			then
 				in_block=0
+				[[ "${mode}" == "tallow" && ${full} -eq 0 ]] && continue
 				count=$((count + 1))
 				if ! "${compiler}" "${mode_args[@]}" --std "${root}/std" "${file}" > "${work}/log" 2>&1
 				then

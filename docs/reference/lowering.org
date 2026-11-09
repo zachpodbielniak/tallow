@@ -47,6 +47,9 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 | =x = e;= (=x= owns) | =tlw_n0 = e; g_clear_pointer(&x, free); x = tlw_n0;= | leaks/reassign |
 | =own= parameter | =g_autoptr(T) x_owned = x;= at function entry | ownership |
 | owned value as a statement | =free_fn(f());= | ownership |
+| =move x= (tallow 0.4) | =g_steal_pointer(&x)=; in a borrowing position the value goes to a statement temporary and is freed when the statement ends | moves |
+| =xs.push(x)= (=x= owns; implicit move) | =g_ptr_array_add(xs, g_steal_pointer(&x))=; =x= is empty afterwards and a later use is E0604 | moves |
+| =obj.ref()= (GObject, tallow 0.4) | =((GFile *)g_object_ref(obj))= | gir/refs |
 
 * Errors
 :PROPERTIES:

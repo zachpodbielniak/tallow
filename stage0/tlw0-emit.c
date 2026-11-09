@@ -1924,7 +1924,9 @@ emit_expr_stmt(
 		g_string_append_printf(core, "%s(%s);\n", free_fn(em, e->ty), v.code);
 		return;
 	}
-	if (e->kind == TLW0_E_CALL || e->kind == TLW0_E_INLINE)
+	/* a call whose value was parked in a temporary (scalar `xs.pop()`) is
+	 * just that name: discard it explicitly */
+	if ((e->kind == TLW0_E_CALL || e->kind == TLW0_E_INLINE) && strchr(v.code, '(') != NULL)
 		g_string_append_printf(core, "%s;\n", v.code);
 	else
 		g_string_append_printf(core, "(void)(%s);\n", v.code);

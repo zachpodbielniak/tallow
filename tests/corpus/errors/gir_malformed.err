@@ -1,0 +1,4 @@
+gir_malformed.tlw:2:8: error[E0803]: cannot read ../../fixtures/gir/Broken-1.0.gir: XML: unterminated start tag <namespace>
+     2 | import Broken from gir "Broken-1.0";
+       |        ^
+tallow: 1 error

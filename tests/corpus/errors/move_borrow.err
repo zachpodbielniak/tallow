@@ -1,0 +1,10 @@
+move_borrow.tlw:11:15: error[E0605]: cannot move `s`: it is borrowed, so its owner frees it; move a copy with `s.dup()`, or take it as `own`
+    11 | 	let a = take(move s);
+       | 	             ^
+move_borrow.tlw:12:15: error[E0605]: only an owning local variable can be moved; bind the value with `let` first
+    12 | 	let b = take(move u.name);
+       | 	             ^
+move_borrow.tlw:13:10: error[E0605]: nothing to move: a `i64` is a plain value and is copied
+    13 | 	let c = move n;
+       | 	        ^
+tallow: 3 errors

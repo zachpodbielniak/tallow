@@ -4,7 +4,7 @@
 #+categories: tallow docs language
 #+created: 2026-11-08T21:00:00-0500
 #+updated: 2026-11-08T21:00:00-0500
-#+version: 0.0.1
+#+version: 0.4.0
 
 * The model
 :PROPERTIES:
@@ -38,8 +38,40 @@ fn main() {
 }
 #+end_src
 
-- Copying a borrowed string is =.dup()= (=g_strdup=); a GObject copy will be =.ref()= (0.3.0). Implicit copies do not exist: passing a borrowed value where an owned one is required is E0601. A string /literal/ is the one exception: it is =g_strdup='d where ownership is needed.
+- Copying a borrowed string is =.dup()= (=g_strdup=); a new reference to a GObject is =.ref()= (=g_object_ref=, tallow 0.4). Implicit copies do not exist: passing a borrowed value where an owned one is required is E0601. A string /literal/ is the one exception: it is =g_strdup='d where ownership is needed.
 - Returning an owning local moves it; returning a borrow of a local or of a temporary is E0602.
+
+* Flow checking (tallow 0.4)
+:PROPERTIES:
+:CUSTOM_ID: flow
+:END:
+Handing an owning local to an owning slot /moves/ it: the C is =g_steal_pointer(&x)= and the local is empty from then on. =move x= says so explicitly and works in any position (in a borrowing one the value lives until the end of the statement). =tallow= tracks, per path, which locals are empty:
+
+#+begin_src tallow :tangle tallow
+fn consume(s: own str) -> i64 {
+	return s.len();
+}
+
+fn main(args: [str]) {
+	var s = "first".dup();
+	if args.len() > 100 {
+		consume(s);
+		return;              /* this path ends: s is still full below */
+	}
+	let n = consume(move s); /* s is empty now */
+	s = "again ${n}";        /* assignment fills it again */
+	print(s);
+}
+#+end_src
+
+| Situation | Result |
+|-----------+--------|
+| use after a move on any path to the use (=if= without =else=, one =match= arm, ...) | E0604 at the use |
+| a local from outside a loop moved inside it and not reassigned before the iteration ends | E0604 at the move |
+| moved, then =break=, =continue= with a reassignment, or =return= | fine |
+| =move= of a borrow, a field or a scalar | E0605 |
+
+Paths that end (=return=, =break=, =continue=, a =fail=, a diverging arm) do not flow on, so moving on an early-exit branch is fine. The analysis is per function and does not look into values captured by closures (0.5.0). tallow0 does not run it, and =compiler/= must not write =move= (subset); stage 2 still checks =compiler/= itself when it rebuilds it.
 
 * Temporaries
 :PROPERTIES:
@@ -52,4 +84,4 @@ A fresh owned value used where a borrow is enough (=print("${x}")=) is held in a
 :CUSTOM_ID: phases
 :END:
 - *0.1.0 (tallow0):* ownership is part of each slot's type; the checker rejects moving a borrow into an owner, borrowing a temporary past its statement, and returning borrows of locals.
-- *0.4.0 (tallow):* flow-sensitive checking: use after move (E0604), moving out of a borrow (E0605), =move x= in expressions, and transfer annotations read from GIR (=full=, =none=, =floating=, =container=) for every imported library.
+- *0.4.0 (tallow):* flow-sensitive checking: use after move (E0604), moving out of a borrow (E0605), =move x= in expressions, =.ref()= for GObjects. GIR transfer annotations (read since 0.3.0): =full= and a returned =container= are =own=, =none= is =borrow=, =floating= is borrowed and sunk by its container.

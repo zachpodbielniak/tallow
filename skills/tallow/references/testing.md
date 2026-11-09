@@ -4,7 +4,7 @@
 - GTest units: `tests/stage0/test-{lexer,parser,check}.c`, `tests/runtime/test-runtime.c`.
 - `tests/test-corpus.c`: every case through every built compiler (`/corpus/<compiler>/<kind>/<name>`).
 - `tests/test-robustness.c`: seeded mutants of every corpus file must not crash/hang and must produce diagnostics when rejected (`TLW_ROBUST_ITERS`, `--seed`).
-- `tests/support/check-lowering.sh` (every lowering row names an existing golden and vice versa), `check-diagnostics.sh` (code table ⇔ docs; every emitted code tested), `org-snippets.sh` (`#+begin_src tallow :tangle check|run` blocks in docs compile), `check-skill.sh` (this skill: frontmatter, links, sizes, install round trip), `shellcheck`.
+- `tests/support/check-lowering.sh` (every lowering row names an existing golden and vice versa), `check-diagnostics.sh` (code table ⇔ docs; every emitted code tested), `org-snippets.sh` (`#+begin_src tallow :tangle check|run` blocks in docs check with both compilers; `:tangle tallow` with tallow only), `check-skill.sh` (this skill: frontmatter, links, sizes, install round trip), `shellcheck`.
 - `make bootstrap-check` (0.2.0+).
 
 Corpus layout:
