@@ -1,0 +1,16 @@
+signal_errors.tlw:7:12: error[E0607]: `weak name` needs a GObject; this is a `str`
+     7 | 	let f = \[weak name]() -> 1;
+       | 	          ^
+signal_errors.tlw:9:9: error[E0607]: `action` is a weak capture: read it with `action.upgrade()`, which is `none` once the object is gone
+     9 | 		print(action.get_name());
+       | 		      ^
+signal_errors.tlw:11:26: error[E0401]: this lambda takes 1 parameters but `fn(SimpleAction, ?Variant)` takes 2
+    11 | 	action.activate.connect(\(a: str) -> 2);
+       | 	                        ^
+signal_errors.tlw:11:26: error[E0401]: the handler of `activate`: expected `fn(SimpleAction, ?Variant)`, found `fn(str) -> i64`
+    11 | 	action.activate.connect(\(a: str) -> 2);
+       | 	                        ^
+signal_errors.tlw:12:9: error[E0307]: type `SimpleAction` has no field `nothing`
+    12 | 	action.nothing.connect(\x -> x);
+       | 	       ^
+tallow: 5 errors

@@ -1,0 +1,13 @@
+/* @needs tallow: weak captures need GObjects and are read with upgrade(); handlers must fit the signal */
+import GLib, Gio from gir;
+
+fn main() {
+	let name = "x".dup();
+	let action = Gio.SimpleAction.new("go", none);
+	let f = \[weak name]() -> 1;
+	action.activate.connect(\[weak action](a, p) {
+		print(action.get_name());
+	});
+	action.activate.connect(\(a: str) -> 2);
+	action.nothing.connect(\x -> x);
+}

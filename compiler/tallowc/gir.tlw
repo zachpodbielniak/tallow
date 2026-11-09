@@ -379,8 +379,86 @@ fn conv_type_members(c: Compiler, g: GirConv, n: XNode) {
 			}
 		} else if k.name == "function" {
 			conv_callable(c, g, k, "${prefix}_${kn}", "");
+		} else if k.name == "glib:signal" {
+			conv_signal(c, g, k, prefix, name);
 		}
 	}
+}
+
+/*
+ * conv_signal: a <glib:signal> becomes a hidden extern item
+ * `type_::member` (dashes become underscores) whose parameters are the
+ * instance and the signal's parameters; `obj.member.connect(f)` finds it.
+ * Signals with parameters Tallow cannot express yet are left out.
+ */
+fn conv_signal(c: Compiler, g: GirConv, k: XNode, prefix: str, type_name: str) {
+	let sn = xattr(k, "name");
+	if sn.len() == 0 || xattr(k, "introspectable") == "0" {
+		return;
+	}
+	let name = "${prefix}_::${sn.replace("-", "_")}";
+	if g.names.has(name) {
+		return;
+	}
+	var params: [Param] = [];
+	params.push(Param { name = "self".dup(), texpr = TypeExpr { kind = TENamed, loc = loc_new(g.src, 1, 1, 0),
+		q = QBorrow, nullable = false, name = type_name.dup(), elem = none, key = none, elems = [] },
+		loc = loc_new(g.src, 1, 1, 0), ty = -1, ownp = false, sym = -1 });
+	match first_kid(k, "parameters") {
+		some ps => {
+			for p in ps.kids {
+				if p.name != "parameter" {
+					continue;
+				}
+				let dir = xattr(p, "direction");
+				if dir.len() > 0 && dir != "in" {
+					return;
+				}
+				match conv_value_type(c, g, p, false) {
+					some te => {
+						if te.kind == TEUnit {
+							return;
+						}
+						var pn = xattr(p, "name").replace("-", "_");
+						if pn.len() == 0 {
+							pn = "arg${params.len()}";
+						}
+						var pt = te_clone(te);
+						/* a handler only borrows what the signal passes */
+						pt.q = QBorrow;
+						params.push(Param { name = pn, texpr = pt, loc = loc_new(g.src, 1, 1, 0), ty = -1, ownp = false,
+							sym = -1 });
+					}
+					none => return,
+				}
+			}
+		}
+		none => {}
+	}
+	var ret: ?TypeExpr = none;
+	match first_kid(k, "return-value") {
+		some rv => {
+			match conv_value_type(c, g, rv, true) {
+				some te => {
+					if te.kind != TEUnit {
+						/* handlers return plain values only (gboolean, enums, ints) */
+						let rn = te.name;
+						if !(rn == "bool" || rn == "int" || rn == "u32" || rn == "i32" || rn == "i64" || rn == "u64" ||
+						     rn == "f64") {
+							return;
+						}
+						ret = some te_clone(te);
+					}
+				}
+				none => return,
+			}
+		}
+		none => {}
+	}
+	var it = mk_item(IExternFn { params = params, ret = ret, fallible = false, cname = sn.dup() }, loc_new(g.src, 1, 1, 0),
+		name);
+	it.is_signal = true;
+	conv_add_item(g, it);
 }
 
 fn conv_enum(g: GirConv, n: XNode) {

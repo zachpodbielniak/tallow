@@ -1242,6 +1242,35 @@ fn check_call(c: Compiler, e: Expr, callee: Expr, args: [Expr]) {
 			return;
 		}
 		EField { obj, name } => {
+			/* obj.signal.connect(handler) */
+			if name == "connect" {
+				match obj.k {
+					EField { obj = recv, name = sname } => {
+						if signal_receiver_ok(c, recv) && try_signal_connect(c, e, recv, sname, args) {
+							return;
+						}
+					}
+					_ => {}
+				}
+			}
+			/* weak.upgrade() */
+			if name == "upgrade" {
+				match obj.k {
+					EIdent { name = wn } => {
+						let wsid = lookup_local(c, wn);
+						if wsid >= 0 && c.syms[wsid].is_weak {
+							expect_args(c, e, args, 0, "upgrade");
+							c.syms[wsid].used = true;
+							obj.sym = wsid;
+							e.sym = wsid;
+							e.builtin = BWeakUpgrade;
+							set(c, e, with_null(c, c.syms[wsid].ty), MOwned);
+							return;
+						}
+					}
+					_ => {}
+				}
+			}
 			/* module-qualified function */
 			match obj.k {
 				EIdent { name = qual } => {
@@ -1320,6 +1349,19 @@ fn check_call(c: Compiler, e: Expr, callee: Expr, args: [Expr]) {
 				return;
 			}
 			let id = find_method(c, strip_null(c, obj.ty), name);
+			if id < 0 && name == "run" && args.len() == 1 && !c.types[obj.ty].nullable && is_application(c, obj.ty) {
+				/* app.run(args): g_application_run with argc/argv from [str] */
+				let st = mk_type(c, KArray);
+				c.types[st].elem = TY_STR;
+				c.types[st].elem_own = true;
+				coerce(c, args[0], st, false, "the arguments");
+				e.builtin = BAppRun;
+				if in_pure(c) {
+					pure_error(c, e.loc, "run an application");
+				}
+				set(c, e, TY_INT, MValue);
+				return;
+			}
 			if id < 0 || c.types[obj.ty].nullable {
 				if c.types[obj.ty].nullable && id >= 0 {
 					c.d.error(obj.loc, "E0408", "method `${name}` called on a value that may be `none` (type `${tname(c, obj.ty)}`)");
@@ -1720,6 +1762,92 @@ fn mangle_type(c: Compiler, t: i64) -> own str {
 	return s.take();
 }
 
+/* ---- signals ---- */
+
+/* a receiver worth checking for a signal: not a module or type qualifier */
+fn signal_receiver_ok(c: Compiler, recv: Expr) -> bool {
+	match recv.k {
+		EIdent { name } => return lookup_local(c, name) >= 0 || !starts_upper(name) && lookup_module(c, c.cur_mod, name) < 0,
+		_ => return true,
+	}
+}
+
+/* the signal item `member` of an extern GObject type (or its ancestors) */
+fn find_signal(c: Compiler, t: i64, member: str) -> i64 {
+	if c.types[t].kind != KExtern || c.types[t].nullable {
+		return -1;
+	}
+	let item = c.types[t].item;
+	let it = item_of(c, item);
+	let tm = item / ITEM_SHIFT;
+	match c.modules[tm].names["${snake_case(it.name)}_::${member}"] {
+		some idx => return tm * ITEM_SHIFT + idx,
+		none => {}
+	}
+	return inherited_method(c, item, "::${member}", 0);
+}
+
+/* does an extern type derive from GApplication? */
+fn is_application(c: Compiler, t: i64) -> bool {
+	if c.types[t].kind != KExtern {
+		return false;
+	}
+	var item = c.types[t].item;
+	var depth = 0;
+	while item >= 0 && depth < 64 {
+		match item_of(c, item).k {
+			IExternType { cname, .. } => {
+				if cname == "GApplication" {
+					return true;
+				}
+			}
+			_ => {}
+		}
+		item = item_of(c, item).parent_id;
+		depth += 1;
+	}
+	return false;
+}
+
+/*
+ * try_signal_connect: `obj.sig.connect(f)`. The handler's type is
+ * fn(Receiver, params...) -> R from the GIR signal, with the receiver typed
+ * as the object it is connected on; the result is the handler id.
+ */
+fn try_signal_connect(c: Compiler, e: Expr, recv: Expr, member: str, args: [Expr]) -> bool {
+	check_expr(c, recv, -1, true);
+	if is_error(c, recv.ty) {
+		return false;
+	}
+	let sid = find_signal(c, recv.ty, member);
+	if sid < 0 {
+		return false;
+	}
+	let sit = item_of(c, sid);
+	var ptys: [i64] = [strip_null(c, recv.ty)];
+	var pown: [bool] = [false];
+	for i, prm in item_params(c, sit) {
+		if i > 0 {
+			ptys.push(prm.ty);
+			pown.push(false);
+		}
+	}
+	let fty = fn_type(c, ptys, pown, sit.ret_ty, false);
+	if args.len() != 1 {
+		c.d.error(e.loc, "E0402", "`connect` takes 1 argument (the handler), ${args.len()} given");
+		check_all(c, args);
+	} else {
+		coerce(c, args[0], fty, false, "the handler of `${member}`");
+	}
+	if in_pure(c) {
+		pure_error(c, e.loc, "connect a signal");
+	}
+	e.builtin = BSignalConnect;
+	e.item = sid;
+	set(c, e, mk_type(c, KU64), MValue);
+	return true;
+}
+
 /* fn_type: the type of a closure value */
 fn fn_type(c: Compiler, ptys: [i64], pown: [bool], ret: i64, ret_own: bool) -> i64 {
 	let t = mk_type(c, KFn);
@@ -1804,12 +1932,12 @@ fn check_capture(c: Compiler, cap: Cap) {
 		return;
 	}
 	if cap.kind == CapWeak {
-		if k != KExtern || !is_gobject_item(item_of(c, c.types[t].item)) {
+		/* a GWeakRef: does not keep the object alive */
+		if k != KExtern || !is_gobject_item(item_of(c, c.types[t].item)) || c.types[t].nullable {
 			c.d.error(cap.loc, "E0607", "`weak ${cap.name}` needs a GObject; this is a `${tname(c, t)}`");
-		} else {
-			c.d.error(cap.loc, "E0209", "weak captures are not implemented in this tallow yet; capture a reference with `${cap.name}`");
+			cap.ty = TY_ERROR;
 		}
-		cap.ty = TY_ERROR;
+		cap.ownp = false;
 		return;
 	}
 	if !is_pointer(c, t) {
@@ -1958,6 +2086,8 @@ fn check_lambda_body(c: Compiler, id: i64, caps: [Cap]) {
 		let field = c.syms[sid].c_name.dup();
 		c.syms[sid].c_name = "tlw_env->${field}";
 		c.syms[sid].is_capture = true;
+		c.syms[sid].is_weak = cap.kind == CapWeak;
+		it.cap_weak.push(cap.kind == CapWeak);
 		cap.sym = sid;
 		it.cap_names.push(field);
 		it.cap_tys.push(cap.ty);
@@ -2011,6 +2141,11 @@ fn check_ident(c: Compiler, e: Expr, name: str, expect: i64) {
 	if sid >= 0 {
 		c.syms[sid].used = true;
 		e.sym = sid;
+		if c.syms[sid].is_weak {
+			c.d.error(e.loc, "E0607", "`${name}` is a weak capture: read it with `${name}.upgrade()`, which is `none` once the object is gone");
+			set(c, e, TY_ERROR, MValue);
+			return;
+		}
 		if c.arg_reads.len() > 0 {
 			let fr = c.arg_reads.last();
 			fr[sid] = (fr[sid] ?? 0) + 1;

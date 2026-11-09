@@ -39,6 +39,8 @@ The XML is read at compile time by =tallowc.xml=, a small reader written in Tall
 | =<method>= | =f.get_basename()=, found on the class, its parents or its interfaces | =g_file_get_basename(f)=, receiver cast to the declaring type when inherited |
 | =<function>= in a type | =Ns.Type.fn(..)= | =ns_type_fn(..)= |
 | =<function>= in the namespace | =GLib.get_monotonic_time()= | =g_get_monotonic_time()= |
+| =<glib:signal>= (0.5) | =obj.close_request.connect(f)= with =f: fn(Receiver, params) -> R= | =g_signal_connect_data= + trampoline |
+| =GApplication.run= (0.5) | =app.run(args)= with =args: [str]= | =tlw_application_run(app, args)= |
 | =<enumeration>= | enum; members as =Gio.FileType.Directory= or =.directory= where the type is known | =G_FILE_TYPE_DIRECTORY= |
 | =<bitfield>= | flags enum; =\vert=, =&= and =^= combine members | =G_FILE_QUERY_INFO_NONE= |
 | =transfer-ownership="full"= | =own= (result freed with its cleanup) | =__attribute__((cleanup(..)))= / temp |
@@ -56,9 +58,8 @@ Functions whose signatures cannot be expressed yet are left out of the module (c
 
 | Signature uses | Arrives with |
 |----------------+--------------|
-| =direction="out"= / ="inout"= parameters | tuples, 0.5.0 |
-| callbacks, =scope= | closures, 0.5.0 |
-| =<signal>= (=obj.clicked.connect(f)=) | closures, 0.5.0 |
+| =direction="out"= / ="inout"= parameters | later (as tuple results) |
+| callback parameters, =scope= | later; signals already take closures (see [[file:../language/closures.org#signals][signals]]) |
 | =<property>= reads without a getter | 0.6.0 |
 | C arrays, =GList=, =GSList=, =GHashTable= parameters | as =[T]= / ={K: V}= views, 0.4.0 |
 | varargs, =gpointer= | never (use =inline c=) |

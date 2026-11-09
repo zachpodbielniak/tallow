@@ -155,3 +155,19 @@ tlw_run_command(
 		*out_result = 1;
 	return TRUE;
 }
+
+gint
+tlw_application_run(
+	GApplication   *app,
+	GPtrArray      *args
+){
+	g_autofree gchar **argv = NULL;
+	guint i;
+
+	g_return_val_if_fail(G_IS_APPLICATION(app), 1);
+	/* a NULL-terminated copy of the pointers; the strings stay in @args */
+	argv = g_new0(gchar *, args->len + 1);
+	for (i = 0; i < args->len; i++)
+		argv[i] = (gchar *)g_ptr_array_index(args, i);
+	return g_application_run(app, (gint)args->len, argv);
+}

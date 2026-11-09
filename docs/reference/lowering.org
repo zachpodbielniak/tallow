@@ -120,6 +120,9 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 | =add(1, _)= | a lambda capturing =1= that calls =add(tlw_env->tlw_p0, tlw_h0)= | closures |
 | =map :: [a] -> ..= used with =[i64]= and =str= (tallow 0.5) | one C function per distinct binding, named =map__i64__str=; the generic itself emits nothing | generics |
 | =pure fn f(..)= / =pure f :: ..= (tallow 0.5) | the same C as =fn=; purity is checked only (E0608) | run/pure |
+| =obj.clicked.connect(f)= (tallow 0.5) | =g_signal_connect_data(obj, "clicked", G_CALLBACK(tlw_signal_tramp0), closure, tlw_signal_closure_notify, (GConnectFlags)0)=; the trampoline has the signal's C signature and calls the closure | signals |
+| =\\[weak x](..)=, =x.upgrade()= | env field =GWeakRef x= (=g_weak_ref_init= / =g_weak_ref_clear=); =((T *)g_weak_ref_get(&tlw_env->x))= | signals |
+| =app.run(args)= | =tlw_application_run(app, args)= | gir/gtk_counter |
 | =double= used as a value | =tlw_closure_new((GCallback)tlw_fnval_double, NULL, NULL)= with a generated trampoline | leaks/closures |
 | =fn main(args: [str]) -> int= | =gint tlw_user_main(GPtrArray *args)= + a C =main= building =args= | values |
 

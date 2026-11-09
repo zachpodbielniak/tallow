@@ -42,6 +42,8 @@ struct Em {
 	/* trampolines of functions used as values, defined after the prototypes */
 	trampolines: own {str: bool},
 	late_defs: own Buf,
+	/* signal trampolines by C signature */
+	sig_tramps: own {str: str},
 }
 
 fn cv(code: own str, owner: bool) -> own CVal {
@@ -529,6 +531,24 @@ fn emit_builtin(em: Em, e: Expr, callee: Expr, args: [Expr]) -> own CVal {
 	let c = em.c;
 	if e.builtin == BCallClosure {
 		return emit_closure_call(em, e, callee, args);
+	}
+	if e.builtin == BSignalConnect || e.builtin == BWeakUpgrade || e.builtin == BAppRun {
+		match callee.k {
+			EField { obj, .. } => {
+				if e.builtin == BWeakUpgrade {
+					let s = c.syms[e.sym];
+					return cv("((${ctype(em, strip_null(c, e.ty), true)})g_weak_ref_get(&${s.c_name}))", false);
+				}
+				if e.builtin == BAppRun {
+					return cv("((gint)tlw_application_run(G_APPLICATION(${emit_val(em, obj, WBorrow)}), ${emit_val(em, args[0], WBorrow)}))", false);
+				}
+				match obj.k {
+					EField { obj = recv, .. } => return emit_signal_connect(em, e, recv, args[0]),
+					_ => {}
+				}
+			}
+			_ => {}
+		}
 	}
 	if e.builtin == BPanic {
 		em.pre().push("tlw_panic(${emit_val(em, args[0], WBorrow)});\n");
@@ -1559,7 +1579,11 @@ fn lambda_env_struct(em: Em, f: Item) -> own str {
 	var b = buf_new();
 	b.push("/* captures of ${f.c_name} */\ntypedef struct\n{\n");
 	for i, n in f.cap_names {
-		b.push("${cdecl_var(em, f.cap_tys[i], f.cap_own[i], n)};\n");
+		if f.cap_weak[i] {
+			b.push("GWeakRef ${n};\n");
+		} else {
+			b.push("${cdecl_var(em, f.cap_tys[i], f.cap_own[i], n)};\n");
+		}
 	}
 	b.push("} ${et};\n\n");
 	return b.take();
@@ -1573,6 +1597,10 @@ fn lambda_env_free(em: Em, f: Item) -> own str {
 	b.push("static void\n${f.c_name}_env_free(\ngpointer data\n){\n${et} *env = (${et} *)data;\n\n");
 	for i, n in f.cap_names {
 		let t = f.cap_tys[i];
+		if f.cap_weak[i] {
+			b.push("g_weak_ref_clear(&env->${n});\n");
+			continue;
+		}
 		if f.cap_own[i] && is_pointer(c, t) {
 			let ff = free_fn(em, t);
 			if ff.len() > 0 {
@@ -1605,6 +1633,10 @@ fn emit_lambda(em: Em, e: Expr, caps: [Cap]) -> own CVal {
 		let field = f.cap_names[i];
 		let t = cap.ty;
 		var v = "".dup();
+		if f.cap_weak[i] {
+			em.pre().push("g_weak_ref_init(&${env}->${field}, ${emit_val(em, cap.value, WBorrow)});\n");
+			continue;
+		}
 		if !is_pointer(c, t) {
 			v = emit_val(em, cap.value, WBorrow);
 		} else if cap.value.mode == MOwned {
@@ -1655,6 +1687,67 @@ fn emit_closure_call(em: Em, e: Expr, callee: Expr, args: [Expr]) -> own CVal {
 	}
 	b.push(")");
 	return cv(b.take(), false);
+}
+
+/*
+ * emit_signal_connect: g_signal_connect_data with a trampoline of the
+ * signal's exact C signature that calls the closure, and a GClosureNotify
+ * that drops the closure when the handler goes away.
+ */
+fn emit_signal_connect(em: Em, e: Expr, recv: Expr, handler: Expr) -> own CVal {
+	let c = em.c;
+	let sit = item_of(c, e.item);
+	var sname = "".dup();
+	match sit.k {
+		IExternFn { cname, .. } => {
+			sname = cname.dup();
+		}
+		_ => {}
+	}
+	let o = emit_once(em, recv);
+	var clo = "".dup();
+	if handler.mode == MOwned {
+		clo = emit_val(em, handler, WOwn);
+	} else {
+		clo = "tlw_closure_ref(${emit_val(em, handler, WBorrow)})";
+	}
+	let ft = handler.ty;
+	let x = c.types[ft];
+	let rt = ctype(em, x.elem, false);
+	var key = buf_new();
+	key.push("sig ${rt}");
+	for p in x.elems {
+		key.push(" ${ctype(em, p, false)}");
+	}
+	var tn = "".dup();
+	match em.sig_tramps[key.str()] {
+		some n => {
+			tn = n.dup();
+		}
+		none => {
+			tn = "tlw_signal_tramp${em.sig_tramps.len()}";
+			em.sig_tramps[key.str()] = tn.dup();
+			var b = buf_new();
+			var call = buf_new();
+			b.push("static ${rt}\n${tn}(\n");
+			for i, p in x.elems {
+				b.push("${cdecl_var(em, p, false, "a${i}")},\n");
+				call.push(", a${i}");
+			}
+			b.push("gpointer user_data\n){\nTlwClosure *f = (TlwClosure *)user_data;\n\n");
+			var ret = "return ";
+			if c.types[x.elem].kind == KUnit {
+				ret = "";
+			}
+			b.push("${ret}((${closure_fp_type(em, ft)})f->fn)(f->env${call.str()});\n}\n\n");
+			em.late_defs.push(b.str());
+		}
+	}
+	if !em.trampolines.has("tlw_signal_closure_notify") {
+		em.trampolines["tlw_signal_closure_notify"] = true;
+		em.late_defs.push("static void\ntlw_signal_closure_notify(\ngpointer data,\nGClosure *closure\n){\n(void)closure;\ntlw_closure_unref((TlwClosure *)data);\n}\n\n");
+	}
+	return cv("((guint64)g_signal_connect_data(${o}, \"${sname}\", G_CALLBACK(${tn}), ${clo}, tlw_signal_closure_notify, (GConnectFlags)0))", false);
 }
 
 /* a named function as a value: a trampoline with the env parameter */
@@ -2658,7 +2751,7 @@ fn emit_main_wrapper(em: Em, out: Buf) {
 fn emit_program(c: Compiler) -> own str {
 	var em = Em { c = c, fn_id = -1, tmp = 0, pres = [buf_new()], decls = [buf_new()], block_decls = [buf_new()],
 		uses_err = false, inline_fns = buf_new(), inline_count = 0, cleanups = {}, cleanup_defs = buf_new(),
-		trampolines = {}, late_defs = buf_new() };
+		trampolines = {}, late_defs = buf_new(), sig_tramps = {} };
 	var enums = buf_new();
 	var types = buf_new();
 	var protos = buf_new();
@@ -2943,7 +3036,7 @@ fn gir_callable(c: Compiler, f: Item) -> bool {
 fn emit_gir(c: Compiler, ns: str, version: str, header: str) -> own str {
 	var em = Em { c = c, fn_id = -1, tmp = 0, pres = [buf_new()], decls = [buf_new()], block_decls = [buf_new()],
 		uses_err = false, inline_fns = buf_new(), inline_count = 0, cleanups = {}, cleanup_defs = buf_new(),
-		trampolines = {}, late_defs = buf_new() };
+		trampolines = {}, late_defs = buf_new(), sig_tramps = {} };
 	let md = c.modules[c.root];
 	var pfx = snake_case(md.name ?? ns);
 	match md.prefix {

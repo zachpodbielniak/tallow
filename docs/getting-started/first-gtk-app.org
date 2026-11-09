@@ -4,10 +4,10 @@
 #+categories: tallow docs getting-started gtk
 #+created: 2026-11-08T21:00:00-0500
 #+updated: 2026-11-08T21:00:00-0500
-#+version: 0.0.1
+#+version: 0.5.0
 
 #+begin_quote
-*The counter is planned for 0.5.0*: it needs signals and closures. GIR imports work now; the window below builds and runs with 0.3.0.
+Since 0.5.0 the counter below builds and runs as written (=tallow build counter.tlw -o counter && ./counter=); it uses GIR imports, a lambda with captures and signals. The simpler window first shows what works with plain GIR calls.
 #+end_quote
 
 * A window today (0.3.0)
@@ -44,7 +44,7 @@ tallow build window.tlw -o window    # links gtk4 via pkg-config automatically
 ./window
 #+end_src
 
-Needs =gtk4-devel=. The program presents the window and exits (there is no main loop yet); with closures, =Gtk.Application= and =activate.connect= give a long-running app as below.
+Needs =gtk4-devel=. The program presents the window and exits: without =Gtk.Application= nothing runs a main loop. The counter does it properly.
 
 * The program
 :PROPERTIES:
@@ -53,7 +53,7 @@ Needs =gtk4-devel=. The program presents the window and exits (there is no main 
 #+begin_src tallow
 import Gtk from gir "Gtk-4.0";
 
-fn on_activate(app: borrow Gtk.Application) {
+fn on_activate(app: Gtk.Application) {
 	let window = Gtk.ApplicationWindow.new(app);
 	let box    = Gtk.Box.new(.vertical, 6);
 	let label  = Gtk.Label.new("clicked 0 times");
@@ -86,7 +86,9 @@ fn main(args: [str]) -> int {
 :PROPERTIES:
 :CUSTOM_ID: lowering
 :END:
-- The lambda becomes a static function plus a generated =TlwLambda0Env= struct holding a =GWeakRef=, a =g_strdup='d string and the counter, connected with =g_signal_connect_data= and a destroy notify with the exact =GClosureNotify= signature.
+- The lambda becomes a static function plus a generated =TlwLambda0Env= struct holding a =GWeakRef=, a =g_strdup='d string and the counter; a trampoline with the =clicked= signal's C signature calls it, connected with =g_signal_connect_data= and a notify with the exact =GClosureNotify= signature.
+- =app.activate.connect(on_activate)= passes a named function: its type =fn(Gtk.Application)= matches the signal's handler type.
+- =app.run(args)= is =tlw_application_run=, which hands =[str]= to =g_application_run= as argc/argv.
 - =label.upgrade()= is =g_weak_ref_get=, typed =?Gtk.Label=, so the dead case must be handled.
 - Floating widgets (GIR =transfer floating=) are sunk by their parents; no unref is generated.
 

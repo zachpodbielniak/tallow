@@ -50,6 +50,8 @@ struct Sym {
 	is_loop: bool,
 	/* a lambda capture: an env field, never moved out */
 	is_capture: bool,
+	/* a `weak` capture: a GWeakRef read with `.upgrade()` */
+	is_weak: bool,
 }
 
 /* prebuilt type ids */
@@ -483,7 +485,7 @@ fn declare_local(c: Compiler, name: str, ty: i64, ownp: bool, mutable: bool, kin
 	let cname = alloc_cname(c, name);
 	c.syms.push(Sym { kind = kind, name = name.dup(), ty = ty, ownp = ownp && is_owner_type(c, ty), mutable = mutable,
 		c_name = cname, item = -1, used = false, is_binding = false, is_loop = false,
-		is_capture = false });
+		is_capture = false, is_weak = false });
 	let id = c.syms.len() - 1;
 	if name != "_" {
 		c.scopes.last()[name] = id;
@@ -521,7 +523,7 @@ fn item_symbol(c: Compiler, item: i64) -> i64 {
 	let it = item_of(c, item);
 	c.syms.push(Sym { kind = YItem, name = it.name.dup(), ty = it.ty, ownp = false, mutable = false,
 		c_name = it.c_name.dup(), item = item, used = true, is_binding = false, is_loop = false,
-		is_capture = false });
+		is_capture = false, is_weak = false });
 	return c.syms.len() - 1;
 }
 

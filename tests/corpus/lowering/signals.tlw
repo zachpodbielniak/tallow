@@ -1,0 +1,13 @@
+/* @needs tallow: obj.sig.connect(f) is g_signal_connect_data with a typed trampoline and a GClosureNotify */
+import GLib, Gio from gir;
+
+fn main() {
+	let action = Gio.SimpleAction.new("go", none);
+	action.activate.connect(\[weak action](a, p) {
+		match action.upgrade() {
+			some x => print(x.get_name()),
+			none => {},
+		};
+	});
+	action.activate(none);
+}
