@@ -1,0 +1,10 @@
+with space|plain|
+a,b
+status ok
+failed: `sh` exited with status 2: bad
+3 out
+2
+/notes/a.org
+/notes/sub/b.org
+files: 3
+done

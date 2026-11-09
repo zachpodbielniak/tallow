@@ -30,7 +30,7 @@ type Builtin =
 	| BArrayClear | BArraySort | BArrayJoin | BArrayIsEmpty
 	| BMapLen | BMapHas | BMapRemove | BMapKeys
 	| BOptUnwrap | BOptIsSome | BOptIsNone | BDup | BRef
-	| BCallClosure | BFnValue | BSignalConnect | BWeakUpgrade | BAppRun | BDictCall | BSignalEmit | BBlock;
+	| BCallClosure | BFnValue | BSignalConnect | BWeakUpgrade | BAppRun | BDictCall | BSignalEmit | BBlock | BProc;
 
 /* ---- syntactic types ---- */
 
@@ -118,6 +118,8 @@ type ExprK =
 	| ETuple { elems: own [Expr] }
 	| ELambda { name: own str, caps: own [Cap], holes: own [i64] }
 	| EAwait { operand: own Expr }
+	| ECommand { words: own [Expr], stage_ends: own [i64], redir_ops: own [str], redir_targets: own [Expr] }
+	| EGlob { pattern: own Expr }
 	| EHole;
 
 struct Expr {

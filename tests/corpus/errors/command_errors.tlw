@@ -1,0 +1,5 @@
+/* @needs tallow: a command in value position can fail: it needs ? or ok/err */
+fn main() {
+	let s = $(echo hi);
+	print(s);
+}

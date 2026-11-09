@@ -76,3 +76,10 @@ pure extern fn buf_str(b: Buf) -> str = "tlw_buf_str";
 extern fn buf_take(b: Buf) -> own str = "tlw_buf_take";
 extern fn buf_clear(b: Buf) = "tlw_buf_clear";
 extern fn buf_truncate(b: Buf, len: i64) = "tlw_buf_truncate";
+
+/* ---- commands (tallow 0.8): the outcome of `$(...).proc()` ---- */
+
+extern type Proc = "TlwProc" free "tlw_proc_free";
+extern fn proc_status(p: Proc) -> i64 = "tlw_proc_status";
+extern fn proc_stdout(p: Proc) -> str = "tlw_proc_stdout";
+extern fn proc_stderr(p: Proc) -> str = "tlw_proc_stderr";

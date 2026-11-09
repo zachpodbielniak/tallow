@@ -13,6 +13,14 @@ tlw_cleanup_Buf(
 		tlw_buf_free(*p);
 }
 
+static inline void
+tlw_cleanup_Proc(
+	TlwProc **p
+){
+	if (*p != NULL)
+		tlw_proc_free(*p);
+}
+
 
 /* ---- prototypes ---- */
 

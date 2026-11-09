@@ -138,6 +138,12 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 | =await fut= | =tlw_aw0 = dex_await_int64(fut, &tlw_err); if (tlw_err != NULL) { g_propagate_error(error, tlw_err); return dex_future_new_for_error(..); }= | async |
 | =block(fut)?= | =tlw_r0 = tlw_block_string(fut, &tlw_err);= (iterates the main context) + propagation | async |
 | =f.query_info_async(a, b, c)= (GIO pair) | =tlw_gio_g_file_query_info_async(f, a, b, c)=: a =DexPromise= adapter and its ready callback | gir/async_gio |
+| =$(git -C ${d} log | head)?= (tallow 0.8) | =tlw_cmd0 = tlw_cmd_new(); tlw_cmd_word(tlw_cmd0, "git"); .. tlw_cmd_pipe(tlw_cmd0); ..= then =tlw_out1 = tlw_cmd_output(tlw_cmd0, &tlw_err);= + propagation | commands |
+| =if $(test -n ${s})= | =if (tlw_cmd_status(tlw_cmd0))= | commands |
+| =$(true)?;= | =tlw_ok0 = tlw_cmd_check(tlw_cmd0, &tlw_err);= | commands |
+| =$(..).proc()= | =tlw_cmd_run(tlw_cmd0)= (a =TlwProc *=) | leaks/commands |
+| =glob"${d}/**/*.org"= | =tlw_glob(pattern)= (=GPtrArray *= of paths) | leaks/commands |
+| ="""= heredoc | a string literal with the margin removed at compile time | leaks/commands |
 | =double= used as a value | =tlw_closure_new((GCallback)tlw_fnval_double, NULL, NULL)= with a generated trampoline | leaks/closures |
 | =fn main(args: [str]) -> int= | =gint tlw_user_main(GPtrArray *args)= + a C =main= building =args= | values |
 

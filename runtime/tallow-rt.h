@@ -30,6 +30,7 @@
 #include "tlw-collections.h"
 #include "tlw-io.h"
 #include "tlw-closure.h"
+#include "tlw-sh.h"
 
 #undef TALLOW_RT_INSIDE
 

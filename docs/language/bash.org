@@ -4,35 +4,44 @@
 #+categories: tallow docs language
 #+created: 2026-11-08T21:00:00-0500
 #+updated: 2026-11-08T21:00:00-0500
-#+version: 0.0.1
+#+version: 0.8.0
 
-#+begin_quote
-*Planned for 0.8.0.* This page describes the design; examples become runnable with that release.
-#+end_quote
+Commands, globs and heredocs work since tallow 0.8 (=tallow= only; tallow0 rejects them with E0209).
 
 * Commands
 :PROPERTIES:
 :CUSTOM_ID: commands
 :END:
-#+begin_src tallow
-let head = $(git -C ${repo} rev-parse --short HEAD)?;      /* own str ! GError */
-let todos = $(rg -l "TODO" ${dir} | sort | head -n 20)?.lines();
-$(git diff --quiet) || $(git commit -am "chore: snapshot")?;
-$(make clean tests) > "build.log" 2>&1 ?;
+#+begin_src tallow :tangle tallow
+fn main() -> int ! GError {
+	let repo = ".";
+	let head = $(git -C ${repo} rev-parse --short HEAD)?;   /* stdout, fallible */
+	let todos = $(rg -l "TODO" ${repo} | sort | head -n 20)?.lines();
+	if !$(git diff --quiet) {                              /* exit status */
+		$(git commit -am "chore: snapshot")?;
+	}
+	$(make clean tests > build.log 2>&1)?;
+	let p = $(make lint).proc();
+	print("${head} ${todos.len()} ${p.status()}");
+	return 0;
+}
 #+end_src
 
-- Words become an argv array; =${x}= is always exactly one argument. No =/bin/sh= runs.
-- Value position: =own str ! GError= — stdout, trailing newline removed; a nonzero exit is a =TLW_ERROR_COMMAND= error with the stderr text.
-- Status position (=&&=, =||=, =if=, =while=): =bool= (exit status zero); never an error.
-- =.proc()=: =Proc { status: i64, stdout: own str, stderr: own str }=.
-- Pipelines wire each stage's stdout to the next stage's stdin with =GSubprocessLauncher=; any stage failing fails the pipeline (pipefail).
-- Redirections: => "file"=, =>> "file"=, =< "file"=, =2>&1=.
+- Words become an argv array; =${x}= is always exactly one argument. No =/bin/sh= runs. Quoting: ='literal'=, ="text ${x}"= (inside, only =\"=, =\\= and =\$= are escapes), a backslash outside quotes escapes the next character.
+- Value position: =own str= — stdout with trailing newlines removed — and fallible like a call: use =?= or =match ... { ok s => .., err e => .. }= (E0416 otherwise). A nonzero exit is a =TLW_ERROR_COMMAND= error carrying stderr.
+- Status position (where a =bool= is expected: =if=, =while=, =&&=, =||=, =!=): the exit status, never an error; stdout and stderr pass through. With =?= (=$(make)?;= as a statement or condition) a nonzero status is an error instead.
+- =.proc()=: a =Proc= with =p.status()=, =p.stdout()=, =p.stderr()=; never an error (a command that cannot start has status 127).
+- Pipelines: =a | b | c= runs the stages one after another, each getting the previous stage's whole stdout as stdin; the status is the rightmost nonzero one (pipefail).
+- Redirections, written inside the parentheses: =< file= (first stage's stdin), => file= / =>> file= (stdout), =2> file= / =2>> file=, =2>&1= (stderr into stdout).
+- A command in a =pure fn= is E0608.
+
+C: the words fill a =TlwCmd= (=tlw_cmd_new=, =tlw_cmd_word=, =tlw_cmd_pipe=, =tlw_cmd_redirect=), then =tlw_cmd_output= (value), =tlw_cmd_status= (status), =tlw_cmd_check= (status with =?=) or =tlw_cmd_run= (=.proc()=) runs it.
 
 * Globs
 :PROPERTIES:
 :CUSTOM_ID: globs
 :END:
-=for f in glob"${notes}/**/*.org" { ... }= walks with =GFileEnumerator=; =**= is globstar, extglob forms =@(a|b)=, =!(x)= are supported. Elements are =Gio.File= values (0.3.0) or paths (=glob_paths""=).
+=for f in glob"${notes}/**/*.org" { ... }=: =glob"..."= is an =own [str]= of the matching paths, sorted (=tlw_glob=). =*=, =?=, =[a-z]=, =[!x]= match within a name; =**= is globstar (any depth of directories, not following symlinks); extglob =@(a|b)= and =!(a|b)= are supported. Hidden entries match only a segment starting with =.=. (The design's =Gio.File= elements became plain paths: they print, compare and pass to commands directly; =Gio.File.new_for_path(f)= converts.)
 
 * Heredocs
 :PROPERTIES:
@@ -45,7 +54,7 @@ let report = """
 	""";
 #+end_src
 
-A multi-line interpolated string; the margin (the indentation of the closing quotes) is stripped at compile time, and a newline right after the opening quotes is dropped.
+A multi-line interpolated string; the margin (the indentation of the closing quotes) is stripped at compile time, and a newline right after the opening quotes is dropped. The line holding the closing quotes contributes nothing, so the text above ends with a newline.
 
 * What is left out on purpose
 :PROPERTIES:

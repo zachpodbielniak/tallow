@@ -1,0 +1,10 @@
+/* @needs tallow: $(...) builds a TlwCmd word by word; the position picks output, status or check */
+fn main() -> int ! GError {
+	let who = "tallow";
+	let greeting = $(echo hello ${who} | tr a-z A-Z)?;
+	if $(test -n ${greeting}) {
+		print(greeting);
+	}
+	$(true)?;
+	return 0;
+}

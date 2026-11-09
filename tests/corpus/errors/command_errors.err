@@ -1,0 +1,4 @@
+command_errors.tlw:3:10: error[E0416]: this command can fail: propagate with `?`, handle it with `match ... { ok s => ..., err e => ... }`, use it as a condition, or take `.proc()`
+     3 | 	let s = $(echo hi);
+       | 	        ^
+tallow: 1 error
