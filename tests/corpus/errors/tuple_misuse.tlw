@@ -1,0 +1,12 @@
+/* @needs tallow: tuple element out of range, wrong arity, borrowed element, tuple in an array */
+fn f(s: str) -> (own str, i64) {
+	return (s, 1);
+}
+
+fn main() {
+	let t = f("a");
+	print("${t.2}");
+	let (a, b, c) = f("b");
+	var xs: [(i64, i64)] = [];
+	print("${xs.len()}");
+}

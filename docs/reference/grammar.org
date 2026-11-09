@@ -70,6 +70,7 @@ base        = path                                   (* i64, str, Token, ast.Exp
 #+begin_example
 block       = '{' stmt* '}' ;
 stmt        = ( 'let' | 'var' ) IDENT ( ':' type )? '=' expr ';'
+            | ( 'let' | 'var' ) '(' ( IDENT | '_' ) ( ',' ( IDENT | '_' ) )* ')' '=' expr ';'   [0.5]
             | target ( '=' | '+=' | '-=' | '*=' | '/=' | '%=' ) expr ';'
             | 'if' expr block ( 'else' ( 'if' ... | block ) )?
             | 'while' expr block
@@ -100,7 +101,7 @@ postfix     = primary ( '(' args? ')' | '.' IDENT | '[' expr ']' | '[' expr? '..
 primary     = INT | FLOAT | STRING | CHAR | 'true' | 'false' | 'none'
             | 'some' unary                          (* `some x.f()` wraps the call *)
             | IDENT | UIDENT '{' inits? '}' | UIDENT '.' UIDENT '{' inits? '}'
-            | '(' expr ')' | '(' expr ( ',' expr )+ ','? ')'     (* a tuple: match scrutinee only, 0.5 *)
+            | '(' expr ')' | '(' expr ( ',' expr )+ ','? ')'     (* a tuple, 0.5 *)
             | '[' args? ']' | '{' ( expr ':' expr ( ',' expr ':' expr )* )? '}'
             | 'match' expr '{' arm* '}'
             | 'inline' IDENT '(' ( IDENT ( ',' IDENT )* )? ')' ( '->' type )? RAW_BLOCK

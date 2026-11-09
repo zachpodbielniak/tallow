@@ -188,6 +188,19 @@ fn resolve_type(c: Compiler, te: TypeExpr) -> i64 {
 	var t = TY_ERROR;
 	match te.kind {
 		TEUnit => return TY_UNIT,
+		TETuple => {
+			t = mk_type(c, KTuple);
+			for e in te.elems {
+				let et = resolve_type(c, e);
+				if is_tuple(c, et) || c.types[et].kind == KUnit {
+					c.d.error(e.loc, "E0209", "a tuple element of type `${tname(c, et)}` is not implemented in this tallow yet");
+				}
+				c.types[t].elems.push(et);
+				/* elements own by default, like fields */
+				c.types[t].elems_own.push(e.q != QBorrow && is_pointer(c, et));
+			}
+			register_tuple(c, t);
+		}
 		TEArray => {
 			t = mk_type(c, KArray);
 			match te.elem {
@@ -238,15 +251,22 @@ fn resolve_type(c: Compiler, te: TypeExpr) -> i64 {
 		}
 	}
 	if te.nullable {
+		if is_tuple(c, t) {
+			c.d.error(te.loc, "E0209", "an optional tuple is not implemented in this tallow yet; return a sum type");
+			return t;
+		}
 		c.types[t].nullable = true;
 		note_opt_enum(c, t);
+	}
+	if (te.kind == TEArray || te.kind == TEMap) && is_tuple(c, c.types[t].elem) {
+		c.d.error(te.loc, "E0209", "tuples inside arrays and maps are not implemented in this tallow yet; use a struct");
 	}
 	return t;
 }
 
 /* ownership of a slot: explicit own/borrow, else the default */
 fn slot_own(c: Compiler, q: OwnQ, t: i64, dflt: bool) -> bool {
-	if !is_pointer(c, t) {
+	if !is_owner_type(c, t) {
 		return false;
 	}
 	return match q {
@@ -272,6 +292,9 @@ fn declare_signatures(c: Compiler, m: i64) {
 				for j, f in fields {
 					f.ty = resolve_type(c, f.texpr);
 					f.ownp = slot_own(c, f.texpr.q, f.ty, true);
+					if is_tuple(c, f.ty) {
+						c.d.error(f.loc, "E0209", "a tuple as a field is not implemented in this tallow yet; use a struct");
+					}
 					if c.types[f.ty].kind == KUnit {
 						c.d.error(f.loc, "E0401", "a field cannot have type `()`");
 					}
@@ -292,6 +315,9 @@ fn declare_signatures(c: Compiler, m: i64) {
 					for f in v.fields {
 						f.ty = resolve_type(c, f.texpr);
 						f.ownp = slot_own(c, f.texpr.q, f.ty, true);
+						if is_tuple(c, f.ty) {
+							c.d.error(f.loc, "E0209", "a tuple as a field is not implemented in this tallow yet; use a struct");
+						}
 					}
 				}
 			}
@@ -322,7 +348,8 @@ fn declare_ret(c: Compiler, it: Item, ret: ?TypeExpr) {
 	match ret {
 		some r => {
 			it.ret_ty = resolve_type(c, r);
-			it.ret_own = slot_own(c, r.q, it.ret_ty, false);
+			/* a returned tuple is a fresh value: it owns what its elements own */
+			it.ret_own = slot_own(c, r.q, it.ret_ty, is_tuple(c, it.ret_ty));
 		}
 		none => {
 			it.ret_ty = TY_UNIT;
@@ -335,7 +362,7 @@ fn declare_ret(c: Compiler, it: Item, ret: ?TypeExpr) {
 
 fn set(c: Compiler, e: Expr, ty: i64, mode: Mode) {
 	e.ty = ty;
-	if is_pointer(c, ty) || c.types[ty].kind == KError {
+	if is_owner_type(c, ty) || c.types[ty].kind == KError {
 		e.mode = mode;
 	} else {
 		e.mode = MValue;
@@ -515,7 +542,11 @@ fn coerce(c: Compiler, e: Expr, ty: i64, ownp: bool, what: str) {
 		c.d.error(e.loc, "E0401", "${what}: expected `${tname(c, ty)}`, found `${tname(c, e.ty)}`");
 		return;
 	}
-	if !is_pointer(c, ty) || c.types[e.ty].kind == KNever {
+	if !is_owner_type(c, ty) || c.types[e.ty].kind == KNever {
+		return;
+	}
+	if ownp && e.mode == MBorrowed && is_tuple(c, ty) {
+		c.d.error(e.loc, "E0601", "${what} needs an owned `${tname(c, ty)}` but this tuple is borrowed; build a new one from copies of its elements");
 		return;
 	}
 	if ownp && e.mode == MBorrowed {
@@ -1336,6 +1367,27 @@ fn check_field(c: Compiler, e: Expr, obj: Expr, name: str, expect: i64) {
 			return;
 		}
 	}
+	if k == KTuple {
+		/* `t.0`: the element, borrowed like a field */
+		var idx = 0;
+		var digits = name.len() > 0;
+		for i in 0..name.len() {
+			let ch = name[i];
+			if ch < '0' || ch > '9' {
+				digits = false;
+			} else {
+				idx = idx * 10 + ((ch - '0') as i64);
+			}
+		}
+		if digits && idx < c.types[t].elems.len() {
+			e.vidx = idx;
+			set(c, e, c.types[t].elems[idx], MBorrowed);
+			return;
+		}
+		c.d.error(e.loc, "E0307", "the tuple `${tname(c, t)}` has no element `.${name}`");
+		set(c, e, TY_ERROR, MValue);
+		return;
+	}
 	if k == KStruct {
 		let fields = item_fields(c, item_of(c, c.types[t].item));
 		let fi = find_field(fields, name);
@@ -1457,6 +1509,76 @@ fn check_int(c: Compiler, e: Expr, ival: i64, uns: bool, expect: i64) {
 		set(c, e, mk_type(c, KU64), MValue);
 	} else {
 		set(c, e, TY_I64, MValue);
+	}
+}
+
+/*
+ * check_tuple_value: `(a, b)` builds a tuple; pointer elements are owned
+ * (borrowed ones need `.dup()`, literals are copied), unless the expected
+ * type says `borrow`.
+ */
+fn check_tuple_value(c: Compiler, e: Expr, elems: [Expr], expect: i64) {
+	var hinted = expect >= 0 && is_tuple(c, expect) && c.types[expect].elems.len() == elems.len();
+	let t = mk_type(c, KTuple);
+	for i, el in elems {
+		var ety = -1;
+		var eown = false;
+		if hinted {
+			ety = c.types[expect].elems[i];
+			eown = c.types[expect].elems_own[i];
+			coerce(c, el, ety, eown, "tuple element ${i}");
+		} else {
+			check_expr(c, el, -1, true);
+			ety = el.ty;
+			eown = is_pointer(c, ety);
+			if eown && el.mode == MBorrowed {
+				c.d.error(el.loc, "E0601", "tuple element ${i} needs an owned `${tname(c, ety)}` but this value is borrowed; copy it with `.dup()`");
+			}
+			if eown {
+				note_move(c, el);
+			}
+		}
+		if ety >= 0 && !is_error(c, ety) {
+			let k = c.types[ety].kind;
+			if k == KUnit || k == KNever || is_tuple(c, ety) {
+				c.d.error(el.loc, "E0209", "a tuple element of type `${tname(c, ety)}` is not implemented in this tallow yet");
+			}
+		}
+		c.types[t].elems.push(ety);
+		c.types[t].elems_own.push(eown);
+	}
+	register_tuple(c, t);
+	set(c, e, t, MOwned);
+}
+
+/* `let (a, b) = e;`: owned elements move into the names, the rest is freed */
+fn check_let_tuple(c: Compiler, s: Stmt, names: [str], mutable: bool, init: Expr) {
+	check_expr(c, init, -1, true);
+	var ok = !is_error(c, init.ty);
+	if ok && !is_tuple(c, init.ty) {
+		c.d.error(init.loc, "E0401", "`let (...)` destructures a tuple, found `${tname(c, init.ty)}`");
+		ok = false;
+	}
+	if ok && c.types[init.ty].elems.len() != names.len() {
+		c.d.error(s.loc, "E0401", "this tuple has ${c.types[init.ty].elems.len()} elements but ${names.len()} names are bound");
+		ok = false;
+	}
+	let owned = init.mode == MOwned || init.mode == MLocalOwn;
+	if ok && init.mode == MLocalOwn {
+		note_move(c, init);
+	}
+	for i, n in names {
+		if n == "_" {
+			s.syms.push(-1);
+			continue;
+		}
+		if !ok {
+			s.syms.push(declare_local(c, n, TY_ERROR, false, mutable, YLocal));
+			continue;
+		}
+		let x = c.types[init.ty];
+		let ety = x.elems[i];
+		s.syms.push(declare_local(c, n, ety, owned && x.elems_own[i] && is_pointer(c, ety), mutable, YLocal));
 	}
 }
 
@@ -1753,13 +1875,7 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 				_ => c.d.error(e.loc, "E0605", "only an owning local variable can be moved; bind the value with `let` first"),
 			}
 		}
-		ETuple { elems } => {
-			for el in elems {
-				check_expr(c, el, -1, true);
-			}
-			c.d.error(e.loc, "E0209", "a tuple as a value is not implemented in this tallow yet; it arrives in tallow 0.5.0 (a tuple can be matched: `match (a, b) { ... }`)");
-			set(c, e, TY_ERROR, MValue);
-		}
+		ETuple { elems } => check_tuple_value(c, e, elems, expect),
 		EEnumShort { name } => {
 			var t = -1;
 			if expect >= 0 {
@@ -1992,25 +2108,41 @@ fn is_result_match(arms: [Arm]) -> bool {
 	return false;
 }
 
-/* a pattern against the elements of a tuple scrutinee */
-fn check_tuple_pattern(c: Compiler, p: Pattern, scrut: Expr) {
+/* the element types of a tuple scrutinee: `(a, b)` or a tuple value */
+fn scrut_tys(c: Compiler, scrut: Expr) -> own [i64] {
+	var tys: [i64] = [];
 	match scrut.k {
 		ETuple { elems } => {
-			match p.k {
-				PWild => {}
-				PTuple { elems = pats } => {
-					if pats.len() != elems.len() {
-						c.d.error(p.loc, "E0503", "this tuple pattern has ${pats.len()} elements but the scrutinee has ${elems.len()}");
-						return;
-					}
-					for i, sp in pats {
-						check_pattern(c, sp, elems[i].ty);
-					}
-				}
-				_ => c.d.error(p.loc, "E0503", "the scrutinee is a tuple of ${elems.len()}; match it with `(p1, p2, ...)` or `_`"),
+			for el in elems {
+				tys.push(el.ty);
 			}
+			return tys;
 		}
 		_ => {}
+	}
+	if is_tuple(c, scrut.ty) {
+		for t in c.types[scrut.ty].elems {
+			tys.push(t);
+		}
+	}
+	return tys;
+}
+
+/* a pattern against the elements of a tuple scrutinee */
+fn check_tuple_pattern(c: Compiler, p: Pattern, tys: [i64]) {
+	match p.k {
+		PWild => {}
+		PBind { name } => c.d.error(p.loc, "E0503", "bind the elements of a tuple: `(${name}0, ${name}1)`, or match `_`"),
+		PTuple { elems = pats } => {
+			if pats.len() != tys.len() {
+				c.d.error(p.loc, "E0503", "this tuple pattern has ${pats.len()} elements but the scrutinee has ${tys.len()}");
+				return;
+			}
+			for i, sp in pats {
+				check_pattern(c, sp, tys[i]);
+			}
+		}
+		_ => c.d.error(p.loc, "E0503", "the scrutinee is a tuple of ${tys.len()}; match it with `(p1, p2, ...)` or `_`"),
 	}
 }
 
@@ -2172,16 +2304,7 @@ fn tuple_useful(c: Compiler, arms: [Arm], rows: [i64], col: i64, tys: [i64], wit
  * unreachable (E0502); the unguarded arms must leave no case uncovered
  * (E0501, naming one missing case).
  */
-fn check_exhaustive_tuple(c: Compiler, e: Expr, arms: [Arm], scrut: Expr) {
-	var tys: [i64] = [];
-	match scrut.k {
-		ETuple { elems } => {
-			for el in elems {
-				tys.push(el.ty);
-			}
-		}
-		_ => {}
-	}
+fn check_exhaustive_tuple(c: Compiler, e: Expr, arms: [Arm], tys: [i64]) {
 	for t in tys {
 		if t < 0 || is_error(c, t) {
 			return;
@@ -2423,7 +2546,8 @@ fn check_match(c: Compiler, e: Expr, scrut: Expr, arms: [Arm], expect: i64, want
 	} else {
 		check_expr(c, scrut, -1, true);
 	}
-	let tuple = scrut.k is ETuple;
+	let tuple = scrut.k is ETuple || is_tuple(c, scrut.ty);
+	let ttys = scrut_tys(c, scrut);
 	let sty = scrut.ty;
 	var rty = -1;
 	var rmode = MValue;
@@ -2459,7 +2583,7 @@ fn check_match(c: Compiler, e: Expr, scrut: Expr, arms: [Arm], expect: i64, want
 				}
 			}
 		} else if tuple {
-			check_tuple_pattern(c, arm.pat, scrut);
+			check_tuple_pattern(c, arm.pat, ttys);
 		} else {
 			check_pattern(c, arm.pat, sty);
 		}
@@ -2523,7 +2647,7 @@ fn check_match(c: Compiler, e: Expr, scrut: Expr, arms: [Arm], expect: i64, want
 		c.moved = before;
 	}
 	if tuple {
-		check_exhaustive_tuple(c, e, arms, scrut);
+		check_exhaustive_tuple(c, e, arms, ttys);
 	} else {
 		check_exhaustive(c, e, arms, sty, result);
 	}
@@ -2797,19 +2921,19 @@ fn check_let(c: Compiler, s: Stmt, name: str, mutable: bool, texpr: ?TypeExpr, i
 			ownp = slot_own(c, te.q, ty, false);
 			check_expr(c, init, ty, true);
 			/* unannotated ownership: an owned initializer, or `none`, owns */
-			if te.q == QDefault && is_pointer(c, ty) &&
+			if te.q == QDefault && is_owner_type(c, ty) &&
 			   (init.mode == MOwned || init.mode == MLocalOwn || init.k is ENone) {
 				ownp = true;
 			}
 			coerce(c, init, ty, ownp, "the initializer");
-			if !ownp && is_pointer(c, ty) && init.mode == MOwned {
+			if !ownp && is_owner_type(c, ty) && init.mode == MOwned {
 				c.d.error(init.loc, "E0603", "`${name}` is declared `borrow` but its initializer is a temporary");
 			}
 		}
 		none => {
 			check_expr(c, init, -1, true);
 			ty = init.ty;
-			ownp = is_pointer(c, ty) && (init.mode == MOwned || init.mode == MLocalOwn);
+			ownp = is_owner_type(c, ty) && (init.mode == MOwned || init.mode == MLocalOwn);
 			if ownp {
 				note_move(c, init);
 			}
@@ -2943,6 +3067,7 @@ fn check_return(c: Compiler, s: Stmt, value: ?Expr) {
 fn check_stmt(c: Compiler, s: Stmt) {
 	match s.k {
 		SLet { name, mutable, texpr, init } => check_let(c, s, name, mutable, texpr, init),
+		SLetTuple { names, mutable, init } => check_let_tuple(c, s, names, mutable, init),
 		SAssign { target, value, compound, op } => check_assign(c, s, target, value, compound, op),
 		SExpr { e } => check_expr(c, e, -1, false),
 		SIf { cond, then_b, else_s } => {

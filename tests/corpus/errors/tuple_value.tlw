@@ -1,5 +1,0 @@
-/* @needs tallow: tuples can be matched but are not values yet */
-fn main() {
-	let t = (1, 2);
-	print("x");
-}

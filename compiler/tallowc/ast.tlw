@@ -34,7 +34,7 @@ type Builtin =
 /* ---- syntactic types ---- */
 
 type OwnQ = QDefault | QOwn | QBorrow;
-type TEKind = TENamed | TEArray | TEMap | TEUnit;
+type TEKind = TENamed | TEArray | TEMap | TEUnit | TETuple;
 
 struct TypeExpr {
 	kind: TEKind,
@@ -44,6 +44,8 @@ struct TypeExpr {
 	name: own str,
 	elem: ?TypeExpr,
 	key: ?TypeExpr,
+	/* TETuple: the element types */
+	elems: own [TypeExpr],
 }
 
 /* ---- expressions ---- */
@@ -167,6 +169,7 @@ struct Block {
 
 type StmtK =
 	| SLet { name: own str, mutable: bool, texpr: ?TypeExpr, init: own Expr }
+	| SLetTuple { names: own [str], mutable: bool, init: own Expr }
 	| SAssign { target: own Expr, value: own Expr, compound: bool, op: Op }
 	| SExpr { e: own Expr }
 	| SIf { cond: own Expr, then_b: own Block, else_s: ?Stmt }
@@ -183,10 +186,12 @@ struct Stmt {
 	sym: i64,
 	sym2: i64,
 	iter_ty: i64,
+	/* SLetTuple: one symbol per name (-1 for `_`) */
+	syms: own [i64],
 }
 
 fn mk_stmt(k: own StmtK, l: own Loc) -> own Stmt {
-	return Stmt { k = k, loc = l, sym = -1, sym2 = -1, iter_ty = -1 };
+	return Stmt { k = k, loc = l, sym = -1, sym2 = -1, iter_ty = -1, syms = [] };
 }
 
 /* ---- items ---- */

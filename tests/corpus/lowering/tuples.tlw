@@ -1,0 +1,10 @@
+/* @needs tallow: a tuple type is a value struct with make/zero/clear/steal helpers */
+fn pair(n: i64) -> (own str, i64) {
+	return ("n${n}", n * 2);
+}
+
+fn main() {
+	let (s, d) = pair(3);
+	let t = pair(4);
+	print("${s} ${d} ${t.0} ${t.1}");
+}

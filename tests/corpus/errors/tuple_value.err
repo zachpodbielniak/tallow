@@ -1,4 +1,0 @@
-tuple_value.tlw:3:10: error[E0209]: a tuple as a value is not implemented in this tallow yet; it arrives in tallow 0.5.0 (a tuple can be matched: `match (a, b) { ... }`)
-     3 | 	let t = (1, 2);
-       | 	        ^
-tallow: 1 error

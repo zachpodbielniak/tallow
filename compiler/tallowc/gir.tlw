@@ -179,7 +179,7 @@ fn conv_value_type(c: Compiler, g: GirConv, v: XNode, is_return: bool) -> own ?T
 	}
 	let l = loc_new(g.src, 1, 1, 0);
 	if tn == "()" {
-		return some TypeExpr { kind = TEUnit, loc = l, q = QDefault, nullable = false, name = "", elem = none, key = none };
+		return some TypeExpr { kind = TEUnit, loc = l, q = QDefault, nullable = false, name = "", elem = none, key = none, elems = [] };
 	}
 	var q = QBorrow;
 	let transfer = xattr(v, "transfer-ownership");
@@ -187,7 +187,7 @@ fn conv_value_type(c: Compiler, g: GirConv, v: XNode, is_return: bool) -> own ?T
 		q = QOwn;
 	}
 	let nullable = xattr(v, "nullable") == "1" || xattr(v, "allow-none") == "1";
-	return some TypeExpr { kind = TENamed, loc = l, q = q, nullable = nullable, name = tn, elem = none, key = none };
+	return some TypeExpr { kind = TENamed, loc = l, q = q, nullable = nullable, name = tn, elem = none, key = none, elems = [] };
 }
 
 fn conv_add_item(g: GirConv, it: own Item) {
@@ -251,7 +251,7 @@ fn conv_callable_as(c: Compiler, g: GirConv, f: XNode, name: str, self_type: str
 						return;
 					}
 					params.push(Param { name = "self".dup(), texpr = TypeExpr { kind = TENamed, loc = loc_new(g.src, 1, 1, 0),
-						q = QBorrow, nullable = false, name = self_type.dup(), elem = none, key = none },
+						q = QBorrow, nullable = false, name = self_type.dup(), elem = none, key = none, elems = [] },
 						loc = loc_new(g.src, 1, 1, 0), ty = -1, ownp = false, sym = -1 });
 					continue;
 				}
@@ -302,7 +302,7 @@ fn conv_callable_as(c: Compiler, g: GirConv, f: XNode, name: str, self_type: str
 
 fn te_clone(t: TypeExpr) -> own TypeExpr {
 	return TypeExpr { kind = t.kind, loc = loc_copy(t.loc), q = t.q, nullable = t.nullable, name = t.name.dup(),
-		elem = none, key = none };
+		elem = none, key = none, elems = [] };
 }
 
 /* the function freeing a value of a record / boxed type ("" if none) */

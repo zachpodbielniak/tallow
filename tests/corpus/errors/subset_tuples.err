@@ -1,0 +1,7 @@
+subset_tuples.tlw:2:14: error[E0209]: a tuple type is not part of the stage-0 subset (tallow0); it arrives in tallow 0.5.0
+     2 | fn pair() -> (i64, i64) {
+       |              ^
+subset_tuples.tlw:3:9: error[E0209]: a tuple is not part of the stage-0 subset (tallow0); it arrives in tallow 0.5.0
+     3 | 	return (1, 2);
+       | 	       ^
+tallow0: 2 errors
