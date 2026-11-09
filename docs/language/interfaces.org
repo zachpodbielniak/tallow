@@ -4,36 +4,70 @@
 #+categories: tallow docs language
 #+created: 2026-11-08T21:00:00-0500
 #+updated: 2026-11-08T21:00:00-0500
-#+version: 0.0.1
+#+version: 0.6.0
 
-#+begin_quote
-*Planned for 0.6.0.* This page describes the design; examples become runnable with that release.
-#+end_quote
+Interfaces on plain structs and sum types work since tallow 0.6 (=tallow= only); GInterfaces for =@gtype= types come with =@gtype=.
 
 * Declaring and implementing
 :PROPERTIES:
 :CUSTOM_ID: declare
 :END:
-#+begin_src tallow
+#+begin_src tallow :tangle tallow
+type Entry =
+	| File { name: str, size: i64 }
+	| Dir { name: str };
+
 iface Describe {
-	fn describe(self: borrow Self) -> own str;
+	fn describe(self) -> own str;
+	fn weight(self, scale: i64) -> i64;
 }
 
 impl Describe for Entry {
 	fn describe(self) -> own str = match self {
-		File { name, size }   => "${name} (${size} bytes)",
-		Dir  { name }         => "${name}/",
-		Link { name, target } => "${name} -> ${target}",
+		File { name, size } => "${name} (${size} bytes)",
+		Dir { name } => "${name}/",
+	};
+	fn weight(self, scale: i64) -> i64 = match self {
+		File { size, .. } => size * scale,
+		Dir { .. } => 0,
 	};
 }
 
-describe_all :: Describe a => borrow [a] -> own [str]
+describe_all :: Describe a => [a] -> own [str]
+describe_all(xs) {
+	var out: [str] = [];
+	for x in xs {
+		out.push(x.describe());
+	}
+	return out;
+}
+
+fn heaviest<T: Describe>(xs: [T]) -> i64 {
+	var best = 0;
+	for x in xs {
+		if x.weight(2) > best {
+			best = x.weight(2);
+		}
+	}
+	return best;
+}
+
+fn main() {
+	let es = [File { name = "a.txt", size = 10 }, Dir { name = "src" }];
+	print(describe_all(es).join(", "));
+	print("${heaviest(es)} ${es[1].describe()}");
+}
 #+end_src
+
+- An =iface= lists methods; =self= (bare) is a borrowed =Self=, the implementing type. Methods take more parameters as usual.
+- =impl I for T { ... }= defines each method as an ordinary function =t_m=, so =x.m()= on a =T= is a direct call. The impl must match the interface exactly, with =Self= read as =T= (E0311).
+- A constraint (=Describe a => ...= in a signature, =fn f<T: Describe>= in a =fn=) lets the body call the interface's methods on values of that type variable. Binding it to a type without an impl is E0310.
 
 * Dispatch
 :PROPERTIES:
 :CUSTOM_ID: dispatch
 :END:
 - For =@gtype= types an =iface= is a real GInterface (=G_DECLARE_INTERFACE=, a vtable struct, a dispatch wrapper) and appears in the GIR.
-- For plain structs and sums it is dictionary passing: each =impl= is a static =const DescribeVtable=, and a constraint =Describe a => ...= adds a =const DescribeVtable *dict= parameter.
-- =@specialize= (or =@specialize(Entry)=) on a constrained function generates a per-type copy without the dictionary. The compiler never specializes on its own, so public C signatures stay stable.
+- For plain structs and sums it is dictionary passing: each =impl= is a =static const DescribeVtable= of thunks, and a constrained function is *one* C function whose type variable values are =gpointer= and which takes a =const DescribeVtable *tlw_dict_a= after its parameters; =x.describe()= is =tlw_dict_a->describe(x)=. Values of a constrained type variable are borrowed (the function cannot own or return an owned =a=), and every type variable of such a function must be constrained.
+- =@specialize= (or =@specialize(Entry)=; the list is not checked yet) on a constrained function makes per-type copies like an unconstrained generic (=total__entry=), calling the impl methods directly. The compiler never specializes on its own, so public C signatures stay stable.
+- Interface methods are called with method syntax (=x.describe()=), not as free functions.

@@ -1,0 +1,19 @@
+iface_errors.tlw:33:1: error[E0209]: `mixed` has the unconstrained type variable `b` beside constrained ones; add `@specialize` to make per-type copies
+    33 | mixed :: Size a => [a] -> b -> i64
+       | ^
+iface_errors.tlw:16:5: error[E0311]: `A.size` does not match `Size.size`
+    16 | 	fn size(self) -> str {
+       | 	   ^
+iface_errors.tlw:15:6: error[E0311]: `impl Size for A` is missing `name`
+    15 | impl Size for A {
+       |      ^
+iface_errors.tlw:15:6: error[E0311]: `extra` is not a method of `Size`
+    15 | impl Size for A {
+       |      ^
+iface_errors.tlw:28:21: error[E0308]: `a` is only known to implement `Size`, which has no method `length`
+    28 | 		t += x.size() + x.length();
+       | 		                  ^
+iface_errors.tlw:38:11: error[E0310]: `B` does not implement `Size`; add `impl Size for B { ... }`
+    38 | 	print("${total(bs)}");
+       | 	         ^
+tallow: 6 errors

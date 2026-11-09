@@ -104,6 +104,9 @@ fn declare_items(c: Compiler, m: i64) {
 			IConst { .. } => {
 				it.c_name = take_global(c, prefixed(c, m, upper_ascii(it.name)));
 			}
+			IIface { .. } => {
+				it.c_name = "${md.type_prefix}${it.name}";
+			}
 			_ => {}
 		}
 	}
@@ -366,12 +369,18 @@ fn declare_signatures(c: Compiler, m: i64) {
 					some r => collect_tvars(c, r, it.tparams),
 					none => {}
 				}
+				if it.cons_iface.len() > 0 && !it.specialize && !it.is_instance {
+					declare_dict_fn(c, it, params, ret);
+					continue;
+				}
 				if it.tparams.len() > 0 && !it.is_instance {
 					it.is_generic = true;
 					continue;
 				}
+				bind_self(c, it);
 				declare_params(c, params);
 				declare_ret(c, it, ret);
+				c.tvars = {};
 			}
 			IExternFn { params, ret, .. } => {
 				declare_params(c, params);
@@ -1223,6 +1232,10 @@ fn check_call(c: Compiler, e: Expr, callee: Expr, args: [Expr]) {
 				check_generic_call(c, e, args, none, id);
 				return;
 			}
+			if id >= 0 && item_of(c, id).is_dict {
+				check_dict_call(c, e, args, none, id);
+				return;
+			}
 			if id >= 0 && item_is_fn(item_of(c, id)) {
 				check_args(c, e, args, id, none);
 				finish_call(c, e, id);
@@ -1293,6 +1306,10 @@ fn check_call(c: Compiler, e: Expr, callee: Expr, args: [Expr]) {
 								check_generic_call(c, e, args, none, id);
 								return;
 							}
+							if item_of(c, id).is_dict {
+								check_dict_call(c, e, args, none, id);
+								return;
+							}
 							check_args(c, e, args, id, none);
 							finish_call(c, e, id);
 							return;
@@ -1339,6 +1356,10 @@ fn check_call(c: Compiler, e: Expr, callee: Expr, args: [Expr]) {
 				return;
 			}
 			e.is_method = true;
+			if c.types[obj.ty].kind == KParam {
+				check_dict_method(c, e, obj, name, args);
+				return;
+			}
 			if check_builtin_method(c, e, args, obj, name) {
 				let b = e.builtin;
 				if in_pure(c) && rooted_in_param(c, obj) &&
@@ -1373,6 +1394,10 @@ fn check_call(c: Compiler, e: Expr, callee: Expr, args: [Expr]) {
 			}
 			if item_of(c, id).is_generic {
 				check_generic_call(c, e, args, some obj, id);
+				return;
+			}
+			if item_of(c, id).is_dict {
+				check_dict_call(c, e, args, some obj, id);
 				return;
 			}
 			check_args(c, e, args, id, some obj);
@@ -1633,6 +1658,13 @@ fn check_generic_call(c: Compiler, e: Expr, args: [Expr], recv: ?Expr, gid: i64)
 		set(c, e, TY_ERROR, MValue);
 		return;
 	}
+	for ci, iname in g.cons_iface {
+		let bt = binds[g.cons_tvar[ci]] ?? TY_ERROR;
+		if impl_vtable(c, iname, bt, e.loc, gm).len() == 0 {
+			set(c, e, TY_ERROR, MValue);
+			return;
+		}
+	}
 	let inst = instantiate(c, gid, binds);
 	if inst < 0 {
 		set(c, e, TY_ERROR, MValue);
@@ -1760,6 +1792,353 @@ fn mangle_type(c: Compiler, t: i64) -> own str {
 		_ => s.push(prim_name(x.kind)),
 	}
 	return s.take();
+}
+
+/* ---- interfaces ---- */
+
+/* the interface item a name refers to, or -1 (after reporting at l) */
+fn find_iface(c: Compiler, name: str, l: Loc, m: i64) -> i64 {
+	let saved = c.cur_mod;
+	c.cur_mod = m;
+	let id = lookup_path(c, name, none);
+	c.cur_mod = saved;
+	if id < 0 || !item_is_iface(item_of(c, id)) {
+		c.d.error(l, "E0302", "unknown interface `${name}`");
+		return -1;
+	}
+	return id;
+}
+
+/* inside an impl method, `Self` is the implementing type */
+fn bind_self(c: Compiler, it: Item) {
+	if it.impl_self.len() == 0 {
+		return;
+	}
+	let id = lookup_path(c, it.impl_self, none);
+	if id >= 0 && item_is_type(item_of(c, id)) && item_of(c, id).ty >= 0 {
+		c.tvars["Self"] = item_of(c, id).ty;
+	}
+}
+
+/* a KParam: an erased value of a type implementing iface `iid` */
+fn param_type(c: Compiler, iid: i64, name: str) -> i64 {
+	let t = mk_type(c, KParam);
+	c.types[t].item = iid;
+	c.types[t].pname = name.dup();
+	return t;
+}
+
+/* resolve every interface method with Self erased (the vtable's types) */
+fn declare_ifaces(c: Compiler, m: i64) {
+	c.cur_mod = m;
+	for i, it in c.modules[m].items {
+		match it.k {
+			IIface { methods } => {
+				let self_t = param_type(c, m * ITEM_SHIFT + i, "Self");
+				c.tvars = {};
+				c.tvars["Self"] = self_t;
+				for im in methods {
+					for prm in im.params {
+						prm.ty = resolve_type(c, prm.texpr);
+						prm.ownp = slot_own(c, prm.texpr.q, prm.ty, false);
+					}
+					match im.ret {
+						some r => {
+							im.ret_ty = resolve_type(c, r);
+							im.ret_own = slot_own(c, r.q, im.ret_ty, false);
+						}
+						none => {
+							im.ret_ty = TY_UNIT;
+						}
+					}
+					if c.types[im.ret_ty].kind == KParam && im.ret_own {
+						c.d.error(im.loc, "E0209", "an interface method cannot return an owned `Self` yet");
+					}
+				}
+				c.tvars = {};
+			}
+			_ => {}
+		}
+	}
+}
+
+/*
+ * declare_dict_fn: a constrained generic without @specialize is one C
+ * function: each type variable is an erased pointer (KParam) and gets a
+ * vtable parameter `tlw_dict_<name>`. Every type variable needs a
+ * constraint (a scalar or unconstrained one would need copies).
+ */
+fn declare_dict_fn(c: Compiler, it: Item, params: [Param], ret: ?TypeExpr) {
+	it.is_dict = true;
+	c.tvars = {};
+	for tp in it.tparams {
+		var iid = -1;
+		for ci, cv in it.cons_tvar {
+			if cv == tp {
+				iid = find_iface(c, it.cons_iface[ci], it.loc, c.cur_mod);
+			}
+		}
+		if iid < 0 {
+			c.d.error(it.loc, "E0209", "`${it.name}` has the unconstrained type variable `${tp}` beside constrained ones; add `@specialize` to make per-type copies");
+		}
+		let pt = param_type(c, iid, tp);
+		it.dict_tys.push(pt);
+		c.tvars[tp] = pt;
+	}
+	declare_params(c, params);
+	declare_ret(c, it, ret);
+	if c.types[it.ret_ty].kind == KParam && it.ret_own {
+		c.d.error(it.loc, "E0209", "`${it.name}` cannot return an owned `${tname(c, it.ret_ty)}`: values of a constrained type variable are borrowed (add `@specialize`)");
+	}
+	c.tvars = {};
+}
+
+/* the impl method `type_m` for an impl in module m, or -1 */
+fn impl_method(c: Compiler, m: i64, target: str, name: str) -> i64 {
+	let fname = "${snake_case(last_component(target))}_${name}";
+	match c.modules[m].names[fname] {
+		some idx => return m * ITEM_SHIFT + idx,
+		none => return -1,
+	}
+}
+
+/* register every impl and check it against its interface (E0311) */
+fn check_impls(c: Compiler, m: i64) {
+	c.cur_mod = m;
+	for i, it in c.modules[m].items {
+		match it.k {
+			IImpl { iface_name, target, methods } => {
+				let iid = find_iface(c, iface_name, it.loc, m);
+				let tid = lookup_path(c, target, none);
+				if tid < 0 || !item_is_type(item_of(c, tid)) {
+					c.d.error(it.loc, "E0302", "unknown type `${target}`");
+					continue;
+				}
+				if iid < 0 {
+					continue;
+				}
+				let key = "${iid}:${tid}";
+				if c.impls.has(key) {
+					c.d.error(it.loc, "E0311", "`${target}` already implements `${iface_name}`");
+					continue;
+				}
+				c.impls[key] = m * ITEM_SHIFT + i;
+				it.ty = item_of(c, tid).ty;
+				let target_ty = item_of(c, tid).ty;
+				match item_of(c, iid).k {
+					IIface { methods = ims } => {
+						for im in ims {
+							let fid = impl_method(c, m, target, im.name);
+							if fid < 0 || !has_name(methods, im.name) {
+								c.d.error(it.loc, "E0311", "`impl ${iface_name} for ${target}` is missing `${im.name}`");
+								continue;
+							}
+							let f = item_of(c, fid);
+							let fps = item_params(c, f);
+							var ok = fps.len() == im.params.len();
+							if ok {
+								for k, prm in im.params {
+									var want = prm.ty;
+									if c.types[want].kind == KParam {
+										want = target_ty;
+									}
+									if !ty_equal(c, fps[k].ty, want) || fps[k].ownp != prm.ownp {
+										ok = false;
+									}
+								}
+								var wr = im.ret_ty;
+								if c.types[wr].kind == KParam {
+									wr = target_ty;
+								}
+								if !ty_equal(c, f.ret_ty, wr) || f.ret_own != im.ret_own {
+									ok = false;
+								}
+							}
+							if !ok {
+								c.d.error(f.loc, "E0311", "`${target}.${im.name}` does not match `${iface_name}.${im.name}`");
+							}
+						}
+						for mn in methods {
+							var found = false;
+							for im in ims {
+								if im.name == mn {
+									found = true;
+								}
+							}
+							if !found {
+								c.d.error(it.loc, "E0311", "`${mn}` is not a method of `${iface_name}`");
+							}
+						}
+					}
+					_ => {}
+				}
+			}
+			_ => {}
+		}
+	}
+}
+
+/*
+ * impl_vtable: the C expression of t's vtable for interface `iname`
+ * (`&entry_describe_vtable`, or the caller's own `tlw_dict_a` when t is a
+ * type variable); "" after E0310.
+ */
+fn impl_vtable(c: Compiler, iname: str, t: i64, l: Loc, gm: i64) -> own str {
+	let iid = find_iface(c, iname, l, gm);
+	if iid < 0 || is_error(c, t) {
+		return "".dup();
+	}
+	let x = c.types[t];
+	if x.kind == KParam && x.item == iid {
+		return "tlw_dict_${x.pname}";
+	}
+	if (x.kind == KStruct || x.kind == KSum || x.kind == KExtern) && !x.nullable {
+		match c.impls["${iid}:${x.item}"] {
+			some _ => {
+				let ti = item_of(c, x.item);
+				return "&${ti.c_snake}_${snake_case(item_of(c, iid).name)}_vtable";
+			}
+			none => {}
+		}
+	}
+	c.d.error(l, "E0310", "`${tname(c, t)}` does not implement `${iname}`; add `impl ${iname} for ${tname(c, t)} { ... }`");
+	return "".dup();
+}
+
+/*
+ * check_dict_call: bind the type variables from the arguments, find each
+ * one's vtable, and check the arguments against the parameter types with
+ * the variables filled in.
+ */
+fn check_dict_call(c: Compiler, e: Expr, args: [Expr], recv: ?Expr, gid: i64) {
+	let g = item_of(c, gid);
+	let params = item_params(c, g);
+	var n = args.len();
+	if recv != none {
+		n += 1;
+	}
+	if n != params.len() {
+		c.d.error(e.loc, "E0402", "`${g.name}` takes ${params.len()} arguments, ${n} given");
+		for k in 0..n {
+			check_expr(c, call_arg(args, recv, k), -1, true);
+		}
+		set(c, e, TY_ERROR, MValue);
+		return;
+	}
+	let gm = gid / ITEM_SHIFT;
+	var binds: {str: i64} = {};
+	for k in 0..n {
+		let a = call_arg(args, recv, k);
+		check_expr(c, a, resolve_bound(c, params[k].texpr, g.tparams, binds, gm), true);
+		unify(c, params[k].texpr, a.ty, g.tparams, binds);
+	}
+	for ci, iname in g.cons_iface {
+		let tv = g.cons_tvar[ci];
+		match binds[tv] {
+			some bt => {
+				let v = impl_vtable(c, iname, bt, e.loc, gm);
+				if v.len() == 0 {
+					set(c, e, TY_ERROR, MValue);
+					return;
+				}
+				e.dicts.push(v);
+			}
+			none => {
+				c.d.error(e.loc, "E0406", "cannot infer the type variable `${tv}` of `${g.name}` from these arguments");
+				set(c, e, TY_ERROR, MValue);
+				return;
+			}
+		}
+	}
+	for k in 0..n {
+		let a = call_arg(args, recv, k);
+		let pt = resolve_bound(c, params[k].texpr, g.tparams, binds, gm);
+		if pt >= 0 {
+			var what = "argument `${params[k].name}` of `${g.name}`";
+			if recv != none && k == 0 {
+				what = "the receiver";
+			}
+			coerce_after(c, a, pt, params[k].ownp, what);
+		}
+	}
+	e.item = gid;
+	if in_pure(c) && !g.is_pure {
+		pure_error(c, e.loc, "call `${g.name}`, which is not pure (mark it `pure fn` if it has no effects)");
+	}
+	var rt = TY_UNIT;
+	match g.k {
+		IFn { ret, .. } => {
+			match ret {
+				some r => {
+					rt = resolve_bound(c, r, g.tparams, binds, gm);
+				}
+				none => {}
+			}
+		}
+		_ => {}
+	}
+	if rt < 0 {
+		rt = TY_ERROR;
+	}
+	if g.ret_own {
+		set(c, e, rt, MOwned);
+	} else {
+		set(c, e, rt, MBorrowed);
+	}
+}
+
+/* x.m(...) where x has a constrained type variable's type: a vtable call */
+fn check_dict_method(c: Compiler, e: Expr, obj: Expr, name: str, args: [Expr]) {
+	let x = c.types[obj.ty];
+	var idx = -1;
+	match item_of(c, x.item).k {
+		IIface { methods } => {
+			for i, im in methods {
+				if im.name == name {
+					idx = i;
+				}
+			}
+			if idx < 0 {
+				c.d.error(e.loc, "E0308", "`${x.pname}` is only known to implement `${item_of(c, x.item).name}`, which has no method `${name}`");
+				set(c, e, TY_ERROR, MValue);
+				check_all(c, args);
+				return;
+			}
+			let im = methods[idx];
+			if args.len() + 1 != im.params.len() {
+				c.d.error(e.loc, "E0402", "`${name}` takes ${im.params.len() - 1} arguments, ${args.len()} given");
+			}
+			for k, a in args {
+				if k + 1 < im.params.len() {
+					var pt = im.params[k + 1].ty;
+					if c.types[pt].kind == KParam {
+						pt = obj.ty;
+					}
+					coerce(c, a, pt, im.params[k + 1].ownp, "argument `${im.params[k + 1].name}` of `${name}`");
+				} else {
+					check_expr(c, a, -1, true);
+				}
+			}
+			var rt = im.ret_ty;
+			if c.types[rt].kind == KParam {
+				rt = obj.ty;
+			}
+			e.builtin = BDictCall;
+			e.vidx = idx;
+			e.ctor_name = "tlw_dict_${x.pname}";
+			if in_pure(c) {
+				pure_error(c, e.loc, "call `${name}` through an interface (it may have effects)");
+			}
+			if im.ret_own {
+				set(c, e, rt, MOwned);
+			} else {
+				set(c, e, rt, MBorrowed);
+			}
+		}
+		_ => {
+			set(c, e, TY_ERROR, MValue);
+		}
+	}
 }
 
 /* ---- signals ---- */
@@ -4091,6 +4470,12 @@ fn check_stmt(c: Compiler, s: Stmt) {
 
 fn check_fn(c: Compiler, id: i64) {
 	let it = item_of(c, id);
+	bind_self(c, it);
+	if it.is_dict {
+		for i, tp in it.tparams {
+			c.tvars[tp] = it.dict_tys[i];
+		}
+	}
 	if it.is_instance {
 		c.tvars = {};
 		for i, tp in it.tparams {
@@ -4197,7 +4582,13 @@ fn compiler_check(c: Compiler) -> bool {
 	}
 	resolve_gir_hierarchy(c);
 	for m in 0..c.modules.len() {
+		declare_ifaces(c, m);
+	}
+	for m in 0..c.modules.len() {
 		declare_signatures(c, m);
+	}
+	for m in 0..c.modules.len() {
+		check_impls(c, m);
 	}
 	for m in 0..c.modules.len() {
 		c.cur_mod = m;

@@ -92,6 +92,16 @@ Adjacent clauses → one fn whose body is a match on the params (tuple of them i
 
 `pure fn f(..)`, `pure f :: ..`, `pure extern fn`. Checked only (same C): calls only pure fns, no fn-value calls, no `inline`, no mutation of params (locals are fine) → else E0608. Prelude `str_*`, `bytes_slice`, `buf_new/len/str` are pure. tallow0 accepts only `pure extern fn`.
 
+## Interfaces (tallow 0.6)
+
+```tallow
+iface Describe { fn describe(self) -> own str; }
+impl Describe for Entry { fn describe(self) -> own str = match self { .. }; }   /* also entry_describe */
+describe_all :: Describe a => [a] -> own [str]      /* or fn f<T: Describe>(xs: [T]) */
+@specialize                                          /* per-type copies instead of a vtable */
+```
+Dictionary passing: one C fn with `const DescribeVtable *tlw_dict_a`; `x.describe()` → `tlw_dict_a->describe(x)`; caller passes `&entry_describe_vtable`. Constrained values are borrowed; all type vars must be constrained (else @specialize). E0310 no impl, E0311 impl mismatch. Methods only via `x.m()`.
+
 ## Generics (tallow 0.5)
 
 `map :: [a] -> (fn(a) -> b) -> own [b]` (lowercase non-type names are type variables) or `fn first<T>(xs: [T], d: T) -> T`. Bound per call from arguments (lambdas last); E0406 if not inferable. One C function per binding: `map__i64__str`. Errors in an instance point at the generic's lines. `std`: `import tallow.list as L;` — map, map_indexed, filter, fold, each, any, all, count, find, index_of, take, drop, reverse, range, sum (selection results are `[borrow a]`).

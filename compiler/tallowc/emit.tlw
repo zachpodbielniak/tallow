@@ -122,6 +122,7 @@ fn ctype(em: Em, t: i64, ownp: bool) -> own str {
 		KGError => "GError *".dup(),
 		KTuple => "TlwTuple${x.tuple_id}",
 		KFn => "TlwClosure *".dup(),
+		KParam => "gpointer".dup(),
 		_ => scalar_ctype(x.kind).dup(),
 	};
 }
@@ -468,6 +469,12 @@ fn call_args(em: Em, e: Expr, callee: Expr, args: [Expr]) -> own str {
 		}
 		s.push(upcast(em, a, params[i + off].ty, emit_val(em, a, want_for(params[i + off].ownp))));
 	}
+	for d in e.dicts {
+		if s.len() > 0 {
+			s.push(", ");
+		}
+		s.push(d);
+	}
 	return s.take();
 }
 
@@ -531,6 +538,21 @@ fn emit_builtin(em: Em, e: Expr, callee: Expr, args: [Expr]) -> own CVal {
 	let c = em.c;
 	if e.builtin == BCallClosure {
 		return emit_closure_call(em, e, callee, args);
+	}
+	if e.builtin == BDictCall {
+		/* x.m(a) on a constrained type variable: through its vtable */
+		match callee.k {
+			EField { obj, name } => {
+				var b = buf_new();
+				b.push("${e.ctor_name}->${member(em, name)}(${emit_val(em, obj, WBorrow)}");
+				for a in args {
+					b.push(", ${emit_val(em, a, want_for(false))}");
+				}
+				b.push(")");
+				return cv(b.take(), false);
+			}
+			_ => {}
+		}
 	}
 	if e.builtin == BSignalConnect || e.builtin == BWeakUpgrade || e.builtin == BAppRun {
 		match callee.k {
@@ -1567,6 +1589,73 @@ fn tuple_val(em: Em, e: Expr, v: CVal, want: Want) -> own str {
 	return v.code.dup();
 }
 
+/* ---- interfaces ---- */
+
+/*
+ * emit_impl_vtable: thunks taking `gpointer self` that call the impl's
+ * methods with the real type, and the const vtable a call passes as
+ * `&type_iface_vtable`.
+ */
+fn emit_impl_vtable(em: Em, m: i64, it: Item, iface_name: str, target: str) -> own str {
+	let c = em.c;
+	if it.ty < 0 || is_error(c, it.ty) {
+		return "".dup();
+	}
+	let tx = c.types[it.ty];
+	let ti = item_of(c, tx.item);
+	let saved = c.cur_mod;
+	c.cur_mod = m;
+	let iid = lookup_path(c, iface_name, none);
+	c.cur_mod = saved;
+	if iid < 0 {
+		return "".dup();
+	}
+	let ifc = item_of(c, iid);
+	let stem = "${ti.c_snake}_${snake_case(ifc.name)}";
+	var b = buf_new();
+	var slots = buf_new();
+	match ifc.k {
+		IIface { methods } => {
+			for im in methods {
+				let fname = "${snake_case(last_component(target))}_${im.name}";
+				var fid = -1;
+				match c.modules[m].names[fname] {
+					some idx => {
+						fid = m * ITEM_SHIFT + idx;
+					}
+					none => {}
+				}
+				if fid < 0 {
+					continue;
+				}
+				let f = item_of(c, fid);
+				let th = "${stem}_${im.name}_thunk";
+				b.push("static ${ctype(em, im.ret_ty, im.ret_own)}\n${th}(\ngpointer self");
+				var call = buf_new();
+				call.push("(${ctype(em, it.ty, false)})self");
+				for k, prm in im.params {
+					if k > 0 {
+						b.push(",\n${cdecl_var(em, prm.ty, prm.ownp, "a${k}")}");
+						call.push(", a${k}");
+					}
+				}
+				var ret = "return ";
+				if c.types[im.ret_ty].kind == KUnit {
+					ret = "";
+				}
+				b.push("\n){\n${ret}${f.c_name}(${call.str()});\n}\n\n");
+				if slots.len() > 0 {
+					slots.push(",\n");
+				}
+				slots.push(th);
+			}
+		}
+		_ => {}
+	}
+	b.push("/* impl ${ifc.name} for ${target} */\nstatic const ${ifc.c_name}Vtable ${stem}_vtable = {\n${slots.str()}\n};\n\n");
+	return b.take();
+}
+
 /* ---- closures ---- */
 
 fn lambda_env_type(f: Item) -> own str {
@@ -2242,6 +2331,7 @@ fn fn_signature(em: Em, f: Item, proto: bool) -> own str {
 	if has_out_result(c, f) {
 		n += 1;
 	}
+	n += f.dict_tys.len();
 	if n == 0 && !f.is_lambda {
 		s.push("void\n");
 	}
@@ -2251,6 +2341,15 @@ fn fn_signature(em: Em, f: Item, proto: bool) -> own str {
 			comma = ",";
 		}
 		s.push("${cdecl_var(em, prm.ty, prm.ownp, param_cname(c, prm))}${comma}\n");
+	}
+	/* dictionary passing: one vtable per type variable */
+	for k, dt in f.dict_tys {
+		var comma = "";
+		if params.len() + k + 1 < n {
+			comma = ",";
+		}
+		let vt = "${item_of(c, c.types[dt].item).c_name}Vtable";
+		s.push("const ${vt} *tlw_dict_${c.types[dt].pname}${comma}\n");
 	}
 	if has_out_result(c, f) {
 		s.push("${cdecl_var(em, f.ret_ty, false, "*out_result")},\n");
@@ -2519,6 +2618,21 @@ fn emit_types(em: Em, enums: Buf, types: Buf) {
 						types.push("} u;\n};\n\n");
 					}
 				}
+				IIface { methods } => {
+					/* the vtable: one function pointer per method, Self erased */
+					enums.push("typedef struct _${it.c_name}Vtable ${it.c_name}Vtable;\n");
+					types.push("/* interface ${it.name} (${path}:${it.loc.line}) */\nstruct _${it.c_name}Vtable\n{\n");
+					for im in methods {
+						types.push("${ctype(em, im.ret_ty, im.ret_own)} (*${member(em, im.name)})(gpointer self");
+						for k, prm in im.params {
+							if k > 0 {
+								types.push(", ${ctype(em, prm.ty, prm.ownp)}");
+							}
+						}
+						types.push(");\n");
+					}
+					types.push("};\n\n");
+				}
 				IStruct { fields } => {
 					enums.push("typedef struct _${it.c_name} ${it.c_name};\n");
 					types.push("/* ${it.name} (${path}:${it.loc.line}) */\nstruct _${it.c_name}\n{\n");
@@ -2783,6 +2897,9 @@ fn emit_program(c: Compiler) -> own str {
 					} else if !md.is_gir {
 						c.chunks[m * ITEM_SHIFT + i] = type_chunk(em, it);
 					}
+				}
+				IImpl { iface_name, target, .. } => {
+					helpers.push(emit_impl_vtable(em, m, it, iface_name, target));
 				}
 				IInclude { header } => {
 					if !includes.has(header) {

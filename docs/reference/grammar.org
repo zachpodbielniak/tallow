@@ -28,10 +28,15 @@ item        = fn | signature | definition | struct | sum | extern | const
             ;
 fn          = ( 'pure' | 'async' )? 'fn' IDENT '(' params? ')' ret? body ;    [pure 0.5, async 0.7]
 params      = param ( ',' param )* ','? ;
-param       = IDENT ':' type ;
+param       = IDENT ':' type | 'self' ;          (* bare `self` (iface, impl) is a borrowed Self *)
 ret         = '->' type ( '!' 'GError' )? | '!' 'GError' ;
 body        = block | '=' expr ( 'where' binds )* ';'? ;
-signature   = IDENT '::' ( constraint '=>' )? type ( '->' type )* ( '!' 'GError' )? ;
+signature   = IDENT '::' ( constraints '=>' )? type ( '->' type )* ( '!' 'GError' )? ;
+constraints = IDENT IDENT | '(' IDENT IDENT ( ',' IDENT IDENT )* ')' ;      (* `Describe a`, 0.6 *)
+tparams     = '<' IDENT ( ':' IDENT )? ( ',' IDENT ( ':' IDENT )? )* '>' ;   (* after `fn name`, 0.5/0.6 *)
+iface       = 'iface' IDENT '{' ( 'fn' IDENT '(' params ')' ( '->' type )? ';' )* '}' ;   [0.6]
+impl        = 'impl' path 'for' path '{' fn* '}' ;                                     [0.6]
+attribute   = '@' 'specialize' ( '(' path ( ',' path )* ')' )? ;                       [0.6]
 definition  = clause+ ;                     (* adjacent clauses of one name *)
 clause      = IDENT '(' ( pattern ( ',' pattern )* )? ')' ( block | ( guards | '=' expr ) ( 'where' binds )* ';'? ) ;
 guards      = ( '|' ( 'otherwise' | expr ) '=' expr )+ ;   (* a top-level `|` ends a guard expression *)

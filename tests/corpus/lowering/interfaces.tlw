@@ -1,0 +1,29 @@
+/* @needs tallow: an iface is a vtable struct; an impl is methods + thunks + a const vtable; constraints pass it */
+struct Point {
+	x: i64,
+	y: i64,
+}
+
+iface Show {
+	fn show(self) -> own str;
+}
+
+impl Show for Point {
+	fn show(self) -> own str {
+		return "(${self.x}, ${self.y})";
+	}
+}
+
+show_first :: Show a => [a] -> own str
+show_first(xs) {
+	if xs.len() == 0 {
+		return "none".dup();
+	}
+	return xs[0].show();
+}
+
+fn main() {
+	let ps = [Point { x = 1, y = 2 }];
+	print(show_first(ps));
+	print(ps[0].show());
+}
