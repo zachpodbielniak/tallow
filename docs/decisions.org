@@ -22,6 +22,7 @@
 | =[T]= | =GPtrArray= with an element free function for pointers, =GArray= for scalars |
 | =inline lua= | =LUA=puc\vert{}jit= at build time (=auto= picks PUC Lua 5.4 when present) |
 | Bash features | heredocs and =glob""= are core syntax; =$(...)=, pipelines, redirection are syntax over the =tallow.sh= runtime module |
+| =glob""= elements | plain paths (=own [str]=), not =Gio.File=; decided 2026-11-09 with 0.8 |
 | Name | final; no collision search |
 | C prefixes | types =Tlw*=, functions =tlw_*=, macros =TLW_*=; tallow0 internals =tlw0_= |
 

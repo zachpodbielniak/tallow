@@ -30,7 +30,7 @@ type Builtin =
 	| BArrayClear | BArraySort | BArrayJoin | BArrayIsEmpty
 	| BMapLen | BMapHas | BMapRemove | BMapKeys
 	| BOptUnwrap | BOptIsSome | BOptIsNone | BDup | BRef
-	| BCallClosure | BFnValue | BSignalConnect | BWeakUpgrade | BAppRun | BDictCall | BSignalEmit | BBlock;
+	| BCallClosure | BFnValue | BSignalConnect | BWeakUpgrade | BAppRun | BDictCall | BSignalEmit | BBlock | BProc;
 
 /* ---- syntactic types ---- */
 
@@ -118,6 +118,8 @@ type ExprK =
 	| ETuple { elems: own [Expr] }
 	| ELambda { name: own str, caps: own [Cap], holes: own [i64] }
 	| EAwait { operand: own Expr }
+	| ECommand { words: own [Expr], stage_ends: own [i64], redir_ops: own [str], redir_targets: own [Expr] }
+	| EGlob { pattern: own Expr }
 	| EHole;
 
 struct Expr {
@@ -334,6 +336,8 @@ struct Item {
 	 * ("p" a Tallow argument, "cancel", "cb", "data") */
 	async_finish: own str,
 	async_args: own [str],
+	/* `test "title" { }`: a fallible unit function run by `tallow test` */
+	test_title: own str,
 }
 
 fn mk_item(k: own ItemK, l: own Loc, name: str) -> own Item {
@@ -344,7 +348,7 @@ fn mk_item(k: own ItemK, l: own Loc, name: str) -> own Item {
 		is_instance = false, inst_tys = [], fn_checked = false, is_pure = false, is_signal = false,
 		cap_weak = [], cons_iface = [], cons_tvar = [], specialize = false, is_dict = false, dict_tys = [], impl_self = "",
 		gtype = "", gtype_parent = "", signals = [], is_async = false, async_finish = "",
-		async_args = [] };
+		async_args = [], test_title = "" };
 }
 
 struct Import {

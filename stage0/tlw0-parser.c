@@ -908,7 +908,7 @@ parse_primary(
 		skip_expr_tail(p);
 		return tlw0_expr_new(p->arena, TLW0_E_BOOL, &t->loc);
 	case TLW0_TOK_DOLLARPAREN:
-		advance(p);
+		/* skip from the `$(` itself, so its `)` closes the skipped part */
 		subset_error(p, &t->loc, "command substitution `$(...)`", "0.8.0");
 		skip_expr_tail(p);
 		return tlw0_expr_new(p->arena, TLW0_E_BOOL, &t->loc);

@@ -1230,6 +1230,42 @@ fn check_async_sig(c: Compiler, it: Item, params: [Param]) {
 	}
 }
 
+/*
+ * check_command: `$(...)` is typed by where it stands. Where a bool is
+ * expected (if, while, &&, ||, !) it is the exit status (mode 1), or,
+ * with `?`, a status that must be zero (mode 2, fallible). Anywhere else
+ * it is the stdout, `own str`, and fallible (mode 0). `.proc()` (mode 3)
+ * is set by the method call.
+ */
+fn check_command(c: Compiler, e: Expr, words: [Expr], targets: [Expr], expect: i64) {
+	for w in words {
+		coerce(c, w, TY_STR, false, "a command word");
+	}
+	for tg in targets {
+		coerce(c, tg, TY_STR, false, "a redirection target");
+	}
+	if in_pure(c) {
+		pure_error(c, e.loc, "run a command");
+	}
+	let status = expect >= 0 && c.types[expect].kind == KBool && !c.types[expect].nullable;
+	if status && !e.try_target {
+		e.vidx = 1;
+		set(c, e, TY_BOOL, MValue);
+		return;
+	}
+	e.fallible = true;
+	if status {
+		e.vidx = 2;
+		set(c, e, TY_BOOL, MValue);
+	} else {
+		e.vidx = 0;
+		set(c, e, TY_STR, MOwned);
+	}
+	if !e.try_target {
+		c.d.error(e.loc, "E0416", "this command can fail: propagate with `?`, handle it with `match ... { ok s => ..., err e => ... }`, use it as a condition, or take `.proc()`");
+	}
+}
+
 /* errors can leave the current function: `! GError`, or an async fn (its future rejects) */
 fn can_fail(c: Compiler) -> bool {
 	if c.cur_fn < 0 {
@@ -1381,6 +1417,33 @@ fn check_call(c: Compiler, e: Expr, callee: Expr, args: [Expr]) {
 					}
 					_ => {}
 				}
+			}
+			/* $(...).proc(): run, capturing status, stdout and stderr */
+			if name == "proc" && obj.k is ECommand {
+				expect_args(c, e, args, 0, "proc");
+				match obj.k {
+					ECommand { words, redir_targets, .. } => {
+						for w in words {
+							coerce(c, w, TY_STR, false, "a command word");
+						}
+						for tg in redir_targets {
+							coerce(c, tg, TY_STR, false, "a redirection target");
+						}
+					}
+					_ => {}
+				}
+				obj.vidx = 3;
+				e.builtin = BProc;
+				let pid = lookup_item(c, c.cur_mod, "Proc", none);
+				if pid < 0 {
+					set(c, e, TY_ERROR, MValue);
+				} else {
+					set(c, e, item_of(c, pid).ty, MOwned);
+				}
+				if in_pure(c) {
+					pure_error(c, e.loc, "run a command");
+				}
+				return;
 			}
 			/* obj.signal.emit(args) on a @gtype struct */
 			if name == "emit" {
@@ -3254,14 +3317,14 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 			set(c, e, to, MValue);
 		}
 		ETry { call } => {
-			if call.k is ECall {
+			if call.k is ECall || call.k is ECommand {
 				call.try_target = true;
 			}
 			check_expr(c, call, expect, true);
 			if !can_fail(c) {
 				c.d.error(e.loc, "E0415", "`?` passes errors to the caller: the enclosing function must be declared `! GError`");
 			}
-			if !(call.k is ECall) || !call.fallible {
+			if !(call.k is ECall || call.k is ECommand) || !call.fallible {
 				if !is_error(c, call.ty) {
 					c.d.error(e.loc, "E0417", "`?` needs a call to a function declared `! GError`");
 				}
@@ -3392,6 +3455,17 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 		}
 		ETuple { elems } => check_tuple_value(c, e, elems, expect),
 		ELambda { name, caps, holes } => check_lambda(c, e, name, caps, holes, expect),
+		ECommand { words, redir_targets, .. } => check_command(c, e, words, redir_targets, expect),
+		EGlob { pattern } => {
+			coerce(c, pattern, TY_STR, false, "the glob pattern");
+			if in_pure(c) {
+				pure_error(c, e.loc, "list files with `glob`");
+			}
+			let at = mk_type(c, KArray);
+			c.types[at].elem = TY_STR;
+			c.types[at].elem_own = true;
+			set(c, e, at, MOwned);
+		}
 		EAwait { operand } => {
 			check_expr(c, operand, -1, true);
 			if !in_async(c) {
@@ -4068,11 +4142,11 @@ fn inits_have_pre(fields: [FieldInit]) -> bool {
 fn check_match(c: Compiler, e: Expr, scrut: Expr, arms: [Arm], expect: i64, want_value: bool) {
 	let result = is_result_match(arms);
 	if result {
-		if scrut.k is ECall {
+		if scrut.k is ECall || scrut.k is ECommand {
 			scrut.try_target = true;
 		}
 		check_expr(c, scrut, -1, true);
-		if !(scrut.k is ECall) || !scrut.fallible {
+		if !(scrut.k is ECall || scrut.k is ECommand) || !scrut.fallible {
 			c.d.error(scrut.loc, "E0417", "`ok`/`err` arms need the scrutinee to be a call to a `! GError` function");
 		}
 	} else if scrut.k is ETuple {

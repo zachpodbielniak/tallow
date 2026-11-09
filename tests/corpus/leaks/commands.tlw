@@ -1,0 +1,33 @@
+#!/usr/bin/env -S tallow run
+/* @needs tallow: $(...) in value, status and .proc() positions, pipelines, redirections, glob, heredoc, shebang */
+fn main() -> int ! GError {
+	let name = "with space";
+	print($(printf "%s|" ${name} plain)?);
+	print($(printf "b\na\n" | sort)?.replace("\n", ","));
+	if $(test -d /) && !$(test -d /nonexistent-tallow) {
+		print("status ok");
+	}
+	match $(sh -c "echo bad >&2; exit 2") {
+		ok s => print("unexpected ${s}"),
+		err e => print("failed: ${e.message}"),
+	};
+	let p = $(sh -c "echo out; exit 3").proc();
+	print("${p.status()} ${p.stdout().trim()}");
+	let dir = $(mktemp -d)?;
+	$(mkdir -p "${dir}/notes/sub")?;
+	$(touch "${dir}/notes/a.org" "${dir}/notes/sub/b.org" "${dir}/notes/c.txt")?;
+	$(echo hello > "${dir}/log.txt")?;
+	$(echo again >> "${dir}/log.txt")?;
+	print($(wc -l < "${dir}/log.txt")?.trim());
+	for f in glob"${dir}/notes/**/*.org" {
+		print(f.strip_prefix(dir));
+	}
+	let count = glob"${dir}/notes/*".len();
+	let report = """
+		files: ${count}
+		done
+		""";
+	write(report);
+	$(rm -rf ${dir})?;
+	return 0;
+}

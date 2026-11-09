@@ -4,11 +4,9 @@
 #+categories: tallow docs language
 #+created: 2026-11-08T21:00:00-0500
 #+updated: 2026-11-08T21:00:00-0500
-#+version: 0.0.1
+#+version: 0.8.0
 
-#+begin_quote
-*Planned for 0.8.0.* This page describes the design; examples become runnable with that release.
-#+end_quote
+Test blocks work since tallow 0.8 (=tallow= only).
 
 * test blocks
 :PROPERTIES:
@@ -22,14 +20,15 @@ test "split keeps empty fields" {
 }
 #+end_src
 
-=test "name" { ... }= blocks may appear at the top level of any module. They are compiled only by =tallow test=, which renders each module's tests as GTest cases (=g_test_add_func("/module/name", ...)=), builds one runner and runs it. =assert= failures report the source location; a test body may use =?= (a failing call fails the test).
+=test "name" { ... }= blocks may appear at the top level of any module. Every build checks them; only =tallow test= (or =render= / =build= with =--test=) emits them. A test is a hidden function that can fail: its body may use =?=, and an =assert= inside it fails that test with the source location instead of aborting the run. =tallow test= renders the root module's tests as GTest cases =/MODULE/TITLE= (the module name, or the file name for a program without one), with a =main= that replaces the program's, builds the runner into the =tallow run= cache, and runs it with =--keep-going=, so every test runs. A failing test prints the error message (=# not a number: x=) before its =not ok= line.
 
 * tallow test
 :PROPERTIES:
 :CUSTOM_ID: command
 :END:
 #+begin_src sh
-tallow test src/                 # every .tlw under src/
+tallow test src/                 # every .tlw under src/ that has tests
 tallow test lib.tlw -p /lib/split
 tallow test --tap lib.tlw        # TAP output for CI
+tallow render --test lib.tlw     # the C of the test runner
 #+end_src

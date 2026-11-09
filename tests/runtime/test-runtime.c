@@ -9,6 +9,7 @@
 #include "tlw-test.h"
 
 #include <string.h>
+#include <glib/gstdio.h>
 
 static void
 test_str_basics(
@@ -343,6 +344,166 @@ test_closure(
 	g_assert_true(G_TYPE_IS_BOXED(tlw_closure_get_type()));
 }
 
+/* $(...) without a shell: output, status, pipelines, redirections, proc */
+static void
+test_sh(
+	void
+){
+	TlwCmd *cmd;
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *out = NULL;
+	g_autofree gchar *dir = NULL;
+	g_autofree gchar *file = NULL;
+	g_autofree gchar *contents = NULL;
+	g_autoptr(TlwProc) proc = NULL;
+
+	/* words are arguments: a space stays inside one */
+	cmd = tlw_cmd_new();
+	tlw_cmd_word(cmd, "printf");
+	tlw_cmd_word(cmd, "%s|");
+	tlw_cmd_word(cmd, "a b");
+	tlw_cmd_word(cmd, "c");
+	out = tlw_cmd_output(cmd, &error);
+	g_assert_no_error(error);
+	g_assert_cmpstr(out, ==, "a b|c|");
+	g_clear_pointer(&out, g_free);
+
+	/* a pipeline, trailing newlines trimmed */
+	cmd = tlw_cmd_new();
+	tlw_cmd_word(cmd, "printf");
+	tlw_cmd_word(cmd, "b\na\n");
+	tlw_cmd_pipe(cmd);
+	tlw_cmd_word(cmd, "sort");
+	out = tlw_cmd_output(cmd, &error);
+	g_assert_no_error(error);
+	g_assert_cmpstr(out, ==, "a\nb");
+	g_clear_pointer(&out, g_free);
+
+	/* failure: status and stderr in the error; pipefail */
+	cmd = tlw_cmd_new();
+	tlw_cmd_word(cmd, "sh");
+	tlw_cmd_word(cmd, "-c");
+	tlw_cmd_word(cmd, "echo oops >&2; exit 3");
+	tlw_cmd_pipe(cmd);
+	tlw_cmd_word(cmd, "cat");
+	out = tlw_cmd_output(cmd, &error);
+	g_assert_null(out);
+	g_assert_error(error, TLW_ERROR, TLW_ERROR_COMMAND);
+	g_assert_nonnull(strstr(error->message, "status 3"));
+	g_assert_nonnull(strstr(error->message, "oops"));
+	g_clear_error(&error);
+
+	/* an empty stdout is "", not NULL */
+	cmd = tlw_cmd_new();
+	tlw_cmd_word(cmd, "true");
+	out = tlw_cmd_output(cmd, &error);
+	g_assert_no_error(error);
+	g_assert_cmpstr(out, ==, "");
+	g_clear_pointer(&out, g_free);
+
+	/* status position */
+	cmd = tlw_cmd_new();
+	tlw_cmd_word(cmd, "true");
+	g_assert_true(tlw_cmd_status(cmd));
+	cmd = tlw_cmd_new();
+	tlw_cmd_word(cmd, "false");
+	g_assert_false(tlw_cmd_status(cmd));
+	cmd = tlw_cmd_new();
+	tlw_cmd_word(cmd, "tlw-no-such-command");
+	g_assert_false(tlw_cmd_check(cmd, &error));
+	g_assert_error(error, TLW_ERROR, TLW_ERROR_COMMAND);
+	g_clear_error(&error);
+
+	/* redirections */
+	dir = g_dir_make_tmp("tlw-sh-XXXXXX", NULL);
+	file = g_build_filename(dir, "out.txt", NULL);
+	cmd = tlw_cmd_new();
+	tlw_cmd_word(cmd, "echo");
+	tlw_cmd_word(cmd, "one");
+	tlw_cmd_redirect(cmd, ">", file);
+	g_assert_true(tlw_cmd_check(cmd, &error));
+	cmd = tlw_cmd_new();
+	tlw_cmd_word(cmd, "echo");
+	tlw_cmd_word(cmd, "two");
+	tlw_cmd_redirect(cmd, ">>", file);
+	g_assert_true(tlw_cmd_check(cmd, &error));
+	g_assert_true(g_file_get_contents(file, &contents, NULL, NULL));
+	g_assert_cmpstr(contents, ==, "one\ntwo\n");
+	cmd = tlw_cmd_new();
+	tlw_cmd_word(cmd, "wc");
+	tlw_cmd_word(cmd, "-l");
+	tlw_cmd_redirect(cmd, "<", file);
+	out = tlw_cmd_output(cmd, &error);
+	g_assert_no_error(error);
+	g_assert_cmpstr(g_strstrip(out), ==, "2");
+	g_unlink(file);
+	g_rmdir(dir);
+
+	/* proc: everything captured, never an error */
+	cmd = tlw_cmd_new();
+	tlw_cmd_word(cmd, "sh");
+	tlw_cmd_word(cmd, "-c");
+	tlw_cmd_word(cmd, "echo out; echo err >&2; exit 4");
+	proc = tlw_cmd_run(cmd);
+	g_assert_cmpint(tlw_proc_status(proc), ==, 4);
+	g_assert_cmpstr(tlw_proc_stdout(proc), ==, "out\n");
+	g_assert_cmpstr(tlw_proc_stderr(proc), ==, "err\n");
+}
+
+/* glob patterns and the directory walk */
+static void
+test_glob(
+	void
+){
+	g_autofree gchar *dir = NULL;
+	g_autofree gchar *pat = NULL;
+	g_autofree gchar *pat2 = NULL;
+	g_autoptr(GPtrArray) hits = NULL;
+	g_autoptr(GPtrArray) hits2 = NULL;
+	const gchar *files[] = { "a.org", "b.txt", "sub/c.org", "sub/deep/d.org", ".hidden.org", NULL };
+	guint i;
+
+	g_assert_true(tlw_glob_match("*.org", "x.org"));
+	g_assert_false(tlw_glob_match("*.org", "x.txt"));
+	g_assert_true(tlw_glob_match("?.c", "a.c"));
+	g_assert_true(tlw_glob_match("[a-c]x", "bx"));
+	g_assert_false(tlw_glob_match("[!a-c]x", "bx"));
+	g_assert_true(tlw_glob_match("@(foo|bar).txt", "bar.txt"));
+	g_assert_false(tlw_glob_match("@(foo|bar).txt", "baz.txt"));
+	g_assert_true(tlw_glob_match("!(foo).txt", "baz.txt"));
+	g_assert_false(tlw_glob_match("!(foo).txt", "foo.txt"));
+
+	dir = g_dir_make_tmp("tlw-glob-XXXXXX", NULL);
+	for (i = 0; files[i] != NULL; i++) {
+		g_autofree gchar *path = g_build_filename(dir, files[i], NULL);
+		g_autofree gchar *parent = g_path_get_dirname(path);
+
+		g_mkdir_with_parents(parent, 0700);
+		g_file_set_contents(path, "x", -1, NULL);
+	}
+	pat = g_strdup_printf("%s/**/*.org", dir);
+	hits = tlw_glob(pat);
+	g_assert_cmpuint(hits->len, ==, 3);
+	g_assert_true(g_str_has_suffix(g_ptr_array_index(hits, 0), "/a.org"));
+	g_assert_true(g_str_has_suffix(g_ptr_array_index(hits, 2), "/sub/deep/d.org"));
+	pat2 = g_strdup_printf("%s/*.@(txt|md)", dir);
+	hits2 = tlw_glob(pat2);
+	g_assert_cmpuint(hits2->len, ==, 1);
+	for (i = 0; files[i] != NULL; i++) {
+		g_autofree gchar *path = g_build_filename(dir, files[i], NULL);
+
+		g_unlink(path);
+	}
+	{
+		g_autofree gchar *deep = g_build_filename(dir, "sub", "deep", NULL);
+		g_autofree gchar *sub = g_build_filename(dir, "sub", NULL);
+
+		g_rmdir(deep);
+		g_rmdir(sub);
+		g_rmdir(dir);
+	}
+}
+
 int
 main(
 	int     argc,
@@ -360,5 +521,7 @@ main(
 	g_test_add_func("/runtime/panics", test_panics);
 	g_test_add_func("/runtime/report-error", test_report_error);
 	g_test_add_func("/runtime/closure", test_closure);
+	g_test_add_func("/runtime/sh", test_sh);
+	g_test_add_func("/runtime/glob", test_glob);
 	return g_test_run();
 }

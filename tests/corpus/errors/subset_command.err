@@ -1,0 +1,4 @@
+subset_command.tlw:3:10: error[E0209]: command substitution `$(...)` is not part of the stage-0 subset (tallow0); it arrives in tallow 0.8.0
+     3 | 	let s = $(echo hi)?;
+       | 	        ^
+tallow0: 1 error

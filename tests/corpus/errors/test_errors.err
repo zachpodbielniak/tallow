@@ -1,0 +1,4 @@
+test_errors.tlw:3:9: error[E0301]: unknown function `missing`
+     3 | 	assert(missing(1) == 2);
+       | 	       ^
+tallow: 1 error

@@ -1,0 +1,5 @@
+/* @needs tallow: a redirection needs a file after it */
+fn main() -> int ! GError {
+	let t = $(echo hi >)?;
+	return 0;
+}

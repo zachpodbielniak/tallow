@@ -1,0 +1,4 @@
+command_syntax.tlw:3:10: error[E0202]: a redirection in `$(...)` needs a file after it
+     3 | 	let t = $(echo hi >)?;
+       | 	        ^
+tallow: 1 error

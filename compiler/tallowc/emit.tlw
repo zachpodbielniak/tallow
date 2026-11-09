@@ -519,6 +519,18 @@ fn emit_fallible_call(em: Em, call: Expr) -> own CVal {
 	if call.builtin == BBlock {
 		return emit_block_call(em, call);
 	}
+	if call.k is ECommand {
+		em.uses_err = true;
+		let cmd = emit_cmd_build(em, call);
+		if call.vidx == 2 {
+			let t = stmt_tmp_raw(em, "gboolean", "FALSE", "ok");
+			em.pre().push("${t} = tlw_cmd_check(${cmd}, &tlw_err);\n");
+			return cv(t, false);
+		}
+		let t = stmt_tmp(em, TY_STR, true, "out");
+		em.pre().push("${t} = tlw_cmd_output(${cmd}, &tlw_err);\n");
+		return cv(t, true);
+	}
 	let f = item_of(c, call.item);
 	em.uses_err = true;
 	var args = "".dup();
@@ -555,6 +567,15 @@ fn emit_builtin(em: Em, e: Expr, callee: Expr, args: [Expr]) -> own CVal {
 	let c = em.c;
 	if e.builtin == BCallClosure {
 		return emit_closure_call(em, e, callee, args);
+	}
+	if e.builtin == BProc {
+		match callee.k {
+			EField { obj, .. } => {
+				let cmd = emit_cmd_build(em, obj);
+				return cv("tlw_cmd_run(${cmd})", false);
+			}
+			_ => {}
+		}
 	}
 	if e.builtin == BDictCall {
 		/* x.m(a) on a constrained type variable: through its vtable */
@@ -631,6 +652,11 @@ fn emit_builtin(em: Em, e: Expr, callee: Expr, args: [Expr]) -> own CVal {
 		let a = args[0];
 		let path = c.d.sources[a.loc.src].path;
 		let msg = c_string("assertion failed at ${path}:${a.loc.line}");
+		if em.fn_id >= 0 && item_of(c, em.fn_id).test_title.len() > 0 {
+			/* in a test: fail that test, not the whole run */
+			em.pre().push("if (!(${emit_val(em, a, WBorrow)})) {\ng_set_error_literal(error, TLW_ERROR, TLW_ERROR_TEST, ${msg});\nreturn FALSE;\n}\n");
+			return cv("".dup(), false);
+		}
 		em.pre().push("if (!(${emit_val(em, a, WBorrow)}))\ntlw_panic(${msg});\n");
 		return cv("".dup(), false);
 	}
@@ -1555,6 +1581,12 @@ fn emit_raw(em: Em, e: Expr) -> own CVal {
 		EEnumShort { .. } => return cv(variant_tag(em, e.vitem, e.vidx), false),
 		ELambda { caps, .. } => return emit_lambda(em, e, caps),
 		EAwait { operand } => return emit_await(em, e, operand),
+		ECommand { .. } => {
+			/* status position: the exit status as a gboolean */
+			let cmd = emit_cmd_build(em, e);
+			return cv("tlw_cmd_status(${cmd})", false);
+		}
+		EGlob { pattern } => return cv("tlw_glob(${emit_val(em, pattern, WBorrow)})", false),
 		EHole => return cv("".dup(), false),
 		ETuple { elems } => {
 			/* a tuple value (a tuple scrutinee is lowered by emit_match) */
@@ -2070,6 +2102,69 @@ fn emit_ginterface_impl(em: Em, m: i64, it: Item, iface_name: str, target: str) 
 	}
 	b.push("static void\n${ti.c_snake}_${ifc.c_snake}_init(\n${ifc.c_name}Interface *iface\n){\n${sets.str()}}\n\n");
 	return b.take();
+}
+
+/* ---- tests ---- */
+
+/*
+ * emit_test_main: one GTest case per `test` block of the root module
+ * (/module/title); a case fails with the error its body returned.
+ */
+fn emit_test_main(em: Em, out: Buf) {
+	let c = em.c;
+	let md = c.modules[c.root];
+	var stem = (md.name ?? "").replace(".", "/");
+	if stem.len() == 0 {
+		stem = c.d.sources[md.src].path.basename().strip_suffix(".tlw");
+	}
+	var adds = buf_new();
+	for i, it in md.items {
+		if it.test_title.len() == 0 || !(it.k is IFn) {
+			continue;
+		}
+		let case = "tlw_testcase${i}";
+		out.push("static void\n${case}(\nvoid\n){\nGError *error = NULL;\n\nif (!${it.c_name}(&error)) {\ng_test_message(\"%s\", error->message);\ng_test_fail();\ng_error_free(error);\n}\n}\n\n");
+		adds.push("g_test_add_func(${c_string("/${stem}/${it.test_title}")}, ${case});\n");
+	}
+	out.push("int\nmain(\nint argc,\nchar **argv\n){\ng_test_init(&argc, &argv, NULL);\n");
+	if c.uses_async {
+		out.push("dex_init();\n");
+	}
+	out.push("${adds.str()}return g_test_run();\n}\n");
+}
+
+/* ---- commands ---- */
+
+/*
+ * emit_cmd_build: a TlwCmd filled word by word in the statement's
+ * pre-code; the run function that consumes it is the caller's.
+ */
+fn emit_cmd_build(em: Em, e: Expr) -> own str {
+	let cmd = stmt_tmp_raw(em, "TlwCmd *", "NULL", "cmd");
+	match e.k {
+		ECommand { words, stage_ends, redir_ops, redir_targets } => {
+			var b = buf_new();
+			b.push("${cmd} = tlw_cmd_new();\n");
+			var stage = 0;
+			for i, w in words {
+				while stage < stage_ends.len() && stage_ends[stage] == i {
+					b.push("tlw_cmd_pipe(${cmd});\n");
+					stage += 1;
+				}
+				b.push("tlw_cmd_word(${cmd}, ${emit_val(em, w, WBorrow)});\n");
+			}
+			for k, op in redir_ops {
+				var target = "NULL".dup();
+				if op != "2>&1" && k < redir_targets.len() {
+					target = emit_val(em, redir_targets[k], WBorrow);
+				}
+				b.push("tlw_cmd_redirect(${cmd}, \"${op}\", ${target});\n");
+			}
+			em.pre().push(b.str());
+		}
+		_ => {}
+	}
+	return cmd;
 }
 
 /* ---- async (libdex) ---- */
@@ -3670,8 +3765,12 @@ fn emit_program(c: Compiler) -> own str {
 	}
 	var lprotos = buf_new();
 	var lhelpers = buf_new();
-	for md in c.modules {
+	for m, md in c.modules {
 		for it in md.items {
+			if it.test_title.len() > 0 && !(c.test_mode && m == c.root) {
+				/* tests are emitted by `tallow test` only */
+				continue;
+			}
 			if it.k is IFn && it.is_lambda {
 				/* lambdas: static, and only once checked (reachable) */
 				if it.lambda_checked {
@@ -3689,6 +3788,9 @@ fn emit_program(c: Compiler) -> own str {
 	for m, md in c.modules {
 		for i, it in md.items {
 			if it.k is IFn && it.is_lambda && !it.lambda_checked {
+				continue;
+			}
+			if it.test_title.len() > 0 && !(c.test_mode && m == c.root) {
 				continue;
 			}
 			if it.k is IFn && !it.is_generic {
@@ -3749,7 +3851,9 @@ fn emit_program(c: Compiler) -> own str {
 	if fns.len() > 0 {
 		out.push("/* ---- functions ---- */\n\n${fns.str()}");
 	}
-	if c.main_item >= 0 {
+	if c.test_mode {
+		emit_test_main(em, out);
+	} else if c.main_item >= 0 {
 		emit_main_wrapper(em, out);
 	}
 	/* the header a C consumer of a library module includes (-H) */
