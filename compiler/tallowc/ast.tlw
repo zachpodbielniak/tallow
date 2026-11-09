@@ -278,13 +278,25 @@ struct Item {
 	cap_names: own [str],
 	cap_tys: own [i64],
 	cap_own: own [bool],
+	/* source range (generics are re-parsed per instance) */
+	src_off: i64,
+	src_line: i64,
+	src_col: i64,
+	src_end: i64,
+	/* generics: type parameters; an instance binds them in order */
+	tparams: own [str],
+	is_generic: bool,
+	is_instance: bool,
+	inst_tys: own [i64],
+	fn_checked: bool,
 }
 
 fn mk_item(k: own ItemK, l: own Loc, name: str) -> own Item {
 	return Item { k = k, loc = l, name = name.dup(), mod_id = -1, c_name = "", c_snake = "", c_upper = "",
 		ty = -1, ret_ty = -1, ret_own = false, is_main = false, gir_parent = "", gir_ifaces = [], parent_id = -1,
 		iface_ids = [], is_flags = false, gir_ctor = false, is_lambda = false, lambda_checked = false, cap_names = [],
-		cap_tys = [], cap_own = [] };
+		cap_tys = [], cap_own = [], src_off = -1, src_line = 1, src_col = 1, src_end = -1, tparams = [], is_generic = false,
+		is_instance = false, inst_tys = [], fn_checked = false };
 }
 
 struct Import {
@@ -309,4 +321,6 @@ struct Module {
 	is_gir: bool,
 	c_includes: own [str],
 	packages: own [str],
+	/* the next lambda number (instances of generics add lambdas later) */
+	lambda_next: i64,
 }

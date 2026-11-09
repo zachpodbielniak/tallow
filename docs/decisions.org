@@ -17,6 +17,7 @@
 | Capture syntax | bracket list: =\[weak label, greeting, var count = 0](btn) { ... }=; =\x -> ...= with no captures |
 | =$(...)= type | context-typed: status position (=&&=, =\vert\vert=, =if=, =while=) is =bool=; value position is =own str ! GError=; =.proc()= gives a =Proc= |
 | Typeclass dispatch | GInterface for =@gtype= types, static dictionaries otherwise; monomorphization only with =@specialize= |
+| Parametric generics | =map :: [a] -> (fn(a) -> b) -> own [b]= and =fn first<T>(..)= are instantiated once per distinct type-argument list (=map__i64__str=); decided 2026-11-09 with 0.5 |
 | =str= | =own str= is =gchar *= with =g_autofree=; =borrow str= is =const gchar *=; copies are =.dup()= |
 | =[T]= | =GPtrArray= with an element free function for pointers, =GArray= for scalars |
 | =inline lua= | =LUA=puc\vert{}jit= at build time (=auto= picks PUC Lua 5.4 when present) |
@@ -36,6 +37,9 @@ The position decides the type syntactically, so the lowering stays predictable: 
 
 ** =@specialize= only
 A public function's C signature (and therefore its GIR) must not change because the optimizer felt like it. Monomorphization is opt-in so the generated API is stable.
+
+** Instances for plain type variables
+=[T]= is a =GPtrArray= for pointers and a =GArray= for scalars, and a =T= parameter is a =gint64=, a =gdouble= or a pointer in C, so one erased C function cannot serve every =T=. A generic function therefore gets one C function per distinct list of type arguments, named after them (=tallow_list_map__i64__str=), which keeps the lowering predictable: the instance is exactly the generic's body with the types filled in. This is separate from the =@specialize= rule above, which is about typeclass-constrained functions: those still use GInterface or dictionary passing and are specialized only on request.
 
 ** =gchar *= strings and GLib containers
 Zero conversion at every GLib/GIR boundary. Copies are explicit, so no row of the lowering table hides an allocation.

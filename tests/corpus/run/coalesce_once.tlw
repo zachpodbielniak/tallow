@@ -1,0 +1,16 @@
+/* `f() ?? d` on a borrowed pointer result calls f once (it was called twice) */
+struct Counter {
+	n: i64,
+	name: own str,
+}
+
+fn lookup(c: Counter) -> ?str {
+	c.n += 1;
+	return some c.name;
+}
+
+fn main() {
+	let c = Counter { n = 0, name = "x".dup() };
+	print(lookup(c) ?? "none");
+	print("${c.n}");
+}

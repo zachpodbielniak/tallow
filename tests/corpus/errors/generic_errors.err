@@ -1,0 +1,7 @@
+generic_errors.tlw:16:10: error[E0406]: cannot infer the type variable `a` of `empty` from these arguments
+    16 | 	let e = empty();
+       | 	        ^
+generic_errors.tlw:11:11: error[E0601]: the pushed element needs an owned `str` but this value is borrowed; copy it with `.dup()`
+    11 | 	out.push(x);
+       | 	         ^
+tallow: 2 errors

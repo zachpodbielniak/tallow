@@ -1,0 +1,20 @@
+/* @needs tallow: type variables must be inferable; instances are checked like any function */
+empty :: () -> own [a]
+empty() {
+	var xs: [a] = [];
+	return xs;
+}
+
+pair_up :: [a] -> a -> own [a]
+pair_up(xs, x) {
+	var out: [a] = [];
+	out.push(x);
+	return out;
+}
+
+fn main() {
+	let e = empty();
+	let names = ["a"];
+	let p = pair_up(names, "b");
+	print("${p.len()}");
+}

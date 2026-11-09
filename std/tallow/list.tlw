@@ -1,0 +1,177 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallow.list - generic functions over arrays (tallow 0.5).
+ *
+ *   import tallow.list as L;
+ *   let doubled = xs |> L.map(\x -> x * 2);
+ *
+ * Every function is generic: the compiler makes one C function per
+ * distinct element type it is used with (`tallow_list_map__i64__str`).
+ * Functions that select elements without copying them (filter, take,
+ * drop, reverse, find) return borrowed views: `[borrow a]` / `?a` point
+ * into the input, which must outlive the result.
+ */
+module tallow.list prefix "tallow_list";
+
+/* f applied to every element */
+map :: [a] -> (fn(a) -> b) -> own [b]
+map(xs, f) {
+	var out: [b] = [];
+	for x in xs {
+		out.push(f(x));
+	}
+	return out;
+}
+
+/* f applied to every element with its index */
+map_indexed :: [a] -> (fn(i64, a) -> b) -> own [b]
+map_indexed(xs, f) {
+	var out: [b] = [];
+	for i, x in xs {
+		out.push(f(i, x));
+	}
+	return out;
+}
+
+/* the elements for which keep holds, in order (borrowed) */
+filter :: [a] -> (fn(a) -> bool) -> own [borrow a]
+filter(xs, keep) {
+	var out: [borrow a] = [];
+	for x in xs {
+		if keep(x) {
+			out.push(x);
+		}
+	}
+	return out;
+}
+
+/* f(...f(f(init, x0), x1)..., xn) */
+fold :: [a] -> b -> (fn(b, a) -> b) -> b
+fold(xs, init, f) {
+	var acc = init;
+	for x in xs {
+		acc = f(acc, x);
+	}
+	return acc;
+}
+
+/* f called on every element, for its effect */
+each :: [a] -> (fn(a)) -> ()
+each(xs, f) {
+	for x in xs {
+		f(x);
+	}
+}
+
+/* does any element satisfy p? */
+any :: [a] -> (fn(a) -> bool) -> bool
+any(xs, p) {
+	for x in xs {
+		if p(x) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* does every element satisfy p? (true for an empty array) */
+all :: [a] -> (fn(a) -> bool) -> bool
+all(xs, p) {
+	for x in xs {
+		if !p(x) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/* how many elements satisfy p */
+count :: [a] -> (fn(a) -> bool) -> i64
+count(xs, p) {
+	var n = 0;
+	for x in xs {
+		if p(x) {
+			n += 1;
+		}
+	}
+	return n;
+}
+
+/* the first element satisfying p, if any (borrowed) */
+find :: [a] -> (fn(a) -> bool) -> ?a
+find(xs, p) {
+	for x in xs {
+		if p(x) {
+			return some x;
+		}
+	}
+	return none;
+}
+
+/* the index of the first element satisfying p, or -1 */
+index_of :: [a] -> (fn(a) -> bool) -> i64
+index_of(xs, p) {
+	for i, x in xs {
+		if p(x) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+/* the first n elements (borrowed) */
+take :: [a] -> i64 -> own [borrow a]
+take(xs, n) {
+	var out: [borrow a] = [];
+	for i, x in xs {
+		if i >= n {
+			break;
+		}
+		out.push(x);
+	}
+	return out;
+}
+
+/* all but the first n elements (borrowed) */
+drop :: [a] -> i64 -> own [borrow a]
+drop(xs, n) {
+	var out: [borrow a] = [];
+	for i, x in xs {
+		if i >= n {
+			out.push(x);
+		}
+	}
+	return out;
+}
+
+/* the elements in reverse order (borrowed) */
+reverse :: [a] -> own [borrow a]
+reverse(xs) {
+	var out: [borrow a] = [];
+	var i = xs.len() - 1;
+	while i >= 0 {
+		out.push(xs[i]);
+		i -= 1;
+	}
+	return out;
+}
+
+/* lo, lo + 1, ..., hi - 1 */
+range :: i64 -> i64 -> own [i64]
+range(lo, hi) {
+	var out: [i64] = [];
+	for i in lo..hi {
+		out.push(i);
+	}
+	return out;
+}
+
+/* the sum of an array of integers */
+sum :: [i64] -> i64
+sum(xs) {
+	var total = 0;
+	for x in xs {
+		total += x;
+	}
+	return total;
+}

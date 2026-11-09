@@ -89,6 +89,40 @@ fn main() {
 :END:
 =x |> f(a)= is =f(x, a)= and =x |> f= is =f(x)=: the left side becomes the first argument, with no allocation. =|>= binds looser than every binary operator and associates to the left, so =n |> double |> add(1)= is =add(double(n), 1)=. Only =??= is looser.
 
+* Generic functions (tallow 0.5)
+:PROPERTIES:
+:CUSTOM_ID: generics
+:END:
+In a =::= signature, a lowercase type name that is not a type (=a=, =b=, =elem=) is a type variable; a =fn= declares them explicitly:
+
+#+begin_src tallow :tangle tallow
+map :: [a] -> (fn(a) -> b) -> own [b]
+map(xs, f) {
+	var out: [b] = [];
+	for x in xs {
+		out.push(f(x));
+	}
+	return out;
+}
+
+fn first<T>(xs: [T], dflt: T) -> T {
+	if xs.len() == 0 {
+		return dflt;
+	}
+	return xs[0];
+}
+
+fn main() {
+	let names = map([1, 2], \n -> "n${n}");
+	print("${first(names, "none")} ${first([5], 0)}");
+}
+#+end_src
+
+- At each call the type variables are bound from the arguments (lambdas last, so =\n -> ...= gets =n: i64= from the bound =a=); one that cannot be inferred is E0406.
+- Each distinct binding gets one C function in the generic's module, named after the types: =map__i64__str=, =first__i64=. Its body is the generic's, checked with the types filled in, so a body that only works for some types (=out.push(x)= needs an owned =x= for strings) reports its error at the generic's source line.
+- A function-typed parameter's result is owned by default (=fn(a) -> b= returns an owned =b=; write =-> borrow b= to return a borrow).
+- Generic functions are not function values themselves (pass a lambda), and they do not appear in =--gir= output; their instances appear in the =-H= header.
+
 * Calls and methods
 :PROPERTIES:
 :CUSTOM_ID: methods

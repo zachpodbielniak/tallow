@@ -1,0 +1,21 @@
+/* @needs tallow: std/tallow/list.tlw: map, filter, fold, any, all, count, find, index_of, take, drop, reverse, range, sum, each */
+import tallow.list as L;
+
+fn main() {
+	let ns = L.range(1, 6);
+	let words = ["apple", "fig", "banana"];
+	print(ns |> L.map(\n -> "${n * n}") |> str_join_all);
+	let long = words |> L.filter(\w -> w.len() > 3);
+	print("${long.len()} ${long[1]}");
+	print("${L.fold(ns, 0, \(acc, n) -> acc + n)} ${L.sum(ns)}");
+	print("${L.any(ns, \n -> n > 4)} ${L.all(ns, \n -> n > 4)} ${L.count(words, \w -> w.contains("a"))}");
+	print(L.find(words, \w -> w.starts_with("b")) ?? "none");
+	print("${L.index_of(ns, \n -> n == 3)}");
+	print(L.reverse(words)[0]);
+	print("${L.take(ns, 2).len()} ${L.drop(ns, 2)[0]}");
+	L.each(L.map_indexed(words, \(i, w) -> "${i}:${w}"), print);
+}
+
+fn str_join_all(xs: [str]) -> own str {
+	return xs.join(" ");
+}
