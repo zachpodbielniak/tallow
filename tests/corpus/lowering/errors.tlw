@@ -19,7 +19,7 @@ fn double(n: i64) -> i64 ! GError {
 fn main() {
 	match double(4) {
 		ok v => print("${v}"),
-		err e => print(e.message),
+		err e => print("${e.message} ${e.code}"),
 	}
 	match double(-1) {
 		ok v => print("${v}"),

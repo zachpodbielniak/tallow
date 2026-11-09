@@ -1,4 +1,4 @@
-# Closures, partial application, pipelines (tallow 0.5; never in `compiler/`)
+# Closures, partial application, pipelines (tallow 0.5)
 
 ```tallow
 fn apply(f: fn(i64) -> i64, x: i64) -> i64 { return f(x); }

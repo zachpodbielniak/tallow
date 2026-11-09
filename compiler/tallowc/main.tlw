@@ -335,6 +335,9 @@ fn build_cached(c: Compiler, o: Opts, mode: str) -> own str {
 		report(c);
 		return "".dup();
 	}
+	if mode == "run" && !has_main(c, o) {
+		return "".dup();
+	}
 	match mkdir_p(dir) {
 		ok _ => {}
 		err e => {
@@ -558,9 +561,21 @@ fn gcc_flags(c: Compiler) -> own str {
 	return flags;
 }
 
+/* run and build need a `main` (or the test runner); check and render do not */
+fn has_main(c: Compiler, o: Opts) -> bool {
+	if c.main_item >= 0 || o.test {
+		return true;
+	}
+	printerr("tallow: ${o.file} has no `fn main()`; `run` and `build` need one (`check` and `render` also take libraries)");
+	return false;
+}
+
 fn cmd_build(o: Opts) -> int {
 	var c = compiler_new();
 	if !front(c, o) {
+		return 1;
+	}
+	if !has_main(c, o) {
 		return 1;
 	}
 	var exe = o.output.dup();

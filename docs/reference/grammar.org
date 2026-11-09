@@ -43,11 +43,11 @@ clause      = IDENT '(' ( pattern ( ',' pattern )* )? ')' ( block | ( guards | '
 guards      = ( '|' ( 'otherwise' | expr ) '=' expr )+ ;   (* a top-level `|` ends a guard expression *)
 binds       = IDENT '=' expr ( ',' IDENT '=' expr )* ;
 (* the retired tallow0 accepted only one clause whose patterns were plain names, without guards or where *)
-struct      = 'struct' IDENT ( ':' path )? '{' ( ( field | signal ) ( ',' | ';' ) )* '}' ;   (* parent: 0.6 *)
+struct      = 'struct' IDENT ( ':' path )? '{' ( ( field | signal ) ( ( ',' | ';' ) ( field | signal ) )* ( ',' | ';' )? )? '}' ;   (* parent: 0.6; separator after the last member optional *)
 field       = '@prop'? IDENT ':' type ;
 signal      = '@signal' IDENT '(' params? ')' ( '->' type )? ;                           [0.6]
 sum         = 'type' IDENT '=' '|'? variant ( '|' variant )* ';'? ;
-variant     = IDENT ( '{' ( field ( ',' | ';' ) )* '}' )? ;
+variant     = IDENT ( '{' ( field ( ( ',' | ';' ) field )* ( ',' | ';' )? )? '}' )? ;
 extern      = 'pure'? 'extern' 'fn' IDENT '(' params? ')' ret? ( '=' STRING )? ';'
             | 'extern' 'type' IDENT '=' STRING ( 'free' STRING )? ';'
             | 'extern' 'include' STRING ';'
@@ -66,8 +66,9 @@ base        = path                                   (* i64, str, Token, ast.Exp
             | '[' type ']'
             | '{' type ':' type '}'
             | '(' ')'
+            | '(' type ')'                           (* grouping: (fn(i64) -> i64) -> i64 *)
             | '(' type ( ',' type )+ ')'             [0.5]
-            | 'fn' '(' types? ')' ( '->' type )?     [0.5]
+            | 'fn' '(' ( type ( ',' type )* )? ')' ( '->' type )?     [0.5]
             ;
 #+end_example
 
@@ -99,13 +100,13 @@ expr        = pipeline ( '??' expr )? ;
 pipeline    = or ( '|>' or )* ;     (* the right side must be a call, a name, a field or a lambda: x |> f(a) is f(x, a); 0.5 *)
 or          = and ( '||' and )* ;
 and         = cmp ( '&&' cmp )* ;
-cmp         = bitor ( ( '==' | '!=' | '<' | '<=' | '>' | '>=' ) bitor )? ;
+cmp         = bitor ( ( '==' | '!=' | '<' | '<=' | '>' | '>=' ) bitor )* ;   (* chains parse left to right; `1 < 2 < 3` then fails to type-check (E0405) *)
 bitor       = bitxor ( '|' bitxor )* ;   bitxor = bitand ( '^' bitand )* ;
 bitand      = shift ( '&' shift )* ;     shift  = add ( ( '<<' | '>>' ) add )* ;
 add         = mul ( ( '+' | '-' ) mul )* ;
 mul         = unary ( ( '*' | '/' | '%' ) unary )* ;
 unary       = ( '-' | '!' | '~' ) unary | postfix ( 'as' type | 'is' path )* ;
-postfix     = primary ( '(' args? ')' | '.' IDENT | '[' expr ']' | '[' expr? '..' expr? ']' | '?' )* ;
+postfix     = primary ( '(' args? ')' | '.' IDENT | '.' INT | '[' expr ']' | '[' expr? '..' expr? ']' | '?' )* ;   (* t.0: a tuple element, 0.5 *)
 primary     = INT | FLOAT | STRING | CHAR | 'true' | 'false' | 'none'
             | 'some' unary                          (* `some x.f()` wraps the call *)
             | IDENT | UIDENT '{' inits? '}' | UIDENT '.' UIDENT '{' inits? '}'
@@ -121,7 +122,7 @@ primary     = INT | FLOAT | STRING | CHAR | 'true' | 'false' | 'none'
             | HEREDOC | 'glob' STRING                                                   [0.8]
             | '.' IDENT                    (* enum / flags member where the type is known *) [0.3]
             ;
-lambda      = ( '[' capture ( ',' capture )* ']' )? ( IDENT | '(' lparam ( ',' lparam )* ')' ) ( '->' expr | block ) ;
+lambda      = ( '[' capture ( ',' capture )* ']' )? ( IDENT | '(' ( lparam ( ',' lparam )* )? ')' ) ( '->' expr | block ) ;
 capture     = IDENT ( '=' expr )? | 'move' IDENT | 'var' IDENT '=' expr | 'weak' IDENT ;
 lparam      = IDENT ( ':' type )? ;
 inits       = IDENT ( '=' expr )? ( ',' IDENT ( '=' expr )? )* ','? ;

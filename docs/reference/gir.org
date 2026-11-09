@@ -25,7 +25,7 @@ The compiler looks for =Ns-Ver.gir= (or, without a version, the highest-sorting 
 2. =DIR/gir-1.0= for every =DIR= in =XDG_DATA_DIRS=;
 3. =/usr/local/share/gir-1.0=, =/usr/share/gir-1.0=.
 
-A missing repository is E0803; install the library's =-devel= package (=gobject-introspection-devel= provides GLib, GObject and Gio). Each =<include>= is loaded the same way, so =Gtk-4.0= pulls in =Gdk=, =Gio=, =GObject=, =GLib= and the rest.
+A missing repository is E0803; install the library's =-devel= package (=glib2-devel= provides GLib, GObject and Gio). Each =<include>= is loaded the same way, so =Gtk-4.0= pulls in =Gdk=, =Gio=, =GObject=, =GLib= and the rest.
 
 ** Parsing
 The XML is read at compile time by =tallowc.xml=, a small reader written in Tallow: elements and attributes only, with documentation subtrees (=<doc>=, =<source-position>=, ...) skipped so a multi-megabyte =.gir= stays small in memory. Nothing GIR-related is loaded at run time; the generated C calls the library's symbols directly.
@@ -55,7 +55,7 @@ The XML is read at compile time by =tallowc.xml=, a small reader written in Tall
 The upcast rule is general: wherever a =Gtk.Widget= is expected a =Gtk.Button= (a subclass) or an implementor of an interface is accepted, and the emitted C casts it.
 
 ** Not yet imported
-Functions whose signatures cannot be expressed yet are left out of the module (calling one is E0301 "unknown name" or E0306 for a missing member). They arrive with the features they need:
+Functions whose signatures cannot be expressed yet are left out of the module (calling a left-out function is E0301 "unknown name"; a left-out method is E0308 "no method"). They arrive with the features they need:
 
 | Signature uses | Arrives with |
 |----------------+--------------|
@@ -83,10 +83,10 @@ g-ir-compiler Shapes-1.0.gir -o Shapes-1.0.typelib
 |--------+-----|
 | =module shapes.lib prefix "shapes";= | =<namespace name="Shapes" c:identifier-prefixes="Shapes" c:symbol-prefixes="shapes">= |
 | =type Kind = Circle \vert Square;= | =<enumeration>= with a =<member>= per variant |
-| =struct Shape { .. }= | =<record>= with =<field>=s |
+| =struct Shape { .. }= | an opaque =<record>= (=disguised=, no fields; use the functions) |
 | =fn make(..) -> own Shape= | =<function>= with =<return-value transfer-ownership="full">= |
 | =fn describe(s: Shape) -> own str= | =<parameter>= with =transfer-ownership="none"= |
 | =-> i64 ! GError= | =throws="1"=, a =gboolean= result and an =out= parameter for the value (Tallow's C convention) |
 | =?T= | =nullable="1"= |
 
-The test suite renders [[file:../../tests/corpus/gir/lib_shapes.tlw][lib_shapes.tlw]] with both flags, validates the =.gir= with =g-ir-compiler=, and compiles and runs a hand-written C consumer against the header. Sum types with payloads and maps are emitted as opaque records. Functions with tuple or function-typed (=fn(...)=) parameters or results are left out of the GIR (a struct passed by value and a =TlwClosure= are not introspectable callbacks); they stay in the header. A =@gtype= class is emitted as an opaque =<record>= for now (no =<class>= with properties, signals or methods yet).
+The test suite renders [[file:../../tests/corpus/gir/lib_shapes.tlw][lib_shapes.tlw]] with both flags, validates the =.gir= with =g-ir-compiler=, and compiles and runs a hand-written C consumer against the header. Structs and sum types with payloads are emitted as opaque records. Functions whose parameters or results are tuples, function types (=fn(...)=), arrays, maps, optional scalars, extern types or GObjects, and generic functions, are left out of the GIR for now; they stay in the header. A =@gtype= class is emitted as an opaque =<record>= for now (no =<class>= with properties, signals or methods yet).

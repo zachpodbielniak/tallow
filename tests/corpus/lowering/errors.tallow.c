@@ -130,17 +130,18 @@ tlw_user_main(
 			}
 			else {
 				g_autoptr(GError) e = g_steal_pointer(&tlw_err);
-				tlw_print((e)->message);
+				g_autofree gchar *tlw_t2 = NULL;
+				tlw_print((tlw_t2 = g_strdup_printf("%s %" G_GINT64_FORMAT, (e)->message, (gint64)(((gint64)(e)->code)))));
 			}
 		}
 		{
-			gint64 tlw_r2 = 0;
-			double_((-1), &tlw_r2, &tlw_err);
+			gint64 tlw_r3 = 0;
+			double_((-1), &tlw_r3, &tlw_err);
 			if ((tlw_err == NULL)) {
 				gint64 v_2 = 0;
-				g_autofree gchar *tlw_t3 = NULL;
-				v_2 = tlw_r2;
-				tlw_print((tlw_t3 = g_strdup_printf("%" G_GINT64_FORMAT, (gint64)(v_2))));
+				g_autofree gchar *tlw_t4 = NULL;
+				v_2 = tlw_r3;
+				tlw_print((tlw_t4 = g_strdup_printf("%" G_GINT64_FORMAT, (gint64)(v_2))));
 			}
 			else {
 				g_autoptr(GError) e_2 = g_steal_pointer(&tlw_err);

@@ -4,6 +4,17 @@
 #include <tallow-rt.h>
 #include <string.h>
 
+/* ---- enums, tags and forward declarations ---- */
+
+static inline void
+tlw_cleanup_GBytes(
+	GBytes **p
+){
+	if (*p != NULL)
+		g_bytes_unref(*p);
+}
+
+
 /* ---- prototypes ---- */
 
 guint32
@@ -78,16 +89,22 @@ hostname(
 /*
  * tlw_user_main:
  *
- * Defined at inline_c.tlw:14.
+ * Defined at inline_c.tlw:19.
  */
 void
 tlw_user_main(
 	void
 ){
+	GBytes *b __attribute__((cleanup(tlw_cleanup_GBytes))) = NULL;
 	{
 		g_autofree gchar *tlw_t0 = NULL;
 		g_autofree gchar *tlw_t1 = NULL;
 		tlw_print((tlw_t1 = g_strdup_printf("%u %s", (guint)(popcount(G_GUINT64_CONSTANT(255))), (tlw_t0 = hostname()))));
+	}
+	b = g_bytes_new("abc", G_GUINT64_CONSTANT(3));
+	{
+		g_autofree gchar *tlw_t2 = NULL;
+		tlw_print((tlw_t2 = g_strdup_printf("%" G_GUINT64_FORMAT, (guint64)(g_bytes_get_size(b)))));
 	}
 }
 
