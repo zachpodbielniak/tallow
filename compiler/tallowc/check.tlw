@@ -3472,6 +3472,10 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 			for el in elems {
 				coerce(c, el, c.types[at].elem, c.types[at].elem_own, "an array element");
 			}
+			/* an inferred element type skips resolve_type's tuple check */
+			if is_tuple(c, c.types[at].elem) {
+				c.d.error(e.loc, "E0209", "tuples inside arrays and maps are not implemented in this tallow yet; use a struct");
+			}
 			set(c, e, at, MOwned);
 		}
 		EMap { keys, vals } => {
@@ -3490,6 +3494,9 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 				c.d.error(e.loc, "E0406", "cannot tell the type of `{}`; annotate it");
 				c.types[mt].key = TY_ERROR;
 				c.types[mt].elem = TY_ERROR;
+			}
+			if is_tuple(c, c.types[mt].elem) {
+				c.d.error(e.loc, "E0209", "tuples inside arrays and maps are not implemented in this tallow yet; use a struct");
 			}
 			let kk = c.types[c.types[mt].key].kind;
 			if kk != KStr && kk != KI64 && kk != KError {

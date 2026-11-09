@@ -223,8 +223,8 @@ coverage:
 	$(Q)lcov --capture --directory $(OBJDIR) --output-file $(OUTDIR)/coverage.info
 	$(Q)lcov --summary $(OUTDIR)/coverage.info
 
-test-gtk: all
-	$(Q)TLW_TEST_GTK=1 $(TEST_ENV) $(OUTDIR)/tests/test-corpus -p /corpus/gtk
+test-gtk: all $(OUTDIR)/tests/test-corpus
+	$(Q)TLW_TEST_GTK=1 $(TEST_ENV) $(OUTDIR)/tests/test-corpus -p /corpus/tallow/gir/gtk_window -p /corpus/tallow/gir/gtk_counter
 
 # ---------------------------------------------------------------------------
 # GIR for the runtime and libtallow (make GIR=1 gir)
@@ -368,7 +368,7 @@ help:
 	@echo "  fuzz             long AFL++ run against tallow (opt-in)"
 	@echo "  coverage         gcov/lcov line coverage report (opt-in)"
 	@echo "  test-valgrind    tests under valgrind (opt-in)"
-	@echo "  test-gtk         GTK examples (needs a display, opt-in)"
+	@echo "  test-gtk         only the GTK corpus cases (render + compile; needs gtk4-devel)"
 	@echo "  install          binaries, runtime, libtallow, headers, std library"
 	@echo "  install-skills   install the /tallow agent skill (SKILLS_LINK=1 to symlink)"
 	@echo "  list-packages    Fedora build packages"
