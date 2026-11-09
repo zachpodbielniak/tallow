@@ -6,7 +6,7 @@
 #+updated: 2026-11-08T21:00:00-0500
 #+version: 0.8.0
 
-Test blocks work since tallow 0.8 (=tallow= only).
+Test blocks work since tallow 0.8.
 
 * test blocks
 :PROPERTIES:

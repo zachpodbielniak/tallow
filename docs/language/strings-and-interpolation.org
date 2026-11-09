@@ -37,7 +37,9 @@ fn main() {
 :PROPERTIES:
 :CUSTOM_ID: methods
 :END:
-=len= (bytes), =starts_with=, =ends_with=, =contains=, =find= / =rfind= (=?i64=), =find_byte=, =parse_i64= / =parse_f64= (=?=), =trim=, =upper=, =lower=, =replace=, =repeat=, =strip_prefix=, =strip_suffix=, =split= (=own [str]=), =lines=, =basename=, =dirname=, =path_join=, =c_escape=, =dedent=, =dup=. The full list with signatures is [[file:../reference/stdlib.org][the standard library]].
+=len= (bytes), =bytes=, =starts_with=, =ends_with=, =contains=, =find= / =rfind= (=?i64=), =find_byte= / =rfind_byte=, =parse_i64= / =parse_f64= / =parse_u64_radix= (=?=), =trim= / =trim_start=, =upper=, =lower=, =replace=, =repeat=, =strip_prefix=, =strip_suffix=, =split= (=own [str]=), =lines=, =basename=, =dirname=, =path_join=, =c_escape=, =dedent=, =cmp= (=int=), =dup=.
+
+Heredocs (="""..."""=, margin-stripped) and =glob"..."= patterns are covered with commands in [[file:bash.org][bash features]] (0.8). The full list with signatures is [[file:../reference/stdlib.org][the standard library]].
 
 * Bytes and slices
 :PROPERTIES:

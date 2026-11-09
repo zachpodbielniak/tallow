@@ -6,7 +6,7 @@
 #+updated: 2026-11-08T21:00:00-0500
 #+version: 0.6.0
 
-Interfaces work since tallow 0.6 (=tallow= only). =@gtype iface= declares a GInterface instead (see [[file:gobject.org#gtype][GObject]]).
+Interfaces work since tallow 0.6. =@gtype iface= declares a GInterface instead (see [[file:gobject.org#gtype][GObject]]).
 
 * Declaring and implementing
 :PROPERTIES:

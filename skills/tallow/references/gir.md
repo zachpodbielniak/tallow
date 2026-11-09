@@ -26,7 +26,7 @@ print("${GLib.get_monotonic_time() > 0}");  /* namespace function */
 
 ## Emitting (works now)
 
-`tallow render lib.tlw -o lib.c -H lib.h --gir Lib-1.0.gir` writes a header with GTK-Doc transfer/nullable annotations and a GIR file (namespace = file name, prefix = module `prefix`). Validate: `g-ir-compiler Lib-1.0.gir -o Lib-1.0.typelib`. Test pattern: `tests/corpus/gir/lib_shapes.tlw` + `.consumer.c`.
+`tallow render lib.tlw -o lib.c -H lib.h --gir Lib-1.0.gir` writes a header with GTK-Doc transfer/nullable annotations and a GIR file (namespace = file name, prefix = module `prefix`). Validate: `g-ir-compiler Lib-1.0.gir -o Lib-1.0.typelib`. Test pattern: `tests/corpus/gir/lib_shapes.tlw` + `.consumer.c`. A `@gtype` class is emitted as an opaque `<record>` (no `<class>`/props/signals in the GIR yet); a scalar `! GError` fn is `gboolean` + `out` param.
 
 ## Defining GObject types (tallow 0.6)
 
@@ -36,6 +36,7 @@ struct Scanner {
 	@prop root: own str,
 	@signal found(path: str);
 }
+/* GType names need 3+ chars (E0420); emitting a signal with a result is E0209 */
 let s = Scanner { root = "." };       /* scanner_new: g_object_new + fields */
 s.root = "/tmp";                      /* scanner_set_root: notify */
 s.found.connect(\(sc, p) { print(p); });

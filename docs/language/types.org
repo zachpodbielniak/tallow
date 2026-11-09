@@ -85,6 +85,15 @@ fn main() {
 - An owning tuple local is cleared at scope end, moves like any owning local (=return t=, =move t=), and reassignment frees the old value.
 - Not yet: tuples inside arrays, maps, struct fields or optionals, and nested tuples (E0209); use a struct. Public functions with tuples are left out of =--gir= output (not introspectable), but appear in the =-H= header.
 
+* Function types and futures
+:PROPERTIES:
+:CUSTOM_ID: fn-types
+:END:
+- =fn(A, B) -> R= is the type of a function value: a named function, a lambda or a partial application (0.5). It lowers to a refcounted =TlwClosure *=; see [[file:closures.org][closures]].
+- =future<T>= is what an =async fn= returns until it is awaited (0.7); see [[file:async.org][async]].
+- =Proc= (0.8) is the result of =$(...).proc()=: status, stdout and stderr; see [[file:bash.org][bash features]].
+- Lower-case names in type position (=a=, =t=) are type variables of a generic function; see [[file:functions.org][functions]].
+
 * Unit and never
 :PROPERTIES:
 :CUSTOM_ID: unit

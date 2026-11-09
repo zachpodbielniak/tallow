@@ -216,6 +216,11 @@ test_control(
 	/* regression: a type-variable return or parameter on main crashed the checker */
 	expect_error("ctl-main-tvar-ret", "fn main() -> nti {\n\treturn 0;\n}\n", "E0801");
 	expect_error("ctl-main-tvar-arg", "fn main(args: a) { }", "E0801");
+	/* regressions: a 1-2 character @gtype name failed only at run time; emitting a
+	 * signal with a result produced C that gcc rejects */
+	expect_error("gtype-short-name", "@gtype\nstruct Q { n: i64 }\nfn main() { }\n", "E0420");
+	expect_error("signal-emit-result", "@gtype\nstruct Animal { @signal ask(n: i64) -> i64; }\n"
+		"fn main() {\n\tlet a = Animal { };\n\tlet r = a.ask.emit(1);\n}\n", "a signal with a result");
 	/* regression: a method call through a constraint on an unknown interface crashed */
 	expect_error("iface-unknown-constraint", "struct P { x: i64 }\niface Show {\n\tfn show(self) -> own str;\n}\n"
 		"impl Show for P {\n\tfn show(self) -> own str {\n\t\treturn \"p\".dup();\n\t}\n}\n"

@@ -13,9 +13,9 @@
 | Page | Covers | Since |
 |------+--------+-------|
 | [[file:syntax.org][Syntax]] | lexical structure, comments, items, statements, precedence | 0.1.0 |
-| [[file:types.org][Types]] | scalars, =str=, optionals, containers, structs, sums, externs | 0.1.0 |
+| [[file:types.org][Types]] | scalars, =str=, optionals, containers, structs, sums, externs, tuples, function types, futures | 0.1.0 / 0.5.0 |
 | [[file:bindings.org][Bindings]] | =let=, =var=, shadowing, constants | 0.1.0 |
-| [[file:functions.org][Functions]] | =fn=, =::= signatures, clauses, guards, =where=, methods | 0.1.0 / 0.5.0 |
+| [[file:functions.org][Functions]] | =fn=, =::= signatures, clauses, guards, =where=, methods, =\vert>=, =pure fn=, generics | 0.1.0 / 0.5.0 |
 | [[file:sum-types-and-match.org][Sum types and match]] | variants, patterns, guards, exhaustiveness | 0.1.0 |
 | [[file:errors.org][Errors]] | =! GError=, =?=, =fail=, ok/err matching | 0.1.0 |
 | [[file:ownership.org][Ownership]] | =own=, =borrow=, =move=, copies, GIR transfer | 0.1.0 / 0.4.0 |
