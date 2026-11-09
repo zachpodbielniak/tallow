@@ -30,7 +30,7 @@ type Builtin =
 	| BArrayClear | BArraySort | BArrayJoin | BArrayIsEmpty
 	| BMapLen | BMapHas | BMapRemove | BMapKeys
 	| BOptUnwrap | BOptIsSome | BOptIsNone | BDup | BRef
-	| BCallClosure | BFnValue;
+	| BCallClosure | BFnValue | BSignalConnect | BWeakUpgrade | BAppRun;
 
 /* ---- syntactic types ---- */
 
@@ -291,6 +291,10 @@ struct Item {
 	fn_checked: bool,
 	/* `pure fn`: calls only pure functions, changes nothing it borrows */
 	is_pure: bool,
+	/* a GIR signal (`Type_::member`): cname is the signal's GObject name */
+	is_signal: bool,
+	/* lambda captures held as GWeakRef */
+	cap_weak: own [bool],
 }
 
 fn mk_item(k: own ItemK, l: own Loc, name: str) -> own Item {
@@ -298,7 +302,8 @@ fn mk_item(k: own ItemK, l: own Loc, name: str) -> own Item {
 		ty = -1, ret_ty = -1, ret_own = false, is_main = false, gir_parent = "", gir_ifaces = [], parent_id = -1,
 		iface_ids = [], is_flags = false, gir_ctor = false, is_lambda = false, lambda_checked = false, cap_names = [],
 		cap_tys = [], cap_own = [], src_off = -1, src_line = 1, src_col = 1, src_end = -1, tparams = [], is_generic = false,
-		is_instance = false, inst_tys = [], fn_checked = false, is_pure = false };
+		is_instance = false, inst_tys = [], fn_checked = false, is_pure = false, is_signal = false,
+		cap_weak = [] };
 }
 
 struct Import {

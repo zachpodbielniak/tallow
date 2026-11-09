@@ -7,7 +7,7 @@
 #+version: 0.3.0
 
 #+begin_quote
-GIR imports work since 0.3.0 (signals and properties arrive with 0.5.0 / 0.6.0); =@gtype= types are *planned for 0.6.0*.
+GIR imports work since 0.3.0 and connecting to signals since 0.5.0 (see [[file:closures.org#signals][signals]]); property access without getters and =@gtype= types are *planned for 0.6.0*.
 #+end_quote
 
 * GIR imports

@@ -192,10 +192,10 @@ A borrowing binding or field would point at a temporary that is freed at the end
 (0.4.0, tallow) =move= of something that is not an owning local: a borrowed parameter or binding, a field (bind it first), or a scalar (scalars are copied, there is nothing to move). Also: a lambda giving away one of its captures (=\\[s]() -> keep(s)= where =keep= takes =own=); the closure may run again, so move a copy.
 
 ** E0606 escaping closure captures a mutable outer variable
-(0.5.0) An outer `var` captured by reference in a lambda the callee may keep (GIR `scope async`/`notified`). Capture `var x = init` in the bracket list instead.
+Reserved. Tallow has no capture by reference (every capture copies, moves, owns state or holds a weak reference), so this cannot happen today.
 
 ** E0607 weak capture of a non-GObject value
-(0.5.0) `weak` needs a GObject.
+(0.5.0, tallow) =weak x= needs a GObject (an imported class or interface); and a weak capture is read with =x.upgrade()= (=?T=), not directly.
 
 ** E0609 lambda uses a local it did not capture
 (0.5.0, tallow) A lambda sees only its parameters, its captures and module-level names. List the local in the capture brackets: =\\[base](x) -> x + base= (a copy), =\\[move xs]= (ownership), =\\[var n = 0]= (state).

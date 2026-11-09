@@ -6,7 +6,7 @@
 #+updated: 2026-11-08T21:00:00-0500
 #+version: 0.5.0
 
-Lambdas, captures, function types, partial application and function values work since tallow 0.5 (=tallow= only; tallow0 rejects them with E0209). =weak= captures and connecting closures to GIR signals arrive with signals, later in 0.5.
+Lambdas, captures, function types, partial application and function values work since tallow 0.5 (=tallow= only; tallow0 rejects them with E0209). So do =weak= captures and connecting closures to GIR signals.
 
 * In one example
 :PROPERTIES:
@@ -55,7 +55,7 @@ Calling one is an ordinary call =f(x)=. A named Tallow function can be passed wh
 :PROPERTIES:
 :CUSTOM_ID: lambdas
 :END:
-=\x -> expr=, =\(a, b) -> expr= or =\(x: i64) { block }= is a lambda. Parameter types come from an annotation, from the function type expected where the lambda is written, or, for a partial application, from the called function; otherwise E0406. The result type is the expected one, or else the type of the first =return= (the expression of =\x -> e=). A lambda sees only its parameters, its captures and module-level names (E0609). With no captures it is a bare static function and its env is =NULL=. A capture list goes in brackets before the parameters (the signal example below needs =weak= captures and GIR signals, which come later in 0.5):
+=\x -> expr=, =\(a, b) -> expr= or =\(x: i64) { block }= is a lambda. Parameter types come from an annotation, from the function type expected where the lambda is written, or, for a partial application, from the called function; otherwise E0406. The result type is the expected one, or else the type of the first =return= (the expression of =\x -> e=). A lambda sees only its parameters, its captures and module-level names (E0609). With no captures it is a bare static function and its env is =NULL=. A capture list goes in brackets before the parameters:
 
 #+begin_src tallow
 button.clicked.connect(\[weak label, greeting, var count = 0](btn) {
@@ -73,11 +73,34 @@ button.clicked.connect(\[weak label, greeting, var count = 0](btn) {
 | =move x= | take ownership; =x= is empty afterwards (E0604 on use) | =g_steal_pointer(&x)= |
 | =weak x= | a =GWeakRef=; =x.upgrade()= is =?T= | =g_weak_ref_init= / =_clear= |
 | =var x = init= | closure-owned mutable state | env field |
-| outer =var= by reference | only for non-escaping lambdas (GIR =scope call=) | pointer in a stack env |
+
+There is no capture by reference: every capture is a copy, a move, closure-owned state or a weak reference, so a lambda can never outlive what it uses. (E0606, for by-reference captures of escaping lambdas, is reserved.)
 
 A closure may run many times, so it cannot give a capture away (E0605); it can lend it, or move a =.dup()=. Because every capture is a copy or a move, closures never dangle: returning one, storing it, or calling it after the function that made it has returned is safe.
 
-When passing closures to C libraries (signals, later in 0.5), GIR =scope= annotations decide escaping: =call= keeps the env on the stack with no destroy notify; =async= and =notified= put it on the heap with a generated destroy notify whose signature matches =GDestroyNotify= / =GClosureNotify= exactly (no function-pointer casts).
+* Signals
+:PROPERTIES:
+:CUSTOM_ID: signals
+:END:
+=obj.sig.connect(handler)= connects a function value to a GIR signal of =obj='s class or one of its ancestors and interfaces (dashes in signal names become underscores: =close_request=). The handler's type is =fn(Receiver, params...) -> R= with the receiver typed as the object it is connected on, so a lambda needs no annotations; a named function of that type works too. The result is the handler id (=u64=). The closure is kept alive by the signal and released, through a =GClosureNotify= with the exact signature, when the handler or the object goes away.
+
+#+begin_src tallow :tangle tallow
+import GLib, Gio from gir;
+
+fn main() {
+	let action = Gio.SimpleAction.new("greet", none);
+	action.activate.connect(\[weak action, var count = 0](a, param) {
+		count += 1;
+		match action.upgrade() {
+			some x => print("${x.get_name()} ${count}"),
+			none => print("gone"),
+		};
+	});
+	action.activate(none);
+}
+#+end_src
+
+=weak x= holds a =GWeakRef= in the env; inside the lambda, =x.upgrade()= is =?T= (a new reference, or =none= once the object is gone) and reading =x= directly is E0607. Signals whose parameters Tallow cannot express yet (out parameters, callbacks, string or object results) are left out of the import.
 
 * Partial application and pipelines
 :PROPERTIES:
@@ -92,5 +115,4 @@ When passing closures to C libraries (signals, later in 0.5), GIR =scope= annota
 :END:
 Each lambda is a =static= function whose first parameter is the environment: =static gint64 tlw_lambda0_(gpointer tlw_env_p, gint64 x)=, which starts with =TlwLambda0Env *tlw_env = (TlwLambda0Env *)tlw_env_p;= and reads captures as =tlw_env->name=. Making the closure fills a fresh =TlwLambda0Env= and calls =tlw_closure_new((GCallback)tlw_lambda0_, env, tlw_lambda0__env_free)=. A call casts the =GCallback= back to the exact type: =((gint64 (*)(gpointer, gint64))(f)->fn)((f)->env, x)= (casts to and from =void (*)(void)= are exempt from =-Wcast-function-type=).
 
-For signals (later in 0.5):
-The counter example above becomes =TlwLambda0Env { GWeakRef label; gchar *greeting; gint64 count; }=, =tlw_lambda0_env_free(gpointer data, GClosure *closure)= and =tlw_lambda0(GtkButton *btn, gpointer user_data)=, connected with =g_signal_connect_data(button, "clicked", G_CALLBACK(tlw_lambda0), env, tlw_lambda0_env_free, (GConnectFlags)0)=.
+For signals, the counter example above becomes =TlwLambda0Env { GWeakRef label; gchar *greeting; gint64 count; }= (=g_weak_ref_init= on creation, =g_weak_ref_clear= in the env's free function) and a trampoline of the signal's exact C signature, =static void tlw_signal_tramp0(GtkButton *a0, gpointer user_data)=, which calls the closure; it is connected with =g_signal_connect_data(button, "clicked", G_CALLBACK(tlw_signal_tramp0), closure, tlw_signal_closure_notify, (GConnectFlags)0)=. =label.upgrade()= is =((GtkLabel *)g_weak_ref_get(&tlw_env->label))=.

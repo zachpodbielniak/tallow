@@ -21,7 +21,8 @@ print("${GLib.get_monotonic_time() > 0}");  /* namespace function */
 - Methods resolve on the class, its parents and interfaces; the receiver is cast in C.
 - `.member` needs a known expected type, else E0406; a wrong member is E0306.
 - `tallow build` links each repository's `<package>` via pkg-config (`gtk4`). With `render`, add the flags yourself.
-- **Not imported yet** (calling one = unknown name): out params & tuples, callbacks, signals (`.connect`) → 0.5; property reads without getter → 0.6; C arrays/GList params → 0.4; varargs/gpointer → never (use `inline c`).
+- Signals (0.5): `button.clicked.connect(\[weak label](btn) { .. })`; see closures.md. `app.run(args)` on GApplication subclasses.
+- **Not imported yet** (calling one = unknown name): out params, callback params, C arrays/GList params, property reads without getter (0.6); varargs/gpointer → never (use `inline c`).
 
 ## Emitting (works now)
 

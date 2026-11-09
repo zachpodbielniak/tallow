@@ -125,6 +125,21 @@ tlw_run_command(
 	GError        **error
 );
 
+/**
+ * tlw_application_run:
+ * @app: a #GApplication
+ * @args: (element-type utf8): the program's arguments
+ *
+ * `app.run(args)`: runs @app with @args as argc/argv.
+ *
+ * Returns: the exit status g_application_run() returns
+ */
+gint
+tlw_application_run(
+	GApplication   *app,
+	GPtrArray      *args
+);
+
 G_END_DECLS
 
 #endif /* TLW_IO_H */

@@ -1,0 +1,22 @@
+/* @needs tallow: GIR signals: connect a lambda (copy, var and weak captures) and a named function */
+import GLib, Gio from gir;
+
+fn on_activate(a: Gio.SimpleAction, p: ?GLib.Variant) {
+	print("named handler for ${a.get_name()}");
+}
+
+fn main() {
+	let action = Gio.SimpleAction.new("greet", none);
+	let label = "clicked".dup();
+	let id = action.activate.connect(\[label, var count = 0, weak action](act, param) {
+		count += 1;
+		match action.upgrade() {
+			some a => print("${label} ${count} on ${a.get_name()}"),
+			none => print("gone"),
+		};
+	});
+	action.activate.connect(on_activate);
+	action.activate(none);
+	action.activate(none);
+	print("${id > 0}");
+}
