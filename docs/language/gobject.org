@@ -4,10 +4,10 @@
 #+categories: tallow docs language
 #+created: 2026-11-08T21:00:00-0500
 #+updated: 2026-11-08T21:00:00-0500
-#+version: 0.3.0
+#+version: 0.6.0
 
 #+begin_quote
-GIR imports work since 0.3.0 and connecting to signals since 0.5.0 (see [[file:closures.org#signals][signals]]); property access without getters and =@gtype= types are *planned for 0.6.0*.
+GIR imports work since 0.3.0, connecting to signals since 0.5.0 (see [[file:closures.org#signals][signals]]) and =@gtype= types since 0.6.0 (=tallow= only).
 #+end_quote
 
 * GIR imports
@@ -46,20 +46,61 @@ The complete mapping and what is not imported yet are in the [[file:../reference
 :PROPERTIES:
 :CUSTOM_ID: gtype
 :END:
-#+begin_src tallow
+#+begin_src tallow :tangle tallow
+@gtype iface Named {
+	fn name(self) -> own str;
+}
+
+@gtype(derivable)
+struct Animal {
+	@prop legs: i64,
+	@prop label: own str,
+	@signal moved(steps: i64, dir: str);
+}
+
 @gtype(final)
-struct Scanner {
-	@prop   root: own str;
-	@signal found(entry: borrow Entry);
+struct Dog : Animal {
+	@prop good: bool,
+	tricks: own [str],
+}
+
+impl Named for Dog {
+	fn name(self) -> own str {
+		return "dog ${self.label} (${self.legs} legs)";
+	}
+}
+
+fn walk(a: Animal, steps: i64) {
+	a.moved.emit(steps, "north");
+}
+
+fn greet(n: Named) {
+	print(n.name());
+}
+
+fn main() {
+	let d = Dog { good = true, tricks = ["sit"] };
+	d.label = "rex";
+	d.legs = 4;
+	d.moved.connect(\[var total = 0](a, steps, dir) {
+		total += steps;
+		print("moved ${steps} ${dir}, total ${total}");
+	});
+	walk(d, 3);
+	greet(d);
 }
 #+end_src
 
 | Attribute | Generates |
 |-----------+-----------|
-| =@gtype(final)= | =G_DECLARE_FINAL_TYPE=, =G_DEFINE_FINAL_TYPE=, instance struct, =finalize= freeing owned fields |
-| =@gtype(derivable) struct X : Parent= | =G_DECLARE_DERIVABLE_TYPE= and a class struct |
-| =@gtype(boxed)= | a boxed GType with copy/free |
-| =@prop name: T= | =GParamSpec=, =get_property= / =set_property=, =scanner_get_root= / =scanner_set_root=, =notify= on set |
-| =@signal found(args)= | =g_signal_new= in =class_init=, =self.found.emit(e)=, =s.found.connect(f)= |
+| =@gtype= / =@gtype(final)= | a GObject class: =typedef=s, =x_get_type()=, =TLW_TYPE_X=, autoptr (=g_object_unref=), the instance struct, =G_DEFINE_FINAL_TYPE=, =finalize= freeing owned fields, =x_new(fields)= |
+| =@gtype(derivable) struct A= | the same with =G_DEFINE_TYPE= and a class struct with padding; =struct D : A= derives from it |
+| =@gtype(boxed) struct P= | a plain struct registered as a boxed GType: =p_copy= (scalars and =str= fields) and =G_DEFINE_BOXED_TYPE= |
+| =@prop name: T= | a =GParamSpec= (str, i64, int, u64, bool, f64 or a =@gtype= object), =get_property= / =set_property=, =x_get_name= / =x_set_name=; assigning =x.name = v= calls the setter, which notifies |
+| =@signal name(args);= | =g_signal_new= in =class_init=; =x.name.emit(args)= and =x.name.connect(f)= |
+| =@gtype iface I= | a GInterface: =G_DECLARE_INTERFACE=, =struct _IInterface=, dispatchers =i_m(I *self, ...)=; =I= is a type, and =impl I for T= (=T= a =@gtype= struct) adds =G_IMPLEMENT_INTERFACE= to =T= |
 
-=Scanner { root = r }= on a =@gtype= struct is =g_object_new(TYPE_SCANNER, "root", r, NULL)=.
+- A =@gtype= object is a pointer type owned through =g_object_unref=; =x.ref()= takes a new reference and =weak x= captures work.
+- Fields of a parent are read and written through a cast; methods of a parent and of implemented interfaces are found by method syntax and the receiver is upcast. A subclass is accepted where its parent or one of its interfaces is expected.
+- Construction =Dog { good = true, tricks = [..] }= calls =dog_new(good, tricks)=: =g_object_new= then the fields are set directly (no notifications). A parent's fields start zeroed.
+- A parent must be declared before its subclasses (the C structs embed it). Signals with results cannot be emitted from Tallow yet.

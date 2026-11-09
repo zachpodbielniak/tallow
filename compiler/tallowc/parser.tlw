@@ -44,6 +44,10 @@ struct Parser {
 	lambda_count: i64,
 	/* `@specialize` seen, for the next function */
 	attr_specialize: bool,
+	/* `@gtype(kind)` seen, for the next struct or iface; @signals of the
+	 * struct being parsed */
+	attr_gtype: own str,
+	pending_signals: own [IfaceMethod],
 }
 
 /* ---- token helpers ---- */
@@ -352,7 +356,8 @@ fn parse_sub_expr(p: Parser, start: i64, end: i64, l: Loc) -> own Expr {
 	var sub = Parser { d = p.d, kw = p.kw, src = p.src,
 		toks = lex_range(p.d, p.kw, l.src, start, end, l.line, l.col), pos = 0, no_struct = false,
 		err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false, no_pipe = false, lambdas = [],
-		lambda_count = 0, attr_specialize = false };
+		lambda_count = 0, attr_specialize = false, attr_gtype = "",
+		pending_signals = [] };
 	if sub.toks.len() == 1 {
 		p.d.error(l, "E0108", "empty interpolation `\${}`");
 		return mk_expr(EBool { value = false }, loc_copy(l));
@@ -369,6 +374,57 @@ fn parse_sub_expr(p: Parser, start: i64, end: i64, l: Loc) -> own Expr {
 }
 
 /* ---- interfaces ---- */
+
+/* a parameter list with `self` typed as `tname` and the rest copied */
+fn self_params(tname: str, params: [Param], l: Loc) -> own [Param] {
+	var out: [Param] = [];
+	var st = te_new(TENamed, loc_copy(l));
+	st.name = tname.dup();
+	st.q = QBorrow;
+	out.push(Param { name = "self".dup(), texpr = st, loc = loc_copy(l), ty = -1, ownp = false, sym = -1 });
+	for i, prm in params {
+		if i == 0 && prm.name == "self" {
+			continue;
+		}
+		var pt = te_copy(prm.texpr);
+		if pt.kind == TENamed && pt.name == "Self" {
+			pt.name = tname.dup();
+		}
+		out.push(Param { name = prm.name.dup(), texpr = pt, loc = loc_copy(prm.loc), ty = -1, ownp = false, sym = -1 });
+	}
+	return out;
+}
+
+/* the hidden item of a @signal of struct `tname` */
+fn signal_item(tname: str, sg: IfaceMethod, l: Loc) -> own Item {
+	var ret: ?TypeExpr = none;
+	match sg.ret {
+		some r => {
+			ret = some te_copy(r);
+		}
+		none => {}
+	}
+	var it = mk_item(IExternFn { params = self_params(tname, sg.params, l), ret = ret, fallible = false,
+		cname = sg.name.replace("_", "-") }, loc_copy(sg.loc), "${snake_case(tname)}_::${sg.name}");
+	it.is_signal = true;
+	return it;
+}
+
+/* the dispatcher of a GInterface method: an extern-like `iface_m(self, ...)`
+ * whose C body the emitter writes */
+fn dispatch_item(iname: str, im: IfaceMethod) -> own Item {
+	var ret: ?TypeExpr = none;
+	match im.ret {
+		some r => {
+			ret = some te_copy(r);
+		}
+		none => {}
+	}
+	var it = mk_item(IExternFn { params = self_params(iname, im.params, im.loc), ret = ret, fallible = false,
+		cname = "" }, loc_copy(im.loc), "${snake_case(iname)}_${im.name}");
+	it.impl_self = iname.dup();
+	return it;
+}
 
 /* iface Name { fn m(self, ...) -> R; ... } */
 fn parse_iface(p: Parser) -> own Item {
@@ -2182,15 +2238,35 @@ fn parse_fields(p: Parser) -> own [Field] {
 	p.expect(LBrace, "to open the field list");
 	while !p.at(RBrace) && !p.at(TEof) {
 		let t = p.tok();
+		var prop = false;
 		if t.kind == At {
-			p.subset_error(t.loc, "field attributes (@prop, @signal)", "0.6.0");
 			p.advance();
-			if p.at(TIdent) {
+			let an = p.tok();
+			if an.kind == TIdent && an.text == "prop" {
 				p.advance();
+				prop = true;
+			} else if an.kind == TIdent && an.text == "signal" {
+				/* @signal name(params) [-> R]; */
+				p.advance();
+				let sl = p.here();
+				let sn = p.expect_ident("a signal name");
+				let sps = parse_params(p);
+				var sret: ?TypeExpr = none;
+				if p.accept(Arrow) {
+					sret = some parse_type(p);
+				}
+				p.pending_signals.push(IfaceMethod { name = sn, params = sps, ret = sret, loc = sl, ret_ty = -1, ret_own = false });
+				if !p.accept(Semi) {
+					p.accept(Comma);
+				}
+				continue;
+			} else {
+				p.d.error(an.loc, "E0201", "expected `@prop` or `@signal` in a struct, found ${describe(an)}");
+				p.advance();
+				continue;
 			}
-			continue;
 		}
-		let l = loc_copy(t.loc);
+		let l = loc_copy(p.tok().loc);
 		let name = p.expect_ident("a field name");
 		if name.len() == 0 {
 			p.advance();
@@ -2198,7 +2274,7 @@ fn parse_fields(p: Parser) -> own [Field] {
 		}
 		p.expect(Colon, "after the field name");
 		let te = parse_type(p);
-		fields.push(Field { name = name, texpr = te, loc = l, ty = -1, ownp = false });
+		fields.push(Field { name = name, texpr = te, loc = l, ty = -1, ownp = false, is_prop = prop });
 		if !p.accept(Comma) && !p.accept(Semi) {
 			break;
 		}
@@ -2330,7 +2406,8 @@ fn parse_fragment(d: Diag, kw: {str: TokKind}, src: i64, start: i64, end: i64, l
 		lambda_base: i64) -> own Module {
 	var p = Parser { d = d, kw = kw, src = src, toks = lex_range(d, kw, src, start, end, line, col), pos = 0,
 		no_struct = false, err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false, no_pipe = false, lambdas = [],
-		lambda_count = lambda_base, attr_specialize = false };
+		lambda_count = lambda_base, attr_specialize = false, attr_gtype = "",
+		pending_signals = [] };
 	var m = Module { name = none, prefix = none, type_prefix = "", src = src, imports = [], items = [],
 		names = {}, loc = p.here(), is_prelude = false, is_gir = false, c_includes = [], packages = [], lambda_next = 0 };
 	parse_items(p, m);
@@ -2433,14 +2510,52 @@ fn parse_items(p: Parser, m: Module) {
 				p.advance();
 				let l = p.here();
 				let name = p.expect_ident("a struct name");
+				/* struct D : Parent (a @gtype subclass) */
+				var parent = "".dup();
+				if p.accept(Colon) {
+					parent = parser_path(p);
+				}
+				p.pending_signals.clear();
 				let fields = parse_fields(p);
 				p.accept(Semi);
-				m.items.push(mk_item(IStruct { fields = fields }, l, name));
+				var st = mk_item(IStruct { fields = fields }, l, name);
+				st.gtype = p.attr_gtype.dup();
+				st.gtype_parent = parent;
+				while p.pending_signals.len() > 0 {
+					st.signals.insert(0, p.pending_signals.pop());
+				}
+				if st.gtype.len() == 0 && (st.gtype_parent.len() > 0 || st.signals.len() > 0) {
+					p.d.error(st.loc, "E0209", "a parent type and `@signal` need `@gtype(...)` on the struct");
+				}
+				p.attr_gtype = "".dup();
+				/* each @signal is also a hidden item `type_::name` so that
+				 * `x.name.connect(f)` and `.emit(...)` find it */
+				for sg in st.signals {
+					m.items.push(signal_item(name, sg, st.loc));
+				}
+				m.items.push(st);
 			}
 			KwExtern => m.items.push(parse_extern(p)),
 			KwLet => m.items.push(parse_const(p)),
 			KwVar => m.items.push(parse_const(p)),
-			KwIface => m.items.push(parse_iface(p)),
+			KwIface => {
+				var ifc = parse_iface(p);
+				ifc.gtype = p.attr_gtype.dup();
+				p.attr_gtype = "".dup();
+				/* a GInterface: its methods are callable on values of the
+				 * interface type through generated dispatchers `iface_m` */
+				if ifc.gtype.len() > 0 {
+					match ifc.k {
+						IIface { methods } => {
+							for im in methods {
+								m.items.push(dispatch_item(ifc.name, im));
+							}
+						}
+						_ => {}
+					}
+				}
+				m.items.push(ifc);
+			}
 			KwImpl => parse_impl(p, m),
 			At => {
 				p.advance();
@@ -2455,8 +2570,21 @@ fn parse_items(p: Parser, m: Module) {
 						p.expect(RParen, "to close @specialize");
 					}
 					p.attr_specialize = true;
+				} else if an.kind == TIdent && an.text == "gtype" {
+					/* @gtype, @gtype(final|derivable|boxed) */
+					p.advance();
+					var kind = "final".dup();
+					if p.accept(LParen) {
+						let kt = p.tok();
+						kind = p.expect_ident("final, derivable or boxed");
+						if kind != "final" && kind != "derivable" && kind != "boxed" {
+							p.d.error(kt.loc, "E0201", "@gtype takes final, derivable or boxed, not `${kind}`");
+						}
+						p.expect(RParen, "to close @gtype");
+					}
+					p.attr_gtype = kind;
 				} else {
-					p.subset_error(t.loc, "attributes (`@gtype`)", "0.6.0");
+					p.d.error(an.loc, "E0201", "unknown attribute `@${an.text}` (@gtype, @specialize, and @prop / @signal inside a struct)");
 					p.advance();
 				}
 			}
@@ -2514,7 +2642,8 @@ fn parse_module(d: Diag, kw: {str: TokKind}, src: i64) -> own Module {
 	let n = d.sources[src].bytes.len();
 	var p = Parser { d = d, kw = kw, src = src, toks = lex_range(d, kw, src, 0, n, 1, 1), pos = 0,
 		no_struct = false, err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false, no_pipe = false, lambdas = [],
-		lambda_count = 0, attr_specialize = false };
+		lambda_count = 0, attr_specialize = false, attr_gtype = "",
+		pending_signals = [] };
 	var m = Module { name = none, prefix = none, type_prefix = "", src = src, imports = [], items = [],
 		names = {}, loc = p.here(), is_prelude = false, is_gir = false, c_includes = [], packages = [], lambda_next = 0 };
 	if p.at(KwModule) {

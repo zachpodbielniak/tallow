@@ -30,7 +30,7 @@ type Builtin =
 	| BArrayClear | BArraySort | BArrayJoin | BArrayIsEmpty
 	| BMapLen | BMapHas | BMapRemove | BMapKeys
 	| BOptUnwrap | BOptIsSome | BOptIsNone | BDup | BRef
-	| BCallClosure | BFnValue | BSignalConnect | BWeakUpgrade | BAppRun | BDictCall;
+	| BCallClosure | BFnValue | BSignalConnect | BWeakUpgrade | BAppRun | BDictCall | BSignalEmit;
 
 /* ---- syntactic types ---- */
 
@@ -233,6 +233,8 @@ struct Field {
 	loc: own Loc,
 	ty: i64,
 	ownp: bool,
+	/* `@prop`: a GObject property of a @gtype struct */
+	is_prop: bool,
 }
 
 struct Variant {
@@ -320,6 +322,11 @@ struct Item {
 	dict_tys: own [i64],
 	/* an impl method: the type `Self` stands for */
 	impl_self: own str,
+	/* @gtype(final|derivable|boxed) struct, its parent, its @signals; an
+	 * iface marked @gtype is a GInterface */
+	gtype: own str,
+	gtype_parent: own str,
+	signals: own [IfaceMethod],
 }
 
 fn mk_item(k: own ItemK, l: own Loc, name: str) -> own Item {
@@ -328,7 +335,8 @@ fn mk_item(k: own ItemK, l: own Loc, name: str) -> own Item {
 		iface_ids = [], is_flags = false, gir_ctor = false, is_lambda = false, lambda_checked = false, cap_names = [],
 		cap_tys = [], cap_own = [], src_off = -1, src_line = 1, src_col = 1, src_end = -1, tparams = [], is_generic = false,
 		is_instance = false, inst_tys = [], fn_checked = false, is_pure = false, is_signal = false,
-		cap_weak = [], cons_iface = [], cons_tvar = [], specialize = false, is_dict = false, dict_tys = [], impl_self = "" };
+		cap_weak = [], cons_iface = [], cons_tvar = [], specialize = false, is_dict = false, dict_tys = [], impl_self = "",
+		gtype = "", gtype_parent = "", signals = [] };
 }
 
 struct Import {

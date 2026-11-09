@@ -36,14 +36,16 @@ constraints = IDENT IDENT | '(' IDENT IDENT ( ',' IDENT IDENT )* ')' ;      (* `
 tparams     = '<' IDENT ( ':' IDENT )? ( ',' IDENT ( ':' IDENT )? )* '>' ;   (* after `fn name`, 0.5/0.6 *)
 iface       = 'iface' IDENT '{' ( 'fn' IDENT '(' params ')' ( '->' type )? ';' )* '}' ;   [0.6]
 impl        = 'impl' path 'for' path '{' fn* '}' ;                                     [0.6]
-attribute   = '@' 'specialize' ( '(' path ( ',' path )* ')' )? ;                       [0.6]
+attribute   = '@' 'specialize' ( '(' path ( ',' path )* ')' )?
+            | '@' 'gtype' ( '(' ( 'final' | 'derivable' | 'boxed' ) ')' )? ;         [0.6]
 definition  = clause+ ;                     (* adjacent clauses of one name *)
 clause      = IDENT '(' ( pattern ( ',' pattern )* )? ')' ( block | ( guards | '=' expr ) ( 'where' binds )* ';'? ) ;
 guards      = ( '|' ( 'otherwise' | expr ) '=' expr )+ ;   (* a top-level `|` ends a guard expression *)
 binds       = IDENT '=' expr ( ',' IDENT '=' expr )* ;
 (* tallow0 accepts only one clause whose patterns are plain names, without guards or where *)
-struct      = 'struct' IDENT '{' ( field ( ',' | ';' ) )* '}' ;
-field       = attribute? IDENT ':' type ;
+struct      = 'struct' IDENT ( ':' path )? '{' ( ( field | signal ) ( ',' | ';' ) )* '}' ;   (* parent: 0.6 *)
+field       = '@prop'? IDENT ':' type ;
+signal      = '@signal' IDENT '(' params? ')' ( '->' type )? ;                           [0.6]
 sum         = 'type' IDENT '=' '|'? variant ( '|' variant )* ';'? ;
 variant     = IDENT ( '{' ( field ( ',' | ';' ) )* '}' )? ;
 extern      = 'extern' 'fn' IDENT '(' params? ')' ret? ( '=' STRING )? ';'

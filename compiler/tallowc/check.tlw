@@ -105,7 +105,9 @@ fn declare_items(c: Compiler, m: i64) {
 				it.c_name = take_global(c, prefixed(c, m, upper_ascii(it.name)));
 			}
 			IIface { .. } => {
-				it.c_name = "${md.type_prefix}${it.name}";
+				if it.gtype.len() == 0 {
+					it.c_name = "${md.type_prefix}${it.name}";
+				}
 			}
 			_ => {}
 		}
@@ -118,13 +120,35 @@ fn declare_item_types(c: Compiler, m: i64, i: i64, it: Item, tp: str) {
 	let gir = c.modules[m].is_gir;
 	{
 		match it.k {
-			IStruct { .. } => {
+			IStruct { fields } => {
 				it.ty = mk_type(c, KStruct);
 				c.types[it.ty].item = id;
 				it.c_name = take_global(c, "${tp}${it.name}");
 				it.c_snake = prefixed(c, m, snake_case(it.name));
+				it.c_upper = upper_ascii(it.c_snake);
 				reserve_helper(c, it.c_snake, "_new");
 				reserve_helper(c, it.c_snake, "_free");
+				if it.gtype.len() > 0 {
+					reserve_helper(c, it.c_snake, "_get_type");
+					reserve_helper(c, it.c_snake, "_copy");
+					for f in fields {
+						if f.is_prop {
+							reserve_helper(c, it.c_snake, "_get_${f.name}");
+							reserve_helper(c, it.c_snake, "_set_${f.name}");
+						}
+					}
+				}
+			}
+			IIface { .. } => {
+				if it.gtype.len() > 0 {
+					/* a GInterface is a type: values are objects implementing it */
+					it.ty = mk_type(c, KExtern);
+					c.types[it.ty].item = id;
+					it.c_name = take_global(c, "${tp}${it.name}");
+					it.c_snake = prefixed(c, m, snake_case(it.name));
+					it.c_upper = upper_ascii(it.c_snake);
+					reserve_helper(c, it.c_snake, "_get_type");
+				}
 			}
 			ISum { is_enum, variants } => {
 				if is_enum {
@@ -156,7 +180,10 @@ fn declare_item_types(c: Compiler, m: i64, i: i64, it: Item, tp: str) {
 			}
 			IExternFn { cname, .. } => {
 				it.c_name = cname.dup();
-				if !gir {
+				if it.impl_self.len() > 0 && cname.len() == 0 {
+					/* a GInterface method dispatcher, written by the emitter */
+					it.c_name = take_global(c, prefixed(c, m, it.name));
+				} else if !gir && !it.is_signal {
 					c.c_globals[cname] = true;
 				}
 			}
@@ -331,6 +358,7 @@ fn declare_signatures(c: Compiler, m: i64) {
 					if is_tuple(c, f.ty) {
 						c.d.error(f.loc, "E0209", "a tuple as a field is not implemented in this tallow yet; use a struct");
 					}
+					check_gtype_field(c, it, f);
 					if c.types[f.ty].kind == KUnit {
 						c.d.error(f.loc, "E0401", "a field cannot have type `()`");
 					}
@@ -447,7 +475,10 @@ fn assignable(c: Compiler, from: i64, to: i64) -> bool {
 fn is_upcast(c: Compiler, from: i64, to: i64) -> bool {
 	let f = c.types[from];
 	let t = c.types[to];
-	if f.kind != KExtern || t.kind != KExtern || (f.nullable && !t.nullable) {
+	if (f.kind != KExtern && f.kind != KStruct) || (t.kind != KExtern && t.kind != KStruct) || (f.nullable && !t.nullable) {
+		return false;
+	}
+	if f.kind == KStruct && !item_is_gobject_type(item_of(c, f.item)) {
 		return false;
 	}
 	return item_derives(c, f.item, t.item, 0);
@@ -884,7 +915,7 @@ fn find_method(c: Compiler, t: i64, m: str) -> i64 {
 	if id >= 0 && !item_is_fn(item_of(c, id)) {
 		return -1;
 	}
-	if id < 0 && c.types[t].kind == KExtern {
+	if id < 0 && (c.types[t].kind == KExtern || (c.types[t].kind == KStruct && item_is_gobject_type(item_of(c, c.types[t].item)))) {
 		id = inherited_method(c, c.types[t].item, m, 0);
 	}
 	return id;
@@ -1010,6 +1041,9 @@ fn expect_args(c: Compiler, e: Expr, args: [Expr], n: i64, name: str) {
 /* builtin methods on arrays, maps, optionals and `.dup()` */
 /* an extern type released with g_object_unref (a GObject class or interface) */
 fn is_gobject_item(it: Item) -> bool {
+	if item_is_gobject_type(it) {
+		return true;
+	}
 	match it.k {
 		IExternType { free_fn, .. } => return (free_fn ?? "") == "g_object_unref",
 		_ => return false,
@@ -1026,7 +1060,7 @@ fn check_builtin_method(c: Compiler, e: Expr, args: [Expr], recv: Expr, m: str) 
 		return true;
 	}
 	/* `obj.ref()`: a new owning reference to a GObject (g_object_ref) */
-	if m == "ref" && x.kind == KExtern && !x.nullable && is_gobject_item(item_of(c, x.item)) {
+	if m == "ref" && (x.kind == KExtern || x.kind == KStruct) && !x.nullable && is_gobject_item(item_of(c, x.item)) {
 		expect_args(c, e, args, 0, "ref");
 		e.builtin = BRef;
 		set(c, e, t, MOwned);
@@ -1260,6 +1294,17 @@ fn check_call(c: Compiler, e: Expr, callee: Expr, args: [Expr]) {
 				match obj.k {
 					EField { obj = recv, name = sname } => {
 						if signal_receiver_ok(c, recv) && try_signal_connect(c, e, recv, sname, args) {
+							return;
+						}
+					}
+					_ => {}
+				}
+			}
+			/* obj.signal.emit(args) on a @gtype struct */
+			if name == "emit" {
+				match obj.k {
+					EField { obj = recv, name = sname } => {
+						if signal_receiver_ok(c, recv) && try_signal_emit(c, e, recv, sname, args) {
 							return;
 						}
 					}
@@ -1923,6 +1968,15 @@ fn check_impls(c: Compiler, m: i64) {
 					continue;
 				}
 				c.impls[key] = m * ITEM_SHIFT + i;
+				if item_of(c, iid).gtype.len() > 0 {
+					/* a GInterface: only GObject types implement it */
+					let ti = item_of(c, tid);
+					if !(ti.k is IStruct) || !item_is_gobject_type(ti) {
+						c.d.error(it.loc, "E0310", "`${iface_name}` is a @gtype interface; only @gtype structs implement it");
+					} else {
+						ti.iface_ids.push(iid);
+					}
+				}
 				it.ty = item_of(c, tid).ty;
 				let target_ty = item_of(c, tid).ty;
 				match item_of(c, iid).k {
@@ -2153,7 +2207,8 @@ fn signal_receiver_ok(c: Compiler, recv: Expr) -> bool {
 
 /* the signal item `member` of an extern GObject type (or its ancestors) */
 fn find_signal(c: Compiler, t: i64, member: str) -> i64 {
-	if c.types[t].kind != KExtern || c.types[t].nullable {
+	let tk = c.types[t].kind;
+	if c.types[t].nullable || (tk != KExtern && !(tk == KStruct && item_is_gobject_type(item_of(c, c.types[t].item)))) {
 		return -1;
 	}
 	let item = c.types[t].item;
@@ -2164,6 +2219,80 @@ fn find_signal(c: Compiler, t: i64, member: str) -> i64 {
 		none => {}
 	}
 	return inherited_method(c, item, "::${member}", 0);
+}
+
+/* @prop needs a GObject struct and a property type; boxed fields copy */
+fn check_gtype_field(c: Compiler, it: Item, f: Field) {
+	if f.is_prop {
+		if it.gtype != "final" && it.gtype != "derivable" {
+			c.d.error(f.loc, "E0209", "`@prop ${f.name}` needs `@gtype(final)` or `@gtype(derivable)` on `${it.name}`");
+		} else if gvalue_kind(c, f.ty).len() == 0 && !is_error(c, f.ty) {
+			c.d.error(f.loc, "E0209", "a property of type `${tname(c, f.ty)}` is not implemented in this tallow yet (str, i64, int, u64, bool, f64 or a @gtype object)");
+		}
+	}
+	if it.gtype == "boxed" && !is_error(c, f.ty) && !is_scalar(c, f.ty) && c.types[f.ty].kind != KStr {
+		c.d.error(f.loc, "E0209", "a @gtype(boxed) struct copies its fields; `${tname(c, f.ty)}` cannot be copied yet (scalars and str only)");
+	}
+}
+
+/* @gtype parents: `struct D : B` needs B to be @gtype(derivable) */
+fn resolve_gtypes(c: Compiler, m: i64) {
+	c.cur_mod = m;
+	for it in c.modules[m].items {
+		if !(it.k is IStruct) {
+			continue;
+		}
+		if it.gtype == "boxed" && it.gtype_parent.len() > 0 {
+			c.d.error(it.loc, "E0209", "a @gtype(boxed) struct has no parent type");
+		}
+		if it.gtype_parent.len() == 0 {
+			continue;
+		}
+		let pid = lookup_path(c, it.gtype_parent, none);
+		if pid < 0 || !(item_of(c, pid).k is IStruct) || item_of(c, pid).gtype != "derivable" {
+			c.d.error(it.loc, "E0302", "the parent `${it.gtype_parent}` of `${it.name}` must be a @gtype(derivable) struct");
+			continue;
+		}
+		if pid / ITEM_SHIFT == m && pid > m * ITEM_SHIFT + 0 && pid % ITEM_SHIFT > (lookup_path(c, it.name, none) % ITEM_SHIFT) {
+			/* the C structs embed the parent by value: it must come first */
+			c.d.error(it.loc, "E0302", "declare the parent `${it.gtype_parent}` before `${it.name}`");
+		}
+		it.parent_id = pid;
+	}
+}
+
+/*
+ * try_signal_emit: `x.sig.emit(args)` for a @signal of a @gtype struct:
+ * g_signal_emit with the signal's id; the arguments follow its parameters.
+ */
+fn try_signal_emit(c: Compiler, e: Expr, recv: Expr, member: str, args: [Expr]) -> bool {
+	check_expr(c, recv, -1, true);
+	if is_error(c, recv.ty) || c.types[recv.ty].kind != KStruct {
+		return false;
+	}
+	let sid = find_signal(c, recv.ty, member);
+	if sid < 0 {
+		return false;
+	}
+	let sit = item_of(c, sid);
+	let ps = item_params(c, sit);
+	if args.len() + 1 != ps.len() {
+		c.d.error(e.loc, "E0402", "`${member}` takes ${ps.len() - 1} arguments, ${args.len()} given");
+	}
+	for k, a in args {
+		if k + 1 < ps.len() {
+			coerce(c, a, ps[k + 1].ty, false, "argument `${ps[k + 1].name}` of `${member}`");
+		} else {
+			check_expr(c, a, -1, true);
+		}
+	}
+	if in_pure(c) {
+		pure_error(c, e.loc, "emit a signal");
+	}
+	e.builtin = BSignalEmit;
+	e.item = sid;
+	set(c, e, sit.ret_ty, MValue);
+	return true;
 }
 
 /* does an extern type derive from GApplication? */
@@ -2312,7 +2441,7 @@ fn check_capture(c: Compiler, cap: Cap) {
 	}
 	if cap.kind == CapWeak {
 		/* a GWeakRef: does not keep the object alive */
-		if k != KExtern || !is_gobject_item(item_of(c, c.types[t].item)) || c.types[t].nullable {
+		if (k != KExtern && k != KStruct) || !is_gobject_item(item_of(c, c.types[t].item)) || c.types[t].nullable {
 			c.d.error(cap.loc, "E0607", "`weak ${cap.name}` needs a GObject; this is a `${tname(c, t)}`");
 			cap.ty = TY_ERROR;
 		}
@@ -2682,11 +2811,19 @@ fn check_field(c: Compiler, e: Expr, obj: Expr, name: str, expect: i64) {
 		return;
 	}
 	if k == KStruct {
-		let fields = item_fields(c, item_of(c, c.types[t].item));
-		let fi = find_field(fields, name);
-		if fi >= 0 {
-			set(c, e, fields[fi].ty, MBorrowed);
-			return;
+		/* own fields, then a @gtype parent's (the C casts to the parent) */
+		var owner = c.types[t].item;
+		var depth = 0;
+		while owner >= 0 && depth < 64 {
+			let fields = item_fields(c, item_of(c, owner));
+			let fi = find_field(fields, name);
+			if fi >= 0 {
+				e.vitem = owner;
+				set(c, e, fields[fi].ty, MBorrowed);
+				return;
+			}
+			owner = item_of(c, owner).parent_id;
+			depth += 1;
 		}
 	}
 	if k == KSum {
@@ -4581,6 +4718,9 @@ fn compiler_check(c: Compiler) -> bool {
 		declare_items(c, m);
 	}
 	resolve_gir_hierarchy(c);
+	for m in 0..c.modules.len() {
+		resolve_gtypes(c, m);
+	}
 	for m in 0..c.modules.len() {
 		declare_ifaces(c, m);
 	}

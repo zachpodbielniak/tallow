@@ -1,0 +1,20 @@
+/* @needs tallow: a @gtype(final) struct with a property and a signal becomes a GObject class */
+@gtype(final)
+struct Counter {
+	@prop count: i64,
+	@signal changed(value: i64);
+}
+
+fn bump(c: Counter) {
+	c.count = c.count + 1;
+	c.changed.emit(c.count);
+}
+
+fn main() {
+	let c = Counter { count = 0 };
+	c.changed.connect(\(self_, v) {
+		print("now ${v}");
+	});
+	bump(c);
+	bump(c);
+}

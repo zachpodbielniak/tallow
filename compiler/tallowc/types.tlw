@@ -428,6 +428,7 @@ fn item_is_iface(it: Item) -> bool {
 
 fn item_is_type(it: Item) -> bool {
 	return match it.k {
+		IIface { .. } => it.gtype.len() > 0,
 		IStruct { .. } => true,
 		ISum { .. } => true,
 		IExternType { .. } => true,
@@ -442,8 +443,14 @@ fn item_is_const(it: Item) -> bool {
 fn item_free_fn(it: Item) -> str {
 	return match it.k {
 		IExternType { free_fn, .. } => free_fn ?? "",
+		IIface { .. } => match it.gtype.len() > 0 { true => "g_object_unref", false => "" },
 		_ => "",
 	};
+}
+
+/* a @gtype(final|derivable) struct or @gtype iface: a GObject type */
+fn item_is_gobject_type(it: Item) -> bool {
+	return (it.k is IStruct && (it.gtype == "final" || it.gtype == "derivable")) || (it.k is IIface && it.gtype.len() > 0);
 }
 
 fn variant_of(c: Compiler, item: i64, idx: i64) -> Variant {
@@ -744,4 +751,34 @@ fn compiler_load(c: Compiler, path: str, use_prelude: bool) -> bool {
 		}
 	}
 	return c.d.errors == 0;
+}
+
+/* the GParamSpec / GValue / GType family of a type ("" when none) */
+fn gvalue_kind(c: Compiler, t: i64) -> own str {
+	if is_error(c, t) || c.types[t].nullable {
+		return "".dup();
+	}
+	let k = c.types[t].kind;
+	if k == KStr {
+		return "string".dup();
+	}
+	if k == KI64 {
+		return "int64".dup();
+	}
+	if k == KInt || k == KI32 {
+		return "int".dup();
+	}
+	if k == KU64 {
+		return "uint64".dup();
+	}
+	if k == KBool {
+		return "boolean".dup();
+	}
+	if k == KF64 {
+		return "double".dup();
+	}
+	if k == KStruct && item_is_gobject_type(item_of(c, c.types[t].item)) {
+		return "object".dup();
+	}
+	return "".dup();
 }
