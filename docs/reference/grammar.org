@@ -103,7 +103,7 @@ primary     = INT | FLOAT | STRING | CHAR | 'true' | 'false' | 'none' | 'some' p
             | HEREDOC | 'glob' STRING                                                   [0.8]
             ;
 inits       = IDENT ( '=' expr )? ( ',' IDENT ( '=' expr )? )* ','? ;
-arm         = pattern ( 'if' expr )? '=>' ( expr ','? | block ','? ) ;
+arm         = pattern ( 'if' expr )? '=>' ( expr | block | 'break' | 'continue' | 'return' expr? ) ','? ;
 #+end_example
 
 * Patterns

@@ -468,7 +468,10 @@ parse_path(
 	if (first == NULL)
 		return NULL;
 	s = g_string_new(first);
-	while (at(p, TLW0_TOK_DOT) && tok_at(p, 1)->kind == TLW0_TOK_IDENT) {
+	/* after a dot any word is a path component, keywords included (`a.module`) */
+	while (at(p, TLW0_TOK_DOT) && tok_at(p, 1)->text != NULL &&
+	       (tok_at(p, 1)->kind == TLW0_TOK_IDENT ||
+	        (tok_at(p, 1)->kind >= TLW0_TOK_KW_MODULE && tok_at(p, 1)->kind <= TLW0_TOK_KW_WEAK))) {
 		advance(p);
 		g_string_append_c(s, '.');
 		g_string_append(s, advance(p)->text);
@@ -653,7 +656,32 @@ parse_match(
 			arm->guard = parse_expr(p);
 		}
 		expect(p, TLW0_TOK_FATARROW, "after the pattern");
-		if (at(p, TLW0_TOK_LBRACE)) {
+		if (at(p, TLW0_TOK_KW_BREAK) || at(p, TLW0_TOK_KW_CONTINUE) || at(p, TLW0_TOK_KW_RETURN)) {
+			/* `pat => break,` / `=> continue,` / `=> return e,`: a one-statement block */
+			Tlw0Expr *blk;
+			Tlw0Token *kt;
+			Tlw0Stmt *js;
+
+			kt = advance(p);
+			js = tlw0_stmt_new(p->arena, kt->kind == TLW0_TOK_KW_BREAK ? TLW0_S_BREAK :
+				kt->kind == TLW0_TOK_KW_CONTINUE ? TLW0_S_CONTINUE : TLW0_S_RETURN, &kt->loc);
+			if (kt->kind == TLW0_TOK_KW_RETURN && !at(p, TLW0_TOK_COMMA) && !at(p, TLW0_TOK_RBRACE)) {
+				saved = p->no_struct;
+				p->no_struct = FALSE;
+				js->expr = parse_expr(p);
+				p->no_struct = saved;
+			}
+			blk = tlw0_expr_new(p->arena, TLW0_E_BLOCK, &kt->loc);
+			blk->block = TLW0_NEW(p->arena, Tlw0Block);
+			blk->block->loc = kt->loc;
+			blk->block->end_loc = kt->loc;
+			blk->block->stmts = tlw0_arena_ptr_array(p->arena);
+			g_ptr_array_add(blk->block->stmts, js);
+			arm->body = blk;
+			if (!accept(p, TLW0_TOK_COMMA) && !at(p, TLW0_TOK_RBRACE))
+				tlw0_diag_error(p->diag, &tok(p)->loc, "E0201",
+					"expected `,` or `}` after a match arm, found %s", describe(tok(p)));
+		} else if (at(p, TLW0_TOK_LBRACE)) {
 			Tlw0Expr *blk;
 			Tlw0Token *bt;
 
@@ -1921,7 +1949,9 @@ tlw0_parse_module(
 			if (accept(&p, TLW0_TOK_KW_AS))
 				imp->alias = expect_ident(&p, "an import alias");
 			expect(&p, TLW0_TOK_SEMI, "after the import");
-			g_ptr_array_add(m->imports, imp);
+			/* a malformed path was already reported; do not try to load it */
+			if (imp->path != NULL)
+				g_ptr_array_add(m->imports, imp);
 			break;
 		}
 		case TLW0_TOK_KW_FN:

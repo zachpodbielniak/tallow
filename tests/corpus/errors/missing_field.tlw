@@ -1,0 +1,11 @@
+/* every non-optional field must be given */
+struct P {
+	x: i64,
+	y: i64,
+	note: ?str,
+}
+
+fn main() {
+	let p = P { x = 1 };
+	print("${p.x}");
+}

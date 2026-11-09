@@ -1,0 +1,42 @@
+/* arrays of scalars and pointers, maps with i64 keys and struct values, ops */
+struct Item {
+	name: own str,
+	qty: i64,
+}
+
+fn main() {
+	var nums: [i64] = [];
+	for i in 0..5 {
+		nums.push(i * i);
+	}
+	nums[0] = 100;
+	nums.remove(1);
+	let popped = nums.pop();
+	print("${nums.len()} ${nums[0]} ${nums.last()} ${popped}");
+
+	var inv: {i64: Item} = {};
+	inv[7] = Item { name = "bolt", qty = 3 };
+	inv[2] = Item { name = "nut", qty = 10 };
+	inv[7] = Item { name = "bolt", qty = 4 };
+	for id in inv.keys() {
+		match inv[id] {
+			some it => print("${id}: ${it.name} x${it.qty}"),
+			none => print("missing"),
+		}
+	}
+	print("${inv.has(2)} ${inv.has(3)} ${inv.len()}");
+	inv.remove(2);
+	print("${inv.len()}");
+
+	var names: [str] = ["c", "a", "b"];
+	names.insert(1, "z");
+	names.sort();
+	print(names.join(","));
+	print("${names.is_empty()}");
+	names.clear();
+	print("${names.is_empty()}");
+
+	var flags: {str: bool} = {"x": true};
+	flags["y"] = false;
+	print("${flags["x"] ?? false} ${flags["y"] ?? true} ${flags["q"] ?? true}");
+}

@@ -1,0 +1,9 @@
+/* returning a borrow of a local that is freed on return */
+fn label(n: i64) -> str {
+	let s = "n${n}";
+	return s;
+}
+
+fn main() {
+	print(label(1));
+}

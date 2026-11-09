@@ -33,7 +33,7 @@ type Color = Red | Green | Blue;
 :PROPERTIES:
 :CUSTOM_ID: match
 :END:
-=match= is an expression. Arms are =pattern => expr= or =pattern => { statements; value }= (a block's last expression without =;= is its value; a block that returns or fails needs no value).
+=match= is an expression. Arms are =pattern => expr=, =pattern => { statements; value }= (a block's last expression without =;= is its value; a block that returns or fails needs no value), or a jump: =pattern => break=, =continue=, =return e=.
 
 #+begin_src tallow :tangle check
 type Entry =

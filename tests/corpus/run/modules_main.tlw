@@ -1,0 +1,8 @@
+/* modules: unqualified and aliased imports, module prefixes, constants across modules */
+import lib.shapes;
+import lib.text as T;
+
+fn main() {
+	let s = make_square(3);
+	print("${area(s)} ${T.shout("hi")} ${T.GREETING} ${UNIT}");
+}

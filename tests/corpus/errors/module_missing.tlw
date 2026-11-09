@@ -1,0 +1,5 @@
+/* imports must resolve on the search path */
+import no.such.module;
+
+fn main() {
+}

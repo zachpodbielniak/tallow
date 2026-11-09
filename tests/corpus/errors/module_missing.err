@@ -1,0 +1,4 @@
+module_missing.tlw:2:8: error[E0303]: module `no.such.module` not found on the search path
+     2 | import no.such.module;
+       |        ^
+tallow: 1 error
