@@ -1,0 +1,16 @@
+lambda_errors.tlw:8:25: error[E0609]: `base` belongs to the function around this lambda; a lambda sees only its parameters and captures: write `\[base](...)`
+     8 | 	print("${run(\x -> x + base)}");
+       | 	                       ^
+lambda_errors.tlw:9:11: error[E0406]: cannot infer the type of lambda parameter `y`; annotate it (`\(y: T) -> ...`) or pass the lambda where a `fn(...)` is expected
+     9 | 	let g = \y -> y;
+       | 	         ^
+lambda_errors.tlw:11:12: error[E0601]: a lambda cannot copy a `[str]`; capture `move names` or pass a fresh value
+    11 | 	let h = \[names]() -> names.len();
+       | 	          ^
+lambda_errors.tlw:13:11: error[E0604]: `names` was moved at line 12; it is empty here. Move a copy (`names.dup()`) there, or assign `names` again first
+    13 | 	print("${names.len()} ${run(k)}");
+       | 	         ^
+lambda_errors.tlw:14:11: error[E0402]: `run` takes 1 argument, 2 given
+    14 | 	print("${run(\x -> x, 2)}");
+       | 	         ^
+tallow: 5 errors

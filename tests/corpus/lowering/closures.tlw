@@ -1,0 +1,21 @@
+/* @needs tallow: a lambda is a static function plus an env struct; calls cast the GCallback back */
+fn apply(f: fn(i64) -> i64, x: i64) -> i64 {
+	return f(x);
+}
+
+fn add(a: i64, b: i64) -> i64 {
+	return a + b;
+}
+
+fn main() {
+	let tag = "v".dup();
+	let show = \[tag, var calls = 0](x: i64) {
+		calls += 1;
+		return "${tag}${x}#${calls}";
+	};
+	print(show(apply(\x -> x * 2, 4)));
+	print("${apply(add(1, _), 2)}");
+	let xs: [str] = ["a"];
+	let size = \[move xs]() -> xs.len();
+	print("${size()}");
+}

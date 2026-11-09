@@ -1,0 +1,4 @@
+capture_move_out.tlw:8:25: error[E0605]: a lambda may run again, so it cannot give away its capture `s`; move a copy (`.dup()`)
+     8 | 	let f = \[s]() -> keep(s);
+       | 	                       ^
+tallow: 1 error

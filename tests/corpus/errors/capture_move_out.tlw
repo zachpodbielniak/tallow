@@ -1,0 +1,10 @@
+/* @needs tallow: a closure may run again, so it cannot move a capture out */
+fn keep(s: own str) -> i64 {
+	return s.len();
+}
+
+fn main() {
+	let s = "x".dup();
+	let f = \[s]() -> keep(s);
+	print("${f()}");
+}

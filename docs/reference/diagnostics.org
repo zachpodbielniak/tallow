@@ -189,13 +189,16 @@ A borrowing binding or field would point at a temporary that is freed at the end
 (0.4.0, tallow) An owning local is read after it was moved — by =move x=, or implicitly by handing it to an owning slot (an =own= parameter, =xs.push(x)=, a field, an owning =let=, a match arm's value) — on some path to this use. Also reported at the move when a local from outside a loop is moved inside it and the next iteration would see it empty. Fix: move a copy (=x.dup()=, =obj.ref()=), assign the variable again before the use, or =break= / =return= after the move. Also reported when one call, constructor or literal both moves a local and reads it in another operand (=Pair { a = s.dup(), b = s }=): C evaluates operands in no fixed order, so the read could see the moved-out =NULL=; copy what you need into a local first.
 
 ** E0605 move out of a borrow
-(0.4.0, tallow) =move= of something that is not an owning local: a borrowed parameter or binding, a field (bind it first), or a scalar (scalars are copied, there is nothing to move).
+(0.4.0, tallow) =move= of something that is not an owning local: a borrowed parameter or binding, a field (bind it first), or a scalar (scalars are copied, there is nothing to move). Also: a lambda giving away one of its captures (=\\[s]() -> keep(s)= where =keep= takes =own=); the closure may run again, so move a copy.
 
 ** E0606 escaping closure captures a mutable outer variable
 (0.5.0) An outer `var` captured by reference in a lambda the callee may keep (GIR `scope async`/`notified`). Capture `var x = init` in the bracket list instead.
 
 ** E0607 weak capture of a non-GObject value
 (0.5.0) `weak` needs a GObject.
+
+** E0609 lambda uses a local it did not capture
+(0.5.0, tallow) A lambda sees only its parameters, its captures and module-level names. List the local in the capture brackets: =\\[base](x) -> x + base= (a copy), =\\[move xs]= (ownership), =\\[var n = 0]= (state).
 
 ** E0608 impure call in a pure function
 (0.5.0) A `pure fn` calls something that is not pure or touches mutable state.

@@ -29,12 +29,13 @@ type Builtin =
 	| BArrayLen | BArrayPush | BArrayPop | BArrayLast | BArrayInsert | BArrayRemove
 	| BArrayClear | BArraySort | BArrayJoin | BArrayIsEmpty
 	| BMapLen | BMapHas | BMapRemove | BMapKeys
-	| BOptUnwrap | BOptIsSome | BOptIsNone | BDup | BRef;
+	| BOptUnwrap | BOptIsSome | BOptIsNone | BDup | BRef
+	| BCallClosure | BFnValue;
 
 /* ---- syntactic types ---- */
 
 type OwnQ = QDefault | QOwn | QBorrow;
-type TEKind = TENamed | TEArray | TEMap | TEUnit | TETuple;
+type TEKind = TENamed | TEArray | TEMap | TEUnit | TETuple | TEFn;
 
 struct TypeExpr {
 	kind: TEKind,
@@ -70,6 +71,23 @@ struct Arm {
 	loc: own Loc,
 }
 
+/*
+ * a lambda capture: `x` / `x = e` (a copy of the value), `move x`,
+ * `var x = e` (closure-owned mutable state), `weak x` (a GWeakRef)
+ */
+type CapKind = CapCopy | CapMove | CapVar | CapWeak;
+
+struct Cap {
+	name: own str,
+	kind: CapKind,
+	value: own Expr,
+	loc: own Loc,
+	/* checker: the symbol inside the lambda, its type and ownership */
+	sym: i64,
+	ty: i64,
+	ownp: bool,
+}
+
 type ExprK =
 	| EInt { ival: i64, uval: u64, uns: bool }
 	| EFloat { value: f64 }
@@ -97,7 +115,9 @@ type ExprK =
 	| EBlock { block: own Block, value: ?Expr }
 	| EEnumShort { name: own str }
 	| EMove { operand: own Expr }
-	| ETuple { elems: own [Expr] };
+	| ETuple { elems: own [Expr] }
+	| ELambda { name: own str, caps: own [Cap], holes: own [i64] }
+	| EHole;
 
 struct Expr {
 	k: own ExprK,
@@ -251,12 +271,20 @@ struct Item {
 	is_flags: bool,
 	/* a GIR constructor retyped to return its own class (C result is cast) */
 	gir_ctor: bool,
+	/* a lambda's hidden function: checked where the lambda is, once */
+	is_lambda: bool,
+	lambda_checked: bool,
+	/* the env struct fields of a lambda: name, type id, owned */
+	cap_names: own [str],
+	cap_tys: own [i64],
+	cap_own: own [bool],
 }
 
 fn mk_item(k: own ItemK, l: own Loc, name: str) -> own Item {
 	return Item { k = k, loc = l, name = name.dup(), mod_id = -1, c_name = "", c_snake = "", c_upper = "",
 		ty = -1, ret_ty = -1, ret_own = false, is_main = false, gir_parent = "", gir_ifaces = [], parent_id = -1,
-		iface_ids = [], is_flags = false, gir_ctor = false };
+		iface_ids = [], is_flags = false, gir_ctor = false, is_lambda = false, lambda_checked = false, cap_names = [],
+		cap_tys = [], cap_own = [] };
 }
 
 struct Import {

@@ -1,0 +1,15 @@
+/* @needs tallow: lambdas see only their captures, need inferable parameter types and copyable captures */
+fn run(f: fn(i64) -> i64) -> i64 {
+	return f(1);
+}
+
+fn main() {
+	let base = 10;
+	print("${run(\x -> x + base)}");
+	let g = \y -> y;
+	var names: [str] = [];
+	let h = \[names]() -> names.len();
+	let k = \[move names](n: i64) -> n;
+	print("${names.len()} ${run(k)}");
+	print("${run(\x -> x, 2)}");
+}

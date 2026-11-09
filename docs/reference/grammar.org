@@ -106,9 +106,14 @@ primary     = INT | FLOAT | STRING | CHAR | 'true' | 'false' | 'none'
             | 'match' expr '{' arm* '}'
             | 'inline' IDENT '(' ( IDENT ( ',' IDENT )* )? ')' ( '->' type )? RAW_BLOCK
             | 'move' postfix                                                             [0.4]
-            | '\' lambda | '$(' command ')' | 'await' expr                               [0.5+]
+            | '\' lambda                                                                  [0.5]
+            | '_'                                       (* a hole: only as a call argument, 0.5 *)
+            | '$(' command ')' | 'await' expr                                           [0.7+]
             | HEREDOC | 'glob' STRING                                                   [0.8]
             ;
+lambda      = ( '[' capture ( ',' capture )* ']' )? ( IDENT | '(' lparam ( ',' lparam )* ')' ) ( '->' expr | block ) ;
+capture     = IDENT ( '=' expr )? | 'move' IDENT | 'var' IDENT '=' expr | 'weak' IDENT ;
+lparam      = IDENT ( ':' type )? ;
 inits       = IDENT ( '=' expr )? ( ',' IDENT ( '=' expr )? )* ','? ;
 arm         = pattern ( 'if' expr )? '=>' ( expr | block | 'break' | 'continue' | 'return' expr? ) ','? ;
 #+end_example

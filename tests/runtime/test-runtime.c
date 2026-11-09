@@ -297,6 +297,52 @@ test_report_error(
 	g_test_trap_assert_stderr("demo: error: it broke\n");
 }
 
+/* a closure environment that counts how often it was freed */
+static gint closure_frees = 0;
+
+static void
+count_free(
+	gpointer    data
+){
+	closure_frees++;
+	g_free(data);
+}
+
+static gint64
+add_env(
+	gpointer    env,
+	gint64      x
+){
+	return *(gint64 *)env + x;
+}
+
+typedef gint64 (*AddFn)(gpointer env, gint64 x);
+
+static void
+test_closure(
+	void
+){
+	TlwClosure *c;
+	TlwClosure *c2;
+	gint64 *env;
+
+	env = g_new(gint64, 1);
+	*env = 40;
+	closure_frees = 0;
+	c = tlw_closure_new((GCallback)add_env, env, count_free);
+	g_assert_cmpint(((AddFn)c->fn)(c->env, 2), ==, 42);
+	c2 = tlw_closure_ref(c);
+	tlw_closure_unref(c);
+	g_assert_cmpint(closure_frees, ==, 0);
+	tlw_closure_unref(c2);
+	g_assert_cmpint(closure_frees, ==, 1);
+	/* no environment: nothing to free */
+	c = tlw_closure_new((GCallback)add_env, NULL, NULL);
+	tlw_closure_unref(c);
+	tlw_closure_unref(NULL);
+	g_assert_true(G_TYPE_IS_BOXED(tlw_closure_get_type()));
+}
+
 int
 main(
 	int     argc,
@@ -313,5 +359,6 @@ main(
 	g_test_add_func("/runtime/io", test_io);
 	g_test_add_func("/runtime/panics", test_panics);
 	g_test_add_func("/runtime/report-error", test_report_error);
+	g_test_add_func("/runtime/closure", test_closure);
 	return g_test_run();
 }
