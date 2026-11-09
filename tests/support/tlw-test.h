@@ -138,6 +138,21 @@ tlw_test_build_c(
 	TlwRun         *r
 );
 
+/**
+ * tlw_test_build_c_pkgs:
+ * @c_file: generated C
+ * @exe: output executable
+ * @pkgs: (nullable): extra pkg-config packages, space separated
+ * @r: (out caller-allocates): gcc result
+ */
+void
+tlw_test_build_c_pkgs(
+	const gchar    *c_file,
+	const gchar    *exe,
+	const gchar    *pkgs,
+	TlwRun         *r
+);
+
 G_END_DECLS
 
 #endif /* TLW_TEST_H */

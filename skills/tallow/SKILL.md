@@ -43,7 +43,7 @@ Which features work depends on the version (see the roadmap table in [references
 | `! GError`, `?`, `fail`, `ok`/`err` | [references/errors.md](references/errors.md) |
 | Sum types, `match`, patterns, exhaustiveness | [references/language.md](references/language.md#sum-types-and-match) |
 | What C a construct becomes | [references/lowering.md](references/lowering.md) |
-| GIR imports, GObject, `@gtype` (0.3/0.6) | [references/gir.md](references/gir.md) |
+| GIR imports and `.gir` output (0.3), `@gtype` (0.6) | [references/gir.md](references/gir.md) |
 | Lambdas, captures, pipelines (0.5) | [references/closures.md](references/closures.md) |
 | `async`/`await` (0.7), `$(...)`, globs, heredocs, scripts, `test` blocks (0.8) | [references/async-bash-scripts.md](references/async-bash-scripts.md) |
 | `inline c` / `lua` / `bash` | [references/inline.md](references/inline.md) |
@@ -66,7 +66,7 @@ tallow check prog.tlw                        # or: tallow0 --check prog.tlw
 tallow render prog.tlw -o prog.c             # or: tallow0 prog.tlw -o prog.c
 tallow build prog.tlw -o prog && ./prog      # render + gcc
 gcc -std=gnu89 prog.c $(pkg-config --cflags --libs tallow-rt-1.0) -o prog   # by hand
-tallow explain prog.tlw -l 12                # (0.3) the C for the item at line 12
+tallow explain -l 12 prog.tlw                # the C for the item at line 12
 tallow run script.tlw args...                # (0.8) cached build + run
 tallow test src/                             # (0.8) test blocks
 ```

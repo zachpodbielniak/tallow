@@ -497,6 +497,9 @@ tlw_bytes_slice(
 	gint64      end
 ){
 	clamp_range((gint64)bytes->len, &start, &end);
+	/* an empty array may have no storage at all */
+	if (bytes->data == NULL || end == start)
+		return g_strdup("");
 	return g_strndup((const gchar *)bytes->data + start, (gsize)(end - start));
 }
 

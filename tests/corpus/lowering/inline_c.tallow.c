@@ -4,17 +4,6 @@
 #include <tallow-rt.h>
 #include <string.h>
 
-/* ---- enums, tags and forward declarations ---- */
-
-static inline void
-tlw_cleanup_Buf(
-	GString **p
-){
-	if (*p != NULL)
-		tlw_buf_free(*p);
-}
-
-
 /* ---- prototypes ---- */
 
 guint32
@@ -61,7 +50,7 @@ tlw_inline_c1(
  * popcount:
  * @x: a `u64`
  *
- * Defined at inline_c.tlw:5.
+ * Defined at inline_c.tlw:4.
  *
  * Returns: a `u32`
  */
@@ -75,7 +64,7 @@ popcount(
 /*
  * hostname:
  *
- * Defined at inline_c.tlw:10.
+ * Defined at inline_c.tlw:9.
  *
  * Returns: (transfer full): a `str`
  */

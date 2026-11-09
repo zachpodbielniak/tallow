@@ -70,6 +70,11 @@ fn declare_items(c: Compiler, m: i64) {
 		}
 		match md.names[it.name] {
 			some prev => {
+				if prev == i {
+					it.mod_id = m;
+					declare_item_types(c, m, i, it, tp);
+					continue;
+				}
 				c.d.error(it.loc, "E0304", "`${it.name}` is already defined");
 				c.d.note(md.items[prev].loc, "first defined here");
 				continue;
@@ -78,44 +83,7 @@ fn declare_items(c: Compiler, m: i64) {
 		}
 		md.names[it.name] = i;
 		it.mod_id = m;
-		let id = m * ITEM_SHIFT + i;
-		match it.k {
-			IStruct { .. } => {
-				it.ty = mk_type(c, KStruct);
-				c.types[it.ty].item = id;
-				it.c_name = take_global(c, "${tp}${it.name}");
-				it.c_snake = prefixed(c, m, snake_case(it.name));
-				reserve_helper(c, it.c_snake, "_new");
-				reserve_helper(c, it.c_snake, "_free");
-			}
-			ISum { is_enum, variants } => {
-				if is_enum {
-					it.ty = mk_type(c, KEnum);
-				} else {
-					it.ty = mk_type(c, KSum);
-				}
-				c.types[it.ty].item = id;
-				it.c_name = take_global(c, "${tp}${it.name}");
-				it.c_snake = prefixed(c, m, snake_case(it.name));
-				it.c_upper = upper_ascii(it.c_snake);
-				reserve_helper(c, it.c_snake, "_free");
-				reserve_helper(c, it.c_snake, "_opt_some");
-				reserve_helper(c, it.c_snake, "_opt_none");
-				for v in variants {
-					reserve_helper(c, it.c_snake, "_new_${snake_case(v.name)}");
-				}
-			}
-			IExternType { cname, .. } => {
-				it.ty = mk_type(c, KExtern);
-				c.types[it.ty].item = id;
-				it.c_name = cname.dup();
-			}
-			IExternFn { cname, .. } => {
-				it.c_name = cname.dup();
-				c.c_globals[cname] = true;
-			}
-			_ => {}
-		}
+		declare_item_types(c, m, i, it, tp);
 	}
 	/* second pass: functions and constants, after generated helpers are reserved */
 	for i, it in md.items {
@@ -134,6 +102,59 @@ fn declare_items(c: Compiler, m: i64) {
 			}
 			IConst { .. } => {
 				it.c_name = take_global(c, prefixed(c, m, upper_ascii(it.name)));
+			}
+			_ => {}
+		}
+	}
+}
+
+/* the nominal type and C names of a type item (first pass) */
+fn declare_item_types(c: Compiler, m: i64, i: i64, it: Item, tp: str) {
+	let id = m * ITEM_SHIFT + i;
+	let gir = c.modules[m].is_gir;
+	{
+		match it.k {
+			IStruct { .. } => {
+				it.ty = mk_type(c, KStruct);
+				c.types[it.ty].item = id;
+				it.c_name = take_global(c, "${tp}${it.name}");
+				it.c_snake = prefixed(c, m, snake_case(it.name));
+				reserve_helper(c, it.c_snake, "_new");
+				reserve_helper(c, it.c_snake, "_free");
+			}
+			ISum { is_enum, variants } => {
+				if is_enum {
+					it.ty = mk_type(c, KEnum);
+				} else {
+					it.ty = mk_type(c, KSum);
+				}
+				c.types[it.ty].item = id;
+				if gir {
+					/* a C enum from a GIR repository: its own C names */
+					it.c_snake = "tlw_gir_${snake_case(it.c_name)}";
+					return;
+				}
+				it.c_name = take_global(c, "${tp}${it.name}");
+				it.c_snake = prefixed(c, m, snake_case(it.name));
+				it.c_upper = upper_ascii(it.c_snake);
+				reserve_helper(c, it.c_snake, "_free");
+				reserve_helper(c, it.c_snake, "_opt_some");
+				reserve_helper(c, it.c_snake, "_opt_none");
+				for v in variants {
+					reserve_helper(c, it.c_snake, "_new_${snake_case(v.name)}");
+				}
+			}
+			IExternType { cname, .. } => {
+				it.ty = mk_type(c, KExtern);
+				c.types[it.ty].item = id;
+				it.c_name = cname.dup();
+				it.c_snake = snake_case(cname);
+			}
+			IExternFn { cname, .. } => {
+				it.c_name = cname.dup();
+				if !gir {
+					c.c_globals[cname] = true;
+				}
 			}
 			_ => {}
 		}
@@ -333,9 +354,72 @@ fn assignable(c: Compiler, from: i64, to: i64) -> bool {
 		return true;
 	}
 	if c.types[to].nullable && !c.types[from].nullable {
-		return ty_equal(c, strip_null(c, to), from);
+		return ty_equal(c, strip_null(c, to), from) || is_upcast(c, from, to);
 	}
-	return false;
+	return is_upcast(c, from, to);
+}
+
+/* a GObject class value where an ancestor class or an implemented interface is expected */
+fn is_upcast(c: Compiler, from: i64, to: i64) -> bool {
+	let f = c.types[from];
+	let t = c.types[to];
+	if f.kind != KExtern || t.kind != KExtern || (f.nullable && !t.nullable) {
+		return false;
+	}
+	return item_derives(c, f.item, t.item, 0);
+}
+
+/* does item `a` derive from (or implement) item `b` */
+fn item_derives(c: Compiler, a: i64, b: i64, depth: i64) -> bool {
+	if a == b {
+		return true;
+	}
+	if a < 0 || depth > 64 {
+		return false;
+	}
+	let it = item_of(c, a);
+	for i in it.iface_ids {
+		if item_derives(c, i, b, depth + 1) {
+			return true;
+		}
+	}
+	return item_derives(c, it.parent_id, b, depth + 1);
+}
+
+/* resolve `Ns.Type` parent / interface names of GIR classes to item ids */
+fn resolve_gir_hierarchy(c: Compiler) {
+	for md in c.modules {
+		if !md.is_gir {
+			continue;
+		}
+		for it in md.items {
+			if it.gir_parent.len() > 0 {
+				it.parent_id = qualified_item(c, it.gir_parent);
+			}
+			for iname in it.gir_ifaces {
+				let id = qualified_item(c, iname);
+				if id >= 0 {
+					it.iface_ids.push(id);
+				}
+			}
+		}
+	}
+}
+
+fn qualified_item(c: Compiler, q: str) -> i64 {
+	match q.find(".") {
+		some dot => {
+			let m = c.by_name[q[0..dot]] ?? -1;
+			if m < 0 {
+				return -1;
+			}
+			match c.modules[m].names[q[dot + 1..]] {
+				some idx => return m * ITEM_SHIFT + idx,
+				none => return -1,
+			}
+		}
+		none => return -1,
+	}
 }
 
 /* check `e` against a slot of type `ty` that owns or borrows */
@@ -523,6 +607,16 @@ fn check_construct(c: Compiler, e: Expr, name: str, inits: [FieldInit], hint: i6
 	}
 }
 
+/* the variant matching `.name` (snake_case of the variant, or exact) */
+fn enum_short_index(c: Compiler, item: i64, name: str) -> i64 {
+	for i, v in item_variants(c, item_of(c, item)) {
+		if v.name == name || snake_case(v.name) == name {
+			return i;
+		}
+	}
+	return -1;
+}
+
 fn interpolable(c: Compiler, t: i64) -> bool {
 	if c.types[t].nullable {
 		return false;
@@ -609,7 +703,42 @@ fn find_method(c: Compiler, t: i64, m: str) -> i64 {
 	if id >= 0 && !item_is_fn(item_of(c, id)) {
 		return -1;
 	}
+	if id < 0 && c.types[t].kind == KExtern {
+		id = inherited_method(c, c.types[t].item, m, 0);
+	}
 	return id;
+}
+
+/* a method of an ancestor class or an implemented interface */
+fn inherited_method(c: Compiler, item: i64, m: str, depth: i64) -> i64 {
+	if item < 0 || depth > 64 {
+		return -1;
+	}
+	let it = item_of(c, item);
+	let tm = item / ITEM_SHIFT;
+	let fname = "${snake_case(it.name)}_${m}";
+	if depth > 0 {
+		match c.modules[tm].names[fname] {
+			some idx => {
+				let id = tm * ITEM_SHIFT + idx;
+				if item_is_fn(item_of(c, id)) {
+					return id;
+				}
+			}
+			none => {}
+		}
+	}
+	let r = inherited_method(c, it.parent_id, m, depth + 1);
+	if r >= 0 {
+		return r;
+	}
+	for i in it.iface_ids {
+		let ri = inherited_method(c, i, m, depth + 1);
+		if ri >= 0 {
+			return ri;
+		}
+	}
+	return -1;
 }
 
 /* check call arguments against parameters (`recv` is the method receiver) */
@@ -912,6 +1041,37 @@ fn check_call(c: Compiler, e: Expr, callee: Expr, args: [Expr]) {
 				}
 				_ => {}
 			}
+			/* Ns.Type.fn(...): a static function or constructor of a type */
+			match obj.k {
+				EField { obj = inner, name = tname_ } => {
+					match inner.k {
+						EIdent { name = qual } => {
+							if lookup_local(c, qual) < 0 && starts_upper(tname_) {
+								let m = lookup_module(c, c.cur_mod, qual);
+								if m >= 0 && c.modules[m].names.has(tname_) {
+									let fname = "${snake_case(tname_)}_${name}";
+									match c.modules[m].names[fname] {
+										some idx => {
+											let id = m * ITEM_SHIFT + idx;
+											if item_is_fn(item_of(c, id)) {
+												check_args(c, e, args, id, none);
+												finish_call(c, e, id);
+												return;
+											}
+										}
+										none => {}
+									}
+									c.d.error(callee.loc, "E0301", "`${qual}.${tname_}` has no function `${name}`");
+									set(c, e, TY_ERROR, MValue);
+									return;
+								}
+							}
+						}
+						_ => {}
+					}
+				}
+				_ => {}
+			}
 			/* method call */
 			check_expr(c, obj, -1, true);
 			if is_error(c, obj.ty) {
@@ -1159,8 +1319,9 @@ fn check_binary(c: Compiler, e: Expr, op: Op, l: Expr, r: Expr, expect: i64) {
 		set(c, e, lt, MValue);
 		return;
 	}
-	/* bitwise */
-	if !ty_equal(c, lt, rt) || !is_int(c, lt) || c.types[lt].nullable {
+	/* bitwise; also on flags (GIR bitfields) of one type */
+	let flags = c.types[lt].kind == KEnum && item_of(c, c.types[lt].item).is_flags && op != OpShl && op != OpShr;
+	if !ty_equal(c, lt, rt) || !(is_int(c, lt) || flags) || c.types[lt].nullable {
 		c.d.error(e.loc, "E0405", "bitwise operators need two integers of one type");
 		set(c, e, TY_ERROR, MValue);
 		return;
@@ -1421,6 +1582,26 @@ fn check_expr(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 				none => set(c, e, TY_UNIT, MBorrowed),
 			}
 		}
+		EEnumShort { name } => {
+			var t = -1;
+			if expect >= 0 {
+				t = strip_null(c, expect);
+			}
+			if t < 0 || c.types[t].kind != KEnum {
+				c.d.error(e.loc, "E0406", "`.${name}` needs an expected enum type; write `Type.${pascal_case(name)}`");
+				set(c, e, TY_ERROR, MValue);
+			} else {
+				let idx = enum_short_index(c, c.types[t].item, name);
+				if idx < 0 {
+					c.d.error(e.loc, "E0306", "`${item_of(c, c.types[t].item).name}` has no member `${name}`");
+					set(c, e, TY_ERROR, MValue);
+				} else {
+					e.vitem = c.types[t].item;
+					e.vidx = idx;
+					set(c, e, t, MValue);
+				}
+			}
+		}
 		EBlock { block, value } => {
 			push_scope(c);
 			check_block(c, block);
@@ -1558,6 +1739,22 @@ fn check_pattern(c: Compiler, p: Pattern, ty: i64) {
 				check_pattern(c, sub, strip_null(c, ty));
 			}
 		}
+		PEnumShort { name } => {
+			if is_error(c, ty) {
+				return;
+			}
+			if c.types[ty].kind != KEnum || c.types[ty].nullable {
+				c.d.error(p.loc, "E0503", "`.${name}` matches an enum, not `${tname(c, ty)}`");
+				return;
+			}
+			let idx = enum_short_index(c, c.types[ty].item, name);
+			if idx < 0 {
+				c.d.error(p.loc, "E0306", "`${item_of(c, c.types[ty].item).name}` has no member `${name}`");
+				return;
+			}
+			p.vitem = c.types[ty].item;
+			p.vidx = idx;
+		}
 		POk { .. } => c.d.error(p.loc, "E0503", "`ok` patterns match a call to a `! GError` function"),
 		PErr { .. } => c.d.error(p.loc, "E0503", "`err` patterns match a call to a `! GError` function"),
 		PVariant { name, fields } => {
@@ -1673,6 +1870,11 @@ fn check_exhaustive(c: Compiler, e: Expr, arms: [Arm], ty: i64, result: bool) {
 						slot = 0;
 					} else {
 						slot = 1;
+					}
+				}
+				PEnumShort { .. } => {
+					if p.vidx >= 0 {
+						slot = p.vidx;
 					}
 				}
 				_ => {}
@@ -2405,6 +2607,7 @@ fn compiler_check(c: Compiler) -> bool {
 		c.cur_mod = m;
 		declare_items(c, m);
 	}
+	resolve_gir_hierarchy(c);
 	for m in 0..c.modules.len() {
 		declare_signatures(c, m);
 	}

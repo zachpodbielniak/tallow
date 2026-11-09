@@ -210,7 +210,7 @@ Inline bindings are plain local names.
 The root file or an imported file could not be read.
 
 ** E0803 GIR repository not found
-(0.3.0) No `Ns-Ver.gir` in the GIR search path; install the library's `-devel` package.
+(0.3.0, tallow) No =Ns-Ver.gir= in the GIR search path (=TALLOW_GIR_PATH=, =XDG_DATA_DIRS=/gir-1.0, =/usr/share/gir-1.0=); install the library's =-devel= package. Example: =import Nope from gir "Nope-1.0";=.
 
 ** E0804 await outside an async function
 (0.7.0)

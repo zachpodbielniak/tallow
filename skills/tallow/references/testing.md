@@ -14,7 +14,9 @@ Corpus layout:
 | `leaks/` | same | + LeakSanitizer under SANITIZE=1 |
 | `errors/` | `N.tlw N.err` (or `N.<compiler>.err`) | rejected with exactly that stderr |
 | `lowering/` | `N.tlw N.<compiler>.c [N.out]` | C equals golden, compiles, runs |
-First-line comment `@needs tallow` skips tallow0; `@needs gtk` needs `TLW_TEST_GTK=1`.
+| `gir/` | `N.tlw [N.pkgs N.out N.consumer.c]` | compiles vs packages; `.consumer.c` = library case (-H, --gir, g-ir-compiler, C consumer) |
+| `explain/` | `N.tlw N.args N.out` | `tallow explain` output equals golden |
+First-line comment `@needs tallow` skips tallow0, `@needs tallow0` skips tallow; `@needs gtk` needs `TLW_TEST_GTK=1`.
 
 Goldens: `TLW_UPDATE_GOLDEN=1 make tests`, then review the diff. One slice: `TLW_TALLOW0=$PWD/build/release/tallow0 build/release/tests/test-corpus -p /corpus/tallow0/run` (the make target sets the generated-C flag variables; prefer `make tests`).
 Long runs: `make DEBUG=1 SANITIZE=1 tests`, `make fuzz` (AFL++), `make coverage` (lcov), `make test-valgrind`.

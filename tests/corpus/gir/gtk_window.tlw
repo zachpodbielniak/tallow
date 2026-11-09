@@ -1,0 +1,24 @@
+/* @needs tallow: a GTK 4 window built from GIR (compiled always, run only with a display) */
+import Gtk from gir "Gtk-4.0";
+
+fn build(title: str) {
+	let window = Gtk.Window.new();
+	let box = Gtk.Box.new(.vertical, 6);
+	let label = Gtk.Label.new("rendered down");
+	let button = Gtk.Button.new_with_label("Click me");
+	box.append(label);
+	box.append(button);
+	window.set_title(title);
+	window.set_child(box);
+	window.present();
+}
+
+fn main() -> int {
+	if !Gtk.init_check() {
+		print("no display");
+		return 0;
+	}
+	build("tallow");
+	print("built");
+	return 0;
+}

@@ -20,14 +20,6 @@ typedef enum
 } TokTag;
 
 typedef struct _Tok Tok;
-static inline void
-tlw_cleanup_Buf(
-	GString **p
-){
-	if (*p != NULL)
-		tlw_buf_free(*p);
-}
-
 
 /* ---- types ---- */
 

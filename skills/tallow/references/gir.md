@@ -1,18 +1,33 @@
-# GIR and GObject (0.3.0 / 0.6.0)
+# GIR and GObject (GIR 0.3 / @gtype 0.6)
 
-## Importing
+Full mapping: `docs/reference/gir.org`. `tallow` only — tallow0 rejects `from gir` (E0209), so never use it in `compiler/`.
+
+## Importing (works now)
 
 ```tallow
-import Gtk from gir "Gtk-4.0";
-import GLib, Gio from gir;           /* default versions */
-let f = Gio.File.new_for_path("/tmp");
-let b = Gtk.Button.new_with_label("x");
-b.set_label("y");                    /* method sugar from the class hierarchy */
-let box = Gtk.Box.new(.vertical, 6); /* enum shorthand when the type is known */
-```
-GIR XML is read at compile time from `$XDG_DATA_DIRS/gir-1.0` and `/usr/share/gir-1.0` (package `gobject-introspection-devel` plus each library's `-devel`). Missing → E0803. Transfer annotations become ownership (`full`=own, `none`=borrow, `floating` sunk by the parent), `nullable` → `?T`, `throws` → `! GError`.
+import Gtk from gir "Gtk-4.0";       /* exact version */
+import GLib, Gio from gir;           /* newest installed version */
 
-## Defining GObject types (0.6)
+let f = Gio.File.new_for_path("/");  /* constructor, own (transfer full) */
+print(f.get_basename() ?? "?");      /* method sugar; nullable -> ?str */
+let k = f.query_file_type(.none, none);   /* flags shorthand; nullable arg = none */
+match k { .directory => .., _ => .. }     /* enum shorthand in patterns */
+let b = Gtk.Box.new(.vertical, 6);
+b.append(Gtk.Label.new("x"));        /* subclass upcast is automatic */
+print("${GLib.get_monotonic_time() > 0}");  /* namespace function */
+```
+- Search path: `TALLOW_GIR_PATH`, then `$XDG_DATA_DIRS/gir-1.0`, `/usr/local/share/gir-1.0`, `/usr/share/gir-1.0`. Missing → E0803 (install the `-devel` package; `gobject-introspection-devel` has GLib/GObject/Gio).
+- Ownership: `full` = own (auto-unref via a generated `tlw_cleanup_<CType>`), `none` = borrow, `floating` = borrowed, sunk by its container. `nullable` → `?T`, `throws` → `! GError` (use `?`).
+- Methods resolve on the class, its parents and interfaces; the receiver is cast in C.
+- `.member` needs a known expected type, else E0406; a wrong member is E0306.
+- `tallow build` links each repository's `<package>` via pkg-config (`gtk4`). With `render`, add the flags yourself.
+- **Not imported yet** (calling one = unknown name): out params & tuples, callbacks, signals (`.connect`) → 0.5; property reads without getter → 0.6; C arrays/GList params → 0.4; varargs/gpointer → never (use `inline c`).
+
+## Emitting (works now)
+
+`tallow render lib.tlw -o lib.c -H lib.h --gir Lib-1.0.gir` writes a header with GTK-Doc transfer/nullable annotations and a GIR file (namespace = file name, prefix = module `prefix`). Validate: `g-ir-compiler Lib-1.0.gir -o Lib-1.0.typelib`. Test pattern: `tests/corpus/gir/lib_shapes.tlw` + `.consumer.c`.
+
+## Defining GObject types (planned 0.6)
 
 ```tallow
 @gtype(final)
@@ -21,11 +36,5 @@ struct Scanner {
 	@signal found(entry: borrow Entry);
 }
 let s = Scanner { root = "." };       /* g_object_new */
-s.found.connect(fn(e) { print(e.describe()); });
-self.found.emit(e);
 ```
-`@gtype(final|derivable|boxed)`; `@prop` makes a GParamSpec + getter/setter + notify; `@signal` makes `g_signal_new`. `iface` on `@gtype` types is a GInterface; on plain types a static vtable ("dictionary"). `@specialize` opts into per-type copies.
-
-## Emitting
-
-`tallow render lib.tlw -H lib.h --gir Lib-1.0.gir` writes a header and a GIR file from the signatures; `g-ir-compiler` validates it in tests.
+`@gtype(final|derivable|boxed)`; `@prop` → GParamSpec + getter/setter + notify; `@signal` → `g_signal_new`. `iface` on `@gtype` types is a GInterface; on plain types a static dictionary. `@specialize` opts into per-type copies.

@@ -223,12 +223,28 @@ tlw_test_build_c(
 	const gchar    *exe,
 	TlwRun         *r
 ){
+	tlw_test_build_c_pkgs(c_file, exe, NULL, r);
+}
+
+void
+tlw_test_build_c_pkgs(
+	const gchar    *c_file,
+	const gchar    *exe,
+	const gchar    *pkgs,
+	TlwRun         *r
+){
 	g_autofree gchar *cmd = NULL;
+	g_autofree gchar *extra = NULL;
 	const gchar *argv[4];
 
+	/* extra libraries (GIR cases) come from pkg-config */
+	if (pkgs != NULL && *pkgs != '\0')
+		extra = g_strdup_printf("$(pkg-config --cflags --libs %s)", pkgs);
+	else
+		extra = g_strdup("");
 	/* the flag strings come from the build; let the shell split them */
-	cmd = g_strdup_printf("gcc %s -o '%s' '%s' %s", g_getenv("TLW_GEN_CFLAGS"), exe, c_file,
-		g_getenv("TLW_GEN_LIBS"));
+	cmd = g_strdup_printf("gcc %s -o '%s' '%s' %s %s", g_getenv("TLW_GEN_CFLAGS"), exe, c_file,
+		g_getenv("TLW_GEN_LIBS"), extra);
 	argv[0] = "/bin/sh";
 	argv[1] = "-c";
 	argv[2] = cmd;

@@ -4,10 +4,10 @@
 #+categories: tallow docs language
 #+created: 2026-11-08T21:00:00-0500
 #+updated: 2026-11-08T21:00:00-0500
-#+version: 0.0.1
+#+version: 0.3.0
 
 #+begin_quote
-*Planned for 0.3.0 (GIR imports) and 0.6.0 (@gtype).* This page describes the design; examples become runnable with that release.
+GIR imports work since 0.3.0 (signals and properties arrive with 0.5.0 / 0.6.0); =@gtype= types are *planned for 0.6.0*.
 #+end_quote
 
 * GIR imports
@@ -16,10 +16,31 @@
 :END:
 =import Gtk from gir "Gtk-4.0";= (or =import GLib, Gio from gir;= for the default versions) reads =/usr/share/gir-1.0/Gtk-4.0.gir= at compile time. Classes, records, enums, flags, functions, methods, constructors, signals and properties become usable with no hand-written bindings; the output calls the C symbols directly.
 
-- =Gtk.Button.new_with_label("x")= — constructor.
-- =button.set_label("y")= — method sugar resolved from the GIR class hierarchy.
-- =.vertical= — enum shorthand when the expected type is known.
-- Transfer and nullability annotations become ownership and =?T= (0.4.0 checks them).
+#+begin_src tallow
+import GLib, Gio from gir;
+
+fn kind_name(k: Gio.FileType) -> str {
+	return match k {
+		.directory => "directory",
+		.regular => "regular",
+		_ => "other",
+	};
+}
+
+fn main() {
+	let f = Gio.File.new_for_path("/");
+	print(f.get_basename() ?? "?");
+	print(kind_name(f.query_file_type(.none, none)));
+}
+#+end_src
+
+- =Gio.File.new_for_path("/")= — constructor; the result is =own= (=transfer full=) and is unreffed at scope end.
+- =f.get_basename()= — method sugar resolved from the class, its parents and its interfaces; the result is =?str= (=nullable=).
+- =.directory=, =.none= — enum and flags shorthand when the expected type is known.
+- Transfer and nullability annotations become ownership and =?T=; flow checking (moves, use after move) arrives in 0.4.0.
+- =tallow build= links the repository's pkg-config packages.
+
+The complete mapping and what is not imported yet are in the [[file:../reference/gir.org][GIR reference]].
 
 * @gtype types
 :PROPERTIES:

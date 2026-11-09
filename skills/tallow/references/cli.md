@@ -14,15 +14,15 @@ Exit 0 ok, 1 compile errors (stderr), 2 usage.
 |---------|-------|
 | `tallow render FILE [-o out.c] [-H out.h] [--gir Ns-1.0.gir]` | 0.2 (`-H`/`--gir` 0.3) |
 | `tallow check FILE` | 0.2 |
-| `tallow build FILE [-o prog] [-v]` | 0.2 |
-| `tallow explain FILE [-l LINE] [--c-only]` | 0.3 |
+| `tallow build FILE [-o prog] [-v]` (links GIR pkg-config packages) | 0.2 |
+| `tallow explain [-l LINE] [--c-only] FILE` (item source, then its C) | 0.3 |
 | `tallow run FILE [ARGS...]` | 0.8 |
 | `tallow test [PATHS] [-p PATH] [--tap]` | 0.8 |
 | `tallow fmt [-w] [--check] FILES` | 0.9 |
 | `tallow lsp` (also `tallow-lsp`) | 0.9 |
 | `tallow version`, `--version`, `--license`, `--help` | 0.2 |
 
-Shared options: `-I DIR` (module search path, repeatable), `--std DIR`, `--no-line`, `--no-prelude`.
+Shared options: `-I DIR` (module search path, repeatable), `--std DIR`, `--no-line`, `--no-prelude`. Env: `TALLOW_GIR_PATH` (extra `.gir` dirs).
 
 ## Building rendered C by hand
 

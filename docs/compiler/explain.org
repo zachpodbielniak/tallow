@@ -3,12 +3,10 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs compiler
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-08T21:00:00-0500
-#+version: 0.0.1
+#+updated: 2026-11-08T23:30:00-0500
+#+version: 0.3.0
 
-#+begin_quote
-*Planned for 0.3.0.*
-#+end_quote
+=tallow explain= is the "predictable lowering" principle made executable: when in doubt about what a construct costs, ask the compiler. Available since 0.3.0 (=tallow= only).
 
 * Usage
 :PROPERTIES:
@@ -16,8 +14,42 @@
 :END:
 #+begin_src sh
 tallow explain area.tlw            # every item, source then C
-tallow explain area.tlw -l 12      # only the item containing line 12
+tallow explain -l 12 area.tlw      # only the item containing line 12
 tallow explain --c-only area.tlw   # just the lowered C of each item
 #+end_src
 
-For each item =explain= prints the Tallow source of the item followed by the C the emitter produced for it (functions, generated helpers, type declarations), separated by a rule. It is the "predictable lowering" principle made executable: when in doubt about what a construct costs, ask the compiler. Goldens in =tests/corpus/explain/= pin its output.
+Options =-I=, =--std=, =--no-prelude= work as for =render=. =#line= directives are never printed. Exit status is 1 when the program does not check (diagnostics on stderr) or when =-l= names a line outside every item.
+
+* Output
+:PROPERTIES:
+:CUSTOM_ID: output
+:END:
+For each item of the root module, in source order:
+
+#+begin_example
+──── name (enums.tlw:4-9) ────
+name :: Color -> str
+name(c) = match c {
+	...
+}
+──── C ────
+/*
+ * name:
+ ...
+#+end_example
+
+- Functions show their GTK-Doc comment and definition.
+- Types (structs, sums, enums) show their typedefs, tag enums and, for sums, the generated constructors and free functions.
+- Generated helpers the item needed (for example the cleanup function for an imported GIR type) are not repeated per item; =tallow render= shows the whole file.
+
+* How it works
+:PROPERTIES:
+:CUSTOM_ID: how
+:END:
+The emitter records the C text it writes for each item in =Compiler.chunks= (keyed by item id), so explain prints exactly what =render= would emit for that item, not a re-rendering. The source lines come from the item's location span.
+
+* Tests
+:PROPERTIES:
+:CUSTOM_ID: tests
+:END:
+=tests/corpus/explain/NAME.tlw= with =NAME.args= (one argument per line) and the golden =NAME.out=. The harness runs =tallow explain ARGS NAME.tlw= from the case directory; =TLW_UPDATE_GOLDEN=1 make tests= regenerates the goldens.

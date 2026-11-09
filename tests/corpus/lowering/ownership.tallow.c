@@ -6,14 +6,6 @@
 /* ---- enums, tags and forward declarations ---- */
 
 typedef struct _Holder Holder;
-static inline void
-tlw_cleanup_Buf(
-	GString **p
-){
-	if (*p != NULL)
-		tlw_buf_free(*p);
-}
-
 
 /* ---- types ---- */
 

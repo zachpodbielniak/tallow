@@ -16,4 +16,4 @@
 - [[file:diagnostics.org][Diagnostics]] — every error code with its fix.
 - [[file:stdlib.org][Standard library]] — the prelude and =std/tallow= modules.
 - [[file:runtime.org][Runtime]] — the =libtallow-rt= C API generated code calls.
-- [[file:gir.org][GIR]] — how imported and emitted GIR map to Tallow (0.3.0).
+- [[file:gir.org][GIR]] — how imported and emitted GIR map to Tallow.

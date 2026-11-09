@@ -47,4 +47,4 @@ fn main() {
 - =extern fn name(params) -> R ! GError = "c_name";= binds a C function; the Tallow types and ownership describe its C signature.
 - =extern type T = "CType" free "c_free";= names an opaque pointer type.
 
-From 0.3.0 most externs are unnecessary: =import X from gir "Ns-Ver";= reads the library's GIR.
+From 0.3.0 most externs are unnecessary: =import X from gir "Ns-Ver";= reads the library's GIR and turns it into a module (=tallow= only; see [[file:../reference/gir.org][GIR]]).

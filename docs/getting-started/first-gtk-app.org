@@ -7,8 +7,44 @@
 #+version: 0.0.1
 
 #+begin_quote
-*Planned for 0.5.0 / 0.6.0*: needs GIR imports (0.3.0), ownership (0.4.0) and closures (0.5.0).
+*The counter is planned for 0.5.0*: it needs signals and closures. GIR imports work now; the window below builds and runs with 0.3.0.
 #+end_quote
+
+* A window today (0.3.0)
+:PROPERTIES:
+:CUSTOM_ID: today
+:END:
+#+begin_src tallow
+import Gtk from gir "Gtk-4.0";
+
+fn build(title: str) {
+	let window = Gtk.Window.new();
+	let box = Gtk.Box.new(.vertical, 6);
+	let label = Gtk.Label.new("rendered down");
+	let button = Gtk.Button.new_with_label("Click me");
+	box.append(label);
+	box.append(button);
+	window.set_title(title);
+	window.set_child(box);
+	window.present();
+}
+
+fn main() -> int {
+	if !Gtk.init_check() {
+		print("no display");
+		return 0;
+	}
+	build("tallow");
+	return 0;
+}
+#+end_src
+
+#+begin_src sh
+tallow build window.tlw -o window    # links gtk4 via pkg-config automatically
+./window
+#+end_src
+
+Needs =gtk4-devel=. The program presents the window and exits (there is no main loop yet); with closures, =Gtk.Application= and =activate.connect= give a long-running app as below.
 
 * The program
 :PROPERTIES:

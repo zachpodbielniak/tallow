@@ -788,12 +788,10 @@ fn parse_primary(p: Parser) -> own Expr {
 			return parse_primary(p);
 		}
 		Dot => {
+			/* `.vertical`: an enum member of the expected type */
 			p.advance();
-			p.subset_error(l, "enum shorthand `.name`", "0.3.0");
-			if p.at(TIdent) {
-				p.advance();
-			}
-			return placeholder(l);
+			let name = parser_member_name(p);
+			return mk_expr(EEnumShort { name = name }, l);
 		}
 		_ => {
 			if p.err_at == 0 || t.loc.off + 1 > p.err_at {
@@ -1035,11 +1033,8 @@ fn parse_pattern(p: Parser) -> own Pattern {
 		}
 		Dot => {
 			p.advance();
-			p.subset_error(l, "enum shorthand patterns `.name`", "0.3.0");
-			if p.at(TIdent) {
-				p.advance();
-			}
-			return mk_pat(PWild, l);
+			let name = parser_member_name(p);
+			return mk_pat(PEnumShort { name = name }, l);
 		}
 		TIdent => {
 			let nk = p.tok_at(1).kind;
@@ -1474,8 +1469,9 @@ fn parse_definition(p: Parser, m: Module) {
 				}
 				none => {}
 			}
+			/* the item starts at its signature (explain shows both lines) */
 			m.items.push(mk_item(IFn { params = params, ret = ret, fallible = sig.fallible, body = body, from_sig = true },
-				loc_copy(t.loc), t.text));
+				loc_copy(sig.loc), t.text));
 		}
 		none => {
 			p.d.error(t.loc, "E0206", "`${t.text}(...)` defines a function with no `${t.text} :: ...` signature before it");
@@ -1539,7 +1535,7 @@ fn parse_sum(p: Parser) -> own Item {
 		if p.at(LBrace) {
 			fields = parse_fields(p);
 		}
-		variants.push(Variant { name = vname, fields = fields, loc = vl });
+		variants.push(Variant { name = vname, fields = fields, loc = vl, cname = "" });
 		if !p.accept(Pipe) {
 			break;
 		}
@@ -1633,7 +1629,7 @@ fn parse_module(d: Diag, kw: {str: TokKind}, src: i64) -> own Module {
 	var p = Parser { d = d, kw = kw, src = src, toks = lex_range(d, kw, src, 0, n, 1, 1), pos = 0,
 		no_struct = false, err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false };
 	var m = Module { name = none, prefix = none, type_prefix = "", src = src, imports = [], items = [],
-		names = {}, loc = p.here(), is_prelude = false };
+		names = {}, loc = p.here(), is_prelude = false, is_gir = false, c_includes = [], packages = [] };
 	if p.at(KwModule) {
 		p.advance();
 		m.loc = p.here();
@@ -1656,11 +1652,41 @@ fn parse_module(d: Diag, kw: {str: TokKind}, src: i64) -> own Module {
 				let il = p.here();
 				let path = parser_path(p);
 				if p.at(Comma) || p.at_ident("from") {
-					p.subset_error(il, "GIR imports (`import X from gir`)", "0.3.0");
-					while !p.at(Semi) && !p.at(TEof) {
-						p.advance();
+					/* import Gtk from gir "Gtk-4.0";  import GLib, Gio from gir; */
+					var names: [str] = [path.dup()];
+					var locs: [Loc] = [loc_copy(il)];
+					while p.accept(Comma) {
+						locs.push(p.here());
+						names.push(parser_path(p));
 					}
-					p.accept(Semi);
+					var version = "".dup();
+					if p.at_ident("from") {
+						p.advance();
+						if !p.at_ident("gir") {
+							p.d.error(p.tok().loc, "E0201", "expected `gir` after `from`, found ${describe(p.tok())}");
+						} else {
+							p.advance();
+						}
+						if p.at(TString) {
+							let vs = p.advance().text;
+							/* "Gtk-4.0" names the namespace and its version */
+							match vs.find("-") {
+								some dash => {
+									version = vs[dash + 1..];
+								}
+								none => {
+									version = vs.dup();
+								}
+							}
+						}
+					} else {
+						p.d.error(p.tok().loc, "E0201", "expected `from gir` after the imported names, found ${describe(p.tok())}");
+					}
+					p.expect(Semi, "after the import");
+					for i, n in names {
+						m.imports.push(Import { path = n.dup(), alias = some n.dup(), loc = loc_copy(locs[i]), mod_id = -1,
+							gir = true, version = version.dup() });
+					}
 				} else {
 					var alias: ?str = none;
 					if p.accept(KwAs) {
@@ -1669,7 +1695,7 @@ fn parse_module(d: Diag, kw: {str: TokKind}, src: i64) -> own Module {
 					p.expect(Semi, "after the import");
 					/* a malformed path was already reported; do not try to load it */
 					if path.len() > 0 {
-						m.imports.push(Import { path = path, alias = alias, loc = il, mod_id = -1 });
+						m.imports.push(Import { path = path, alias = alias, loc = il, mod_id = -1, gir = false, version = "" });
 					}
 				}
 			}
@@ -1749,4 +1775,14 @@ fn parse_module(d: Diag, kw: {str: TokKind}, src: i64) -> own Module {
 		}
 	}
 	return m;
+}
+
+/* an enum member after `.`: any word, keywords included (`.none`, `.default`) */
+fn parser_member_name(p: Parser) -> own str {
+	let t = p.tok();
+	if t.kind == TIdent || is_keyword(t.kind) {
+		p.advance();
+		return t.text.dup();
+	}
+	return p.expect_ident("an enum member name");
 }

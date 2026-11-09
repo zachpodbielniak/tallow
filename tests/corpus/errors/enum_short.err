@@ -1,0 +1,7 @@
+enum_short.tlw:5:17: error[E0306]: `Color` has no member `blue`
+     5 | 	let c: Color = .blue;
+       | 	               ^
+enum_short.tlw:6:10: error[E0406]: `.red` needs an expected enum type; write `Type.Red`
+     6 | 	let d = .red;
+       | 	        ^
+tallow: 2 errors
