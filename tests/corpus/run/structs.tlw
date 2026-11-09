@@ -1,0 +1,30 @@
+/* structs: construction, field reads and writes, nested structs, optional fields */
+struct Point {
+	x: i64,
+	y: i64,
+}
+
+struct Line {
+	from: own Point,
+	to: own Point,
+	label: ?str,
+}
+
+fn len2(l: Line) -> i64 {
+	let dx = l.to.x - l.from.x;
+	let dy = l.to.y - l.from.y;
+	return dx * dx + dy * dy;
+}
+
+fn main() {
+	let l = Line { from = Point { x = 0, y = 0 }, to = Point { x = 3, y = 4 } };
+	print("${len2(l)}");
+	l.to.x = 6;
+	l.to.y = 8;
+	print("${len2(l)}");
+	print(l.label ?? "(no label)");
+	l.label = "diagonal";
+	print(l.label ?? "(no label)");
+	l.from = Point { x = 6, y = 8 };
+	print("${len2(l)}");
+}

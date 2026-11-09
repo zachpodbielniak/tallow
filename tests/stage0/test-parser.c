@@ -310,6 +310,13 @@ test_recovery(
 ){
 	Fx fx;
 
+	/* regression: a malformed import path must not be kept (robustness crash) */
+	parse(&fx, "import ;\nimport 3;\nimport a.module.type as T;\nfn f() { }\n");
+	g_assert_cmpuint(fx.diag.errors, >=, 1);
+	g_assert_cmpuint(fx.m->imports->len, ==, 1);
+	g_assert_cmpstr(((Tlw0Import *)g_ptr_array_index(fx.m->imports, 0))->path, ==, "a.module.type");
+	done(&fx);
+
 	/* a bad item does not hide later ones, and one mistake gives one error */
 	parse(&fx, "fn f() { let x = 1 }\nfn g() { }\n%%\nfn h() { }\n");
 	g_assert_cmpuint(fx.diag.errors, <=, 3);

@@ -1,0 +1,57 @@
+/* while with conditions that need statements, break/continue in match arms, early returns */
+fn find_first(xs: [str], prefix: str) -> ?str {
+	for x in xs {
+		if x.starts_with(prefix) {
+			return x;
+		}
+	}
+	return none;
+}
+
+fn collatz(n: i64) -> i64 {
+	var steps = 0;
+	var v = n;
+	while v != 1 {
+		v = match v % 2 == 0 {
+			true => v / 2,
+			false => 3 * v + 1,
+		};
+		steps += 1;
+	}
+	return steps;
+}
+
+fn main() {
+	let words = ["apple", "banana", "blueberry", "cherry"];
+	print(find_first(words, "b") ?? "none");
+	print(find_first(words, "z") ?? "none");
+	print("${collatz(27)}");
+	var i = 0;
+	var seen = 0;
+	while "${i}".len() < 3 {
+		i += 7;
+		match i % 3 {
+			0 => continue,
+			1 => {
+				seen += 1;
+			}
+			_ => {
+				if i > 50 {
+					break;
+				}
+			}
+		}
+	}
+	print("${i} ${seen}");
+	var total = 0;
+	for k in 0..10 {
+		if k == 7 {
+			break;
+		}
+		if k % 2 == 1 {
+			continue;
+		}
+		total += k;
+	}
+	print("${total}");
+}

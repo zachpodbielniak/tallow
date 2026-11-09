@@ -1,0 +1,7 @@
+module lib.text prefix "txt";
+
+let GREETING = "hello";
+
+fn shout(s: str) -> own str {
+	return "${s.upper()}!";
+}

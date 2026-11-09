@@ -1,0 +1,15 @@
+module lib.shapes;
+
+let UNIT = "cm";
+
+struct Square {
+	side: i64,
+}
+
+fn make_square(n: i64) -> own Square {
+	return Square { side = n };
+}
+
+fn area(s: Square) -> i64 {
+	return s.side * s.side;
+}

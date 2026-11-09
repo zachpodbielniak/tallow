@@ -1,0 +1,62 @@
+/* nested patterns, literals in patterns, guards over bindings */
+type Expr =
+	| Num { value: i64 }
+	| Add { lhs: own Expr, rhs: own Expr }
+	| Mul { lhs: own Expr, rhs: own Expr }
+	| Neg { inner: own Expr };
+
+fn eval(e: Expr) -> i64 {
+	return match e {
+		Num { value } => value,
+		Add { lhs, rhs } => eval(lhs) + eval(rhs),
+		Mul { lhs = Num { value = 0 }, .. } => 0,
+		Mul { lhs, rhs } => eval(lhs) * eval(rhs),
+		Neg { inner = Neg { inner } } => eval(inner),
+		Neg { inner } => -eval(inner),
+	};
+}
+
+fn show(e: Expr) -> own str {
+	return match e {
+		Num { value } if value < 0 => "(${value})",
+		Num { value } => "${value}",
+		Add { lhs, rhs } => "(${show(lhs)} + ${show(rhs)})",
+		Mul { lhs, rhs } => "${show(lhs)} * ${show(rhs)}",
+		Neg { inner } => "-${show(inner)}",
+	};
+}
+
+fn classify(n: i64) -> str {
+	return match n {
+		0 => "zero",
+		1 => "one",
+		-1 => "minus one",
+		x if x > 100 => "big",
+		_ => "other",
+	};
+}
+
+fn grade(c: u8) -> str {
+	return match c {
+		'a' => "vowel",
+		'e' => "vowel",
+		_ => "consonant",
+	};
+}
+
+fn main() {
+	let e = Add { lhs = Num { value = 2 }, rhs = Mul { lhs = Num { value = 3 }, rhs = Neg { inner = Num { value = -4 } } } };
+	print("${show(e)} = ${eval(e)}");
+	let z = Mul { lhs = Num { value = 0 }, rhs = Num { value = 99 } };
+	print("${eval(z)}");
+	let nn = Neg { inner = Neg { inner = Num { value = 7 } } };
+	print("${eval(nn)}");
+	for n in [0, 1, -1, 500, 7] {
+		print(classify(n));
+	}
+	print("${grade('a')} ${grade('z')}");
+	match "tallow" {
+		"tallow" => print("rendered"),
+		_ => print("raw"),
+	}
+}

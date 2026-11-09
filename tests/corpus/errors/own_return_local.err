@@ -1,0 +1,4 @@
+own_return_local.tlw:4:9: error[E0602]: returning a borrow of a local that is freed on return; declare `-> own str`
+     4 | 	return s;
+       | 	       ^
+tallow: 1 error
