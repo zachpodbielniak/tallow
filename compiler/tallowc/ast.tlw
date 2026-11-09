@@ -375,4 +375,6 @@ struct Module {
 	packages: own [str],
 	/* the next lambda number (instances of generics add lambdas later) */
 	lambda_next: i64,
+	/* `uses lua;`: the module may contain inline lua blocks */
+	uses_lua: bool,
 }

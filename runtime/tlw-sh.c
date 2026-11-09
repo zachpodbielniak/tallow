@@ -13,6 +13,7 @@
 #endif
 #include "tallow-rt.h"
 
+#include <stdio.h>
 #include <string.h>
 
 struct _TlwCmd
@@ -159,6 +160,9 @@ run(
 	g_autoptr(GBytes) last_err = NULL;
 	guint i;
 
+	/* what the program printed so far comes before the child's output */
+	fflush(stdout);
+	fflush(stderr);
 	proc = g_new0(TlwProc, 1);
 	if (cmd->in_file != NULL) {
 		g_autoptr(GError) error = NULL;

@@ -1,0 +1,47 @@
+/* @needs tallow: inline lua and inline bash blocks: marshaling, errors, fallible use */
+uses lua;
+
+word_counts :: str -> own {str: i64} ! GError
+word_counts(text) {
+	return inline lua (text) -> own {str: i64} {
+		local t = {}
+		for w in text:gmatch("%a+") do t[w] = (t[w] or 0) + 1 end
+		return t
+	}?;
+}
+
+fn main() -> int ! GError {
+	let counts = word_counts("a b a c a")?;
+	print("${counts["a"] ?? 0} ${counts["c"] ?? 0}");
+	let xs = [1, 2, 3];
+	let doubled = inline lua (xs) -> own [i64] {
+		local out = {}
+		for i, v in ipairs(xs) do out[i] = v * 2 end
+		return out
+	}?;
+	print("${doubled[2]}");
+	let name = "tallow";
+	let shout = inline lua (name) -> own str { return name:upper() }?;
+	print(shout);
+	match inline lua (name) -> i64 { return "not a number" } {
+		ok v => print("${v}"),
+		err e => print("error: ${e.message}"),
+	};
+	match inline lua () -> i64 { error("boom") } {
+		ok v => print("${v}"),
+		err e => print("error: ${e.message.contains("boom")}"),
+	};
+	let dir = "/";
+	let n = inline bash (dir) -> i64 {
+		ls -1 "$1" | head -n 3 | wc -l
+	}?;
+	print("${n}");
+	let greet = inline bash (name, n) -> str { echo "hi $1 $2" }?;
+	print(greet);
+	inline bash () { echo "side effect" }?;
+	match inline bash () -> i64 { exit 3 } {
+		ok v => print("${v}"),
+		err e => print("bash error: ${e.message.contains("status 3")}"),
+	};
+	return 0;
+}

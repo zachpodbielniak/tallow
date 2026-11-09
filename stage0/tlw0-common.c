@@ -163,11 +163,14 @@ static const Tlw0DiagCode diag_codes[] = {
 	{ "E0609", "lambda uses a local it did not capture" },
 	{ "E0701", "inline block binding is not a simple name" },
 	{ "E0702", "unknown inline language" },
+	{ "E0703", "value cannot cross an inline boundary" },
 	{ "E0801", "invalid main signature" },
 	{ "E0802", "cannot read source file" },
 	{ "E0803", "GIR repository not found" },
 	{ "E0804", "await outside an async function" },
 	{ "E0805", "block() inside an async function" },
+	{ "E0806", "inline lua without uses lua" },
+	{ "E0807", "tallow built without Lua" },
 };
 
 const Tlw0DiagCode *

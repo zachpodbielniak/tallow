@@ -71,7 +71,7 @@ GEN_CC = $(CC) $(GEN_WARNINGS) $(CFLAGS_BUILD) -Iruntime $(CFLAGS_DEPS)
 TALLOWC_DEFS = -DTLW_VERSION_STRING=\"$(VERSION)\" -DTLW_GIT_SHA=\"$(GIT_SHA)\" \
                -DTLW_STD_DIR=\"$(STDDIR)\" -DTLW_DEV_STD_DIR=\"$(CURDIR)/std\" \
                -DTLW_DEV_RT_DIR=\"$(CURDIR)/runtime\" -DTLW_DEV_OUT_DIR=\"$(CURDIR)/$(OUTDIR)\" \
-               -DTLW_DEV_EXTRA=\"$(filter -fsanitize%,$(CFLAGS_BUILD))\"
+               -DTLW_DEV_EXTRA=\"$(filter -fsanitize%,$(CFLAGS_BUILD))\" -DTLW_LUA_PKG=\"$(LUA_PKG)\"
 GEN_LD = $(RT_STATIC) $(LDFLAGS) $(LDFLAGS_DEPS)
 TALLOWC_FLAGS := -I compiler --std std
 
@@ -145,7 +145,7 @@ $(OBJDIR)/tests/support/%.o: tests/support/%.c
 		-c $< -o $@
 
 GEN_CFLAGS_CORE := $(shell $(PKG_CONFIG) --cflags $(DEPS_CORE) 2>/dev/null)
-TEST_ENV := TLW_TALLOW0=$(CURDIR)/$(TALLOW0) TLW_TALLOW=$(CURDIR)/$(TALLOW) \
+TEST_ENV := TLW_TALLOW0=$(CURDIR)/$(TALLOW0) TLW_TALLOW=$(CURDIR)/$(TALLOW) TLW_LUA_PKG='$(LUA_PKG)' \
             TLW_GEN_CFLAGS='$(GEN_WARNINGS) $(CFLAGS_BUILD) -Werror -I$(CURDIR)/runtime $(GEN_CFLAGS_CORE)' \
             TLW_GEN_LIBS='$(CURDIR)/$(RT_STATIC) $(LDFLAGS) $(LDFLAGS_DEPS)' \
             TALLOW_GIR_PATH=../../fixtures/gir G_DEBUG=gc-friendly ASAN_OPTIONS=detect_leaks=1 \

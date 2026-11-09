@@ -17,16 +17,18 @@ hostname() = inline c () -> own str {
 - `-> own T` promises a fresh allocation; the checker trusts the boundary and does not look inside.
 - Need a header? `extern include "x.h";` at the top level.
 
-## inline lua / inline bash (0.10.0)
+## inline lua / inline bash (0.10.0, tallow only)
 
 ```tallow
-uses lua;
-counts :: borrow str -> own {str: i64}
-counts(text) = inline lua (text) -> own {str: i64} {
+uses lua;                                    /* required for inline lua (E0806) */
+let counts = inline lua (text) -> own {str: i64} {
 	local t = {}
 	for w in text:gmatch("%a+") do t[w] = (t[w] or 0) + 1 end
 	return t
-}
-let n = inline bash (dir) -> i64 { ls "${1}" | wc -l };
+}?;                                          /* fallible like a call: ? or match */
+let n = inline bash (dir) -> i64 { ls -1 "$1" | wc -l }?;
 ```
-Lua flavour is chosen at build time (`make LUA=puc|jit`, default auto). Marshaling is generated from the boundary types; mismatches are `TLW_ERROR_INLINE` errors. bash gets bindings as `$1..` (never spliced) and its stdout is parsed into the declared type. Unknown languages are E0702.
+- Lua types: bool, ints, f64, str, [str]/[i64]/[f64], {str: str}/{str: i64}, (); bash: scalars/str in, stdout → str/int/f64/bool/[str] lines/() out (E0703 otherwise).
+- Errors (Lua error, wrong shape, bad parse, nonzero exit) are TLW_ERROR_INLINE/COMMAND, never crashes.
+- Lua flavour fixed at tallow build: `LUA=auto|puc|jit|none` (E0807 when none); one lua_State per program; `tallow build` links it.
+- bash args are `$1..` (separate argv entries, never spliced).

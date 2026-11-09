@@ -112,6 +112,18 @@ struct Lexer {
 	toks: borrow [Token],
 	pending_inline: bool,
 	paren_depth: i64,
+	/* braces of a map type in an inline block's result: `-> own {str: i64} {` */
+	type_braces: i64,
+}
+
+/* does a `{` here open a type (it follows `->`, `own`, `:`, ...)? */
+fn brace_starts_type(lx: Lexer) -> bool {
+	if lx.toks.len() == 0 {
+		return false;
+	}
+	let k = lx.toks[lx.toks.len() - 1].kind;
+	return k == Arrow || k == KwOwn || k == KwBorrow || k == Question || k == LBracket || k == Colon || k == Comma ||
+	       k == LParen;
 }
 
 fn lexer_peek(lx: Lexer, ahead: i64) -> u8 {
@@ -523,7 +535,7 @@ fn lex_range(d: Diag, kw: {str: TokKind}, src: i64, start: i64, end: i64, line: 
 	let b = d.sources[src].bytes;
 	var toks: [Token] = [];
 	var lx = Lexer { b = b, src = src, pos = start, end = end, line = line, col = col, toks = toks,
-		pending_inline = false, paren_depth = 0 };
+		pending_inline = false, paren_depth = 0, type_braces = 0 };
 	/* `#!...` on the first line of a file (a script) is not code */
 	if start == 0 && end >= 2 && b[0] == '#' && b[1] == '!' {
 		while lx.pos < lx.end && lx.peek(0) != '\n' {
@@ -567,6 +579,17 @@ fn lex_range(d: Diag, kw: {str: TokKind}, src: i64, start: i64, end: i64, line: 
 			lexer_string(lx, d);
 		} else if c == '\'' {
 			lexer_char(lx, d);
+		} else if c == '{' && lx.pending_inline && (lx.type_braces > 0 || brace_starts_type(lx)) {
+			/* a map type in the result, not the block */
+			lx.type_braces += 1;
+			let s = lx.here();
+			lx.bump();
+			lx.push(LBrace, s, "");
+		} else if c == '}' && lx.pending_inline && lx.type_braces > 0 {
+			lx.type_braces -= 1;
+			let s = lx.here();
+			lx.bump();
+			lx.push(RBrace, s, "");
 		} else if c == '{' && lx.pending_inline && lx.paren_depth == 0 {
 			lx.pending_inline = false;
 			lexer_raw_block(lx, d);

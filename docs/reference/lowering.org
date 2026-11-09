@@ -170,6 +170,9 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 |--------+---+--------|
 | =inline c (x) -> u32 { .. }= | =static inline guint32 tlw_inline_c0(guint64 x) { (void)x; { #line N "f.tlw" .. } }= and a call | inline_c |
 | =extern include "h"= | =#include <h>= | inline_c |
+| =inline lua (n) -> i64 { .. }?= (tallow 0.10) | =static gint64 tlw_inline_lua0(gint64 a0, GError **error)=: =luaL_loadbuffer= once (registry ref), push bindings, =lua_pcall=, checked conversion; the call site propagates =tlw_err= | inline_scripts |
+| =inline bash (x) -> str { .. }?= | =static gchar *tlw_inline_bash1(..)=: =tlw_cmd_new()= with =bash=, =-c=, the block, =tallow-inline= and the bindings as words; =tlw_cmd_output= and a parse into the result type | inline_scripts |
+| =uses lua;= | =#include <lua.h>= / =<lauxlib.h>= / =<lualib.h>= and one shared =lua_State= | gir/inline_scripts |
 
 * GIR imports and exports
 :PROPERTIES:

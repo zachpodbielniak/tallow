@@ -2650,7 +2650,7 @@ fn parse_fragment(d: Diag, kw: {str: TokKind}, src: i64, start: i64, end: i64, l
 		lambda_count = lambda_base, attr_specialize = false, attr_gtype = "",
 		pending_signals = [] };
 	var m = Module { name = none, prefix = none, type_prefix = "", src = src, imports = [], items = [],
-		names = {}, loc = p.here(), is_prelude = false, is_gir = false, c_includes = [], packages = [], lambda_next = 0 };
+		names = {}, loc = p.here(), is_prelude = false, is_gir = false, c_includes = [], packages = [], lambda_next = 0, uses_lua = false };
 	parse_items(p, m);
 	move_items(p.lambdas, m.items);
 	m.lambda_next = p.lambda_count;
@@ -2837,7 +2837,17 @@ fn parse_items(p: Parser, m: Module) {
 			}
 			TIdent => {
 				let nk = p.tok_at(1).kind;
-				if t.text == "test" && nk == TString {
+				if t.text == "uses" && nk == TIdent && p.tok_at(2).kind == Semi {
+					/* uses lua; */
+					p.advance();
+					let what = p.advance();
+					p.advance();
+					if what.text == "lua" {
+						m.uses_lua = true;
+					} else {
+						p.d.error(what.loc, "E0702", "unknown inline language `${what.text}` in `uses`");
+					}
+				} else if t.text == "test" && nk == TString {
 					/* test "title" { body }: a hidden fallible function */
 					p.advance();
 					let tt = p.advance();
@@ -2895,7 +2905,7 @@ fn parse_module(d: Diag, kw: {str: TokKind}, src: i64) -> own Module {
 		lambda_count = 0, attr_specialize = false, attr_gtype = "",
 		pending_signals = [] };
 	var m = Module { name = none, prefix = none, type_prefix = "", src = src, imports = [], items = [],
-		names = {}, loc = p.here(), is_prelude = false, is_gir = false, c_includes = [], packages = [], lambda_next = 0 };
+		names = {}, loc = p.here(), is_prelude = false, is_gir = false, c_includes = [], packages = [], lambda_next = 0, uses_lua = false };
 	if p.at(KwModule) {
 		p.advance();
 		m.loc = p.here();

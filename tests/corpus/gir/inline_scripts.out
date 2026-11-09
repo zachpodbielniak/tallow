@@ -1,0 +1,9 @@
+3 1
+6
+TALLOW
+error: lua block at inline_scripts.tlw:26 returned a string, expected i64
+error: true
+3
+hi tallow 3
+side effect
+bash error: true

@@ -1,0 +1,10 @@
+/* @needs tallow: inline lua needs `uses lua;`, values must cross the boundary, blocks can fail */
+struct P {
+	x: i64,
+}
+
+fn main() {
+	let p = P { x = 1 };
+	let a = inline lua (p) -> i64 { return 1 };
+	let b = inline bash () -> ?str { echo }?;
+}

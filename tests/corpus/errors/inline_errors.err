@@ -1,0 +1,16 @@
+inline_errors.tlw:8:10: error[E0806]: a module with `inline lua` declares it: add `uses lua;` at the top
+     8 | 	let a = inline lua (p) -> i64 { return 1 };
+       | 	        ^
+inline_errors.tlw:8:22: error[E0703]: `inline lua` cannot take a `P`
+     8 | 	let a = inline lua (p) -> i64 { return 1 };
+       | 	                    ^
+inline_errors.tlw:8:10: error[E0416]: an `inline lua` block can fail: propagate with `?` or handle it with `match ... { ok v => ..., err e => ... }`
+     8 | 	let a = inline lua (p) -> i64 { return 1 };
+       | 	        ^
+inline_errors.tlw:9:10: error[E0703]: `inline bash` cannot return a `?str`
+     9 | 	let b = inline bash () -> ?str { echo }?;
+       | 	        ^
+inline_errors.tlw:9:41: error[E0415]: `?` passes errors to the caller: the enclosing function must be declared `! GError`
+     9 | 	let b = inline bash () -> ?str { echo }?;
+       | 	                                       ^
+tallow: 5 errors
