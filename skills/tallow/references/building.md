@@ -6,7 +6,8 @@ make tests                       # hermetic suite, must pass with zero warnings
 make DEBUG=1 SANITIZE=1 tests    # ASan/UBSan + leak checks -> build/debug-sanitize/
 make bootstrap-check             # stage2 == stage3 C
 make regen-bootstrap             # verified stage3 C -> bootstrap/tallowc.c
-make GIR=1 gir                   # TallowRt-1.0.gir + typelib
+make GIR=1 gir                   # TallowRt-1.0 + Tallow-1.0 GIRs and typelibs
+make GCCJIT=0                    # libtallow without libgccjit (gcc backend only)
 make install PREFIX=$HOME/.local
 make install-skills              # this skill -> ~/.agents/skills/tallow (+ links); SKILLS_LINK=1 symlinks
 make list-packages | check-deps | show-config | help
@@ -18,11 +19,12 @@ Clean then build in sequence: `make clean && make -j8` (never `make -j clean all
 | `compiler/tallowc/` | the compiler (Tallow) |
 | `bootstrap/` | `tallowc.c`: the compiler's generated C, stage 1 source (never hand-edit) |
 | `runtime/` | libtallow-rt (`tallow-rt.h`) |
+| `compiler/libtallow/`, `libtallow/` | libtallow-1.0: Tallow entry (`lib.tlw`, rendered `-H`) + GObject layer (`tallow.h`) |
 | `std/tallow/` | prelude + std modules |
 | `tests/` | `test-check.c`, `test-cli.c`, `test-corpus.c`, `test-robustness.c`, `runtime/`; `corpus/{run,leaks,errors,lowering,gir,explain,fmt}`; `support/*.sh` |
 | `docs/` | org-mode docs; `reference/lowering.org` is the contract |
 | `skills/tallow/` | this skill |
 
-Packages (Fedora): core `gcc make pkgconf-pkg-config glib2-devel ShellCheck`; GIR `gobject-introspection-devel`; async `libdex-devel`; LSP `json-glib-devel`; Lua `lua-devel lua-lgi luajit-devel`; extras `libffi-devel gtk4-devel`; tooling `lcov american-fuzzy-lop valgrind`. Report missing ones; never install on the host without asking.
+Packages (Fedora): core `gcc make pkgconf-pkg-config glib2-devel ShellCheck`; GIR `gobject-introspection-devel`; async `libdex-devel`; LSP `json-glib-devel`; Lua `lua-devel lua-lgi luajit-devel`; embedding `libgccjit-devel`; extras `libffi-devel gtk4-devel`; tooling `lcov american-fuzzy-lop valgrind`. Report missing ones; never install on the host without asking.
 
 Workflow: worktree under `trees/<name>`, Conventional Commits, docs + tests + skill in the same commit.

@@ -1,0 +1,18 @@
+/* a throwing GIR function returning a scalar returns it directly (KeyFile.get_integer) */
+import GLib from gir;
+
+fn read_port(kf: GLib.KeyFile) -> int ! GError {
+	return kf.get_integer("server", "port")?;
+}
+
+fn main() -> int ! GError {
+	let kf = GLib.KeyFile.new();
+	let text = "[server]\nport=8080\nname=x\n";
+	kf.load_from_data(text, text.len() as u64, .none)?;
+	print("port ${read_port(kf)?}");
+	match kf.get_integer("server", "name") {
+		ok v => print("unexpected ${v}"),
+		err e => print("name is not a number"),
+	}
+	return 0;
+}

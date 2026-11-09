@@ -13,7 +13,7 @@
 
 PROJECT_NAME  := tallow
 VERSION_MAJOR := 0
-VERSION_MINOR := 11
+VERSION_MINOR := 12
 VERSION_MICRO := 0
 VERSION       := $(VERSION_MAJOR).$(VERSION_MINOR).$(VERSION_MICRO)
 API_VERSION   := 1.0
@@ -36,6 +36,7 @@ GIRDIR        ?= $(DATADIR)/gir-1.0
 TYPELIBDIR    ?= $(LIBDIR)/girepository-1.0
 STDDIR        ?= $(DATADIR)/tallow/std
 RTINCLUDEDIR  ?= $(INCLUDEDIR)/tallow-rt-$(API_VERSION)
+LIBINCLUDEDIR ?= $(INCLUDEDIR)/tallow-$(API_VERSION)
 
 # ---------------------------------------------------------------------------
 # Build type
@@ -48,6 +49,9 @@ V        ?= 0
 # inline lua flavour: puc (Lua 5.4) or jit (LuaJIT); auto picks puc when
 # its pkg-config module exists, else jit, else none (inline lua disabled)
 LUA      ?= auto
+# libtallow's loading backend: auto uses libgccjit when its header is
+# found (in-process compile), else only the gcc-subprocess backend is built
+GCCJIT   ?= auto
 
 ifeq ($(DEBUG),1)
     BUILD_TYPE := debug
@@ -112,6 +116,18 @@ else ifeq ($(LUA_FLAVOUR),jit)
     LUA_PKG := luajit
 else
     LUA_PKG :=
+endif
+
+ifeq ($(GCCJIT),auto)
+    HAVE_GCCJIT := $(shell test -f /usr/include/libgccjit.h && echo 1 || echo 0)
+else ifeq ($(GCCJIT),1)
+    HAVE_GCCJIT := 1
+else
+    HAVE_GCCJIT := 0
+endif
+ifeq ($(HAVE_GCCJIT),1)
+    CFLAGS_GCCJIT  := -DTALLOW_HAVE_GCCJIT=1
+    LDFLAGS_GCCJIT := -lgccjit
 endif
 
 CFLAGS_DEPS  := $(shell $(PKG_CONFIG) --cflags $(DEPS_CORE) 2>/dev/null)
@@ -184,6 +200,7 @@ PKGS_CORE    := gcc make pkgconf-pkg-config glib2-devel ShellCheck
 PKGS_GIR     := gobject-introspection-devel
 PKGS_ASYNC   := libdex-devel
 PKGS_LSP     :=
+PKGS_EMBED   := libgccjit-devel
 PKGS_LUA     := lua-devel lua-lgi luajit-devel
 PKGS_EXTRA   := libffi-devel gtk4-devel
 PKGS_TOOLING := lcov american-fuzzy-lop valgrind

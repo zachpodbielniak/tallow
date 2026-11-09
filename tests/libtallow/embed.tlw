@@ -1,0 +1,25 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * embed.tlw - a Tallow program that embeds the Tallow compiler through
+ * its own GIR (Tallow-1.0): check, then load and run a program in process.
+ * Built and run by test-libtallow (/libtallow/gir-embed).
+ */
+import Tallow from gir "Tallow-1.0";
+
+fn main(args: [str]) -> int ! GError {
+	let c = Tallow.Compiler.new();
+	c.set_std_dir(args[1]);
+	c.set_cache_dir(args[2]);
+	match c.check_source("x.tlw", "fn main() { print(nope); }") {
+		ok _ => print("accepted"),
+		err e => {
+			let named = e.message.contains("E0301");
+			print("rejected, names E0301: ${named}");
+		}
+	}
+	let m = c.load_source("y.tlw", "fn main() {\n\tprint(\"from the loaded module\");\n}\n")?;
+	print("cached: ${m.get_from_cache()}");
+	let status = m.run_main(["z"])?;
+	print("status ${status}");
+	return 0;
+}

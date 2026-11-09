@@ -4961,6 +4961,13 @@ tc_gir_conv_value_type(
 	TcXmlXNode *v,
 	gboolean is_return
 );
+TcAstTypeExpr *
+tc_gir_conv_str_array(
+	TcGirGirConv *g,
+	TcXmlXNode *v,
+	TcXmlXNode *arr,
+	gboolean is_return
+);
 void
 tc_gir_conv_add_item(
 	TcGirGirConv *g,
@@ -25192,9 +25199,16 @@ tc_emit_emit_fallible_call(
 		return tc_emit_cv(g_steal_pointer(&t_3), (f)->ret_own);
 	}
 	t_4 = tc_emit_stmt_tmp(em, (f)->ret_ty, FALSE, "r");
+	if ((((TcAstModule *)g_ptr_array_index((c)->modules, tlw_index(((call)->item / tc_ty_ITEM_SHIFT), (c)->modules->len))))->is_gir) {
+		{
+			g_autofree gchar *tlw_t7 = NULL;
+			tlw_buf_push(tc_emit_em_pre(em), (tlw_t7 = g_strdup_printf("%s = %s(%s%s&tlw_err);\n", t_4, (f)->c_name, args, sep)));
+		}
+		return tc_emit_cv(g_steal_pointer(&t_4), FALSE);
+	}
 	{
-		g_autofree gchar *tlw_t7 = NULL;
-		tlw_buf_push(tc_emit_em_pre(em), (tlw_t7 = g_strdup_printf("%s(%s%s&%s, &tlw_err);\n", (f)->c_name, args, sep, t_4)));
+		g_autofree gchar *tlw_t8 = NULL;
+		tlw_buf_push(tc_emit_em_pre(em), (tlw_t8 = g_strdup_printf("%s(%s%s&%s, &tlw_err);\n", (f)->c_name, args, sep, t_4)));
 	}
 	return tc_emit_cv(g_steal_pointer(&t_4), FALSE);
 }
@@ -25206,7 +25220,7 @@ tc_emit_emit_fallible_call(
  * @callee: (transfer none): a `Expr`
  * @args: (transfer none): a `[Expr]`
  *
- * Defined at compiler/tallowc/emit.tlw:569.
+ * Defined at compiler/tallowc/emit.tlw:574.
  *
  * Returns: (transfer full): a `CVal`
  */
@@ -25445,7 +25459,7 @@ tc_emit_emit_builtin(
  * @recv_: (transfer none): a `Expr`
  * @args: (transfer none): a `[Expr]`
  *
- * Defined at compiler/tallowc/emit.tlw:682.
+ * Defined at compiler/tallowc/emit.tlw:687.
  *
  * Returns: (transfer full): a `CVal`
  */
@@ -25664,7 +25678,7 @@ tc_emit_emit_builtin_method(
  * @recv_: (transfer none): a `Expr`
  * @key: (transfer none): a `Expr`
  *
- * Defined at compiler/tallowc/emit.tlw:799.
+ * Defined at compiler/tallowc/emit.tlw:804.
  *
  * Returns: (transfer full): a `CVal`
  */
@@ -25697,7 +25711,7 @@ tc_emit_map_key_call(
  * @item: a `i64`
  * @idx: a `i64`
  *
- * Defined at compiler/tallowc/emit.tlw:812.
+ * Defined at compiler/tallowc/emit.tlw:817.
  *
  * Returns: (transfer full): a `str`
  */
@@ -25726,7 +25740,7 @@ tc_emit_variant_tag(
  * @fields: (transfer none): a `[Field]`
  * @name: (transfer none): a `str`
  *
- * Defined at compiler/tallowc/emit.tlw:821.
+ * Defined at compiler/tallowc/emit.tlw:826.
  *
  * Returns: a `i64`
  */
@@ -25750,7 +25764,7 @@ tc_emit_field_ty(
  * @acc: (transfer none): a `str`
  * @ty: a `i64`
  *
- * Defined at compiler/tallowc/emit.tlw:830.
+ * Defined at compiler/tallowc/emit.tlw:835.
  *
  * Returns: (transfer full): a `str`
  */
@@ -25919,7 +25933,7 @@ tc_emit_pat_cond(
  * @ty: a `i64`
  * @out: (transfer none): a `[str]`
  *
- * Defined at compiler/tallowc/emit.tlw:896.
+ * Defined at compiler/tallowc/emit.tlw:901.
  */
 void
 tc_emit_pat_binds(
@@ -26005,7 +26019,7 @@ tc_emit_pat_binds(
  * tc_emit_pat_total:
  * @p: (transfer none): a `Pattern`
  *
- * Defined at compiler/tallowc/emit.tlw:936.
+ * Defined at compiler/tallowc/emit.tlw:941.
  *
  * Returns: a `bool`
  */
@@ -26066,7 +26080,7 @@ tc_emit_pat_total(
  * tc_emit_tuple_total:
  * @elems: (transfer none): a `[Pattern]`
  *
- * Defined at compiler/tallowc/emit.tlw:952.
+ * Defined at compiler/tallowc/emit.tlw:957.
  *
  * Returns: a `bool`
  */
@@ -26091,7 +26105,7 @@ tc_emit_tuple_total(
  * tc_emit_fields_total:
  * @fields: (transfer none): a `[FieldPat]`
  *
- * Defined at compiler/tallowc/emit.tlw:961.
+ * Defined at compiler/tallowc/emit.tlw:966.
  *
  * Returns: a `bool`
  */
@@ -26129,7 +26143,7 @@ tc_emit_fields_total(
  * @pdecls: (transfer none): a `str`
  * @pstmts: (transfer none): a `str`
  *
- * Defined at compiler/tallowc/emit.tlw:976.
+ * Defined at compiler/tallowc/emit.tlw:981.
  *
  * Returns: (transfer full): a `str`
  */
@@ -26217,7 +26231,7 @@ tc_emit_emit_arm_body(
  * @target: (transfer none): a `str`
  * @want: a `Want`
  *
- * Defined at compiler/tallowc/emit.tlw:1014.
+ * Defined at compiler/tallowc/emit.tlw:1019.
  */
 void
 tc_emit_emit_match(
@@ -26538,7 +26552,7 @@ tc_emit_emit_match(
  * @raw: (transfer none): a `str`
  * @raw_loc: (transfer none): a `Loc`
  *
- * Defined at compiler/tallowc/emit.tlw:1159.
+ * Defined at compiler/tallowc/emit.tlw:1164.
  *
  * Returns: (transfer full): a `str`
  */
@@ -26651,7 +26665,7 @@ tc_emit_emit_inline(
  * @obj: (transfer none): a `Expr`
  * @index_: (transfer none): a `Expr`
  *
- * Defined at compiler/tallowc/emit.tlw:1212.
+ * Defined at compiler/tallowc/emit.tlw:1217.
  *
  * Returns: (transfer full): a `CVal`
  */
@@ -26736,7 +26750,7 @@ tc_emit_emit_index(
  * tc_emit_op_text:
  * @op: a `Op`
  *
- * Defined at compiler/tallowc/emit.tlw:1243.
+ * Defined at compiler/tallowc/emit.tlw:1248.
  *
  * Returns: (transfer none): a `str`
  */
@@ -26817,7 +26831,7 @@ tc_emit_op_text(
  * tc_emit_is_narrow:
  * @k: a `TKind`
  *
- * Defined at compiler/tallowc/emit.tlw:1252.
+ * Defined at compiler/tallowc/emit.tlw:1257.
  *
  * Returns: a `bool`
  */
@@ -26835,7 +26849,7 @@ tc_emit_is_narrow(
  * @l: (transfer none): a `Expr`
  * @r: (transfer none): a `Expr`
  *
- * Defined at compiler/tallowc/emit.tlw:1257.
+ * Defined at compiler/tallowc/emit.tlw:1262.
  *
  * Returns: (transfer full): a `CVal`
  */
@@ -26921,7 +26935,7 @@ tc_emit_emit_binary(
  * @l: (transfer none): a `Expr`
  * @r: (transfer none): a `Expr`
  *
- * Defined at compiler/tallowc/emit.tlw:1310.
+ * Defined at compiler/tallowc/emit.tlw:1315.
  *
  * Returns: (transfer full): a `CVal`
  */
@@ -27057,7 +27071,7 @@ tc_emit_emit_coalesce(
  * @e: (transfer none): a `Expr`
  * @inits: (transfer none): a `[FieldInit]`
  *
- * Defined at compiler/tallowc/emit.tlw:1361.
+ * Defined at compiler/tallowc/emit.tlw:1366.
  *
  * Returns: (transfer full): a `CVal`
  */
@@ -27137,7 +27151,7 @@ tc_emit_emit_construct(
  * @inits: (transfer none): a `[FieldInit]`
  * @name: (transfer none): a `str`
  *
- * Defined at compiler/tallowc/emit.tlw:1393.
+ * Defined at compiler/tallowc/emit.tlw:1398.
  *
  * Returns: a `i64`
  */
@@ -27167,7 +27181,7 @@ tc_emit_find_init(
  * @e: (transfer none): a `Expr`
  * @elems: (transfer none): a `[Expr]`
  *
- * Defined at compiler/tallowc/emit.tlw:1402.
+ * Defined at compiler/tallowc/emit.tlw:1407.
  *
  * Returns: (transfer full): a `CVal`
  */
@@ -27253,7 +27267,7 @@ tc_emit_emit_array_lit(
  * @elem_own: a `bool`
  * @v: (transfer none): a `Expr`
  *
- * Defined at compiler/tallowc/emit.tlw:1431.
+ * Defined at compiler/tallowc/emit.tlw:1436.
  *
  * Returns: (transfer full): a `str`
  */
@@ -27283,7 +27297,7 @@ tc_emit_map_value_code(
  * @key: a `i64`
  * @k: (transfer none): a `Expr`
  *
- * Defined at compiler/tallowc/emit.tlw:1440.
+ * Defined at compiler/tallowc/emit.tlw:1445.
  *
  * Returns: (transfer full): a `str`
  */
@@ -27312,7 +27326,7 @@ tc_emit_map_key_code(
  * @keys: (transfer none): a `[Expr]`
  * @vals: (transfer none): a `[Expr]`
  *
- * Defined at compiler/tallowc/emit.tlw:1447.
+ * Defined at compiler/tallowc/emit.tlw:1452.
  *
  * Returns: (transfer full): a `CVal`
  */
@@ -27371,7 +27385,7 @@ tc_emit_emit_map_lit(
  * @em: (transfer none): a `Em`
  * @e: (transfer none): a `Expr`
  *
- * Defined at compiler/tallowc/emit.tlw:1468.
+ * Defined at compiler/tallowc/emit.tlw:1473.
  *
  * Returns: (transfer full): a `CVal`
  */
@@ -27755,7 +27769,7 @@ tc_emit_emit_raw(
  * @e: (transfer none): a `Expr`
  * @want: a `Want`
  *
- * Defined at compiler/tallowc/emit.tlw:1633.
+ * Defined at compiler/tallowc/emit.tlw:1638.
  *
  * Returns: (transfer full): a `str`
  */
@@ -27802,7 +27816,7 @@ tc_emit_emit_val(
  * @v: (transfer none): a `CVal`
  * @want: a `Want`
  *
- * Defined at compiler/tallowc/emit.tlw:1666.
+ * Defined at compiler/tallowc/emit.tlw:1671.
  *
  * Returns: (transfer full): a `str`
  */
@@ -27839,7 +27853,7 @@ tc_emit_tuple_val(
  * @iface_name: (transfer none): a `str`
  * @target: (transfer none): a `str`
  *
- * Defined at compiler/tallowc/emit.tlw:1689.
+ * Defined at compiler/tallowc/emit.tlw:1694.
  *
  * Returns: (transfer full): a `str`
  */
@@ -27982,7 +27996,7 @@ tc_emit_emit_impl_vtable(
  * @ownp: a `bool`
  * @owner: (transfer none): a `Item`
  *
- * Defined at compiler/tallowc/emit.tlw:1752.
+ * Defined at compiler/tallowc/emit.tlw:1757.
  *
  * Returns: (transfer full): a `str`
  */
@@ -28004,7 +28018,7 @@ tc_emit_gi_ctype(
  * @em: (transfer none): a `Em`
  * @t: a `i64`
  *
- * Defined at compiler/tallowc/emit.tlw:1760.
+ * Defined at compiler/tallowc/emit.tlw:1765.
  *
  * Returns: (transfer full): a `str`
  */
@@ -28046,7 +28060,7 @@ tc_emit_gtype_of(
  * @em: (transfer none): a `Em`
  * @f: (transfer none): a `Field`
  *
- * Defined at compiler/tallowc/emit.tlw:1788.
+ * Defined at compiler/tallowc/emit.tlw:1793.
  *
  * Returns: (transfer full): a `str`
  */
@@ -28094,7 +28108,7 @@ tc_emit_param_spec(
  * @protos: (transfer none): a `Buf`
  * @defs: (transfer none): a `Buf`
  *
- * Defined at compiler/tallowc/emit.tlw:1820.
+ * Defined at compiler/tallowc/emit.tlw:1825.
  */
 void
 tc_emit_emit_gtype_helpers(
@@ -28509,7 +28523,7 @@ tc_emit_emit_gtype_helpers(
  * @it: (transfer none): a `Item`
  * @name: (transfer none): a `str`
  *
- * Defined at compiler/tallowc/emit.tlw:1984.
+ * Defined at compiler/tallowc/emit.tlw:1989.
  *
  * Returns: a `i64`
  */
@@ -28546,7 +28560,7 @@ tc_emit_signal_item_id(
  * @protos: (transfer none): a `Buf`
  * @defs: (transfer none): a `Buf`
  *
- * Defined at compiler/tallowc/emit.tlw:1993.
+ * Defined at compiler/tallowc/emit.tlw:1998.
  */
 void
 tc_emit_emit_boxed_helpers(
@@ -28603,7 +28617,7 @@ tc_emit_emit_boxed_helpers(
  * @em: (transfer none): a `Em`
  * @it: (transfer none): a `Item`
  *
- * Defined at compiler/tallowc/emit.tlw:2011.
+ * Defined at compiler/tallowc/emit.tlw:2016.
  *
  * Returns: (transfer full): a `str`
  */
@@ -28719,7 +28733,7 @@ tc_emit_emit_ginterface(
  * @iface_name: (transfer none): a `str`
  * @target: (transfer none): a `str`
  *
- * Defined at compiler/tallowc/emit.tlw:2055.
+ * Defined at compiler/tallowc/emit.tlw:2060.
  *
  * Returns: (transfer full): a `str`
  */
@@ -28853,7 +28867,7 @@ tc_emit_emit_ginterface_impl(
  * @em: (transfer none): a `Em`
  * @out: (transfer none): a `Buf`
  *
- * Defined at compiler/tallowc/emit.tlw:2116.
+ * Defined at compiler/tallowc/emit.tlw:2121.
  */
 void
 tc_emit_emit_test_main(
@@ -28915,7 +28929,7 @@ tc_emit_emit_test_main(
  * tc_emit_lua_support:
  * @em: (transfer none): a `Em`
  *
- * Defined at compiler/tallowc/emit.tlw:2142.
+ * Defined at compiler/tallowc/emit.tlw:2147.
  */
 void
 tc_emit_lua_support(
@@ -28938,7 +28952,7 @@ tc_emit_lua_support(
  * @t: a `i64`
  * @name: (transfer none): a `str`
  *
- * Defined at compiler/tallowc/emit.tlw:2151.
+ * Defined at compiler/tallowc/emit.tlw:2156.
  *
  * Returns: (transfer full): a `str`
  */
@@ -29003,7 +29017,7 @@ tc_emit_lua_push(
  * @t: a `i64`
  * @where: (transfer none): a `str`
  *
- * Defined at compiler/tallowc/emit.tlw:2185.
+ * Defined at compiler/tallowc/emit.tlw:2190.
  *
  * Returns: (transfer full): a `str`
  */
@@ -29090,7 +29104,7 @@ tc_emit_lua_take(
  * @t: a `i64`
  * @name: (transfer none): a `str`
  *
- * Defined at compiler/tallowc/emit.tlw:2232.
+ * Defined at compiler/tallowc/emit.tlw:2237.
  *
  * Returns: (transfer full): a `str`
  */
@@ -29120,7 +29134,7 @@ tc_emit_bash_arg(
  * @t: a `i64`
  * @where: (transfer none): a `str`
  *
- * Defined at compiler/tallowc/emit.tlw:2247.
+ * Defined at compiler/tallowc/emit.tlw:2252.
  *
  * Returns: (transfer full): a `str`
  */
@@ -29164,7 +29178,7 @@ tc_emit_bash_take(
  * @em: (transfer none): a `Em`
  * @call: (transfer none): a `Expr`
  *
- * Defined at compiler/tallowc/emit.tlw:2274.
+ * Defined at compiler/tallowc/emit.tlw:2279.
  *
  * Returns: (transfer full): a `CVal`
  */
@@ -29419,7 +29433,7 @@ tc_emit_emit_script_inline(
  * @em: (transfer none): a `Em`
  * @e: (transfer none): a `Expr`
  *
- * Defined at compiler/tallowc/emit.tlw:2380.
+ * Defined at compiler/tallowc/emit.tlw:2385.
  *
  * Returns: (transfer full): a `str`
  */
@@ -29504,7 +29518,7 @@ tc_emit_emit_cmd_build(
  * tc_emit_async_env_type:
  * @f: (transfer none): a `Item`
  *
- * Defined at compiler/tallowc/emit.tlw:2410.
+ * Defined at compiler/tallowc/emit.tlw:2415.
  *
  * Returns: (transfer full): a `str`
  */
@@ -29524,7 +29538,7 @@ tc_emit_async_env_type(
  * @f: (transfer none): a `Item`
  * @out: (transfer none): a `Buf`
  *
- * Defined at compiler/tallowc/emit.tlw:2419.
+ * Defined at compiler/tallowc/emit.tlw:2424.
  */
 void
 tc_emit_emit_async_wrapper(
@@ -29659,7 +29673,7 @@ tc_emit_emit_async_wrapper(
  * @value: (transfer none) (nullable): a `?Expr`
  * @core: (transfer none): a `Buf`
  *
- * Defined at compiler/tallowc/emit.tlw:2465.
+ * Defined at compiler/tallowc/emit.tlw:2470.
  */
 void
 tc_emit_emit_async_return(
@@ -29732,7 +29746,7 @@ tc_emit_emit_async_return(
  * @e: (transfer none): a `Expr`
  * @operand: (transfer none): a `Expr`
  *
- * Defined at compiler/tallowc/emit.tlw:2496.
+ * Defined at compiler/tallowc/emit.tlw:2501.
  *
  * Returns: (transfer full): a `CVal`
  */
@@ -29792,7 +29806,7 @@ tc_emit_emit_await(
  * @em: (transfer none): a `Em`
  * @f: (transfer none): a `Item`
  *
- * Defined at compiler/tallowc/emit.tlw:2523.
+ * Defined at compiler/tallowc/emit.tlw:2528.
  *
  * Returns: (transfer full): a `str`
  */
@@ -29939,7 +29953,7 @@ tc_emit_gio_async_adapter(
  * @em: (transfer none): a `Em`
  * @call: (transfer none): a `Expr`
  *
- * Defined at compiler/tallowc/emit.tlw:2584.
+ * Defined at compiler/tallowc/emit.tlw:2589.
  *
  * Returns: (transfer full): a `CVal`
  */
@@ -30152,7 +30166,7 @@ tc_emit_emit_block_call(
  * tc_emit_lambda_env_type:
  * @f: (transfer none): a `Item`
  *
- * Defined at compiler/tallowc/emit.tlw:2652.
+ * Defined at compiler/tallowc/emit.tlw:2657.
  *
  * Returns: (transfer full): a `str`
  */
@@ -30171,7 +30185,7 @@ tc_emit_lambda_env_type(
  * @em: (transfer none): a `Em`
  * @f: (transfer none): a `Item`
  *
- * Defined at compiler/tallowc/emit.tlw:2657.
+ * Defined at compiler/tallowc/emit.tlw:2662.
  *
  * Returns: (transfer full): a `str`
  */
@@ -30222,7 +30236,7 @@ tc_emit_lambda_env_struct(
  * @em: (transfer none): a `Em`
  * @f: (transfer none): a `Item`
  *
- * Defined at compiler/tallowc/emit.tlw:2673.
+ * Defined at compiler/tallowc/emit.tlw:2678.
  *
  * Returns: (transfer full): a `str`
  */
@@ -30279,7 +30293,7 @@ tc_emit_lambda_env_free(
  * @e: (transfer none): a `Expr`
  * @caps: (transfer none): a `[Cap]`
  *
- * Defined at compiler/tallowc/emit.tlw:2700.
+ * Defined at compiler/tallowc/emit.tlw:2705.
  *
  * Returns: (transfer full): a `CVal`
  */
@@ -30392,7 +30406,7 @@ tc_emit_emit_lambda(
  * @em: (transfer none): a `Em`
  * @t: a `i64`
  *
- * Defined at compiler/tallowc/emit.tlw:2741.
+ * Defined at compiler/tallowc/emit.tlw:2746.
  *
  * Returns: (transfer full): a `str`
  */
@@ -30437,7 +30451,7 @@ tc_emit_closure_fp_type(
  * @callee: (transfer none): a `Expr`
  * @args: (transfer none): a `[Expr]`
  *
- * Defined at compiler/tallowc/emit.tlw:2754.
+ * Defined at compiler/tallowc/emit.tlw:2759.
  *
  * Returns: (transfer full): a `CVal`
  */
@@ -30496,7 +30510,7 @@ tc_emit_emit_closure_call(
  * @recv_: (transfer none): a `Expr`
  * @handler: (transfer none): a `Expr`
  *
- * Defined at compiler/tallowc/emit.tlw:2777.
+ * Defined at compiler/tallowc/emit.tlw:2782.
  *
  * Returns: (transfer full): a `CVal`
  */
@@ -30652,7 +30666,7 @@ tc_emit_emit_signal_connect(
  * @em: (transfer none): a `Em`
  * @e: (transfer none): a `Expr`
  *
- * Defined at compiler/tallowc/emit.tlw:2834.
+ * Defined at compiler/tallowc/emit.tlw:2839.
  *
  * Returns: (transfer full): a `CVal`
  */
@@ -30724,7 +30738,7 @@ tc_emit_emit_fn_value(
  * tc_emit_stmt_begin:
  * @em: (transfer none): a `Em`
  *
- * Defined at compiler/tallowc/emit.tlw:2862.
+ * Defined at compiler/tallowc/emit.tlw:2867.
  */
 void
 tc_emit_stmt_begin(
@@ -30740,7 +30754,7 @@ tc_emit_stmt_begin(
  * @core: (transfer none): a `str`
  * @out: (transfer none): a `Buf`
  *
- * Defined at compiler/tallowc/emit.tlw:2868.
+ * Defined at compiler/tallowc/emit.tlw:2873.
  */
 void
 tc_emit_stmt_end(
@@ -30772,7 +30786,7 @@ tc_emit_stmt_end(
  * @value: (transfer none) (nullable): a `?Expr`
  * @core: (transfer none): a `Buf`
  *
- * Defined at compiler/tallowc/emit.tlw:2878.
+ * Defined at compiler/tallowc/emit.tlw:2883.
  */
 void
 tc_emit_emit_return_value(
@@ -30852,7 +30866,7 @@ tc_emit_emit_return_value(
  * tc_emit_assign_op_text:
  * @op: a `Op`
  *
- * Defined at compiler/tallowc/emit.tlw:2924.
+ * Defined at compiler/tallowc/emit.tlw:2929.
  *
  * Returns: (transfer none): a `str`
  */
@@ -30890,7 +30904,7 @@ tc_emit_assign_op_text(
  * @op: a `Op`
  * @core: (transfer none): a `Buf`
  *
- * Defined at compiler/tallowc/emit.tlw:2931.
+ * Defined at compiler/tallowc/emit.tlw:2936.
  */
 void
 tc_emit_emit_assign(
@@ -31101,7 +31115,7 @@ tc_emit_emit_assign(
  * @e: (transfer none): a `Expr`
  * @core: (transfer none): a `Buf`
  *
- * Defined at compiler/tallowc/emit.tlw:3024.
+ * Defined at compiler/tallowc/emit.tlw:3029.
  */
 void
 tc_emit_emit_expr_stmt(
@@ -31172,7 +31186,7 @@ tc_emit_emit_expr_stmt(
  * @body: (transfer none): a `Block`
  * @out: (transfer none): a `Buf`
  *
- * Defined at compiler/tallowc/emit.tlw:3059.
+ * Defined at compiler/tallowc/emit.tlw:3064.
  */
 void
 tc_emit_emit_for(
@@ -31413,7 +31427,7 @@ tc_emit_emit_for(
  * @s: (transfer none): a `Stmt`
  * @out: (transfer none): a `Buf`
  *
- * Defined at compiler/tallowc/emit.tlw:3161.
+ * Defined at compiler/tallowc/emit.tlw:3166.
  */
 void
 tc_emit_emit_stmt(
@@ -31664,7 +31678,7 @@ tc_emit_emit_stmt(
  * @target: (transfer none): a `str`
  * @want: a `Want`
  *
- * Defined at compiler/tallowc/emit.tlw:3271.
+ * Defined at compiler/tallowc/emit.tlw:3276.
  *
  * Returns: (transfer full): a `str`
  */
@@ -31722,7 +31736,7 @@ tc_emit_emit_block(
  * @em: (transfer none): a `Em`
  * @f: (transfer none): a `Item`
  *
- * Defined at compiler/tallowc/emit.tlw:3298.
+ * Defined at compiler/tallowc/emit.tlw:3303.
  *
  * Returns: (transfer full): a `str`
  */
@@ -31750,7 +31764,7 @@ tc_emit_fn_ret_ctype(
  * @c: (transfer none): a `Compiler`
  * @f: (transfer none): a `Item`
  *
- * Defined at compiler/tallowc/emit.tlw:3312.
+ * Defined at compiler/tallowc/emit.tlw:3317.
  *
  * Returns: a `bool`
  */
@@ -31767,7 +31781,7 @@ tc_emit_has_out_result(
  * @c: (transfer none): a `Compiler`
  * @prm: (transfer none): a `Param`
  *
- * Defined at compiler/tallowc/emit.tlw:3316.
+ * Defined at compiler/tallowc/emit.tlw:3321.
  *
  * Returns: (transfer full): a `str`
  */
@@ -31793,7 +31807,7 @@ tc_emit_param_cname(
  * @f: (transfer none): a `Item`
  * @proto: a `bool`
  *
- * Defined at compiler/tallowc/emit.tlw:3328.
+ * Defined at compiler/tallowc/emit.tlw:3333.
  *
  * Returns: (transfer full): a `str`
  */
@@ -31906,7 +31920,7 @@ tc_emit_fn_signature(
  * @em: (transfer none): a `Em`
  * @f: (transfer none): a `Item`
  *
- * Defined at compiler/tallowc/emit.tlw:3388.
+ * Defined at compiler/tallowc/emit.tlw:3393.
  *
  * Returns: (transfer full): a `str`
  */
@@ -32009,7 +32023,7 @@ tc_emit_fn_doc(
  * @id: a `i64`
  * @out: (transfer none): a `Buf`
  *
- * Defined at compiler/tallowc/emit.tlw:3439.
+ * Defined at compiler/tallowc/emit.tlw:3444.
  */
 void
 tc_emit_emit_fn(
@@ -32187,7 +32201,7 @@ tc_emit_emit_fn(
  * @protos: (transfer none): a `Buf`
  * @defs: (transfer none): a `Buf`
  *
- * Defined at compiler/tallowc/emit.tlw:3529.
+ * Defined at compiler/tallowc/emit.tlw:3534.
  */
 void
 tc_emit_emit_struct_helpers(
@@ -32292,7 +32306,7 @@ tc_emit_emit_struct_helpers(
  * @protos: (transfer none): a `Buf`
  * @defs: (transfer none): a `Buf`
  *
- * Defined at compiler/tallowc/emit.tlw:3566.
+ * Defined at compiler/tallowc/emit.tlw:3571.
  */
 void
 tc_emit_emit_sum_helpers(
@@ -32425,7 +32439,7 @@ tc_emit_emit_sum_helpers(
  * @enums: (transfer none): a `Buf`
  * @types: (transfer none): a `Buf`
  *
- * Defined at compiler/tallowc/emit.tlw:3613.
+ * Defined at compiler/tallowc/emit.tlw:3618.
  */
 void
 tc_emit_emit_types(
@@ -32721,7 +32735,7 @@ tc_emit_emit_types(
  * @em: (transfer none): a `Em`
  * @types: (transfer none): a `Buf`
  *
- * Defined at compiler/tallowc/emit.tlw:3733.
+ * Defined at compiler/tallowc/emit.tlw:3738.
  */
 void
 tc_emit_emit_tuple_types(
@@ -32838,7 +32852,7 @@ tc_emit_emit_tuple_types(
  * @src: (transfer none): a `str`
  * @out_name: (transfer none): a `str`
  *
- * Defined at compiler/tallowc/emit.tlw:3776.
+ * Defined at compiler/tallowc/emit.tlw:3781.
  *
  * Returns: (transfer full): a `str`
  */
@@ -32978,7 +32992,7 @@ tc_emit_reindent(
  * @em: (transfer none): a `Em`
  * @out: (transfer none): a `Buf`
  *
- * Defined at compiler/tallowc/emit.tlw:3875.
+ * Defined at compiler/tallowc/emit.tlw:3880.
  */
 void
 tc_emit_emit_main_wrapper(
@@ -33068,7 +33082,7 @@ tc_emit_emit_main_wrapper(
  * tc_emit_emit_program:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at compiler/tallowc/emit.tlw:3934.
+ * Defined at compiler/tallowc/emit.tlw:3939.
  *
  * Returns: (transfer full): a `str`
  */
@@ -33474,7 +33488,7 @@ tc_emit_emit_program(
  * @c: (transfer none): a `Compiler`
  * @md: (transfer none): a `Module`
  *
- * Defined at compiler/tallowc/emit.tlw:4124.
+ * Defined at compiler/tallowc/emit.tlw:4129.
  *
  * Returns: a `bool`
  */
@@ -33511,7 +33525,7 @@ tc_emit_gir_used(
  * @em: (transfer none): a `Em`
  * @it: (transfer none): a `Item`
  *
- * Defined at compiler/tallowc/emit.tlw:4139.
+ * Defined at compiler/tallowc/emit.tlw:4144.
  *
  * Returns: (transfer full): a `str`
  */
@@ -33633,7 +33647,7 @@ tc_emit_type_chunk(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at compiler/tallowc/emit.tlw:4186.
+ * Defined at compiler/tallowc/emit.tlw:4191.
  *
  * Returns: (transfer full): a `str`
  */
@@ -33708,7 +33722,7 @@ tc_emit_gir_type_name(
  * tc_emit_xml_escape:
  * @s: (transfer none): a `str`
  *
- * Defined at compiler/tallowc/emit.tlw:4200.
+ * Defined at compiler/tallowc/emit.tlw:4205.
  *
  * Returns: (transfer full): a `str`
  */
@@ -33745,7 +33759,7 @@ tc_emit_xml_escape(
  * @t: a `i64`
  * @ownp: a `bool`
  *
- * Defined at compiler/tallowc/emit.tlw:4209.
+ * Defined at compiler/tallowc/emit.tlw:4214.
  *
  * Returns: (transfer full): a `str`
  */
@@ -33776,7 +33790,7 @@ tc_emit_gir_type_elem(
  * @t: a `i64`
  * @ownp: a `bool`
  *
- * Defined at compiler/tallowc/emit.tlw:4218.
+ * Defined at compiler/tallowc/emit.tlw:4223.
  *
  * Returns: (transfer none): a `str`
  */
@@ -33797,7 +33811,7 @@ tc_emit_gir_transfer(
  * @c: (transfer none): a `Compiler`
  * @f: (transfer none): a `Item`
  *
- * Defined at compiler/tallowc/emit.tlw:4226.
+ * Defined at compiler/tallowc/emit.tlw:4231.
  *
  * Returns: a `bool`
  */
@@ -33843,7 +33857,7 @@ tc_emit_gir_callable(
  * @version: (transfer none): a `str`
  * @header: (transfer none): a `str`
  *
- * Defined at compiler/tallowc/emit.tlw:4250.
+ * Defined at compiler/tallowc/emit.tlw:4255.
  *
  * Returns: (transfer full): a `str`
  */
@@ -42368,7 +42382,10 @@ tc_gir_conv_value_type(
 				}
 				found = TRUE;
 			}
-			else if (((tlw_str_eq((k)->name, "array") || tlw_str_eq((k)->name, "varargs")) || tlw_str_eq((k)->name, "callback"))) {
+			else if (tlw_str_eq((k)->name, "array")) {
+				return tc_gir_conv_str_array(g, v, k, is_return);
+			}
+			else if ((tlw_str_eq((k)->name, "varargs") || tlw_str_eq((k)->name, "callback"))) {
 				return NULL;
 			}
 		}
@@ -42390,11 +42407,66 @@ tc_gir_conv_value_type(
 }
 
 /*
+ * tc_gir_conv_str_array:
+ * @g: (transfer none): a `GirConv`
+ * @v: (transfer none): a `XNode`
+ * @arr: (transfer none): a `XNode`
+ * @is_return: a `bool`
+ *
+ * Defined at compiler/tallowc/gir.tlw:201.
+ *
+ * Returns: (transfer full) (nullable): a `?TypeExpr`
+ */
+TcAstTypeExpr *
+tc_gir_conv_str_array(
+	TcGirGirConv *g,
+	TcXmlXNode *v,
+	TcXmlXNode *arr,
+	gboolean is_return
+){
+	gboolean elem_utf8 = 0;
+	const gchar *transfer = NULL;
+	TcAstOwnQ q = (TcAstOwnQ)0;
+	g_autoptr(TcDiagLoc) l = NULL;
+	g_autoptr(TcAstTypeExpr) elem = NULL;
+	gboolean nullable = 0;
+	if ((!tlw_str_eq(tc_xml_xattr(arr, "name"), "GLib.PtrArray"))) {
+		return NULL;
+	}
+	elem_utf8 = FALSE;
+	{
+		guint tlw_i0 = 0;
+		TcXmlXNode *k = NULL;
+		for (tlw_i0 = 0; tlw_i0 < (arr)->kids->len; tlw_i0++) {
+			k = (TcXmlXNode *)g_ptr_array_index((arr)->kids, tlw_i0);
+			if ((tlw_str_eq((k)->name, "type") && tlw_str_eq(tc_xml_xattr(k, "name"), "utf8"))) {
+				elem_utf8 = TRUE;
+			}
+		}
+	}
+	transfer = tc_xml_xattr(v, "transfer-ownership");
+	if (((!elem_utf8) || tlw_str_eq(transfer, "container"))) {
+		return NULL;
+	}
+	q = TC_AST_OWN_Q_Q_BORROW;
+	if (tlw_str_eq(transfer, "full")) {
+		q = TC_AST_OWN_Q_Q_OWN;
+	}
+	else if (is_return) {
+		return NULL;
+	}
+	l = tc_diag_loc_new_2((g)->src, 1, 1, 0);
+	elem = tc_ast_type_expr_new(TC_AST_TE_KIND_TE_NAMED, tc_diag_loc_copy(l), TC_AST_OWN_Q_Q_DEFAULT, FALSE, g_strdup("str"), NULL, NULL, g_ptr_array_new_with_free_func((GDestroyNotify)tc_ast_type_expr_free));
+	nullable = (tlw_str_eq(tc_xml_xattr(v, "nullable"), "1") || tlw_str_eq(tc_xml_xattr(v, "allow-none"), "1"));
+	return tc_ast_type_expr_new(TC_AST_TE_KIND_TE_ARRAY, g_steal_pointer(&l), q, nullable, g_strdup(""), g_steal_pointer(&elem), NULL, g_ptr_array_new_with_free_func((GDestroyNotify)tc_ast_type_expr_free));
+}
+
+/*
  * tc_gir_conv_add_item:
  * @g: (transfer none): a `GirConv`
  * @it: (transfer full): a `Item`
  *
- * Defined at compiler/tallowc/gir.tlw:193.
+ * Defined at compiler/tallowc/gir.tlw:228.
  */
 void
 tc_gir_conv_add_item(
@@ -42428,7 +42500,7 @@ tc_gir_conv_add_item(
  * @name: (transfer none): a `str`
  * @self_type: (transfer none): a `str`
  *
- * Defined at compiler/tallowc/gir.tlw:205.
+ * Defined at compiler/tallowc/gir.tlw:240.
  */
 void
 tc_gir_conv_callable(
@@ -42450,7 +42522,7 @@ tc_gir_conv_callable(
  * @self_type: (transfer none): a `str`
  * @ctor_type: (transfer none): a `str`
  *
- * Defined at compiler/tallowc/gir.tlw:210.
+ * Defined at compiler/tallowc/gir.tlw:245.
  */
 void
 tc_gir_conv_callable_as(
@@ -42610,7 +42682,7 @@ tc_gir_conv_callable_as(
  * tc_gir_te_clone:
  * @t: (transfer none): a `TypeExpr`
  *
- * Defined at compiler/tallowc/gir.tlw:303.
+ * Defined at compiler/tallowc/gir.tlw:339.
  *
  * Returns: (transfer full): a `TypeExpr`
  */
@@ -42618,14 +42690,30 @@ TcAstTypeExpr *
 tc_gir_te_clone(
 	TcAstTypeExpr *t
 ){
-	return tc_ast_type_expr_new((t)->kind, tc_diag_loc_copy((t)->loc), (t)->q, (t)->nullable, g_strdup((t)->name), NULL, NULL, g_ptr_array_new_with_free_func((GDestroyNotify)tc_ast_type_expr_free));
+	g_autoptr(TcAstTypeExpr) elem = NULL;
+	elem = NULL;
+	{
+		TcAstTypeExpr *e = NULL;
+		if (((t)->elem != NULL)) {
+			e = (t)->elem;
+			{
+				TcAstTypeExpr *tlw_n0 = NULL;
+				tlw_n0 = tc_gir_te_clone(e);
+				g_clear_pointer(&elem, tc_ast_type_expr_free);
+				elem = tlw_n0;
+			}
+		}
+		else {
+		}
+	}
+	return tc_ast_type_expr_new((t)->kind, tc_diag_loc_copy((t)->loc), (t)->q, (t)->nullable, g_strdup((t)->name), g_steal_pointer(&elem), NULL, g_ptr_array_new_with_free_func((GDestroyNotify)tc_ast_type_expr_free));
 }
 
 /*
  * tc_gir_record_free:
  * @n: (transfer none): a `XNode`
  *
- * Defined at compiler/tallowc/gir.tlw:309.
+ * Defined at compiler/tallowc/gir.tlw:352.
  *
  * Returns: (transfer full): a `str`
  */
@@ -42657,7 +42745,7 @@ tc_gir_record_free(
  * @g: (transfer none): a `GirConv`
  * @n: (transfer none): a `XNode`
  *
- * Defined at compiler/tallowc/gir.tlw:322.
+ * Defined at compiler/tallowc/gir.tlw:365.
  */
 void
 tc_gir_conv_type(
@@ -42761,7 +42849,7 @@ tc_gir_conv_type(
  * @g: (transfer none): a `GirConv`
  * @n: (transfer none): a `XNode`
  *
- * Defined at compiler/tallowc/gir.tlw:367.
+ * Defined at compiler/tallowc/gir.tlw:410.
  */
 void
 tc_gir_conv_type_members(
@@ -42842,7 +42930,7 @@ tc_gir_conv_type_members(
  * @name: (transfer none): a `str`
  * @self_type: (transfer none): a `str`
  *
- * Defined at compiler/tallowc/gir.tlw:402.
+ * Defined at compiler/tallowc/gir.tlw:445.
  */
 void
 tc_gir_conv_async_pair(
@@ -43024,7 +43112,7 @@ tc_gir_conv_async_pair(
  * @prefix: (transfer none): a `str`
  * @type_name: (transfer none): a `str`
  *
- * Defined at compiler/tallowc/gir.tlw:502.
+ * Defined at compiler/tallowc/gir.tlw:545.
  */
 void
 tc_gir_conv_signal(
@@ -43152,7 +43240,7 @@ tc_gir_conv_signal(
  * @g: (transfer none): a `GirConv`
  * @n: (transfer none): a `XNode`
  *
- * Defined at compiler/tallowc/gir.tlw:572.
+ * Defined at compiler/tallowc/gir.tlw:615.
  */
 void
 tc_gir_conv_enum(
@@ -43211,7 +43299,7 @@ tc_gir_conv_enum(
  * @path: (transfer none): a `str`
  * @error: return location for a #GError
  *
- * Defined at compiler/tallowc/gir.tlw:600.
+ * Defined at compiler/tallowc/gir.tlw:643.
  *
  * Returns: (transfer full) (nullable): a `XNode`
  */
@@ -43251,7 +43339,7 @@ tc_gir_gir_parse(
  * @version: (transfer none): a `str`
  * @l: (transfer none): a `Loc`
  *
- * Defined at compiler/tallowc/gir.tlw:609.
+ * Defined at compiler/tallowc/gir.tlw:652.
  *
  * Returns: a `i64`
  */
@@ -43330,7 +43418,7 @@ tc_gir_gir_load(
  * @root: (transfer none): a `XNode`
  * @l: (transfer none): a `Loc`
  *
- * Defined at compiler/tallowc/gir.tlw:636.
+ * Defined at compiler/tallowc/gir.tlw:679.
  *
  * Returns: a `i64`
  */

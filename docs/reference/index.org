@@ -17,3 +17,4 @@
 - [[file:stdlib.org][Standard library]] — the prelude and =std/tallow= modules.
 - [[file:runtime.org][Runtime]] — the =libtallow-rt= C API generated code calls.
 - [[file:gir.org][GIR]] — how imported and emitted GIR map to Tallow.
+- [[file:libtallow.org][libtallow]] — the compiler as a GObject library: =TallowCompiler=, =TallowModule=.

@@ -15,6 +15,7 @@ Source of truth: `docs/language/*.org` in the tallow tree. Versions: features ma
 | 0.9.0 | `tallow fmt`, `tallow-lsp` |
 | 0.10.0 | `inline lua`, `inline bash` |
 | 0.11.0 | builds from checked-in `bootstrap/tallowc.c`; tallow0 gone (no language change) |
+| 0.12.0 | libtallow-1.0 (embedding, see embedding.md); GIR `GLib.PtrArray` of utf8 ↔ `[str]`, throwing GIR scalar results |
 
 ## Lexical
 

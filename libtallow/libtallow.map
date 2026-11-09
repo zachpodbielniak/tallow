@@ -1,0 +1,10 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* libtallow exports only its public tallow_* API; the compiler's own
+ * generated functions (tc_*, tlwlib_*) stay internal. */
+{
+	global:
+		tallow_*;
+	local:
+		tallow_module_open;
+		*;
+};

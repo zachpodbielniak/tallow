@@ -41,7 +41,7 @@ build/release/tallow build shapes.tlw -o shapes  # or keep the binary
 build/release/tallow render shapes.tlw -o shapes.c  # or read the C
 #+end_src
 
-=make install= installs =tallow= / =tallowc= / =tallow-lsp=, =libtallow-rt= (=pkg-config tallow-rt-1.0=) and the standard library; =make install-skills= installs the =/tallow= agent skill.
+=make install= installs =tallow= / =tallowc= / =tallow-lsp=, =libtallow= (=pkg-config tallow-1.0=), =libtallow-rt= (=pkg-config tallow-rt-1.0=) and the standard library; =make install-skills= installs the =/tallow= agent skill.
 
 * Layout
 :PROPERTIES:
@@ -52,6 +52,7 @@ build/release/tallow render shapes.tlw -o shapes.c  # or read the C
 | =compiler/= | =tallow=, the compiler, written in Tallow |
 | =bootstrap/= | the compiler's own generated C, so a checkout builds with just =gcc= (=make regen-bootstrap=) |
 | =runtime/= | =libtallow-rt=, the thin runtime generated programs link |
+| =libtallow/= | =libtallow=, the compiler as a GObject library: check, render and load programs in process |
 | =std/= | the prelude and standard modules |
 | =tests/= | unit tests, the corpus (run, leaks, errors, lowering goldens), support scripts |
 | =docs/= | org-mode documentation — start at [[file:docs/index.org][docs/index.org]] |

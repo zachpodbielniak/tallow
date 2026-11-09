@@ -14,7 +14,7 @@ $(OBJDIR)/runtime/%.o: runtime/%.c
 $(OBJDIR)/tests/%.o: tests/%.c
 	@$(MKDIR_P) $(dir $@)
 	@echo "  CC      $<"
-	$(Q)$(CC) $(CFLAGS) -Itests/support -DTLW_TEST_SRCDIR=\"$(CURDIR)\" \
+	$(Q)$(CC) $(CFLAGS) -Itests/support -Ilibtallow -DTLW_TEST_SRCDIR=\"$(CURDIR)\" \
 		-DTLW_TEST_OUTDIR=\"$(CURDIR)/$(OUTDIR)\" -DTLW_TEST_SANITIZE=$(SANITIZE) \
 		-c $< -o $@
 
@@ -31,6 +31,48 @@ $(RT_SHARED): $(RT_OBJS)
 	@echo "  LD      $@"
 	$(Q)$(CC) -shared -Wl,-soname,lib$(RT_NAME).so.0 $(LDFLAGS) -o $@ $^ $(LDFLAGS_DEPS)
 	$(Q)ln -sf lib$(RT_NAME).so $(OUTDIR)/lib$(RT_NAME).so.0
+
+# ---------------------------------------------------------------------------
+# libtallow: the compiler as a GObject library
+# ---------------------------------------------------------------------------
+
+$(LIB_GEN_C): $(TALLOW) $(LIB_TLW) $(TALLOWC_SRCS) $(STD_SRCS)
+	@$(MKDIR_P) $(dir $@)
+	@echo "  TALLOW  compiler/libtallow/lib.tlw"
+	$(Q)$(TALLOW) render $(TALLOWC_FLAGS) --no-line compiler/libtallow/lib.tlw -o $@ -H $(LIB_GEN_H)
+
+$(LIB_GEN_H): $(LIB_GEN_C)
+
+$(OBJDIR)/libtallow/tlwlib.o: $(LIB_GEN_C)
+	@$(MKDIR_P) $(dir $@)
+	@echo "  CC      $<"
+	$(Q)$(GEN_CC) -fPIC $(TALLOWC_DEFS) -c $< -o $@
+
+$(OBJDIR)/libtallow/%.o: libtallow/%.c $(LIB_GEN_H)
+	@$(MKDIR_P) $(dir $@)
+	@echo "  CC      $<"
+	$(Q)$(CC) $(CFLAGS) $(CFLAGS_GCCJIT) -I$(OUTDIR)/libtallow -c $< -o $@
+
+$(LIB_SHARED): $(LIB_OBJS) $(RT_SHARED) libtallow/libtallow.map
+	@echo "  LD      $@"
+	$(Q)$(CC) -shared -Wl,-soname,lib$(LIB_NAME).so.0 -Wl,--version-script=libtallow/libtallow.map \
+		$(LDFLAGS) -o $@ $(LIB_OBJS) -L$(OUTDIR) -l$(RT_NAME) $(LDFLAGS_DEPS) $(LDFLAGS_GCCJIT)
+	$(Q)ln -sf lib$(LIB_NAME).so $(OUTDIR)/lib$(LIB_NAME).so.0
+
+$(LIB_PC): Makefile config.mk
+	@$(MKDIR_P) $(dir $@)
+	@echo "  GEN     $@"
+	$(Q){ echo "prefix=$(PREFIX)"; \
+	     echo "libdir=$(LIBDIR)"; \
+	     echo "includedir=$(LIBINCLUDEDIR)"; \
+	     echo ""; \
+	     echo "Name: $(LIB_NAME)"; \
+	     echo "Description: libtallow: check, render and load Tallow programs in process"; \
+	     echo "Version: $(VERSION)"; \
+	     echo "Requires: glib-2.0 gobject-2.0 gmodule-2.0"; \
+	     echo "Requires.private: $(RT_NAME)"; \
+	     echo "Libs: -L\$${libdir} -l$(LIB_NAME)"; \
+	     echo "Cflags: -I\$${includedir}"; } > $@
 
 $(RT_PC): Makefile config.mk
 	@$(MKDIR_P) $(dir $@)
@@ -114,6 +156,12 @@ regen-bootstrap: $(STAGE3_C) bootstrap-check
 # Tests
 # ---------------------------------------------------------------------------
 
+$(OUTDIR)/tests/libtallow/%: $(OBJDIR)/tests/libtallow/%.o $(LIB_SHARED) $(TEST_SUPPORT_OBJS)
+	@$(MKDIR_P) $(dir $@)
+	@echo "  LD      $@"
+	$(Q)$(CC) $(LDFLAGS) -rdynamic -o $@ $< $(TEST_SUPPORT_OBJS) -L$(OUTDIR) -l$(LIB_NAME) -l$(RT_NAME) \
+		-Wl,-rpath,$(CURDIR)/$(OUTDIR) $(LDFLAGS_DEPS)
+
 $(OUTDIR)/tests/%: $(OBJDIR)/tests/%.o $(RT_STATIC) $(TEST_SUPPORT_OBJS)
 	@$(MKDIR_P) $(dir $@)
 	@echo "  LD      $@"
@@ -133,7 +181,13 @@ TEST_ENV := TLW_TALLOW=$(CURDIR)/$(TALLOW) TLW_LUA_PKG='$(LUA_PKG)' \
             TALLOW_GIR_PATH=../../fixtures/gir G_DEBUG=gc-friendly ASAN_OPTIONS=detect_leaks=1 \
             LSAN_OPTIONS=suppressions=$(CURDIR)/tests/lsan.supp:print_suppressions=0
 
-tests: all $(TEST_BINS)
+# with GObject Introspection available, the suite also builds the GIRs
+# (test-libtallow embeds the compiler from Tallow through Tallow-1.0.gir)
+ifeq ($(HAVE_GIR),1)
+TESTS_GIR := gir
+endif
+
+tests: all $(TEST_BINS) $(TESTS_GIR)
 	@echo "  TEST    shellcheck"
 	$(Q)shellcheck tests/support/*.sh
 	$(Q)set -e; for t in $(TEST_BINS); do \
@@ -171,10 +225,10 @@ test-gtk: all
 	$(Q)TLW_TEST_GTK=1 $(TEST_ENV) $(OUTDIR)/tests/test-corpus -p /corpus/gtk
 
 # ---------------------------------------------------------------------------
-# GIR for the runtime (make GIR=1 gir)
+# GIR for the runtime and libtallow (make GIR=1 gir)
 # ---------------------------------------------------------------------------
 
-gir: $(RT_SHARED)
+gir: $(RT_SHARED) $(LIB_SHARED)
 	@echo "  GIR     TallowRt-$(API_VERSION).gir"
 	$(Q)LD_LIBRARY_PATH=$(CURDIR)/$(OUTDIR) $(GIR_SCANNER) --warn-all --warn-error --namespace=TallowRt --nsversion=$(API_VERSION) \
 		--identifier-prefix=Tlw --symbol-prefix=tlw --include=GLib-2.0 --include=GObject-2.0 \
@@ -182,6 +236,13 @@ gir: $(RT_SHARED)
 		-DTALLOW_RT_COMPILATION -Iruntime $(CFLAGS_DEPS) \
 		--output=$(OUTDIR)/TallowRt-$(API_VERSION).gir $(RT_HDRS) $(RT_SRCS) >/dev/null
 	$(Q)$(GIR_COMPILER) --output=$(OUTDIR)/TallowRt-$(API_VERSION).typelib $(OUTDIR)/TallowRt-$(API_VERSION).gir
+	@echo "  GIR     Tallow-$(API_VERSION).gir"
+	$(Q)LD_LIBRARY_PATH=$(CURDIR)/$(OUTDIR) $(GIR_SCANNER) --warn-all --warn-error --namespace=Tallow --nsversion=$(API_VERSION) \
+		--identifier-prefix=Tallow --symbol-prefix=tallow --include=GObject-2.0 \
+		--library=$(LIB_NAME) --library-path=$(OUTDIR) --c-include=tallow.h \
+		-DTALLOW_COMPILATION -Ilibtallow -I$(OUTDIR)/libtallow -Iruntime $(CFLAGS_DEPS) \
+		--output=$(OUTDIR)/Tallow-$(API_VERSION).gir $(LIB_HDRS) libtallow/tallow-compiler.c libtallow/tallow-module.c >/dev/null
+	$(Q)$(GIR_COMPILER) --output=$(OUTDIR)/Tallow-$(API_VERSION).typelib $(OUTDIR)/Tallow-$(API_VERSION).gir
 
 # ---------------------------------------------------------------------------
 # Install
@@ -199,11 +260,18 @@ install: all
 	$(INSTALL) -m 644 $(RT_PC) $(DESTDIR)$(PKGCONFIGDIR)/
 	$(INSTALL) -m 644 $(RT_HDRS) $(DESTDIR)$(RTINCLUDEDIR)/
 	$(INSTALL) -m 644 $(STD_SRCS) $(DESTDIR)$(STDDIR)/tallow/
+	$(INSTALL) -d $(DESTDIR)$(LIBINCLUDEDIR)
+	$(INSTALL) -m 755 $(LIB_SHARED) $(DESTDIR)$(LIBDIR)/lib$(LIB_NAME).so.0
+	ln -sf lib$(LIB_NAME).so.0 $(DESTDIR)$(LIBDIR)/lib$(LIB_NAME).so
+	$(INSTALL) -m 644 $(LIB_PC) $(DESTDIR)$(PKGCONFIGDIR)/
+	$(INSTALL) -m 644 $(LIB_HDRS) $(DESTDIR)$(LIBINCLUDEDIR)/
 
 uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/tallow0 $(DESTDIR)$(BINDIR)/tallow $(DESTDIR)$(BINDIR)/tallowc $(DESTDIR)$(BINDIR)/tallow-lsp
 	rm -f $(DESTDIR)$(LIBDIR)/lib$(RT_NAME).* $(DESTDIR)$(PKGCONFIGDIR)/$(RT_NAME).pc
 	rm -rf $(DESTDIR)$(RTINCLUDEDIR) $(DESTDIR)$(STDDIR)
+	rm -f $(DESTDIR)$(LIBDIR)/lib$(LIB_NAME).* $(DESTDIR)$(PKGCONFIGDIR)/$(LIB_NAME).pc
+	rm -rf $(DESTDIR)$(LIBINCLUDEDIR)
 
 # ---------------------------------------------------------------------------
 # Agent skill
@@ -272,6 +340,7 @@ list-packages:
 	@echo "async:     $(PKGS_ASYNC)"
 	@echo "lsp:       (none: the JSON reader is part of tallow)"
 	@echo "lua:       $(PKGS_LUA)"
+	@echo "embed:     $(PKGS_EMBED) (libtallow's in-process backend; gcc is the fallback)"
 	@echo "extra:     $(PKGS_EXTRA)"
 	@echo "tooling:   $(PKGS_TOOLING)"
 
@@ -279,7 +348,7 @@ show-config:
 	@echo "tallow $(VERSION) ($(GIT_SHA))"
 	@echo "build:     $(BUILD_TYPE)  out: $(OUTDIR)"
 	@echo "prefix:    $(PREFIX)"
-	@echo "lua:       $(LUA_FLAVOUR)  dex: $(HAVE_DEX)"
+	@echo "lua:       $(LUA_FLAVOUR)  dex: $(HAVE_DEX)  gccjit: $(HAVE_GCCJIT)"
 	@echo "CFLAGS:    $(CFLAGS)"
 
 help:
@@ -287,17 +356,18 @@ help:
 	@echo ""
 	@echo "  all              runtime and tallow, bootstrapped from bootstrap/tallowc.c (default)"
 	@echo "  runtime          libtallow-rt (static, shared, pkg-config)"
+	@echo "  libtallow        the compiler as a GObject library (libtallow-1.0, GCCJIT=auto|1|0)"
 	@echo "  stage1 stage2    individual bootstrap stages"
 	@echo "  tests            hermetic test suite (unit, corpus, diagnostics, skill)"
 	@echo "  tests-sanitize   tests under ASan/UBSan (DEBUG=1 SANITIZE=1)"
 	@echo "  bootstrap-check  stage2 and stage3 C must be byte-identical"
 	@echo "  regen-bootstrap  write bootstrap/tallowc.c from a verified stage3"
-	@echo "  gir              TallowRt GIR + typelib (GIR=1)"
+	@echo "  gir              TallowRt and Tallow GIR + typelibs (GIR=1)"
 	@echo "  fuzz             long AFL++ run against tallow (opt-in)"
 	@echo "  coverage         gcov/lcov line coverage report (opt-in)"
 	@echo "  test-valgrind    tests under valgrind (opt-in)"
 	@echo "  test-gtk         GTK examples (needs a display, opt-in)"
-	@echo "  install          binaries, runtime, headers, std library"
+	@echo "  install          binaries, runtime, libtallow, headers, std library"
 	@echo "  install-skills   install the /tallow agent skill (SKILLS_LINK=1 to symlink)"
 	@echo "  list-packages    Fedora build packages"
 	@echo "  check-deps       report which optional dependencies were found"

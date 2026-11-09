@@ -12,12 +12,13 @@
 :END:
 | Target | Builds / does |
 |--------+---------------|
-| =make= (=all=) | =libtallow-rt= (=.a=, =.so=, =.pc=), and stage 1 (from =bootstrap/tallowc.c=) and stage 2 of =tallow= |
+| =make= (=all=) | =libtallow-rt= (=.a=, =.so=, =.pc=), stage 1 (from =bootstrap/tallowc.c=) and stage 2 of =tallow=, and =libtallow-1.0= (=.so=, =.pc=) |
 | =make tests= | the hermetic suite (see [[file:testing.org][testing]]) |
 | =make DEBUG=1 SANITIZE=1 tests= | the suite under ASan/UBSan with leak checking, in =build/debug-sanitize/= |
 | =make bootstrap-check= | stage 2 and stage 3 C byte-identical |
 | =make regen-bootstrap= | write =bootstrap/tallowc.c= (0.11.0) |
-| =make GIR=1 gir= | =TallowRt-1.0.gir= and typelib |
+| =make GIR=1 gir= | =TallowRt-1.0.gir= and =Tallow-1.0.gir= with their typelibs (=make tests= builds them too when GObject Introspection is installed) |
+| =make GCCJIT=0= | build libtallow without libgccjit (default =auto=: on when =/usr/include/libgccjit.h= exists); loading then always uses =gcc= |
 | =make fuzz=, =make coverage=, =make test-valgrind=, =make test-gtk= | opt-in long runs |
 | =make install= / =uninstall= | =PREFIX=, =DESTDIR= honoured |
 | =make install-skills= / =uninstall-skills= | the =/tallow= skill into =~/.agents/skills= with links from =~/.claude/skills= and =~/.grok/skills= (=SKILLS_LINK=1= symlinks the source tree) |
@@ -29,7 +30,7 @@ Clean and build in sequence (=make clean && make -j8=), never =make -j clean all
 :PROPERTIES:
 :CUSTOM_ID: packages
 :END:
-=make list-packages= prints the Fedora packages by feature: core (=gcc make pkgconf-pkg-config glib2-devel ShellCheck=), GIR (=gobject-introspection-devel=), async (=libdex-devel=), Lua (=lua-devel lua-lgi luajit-devel=), extras (=libffi-devel gtk4-devel=), tooling (=lcov american-fuzzy-lop valgrind=). Optional features switch off when their package is missing; =make check-deps= reports which.
+=make list-packages= prints the Fedora packages by feature: core (=gcc make pkgconf-pkg-config glib2-devel ShellCheck=), GIR (=gobject-introspection-devel=), async (=libdex-devel=), Lua (=lua-devel lua-lgi luajit-devel=), embedding (=libgccjit-devel=, libtallow's in-process backend), extras (=libffi-devel gtk4-devel=), tooling (=lcov american-fuzzy-lop valgrind=). Optional features switch off when their package is missing; =make check-deps= reports which.
 
 * Layout
 :PROPERTIES:
@@ -41,6 +42,8 @@ Clean and build in sequence (=make clean && make -j8=), never =make -j clean all
 | =runtime/= | libtallow-rt |
 | =bootstrap/= | the compiler's checked-in generated C (stage 1 source; =make regen-bootstrap=) |
 | =compiler/tallowc/= | the self-hosted compiler |
+| =compiler/libtallow/= | the Tallow entry point of libtallow (rendered with =-H=) |
+| =libtallow/= | libtallow's GObject layer (=tallow.h=, =TallowCompiler=, =TallowModule=) and its export map |
 | =std/tallow/= | prelude and standard modules |
 | =tests/= | unit tests, corpus, support scripts |
 | =skills/tallow/= | the agent skill |

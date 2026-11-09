@@ -5,3 +5,6 @@
 leak:g_quark_from_static_string
 leak:g_type_register_static
 leak:g_type_class_ref
+# libgccjit (libtallow's in-process backend): its embedded gcc driver does
+# not free its argument and spec tables when a compile fails
+leak:libgccjit.so
