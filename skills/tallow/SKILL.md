@@ -137,7 +137,7 @@ Then `tallow build wc.tlw -o wc && printf 'a b a\n' | ./wc` prints `     2 a` an
 
 **Input:** "Add a `str.count(sub)` method."
 
-**Result:** add `extern fn str_count(s: str, sub: str) -> i64 = "tlw_str_count";` to `std/tallow/prelude.tlw`, implement and document `tlw_str_count` in `runtime/tlw-str.{h,c}` with a runtime unit test, add a `tests/corpus/run/` case, update `docs/reference/stdlib.org`, `docs/reference/runtime.org` and `references/language.md`, then `make tests`.
+**Result:** add `extern fn str_count(s: str, sub: str) -> i64 = "tlw_str_count";` to `std/tallow/prelude.tlw`, implement and document `tlw_str_count` in `src/runtime/tlw-str.{h,c}` with a runtime unit test, add a `tests/corpus/run/` case, update `docs/reference/stdlib.org`, `docs/reference/runtime.org` and `references/language.md`, then `make tests`.
 
 ## Constraints
 
@@ -145,4 +145,4 @@ Then `tallow build wc.tlw -o wc && printf 'a b a\n' | ./wc` prints `     2 a` an
 - Do not silence warnings in generated or hand-written C; fix the lowering or the source.
 - Do not edit goldens by hand; regenerate with `TLW_UPDATE_GOLDEN=1` and review.
 - Do not install host packages, push, tag or bump versions unless the task is a release done per `AGENTS.md`.
-- `compiler/` may only use constructs the checked-in `bootstrap/tallowc.c` compiles: land a construct, `make regen-bootstrap`, then use it. Never hand-edit `bootstrap/`.
+- `src/compiler/` may only use constructs the checked-in `bootstrap/tallowc.c` compiles: land a construct, `make regen-bootstrap`, then use it. Never hand-edit `bootstrap/`.

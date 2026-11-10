@@ -18,10 +18,10 @@ cmacs (and any other GLib host) wants to treat Tallow the way crispy treats C: h
 :END:
 | Layer | File | Language |
 |-------+------+----------|
-| entry point | =compiler/libtallow/lib.tlw= (=module libtallow.lib prefix "tlwlib"=) | Tallow |
+| entry point | =src/compiler/libtallow/lib.tlw= (=module libtallow.lib prefix "tlwlib"=) | Tallow |
 | its C | =build/*/libtallow/tlwlib.c= + =tlwlib.h=, rendered with =-H= | generated |
-| the GObject API | =libtallow/tallow-compiler.c=, =tallow-module.c= | C |
-| exports | =libtallow/libtallow.map=: only =tallow_*= | linker version script |
+| the GObject API | =src/libtallow/tallow-compiler.c=, =tallow-module.c= | C |
+| exports | =src/libtallow/libtallow.map=: only =tallow_*= | linker version script |
 
 =tlwlib_compile()= is the whole compiler behind one call: a fresh =Compiler=, the search path, an override for unsaved source text (the same mechanism the language server uses), load, check, optionally emit, then everything a host needs in a plain =Outcome= struct — =ok=, the C, the header, the formatted report, a =[Diagnostic]= and the pkg-config packages the C needs. The C side copies that into GObject properties and boxed =TallowDiagnostic=s. The generated compiler code (=tc_*=, =tlwlib_*=) stays internal to the shared library; libtallow links =libtallow-rt-1.0.so= dynamically so a loaded program and the library share one runtime (one set of registered GTypes).
 

@@ -6,7 +6,7 @@
 #+updated: 2026-11-09T09:00:00-0500
 #+version: 0.11.0
 
-/Historical./ tallow0 was retired in 0.11.0 and the subset rule is lifted: =compiler/= may now use any construct the checked-in =bootstrap/tallowc.c= compiles (see [[file:bootstrap.org::#two-step][two-step changes]]). This page records the line tallow0 drew, which explains why the compiler sources look the way they do.
+/Historical./ tallow0 was retired in 0.11.0 and the subset rule is lifted: =src/compiler/= may now use any construct the checked-in =bootstrap/tallowc.c= compiles (see [[file:bootstrap.org::#two-step][two-step changes]]). This page records the line tallow0 drew, which explains why the compiler sources look the way they do.
 
 * In the subset
 :PROPERTIES:

@@ -6,7 +6,7 @@
 # Objects
 # ---------------------------------------------------------------------------
 
-$(OBJDIR)/runtime/%.o: runtime/%.c
+$(OBJDIR)/src/runtime/%.o: src/runtime/%.c
 	@$(MKDIR_P) $(dir $@)
 	@echo "  CC      $<"
 	$(Q)$(CC) $(CFLAGS) -DTALLOW_RT_COMPILATION -c $< -o $@
@@ -14,7 +14,7 @@ $(OBJDIR)/runtime/%.o: runtime/%.c
 $(OBJDIR)/tests/%.o: tests/%.c
 	@$(MKDIR_P) $(dir $@)
 	@echo "  CC      $<"
-	$(Q)$(CC) $(CFLAGS) -Itests/support -Ilibtallow -DTLW_TEST_SRCDIR=\"$(CURDIR)\" \
+	$(Q)$(CC) $(CFLAGS) -Itests/support -Isrc/libtallow -DTLW_TEST_SRCDIR=\"$(CURDIR)\" \
 		-DTLW_TEST_OUTDIR=\"$(CURDIR)/$(OUTDIR)\" -DTLW_TEST_SANITIZE=$(SANITIZE) \
 		-c $< -o $@
 
@@ -38,8 +38,8 @@ $(RT_SHARED): $(RT_OBJS)
 
 $(LIB_GEN_C): $(TALLOW) $(LIB_TLW) $(TALLOWC_SRCS) $(STD_SRCS)
 	@$(MKDIR_P) $(dir $@)
-	@echo "  TALLOW  compiler/libtallow/lib.tlw"
-	$(Q)$(TALLOW) render $(TALLOWC_FLAGS) --no-line compiler/libtallow/lib.tlw -o $@ -H $(LIB_GEN_H)
+	@echo "  TALLOW  src/compiler/libtallow/lib.tlw"
+	$(Q)$(TALLOW) render $(TALLOWC_FLAGS) --no-line src/compiler/libtallow/lib.tlw -o $@ -H $(LIB_GEN_H)
 
 $(LIB_GEN_H): $(LIB_GEN_C)
 
@@ -48,14 +48,14 @@ $(OBJDIR)/libtallow/tlwlib.o: $(LIB_GEN_C)
 	@echo "  CC      $<"
 	$(Q)$(GEN_CC) -fPIC $(TALLOWC_DEFS) -c $< -o $@
 
-$(OBJDIR)/libtallow/%.o: libtallow/%.c $(LIB_GEN_H)
+$(OBJDIR)/src/libtallow/%.o: src/libtallow/%.c $(LIB_GEN_H)
 	@$(MKDIR_P) $(dir $@)
 	@echo "  CC      $<"
 	$(Q)$(CC) $(CFLAGS) $(CFLAGS_GCCJIT) -I$(OUTDIR)/libtallow -c $< -o $@
 
-$(LIB_SHARED): $(LIB_OBJS) $(RT_SHARED) libtallow/libtallow.map
+$(LIB_SHARED): $(LIB_OBJS) $(RT_SHARED) src/libtallow/libtallow.map
 	@echo "  LD      $@"
-	$(Q)$(CC) -shared -Wl,-soname,lib$(LIB_NAME).so.0 -Wl,--version-script=libtallow/libtallow.map \
+	$(Q)$(CC) -shared -Wl,-soname,lib$(LIB_NAME).so.0 -Wl,--version-script=src/libtallow/libtallow.map \
 		$(LDFLAGS) -o $@ $(LIB_OBJS) -L$(OUTDIR) -l$(RT_NAME) $(LDFLAGS_DEPS) $(LDFLAGS_GCCJIT)
 	$(Q)ln -sf lib$(LIB_NAME).so $(OUTDIR)/lib$(LIB_NAME).so.0
 
@@ -91,20 +91,20 @@ $(RT_PC): Makefile config.mk
 # ---------------------------------------------------------------------------
 # Self-hosted compiler: stage 1 is bootstrap/tallowc.c (checked-in C that
 # an earlier tallow rendered of itself) compiled with gcc; stage 2 is
-# tallowc built by stage 1 from compiler/; stage 3 is the C stage 2 renders
+# tallowc built by stage 1 from src/compiler/; stage 3 is the C stage 2 renders
 # of itself. The fixpoint check compares stage 2's and stage 3's C byte for
 # byte. tallow0, the C stage-0 compiler, was retired at 0.11.0 (it lives
 # in git history and the v0.10.x tags).
 # ---------------------------------------------------------------------------
 
-GEN_CC = $(CC) $(GEN_WARNINGS) $(CFLAGS_BUILD) -Iruntime $(CFLAGS_DEPS)
-# configuration the compiler reads through `inline c` (compiler/tallowc/main.tlw)
+GEN_CC = $(CC) $(GEN_WARNINGS) $(CFLAGS_BUILD) -Isrc/runtime $(CFLAGS_DEPS)
+# configuration the compiler reads through `inline c` (src/compiler/tallowc/main.tlw)
 TALLOWC_DEFS = -DTLW_VERSION_STRING=\"$(VERSION)\" -DTLW_GIT_SHA=\"$(GIT_SHA)\" \
                -DTLW_STD_DIR=\"$(STDDIR)\" -DTLW_DEV_STD_DIR=\"$(CURDIR)/std\" \
-               -DTLW_DEV_RT_DIR=\"$(CURDIR)/runtime\" -DTLW_DEV_OUT_DIR=\"$(CURDIR)/$(OUTDIR)\" \
+               -DTLW_DEV_RT_DIR=\"$(CURDIR)/src/runtime\" -DTLW_DEV_OUT_DIR=\"$(CURDIR)/$(OUTDIR)\" \
                -DTLW_DEV_EXTRA=\"$(filter -fsanitize%,$(CFLAGS_BUILD))\" -DTLW_LUA_PKG=\"$(LUA_PKG)\"
 GEN_LD = $(RT_STATIC) $(LDFLAGS) $(LDFLAGS_DEPS)
-TALLOWC_FLAGS := -I compiler --std std
+TALLOWC_FLAGS := -I src/compiler --std std
 
 ifneq ($(TALLOWC_SRCS),)
 compiler: $(TALLOW)
@@ -176,7 +176,7 @@ $(OBJDIR)/tests/support/%.o: tests/support/%.c
 
 GEN_CFLAGS_CORE := $(shell $(PKG_CONFIG) --cflags $(DEPS_CORE) 2>/dev/null)
 TEST_ENV := TLW_TALLOW=$(CURDIR)/$(TALLOW) TLW_LUA_PKG='$(LUA_PKG)' \
-            TLW_GEN_CFLAGS='$(GEN_WARNINGS) $(CFLAGS_BUILD) -Werror -I$(CURDIR)/runtime $(GEN_CFLAGS_CORE)' \
+            TLW_GEN_CFLAGS='$(GEN_WARNINGS) $(CFLAGS_BUILD) -Werror -I$(CURDIR)/src/runtime $(GEN_CFLAGS_CORE)' \
             TLW_GEN_LIBS='$(CURDIR)/$(RT_STATIC) $(LDFLAGS) $(LDFLAGS_DEPS)' \
             TALLOW_GIR_PATH=../../fixtures/gir G_DEBUG=gc-friendly ASAN_OPTIONS=detect_leaks=1 \
             LSAN_OPTIONS=suppressions=$(CURDIR)/tests/lsan.supp:print_suppressions=0
@@ -235,15 +235,15 @@ gir: $(RT_SHARED) $(LIB_SHARED)
 	$(Q)LD_LIBRARY_PATH=$(CURDIR)/$(OUTDIR) $(GIR_SCANNER) --warn-all --warn-error --namespace=TallowRt --nsversion=$(API_VERSION) \
 		--identifier-prefix=Tlw --symbol-prefix=tlw --include=GLib-2.0 --include=GObject-2.0 \
 		--include=Gio-2.0 --library=$(RT_NAME) --library-path=$(OUTDIR) \
-		-DTALLOW_RT_COMPILATION -Iruntime $(CFLAGS_DEPS) \
+		-DTALLOW_RT_COMPILATION -Isrc/runtime $(CFLAGS_DEPS) \
 		--output=$(OUTDIR)/TallowRt-$(API_VERSION).gir $(RT_HDRS) $(RT_SRCS) >/dev/null
 	$(Q)$(GIR_COMPILER) --output=$(OUTDIR)/TallowRt-$(API_VERSION).typelib $(OUTDIR)/TallowRt-$(API_VERSION).gir
 	@echo "  GIR     Tallow-$(API_VERSION).gir"
 	$(Q)LD_LIBRARY_PATH=$(CURDIR)/$(OUTDIR) $(GIR_SCANNER) --warn-all --warn-error --namespace=Tallow --nsversion=$(API_VERSION) \
 		--identifier-prefix=Tallow --symbol-prefix=tallow --include=GObject-2.0 \
 		--library=$(LIB_NAME) --library-path=$(OUTDIR) --c-include=tallow.h \
-		-DTALLOW_COMPILATION -Ilibtallow -I$(OUTDIR)/libtallow -Iruntime $(CFLAGS_DEPS) \
-		--output=$(OUTDIR)/Tallow-$(API_VERSION).gir $(LIB_HDRS) libtallow/tallow-compiler.c libtallow/tallow-module.c >/dev/null
+		-DTALLOW_COMPILATION -Isrc/libtallow -I$(OUTDIR)/libtallow -Isrc/runtime $(CFLAGS_DEPS) \
+		--output=$(OUTDIR)/Tallow-$(API_VERSION).gir $(LIB_HDRS) src/libtallow/tallow-compiler.c src/libtallow/tallow-module.c >/dev/null
 	$(Q)$(GIR_COMPILER) --output=$(OUTDIR)/Tallow-$(API_VERSION).typelib $(OUTDIR)/Tallow-$(API_VERSION).gir
 
 # ---------------------------------------------------------------------------

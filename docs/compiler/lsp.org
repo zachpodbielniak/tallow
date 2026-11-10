@@ -6,7 +6,7 @@
 #+updated: 2026-11-09T06:00:00-0500
 #+version: 0.9.0
 
-=tallow lsp= (installed also as =tallow-lsp=) is a language server on stdin/stdout since tallow 0.9. It is written in Tallow (=compiler/tallowc/lsp.tlw=, with the JSON reader =compiler/tallowc/json.tlw=) and needs no library beyond the compiler's.
+=tallow lsp= (installed also as =tallow-lsp=) is a language server on stdin/stdout since tallow 0.9. It is written in Tallow (=src/compiler/tallowc/lsp.tlw=, with the JSON reader =src/compiler/tallowc/json.tlw=) and needs no library beyond the compiler's.
 
 * Features
 :PROPERTIES:

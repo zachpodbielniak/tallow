@@ -4,4 +4,4 @@ In: modules/imports/prelude; `fn`; `::` signatures with one definition (named pa
 
 Out (E0209 names the release): pattern clauses, clause guards, `where` (0.5); lambdas, `|>`, `_` partials, tuples, generics, `pure fn` (0.5); `iface`/`impl`, `@gtype`/`@prop`/`@signal`/`@specialize` (0.6); GIR imports, `.name` enum shorthand (0.3); `move` (0.4); `async`/`await` (0.7); `$(...)`, heredocs, `glob""`, `test` blocks (0.8); `inline lua|bash` (0.10).
 
-Until 0.11.0 `compiler/` had to stay inside this subset because stage 1 was built by tallow0. tallow0 is retired and the rule is lifted: `compiler/` may now use whatever the checked-in `bootstrap/tallowc.c` compiles (see bootstrap.md).
+Until 0.11.0 `src/compiler/` had to stay inside this subset because stage 1 was built by tallow0. tallow0 is retired and the rule is lifted: `src/compiler/` may now use whatever the checked-in `bootstrap/tallowc.c` compiles (see bootstrap.md).

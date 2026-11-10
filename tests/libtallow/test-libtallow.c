@@ -422,7 +422,7 @@ test_gir_embed(
 	tlw_run_clear(&r);
 
 	/* the generated C must build warning-free against libtallow */
-	cmd = g_strdup_printf("gcc %s -I'%s/libtallow' -I'%s/runtime' '%s' -o '%s' -L'%s' -ltallow-1.0 -ltallow-rt-1.0 "
+	cmd = g_strdup_printf("gcc %s -I'%s/src/libtallow' -I'%s/src/runtime' '%s' -o '%s' -L'%s' -ltallow-1.0 -ltallow-rt-1.0 "
 		"-Wl,-rpath,'%s' $(pkg-config --cflags --libs gio-2.0 gmodule-2.0)",
 		g_getenv("TLW_GEN_CFLAGS") != NULL ? g_getenv("TLW_GEN_CFLAGS") : "-std=gnu89 -Werror",
 		TLW_TEST_SRCDIR, TLW_TEST_SRCDIR, c_file, exe, TLW_TEST_OUTDIR, TLW_TEST_OUTDIR);

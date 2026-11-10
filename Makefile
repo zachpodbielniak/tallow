@@ -20,28 +20,28 @@ include config.mk
 # Sources
 # ---------------------------------------------------------------------------
 
-RT_SRCS := $(sort $(wildcard runtime/*.c))
-RT_HDRS := $(sort $(wildcard runtime/*.h))
+RT_SRCS := $(sort $(wildcard src/runtime/*.c))
+RT_HDRS := $(sort $(wildcard src/runtime/*.h))
 RT_OBJS := $(patsubst %.c,$(OBJDIR)/%.o,$(RT_SRCS))
 RT_STATIC := $(OUTDIR)/lib$(RT_NAME).a
 RT_SHARED := $(OUTDIR)/lib$(RT_NAME).so
 RT_PC     := $(OUTDIR)/$(RT_NAME).pc
 
-# libtallow: the compiler as a GObject library. compiler/libtallow/lib.tlw
-# is rendered (with -H) into tlwlib.c/.h; libtallow/*.c wrap it.
+# libtallow: the compiler as a GObject library. src/compiler/libtallow/lib.tlw
+# is rendered (with -H) into tlwlib.c/.h; src/libtallow/*.c wrap it.
 LIB_NAME    := tallow-$(API_VERSION)
-LIB_TLW     := $(sort $(wildcard compiler/libtallow/*.tlw))
-LIB_SRCS    := $(sort $(wildcard libtallow/*.c))
-LIB_HDRS    := libtallow/tallow.h libtallow/tallow-compiler.h libtallow/tallow-module.h
+LIB_TLW     := $(sort $(wildcard src/compiler/libtallow/*.tlw))
+LIB_SRCS    := $(sort $(wildcard src/libtallow/*.c))
+LIB_HDRS    := src/libtallow/tallow.h src/libtallow/tallow-compiler.h src/libtallow/tallow-module.h
 LIB_GEN_C   := $(OUTDIR)/libtallow/tlwlib.c
 LIB_GEN_H   := $(OUTDIR)/libtallow/tlwlib.h
 LIB_OBJS    := $(patsubst %.c,$(OBJDIR)/%.o,$(LIB_SRCS)) $(OBJDIR)/libtallow/tlwlib.o
 LIB_SHARED  := $(OUTDIR)/lib$(LIB_NAME).so
 LIB_PC      := $(OUTDIR)/$(LIB_NAME).pc
 
-# the self-hosted compiler: Tallow sources under compiler/
-TALLOWC_SRCS := $(sort $(wildcard compiler/tallowc/*.tlw compiler/tallowc/*/*.tlw))
-TALLOWC_MAIN := compiler/tallowc/main.tlw
+# the self-hosted compiler: Tallow sources under src/compiler/
+TALLOWC_SRCS := $(sort $(wildcard src/compiler/tallowc/*.tlw src/compiler/tallowc/*/*.tlw))
+TALLOWC_MAIN := src/compiler/tallowc/main.tlw
 STD_SRCS     := $(sort $(wildcard std/tallow/*.tlw))
 STAGE1_C     := $(OUTDIR)/stage1/tallowc.c
 STAGE1       := $(OUTDIR)/stage1/tallow

@@ -6,7 +6,7 @@
 #+updated: 2026-11-09T05:00:00-0500
 #+version: 0.9.0
 
-=tallow fmt= gives Tallow source its canonical layout. It ships with tallow 0.9 and lives in =compiler/tallowc/fmt.tlw=.
+=tallow fmt= gives Tallow source its canonical layout. It ships with tallow 0.9 and lives in =src/compiler/tallowc/fmt.tlw=.
 
 * Usage
 :PROPERTIES:
@@ -36,10 +36,10 @@ Not done (yet): spacing inside a line, breaking long lines, aligning =>= or =:=.
 :PROPERTIES:
 :CUSTOM_ID: tests
 :END:
-=tests/support/check-fmt.sh= (part of =make tests=) checks, over every =.tlw= in the corpus, =compiler/= and =std/=:
+=tests/support/check-fmt.sh= (part of =make tests=) checks, over every =.tlw= in the corpus, =src/compiler/= and =std/=:
 
 - idempotence: =fmt(fmt(x)) = fmt(x)=;
 - program equivalence: every corpus program that renders renders to the same C (without =#line=) after formatting;
-- =compiler/= and =std/= are formatted (=tallow fmt --check=).
+- =src/compiler/= and =std/= are formatted (=tallow fmt --check=).
 
 =tests/corpus/fmt/NAME.tlw= with the golden =NAME.out= pins the exact output.

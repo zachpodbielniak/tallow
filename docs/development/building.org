@@ -40,15 +40,17 @@ Clean and build in sequence (=make clean && make -j8=), never =make -j clean all
 | Path | Contents |
 |------+----------|
 | =config.mk= / =rules.mk= / =Makefile= | flags and versions / recipes / orchestration |
-| =runtime/= | libtallow-rt |
+| =src/runtime/= | libtallow-rt |
 | =bootstrap/= | the compiler's checked-in generated C (stage 1 source; =make regen-bootstrap=) |
-| =compiler/tallowc/= | the self-hosted compiler |
-| =compiler/libtallow/= | the Tallow entry point of libtallow (rendered with =-H=) |
-| =libtallow/= | libtallow's GObject layer (=tallow.h=, =TallowCompiler=, =TallowModule=) and its export map |
+| =src/compiler/tallowc/= | the self-hosted compiler |
+| =src/compiler/libtallow/= | the Tallow entry point of libtallow (rendered with =-H=) |
+| =src/libtallow/= | libtallow's GObject layer (=tallow.h=, =TallowCompiler=, =TallowModule=) and its export map |
 | =std/tallow/= | prelude and standard modules |
 | =tests/= | unit tests, corpus, support scripts |
 | =skills/tallow/= | the agent skill |
 | =build/<type>[-sanitize]/= | all outputs |
+
+Since 0.13.0 the hand-written sources live under =src/= (=src/compiler/=, =src/runtime/=, =src/libtallow/=). =std/= stays at the top because it is installed and found by search path, and =bootstrap/= because it is generated and is what a fresh checkout starts from.
 
 * The skill's naming exception
 :PROPERTIES:
