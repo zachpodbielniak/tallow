@@ -1,0 +1,22 @@
+#+title: catalog
+#+description: Several GIO lookups in flight at once
+#+authors: Zach Podbielniak
+#+categories: tallow examples
+#+created: 2026-11-10T12:00:00-0500
+#+updated: 2026-11-10T12:00:00-0500
+#+version: 0.13.1
+
+* Run
+#+begin_src sh
+tallow run catalog.tlw
+#+end_src
+
+Needs =libdex-devel=.
+
+* What it shows
+- =async fn= running on libdex fibers; =await= on a GIO =_async= / =_finish= pair called as one method (=f.query_info_async(..)=).
+- Three futures started before any is awaited, so the lookups overlap.
+- A failure is a rejected future: =match block(describe("no-such-file")) { ok .., err .. }=.
+- =block()= to wait from synchronous code.
+
+In C each call needs a =GAsyncReadyCallback= and a struct carrying state across the callbacks.

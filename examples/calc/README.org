@@ -1,0 +1,19 @@
+#+title: calc
+#+description: Expressions evaluated by embedded Lua, checked by bash
+#+authors: Zach Podbielniak
+#+categories: tallow examples
+#+created: 2026-11-10T12:00:00-0500
+#+updated: 2026-11-10T12:00:00-0500
+#+version: 0.13.1
+
+* Run
+#+begin_src sh
+tallow run calc.tlw "1 + 2 * 3" "(2 + 3) ^ 2"
+#+end_src
+
+Needs Lua (=lua-devel= or =luajit-devel=).
+
+* What it shows
+- =uses lua;= and =inline lua= with typed inputs and outputs: an =f64= result, and a Lua table returned as =own {str: i64}=.
+- A sandboxed =load= in Lua; a Lua =error()= becomes a =GError= handled with =match ok/err=.
+- =inline bash= with its argument passed as =$1= (never pasted into the script text).

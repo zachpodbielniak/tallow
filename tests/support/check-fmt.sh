@@ -5,7 +5,7 @@
 #   1. idempotent: fmt(fmt(x)) == fmt(x);
 #   2. layout only: a formatted program renders to the same C (checked for
 #      corpus programs that render, without #line directives);
-#   3. src/compiler/ and std/ are formatted (`tallow fmt --check`).
+#   3. src/compiler/, std/ and examples/ are formatted (`tallow fmt --check`).
 #
 # Usage: bash tests/support/check-fmt.sh build/release/tallow
 # Example: make tests
@@ -31,7 +31,7 @@ check_fmt () {
 	local f
 
 	shopt -s globstar nullglob
-	for f in "${root}"/tests/corpus/**/*.tlw "${root}"/src/compiler/**/*.tlw "${root}"/std/**/*.tlw
+	for f in "${root}"/tests/corpus/**/*.tlw "${root}"/src/compiler/**/*.tlw "${root}"/std/**/*.tlw "${root}"/examples/**/*.tlw
 	do
 		count=$((count + 1))
 		"${tallow}" fmt "${f}" > "${work}/once.tlw"
@@ -65,7 +65,7 @@ check_fmt () {
 				;;
 		esac
 	done
-	for f in "${root}"/src/compiler/**/*.tlw "${root}"/std/**/*.tlw
+	for f in "${root}"/src/compiler/**/*.tlw "${root}"/std/**/*.tlw "${root}"/examples/**/*.tlw
 	do
 		if ! "${tallow}" fmt --check "${f}" > /dev/null
 		then

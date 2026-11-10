@@ -1,0 +1,4 @@
+wheel: circle of size 1.5, area 7.07
+total area 11.07
+tile x3: square of size 6.0, area 36.00
+error: scale factor must be positive, got -1

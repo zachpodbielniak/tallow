@@ -77,7 +77,7 @@ Paths that end (=return=, =break=, =continue=, a =fail=, a diverging arm) do not
 :PROPERTIES:
 :CUSTOM_ID: temporaries
 :END:
-A fresh owned value used where a borrow is enough (=print("${x}")=) is held in a temporary declared =g_autofree= / =g_autoptr= in a block wrapping just that statement, so it is freed when the statement ends — including inside loops. A borrowing slot that would outlive the statement cannot hold such a temporary (E0603).
+A fresh owned value used where a borrow is enough (=print("${x}")=) is held in a temporary declared =g_autofree= / =g_autoptr= in a block wrapping just that statement, so it is freed when the statement ends — including inside loops. A borrowing slot that would outlive the statement cannot hold such a temporary (E0603). That includes what a =match= on a temporary binds: in =let info = match it.next_file(none)? { some i => i, none => break };= the =FileInfo= dies with the statement, so the binding is rejected; name the scrutinee first (=let next = it.next_file(none)?;= then =match next=) and the binding borrows from =next=.
 
 * What the checker does when
 :PROPERTIES:

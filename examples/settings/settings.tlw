@@ -1,0 +1,71 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * settings - read, change and save an INI file with GLib.KeyFile.
+ *
+ *   tallow run settings.tlw [FILE] [GROUP.KEY=VALUE...]
+ *
+ * Shows: GLib.KeyFile through GIR with typed getters (a throwing scalar
+ * result comes back directly: `kf.get_integer(g, k)?`), fallbacks with
+ * match ok/err, string slicing and splitting, and saving back to disk.
+ */
+import GLib from gir;
+
+type Assignment =
+	| Set { group: own str, key: own str, value: own str }
+	| Invalid;
+
+/* "group.key=value" */
+fn parse_assignment(arg: str) -> own Assignment {
+	let eq = match arg.find("=") {
+		some i => i,
+		none => return Invalid,
+	};
+	let lhs = arg[0..eq];
+	return match lhs.find(".") {
+		some dot => Set { group = lhs[0..dot], key = lhs[dot + 1..], value = arg[eq + 1..] },
+		none => Invalid,
+	};
+}
+
+fn main(args: [str]) -> int ! GError {
+	var path = "app.ini".dup();
+	if args.len() > 1 {
+		path = args[1].dup();
+	}
+	let kf = GLib.KeyFile.new();
+	kf.load_from_file(path, .keep_comments)?;
+
+	/* typed reads, with a default when a key is missing or malformed */
+	let host = kf.get_string("server", "host")?;
+	let port = kf.get_integer("server", "port")?;
+	let tls = match kf.get_string("server", "tls") {
+		ok v => v == "true",
+		err _ => false,
+	};
+	var scheme = "http";
+	if tls {
+		scheme = "https";
+	}
+	print("serving ${scheme}://${host}:${port}");
+
+	/* every run is counted in the file itself */
+	let runs = kf.get_integer("stats", "runs")? + 1;
+	kf.set_integer("stats", "runs", runs as int);
+	print("run number ${runs}");
+
+	/* GROUP.KEY=VALUE arguments overwrite settings */
+	for i, a in args {
+		if i < 2 {
+			continue;
+		}
+		match parse_assignment(a) {
+			Set { group, key, value } => {
+				kf.set_string(group, key, value);
+				print("set ${group}.${key} = ${value}");
+			}
+			Invalid => print("ignored ${a} (want GROUP.KEY=VALUE)"),
+		}
+	}
+	kf.save_to_file(path)?;
+	return 0;
+}

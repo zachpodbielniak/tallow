@@ -4664,6 +4664,7 @@ fn check_assign_k(c: Compiler, s: Stmt, target: Expr, value: Expr, compound: boo
 		sown = c.syms[target.sym].ownp;
 	}
 	coerce(c, value, tt, sown, "the assigned value");
+	check_match_temp(c, value, "the assigned value");
 	/* the variable holds a value again */
 	if is_name && target.sym >= 0 {
 		c.moved.remove(target.sym);
@@ -4688,6 +4689,7 @@ fn check_let(c: Compiler, s: Stmt, name: str, mutable: bool, texpr: ?TypeExpr, i
 				ownp = true;
 			}
 			coerce(c, init, ty, ownp, "the initializer");
+			check_match_temp(c, init, "`${name}`");
 			if !ownp && is_owner_type(c, ty) && init.mode == MOwned {
 				c.d.error(init.loc, "E0603", "`${name}` is declared `borrow` but its initializer is a temporary");
 			}
@@ -4699,6 +4701,7 @@ fn check_let(c: Compiler, s: Stmt, name: str, mutable: bool, texpr: ?TypeExpr, i
 			if ownp {
 				note_move(c, init);
 			}
+			check_match_temp(c, init, "`${name}`");
 			if c.types[ty].kind == KNever {
 				ty = TY_ERROR;
 			}
@@ -4709,6 +4712,23 @@ fn check_let(c: Compiler, s: Stmt, name: str, mutable: bool, texpr: ?TypeExpr, i
 		ty = TY_ERROR;
 	}
 	s.sym = declare_local(c, name, ty, ownp, mutable, YLocal);
+}
+
+/*
+ * A `match` whose scrutinee is a temporary (an owned value with no home)
+ * frees it at the end of the statement; a borrowed result (a pattern
+ * binding of it, or something reached through one) would dangle once it
+ * is stored. Reports E0603 for such an initializer or assigned value.
+ */
+fn check_match_temp(c: Compiler, v: Expr, what: str) {
+	match v.k {
+		EMatch { scrut, .. } => {
+			if scrut.mode == MOwned && is_pointer(c, scrut.ty) && v.mode == MBorrowed && is_pointer(c, v.ty) {
+				c.d.error(v.loc, "E0603", "${what} borrows from the `match` scrutinee, a temporary freed at the end of the statement; bind it to a name first (`let r = ...; match r { ... }`)");
+			}
+		}
+		_ => {}
+	}
 }
 
 fn check_for(c: Compiler, s: Stmt, name: str, name2: ?str, iter: Expr, hi: ?Expr, range: bool, body: Block) {

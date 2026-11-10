@@ -1,0 +1,76 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * calc - evaluate expressions with an embedded Lua, check them with bash.
+ *
+ *   tallow run calc.tlw ["EXPR"...]
+ *
+ * Shows: `inline lua` with typed inputs and outputs (one lua_State for the
+ * program, values marshalled both ways, Lua errors become GError), Lua
+ * tables returned as a Tallow map, `inline bash` with arguments passed as
+ * $1.. (never interpolated into the script), and `uses lua;`.
+ */
+uses lua;
+
+/* evaluate an arithmetic expression in a sandboxed Lua environment */
+eval :: str -> f64 ! GError
+eval(expr) {
+	return inline lua (expr) -> f64 {
+		local env = { math = math, abs = math.abs, sqrt = math.sqrt, pi = math.pi }
+		local chunk, err = load("return " .. expr, "expr", "t", env)
+		if not chunk then error(err) end
+		local v = chunk()
+		if type(v) ~= "number" then error("not a number: " .. tostring(v)) end
+		return v
+	}?;
+}
+
+/* Lua's string library, results as a typed map */
+stats :: str -> own {str: i64} ! GError
+stats(text) {
+	return inline lua (text) -> own {str: i64} {
+		local s = { digits = 0, operators = 0, parens = 0 }
+		for c in text:gmatch(".") do
+			if c:match("%d") then s.digits = s.digits + 1
+			elseif c:match("[%+%-%*/%%^]") then s.operators = s.operators + 1
+			elseif c:match("[()]") then s.parens = s.parens + 1 end
+		end
+		return s
+	}?;
+}
+
+/* cross-check integer results with the shell's own arithmetic */
+fn shell_agrees(expr: str, value: f64) -> bool ! GError {
+	let sh = inline bash (expr) -> i64 {
+		echo $(( $1 ))
+	}?;
+	return sh as f64 == value;
+}
+
+fn main(args: [str]) -> int ! GError {
+	var exprs: [str] = ["1 + 2 * 3".dup(), "(2 + 3) ^ 2".dup(), "sqrt(2) * sqrt(2)".dup(), "10 / 4".dup(), "2 +* 3".dup()];
+	if args.len() > 1 {
+		exprs = [];
+		for i, a in args {
+			if i > 0 {
+				exprs.push(a.dup());
+			}
+		}
+	}
+	for e in exprs {
+		match eval(e) {
+			ok v => {
+				let s = stats(e)?;
+				var check = "";
+				/* bash only knows integers and has no ^ or sqrt */
+				if v == (v as i64) as f64 && !e.contains("^") && !e.contains("sqrt") && !e.contains("/") {
+					if shell_agrees(e, v)? {
+						check = "  (bash agrees)";
+					}
+				}
+				print("${e:<20} = ${v:g}  [${s["digits"] ?? 0} digits, ${s["operators"] ?? 0} ops]${check}");
+			}
+			err _ => print("${e:<20}   error: not a valid expression"),
+		}
+	}
+	return 0;
+}

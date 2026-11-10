@@ -4008,6 +4008,10 @@ fn emit_program(c: Compiler) -> own str {
 	}
 	var lprotos = buf_new();
 	var lhelpers = buf_new();
+	/* the header repeats the function prototypes with their gtk-doc
+	 * comments (transfer, nullable) for the root module's functions */
+	let fn_protos_start = protos.len();
+	var hfns = buf_new();
 	for m, md in c.modules {
 		for it in md.items {
 			if it.test_title.len() > 0 && !(c.test_mode && m == c.root) {
@@ -4025,9 +4029,14 @@ fn emit_program(c: Compiler) -> own str {
 				}
 			} else if it.k is IFn && !it.is_generic {
 				protos.push(fn_signature(em, it, true));
+				if m == c.root {
+					hfns.push(fn_doc(em, it));
+				}
+				hfns.push(fn_signature(em, it, true));
 			}
 		}
 	}
+	let fn_protos_end = protos.len();
 	for m, md in c.modules {
 		for i, it in md.items {
 			if it.k is IFn && it.is_lambda && !it.lambda_checked {
@@ -4119,7 +4128,10 @@ fn emit_program(c: Compiler) -> own str {
 		h.push("\n");
 	}
 	h.push(types.str());
-	h.push(protos.str());
+	let all_protos = protos.str();
+	h.push(all_protos[0..fn_protos_start]);
+	h.push(hfns.str());
+	h.push(all_protos[fn_protos_end..]);
 	h.push("\nG_END_DECLS\n\n#endif /* ${guard} */\n");
 	c.header_text = reindent(h.str(), "out.h");
 	return reindent(out.str(), c.out_name);

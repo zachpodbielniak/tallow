@@ -1,0 +1,4 @@
+file     11  data/notes.txt  (text/plain)
+file     19  data/app.ini  (text/plain)
+dir          data/sub/
+no-such-file: rejected (missing: true)

@@ -251,6 +251,12 @@ test_run(
 		g_assert_cmpint(r.status, ==, 0);
 		g_assert_cmpstr(r.out, ==, "edited\n");
 		tlw_run_clear(&r);
+		/* regression: the program reads the stdin `tallow run` was given */
+		g_assert_true(g_file_set_contents(src, "fn main() -> int ! GError {\n\tprint(\"got ${read_stdin()?.trim()}\");\n\treturn 0;\n}\n", -1, NULL));
+		tlw_test_run(argv, NULL, "piped text\n", 300, &r);
+		g_assert_cmpint(r.status, ==, 0);
+		g_assert_cmpstr(r.out, ==, "got piped text\n");
+		tlw_run_clear(&r);
 		/* regression: a file without main is a clear error, not a linker failure */
 		g_assert_true(g_file_set_contents(src, "fn helper() -> i64 = 1;\n", -1, NULL));
 		tlw_test_run(argv, NULL, NULL, 60, &r);

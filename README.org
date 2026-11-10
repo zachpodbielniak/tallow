@@ -54,6 +54,7 @@ build/release/tallow render shapes.tlw -o shapes.c  # or read the C
 | =src/runtime/= | =libtallow-rt=, the thin runtime generated programs link |
 | =src/libtallow/= | =libtallow=, the compiler as a GObject library: check, render and load programs in process |
 | =std/= | the prelude and standard modules |
+| =examples/= | thirteen complete programs (GTK 4, libadwaita, GIO, libsoup, json-glib, GStreamer, ...), tested by =make examples= |
 | =tests/= | unit tests, the corpus (run, leaks, errors, lowering goldens, gir, explain, fmt), support scripts |
 | =docs/= | org-mode documentation — start at [[file:docs/index.org][docs/index.org]] |
 | =skills/tallow/= | the =/tallow= agent skill |
@@ -62,6 +63,7 @@ build/release/tallow render shapes.tlw -o shapes.c  # or read the C
 :PROPERTIES:
 :CUSTOM_ID: docs
 :END:
+- [[file:examples/README.org][Examples]]: complete programs across GObject libraries.
 - [[file:docs/getting-started/index.org][Getting started]]: install, hello world, a tour, Tallow for C programmers, scripting, GTK, embedding.
 - [[file:docs/language/index.org][The language]] and [[file:docs/reference/index.org][the reference]]: grammar, [[file:docs/reference/lowering.org][the lowering table]] (the contract), CLI, diagnostics, standard library, runtime, GIR, libtallow.
 - [[file:docs/compiler/index.org][The compiler]], [[file:docs/development/index.org][development]], [[file:docs/roadmap.org][roadmap]].

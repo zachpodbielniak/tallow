@@ -216,6 +216,12 @@ test_control(
 	/* regression: a type-variable return or parameter on main crashed the checker */
 	expect_error("ctl-main-tvar-ret", "fn main() -> nti {\n\treturn 0;\n}\n", "E0801");
 	expect_error("ctl-main-tvar-arg", "fn main(args: a) { }", "E0801");
+	/* regression: a binding of a temporary match scrutinee escaped the statement (use after free) */
+	expect_error("match-temp-escape", "struct S { n: i64 }\nfn mk() -> own ?S = some S { n = 1 };\n"
+		"fn main() {\n\tlet s = match mk() {\n\t\tsome x => x,\n\t\tnone => return,\n\t};\n\tprint(\"${s.n}\");\n}\n",
+		"borrows from the `match` scrutinee");
+	expect_ok("match-temp-bound", "struct S { n: i64 }\nfn mk() -> own ?S = some S { n = 1 };\n"
+		"fn main() {\n\tlet r = mk();\n\tlet s = match r {\n\t\tsome x => x,\n\t\tnone => return,\n\t};\n\tprint(\"${s.n}\");\n}\n");
 	/* regression: an inferred array or map of tuples passed check and freed its elements early */
 	expect_error("tuple-array-literal", "fn main() {\n\tlet xs = [(1, 2)];\n\tprint(\"${xs.len()}\");\n}\n", "tuples inside arrays");
 	expect_error("tuple-map-literal", "fn main() {\n\tlet m = {\"a\": (1, 2)};\n\tprint(\"${m.len()}\");\n}\n", "tuples inside arrays");

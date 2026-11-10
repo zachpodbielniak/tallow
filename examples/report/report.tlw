@@ -1,0 +1,61 @@
+#!/usr/bin/env -S tallow run
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * report - a project summary, written the way you would write a shell
+ * script, but typed and checked.
+ *
+ *   ./report.tlw [DIR]        (or: tallow run report.tlw [DIR])
+ *
+ * Shows: a `#!` script run through the `tallow run` cache, glob"..." with
+ * globstar, $(...) command substitution as a fallible value, pipelines
+ * (with pipefail), a command's exit status as a bool in `if`, .proc() for
+ * status + output together, and a margin-stripped heredoc template.
+ * Arguments are never word-split: a path with spaces is one argument.
+ */
+
+fn count_lines(path: str) -> i64 ! GError {
+	return $(wc -l < ${path})?.trim().parse_i64() ?? 0;
+}
+
+fn main(args: [str]) -> int ! GError {
+	var dir = "project".dup();
+	if args.len() > 1 {
+		dir = args[1].dup();
+	}
+
+	/* every C file at any depth, with its line count */
+	var total = 0;
+	var listing = buf_new();
+	for f in glob"${dir}/**/*.[ch]" {
+		let n = count_lines(f)?;
+		total += n;
+		listing.push("  ${n:>4}  ${f}\n");
+	}
+
+	/* a pipeline: grep's matches, counted by wc */
+	let todos = $(grep -r "TODO" ${dir} | wc -l)?.trim();
+
+	/* a command's status is a bool in a condition */
+	var has_readme = "no";
+	if $(test -f ${dir}/README.md) {
+		has_readme = "yes";
+	}
+
+	/* .proc() keeps going when the command fails */
+	let p = $(grep -r "FIXME" ${dir}).proc();
+	var fixmes: own str = "none";
+	if p.status() == 0 {
+		fixmes = p.stdout().trim();
+	}
+
+	write("""
+		project:  ${dir}
+		readme:   ${has_readme}
+		C lines:  ${total}
+		TODOs:    ${todos}
+		FIXMEs:   ${fixmes}
+		files:
+		""");
+	write(listing.str());
+	return 0;
+}

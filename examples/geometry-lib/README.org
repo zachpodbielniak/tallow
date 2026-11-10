@@ -1,0 +1,22 @@
+#+title: geometry-lib
+#+description: A C library written in Tallow
+#+authors: Zach Podbielniak
+#+categories: tallow examples
+#+created: 2026-11-10T12:00:00-0500
+#+updated: 2026-11-10T12:00:00-0500
+#+version: 0.13.1
+
+* Build and use
+#+begin_src sh
+tallow render geometry.tlw -o geometry.c -H geometry.h --gir Geometry-1.0.gir
+g-ir-compiler Geometry-1.0.gir -o Geometry-1.0.typelib
+gcc -std=gnu89 -fPIC -shared geometry.c -o libgeometry.so $(pkg-config --cflags --libs tallow-rt-1.0)
+gcc -std=gnu89 consumer.c -o consumer -L. -lgeometry $(pkg-config --cflags --libs tallow-rt-1.0)
+LD_LIBRARY_PATH=. ./consumer
+#+end_src
+
+* What it shows
+- =module geometry prefix "geo";= becomes the C prefix: =GeoShape=, =GEO_KIND_CIRCLE=, =geo_make()=.
+- =-H= writes a header whose prototypes carry GTK-Doc annotations (=(transfer full)=, =(transfer none)=); owned results come with a free function and =g_autoptr= support.
+- =--gir= writes a GIR that =g-ir-compiler= accepts.
+- A fallible Tallow function is a normal GLib =GError **= function to C (=consumer.c=).

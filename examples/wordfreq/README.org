@@ -1,0 +1,21 @@
+#+title: wordfreq
+#+description: The most frequent words on stdin
+#+authors: Zach Podbielniak
+#+categories: tallow examples
+#+created: 2026-11-10T12:00:00-0500
+#+updated: 2026-11-10T12:00:00-0500
+#+version: 0.13.1
+
+* Run
+#+begin_src sh
+tallow run wordfreq.tlw 4 < test.stdin
+#+end_src
+
+* What it shows
+- Maps with defaults: =counts[w] = (counts[w] ?? 0) + 1=.
+- Iterating a string's bytes, building words in a =Buf=.
+- =tallow.list= in pipelines: =all |> L.filter(is_long)=, =lines |> L.reverse()=.
+- Sorting =[str]= and format specs (=${n:06}=, =${n:>4}=).
+- =read_stdin()?= and a fallible =main=.
+
+In C this is a =GHashTable= with boxed counts, manual tokenising, a =GPtrArray= and =qsort=, plus the frees.

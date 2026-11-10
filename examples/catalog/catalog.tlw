@@ -1,0 +1,59 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * catalog - look up several files at once with async GIO.
+ *
+ *   tallow run catalog.tlw [PATH...]
+ *
+ * Shows: `async fn` on libdex fibers, GIO `_async` / `_finish` pairs
+ * called as one awaitable method, several queries in flight at the same
+ * time, failures as rejected futures handled with `match ok/err`, and
+ * `block()` to wait from synchronous code. In C this is a
+ * GAsyncReadyCallback per call plus a struct carrying state between them.
+ */
+import GLib, Gio from gir;
+
+/* one line about one path; an unreadable path rejects the future */
+async fn describe(path: str) -> own str {
+	let f = Gio.File.new_for_path(path);
+	let info = await f.query_info_async("standard::type,standard::size,standard::content-type", .none, 0);
+	let ctype = info.get_content_type() ?? "unknown";
+	return match info.get_file_type() {
+		.directory => "dir          ${path}/",
+		.regular => "file ${info.get_size():>6}  ${path}  (${ctype})",
+		_ => "other        ${path}",
+	};
+}
+
+/* every lookup starts before any is awaited, so they overlap */
+async fn catalog(a: str, b: str, c: str) -> own str {
+	let fa = describe(a);
+	let fb = describe(b);
+	let fc = describe(c);
+	var out = buf_new();
+	out.push(await fa);
+	out.push("\n");
+	out.push(await fb);
+	out.push("\n");
+	out.push(await fc);
+	return out.take();
+}
+
+fn main(args: [str]) -> int ! GError {
+	var paths: [str] = ["data/notes.txt".dup(), "data/app.ini".dup(), "data/sub".dup()];
+	for i, p in args {
+		if i > 0 && i <= 3 {
+			paths[i - 1] = p.dup();
+		}
+	}
+	print(block(catalog(paths[0], paths[1], paths[2]))?);
+
+	/* a missing file is an ordinary error value */
+	match block(describe("no-such-file")) {
+		ok line => print(line),
+		err e => {
+			let missing = e.message.contains("No such file");
+			print("no-such-file: rejected (missing: ${missing})");
+		}
+	};
+	return 0;
+}

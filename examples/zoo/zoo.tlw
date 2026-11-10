@@ -1,0 +1,93 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * zoo - GObject classes without the boilerplate.
+ *
+ *   tallow run zoo.tlw
+ *
+ * Shows: @gtype classes (a derivable base, final subclasses), @prop
+ * properties, @signal signals and closures connected to them,
+ * a GInterface implemented by two classes, and an ordinary sum type.
+ * The C equivalent is a G_DECLARE / G_DEFINE_TYPE block per class,
+ * class_init with GParamSpecs and g_signal_new, and a getter and a setter
+ * for every property.
+ */
+@gtype iface Speaker {
+	fn speak(self) -> own str;
+}
+
+@gtype(derivable)
+struct Animal {
+	@prop name: own str,
+	@prop legs: i64,
+	@signal fed(food: str, grams: i64);
+}
+
+@gtype(final)
+struct Dog : Animal {
+	@prop good: bool,
+}
+
+@gtype(final)
+struct Parrot : Animal {
+	words: own [str],
+}
+
+impl Speaker for Dog {
+	fn speak(self) -> own str {
+		if self.good {
+			return "${self.name}: woof!";
+		}
+		return "${self.name}: grr";
+	}
+}
+
+impl Speaker for Parrot {
+	fn speak(self) -> own str = "${self.name}: ${self.words.join(", ")}!"
+}
+
+type Diet = Carnivore | Seeds { grams: i64 };
+
+fn diet_of(legs: i64) -> own Diet = match legs {
+	4 => Carnivore,
+	_ => Seeds { grams = 30 },
+}
+
+fn feed(a: Animal) {
+	match diet_of(a.legs) {
+		Carnivore => a.fed.emit("meat", 400),
+		Seeds { grams } => a.fed.emit("seeds", grams),
+	}
+}
+
+/* connect through the base class, so one handler type serves every animal */
+fn watch(a: Animal, handler: fn(Animal, str, i64)) {
+	a.fed.connect(handler);
+}
+
+fn introduce(s: Speaker) {
+	print(s.speak());
+}
+
+fn main() {
+	let rex = Dog { good = true };
+	rex.name = "Rex";
+	rex.legs = 4;
+	let polly = Parrot { words = ["hello", "cracker"] };
+	polly.name = "Polly";
+	polly.legs = 2;
+
+	/* one closure, connected to both animals, keeps a running total */
+	let log = \[var total = 0](a: Animal, food: str, grams: i64) {
+		total += grams;
+		print("${a.name} ate ${grams} g of ${food} (zoo total ${total} g)");
+	};
+	watch(rex, log);
+	watch(polly, log);
+
+	introduce(rex);
+	introduce(polly);
+	feed(rex);
+	feed(polly);
+	rex.good = false;
+	introduce(rex);
+}

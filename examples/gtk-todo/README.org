@@ -1,0 +1,19 @@
+#+title: gtk-todo
+#+description: A GTK 4 to-do list
+#+authors: Zach Podbielniak
+#+categories: tallow examples
+#+created: 2026-11-10T12:00:00-0500
+#+updated: 2026-11-10T12:00:00-0500
+#+version: 0.13.1
+
+* Run
+#+begin_src sh
+tallow run gtk-todo.tlw       # needs a display
+#+end_src
+
+Needs =gtk4-devel=. The test suite builds it; running it is by hand.
+
+* What it shows
+- =Gtk.Application= with an =activate= handler; widgets built in code.
+- Closures on signals capturing widgets weakly (=\[weak list, weak row]=) so rows and lists do not keep each other alive, and per-closure state (=var added = 0=).
+- Subclass upcasts done for you: a =Gtk.Box= is appended where a =Gtk.Widget= is expected.

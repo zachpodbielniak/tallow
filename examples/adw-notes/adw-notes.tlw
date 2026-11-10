@@ -1,0 +1,93 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * adw-notes - a libadwaita notes editor that saves to a file.
+ *
+ *   tallow run adw-notes.tlw [FILE]   (needs a display; default notes.txt)
+ *
+ * Shows: libadwaita and GTK 4 together through GIR (Adw.Application,
+ * Adw.ApplicationWindow, Adw.HeaderBar, Adw.ToastOverlay), a text buffer,
+ * closures that own a copy of a string (the path) and weak widget
+ * references, `! GError` file I/O from the prelude inside a handler with
+ * the error shown as a toast, a Gio action with a keyboard accelerator,
+ * and `inline c` for the two calls GIR imports cannot express yet.
+ */
+import GLib, Gio from gir;
+import Gtk from gir "Gtk-4.0";
+import Adw from gir "Adw-1";
+
+/* GtkTextIter out parameters and C string arrays are not imported from
+ * GIR yet; two small inline C helpers cover them */
+fn buffer_text(buf: Gtk.TextBuffer) -> own str = inline c (buf) -> own str {
+	GtkTextIter start, end;
+	gtk_text_buffer_get_bounds(buf, &start, &end);
+	return gtk_text_buffer_get_text(buf, &start, &end, FALSE);
+}
+
+fn set_accel(app: Adw.Application, action: str, accel: str) = inline c (app, action, accel) {
+	const gchar *accels[] = { accel, NULL };
+	gtk_application_set_accels_for_action(GTK_APPLICATION(app), action, accels);
+}
+
+fn build(app: Adw.Application, path: str) {
+	let window = Adw.ApplicationWindow.new(app);
+	window.set_title("Notes — ${path}");
+	window.set_default_size(520, 420);
+
+	let view = Gtk.TextView.new();
+	view.set_wrap_mode(.word_char);
+	view.set_top_margin(12);
+	view.set_left_margin(12);
+	view.set_right_margin(12);
+	let buf = view.get_buffer();
+	match read_file(path) {
+		ok text => buf.set_text(text, -1),
+		err _ => buf.set_text("", -1),
+	};
+
+	let toasts = Adw.ToastOverlay.new();
+	let scroller = Gtk.ScrolledWindow.new();
+	scroller.set_vexpand(true);
+	scroller.set_child(view);
+	toasts.set_child(scroller);
+
+	/* app.save: write the buffer, report through a toast */
+	let save = Gio.SimpleAction.new("save", none);
+	save.activate.connect(\[weak buf, weak toasts, path](a, param) {
+		let msg = match buf.upgrade() {
+			some b => match write_file(path, buffer_text(b)) {
+				ok _ => "saved ${path}",
+				err e => "could not save: ${e.message}",
+			},
+			none => "nothing to save",
+		};
+		match toasts.upgrade() {
+			some t => t.add_toast(Adw.Toast.new(msg)),
+			none => {},
+		};
+	});
+	app.add_action(save);
+	set_accel(app, "app.save", "<Control>s");
+
+	let header = Adw.HeaderBar.new();
+	let button = Gtk.Button.new_with_label("Save");
+	button.set_action_name("app.save");
+	button.add_css_class("suggested-action");
+	header.pack_end(button);
+
+	let body = Gtk.Box.new(.vertical, 0);
+	body.append(header);
+	body.append(toasts);
+	window.set_content(body);
+	window.present();
+}
+
+fn main(args: [str]) -> int {
+	var path = "notes.txt".dup();
+	if args.len() > 1 {
+		path = args[1].dup();
+	}
+	let app = Adw.Application.new("org.tallow.examples.Notes", .non_unique);
+	app.activate.connect(\[path](a) -> build(a, path));
+	/* GTK must not see our FILE argument */
+	return app.run([args[0].dup()]);
+}

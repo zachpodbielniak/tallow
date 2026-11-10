@@ -1,0 +1,69 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * json-stats - read JSON orders, total them per customer, write JSON back.
+ *
+ *   tallow run json-stats.tlw [orders.json]
+ *
+ * Shows: json-glib through its GIR (Json.Parser, Json.Array, Json.Object,
+ * Json.Builder, Json.to_string) with no bindings written, nullable
+ * results handled with match and `fail`, maps with defaults (??), and
+ * money formatting with format specs.
+ */
+import Json from gir "Json-1.0";
+
+fn money(cents: i64) -> own str = "${cents / 100}.${cents % 100:02}"
+
+fn main(args: [str]) -> int ! GError {
+	var path = "orders.json".dup();
+	if args.len() > 1 {
+		path = args[1].dup();
+	}
+
+	let parser = Json.Parser.new();
+	parser.load_from_file(path)?;
+	let root = match parser.get_root() {
+		some r => r,
+		none => fail("${path}: empty document"),
+	};
+	let orders = match root.get_array() {
+		some a => a,
+		none => fail("${path}: expected an array of orders"),
+	};
+
+	var count: {str: i64} = {};
+	var items: {str: i64} = {};
+	var cents: {str: i64} = {};
+	for i in 0..orders.get_length() as i64 {
+		let o = orders.get_object_element(i as u32);
+		let who = o.get_string_member("customer");
+		let qty = o.get_int_member("qty");
+		count[who] = (count[who] ?? 0) + 1;
+		items[who] = (items[who] ?? 0) + qty;
+		cents[who] = (cents[who] ?? 0) + qty * o.get_int_member("cents");
+	}
+
+	/* a text report ... */
+	var grand = 0;
+	for who in cents.keys() {
+		let c = cents[who] ?? 0;
+		grand += c;
+		print("${who:<6} ${count[who] ?? 0} orders ${items[who] ?? 0:>3} items ${money(c):>9}");
+	}
+	print("total ${money(grand)}");
+
+	/* ... and the same numbers as JSON */
+	let b = Json.Builder.new();
+	b.begin_object();
+	for who in cents.keys() {
+		b.set_member_name(who);
+		b.add_int_value(cents[who] ?? 0);
+	}
+	b.set_member_name("total");
+	b.add_int_value(grand);
+	b.end_object();
+	match b.get_root() {
+		some node => print(Json.to_string(node, false)),
+		none => {},
+	};
+	return 0;
+}

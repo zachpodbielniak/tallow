@@ -1,0 +1,81 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * dirsize - a tiny du: directory sizes as a tree, biggest first.
+ *
+ *   tallow run dirsize.tlw [DIR]
+ *
+ * Shows: GIO through GIR imports (Gio.File, FileEnumerator, FileInfo) with
+ * ownership taken from the GIR transfer annotations, `! GError` and `?`
+ * propagation, recursion over a sum type, enum shorthand (.directory),
+ * and string formatting. No bindings were written by hand.
+ */
+import GLib, Gio from gir;
+
+type Node =
+	| File { name: own str, size: i64 }
+	| Dir { name: own str, size: i64, kids: own [Node] };
+
+fn size_of(n: Node) -> i64 = match n {
+	File { size, .. } => size,
+	Dir { size, .. } => size,
+}
+
+/* the tree under `f`, children sorted biggest first */
+fn scan(f: Gio.File, name: str) -> own Node ! GError {
+	let it = f.enumerate_children("standard::name,standard::type,standard::size", .nofollow_symlinks, none)?;
+	var kids: [Node] = [];
+	var total = 0;
+	while true {
+		let next = it.next_file(none)?;      /* own ?Gio.FileInfo, freed per iteration */
+		let info = match next {
+			some i => i,
+			none => break,
+		};
+		let child = f.get_child(info.get_name());
+		let node = match info.get_file_type() {
+			.directory => scan(child, info.get_name())?,
+			_ => File { name = info.get_name().dup(), size = info.get_size() },
+		};
+		total += size_of(node);
+		/* keep the children ordered biggest first as they arrive */
+		var at = 0;
+		while at < kids.len() && size_of(kids[at]) >= size_of(node) {
+			at += 1;
+		}
+		kids.insert(at, node);
+	}
+	return Dir { name = name.dup(), size = total, kids = kids };
+}
+
+fn human(bytes: i64) -> own str {
+	if bytes >= 1024 * 1024 {
+		return "${bytes as f64 / 1048576.0:.1f}M";
+	}
+	if bytes >= 1024 {
+		return "${bytes as f64 / 1024.0:.1f}K";
+	}
+	return "${bytes}B";
+}
+
+fn show(n: Node, depth: i64) {
+	let pad = "  ".repeat(depth);
+	match n {
+		File { name, size } => print("${human(size):>7}  ${pad}${name}"),
+		Dir { name, size, kids } => {
+			print("${human(size):>7}  ${pad}${name}/");
+			for k in kids {
+				show(k, depth + 1);
+			}
+		}
+	}
+}
+
+fn main(args: [str]) -> int ! GError {
+	var path = ".".dup();
+	if args.len() > 1 {
+		path = args[1].dup();
+	}
+	let root = Gio.File.new_for_path(path);
+	show(scan(root, root.get_basename() ?? path.dup())?, 0);
+	return 0;
+}

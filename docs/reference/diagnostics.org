@@ -193,7 +193,7 @@ Moving a borrowed value into an owning slot (an =own= parameter or field, an own
 The function returns a borrow but the value is freed on return. Declare the result =own=.
 
 ** E0603 borrow of a temporary outlives its statement
-A borrowing binding or field would point at a temporary that is freed at the end of the statement. Make the slot =own=.
+A borrowing binding or field would point at a temporary that is freed at the end of the statement. Make the slot =own=. The same applies to a =match= whose scrutinee is a temporary (a call result): a binding from its pattern only lives for that statement, so =let info = match it.next_file(none)? { some i => i, none => break };= is rejected; bind the scrutinee first (=let next = it.next_file(none)?; let info = match next { ... };=).
 
 ** E0604 use of a moved value
 (0.4.0) An owning local is read after it was moved — by =move x=, or implicitly by handing it to an owning slot (an =own= parameter, =xs.push(x)=, a field, an owning =let=, a match arm's value) — on some path to this use. Also reported at the move when a local from outside a loop is moved inside it and the next iteration would see it empty. Fix: move a copy (=x.dup()=, =obj.ref()=), assign the variable again before the use, or =break= / =return= after the move. Also reported when one call, constructor or literal both moves a local and reads it in another operand (=Pair { a = s.dup(), b = s }=): C evaluates operands in no fixed order, so the read could see the moved-out =NULL=; copy what you need into a local first.
