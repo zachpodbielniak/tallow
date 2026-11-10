@@ -162,7 +162,7 @@ CFLAGS_BASE := -std=gnu89 $(WARNINGS) -fPIC -MMD -MP \
                -DTLW_GIT_SHA=\"$(GIT_SHA)\" \
                -DTLW_STD_DIR=\"$(STDDIR)\" \
                -DTLW_DEV_STD_DIR=\"$(CURDIR)/std\" \
-               -DTLW_DEV_RT_DIR=\"$(CURDIR)/runtime\" \
+               -DTLW_DEV_RT_DIR=\"$(CURDIR)/src/runtime\" \
                -DTLW_DEV_OUT_DIR=\"$(CURDIR)/$(OUTDIR)\" \
                -DTLW_RT_INCLUDE_DIR=\"$(RTINCLUDEDIR)\" \
                -DTLW_LIB_DIR=\"$(LIBDIR)\"
@@ -178,7 +178,7 @@ ifeq ($(SANITIZE),1)
     LDFLAGS_SAN  := -fsanitize=address,undefined
 endif
 
-CFLAGS_INC := -Iruntime -I$(OUTDIR)/include
+CFLAGS_INC := -Isrc/runtime -I$(OUTDIR)/include
 
 CFLAGS  := $(CFLAGS_BASE) $(CFLAGS_BUILD) $(CFLAGS_INC) $(CFLAGS_DEPS)
 LDFLAGS := $(LDFLAGS_SAN)

@@ -49,10 +49,10 @@ build/release/tallow render shapes.tlw -o shapes.c  # or read the C
 :END:
 | Path | |
 |------+-|
-| =compiler/= | =tallow=, the compiler, written in Tallow |
+| =src/compiler/= | =tallow=, the compiler, written in Tallow |
 | =bootstrap/= | the compiler's own generated C, so a checkout builds with just =gcc= (=make regen-bootstrap=) |
-| =runtime/= | =libtallow-rt=, the thin runtime generated programs link |
-| =libtallow/= | =libtallow=, the compiler as a GObject library: check, render and load programs in process |
+| =src/runtime/= | =libtallow-rt=, the thin runtime generated programs link |
+| =src/libtallow/= | =libtallow=, the compiler as a GObject library: check, render and load programs in process |
 | =std/= | the prelude and standard modules |
 | =tests/= | unit tests, the corpus (run, leaks, errors, lowering goldens, gir, explain, fmt), support scripts |
 | =docs/= | org-mode documentation — start at [[file:docs/index.org][docs/index.org]] |

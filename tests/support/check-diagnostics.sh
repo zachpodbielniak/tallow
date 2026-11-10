@@ -12,7 +12,7 @@
 set -euo pipefail
 
 root="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-table="${root}/compiler/tallowc/diag.tlw"
+table="${root}/src/compiler/tallowc/diag.tlw"
 doc="${root}/docs/reference/diagnostics.org"
 
 check_diagnostics () {
@@ -49,7 +49,7 @@ check_diagnostics () {
 	# every code the compiler emits is tested somewhere, except the few that
 	# depend on the machine (a missing Lua) or cannot be provoked from a file
 	local used
-	used="$(grep -ohE '"E[0-9]{4}"' "${root}"/compiler/tallowc/*.tlw | tr -d '"' | sort -u)"
+	used="$(grep -ohE '"E[0-9]{4}"' "${root}"/src/compiler/tallowc/*.tlw | tr -d '"' | sort -u)"
 	local exempt=" E0807 E0802 "
 	local code
 	for code in ${used}

@@ -21,7 +21,7 @@ Hermetic (no network, no host changes), zero warnings, and required before any t
 | Corpus | =tests/test-corpus.c= | =run/=, =leaks/=, =errors/=, =lowering/=, =gir/=, =explain/=, =fmt/= through =tallow= |
 | Robustness | =tests/test-robustness.c= | seeded mutants of every corpus file through =tallow check= subprocesses: exit 0 or 1 only (no crash, no hang), never a rejection without a diagnostic |
 | Fixpoint | =make bootstrap-check= (from 0.2.0) | stage 2 and stage 3 C identical |
-| Formatter | =tests/support/check-fmt.sh= | =tallow fmt= is idempotent over every source, keeps corpus programs' C identical, and =compiler/= / =std/= are formatted |
+| Formatter | =tests/support/check-fmt.sh= | =tallow fmt= is idempotent over every source, keeps corpus programs' C identical, and =src/compiler/= / =std/= are formatted |
 | Contract | =tests/support/check-lowering.sh= | every lowering-table row names an existing golden, every golden is named |
 | Diagnostics | =tests/support/check-diagnostics.sh= | code table ⇔ =diagnostics.org=; every emitted code tested |
 | Docs | =tests/support/org-snippets.sh= | every =:tangle check= / =:tangle run= example in =docs/= (and =:tangle tallow=) checks with =tallow check= |

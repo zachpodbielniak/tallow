@@ -13,8 +13,8 @@
 | Stage | Built by | From | Output |
 |-------+----------+------+--------|
 | 1 | gcc | =bootstrap/tallowc.c= (checked-in generated C) | =build/*/stage1/tallow= |
-| 2 | stage 1 | =compiler/tallowc/*.tlw= | =build/*/stage2/tallow= (installed as =tallow=) |
-| 3 | stage 2 | =compiler/tallowc/*.tlw= | =build/*/stage3/tallowc.c= (C only) |
+| 2 | stage 1 | =src/compiler/tallowc/*.tlw= | =build/*/stage2/tallow= (installed as =tallow=) |
+| 3 | stage 2 | =src/compiler/tallowc/*.tlw= | =build/*/stage3/tallowc.c= (C only) |
 
 Building from a clean checkout therefore needs only =gcc=, =make=, GLib and the runtime: =make= copies =bootstrap/tallowc.c= to =stage1/tallowc.c= (the =BOOT= line in the build log), compiles it against =libtallow-rt=, and uses the result to compile the real sources. This is the Vala model: the language's compiler ships as its own generated C.
 
@@ -32,19 +32,19 @@ Stage 2 and stage 3 are the same compiler source compiled by compilers that both
 :END:
 =make regen-bootstrap= builds stages 1 to 3, checks the fixpoint, and copies stage 3's C to =bootstrap/tallowc.c=. Run it:
 
-- when =compiler/= is about to /use/ a construct the checked-in C cannot compile (see [[#two-step][two-step changes]]);
+- when =src/compiler/= is about to /use/ a construct the checked-in C cannot compile (see [[#two-step][two-step changes]]);
 - before a release whose compiler output changed, so a fresh checkout's stage 1 is the released compiler (the [[file:../development/versioning.org][release checklist]] includes it).
 
-The regenerated file is reviewed like a golden: its diff should match the change in =compiler/= (and the emitter's output for it), nothing else.
+The regenerated file is reviewed like a golden: its diff should match the change in =src/compiler/= (and the emitter's output for it), nothing else.
 
 * Two-step changes
 :PROPERTIES:
 :CUSTOM_ID: two-step
 :END:
-The compiler may use any language feature the /checked-in/ compiler supports. A new construct that =compiler/= itself wants to use lands in two commits:
+The compiler may use any language feature the /checked-in/ compiler supports. A new construct that =src/compiler/= itself wants to use lands in two commits:
 
-1. Implement the construct in =compiler/= using only constructs the current =bootstrap/tallowc.c= already compiles; land it with its tests, docs and lowering row; run =make regen-bootstrap= and commit the new =bootstrap/tallowc.c=.
-2. Start using the construct in =compiler/=.
+1. Implement the construct in =src/compiler/= using only constructs the current =bootstrap/tallowc.c= already compiles; land it with its tests, docs and lowering row; run =make regen-bootstrap= and commit the new =bootstrap/tallowc.c=.
+2. Start using the construct in =src/compiler/=.
 
 Skipping step 1 fails at stage 1: the old checked-in compiler rejects the new syntax with an ordinary diagnostic.
 
@@ -55,4 +55,4 @@ Skipping step 1 fails at stage 1: the old checked-in compiler rejects the new sy
 1. =make regen-bootstrap= checked the fixpoint and wrote =bootstrap/tallowc.c=.
 2. The Makefile builds stage 1 from =bootstrap/tallowc.c= with plain =gcc=.
 3. =stage0/= and its unit tests were deleted; they live on in git history and the =v0.10.0= tag. The checker cases moved to =tests/test-check.c= (now run against =tallow check=), the mutation test to =tallow check= subprocesses, and the corpus keeps running on =tallow=.
-4. The [[file:subset.org][subset rule]] is lifted: =compiler/= may use any construct the checked-in compiler supports.
+4. The [[file:subset.org][subset rule]] is lifted: =src/compiler/= may use any construct the checked-in compiler supports.

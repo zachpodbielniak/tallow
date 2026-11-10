@@ -1,6 +1,6 @@
 # tallow — notes for coding agents
 
-TALLOW: **Tallow Ain't Like Lame Obsolete Wrappers.** A procedural language that renders down to gnu89 C on GLib/GObject, with GIR as its module system and ownership in the type system. The compiler `tallow` / `tallowc` is written in Tallow (`compiler/`), builds from its own checked-in generated C (`bootstrap/tallowc.c`) and self-hosts to a byte-identical fixpoint. (The stage-0 C compiler `tallow0` was retired in v0.11.0; it lives in git history and the `v0.10.0` tag.) Generated programs link `libtallow-rt` (`runtime/`). The standard library is Tallow under `std/`. Docs are org-mode in `docs/`; start at `docs/index.org`. The `/tallow` skill in `skills/tallow/` documents using, building and extending the language.
+TALLOW: **Tallow Ain't Like Lame Obsolete Wrappers.** A procedural language that renders down to gnu89 C on GLib/GObject, with GIR as its module system and ownership in the type system. The compiler `tallow` / `tallowc` is written in Tallow (`src/compiler/`), builds from its own checked-in generated C (`bootstrap/tallowc.c`) and self-hosts to a byte-identical fixpoint. (The stage-0 C compiler `tallow0` was retired in v0.11.0; it lives in git history and the `v0.10.0` tag.) Generated programs link `libtallow-rt` (`src/runtime/`). The standard library is Tallow under `std/`. Docs are org-mode in `docs/`; start at `docs/index.org`. The `/tallow` skill in `skills/tallow/` documents using, building and extending the language.
 
 ## Build
 
@@ -24,21 +24,21 @@ make install-skills            # install /tallow (SKILLS_LINK=1 to symlink)
 
 ## Key Files
 
-- `compiler/tallowc/` — the compiler in Tallow: `util`, `diag` (the code table), `lexer`, `ast`, `parser`, `types`, `check`, `emit`, `xml`, `gir`, `fmt`, `json`, `lsp`, `main`
-- `compiler/libtallow/lib.tlw` + `libtallow/` — libtallow-1.0, the compiler as a GObject library (`TallowCompiler`, `TallowModule`; GIR `Tallow-1.0`); loads programs via libgccjit or gcc
+- `src/compiler/tallowc/` — the compiler in Tallow: `util`, `diag` (the code table), `lexer`, `ast`, `parser`, `types`, `check`, `emit`, `xml`, `gir`, `fmt`, `json`, `lsp`, `main`
+- `src/compiler/libtallow/lib.tlw` + `src/libtallow/` — libtallow-1.0, the compiler as a GObject library (`TallowCompiler`, `TallowModule`; GIR `Tallow-1.0`); loads programs via libgccjit or gcc
 - `bootstrap/tallowc.c` — generated C of the compiler; stage 1 is built from it with gcc. Never hand-edit; `make regen-bootstrap`
-- `runtime/` — libtallow-rt (`tallow-rt.h` umbrella)
+- `src/runtime/` — libtallow-rt (`tallow-rt.h` umbrella)
 - `std/tallow/` — prelude and standard modules
-- `tests/` — GTest units (`runtime/`, `libtallow/`, `test-check.c`, `test-cli.c`, `test-corpus.c`, `test-robustness.c`), `tests/corpus/{lowering,run,errors,leaks,gir,explain,fmt}`, `tests/support/*.sh`
+- `tests/` — GTest units (`src/runtime/`, `src/libtallow/`, `test-check.c`, `test-cli.c`, `test-corpus.c`, `test-robustness.c`), `tests/corpus/{lowering,run,errors,leaks,gir,explain,fmt}`, `tests/support/*.sh`
 - `docs/reference/lowering.org` — **the contract**: every construct and the C it becomes
 - `config.mk` / `rules.mk` / `Makefile` — build
 
 ## Rules
 
 - **The lowering table is the contract.** A new construct lands in one commit with: its row in `docs/reference/lowering.org`, a `tests/corpus/lowering/` golden, a `run/` or `errors/` case, and the matching `skills/tallow/references/` update.
-- **Bootstrap rule:** `compiler/` may use any construct the checked-in `bootstrap/tallowc.c` compiles. To use a new construct in `compiler/`, land it first, run `make regen-bootstrap` and commit `bootstrap/`, then use it. Regenerate `bootstrap/` before tagging a release whose compiler output changed (the subset rule that tied `compiler/` to tallow0 was lifted in v0.11.0).
+- **Bootstrap rule:** `src/compiler/` may use any construct the checked-in `bootstrap/tallowc.c` compiles. To use a new construct in `src/compiler/`, land it first, run `make regen-bootstrap` and commit `bootstrap/`, then use it. Regenerate `bootstrap/` before tagging a release whose compiler output changed (the subset rule that tied `src/compiler/` to tallow0 was lifted in v0.11.0).
 - **Fixpoint (from v0.2.0):** `make bootstrap-check` must pass before any tag.
-- New diagnostics get a stable code in `compiler/tallowc/diag.tlw` plus an entry in `docs/reference/diagnostics.org`; `tests/support/check-diagnostics.sh` compares them and requires a test for every emitted code (`tests/corpus/errors/` or `tests/test-check.c`).
+- New diagnostics get a stable code in `src/compiler/tallowc/diag.tlw` plus an entry in `docs/reference/diagnostics.org`; `tests/support/check-diagnostics.sh` compares them and requires a test for every emitted code (`tests/corpus/errors/` or `tests/test-check.c`).
 - Goldens regenerate only with `TLW_UPDATE_GOLDEN=1 make tests`; review the diff in the commit.
 - Every bug fix lands with a regression case (corpus or unit) that fails before the fix.
 - Behaviour changes come with tests, the matching `docs/**/*.org` update and the skill update in the same commit.

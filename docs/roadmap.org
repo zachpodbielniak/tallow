@@ -27,6 +27,7 @@ Each milestone's completion sets the minor version below (see [[file:development
 | 0.10.0 | Inline plugins | =inline lua= (PUC or LuaJIT), =inline bash= |
 | 0.11.0 | Retire tallow0 | =bootstrap/tallowc.c= regenerated from a verified stage 3 (=make regen-bootstrap=); stage 1 built from it with =gcc=; =stage0/= removed; the subset rule lifted |
 | 0.12.0 | Embedding | =libtallow-1.0= (the compiler as a GObject library, =Tallow-1.0.gir=): check, render, and load programs in process — C compiled by libgccjit (or gcc) to a cached shared object opened with GModule |
+| 0.13.0 | Source layout | the compiler, runtime and libtallow move under =src/=; =std/=, =bootstrap/=, =tests/=, =docs/= and =skills/= stay at the top |
 | 1.0.0 | — | only on the maintainer's call |
 
 * Backlog after 0.12

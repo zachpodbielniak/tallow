@@ -21,7 +21,7 @@ The whole program is compiled at once: the root file, every module it imports (t
 :PROPERTIES:
 :CUSTOM_ID: compilers
 :END:
-=tallow= is written in Tallow (=compiler/tallowc/=) and builds itself: stage 1 is compiled by =gcc= from the checked-in =bootstrap/tallowc.c=, stage 2 by stage 1, and stage 3's C must equal stage 2's (see [[file:bootstrap.org][bootstrap]]). Until 0.11.0 stage 1 came from =tallow0=, a C compiler for [[file:subset.org][the stage-0 subset]] under =stage0/=; the two followed one lowering contract and one diagnostics table, and the corpus ran through both.
+=tallow= is written in Tallow (=src/compiler/tallowc/=) and builds itself: stage 1 is compiled by =gcc= from the checked-in =bootstrap/tallowc.c=, stage 2 by stage 1, and stage 3's C must equal stage 2's (see [[file:bootstrap.org][bootstrap]]). Until 0.11.0 stage 1 came from =tallow0=, a C compiler for [[file:subset.org][the stage-0 subset]] under =stage0/=; the two followed one lowering contract and one diagnostics table, and the corpus ran through both.
 
 * Inside tallowc
 :PROPERTIES:
@@ -43,7 +43,7 @@ The whole program is compiled at once: the root file, every module it imports (t
 | =tallowc.json= | =json.tlw= | JSON reader / writer for the language server |
 | =tallowc.lsp= | =lsp.tlw= | =tallow lsp= |
 | =tallowc.main= | =main.tlw= | the =tallow= driver: subcommands, =run= cache, =test= runner, =gcc= invocation |
-| =libtallow.lib= | =compiler/libtallow/lib.tlw= | libtallow's entry point (=tlwlib_compile=), rendered with =-H= into the library ([[file:embedding.org][embedding]]) |
+| =libtallow.lib= | =src/compiler/libtallow/lib.tlw= | libtallow's entry point (=tlwlib_compile=), rendered with =-H= into the library ([[file:embedding.org][embedding]]) |
 
 Types, symbols and items are integer ids into tables owned by =Compiler= (an item id is =module * 65536 + index=), so the tree never holds pointers into itself — the stage-0 subset it was first written in had no flow ownership, and ids keep the compiler's own ownership simple. tallowc began as a faithful port of tallow0 (identical C on the whole corpus apart from the header line).
 
@@ -51,7 +51,7 @@ Types, symbols and items are integer ids into tables owned by =Compiler= (an ite
 :PROPERTIES:
 :CUSTOM_ID: runtime
 :END:
-=libtallow-rt= (=runtime/=) is the only library generated code needs beyond GLib: optionals, string helpers with Tallow semantics, =Buf=, bounds checks, file helpers, the error domain, closures (=TlwClosure=, 0.5), =GApplication= running, and commands, pipelines and globs (=tlw-sh=, 0.8). The libdex glue for =async= (0.7) and the Lua state for =inline lua= (0.10) are generated into each program that uses them rather than living in the runtime. See [[file:../reference/runtime.org][the runtime reference]].
+=libtallow-rt= (=src/runtime/=) is the only library generated code needs beyond GLib: optionals, string helpers with Tallow semantics, =Buf=, bounds checks, file helpers, the error domain, closures (=TlwClosure=, 0.5), =GApplication= running, and commands, pipelines and globs (=tlw-sh=, 0.8). The libdex glue for =async= (0.7) and the Lua state for =inline lua= (0.10) are generated into each program that uses them rather than living in the runtime. See [[file:../reference/runtime.org][the runtime reference]].
 
 * Design rules the code follows
 :PROPERTIES:

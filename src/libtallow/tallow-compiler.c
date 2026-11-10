@@ -4,7 +4,7 @@
  *
  * TALLOW: Tallow Ain't Like Lame Obsolete Wrappers.
  *
- * The compiling itself is Tallow code: compiler/libtallow/lib.tlw, rendered
+ * The compiling itself is Tallow code: src/compiler/libtallow/lib.tlw, rendered
  * with -H into tlwlib.c / tlwlib.h, exposes tlwlib_compile(), which runs the
  * same front end and emitter as the `tallow` command and returns a plain
  * struct (ok, C, header, report, diagnostics, packages). This file wraps it

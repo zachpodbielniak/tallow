@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /*
  * libtallow.lib - the compiler as a library: the entry points behind
- * libtallow's TallowCompiler (libtallow/tallow-compiler.c).
+ * libtallow's TallowCompiler (src/libtallow/tallow-compiler.c).
  *
  * TALLOW: Tallow Ain't Like Lame Obsolete Wrappers.
  *

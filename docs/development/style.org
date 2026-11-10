@@ -16,7 +16,7 @@
 - Function layout: return type on its own line, one parameter per line, =){= on the line after the parameters.
 - Public functions carry GTK-Doc comments with GIR annotations; every file starts with the SPDX =AGPL-3.0-or-later= line.
 
-* Tallow (compiler/, std/, examples)
+* Tallow (src/compiler/, std/, examples)
 :PROPERTIES:
 :CUSTOM_ID: tallow
 :END:
