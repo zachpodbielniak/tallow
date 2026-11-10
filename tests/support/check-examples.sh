@@ -18,7 +18,9 @@
 # files. Output is compared under LC_ALL=C; TLW_UPDATE_GOLDEN=1 writes
 # expected.out from the actual output instead of comparing.
 #
-# Usage: bash tests/support/check-examples.sh TALLOW OUTDIR [LUA_PKG]
+# Usage: bash tests/support/check-examples.sh TALLOW OUTDIR [LUA_PKG] [SAN_FLAGS]
+# SAN_FLAGS are the build's -fsanitize flags (SANITIZE=1), which the C
+# consumer of a library example needs to link the sanitized runtime.
 # Example: bash tests/support/check-examples.sh build/release/tallow build/release lua
 
 set -euo pipefail
@@ -101,7 +103,7 @@ check_examples () {
 	if [[ $# -lt 2 ]]
 	then
 		echo 'check_examples() requires at least 2 positional arguments'
-		echo 'check_examples <tallow> <outdir> [lua-pkg]'
+		echo 'check_examples <tallow> <outdir> [lua-pkg] [san-flags]'
 		exit 1
 	fi
 
@@ -110,14 +112,15 @@ check_examples () {
 	tallow="$(realpath "${1}")"
 	outdir="$(realpath "${2}")"
 	local lua_pkg="${3:-}"
+	local san_flags="${4:-}"
 	local root
 	root="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 	local work="${outdir}/examples"
 	local std="${root}/std"
 	local -a cflags=()
 	local -a libs=()
-	read -r -a cflags <<< "-std=gnu89 -Wall -Wextra -Werror -I${root}/src/runtime $(pkg-config --cflags gio-2.0)"
-	read -r -a libs <<< "${outdir}/libtallow-rt-1.0.a $(pkg-config --libs gio-2.0) -lm"
+	read -r -a cflags <<< "-std=gnu89 -Wall -Wextra -Werror ${san_flags} -I${root}/src/runtime $(pkg-config --cflags gio-2.0)"
+	read -r -a libs <<< "${outdir}/libtallow-rt-1.0.a $(pkg-config --libs gio-2.0) -lm ${san_flags}"
 	local status=0
 	local built=0
 	local ran=0

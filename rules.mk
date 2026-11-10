@@ -200,7 +200,7 @@ tests: all $(TEST_BINS) $(TESTS_GIR)
 	$(Q)bash tests/support/check-lowering.sh
 	$(Q)bash tests/support/org-snippets.sh $(TALLOW)
 	$(Q)if [ -x $(TALLOW) ]; then bash tests/support/check-fmt.sh $(TALLOW); fi
-	$(Q)bash tests/support/check-examples.sh $(TALLOW) $(OUTDIR) '$(LUA_PKG)'
+	$(Q)bash tests/support/check-examples.sh $(TALLOW) $(OUTDIR) '$(LUA_PKG)' '$(filter -fsanitize%,$(CFLAGS_BUILD))'
 	$(Q)bash tests/support/check-skill.sh
 	$(Q)if [ -n "$(TALLOWC_SRCS)" ]; then $(MAKE) --no-print-directory bootstrap-check; fi
 	@echo "  all tests passed"
@@ -226,7 +226,7 @@ coverage:
 
 # every program under examples/: built, and run against expected.out
 examples: all
-	$(Q)bash tests/support/check-examples.sh $(TALLOW) $(OUTDIR) '$(LUA_PKG)'
+	$(Q)bash tests/support/check-examples.sh $(TALLOW) $(OUTDIR) '$(LUA_PKG)' '$(filter -fsanitize%,$(CFLAGS_BUILD))'
 
 test-gtk: all $(OUTDIR)/tests/test-corpus
 	$(Q)TLW_TEST_GTK=1 $(TEST_ENV) $(OUTDIR)/tests/test-corpus -p /corpus/tallow/gir/gtk_window -p /corpus/tallow/gir/gtk_counter
