@@ -1,0 +1,68 @@
+#+title: Examples
+#+description: Small, complete Tallow programs across GObject libraries, each built (and most run) by the test suite
+#+authors: Zach Podbielniak
+#+categories: tallow examples
+#+created: 2026-11-10T12:00:00-0500
+#+updated: 2026-11-10T12:00:00-0500
+#+version: 0.13.1
+
+* The examples
+:PROPERTIES:
+:CUSTOM_ID: list
+:END:
+Each directory is one program with a =README.org= saying what it shows. Line counts are the whole file and the lines that are not comments or blank.
+
+| Example | What | Libraries | Lines (code) |
+|---------+------+-----------+--------------|
+| [[file:wordfreq/README.org][wordfreq]] | top words on stdin: maps, =Buf=, =tallow.list= pipelines, sorting | (prelude) | 62 (45) |
+| [[file:zoo/README.org][zoo]] | GObject classes: derivable base, final subclasses, properties, signals, a GInterface | GObject | 93 (65) |
+| [[file:dirsize/README.org][dirsize]] | a tiny =du= as a tree: GIO enumeration, a recursive sum type | GLib, Gio | 81 (62) |
+| [[file:catalog/README.org][catalog]] | several async GIO lookups in flight at once | Gio, libdex | 59 (40) |
+| [[file:json-stats/README.org][json-stats]] | parse JSON, total per customer, build JSON back | json-glib | 69 (50) |
+| [[file:settings/README.org][settings]] | read, change and save an INI file | GLib (KeyFile) | 71 (51) |
+| [[file:http-hello/README.org][http-hello]] | an HTTP server and a libsoup client in one process | Gio, libsoup 3, libdex | 61 (42) |
+| [[file:gtk-todo/README.org][gtk-todo]] | a to-do list window | GTK 4 | 105 (81) |
+| [[file:adw-notes/README.org][adw-notes]] | a notes editor with save, toasts and Ctrl+S | GTK 4, libadwaita | 93 (67) |
+| [[file:gst-tone/README.org][gst-tone]] | render a sine tone to a WAV file | GStreamer, Gio | 70 (48) |
+| [[file:report/README.org][report]] | a =#!= script: globs, command pipelines, heredoc report | (commands) | 61 (37) |
+| [[file:calc/README.org][calc]] | expressions evaluated by embedded Lua, cross-checked by bash | Lua, bash | 76 (57) |
+| [[file:geometry-lib/README.org][geometry-lib]] | a C library written in Tallow: header, GIR, a C consumer | (C ABI, GIR) | 49 (27) |
+
+* Running one
+:PROPERTIES:
+:CUSTOM_ID: run
+:END:
+From the example's directory, with =tallow= installed (or =build/release/tallow= from the source tree, adding =--std ../../std=):
+
+#+begin_src sh
+cd examples/zoo
+tallow run zoo.tlw                 # build into the cache and run
+tallow build zoo.tlw -o zoo        # or keep the binary
+tallow explain zoo.tlw -l 30       # the C behind line 30
+#+end_src
+
+=tallow build= links every package the program's GIR imports name (=gtk4=, =libadwaita-1=, =json-glib-1.0=, ...), and =libdex-1= or Lua when the program uses =async= or =inline lua=.
+
+* How they are tested
+:PROPERTIES:
+:CUSTOM_ID: tests
+:END:
+=make examples= (also part of =make tests=) runs =tests/support/check-examples.sh=: every example is built in a scratch copy of its directory; the ones that can run headless run with =test.args= / =test.stdin= and their stdout must equal =expected.out=; =test.display= marks the GUI examples, which are built but not run; =test.needs= lists the pkg-config modules an example needs, and a missing one skips it. =geometry-lib= is rendered with =-H= and =--gir=, its GIR is compiled with =g-ir-compiler=, and =consumer.c= is built against the header and run. =TLW_UPDATE_GOLDEN=1 make examples= rewrites =expected.out=; review the diff.
+
+* What writing them turned up
+:PROPERTIES:
+:CUSTOM_ID: findings
+:END:
+Writing real programs against real libraries is the point of this folder. Fixed in 0.13.1 because of it:
+- =tallow run= did not pass its stdin to the program (=run_command= now inherits stdin, as documented).
+- A =match= on a temporary could hand out a binding that outlived the temporary (a use after free in =dirsize='s first draft); it is now E0603 with a fix-it hint.
+- =-H= headers had bare prototypes; the =(transfer ...)= annotations were only in the =.c=. The header now carries them.
+
+Still open, worked around in the examples (with =inline c= where needed):
+- GIR imports skip out parameters (=g_bytes_get_data=, =gtk_text_buffer_get_bounds=), C arrays (=gtk_application_set_accels_for_action=), inout parameters (=gst_init=) and type aliases (=GstClockTime=).
+- A throwing GIR function returning =gboolean= is treated as success/failure only, so =KeyFile.get_boolean= loses its value.
+- Futures carry scalars, strings and GObjects, not boxed types such as =GBytes=.
+- A handler typed for a base class (=fn(Animal, ...)=) is not accepted for a subclass's signal directly; connecting through a base-typed parameter works.
+- Inherited GObject signals (=notify=) are not reachable on =@gtype= classes.
+- =L.reverse(xs) |> L.take(n)= fails: =[borrow str]= is not accepted where =[a]= is expected.
+- A wrong =var= capture (=\[var x](..)=, no initial value) cascades into many parse errors.

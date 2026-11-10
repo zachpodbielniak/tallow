@@ -1,0 +1,49 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * geometry - a C library written in Tallow.
+ *
+ *   tallow render geometry.tlw -o geometry.c -H geometry.h --gir Geometry-1.0.gir
+ *
+ * Shows: a module with a C prefix becoming a library: -H writes a header
+ * with GTK-Doc transfer annotations, --gir a GIR file other languages can
+ * load; owned results are documented (transfer full) and come with a
+ * free function; a fallible function follows the GError convention. See
+ * consumer.c for the C side.
+ */
+module geometry prefix "geo";
+
+type Kind = Circle | Square | Triangle;
+
+struct Shape {
+	kind: Kind,
+	size: f64,
+	label: own str,
+}
+
+/* a new shape; the caller owns it (geo_shape_free) */
+fn make(kind: Kind, size: f64, label: str) -> own Shape {
+	return Shape { kind = kind, size = size, label = label.dup() };
+}
+
+fn area(s: Shape) -> f64 = match s.kind {
+	Circle => 3.141592653589793 * s.size * s.size,
+	Square => s.size * s.size,
+	Triangle => s.size * s.size * 0.4330127018922193,
+}
+
+fn kind_name(k: Kind) -> str = match k {
+	Circle => "circle",
+	Square => "square",
+	Triangle => "triangle",
+}
+
+/* a description the caller frees with g_free */
+fn describe(s: Shape) -> own str = "${s.label}: ${kind_name(s.kind)} of size ${s.size:.1f}, area ${area(s):.2f}"
+
+/* a negative size is an error, reported through GError */
+fn scaled(s: Shape, factor: f64) -> own Shape ! GError {
+	if factor <= 0.0 {
+		fail("scale factor must be positive, got ${factor:g}");
+	}
+	return make(s.kind, s.size * factor, "${s.label} x${factor:g}");
+}

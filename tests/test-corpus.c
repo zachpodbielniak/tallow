@@ -144,6 +144,18 @@ test_library(
 		c->compiler->path, std, tlw, base, base);
 	if (!shell_ok(tmp, render, "render -H --gir"))
 		return;
+	/* the header documents ownership for C callers (regression: -H once
+	 * wrote bare prototypes; the annotations were only in the .c) */
+	{
+		g_autofree gchar *hpath = g_strdup_printf("%s/%s.h", tmp, base);
+		g_autofree gchar *htext = tlw_test_read(hpath);
+
+		if (htext == NULL || strstr(htext, "Returns: (transfer full)") == NULL) {
+			g_test_message("%s: the -H header has no transfer annotations", c->name);
+			g_test_fail();
+			return;
+		}
+	}
 	gir = g_strdup("g-ir-compiler Lib-1.0.gir -o Lib-1.0.typelib");
 	if (!shell_ok(tmp, gir, "g-ir-compiler on the emitted GIR"))
 		return;

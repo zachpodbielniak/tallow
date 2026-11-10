@@ -5,6 +5,7 @@
 - `tests/test-corpus.c`: every case through `tallow` (`/corpus/tallow/<kind>/<name>`).
 - `tests/test-robustness.c`: seeded mutants of every corpus file through `tallow check`: exit 0 or 1 only (no crash/hang), a diagnostic when rejected (`TLW_ROBUST_ITERS`, `--seed`).
 - `tests/support/check-lowering.sh` (every lowering row names an existing golden and vice versa), `check-diagnostics.sh` (code table ⇔ docs; every emitted code tested), `org-snippets.sh` (`#+begin_src tallow :tangle check|run` blocks in docs (and `:tangle tallow`) pass `tallow check`), `check-fmt.sh` (fmt idempotent, same C, compiler/ and std/ formatted — run `tallow fmt -w` on what you edit), `check-skill.sh` (this skill: frontmatter, links, sizes, install round trip), `shellcheck`.
+- `tests/support/check-examples.sh` (`make examples`): every `examples/NAME/NAME.tlw` builds; headless ones run with `test.args`/`test.stdin` against `expected.out`; `test.display` = build only; `test.needs` = pkg-config modules (`@lua`), missing → skip.
 - `make bootstrap-check`.
 
 Corpus layout:

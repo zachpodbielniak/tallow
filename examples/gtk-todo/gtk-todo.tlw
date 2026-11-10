@@ -1,0 +1,105 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * gtk-todo - a GTK 4 to-do list.
+ *
+ *   tallow run gtk-todo.tlw          (needs a display)
+ *
+ * Shows: GTK 4 through GIR, an Application with an `activate` handler,
+ * widgets built in code, closures on signals capturing widgets weakly
+ * (no reference cycles), per-row state in captured `var`s, and subclass
+ * upcasts (a Button where a Widget is expected) done for you.
+ */
+import Gtk from gir "Gtk-4.0";
+
+fn add_row(list: Gtk.ListBox, text: str, status: Gtk.Label) {
+	let row = Gtk.Box.new(.horizontal, 8);
+	let check = Gtk.CheckButton.new_with_label(text);
+	let remove = Gtk.Button.new_from_icon_name("edit-delete-symbolic");
+	check.set_hexpand(true);
+	remove.add_css_class("flat");
+
+	/* dim a finished item */
+	check.toggled.connect(\(c) {
+		if c.get_active() {
+			c.add_css_class("dim-label");
+		} else {
+			c.remove_css_class("dim-label");
+		}
+	});
+	/* the row removes itself; weak captures keep the list from leaking */
+	remove.clicked.connect(\[weak list, weak row, weak status](b) {
+		match list.upgrade() {
+			some l => match row.upgrade() {
+				some r => match r.get_parent() {
+					some p => l.remove(p),
+					none => {},
+				},
+				none => {},
+			},
+			none => {},
+		};
+		match status.upgrade() {
+			some s => s.set_text("removed one"),
+			none => {},
+		};
+	});
+
+	row.append(check);
+	row.append(remove);
+	list.append(row);
+}
+
+fn on_activate(app: Gtk.Application) {
+	let window = Gtk.ApplicationWindow.new(app);
+	window.set_title("To do");
+	window.set_default_size(360, 420);
+
+	let vbox = Gtk.Box.new(.vertical, 6);
+	vbox.set_margin_top(12);
+	vbox.set_margin_bottom(12);
+	vbox.set_margin_start(12);
+	vbox.set_margin_end(12);
+
+	let entry = Gtk.Entry.new();
+	entry.set_placeholder_text("What needs doing?");
+	let list = Gtk.ListBox.new();
+	list.set_vexpand(true);
+	let status = Gtk.Label.new("nothing yet");
+	status.add_css_class("dim-label");
+
+	for t in ["write tallow examples", "buy beef tallow", "render down"] {
+		add_row(list, t, status);
+	}
+
+	/* Enter in the entry adds a row */
+	entry.activate.connect(\[weak list, weak status, var added = 0](e) {
+		let text = e.get_text();
+		if text.len() == 0 {
+			return;
+		}
+		match list.upgrade() {
+			some l => match status.upgrade() {
+				some s => {
+					add_row(l, text, s);
+					added += 1;
+					s.set_text("added ${added} this session");
+				}
+				none => {},
+			},
+			none => {},
+		};
+		e.set_text("");
+	});
+
+	vbox.append(entry);
+	vbox.append(list);
+	vbox.append(status);
+	window.set_child(vbox);
+	window.present();
+}
+
+fn main(args: [str]) -> int {
+	let app = Gtk.Application.new("org.tallow.examples.Todo", .default_flags);
+	app.activate.connect(on_activate);
+	return app.run(args);
+}

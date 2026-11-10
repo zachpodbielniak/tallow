@@ -1,0 +1,21 @@
+#+title: report
+#+description: A project summary written like a shell script
+#+authors: Zach Podbielniak
+#+categories: tallow examples
+#+created: 2026-11-10T12:00:00-0500
+#+updated: 2026-11-10T12:00:00-0500
+#+version: 0.13.1
+
+* Run
+#+begin_src sh
+./report.tlw project            # the #! line runs it through `tallow run`
+tallow run report.tlw project
+#+end_src
+
+* What it shows
+- A =#!/usr/bin/env -S tallow run= script, compiled once and cached by content.
+- =glob"${dir}/**/*.[ch]"= with globstar; =$(wc -l < ${path})?= as a fallible value.
+- A pipeline with pipefail: =$(grep -r "TODO" ${dir} | wc -l)?=.
+- A command's exit status as a =bool= (=if $(test -f ..)=) and =.proc()= for status and output together.
+- A margin-stripped heredoc as the report template.
+- No word splitting: =${dir}= is one argument even with spaces in it.

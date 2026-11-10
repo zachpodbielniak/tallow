@@ -1,0 +1,5 @@
+1 + 2 * 3            = 7  [3 digits, 2 ops]  (bash agrees)
+(2 + 3) ^ 2          = 25  [3 digits, 2 ops]
+sqrt(2) * sqrt(2)    = 2  [2 digits, 1 ops]
+10 / 4               = 2.5  [3 digits, 1 ops]
+2 +* 3                 error: not a valid expression

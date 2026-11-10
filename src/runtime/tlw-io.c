@@ -144,7 +144,8 @@ tlw_run_command(
 	for (i = 0; i < argv->len; i++)
 		g_ptr_array_add(v, g_ptr_array_index(argv, i));
 	g_ptr_array_add(v, NULL);
-	proc = g_subprocess_newv((const gchar * const *)v->pdata, G_SUBPROCESS_FLAGS_NONE, error);
+	/* stdin is inherited too (GSubprocess defaults it to /dev/null), like system() */
+	proc = g_subprocess_newv((const gchar * const *)v->pdata, G_SUBPROCESS_FLAGS_STDIN_INHERIT, error);
 	if (proc == NULL)
 		return FALSE;
 	if (!g_subprocess_wait(proc, NULL, error))

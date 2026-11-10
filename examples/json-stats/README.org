@@ -1,0 +1,19 @@
+#+title: json-stats
+#+description: JSON in, totals out, JSON back
+#+authors: Zach Podbielniak
+#+categories: tallow examples
+#+created: 2026-11-10T12:00:00-0500
+#+updated: 2026-11-10T12:00:00-0500
+#+version: 0.13.1
+
+* Run
+#+begin_src sh
+tallow run json-stats.tlw orders.json
+#+end_src
+
+Needs =json-glib-devel=.
+
+* What it shows
+- json-glib through its GIR: =Json.Parser=, =Json.Array=, =Json.Object=, =Json.Builder=, =Json.to_string=.
+- =?= on library calls that throw (=parser.load_from_file(path)?=), =fail= for a malformed document.
+- Nullable results handled with =match=; maps with defaults; money formatting with =${cents % 100:02}=.

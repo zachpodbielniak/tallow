@@ -10,6 +10,7 @@ make GIR=1 gir                   # TallowRt-1.0 + Tallow-1.0 GIRs and typelibs
 make GCCJIT=0                    # libtallow without libgccjit (gcc backend only)
 make install PREFIX=$HOME/.local
 make install-skills              # this skill -> ~/.agents/skills/tallow (+ links); SKILLS_LINK=1 symlinks
+make examples                    # build examples/, run headless ones vs expected.out
 make list-packages | check-deps | show-config | help
 ```
 Clean then build in sequence: `make clean && make -j8` (never `make -j clean all`).
@@ -21,7 +22,7 @@ Clean then build in sequence: `make clean && make -j8` (never `make -j clean all
 | `src/runtime/` | libtallow-rt (`tallow-rt.h`) |
 | `src/compiler/libtallow/`, `src/libtallow/` | libtallow-1.0: Tallow entry (`lib.tlw`, rendered `-H`) + GObject layer (`tallow.h`) |
 | `std/tallow/` | prelude + std modules |
-| `tests/` | `test-check.c`, `test-cli.c`, `test-corpus.c`, `test-robustness.c`, `src/runtime/`, `src/libtallow/`; `corpus/{run,leaks,errors,lowering,gir,explain,fmt}`; `support/*.sh` |
+| `tests/` | `test-check.c`, `test-cli.c`, `test-corpus.c`, `test-robustness.c`, `runtime/`, `libtallow/`; `corpus/{run,leaks,errors,lowering,gir,explain,fmt}`; `support/*.sh` |
 | `docs/` | org-mode docs; `reference/lowering.org` is the contract |
 | `skills/tallow/` | this skill |
 

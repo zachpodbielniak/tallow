@@ -1,0 +1,70 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * gst-tone - render a sine tone to a WAV file with GStreamer.
+ *
+ *   tallow run gst-tone.tlw [FREQ] [OUT.wav]
+ *
+ * Shows: GStreamer through GIR (Gst.parse_launch, Gst.Element, Gst.Bus,
+ * pipeline state) with ownership taken from the annotations, nullable
+ * results, integer `match`, and `inline c` where GIR falls short (gst_init's
+ * inout argv, the GstClockTime alias, the GST_MESSAGE_TYPE macro).
+ */
+import Gio from gir;
+import Gst from gir "Gst-1.0";
+
+/* gst_init takes argc/argv by pointer (an inout GIR parameter) */
+fn gst_start() = inline c () {
+	gst_init(NULL, NULL);
+}
+
+/* GstClockTime is a GIR alias the importer does not resolve yet, and
+ * GST_MESSAGE_TYPE is a macro: wait for the end in C.
+ * 0 = timed out, 1 = end of stream, 2 = error */
+fn wait_end(bus: Gst.Bus) -> i64 = inline c (bus) -> i64 {
+	GstMessage *m = gst_bus_timed_pop_filtered(bus, 5 * GST_SECOND,
+		(GstMessageType)(GST_MESSAGE_EOS | GST_MESSAGE_ERROR));
+	gint64 r = 0;
+	if (m != NULL) {
+		r = GST_MESSAGE_TYPE(m) == GST_MESSAGE_ERROR ? 2 : 1;
+		gst_message_unref(m);
+	}
+	return r;
+}
+
+fn render(freq: i64, out: str) -> i64 ! GError {
+	/* 50 buffers of 1024 mono 16-bit samples: deterministic output */
+	let desc = "audiotestsrc wave=sine freq=${freq} num-buffers=50 samplesperbuffer=1024 ! audio/x-raw,format=S16LE,channels=1,rate=44100 ! wavenc ! filesink location=${out}";
+	let pipeline = Gst.parse_launch(desc)?;
+	pipeline.set_state(.playing);
+
+	let maybe_bus = pipeline.get_bus();
+	let bus = match maybe_bus {
+		some b => b,
+		none => fail("pipeline has no bus"),
+	};
+	let result = wait_end(bus);
+	pipeline.set_state(.null);
+	match result {
+		1 => {},
+		2 => fail("gstreamer reported an error"),
+		_ => fail("timed out waiting for the end of the stream"),
+	}
+	/* binary data: ask GIO for the size (a str stops at the first NUL) */
+	return Gio.File.new_for_path(out).query_info("standard::size", .none, none)?.get_size();
+}
+
+fn main(args: [str]) -> int ! GError {
+	gst_start();
+	var freq = 440;
+	var out = "tone.wav".dup();
+	if args.len() > 1 {
+		freq = args[1].parse_i64() ?? 440;
+	}
+	if args.len() > 2 {
+		out = args[2].dup();
+	}
+	let bytes = render(freq, out)?;
+	let samples = (bytes - 44) / 2;
+	print("${out}: ${bytes} bytes, ${samples} samples, ${samples as f64 / 44100.0:.3f} s of ${freq} Hz");
+	return 0;
+}

@@ -1,0 +1,21 @@
+#+title: zoo
+#+description: GObject classes without the boilerplate
+#+authors: Zach Podbielniak
+#+categories: tallow examples
+#+created: 2026-11-10T12:00:00-0500
+#+updated: 2026-11-10T12:00:00-0500
+#+version: 0.13.1
+
+* Run
+#+begin_src sh
+tallow run zoo.tlw
+#+end_src
+
+* What it shows
+- =@gtype(derivable)= base class =Animal= and =@gtype(final)= subclasses =Dog= and =Parrot=.
+- =@prop= properties (getters, setters and =notify= generated) and a =@signal= with arguments, emitted with =a.fed.emit(..)=.
+- A GInterface (=@gtype iface Speaker=) implemented by two classes, called through the interface.
+- One closure with captured state (=\[var total = 0]=) connected to the signals of two objects.
+- A sum type with a payload and an exhaustive =match=.
+
+The equivalent C is a =G_DECLARE_*= / =G_DEFINE_TYPE= block per class, =class_init= with GParamSpecs and =g_signal_new=, an interface vtable, and a getter and setter per property: several hundred lines.

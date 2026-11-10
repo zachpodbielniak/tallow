@@ -1,0 +1,7 @@
+[
+  { "customer": "ada",   "item": "keyboard", "qty": 1, "cents": 8900 },
+  { "customer": "grace", "item": "cable",    "qty": 3, "cents": 450 },
+  { "customer": "ada",   "item": "monitor",  "qty": 2, "cents": 21900 },
+  { "customer": "linus", "item": "cable",    "qty": 5, "cents": 450 },
+  { "customer": "grace", "item": "mouse",    "qty": 1, "cents": 2500 }
+]

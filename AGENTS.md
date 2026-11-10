@@ -11,6 +11,7 @@ make DEBUG=1 SANITIZE=1 tests  # ASan/UBSan, leak-checked corpus
 make bootstrap-check           # stage2 and stage3 C byte-identical
 make regen-bootstrap           # verified stage3 C -> bootstrap/tallowc.c
 make GIR=1 gir                 # TallowRt and Tallow GIRs + typelibs
+make examples                  # build examples/, run the headless ones
 make list-packages             # Fedora packages
 make install-skills            # install /tallow (SKILLS_LINK=1 to symlink)
 ```
@@ -29,7 +30,8 @@ make install-skills            # install /tallow (SKILLS_LINK=1 to symlink)
 - `bootstrap/tallowc.c` — generated C of the compiler; stage 1 is built from it with gcc. Never hand-edit; `make regen-bootstrap`
 - `src/runtime/` — libtallow-rt (`tallow-rt.h` umbrella)
 - `std/tallow/` — prelude and standard modules
-- `tests/` — GTest units (`src/runtime/`, `src/libtallow/`, `test-check.c`, `test-cli.c`, `test-corpus.c`, `test-robustness.c`), `tests/corpus/{lowering,run,errors,leaks,gir,explain,fmt}`, `tests/support/*.sh`
+- `tests/` — GTest units (`runtime/`, `libtallow/`, `test-check.c`, `test-cli.c`, `test-corpus.c`, `test-robustness.c`), `tests/corpus/{lowering,run,errors,leaks,gir,explain,fmt}`, `tests/support/*.sh`
+- `examples/` — complete programs across GObject libraries; `make examples` (and `make tests`) builds all and runs the headless ones against `expected.out` (`TLW_UPDATE_GOLDEN=1` rewrites them)
 - `docs/reference/lowering.org` — **the contract**: every construct and the C it becomes
 - `config.mk` / `rules.mk` / `Makefile` — build
 

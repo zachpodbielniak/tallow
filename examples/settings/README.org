@@ -1,0 +1,21 @@
+#+title: settings
+#+description: Read, change and save an INI file
+#+authors: Zach Podbielniak
+#+categories: tallow examples
+#+created: 2026-11-10T12:00:00-0500
+#+updated: 2026-11-10T12:00:00-0500
+#+version: 0.13.1
+
+* Run
+#+begin_src sh
+tallow run settings.tlw app.ini server.tls=true
+#+end_src
+
+Each run increments =stats.runs= in the file.
+
+* What it shows
+- =GLib.KeyFile= through GIR: =get_string=, =get_integer= (a throwing scalar result comes back directly), =set_string=, =save_to_file=.
+- =match ok/err= for a fallback when a key is missing.
+- A sum type for parsed arguments, string =find= and slicing.
+
+Note: =KeyFile.get_boolean= is not usable yet — the GIR importer treats every throwing =gboolean= result as success/failure only (see the README index for the list of gaps).

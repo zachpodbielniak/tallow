@@ -1,0 +1,9 @@
+project:  project
+readme:   yes
+C lines:  11
+TODOs:    3
+FIXMEs:   none
+files:
+     5  project/src/main.c
+     4  project/src/net/net.c
+     2  project/src/net/net.h

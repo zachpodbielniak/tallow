@@ -1,0 +1,20 @@
+#+title: gst-tone
+#+description: Render a sine tone to a WAV file with GStreamer
+#+authors: Zach Podbielniak
+#+categories: tallow examples
+#+created: 2026-11-10T12:00:00-0500
+#+updated: 2026-11-10T12:00:00-0500
+#+version: 0.13.1
+
+* Run
+#+begin_src sh
+tallow run gst-tone.tlw 880 tone.wav
+#+end_src
+
+Needs =gstreamer1-devel= (and the base plugins: =audiotestsrc=, =wavenc=).
+
+* What it shows
+- GStreamer through GIR: =Gst.parse_launch=, element state changes, the bus.
+- A deterministic pipeline (fixed caps and buffer count), so the output size is exact.
+- =inline c= where GIR falls short: =gst_init='s inout argv, the =GstClockTime= alias, the =GST_MESSAGE_TYPE= macro.
+- File sizes through GIO (a =str= stops at the first NUL byte, so binary files are not read as strings).

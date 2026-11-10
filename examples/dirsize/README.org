@@ -1,0 +1,19 @@
+#+title: dirsize
+#+description: A tiny du over GIO
+#+authors: Zach Podbielniak
+#+categories: tallow examples
+#+created: 2026-11-10T12:00:00-0500
+#+updated: 2026-11-10T12:00:00-0500
+#+version: 0.13.1
+
+* Run
+#+begin_src sh
+tallow run dirsize.tlw sample
+#+end_src
+
+* What it shows
+- GIO through GIR: =Gio.File.enumerate_children=, =FileEnumerator.next_file=, =FileInfo= — no bindings written.
+- Ownership from GIR transfer annotations: every =FileInfo= is freed per iteration.
+- A recursive sum type (=File= / =Dir= with children) built with =?= error propagation.
+- Enum shorthand (=.directory=, =.nofollow_symlinks=) and =insert= to keep children sorted.
+- Binding a temporary before matching on it (=let next = it.next_file(none)?;=), which the ownership checker requires (E0603).
