@@ -5,7 +5,8 @@
  *   tallow run settings.tlw [FILE] [GROUP.KEY=VALUE...]
  *
  * Shows: GLib.KeyFile through GIR with typed getters (a throwing scalar
- * result comes back directly: `kf.get_integer(g, k)?`), fallbacks with
+ * result comes back directly: `kf.get_integer(g, k)?`, and a throwing
+ * gboolean keeps its value: `kf.get_boolean(g, k)`), fallbacks with
  * match ok/err, string slicing and splitting, and saving back to disk.
  */
 import GLib from gir;
@@ -38,8 +39,8 @@ fn main(args: [str]) -> int ! GError {
 	/* typed reads, with a default when a key is missing or malformed */
 	let host = kf.get_string("server", "host")?;
 	let port = kf.get_integer("server", "port")?;
-	let tls = match kf.get_string("server", "tls") {
-		ok v => v == "true",
+	let tls = match kf.get_boolean("server", "tls") {
+		ok v => v,
 		err _ => false,
 	};
 	var scheme = "http";

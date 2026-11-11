@@ -7,17 +7,16 @@
  * Shows: Gio.SocketService on an ephemeral port with a closure on its
  * `incoming` signal, libsoup 3 (Soup.Session, Soup.Message) through GIR,
  * an async fetch awaited on a libdex fiber while the same main loop
- * serves the request, and `inline c` for the one call GIR cannot express
- * yet (reading a GBytes).
+ * serves the request, and a GIR C-array result (GBytes data as a [u8]).
  */
 import GLib, Gio from gir;
 import Soup from gir "Soup-3.0";
 
-/* g_bytes_get_data has an out parameter, so this one is plain C */
-fn bytes_text(b: GLib.Bytes) -> own str = inline c (b) -> own str {
-	gsize n = 0;
-	const gchar *data = (const gchar *)g_bytes_get_data(b, &n);
-	return g_strndup(data, n);
+/* GBytes.get_data returns a C array whose length is an out parameter:
+ * it arrives as a [u8] */
+fn bytes_text(b: GLib.Bytes) -> own str {
+	let data = b.get_data();
+	return bytes_slice(data, 0, data.len());
 }
 
 /* answer every connection with a small JSON document */

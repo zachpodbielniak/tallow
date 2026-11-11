@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow examples
 #+created: 2026-11-10T12:00:00-0500
-#+updated: 2026-11-10T12:00:00-0500
-#+version: 0.13.1
+#+updated: 2026-11-11T12:00:00-0500
+#+version: 0.13.4
 
 * Run
 #+begin_src sh
@@ -18,4 +18,4 @@ Each run increments =stats.runs= in the file.
 - =match ok/err= for a fallback when a key is missing.
 - A sum type for parsed arguments, string =find= and slicing.
 
-Note: =KeyFile.get_boolean= is not usable yet — the GIR importer treats every throwing =gboolean= result as success/failure only (see the README index for the list of gaps).
+=KeyFile.get_boolean= keeps its value (0.13.4): a throwing =gboolean= result is a =bool ! GError=, with failure reported by the =GError=.

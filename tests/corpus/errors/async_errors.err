@@ -1,4 +1,4 @@
-async_errors.tlw:6:10: error[E0209]: an async fn returning `[i64]` is not implemented in this tallow yet (bool, int, i64, u64, f64, str, GObjects or nothing)
+async_errors.tlw:6:10: error[E0209]: an async fn returning `[i64]` is not implemented in this tallow yet (bool, int, i64, u64, f64, str, GObjects, boxed types or nothing)
      6 | async fn nums() -> own [i64] {
        |          ^
 async_errors.tlw:10:15: error[E0601]: async fn `keep` keeps `xs` until it runs; a borrowed `[i64]` cannot be copied, take it as `own`

@@ -1,0 +1,29 @@
+/* a base-class handler on a subclass signal, and GObject's notify on @gtype classes */
+@gtype(derivable)
+struct Animal {
+	@prop name: own str,
+	@signal fed(food: str);
+}
+
+@gtype(final)
+struct Dog : Animal {
+	@prop good: bool,
+}
+
+fn on_fed(a: Animal, food: str) {
+	print("${a.name} ate ${food}");
+}
+
+fn main() {
+	let rex = Dog { good = true };
+	rex.name = "Rex";
+	rex.fed.connect(on_fed);
+	rex.fed.connect(\(d, food) { print("dog ${d.name} had ${food}, good ${d.good}"); });
+	rex.notify.connect(\[var n = 0](d, property) {
+		n += 1;
+		print("notify ${n}: ${property}");
+	});
+	rex.fed.emit("meat");
+	rex.good = false;
+	rex.name = "Rex II";
+}

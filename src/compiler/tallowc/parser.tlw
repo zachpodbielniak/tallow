@@ -648,6 +648,27 @@ fn signal_item(tname: str, sg: IfaceMethod, l: Loc) -> own Item {
 	return it;
 }
 
+/*
+ * the hidden item `type_::notify`: GObject's "notify" signal, connected
+ * with a handler `fn(Type, str)` that gets the changed property's name
+ */
+fn notify_item(tname: str, l: Loc) -> own Item {
+	var params: [Param] = [];
+	var st = te_new(TENamed, loc_copy(l));
+	st.name = tname.dup();
+	st.q = QBorrow;
+	params.push(Param { name = "self".dup(), texpr = st, loc = loc_copy(l), ty = -1, ownp = false, sym = -1 });
+	var pt = te_new(TENamed, loc_copy(l));
+	pt.name = "str".dup();
+	pt.q = QBorrow;
+	params.push(Param { name = "property".dup(), texpr = pt, loc = loc_copy(l), ty = -1, ownp = false, sym = -1 });
+	var it = mk_item(IExternFn { params = params, ret = none, fallible = false, cname = "notify" }, loc_copy(l),
+		"${snake_case(tname)}_::notify");
+	it.is_signal = true;
+	it.is_notify = true;
+	return it;
+}
+
 /* the dispatcher of a GInterface method: an extern-like `iface_m(self, ...)`
  * whose C body the emitter writes */
 fn dispatch_item(iname: str, im: IfaceMethod) -> own Item {
@@ -769,8 +790,12 @@ fn parse_lambda(p: Parser) -> own Expr {
 				caps.push(Cap { name = n, kind = CapMove, value = v, loc = cl, sym = -1, ty = -1, ownp = false });
 			} else if p.accept(KwVar) {
 				let n = p.expect_ident("a state name");
-				p.expect(Assign, "after `var name` in a capture (state needs an initial value)");
-				let v = parse_expr(p);
+				/* without `= e` report it once and keep the capture list
+				 * parsing (no expression is read from what follows) */
+				var v = mk_expr(EInt { ival = 0, uval = 0, uns = false }, loc_copy(cl));
+				if p.expect(Assign, "after `var name` in a capture (state needs an initial value)") {
+					v = parse_expr(p);
+				}
 				caps.push(Cap { name = n, kind = CapVar, value = v, loc = cl, sym = -1, ty = -1, ownp = false });
 			} else if p.at_ident("weak") && p.tok_at(1).kind == TIdent {
 				p.advance();
@@ -2786,8 +2811,14 @@ fn parse_items(p: Parser, m: Module) {
 				p.attr_gtype = "".dup();
 				/* each @signal is also a hidden item `type_::name` so that
 				 * `x.name.connect(f)` and `.emit(...)` find it */
+				var own_notify = false;
 				for sg in st.signals {
 					m.items.push(signal_item(name, sg, st.loc));
+					own_notify = own_notify || sg.name == "notify";
+				}
+				/* a root class gets GObject's `notify` (subclasses inherit it) */
+				if (st.gtype == "final" || st.gtype == "derivable") && st.gtype_parent.len() == 0 && !own_notify {
+					m.items.push(notify_item(name, st.loc));
 				}
 				m.items.push(st);
 			}

@@ -6,29 +6,29 @@
  *
  * Shows: GStreamer through GIR (Gst.parse_launch, Gst.Element, Gst.Bus,
  * pipeline state) with ownership taken from the annotations, nullable
- * results, integer `match`, and `inline c` where GIR falls short (gst_init's
- * inout argv, the GstClockTime alias, the GST_MESSAGE_TYPE macro).
+ * results, integer `match`, a GIR alias (GstClockTime), optional inout
+ * parameters (gst_init) and `inline c` for the GST_MESSAGE_TYPE macro.
  */
 import Gio from gir;
 import Gst from gir "Gst-1.0";
 
-/* gst_init takes argc/argv by pointer (an inout GIR parameter) */
-fn gst_start() = inline c () {
-	gst_init(NULL, NULL);
+/* GST_MESSAGE_TYPE is a C macro, not part of the GIR */
+fn is_error(m: Gst.Message) -> bool = inline c (m) -> bool {
+	return GST_MESSAGE_TYPE(m) == GST_MESSAGE_ERROR;
 }
 
-/* GstClockTime is a GIR alias the importer does not resolve yet, and
- * GST_MESSAGE_TYPE is a macro: wait for the end in C.
- * 0 = timed out, 1 = end of stream, 2 = error */
-fn wait_end(bus: Gst.Bus) -> i64 = inline c (bus) -> i64 {
-	GstMessage *m = gst_bus_timed_pop_filtered(bus, 5 * GST_SECOND,
-		(GstMessageType)(GST_MESSAGE_EOS | GST_MESSAGE_ERROR));
-	gint64 r = 0;
-	if (m != NULL) {
-		r = GST_MESSAGE_TYPE(m) == GST_MESSAGE_ERROR ? 2 : 1;
-		gst_message_unref(m);
+/* wait for the end: 0 = timed out, 1 = end of stream, 2 = error.
+ * The timeout is a GstClockTime, a GIR alias of guint64 (nanoseconds). */
+fn wait_end(bus: Gst.Bus) -> i64 {
+	match bus.timed_pop_filtered(5000000000, .eos | .error) {
+		some m => {
+			if is_error(m) {
+				return 2;
+			}
+			return 1;
+		}
+		none => return 0,
 	}
-	return r;
 }
 
 fn render(freq: i64, out: str) -> i64 ! GError {
@@ -54,7 +54,8 @@ fn render(freq: i64, out: str) -> i64 ! GError {
 }
 
 fn main(args: [str]) -> int ! GError {
-	gst_start();
+	/* gst_init's argc/argv are optional inout parameters: passed as NULL */
+	Gst.init();
 	var freq = 440;
 	var out = "tone.wav".dup();
 	if args.len() > 1 {

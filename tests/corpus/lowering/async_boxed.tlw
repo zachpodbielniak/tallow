@@ -1,0 +1,16 @@
+/* a future carrying a boxed type: dex_future_new_take_boxed / dex_await_boxed / block() */
+import GLib from gir;
+
+async fn bytes_of(s: str) -> own GLib.Bytes {
+	return GLib.Bytes.new(s.bytes());
+}
+
+async fn total() -> i64 {
+	let b = await bytes_of("abc");
+	return b.get_size() as i64;
+}
+
+fn main() -> int ! GError {
+	print("${block(total())?} ${block(bytes_of("hello"))?.get_size()}");
+	return 0;
+}

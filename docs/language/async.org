@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs language
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-09T03:00:00-0500
-#+version: 0.7.0
+#+updated: 2026-11-11T12:00:00-0500
+#+version: 0.13.4
 
 Async functions run on libdex fibers since tallow 0.7. They need =libdex-devel=; =tallow build= links =libdex-1= when a program uses them.
 
@@ -46,9 +46,9 @@ fn main() -> int ! GError {
 - =await fut= (only inside an =async fn=, else E0804) waits for a future and gives its value. A rejected future leaves the waiting fiber with the same error, as if =?= followed it.
 - Inside an async fn, =fail(...)= and =?= reject its future; an async fn is not declared =! GError=.
 - =block(fut)= (only outside async fns, else E0805) runs the main context until the future settles. It can fail like a call: use =?= or =match ... { ok v => .., err e => .. }= (E0416 otherwise).
-- A future carries =()=, =bool=, =int=, =i64=, =u64=, =f64=, an owned =str= or a GObject (E0209 for other result types).
+- A future carries =()=, =bool=, =int=, =i64=, =u64=, =f64=, an owned =str=, a GObject or (0.13.4) a boxed type: a GIR record with a GType such as =GLib.Bytes=, or a =@gtype(boxed)= struct (E0209 for other result types).
 - An async fn keeps its arguments until its fiber runs: borrowed strings are copied, GObjects and function values referenced; other borrowed pointers must be passed =own= (E0601).
-- A GIO method pair =foo_async= / =foo_finish= is a method =x.foo_async(args)= returning a future: the cancellable, callback and user data disappear, and the finish's result (when it has no out parameters) is the future's value.
+- A GIO method pair =foo_async= / =foo_finish= is a method =x.foo_async(args)= returning a future: the cancellable, callback and user data disappear, and the finish's result (when it has no out parameters) is the future's value, boxed results included (=await stream.read_bytes_async(n, 0)= gives a =GLib.Bytes=).
 
 * Lowering
 :PROPERTIES:

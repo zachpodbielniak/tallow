@@ -147,7 +147,25 @@ fn conv_type_name(c: Compiler, g: GirConv, name: str) -> own str {
 	if g.local_types.has(name) {
 		return name.dup();
 	}
+	/* an alias of a scalar (GstClockTime is a guint64) */
+	match c.gir_alias[qualified(g, name)] {
+		some a => return a.dup(),
+		none => {}
+	}
 	return "".dup();
+}
+
+/* <alias> of a scalar type: references to it use the scalar */
+fn conv_alias(c: Compiler, g: GirConv, n: XNode) {
+	match first_kid(n, "type") {
+		some t => {
+			let prim = map_type_name(xattr(t, "name"));
+			if prim.len() > 0 && prim != "()" && prim != "GError" {
+				c.gir_alias[qualified(g, xattr(n, "name"))] = prim;
+			}
+		}
+		none => {}
+	}
 }
 
 fn first_kid(n: XNode, name: str) -> ?XNode {
@@ -250,76 +268,113 @@ fn conv_callable_as(c: Compiler, g: GirConv, f: XNode, name: str, self_type: str
 	if cname.len() == 0 {
 		return;
 	}
-	var params: [Param] = [];
-	var ret: ?TypeExpr = none;
-	var ret_ok = true;
-	var ret_bool = false;
+	let throws = xattr(f, "throws") == "1";
+	/*
+	 * pass A over the <parameter>s (GIR array lengths count them, the
+	 * instance aside): which parameter is the length of which array (-1:
+	 * of the result), and the out slot of every out parameter
+	 */
+	var len_of: {i64: i64} = {};
+	var slot_of: {i64: i64} = {};
+	var nslots = 0;
+	var has_outs = false;
 	match first_kid(f, "return-value") {
 		some rv => {
-			match conv_value_type(c, g, rv, true) {
-				some te => {
-					ret_bool = te.name == "bool";
-					if te.kind != TEUnit {
-						var r = te_clone(te);
-						if ctor_type.len() > 0 && r.name != ctor_type {
-							r.name = ctor_type.dup();
-						}
-						ret = some r;
+			match first_kid(rv, "array") {
+				some a => {
+					let k = xattr(a, "length").parse_i64() ?? -1;
+					if k >= 0 {
+						len_of[k] = -1;
 					}
 				}
-				none => {
-					ret_ok = false;
-				}
+				none => {}
 			}
 		}
 		none => {}
 	}
-	if !ret_ok {
-		return;
-	}
-	let throws = xattr(f, "throws") == "1";
 	match first_kid(f, "parameters") {
 		some ps => {
+			var i = 0;
 			for p in ps.kids {
-				if p.name == "instance-parameter" {
-					if self_type.len() == 0 {
-						return;
-					}
-					params.push(Param { name = "self".dup(), texpr = TypeExpr { kind = TENamed, loc = loc_new(g.src, 1, 1, 0),
-						q = QBorrow, nullable = false, name = self_type.dup(), elem = none, key = none, elems = [] },
-						loc = loc_new(g.src, 1, 1, 0), ty = -1, ownp = false, sym = -1 });
-					continue;
-				}
 				if p.name != "parameter" {
 					continue;
 				}
-				let dir = xattr(p, "direction");
-				if (dir.len() > 0 && dir != "in") || xattr(p, "closure").len() > 0 || xattr(p, "scope").len() > 0 {
-					return;
-				}
-				match conv_value_type(c, g, p, false) {
-					some te => {
-						if te.kind == TEUnit {
-							return;
+				match first_kid(p, "array") {
+					some a => {
+						let k = xattr(a, "length").parse_i64() ?? -1;
+						if k >= 0 {
+							len_of[k] = i;
 						}
-						var pname = xattr(p, "name").dup();
-						if pname.len() == 0 || pname == "..." {
-							return;
-						}
-						params.push(Param { name = pname, texpr = te_clone(te), loc = loc_new(g.src, 1, 1, 0), ty = -1,
-							ownp = false, sym = -1 });
 					}
-					none => return,
+					none => {}
+				}
+				if xattr(p, "direction") == "out" {
+					slot_of[i] = nslots;
+					nslots += 1;
+					has_outs = true;
+				}
+				i += 1;
+			}
+		}
+		none => {}
+	}
+	/* the C result */
+	var ret: ?TypeExpr = none;
+	var gir_ret = "".dup();
+	match first_kid(f, "return-value") {
+		some rv => {
+			match first_kid(rv, "array") {
+				some a => {
+					if xattr(a, "name").len() > 0 {
+						/* a GLib container (GPtrArray of utf8) */
+						match conv_value_type(c, g, rv, true) {
+							some te => {
+								ret = some te_clone(te);
+							}
+							none => return,
+						}
+					} else {
+						let k = xattr(a, "length").parse_i64() ?? -1;
+						var lslot = -1;
+						if k >= 0 {
+							lslot = slot_of[k] ?? -2;
+						}
+						let spec = carray_spec(c, g, rv, a, lslot);
+						if spec.len() == 0 {
+							return;
+						}
+						ret = some carray_te(c, g, a);
+						gir_ret = spec;
+					}
+				}
+				none => {
+					match conv_value_type(c, g, rv, true) {
+						some te => {
+							if te.kind != TEUnit {
+								var r = te_clone(te);
+								if ctor_type.len() > 0 && r.name != ctor_type {
+									r.name = ctor_type.dup();
+								}
+								/* a throwing gboolean beside out values only says
+								 * "succeeded"; the GError says that already */
+								if throws && has_outs && r.name == "bool" {
+									gir_ret = "drop".dup();
+								} else {
+									ret = some r;
+								}
+							}
+						}
+						none => return,
+					}
 				}
 			}
 		}
 		none => {}
 	}
-	/* a throwing function's result must fit GLib's conventions: a pointer,
-	 * or a gboolean meaning success (then it is a `! GError` unit) */
-	if throws && ret_bool {
-		ret = none;
-	} else if throws {
+	/* a throwing function's result is a value, failure is the GError: a
+	 * gboolean stays a `bool ! GError` (KeyFile.get_boolean's value; for
+	 * functions where it only means success, it is `true` on success) */
+	if throws {
 		match ret {
 			some r => {
 				if map_type_name(r.name).len() > 0 && r.name != "str" {
@@ -329,10 +384,306 @@ fn conv_callable_as(c: Compiler, g: GirConv, f: XNode, name: str, self_type: str
 			none => {}
 		}
 	}
+	/* pass B: the Tallow parameters, the C argument layout, the out slots */
+	var params: [Param] = [];
+	var layout: [str] = [];
+	var outs: [str] = [];
+	var out_tes: [TypeExpr] = [];
+	var tidx: {i64: i64} = {};
+	var plain = gir_ret.len() == 0;
+	for si in 0..nslots {
+		outs.push("".dup());
+	}
+	match first_kid(f, "parameters") {
+		some ps => {
+			var i = 0;
+			for p in ps.kids {
+				if p.name == "instance-parameter" {
+					if self_type.len() == 0 {
+						return;
+					}
+					params.push(Param { name = "self".dup(), texpr = TypeExpr { kind = TENamed, loc = loc_new(g.src, 1, 1, 0),
+						q = QBorrow, nullable = false, name = self_type.dup(), elem = none, key = none, elems = [] },
+						loc = loc_new(g.src, 1, 1, 0), ty = -1, ownp = false, sym = -1 });
+					layout.push("p".dup());
+					continue;
+				}
+				if p.name != "parameter" {
+					continue;
+				}
+				let pi = i;
+				i += 1;
+				let dir = xattr(p, "direction");
+				let optional = xattr(p, "optional") == "1" || xattr(p, "allow-none") == "1" || xattr(p, "nullable") == "1";
+				if xattr(p, "closure").len() > 0 || xattr(p, "scope").len() > 0 {
+					return;
+				}
+				if dir == "inout" {
+					/* an optional inout (gst_init's argc/argv) is passed as NULL */
+					if !optional {
+						return;
+					}
+					layout.push("null".dup());
+					plain = false;
+					continue;
+				}
+				if dir == "out" {
+					plain = false;
+					let slot = slot_of[pi] ?? 0;
+					layout.push("out:${slot}");
+					let ct = out_ctype(p);
+					if ct.len() == 0 {
+						return;
+					}
+					if len_of.has(pi) {
+						/* the length of an array: filled in, not a result */
+						outs[slot] = "len|${ct}";
+						continue;
+					}
+					match first_kid(p, "array") {
+						some a => {
+							if xattr(a, "name").len() > 0 || xattr(p, "caller-allocates") == "1" {
+								return;
+							}
+							let k = xattr(a, "length").parse_i64() ?? -1;
+							var lslot = -1;
+							if k >= 0 {
+								lslot = slot_of[k] ?? -2;
+							}
+							let spec = carray_spec(c, g, p, a, lslot);
+							if spec.len() == 0 {
+								return;
+							}
+							outs[slot] = spec;
+							out_tes.push(carray_te(c, g, a));
+						}
+						none => {
+							match conv_value_type(c, g, p, false) {
+								some te => {
+									if te.kind == TEUnit {
+										return;
+									}
+									var t = te_clone(te);
+									if xattr(p, "caller-allocates") == "1" {
+										/* a struct the caller provides: copied out as an owned value */
+										let copy = c.gir_copy[qualified(g, t.name)] ?? "";
+										if copy.len() == 0 {
+											return;
+										}
+										outs[slot] = "rec|${ct}|${copy}";
+										t.q = QOwn;
+									} else {
+										outs[slot] = "val|${ct}";
+										if xattr(p, "transfer-ownership") == "full" {
+											t.q = QOwn;
+										}
+										/* allow-none on an out says the pointer may be NULL,
+										 * not the value: only an explicit nullable counts */
+										t.nullable = xattr(p, "nullable") == "1" && !is_scalar_name(t.name);
+									}
+									out_tes.push(t);
+								}
+								none => return,
+							}
+						}
+					}
+					continue;
+				}
+				if dir.len() > 0 && dir != "in" {
+					return;
+				}
+				if len_of.has(pi) {
+					/* the length of an input array: passed from that array */
+					let of = len_of[pi] ?? -1;
+					if of < 0 {
+						return;
+					}
+					layout.push("lenof:${of}");
+					plain = false;
+					continue;
+				}
+				var pname = xattr(p, "name").dup();
+				if pname.len() == 0 || pname == "..." {
+					return;
+				}
+				match first_kid(p, "array") {
+					some a => {
+						if xattr(a, "name").len() == 0 {
+							/* a C array: [str] or [scalar], lent for the call (an
+							 * array the function takes over is not imported) */
+							let et = carray_elem(c, g, a);
+							let tr = xattr(p, "transfer-ownership");
+							if et.len() == 0 || (tr.len() > 0 && tr != "none") {
+								return;
+							}
+							let k = xattr(a, "length").parse_i64() ?? -1;
+							if et == "str" && k < 0 {
+								layout.push("strv".dup());
+							} else if k >= 0 {
+								layout.push("carr".dup());
+							} else {
+								return;
+							}
+							plain = false;
+							tidx[pi] = params.len();
+							var te = carray_te(c, g, a);
+							te.q = QBorrow;
+							te.nullable = optional;
+							params.push(Param { name = pname, texpr = te, loc = loc_new(g.src, 1, 1, 0), ty = -1,
+								ownp = false, sym = -1 });
+							continue;
+						}
+					}
+					none => {}
+				}
+				match conv_value_type(c, g, p, false) {
+					some te => {
+						if te.kind == TEUnit {
+							return;
+						}
+						tidx[pi] = params.len();
+						layout.push("p".dup());
+						params.push(Param { name = pname, texpr = te_clone(te), loc = loc_new(g.src, 1, 1, 0), ty = -1,
+							ownp = false, sym = -1 });
+					}
+					none => return,
+				}
+			}
+		}
+		none => {}
+	}
+	/* an input length names its array by GIR index; the emitter wants the
+	 * Tallow parameter */
+	for li in 0..layout.len() {
+		if layout[li].starts_with("lenof:") {
+			let gi = layout[li][6..].parse_i64() ?? -1;
+			let ti = tidx[gi] ?? -1;
+			if ti < 0 {
+				return;
+			}
+			layout[li] = "len:${ti}";
+		}
+	}
+	/* out values join the result: alone, or in a tuple after the C result */
+	if out_tes.len() > 0 {
+		var elems: [TypeExpr] = [];
+		match ret {
+			some r => elems.push(te_clone(r)),
+			none => {}
+		}
+		for t in out_tes {
+			elems.push(te_clone(t));
+		}
+		if elems.len() == 1 {
+			ret = some elems.pop();
+		} else {
+			ret = some TypeExpr { kind = TETuple, loc = loc_new(g.src, 1, 1, 0), q = QOwn, nullable = false, name = "",
+				elem = none, key = none, elems = elems };
+		}
+	}
 	var it = mk_item(IExternFn { params = params, ret = ret, fallible = throws, cname = cname.dup() },
 		loc_new(g.src, 1, 1, 0), name);
 	it.gir_ctor = ctor_type.len() > 0;
+	if !plain {
+		it.gir_args = layout;
+		it.gir_outs = outs;
+		it.gir_ret = gir_ret;
+	}
 	conv_add_item(g, it);
+}
+
+/* a Tallow scalar type name (as map_type_name returns them) */
+fn is_scalar_name(n: str) -> bool {
+	return match n {
+		"bool" => true, "int" => true, "i8" => true, "u8" => true, "i16" => true, "u16" => true, "i32" => true,
+		"u32" => true, "i64" => true, "u64" => true, "f32" => true, "f64" => true,
+		_ => false,
+	};
+}
+
+/* "Ns.Type" for a type named in this namespace or another */
+fn qualified(g: GirConv, name: str) -> own str {
+	if name.contains(".") {
+		return name.dup();
+	}
+	return "${g.ns}.${name}";
+}
+
+/* the C type an out parameter points at: its c:type less one `*` */
+fn out_ctype(p: XNode) -> own str {
+	var ct = "".dup();
+	for k in p.kids {
+		if k.name == "type" || k.name == "array" {
+			ct = xattr(k, "c:type").dup();
+		}
+	}
+	if !ct.ends_with("*") {
+		return "".dup();
+	}
+	return ct[0..ct.len() - 1];
+}
+
+/* the Tallow element type of a C array: "str" or a scalar ("" if neither) */
+fn carray_elem(c: Compiler, g: GirConv, a: XNode) -> own str {
+	if xattr(a, "fixed-size").len() > 0 {
+		return "".dup();
+	}
+	match first_kid(a, "type") {
+		some t => {
+			let tn = xattr(t, "name");
+			if tn == "utf8" || tn == "filename" {
+				return "str".dup();
+			}
+			let prim = map_type_name(tn);
+			if prim.len() == 0 || prim == "str" || prim == "()" || prim == "bool" || prim == "GError" {
+				return "".dup();
+			}
+			return prim;
+		}
+		none => return "".dup(),
+	}
+}
+
+/* `own [T]` for a C array (results are always copied into a Tallow array) */
+fn carray_te(c: Compiler, g: GirConv, a: XNode) -> own TypeExpr {
+	let l = loc_new(g.src, 1, 1, 0);
+	let elem = TypeExpr { kind = TENamed, loc = loc_copy(l), q = QDefault, nullable = false, name = carray_elem(c, g, a),
+		elem = none, key = none, elems = [] };
+	return TypeExpr { kind = TEArray, loc = l, q = QOwn, nullable = false, name = "", elem = some elem, key = none,
+		elems = [] };
+}
+
+/*
+ * the spec of a C array result or out value, "" when it cannot be
+ * converted: "strv|<ctype>|<length slot or -1>|<steal>" for strings,
+ * "arr|<ctype>|<length slot>|<steal>" for scalars (which need a length).
+ * `lslot` is -1 without a length and -2 when the length is not an out.
+ */
+fn carray_spec(c: Compiler, g: GirConv, v: XNode, a: XNode, lslot: i64) -> own str {
+	let et = carray_elem(c, g, a);
+	if et.len() == 0 || lslot < -1 {
+		return "".dup();
+	}
+	var ct = xattr(a, "c:type").dup();
+	if v.name == "parameter" {
+		ct = out_ctype(v);
+	}
+	if ct.len() == 0 {
+		return "".dup();
+	}
+	var steal = 0;
+	if xattr(v, "transfer-ownership") == "full" {
+		steal = 1;
+	} else if xattr(v, "transfer-ownership") == "container" {
+		return "".dup();
+	}
+	if et == "str" {
+		return "strv|${ct}|${lslot}|${steal}";
+	}
+	if lslot < 0 {
+		return "".dup();
+	}
+	return "arr|${ct}|${lslot}|${steal}";
 }
 
 /* deep copy: an imported [str] keeps its element type */
@@ -381,6 +732,28 @@ fn conv_type(c: Compiler, g: GirConv, n: XNode) {
 		let f = record_free(n);
 		if f.len() > 0 {
 			free_fn = some f.dup();
+		}
+	}
+	/* a boxed record: futures carry it with its GType */
+	let gtype_fn = xattr(n, "glib:get-type");
+	if n.name == "record" && free_fn != none && gtype_fn.len() > 0 && gtype_fn != "intern" {
+		c.gir_gtype[qualified(g, name)] = gtype_fn.dup();
+	}
+	/* a record with a free function and a way to copy it can be an
+	 * owned value of a caller-allocated out parameter */
+	if n.name == "record" && free_fn != none {
+		var copy = "".dup();
+		for k in n.kids {
+			if k.name == "method" && xattr(k, "name") == "copy" && xattr(k, "c:identifier").len() > 0 {
+				copy = "m:${xattr(k, "c:identifier")}";
+			}
+		}
+		let gt = xattr(n, "glib:get-type");
+		if copy.len() == 0 && gt.len() > 0 && gt != "intern" {
+			copy = "t:${gt}";
+		}
+		if copy.len() > 0 {
+			c.gir_copy[qualified(g, name)] = copy;
 		}
 	}
 	var it = mk_item(IExternType { cname = ctype.dup(), free_fn = free_fn }, loc_new(g.src, 1, 1, 0), name);
@@ -711,6 +1084,8 @@ fn gir_convert(c: Compiler, ns: str, path: str, root: XNode, l: Loc) -> i64 {
 					conv_type(c, g, k);
 				} else if kind == "enumeration" || kind == "bitfield" {
 					conv_enum(g, k);
+				} else if kind == "alias" {
+					conv_alias(c, g, k);
 				}
 			}
 			/* pass 2: methods, constructors, functions */

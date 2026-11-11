@@ -1,0 +1,12 @@
+/* caller-allocated out parameters: GtkTextIter values come back owned (no display needed) */
+import Gtk from gir "Gtk-4.0";
+
+fn main() {
+	let buf = Gtk.TextBuffer.new(none);
+	buf.set_text("hello iterators", -1);
+	let (start, end) = buf.get_bounds();
+	print(buf.get_text(start, end, false));
+	print("${start.get_offset()}..${end.get_offset()}");
+	let it = buf.get_iter_at_offset(6);
+	print("char ${it.get_char()} at ${it.get_offset()}");
+}

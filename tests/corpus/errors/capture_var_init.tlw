@@ -1,0 +1,5 @@
+/* a `var` capture without an initial value: one error, the rest still parses */
+fn main() {
+	let f = \[var x](n: i64) { x = x + n; return x; };
+	print("${f(1)}");
+}

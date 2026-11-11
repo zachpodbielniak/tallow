@@ -27,6 +27,6 @@ fn main() -> int {
 ```
 
 - `?` only inside `! GError` functions (E0415), only on fallible calls (E0417).
-- A fallible call needs `?` or an ok/err `match` (E0416).
+- A fallible call needs `?` or an ok/err `match` (E0416). A tuple result destructures in its arm: `ok (a, b) =>` (names or `_`, owned elements taken over; 0.13.4).
 - `err e` owns the error; `fail(e)` passes it on; `err _` frees it. `e.message`, `e.code`.
 - `fn main() ! GError` reports `prog: error: msg` and exits 1.

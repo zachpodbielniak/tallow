@@ -1,0 +1,27 @@
+/* a borrowed-element view only goes to pure generic functions; notify is emitted by GObject; ok tuple patterns bind */
+import tallow.list as L;
+
+@gtype(final)
+struct Box {
+	@prop size: i64,
+}
+
+fn grow<a>(xs: [a]) -> i64 {
+	return xs.len();
+}
+
+fn pair() -> own (i64, str) ! GError {
+	return (1, "a".dup());
+}
+
+fn main() {
+	let words: [str] = ["a".dup(), "b".dup()];
+	let v = L.reverse(words);
+	print("${grow(v)}");
+	let b = Box { size = 1 };
+	b.notify.emit("size");
+	match pair() {
+		ok (1, s) => print(s),
+		err e => print(e.message),
+	}
+}

@@ -44,6 +44,9 @@ struct Em {
 	late_defs: own Buf,
 	/* signal trampolines by C signature */
 	sig_tramps: own {str: str},
+	/* tuple types the C mentions: only these get a struct (an imported GIR
+	 * function with out values has a tuple type whether used or not) */
+	used_tuples: own {i64: bool},
 }
 
 fn cv(code: own str, owner: bool) -> own CVal {
@@ -102,6 +105,9 @@ fn opt_lower(k: TKind) -> own str {
 fn ctype(em: Em, t: i64, ownp: bool) -> own str {
 	let c = em.c;
 	let x = c.types[t];
+	if x.kind == KTuple {
+		em.used_tuples[x.tuple_id] = true;
+	}
 	if x.nullable && !is_pointer(c, t) {
 		if x.kind == KEnum {
 			return "${item_of(c, x.item).c_name}Opt";
@@ -162,6 +168,7 @@ fn zero_of(em: Em, t: i64) -> own str {
 	let c = em.c;
 	let x = c.types[t];
 	if x.kind == KTuple {
+		em.used_tuples[x.tuple_id] = true;
 		return "tlw_tuple${x.tuple_id}_zero()";
 	}
 	if is_pointer(c, t) {
@@ -187,6 +194,7 @@ fn decl_line(em: Em, t: i64, ownp: bool, name: str) -> own str {
 	let c = em.c;
 	let x = c.types[t];
 	if ownp && tuple_owns(c, t) {
+		em.used_tuples[x.tuple_id] = true;
 		return "TlwTuple${x.tuple_id} ${name} __attribute__((cleanup(tlw_tuple${x.tuple_id}_clear))) = tlw_tuple${x.tuple_id}_zero();";
 	}
 	if ownp && is_pointer(c, t) {
@@ -457,31 +465,224 @@ fn want_for(ownp: bool) -> Want {
 }
 
 /* the argument list of a call; the receiver (method calls) first */
-fn call_args(em: Em, e: Expr, callee: Expr, args: [Expr]) -> own str {
+/* the C code of each Tallow argument (the receiver first), cast to its parameter */
+fn call_arg_codes(em: Em, e: Expr, callee: Expr, args: [Expr]) -> own [str] {
 	let c = em.c;
 	let params = item_params(c, item_of(c, e.item));
-	var s = buf_new();
+	var out: [str] = [];
 	var off = 0;
 	if e.is_method {
 		match callee.k {
-			EField { obj, .. } => s.push(upcast(em, obj, params[0].ty, emit_val(em, obj, want_for(params[0].ownp)))),
+			EField { obj, .. } => out.push(upcast(em, obj, params[0].ty, emit_val(em, obj, want_for(params[0].ownp)))),
 			_ => {}
 		}
 		off = 1;
 	}
 	for i, a in args {
-		if s.len() > 0 {
-			s.push(", ");
-		}
-		s.push(upcast(em, a, params[i + off].ty, emit_val(em, a, want_for(params[i + off].ownp))));
+		out.push(upcast(em, a, params[i + off].ty, emit_val(em, a, want_for(params[i + off].ownp))));
 	}
+	return out;
+}
+
+fn call_args(em: Em, e: Expr, callee: Expr, args: [Expr]) -> own str {
+	var all = call_arg_codes(em, e, callee, args);
 	for d in e.dicts {
-		if s.len() > 0 {
-			s.push(", ");
-		}
-		s.push(d);
+		all.push(d.dup());
 	}
-	return s.take();
+	return all.join(", ");
+}
+
+/*
+ * emit_gir_call: a GIR function whose C call is laid out by gir_args (out
+ * parameters, C arrays, arguments passed as NULL). Out values go to
+ * temporaries, the call is a statement, and the value is the C result
+ * and the out values, converted (C arrays become Tallow arrays, a
+ * caller-allocated struct is copied); several values make a tuple. A
+ * failed call (`fallible`) leaves the value empty.
+ */
+fn emit_gir_call(em: Em, call: Expr, fallible: bool) -> own CVal {
+	let c = em.c;
+	let f = item_of(c, call.item);
+	var codes: [str] = [];
+	match call.k {
+		ECall { callee, args } => {
+			codes = call_arg_codes(em, call, callee, args);
+		}
+		_ => {}
+	}
+	let params = item_params(c, f);
+	/* the out temporaries */
+	var otmp: [str] = [];
+	var nvals = 0;
+	for spec in f.gir_outs {
+		let parts = spec.split("|");
+		let ct = parts[1];
+		if parts[0] == "rec" {
+			let n = new_tmp(em, "o");
+			em.decls().push("${ct} ${n};\n");
+			otmp.push(n);
+		} else {
+			var init = "0";
+			if ct.ends_with("*") {
+				init = "NULL";
+			}
+			otmp.push(stmt_tmp_raw(em, ct, init, "o"));
+		}
+		if parts[0] != "len" {
+			nvals += 1;
+		}
+	}
+	/* array arguments are read twice (data and length): one temporary each */
+	var atmp: {i64: str} = {};
+	var ti = 0;
+	for ent in f.gir_args {
+		if ent == "p" || ent == "strv" {
+			ti += 1;
+		} else if ent == "carr" {
+			let t = stmt_tmp(em, params[ti].ty, false, "a");
+			em.pre().push("${t} = ${codes[ti]};\n");
+			atmp[ti] = t;
+			ti += 1;
+		}
+	}
+	/* the C arguments */
+	var cargs: [str] = [];
+	var post = buf_new();
+	ti = 0;
+	for ent in f.gir_args {
+		if ent == "p" {
+			cargs.push(codes[ti].dup());
+			ti += 1;
+		} else if ent == "strv" {
+			let v = stmt_tmp_raw(em, "gchar **", "NULL", "sv");
+			em.pre().push("${v} = tlw_strv_borrow(${codes[ti]});\n");
+			post.push("g_free(${v});\n");
+			cargs.push("(gpointer)${v}");
+			ti += 1;
+		} else if ent == "carr" {
+			let t = atmp[ti] ?? "NULL";
+			var field = "data";
+			if is_pointer(c, c.types[params[ti].ty].elem) {
+				field = "pdata";
+			}
+			cargs.push("(${t} != NULL ? (gpointer)${t}->${field} : NULL)");
+			ti += 1;
+		} else if ent.starts_with("len:") {
+			let k = ent[4..].parse_i64() ?? 0;
+			let t = atmp[k] ?? "NULL";
+			cargs.push("(${t} != NULL ? ${t}->len : 0)");
+		} else if ent.starts_with("out:") {
+			let k = ent[4..].parse_i64() ?? 0;
+			cargs.push("&${otmp[k]}");
+		} else {
+			cargs.push("NULL".dup());
+		}
+	}
+	if fallible {
+		em.uses_err = true;
+		cargs.push("&tlw_err".dup());
+	}
+	let call_code = "${f.c_name}(${cargs.join(", ")})";
+	/* how many values: the C result (unless dropped) and the out values */
+	let rx = c.types[f.ret_ty];
+	var total = 0;
+	if rx.kind == KTuple {
+		total = rx.elems.len();
+	} else if rx.kind != KUnit {
+		total = 1;
+	}
+	let has_cret = total - nvals == 1;
+	var vals: [str] = [];
+	var cret_tmp = "".dup();
+	if has_cret {
+		var cret_ty = f.ret_ty;
+		if rx.kind == KTuple && nvals > 0 {
+			cret_ty = rx.elems[0];
+		}
+		if f.gir_ret.len() > 0 && f.gir_ret != "drop" {
+			cret_tmp = stmt_tmp_raw(em, f.gir_ret.split("|")[1], "NULL", "cr");
+		} else {
+			cret_tmp = stmt_tmp_raw(em, ctype(em, cret_ty, false), zero_of(em, cret_ty), "cr");
+		}
+		em.pre().push("${cret_tmp} = ${call_code};\n");
+	} else {
+		em.pre().push("${call_code};\n");
+	}
+	em.pre().push(post.str());
+	/* the values, converted */
+	var vi = 0;
+	if has_cret {
+		vals.push(gir_value(em, f.gir_ret, cret_tmp, otmp, elem_type_at(c, f.ret_ty, vi, total)));
+		vi += 1;
+	}
+	for k, spec in f.gir_outs {
+		if spec.starts_with("len|") {
+			continue;
+		}
+		vals.push(gir_value(em, spec, otmp[k], otmp, elem_type_at(c, f.ret_ty, vi, total)));
+		vi += 1;
+	}
+	if total == 0 {
+		return cv("".dup(), false);
+	}
+	var guard_open = "";
+	var guard_close = "";
+	if fallible {
+		guard_open = "if (tlw_err == NULL) {\n";
+		guard_close = "}\n";
+	}
+	if total == 1 && !f.ret_own && vals[0] == cret_tmp {
+		return cv(vals[0].dup(), false);
+	}
+	let t = stmt_tmp(em, f.ret_ty, f.ret_own, "r");
+	if total == 1 {
+		em.pre().push("${guard_open}${t} = ${vals[0]};\n${guard_close}");
+	} else {
+		em.pre().push("${guard_open}${t} = tlw_tuple${rx.tuple_id}_make(${vals.join(", ")});\n${guard_close}");
+	}
+	return cv(t, f.ret_own);
+}
+
+/* the type of value `i` of a result with `total` values (a tuple when more than one) */
+fn elem_type_at(c: Compiler, t: i64, i: i64, total: i64) -> i64 {
+	if total > 1 {
+		return c.types[t].elems[i];
+	}
+	return t;
+}
+
+/* one GIR value from its temporary, per its spec (see emit_gir_call) */
+fn gir_value(em: Em, spec: str, tmp: str, otmp: [str], ty: i64) -> own str {
+	let c = em.c;
+	let parts = spec.split("|");
+	let kind = match parts.len() {
+		0 => "",
+		_ => parts[0],
+	};
+	if kind == "rec" {
+		let copy = parts[2];
+		if copy.starts_with("m:") {
+			return "${copy[2..]}(&${tmp})";
+		}
+		return "((${ctype(em, ty, true)})g_boxed_copy(${copy[2..]}(), &${tmp}))";
+	}
+	if kind == "arr" || kind == "strv" {
+		let ls = parts[2].parse_i64() ?? -1;
+		var n = "-1".dup();
+		if ls >= 0 {
+			n = "(gssize)${otmp[ls]}";
+		}
+		var steal = "FALSE";
+		if parts[3] == "1" {
+			steal = "TRUE";
+		}
+		if kind == "strv" {
+			return "tlw_strv_to_array((gchar **)${tmp}, ${n}, ${steal})";
+		}
+		let et = ctype(em, c.types[ty].elem, false);
+		return "tlw_carray_to_garray((gpointer)${tmp}, (gsize)${n}, sizeof(${et}), ${steal})";
+	}
+	return "((${ctype(em, ty, true)})${tmp})";
 }
 
 /* cast a GObject value to the ancestor / interface type a parameter wants */
@@ -535,6 +736,9 @@ fn emit_fallible_call(em: Em, call: Expr) -> own CVal {
 		return cv(t, true);
 	}
 	let f = item_of(c, call.item);
+	if f.gir_args.len() > 0 {
+		return emit_gir_call(em, call, true);
+	}
 	em.uses_err = true;
 	var args = "".dup();
 	match call.k {
@@ -561,14 +765,22 @@ fn emit_fallible_call(em: Em, call: Expr) -> own CVal {
 		em.pre().push("${t} = ${cast}${f.c_name}(${args}${sep}&tlw_err);\n");
 		return cv(t, f.ret_own);
 	}
-	let t = stmt_tmp(em, f.ret_ty, false, "r");
+	let t = fallible_scalar_tmp(em, f);
+	let town = f.ret_own && tuple_owns(c, f.ret_ty);
 	if c.modules[call.item / ITEM_SHIFT].is_gir {
-		/* a GIR function returns its scalar and reports through GError ** */
-		em.pre().push("${t} = ${f.c_name}(${args}${sep}&tlw_err);\n");
+		/* a GIR function returns its scalar and reports through GError **;
+		 * `ok _` may ignore it (a gboolean that only means success) */
+		em.pre().push("${t} = ${f.c_name}(${args}${sep}&tlw_err);\n(void)${t};\n");
 		return cv(t, false);
 	}
 	em.pre().push("${f.c_name}(${args}${sep}&${t}, &tlw_err);\n");
-	return cv(t, false);
+	return cv(t, town);
+}
+
+/* the temporary of a fallible call's non-pointer result: an owning tuple
+ * is cleared when nothing takes it */
+fn fallible_scalar_tmp(em: Em, f: Item) -> own str {
+	return stmt_tmp(em, f.ret_ty, f.ret_own && tuple_owns(em.c, f.ret_ty), "r");
 }
 
 fn emit_builtin(em: Em, e: Expr, callee: Expr, args: [Expr]) -> own CVal {
@@ -1069,11 +1281,30 @@ fn emit_match(em: Em, scrut: Expr, arms: [Arm], target: str, want: Want) {
 					if sub.k is PBind && sub.sym >= 0 && c.syms[sub.sym].used && c.types[scrut.ty].kind != KUnit {
 						let s = c.syms[sub.sym];
 						pdecl.push("${decl_line(em, s.ty, s.ownp, s.c_name)}\n");
-						if s.ownp {
+						if s.ownp && is_tuple(c, s.ty) {
+							prologue.push("${s.c_name} = tlw_tuple${c.types[s.ty].tuple_id}_steal(&${scode});\n");
+						} else if s.ownp {
 							prologue.push("${s.c_name} = g_steal_pointer(&${scode});\n");
 						} else {
 							prologue.push("${s.c_name} = ${scode};\n");
 						}
+					}
+					/* `ok (a, b)`: each bound element, stolen when it owns */
+					match sub.k {
+						PTuple { elems = pats } => {
+							for pi, sp in pats {
+								if sp.k is PBind && sp.sym >= 0 && c.syms[sp.sym].used {
+									let s = c.syms[sp.sym];
+									pdecl.push("${decl_line(em, s.ty, s.ownp, s.c_name)}\n");
+									if s.ownp && is_pointer(c, s.ty) {
+										prologue.push("${s.c_name} = g_steal_pointer(&(${scode}).f${pi});\n");
+									} else {
+										prologue.push("${s.c_name} = (${scode}).f${pi};\n");
+									}
+								}
+							}
+						}
+						_ => {}
 					}
 				}
 				PErr { sub } => {
@@ -1350,10 +1581,15 @@ fn emit_coalesce(em: Em, e: Expr, l: Expr, r: Expr) -> own CVal {
 	}
 	if bpre.len() > 0 {
 		let res = stmt_tmp(em, e.ty, e.mode == MOwned, "c");
+		/* `x ?? fail(..)` / `?? return ..`: the right side leaves, no value */
+		var set_b = "".dup();
+		if b.len() > 0 {
+			set_b = "${res} = ${b};\n";
+		}
 		if is_pointer(c, at) {
-			em.pre().push("if (${t} != NULL) {\n${res} = ${a};\n} else {\n${bpre.str()}${res} = ${b};\n}\n");
+			em.pre().push("if (${t} != NULL) {\n${res} = ${a};\n} else {\n${bpre.str()}${set_b}}\n");
 		} else {
-			em.pre().push("if (${t}.has) {\n${res} = ${tval};\n} else {\n${bpre.str()}${res} = ${b};\n}\n");
+			em.pre().push("if (${t}.has) {\n${res} = ${tval};\n} else {\n${bpre.str()}${set_b}}\n");
 		}
 		return cv(res, e.mode == MOwned);
 	}
@@ -1537,6 +1773,9 @@ fn emit_raw(em: Em, e: Expr) -> own CVal {
 			}
 			if e.fallible {
 				return emit_fallible_call(em, e);
+			}
+			if item_of(c, e.item).gir_args.len() > 0 {
+				return emit_gir_call(em, e, false);
 			}
 			let a = call_args(em, e, callee, args);
 			let f = item_of(c, e.item);
@@ -2490,6 +2729,8 @@ fn emit_async_return(em: Em, f: Item, value: ?Expr, core: Buf) {
 				core.push("return dex_future_new_take_string(${emit_val(em, v, WOwn)});\n");
 			} else if k == "object" {
 				core.push("return dex_future_new_take_object(${emit_val(em, v, WOwn)});\n");
+			} else if k == "boxed" {
+				core.push("return dex_future_new_take_boxed(${boxed_get_type(c, f.ret_ty)}(), ${emit_val(em, v, WOwn)});\n");
 			} else {
 				core.push("return dex_future_new_for_${k}(${emit_val(em, v, WBorrow)});\n");
 			}
@@ -2508,8 +2749,8 @@ fn emit_await(em: Em, e: Expr, operand: Expr) -> own CVal {
 		em.pre().push("dex_await(${fut}, &tlw_err);\n");
 	} else {
 		let t = stmt_tmp(em, e.ty, is_pointer(c, e.ty), "aw");
-		if k == "object" {
-			em.pre().push("${t} = (${ctype(em, e.ty, true)})dex_await_object(${fut}, &tlw_err);\n");
+		if k == "object" || k == "boxed" {
+			em.pre().push("${t} = (${ctype(em, e.ty, true)})dex_await_${k}(${fut}, &tlw_err);\n");
 		} else {
 			em.pre().push("${t} = dex_await_${k}(${fut}, &tlw_err);\n");
 		}
@@ -2548,6 +2789,8 @@ fn gio_async_adapter(em: Em, f: Item) -> own str {
 		b.push("dex_promise_resolve_boolean(promise, TRUE);\n");
 	} else if k == "int64" {
 		b.push("dex_promise_resolve_int64(promise, value);\n");
+	} else if k == "boxed" {
+		b.push("dex_promise_resolve_boxed(promise, ${boxed_get_type(c, f.ret_ty)}(), value);\n");
 	} else {
 		b.push("dex_promise_resolve_${k}(promise, value);\n");
 	}
@@ -2632,6 +2875,10 @@ fn emit_block_call(em: Em, call: Expr) -> own CVal {
 			rt = "gpointer".dup();
 			get = "g_value_dup_object(v)".dup();
 			zero = "NULL".dup();
+		} else if k == "boxed" {
+			rt = "gpointer".dup();
+			get = "g_value_dup_boxed(v)".dup();
+			zero = "NULL".dup();
 		}
 		var sp = " ";
 		if rt.ends_with("*") {
@@ -2644,7 +2891,7 @@ fn emit_block_call(em: Em, call: Expr) -> own CVal {
 		return cv("".dup(), false);
 	}
 	let t = stmt_tmp(em, call.ty, is_pointer(c, call.ty), "r");
-	if k == "object" {
+	if k == "object" || k == "boxed" {
 		em.pre().push("${t} = (${ctype(em, call.ty, true)})${hn}(${arg}, &tlw_err);\n");
 	} else {
 		em.pre().push("${t} = ${hn}(${arg}, &tlw_err);\n");
@@ -2804,6 +3051,10 @@ fn emit_signal_connect(em: Em, e: Expr, recv: Expr, handler: Expr) -> own CVal {
 	for p in x.elems {
 		key.push(" ${ctype(em, p, false)}");
 	}
+	if sit.is_notify {
+		/* GObject passes the GParamSpec; the handler gets its name */
+		key.push(" notify");
+	}
 	var tn = "".dup();
 	match em.sig_tramps[key.str()] {
 		some n => {
@@ -2816,8 +3067,13 @@ fn emit_signal_connect(em: Em, e: Expr, recv: Expr, handler: Expr) -> own CVal {
 			var call = buf_new();
 			b.push("static ${rt}\n${tn}(\n");
 			for i, p in x.elems {
-				b.push("${cdecl_var(em, p, false, "a${i}")},\n");
-				call.push(", a${i}");
+				if sit.is_notify && i == 1 {
+					b.push("GParamSpec *a${i},\n");
+					call.push(", g_param_spec_get_name(a${i})");
+				} else {
+					b.push("${cdecl_var(em, p, false, "a${i}")},\n");
+					call.push(", a${i}");
+				}
 			}
 			b.push("gpointer user_data\n){\nTlwClosure *f = (TlwClosure *)user_data;\n\n");
 			var ret = "return ";
@@ -3726,7 +3982,6 @@ fn emit_types(em: Em, enums: Buf, types: Buf) {
 		let sn = it.c_snake;
 		enums.push("typedef struct { gboolean has; ${n} val; } ${n}Opt;\nstatic inline ${n}Opt ${sn}_opt_some(${n} v) { ${n}Opt o; o.has = TRUE; o.val = v; return o; }\nstatic inline ${n}Opt ${sn}_opt_none(void) { ${n}Opt o; o.has = FALSE; o.val = (${n})0; return o; }\n\n");
 	}
-	emit_tuple_types(em, types);
 }
 
 /*
@@ -3737,7 +3992,23 @@ fn emit_types(em: Em, enums: Buf, types: Buf) {
  */
 fn emit_tuple_types(em: Em, types: Buf) {
 	let c = em.c;
+	/* a used tuple uses the tuples among its elements (registered first,
+	 * so a lower number: walking down from the top closes the set) */
+	var k = c.tuples.len() - 1;
+	while k >= 0 {
+		if em.used_tuples.has(k) {
+			for el in c.types[c.tuples[k]].elems {
+				if c.types[el].kind == KTuple {
+					em.used_tuples[c.types[el].tuple_id] = true;
+				}
+			}
+		}
+		k -= 1;
+	}
 	for k, t in c.tuples {
+		if !em.used_tuples.has(k) {
+			continue;
+		}
 		let x = c.types[t];
 		let n = "TlwTuple${k}";
 		let sn = "tlw_tuple${k}";
@@ -3939,7 +4210,7 @@ fn emit_main_wrapper(em: Em, out: Buf) {
 fn emit_program(c: Compiler) -> own str {
 	var em = Em { c = c, fn_id = -1, tmp = 0, pres = [buf_new()], decls = [buf_new()], block_decls = [buf_new()],
 		uses_err = false, inline_fns = buf_new(), inline_count = 0, cleanups = {}, cleanup_defs = buf_new(),
-		trampolines = {}, late_defs = buf_new(), sig_tramps = {} };
+		trampolines = {}, late_defs = buf_new(), sig_tramps = {}, used_tuples = {} };
 	var enums = buf_new();
 	var types = buf_new();
 	var protos = buf_new();
@@ -3949,6 +4220,8 @@ fn emit_program(c: Compiler) -> own str {
 	var includes: {str: bool} = {};
 	var inc_list: [str] = [];
 	emit_types(em, enums, types);
+	/* the tuple structs go here once the code that uses them is written */
+	let tup_pos = types.len();
 	for m, md in c.modules {
 		for i, it in md.items {
 			match it.k {
@@ -4053,6 +4326,10 @@ fn emit_program(c: Compiler) -> own str {
 			}
 		}
 	}
+	var tuples = buf_new();
+	emit_tuple_types(em, tuples);
+	let types_raw = types.str();
+	let types_text = "${types_raw[0..tup_pos]}${tuples.str()}${types_raw[tup_pos..]}";
 	var out = buf_new();
 	let root_path = c.d.sources[c.modules[c.root].src].path;
 	out.push("/* Generated by tallow from ${root_path}. Do not edit. */\n/* TALLOW: Tallow Ain't Like Lame Obsolete Wrappers. */\n\n");
@@ -4085,8 +4362,8 @@ fn emit_program(c: Compiler) -> own str {
 	if enums.len() > 0 {
 		out.push("/* ---- enums, tags and forward declarations ---- */\n\n${enums.str()}\n");
 	}
-	if types.len() > 0 {
-		out.push("/* ---- types ---- */\n\n${types.str()}");
+	if types_text.len() > 0 {
+		out.push("/* ---- types ---- */\n\n${types_text}");
 	}
 	if protos.len() > 0 {
 		out.push("/* ---- prototypes ---- */\n\n${protos.str()}\n");
@@ -4127,7 +4404,7 @@ fn emit_program(c: Compiler) -> own str {
 		h.push(enums.str());
 		h.push("\n");
 	}
-	h.push(types.str());
+	h.push(types_text);
 	let all_protos = protos.str();
 	h.push(all_protos[0..fn_protos_start]);
 	h.push(hfns.str());
@@ -4267,7 +4544,7 @@ fn gir_callable(c: Compiler, f: Item) -> bool {
 fn emit_gir(c: Compiler, ns: str, version: str, header: str) -> own str {
 	var em = Em { c = c, fn_id = -1, tmp = 0, pres = [buf_new()], decls = [buf_new()], block_decls = [buf_new()],
 		uses_err = false, inline_fns = buf_new(), inline_count = 0, cleanups = {}, cleanup_defs = buf_new(),
-		trampolines = {}, late_defs = buf_new(), sig_tramps = {} };
+		trampolines = {}, late_defs = buf_new(), sig_tramps = {}, used_tuples = {} };
 	let md = c.modules[c.root];
 	var pfx = snake_case(md.name ?? ns);
 	match md.prefix {

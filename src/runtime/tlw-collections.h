@@ -145,6 +145,60 @@ tlw_map_i64_keys_sorted(
 	GHashTable     *map
 );
 
+/**
+ * tlw_carray_to_garray: (skip)
+ * @data: (nullable): a C array of @n elements of @elem_size bytes
+ * @n: the number of elements
+ * @elem_size: the size of one element
+ * @steal: free @data with g_free() after copying (a transfer-full array)
+ *
+ * Copies a C array of scalars (a GIR out parameter or result) into the
+ * GArray a Tallow `[T]` uses. %NULL is an empty array.
+ *
+ * Returns: (transfer full): a new GArray (its element type is the
+ *   caller's; not usable from bindings)
+ */
+GArray *
+tlw_carray_to_garray(
+	gpointer        data,
+	gsize           n,
+	gsize           elem_size,
+	gboolean        steal
+);
+
+/**
+ * tlw_strv_to_array:
+ * @v: (nullable) (array length=n): strings
+ * @n: the number of strings, or -1 when @v is %NULL-terminated
+ * @steal: take the strings and free the container (a transfer-full
+ *   array); otherwise the strings are copied
+ *
+ * Converts a C string array into a Tallow `[str]` (a GPtrArray owning its
+ * strings). %NULL is an empty array.
+ *
+ * Returns: (transfer full) (element-type utf8): a new array
+ */
+GPtrArray *
+tlw_strv_to_array(
+	gchar         **v,
+	gssize          n,
+	gboolean        steal
+);
+
+/**
+ * tlw_strv_borrow:
+ * @a: (nullable) (element-type utf8): a Tallow `[str]`
+ *
+ * A %NULL-terminated view of @a's strings for a C function that takes a
+ * string vector. The strings stay owned by @a; free only the vector.
+ *
+ * Returns: (transfer container): a new vector; g_free() it
+ */
+gchar **
+tlw_strv_borrow(
+	GPtrArray      *a
+);
+
 G_END_DECLS
 
 #endif /* TLW_COLLECTIONS_H */

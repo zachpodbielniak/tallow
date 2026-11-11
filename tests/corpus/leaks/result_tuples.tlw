@@ -1,0 +1,37 @@
+/* ok/err matches on calls returning owning tuples: `ok _`, `ok t`, `ok (a, b)` */
+fn f(n: i64) -> own (i64, ?str) ! GError {
+	if n < 0 {
+		fail("neg");
+	}
+	return (n, some "x${n}".dup());
+}
+
+fn g() -> i64 ! GError {
+	let (a, s) = f(5)?;
+	let t = f(6)?;
+	print("${a} ${s != none} ${t.0}");
+	return a;
+}
+
+fn main() {
+	match f(1) {
+		ok _ => print("ok"),
+		err e => print("err"),
+	}
+	match f(-1) {
+		ok (a, _) => print("ok ${a}"),
+		err e => print(e.message),
+	}
+	match f(2) {
+		ok (a, s) => print("ok ${a} ${s != none}"),
+		err e => print(e.message),
+	}
+	match f(3) {
+		ok t => print("ok ${t.0}"),
+		err e => print(e.message),
+	}
+	match g() {
+		ok v => print("g ${v}"),
+		err e => print(e.message),
+	}
+}

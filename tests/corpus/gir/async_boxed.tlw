@@ -1,0 +1,32 @@
+/* futures carry boxed types (GBytes): async fn results, awaited GIO results, block() */
+import GLib, Gio from gir;
+
+async fn make_bytes(s: str) -> own GLib.Bytes {
+	return GLib.Bytes.new(s.bytes());
+}
+
+async fn first_bytes(path: str, n: u64) -> own GLib.Bytes {
+	let f = Gio.File.new_for_path(path);
+	let stream = await f.read_async(0);
+	return await stream.read_bytes_async(n, 0);
+}
+
+async fn both() -> i64 {
+	let a = await make_bytes("four");
+	let b = await make_bytes("sixsix");
+	return (a.get_size() + b.get_size()) as i64;
+}
+
+fn main() -> int ! GError {
+	let path = "${GLib.get_tmp_dir()}/tallow-async-boxed-${GLib.get_monotonic_time()}.txt";
+	write_file(path, "0123456789")?;
+	print("made ${block(make_bytes("four"))?.get_size()}");
+	print("read ${block(first_bytes(path, 4))?.get_data().len()}");
+	print("both ${block(both())?}");
+	match block(first_bytes("/nonexistent/tallow", 4)) {
+		ok b => print("unexpected ${b.get_size()}"),
+		err e => print("rejected"),
+	}
+	Gio.File.new_for_path(path).delete(none)?;
+	return 0;
+}

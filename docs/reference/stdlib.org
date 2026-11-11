@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs reference
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-08T21:00:00-0500
-#+version: 0.0.1
+#+updated: 2026-11-11T12:00:00-0500
+#+version: 0.13.4
 
 * tallow.prelude
 :PROPERTIES:
@@ -84,6 +84,6 @@ fn main() {
 }
 #+end_src
 
-Borrowed results point into the input array, which must outlive them.
+Borrowed results point into the input array, which must outlive them. Since 0.13.4 a borrowed view can be passed on to the pure functions here (=L.reverse(xs) |> L.take(2)=): a =[borrow a]= is accepted for a =pure= generic function's borrowed =[a]= parameter, since a pure function cannot change, free or add to it. A function that is not =pure= still needs an owning =[a]= (E0401).
 
 Commands, pipelines and globs (0.8) are language syntax backed by the runtime's =tlw-sh= ([[file:runtime.org][runtime]]), and =test= blocks (0.8) are lowered to GTest by the compiler; neither needs an import.

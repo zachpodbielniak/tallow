@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow examples
 #+created: 2026-11-10T12:00:00-0500
-#+updated: 2026-11-10T12:00:00-0500
-#+version: 0.13.1
+#+updated: 2026-11-11T12:00:00-0500
+#+version: 0.13.4
 
 * Run
 #+begin_src sh
@@ -17,4 +17,5 @@ Needs =gtk4-devel= and =libadwaita-devel=. The test suite builds it; running it 
 - libadwaita and GTK 4 together: =Adw.Application=, =Adw.ApplicationWindow=, =Adw.HeaderBar=, =Adw.ToastOverlay=, =Adw.Toast=.
 - A =Gio.SimpleAction= with a keyboard accelerator, saving through the prelude's =write_file= and reporting success or failure as a toast.
 - Closures owning a copy of a string (=\[path]=) and weak widget references.
-- =inline c= for the two calls GIR cannot express yet (=GtkTextIter= out parameters, a C string array).
+- =buf.get_bounds()= returns its two caller-allocated =GtkTextIter= out parameters as a tuple of owned iterators.
+- =app.set_accels_for_action("app.save", ["<Control>s"])=: a =NULL=-terminated C string array is a =[str]=.
