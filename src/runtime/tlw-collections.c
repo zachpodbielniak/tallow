@@ -198,3 +198,141 @@ tlw_strv_borrow(
 		v[i] = (gchar *)g_ptr_array_index(a, i);
 	return v;
 }
+
+/* the copy and free functions of an element kind */
+static gpointer
+elem_copy(
+	gpointer        v,
+	TlwElemKind     kind
+){
+	if (v == NULL)
+		return NULL;
+	if (kind == TLW_ELEM_OBJECT)
+		return g_object_ref(v);
+	return g_strdup((const gchar *)v);
+}
+
+static GDestroyNotify
+elem_free(
+	TlwElemKind     kind
+){
+	if (kind == TLW_ELEM_OBJECT)
+		return g_object_unref;
+	return g_free;
+}
+
+/* GList / GSList -> [T]; GSList's data and next sit where GList's do */
+GPtrArray *
+tlw_list_to_array(
+	gpointer        list,
+	gboolean        slist,
+	TlwElemKind     kind,
+	TlwTransfer     transfer
+){
+	GPtrArray *a;
+	GSList *l;
+
+	a = g_ptr_array_new_with_free_func(elem_free(kind));
+	for (l = (GSList *)list; l != NULL; l = l->next) {
+		if (transfer == TLW_TRANSFER_FULL)
+			g_ptr_array_add(a, l->data);
+		else
+			g_ptr_array_add(a, elem_copy(l->data, kind));
+	}
+	/* the list cells are ours unless nothing was transferred */
+	if (transfer != TLW_TRANSFER_NONE) {
+		if (slist)
+			g_slist_free((GSList *)list);
+		else
+			g_list_free((GList *)list);
+	}
+	return a;
+}
+
+/* [T] -> a list of borrowed elements, in order */
+gpointer
+tlw_array_to_list(
+	GPtrArray      *a,
+	gboolean        slist
+){
+	GList *gl;
+	GSList *sl;
+	guint i;
+
+	gl = NULL;
+	sl = NULL;
+	if (a == NULL)
+		return NULL;
+	/* prepend from the end keeps it O(n) and in order */
+	for (i = a->len; i > 0; i--) {
+		if (slist)
+			sl = g_slist_prepend(sl, g_ptr_array_index(a, i - 1));
+		else
+			gl = g_list_prepend(gl, g_ptr_array_index(a, i - 1));
+	}
+	if (slist)
+		return sl;
+	return gl;
+}
+
+/* a GIR GPtrArray -> a Tallow array owning its elements */
+GPtrArray *
+tlw_ptr_array_adopt(
+	GPtrArray      *a,
+	TlwElemKind     kind,
+	TlwTransfer     transfer
+){
+	GPtrArray *copy;
+	guint i;
+
+	if (a == NULL)
+		return g_ptr_array_new_with_free_func(elem_free(kind));
+	if (transfer == TLW_TRANSFER_NONE) {
+		copy = g_ptr_array_new_full(a->len, elem_free(kind));
+		for (i = 0; i < a->len; i++)
+			g_ptr_array_add(copy, elem_copy(g_ptr_array_index(a, i), kind));
+		return copy;
+	}
+	/* a container transfer: the elements still belong to someone else */
+	if (transfer == TLW_TRANSFER_CONTAINER)
+		for (i = 0; i < a->len; i++)
+			a->pdata[i] = elem_copy(a->pdata[i], kind);
+	g_ptr_array_set_free_func(a, elem_free(kind));
+	return a;
+}
+
+/* a GIR GHashTable (string keys) -> a Tallow map, copied */
+GHashTable *
+tlw_hash_to_map(
+	GHashTable     *h,
+	TlwElemKind     kind,
+	TlwTransfer     transfer
+){
+	GHashTable *m;
+	GHashTableIter it;
+	gpointer k;
+	gpointer v;
+
+	m = tlw_str_map_new(elem_free(kind));
+	if (h == NULL)
+		return m;
+	g_hash_table_iter_init(&it, h);
+	while (g_hash_table_iter_next(&it, &k, &v))
+		g_hash_table_insert(m, g_strdup((const gchar *)k), elem_copy(v, kind));
+	if (transfer != TLW_TRANSFER_NONE)
+		g_hash_table_unref(h);
+	return m;
+}
+
+/* a GArray of owning values (tuples) that clears each one it drops */
+GArray *
+tlw_array_new_clear(
+	gsize           elem_size,
+	GDestroyNotify  clear
+){
+	GArray *a;
+
+	a = g_array_new(FALSE, TRUE, (guint)elem_size);
+	g_array_set_clear_func(a, clear);
+	return a;
+}

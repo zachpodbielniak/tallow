@@ -4,8 +4,8 @@ gtype_errors.tlw:12:8: error[E0302]: the parent `Leaf` of `Child` must be a @gty
 gtype_errors.tlw:3:8: error[E0209]: `@prop n` needs `@gtype(final)` or `@gtype(derivable)` on `Plain`
      3 | 	@prop n: i64,
        | 	      ^
-gtype_errors.tlw:8:8: error[E0209]: a property of type `[str]` is not implemented in this tallow yet (str, i64, int, u64, bool, f64 or a @gtype object)
-     8 | 	@prop items: [str],
+gtype_errors.tlw:8:8: error[E0209]: a property of type `[i64]` is not implemented in this tallow yet (str, i64, int, u32, u64, bool, f32, f64, an enum, [str], a @gtype object or a boxed type)
+     8 | 	@prop items: [i64],
        | 	      ^
 gtype_errors.tlw:18:2: error[E0209]: a @gtype(boxed) struct copies its fields; `[str]` cannot be copied yet (scalars and str only)
     18 | 	items: own [str],

@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs reference diagnostics
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-11T12:00:00-0500
-#+version: 0.13.4
+#+updated: 2026-11-11T18:00:00-0500
+#+version: 0.14.0
 
 * Format
 :PROPERTIES:
@@ -66,13 +66,13 @@ A match arm starts with something that is not a pattern; string patterns cannot 
 =f(a, b)= names a different number of parameters than =f ::= declares, or has no signature at all.
 
 ** E0207 invalid assignment target
-Only names, fields and index expressions can be assigned; GError fields are read-only.
+Only names, fields and index expressions can be assigned; GError fields are read-only, and so are GIR properties that are not writable or only set at construction (0.14). A tuple element is assigned through a =var= local.
 
 ** E0208 invalid format specification
 A format spec that does not apply to the value (a bool takes none).
 
 ** E0209 not implemented in this tallow yet
-A construct the language reserves but this tallow does not implement yet; the message names it. Among them: assigning to a tuple element (=t.0 = v=); tuples inside arrays, maps, struct fields or optionals and nested tuples; fallible or generic functions used as function values; some =async= result types; =@prop= types other than =str=, =i64=, =int=, =u64=, =bool=, =f64= and =@gtype= objects; =@gtype(boxed)= fields that cannot be copied and boxed types with a parent; emitting a signal that has a result; =@signal= or a parent type without =@gtype=; an interface method returning an owned =Self=; capturing some types in a lambda; a generic function mixing constrained and unconstrained type variables (add =@specialize=); a constrained function returning an owned type variable; an =async fn= declared =! GError= (it rejects its future instead); type parameters on a =type=; the unit value =()= as an expression. Rewrite with a supported form (a struct instead of a tuple, a lambda around a fallible call). The retired tallow0 also used this code for everything outside the stage-0 subset ([[file:../compiler/subset.org][subset]]).
+A construct the language reserves but this tallow does not implement yet; the message names it. Among them: tuples as struct fields, written optional tuple types and nested tuples; fallible or generic functions used as function values; some =async= result types; =@prop= types other than =str=, =i64=, =int=, =u32=, =u64=, =bool=, =f32=, =f64=, enums, =[str]=, =@gtype= objects and boxed types; emitting GObject's =notify= (set the property); =@gtype(boxed)= fields that cannot be copied and boxed types with a parent; =@signal= or a parent type without =@gtype=; an interface method returning an owned =Self=; capturing some types in a lambda; a generic function mixing constrained and unconstrained type variables (add =@specialize=); a constrained function returning an owned type variable; an =async fn= declared =! GError= (it rejects its future instead); type parameters on a =type=; the unit value =()= as an expression. Rewrite with a supported form (a struct instead of a tuple, a lambda around a fallible call). The retired tallow0 also used this code for everything outside the stage-0 subset ([[file:../compiler/subset.org][subset]]).
 
 ** E0301 unknown name
 A value, function or module name that resolves nowhere: not a local, not in the module, its imports or the prelude.
@@ -193,7 +193,7 @@ Moving a borrowed value into an owning slot (an =own= parameter or field, an own
 The function returns a borrow but the value is freed on return. Declare the result =own=.
 
 ** E0603 borrow of a temporary outlives its statement
-A borrowing binding or field would point at a temporary that is freed at the end of the statement. Make the slot =own=. The same applies to a =match= whose scrutinee is a temporary (a call result): a binding from its pattern only lives for that statement, so =let info = match it.next_file(none)? { some i => i, none => break };= is rejected; bind the scrutinee first (=let next = it.next_file(none)?; let info = match next { ... };=).
+A borrowing binding or field would point at a temporary that is freed at the end of the statement. Make the slot =own=. Since 0.14 this also covers a borrowed call result whose receiver or argument is a temporary (=let v = GLib.environ_getenv(["A=1"], "A");=: the result points into the array literal) and an element borrowed out of a temporary collection (=let x = s.split(",")[0];=): bind the temporary to a name first. The same applies to a =match= whose scrutinee is a temporary (a call result): a binding from its pattern only lives for that statement, so =let info = match it.next_file(none)? { some i => i, none => break };= is rejected; bind the scrutinee first (=let next = it.next_file(none)?; let info = match next { ... };=).
 
 ** E0604 use of a moved value
 (0.4.0) An owning local is read after it was moved — by =move x=, or implicitly by handing it to an owning slot (an =own= parameter, =xs.push(x)=, a field, an owning =let=, a match arm's value) — on some path to this use. Also reported at the move when a local from outside a loop is moved inside it and the next iteration would see it empty. Fix: move a copy (=x.dup()=, =obj.ref()=), assign the variable again before the use, or =break= / =return= after the move. Also reported when one call, constructor or literal both moves a local and reads it in another operand (=Pair { a = s.dup(), b = s }=): C evaluates operands in no fixed order, so the read could see the moved-out =NULL=; copy what you need into a local first.

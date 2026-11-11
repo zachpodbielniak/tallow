@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs language
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-08T21:00:00-0500
-#+version: 0.0.1
+#+updated: 2026-11-11T18:00:00-0500
+#+version: 0.14.0
 
 * Lexical structure
 :PROPERTIES:
@@ -55,7 +55,7 @@ apply(op, p) = match op {
 :PROPERTIES:
 :CUSTOM_ID: statements
 :END:
-=let= / =var= bindings (always initialized; =let (a, b) = pair;= destructures a tuple), assignment (=x = e=, =x += e=, =a.f = e=, =xs[i] = e=), expression statements, =if= / =else if= / =else=, =while=, =for x in xs=, =for i, x in xs=, =for k, v in m=, =for i in a..b=, =break=, =continue=, =return=, and nested ={ }= blocks. Conditions take no parentheses; bodies always take braces.
+=let= / =var= bindings (always initialized; =let (a, b) = pair;= destructures a tuple), assignment (=x = e=, =x += e=, =a.f = e=, =xs[i] = e=), expression statements, =if= / =else if= / =else=, =while=, =for x in xs=, =for i, x in xs=, =for k, v in m=, =for i in a..b= (=_= for a variable the body does not use: =for _ in 0..3=, 0.14), =break=, =continue=, =return=, and nested ={ }= blocks. Conditions take no parentheses; bodies always take braces.
 
 * Expressions and precedence
 :PROPERTIES:

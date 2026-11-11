@@ -8,7 +8,7 @@ fn main() -> int ! GError {
 	let home = GLib.environ_getenv(env, "USER") ?? "";
 	let kf = GLib.KeyFile.new();
 	kf.load_from_data("[g]\nk=true\n", 11, .none)?;
-	let (groups, n) = kf.get_groups();
+	let groups = kf.get_groups();
 	let flag = kf.get_boolean("g", "k")?;
 	let f = Gio.File.new_for_path("/nonexistent/tallow-lowering");
 	match f.load_contents(none) {
@@ -17,6 +17,7 @@ fn main() -> int ! GError {
 	}
 	let t0 = GLib.DateTime.new_utc(2026, 1, 1, 0, 0, 0.0) ?? GLib.DateTime.new_now_utc() ?? fail("no time");
 	let span: i64 = t0.difference(t0);
-	print("${data.len()} ${home} ${groups.join(",")} ${n} ${flag} ${span}");
+	let (y, m, d) = t0.get_ymd();
+	print("${data.len()} ${home} ${groups.join(",")} ${flag} ${span} ${y}-${m}-${d}");
 	return 0;
 }

@@ -45,6 +45,14 @@ tlw_tuple0_clear(
 	}
 }
 
+static inline void
+tlw_tuple0_free(
+	TlwTuple0 *t
+){
+	tlw_tuple0_clear(t);
+	g_free(t);
+}
+
 static inline TlwTuple0
 tlw_tuple0_steal(
 	TlwTuple0 *t

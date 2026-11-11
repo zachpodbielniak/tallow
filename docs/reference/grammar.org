@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs reference
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-08T21:00:00-0500
-#+version: 0.0.1
+#+updated: 2026-11-11T18:00:00-0500
+#+version: 0.14.0
 
 * Notation
 :PROPERTIES:
@@ -88,7 +88,7 @@ stmt        = ( 'let' | 'var' ) IDENT ( ':' type )? '=' expr ';'
             | block
             | expr ';'?                              (* ';' optional after match / inline *)
             ;
-target      = IDENT | expr '.' IDENT | expr '[' expr ']' ;   (* `t.0 = v` parses but is E0209: build a new tuple *)
+target      = IDENT | expr '.' IDENT | expr '[' expr ']' ;   (* `t.0 = v` on a `var` tuple, 0.14 *)
 #+end_example
 
 * Expressions

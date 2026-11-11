@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs language
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-11T12:00:00-0500
-#+version: 0.13.4
+#+updated: 2026-11-11T18:00:00-0500
+#+version: 0.14.0
 
 Lambdas, captures, function types, partial application and function values work since tallow 0.5. So do =weak= captures and connecting closures to GIR signals.
 
@@ -101,6 +101,8 @@ fn main() {
 #+end_src
 
 =weak x= holds a =GWeakRef= in the env; inside the lambda, =x.upgrade()= is =?T= (a new reference, or =none= once the object is gone) and reading =x= directly is E0607. Signals whose parameters Tallow cannot express yet (out parameters, callbacks, string or object results) are left out of the import.
+
+Since 0.14 a GIR function that takes a callback takes a function value the same way: =GLib.idle_add(0, \[var n = 0]() { n += 1; return n < 3; })=. The closure travels as the callback's user data, through a trampoline with the callback's C signature, and lives as long as the GIR =scope= says (the call, until the destroy notify, or one call); see [[file:../reference/gir.org::#callbacks][callbacks]].
 
 A =var= capture needs its initial value (=\[var n = 0]=); without it the capture list reports one error (E0201) and parsing carries on after the list.
 

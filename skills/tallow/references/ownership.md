@@ -25,6 +25,7 @@ Every pointer slot owns or borrows.
 | return a temporary / an own local from a borrow-returning fn | E0602 → declare `-> own T` |
 | a borrowing var/field given a temporary | E0603 → make the slot `own` |
 | `let x = match call()? { some v => v, .. }` (a binding of a temporary scrutinee) | E0603 → `let r = call()?;` then `match r` |
+| `let v = f(["a"])` / `let x = s.split(",")[0]` (borrowed result of a temporary argument or collection, 0.14) | E0603 → bind the argument / collection first |
 | fresh value passed to a borrowing param | fine: held in a statement-scoped `g_autofree`/`g_autoptr` temporary |
 | owned value as a statement (`f();`) | freed immediately |
 | reassigning an own var | old value freed after the new one is computed |

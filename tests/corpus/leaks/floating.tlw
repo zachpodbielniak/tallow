@@ -1,0 +1,14 @@
+/* floating GIR results (GVariant constructors) are sunk and owned: kept in locals they are freed, not leaked */
+import GLib from gir;
+
+fn label(n: i32) -> own str {
+	let v = GLib.Variant.new_int32(n);
+	return v.print(false);
+}
+
+fn main() {
+	let s = GLib.Variant.new_string("floating");
+	let names = GLib.Variant.new_strv(["a", "b", "c"]);
+	print("${s.get_string()} ${names.n_children()} ${label(7)}");
+	print(GLib.Variant.new_boolean(true).print(false));
+}

@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs reference lowering contract
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-11T12:00:00-0500
-#+version: 0.13.4
+#+updated: 2026-11-11T18:00:00-0500
+#+version: 0.14.0
 
 * The contract
 :PROPERTIES:
@@ -114,6 +114,10 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 | =let (s, d) = f();= | =tlw_d0 = f(); s = g_steal_pointer(&tlw_d0.f0); d = tlw_d0.f1;= (the temporary clears what is left) | tuples |
 | =t.0= | =(t).f0= | tuples |
 | =return t;= (owning tuple local) | =return tlw_tuple0_steal(&t);= | leaks/tuples |
+| =t.0 = v= on a =var= tuple (0.14) | =(t).f0 = v;=; an owning element: =tlw_n0 = v; g_clear_pointer(&(t).f1, g_free); (t).f1 = tlw_n0;= | tuple_collections |
+| =[(i64, str)]= (0.14) | a =GArray= of =TlwTuple0= values; owning tuples get =tlw_array_new_clear(sizeof(TlwTuple0), (GDestroyNotify)(GCallback)tlw_tuple0_clear)=; =xs[i]= is a borrowed view, =push= moves the tuple in, =pop= copies it out and zeroes the slot before shrinking, =xs[i] = v= clears the old one | tuple_collections |
+| ={str: (i64, str)}= (0.14) | the tuple boxed with =g_memdup2=, freed by =tlw_tuple0_free= (clear + =g_free=); =m[k]= is =?(A, B)=, a =TlwTuple0 *= into the map (=NULL= for none); =some a= binds =(*p)= | tuple_collections |
+| =for _ in xs=, =for _, x in xs= (0.14) | a loop variable the body does not name | tuple_collections |
 | =fn(A) -> R= (tallow 0.5) | =TlwClosure *= (=g_autoptr(TlwClosure)= when owned) | closures |
 | =\[tag, var n = 0](x) { .. }= | =static R tlw_lambda0_(gpointer tlw_env_p, A x)= + =TlwLambda0Env { tag; n; }= + =tlw_lambda0__env_free=; the value is =tlw_closure_new((GCallback)tlw_lambda0_, env, tlw_lambda0__env_free)= after filling =env= | closures |
 | =\x -> e= without captures | =tlw_closure_new((GCallback)tlw_lambda1_, NULL, NULL)= | closures |
@@ -131,6 +135,8 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 | =@gtype(final) struct Counter { @prop count: i64, @signal changed(v: i64); }= (tallow 0.6) | =typedef struct _Counter Counter;=, =counter_get_type()=, =TLW_TYPE_COUNTER=, autoptr with =g_object_unref=, =struct _Counter { GObject parent_instance; gint64 count; };=, =G_DEFINE_FINAL_TYPE=, =finalize= freeing owned fields, a =GParamSpec= per =@prop= with =get_property= / =set_property=, =counter_get_count= / =counter_set_count= (notify on change), =g_signal_new= per =@signal=, =counter_new(count)= via =g_object_new= | gobject |
 | =c.count = v= on a =@prop= | =counter_set_count(c, v)= | gobject |
 | =c.changed.emit(v)= | =g_signal_emit(c, counter_signals[COUNTER_SIG_CHANGED], 0, v)= | gobject |
+| =r.ask.emit(q)= for a signal with a result (0.14) | =g_signal_emit(r, robot_signals[ROBOT_SIG_ASK], 0, q, &tlw_sr0);=; the last handler's value (a copy for strings and objects, so =own=; =?T= since it is =NULL= when no handler runs; zero for scalars) | gtype_props |
+| =@prop= of =f32=, =u32=, an enum, =[str]=, a boxed type (0.14) | =g_param_spec_float= / =_uint= / =_int= (the enum's values, stored as =gint=) / =_boxed(G_TYPE_STRV)= / =_boxed(spot_get_type())=; =[str]= is exchanged as a =NULL=-terminated vector, boxed values with =g_boxed_copy= / =g_boxed_free= in the setter | gtype_props |
 | =obj.notify.connect(\(o, property) { .. })= on a =@gtype= class (0.13.4) | =g_signal_connect_data(obj, "notify", ..)= with a trampoline taking =GParamSpec *a1= that calls the closure with =g_param_spec_get_name(a1)= | notify |
 | a base-class handler =fn(Shape, i64)= on a subclass's signal (0.13.4) | the trampoline is typed from the handler (=Shape *a0=); GLib passes the instance pointer unchanged | notify |
 | =@gtype(derivable) struct A=, =struct D : A= | =G_DEFINE_TYPE= with a =struct _AClass { GObjectClass parent_class; gpointer padding[8]; }=; =D= embeds =A parent_instance=; inherited fields read as =((A *)(d))->f=, inherited methods get the upcast | leaks/gobject |
@@ -193,10 +199,17 @@ GIR rows were =tallow=-only while tallow0 existed. See [[file:gir.org][GIR refer
 | =.directory= where =Gio.FileType= is expected | =G_FILE_TYPE_DIRECTORY= (the GIR =c:identifier=) | gir_calls |
 | =.none= for a bitfield, =a \vert b= | =G_FILE_QUERY_INFO_NONE=, =a \vert b= | gir_calls |
 | a throwing GIR function with a scalar result, =kf.get_integer(g, k)?= | =tlw_r0 = g_key_file_get_integer(kf, g, k, &tlw_err);= then the error check (Tallow's own scalar =! GError= functions use an out parameter instead) | gir/scalar_throws |
-| a GIR function with out parameters, =let (groups, n) = kf.get_groups();= (0.13.4) | a temporary per out value (=gsize tlw_o0 = 0;=), the call as a statement (=tlw_cr1 = g_key_file_get_groups(kf, &tlw_o0);=), then the values converted into the result: =tlw_r2 = tlw_tuple0_make(tlw_strv_to_array((gchar **)tlw_cr1, -1, TRUE), ((guint64)tlw_o0));= (guarded by =if (tlw_err == NULL)= when the function throws) | gir_outs |
+| a GIR function with out parameters, =let (y, m, d) = t.get_ymd();= (0.13.4) | a temporary per out value (=gint tlw_o0 = 0;=), the call as a statement (=g_date_time_get_ymd(t, &tlw_o0, &tlw_o1, &tlw_o2);=), then the values converted into the result: =tlw_r3 = tlw_tuple0_make(((gint)tlw_o0), ((gint)tlw_o1), ((gint)tlw_o2));= (guarded by =if (tlw_err == NULL)= when the function throws); a function with a real C result passes its optional outs that are not array lengths as =NULL= (0.14: =kf.get_groups()= is an =own [str]=) | gir_outs |
 | a C array result with an out length, =b.get_data()= | =tlw_cr1 = g_bytes_get_data(b, &tlw_o0); tlw_r2 = tlw_carray_to_garray((gpointer)tlw_cr1, (gsize)(gssize)tlw_o0, sizeof(guint8), FALSE);= | gir_outs |
 | a =[str]= / =[T]= argument for a C array, =GLib.Variant.new_strv(xs)= | with a length: =tlw_a0 = xs;= then =(tlw_a0 != NULL ? (gpointer)tlw_a0->pdata : NULL), (tlw_a0 != NULL ? tlw_a0->len : 0)=; =NULL=-terminated: =tlw_sv0 = tlw_strv_borrow(xs);= passed, =g_free(tlw_sv0);= after the call | gir_outs |
 | a caller-allocated out record, =buf.get_bounds()= | =GtkTextIter tlw_o0;= passed as =&tlw_o0=, copied out with =gtk_text_iter_copy(&tlw_o0)= (or =g_boxed_copy(get_type(), &tmp)=) | gir/text_iter |
 | an optional inout parameter, =ctx.parse()= (=g_option_context_parse=), =Gst.init()= | =g_option_context_parse(ctx, NULL, NULL, &tlw_err)= | gir/out_params |
 | a value of a GIR alias, =t1.difference(t0)= (=GTimeSpan=) | the alias's scalar: =gint64 span = g_date_time_difference(t1, t0);= | gir_outs |
+| a GIR callback parameter, =GLib.idle_add(p, \[var n = 0]() { .. })= (0.14) | a trampoline with the callback's C signature, =static gboolean tlw_gircb_tramp0(gpointer a0)=, calls the closure arriving as user data; =g_idle_add_full(p, (GSourceFunc)(GCallback)tlw_gircb_tramp0, (gpointer)tlw_closure_ref(f), tlw_gir_closure_free)= (=notified=); =scope call= passes the closure unreferenced, =async= unrefs it after the one call, =forever= never frees it | gir_callbacks |
+| a GIR =GList= / =GSList= / =GPtrArray= result of strings or objects, =Gio.content_types_get_registered()= (0.14) | =tlw_r0 = tlw_list_to_array((gpointer)tlw_cr1, FALSE, (TlwElemKind)0, (TlwTransfer)2);= (=tlw_ptr_array_adopt= for a =GPtrArray=): elements move over (=full=) or are copied (=none=, =container=), an owned list is freed | gir_containers |
+| a =GHashTable= result with string keys, =GLib.Uri.parse_params(..)= | =tlw_hash_to_map(tlw_cr0, (TlwElemKind)0, (TlwTransfer)2)=: copied into a ={str: V}=, an owned table unref'd | gir_containers |
+| a =[T]= for a =GList= argument, =app.launch(files, none)= | =tlw_l0 = tlw_array_to_list(files, FALSE);= passed, =g_list_free((GList *)tlw_l0);= after the call; a =GPtrArray=, =GArray= or string-keyed =GHashTable= argument is the Tallow value itself | gir_containers |
+| a GIR property read, =a.enabled= / =app.application_id= | =g_object_get(a, "enabled", &tlw_p0, NULL);= into a temporary; strings and objects come back owned and =?T= | gir_containers |
+| a GIR property write, =a.enabled = false= | =g_object_set(a, "enabled", (gboolean)(FALSE), NULL);= (E0207 for a read-only or construct-only property) | gir_containers |
 | a function of the root module, rendered with =-H= / =--gir= | prototype with GTK-Doc annotations in the header; a =<function>= with =transfer-ownership= in the =.gir= | gir/lib_shapes |
+| a =@gtype= class, interface or boxed struct of the root module, rendered with =--gir= (0.14) | a =<class>= (=parent=, =glib:type-name=, =glib:get-type=, =glib:type-struct=) with =<implements>=, getter / setter =<method>=s and a =<property>= per =@prop=, a =<glib:signal>= per =@signal=, the module functions taking the class first as =<method>=s, and its =<record ... glib:is-gtype-struct-for>=; an =<interface>= with its dispatchers (now also declared in the =-H= header); a boxed =<record>= with =glib:get-type= | gir/lib_zoo |

@@ -1,0 +1,7 @@
+borrow_temp_arg.tlw:9:15: error[E0603]: `a` is borrowed from the call, and argument 1 is a temporary freed at the end of the statement; bind that argument to a name first
+     9 | 	let a = GLib.environ_getenv(["A=1"], "A");
+       | 	             ^
+borrow_temp_arg.tlw:10:10: error[E0603]: `b` is borrowed from the call, and argument 1 is a temporary freed at the end of the statement; bind that argument to a name first
+    10 | 	let b = first(["x".dup()]);
+       | 	        ^
+tallow: 2 errors

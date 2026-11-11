@@ -144,6 +144,13 @@ struct Compiler {
 	gir_copy: own {str: str},
 	/* a boxed GIR record ("GLib.Bytes") -> its get_type function */
 	gir_gtype: own {str: str},
+	/*
+	 * GIR <callback> types usable as Tallow function values ("GLib.SourceFunc"
+	 * -> spec): fields separated by ";": the namespace, the result
+	 * "ctype|tallow type|own", then one "ctype|tallow type|nullable" per
+	 * parameter, "data" for the user data. docs/reference/gir.org#callbacks
+	 */
+	gir_callbacks: own {str: str},
 }
 
 fn compiler_new() -> own Compiler {
@@ -153,7 +160,7 @@ fn compiler_new() -> own Compiler {
 		cur_mod = 0, cur_fn = -1, scopes = [], loop_depth = 0, cnames = {}, line_directives = true,
 		out_name = "<stdout>", header_text = "", chunks = {}, moved = {}, move_locs = [], loop_brk = [], loop_cont = [],
 		loop_first_sym = [], arg_reads = [], arg_moves = [], tuples = [], scope_floor = 0, tvars = {}, instances = {}, impls = {}, uses_async = false, test_mode = false, overrides = {},
-		uses_lua = false, gir_alias = {}, gir_copy = {}, gir_gtype = {} };
+		uses_lua = false, gir_alias = {}, gir_copy = {}, gir_gtype = {}, gir_callbacks = {} };
 	/* the prebuilt types, in TY_* order */
 	mk_type(c, KError);
 	mk_type(c, KUnit);
@@ -210,7 +217,10 @@ fn is_float(c: Compiler, t: i64) -> bool {
 fn is_pointer(c: Compiler, t: i64) -> bool {
 	return match c.types[t].kind {
 		KStr => true, KArray => true, KMap => true, KStruct => true, KSum => true, KExtern => true,
-		KGError => true, KFn => true, KParam => true, KFuture => true, _ => false,
+		KGError => true, KFn => true, KParam => true, KFuture => true,
+		/* `?(A, B)` (a map lookup) is a borrowed pointer to the stored tuple */
+		KTuple => c.types[t].nullable,
+		_ => false,
 	};
 }
 
@@ -272,7 +282,7 @@ fn is_tuple(c: Compiler, t: i64) -> bool {
 
 /* a tuple holding at least one owned pointer: it needs clearing */
 fn tuple_owns(c: Compiler, t: i64) -> bool {
-	if !is_tuple(c, t) {
+	if !is_tuple(c, t) || c.types[t].nullable {
 		return false;
 	}
 	let x = c.types[t];
@@ -808,8 +818,24 @@ fn gvalue_kind(c: Compiler, t: i64) -> own str {
 	if k == KF64 {
 		return "double".dup();
 	}
+	if k == KF32 {
+		return "float".dup();
+	}
+	if k == KU32 {
+		return "uint".dup();
+	}
+	if k == KEnum {
+		/* stored as its int value (the enum has no GType of its own) */
+		return "enum".dup();
+	}
 	if k == KStruct && item_is_gobject_type(item_of(c, c.types[t].item)) {
 		return "object".dup();
+	}
+	if k == KArray && c.types[c.types[t].elem].kind == KStr && c.types[t].elem_own {
+		return "strv".dup();
+	}
+	if boxed_get_type(c, t).len() > 0 {
+		return "boxed".dup();
 	}
 	return "".dup();
 }

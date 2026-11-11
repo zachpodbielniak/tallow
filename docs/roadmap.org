@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow roadmap versioning
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-08T21:00:00-0500
-#+version: 0.0.1
+#+updated: 2026-11-11T18:00:00-0500
+#+version: 0.14.0
 
 * Milestones
 :PROPERTIES:
@@ -28,6 +28,7 @@ Each milestone's completion sets the minor version below (see [[file:development
 | 0.11.0 | Retire tallow0 | =bootstrap/tallowc.c= regenerated from a verified stage 3 (=make regen-bootstrap=); stage 1 built from it with =gcc=; =stage0/= removed; the subset rule lifted |
 | 0.12.0 | Embedding | =libtallow-1.0= (the compiler as a GObject library, =Tallow-1.0.gir=): check, render, and load programs in process — C compiled by libgccjit (or gcc) to a cached shared object opened with GModule |
 | 0.13.0 | Source layout | the compiler, runtime and libtallow move under =src/=; =std/=, =bootstrap/=, =tests/=, =docs/= and =skills/= stay at the top |
+| 0.14.0 | GObject reach | floating GIR results sunk and owned, borrows of temporary arguments rejected; GIR callbacks take Tallow functions; GLib containers and GIR properties; =--gir= exports =@gtype= classes, interfaces and boxed types; tuples in arrays and maps, =t.0 = v=, =for _=; signals with results emitted from Tallow and more =@prop= types |
 | 1.0.0 | — | only on the maintainer's call |
 
 * Backlog after 0.12

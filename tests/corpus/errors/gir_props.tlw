@@ -1,0 +1,9 @@
+/* GIR properties: construct-only ones cannot be assigned, unknown ones are not fields */
+import Gio from gir;
+
+fn main() {
+	let a = Gio.SimpleAction.new("go", none);
+	a.name = "other";
+	a.enabled = "yes";
+	print("${a.colour}");
+}

@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs language
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-08T21:00:00-0500
-#+version: 0.5.0
+#+updated: 2026-11-11T18:00:00-0500
+#+version: 0.14.0
 
 * Scalars
 :PROPERTIES:
@@ -83,7 +83,9 @@ fn main() {
 - Pointer elements own by default, like struct fields; =(borrow str, i64)= borrows. A returned tuple owns what its elements own.
 - =let (a, b) = e;= destructures (=_= skips an element; owned elements move into the names, skipped ones are freed); =t.0= reads an element (borrowed); =match= takes tuple patterns.
 - An owning tuple local is cleared at scope end, moves like any owning local (=return t=, =move t=), and reassignment frees the old value.
-- Not yet: assigning to an element (=t.0 = v=, E0209; build a new tuple), tuples inside arrays, maps, struct fields or optionals, and nested tuples (E0209); use a struct. Public functions with tuples are left out of =--gir= output (not introspectable), but appear in the =-H= header.
+- =t.0 = v= assigns an element of a =var= tuple (0.14); an owning element frees its old value.
+- Tuples inside arrays and maps (0.14): =[(i64, str)]= is a =GArray= of tuple structs (=xs[i]= is a borrowed view, =push= moves a tuple in, =pop= hands it back), ={str: (i64, str)}= boxes each tuple, and =m[k]= is =?(A, B)= (a borrowed pointer into the map; match it with =some t= / =none=).
+- Not yet: tuples as struct fields, written optional tuple types (=-> ?(A, B)=), and nested tuples (E0209); use a struct. Public functions with tuples are left out of =--gir= output (not introspectable), but appear in the =-H= header.
 
 * Function types and futures
 :PROPERTIES:

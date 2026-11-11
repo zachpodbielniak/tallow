@@ -1,0 +1,13 @@
+Rex good=1 speaker=1
+Rex ate 300 g of meat
+Rex: woof
+typelib <class name="Animal": yes
+typelib <class name="Dog" parent="Animal": yes
+typelib <implements name="Speaker"/>: yes
+typelib <interface name="Speaker": yes
+typelib <property name="good": yes
+typelib <glib:signal name="fed": yes
+typelib <method name="feed": yes
+typelib <record name="Point": yes
+typelib glib:get-type="zoo_point_get_type": yes
+typelib <function name="make_dog": yes

@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs language
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-08T21:00:00-0500
-#+version: 0.4.0
+#+updated: 2026-11-11T18:00:00-0500
+#+version: 0.14.0
 
 * The model
 :PROPERTIES:
@@ -84,4 +84,5 @@ A fresh owned value used where a borrow is enough (=print("${x}")=) is held in a
 :CUSTOM_ID: phases
 :END:
 - *0.1.0 (tallow0):* ownership is part of each slot's type; the checker rejects moving a borrow into an owner, borrowing a temporary past its statement, and returning borrows of locals.
+- *0.14:* a floating GIR result (a constructor's object, a =GVariant=) is ref_sunk and owned; a borrowed call result whose receiver or argument is a temporary, or an element borrowed out of a temporary collection, cannot outlive its statement (E0603).
 - *0.4.0 (tallow):* flow-sensitive checking: use after move (E0604), moving out of a borrow (E0605), =move x= in expressions, =.ref()= for GObjects. GIR transfer annotations (read since 0.3.0): =full= and a returned =container= are =own=, =none= is =borrow=, =floating= is borrowed and sunk by its container.
