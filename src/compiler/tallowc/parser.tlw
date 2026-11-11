@@ -755,6 +755,14 @@ fn parse_impl(p: Parser, m: Module) {
 
 /* ---- lambdas ---- */
 
+/* a loop variable: a name, or `_` for one the body does not use */
+fn loop_var(p: Parser, what: str) -> own str {
+	if p.accept(Underscore) {
+		return "_".dup();
+	}
+	return p.expect_ident(what);
+}
+
 /* register a lambda's hidden function and return its name */
 fn new_lambda(p: Parser, l: Loc, params: own [Param], body: own Block) -> own str {
 	let name = "tlw_lambda${p.lambda_count}";
@@ -1853,10 +1861,10 @@ fn parse_stmt(p: Parser, arm_mode: bool) -> own Stmt {
 		}
 		KwFor => {
 			p.advance();
-			let name = p.expect_ident("a loop variable");
+			let name = loop_var(p, "a loop variable");
 			var name2: ?str = none;
 			if p.accept(Comma) {
-				name2 = some p.expect_ident("a second loop variable");
+				name2 = some loop_var(p, "a second loop variable");
 			}
 			p.expect(KwIn, "in a for loop");
 			let saved = p.no_struct;

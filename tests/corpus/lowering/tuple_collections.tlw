@@ -1,0 +1,18 @@
+/* tuples in arrays and maps, `t.0 = v`, `for _ in` */
+fn main() {
+	var pairs: [(i64, str)] = [];
+	pairs.push((1, "one".dup()));
+	pairs[0] = (5, "five".dup());
+	let last = pairs.pop();
+	var ages: {str: (i64, str)} = {};
+	ages["ann"] = (31, "nurse".dup());
+	var t = (0, "x".dup());
+	t.1 = "y".dup();
+	for _ in 0..2 {
+		t.0 += 1;
+	}
+	match ages["ann"] {
+		some a => print("${a.0} ${a.1} ${last.1} ${t.0} ${t.1}"),
+		none => print("none"),
+	}
+}

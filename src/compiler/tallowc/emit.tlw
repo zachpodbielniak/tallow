@@ -126,7 +126,7 @@ fn ctype(em: Em, t: i64, ownp: bool) -> own str {
 		KEnum => item_of(c, x.item).c_name.dup(),
 		KExtern => "${item_of(c, x.item).c_name} *",
 		KGError => "GError *".dup(),
-		KTuple => "TlwTuple${x.tuple_id}",
+		KTuple => match x.nullable { true => "TlwTuple${x.tuple_id} *", false => "TlwTuple${x.tuple_id}" },
 		KFn => "TlwClosure *".dup(),
 		KParam => "gpointer".dup(),
 		KFuture => "DexFuture *".dup(),
@@ -169,6 +169,9 @@ fn zero_of(em: Em, t: i64) -> own str {
 	let x = c.types[t];
 	if x.kind == KTuple {
 		em.used_tuples[x.tuple_id] = true;
+		if x.nullable {
+			return "NULL".dup();
+		}
 		return "tlw_tuple${x.tuple_id}_zero()";
 	}
 	if is_pointer(c, t) {
@@ -232,6 +235,10 @@ fn decl_line(em: Em, t: i64, ownp: bool, name: str) -> own str {
 
 /* GDestroyNotify for owned elements of a container */
 fn elem_free(em: Em, elem: i64, ownp: bool) -> own str {
+	if ownp && tuple_owns(em.c, elem) {
+		/* a boxed tuple (a map value) clears what it owns, then itself */
+		return "(GDestroyNotify)(GCallback)tlw_tuple${em.c.types[elem].tuple_id}_free";
+	}
 	if !is_pointer(em.c, elem) {
 		return "g_free".dup();
 	}
@@ -1106,7 +1113,7 @@ fn emit_builtin_method(em: Em, e: Expr, recv: Expr, args: [Expr]) -> own CVal {
 			return cv("g_ptr_array_add(${a0}, ${cast}${emit_val(em, v, want_for(x.elem_own))})", false);
 		}
 		let t = stmt_tmp(em, x.elem, false, "e");
-		em.pre().push("${t} = ${emit_val(em, v, WBorrow)};\n");
+		em.pre().push("${t} = ${emit_val(em, v, want_for(x.elem_own && tuple_owns(c, x.elem)))};\n");
 		return cv("g_array_append_vals(${a0}, &${t}, 1)", false);
 	}
 	if b == BArrayPop {
@@ -1115,7 +1122,13 @@ fn emit_builtin_method(em: Em, e: Expr, recv: Expr, args: [Expr]) -> own CVal {
 			return cv("((${ctype(em, x.elem, x.elem_own)})tlw_ptr_array_pop(${a0}))", false);
 		}
 		let t = stmt_tmp(em, x.elem, false, "e");
-		em.pre().push("${t} = g_array_index(${a0}, ${ctype(em, x.elem, false)}, tlw_array_pop_check(${a0}->len));\ng_array_set_size(${a0}, ${a0}->len - 1);\n");
+		let ect = ctype(em, x.elem, false);
+		em.pre().push("${t} = g_array_index(${a0}, ${ect}, tlw_array_pop_check(${a0}->len));\n");
+		if x.elem_own && tuple_owns(c, x.elem) {
+			/* the popped tuple owns its values now: the slot must not clear them */
+			em.pre().push("memset(&g_array_index(${a0}, ${ect}, ${a0}->len - 1), 0, sizeof(${ect}));\n");
+		}
+		em.pre().push("g_array_set_size(${a0}, ${a0}->len - 1);\n");
 		return cv(t, false);
 	}
 	if b == BArrayLast {
@@ -1280,7 +1293,10 @@ fn pat_binds(em: Em, p: Pattern, acc: str, ty: i64, out: [str]) {
 			out.push("${s.c_name} = ${acc}");
 		}
 		PSome { sub } => {
-			if is_pointer(c, ty) {
+			if is_tuple(c, ty) {
+				/* a looked-up tuple is a pointer into the map: bind its value */
+				pat_binds(em, sub, "(*${acc})", strip_null(c, ty), out);
+			} else if is_pointer(c, ty) {
 				pat_binds(em, sub, acc, strip_null(c, ty), out);
 			} else {
 				pat_binds(em, sub, "(${acc}).val", strip_null(c, ty), out);
@@ -1402,7 +1418,7 @@ fn emit_match(em: Em, scrut: Expr, arms: [Arm], target: str, want: Want) {
 	} else if !(scrut.k is ETuple) {
 		scode = emit_once(em, scrut);
 	}
-	let tuple_scrut = scrut.k is ETuple || is_tuple(c, sty);
+	let tuple_scrut = scrut.k is ETuple || (is_tuple(c, sty) && !c.types[sty].nullable);
 	/* `match (a, b)`: each element evaluated once, matched by column */
 	var tcodes: [str] = [];
 	var ttys: [i64] = [];
@@ -1415,7 +1431,7 @@ fn emit_match(em: Em, scrut: Expr, arms: [Arm], target: str, want: Want) {
 		}
 		_ => {
 			/* a tuple value: its elements */
-			if is_tuple(c, sty) {
+			if is_tuple(c, sty) && !c.types[sty].nullable {
 				for i, et in c.types[sty].elems {
 					tcodes.push("(${scode}).f${i}");
 					ttys.push(et);
@@ -1629,6 +1645,10 @@ fn emit_index(em: Em, e: Expr, obj: Expr, index: Expr) -> own CVal {
 	if is_pointer(c, x.elem) {
 		return cv("((${ctype(em, x.elem, false)})g_hash_table_lookup(${a}, ${i}))", false);
 	}
+	if is_tuple(c, x.elem) {
+		/* `?(A, B)`: a pointer to the tuple stored in the map, or NULL */
+		return cv("((${ctype(em, x.elem, false)} *)g_hash_table_lookup(${a}, ${i}))", false);
+	}
 	let p = stmt_tmp_raw(em, "gpointer", "NULL", "p");
 	let some_v = opt_some(em, x.elem, "*(${ctype(em, x.elem, false)} *)${p}");
 	return cv("((${p} = g_hash_table_lookup(${a}, ${i})) != NULL ? ${some_v} : ${opt_none(em, x.elem)})", false);
@@ -1808,6 +1828,9 @@ fn emit_array_lit(em: Em, e: Expr, elems: [Expr]) -> own CVal {
 		} else {
 			create = "g_ptr_array_new()".dup();
 		}
+	} else if x.elem_own && tuple_owns(c, x.elem) {
+		/* owning tuples are cleared when removed or when the array goes */
+		create = "tlw_array_new_clear(sizeof(${ctype(em, x.elem, false)}), (GDestroyNotify)(GCallback)tlw_tuple${c.types[x.elem].tuple_id}_clear)";
 	} else {
 		create = "g_array_new(FALSE, TRUE, sizeof(${ctype(em, x.elem, false)}))";
 	}
@@ -1821,7 +1844,7 @@ fn emit_array_lit(em: Em, e: Expr, elems: [Expr]) -> own CVal {
 			em.pre().push("g_ptr_array_add(${tmp}, ${emit_val(em, el, want_for(x.elem_own))});\n");
 		} else {
 			let v = stmt_tmp(em, x.elem, false, "e");
-			em.pre().push("${v} = ${emit_val(em, el, WBorrow)};\ng_array_append_vals(${tmp}, &${v}, 1);\n");
+			em.pre().push("${v} = ${emit_val(em, el, want_for(x.elem_own && tuple_owns(c, x.elem)))};\ng_array_append_vals(${tmp}, &${v}, 1);\n");
 		}
 	}
 	return cv(tmp, true);
@@ -1832,7 +1855,7 @@ fn map_value_code(em: Em, elem: i64, elem_own: bool, v: Expr) -> own str {
 		return emit_val(em, v, want_for(elem_own));
 	}
 	let bx = stmt_tmp(em, elem, false, "e");
-	em.pre().push("${bx} = ${emit_val(em, v, WBorrow)};\n");
+	em.pre().push("${bx} = ${emit_val(em, v, want_for(elem_own && tuple_owns(em.c, elem)))};\n");
 	return "g_memdup2(&${bx}, sizeof(${bx}))";
 }
 
@@ -3419,6 +3442,18 @@ fn emit_assign(em: Em, target: Expr, value: Expr, compound: bool, op: Op, core: 
 			core.push("${cn} = ${emit_val(em, value, WBorrow)};\n");
 		}
 		EField { obj, name } => {
+			if is_tuple(c, obj.ty) {
+				/* the new value first (it may read the old one), then free the old */
+				let x = c.types[obj.ty];
+				let el = "(${emit_val(em, obj, WBorrow)}).f${target.vidx}";
+				if x.elems_own[target.vidx] && is_pointer(c, target.ty) {
+					let tmp = stmt_tmp_raw(em, ctype(em, target.ty, true), "NULL", "n");
+					core.push("${tmp} = ${emit_val(em, value, WOwn)};\ng_clear_pointer(&${el}, ${free_fn(em, target.ty)});\n${el} = ${tmp};\n");
+				} else {
+					core.push("${el} = ${emit_val(em, value, WBorrow)};\n");
+				}
+				return;
+			}
 			if target.builtin == BProp {
 				let p = item_of(c, target.item);
 				core.push("g_object_set(${emit_val(em, obj, WBorrow)}, \"${p.c_name}\", (${ctype(em, target.ty, false)})(${emit_val(em, value, WBorrow)}), NULL);\n");
@@ -3465,7 +3500,15 @@ fn emit_assign(em: Em, target: Expr, value: Expr, compound: bool, op: Op, core: 
 				if is_pointer(c, x.elem) {
 					core.push("tlw_ptr_array_set(${a}, ${emit_val(em, index, WBorrow)}, ${emit_val(em, value, want_for(x.elem_own))});\n");
 				} else {
-					core.push("g_array_index(${a}, ${ctype(em, x.elem, false)}, tlw_index(${emit_val(em, index, WBorrow)}, ${a}->len)) = ${emit_val(em, value, WBorrow)};\n");
+					if x.elem_own && tuple_owns(c, x.elem) {
+						/* the new tuple first, then clear the old one in its slot */
+						let ect = ctype(em, x.elem, false);
+						let nv = stmt_tmp_raw(em, ect, zero_of(em, x.elem), "n");
+						let slot = stmt_tmp_raw(em, "${ect} *", "NULL", "s");
+						core.push("${nv} = ${emit_val(em, value, WOwn)};\n${slot} = &g_array_index(${a}, ${ect}, tlw_index(${emit_val(em, index, WBorrow)}, ${a}->len));\ntlw_tuple${c.types[x.elem].tuple_id}_clear(${slot});\n*${slot} = ${nv};\n");
+					} else {
+						core.push("g_array_index(${a}, ${ctype(em, x.elem, false)}, tlw_index(${emit_val(em, index, WBorrow)}, ${a}->len)) = ${emit_val(em, value, WBorrow)};\n");
+					}
 				}
 				return;
 			}
@@ -4236,6 +4279,8 @@ fn emit_tuple_types(em: Em, types: Buf) {
 		types.push("static inline ${n}\n${sn}_zero(\nvoid\n){\n${n} t;\n\n${zeros.str()}return t;\n}\n\n");
 		if clears.len() > 0 {
 			types.push("static inline void\n${sn}_clear(\n${n} *t\n){\n${clears.str()}}\n\n");
+			/* a tuple boxed as a map value: clear it, then free the box */
+			types.push("static inline void\n${sn}_free(\n${n} *t\n){\n${sn}_clear(t);\ng_free(t);\n}\n\n");
 		}
 		types.push("static inline ${n}\n${sn}_steal(\n${n} *t\n){\n${n} r;\n\nr = *t;\n*t = ${sn}_zero();\nreturn r;\n}\n\n");
 	}

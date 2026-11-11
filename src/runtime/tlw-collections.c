@@ -323,3 +323,16 @@ tlw_hash_to_map(
 		g_hash_table_unref(h);
 	return m;
 }
+
+/* a GArray of owning values (tuples) that clears each one it drops */
+GArray *
+tlw_array_new_clear(
+	gsize           elem_size,
+	GDestroyNotify  clear
+){
+	GArray *a;
+
+	a = g_array_new(FALSE, TRUE, (guint)elem_size);
+	g_array_set_clear_func(a, clear);
+	return a;
+}

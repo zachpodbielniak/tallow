@@ -1,0 +1,31 @@
+/* tuples inside arrays (GArray with a clear function) and maps (boxed, ?(A, B) lookups): push, pop, set, iterate, replace */
+fn main() {
+	var pairs: [(i64, str)] = [];
+	pairs.push((1, "one".dup()));
+	pairs.push((2, "two".dup()));
+	let lit = [(10, "ten".dup()), (20, "twenty".dup())];
+	for p in lit {
+		print("${p.0} ${p.1}");
+	}
+	pairs[0] = (5, "five".dup());
+	print("${pairs[0].0} ${pairs[0].1} ${pairs.len()}");
+	let last = pairs.pop();
+	print("popped ${last.0} ${last.1}");
+	var ages: {str: (i64, str)} = {};
+	ages["ann"] = (31, "nurse".dup());
+	ages["bob"] = (42, "pilot".dup());
+	ages["ann"] = (32, "doctor".dup());
+	match ages["ann"] {
+		some a => print("ann ${a.0} ${a.1}"),
+		none => print("no ann"),
+	}
+	print("carl? ${ages["carl"] != none} n=${ages.len()}");
+	for k, v in ages {
+		print("${k}: ${v.0}");
+	}
+	let scores = {"x": (1, 2.5)};
+	match scores["x"] {
+		some s => print("${s.0} ${s.1}"),
+		none => {},
+	}
+}

@@ -222,11 +222,13 @@ test_control(
 		"borrows from the `match` scrutinee");
 	expect_ok("match-temp-bound", "struct S { n: i64 }\nfn mk() -> own ?S = some S { n = 1 };\n"
 		"fn main() {\n\tlet r = mk();\n\tlet s = match r {\n\t\tsome x => x,\n\t\tnone => return,\n\t};\n\tprint(\"${s.n}\");\n}\n");
-	/* regression: an inferred array or map of tuples passed check and freed its elements early */
-	expect_error("tuple-array-literal", "fn main() {\n\tlet xs = [(1, 2)];\n\tprint(\"${xs.len()}\");\n}\n", "tuples inside arrays");
-	expect_error("tuple-map-literal", "fn main() {\n\tlet m = {\"a\": (1, 2)};\n\tprint(\"${m.len()}\");\n}\n", "tuples inside arrays");
-	/* regression: assigning a tuple element passed check and emitted (t)->0 */
-	expect_error("tuple-elem-assign", "fn main() {\n\tvar t = (1, 2);\n\tt.0 = 3;\n}\n", "assigning to a tuple element");
+	/* tuples inside arrays and maps, and element assignment, are accepted
+	 * since 0.14 (leaks/tuple_collections runs them under LeakSanitizer) */
+	expect_ok("tuple-array-literal", "fn main() {\n\tlet xs = [(1, 2)];\n\tprint(\"${xs.len()}\");\n}\n");
+	expect_ok("tuple-map-literal", "fn main() {\n\tlet m = {\"a\": (1, 2)};\n\tprint(\"${m.len()}\");\n}\n");
+	expect_ok("tuple-elem-assign", "fn main() {\n\tvar t = (1, 2);\n\tt.0 = 3;\n\tprint(\"${t.0}\");\n}\n");
+	/* an optional tuple written as a type is still reserved */
+	expect_error("tuple-optional-type", "fn f() -> ?(i64, i64) {\n\treturn none;\n}\nfn main() { }\n", "an optional tuple");
 	/* regressions: an invalid escape is reported at the backslash, with the
 	 * escape spelled out; type parameters on a `type` give one error */
 	expect_error("escape-caret", "fn main() { let s = \"ab\\q\"; }", "main.tlw:1:24: error[E0104]: invalid escape sequence `\\q`");

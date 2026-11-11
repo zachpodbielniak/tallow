@@ -300,6 +300,22 @@ tlw_hash_to_map(
 	TlwTransfer     transfer
 );
 
+/**
+ * tlw_array_new_clear: (skip)
+ * @elem_size: the size of one element
+ * @clear: called with a pointer to each element that is removed
+ *
+ * A zero-filled GArray of values that own memory (Tallow tuples with
+ * owned strings or objects), cleared on removal and when freed.
+ *
+ * Returns: (transfer full): a new array
+ */
+GArray *
+tlw_array_new_clear(
+	gsize           elem_size,
+	GDestroyNotify  clear
+);
+
 G_END_DECLS
 
 #endif /* TLW_COLLECTIONS_H */

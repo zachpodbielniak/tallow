@@ -1,0 +1,21 @@
+/* `t.0 = v` on a var tuple (an owning element frees its old value) and `for _ in` loops */
+fn main() {
+	var t = (1, "one".dup());
+	t.0 = 2;
+	t.1 = "two after ${t.1}";
+	print("${t.0} ${t.1}");
+	var n = 0;
+	for _ in 0..3 {
+		for _ in 0..2 {
+			n += 1;
+		}
+	}
+	let words = ["a", "b"];
+	for _, w in words {
+		print(w);
+	}
+	for i, _ in words {
+		print("index ${i}");
+	}
+	print("${n}");
+}

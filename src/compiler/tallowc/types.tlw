@@ -217,7 +217,10 @@ fn is_float(c: Compiler, t: i64) -> bool {
 fn is_pointer(c: Compiler, t: i64) -> bool {
 	return match c.types[t].kind {
 		KStr => true, KArray => true, KMap => true, KStruct => true, KSum => true, KExtern => true,
-		KGError => true, KFn => true, KParam => true, KFuture => true, _ => false,
+		KGError => true, KFn => true, KParam => true, KFuture => true,
+		/* `?(A, B)` (a map lookup) is a borrowed pointer to the stored tuple */
+		KTuple => c.types[t].nullable,
+		_ => false,
 	};
 }
 
@@ -279,7 +282,7 @@ fn is_tuple(c: Compiler, t: i64) -> bool {
 
 /* a tuple holding at least one owned pointer: it needs clearing */
 fn tuple_owns(c: Compiler, t: i64) -> bool {
-	if !is_tuple(c, t) {
+	if !is_tuple(c, t) || c.types[t].nullable {
 		return false;
 	}
 	let x = c.types[t];

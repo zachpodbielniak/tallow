@@ -114,6 +114,10 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 | =let (s, d) = f();= | =tlw_d0 = f(); s = g_steal_pointer(&tlw_d0.f0); d = tlw_d0.f1;= (the temporary clears what is left) | tuples |
 | =t.0= | =(t).f0= | tuples |
 | =return t;= (owning tuple local) | =return tlw_tuple0_steal(&t);= | leaks/tuples |
+| =t.0 = v= on a =var= tuple (0.14) | =(t).f0 = v;=; an owning element: =tlw_n0 = v; g_clear_pointer(&(t).f1, g_free); (t).f1 = tlw_n0;= | tuple_collections |
+| =[(i64, str)]= (0.14) | a =GArray= of =TlwTuple0= values; owning tuples get =tlw_array_new_clear(sizeof(TlwTuple0), (GDestroyNotify)(GCallback)tlw_tuple0_clear)=; =xs[i]= is a borrowed view, =push= moves the tuple in, =pop= copies it out and zeroes the slot before shrinking, =xs[i] = v= clears the old one | tuple_collections |
+| ={str: (i64, str)}= (0.14) | the tuple boxed with =g_memdup2=, freed by =tlw_tuple0_free= (clear + =g_free=); =m[k]= is =?(A, B)=, a =TlwTuple0 *= into the map (=NULL= for none); =some a= binds =(*p)= | tuple_collections |
+| =for _ in xs=, =for _, x in xs= (0.14) | a loop variable the body does not name | tuple_collections |
 | =fn(A) -> R= (tallow 0.5) | =TlwClosure *= (=g_autoptr(TlwClosure)= when owned) | closures |
 | =\[tag, var n = 0](x) { .. }= | =static R tlw_lambda0_(gpointer tlw_env_p, A x)= + =TlwLambda0Env { tag; n; }= + =tlw_lambda0__env_free=; the value is =tlw_closure_new((GCallback)tlw_lambda0_, env, tlw_lambda0__env_free)= after filling =env= | closures |
 | =\x -> e= without captures | =tlw_closure_new((GCallback)tlw_lambda1_, NULL, NULL)= | closures |

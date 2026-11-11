@@ -1,0 +1,7 @@
+/* tuple elements are assigned through a `var` local only, with the element's type */
+fn main() {
+	let t = (1, "a".dup());
+	t.0 = 2;
+	var u = (1, "a".dup());
+	u.1 = 3;
+}

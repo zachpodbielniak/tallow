@@ -321,9 +321,6 @@ fn resolve_type(c: Compiler, te: TypeExpr) -> i64 {
 		c.types[t].nullable = true;
 		note_opt_enum(c, t);
 	}
-	if (te.kind == TEArray || te.kind == TEMap) && is_tuple(c, c.types[t].elem) {
-		c.d.error(te.loc, "E0209", "tuples inside arrays and maps are not implemented in this tallow yet; use a struct");
-	}
 	return t;
 }
 
@@ -3479,7 +3476,7 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 					coerce(c, index, c.types[t].key, false, "the key");
 					let elem = c.types[t].elem;
 					e.ty = with_null(c, elem);
-					if is_pointer(c, elem) {
+					if is_pointer(c, elem) || is_tuple(c, elem) {
 						e.mode = MBorrowed;
 					} else {
 						e.mode = MValue;
@@ -3564,12 +3561,6 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 			for el in elems {
 				coerce(c, el, c.types[at].elem, c.types[at].elem_own, "an array element");
 			}
-			/* an inferred element type skips resolve_type's tuple check (an
-			 * annotated one was already reported there) */
-			let inferred = !(expect >= 0 && c.types[expect].kind == KArray);
-			if inferred && is_tuple(c, c.types[at].elem) {
-				c.d.error(e.loc, "E0209", "tuples inside arrays and maps are not implemented in this tallow yet; use a struct");
-			}
 			set(c, e, at, MOwned);
 		}
 		EMap { keys, vals } => {
@@ -3588,9 +3579,6 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 				c.d.error(e.loc, "E0406", "cannot tell the type of `{}`; annotate it");
 				c.types[mt].key = TY_ERROR;
 				c.types[mt].elem = TY_ERROR;
-			}
-			if !(expect >= 0 && c.types[expect].kind == KMap) && is_tuple(c, c.types[mt].elem) {
-				c.d.error(e.loc, "E0209", "tuples inside arrays and maps are not implemented in this tallow yet; use a struct");
 			}
 			let kk = c.types[c.types[mt].key].kind;
 			if kk != KStr && kk != KI64 && kk != KError {
@@ -4390,7 +4378,7 @@ fn check_match(c: Compiler, e: Expr, scrut: Expr, arms: [Arm], expect: i64, want
 	}
 	/* an ok/err match on a call with a tuple result matches the result, not
 	 * the tuple's columns */
-	let tuple = !result && (scrut.k is ETuple || is_tuple(c, scrut.ty));
+	let tuple = !result && (scrut.k is ETuple || (is_tuple(c, scrut.ty) && !c.types[scrut.ty].nullable));
 	let ttys = scrut_tys(c, scrut);
 	let sty = scrut.ty;
 	var rty = -1;
@@ -4717,10 +4705,19 @@ fn check_assign_k(c: Compiler, s: Stmt, target: Expr, value: Expr, compound: boo
 			if obj.ty >= 0 && c.types[obj.ty].kind == KGError {
 				c.d.error(target.loc, "E0207", "GError fields are read-only");
 			}
-			/* t.0 = v would need the element's old value freed in place */
+			/* t.0 = v: the tuple must be a `var` local */
 			if obj.ty >= 0 && is_tuple(c, obj.ty) {
-				c.d.error(target.loc, "E0209", "assigning to a tuple element is not implemented in this tallow yet; build a new tuple");
-				return;
+				match obj.k {
+					EIdent { name } => {
+						if obj.sym >= 0 && !c.syms[obj.sym].mutable {
+							c.d.error(target.loc, "E0407", "`${name}` is immutable; declare it with `var`");
+						}
+					}
+					_ => {
+						c.d.error(target.loc, "E0207", "assign to an element of a tuple held in a `var` local");
+						return;
+					}
+				}
 			}
 		}
 		EIndex { .. } => check_expr(c, target, -1, true),
@@ -4755,6 +4752,16 @@ fn check_assign_k(c: Compiler, s: Stmt, target: Expr, value: Expr, compound: boo
 			return;
 		}
 		EField { obj, name } => {
+			if is_tuple(c, obj.ty) && !is_error(c, target.ty) {
+				/* an owning element takes over the value */
+				let x = c.types[obj.ty];
+				let eown = target.vidx < x.elems_own.len() && x.elems_own[target.vidx];
+				coerce(c, value, tt, eown, "the tuple element");
+				if !eown && is_pointer(c, tt) && value.mode == MOwned {
+					c.d.error(value.loc, "E0603", "a borrowing tuple element cannot hold a temporary; it would be freed at the end of the statement");
+				}
+				return;
+			}
 			if target.builtin == BProp {
 				/* g_object_set copies the value */
 				if !item_of(c, target.item).gir_prop.contains("w") {

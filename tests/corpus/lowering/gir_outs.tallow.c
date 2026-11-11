@@ -131,6 +131,14 @@ tlw_tuple21_clear(
 	}
 }
 
+static inline void
+tlw_tuple21_free(
+	TlwTuple21 *t
+){
+	tlw_tuple21_clear(t);
+	g_free(t);
+}
+
 static inline TlwTuple21
 tlw_tuple21_steal(
 	TlwTuple21 *t
