@@ -42,54 +42,48 @@ tlw_cleanup_GDateTime(
 
 /* ---- types ---- */
 
-/* tuple ([str], u64) */
+/* tuple (int, int, int) */
 typedef struct
 {
-	GPtrArray *f0;
-	guint64 f1;
-} TlwTuple7;
+	gint f0;
+	gint f1;
+	gint f2;
+} TlwTuple2;
 
-static inline TlwTuple7
-tlw_tuple7_make(
-	GPtrArray *a0,
-	guint64 a1
+static inline TlwTuple2
+tlw_tuple2_make(
+	gint a0,
+	gint a1,
+	gint a2
 ){
-	TlwTuple7 t;
+	TlwTuple2 t;
 
 	t.f0 = a0;
 	t.f1 = a1;
+	t.f2 = a2;
 	return t;
 }
 
-static inline TlwTuple7
-tlw_tuple7_zero(
+static inline TlwTuple2
+tlw_tuple2_zero(
 	void
 ){
-	TlwTuple7 t;
+	TlwTuple2 t;
 
-	t.f0 = NULL;
+	t.f0 = 0;
 	t.f1 = 0;
+	t.f2 = 0;
 	return t;
 }
 
-static inline void
-tlw_tuple7_clear(
-	TlwTuple7 *t
+static inline TlwTuple2
+tlw_tuple2_steal(
+	TlwTuple2 *t
 ){
-	if (t->f0 != NULL) {
-		g_ptr_array_unref(t->f0);
-		t->f0 = NULL;
-	}
-}
-
-static inline TlwTuple7
-tlw_tuple7_steal(
-	TlwTuple7 *t
-){
-	TlwTuple7 r;
+	TlwTuple2 r;
 
 	r = *t;
-	*t = tlw_tuple7_zero();
+	*t = tlw_tuple2_zero();
 	return r;
 }
 
@@ -98,25 +92,25 @@ typedef struct
 {
 	GArray *f0;
 	gchar *f1;
-} TlwTuple44;
+} TlwTuple21;
 
-static inline TlwTuple44
-tlw_tuple44_make(
+static inline TlwTuple21
+tlw_tuple21_make(
 	GArray *a0,
 	gchar *a1
 ){
-	TlwTuple44 t;
+	TlwTuple21 t;
 
 	t.f0 = a0;
 	t.f1 = a1;
 	return t;
 }
 
-static inline TlwTuple44
-tlw_tuple44_zero(
+static inline TlwTuple21
+tlw_tuple21_zero(
 	void
 ){
-	TlwTuple44 t;
+	TlwTuple21 t;
 
 	t.f0 = NULL;
 	t.f1 = NULL;
@@ -124,8 +118,8 @@ tlw_tuple44_zero(
 }
 
 static inline void
-tlw_tuple44_clear(
-	TlwTuple44 *t
+tlw_tuple21_clear(
+	TlwTuple21 *t
 ){
 	if (t->f0 != NULL) {
 		g_array_unref(t->f0);
@@ -137,14 +131,14 @@ tlw_tuple44_clear(
 	}
 }
 
-static inline TlwTuple44
-tlw_tuple44_steal(
-	TlwTuple44 *t
+static inline TlwTuple21
+tlw_tuple21_steal(
+	TlwTuple21 *t
 ){
-	TlwTuple44 r;
+	TlwTuple21 r;
 
 	r = *t;
-	*t = tlw_tuple44_zero();
+	*t = tlw_tuple21_zero();
 	return r;
 }
 
@@ -180,11 +174,13 @@ tlw_user_main(
 		const gchar *home = NULL;
 		GKeyFile *kf __attribute__((cleanup(tlw_cleanup_GKeyFile))) = NULL;
 		g_autoptr(GPtrArray) groups = NULL;
-		guint64 n = 0;
 		gboolean flag = 0;
 		GFile *f __attribute__((cleanup(tlw_cleanup_GFile))) = NULL;
 		GDateTime *t0 __attribute__((cleanup(tlw_cleanup_GDateTime))) = NULL;
 		gint64 span = 0;
+		gint y = 0;
+		gint m = 0;
+		gint d = 0;
 		{
 			g_autoptr(GArray) tlw_a0 = NULL;
 			guint8 tlw_e1 = 0;
@@ -244,41 +240,37 @@ tlw_user_main(
 			(void)(tlw_r15);
 		}
 		{
-			TlwTuple7 tlw_d16 __attribute__((cleanup(tlw_tuple7_clear))) = tlw_tuple7_zero();
-			gsize tlw_o17 = 0;
-			gchar**tlw_cr18 = NULL;
-			TlwTuple7 tlw_r19 __attribute__((cleanup(tlw_tuple7_clear))) = tlw_tuple7_zero();
-			tlw_cr18 = g_key_file_get_groups(kf, &tlw_o17);
-			tlw_r19 = tlw_tuple7_make(tlw_strv_to_array((gchar **)tlw_cr18, -1, TRUE), ((guint64)tlw_o17));
-			tlw_d16 = tlw_tuple7_steal(&tlw_r19);
-			groups = g_steal_pointer(&tlw_d16.f0);
-			n = tlw_d16.f1;
+			gchar**tlw_cr16 = NULL;
+			g_autoptr(GPtrArray) tlw_r17 = NULL;
+			tlw_cr16 = g_key_file_get_groups(kf, NULL);
+			tlw_r17 = tlw_strv_to_array((gchar **)tlw_cr16, -1, TRUE);
+			groups = g_steal_pointer(&tlw_r17);
 		}
 		{
-			gboolean tlw_r20 = 0;
-			tlw_r20 = g_key_file_get_boolean(kf, "g", "k", &tlw_err);
-			(void)tlw_r20;
+			gboolean tlw_r18 = 0;
+			tlw_r18 = g_key_file_get_boolean(kf, "g", "k", &tlw_err);
+			(void)tlw_r18;
 			if (tlw_err != NULL) {
 				g_propagate_error(error, tlw_err);
 				return FALSE;
 			}
-			flag = tlw_r20;
+			flag = tlw_r18;
 		}
 		f = g_file_new_for_path("/nonexistent/tallow-lowering");
 		{
+			char*tlw_o19 = NULL;
+			gsize tlw_o20 = 0;
 			char*tlw_o21 = NULL;
-			gsize tlw_o22 = 0;
-			char*tlw_o23 = NULL;
-			TlwTuple44 tlw_r24 __attribute__((cleanup(tlw_tuple44_clear))) = tlw_tuple44_zero();
-			g_file_load_contents(f, NULL, &tlw_o21, &tlw_o22, &tlw_o23, &tlw_err);
+			TlwTuple21 tlw_r22 __attribute__((cleanup(tlw_tuple21_clear))) = tlw_tuple21_zero();
+			g_file_load_contents(f, NULL, &tlw_o19, &tlw_o20, &tlw_o21, &tlw_err);
 			if (tlw_err == NULL) {
-				tlw_r24 = tlw_tuple44_make(tlw_carray_to_garray((gpointer)tlw_o21, (gsize)(gssize)tlw_o22, sizeof(guint8), TRUE), ((gchar *)tlw_o23));
+				tlw_r22 = tlw_tuple21_make(tlw_carray_to_garray((gpointer)tlw_o19, (gsize)(gssize)tlw_o20, sizeof(guint8), TRUE), ((gchar *)tlw_o21));
 			}
 			if ((tlw_err == NULL)) {
 				g_autoptr(GArray) contents = NULL;
-				g_autofree gchar *tlw_t25 = NULL;
-				contents = g_steal_pointer(&(tlw_r24).f0);
-				tlw_print((tlw_t25 = g_strdup_printf("read %" G_GINT64_FORMAT, (gint64)(((gint64)(contents)->len)))));
+				g_autofree gchar *tlw_t23 = NULL;
+				contents = g_steal_pointer(&(tlw_r22).f0);
+				tlw_print((tlw_t23 = g_strdup_printf("read %" G_GINT64_FORMAT, (gint64)(((gint64)(contents)->len)))));
 			}
 			else {
 				g_clear_error(&tlw_err);
@@ -286,30 +278,43 @@ tlw_user_main(
 			}
 		}
 		{
+			GDateTime *tlw_c24 __attribute__((cleanup(tlw_cleanup_GDateTime))) = NULL;
+			GDateTime *tlw_c25 __attribute__((cleanup(tlw_cleanup_GDateTime))) = NULL;
 			GDateTime *tlw_c26 __attribute__((cleanup(tlw_cleanup_GDateTime))) = NULL;
 			GDateTime *tlw_c27 __attribute__((cleanup(tlw_cleanup_GDateTime))) = NULL;
-			GDateTime *tlw_c28 __attribute__((cleanup(tlw_cleanup_GDateTime))) = NULL;
-			GDateTime *tlw_c29 __attribute__((cleanup(tlw_cleanup_GDateTime))) = NULL;
-			tlw_c26 = g_date_time_new_utc(2026, 1, 1, 0, 0, 0.0);
-			if (tlw_c26 != NULL) {
-				tlw_c29 = g_steal_pointer(&tlw_c26);
+			tlw_c24 = g_date_time_new_utc(2026, 1, 1, 0, 0, 0.0);
+			if (tlw_c24 != NULL) {
+				tlw_c27 = g_steal_pointer(&tlw_c24);
 			} else {
-				tlw_c27 = g_date_time_new_now_utc();
-				if (tlw_c27 != NULL) {
-					tlw_c28 = g_steal_pointer(&tlw_c27);
+				tlw_c25 = g_date_time_new_now_utc();
+				if (tlw_c25 != NULL) {
+					tlw_c26 = g_steal_pointer(&tlw_c25);
 				} else {
 					g_set_error_literal(error, TLW_ERROR, TLW_ERROR_FAILED, "no time");
 					return FALSE;
 				}
-				tlw_c29 = g_steal_pointer(&tlw_c28);
+				tlw_c27 = g_steal_pointer(&tlw_c26);
 			}
-			t0 = g_steal_pointer(&tlw_c29);
+			t0 = g_steal_pointer(&tlw_c27);
 		}
 		span = g_date_time_difference(t0, t0);
 		{
-			g_autofree gchar *tlw_t30 = NULL;
-			g_autofree gchar *tlw_t31 = NULL;
-			tlw_print((tlw_t31 = g_strdup_printf("%" G_GINT64_FORMAT " %s %s %" G_GUINT64_FORMAT " %s %" G_GINT64_FORMAT, (gint64)(((gint64)(data)->len)), home, (tlw_t30 = tlw_str_join(groups, ",")), (guint64)(n), tlw_bool_str(flag), (gint64)(span))));
+			TlwTuple2 tlw_d28 = tlw_tuple2_zero();
+			gint tlw_o29 = 0;
+			gint tlw_o30 = 0;
+			gint tlw_o31 = 0;
+			TlwTuple2 tlw_r32 = tlw_tuple2_zero();
+			g_date_time_get_ymd(t0, &tlw_o29, &tlw_o30, &tlw_o31);
+			tlw_r32 = tlw_tuple2_make(((gint)tlw_o29), ((gint)tlw_o30), ((gint)tlw_o31));
+			tlw_d28 = tlw_tuple2_steal(&tlw_r32);
+			y = tlw_d28.f0;
+			m = tlw_d28.f1;
+			d = tlw_d28.f2;
+		}
+		{
+			g_autofree gchar *tlw_t33 = NULL;
+			g_autofree gchar *tlw_t34 = NULL;
+			tlw_print((tlw_t34 = g_strdup_printf("%" G_GINT64_FORMAT " %s %s %s %" G_GINT64_FORMAT " %d-%d-%d", (gint64)(((gint64)(data)->len)), home, (tlw_t33 = tlw_str_join(groups, ",")), tlw_bool_str(flag), (gint64)(span), (gint)(y), (gint)(m), (gint)(d))));
 		}
 		*out_result = 0;
 		return TRUE;

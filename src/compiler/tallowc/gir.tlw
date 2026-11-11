@@ -15,11 +15,12 @@
  *   enumeration / bitfield       -> enum sum whose variants carry their C
  *                                   identifiers
  *
- * Transfer annotations become ownership (`full` = own, `none` = borrow;
- * floating results are borrowed and sunk by their container), `nullable`
- * becomes ?T, `throws` becomes ! GError. Functions whose signature cannot
- * be expressed yet (out parameters, callbacks, varargs, untyped pointers,
- * arrays) are left out; docs/reference/gir.org lists the rules.
+ * Transfer annotations become ownership (`full` = own, `none` = borrow; a
+ * constructor's `none` object and a `none` GVariant are floating, so they
+ * are ref_sunk and owned), `nullable` becomes ?T, `throws` becomes
+ * ! GError. Functions whose signature cannot be expressed yet (varargs,
+ * untyped pointers, ...) are left out; docs/reference/gir.org lists the
+ * rules.
  */
 module tallowc.gir prefix "tc_gir";
 
@@ -308,10 +309,45 @@ fn conv_callable_as(c: Compiler, g: GirConv, f: XNode, name: str, self_type: str
 					}
 					none => {}
 				}
+				i += 1;
+			}
+		}
+		none => {}
+	}
+	/*
+	 * a function with a real C result drops its optional out values that
+	 * are not array lengths (passed as NULL): `v.get_string()` is a str,
+	 * not (str, u64). A void function (or a throwing gboolean, which only
+	 * says "succeeded") keeps them all: they are its results.
+	 */
+	var cret_real = false;
+	match first_kid(f, "return-value") {
+		some rv => {
+			let rtn = match first_kid(rv, "type") {
+				some t => xattr(t, "name"),
+				none => "array",
+			};
+			cret_real = rtn != "none" && !(throws && rtn == "gboolean");
+		}
+		none => {}
+	}
+	var dropped: {i64: bool} = {};
+	match first_kid(f, "parameters") {
+		some ps => {
+			var i = 0;
+			for p in ps.kids {
+				if p.name != "parameter" {
+					continue;
+				}
 				if xattr(p, "direction") == "out" {
-					slot_of[i] = nslots;
-					nslots += 1;
-					has_outs = true;
+					let optional = xattr(p, "optional") == "1" || xattr(p, "allow-none") == "1";
+					if cret_real && optional && !len_of.has(i) {
+						dropped[i] = true;
+					} else {
+						slot_of[i] = nslots;
+						nslots += 1;
+						has_outs = true;
+					}
 				}
 				i += 1;
 			}
@@ -321,6 +357,7 @@ fn conv_callable_as(c: Compiler, g: GirConv, f: XNode, name: str, self_type: str
 	/* the C result */
 	var ret: ?TypeExpr = none;
 	var gir_ret = "".dup();
+	var sink = "".dup();
 	match first_kid(f, "return-value") {
 		some rv => {
 			match first_kid(rv, "array") {
@@ -360,6 +397,13 @@ fn conv_callable_as(c: Compiler, g: GirConv, f: XNode, name: str, self_type: str
 								if throws && has_outs && r.name == "bool" {
 									gir_ret = "drop".dup();
 								} else {
+									/* floating results become owned references */
+									if r.q == QBorrow {
+										sink = sink_fn(g, f, r.name);
+										if sink.len() > 0 {
+											r.q = QOwn;
+										}
+									}
 									ret = some r;
 								}
 							}
@@ -423,6 +467,11 @@ fn conv_callable_as(c: Compiler, g: GirConv, f: XNode, name: str, self_type: str
 					if !optional {
 						return;
 					}
+					layout.push("null".dup());
+					plain = false;
+					continue;
+				}
+				if dir == "out" && dropped.has(pi) {
 					layout.push("null".dup());
 					plain = false;
 					continue;
@@ -584,6 +633,7 @@ fn conv_callable_as(c: Compiler, g: GirConv, f: XNode, name: str, self_type: str
 	var it = mk_item(IExternFn { params = params, ret = ret, fallible = throws, cname = cname.dup() },
 		loc_new(g.src, 1, 1, 0), name);
 	it.gir_ctor = ctor_type.len() > 0;
+	it.gir_sink = sink;
 	if !plain {
 		it.gir_args = layout;
 		it.gir_outs = outs;
@@ -599,6 +649,34 @@ fn is_scalar_name(n: str) -> bool {
 		"u32" => true, "i64" => true, "u64" => true, "f32" => true, "f64" => true,
 		_ => false,
 	};
+}
+
+/*
+ * the ref_sink function for a borrowed result that may be floating: a
+ * GObject from a constructor (GInitiallyUnowned widgets) or any GVariant.
+ * ref_sink of a value that is not floating just adds a reference, so
+ * owning the result is balanced either way.
+ */
+fn sink_fn(g: GirConv, f: XNode, tname: str) -> own str {
+	if tname == "GLib.Variant" || (g.ns == "GLib" && tname == "Variant") {
+		return "g_variant_ref_sink".dup();
+	}
+	if f.name != "constructor" || tname.contains(".") {
+		return "".dup();
+	}
+	for it in g.items {
+		if it.name == tname {
+			match it.k {
+				IExternType { free_fn, .. } => {
+					if (free_fn ?? "") == "g_object_unref" {
+						return "g_object_ref_sink".dup();
+					}
+				}
+				_ => {}
+			}
+		}
+	}
+	return "".dup();
 }
 
 /* "Ns.Type" for a type named in this namespace or another */

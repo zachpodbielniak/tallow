@@ -612,7 +612,11 @@ fn emit_gir_call(em: Em, call: Expr, fallible: bool) -> own CVal {
 	/* the values, converted */
 	var vi = 0;
 	if has_cret {
-		vals.push(gir_value(em, f.gir_ret, cret_tmp, otmp, elem_type_at(c, f.ret_ty, vi, total)));
+		var cv0 = gir_value(em, f.gir_ret, cret_tmp, otmp, elem_type_at(c, f.ret_ty, vi, total));
+		if f.gir_sink.len() > 0 {
+			cv0 = sink_wrap(em, f, cret_tmp);
+		}
+		vals.push(cv0);
 		vi += 1;
 	}
 	for k, spec in f.gir_outs {
@@ -641,6 +645,18 @@ fn emit_gir_call(em: Em, call: Expr, fallible: bool) -> own CVal {
 		em.pre().push("${guard_open}${t} = tlw_tuple${rx.tuple_id}_make(${vals.join(", ")});\n${guard_close}");
 	}
 	return cv(t, f.ret_own);
+}
+
+/* take a floating (or borrowed) GIR result as an owned reference */
+fn sink_wrap(em: Em, f: Item, code: str) -> own str {
+	if f.gir_sink.len() == 0 {
+		return code.dup();
+	}
+	var t = f.ret_ty;
+	if em.c.types[t].kind == KTuple {
+		t = em.c.types[t].elems[0];
+	}
+	return "((${ctype(em, t, true)})${f.gir_sink}(${code}))";
 }
 
 /* the type of value `i` of a result with `total` values (a tuple when more than one) */
@@ -762,7 +778,7 @@ fn emit_fallible_call(em: Em, call: Expr) -> own CVal {
 		if f.gir_ctor {
 			cast = "(${ctype(em, f.ret_ty, f.ret_own)})";
 		}
-		em.pre().push("${t} = ${cast}${f.c_name}(${args}${sep}&tlw_err);\n");
+		em.pre().push("${t} = ${sink_wrap(em, f, "${cast}${f.c_name}(${args}${sep}&tlw_err)")};\n");
 		return cv(t, f.ret_own);
 	}
 	let t = fallible_scalar_tmp(em, f);
@@ -1783,9 +1799,9 @@ fn emit_raw(em: Em, e: Expr) -> own CVal {
 				return cv("${gio_async_adapter(em, f)}(${a})", false);
 			}
 			if f.gir_ctor {
-				return cv("((${ctype(em, f.ret_ty, f.ret_own)})${f.c_name}(${a}))", false);
+				return cv(sink_wrap(em, f, "((${ctype(em, f.ret_ty, f.ret_own)})${f.c_name}(${a}))"), false);
 			}
-			return cv("${f.c_name}(${a})", false);
+			return cv(sink_wrap(em, f, "${f.c_name}(${a})"), false);
 		}
 		EIndex { obj, index } => return emit_index(em, e, obj, index),
 		ESlice { obj, lo, hi } => {

@@ -1,6 +1,6 @@
 bytes 3: 104 105 33
 2
-groups one,two (2)
+groups one,two
 flag true
 no key: 3
 loaded 11 bytes, etag true
@@ -8,3 +8,4 @@ again 11
 gone
 parsed true
 span 90000000
+ymd 2026-1-1

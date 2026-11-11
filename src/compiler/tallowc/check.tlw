@@ -4804,8 +4804,42 @@ fn check_match_temp(c: Compiler, v: Expr, what: str) {
 				c.d.error(v.loc, "E0603", "${what} borrows from the `match` scrutinee, a temporary freed at the end of the statement; bind it to a name first (`let r = ...; match r { ... }`)");
 			}
 		}
+		ECall { callee, args } => {
+			/* a borrowed result may point into any argument (a GIR `transfer
+			 * none` result usually points into its receiver): an argument
+			 * that is a temporary is freed at the end of the statement */
+			if v.mode != MBorrowed || !is_pointer(c, v.ty) || v.builtin != BNone {
+				return;
+			}
+			var temp = -1;
+			match callee.k {
+				EField { obj, .. } => {
+					if is_owned_temp(c, obj) {
+						temp = 0;
+					}
+				}
+				_ => {}
+			}
+			for i, a in args {
+				if temp < 0 && is_owned_temp(c, a) {
+					temp = i + 1;
+				}
+			}
+			if temp >= 0 {
+				var which = "its receiver".dup();
+				if temp > 0 {
+					which = "argument ${temp}";
+				}
+				c.d.error(v.loc, "E0603", "${what} is borrowed from the call, and ${which} is a temporary freed at the end of the statement; bind that argument to a name first");
+			}
+		}
 		_ => {}
 	}
+}
+
+/* an owned value that nothing holds after the statement (not a moved local) */
+fn is_owned_temp(c: Compiler, a: Expr) -> bool {
+	return a.ty >= 0 && !is_error(c, a.ty) && a.mode == MOwned && is_pointer(c, a.ty) && !(a.k is EMove);
 }
 
 fn check_for(c: Compiler, s: Stmt, name: str, name2: ?str, iter: Expr, hi: ?Expr, range: bool, body: Block) {

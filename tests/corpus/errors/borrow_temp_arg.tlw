@@ -1,0 +1,14 @@
+/* a borrowed result kept past the statement must not point into a temporary argument */
+import GLib from gir;
+
+fn first(xs: [str]) -> str {
+	return xs[0];
+}
+
+fn main() {
+	let a = GLib.environ_getenv(["A=1"], "A");
+	let b = first(["x".dup()]);
+	let env = ["A=1"];
+	let ok = GLib.environ_getenv(env, "A");
+	print("${GLib.environ_getenv(["B=2"], "B") ?? ""} ${ok ?? ""}");
+}

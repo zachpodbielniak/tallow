@@ -16,13 +16,13 @@ fn main() -> int ! GError {
 	/* a NULL-terminated string vector in */
 	print(GLib.environ_getenv(["A=1", "B=2", "C=3"], "B") ?? "none");
 
-	/* a transfer-full string vector out, beside an unlinked length out:
-	 * several values make a tuple */
+	/* a transfer-full string vector result; its optional length out is
+	 * dropped because the function has a real result */
 	let kf = GLib.KeyFile.new();
 	let text = "[one]\nflag=true\nk=v\n[two]\nx=1\n";
 	kf.load_from_data(text, text.len() as u64, .none)?;
-	let (groups, n) = kf.get_groups();
-	print("groups ${groups.join(",")} (${n})");
+	let groups = kf.get_groups();
+	print("groups ${groups.join(",")}");
 
 	/* a throwing gboolean keeps its value; failure is the GError */
 	print("flag ${kf.get_boolean("one", "flag")?}");
@@ -61,6 +61,9 @@ fn main() -> int ! GError {
 		(some t0, some t1) => {
 			let span: i64 = t1.difference(t0);
 			print("span ${span}");
+			/* a void function's out values are its result: a tuple */
+			let (y, m, d) = t1.get_ymd();
+			print("ymd ${y}-${m}-${d}");
 		}
 		_ => print("bad date"),
 	}
