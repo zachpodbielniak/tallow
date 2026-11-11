@@ -131,3 +131,70 @@ tlw_map_i64_keys_sorted(
 	g_array_sort(keys, cmp_i64);
 	return keys;
 }
+
+/* a C array of scalars -> GArray; NULL is empty */
+GArray *
+tlw_carray_to_garray(
+	gpointer        data,
+	gsize           n,
+	gsize           elem_size,
+	gboolean        steal
+){
+	GArray *a;
+
+	a = g_array_sized_new(FALSE, TRUE, (guint)elem_size, (guint)n);
+	if (data != NULL && n > 0)
+		g_array_append_vals(a, data, (guint)n);
+	if (steal)
+		g_free(data);
+	return a;
+}
+
+/* a C string array -> [str]; with steal the strings move over */
+GPtrArray *
+tlw_strv_to_array(
+	gchar         **v,
+	gssize          n,
+	gboolean        steal
+){
+	GPtrArray *a;
+	gsize count;
+	gsize i;
+
+	/* count a NULL-terminated vector */
+	count = 0;
+	if (v != NULL) {
+		if (n >= 0)
+			count = (gsize)n;
+		else
+			while (v[count] != NULL)
+				count++;
+	}
+	a = g_ptr_array_new_full((guint)count, g_free);
+	for (i = 0; i < count; i++) {
+		if (steal)
+			g_ptr_array_add(a, v[i]);
+		else
+			g_ptr_array_add(a, g_strdup(v[i]));
+	}
+	/* the container of a stolen vector (its strings now belong to a) */
+	if (steal)
+		g_free(v);
+	return a;
+}
+
+/* a NULL-terminated borrowed view of a [str] */
+gchar **
+tlw_strv_borrow(
+	GPtrArray      *a
+){
+	gchar **v;
+	guint len;
+	guint i;
+
+	len = a != NULL ? a->len : 0;
+	v = g_new0(gchar *, len + 1);
+	for (i = 0; i < len; i++)
+		v[i] = (gchar *)g_ptr_array_index(a, i);
+	return v;
+}

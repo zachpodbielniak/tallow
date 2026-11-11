@@ -1,0 +1,12 @@
+/* a borrowed-element view ([borrow str]) passed on to pure generic list functions */
+import tallow.list as L;
+
+fn main() {
+	let words: [str] = ["one".dup(), "two".dup(), "three".dup(), "four".dup()];
+	let last_two = L.reverse(words) |> L.take(2);
+	for w in last_two {
+		print(w);
+	}
+	let n = L.reverse(words) |> L.drop(1) |> L.take(2) |> L.reverse();
+	print(n.join(","));
+}

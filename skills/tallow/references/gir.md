@@ -17,12 +17,14 @@ b.append(Gtk.Label.new("x"));        /* subclass upcast is automatic */
 print("${GLib.get_monotonic_time() > 0}");  /* namespace function */
 ```
 - Search path: `TALLOW_GIR_PATH`, then `$XDG_DATA_DIRS/gir-1.0`, `/usr/local/share/gir-1.0`, `/usr/share/gir-1.0`. Missing → E0803 (install the `-devel` package; `glib2-devel` has GLib/GObject/Gio).
-- Ownership: `full` = own (auto-unref via a generated `tlw_cleanup_<CType>`), `none` = borrow, `floating` = borrowed, sunk by its container. `nullable` → `?T`, `throws` → `! GError` (use `?`; a scalar result comes back directly, `gboolean` → `()`). `GLib.PtrArray` of utf8 ↔ `[str]` (0.12; borrowed param, `own` for transfer full).
+- Ownership: `full` = own (auto-unref via a generated `tlw_cleanup_<CType>`), `none` = borrow, `floating` = borrowed, sunk by its container. `nullable` → `?T`, `throws` → `! GError` (use `?`; a scalar result comes back directly, `gboolean` too: `kf.get_boolean(g, k)?`; failure is the GError, never the value). `GLib.PtrArray` of utf8 ↔ `[str]` (0.12; borrowed param, `own` for transfer full).
 - Methods resolve on the class, its parents and interfaces; the receiver is cast in C.
 - `.member` needs a known expected type, else E0406; a wrong member is E0306.
 - `tallow build` links each repository's `<package>` via pkg-config (`gtk4`). With `render`, add the flags yourself.
 - Signals (0.5): `button.clicked.connect(\[weak label](btn) { .. })`; see closures.md. `app.run(args)` on GApplication subclasses.
-- **Not imported yet** (a left-out function is E0301 unknown name, a left-out method E0308): out params, callback params, C arrays/GArray/GList/other PtrArrays, property reads without a getter (later; use the getter); varargs/gpointer → never (use `inline c`).
+- Out params (0.13.4) are results: one alone (`b.get_data()` → `[u8]`), else a tuple, C result first (`let (start, end) = buf.get_bounds();`, `let (groups, n) = kf.get_groups();`, `match f.load_contents(none) { ok (data, etag) => .. }`). A throwing gboolean beside outs is dropped. `transfer full` outs are `own`; caller-allocated records (`Gtk.TextIter`) come back owned (copy method / `g_boxed_copy`).
+- C arrays (0.13.4): `[str]` or `[scalar]` in and out; length params vanish (`GLib.Bytes.new(xs)`, `GLib.Variant.new_strv(xs)`, `app.set_accels_for_action(name, ["<Control>s"])`); results are copied into owned arrays. Optional inout params are passed NULL (`Gst.init()`). Scalar aliases resolve (`Gst.ClockTime` = u64). Boxed records ride futures (async.md / language.md).
+- **Not imported yet** (a left-out function is E0301 unknown name, a left-out method E0308): non-optional inout, callback params, GArray/GList/other PtrArrays, `transfer full` input arrays, caller-allocated out arrays, property reads without a getter (later; use the getter); varargs/gpointer → never (use `inline c`). Details: docs/reference/gir.org#outs.
 
 ## Emitting (works now)
 

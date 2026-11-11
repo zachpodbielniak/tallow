@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow examples
 #+created: 2026-11-10T12:00:00-0500
-#+updated: 2026-11-10T12:00:00-0500
-#+version: 0.13.1
+#+updated: 2026-11-11T12:00:00-0500
+#+version: 0.13.4
 
 * The examples
 :PROPERTIES:
@@ -58,11 +58,18 @@ Writing real programs against real libraries is the point of this folder. Fixed 
 - A =match= on a temporary could hand out a binding that outlived the temporary (a use after free in =dirsize='s first draft); it is now E0603 with a fix-it hint.
 - =-H= headers had bare prototypes; the =(transfer ...)= annotations were only in the =.c=. The header now carries them.
 
-Still open, worked around in the examples (with =inline c= where needed):
-- GIR imports skip out parameters (=g_bytes_get_data=, =gtk_text_buffer_get_bounds=), C arrays (=gtk_application_set_accels_for_action=), inout parameters (=gst_init=) and type aliases (=GstClockTime=).
-- A throwing GIR function returning =gboolean= is treated as success/failure only, so =KeyFile.get_boolean= loses its value.
-- Futures carry scalars, strings and GObjects, not boxed types such as =GBytes=.
-- A handler typed for a base class (=fn(Animal, ...)=) is not accepted for a subclass's signal directly; connecting through a base-typed parameter works.
-- Inherited GObject signals (=notify=) are not reachable on =@gtype= classes.
-- =L.reverse(xs) |> L.take(n)= fails: =[borrow str]= is not accepted where =[a]= is expected.
-- A wrong =var= capture (=\[var x](..)=, no initial value) cascades into many parse errors.
+Fixed in 0.13.4, and the examples' =inline c= workarounds removed where they only covered these:
+- GIR out parameters are results (=b.get_data()=, =let (start, end) = buf.get_bounds();=), C arrays are =[str]= / =[T]= (=app.set_accels_for_action(name, [..])=), optional inout parameters are passed as =NULL= (=Gst.init()=), and scalar aliases resolve (=GstClockTime= is =u64=). See [[file:../docs/reference/gir.org::#outs][out parameters and C arrays]].
+- A throwing GIR function returning =gboolean= keeps the value (=KeyFile.get_boolean=); the =GError= reports failure.
+- Futures carry boxed types such as =GBytes=.
+- A handler typed for a base class (=fn(Animal, ...)=) is accepted for a subclass's signal.
+- =@gtype= classes have GObject's =notify= (=x.notify.connect(\(o, property) { .. })=).
+- =L.reverse(xs) |> L.take(n)= works: a =[borrow str]= view goes to a =pure= generic function's =[a]=.
+- A =var= capture without its initial value is one error; parsing carries on after the capture list.
+- Found on the way: =x ?? fail(..)= produced invalid C, and =ok _= on a call returning an owning tuple leaked it; =ok (a, b)= now destructures such a result.
+
+Still open:
+- =GST_MESSAGE_TYPE= is a C macro, not in the GIR, so =gst-tone= keeps one line of =inline c=.
+- =str= values stop at the first NUL byte; binary data stays in =[u8]= or =GLib.Bytes=.
+- A floating =GVariant= kept in a local (=let v = GLib.Variant.new_string(..)=) is never sunk, so it leaks; floating results are only safe when passed straight to the container that sinks them.
+- A =transfer none= GIR result that points into an argument (=GLib.environ_getenv(["A=1"], "A")=) is not tied to that argument's lifetime: bind a temporary argument to a local first.

@@ -1,0 +1,68 @@
+/* GIR out parameters, C arrays, aliases and throwing gboolean results */
+import GLib, Gio from gir;
+
+/* g_option_context_new is not introspectable */
+fn option_context() -> own GLib.OptionContext = inline c () -> own GLib.OptionContext {
+	return g_option_context_new("- out params");
+}
+
+fn main() -> int ! GError {
+	/* an in C array with a length parameter, and a result C array whose
+	 * length comes back through an out parameter: [u8] both ways */
+	let b = GLib.Bytes.new([104, 105, 33]);
+	let data = b.get_data();
+	print("bytes ${data.len()}: ${data[0]} ${data[1]} ${data[2]}");
+
+	/* a NULL-terminated string vector in */
+	print(GLib.environ_getenv(["A=1", "B=2", "C=3"], "B") ?? "none");
+
+	/* a transfer-full string vector out, beside an unlinked length out:
+	 * several values make a tuple */
+	let kf = GLib.KeyFile.new();
+	let text = "[one]\nflag=true\nk=v\n[two]\nx=1\n";
+	kf.load_from_data(text, text.len() as u64, .none)?;
+	let (groups, n) = kf.get_groups();
+	print("groups ${groups.join(",")} (${n})");
+
+	/* a throwing gboolean keeps its value; failure is the GError */
+	print("flag ${kf.get_boolean("one", "flag")?}");
+	match kf.get_boolean("one", "nope") {
+		ok f => print("unexpected ${f}"),
+		err e => print("no key: ${e.code}"),
+	}
+	/* where the gboolean only means success it is true, and may be dropped */
+	kf.set_boolean("two", "y", false);
+	kf.remove_key("two", "y")?;
+
+	/* a throwing gboolean beside out values is dropped: just the values */
+	let path = "${GLib.get_tmp_dir()}/tallow-out-params-${GLib.get_monotonic_time()}.txt";
+	let f = Gio.File.new_for_path(path);
+	f.replace_contents("out params\n".bytes(), none, false, .none, none)?;
+	let (contents, etag) = f.load_contents(none)?;
+	print("loaded ${contents.len()} bytes, etag ${etag != none}");
+	match f.load_contents(none) {
+		ok (again, _) => print("again ${again.len()}"),
+		err e => print("failed"),
+	}
+	f.delete(none)?;
+	match f.load_contents(none) {
+		ok _ => print("still there"),
+		err e => print("gone"),
+	}
+
+	/* optional inout parameters (argc/argv) are passed as NULL */
+	let ctx = option_context();
+	print("parsed ${ctx.parse()?}");
+
+	/* GTimeSpan is a GIR alias of gint64 */
+	let a = GLib.DateTime.new_utc(2026, 1, 1, 0, 0, 0.0);
+	let b2 = GLib.DateTime.new_utc(2026, 1, 1, 0, 1, 30.0);
+	match (a, b2) {
+		(some t0, some t1) => {
+			let span: i64 = t1.difference(t0);
+			print("span ${span}");
+		}
+		_ => print("bad date"),
+	}
+	return 0;
+}

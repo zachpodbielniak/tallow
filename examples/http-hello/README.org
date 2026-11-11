@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow examples
 #+created: 2026-11-10T12:00:00-0500
-#+updated: 2026-11-10T12:00:00-0500
-#+version: 0.13.1
+#+updated: 2026-11-11T12:00:00-0500
+#+version: 0.13.4
 
 * Run
 #+begin_src sh
@@ -17,4 +17,4 @@ Needs =libsoup3-devel= and =libdex-devel=.
 - =Gio.SocketService= on an ephemeral port with a closure (keeping a hit counter) on its =incoming= signal.
 - libsoup 3 (=Soup.Session=, =Soup.Message=) through GIR.
 - An async fetch (=await session.send_async(msg, 0)=) on a libdex fiber while the same main loop serves the request.
-- =inline c= for the one call GIR cannot express yet (=g_bytes_get_data= has an out parameter).
+- =b.get_data()= returns the =GBytes= contents as a =[u8]= (a C array whose length is an out parameter), turned into a string with =bytes_slice=.

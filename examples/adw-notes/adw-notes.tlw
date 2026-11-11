@@ -8,24 +8,19 @@
  * Adw.ApplicationWindow, Adw.HeaderBar, Adw.ToastOverlay), a text buffer,
  * closures that own a copy of a string (the path) and weak widget
  * references, `! GError` file I/O from the prelude inside a handler with
- * the error shown as a toast, a Gio action with a keyboard accelerator,
- * and `inline c` for the two calls GIR imports cannot express yet.
+ * the error shown as a toast, a Gio action with a keyboard accelerator
+ * (a C string array passed as a [str]), and GtkTextIter out parameters
+ * returned as a tuple.
  */
 import GLib, Gio from gir;
 import Gtk from gir "Gtk-4.0";
 import Adw from gir "Adw-1";
 
-/* GtkTextIter out parameters and C string arrays are not imported from
- * GIR yet; two small inline C helpers cover them */
-fn buffer_text(buf: Gtk.TextBuffer) -> own str = inline c (buf) -> own str {
-	GtkTextIter start, end;
-	gtk_text_buffer_get_bounds(buf, &start, &end);
-	return gtk_text_buffer_get_text(buf, &start, &end, FALSE);
-}
-
-fn set_accel(app: Adw.Application, action: str, accel: str) = inline c (app, action, accel) {
-	const gchar *accels[] = { accel, NULL };
-	gtk_application_set_accels_for_action(GTK_APPLICATION(app), action, accels);
+/* get_bounds fills two caller-allocated GtkTextIters: they come back as
+ * a tuple of owned iterators */
+fn buffer_text(buf: Gtk.TextBuffer) -> own str {
+	let (start, end) = buf.get_bounds();
+	return buf.get_text(start, end, false);
 }
 
 fn build(app: Adw.Application, path: str) {
@@ -66,7 +61,8 @@ fn build(app: Adw.Application, path: str) {
 		};
 	});
 	app.add_action(save);
-	set_accel(app, "app.save", "<Control>s");
+	/* a NULL-terminated C string array is a [str] */
+	app.set_accels_for_action("app.save", ["<Control>s"]);
 
 	let header = Adw.HeaderBar.new();
 	let button = Gtk.Button.new_with_label("Save");

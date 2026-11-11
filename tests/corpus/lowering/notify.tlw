@@ -1,0 +1,24 @@
+/* GObject's notify on a @gtype class (the property name reaches the handler) and a base-class handler for a subclass signal */
+@gtype(derivable)
+struct Shape {
+	@prop sides: i64,
+	@signal drawn(times: i64);
+}
+
+@gtype(final)
+struct Square : Shape {
+	@prop filled: bool,
+}
+
+fn on_drawn(s: Shape, times: i64) {
+	print("drawn ${times} (${s.sides} sides)");
+}
+
+fn main() {
+	let sq = Square { filled = false };
+	sq.notify.connect(\(s, property) { print("changed ${property}"); });
+	sq.drawn.connect(on_drawn);
+	sq.sides = 4;
+	sq.filled = true;
+	sq.drawn.emit(2);
+}

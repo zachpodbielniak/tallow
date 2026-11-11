@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs reference
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-08T23:30:00-0500
-#+version: 0.3.0
+#+updated: 2026-11-11T12:00:00-0500
+#+version: 0.13.4
 
 GIR is Tallow's module system for C libraries: =import Gio from gir;= makes a GObject library usable with no hand-written bindings, and =--gir= describes a Tallow library so other languages can use it. Both directions are implemented by =tallow= since 0.3.0.
 
@@ -47,7 +47,13 @@ The XML is read at compile time by =tallowc.xml=, a small reader written in Tall
 | =transfer-ownership="none"= | =borrow= | |
 | =transfer-ownership="floating"= | borrowed; sunk by the container it is added to | |
 | =nullable= / =allow-none= | =?T= (pass =none= for a nullable argument) | =NULL= |
-| =throws="1"= | =! GError=, used with =?= or =match=; a scalar result comes back directly (=kf.get_integer(g, k)?=), a =gboolean= result becomes =()= | trailing =GError **=; =tlw_r = g_key_file_get_integer(kf, g, k, &tlw_err)= |
+| =throws="1"= | =! GError=, used with =?= or =match=; a scalar result comes back directly (=kf.get_integer(g, k)?=), and so does a =gboolean= (=kf.get_boolean(g, k)?=; where it only means success it is =true=, and =f.delete(none)?;= may drop it). Failure is the =GError=, never the returned value. Beside out values the =gboolean= is dropped (0.13.4) | trailing =GError **=; =tlw_r = g_key_file_get_integer(kf, g, k, &tlw_err)= |
+| =direction="out"= (0.13.4) | a result: alone, or a tuple after the C result (=let (start, end) = buf.get_bounds();=); see [[#outs][out parameters and C arrays]] | a temporary per out value, passed as =&tmp= |
+| =caller-allocates="1"= out record (0.13.4) | an owned value of the record (=Gtk.TextIter=) | =GtkTextIter tmp;= then its =copy= method or =g_boxed_copy= |
+| C array (0.13.4) | =[str]= or =[T]= of a scalar; a parameter's length argument disappears | =tlw_strv_borrow= / =arr->data, arr->len=; results via =tlw_strv_to_array= / =tlw_carray_to_garray= |
+| optional =direction="inout"= (0.13.4) | not a parameter (=Gst.init()=) | =NULL= |
+| =<alias>= of a scalar (0.13.4) | the scalar (=Gst.ClockTime= is =u64=, =GLib.TimeSpan= is =i64=) | the scalar |
+| boxed =<record>= with =glib:get-type= (0.13.4) | futures carry it (=async fn f() -> own GLib.Bytes=, =await stream.read_bytes_async(n, 0)=) | =dex_future_new_take_boxed(g_bytes_get_type(), v)= |
 | =utf8=, =filename= | =str= | =gchar *= |
 | =GLib.PtrArray= of =utf8= (0.12) | =[str]=: borrowed as a parameter, =own [str]= as a =transfer full= result | =GPtrArray *= |
 | =gboolean=, =gint=, =guint=, =gint64=, =gdouble=, ... | =bool=, =int=, =u32=, =i64=, =f64=, ... | |
@@ -59,11 +65,40 @@ Functions whose signatures cannot be expressed yet are left out of the module (c
 
 | Signature uses | Arrives with |
 |----------------+--------------|
-| =direction="out"= / ="inout"= parameters | later (as tuple results) |
+| =direction="inout"= parameters that are not optional | later |
+| out arrays the caller allocates, out arrays whose length is an input, fixed-size arrays | later |
 | callback parameters, =scope= | later; signals already take closures (see [[file:../language/closures.org::#signals][signals]]) |
 | =<property>= reads without a getter | later (use the getter, or =g_object_get= in =inline c=) |
-| C arrays, =GArray=, =GPtrArray= of anything but =utf8=, =transfer container= arrays, =GList=, =GSList=, =GHashTable= | later, as =[T]= / ={K: V}= views (=GPtrArray= of =utf8= arrived in 0.12) |
+| =GArray=, =GPtrArray= of anything but =utf8=, =transfer container= arrays, C arrays of =gboolean=, structs or objects, input arrays the function takes over (=transfer full=, as =g_bytes_new_take=), =GList=, =GSList=, =GHashTable= | later, as =[T]= / ={K: V}= views (=GPtrArray= of =utf8= arrived in 0.12; C arrays of strings and scalars in 0.13.4) |
+| caller-allocated out records without a =copy= method or =glib:get-type= | later |
 | varargs, =gpointer= | never (use =inline c=) |
+
+** Out parameters and C arrays
+:PROPERTIES:
+:CUSTOM_ID: outs
+:END:
+Since 0.13.4 a function's out parameters are part of its result. The Tallow signature lists only the values a caller provides; the values the function writes back come out of the call:
+
+#+begin_src tallow
+let data = bytes.get_data();                 /* [u8]: the C array, its length was an out */
+let (start, end) = buffer.get_bounds();      /* two owned Gtk.TextIter */
+let (groups, n) = keyfile.get_groups();      /* own [str] and the length out (u64) */
+let (contents, etag) = file.load_contents(none)?;   /* the gboolean is dropped, the GError reports failure */
+app.set_accels_for_action("app.save", ["<Control>s"]);   /* a NULL-terminated string array */
+Gst.init();                                  /* optional inout argc/argv: NULL */
+#+end_src
+
+- *Result shape.* No out values: the C result as before. Out values: one value alone is the result; with a C result or several out values the result is a tuple, the C result first, then the out values in parameter order. Destructure it with =let (a, b) = ..=, match it with =ok (a, b) => ..= (also 0.13.4), or read =t.0=.
+- *Ownership.* An out value with =transfer-ownership="full"= is =own=; =none= is borrowed. A caller-allocated record is copied into an owned value (its =copy= method, else =g_boxed_copy= with its =glib:get-type=), so it outlives the call. C arrays are always copied into an owned Tallow array; a =transfer full= C array is freed after the copy, its strings taken over.
+- *Lengths.* A parameter named by an array's =length= attribute is not a Tallow parameter: an input array passes its own length, an output length is read back to size the array. A length out that GIR does not link to its array (=g_key_file_get_groups=) stays an ordinary out value.
+- *Input arrays.* =[str]= for a string array: lent for the call as a fresh =NULL=-terminated vector (=tlw_strv_borrow=, freed after the call) or, with a length, as =pdata=. =[T]= for a scalar array with a length: =arr->data= and =arr->len=. An array argument may be =none= when GIR marks it nullable. An array the function takes over (=transfer full=) is not imported.
+- *Optional parameters.* An optional =inout= parameter (=gst_init='s =argc= and =argv=) is passed as =NULL= and is not a Tallow parameter. Optional =out= parameters are still results: GIR cannot tell an unneeded one from an essential one.
+- *Failure.* For a throwing function the out values are converted only when the call succeeded; on failure the result is empty and the =GError= propagates or reaches the =err= arm.
+
+The importer records the C argument layout on the imported function (=gir_args=: =p= a Tallow argument, =strv= / =carr= an array argument, =len:N= the length of Tallow argument =N=, =out:N= the address of out slot =N=, =null=), one spec per out slot (=gir_outs=: =valert<ctype>=, =lenert<ctype>=, =recert<ctype>ert<copy>=, =strvert<ctype>ert<length slot or -1>ert<steal>=, =arrert<ctype>ert<length slot>ert<steal>=) and one for the C result (=gir_ret=: empty, =drop=, or an array spec). A function whose call maps one to one keeps empty layouts and the plain call. The lowering is in [[file:lowering.org::*GIR imports and exports][the lowering table]] (=gir_outs= golden).
+
+** Aliases and boxed records
+An =<alias>= of a scalar type (=GstClockTime=, =GTimeSpan=, =GQuark=, =GPid=) is that scalar wherever it appears, in this repository or one that includes it. A =<record>= with a free function and a =glib:get-type= is a boxed type: futures carry it ([[file:../language/async.org][async]]), and a caller-allocated out parameter of it is copied out.
 
 ** Building
 =tallow build= adds =pkg-config --cflags --libs= for every =<package>= named by an imported repository (=gtk4= for =Gtk-4.0=), so a GTK program needs no extra flags. With =tallow render=, pass those flags to gcc yourself.

@@ -137,6 +137,13 @@ struct Compiler {
 	overrides: own {str: str},
 	/* the program has inline lua blocks: link the Lua tallow was built with */
 	uses_lua: bool,
+	/* GIR: an alias ("Gst.ClockTime") -> the Tallow type it names, and a
+	 * boxed record ("Gtk.TextIter") -> how to copy one: "m:<copy fn>" or
+	 * "t:<get_type fn>" (g_boxed_copy) */
+	gir_alias: own {str: str},
+	gir_copy: own {str: str},
+	/* a boxed GIR record ("GLib.Bytes") -> its get_type function */
+	gir_gtype: own {str: str},
 }
 
 fn compiler_new() -> own Compiler {
@@ -146,7 +153,7 @@ fn compiler_new() -> own Compiler {
 		cur_mod = 0, cur_fn = -1, scopes = [], loop_depth = 0, cnames = {}, line_directives = true,
 		out_name = "<stdout>", header_text = "", chunks = {}, moved = {}, move_locs = [], loop_brk = [], loop_cont = [],
 		loop_first_sym = [], arg_reads = [], arg_moves = [], tuples = [], scope_floor = 0, tvars = {}, instances = {}, impls = {}, uses_async = false, test_mode = false, overrides = {},
-		uses_lua = false };
+		uses_lua = false, gir_alias = {}, gir_copy = {}, gir_gtype = {} };
 	/* the prebuilt types, in TY_* order */
 	mk_type(c, KError);
 	mk_type(c, KUnit);
@@ -842,8 +849,34 @@ fn future_kind(c: Compiler, t: i64) -> own str {
 		if item_is_gobject_type(it) || item_free_fn(it) == "g_object_unref" {
 			return "object".dup();
 		}
+		if boxed_get_type(c, t).len() > 0 {
+			return "boxed".dup();
+		}
 	}
 	return "".dup();
+}
+
+/*
+ * the get_type function of a boxed type ("" when it is not one): a GIR
+ * record that has a GType, or a @gtype(boxed) struct
+ */
+fn boxed_get_type(c: Compiler, t: i64) -> own str {
+	let x = c.types[t];
+	if x.item < 0 || (x.kind != KExtern && x.kind != KStruct) {
+		return "".dup();
+	}
+	let it = item_of(c, x.item);
+	if x.kind == KStruct {
+		if it.gtype == "boxed" {
+			return "${it.c_snake}_get_type";
+		}
+		return "".dup();
+	}
+	let md = c.modules[x.item / ITEM_SHIFT];
+	if !md.is_gir {
+		return "".dup();
+	}
+	return (c.gir_gtype["${md.name ?? ""}.${it.name}"] ?? "").dup();
 }
 
 fn future_type(c: Compiler, t: i64) -> i64 {

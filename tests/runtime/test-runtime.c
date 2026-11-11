@@ -198,6 +198,60 @@ test_collections(
 	g_assert_cmpuint(tlw_index(2, 3), ==, 2);
 }
 
+/* C arrays from GIR calls: copied into GArray / GPtrArray, and back */
+static void
+test_carrays(
+	void
+){
+	g_autoptr(GArray) bytes = NULL;
+	g_autoptr(GArray) empty = NULL;
+	g_autoptr(GPtrArray) copied = NULL;
+	g_autoptr(GPtrArray) counted = NULL;
+	g_autoptr(GPtrArray) stolen = NULL;
+	g_autoptr(GPtrArray) none = NULL;
+	g_autoptr(GPtrArray) src = NULL;
+	g_autofree gchar **view = NULL;
+	g_autofree gchar **empty_view = NULL;
+	gchar *borrowed[] = { (gchar *)"a", (gchar *)"b", (gchar *)"c", NULL };
+	guint8 raw[] = { 1, 2, 3 };
+	gchar **owned_v;
+	guint8 *owned_bytes;
+
+	/* scalars: a copy, a NULL array, and a transfer-full array freed after */
+	bytes = tlw_carray_to_garray(raw, 3, sizeof(guint8), FALSE);
+	g_assert_cmpuint(bytes->len, ==, 3);
+	g_assert_cmpuint(g_array_index(bytes, guint8, 2), ==, 3);
+	empty = tlw_carray_to_garray(NULL, 0, sizeof(gint64), FALSE);
+	g_assert_cmpuint(empty->len, ==, 0);
+	g_array_unref(g_steal_pointer(&bytes));
+	owned_bytes = (guint8 *)g_memdup2(raw, sizeof(raw));
+	bytes = tlw_carray_to_garray(owned_bytes, 2, sizeof(guint8), TRUE);
+	g_assert_cmpuint(bytes->len, ==, 2);
+
+	/* strings: NULL-terminated or counted, copied or taken over */
+	copied = tlw_strv_to_array(borrowed, -1, FALSE);
+	g_assert_cmpuint(copied->len, ==, 3);
+	g_assert_cmpstr(g_ptr_array_index(copied, 1), ==, "b");
+	g_assert_true(g_ptr_array_index(copied, 1) != (gpointer)borrowed[1]);
+	counted = tlw_strv_to_array(borrowed, 2, FALSE);
+	g_assert_cmpuint(counted->len, ==, 2);
+	owned_v = g_strsplit("x,y", ",", -1);
+	stolen = tlw_strv_to_array(owned_v, -1, TRUE);
+	g_assert_cmpuint(stolen->len, ==, 2);
+	g_assert_cmpstr(g_ptr_array_index(stolen, 0), ==, "x");
+	none = tlw_strv_to_array(NULL, -1, TRUE);
+	g_assert_cmpuint(none->len, ==, 0);
+
+	/* a NULL-terminated view of a [str] shares its strings */
+	src = tlw_strv_to_array(borrowed, -1, FALSE);
+	view = tlw_strv_borrow(src);
+	g_assert_cmpuint(g_strv_length(view), ==, 3);
+	g_assert_true(view[0] == g_ptr_array_index(src, 0));
+	g_assert_null(view[3]);
+	empty_view = tlw_strv_borrow(NULL);
+	g_assert_null(empty_view[0]);
+}
+
 static void
 test_core(
 	void
@@ -516,6 +570,7 @@ main(
 	g_test_add_func("/runtime/str/split-join", test_str_split_join);
 	g_test_add_func("/runtime/buf", test_buf);
 	g_test_add_func("/runtime/collections", test_collections);
+	g_test_add_func("/runtime/carrays", test_carrays);
 	g_test_add_func("/runtime/core", test_core);
 	g_test_add_func("/runtime/io", test_io);
 	g_test_add_func("/runtime/panics", test_panics);

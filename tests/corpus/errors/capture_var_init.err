@@ -1,0 +1,4 @@
+capture_var_init.tlw:3:17: error[E0201]: expected `=` after `var name` in a capture (state needs an initial value), found `]`
+     3 | 	let f = \[var x](n: i64) { x = x + n; return x; };
+       | 	               ^
+tallow: 1 error

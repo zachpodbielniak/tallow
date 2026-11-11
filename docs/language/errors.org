@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs language
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-08T21:00:00-0500
-#+version: 0.0.1
+#+updated: 2026-11-11T12:00:00-0500
+#+version: 0.13.4
 
 * Fallible functions
 :PROPERTIES:
@@ -65,3 +65,5 @@ fn main() -> int {
 #+end_src
 
 =e.message= is the text and =e.code= the integer code. The =err= binding owns the error; =err _= frees it.
+
+A call whose result is a tuple (a GIR function with out parameters, or your own =-> own (A, B) ! GError=) can be destructured in its =ok= arm (0.13.4): =ok (data, etag) => ..= binds each element, taking over the owned ones like =let (a, b) = ..=, and =_= skips one; the elements are names or =_= (E0504). =ok t= binds the whole tuple, =ok _= drops it.

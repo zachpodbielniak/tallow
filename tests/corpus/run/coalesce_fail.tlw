@@ -1,0 +1,24 @@
+/* `x ?? fail(..)` and a chain ending in fail: the right side leaves the function */
+fn get(n: i64) -> own ?str {
+	if n > 0 {
+		return some "v${n}".dup();
+	}
+	return none;
+}
+
+fn pick(a: i64, b: i64) -> own str ! GError {
+	let first = get(a) ?? fail("no ${a}");
+	let second = get(b) ?? get(a + b) ?? fail("none of ${b}, ${a + b}");
+	return "${first} ${second}";
+}
+
+fn main() {
+	let xs = [1, 1, 0, 2];
+	let ys = [2, -5, 1, -2];
+	for i, x in xs {
+		match pick(x, ys[i]) {
+			ok s => print(s),
+			err e => print("error: ${e.message}"),
+		}
+	}
+}

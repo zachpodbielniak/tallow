@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs language
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-08T21:00:00-0500
-#+version: 0.6.0
+#+updated: 2026-11-11T12:00:00-0500
+#+version: 0.13.4
 
 #+begin_quote
 GIR imports work since 0.3.0, connecting to signals since 0.5.0 (see [[file:closures.org::#signals][signals]]) and =@gtype= types since 0.6.0. Writing a header and GIR for a Tallow library works since 0.3.0 ([[#gir-export][below]]).
@@ -116,9 +116,11 @@ fn main() {
 | =@gtype(boxed) struct P= | a plain struct registered as a boxed GType: =p_copy= (scalars and =str= fields) and =G_DEFINE_BOXED_TYPE= |
 | =@prop name: T= | a =GParamSpec= (str, i64, int, u64, bool, f64 or a =@gtype= object), =get_property= / =set_property=, =x_get_name= / =x_set_name=; assigning =x.name = v= calls the setter, which notifies |
 | =@signal name(args);= | =g_signal_new= in =class_init=; =x.name.emit(args)= and =x.name.connect(f)= |
+| (every =@gtype= class, 0.13.4) | GObject's =notify=: =x.notify.connect(\(o, property) { .. })= runs after a property changes, with the property's name (a =str=); emitting it is E0209 (set the property) |
 | =@gtype iface I= | a GInterface: =G_DECLARE_INTERFACE=, =struct _IInterface=, dispatchers =i_m(I *self, ...)=; =I= is a type, and =impl I for T= (=T= a =@gtype= struct) adds =G_IMPLEMENT_INTERFACE= to =T= |
 
 - A =@gtype= object is a pointer type owned through =g_object_unref=; =x.ref()= takes a new reference and =weak x= captures work.
 - Fields of a parent are read and written through a cast; methods of a parent and of implemented interfaces are found by method syntax and the receiver is upcast. A subclass is accepted where its parent or one of its interfaces is expected.
 - Construction =Dog { good = true, tricks = [..] }= calls =dog_new(good, tricks)=: =g_object_new= then the fields are set directly (no notifications). A parent's fields start zeroed.
 - A parent must be declared before its subclasses (the C structs embed it). Signals with results cannot be emitted from Tallow yet.
+- A handler typed for a parent class or an implemented interface (=fn(Animal, str)=) can be connected to a subclass's signal directly (0.13.4); its other parameters and its result must match the signal.

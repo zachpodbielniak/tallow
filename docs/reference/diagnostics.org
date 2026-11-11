@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs reference diagnostics
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-08T21:00:00-0500
-#+version: 0.0.1
+#+updated: 2026-11-11T12:00:00-0500
+#+version: 0.13.4
 
 * Format
 :PROPERTIES:
@@ -178,7 +178,7 @@ An earlier arm already matches everything this one does.
 For example a string pattern on an integer, or =some= on a value that is never =none=.
 
 ** E0504 guard too complex
-A guard must be a simple expression (no =match=, =?= or inline block); an =err= arm binds a name or =_=.
+A guard must be a simple expression (no =match=, =?= or inline block); an =err= arm binds a name or =_=, and the elements of an =ok (a, b)= tuple pattern are names or =_=.
 
 ** E0505 block arm produces no value
 In a =match= used as a value, a block arm must end with an expression (no =;=) or diverge.

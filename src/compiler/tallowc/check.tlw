@@ -1215,7 +1215,7 @@ fn check_async_sig(c: Compiler, it: Item, params: [Param]) {
 		c.d.error(it.loc, "E0209", "an async fn rejects its future on errors; drop `! GError` from `${it.name}`");
 	}
 	if future_kind(c, it.ret_ty).len() == 0 && !is_error(c, it.ret_ty) {
-		c.d.error(it.loc, "E0209", "an async fn returning `${tname(c, it.ret_ty)}` is not implemented in this tallow yet (bool, int, i64, u64, f64, str, GObjects or nothing)");
+		c.d.error(it.loc, "E0209", "an async fn returning `${tname(c, it.ret_ty)}` is not implemented in this tallow yet (bool, int, i64, u64, f64, str, GObjects, boxed types or nothing)");
 	}
 	for prm in params {
 		if !is_pointer(c, prm.ty) || prm.ownp {
@@ -1967,6 +1967,7 @@ fn check_generic_call(c: Compiler, e: Expr, args: [Expr], recv: ?Expr, gid: i64)
 		return;
 	}
 	let ip = item_params(c, item_of(c, inst));
+	let gp = item_params(c, g);
 	for k in 0..n {
 		if k < ip.len() {
 			let a = call_arg(args, recv, k);
@@ -1974,7 +1975,11 @@ fn check_generic_call(c: Compiler, e: Expr, args: [Expr], recv: ?Expr, gid: i64)
 			if recv != none && k == 0 {
 				what = "the receiver";
 			}
-			coerce_after(c, a, ip[k].ty, ip[k].ownp, what);
+			var pt = ip[k].ty;
+			if k < gp.len() && view_fits_param(c, g, gp[k], ip[k].ownp, a.ty, pt) {
+				pt = a.ty;
+			}
+			coerce_after(c, a, pt, ip[k].ownp, what);
 		}
 	}
 	finish_call(c, e, inst);
@@ -2311,6 +2316,26 @@ fn impl_vtable(c: Compiler, iname: str, t: i64, l: Loc, gm: i64) -> own str {
 }
 
 /*
+ * a view with borrowed elements (`[borrow str]`, as `take` / `reverse`
+ * return) may stand for a borrowed `[a]` parameter of a `pure` generic
+ * function: a pure function cannot change its parameter, so it never
+ * frees, replaces or adds an element of the view
+ */
+fn view_fits_param(c: Compiler, g: Item, p: Param, ownp: bool, at: i64, pt: i64) -> bool {
+	if !g.is_pure || ownp || p.texpr.kind != TEArray || at < 0 || is_error(c, at) {
+		return false;
+	}
+	let bare = match p.texpr.elem {
+		some e => e.kind == TENamed && has_name(g.tparams, e.name),
+		none => false,
+	};
+	let x = c.types[at];
+	let y = c.types[pt];
+	return bare && x.kind == KArray && y.kind == KArray && !x.elem_own && y.elem_own && ty_equal(c, x.elem, y.elem) &&
+		x.nullable == y.nullable;
+}
+
+/*
  * check_dict_call: bind the type variables from the arguments, find each
  * one's vtable, and check the arguments against the parameter types with
  * the variables filled in.
@@ -2536,6 +2561,12 @@ fn try_signal_emit(c: Compiler, e: Expr, recv: Expr, member: str, args: [Expr]) 
 		return false;
 	}
 	let sit = item_of(c, sid);
+	if sit.is_notify {
+		c.d.error(e.loc, "E0209", "`notify` is emitted by GObject when a property changes; set the property instead");
+		check_all(c, args);
+		set(c, e, TY_ERROR, MValue);
+		return true;
+	}
 	let ps = item_params(c, sit);
 	if args.len() + 1 != ps.len() {
 		c.d.error(e.loc, "E0402", "`${member}` takes ${ps.len() - 1} arguments, ${args.len()} given");
@@ -2585,6 +2616,29 @@ fn is_application(c: Compiler, t: i64) -> bool {
 }
 
 /*
+ * a handler whose first parameter is an ancestor class (or an interface)
+ * of the object fits a signal: GLib passes the instance as a pointer, so
+ * `fn(Animal, str)` serves `Dog`'s signal. The other parameters and the
+ * result must match exactly.
+ */
+fn base_handler_fits(c: Compiler, ht: i64, fty: i64) -> bool {
+	if ht < 0 || is_error(c, ht) || c.types[ht].kind != KFn || c.types[ht].nullable {
+		return false;
+	}
+	let h = c.types[ht];
+	let f = c.types[fty];
+	if h.elems.len() != f.elems.len() || h.elems.len() == 0 || !ty_equal(c, h.elem, f.elem) || h.elem_own != f.elem_own {
+		return false;
+	}
+	for i in 1..h.elems.len() {
+		if !ty_equal(c, h.elems[i], f.elems[i]) || h.elems_own[i] != f.elems_own[i] {
+			return false;
+		}
+	}
+	return !h.elems_own[0] && is_upcast(c, f.elems[0], h.elems[0]);
+}
+
+/*
  * try_signal_connect: `obj.sig.connect(f)`. The handler's type is
  * fn(Receiver, params...) -> R from the GIR signal, with the receiver typed
  * as the object it is connected on; the result is the handler id.
@@ -2612,7 +2666,12 @@ fn try_signal_connect(c: Compiler, e: Expr, recv: Expr, member: str, args: [Expr
 		c.d.error(e.loc, "E0402", "`connect` takes 1 argument (the handler), ${args.len()} given");
 		check_all(c, args);
 	} else {
-		coerce(c, args[0], fty, false, "the handler of `${member}`");
+		check_expr(c, args[0], fty, true);
+		var want = fty;
+		if base_handler_fits(c, args[0].ty, fty) {
+			want = args[0].ty;
+		}
+		coerce_after(c, args[0], want, false, "the handler of `${member}`");
 	}
 	if in_pure(c) {
 		pure_error(c, e.loc, "connect a signal");
@@ -4296,7 +4355,9 @@ fn check_match(c: Compiler, e: Expr, scrut: Expr, arms: [Arm], expect: i64, want
 	} else {
 		check_expr(c, scrut, -1, true);
 	}
-	let tuple = scrut.k is ETuple || is_tuple(c, scrut.ty);
+	/* an ok/err match on a call with a tuple result matches the result, not
+	 * the tuple's columns */
+	let tuple = !result && (scrut.k is ETuple || is_tuple(c, scrut.ty));
 	let ttys = scrut_tys(c, scrut);
 	let sty = scrut.ty;
 	var rty = -1;
@@ -4316,6 +4377,22 @@ fn check_match(c: Compiler, e: Expr, scrut: Expr, arms: [Arm], expect: i64, want
 					match sub.k {
 						PBind { name } => bind_pattern(c, sub, name, sty, scrut.mode == MOwned),
 						PWild => {}
+						PTuple { elems = pats } => {
+							/* `ok (a, b)`: the tuple result's elements, taken over
+							 * like `let (a, b) = ...` */
+							if is_tuple(c, sty) && pats.len() == c.types[sty].elems.len() {
+								for pi, sp in pats {
+									match sp.k {
+										PBind { name } => bind_pattern(c, sp, name, c.types[sty].elems[pi],
+											scrut.mode == MOwned && c.types[sty].elems_own[pi]),
+										PWild => {}
+										_ => c.d.error(sp.loc, "E0504", "an `ok` tuple pattern binds names or `_`"),
+									}
+								}
+							} else {
+								check_pattern(c, sub, sty);
+							}
+						}
 						_ => check_pattern(c, sub, sty),
 					}
 				}
