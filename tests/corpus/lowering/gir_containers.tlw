@@ -1,0 +1,15 @@
+/* GIR containers and properties: GList / GHashTable results converted per transfer, a GList argument built for the call, g_object_get / g_object_set */
+import GLib, Gio from gir;
+
+fn launch(app: Gio.AppInfo, files: [Gio.File]) -> bool ! GError {
+	return app.launch(files, none)?;
+}
+
+fn main() -> int ! GError {
+	let types = Gio.content_types_get_registered();
+	let params = GLib.Uri.parse_params("a=1&b=2", -1, "&", .none)?;
+	let a = Gio.SimpleAction.new("go", none);
+	a.enabled = false;
+	print("${types.len() > 0} ${params["b"] ?? "-"} ${a.name ?? "-"} ${a.enabled}");
+	return 0;
+}

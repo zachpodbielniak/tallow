@@ -2638,6 +2638,23 @@ fn base_handler_fits(c: Compiler, ht: i64, fty: i64) -> bool {
 	return !h.elems_own[0] && is_upcast(c, f.elems[0], h.elems[0]);
 }
 
+/* the hidden item of GIR property `name` on a class (or a @gtype class
+ * deriving from one), -1 when there is none */
+fn find_gir_prop(c: Compiler, t: i64, name: str) -> i64 {
+	let tk = c.types[t].kind;
+	if tk != KExtern && !(tk == KStruct && item_is_gobject_type(item_of(c, c.types[t].item))) {
+		return -1;
+	}
+	let item = c.types[t].item;
+	let it = item_of(c, item);
+	let tm = item / ITEM_SHIFT;
+	match c.modules[tm].names["${snake_case(it.name)}_:prop:${name}"] {
+		some idx => return tm * ITEM_SHIFT + idx,
+		none => {}
+	}
+	return inherited_method(c, item, ":prop:${name}", 0);
+}
+
 /*
  * try_signal_connect: `obj.sig.connect(f)`. The handler's type is
  * fn(Receiver, params...) -> R from the GIR signal, with the receiver typed
@@ -3151,6 +3168,22 @@ fn check_field(c: Compiler, e: Expr, obj: Expr, name: str, expect: i64) {
 			owner = item_of(c, owner).parent_id;
 			depth += 1;
 		}
+	}
+	/* a GIR property of the class, its parents or its interfaces */
+	let pid = find_gir_prop(c, t, name);
+	if pid >= 0 {
+		let pit = item_of(c, pid);
+		e.builtin = BProp;
+		e.item = pid;
+		if !pit.gir_prop.contains("r") {
+			c.d.error(e.loc, "E0207", "the property `${name}` is write-only");
+		}
+		if is_pointer(c, pit.ret_ty) {
+			set(c, e, pit.ret_ty, MOwned);
+		} else {
+			set(c, e, pit.ret_ty, MValue);
+		}
+		return;
 	}
 	if k == KSum {
 		c.d.error(e.loc, "E0307", "`${item_of(c, c.types[t].item).name}` is a sum type: read its fields with `match`");
@@ -4722,6 +4755,14 @@ fn check_assign_k(c: Compiler, s: Stmt, target: Expr, value: Expr, compound: boo
 			return;
 		}
 		EField { obj, name } => {
+			if target.builtin == BProp {
+				/* g_object_set copies the value */
+				if !item_of(c, target.item).gir_prop.contains("w") {
+					c.d.error(target.loc, "E0207", "the property `${name}` is read-only");
+				}
+				coerce(c, value, tt, false, "the property value");
+				return;
+			}
 			let fi = find_struct_field(c, obj.ty, name);
 			var fown = false;
 			if fi >= 0 {

@@ -1,0 +1,27 @@
+/* GLib containers through GIR: GList results and arguments, GHashTable results, ownership per transfer */
+import GLib, Gio from gir;
+
+/* a GList argument is built from the array for the call (compiled, not run) */
+fn launch(app: Gio.AppInfo, files: [Gio.File]) -> bool ! GError {
+	return app.launch(files, none)?;
+}
+
+fn main() -> int ! GError {
+	/* GList<utf8> transfer full: the strings move into the array */
+	let types = Gio.content_types_get_registered();
+	print("content types listed: ${types.len() > 0}");
+	/* GHashTable<utf8, utf8> transfer full: copied into a {str: str} */
+	let params = GLib.Uri.parse_params("a=1&b=two&c=", -1, "&", .none)?;
+	print("a=${params["a"] ?? "-"} b=${params["b"] ?? "-"} c=[${params["c"] ?? "-"}] n=${params.len()}");
+	/* GList<Mount> transfer full: objects move in, unref'd with the array */
+	let mounts = Gio.VolumeMonitor.get().get_mounts();
+	var named = 0;
+	for m in mounts {
+		if m.get_name().len() >= 0 {
+			named += 1;
+		}
+	}
+	print("every mount named: ${named == mounts.len()}");
+	print("done");
+	return 0;
+}

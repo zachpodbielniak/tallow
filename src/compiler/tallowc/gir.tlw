@@ -374,57 +374,78 @@ fn conv_callable_as(c: Compiler, g: GirConv, f: XNode, name: str, self_type: str
 	var ret: ?TypeExpr = none;
 	var gir_ret = "".dup();
 	var sink = "".dup();
+	/* a GLib container result (GList, GSList, GPtrArray, GHashTable) */
+	var cont_ret = "".dup();
 	match first_kid(f, "return-value") {
 		some rv => {
-			match first_kid(rv, "array") {
-				some a => {
-					if xattr(a, "name").len() > 0 {
-						/* a GLib container (GPtrArray of utf8) */
+			cont_ret = gir_container(c, g, rv);
+			if cont_ret == "x" {
+				return;
+			}
+			if cont_ret.len() > 0 {
+				ret = some container_te(c, g, rv, true);
+				if !cont_ret.starts_with("garr") {
+					gir_ret = cont_ret.dup();
+				}
+			}
+		}
+		none => {}
+	}
+	match first_kid(f, "return-value") {
+		some rv => {
+			if cont_ret.len() > 0 {
+				/* done above */
+			} else {
+				match first_kid(rv, "array") {
+					some a => {
+						if xattr(a, "name").len() > 0 {
+							/* a GLib container (GPtrArray of utf8) */
+							match conv_value_type(c, g, rv, true) {
+								some te => {
+									ret = some te_clone(te);
+								}
+								none => return,
+							}
+						} else {
+							let k = xattr(a, "length").parse_i64() ?? -1;
+							var lslot = -1;
+							if k >= 0 {
+								lslot = slot_of[k] ?? -2;
+							}
+							let spec = carray_spec(c, g, rv, a, lslot);
+							if spec.len() == 0 {
+								return;
+							}
+							ret = some carray_te(c, g, a);
+							gir_ret = spec;
+						}
+					}
+					none => {
 						match conv_value_type(c, g, rv, true) {
 							some te => {
-								ret = some te_clone(te);
+								if te.kind != TEUnit {
+									var r = te_clone(te);
+									if ctor_type.len() > 0 && r.name != ctor_type {
+										r.name = ctor_type.dup();
+									}
+									/* a throwing gboolean beside out values only says
+								 * "succeeded"; the GError says that already */
+									if throws && has_outs && r.name == "bool" {
+										gir_ret = "drop".dup();
+									} else {
+										/* floating results become owned references */
+										if r.q == QBorrow {
+											sink = sink_fn(g, f, r.name);
+											if sink.len() > 0 {
+												r.q = QOwn;
+											}
+										}
+										ret = some r;
+									}
+								}
 							}
 							none => return,
 						}
-					} else {
-						let k = xattr(a, "length").parse_i64() ?? -1;
-						var lslot = -1;
-						if k >= 0 {
-							lslot = slot_of[k] ?? -2;
-						}
-						let spec = carray_spec(c, g, rv, a, lslot);
-						if spec.len() == 0 {
-							return;
-						}
-						ret = some carray_te(c, g, a);
-						gir_ret = spec;
-					}
-				}
-				none => {
-					match conv_value_type(c, g, rv, true) {
-						some te => {
-							if te.kind != TEUnit {
-								var r = te_clone(te);
-								if ctor_type.len() > 0 && r.name != ctor_type {
-									r.name = ctor_type.dup();
-								}
-								/* a throwing gboolean beside out values only says
-								 * "succeeded"; the GError says that already */
-								if throws && has_outs && r.name == "bool" {
-									gir_ret = "drop".dup();
-								} else {
-									/* floating results become owned references */
-									if r.q == QBorrow {
-										sink = sink_fn(g, f, r.name);
-										if sink.len() > 0 {
-											r.q = QOwn;
-										}
-									}
-									ret = some r;
-								}
-							}
-						}
-						none => return,
 					}
 				}
 			}
@@ -528,6 +549,9 @@ fn conv_callable_as(c: Compiler, g: GirConv, f: XNode, name: str, self_type: str
 					plain = false;
 					continue;
 				}
+				if dir == "out" && gir_container(c, g, p).len() > 0 {
+					return;
+				}
 				if dir == "out" {
 					plain = false;
 					let slot = slot_of[pi] ?? 0;
@@ -606,6 +630,32 @@ fn conv_callable_as(c: Compiler, g: GirConv, f: XNode, name: str, self_type: str
 				var pname = xattr(p, "name").dup();
 				if pname.len() == 0 || pname == "..." {
 					return;
+				}
+				/* a GLib container argument: lists are built for the call,
+				 * pointer arrays, GArrays and string-keyed hash tables are the
+				 * Tallow values themselves (lent: transfer none only) */
+				let cont = gir_container(c, g, p);
+				if cont == "x" {
+					return;
+				}
+				if cont.len() > 0 {
+					let tr = xattr(p, "transfer-ownership");
+					if tr.len() > 0 && tr != "none" {
+						return;
+					}
+					tidx[pi] = params.len();
+					if cont.starts_with("list|") {
+						let cparts = cont.split("|");
+						layout.push("list:${cparts[2]}");
+						plain = false;
+					} else {
+						layout.push("p".dup());
+					}
+					var te = container_te(c, g, p, false);
+					te.nullable = optional;
+					params.push(Param { name = pname, texpr = te, loc = loc_new(g.src, 1, 1, 0), ty = -1, ownp = false,
+						sym = -1 });
+					continue;
 				}
 				match first_kid(p, "array") {
 					some a => {
@@ -897,6 +947,221 @@ fn gir_name(k: XNode) -> str {
 	return xattr(k, "name");
 }
 
+/*
+ * gir_container: for a <parameter> / <return-value> holding a GLib
+ * container, its spec: "list|<ctype>|<slist 0/1>|<transfer>|<kind>",
+ * "parr|<ctype>|<transfer>|<kind>", "hash|<ctype>|<transfer>|<kind>" or
+ * "garr|<ctype>|<transfer>"; transfer is 0 none, 1 container, 2 full, the
+ * element kind 0 string, 1 GObject. "" when `v` is not a container, "x"
+ * for one Tallow cannot express (other elements, non-string keys, a
+ * GArray result that is not transfer full).
+ */
+fn gir_container(c: Compiler, g: GirConv, v: XNode) -> own str {
+	var kind = "".dup();
+	var ct = "".dup();
+	var elems: [str] = [];
+	for k in v.kids {
+		if k.name != "type" && k.name != "array" {
+			continue;
+		}
+		let qn = qualified(g, xattr(k, "name"));
+		if k.name == "type" && (qn == "GLib.List" || qn == "GLib.SList" || qn == "GLib.HashTable") {
+			kind = qn.dup();
+		} else if k.name == "array" && (qn == "GLib.PtrArray" || qn == "GLib.Array") {
+			kind = qn.dup();
+		} else {
+			continue;
+		}
+		ct = xattr(k, "c:type").dup();
+		for e in k.kids {
+			if e.name == "type" {
+				elems.push(xattr(e, "name").dup());
+			}
+		}
+	}
+	if kind.len() == 0 {
+		return "".dup();
+	}
+	var tr = 0;
+	let ta = xattr(v, "transfer-ownership");
+	if ta == "container" {
+		tr = 1;
+	} else if ta == "full" {
+		tr = 2;
+	}
+	if kind == "GLib.Array" {
+		if elems.len() != 1 {
+			return "x".dup();
+		}
+		let sn = map_type_name(elems[0]);
+		if !is_scalar_name(sn) || sn == "bool" || (v.name == "return-value" && tr != 2) {
+			return "x".dup();
+		}
+		return "garr|GArray*|${tr}";
+	}
+	if kind == "GLib.HashTable" {
+		if elems.len() != 2 || (elems[0] != "utf8" && elems[0] != "filename") {
+			return "x".dup();
+		}
+	} else if elems.len() != 1 {
+		return "x".dup();
+	}
+	let ek = elem_kind(c, g, elems[elems.len() - 1]);
+	if ek < 0 {
+		return "x".dup();
+	}
+	if kind == "GLib.List" || kind == "GLib.SList" {
+		var sl = 0;
+		if kind == "GLib.SList" {
+			sl = 1;
+		}
+		if ct.len() == 0 {
+			ct = "gpointer".dup();
+		}
+		return "list|${ct}|${sl}|${tr}|${ek}";
+	}
+	if kind == "GLib.PtrArray" {
+		return "parr|GPtrArray*|${tr}|${ek}";
+	}
+	return "hash|GHashTable*|${tr}|${ek}";
+}
+
+/* 0 for a string element, 1 for a GObject class or interface, -1 otherwise */
+fn elem_kind(c: Compiler, g: GirConv, gname: str) -> i64 {
+	if gname == "utf8" || gname == "filename" {
+		return 0;
+	}
+	let tn = conv_type_name(c, g, gname);
+	if tn.len() == 0 || is_scalar_name(tn) || tn == "str" {
+		return -1;
+	}
+	var free = "".dup();
+	if tn.contains(".") {
+		let dot = tn.find(".") ?? 0;
+		let m = c.by_name[tn[0..dot]] ?? -1;
+		if m >= 0 {
+			let idx = c.modules[m].names[tn[dot + 1..]] ?? -1;
+			if idx >= 0 {
+				match c.modules[m].items[idx].k {
+					IExternType { free_fn, .. } => {
+						free = (free_fn ?? "").dup();
+					}
+					_ => {}
+				}
+			}
+		}
+	} else {
+		for it in g.items {
+			if it.name == tn {
+				match it.k {
+					IExternType { free_fn, .. } => {
+						free = (free_fn ?? "").dup();
+					}
+					_ => {}
+				}
+			}
+		}
+	}
+	if free == "g_object_unref" {
+		return 1;
+	}
+	return -1;
+}
+
+/* the Tallow type of a container value: [T] or {str: V}, owned as a result */
+fn container_te(c: Compiler, g: GirConv, v: XNode, is_ret: bool) -> own TypeExpr {
+	let l = loc_new(g.src, 1, 1, 0);
+	var names: [str] = [];
+	var hash = false;
+	for k in v.kids {
+		if k.name == "type" || k.name == "array" {
+			hash = qualified(g, xattr(k, "name")) == "GLib.HashTable";
+			for e in k.kids {
+				if e.name == "type" {
+					let en = xattr(e, "name");
+					if en == "utf8" || en == "filename" {
+						names.push("str".dup());
+					} else {
+						names.push(conv_type_name(c, g, en));
+					}
+				}
+			}
+		}
+	}
+	var q = QBorrow;
+	if is_ret {
+		q = QOwn;
+	}
+	var ename = "str".dup();
+	if names.len() > 0 {
+		ename = names[names.len() - 1].dup();
+	}
+	let elem = TypeExpr { kind = TENamed, loc = loc_copy(l), q = QDefault, nullable = false, name = ename, elem = none,
+		key = none, elems = [] };
+	if hash {
+		let key = TypeExpr { kind = TENamed, loc = loc_copy(l), q = QDefault, nullable = false, name = "str", elem = none,
+			key = none, elems = [] };
+		return TypeExpr { kind = TEMap, loc = l, q = q, nullable = false, name = "", elem = some elem, key = some key,
+			elems = [] };
+	}
+	return TypeExpr { kind = TEArray, loc = l, q = q, nullable = false, name = "", elem = some elem, key = none,
+		elems = [] };
+}
+
+/*
+ * conv_property: a <property> becomes the hidden item `type_:prop:name`
+ * (dashes become underscores) whose result is the property's type, read
+ * with g_object_get (a copy: strings and objects are owned and may be
+ * none) and written with g_object_set
+ */
+fn conv_property(c: Compiler, g: GirConv, k: XNode, prefix: str, type_name: str) {
+	let pn = xattr(k, "name");
+	if pn.len() == 0 || xattr(k, "introspectable") == "0" {
+		return;
+	}
+	let name = "${prefix}_:prop:${pn.replace("-", "_")}";
+	if g.names.has(name) {
+		return;
+	}
+	var te = match conv_value_type(c, g, k, true) {
+		some t => te_clone(t),
+		none => return,
+	};
+	if te.kind != TENamed {
+		return;
+	}
+	if !is_scalar_name(te.name) && !local_enum(g, te.name) {
+		te.q = QOwn;
+		te.nullable = true;
+	}
+	var mode = "".dup();
+	if xattr(k, "readable") != "0" {
+		mode = "r".dup();
+	}
+	if xattr(k, "writable") == "1" && xattr(k, "construct-only") != "1" {
+		mode = "${mode}w";
+	}
+	let l = loc_new(g.src, 1, 1, 0);
+	var params: [Param] = [];
+	params.push(Param { name = "self".dup(), texpr = TypeExpr { kind = TENamed, loc = loc_copy(l), q = QBorrow,
+		nullable = false, name = type_name.dup(), elem = none, key = none, elems = [] }, loc = loc_copy(l), ty = -1,
+		ownp = false, sym = -1 });
+	var it = mk_item(IExternFn { params = params, ret = some te, fallible = false, cname = pn.dup() }, l, name);
+	it.gir_prop = mode;
+	it.is_signal = true;
+	conv_add_item(g, it);
+}
+
+/* is `n` an enum or flags type of this namespace (passed by value)? */
+fn local_enum(g: GirConv, n: str) -> bool {
+	for it in g.items {
+		if it.name == n {
+			return it.k is ISum;
+		}
+	}
+	return false;
+}
+
 /* "Ns.Type" for a type named in this namespace or another */
 fn qualified(g: GirConv, name: str) -> own str {
 	if name.contains(".") {
@@ -1101,6 +1366,8 @@ fn conv_type_members(c: Compiler, g: GirConv, n: XNode) {
 			conv_callable(c, g, k, "${prefix}_${kn}", "");
 		} else if k.name == "glib:signal" {
 			conv_signal(c, g, k, prefix, name);
+		} else if k.name == "property" {
+			conv_property(c, g, k, prefix, name);
 		}
 	}
 }

@@ -199,6 +199,107 @@ tlw_strv_borrow(
 	GPtrArray      *a
 );
 
+/**
+ * TlwElemKind:
+ * @TLW_ELEM_STRING: elements are strings (g_strdup / g_free)
+ * @TLW_ELEM_OBJECT: elements are GObjects (g_object_ref / g_object_unref)
+ *
+ * The element kinds GIR containers are converted with.
+ */
+typedef enum
+{
+	TLW_ELEM_STRING = 0,
+	TLW_ELEM_OBJECT = 1
+} TlwElemKind;
+
+/**
+ * TlwTransfer:
+ * @TLW_TRANSFER_NONE: the caller owns nothing
+ * @TLW_TRANSFER_CONTAINER: the caller owns the container, not the elements
+ * @TLW_TRANSFER_FULL: the caller owns the container and the elements
+ *
+ * GIR transfer-ownership of a container.
+ */
+typedef enum
+{
+	TLW_TRANSFER_NONE = 0,
+	TLW_TRANSFER_CONTAINER = 1,
+	TLW_TRANSFER_FULL = 2
+} TlwTransfer;
+
+/**
+ * tlw_list_to_array: (skip)
+ * @list: (nullable): a GList or GSList
+ * @slist: whether @list is a GSList
+ * @kind: the element kind
+ * @transfer: what the caller owns of @list
+ *
+ * Converts a GIR list into a Tallow array owning its elements: owned
+ * elements move over, borrowed ones are copied; an owned list is freed.
+ *
+ * Returns: (transfer full): a new array
+ */
+GPtrArray *
+tlw_list_to_array(
+	gpointer        list,
+	gboolean        slist,
+	TlwElemKind     kind,
+	TlwTransfer     transfer
+);
+
+/**
+ * tlw_array_to_list: (skip)
+ * @a: (nullable): a Tallow array
+ * @slist: build a GSList instead of a GList
+ *
+ * A list of @a's elements (borrowed) for a C function that takes a list;
+ * free it with g_list_free() / g_slist_free().
+ *
+ * Returns: a new list (a GList or GSList the caller frees, elements
+ *   borrowed)
+ */
+gpointer
+tlw_array_to_list(
+	GPtrArray      *a,
+	gboolean        slist
+);
+
+/**
+ * tlw_ptr_array_adopt: (skip)
+ * @a: (nullable): a GPtrArray from a GIR call
+ * @kind: the element kind
+ * @transfer: what the caller owns of @a
+ *
+ * Makes a GIR pointer array a Tallow array that owns its elements.
+ *
+ * Returns: (transfer full): @a itself (container or full transfer) or a
+ *   copy (none)
+ */
+GPtrArray *
+tlw_ptr_array_adopt(
+	GPtrArray      *a,
+	TlwElemKind     kind,
+	TlwTransfer     transfer
+);
+
+/**
+ * tlw_hash_to_map: (skip)
+ * @h: (nullable): a GHashTable with string keys from a GIR call
+ * @kind: the value kind
+ * @transfer: what the caller owns of @h
+ *
+ * Copies a GIR hash table into a Tallow `{str: V}` map; an owned table
+ * is released afterwards.
+ *
+ * Returns: (transfer full): a new map
+ */
+GHashTable *
+tlw_hash_to_map(
+	GHashTable     *h,
+	TlwElemKind     kind,
+	TlwTransfer     transfer
+);
+
 G_END_DECLS
 
 #endif /* TLW_COLLECTIONS_H */

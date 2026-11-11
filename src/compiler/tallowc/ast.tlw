@@ -30,7 +30,7 @@ type Builtin =
 	| BArrayClear | BArraySort | BArrayJoin | BArrayIsEmpty
 	| BMapLen | BMapHas | BMapRemove | BMapKeys
 	| BOptUnwrap | BOptIsSome | BOptIsNone | BDup | BRef
-	| BCallClosure | BFnValue | BSignalConnect | BWeakUpgrade | BAppRun | BDictCall | BSignalEmit | BBlock | BProc;
+	| BCallClosure | BFnValue | BSignalConnect | BWeakUpgrade | BAppRun | BDictCall | BSignalEmit | BBlock | BProc | BProp;
 
 /* ---- syntactic types ---- */
 
@@ -352,6 +352,8 @@ struct Item {
 	/* a floating (or borrowed) GIR result taken as owned: the ref_sink
 	 * function that makes it ours ("" for none) */
 	gir_sink: own str,
+	/* a GIR <property> (hidden item `type_:prop:name`): "r", "w" or "rw" */
+	gir_prop: own str,
 	/* `test "title" { }`: a fallible unit function run by `tallow test` */
 	test_title: own str,
 }
@@ -363,7 +365,7 @@ fn mk_item(k: own ItemK, l: own Loc, name: str) -> own Item {
 		cap_tys = [], cap_own = [], src_off = -1, src_line = 1, src_col = 1, src_end = -1, tparams = [], is_generic = false,
 		is_instance = false, inst_tys = [], fn_checked = false, is_pure = false, is_signal = false, is_notify = false,
 		cap_weak = [], cons_iface = [], cons_tvar = [], specialize = false, is_dict = false, dict_tys = [], impl_self = "",
-		gtype = "", gtype_parent = "", signals = [], is_async = false, async_finish = "", gir_args = [], gir_outs = [], gir_ret = "", gir_sink = "",
+		gtype = "", gtype_parent = "", signals = [], is_async = false, async_finish = "", gir_args = [], gir_outs = [], gir_ret = "", gir_sink = "", gir_prop = "",
 		async_args = [], test_title = "" };
 }
 

@@ -537,7 +537,7 @@ fn emit_gir_call(em: Em, call: Expr, fallible: bool) -> own CVal {
 	var cb_scope: {i64: str} = {};
 	var ti = 0;
 	for ent in f.gir_args {
-		if ent == "p" || ent == "strv" {
+		if ent == "p" || ent == "strv" || ent.starts_with("list:") {
 			ti += 1;
 		} else if ent.starts_with("cb:") {
 			let rest = ent[3..];
@@ -575,6 +575,22 @@ fn emit_gir_call(em: Em, call: Expr, fallible: bool) -> own CVal {
 			ti += 1;
 		} else if ent == "sarr" {
 			cargs.push((atmp[ti] ?? "NULL").dup());
+			ti += 1;
+		} else if ent.starts_with("list:") {
+			/* a list of the array's elements for the call, freed after it */
+			let sl = ent[5..] == "1";
+			var slc = "FALSE";
+			if sl {
+				slc = "TRUE";
+			}
+			let v = stmt_tmp_raw(em, "gpointer", "NULL", "l");
+			em.pre().push("${v} = tlw_array_to_list(${codes[ti]}, ${slc});\n");
+			if sl {
+				post.push("g_slist_free((GSList *)${v});\n");
+			} else {
+				post.push("g_list_free((GList *)${v});\n");
+			}
+			cargs.push(v);
 			ti += 1;
 		} else if ent.starts_with("len:") {
 			let k = ent[4..].parse_i64() ?? 0;
@@ -795,6 +811,19 @@ fn gir_value(em: Em, spec: str, tmp: str, otmp: [str], ty: i64) -> own str {
 		}
 		return "((${ctype(em, ty, true)})g_boxed_copy(${copy[2..]}(), &${tmp}))";
 	}
+	if kind == "list" {
+		var sl = "FALSE";
+		if parts[2] == "1" {
+			sl = "TRUE";
+		}
+		return "tlw_list_to_array((gpointer)${tmp}, ${sl}, (TlwElemKind)${parts[4]}, (TlwTransfer)${parts[3]})";
+	}
+	if kind == "parr" {
+		return "tlw_ptr_array_adopt(${tmp}, (TlwElemKind)${parts[3]}, (TlwTransfer)${parts[2]})";
+	}
+	if kind == "hash" {
+		return "tlw_hash_to_map(${tmp}, (TlwElemKind)${parts[3]}, (TlwTransfer)${parts[2]})";
+	}
 	if kind == "arr" || kind == "strv" {
 		let ls = parts[2].parse_i64() ?? -1;
 		var n = "-1".dup();
@@ -865,7 +894,7 @@ fn emit_fallible_call(em: Em, call: Expr) -> own CVal {
 		return cv(t, true);
 	}
 	let f = item_of(c, call.item);
-	if f.gir_args.len() > 0 {
+	if f.gir_args.len() > 0 || f.gir_ret.len() > 0 {
 		return emit_gir_call(em, call, true);
 	}
 	em.uses_err = true;
@@ -1881,6 +1910,14 @@ fn emit_raw(em: Em, e: Expr) -> own CVal {
 			if e.sym >= 0 {
 				return cv(c.syms[e.sym].c_name.dup(), false);
 			}
+			if e.builtin == BProp {
+				/* g_object_get writes a copy into a temporary */
+				let p = item_of(c, e.item);
+				let owned = is_pointer(c, e.ty);
+				let t = stmt_tmp(em, e.ty, owned, "p");
+				em.pre().push("g_object_get(${emit_val(em, obj, WBorrow)}, \"${p.c_name}\", &${t}, NULL);\n");
+				return cv(t, owned);
+			}
 			if is_tuple(c, obj.ty) {
 				return cv("(${emit_val(em, obj, WBorrow)}).f${e.vidx}", false);
 			}
@@ -1903,7 +1940,7 @@ fn emit_raw(em: Em, e: Expr) -> own CVal {
 			if e.fallible {
 				return emit_fallible_call(em, e);
 			}
-			if item_of(c, e.item).gir_args.len() > 0 {
+			if item_of(c, e.item).gir_args.len() > 0 || item_of(c, e.item).gir_ret.len() > 0 {
 				return emit_gir_call(em, e, false);
 			}
 			let a = call_args(em, e, callee, args);
@@ -3354,6 +3391,11 @@ fn emit_assign(em: Em, target: Expr, value: Expr, compound: bool, op: Op, core: 
 			core.push("${cn} = ${emit_val(em, value, WBorrow)};\n");
 		}
 		EField { obj, name } => {
+			if target.builtin == BProp {
+				let p = item_of(c, target.item);
+				core.push("g_object_set(${emit_val(em, obj, WBorrow)}, \"${p.c_name}\", (${ctype(em, target.ty, false)})(${emit_val(em, value, WBorrow)}), NULL);\n");
+				return;
+			}
 			var fown = false;
 			var prop = false;
 			var owner = -1;

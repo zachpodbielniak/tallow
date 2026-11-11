@@ -1,0 +1,10 @@
+gir_props.tlw:6:4: error[E0207]: the property `name` is read-only
+     6 | 	a.name = "other";
+       | 	  ^
+gir_props.tlw:7:14: error[E0401]: the property value: expected `bool`, found `str`
+     7 | 	a.enabled = "yes";
+       | 	            ^
+gir_props.tlw:8:13: error[E0307]: type `SimpleAction` has no field `colour`
+     8 | 	print("${a.colour}");
+       | 	           ^
+tallow: 3 errors

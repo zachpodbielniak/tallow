@@ -1,0 +1,14 @@
+/* GIR properties without a getter: obj.prop reads with g_object_get (a copy), obj.prop = v writes with g_object_set */
+import GLib, Gio from gir;
+
+fn main() {
+	let a = Gio.SimpleAction.new("go", none);
+	print("name ${a.name ?? "-"} enabled ${a.enabled}");
+	a.enabled = false;
+	print("enabled ${a.enabled}");
+	let app = Gio.Application.new(none, .default_flags);
+	app.application_id = "org.example.Props";
+	print("id ${app.application_id ?? "-"} flags ${app.flags == .default_flags}");
+	app.inactivity_timeout = 1500;
+	print("timeout ${app.inactivity_timeout}");
+}

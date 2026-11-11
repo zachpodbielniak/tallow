@@ -314,6 +314,23 @@ fn set_search(c: Compiler, o: Opts) {
 	}
 }
 
+/* the running compiler's size and modification time: a rebuilt compiler
+ * (same version and commit, new code) misses the cache */
+fn self_stamp() -> own str = inline c () -> own str {
+	g_autofree gchar *exe = g_file_read_link("/proc/self/exe", NULL);
+	g_autoptr(GFile) f = NULL;
+	g_autoptr(GFileInfo) info = NULL;
+
+	if (exe == NULL)
+		return g_strdup("");
+	f = g_file_new_for_path(exe);
+	info = g_file_query_info(f, "standard::size,time::modified", G_FILE_QUERY_INFO_NONE, NULL, NULL);
+	if (info == NULL)
+		return g_strdup("");
+	return g_strdup_printf("%" G_GINT64_FORMAT ":%" G_GUINT64_FORMAT, (gint64)g_file_info_get_size(info),
+		(guint64)g_file_info_get_attribute_uint64(info, "time::modified"));
+}
+
 /*
  * build_cached: the binary of a loaded program under
  * $XDG_CACHE_HOME/tallow/run/HASH/prog, keyed by every source it reads,
@@ -322,7 +339,7 @@ fn set_search(c: Compiler, o: Opts) {
  */
 fn build_cached(c: Compiler, o: Opts, mode: str) -> own str {
 	var key = buf_new();
-	key.push("tallow ${cfg("version")} ${cfg("sha")} ${mode}\n");
+	key.push("tallow ${cfg("version")} ${cfg("sha")} ${self_stamp()} ${mode}\n");
 	for s in c.d.sources {
 		key.push("${s.path}\n${s.text.len()}\n${s.text}\n");
 	}
