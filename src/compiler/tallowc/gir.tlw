@@ -332,12 +332,28 @@ fn conv_callable_as(c: Compiler, g: GirConv, f: XNode, name: str, self_type: str
 		none => {}
 	}
 	var dropped: {i64: bool} = {};
+	/* callbacks: which parameter carries each one's user data and destroy */
+	var cb_data_of: {i64: i64} = {};
+	var cb_destroy_of: {i64: i64} = {};
 	match first_kid(f, "parameters") {
 		some ps => {
 			var i = 0;
 			for p in ps.kids {
 				if p.name != "parameter" {
 					continue;
+				}
+				/* a GDestroyNotify parameter is itself scoped (async): it is
+				 * the destroy of an earlier callback, not a callback */
+				if xattr(p, "scope").len() > 0 && !cb_destroy_of.has(i) {
+					let cl = xattr(p, "closure").parse_i64() ?? -1;
+					let ds = xattr(p, "destroy").parse_i64() ?? -1;
+					if cl < 0 {
+						return;
+					}
+					cb_data_of[cl] = i;
+					if ds >= 0 {
+						cb_destroy_of[ds] = i;
+					}
 				}
 				if xattr(p, "direction") == "out" {
 					let optional = xattr(p, "optional") == "1" || xattr(p, "allow-none") == "1";
@@ -459,7 +475,43 @@ fn conv_callable_as(c: Compiler, g: GirConv, f: XNode, name: str, self_type: str
 				i += 1;
 				let dir = xattr(p, "direction");
 				let optional = xattr(p, "optional") == "1" || xattr(p, "allow-none") == "1" || xattr(p, "nullable") == "1";
-				if xattr(p, "closure").len() > 0 || xattr(p, "scope").len() > 0 {
+				/* a callback (a Tallow function value), its user data (the
+				 * closure) and its destroy notify */
+				if cb_data_of.has(pi) {
+					layout.push("cbdataof:${cb_data_of[pi] ?? 0}");
+					plain = false;
+					continue;
+				}
+				if cb_destroy_of.has(pi) {
+					layout.push("cbdestroyof:${cb_destroy_of[pi] ?? 0}");
+					plain = false;
+					continue;
+				}
+				let scope = xattr(p, "scope");
+				if scope.len() > 0 {
+					var tn = "".dup();
+					var cbct = "".dup();
+					match first_kid(p, "type") {
+						some t => {
+							tn = xattr(t, "name").dup();
+							cbct = xattr(t, "c:type").dup();
+						}
+						none => {}
+					}
+					let key = qualified(g, tn);
+					let spec = c.gir_callbacks[key] ?? "";
+					var pname = xattr(p, "name").dup();
+					if spec.len() == 0 || pname.len() == 0 || cbct.len() == 0 || (dir.len() > 0 && dir != "in") {
+						return;
+					}
+					tidx[pi] = params.len();
+					layout.push("cb:${scope}:${key}:${cbct}");
+					params.push(Param { name = pname, texpr = callback_te(g, spec), loc = loc_new(g.src, 1, 1, 0), ty = -1,
+						ownp = false, sym = -1 });
+					plain = false;
+					continue;
+				}
+				if xattr(p, "closure").len() > 0 {
 					return;
 				}
 				if dir == "inout" {
@@ -560,6 +612,27 @@ fn conv_callable_as(c: Compiler, g: GirConv, f: XNode, name: str, self_type: str
 						if xattr(a, "name").len() == 0 {
 							/* a C array: [str] or [scalar], lent for the call (an
 							 * array the function takes over is not imported) */
+							let k0 = xattr(a, "length").parse_i64() ?? -1;
+							var et0 = "".dup();
+							var ect0 = "".dup();
+							match first_kid(a, "type") {
+								some t => {
+									et0 = xattr(t, "name").dup();
+									ect0 = xattr(t, "c:type").dup();
+								}
+								none => {}
+							}
+							if (et0 == "gchar" || ect0 == "gchar" || ect0 == "char") && k0 >= 0 {
+								/* text with a length (g_regex_replace_eval's string): a str */
+								tidx[pi] = params.len();
+								layout.push("sarr".dup());
+								plain = false;
+								let l = loc_new(g.src, 1, 1, 0);
+								params.push(Param { name = pname, texpr = TypeExpr { kind = TENamed, loc = loc_copy(l), q = QBorrow,
+									nullable = optional, name = "str", elem = none, key = none, elems = [] }, loc = loc_new(g.src, 1, 1, 0), ty = -1,
+									ownp = false, sym = -1 });
+								continue;
+							}
 							let et = carray_elem(c, g, a);
 							let tr = xattr(p, "transfer-ownership");
 							if et.len() == 0 || (tr.len() > 0 && tr != "none") {
@@ -611,6 +684,18 @@ fn conv_callable_as(c: Compiler, g: GirConv, f: XNode, name: str, self_type: str
 				return;
 			}
 			layout[li] = "len:${ti}";
+		} else if layout[li].starts_with("cbdataof:") || layout[li].starts_with("cbdestroyof:") {
+			let colon = layout[li].find(":") ?? 0;
+			let gi = layout[li][colon + 1..].parse_i64() ?? -1;
+			let ti = tidx[gi] ?? -1;
+			if ti < 0 {
+				return;
+			}
+			if layout[li].starts_with("cbdataof:") {
+				layout[li] = "cbdata:${ti}";
+			} else {
+				layout[li] = "cbdestroy:${ti}";
+			}
 		}
 	}
 	/* out values join the result: alone, or in a tuple after the C result */
@@ -677,6 +762,139 @@ fn sink_fn(g: GirConv, f: XNode, tname: str) -> own str {
 		}
 	}
 	return "".dup();
+}
+
+/*
+ * conv_callback: record a <callback> whose values a Tallow function can
+ * provide: exactly one user-data parameter (the closure travels there),
+ * the others plain `in` values Tallow can express, and a result that is
+ * nothing, a scalar or an owned (transfer full) value.
+ */
+fn conv_callback(c: Compiler, g: GirConv, n: XNode) {
+	let name = xattr(n, "name");
+	if name.len() == 0 || xattr(n, "introspectable") == "0" {
+		return;
+	}
+	var spec = buf_new();
+	spec.push(g.ns);
+	match first_kid(n, "return-value") {
+		some rv => {
+			let ct = match first_kid(rv, "type") {
+				some t => xattr(t, "c:type"),
+				none => "",
+			};
+			match conv_value_type(c, g, rv, true) {
+				some te => {
+					if te.kind == TEUnit {
+						spec.push(";void|()|0");
+					} else {
+						if ct.len() == 0 || (te.q != QOwn && !is_scalar_name(te.name)) || te.nullable {
+							return;
+						}
+						var owns = "0";
+						if te.q == QOwn {
+							owns = "1";
+						}
+						spec.push(";${ct}|${te.name}|${owns}");
+					}
+				}
+				none => return,
+			}
+		}
+		none => spec.push(";void|()|0"),
+	}
+	var ndata = 0;
+	match first_kid(n, "parameters") {
+		some ps => {
+			for p in ps.kids {
+				if p.name != "parameter" {
+					continue;
+				}
+				let dir = xattr(p, "direction");
+				if dir.len() > 0 && dir != "in" {
+					return;
+				}
+				if xattr(p, "closure").len() > 0 {
+					spec.push(";data");
+					ndata += 1;
+					continue;
+				}
+				let ct = match first_kid(p, "type") {
+					some t => xattr(t, "c:type"),
+					none => "",
+				};
+				if ct.len() == 0 || xattr(p, "transfer-ownership") == "full" {
+					return;
+				}
+				match conv_value_type(c, g, p, false) {
+					some te => {
+						if te.kind == TEUnit {
+							return;
+						}
+						var nul = "0";
+						if te.nullable {
+							nul = "1";
+						}
+						spec.push(";${ct}|${te.name}|${nul}");
+					}
+					none => return,
+				}
+			}
+		}
+		none => {}
+	}
+	if ndata != 1 {
+		return;
+	}
+	c.gir_callbacks[qualified(g, name)] = spec.str().dup();
+}
+
+/*
+ * the Tallow type `fn(..) -> R` of a recorded callback, seen from
+ * namespace `g` (types local to the callback's namespace are qualified
+ * when used from another one)
+ */
+fn callback_te(g: GirConv, spec: str) -> own TypeExpr {
+	let parts = spec.split(";");
+	let ns = parts[0];
+	let l = loc_new(g.src, 1, 1, 0);
+	var elems: [TypeExpr] = [];
+	var ret: ?TypeExpr = none;
+	for i, part in parts {
+		if i == 0 || part == "data" {
+			continue;
+		}
+		let f = part.split("|");
+		var tn = f[1].dup();
+		if ns != g.ns && !tn.contains(".") && !is_scalar_name(tn) && tn != "str" && tn != "()" {
+			tn = "${ns}.${tn}";
+		}
+		if i == 1 {
+			if tn != "()" {
+				var q = QBorrow;
+				if f[2] == "1" {
+					q = QOwn;
+				}
+				ret = some TypeExpr { kind = TENamed, loc = loc_copy(l), q = q, nullable = false, name = tn, elem = none,
+					key = none, elems = [] };
+			}
+			continue;
+		}
+		elems.push(TypeExpr { kind = TENamed, loc = loc_copy(l), q = QBorrow, nullable = f[2] == "1", name = tn,
+			elem = none, key = none, elems = [] });
+	}
+	return TypeExpr { kind = TEFn, loc = l, q = QDefault, nullable = false, name = "", elem = ret, key = none,
+		elems = elems };
+}
+
+/* the name bindings use: a function that `shadows` another takes its name
+ * (g_idle_add_full is GLib.idle_add) */
+fn gir_name(k: XNode) -> str {
+	let sh = xattr(k, "shadows");
+	if sh.len() > 0 {
+		return sh;
+	}
+	return xattr(k, "name");
 }
 
 /* "Ns.Type" for a type named in this namespace or another */
@@ -862,7 +1080,7 @@ fn conv_type_members(c: Compiler, g: GirConv, n: XNode) {
 	let name = xattr(n, "name");
 	let prefix = snake_case(name);
 	for k in n.kids {
-		let kn = xattr(k, "name");
+		let kn = gir_name(k);
 		if k.name == "method" && kn.ends_with("_async") {
 			/* foo_async + foo_finish: a method returning a future */
 			let base = kn[0..kn.len() - 6];
@@ -1166,6 +1384,12 @@ fn gir_convert(c: Compiler, ns: str, path: str, root: XNode, l: Loc) -> i64 {
 					conv_alias(c, g, k);
 				}
 			}
+			/* pass 1b: callback types (their parameters may use the types) */
+			for k in nsn.kids {
+				if k.name == "callback" {
+					conv_callback(c, g, k);
+				}
+			}
 			/* pass 2: methods, constructors, functions */
 			for k in nsn.kids {
 				let kind = k.name;
@@ -1174,7 +1398,7 @@ fn gir_convert(c: Compiler, ns: str, path: str, root: XNode, l: Loc) -> i64 {
 						conv_type_members(c, g, k);
 					}
 				} else if kind == "function" {
-					conv_callable(c, g, k, xattr(k, "name"), "");
+					conv_callable(c, g, k, gir_name(k), "");
 				}
 			}
 		}

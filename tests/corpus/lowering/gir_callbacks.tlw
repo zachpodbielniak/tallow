@@ -1,0 +1,36 @@
+/* GIR callbacks: a trampoline per callback type and closure type; notified scope refs the closure and frees it with a GDestroyNotify */
+import GLib from gir;
+
+fn shout(m: GLib.MatchInfo, res: GLib.String) -> bool {
+	let w = m.fetch(0) ?? "".dup();
+	res.append(w.upper());
+	return false;
+}
+
+fn main() -> int ! GError {
+	let label = "tick".dup();
+	GLib.idle_add(0, \[var n = 0, label]() {
+		n += 1;
+		print("${label} ${n}");
+		return n < 3;
+	});
+	GLib.timeout_add(0, 20, \() {
+		print("timeout");
+		return false;
+	});
+	let ctx = GLib.MainContext.default();
+	for i in 0..4 {
+		ctx.iteration(true);
+	}
+	let digits = GLib.Regex.new("[0-9]+", .default, .default)? ?? fail("no regex");
+	let out = digits.replace_eval("a1b22c333", 0, .default, \[var n = 0](m, res) {
+		n += 1;
+		let w = m.fetch(0) ?? "?".dup();
+		res.append("<${n}:${w}>");
+		return false;
+	})?;
+	print(out);
+	let words = GLib.Regex.new("[a-z]+", .default, .default)? ?? fail("no regex");
+	print(words.replace_eval("one two", 0, .default, shout)?);
+	return 0;
+}

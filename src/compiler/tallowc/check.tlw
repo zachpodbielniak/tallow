@@ -4804,6 +4804,12 @@ fn check_match_temp(c: Compiler, v: Expr, what: str) {
 				c.d.error(v.loc, "E0603", "${what} borrows from the `match` scrutinee, a temporary freed at the end of the statement; bind it to a name first (`let r = ...; match r { ... }`)");
 			}
 		}
+		EIndex { obj, .. } => {
+			/* an element borrowed out of a temporary array or map */
+			if v.mode == MBorrowed && is_pointer(c, v.ty) && is_owned_temp(c, obj) {
+				c.d.error(v.loc, "E0603", "${what} is borrowed from a temporary collection freed at the end of the statement; bind the collection to a name first");
+			}
+		}
 		ECall { callee, args } => {
 			/* a borrowed result may point into any argument (a GIR `transfer
 			 * none` result usually points into its receiver): an argument
