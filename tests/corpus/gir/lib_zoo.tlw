@@ -1,0 +1,46 @@
+/* a @gtype library exported with -H and --gir: classes with properties, signals and methods, an interface, a boxed type */
+module zoo.lib prefix "zoo";
+
+@gtype iface Speaker {
+	fn speak(self) -> own str;
+}
+
+@gtype(derivable)
+struct Animal {
+	@prop name: own str,
+	@prop legs: i64,
+	@signal fed(food: str, grams: i64);
+}
+
+@gtype(final)
+struct Dog : Animal {
+	@prop good: bool,
+}
+
+@gtype(boxed)
+struct Point {
+	x: i64,
+	y: i64,
+}
+
+impl Speaker for Dog {
+	fn speak(self) -> own str {
+		return "${self.name}: woof";
+	}
+}
+
+/* a method: the first parameter is the class */
+fn feed(a: Animal, grams: i64) {
+	a.fed.emit("meat", grams);
+}
+
+fn make_dog(name: str) -> own Dog {
+	let d = Dog { good = true };
+	d.name = name;
+	d.legs = 4;
+	return d;
+}
+
+fn origin() -> own Point {
+	return Point { x = 0, y = 0 };
+}

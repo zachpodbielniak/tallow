@@ -2417,6 +2417,34 @@ fn emit_boxed_helpers(em: Em, it: Item, protos: Buf, defs: Buf) {
 	defs.push("return copy;\n}\n\nG_DEFINE_BOXED_TYPE(${n}, ${s}, ${s}_copy, ${s}_free)\n\n");
 }
 
+/* the prototypes of a GInterface's dispatchers */
+fn ginterface_protos(em: Em, it: Item) -> own str {
+	let c = em.c;
+	var b = buf_new();
+	match it.k {
+		IIface { methods } => {
+			for im in methods {
+				let dn = "${snake_case(it.name)}_${im.name}";
+				match c.modules[it.mod_id].names[dn] {
+					some idx => {
+						let d = item_of(c, it.mod_id * ITEM_SHIFT + idx);
+						b.push("${ctype(em, im.ret_ty, im.ret_own)}\n${d.c_name}(\n${it.c_name} *self");
+						for k, prm in im.params {
+							if k > 0 {
+								b.push(",\n${cdecl_var(em, prm.ty, prm.ownp, prm.name)}");
+							}
+						}
+						b.push("\n);\n");
+					}
+					none => {}
+				}
+			}
+		}
+		_ => {}
+	}
+	return b.take();
+}
+
 /* a GInterface: G_DEFINE_INTERFACE and the dispatchers `iface_m(self, ...)` */
 fn emit_ginterface(em: Em, it: Item) -> own str {
 	let c = em.c;
@@ -4430,6 +4458,8 @@ fn emit_program(c: Compiler) -> own str {
 				IIface { .. } => {
 					if it.gtype.len() > 0 {
 						helpers.push(emit_ginterface(em, it));
+						/* the dispatchers are public API (the header, the GIR) */
+						protos.push(ginterface_protos(em, it));
 					}
 				}
 				IInclude { header } => {
@@ -4708,6 +4738,216 @@ fn gir_callable(c: Compiler, f: Item) -> bool {
 }
 
 /*
+ * one callable as GIR: `tag` is function, method or constructor; a
+ * method's first parameter becomes the <instance-parameter>
+ */
+fn gir_callable_xml(em: Em, it: Item, tag: str, name: str, method: bool, ind: str) -> own str {
+	let c = em.c;
+	var o = buf_new();
+	var throws = "";
+	if item_fallible(it) {
+		throws = " throws=\"1\"";
+	}
+	o.push("${ind}<${tag} name=\"${name}\" c:identifier=\"${it.c_name}\"${throws}>\n");
+	let rt = it.ret_ty;
+	let out_result = item_fallible(it) && !is_pointer(c, rt) && c.types[rt].kind != KUnit;
+	if item_fallible(it) && !is_pointer(c, rt) {
+		o.push("${ind}  <return-value transfer-ownership=\"none\"><type name=\"gboolean\" c:type=\"gboolean\"/></return-value>\n");
+	} else {
+		var nl = "";
+		if c.types[rt].nullable || (item_fallible(it) && is_pointer(c, rt)) {
+			nl = " nullable=\"1\"";
+		}
+		o.push("${ind}  <return-value transfer-ownership=\"${gir_transfer(c, rt, it.ret_own)}\"${nl}>${gir_type_elem(em, rt, it.ret_own)}</return-value>\n");
+	}
+	let params = item_params(c, it);
+	if params.len() > 0 || out_result {
+		o.push("${ind}  <parameters>\n");
+		for i, p in params {
+			var nl = "";
+			if c.types[p.ty].nullable {
+				nl = " nullable=\"1\"";
+			}
+			var ptag = "parameter";
+			if method && i == 0 {
+				ptag = "instance-parameter";
+			}
+			o.push("${ind}    <${ptag} name=\"${p.name}\" transfer-ownership=\"${gir_transfer(c, p.ty, p.ownp)}\"${nl}>${gir_type_elem(em, p.ty, p.ownp)}</${ptag}>\n");
+		}
+		if out_result {
+			o.push("${ind}    <parameter name=\"out_result\" direction=\"out\" caller-allocates=\"0\" transfer-ownership=\"full\"><type name=\"${gir_type_name(c, rt)}\" c:type=\"${ctype(em, rt, false)}*\"/></parameter>\n");
+		}
+		o.push("${ind}  </parameters>\n");
+	}
+	o.push("${ind}</${tag}>\n");
+	return o.take();
+}
+
+/* the class or interface item a root function is a method of (-1: none) */
+fn gir_method_owner(c: Compiler, it: Item) -> i64 {
+	let params = item_params(c, it);
+	if params.len() == 0 {
+		return -1;
+	}
+	let t = params[0].ty;
+	if t < 0 || c.types[t].nullable || c.types[t].kind != KStruct {
+		return -1;
+	}
+	let owner = item_of(c, c.types[t].item);
+	if (owner.gtype == "final" || owner.gtype == "derivable") && c.types[t].item / ITEM_SHIFT == c.root {
+		return c.types[t].item;
+	}
+	return -1;
+}
+
+/* a method's GIR name: its C name less the class's (or the library's) prefix */
+fn gir_method_name(it: Item, cls: Item, pfx: str) -> own str {
+	if it.c_name.starts_with("${cls.c_snake}_") {
+		return it.c_name[cls.c_snake.len() + 1..];
+	}
+	if it.c_name.starts_with("${pfx}_") {
+		return it.c_name[pfx.len() + 1..];
+	}
+	return it.c_name.dup();
+}
+
+/* the GIR name of a class's parent ("GObject.Object" at the root) */
+fn gir_parent_name(c: Compiler, it: Item) -> own str {
+	if it.parent_id < 0 {
+		return "GObject.Object".dup();
+	}
+	let p = item_of(c, it.parent_id);
+	let pm = c.modules[it.parent_id / ITEM_SHIFT];
+	if it.parent_id / ITEM_SHIFT == c.root {
+		return p.name.dup();
+	}
+	return "${pm.name ?? ""}.${p.name}";
+}
+
+/*
+ * a @gtype class as GIR: the <class> with its properties (and their
+ * getter / setter methods), signals, implemented interfaces and the
+ * module functions taking it first as methods, then its class struct
+ */
+fn gir_class_xml(em: Em, it: Item, id: i64, pfx: str) -> own str {
+	let c = em.c;
+	let md = c.modules[c.root];
+	var o = buf_new();
+	let parent = gir_parent_name(c, it);
+	o.push("    <class name=\"${it.name}\" c:type=\"${it.c_name}\" parent=\"${parent}\" glib:type-name=\"${it.c_name}\" glib:get-type=\"${it.c_snake}_get_type\" glib:type-struct=\"${it.name}Class\">\n");
+	/* interfaces this module implements on it */
+	for other in md.items {
+		match other.k {
+			IImpl { iface_name, target, .. } => {
+				if target == it.name {
+					match md.names[iface_name] {
+						some ii => {
+							if md.items[ii].gtype.len() > 0 {
+								o.push("      <implements name=\"${iface_name}\"/>\n");
+							}
+						}
+						none => {}
+					}
+				}
+			}
+			_ => {}
+		}
+	}
+	/* properties: getter and setter methods, then the <property> */
+	let fields = item_fields(c, it);
+	var props = buf_new();
+	for f in fields {
+		if !f.is_prop || gir_type_name(c, f.ty).len() == 0 {
+			continue;
+		}
+		let gt = gir_type_elem(em, f.ty, false);
+		o.push("      <method name=\"get_${f.name}\" c:identifier=\"${it.c_snake}_get_${f.name}\">\n        <return-value transfer-ownership=\"none\">${gt}</return-value>\n        <parameters>\n          <instance-parameter name=\"self\" transfer-ownership=\"none\"><type name=\"${it.name}\" c:type=\"${it.c_name} *\"/></instance-parameter>\n        </parameters>\n      </method>\n");
+		o.push("      <method name=\"set_${f.name}\" c:identifier=\"${it.c_snake}_set_${f.name}\">\n        <return-value transfer-ownership=\"none\"><type name=\"none\" c:type=\"void\"/></return-value>\n        <parameters>\n          <instance-parameter name=\"self\" transfer-ownership=\"none\"><type name=\"${it.name}\" c:type=\"${it.c_name} *\"/></instance-parameter>\n          <parameter name=\"value\" transfer-ownership=\"none\">${gt}</parameter>\n        </parameters>\n      </method>\n");
+		props.push("      <property name=\"${f.name.replace("_", "-")}\" writable=\"1\" transfer-ownership=\"none\" getter=\"get_${f.name}\" setter=\"set_${f.name}\">${gt}</property>\n");
+	}
+	/* module functions taking the class first */
+	for fi, f in md.items {
+		match f.k {
+			IFn { .. } => {
+				if !f.is_main && gir_callable(c, f) && gir_method_owner(c, f) == id {
+					o.push(gir_callable_xml(em, f, "method", gir_method_name(f, it, pfx), true, "      "));
+				}
+			}
+			_ => {}
+		}
+	}
+	o.push(props.str());
+	/* signals, from their hidden items */
+	for sg in it.signals {
+		match md.names["${snake_case(it.name)}_::${sg.name}"] {
+			some si => {
+				let s = md.items[si];
+				o.push("      <glib:signal name=\"${sg.name.replace("_", "-")}\" when=\"last\">\n        <return-value transfer-ownership=\"none\">${gir_type_elem(em, s.ret_ty, false)}</return-value>\n");
+				let ps = item_params(c, s);
+				if ps.len() > 1 {
+					o.push("        <parameters>\n");
+					for i, p in ps {
+						if i > 0 {
+							o.push("          <parameter name=\"${p.name}\" transfer-ownership=\"none\">${gir_type_elem(em, p.ty, false)}</parameter>\n");
+						}
+					}
+					o.push("        </parameters>\n");
+				}
+				o.push("      </glib:signal>\n");
+			}
+			none => {}
+		}
+	}
+	o.push("    </class>\n");
+	/* the class struct: the parent's class struct first */
+	var pclass = "GObject.ObjectClass".dup();
+	var pctype = "GObjectClass".dup();
+	if it.parent_id >= 0 {
+		let p = item_of(c, it.parent_id);
+		pclass = "${gir_parent_name(c, it)}Class";
+		pctype = "${p.c_name}Class";
+	}
+	o.push("    <record name=\"${it.name}Class\" c:type=\"${it.c_name}Class\" glib:is-gtype-struct-for=\"${it.name}\">\n      <field name=\"parent_class\"><type name=\"${pclass}\" c:type=\"${pctype}\"/></field>\n");
+	if it.gtype == "derivable" {
+		o.push("      <field name=\"padding\" readable=\"0\" private=\"1\"><array zero-terminated=\"0\" fixed-size=\"8\"><type name=\"gpointer\" c:type=\"gpointer\"/></array></field>\n");
+	}
+	o.push("    </record>\n");
+	return o.take();
+}
+
+/* a @gtype interface as GIR: <interface> with its dispatchers as methods */
+fn gir_iface_xml(em: Em, it: Item) -> own str {
+	let c = em.c;
+	var o = buf_new();
+	o.push("    <interface name=\"${it.name}\" c:type=\"${it.c_name}\" glib:type-name=\"${it.c_name}\" glib:get-type=\"${it.c_snake}_get_type\" glib:type-struct=\"${it.name}Interface\">\n      <prerequisite name=\"GObject.Object\"/>\n");
+	match it.k {
+		IIface { methods } => {
+			for im in methods {
+				var ok = gir_type_name(c, im.ret_ty).len() > 0;
+				for i, p in im.params {
+					if i > 0 && (p.ty < 0 || gir_type_name(c, p.ty).len() == 0) {
+						ok = false;
+					}
+				}
+				if !ok {
+					continue;
+				}
+				o.push("      <method name=\"${im.name}\" c:identifier=\"${it.c_snake}_${im.name}\">\n        <return-value transfer-ownership=\"${gir_transfer(c, im.ret_ty, im.ret_own)}\">${gir_type_elem(em, im.ret_ty, im.ret_own)}</return-value>\n        <parameters>\n          <instance-parameter name=\"self\" transfer-ownership=\"none\"><type name=\"${it.name}\" c:type=\"${it.c_name} *\"/></instance-parameter>\n");
+				for i, p in im.params {
+					if i > 0 {
+						o.push("          <parameter name=\"${p.name}\" transfer-ownership=\"${gir_transfer(c, p.ty, p.ownp)}\">${gir_type_elem(em, p.ty, p.ownp)}</parameter>\n");
+					}
+				}
+				o.push("        </parameters>\n      </method>\n");
+			}
+		}
+		_ => {}
+	}
+	o.push("    </interface>\n    <record name=\"${it.name}Interface\" c:type=\"${it.c_name}Interface\" glib:is-gtype-struct-for=\"${it.name}\">\n      <field name=\"parent_iface\"><type name=\"GObject.TypeInterface\" c:type=\"GTypeInterface\"/></field>\n    </record>\n");
+	return o.take();
+}
+
+/*
  * emit_gir :: borrow Compiler -> borrow str -> borrow str -> borrow str -> own str
  * The GIR description of the root module's public API: functions,
  * enums, and structs / sums as opaque records.
@@ -4727,12 +4967,26 @@ fn emit_gir(c: Compiler, ns: str, version: str, header: str) -> own str {
 	var o = buf_new();
 	o.push("<?xml version=\"1.0\"?>\n<!-- Generated by tallow. Do not edit. -->\n");
 	o.push("<repository version=\"1.2\"\n            xmlns=\"http://www.gtk.org/introspection/core/1.0\"\n            xmlns:c=\"http://www.gtk.org/introspection/c/1.0\"\n            xmlns:glib=\"http://www.gtk.org/introspection/glib/1.0\">\n");
-	o.push("  <include name=\"GLib\" version=\"2.0\"/>\n");
+	o.push("  <include name=\"GLib\" version=\"2.0\"/>\n  <include name=\"GObject\" version=\"2.0\"/>\n");
 	o.push("  <c:include name=\"${xml_escape(header)}\"/>\n");
 	o.push("  <namespace name=\"${ns}\" version=\"${version}\" shared-library=\"\" c:identifier-prefixes=\"${md.type_prefix}\" c:symbol-prefixes=\"${pfx}\">\n");
-	for it in md.items {
+	for i, it in md.items {
+		let id = c.root * ITEM_SHIFT + i;
 		match it.k {
-			IStruct { .. } => o.push("    <record name=\"${it.name}\" c:type=\"${it.c_name}\" disguised=\"1\" opaque=\"1\"/>\n"),
+			IStruct { .. } => {
+				if it.gtype == "final" || it.gtype == "derivable" {
+					o.push(gir_class_xml(em, it, id, pfx));
+				} else if it.gtype == "boxed" {
+					o.push("    <record name=\"${it.name}\" c:type=\"${it.c_name}\" opaque=\"1\" glib:type-name=\"${it.c_name}\" glib:get-type=\"${it.c_snake}_get_type\"/>\n");
+				} else {
+					o.push("    <record name=\"${it.name}\" c:type=\"${it.c_name}\" disguised=\"1\" opaque=\"1\"/>\n");
+				}
+			}
+			IIface { .. } => {
+				if it.gtype.len() > 0 {
+					o.push(gir_iface_xml(em, it));
+				}
+			}
 			ISum { variants, is_enum } => {
 				if is_enum {
 					o.push("    <enumeration name=\"${it.name}\" c:type=\"${it.c_name}\">\n");
@@ -4750,45 +5004,15 @@ fn emit_gir(c: Compiler, ns: str, version: str, header: str) -> own str {
 	for it in md.items {
 		match it.k {
 			IFn { .. } => {
-				if it.is_main || !gir_callable(c, it) {
+				/* methods of a class went into its <class> */
+				if it.is_main || !gir_callable(c, it) || gir_method_owner(c, it) >= 0 {
 					continue;
 				}
 				var gname = it.c_name.dup();
 				if gname.starts_with("${pfx}_") {
 					gname = gname[pfx.len() + 1..];
 				}
-				var throws = "";
-				if item_fallible(it) {
-					throws = " throws=\"1\"";
-				}
-				o.push("    <function name=\"${gname}\" c:identifier=\"${it.c_name}\"${throws}>\n");
-				let rt = it.ret_ty;
-				let out_result = item_fallible(it) && !is_pointer(c, rt) && c.types[rt].kind != KUnit;
-				if item_fallible(it) && !is_pointer(c, rt) {
-					o.push("      <return-value transfer-ownership=\"none\"><type name=\"gboolean\" c:type=\"gboolean\"/></return-value>\n");
-				} else {
-					var nl = "";
-					if c.types[rt].nullable || (item_fallible(it) && is_pointer(c, rt)) {
-						nl = " nullable=\"1\"";
-					}
-					o.push("      <return-value transfer-ownership=\"${gir_transfer(c, rt, it.ret_own)}\"${nl}>${gir_type_elem(em, rt, it.ret_own)}</return-value>\n");
-				}
-				let params = item_params(c, it);
-				if params.len() > 0 || out_result {
-					o.push("      <parameters>\n");
-					for p in params {
-						var nl = "";
-						if c.types[p.ty].nullable {
-							nl = " nullable=\"1\"";
-						}
-						o.push("        <parameter name=\"${p.name}\" transfer-ownership=\"${gir_transfer(c, p.ty, p.ownp)}\"${nl}>${gir_type_elem(em, p.ty, p.ownp)}</parameter>\n");
-					}
-					if out_result {
-						o.push("        <parameter name=\"out_result\" direction=\"out\" caller-allocates=\"0\" transfer-ownership=\"full\"><type name=\"${gir_type_name(c, rt)}\" c:type=\"${ctype(em, rt, false)}*\"/></parameter>\n");
-					}
-					o.push("      </parameters>\n");
-				}
-				o.push("    </function>\n");
+				o.push(gir_callable_xml(em, it, "function", gname, false, "    "));
 			}
 			_ => {}
 		}
