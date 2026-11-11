@@ -17,18 +17,21 @@ b.append(Gtk.Label.new("x"));        /* subclass upcast is automatic */
 print("${GLib.get_monotonic_time() > 0}");  /* namespace function */
 ```
 - Search path: `TALLOW_GIR_PATH`, then `$XDG_DATA_DIRS/gir-1.0`, `/usr/local/share/gir-1.0`, `/usr/share/gir-1.0`. Missing → E0803 (install the `-devel` package; `glib2-devel` has GLib/GObject/Gio).
-- Ownership: `full` = own (auto-unref via a generated `tlw_cleanup_<CType>`), `none` = borrow, `floating` = borrowed, sunk by its container. `nullable` → `?T`, `throws` → `! GError` (use `?`; a scalar result comes back directly, `gboolean` too: `kf.get_boolean(g, k)?`; failure is the GError, never the value). `GLib.PtrArray` of utf8 ↔ `[str]` (0.12; borrowed param, `own` for transfer full).
+- Ownership: `full` = own (auto-unref via a generated `tlw_cleanup_<CType>`), `none` = borrow; a constructor's `none` object and any `none` GVariant may be floating, so they are ref_sunk and owned (0.14). `nullable` → `?T`, `throws` → `! GError` (use `?`; a scalar result comes back directly, `gboolean` too: `kf.get_boolean(g, k)?`; failure is the GError, never the value). `GLib.PtrArray` of utf8 ↔ `[str]` (0.12; borrowed param, `own` for transfer full).
 - Methods resolve on the class, its parents and interfaces; the receiver is cast in C.
 - `.member` needs a known expected type, else E0406; a wrong member is E0306.
 - `tallow build` links each repository's `<package>` via pkg-config (`gtk4`). With `render`, add the flags yourself.
 - Signals (0.5): `button.clicked.connect(\[weak label](btn) { .. })`; see closures.md. `app.run(args)` on GApplication subclasses.
-- Out params (0.13.4) are results: one alone (`b.get_data()` → `[u8]`), else a tuple, C result first (`let (start, end) = buf.get_bounds();`, `let (groups, n) = kf.get_groups();`, `match f.load_contents(none) { ok (data, etag) => .. }`). A throwing gboolean beside outs is dropped. `transfer full` outs are `own`; caller-allocated records (`Gtk.TextIter`) come back owned (copy method / `g_boxed_copy`).
+- Out params (0.13.4) are results: one alone (`b.get_data()` → `[u8]`), else a tuple, C result first (`let (start, end) = buf.get_bounds();`, `let (y, m, d) = t.get_ymd();`, `match f.load_contents(none) { ok (data, etag) => .. }`). A throwing gboolean beside outs is dropped. With a real C result, optional outs that are not array lengths are passed NULL (0.14: `kf.get_groups()` is `own [str]`, `v.get_string()` a str). `transfer full` outs are `own`; caller-allocated records (`Gtk.TextIter`) come back owned (copy method / `g_boxed_copy`).
 - C arrays (0.13.4): `[str]` or `[scalar]` in and out; length params vanish (`GLib.Bytes.new(xs)`, `GLib.Variant.new_strv(xs)`, `app.set_accels_for_action(name, ["<Control>s"])`); results are copied into owned arrays. Optional inout params are passed NULL (`Gst.init()`). Scalar aliases resolve (`Gst.ClockTime` = u64). Boxed records ride futures (async.md / language.md).
-- **Not imported yet** (a left-out function is E0301 unknown name, a left-out method E0308): non-optional inout, callback params, GArray/GList/other PtrArrays, `transfer full` input arrays, caller-allocated out arrays, property reads without a getter (later; use the getter); varargs/gpointer → never (use `inline c`). Details: docs/reference/gir.org#outs.
+- Callbacks (0.14): a `<callback>` param takes a fn value, `GLib.idle_add(0, \[var n = 0]() { n += 1; return n < 3; })`, `re.replace_eval(s, 0, .default, \(m, res) { .. })?`; user data/destroy vanish; trampoline per callback type; scope call/notified/async/forever sets the closure's lifetime. Shadowing functions take the shadowed name (`g_idle_add_full` = `GLib.idle_add`).
+- Containers (0.14): GList/GSList/GPtrArray of strings or objects ↔ `[T]` (results owned, elements moved/copied per transfer; a `[T]` arg becomes a temp GList), string-keyed GHashTable ↔ `{str: V}`, GArray of scalars ↔ `[T]`.
+- Properties (0.14): `obj.prop` = g_object_get (str/objects owned and `?T`), `obj.prop = v` = g_object_set; read-only/construct-only = E0207. Works on parents/interfaces and @gtype subclasses of GIR classes.
+- **Not imported yet** (a left-out function is E0301 unknown name, a left-out method E0308): non-optional inout, callbacks without one user-data param or with out/owned params, containers of other elements, `transfer full` input arrays, caller-allocated out arrays; varargs/gpointer → never (use `inline c`). Details: docs/reference/gir.org#outs, #callbacks.
 
 ## Emitting (works now)
 
-`tallow render lib.tlw -o lib.c -H lib.h --gir Lib-1.0.gir` writes a header with GTK-Doc transfer/nullable annotations and a GIR file (namespace = file name, prefix = module `prefix`). Validate: `g-ir-compiler Lib-1.0.gir -o Lib-1.0.typelib`. Test pattern: `tests/corpus/gir/lib_shapes.tlw` + `.consumer.c`. A `@gtype` class is emitted as an opaque `<record>` (no `<class>`/props/signals in the GIR yet); a scalar `! GError` fn is `gboolean` + `out` param.
+`tallow render lib.tlw -o lib.c -H lib.h --gir Lib-1.0.gir` writes a header with GTK-Doc transfer/nullable annotations and a GIR file (namespace = file name, prefix = module `prefix`). Validate: `g-ir-compiler Lib-1.0.gir -o Lib-1.0.typelib`. Test pattern: `tests/corpus/gir/lib_shapes.tlw` + `.consumer.c`. Since 0.14 `@gtype` classes are full `<class>`es (parent, GType, props + getters/setters, signals, interfaces, fns taking the class first as methods), `@gtype iface` an `<interface>`, `@gtype(boxed)` a boxed `<record>` (test: tests/corpus/gir/lib_zoo.tlw); a scalar `! GError` fn is `gboolean` + `out` param.
 
 ## Defining GObject types (tallow 0.6)
 
@@ -44,4 +47,4 @@ s.root = "/tmp";                      /* scanner_set_root: notify */
 s.found.connect(\(sc, p) { print(p); });
 s.found.emit("x");                    /* g_signal_emit */
 ```
-`@gtype(final|derivable|boxed)`; `@prop` → GParamSpec + getter/setter + notify; `@signal` → `g_signal_new`. `iface` on `@gtype` types is a GInterface; on plain types a static dictionary. `@specialize` opts into per-type copies.
+`@gtype(final|derivable|boxed)`; `@prop` → GParamSpec + getter/setter + notify (types: str, i64, int, u32, u64, bool, f32, f64, enums, own [str], @gtype objects, boxed); `@signal` → `g_signal_new`. `iface` on `@gtype` types is a GInterface; on plain types a static dictionary. `@specialize` opts into per-type copies.

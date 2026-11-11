@@ -74,7 +74,7 @@ fn label(e: Entry) -> own str {
 ```
 Patterns: `_`, `x`, literals (`1 -1 'c' "s" true`), `Variant`, `Variant { f, g = pat, .. }`, `Type.Variant {..}`, `some p`, `none`, `ok p`, `err e`, `.Member` (enum shorthand), `(p1, p2)` (tuples). Guards `pat if cond` (simple expressions). Exhaustive (E0501 lists missing cases); arms after `_` are E0502. Block arms `{ stmts; value }` (value = last expr without `;`) or diverge with `return`; `=> break`, `=> continue`, `=> return e` are allowed directly. `e is Dir` tests a tag; enums compare with `==` and cast with `as i64`.
 
-Tuples (tallow 0.5): `fn f() -> (own str, i64)`, `return (a, n)`, `let (s, n) = f();` (`_` skips), `t.0`, `match (a, b) { (true, _) => .. }`. C: value struct `TlwTupleN {f0, f1}`; pointer elements own by default; owning tuple locals clear at scope end. Not in arrays/maps/fields/optionals/nested, and no `t.0 = v` (E0209); left out of `--gir`.
+Tuples (tallow 0.5): `fn f() -> (own str, i64)`, `return (a, n)`, `let (s, n) = f();` (`_` skips), `t.0`, `match (a, b) { (true, _) => .. }`. 0.14: `t.0 = v` on a `var` tuple; `[(i64, str)]` (GArray of structs, `xs[i]` borrowed view, push moves in, pop hands back); `{str: (i64, str)}` with `m[k]: ?(i64, str)` (borrowed pointer; `match m[k] { some t => t.0 }`); `for _ in 0..n`. Not: tuple struct fields, written `?(A, B)` types, nested tuples (E0209). C: value struct `TlwTupleN {f0, f1}`; pointer elements own by default; owning tuple locals clear at scope end. Not in arrays/maps/fields/optionals/nested, and no `t.0 = v` (E0209); left out of `--gir`.
 
 ## Clauses, guards, where (tallow 0.5)
 

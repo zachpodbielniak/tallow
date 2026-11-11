@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow examples
 #+created: 2026-11-10T12:00:00-0500
-#+updated: 2026-11-11T12:00:00-0500
-#+version: 0.13.4
+#+updated: 2026-11-11T18:00:00-0500
+#+version: 0.14.0
 
 * The examples
 :PROPERTIES:
@@ -68,8 +68,12 @@ Fixed in 0.13.4, and the examples' =inline c= workarounds removed where they onl
 - A =var= capture without its initial value is one error; parsing carries on after the capture list.
 - Found on the way: =x ?? fail(..)= produced invalid C, and =ok _= on a call returning an owning tuple leaked it; =ok (a, b)= now destructures such a result.
 
+Fixed in 0.14:
+- A floating =GVariant= (or widget) kept in a local is sunk and owned, no longer leaked.
+- A borrowed result that points into a temporary argument (=GLib.environ_getenv(["A=1"], "A")=) is E0603 instead of a dangling pointer.
+- GIR callbacks (=GLib.idle_add=, =timeout_add=, =Regex.replace_eval=), =GList= / =GHashTable= results and arguments, and GIR properties without a getter are imported.
+
 Still open:
 - =GST_MESSAGE_TYPE= is a C macro, not in the GIR, so =gst-tone= keeps one line of =inline c=.
 - =str= values stop at the first NUL byte; binary data stays in =[u8]= or =GLib.Bytes=.
-- A floating =GVariant= kept in a local (=let v = GLib.Variant.new_string(..)=) is never sunk, so it leaks; floating results are only safe when passed straight to the container that sinks them.
-- A =transfer none= GIR result that points into an argument (=GLib.environ_getenv(["A=1"], "A")=) is not tied to that argument's lifetime: bind a temporary argument to a local first.
+- A refcounted GIR record such as =GLib.MainLoop= cannot be copied into a lambda capture (E0601); =move= it in or drive the main context directly.

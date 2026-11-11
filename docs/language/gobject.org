@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs language
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-11T12:00:00-0500
-#+version: 0.13.4
+#+updated: 2026-11-11T18:00:00-0500
+#+version: 0.14.0
 
 #+begin_quote
 GIR imports work since 0.3.0, connecting to signals since 0.5.0 (see [[file:closures.org::#signals][signals]]) and =@gtype= types since 0.6.0. Writing a header and GIR for a Tallow library works since 0.3.0 ([[#gir-export][below]]).
@@ -122,5 +122,9 @@ fn main() {
 - A =@gtype= object is a pointer type owned through =g_object_unref=; =x.ref()= takes a new reference and =weak x= captures work.
 - Fields of a parent are read and written through a cast; methods of a parent and of implemented interfaces are found by method syntax and the receiver is upcast. A subclass is accepted where its parent or one of its interfaces is expected.
 - Construction =Dog { good = true, tricks = [..] }= calls =dog_new(good, tricks)=: =g_object_new= then the fields are set directly (no notifications). A parent's fields start zeroed.
-- A parent must be declared before its subclasses (the C structs embed it). Signals with results cannot be emitted from Tallow yet.
+- A parent must be declared before its subclasses (the C structs embed it).
+- A signal with a result (=@signal ask(q: str) -> own str;=) is emitted with =let a = x.ask.emit(q);= (0.14): the last handler's value, =?T= for strings and objects (=none= when no handler is connected), zero for scalars.
+- =@prop= types (0.14): =str=, =i64=, =int=, =u32=, =u64=, =bool=, =f32=, =f64=, an enum (stored as a =gint= property), =own [str]= (=G_TYPE_STRV=), a =@gtype= object, and boxed types (=@gtype(boxed)= structs, GIR records with a GType such as =GLib.DateTime=); the setter copies strings, string arrays and boxed values.
+- GIR classes' properties are fields too (0.14): =action.enabled = false=, =app.application_id ?? ""=; see [[file:../reference/gir.org][GIR]].
+- =--gir= describes =@gtype= classes, interfaces and boxed structs as full GIR types (0.14), so Python, GJS and other GObject languages can use a Tallow library.
 - A handler typed for a parent class or an implemented interface (=fn(Animal, str)=) can be connected to a subclass's signal directly (0.13.4); its other parameters and its result must match the signal.

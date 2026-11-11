@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs getting-started gtk
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-08T21:00:00-0500
-#+version: 0.5.0
+#+updated: 2026-11-11T18:00:00-0500
+#+version: 0.14.0
 
 #+begin_quote
 Since 0.5.0 the counter below builds and runs as written (=tallow build counter.tlw -o counter && ./counter=); it uses GIR imports, a lambda with captures and signals. The simpler window first shows what works with plain GIR calls.
@@ -90,6 +90,6 @@ fn main(args: [str]) -> int {
 - =app.activate.connect(on_activate)= passes a named function: its type =fn(Gtk.Application)= matches the signal's handler type.
 - =app.run(args)= is =tlw_application_run=, which hands =[str]= to =g_application_run= as argc/argv.
 - =label.upgrade()= is =g_weak_ref_get=, typed =?Gtk.Label=, so the dead case must be handled.
-- Floating widgets (GIR =transfer floating=) are sunk by their parents; no unref is generated.
+- A widget constructor's result may be floating: Tallow takes it with =g_object_ref_sink= and owns that reference (0.14), so =let b = Gtk.Button.new()= is released at the end of its scope, after its parent has taken its own reference.
 
 How each piece lowers is in [[file:../language/closures.org][closures]]; =tallow explain counter.tlw= prints the full generated C beside each item.

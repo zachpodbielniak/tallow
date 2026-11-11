@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs reference lowering contract
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-11T12:00:00-0500
-#+version: 0.13.4
+#+updated: 2026-11-11T18:00:00-0500
+#+version: 0.14.0
 
 * The contract
 :PROPERTIES:
@@ -199,7 +199,7 @@ GIR rows were =tallow=-only while tallow0 existed. See [[file:gir.org][GIR refer
 | =.directory= where =Gio.FileType= is expected | =G_FILE_TYPE_DIRECTORY= (the GIR =c:identifier=) | gir_calls |
 | =.none= for a bitfield, =a \vert b= | =G_FILE_QUERY_INFO_NONE=, =a \vert b= | gir_calls |
 | a throwing GIR function with a scalar result, =kf.get_integer(g, k)?= | =tlw_r0 = g_key_file_get_integer(kf, g, k, &tlw_err);= then the error check (Tallow's own scalar =! GError= functions use an out parameter instead) | gir/scalar_throws |
-| a GIR function with out parameters, =let (groups, n) = kf.get_groups();= (0.13.4) | a temporary per out value (=gsize tlw_o0 = 0;=), the call as a statement (=tlw_cr1 = g_key_file_get_groups(kf, &tlw_o0);=), then the values converted into the result: =tlw_r2 = tlw_tuple0_make(tlw_strv_to_array((gchar **)tlw_cr1, -1, TRUE), ((guint64)tlw_o0));= (guarded by =if (tlw_err == NULL)= when the function throws) | gir_outs |
+| a GIR function with out parameters, =let (y, m, d) = t.get_ymd();= (0.13.4) | a temporary per out value (=gint tlw_o0 = 0;=), the call as a statement (=g_date_time_get_ymd(t, &tlw_o0, &tlw_o1, &tlw_o2);=), then the values converted into the result: =tlw_r3 = tlw_tuple0_make(((gint)tlw_o0), ((gint)tlw_o1), ((gint)tlw_o2));= (guarded by =if (tlw_err == NULL)= when the function throws); a function with a real C result passes its optional outs that are not array lengths as =NULL= (0.14: =kf.get_groups()= is an =own [str]=) | gir_outs |
 | a C array result with an out length, =b.get_data()= | =tlw_cr1 = g_bytes_get_data(b, &tlw_o0); tlw_r2 = tlw_carray_to_garray((gpointer)tlw_cr1, (gsize)(gssize)tlw_o0, sizeof(guint8), FALSE);= | gir_outs |
 | a =[str]= / =[T]= argument for a C array, =GLib.Variant.new_strv(xs)= | with a length: =tlw_a0 = xs;= then =(tlw_a0 != NULL ? (gpointer)tlw_a0->pdata : NULL), (tlw_a0 != NULL ? tlw_a0->len : 0)=; =NULL=-terminated: =tlw_sv0 = tlw_strv_borrow(xs);= passed, =g_free(tlw_sv0);= after the call | gir_outs |
 | a caller-allocated out record, =buf.get_bounds()= | =GtkTextIter tlw_o0;= passed as =&tlw_o0=, copied out with =gtk_text_iter_copy(&tlw_o0)= (or =g_boxed_copy(get_type(), &tmp)=) | gir/text_iter |
