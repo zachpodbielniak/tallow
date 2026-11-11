@@ -2506,7 +2506,7 @@ fn check_gtype_field(c: Compiler, it: Item, f: Field) {
 		if it.gtype != "final" && it.gtype != "derivable" {
 			c.d.error(f.loc, "E0209", "`@prop ${f.name}` needs `@gtype(final)` or `@gtype(derivable)` on `${it.name}`");
 		} else if gvalue_kind(c, f.ty).len() == 0 && !is_error(c, f.ty) {
-			c.d.error(f.loc, "E0209", "a property of type `${tname(c, f.ty)}` is not implemented in this tallow yet (str, i64, int, u64, bool, f64 or a @gtype object)");
+			c.d.error(f.loc, "E0209", "a property of type `${tname(c, f.ty)}` is not implemented in this tallow yet (str, i64, int, u32, u64, bool, f32, f64, an enum, [str], a @gtype object or a boxed type)");
 		}
 	}
 	if it.gtype == "boxed" && !is_error(c, f.ty) && !is_scalar(c, f.ty) && c.types[f.ty].kind != KStr {
@@ -2578,15 +2578,16 @@ fn try_signal_emit(c: Compiler, e: Expr, recv: Expr, member: str, args: [Expr]) 
 	if in_pure(c) {
 		pure_error(c, e.loc, "emit a signal");
 	}
-	/* g_signal_emit returns nothing; a result would need a GValue accumulator */
-	if c.types[sit.ret_ty].kind != KUnit {
-		c.d.error(e.loc, "E0209", "emitting `${member}`, a signal with a result, is not implemented in this tallow yet; handlers can still be connected");
-		set(c, e, TY_ERROR, MValue);
-		return true;
-	}
+	/* a result comes back through g_signal_emit's return location: the last
+	 * handler's value, a copy for strings and objects */
 	e.builtin = BSignalEmit;
 	e.item = sid;
-	set(c, e, sit.ret_ty, MValue);
+	if is_pointer(c, sit.ret_ty) {
+		/* none when no handler is connected */
+		set(c, e, with_null(c, sit.ret_ty), MOwned);
+	} else {
+		set(c, e, sit.ret_ty, MValue);
+	}
 	return true;
 }
 
@@ -2675,7 +2676,7 @@ fn try_signal_connect(c: Compiler, e: Expr, recv: Expr, member: str, args: [Expr
 			pown.push(false);
 		}
 	}
-	let fty = fn_type(c, ptys, pown, sit.ret_ty, false);
+	let fty = fn_type(c, ptys, pown, sit.ret_ty, sit.ret_own && is_pointer(c, sit.ret_ty));
 	if args.len() != 1 {
 		c.d.error(e.loc, "E0402", "`connect` takes 1 argument (the handler), ${args.len()} given");
 		check_all(c, args);

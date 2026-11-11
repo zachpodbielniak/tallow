@@ -998,8 +998,15 @@ fn emit_builtin(em: Em, e: Expr, callee: Expr, args: [Expr]) -> own CVal {
 						for a in args {
 							b.push(", ${emit_val(em, a, WBorrow)}");
 						}
-						b.push(")");
-						return cv(b.take(), false);
+						if c.types[e.ty].kind == KUnit {
+							b.push(")");
+							return cv(b.take(), false);
+						}
+						/* the result: zero when no handler runs */
+						let owned = is_pointer(c, e.ty);
+						let t = stmt_tmp(em, e.ty, owned, "sr");
+						em.pre().push("${b.str()}, &${t});\n");
+						return cv(t, owned);
 					}
 					_ => {}
 				}
@@ -2214,6 +2221,21 @@ fn gtype_of(em: Em, t: i64) -> own str {
 	if k == "object" {
 		return "TLW_TYPE_${item_of(c, c.types[t].item).c_upper}";
 	}
+	if k == "float" {
+		return "G_TYPE_FLOAT".dup();
+	}
+	if k == "uint" {
+		return "G_TYPE_UINT".dup();
+	}
+	if k == "enum" {
+		return "G_TYPE_INT".dup();
+	}
+	if k == "strv" {
+		return "G_TYPE_STRV".dup();
+	}
+	if k == "boxed" {
+		return "${boxed_get_type(c, t)}()";
+	}
 	return "G_TYPE_POINTER".dup();
 }
 
@@ -2240,6 +2262,19 @@ fn param_spec(em: Em, f: Field) -> own str {
 	}
 	if k == "double" {
 		return "g_param_spec_double(\"${n}\", NULL, NULL, -G_MAXDOUBLE, G_MAXDOUBLE, 0.0, ${flags})";
+	}
+	if k == "float" {
+		return "g_param_spec_float(\"${n}\", NULL, NULL, -G_MAXFLOAT, G_MAXFLOAT, 0.0f, ${flags})";
+	}
+	if k == "uint" {
+		return "g_param_spec_uint(\"${n}\", NULL, NULL, 0, G_MAXUINT, 0, ${flags})";
+	}
+	if k == "enum" {
+		let nv = item_variants(c, item_of(c, c.types[f.ty].item)).len();
+		return "g_param_spec_int(\"${n}\", NULL, NULL, 0, ${nv - 1}, 0, ${flags})";
+	}
+	if k == "strv" || k == "boxed" {
+		return "g_param_spec_boxed(\"${n}\", NULL, NULL, ${gtype_of(em, f.ty)}, ${flags})";
 	}
 	return "g_param_spec_object(\"${n}\", NULL, NULL, ${gtype_of(em, f.ty)}, ${flags})";
 }
@@ -2331,7 +2366,14 @@ fn emit_gtype_helpers(em: Em, it: Item, protos: Buf, defs: Buf) {
 		for f in fields {
 			if f.is_prop {
 				let k = gvalue_kind(c, f.ty);
-				defs.push("case ${u}_PROP_${upper_ascii(f.name)}:\ng_value_set_${k}(value, self->${member(em, f.name)});\nbreak;\n");
+				let mn = member(em, f.name);
+				if k == "enum" {
+					defs.push("case ${u}_PROP_${upper_ascii(f.name)}:\ng_value_set_int(value, (gint)self->${mn});\nbreak;\n");
+				} else if k == "strv" {
+					defs.push("case ${u}_PROP_${upper_ascii(f.name)}:\n{\ng_autofree gchar **v = tlw_strv_borrow(self->${mn});\ng_value_set_boxed(value, v);\n}\nbreak;\n");
+				} else {
+					defs.push("case ${u}_PROP_${upper_ascii(f.name)}:\ng_value_set_${k}(value, self->${mn});\nbreak;\n");
+				}
 			}
 		}
 		defs.push("default:\nG_OBJECT_WARN_INVALID_PROPERTY_ID(object, prop_id, pspec);\nbreak;\n}\n}\n\n");
@@ -2340,10 +2382,16 @@ fn emit_gtype_helpers(em: Em, it: Item, protos: Buf, defs: Buf) {
 			if f.is_prop {
 				let k = gvalue_kind(c, f.ty);
 				var get = "g_value_get_${k}(value)";
-				if k == "object" {
-					get = "(${ctype(em, f.ty, false)})g_value_get_object(value)";
+				if k == "object" || k == "boxed" {
+					get = "(${ctype(em, f.ty, false)})g_value_get_${k}(value)";
+				} else if k == "enum" {
+					get = "(${ctype(em, f.ty, false)})g_value_get_int(value)";
 				}
-				defs.push("case ${u}_PROP_${upper_ascii(f.name)}:\n${s}_set_${f.name}(self, ${get});\nbreak;\n");
+				if k == "strv" {
+					defs.push("case ${u}_PROP_${upper_ascii(f.name)}:\n{\ng_autoptr(GPtrArray) a = tlw_strv_to_array((gchar **)g_value_get_boxed(value), -1, FALSE);\n${s}_set_${f.name}(self, a);\n}\nbreak;\n");
+				} else {
+					defs.push("case ${u}_PROP_${upper_ascii(f.name)}:\n${s}_set_${f.name}(self, ${get});\nbreak;\n");
+				}
 			}
 		}
 		defs.push("default:\nG_OBJECT_WARN_INVALID_PROPERTY_ID(object, prop_id, pspec);\nbreak;\n}\n}\n\n");
@@ -2406,6 +2454,12 @@ fn emit_gtype_helpers(em: Em, it: Item, protos: Buf, defs: Buf) {
 			defs.push("if (g_strcmp0(self->${mn}, value) == 0)\nreturn;\ng_free(self->${mn});\nself->${mn} = g_strdup(value);\n");
 		} else if k == "object" {
 			defs.push("if (!g_set_object(&self->${mn}, value))\nreturn;\n");
+		} else if k == "strv" {
+			/* a copy of the strings */
+			defs.push("if (self->${mn} == value)\nreturn;\ng_clear_pointer(&self->${mn}, g_ptr_array_unref);\nself->${mn} = value != NULL ? tlw_strv_to_array((gchar **)value->pdata, (gssize)value->len, FALSE) : NULL;\n");
+		} else if k == "boxed" {
+			let gt = "${boxed_get_type(c, f.ty)}()";
+			defs.push("if (self->${mn} == value)\nreturn;\nif (self->${mn} != NULL)\ng_boxed_free(${gt}, self->${mn});\nself->${mn} = value != NULL ? (${ctype(em, f.ty, true)})g_boxed_copy(${gt}, value) : NULL;\n");
 		} else {
 			defs.push("if (self->${mn} == value)\nreturn;\nself->${mn} = value;\n");
 		}
@@ -4908,6 +4962,10 @@ fn gir_class_xml(em: Em, it: Item, id: i64, pfx: str) -> own str {
 		let gt = gir_type_elem(em, f.ty, false);
 		o.push("      <method name=\"get_${f.name}\" c:identifier=\"${it.c_snake}_get_${f.name}\">\n        <return-value transfer-ownership=\"none\">${gt}</return-value>\n        <parameters>\n          <instance-parameter name=\"self\" transfer-ownership=\"none\"><type name=\"${it.name}\" c:type=\"${it.c_name} *\"/></instance-parameter>\n        </parameters>\n      </method>\n");
 		o.push("      <method name=\"set_${f.name}\" c:identifier=\"${it.c_snake}_set_${f.name}\">\n        <return-value transfer-ownership=\"none\"><type name=\"none\" c:type=\"void\"/></return-value>\n        <parameters>\n          <instance-parameter name=\"self\" transfer-ownership=\"none\"><type name=\"${it.name}\" c:type=\"${it.c_name} *\"/></instance-parameter>\n          <parameter name=\"value\" transfer-ownership=\"none\">${gt}</parameter>\n        </parameters>\n      </method>\n");
+		/* an enum property is stored as a gint (the enum has no GType) */
+		if c.types[f.ty].kind == KEnum {
+			continue;
+		}
 		props.push("      <property name=\"${f.name.replace("_", "-")}\" writable=\"1\" transfer-ownership=\"none\" getter=\"get_${f.name}\" setter=\"set_${f.name}\">${gt}</property>\n");
 	}
 	/* module functions taking the class first */

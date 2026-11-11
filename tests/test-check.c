@@ -236,8 +236,9 @@ test_control(
 	/* regressions: a 1-2 character @gtype name failed only at run time; emitting a
 	 * signal with a result produced C that gcc rejects */
 	expect_error("gtype-short-name", "@gtype\nstruct Q { n: i64 }\nfn main() { }\n", "E0420");
-	expect_error("signal-emit-result", "@gtype\nstruct Animal { @signal ask(n: i64) -> i64; }\n"
-		"fn main() {\n\tlet a = Animal { };\n\tlet r = a.ask.emit(1);\n}\n", "a signal with a result");
+	/* emitting a signal with a result works since 0.14 (leaks/gtype_props runs it) */
+	expect_ok("signal-emit-result", "@gtype\nstruct Animal { @signal ask(n: i64) -> i64; }\n"
+		"fn main() {\n\tlet a = Animal { };\n\tlet r = a.ask.emit(1);\n\tprint(\"${r}\");\n}\n");
 	/* regression: a method call through a constraint on an unknown interface crashed */
 	expect_error("iface-unknown-constraint", "struct P { x: i64 }\niface Show {\n\tfn show(self) -> own str;\n}\n"
 		"impl Show for P {\n\tfn show(self) -> own str {\n\t\treturn \"p\".dup();\n\t}\n}\n"

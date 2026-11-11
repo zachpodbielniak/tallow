@@ -5,7 +5,7 @@ struct Plain {
 
 @gtype(final)
 struct Leaf {
-	@prop items: [str],
+	@prop items: [i64],
 }
 
 @gtype(final)

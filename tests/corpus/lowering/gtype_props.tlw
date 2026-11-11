@@ -1,0 +1,39 @@
+/* @prop of f32, u32, an enum, [str], a @gtype(boxed) struct and a GIR boxed type; signals with results emitted from Tallow */
+import GLib from gir;
+
+type Mood = Calm | Busy | Asleep;
+
+@gtype(boxed)
+struct Spot {
+	x: i64,
+	y: i64,
+}
+
+@gtype(final)
+struct Robot {
+	@prop speed: f32,
+	@prop battery: u32,
+	@prop mood: Mood,
+	@prop tags: own [str],
+	@prop home: own Spot,
+	@prop born: own GLib.DateTime,
+	@signal ask(question: str) -> own str;
+	@signal score(n: i64) -> i64;
+}
+
+fn main() -> int ! GError {
+	let r = Robot { speed = 1.5, battery = 90, mood = Calm, tags = ["a", "b"], home = Spot { x = 1, y = 2 },
+		born = GLib.DateTime.new_utc(2026, 1, 1, 0, 0, 0.0) ?? GLib.DateTime.new_now_utc() ?? fail("no time") };
+	r.notify.connect(\(o, p) { print("changed ${p}"); });
+	r.speed = 2.5;
+	r.battery = 80;
+	r.mood = Busy;
+	r.tags = ["x", "y", "z"];
+	r.home = Spot { x = 5, y = 6 };
+	print("${r.speed} ${r.battery} ${r.mood == Busy} ${r.tags.join(",")} ${r.home.x},${r.home.y} ${r.born.get_year()}");
+	print("no handler: [${r.ask.emit("hi") ?? "none"}] ${r.score.emit(3)}");
+	r.ask.connect(\(o, q) -> "answer to ${q}");
+	r.score.connect(\(o, n) -> n * 10);
+	print("${r.ask.emit("life") ?? "none"} ${r.score.emit(4)}");
+	return 0;
+}
