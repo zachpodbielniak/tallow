@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow roadmap versioning
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-11T23:30:00-0500
-#+version: 0.15.0
+#+updated: 2026-11-12T12:00:00-0500
+#+version: 0.16.0
 
 * Milestones
 :PROPERTIES:
@@ -31,12 +31,17 @@ Each milestone's completion sets the minor version below (see [[file:development
 | 0.14.0 | GObject reach | floating GIR results sunk and owned, borrows of temporary arguments rejected; GIR callbacks take Tallow functions; GLib containers and GIR properties; =--gir= exports =@gtype= classes, interfaces and boxed types; tuples in arrays and maps, =t.0 = v=, =for _=; signals with results emitted from Tallow and more =@prop= types |
 | 0.15.0 | Functional and math | self tail calls lowered to jumps and =@tailrec=; generic sum types (=type Tree<a>=); =**=; operators on your own types through =tallow.ops=; =tallow.math= (libm, checked / wrapping / saturating integers); =tallow.num= (=BigInt=, =Rational=, =BigFloat= on GMP / MPFR) and =uses pkg=; contracts (=requires=, =ensures=, =decreases=, loop =invariant=) checked at run time and proved by =tallow verify= (z3 / cvc5); =prop= tests with shrinking; integer and bool constants computed at compile time |
 | 0.16.0 | Lua host | =tallow.lua= (=LuaState=: a Lua state per plugin, =dostring= / =dofile= / =remove=), =inline lua in st=, =@lua("a.b")= functions Lua calls back, =Lua.current_name()= |
+| 0.17.0 | Borrow checker | borrows tracked to their owner across statements, fields and closures: a borrow cannot outlive its owner, survive a move or free of it, or be held across a mutation that may invalidate it (=push= on the array it points into, reassigning the owning local); one writer or many readers for Tallow-owned values (GObjects stay shared, reference-counted); lifetimes inferred inside a function and elided at signatures, explicit only where elision is ambiguous; =unsafe { }= blocks and =unsafe fn= the only way past a rejection, =inline c= / =inline lua= / =inline bash= implicitly unsafe; =src/compiler/= checks clean with no =unsafe= outside a reviewed list; =tallow explain= for every new code |
+| 0.18.0 | Capabilities | =uses fs("/tmp"), net, exec, env;= on modules and functions, checked transitively through calls (a function cannot reach a capability its callers did not grant); GIR namespaces and functions mapped to the capability they need; =main= applies the program's set at startup through Landlock and seccomp, so the C backend is sandboxed too; =tallow check --caps= lists what a program needs |
+| 0.19.0 | Debugging | gdb pretty-printers for Tallow types (sums, tuples, closures, =own= / =borrow= slots, =BigInt=) installed beside the runtime; =tallow-dap= (Debug Adapter Protocol over gdb's MI, mapped through the emitted =#line=) next to =tallow-lsp=; breakpoints, stepping and locals by Tallow name |
+| 0.20.0 | Project manifest | =tallow.yaml= (name, version, license, sources, =uses pkg= dependencies, targets: program, library, GIR); =tallow build=, =tallow test= and =tallow run= read it; =tallow new= scaffolds one; =tallow list-packages= prints the Fedora packages it needs; the three-file Makefile stays supported |
+| 0.21.0 | Hot reload | =tallow run --watch= and =TallowModule= reload: rebuild the changed module to a new shared object, swap function pointers through an indirection table at a safe point on the main loop, keep the state of =@gtype= instances whose layout is unchanged, refuse (and keep running) when it changed |
+| 0.22.0 | VM | a bytecode backend over the checked AST (working name TVM; Apache TVM owns the name): GIR calls through libgirepository + libffi, no C compiler needed; the whole corpus run through both backends and diffed; =tallow repl=; a sandbox at the GIR boundary: an allowlist of namespaces and functions, the 0.18 capabilities enforced per call, memory and instruction limits |
 | 1.0.0 | — | only on the maintainer's call |
 
 * Backlog after 0.12
 :PROPERTIES:
 :CUSTOM_ID: backlog
 :END:
-- A true bytecode VM (libgirepository + libffi) for hosts without a C compiler, with the whole corpus run through both backends and diffed.
 - Monomorphization chosen by the compiler for internal functions.
 - After 0.15: mutual tail calls (=musttail=); generic structs; =tallow verify= over strings, arrays and sums (sequence and datatype theories) and =for= loops; contracts on =async= functions and =ensures= on fallible ones; loop =decreases= checked at run time; =Pow= for =BigFloat=.
