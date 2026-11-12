@@ -1,0 +1,11 @@
+name: hello
+version: 0.1.0
+license: AGPL-3.0-or-later
+sources: [src]
+include: []
+uses: []
+tests: [src, tests]
+targets:
+  hello:
+    kind: program
+    entry: src/main.tlw

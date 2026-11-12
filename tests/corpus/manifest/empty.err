@@ -1,0 +1,4 @@
+empty.yaml:1:1: error[E0904]: tallow.yaml is empty; it needs at least a `name`
+     1 | # nothing but a comment
+       | ^
+tallow: 1 error in empty.yaml

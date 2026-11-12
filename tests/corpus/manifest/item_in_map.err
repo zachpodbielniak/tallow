@@ -1,0 +1,4 @@
+item_in_map.yaml:2:1: error[E0901]: a `- ` item inside a mapping (indent it under a key)
+     2 | - src
+       | ^
+tallow: 1 error in item_in_map.yaml

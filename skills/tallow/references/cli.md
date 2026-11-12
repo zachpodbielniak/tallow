@@ -14,10 +14,41 @@ Exit 0 ok, 1 compile errors (stderr), 2 usage; `run`/`test` return the program's
 | `tallow test [PATHS] [-p PATH] [--tap]` (dirs searched; keep-going) | 0.8 |
 | `tallow fmt [-w] [--check] FILES` (indentation/blank lines only; tokens never change) | 0.9 |
 | `tallow verify [--no-overflow] [--timeout S] [--no-counterexample] [-o DIR] FILE` (prove contracts with z3/cvc5; exit 1 on a failed/unknown obligation) | 0.15 |
+| `tallow build [-t NAME]` / `tallow run [-t NAME] [-- ARGS]` / `tallow check` with no FILE: the project of the nearest `tallow.yaml` (outputs in `build/`) | 0.20 |
+| `tallow test [PATHS]` in a project: manifest `sources` on the search path; no PATHS = manifest `tests` | 0.20 |
+| `tallow new NAME [--lib]` (tallow.yaml, src/, tests/, .gitignore, three-file Makefile calling tallow) | 0.20 |
+| `tallow list-packages [-t NAME]` (Fedora packages, sorted, one per line) / `tallow manifest [FILE]` (resolved manifest) | 0.20 |
 | `tallow lsp` (also `tallow-lsp`): diagnostics, hover (decl + C), definition, formatting | 0.9 |
 | `tallow version`, `--version`, `--license`, `--help` | 0.2 |
 
 Shared options: `-I DIR` (module search path, repeatable), `--std DIR`, `--no-line`, `--no-prelude`. `--test` renders/builds the test runner. Env: `TALLOW_GIR_PATH` (extra `.gir` dirs), `XDG_CACHE_HOME` (run/test cache), `TALLOW_SMT` (verify's solver). `-DTLW_CONTRACTS=0` on the C drops contract checks.
+
+## Projects: tallow.yaml (0.20)
+
+```yaml
+name: weather                   # required: [A-Za-z_][A-Za-z0-9_-]*
+version: 1.2.0                  # default 0.1.0
+license: AGPL-3.0-or-later      # the default
+description: "Forecasts"
+sources: [src]                  # default [src]: -I for every command
+include: [include]              # C include dirs for gcc
+uses: [libsoup-3.0, sqlite3]    # pkg-config names, linked by every target
+cflags: -DDEBUG=1
+libs: -lm
+tests: [tests]                  # default: sources + tests
+targets:                        # default: one program named `name`, entry src/main.tlw
+  weather: {}                   # kind program, entry src/main.tlw -> build/weather
+  libweather:                   # -> build/libweather.so, .h, Weather-1.0.gir/.typelib
+    kind: library
+    entry: src/weather.tlw      # library default: src/NAME.tlw
+    header: true                # default true
+    gir: Weather-1.0
+```
+
+- Found in cwd or a parent; with a FILE argument every command behaves as without a manifest. No manifest and no FILE: E0905 (exit 2).
+- YAML subset (reader in `tallowc.yaml`): block maps/lists, `- key: v` items, flow lists of scalars, `{}`, plain/'single'/"double" one-line scalars, `#` comments, leading `---`, `...`. Anchors, tags, `|`/`>`, flow maps, nested flow, `? ` keys, second document: E0902. Malformed (dup key, tabs, bad indentation, unterminated quote): E0901. Unknown key: E0903. Wrong value: E0904.
+- `uses` packages are checked with `pkg-config --exists` (a missing one prints its Fedora package); `list-packages` maps pkg-config names to Fedora `-devel` packages (unknown: `pkgconfig(NAME)`).
+- Reference: `docs/reference/manifest.org`; example: `examples/tally/`.
 
 ## Building rendered C by hand
 

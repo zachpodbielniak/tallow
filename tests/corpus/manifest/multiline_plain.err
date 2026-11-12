@@ -1,0 +1,4 @@
+multiline_plain.yaml:3:3: error[E0901]: unexpected indentation: `sources` already has a value
+     3 |   lib
+       |   ^
+tallow: 1 error in multiline_plain.yaml

@@ -41,6 +41,8 @@ The whole program is compiled at once: the root file, every module it imports (t
 | =tallowc.gir= | =gir.tlw= | GIR import: repositories become modules of extern types and functions |
 | =tallowc.fmt= | =fmt.tlw= | =tallow fmt= |
 | =tallowc.json= | =json.tlw= | JSON reader / writer for the language server |
+| =tallowc.yaml= | =yaml.tlw= | the YAML-subset reader for =tallow.yaml= (pure; errors as the =YErr= node) (0.20) |
+| =tallowc.manifest= | =manifest.tlw= | the =tallow.yaml= schema, its canonical text, Fedora package names, the =tallow new= files (pure); the project commands are in =main.tlw= (0.20) |
 | =tallowc.lsp= | =lsp.tlw= | =tallow lsp= |
 | =tallowc.main= | =main.tlw= | the =tallow= driver: subcommands, =run= cache, =test= runner, =gcc= invocation |
 | =libtallow.lib= | =src/compiler/libtallow/lib.tlw= | libtallow's entry point (=tlwlib_compile=), rendered with =-H= into the library ([[file:embedding.org][embedding]]) |

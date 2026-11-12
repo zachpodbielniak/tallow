@@ -1,0 +1,4 @@
+unterminated.yaml:2:14: error[E0901]: unterminated quoted string (a quoted scalar must end on its line)
+     2 | description: "no end
+       |              ^
+tallow: 1 error in unterminated.yaml

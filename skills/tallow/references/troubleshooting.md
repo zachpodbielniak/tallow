@@ -24,6 +24,9 @@ All codes: `docs/reference/diagnostics.org`. Format `file:line:col: error[CODE]:
 | E0602 | returning a temporary from a borrow-returning fn | `-> own T` |
 | E0603 | borrowing var given a temporary | `var s: own str = ...` |
 | E0801 | bad `main` | `fn main()` / `fn main(args: [str]) -> int` (+ optional `! GError`) |
+| E0901/E0902 | tallow.yaml is malformed / uses YAML outside the subset | fix the line shown; write anchors, `|` scalars and flow maps as block maps/lists or one quoted line |
+| E0903/E0904 | unknown tallow.yaml key / wrong value | the message lists the valid keys; see `tallow manifest` for the resolved file |
+| E0905 | `tallow build` with no FILE and no tallow.yaml | give the file, `cd` into the project, or `tallow new NAME` |
 
 ## Generated C problems
 

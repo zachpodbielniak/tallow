@@ -13,6 +13,7 @@
 | C emission | `src/compiler/tallowc/emit.tlw` |
 | GIR in/out | `src/compiler/tallowc/gir.tlw`, `xml.tlw` |
 | fmt, lsp (+ JSON) | `fmt.tlw`, `lsp.tlw`, `json.tlw` |
+| tallow.yaml projects (reader, schema, `new`, `list-packages`) | `yaml.tlw`, `manifest.tlw`, project commands at the end of `main.tlw` |
 | diagnostic table | `src/compiler/tallowc/diag.tlw` |
 | driver | `src/compiler/tallowc/main.tlw` |
 

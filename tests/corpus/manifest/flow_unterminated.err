@@ -1,0 +1,4 @@
+flow_unterminated.yaml:2:7: error[E0901]: unterminated flow sequence (it must end with `]` on its line)
+     2 | uses: [glib-2.0, gio-2.0
+       |       ^
+tallow: 1 error in flow_unterminated.yaml

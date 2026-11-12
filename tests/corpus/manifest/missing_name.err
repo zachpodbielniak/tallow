@@ -1,0 +1,4 @@
+missing_name.yaml:1:1: error[E0904]: tallow.yaml needs a `name`
+     1 | version: 1.0
+       | ^
+tallow: 1 error in missing_name.yaml

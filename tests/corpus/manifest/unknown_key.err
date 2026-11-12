@@ -1,0 +1,7 @@
+unknown_key.yaml:2:1: error[E0903]: unknown key `source` (tallow.yaml takes name, version, license, description, sources, include, uses, cflags, libs, tests, targets)
+     2 | source: [src]
+       | ^
+unknown_key.yaml:3:1: error[E0903]: unknown key `usess` (tallow.yaml takes name, version, license, description, sources, include, uses, cflags, libs, tests, targets)
+     3 | usess: [gio-2.0]
+       | ^
+tallow: 2 errors in unknown_key.yaml

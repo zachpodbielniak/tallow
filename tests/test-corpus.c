@@ -19,6 +19,10 @@
  *   verify/NAME.tlw    `tallow verify NAME.args... NAME.tlw` prints NAME.out
  *                      and exits with NAME.exit (default 0); skipped without
  *                      z3 or cvc5
+ *   manifest/NAME.yaml `tallow manifest NAME.yaml` (0.20): the YAML reader and
+ *                      the tallow.yaml schema; stdout equals NAME.out, or,
+ *                      when NAME.err exists, it fails (status 1) with exactly
+ *                      that stderr
  *   gir/NAME.tlw       uses GIR repositories: renders and compiles (NAME.pkgs
  *                      lists extra pkg-config packages); runs against NAME.out
  *                      when present
@@ -172,6 +176,52 @@ test_library(
 
 		run_binary(c, exe);
 	}
+}
+
+/*
+ * test_manifest_case:
+ *
+ * manifest/NAME.yaml: `tallow manifest NAME.yaml` prints the resolved
+ * manifest (NAME.out) or rejects it with the diagnostics in NAME.err.
+ */
+static void
+test_manifest_case(
+	gconstpointer   data
+){
+	const Case *c;
+	g_autofree gchar *rel = NULL;
+	g_autofree gchar *err_path = NULL;
+	g_autofree gchar *out_path = NULL;
+	const gchar *argv[4];
+	TlwRun r;
+
+	c = data;
+	if (!c->compiler->render_sub) {
+		g_test_skip("manifest is a tallow subcommand");
+		return;
+	}
+	rel = g_strdup_printf("%s.yaml", c->name);
+	err_path = side(c, "err");
+	out_path = side(c, "out");
+	argv[0] = c->compiler->path;
+	argv[1] = "manifest";
+	argv[2] = rel;
+	argv[3] = NULL;
+	tlw_test_run(argv, c->dir, NULL, 60, &r);
+	if (g_file_test(err_path, G_FILE_TEST_EXISTS)) {
+		if (r.status != 1) {
+			g_test_message("%s: exited %d, expected a rejection (1)", c->name, r.status);
+			g_test_fail();
+		}
+		tlw_test_golden(err_path, r.err);
+	} else {
+		if (r.status != 0) {
+			g_test_message("%s: rejected:\n%s", c->name, r.err);
+			g_test_fail();
+		}
+		tlw_test_golden(out_path, r.out);
+	}
+	tlw_run_clear(&r);
 }
 
 static void
@@ -409,6 +459,8 @@ add_dir(
 	const gchar        *kind,
 	GPtrArray          *keep
 ){
+	const gchar *suffix;
+	gsize slen;
 	g_autofree gchar *dir = NULL;
 	g_autoptr(GDir) d = NULL;
 	g_autoptr(GPtrArray) names = NULL;
@@ -420,9 +472,12 @@ add_dir(
 	if (d == NULL)
 		return;
 	names = g_ptr_array_new_with_free_func(g_free);
+	/* manifest cases are tallow.yaml documents, every other kind .tlw */
+	suffix = strcmp(kind, "manifest") == 0 ? ".yaml" : ".tlw";
+	slen = strlen(suffix);
 	while ((e = g_dir_read_name(d)) != NULL)
-		if (g_str_has_suffix(e, ".tlw"))
-			g_ptr_array_add(names, g_strndup(e, strlen(e) - 4));
+		if (g_str_has_suffix(e, suffix))
+			g_ptr_array_add(names, g_strndup(e, strlen(e) - slen));
 	g_ptr_array_sort_values(names, (GCompareFunc)strcmp);
 	for (i = 0; i < names->len; i++) {
 		Case *c;
@@ -435,7 +490,7 @@ add_dir(
 		c->name = g_strdup(g_ptr_array_index(names, i));
 		g_ptr_array_add(keep, c);
 		path = g_strdup_printf("/corpus/%s/%s/%s", compiler->name, kind, c->name);
-		g_test_add_data_func(path, c, test_case);
+		g_test_add_data_func(path, c, strcmp(kind, "manifest") == 0 ? test_manifest_case : test_case);
 	}
 }
 
@@ -475,6 +530,7 @@ main(
 		add_dir(&compilers[i], "explain", keep);
 		add_dir(&compilers[i], "fmt", keep);
 		add_dir(&compilers[i], "verify", keep);
+		add_dir(&compilers[i], "manifest", keep);
 	}
 	rc = g_test_run();
 	return rc;

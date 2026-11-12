@@ -11,6 +11,8 @@
 #   test.stdin     the program's stdin
 #   test.needs     pkg-config modules it needs (@lua = the configured Lua);
 #                  a missing module skips the example instead of failing
+#   tallow.yaml    a project (0.20): `tallow build` and `tallow test` with no
+#                  file, then build/NAME runs against expected.out
 #   consumer.c     a library example: render NAME.tlw with -H and --gir,
 #                  check the GIR with g-ir-compiler, build the C consumer
 #                  against it and run that instead
@@ -160,6 +162,29 @@ check_examples () {
 			fi
 			built=$((built + 1))
 			if run_and_compare "${dir}" "${dir}/consumer"
+			then
+				ran=$((ran + 1))
+			else
+				echo "examples/${name}: output differs" >&2
+				status=1
+			fi
+			continue
+		fi
+
+		if [[ -f "${dir}/tallow.yaml" ]]
+		then
+			# a project: every target, then its tests, then the program
+			if ! (cd "${dir}" \
+				&& XDG_CACHE_HOME="${dir}/.cache" "${tallow}" build --std "${std}" \
+				&& XDG_CACHE_HOME="${dir}/.cache" "${tallow}" test --std "${std}") > "${dir}/build.log" 2>&1
+			then
+				echo "examples/${name}: tallow build / tallow test of the project failed:" >&2
+				cat "${dir}/build.log" >&2
+				status=1
+				continue
+			fi
+			built=$((built + 1))
+			if run_and_compare "${dir}" "${dir}/build/${name}"
 			then
 				ran=$((ran + 1))
 			else

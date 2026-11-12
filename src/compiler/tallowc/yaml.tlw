@@ -1,0 +1,679 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallowc.yaml - a small reader for the YAML subset tallow.yaml uses.
+ *
+ * Supported (docs/reference/manifest.org, "The YAML subset"):
+ *   - block mappings (`key: value`, keys plain or quoted, unique),
+ *   - block sequences (`- item`, also `- key: value` items and a sequence
+ *     at the same indentation as its parent key),
+ *   - flow sequences of scalars (`[a, "b c", 'd']`, `[]`) and `{}`,
+ *   - plain, 'single' and "double" quoted scalars on one line,
+ *   - `#` comments, blank lines, a leading `---`.
+ * Everything else (anchors, aliases, tags, block scalars `|` and `>`,
+ * flow mappings, multi-line scalars, several documents) is refused with
+ * E0902 instead of being misread; malformed input is E0901. Scalars stay
+ * strings (the reader of the value decides what `true` or `1` means);
+ * `~`, `null` and an empty value are YNull.
+ *
+ * Written in Tallow so the compiler needs no YAML library, and as pure
+ * functions: the parser threads an index through recursive calls and
+ * returns errors as the YErr node.
+ */
+module tallowc.yaml prefix "tc_yaml";
+
+/* a parsed YAML value; every node knows where it starts (1-based) */
+type Yaml =
+	| YNull { line: i64, col: i64 }
+	| YStr { s: own str, quoted: bool, line: i64, col: i64 }
+	| YSeq { items: own [Yaml], line: i64, col: i64 }
+	| YMap { keys: own [str], klines: own [i64], kcols: own [i64], vals: own [Yaml], line: i64, col: i64 }
+	| YErr { code: own str, msg: own str, line: i64, col: i64 };
+
+/*
+ * one logical line: indentation, the text after it (comment and trailing
+ * space removed), its 1-based number; `- ` prefixes are split into lines
+ * of their own (text "-") so `- key: v` is a "-" line and a deeper
+ * `key: v` line. A line that failed to scan carries `err` (and `code`).
+ */
+struct YLine {
+	indent: i64,
+	text: own str,
+	line: i64,
+	code: own str,
+	err: own str,
+}
+
+pure fn yl(indent: i64, text: str, line: i64) -> own YLine {
+	return YLine { indent = indent, text = text.dup(), line = line, code = "", err = "" };
+}
+
+pure fn yl_err(indent: i64, line: i64, code: str, msg: str) -> own YLine {
+	return YLine { indent = indent, text = "", line = line, code = code.dup(), err = msg.dup() };
+}
+
+pure fn yerr(code: str, msg: str, line: i64, col: i64) -> own Yaml {
+	return YErr { code = code.dup(), msg = msg.dup(), line = line, col = col };
+}
+
+/* where a node starts */
+pure fn yaml_line(v: Yaml) -> i64 {
+	match v {
+		YNull { line, .. } => return line,
+		YStr { line, .. } => return line,
+		YSeq { line, .. } => return line,
+		YMap { line, .. } => return line,
+		YErr { line, .. } => return line,
+	}
+}
+
+pure fn yaml_col(v: Yaml) -> i64 {
+	match v {
+		YNull { col, .. } => return col,
+		YStr { col, .. } => return col,
+		YSeq { col, .. } => return col,
+		YMap { col, .. } => return col,
+		YErr { col, .. } => return col,
+	}
+}
+
+/* what a node is, for messages */
+pure fn yaml_kind(v: Yaml) -> str {
+	match v {
+		YNull { .. } => return "nothing",
+		YStr { .. } => return "a string",
+		YSeq { .. } => return "a list",
+		YMap { .. } => return "a mapping",
+		YErr { .. } => return "an error",
+	}
+}
+
+/* ---- scanning lines ---- */
+
+/* the text without its comment and trailing blanks; quotes protect `#` */
+pure fn strip_comment(t: str) -> own str {
+	var quote: u8 = 0;
+	var end = t.len();
+	var escaped = false;
+	for i in 0..t.len() {
+		let c = t[i];
+		if quote != 0 {
+			if escaped {
+				/* the character after a backslash in "..." never ends it */
+				escaped = false;
+			} else if c == '\\' && quote == '"' {
+				escaped = true;
+			} else if c == quote {
+				quote = 0;
+			}
+			continue;
+		}
+		if (c == '\'' || c == '"') && (i == 0 || t[i - 1] == ' ' || t[i - 1] == '\t' || t[i - 1] == '[' || t[i - 1] == ',') {
+			quote = c;
+		} else if c == '#' && (i == 0 || t[i - 1] == ' ' || t[i - 1] == '\t') {
+			end = i;
+			break;
+		}
+	}
+	var e = end;
+	while e > 0 && (t[e - 1] == ' ' || t[e - 1] == '\t' || t[e - 1] == '\r') {
+		e -= 1;
+	}
+	return t[0..e];
+}
+
+/* the leading spaces; -1 when a tab is part of the indentation */
+pure fn indent_of(t: str) -> i64 {
+	var n = 0;
+	while n < t.len() {
+		if t[n] == '\t' {
+			return -1;
+		}
+		if t[n] != ' ' {
+			break;
+		}
+		n += 1;
+	}
+	return n;
+}
+
+/* does the text start a sequence item (`-` alone or `- ...`)? */
+pure fn is_dash(t: str) -> bool {
+	return t == "-" || t.starts_with("- ");
+}
+
+/*
+ * yaml_lines :: borrow str -> own [YLine]
+ * The logical lines of a document: blank and comment lines dropped,
+ * `- ` prefixes split off, a leading `---` skipped and a final `...`
+ * ending the document.
+ */
+pure fn yaml_lines(text: str) -> own [YLine] {
+	var out: [YLine] = [];
+	let raw = text.split("\n");
+	var seen = false;
+	for n, r in raw {
+		let ln = n + 1;
+		let ind = indent_of(r);
+		if ind < 0 {
+			let body = r.trim();
+			if body.len() == 0 || body.starts_with("#") {
+				continue;
+			}
+			out.push(yl_err(0, ln, "E0901", "a tab in indentation (YAML indents with spaces)"));
+			return out;
+		}
+		var t = strip_comment(r[ind..]);
+		if t.len() == 0 {
+			continue;
+		}
+		if ind == 0 && (t == "---" || t.starts_with("--- ")) {
+			if seen {
+				out.push(yl_err(0, ln, "E0902", "a second YAML document (`---`); tallow.yaml holds one"));
+				return out;
+			}
+			t = t[3..].trim();
+			if t.len() == 0 {
+				seen = true;
+				continue;
+			}
+		}
+		if ind == 0 && t == "..." {
+			break;
+		}
+		seen = true;
+		/* split `- ` prefixes into lines of their own */
+		var col = ind;
+		while is_dash(t) {
+			out.push(yl(col, "-", ln));
+			let rest = t[1..];
+			let k = indent_of(rest);
+			if k < 0 {
+				out.push(yl_err(col + 1, ln, "E0901", "a tab after `-` (YAML indents with spaces)"));
+				return out;
+			}
+			col = col + 1 + k;
+			t = rest[k..];
+			if t.len() == 0 {
+				break;
+			}
+		}
+		if t.len() > 0 {
+			out.push(yl(col, t, ln));
+		}
+	}
+	return out;
+}
+
+/* ---- scalars ---- */
+
+/* append the UTF-8 bytes of a code point */
+pure fn utf8_bytes(cp: i64) -> own [u8] {
+	var out: [u8] = [];
+	if cp < 0x80 {
+		out.push(cp as u8);
+	} else if cp < 0x800 {
+		out.push((0xC0 | (cp >> 6)) as u8);
+		out.push((0x80 | (cp & 0x3F)) as u8);
+	} else if cp < 0x10000 {
+		out.push((0xE0 | (cp >> 12)) as u8);
+		out.push((0x80 | ((cp >> 6) & 0x3F)) as u8);
+		out.push((0x80 | (cp & 0x3F)) as u8);
+	} else {
+		out.push((0xF0 | (cp >> 18)) as u8);
+		out.push((0x80 | ((cp >> 12) & 0x3F)) as u8);
+		out.push((0x80 | ((cp >> 6) & 0x3F)) as u8);
+		out.push((0x80 | (cp & 0x3F)) as u8);
+	}
+	return out;
+}
+
+/* the value of n hex digits at t[at..], or -1 */
+pure fn hex_at(t: str, at: i64, n: i64) -> i64 {
+	if at + n > t.len() {
+		return -1;
+	}
+	var v = 0;
+	for i in 0..n {
+		let c = t[at + i];
+		var d = -1;
+		if c >= '0' && c <= '9' {
+			d = (c - '0') as i64;
+		} else if c >= 'a' && c <= 'f' {
+			d = (c - 'a') as i64 + 10;
+		} else if c >= 'A' && c <= 'F' {
+			d = (c - 'A') as i64 + 10;
+		}
+		if d < 0 {
+			return -1;
+		}
+		v = v * 16 + d;
+	}
+	return v;
+}
+
+/*
+ * a quoted scalar starting at t[at] (the quote); its value and the index
+ * just past the closing quote, or a YErr and -1
+ */
+pure fn quoted_at(t: str, at: i64, line: i64, col: i64) -> (own Yaml, i64) {
+	let q = t[at];
+	var out: [u8] = [];
+	var i = at + 1;
+	while i < t.len() {
+		let c = t[i];
+		if c == q {
+			if q == '\'' && i + 1 < t.len() && t[i + 1] == '\'' {
+				/* '' is a quote inside single quotes */
+				out.push(q);
+				i += 2;
+				continue;
+			}
+			return (YStr { s = bytes_slice(out, 0, out.len()), quoted = true, line = line, col = col + at }, i + 1);
+		}
+		if c == '\\' && q == '"' {
+			if i + 1 >= t.len() {
+				break;
+			}
+			let e = t[i + 1];
+			var n = 0;
+			if e == 'n' {
+				out.push('\n');
+			} else if e == 't' {
+				out.push('\t');
+			} else if e == 'r' {
+				out.push('\r');
+			} else if e == '0' {
+				out.push(0);
+			} else if e == '\\' || e == '"' || e == '/' || e == ' ' {
+				out.push(e);
+			} else if e == 'x' {
+				n = 2;
+			} else if e == 'u' {
+				n = 4;
+			} else if e == 'U' {
+				n = 8;
+			} else {
+				return (yerr("E0901", "unknown escape `\\${str_from_byte(e)}` in a double-quoted string", line, col + i), -1);
+			}
+			if n > 0 {
+				let cp = hex_at(t, i + 2, n);
+				if cp < 0 || cp > 0x10FFFF {
+					return (yerr("E0901", "`\\${str_from_byte(e)}` needs ${n} hex digits", line, col + i), -1);
+				}
+				for b in utf8_bytes(cp) {
+					out.push(b);
+				}
+			}
+			i += 2 + n;
+			continue;
+		}
+		out.push(c);
+		i += 1;
+	}
+	return (yerr("E0901", "unterminated quoted string (a quoted scalar must end on its line)", line, col + at), -1);
+}
+
+/* a plain scalar's value: `~`, `null` and nothing are YNull */
+pure fn plain(s: str, line: i64, col: i64) -> own Yaml {
+	if s.len() == 0 || s == "~" || s == "null" || s == "Null" || s == "NULL" {
+		return YNull { line = line, col = col };
+	}
+	return YStr { s = s.dup(), quoted = false, line = line, col = col };
+}
+
+/* a flow sequence `[a, "b", c]` starting at t[0] */
+pure fn flow_seq(t: str, line: i64, col: i64) -> own Yaml {
+	var items: [Yaml] = [];
+	var i = 1;
+	var need_item = true;
+	while i < t.len() {
+		let c = t[i];
+		if c == ' ' || c == '\t' {
+			i += 1;
+			continue;
+		}
+		if c == ']' {
+			if i + 1 != t.len() {
+				return yerr("E0901", "text after the end of a flow sequence", line, col + i + 1);
+			}
+			return YSeq { items = items, line = line, col = col };
+		}
+		if c == ',' {
+			if need_item {
+				return yerr("E0901", "an empty item in a flow sequence", line, col + i);
+			}
+			need_item = true;
+			i += 1;
+			continue;
+		}
+		if !need_item {
+			return yerr("E0901", "expected `,` or `]` in a flow sequence", line, col + i);
+		}
+		if c == '[' || c == '{' {
+			return yerr("E0902", "nested flow collections are not supported (write a block list)", line, col + i);
+		}
+		if c == '\'' || c == '"' {
+			let (v, next) = quoted_at(t, i, line, col);
+			if next < 0 {
+				return v;
+			}
+			items.push(v);
+			i = next;
+		} else {
+			var j = i;
+			while j < t.len() && t[j] != ',' && t[j] != ']' {
+				j += 1;
+			}
+			let s = t[i..j].trim();
+			if s.contains(": ") || s.ends_with(":") {
+				return yerr("E0902", "flow mappings are not supported (write a block mapping)", line, col + i);
+			}
+			items.push(plain(s, line, col + i));
+			i = j;
+		}
+		need_item = false;
+	}
+	return yerr("E0901", "unterminated flow sequence (it must end with `]` on its line)", line, col);
+}
+
+/*
+ * yaml_inline :: borrow str -> i64 -> i64 -> own Yaml
+ * The value written on one line after `key:` or `- `.
+ */
+pure fn yaml_inline(t: str, line: i64, col: i64) -> own Yaml {
+	if t.len() == 0 {
+		return YNull { line = line, col = col };
+	}
+	let c = t[0];
+	if c == '[' {
+		return flow_seq(t, line, col);
+	}
+	if c == '{' {
+		if t.strip_prefix("{").trim() == "}" {
+			return YMap { keys = [], klines = [], kcols = [], vals = [], line = line, col = col };
+		}
+		return yerr("E0902", "flow mappings are not supported (write a block mapping)", line, col);
+	}
+	if c == '|' || c == '>' {
+		return yerr("E0902", "block scalars (`|` and `>`) are not supported (write one quoted line)", line, col);
+	}
+	if c == '&' || c == '*' {
+		return yerr("E0902", "anchors and aliases are not supported", line, col);
+	}
+	if c == '!' {
+		return yerr("E0902", "tags are not supported", line, col);
+	}
+	if c == '@' || c == '`' {
+		return yerr("E0901", "a plain scalar cannot start with `${str_from_byte(c)}` (quote it)", line, col);
+	}
+	if c == '\'' || c == '"' {
+		let (v, next) = quoted_at(t, 0, line, col);
+		if next < 0 {
+			return v;
+		}
+		if next != t.len() {
+			return yerr("E0901", "text after a quoted string", line, col + next);
+		}
+		return v;
+	}
+	if t.contains(": ") || t.ends_with(":") {
+		return yerr("E0901", "a mapping cannot start on the same line as a value (put it on its own lines)", line, col);
+	}
+	return plain(t, line, col);
+}
+
+/* ---- block structure ---- */
+
+/* a `key: value` line split up: the key, where the value starts, an error */
+struct KeySplit {
+	is_key: bool,
+	key: own str,
+	rest: own str,
+	rest_off: i64,
+	err: own Yaml,
+}
+
+pure fn not_key() -> own KeySplit {
+	return KeySplit { is_key = false, key = "", rest = "", rest_off = 0, err = YNull { line = 0, col = 0 } };
+}
+
+/* the key of a mapping line, if it is one */
+pure fn split_key(t: str, line: i64, col: i64) -> own KeySplit {
+	var key = "".dup();
+	var colon = -1;
+	if t[0] == '\'' || t[0] == '"' {
+		let (k, next) = quoted_at(t, 0, line, col);
+		if next < 0 {
+			return KeySplit { is_key = true, key = "", rest = "", rest_off = 0, err = k };
+		}
+		var j = next;
+		while j < t.len() && t[j] == ' ' {
+			j += 1;
+		}
+		if j >= t.len() || t[j] != ':' || (j + 1 < t.len() && t[j + 1] != ' ') {
+			return not_key();
+		}
+		match k {
+			YStr { s, .. } => {
+				key = s.dup();
+			}
+			_ => {}
+		}
+		colon = j;
+	} else {
+		if t[0] == '[' || t[0] == '{' {
+			return not_key();
+		}
+		if t[0] == '?' && (t.len() == 1 || t[1] == ' ') {
+			return KeySplit { is_key = true, key = "", rest = "", rest_off = 0,
+				err = yerr("E0902", "complex keys (`? `) are not supported", line, col) };
+		}
+		var j = 0;
+		while j < t.len() {
+			if t[j] == ':' && (j + 1 == t.len() || t[j + 1] == ' ') {
+				colon = j;
+				break;
+			}
+			j += 1;
+		}
+		if colon < 0 {
+			return not_key();
+		}
+		key = t[0..colon].trim();
+		if key.len() == 0 {
+			return KeySplit { is_key = true, key = "", rest = "", rest_off = 0, err = yerr("E0901", "an empty key", line, col) };
+		}
+	}
+	var off = colon + 1;
+	while off < t.len() && t[off] == ' ' {
+		off += 1;
+	}
+	return KeySplit { is_key = true, key = key, rest = t[off..], rest_off = off, err = YNull { line = 0, col = 0 } };
+}
+
+/* is ls[i] a line deeper than `ind`? */
+pure fn deeper(ls: [YLine], i: i64, ind: i64) -> bool {
+	return i < ls.len() && ls[i].indent > ind;
+}
+
+/*
+ * a block sequence at indentation `ind` starting at ls[i]; `in_map`: it
+ * is the value of a key at the same indentation, so the next key ends it
+ */
+pure fn yp_seq(ls: [YLine], start: i64, ind: i64, in_map: bool) -> (own Yaml, i64) {
+	var items: [Yaml] = [];
+	var i = start;
+	let line = ls[start].line;
+	while i < ls.len() && ls[i].indent == ind {
+		if ls[i].text != "-" {
+			if in_map {
+				break;
+			}
+			return (yerr("E0901", "expected a `- ` item: a list cannot continue with a mapping key", ls[i].line, ls[i].indent + 1), -1);
+		}
+		let dl = ls[i].line;
+		let dc = ls[i].indent + 1;
+		i += 1;
+		if deeper(ls, i, ind) {
+			let (child, next) = yp_block(ls, i, ls[i].indent);
+			if next < 0 {
+				return (child, -1);
+			}
+			items.push(child);
+			i = next;
+		} else {
+			items.push(YNull { line = dl, col = dc + 1 });
+		}
+	}
+	if deeper(ls, i, ind) {
+		return (yerr("E0901", "inconsistent indentation", ls[i].line, ls[i].indent + 1), -1);
+	}
+	return (YSeq { items = items, line = line, col = ind + 1 }, i);
+}
+
+/* a block mapping at indentation `ind` starting at ls[i] */
+pure fn yp_map(ls: [YLine], start: i64, ind: i64) -> (own Yaml, i64) {
+	var keys: [str] = [];
+	var klines: [i64] = [];
+	var kcols: [i64] = [];
+	var vals: [Yaml] = [];
+	var i = start;
+	let line = ls[start].line;
+	while i < ls.len() && ls[i].indent == ind {
+		let l = ls[i];
+		if l.text == "-" {
+			return (yerr("E0901", "a `- ` item inside a mapping (indent it under a key)", l.line, l.indent + 1), -1);
+		}
+		let ks = split_key(l.text, l.line, l.indent + 1);
+		if !ks.is_key {
+			return (yerr("E0901", "expected `key: value`", l.line, l.indent + 1), -1);
+		}
+		if ks.err is YErr {
+			return (yerr(errcode(ks.err), errmsg(ks.err), yaml_line(ks.err), yaml_col(ks.err)), -1);
+		}
+		for k in keys {
+			if k == ks.key {
+				return (yerr("E0901", "duplicate key `${ks.key}`", l.line, l.indent + 1), -1);
+			}
+		}
+		keys.push(ks.key.dup());
+		klines.push(l.line);
+		kcols.push(l.indent + 1);
+		i += 1;
+		if ks.rest.len() > 0 {
+			let v = yaml_inline(ks.rest, l.line, l.indent + 1 + ks.rest_off);
+			if v is YErr {
+				return (v, -1);
+			}
+			if deeper(ls, i, ind) {
+				return (yerr("E0901", "unexpected indentation: `${ks.key}` already has a value", ls[i].line, ls[i].indent + 1), -1);
+			}
+			vals.push(v);
+		} else if deeper(ls, i, ind) {
+			let (child, next) = yp_block(ls, i, ls[i].indent);
+			if next < 0 {
+				return (child, -1);
+			}
+			vals.push(child);
+			i = next;
+		} else if i < ls.len() && ls[i].indent == ind && ls[i].text == "-" {
+			/* a list at the key's own indentation */
+			let (child, next) = yp_seq(ls, i, ind, true);
+			if next < 0 {
+				return (child, -1);
+			}
+			vals.push(child);
+			i = next;
+		} else {
+			vals.push(YNull { line = l.line, col = l.indent + 1 + ks.rest_off });
+		}
+	}
+	if deeper(ls, i, ind) {
+		return (yerr("E0901", "inconsistent indentation", ls[i].line, ls[i].indent + 1), -1);
+	}
+	return (YMap { keys = keys, klines = klines, kcols = kcols, vals = vals, line = line, col = ind + 1 }, i);
+}
+
+pure fn errcode(v: Yaml) -> str {
+	match v {
+		YErr { code, .. } => return code,
+		_ => return "",
+	}
+}
+
+pure fn errmsg(v: Yaml) -> str {
+	match v {
+		YErr { msg, .. } => return msg,
+		_ => return "",
+	}
+}
+
+/* the node whose first line is ls[i], at indentation `ind` */
+pure fn yp_block(ls: [YLine], i: i64, ind: i64) -> (own Yaml, i64) {
+	let l = ls[i];
+	if l.text == "-" {
+		return yp_seq(ls, i, ind, false);
+	}
+	let ks = split_key(l.text, l.line, l.indent + 1);
+	if ks.is_key {
+		return yp_map(ls, i, ind);
+	}
+	let v = yaml_inline(l.text, l.line, l.indent + 1);
+	if v is YErr {
+		return (v, -1);
+	}
+	if deeper(ls, i + 1, ind) {
+		return (yerr("E0901", "unexpected indentation (multi-line plain scalars are not supported)", ls[i + 1].line, ls[i + 1].indent + 1), -1);
+	}
+	return (v, i + 1);
+}
+
+/*
+ * yaml_parse :: borrow str -> own Yaml
+ * Parse one document of the subset; YErr on the first error, YNull for
+ * an empty document.
+ */
+pure fn yaml_parse(text: str) -> own Yaml {
+	let ls = yaml_lines(text);
+	for l in ls {
+		if l.err.len() > 0 {
+			return yerr(l.code, l.err, l.line, l.indent + 1);
+		}
+	}
+	if ls.len() == 0 {
+		return YNull { line = 1, col = 1 };
+	}
+	let (v, next) = yp_block(ls, 0, ls[0].indent);
+	if next < 0 {
+		return v;
+	}
+	if next < ls.len() {
+		return yerr("E0901", "inconsistent indentation (less than the document's first line)", ls[next].line, ls[next].indent + 1);
+	}
+	return v;
+}
+
+/* ---- accessors ---- */
+
+/* the value of `key` in a mapping */
+pure fn yaml_get(m: Yaml, key: str) -> ?Yaml {
+	match m {
+		YMap { keys, vals, .. } => {
+			for i, k in keys {
+				if k == key {
+					return some vals[i];
+				}
+			}
+		}
+		_ => {}
+	}
+	return none;
+}
+
+/* a scalar's text, or "" */
+pure fn yaml_str(v: Yaml) -> str {
+	match v {
+		YStr { s, .. } => return s,
+		_ => return "",
+	}
+}

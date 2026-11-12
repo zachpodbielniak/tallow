@@ -1,0 +1,34 @@
+wrong_types.yaml:1:7: error[E0904]: `name` must be a string, found a list
+     1 | name: [a]
+       |       ^
+wrong_types.yaml:3:3: error[E0904]: `version` must be a string, found a mapping
+     3 |   major: 1
+       |   ^
+wrong_types.yaml:6:5: error[E0904]: every item of `sources` must be a string, found a list
+     6 |   - [x]
+       |     ^
+wrong_types.yaml:9:5: error[E0904]: every item of `uses` must be a string, found a mapping
+     9 |   - pkg: x
+       |     ^
+wrong_types.yaml:12:11: error[E0904]: `kind` is `program` or `library`, not `daemon`
+    12 |     kind: daemon
+       |           ^
+wrong_types.yaml:13:12: error[E0904]: `entry` names a .tlw file, not `src/a.c`
+    13 |     entry: src/a.c
+       |            ^
+wrong_types.yaml:16:13: error[E0904]: `header` must be `true` or `false`
+    16 |     header: yes
+       |             ^
+wrong_types.yaml:17:10: error[E0904]: `gir` is `Namespace-Version` (like `Greet-1.0`), not `lower-1.0`
+    17 |     gir: lower-1.0
+       |          ^
+wrong_types.yaml:18:3: error[E0904]: `gir` is for a `library` target; `c` is a program
+    18 |   c:
+       |   ^
+wrong_types.yaml:20:3: error[E0904]: target name `9bad` must be letters, digits, `_` and `-`, starting with a letter or `_`
+    20 |   9bad: {}
+       |   ^
+wrong_types.yaml:21:6: error[E0904]: target `d` must be a mapping (`kind:`, `entry:`, ...), found a list
+    21 |   d: [x]
+       |      ^
+tallow: 11 errors in wrong_types.yaml

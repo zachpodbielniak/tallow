@@ -1,0 +1,4 @@
+unknown_target_key.yaml:5:5: error[E0903]: unknown target key `entrypoint` (a target takes kind, entry, header, gir)
+     5 |     entrypoint: src/a.tlw
+       |     ^
+tallow: 1 error in unknown_target_key.yaml

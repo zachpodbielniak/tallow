@@ -1,0 +1,4 @@
+complex_key.yaml:1:1: error[E0902]: complex keys (`? `) are not supported
+     1 | ? name
+       | ^
+tallow: 1 error in complex_key.yaml

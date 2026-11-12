@@ -1,0 +1,530 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallowc.manifest - tallow.yaml, the project manifest (tallow 0.20).
+ *
+ * The functional core of `tallow build`, `run`, `test`, `check`, `new`,
+ * `list-packages` and `manifest` on a project: the schema read from a
+ * parsed YAML document (tallowc.yaml) into a Manifest with its errors,
+ * the canonical text `tallow manifest` prints, the Fedora package of a
+ * pkg-config name, and the files `tallow new` writes. All pure; the
+ * commands in tallowc.main do the reading, writing and running.
+ * The schema is documented in docs/reference/manifest.org.
+ */
+module tallowc.manifest prefix "tc_man";
+
+import tallowc.yaml;
+
+/* one thing the project builds */
+struct Target {
+	name: own str,
+	/* "program" or "library" */
+	kind: own str,
+	/* the root .tlw, relative to the project */
+	entry: own str,
+	/* library: write build/NAME.h */
+	header: bool,
+	/* library: "Namespace-Version" for build/Namespace-Version.gir, or "" */
+	gir: own str,
+}
+
+/* a manifest problem: a code (E0901..E0904), where, and what */
+struct ManErr {
+	code: own str,
+	msg: own str,
+	line: i64,
+	col: i64,
+}
+
+struct Manifest {
+	name: own str,
+	version: own str,
+	license: own str,
+	description: own str,
+	/* module directories (-I for tallow), relative to the project */
+	sources: own [str],
+	/* C include directories (-I for gcc) */
+	include: own [str],
+	/* pkg-config packages every target links */
+	uses: own [str],
+	cflags: own str,
+	libs: own str,
+	/* what `tallow test` runs */
+	tests: own [str],
+	targets: own [Target],
+	errs: own [ManErr],
+}
+
+let DEFAULT_LICENSE = "AGPL-3.0-or-later";
+
+/* every key the top level takes, and every key a target takes */
+pure fn top_keys() -> own [str] = ["name", "version", "license", "description", "sources", "include", "uses",
+	"cflags", "libs", "tests", "targets"];
+
+pure fn target_keys() -> own [str] = ["kind", "entry", "header", "gir"];
+
+pure fn join(xs: [str], sep: str) -> own str {
+	var out = "".dup();
+	for i, x in xs {
+		if i > 0 {
+			out = "${out}${sep}";
+		}
+		out = "${out}${x}";
+	}
+	return out;
+}
+
+pure fn has(xs: [str], s: str) -> bool {
+	for x in xs {
+		if x == s {
+			return true;
+		}
+	}
+	return false;
+}
+
+pure fn merr(code: str, msg: str, line: i64, col: i64) -> own ManErr {
+	return ManErr { code = code.dup(), msg = msg.dup(), line = line, col = col };
+}
+
+pure fn verr(v: Yaml, msg: str) -> own ManErr {
+	return merr("E0904", msg, yaml_line(v), yaml_col(v));
+}
+
+/* a name usable as a file, a module and a C prefix: [A-Za-z_][A-Za-z0-9_-]* */
+pure fn valid_name(s: str) -> bool {
+	if s.len() == 0 {
+		return false;
+	}
+	for i in 0..s.len() {
+		let c = s[i];
+		let alpha = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+		if !alpha && !(i > 0 && ((c >= '0' && c <= '9') || c == '-')) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/* `Ns-1.0`: a namespace (letters and digits, starting upper case) and a version */
+pure fn valid_gir(s: str) -> bool {
+	match s.rfind("-") {
+		some dash => {
+			let ns = s[0..dash];
+			let ver = s[dash + 1..];
+			if ns.len() == 0 || ver.len() == 0 || !(ns[0] >= 'A' && ns[0] <= 'Z') {
+				return false;
+			}
+			for i in 0..ns.len() {
+				let c = ns[i];
+				if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
+					return false;
+				}
+			}
+			for i in 0..ver.len() {
+				if !((ver[i] >= '0' && ver[i] <= '9') || ver[i] == '.') {
+					return false;
+				}
+			}
+			return true;
+		}
+		none => return false,
+	}
+}
+
+/* a string value; adds an error and gives "" for anything else */
+pure fn want_str(v: Yaml, what: str) -> (own str, own [ManErr]) {
+	var out: [ManErr] = [];
+	match v {
+		YStr { s, .. } => return (s.dup(), out),
+		_ => {
+			out.push(verr(v, "`${what}` must be a string, found ${yaml_kind(v)}"));
+			return ("".dup(), out);
+		}
+	}
+}
+
+/* a list of strings; a single string is a list of one, nothing an empty list */
+pure fn want_list(v: Yaml, what: str) -> (own [str], own [ManErr]) {
+	var out: [str] = [];
+	var errs: [ManErr] = [];
+	match v {
+		YStr { s, .. } => {
+			out.push(s.dup());
+		}
+		YNull { .. } => {}
+		YSeq { items, .. } => {
+			for it in items {
+				match it {
+					YStr { s, .. } => {
+						out.push(s.dup());
+					}
+					_ => {
+						errs.push(verr(it, "every item of `${what}` must be a string, found ${yaml_kind(it)}"));
+					}
+				}
+			}
+		}
+		_ => {
+			errs.push(verr(v, "`${what}` must be a list of strings, found ${yaml_kind(v)}"));
+		}
+	}
+	return (out, errs);
+}
+
+/* true / false */
+pure fn want_bool(v: Yaml, what: str) -> (bool, own [ManErr]) {
+	var errs: [ManErr] = [];
+	let s = yaml_str(v);
+	if s == "true" || s == "True" || s == "TRUE" {
+		return (true, errs);
+	}
+	if s == "false" || s == "False" || s == "FALSE" {
+		return (false, errs);
+	}
+	errs.push(verr(v, "`${what}` must be `true` or `false`"));
+	return (false, errs);
+}
+
+/* the default entry of a target: src/main.tlw, or src/NAME.tlw for a library */
+pure fn default_entry(kind: str, name: str) -> own str {
+	if kind == "library" {
+		return "src/${name.replace("-", "_")}.tlw";
+	}
+	return "src/main.tlw".dup();
+}
+
+/* one target from `targets: NAME: {...}` */
+pure fn read_target(name: str, nline: i64, ncol: i64, v: Yaml) -> (own Target, own [ManErr]) {
+	var errs: [ManErr] = [];
+	var t = Target { name = name.dup(), kind = "program", entry = "", header = true, gir = "" };
+	if !valid_name(name) {
+		errs.push(merr("E0904", "target name `${name}` must be letters, digits, `_` and `-`, starting with a letter or `_`", nline, ncol));
+	}
+	match v {
+		YNull { .. } => {}
+		YMap { keys, klines, kcols, vals, .. } => {
+			for i, k in keys {
+				let val = vals[i];
+				if k == "kind" {
+					let (s, es) = want_str(val, "kind");
+					for e in es {
+						errs.push(merr(e.code, e.msg, e.line, e.col));
+					}
+					if s == "program" || s == "library" {
+						t.kind = s;
+					} else if es.len() == 0 {
+						errs.push(verr(val, "`kind` is `program` or `library`, not `${s}`"));
+					}
+				} else if k == "entry" {
+					let (s, es) = want_str(val, "entry");
+					for e in es {
+						errs.push(merr(e.code, e.msg, e.line, e.col));
+					}
+					if es.len() == 0 && !s.ends_with(".tlw") {
+						errs.push(verr(val, "`entry` names a .tlw file, not `${s}`"));
+					}
+					t.entry = s;
+				} else if k == "header" {
+					let (b, es) = want_bool(val, "header");
+					for e in es {
+						errs.push(merr(e.code, e.msg, e.line, e.col));
+					}
+					t.header = b;
+				} else if k == "gir" {
+					let (s, es) = want_str(val, "gir");
+					for e in es {
+						errs.push(merr(e.code, e.msg, e.line, e.col));
+					}
+					if es.len() == 0 && !valid_gir(s) {
+						errs.push(verr(val, "`gir` is `Namespace-Version` (like `Greet-1.0`), not `${s}`"));
+					}
+					t.gir = s;
+				} else {
+					errs.push(merr("E0903", "unknown target key `${k}` (a target takes ${join(target_keys(), ", ")})", klines[i], kcols[i]));
+				}
+			}
+		}
+		_ => {
+			errs.push(verr(v, "target `${name}` must be a mapping (`kind:`, `entry:`, ...), found ${yaml_kind(v)}"));
+		}
+	}
+	if t.kind == "program" && t.gir.len() > 0 {
+		errs.push(merr("E0904", "`gir` is for a `library` target; `${name}` is a program", nline, ncol));
+	}
+	if t.entry.len() == 0 {
+		t.entry = default_entry(t.kind, name);
+	}
+	return (t, errs);
+}
+
+pure fn empty_manifest() -> own Manifest {
+	return Manifest { name = "", version = "0.1.0", license = DEFAULT_LICENSE, description = "", sources = ["src"],
+		include = [], uses = [], cflags = "", libs = "", tests = [], targets = [], errs = [] };
+}
+
+/*
+ * manifest_from_yaml :: borrow Yaml -> own Manifest
+ * The schema: the document's keys into a Manifest, defaults filled in,
+ * every problem in `errs` (a YAML error is the only one when present).
+ */
+pure fn manifest_from_yaml(doc: Yaml) -> own Manifest {
+	var m = empty_manifest();
+	var errs: [ManErr] = [];
+	var tests_given = false;
+	match doc {
+		YErr { code, msg, line, col } => {
+			m.errs.push(merr(code, msg, line, col));
+			return m;
+		}
+		YMap { keys, klines, kcols, vals, .. } => {
+			for i, k in keys {
+				let v = vals[i];
+				if k == "name" || k == "version" || k == "license" || k == "description" || k == "cflags" || k == "libs" {
+					let (s, es) = want_str(v, k);
+					for e in es {
+						errs.push(merr(e.code, e.msg, e.line, e.col));
+					}
+					if k == "name" {
+						if es.len() == 0 && !valid_name(s) {
+							errs.push(verr(v, "`name` must be letters, digits, `_` and `-`, starting with a letter or `_`, not `${s}`"));
+						}
+						m.name = s;
+					} else if k == "version" {
+						m.version = s;
+					} else if k == "license" {
+						m.license = s;
+					} else if k == "description" {
+						m.description = s;
+					} else if k == "cflags" {
+						m.cflags = s;
+					} else {
+						m.libs = s;
+					}
+				} else if k == "sources" || k == "include" || k == "uses" || k == "tests" {
+					let (xs, es) = want_list(v, k);
+					for e in es {
+						errs.push(merr(e.code, e.msg, e.line, e.col));
+					}
+					if k == "sources" {
+						m.sources = xs;
+					} else if k == "include" {
+						m.include = xs;
+					} else if k == "uses" {
+						m.uses = xs;
+					} else {
+						m.tests = xs;
+						tests_given = true;
+					}
+				} else if k == "targets" {
+					match v {
+						YMap { keys = tkeys, klines = tlines, kcols = tcols, vals = tvals, .. } => {
+							for j, tk in tkeys {
+								let (t, es) = read_target(tk, tlines[j], tcols[j], tvals[j]);
+								for e in es {
+									errs.push(merr(e.code, e.msg, e.line, e.col));
+								}
+								m.targets.push(t);
+							}
+						}
+						YNull { .. } => {}
+						_ => {
+							errs.push(verr(v, "`targets` must be a mapping of target names, found ${yaml_kind(v)}"));
+						}
+					}
+				} else {
+					errs.push(merr("E0903", "unknown key `${k}` (tallow.yaml takes ${join(top_keys(), ", ")})", klines[i], kcols[i]));
+				}
+			}
+			if m.name.len() == 0 && !has(keys, "name") {
+				errs.push(merr("E0904", "tallow.yaml needs a `name`", 1, 1));
+			}
+		}
+		YNull { .. } => {
+			errs.push(merr("E0904", "tallow.yaml is empty; it needs at least a `name`", 1, 1));
+		}
+		_ => {
+			errs.push(verr(doc, "tallow.yaml must be a mapping of keys, found ${yaml_kind(doc)}"));
+		}
+	}
+	/* defaults: one program named after the project; tests in the sources and tests/ */
+	if m.targets.len() == 0 && m.name.len() > 0 {
+		m.targets.push(Target { name = m.name.dup(), kind = "program", entry = "src/main.tlw", header = true, gir = "" });
+	}
+	if !tests_given {
+		var ts: [str] = [];
+		for s in m.sources {
+			ts.push(s.dup());
+		}
+		if !has(ts, "tests") {
+			ts.push("tests".dup());
+		}
+		m.tests = ts;
+	}
+	m.errs = errs;
+	return m;
+}
+
+/* a scalar for the canonical text: quoted when plain YAML would misread it */
+pure fn yq(s: str) -> own str {
+	var plain_ok = s.len() > 0 && s.trim() == s && s != "~" && s != "null" && s != "true" && s != "false";
+	if plain_ok {
+		let c = s[0];
+		if c == '[' || c == '{' || c == '|' || c == '>' || c == '&' || c == '*' || c == '!' || c == '@' || c == '`' ||
+		   c == '\'' || c == '"' || c == '#' || c == '-' || c == '?' {
+			plain_ok = false;
+		}
+		if s.contains(": ") || s.contains(" #") || s.ends_with(":") || s.contains(",") || s.contains("]") {
+			plain_ok = false;
+		}
+	}
+	for i in 0..s.len() {
+		if s[i] < 0x20 || s[i] == 0x7F {
+			plain_ok = false;
+		}
+	}
+	if plain_ok {
+		return s.dup();
+	}
+	return "\"${s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\t", "\\t").replace("\r", "\\r")}\"";
+}
+
+pure fn ylist(xs: [str]) -> own str {
+	var parts: [str] = [];
+	for x in xs {
+		parts.push(yq(x));
+	}
+	return "[${join(parts, ", ")}]";
+}
+
+/*
+ * manifest_text :: borrow Manifest -> own str
+ * The resolved manifest, every default written out, as YAML this reader
+ * takes back (what `tallow manifest` prints).
+ */
+pure fn manifest_text(m: Manifest) -> own str {
+	var out = "name: ${yq(m.name)}\nversion: ${yq(m.version)}\nlicense: ${yq(m.license)}\n".dup();
+	if m.description.len() > 0 {
+		out = "${out}description: ${yq(m.description)}\n";
+	}
+	out = "${out}sources: ${ylist(m.sources)}\ninclude: ${ylist(m.include)}\nuses: ${ylist(m.uses)}\n";
+	if m.cflags.len() > 0 {
+		out = "${out}cflags: ${yq(m.cflags)}\n";
+	}
+	if m.libs.len() > 0 {
+		out = "${out}libs: ${yq(m.libs)}\n";
+	}
+	out = "${out}tests: ${ylist(m.tests)}\ntargets:\n";
+	for t in m.targets {
+		out = "${out}  ${yq(t.name)}:\n    kind: ${t.kind}\n    entry: ${yq(t.entry)}\n";
+		if t.kind == "library" {
+			out = "${out}    header: ${match t.header { true => "true", false => "false" }}\n";
+			if t.gir.len() > 0 {
+				out = "${out}    gir: ${t.gir}\n";
+			}
+		}
+	}
+	return out;
+}
+
+/*
+ * fedora_package :: borrow str -> own str
+ * The Fedora package that provides a pkg-config module; unknown ones as
+ * `pkgconfig(NAME)`, which dnf resolves itself.
+ */
+pure fn fedora_package(pc: str) -> own str {
+	if pc == "glib-2.0" || pc == "gobject-2.0" || pc == "gio-2.0" || pc == "gio-unix-2.0" || pc == "gmodule-2.0" ||
+	   pc == "gthread-2.0" || pc == "gmodule-no-export-2.0" || pc == "gobject-introspection-no-export-1.0" {
+		return "glib2-devel".dup();
+	}
+	let table = [
+		"gtk4=gtk4-devel", "gtk+-3.0=gtk3-devel", "libadwaita-1=libadwaita-devel", "libsoup-3.0=libsoup3-devel",
+		"json-glib-1.0=json-glib-devel", "libdex-1=libdex-devel", "gstreamer-1.0=gstreamer1-devel",
+		"gstreamer-base-1.0=gstreamer1-devel", "gstreamer-check-1.0=gstreamer1-devel", "gstreamer-controller-1.0=gstreamer1-devel",
+		"gstreamer-net-1.0=gstreamer1-devel", "gstreamer-audio-1.0=gstreamer1-plugins-base-devel",
+		"gstreamer-video-1.0=gstreamer1-plugins-base-devel", "gstreamer-app-1.0=gstreamer1-plugins-base-devel",
+		"gstreamer-pbutils-1.0=gstreamer1-plugins-base-devel", "lua=lua-devel", "lua-5.4=lua-devel", "luajit=luajit-devel",
+		"gmp=gmp-devel", "mpfr=mpfr-devel", "gobject-introspection-1.0=gobject-introspection-devel", "libffi=libffi-devel",
+		"libxml-2.0=libxml2-devel", "sqlite3=sqlite-devel", "zlib=zlib-ng-compat-devel", "openssl=openssl-devel",
+		"libcurl=libcurl-devel", "yaml-0.1=libyaml-devel", "cairo=cairo-devel", "cairo-gobject=cairo-gobject-devel",
+		"pango=pango-devel", "pangocairo=pango-devel", "gdk-pixbuf-2.0=gdk-pixbuf2-devel", "libpq=libpq-devel",
+		"gtksourceview-5=gtksourceview5-devel", "vte-2.91-gtk4=vte291-gtk4-devel", "webkitgtk-6.0=webkitgtk6.0-devel",
+		"graphene-1.0=graphene-devel", "harfbuzz=harfbuzz-devel", "libsecret-1=libsecret-devel", "dbus-1=dbus-devel",
+		"uuid=libuuid-devel", "libnotify=libnotify-devel", "poppler-glib=poppler-glib-devel", "libportal=libportal-devel",
+		"gcr-4=gcr-devel", "libgccjit=libgccjit-devel", "libarchive=libarchive-devel", "libzstd=libzstd-devel"];
+	for row in table {
+		let parts = row.split("=");
+		if parts[0] == pc {
+			return parts[1].dup();
+		}
+	}
+	return "pkgconfig(${pc})";
+}
+
+/* ---- tallow new ---- */
+
+/* the module name of a project name: `-` becomes `_` */
+pure fn module_name(name: str) -> own str = name.replace("-", "_");
+
+/* a GIR namespace from a name: `my-lib` -> `MyLib` */
+pure fn gir_namespace(name: str) -> own str {
+	var out: [u8] = [];
+	var up = true;
+	for i in 0..name.len() {
+		let c = name[i];
+		if c == '-' || c == '_' {
+			up = true;
+			continue;
+		}
+		if up && c >= 'a' && c <= 'z' {
+			out.push(c - 32);
+		} else {
+			out.push(c);
+		}
+		up = false;
+	}
+	return bytes_slice(out, 0, out.len());
+}
+
+pure fn new_manifest(name: str, lib: bool) -> own str {
+	let m = module_name(name);
+	var targets = "targets:\n  ${name}:\n    kind: program\n    entry: src/main.tlw\n".dup();
+	if lib {
+		targets = "targets:\n  ${name}:\n    kind: library\n    entry: src/${m}.tlw\n    gir: ${gir_namespace(name)}-1.0\n";
+	}
+	return "# tallow.yaml - the project manifest (docs/reference/manifest.org)\nname: ${name}\nversion: 0.1.0\nlicense: AGPL-3.0-or-later\ndescription: \"${name}, written in Tallow\"\nsources: [src]\nuses: []\n${targets}";
+}
+
+/* src/MODULE.tlw: the code both scaffolds share */
+pure fn new_module(name: str) -> own str {
+	let m = module_name(name);
+	return "/* SPDX-License-Identifier: AGPL-3.0-or-later */\n/* ${m} - the ${name} module */\nmodule ${m} prefix \"${m}\";\n\n/* a greeting for `who` */\npure fn greeting(who: str) -> own str {\n\treturn \"hello, \${who}\";\n}\n";
+}
+
+pure fn new_main(name: str) -> own str {
+	let m = module_name(name);
+	return "/* SPDX-License-Identifier: AGPL-3.0-or-later */\n/* ${name} - entry point */\nimport ${m};\n\nfn main(args: [str]) -> int {\n\tvar who = \"world\".dup();\n\tif args.len() > 1 {\n\t\twho = args[1].dup();\n\t}\n\tprint(greeting(who));\n\treturn 0;\n}\n";
+}
+
+pure fn new_test(name: str) -> own str {
+	let m = module_name(name);
+	return "/* SPDX-License-Identifier: AGPL-3.0-or-later */\n/* tests for ${m} (tallow test) */\nimport ${m};\n\ntest \"greeting names who\" {\n\tassert(greeting(\"tallow\") == \"hello, tallow\");\n}\n";
+}
+
+pure fn new_gitignore() -> own str = "/build/\n";
+
+/* the three-file Makefile: it calls tallow, so `make` and `tallow build` agree */
+pure fn new_config_mk(name: str, lib: bool) -> own str {
+	var out = "build/${name}".dup();
+	if lib {
+		out = "build/lib${name}.so";
+	}
+	return "# SPDX-License-Identifier: AGPL-3.0-or-later\n# config.mk - settings for ${name}; the project itself is described by tallow.yaml\n\nTALLOW       ?= tallow\nTALLOW_FLAGS ?=\nBUILDDIR     := build\nOUTPUT       := ${out}\nSRCS         := $(wildcard src/*.tlw src/*/*.tlw)\n";
+}
+
+pure fn new_rules_mk(name: str) -> own str {
+	return "# SPDX-License-Identifier: AGPL-3.0-or-later\n# rules.mk - ${name}'s recipes: every one runs tallow on tallow.yaml\n\n$(OUTPUT): tallow.yaml $(SRCS)\n\t$(TALLOW) build $(TALLOW_FLAGS)\n\ntests:\n\t$(TALLOW) test $(TALLOW_FLAGS)\n\nrun:\n\t$(TALLOW) run $(TALLOW_FLAGS)\n\nlist-packages:\n\t@$(TALLOW) list-packages $(TALLOW_FLAGS)\n\nclean:\n\trm -rf $(BUILDDIR)\n";
+}
+
+pure fn new_makefile(name: str) -> own str {
+	return "# SPDX-License-Identifier: AGPL-3.0-or-later\n# Makefile - ${name}\n#\n#   make                build (tallow build)\n#   make tests          run the test blocks (tallow test)\n#   make run            build and run (tallow run)\n#   make list-packages  the Fedora packages it needs\n#   make clean          remove build/\n\ninclude config.mk\n\n.DEFAULT_GOAL := all\n.PHONY: all tests run list-packages clean\n\nall: $(OUTPUT)\n\ninclude rules.mk\n";
+}

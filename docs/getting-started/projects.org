@@ -1,0 +1,96 @@
+#+title: Your first project
+#+description: tallow new, tallow.yaml, and building, testing and running a project without naming files
+#+authors: Zach Podbielniak
+#+categories: tallow docs getting-started manifest
+#+created: 2026-11-12T13:00:00-0500
+#+updated: 2026-11-12T13:00:00-0500
+#+version: 0.20.0
+
+* Scaffold
+:PROPERTIES:
+:CUSTOM_ID: new
+:END:
+A single file is enough for a script (=tallow run script.tlw=). Once a program has modules, tests and dependencies, give it a =tallow.yaml= (0.20.0). =tallow new= writes one with everything around it:
+
+#+begin_src sh
+tallow new greeter
+cd greeter
+#+end_src
+
+#+begin_example
+greeter/
+├── tallow.yaml          the manifest
+├── src/greeter.tlw      a module: pure fn greeting(who)
+├── src/main.tlw         main, importing greeter
+├── tests/greeter_test.tlw
+├── .gitignore           /build/
+├── Makefile             make → tallow build, make tests → tallow test
+├── config.mk
+└── rules.mk
+#+end_example
+
+The manifest:
+
+#+begin_src yaml
+name: greeter
+version: 0.1.0
+license: AGPL-3.0-or-later
+description: "greeter, written in Tallow"
+sources: [src]
+uses: []
+targets:
+  greeter:
+    kind: program
+    entry: src/main.tlw
+#+end_src
+
+* Build, test, run
+:PROPERTIES:
+:CUSTOM_ID: build
+:END:
+None of these takes a file: each finds =tallow.yaml= in the current directory or a parent.
+
+#+begin_src sh
+tallow build               # built build/greeter
+./build/greeter you        # hello, you
+tallow test                # ok 1 /greeter_test/greeting names who
+tallow run -- tallow       # hello, tallow   (cached; arguments after --)
+tallow check               # type-check every target
+#+end_src
+
+=src/= is on the module search path of every command, so =main.tlw= and the test both =import greeter;=.
+
+* Dependencies
+:PROPERTIES:
+:CUSTOM_ID: uses
+:END:
+GIR imports bring their own packages (=import Gtk from gir "Gtk-4.0";= links =gtk4=). Plain C libraries go in =uses=, by pkg-config name:
+
+#+begin_src yaml
+uses: [libsoup-3.0, sqlite3]
+#+end_src
+
+Every =gcc= command then gets =$(pkg-config --cflags --libs libsoup-3.0 sqlite3)=; a package that is not installed stops the build with its Fedora name. To get the list for an image or container build:
+
+#+begin_src sh
+tallow list-packages
+# gcc
+# glib2-devel
+# libsoup3-devel
+# pkgconf-pkg-config
+# sqlite-devel
+#+end_src
+
+* A library
+:PROPERTIES:
+:CUSTOM_ID: lib
+:END:
+=tallow new NAME --lib= scaffolds a library: =tallow build= writes =build/libNAME.so=, its header =build/NAME.h= and =build/Ns-1.0.gir= (with its typelib when =g-ir-compiler= is installed), so C and every GObject-introspected language can use it.
+
+* Make still works
+:PROPERTIES:
+:CUSTOM_ID: make
+:END:
+The scaffolded =Makefile= / =config.mk= / =rules.mk= call =tallow=, so =make=, =make tests=, =make run= and =make clean= do the same as the commands above; =make TALLOW=/path/to/tallow= picks a compiler. Projects that build with their own three-file Makefile and =tallow build FILE= keep working unchanged.
+
+The whole schema, the YAML subset tallow reads and every command: [[file:../reference/manifest.org][the manifest reference]]. A complete project in the tree: [[file:../../examples/tally/README.org][examples/tally]].

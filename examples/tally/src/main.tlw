@@ -1,0 +1,9 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* tally - count stdin: tallow run, or build/tally after tallow build */
+import tally;
+
+fn main() -> int ! GError {
+	let c = count(read_stdin()?);
+	print(summary(c));
+	return 0;
+}

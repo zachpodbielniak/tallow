@@ -1,0 +1,4 @@
+tab_indent.yaml:3:1: error[E0901]: a tab in indentation (YAML indents with spaces)
+     3 | 	- src
+       | ^
+tallow: 1 error in tab_indent.yaml

@@ -1,0 +1,4 @@
+bad_indent.yaml:4:3: error[E0901]: inconsistent indentation
+     4 |   - lib
+       |   ^
+tallow: 1 error in bad_indent.yaml

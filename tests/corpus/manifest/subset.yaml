@@ -1,0 +1,15 @@
+---
+# the YAML subset: comments, quoting, escapes, flow and block lists
+name: 'subset'   # a single-quoted scalar
+version: "0.1"
+description: "a \"quoted\" word, a tab:\t, a snowman \u2603 and it's # not a comment"
+license: 'it''s AGPL-3.0-or-later'
+sources:
+- src          # a list at its key's own indentation
+- "lib dir"
+uses: [ glib-2.0 , 'gio-2.0', "gobject-2.0", ]
+include: []
+tests: ~
+targets: {}
+...
+this: [is never read

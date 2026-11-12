@@ -1,0 +1,4 @@
+bad_escape.yaml:2:19: error[E0901]: unknown escape `\q` in a double-quoted string
+     2 | description: "bad \q escape"
+       |                   ^
+tallow: 1 error in bad_escape.yaml

@@ -1,0 +1,21 @@
+name: [a]
+version:
+  major: 1
+sources:
+  - src
+  - [x]
+uses:
+  - gio-2.0
+  - pkg: x
+targets:
+  a:
+    kind: daemon
+    entry: src/a.c
+  b:
+    kind: library
+    header: yes
+    gir: lower-1.0
+  c:
+    gir: C-1.0
+  9bad: {}
+  d: [x]

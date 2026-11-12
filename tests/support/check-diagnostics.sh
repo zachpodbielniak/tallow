@@ -4,7 +4,7 @@
 # check-diagnostics.sh - every diagnostic code the compilers define is
 # documented in docs/reference/diagnostics.org, and every documented code
 # exists. Also checks that each code the compiler emits has an errors/ case
-# or a test mentioning it.
+# or a tests/corpus/manifest/ case or a test mentioning it.
 #
 # Usage: bash tests/support/check-diagnostics.sh
 # Example: make tests  (runs this after the GTest binaries)
@@ -55,7 +55,7 @@ check_diagnostics () {
 	for code in ${used}
 	do
 		[[ "${exempt}" == *" ${code} "* ]] && continue
-		if ! grep -rqs "${code}" "${root}/tests/corpus/errors" "${root}/tests"/*.c
+		if ! grep -rqs "${code}" "${root}/tests/corpus/errors" "${root}/tests/corpus/manifest" "${root}/tests"/*.c
 		then
 			echo "check-diagnostics: ${code} is emitted by tallow but no test exercises it" >&2
 			status=1

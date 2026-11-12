@@ -1,0 +1,25 @@
+#+title: tally
+#+description: A tallow.yaml project: a program, a library with a GIR, and tests
+#+authors: Zach Podbielniak
+#+categories: tallow examples
+#+created: 2026-11-12T13:00:00-0500
+#+updated: 2026-11-12T13:00:00-0500
+#+version: 0.20.0
+
+* Build, test and run
+#+begin_src sh
+cd examples/tally
+tallow build                  # build/tally, build/libtally.so, build/libtally.h, build/Tally-1.0.gir (+ .typelib)
+tallow test                   # the test blocks under tests/
+tallow run < test.stdin       # or: ./build/tally < test.stdin
+tallow list-packages          # gcc, glib2-devel, gobject-introspection-devel, pkgconf-pkg-config
+tallow manifest               # tallow.yaml with every default filled in
+#+end_src
+
+* What it shows
+- [[file:tallow.yaml][tallow.yaml]] describes the project: its source directory (=-I src= for every command), the =uses= packages every target links, the test paths and two targets.
+- One module (=src/tally.tlw=) is the program's logic, the library target and what the tests import.
+- The =library= target writes a shared library, its header (=header= defaults to =true=) and, with =gir:=, a GIR and its typelib when =g-ir-compiler= is installed.
+- =tallow build=, =test=, =run= and =check= take no file: they find =tallow.yaml= in the current directory or a parent.
+
+See [[file:../../docs/reference/manifest.org][the manifest reference]].

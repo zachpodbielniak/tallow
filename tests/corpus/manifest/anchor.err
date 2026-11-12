@@ -1,0 +1,4 @@
+anchor.yaml:1:7: error[E0902]: anchors and aliases are not supported
+     1 | name: &n a
+       |       ^
+tallow: 1 error in anchor.yaml
