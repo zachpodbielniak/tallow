@@ -28,6 +28,9 @@ struct Sig {
 	lua_export: own str,
 	/* contract clauses after the signature, for its definition (0.15) */
 	contracts: own [Contract],
+	/* a `uses` clause after the signature (0.18) */
+	caps: own [CapUse],
+	has_caps: bool,
 }
 
 struct Parser {
@@ -1925,7 +1928,8 @@ fn parse_stmt(p: Parser, arm_mode: bool) -> own Stmt {
 			let cond = parse_expr(p);
 			p.no_struct = saved;
 			var contracts: [Contract] = [];
-			parse_contracts(p, contracts, true);
+			var no_caps: [CapUse] = [];
+			parse_contracts(p, contracts, no_caps, true);
 			var ws = mk_stmt(SWhile { cond = cond, body = parse_block(p) }, l);
 			ws.contracts = contracts;
 			return ws;
@@ -2100,10 +2104,16 @@ fn parse_params(p: Parser) -> own [Param] {
  * after a function's signature; `invariant e`, `decreases e` after a
  * loop's condition. The words are not keywords: they count only here.
  */
-fn parse_contracts(p: Parser, out: [Contract], is_loop: bool) {
+fn parse_contracts(p: Parser, out: [Contract], caps: [CapUse], is_loop: bool) {
 	while p.at(TIdent) {
 		let t = p.tok();
 		let w = t.text;
+		if !is_loop && w == "uses" {
+			/* `uses net, fs.read` after a signature (tallow 0.18) */
+			p.advance();
+			parse_cap_list(p, caps);
+			continue;
+		}
 		var ok = w == "decreases";
 		if is_loop {
 			ok = ok || w == "invariant";
@@ -2129,6 +2139,42 @@ fn parse_contracts(p: Parser, out: [Contract], is_loop: bool) {
 		let text = src[start..stop].trim();
 		p.accept(Comma);
 		out.push(Contract { kind = kind, cond = cond, text = text, loc = kl, sym = -1 });
+	}
+}
+
+/*
+ * a capability list (tallow 0.18): `fs("/tmp"), net.connect(443), exec`
+ * or `none`. The names are checked by tallowc.caps.
+ */
+fn parse_cap_list(p: Parser, out: [CapUse]) {
+	var more = true;
+	while more {
+		let l = p.here();
+		var name = "".dup();
+		if p.at(KwNone) {
+			p.advance();
+			name = "none".dup();
+		} else {
+			name = p.expect_ident("a capability (fs, net, exec, env, ffi, gui or none)");
+			while p.at(Dot) && p.tok_at(1).kind == TIdent {
+				p.advance();
+				let part = p.advance();
+				name = "${name}.${part.text}";
+			}
+		}
+		var arg = "".dup();
+		if p.accept(LParen) {
+			let a = p.tok();
+			if a.kind == TString || a.kind == TInt {
+				arg = a.text.dup();
+				p.advance();
+			} else {
+				p.d.error(a.loc, "E1004", "a capability takes a path string or a port number");
+			}
+			p.expect(RParen, "to close the capability");
+		}
+		out.push(CapUse { name = name, arg = arg, loc = l });
+		more = p.accept(Comma);
 	}
 }
 
@@ -2194,10 +2240,13 @@ fn parse_fn(p: Parser) -> own Item {
 	}
 	let fallible = parse_fallible(p);
 	var contracts: [Contract] = [];
-	parse_contracts(p, contracts, false);
+	var caps: [CapUse] = [];
+	parse_contracts(p, contracts, caps, false);
 	let body = parse_fn_body(p);
 	var it = mk_item(IFn { params = params, ret = ret, fallible = fallible, body = body, from_sig = false }, l, name);
 	it.contracts = contracts;
+	it.has_caps = caps.len() > 0;
+	it.caps = caps;
 	it.tparams = tparams;
 	it.cons_iface = cons_iface;
 	it.cons_tvar = cons_tvar;
@@ -2269,13 +2318,16 @@ fn parse_signature(p: Parser) {
 	p.sigs[t.text] = Sig { name = t.text.dup(), loc = loc_copy(t.loc), types = ptypes, ret = ret,
 		fallible = fallible, used = false, is_pure = false,
 		cons_iface = cons_iface, cons_tvar = cons_tvar, specialize = p.attr_specialize, tailrec = p.attr_tailrec,
-		lua_export = p.attr_lua.dup(), contracts = [] };
+		lua_export = p.attr_lua.dup(), contracts = [], caps = [], has_caps = false };
 	p.attr_specialize = false;
 	p.attr_tailrec = false;
 	p.attr_lua = "".dup();
 	p.accept(Semi);
 	match p.sigs[t.text] {
-		some sg => parse_contracts(p, sg.contracts, false),
+		some sg => {
+			parse_contracts(p, sg.contracts, sg.caps, false);
+			sg.has_caps = sg.caps.len() > 0;
+		}
 		none => {}
 	}
 }
@@ -2574,6 +2626,8 @@ fn parse_definition(p: Parser, m: Module) {
 	var def_tailrec = false;
 	var def_lua = "".dup();
 	var def_contracts: [Contract] = [];
+	var def_caps: [CapUse] = [];
+	var def_has_caps = false;
 	var item_loc = loc_copy(t.loc);
 	match p.sigs[fname] {
 		some sig => {
@@ -2603,6 +2657,10 @@ fn parse_definition(p: Parser, m: Module) {
 			while sig.contracts.len() > 0 {
 				def_contracts.insert(0, sig.contracts.pop());
 			}
+			for cu in sig.caps {
+				def_caps.push(cap_use_copy(cu));
+			}
+			def_has_caps = sig.has_caps;
 			/* the item starts at its signature (explain shows both lines) */
 			item_loc = loc_copy(sig.loc);
 		}
@@ -2641,6 +2699,8 @@ fn parse_definition(p: Parser, m: Module) {
 	def.tailrec = def_tailrec;
 	def.lua_export = def_lua;
 	def.contracts = def_contracts;
+	def.caps = def_caps;
+	def.has_caps = def_has_caps;
 	m.items.push(def);
 }
 
@@ -2801,8 +2861,20 @@ fn parse_extern(p: Parser) -> own Item {
 			cname = s.text.dup();
 		}
 	}
+	/* `uses fs.read`: what calling it needs (tallow 0.18) */
+	var caps: [CapUse] = [];
+	var has_caps = false;
+	if p.at_ident("uses") {
+		p.advance();
+		parse_cap_list(p, caps);
+		has_caps = true;
+	}
 	p.accept(Semi);
-	return mk_item(IExternFn { params = params, ret = ret, fallible = fallible, cname = cname }, l, name);
+	var it = mk_item(IExternFn { params = params, ret = ret, fallible = fallible, cname = cname }, l, name);
+	it.caps = caps;
+	it.has_caps = has_caps;
+	it.user_extern = true;
+	return it;
 }
 
 fn parse_const(p: Parser) -> own Item {
@@ -2839,7 +2911,7 @@ fn parse_fragment(d: Diag, kw: {str: TokKind}, src: i64, start: i64, end: i64, l
 		lambda_count = lambda_base, attr_specialize = false, attr_tailrec = false, attr_lua = "", attr_gtype = "",
 		pending_signals = [] };
 	var m = Module { name = none, prefix = none, type_prefix = "", src = src, imports = [], items = [],
-		names = {}, loc = p.here(), is_prelude = false, is_gir = false, c_includes = [], packages = [], lambda_next = 0, uses_lua = false };
+		names = {}, loc = p.here(), is_prelude = false, is_gir = false, c_includes = [], packages = [], lambda_next = 0, uses_lua = false, caps = [], has_caps = false };
 	parse_items(p, m);
 	move_items(p.lambdas, m.items);
 	m.lambda_next = p.lambda_count;
@@ -3048,15 +3120,19 @@ fn parse_items(p: Parser, m: Module) {
 			}
 			TIdent => {
 				let nk = p.tok_at(1).kind;
-				if t.text == "uses" && nk == TIdent && p.tok_at(2).kind == Semi {
-					/* uses lua; */
+				if t.text == "uses" && (nk == TIdent || nk == KwNone) && !(p.tok_at(1).text == "pkg" && p.tok_at(2).kind == TString) {
+					/* uses lua; and capabilities `uses fs("/tmp"), net;` (0.18) */
 					p.advance();
-					let what = p.advance();
-					p.advance();
-					if what.text == "lua" {
-						m.uses_lua = true;
-					} else {
-						p.d.error(what.loc, "E0702", "unknown inline language `${what.text}` in `uses`");
+					var list: [CapUse] = [];
+					parse_cap_list(p, list);
+					p.expect(Semi, "after the `uses` list");
+					for cu in list {
+						if cu.name == "lua" && cu.arg.len() == 0 {
+							m.uses_lua = true;
+						} else {
+							m.caps.push(cap_use_copy(cu));
+							m.has_caps = true;
+						}
 					}
 				} else if t.text == "uses" && nk == TIdent && p.tok_at(1).text == "pkg" && p.tok_at(2).kind == TString {
 					/* uses pkg "gmp"; links a pkg-config package (tallow 0.15) */
@@ -3136,7 +3212,7 @@ fn parse_module(d: Diag, kw: {str: TokKind}, src: i64) -> own Module {
 		lambda_count = 0, attr_specialize = false, attr_tailrec = false, attr_lua = "", attr_gtype = "",
 		pending_signals = [] };
 	var m = Module { name = none, prefix = none, type_prefix = "", src = src, imports = [], items = [],
-		names = {}, loc = p.here(), is_prelude = false, is_gir = false, c_includes = [], packages = [], lambda_next = 0, uses_lua = false };
+		names = {}, loc = p.here(), is_prelude = false, is_gir = false, c_includes = [], packages = [], lambda_next = 0, uses_lua = false, caps = [], has_caps = false };
 	if p.at(KwModule) {
 		p.advance();
 		m.loc = p.here();

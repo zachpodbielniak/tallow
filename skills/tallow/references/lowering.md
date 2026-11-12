@@ -45,5 +45,6 @@ Authoritative table: `docs/reference/lowering.org`; every row is pinned by a gol
 | `let f = <GIR own>` | `GFile *f __attribute__((cleanup(tlw_cleanup_GFile))) = NULL;` + one static cleanup helper |
 | `f.method()` inherited / iface | `g_file_..(f)` with the receiver cast to the declaring type |
 | `.directory` / flags `.a \| .b` | `G_FILE_TYPE_DIRECTORY` / `A \| B` |
+| `uses fs("/tmp"), net;` in main's module (0.18) | before `main`: `static const gchar *const tlw_caps[] = { "fs:/tmp", "net", NULL };`; first in `main`: `tlw_caps_apply(tlw_caps);` (fn `uses` clauses: no C) |
 
 Generated code: gnu89, decls hoisted, tabs, zero warnings under `-Wall -Wextra -Wshadow -Wcast-function-type -Wdeclaration-after-statement`. Names: module prefix (`module a.b` → `a_b_fn`, `AB` type prefix); reserved C names get `_` (`index` → `index_`); shadowed locals get `_2`.

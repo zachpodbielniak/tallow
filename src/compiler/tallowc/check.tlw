@@ -14,6 +14,7 @@ import tallowc.diag;
 import tallowc.ast;
 import tallowc.types;
 import tallowc.parser;
+import tallowc.caps;
 
 /* ---- naming ---- */
 
@@ -6226,6 +6227,10 @@ fn compiler_check(c: Compiler) -> bool {
 	}
 	if c.d.errors == 0 {
 		fold_consts(c);
+	}
+	/* capabilities (tallow 0.18): tallowc.caps */
+	if c.d.errors == 0 {
+		caps_check(c);
 	}
 	return c.d.errors == 0;
 }

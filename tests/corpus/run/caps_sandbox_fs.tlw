@@ -1,0 +1,21 @@
+/* @needs landlock: `uses fs("/tmp")` confines the C the program renders to, inline C included (0.18) */
+uses fs("/tmp"), ffi;
+
+extern include "errno.h";
+extern include "stdio.h";
+
+/* open a file from C: "ok" or the errno text */
+fn c_open(path: str, mode: str) -> own str = inline c (path, mode) -> own str {
+	FILE *f = fopen(path, mode);
+	if (f == NULL)
+		return g_strdup(g_strerror(errno));
+	fclose(f);
+	return g_strdup("ok");
+};
+
+fn main() {
+	print("read /etc/passwd: ${c_open("/etc/passwd", "r")}");
+	print("write /tmp: ${c_open("/tmp/tallow-caps-sandbox-fs.txt", "w")}");
+	print("read /tmp: ${c_open("/tmp/tallow-caps-sandbox-fs.txt", "r")}");
+	print("write /var/tmp: ${c_open("/var/tmp/tallow-caps-sandbox-fs.txt", "w")}");
+}

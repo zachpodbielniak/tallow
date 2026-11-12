@@ -24,11 +24,14 @@
  *                      when present
  *
  * A first-line comment `@needs gtk` skips a case unless TLW_TEST_GTK=1;
- * `@needs gmp` skips it unless the runtime has tallow.num (TLW_HAVE_GMP=1).
+ * `@needs gmp` skips it unless the runtime has tallow.num (TLW_HAVE_GMP=1);
+ * `@needs landlock` skips it on kernels without Landlock (the capability
+ * sandbox cannot confine the program there).
  * `@needs tallow` is a leftover marker from the stage-0 days (the case used
  * features outside the tallow0 subset) and no longer changes anything.
  */
 
+#include "tallow-rt.h"
 #include "tlw-test.h"
 
 #include <string.h>
@@ -200,6 +203,11 @@ test_case(
 	/* tallow.num needs a runtime built with GMP and MPFR */
 	if (needs(src, "gmp") && g_strcmp0(g_getenv("TLW_HAVE_GMP"), "1") != 0) {
 		g_test_skip("needs a runtime built with GMP and MPFR");
+		return;
+	}
+	/* capability sandbox cases (0.18) need a kernel with Landlock */
+	if (needs(src, "landlock") && tlw_caps_landlock_abi() < 1) {
+		g_test_skip("the kernel has no Landlock");
 		return;
 	}
 	tag = g_strdup_printf("%s-%s-%s", c->compiler->name, c->kind, c->name);

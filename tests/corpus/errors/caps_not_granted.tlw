@@ -1,0 +1,37 @@
+/* E1002 / E1003: a function cannot reach a capability it is not granted (0.18) */
+uses fs.read, env, ffi;
+
+/* exec is not granted: reported here, where `$(...)` is */
+fn listing() -> own str ! GError {
+	return $(ls)?;
+}
+
+/* reaches exec through listing, which already reports it */
+fn summary() -> i64 ! GError = listing()?.len();
+
+fn sources() -> own [str] = glob"*.tlw";
+
+/* narrower than the module: sources needs fs.read */
+fn count() -> i64 uses env {
+	return sources().len();
+}
+
+/* wider than the module (E1003) */
+fn serve() uses net, fs {
+	print("serving");
+}
+
+fn native() -> i64 = inline c () -> i64 { return 7; };
+
+fn apply(f: fn() -> i64) -> i64 = f();
+
+/* a function value is charged where it is made */
+fn indirect() -> i64 uses env {
+	return apply(native) + apply(\() -> native() + 1);
+}
+
+fn main() -> int ! GError {
+	print("${summary()?} ${count()} ${indirect()}");
+	serve();
+	return 0;
+}

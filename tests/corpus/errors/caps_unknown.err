@@ -1,0 +1,13 @@
+caps_unknown.tlw:2:18: error[E1001]: unknown capability `sockets` in `uses` (fs, fs.read, fs.write, net, net.connect, net.bind, exec, env, ffi, gui or none)
+     2 | uses fs("/tmp"), sockets, net("x"), env("HOME");
+       |                  ^
+caps_unknown.tlw:2:27: error[E1004]: `net` takes a TCP port number, not `x`
+     2 | uses fs("/tmp"), sockets, net("x"), env("HOME");
+       |                           ^
+caps_unknown.tlw:2:37: error[E1004]: `env` takes no argument
+     2 | uses fs("/tmp"), sockets, net("x"), env("HOME");
+       |                                     ^
+caps_unknown.tlw:4:16: error[E1004]: `exec` takes a path string
+     4 | fn main() uses exec(42) {
+       |                ^
+tallow: 4 errors

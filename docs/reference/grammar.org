@@ -21,8 +21,11 @@ module      = ( 'module' path ( 'prefix' STRING )? ';' )? import* item* ;
 path        = IDENT ( '.' IDENT )* ;
 import      = 'import' path ( 'as' IDENT )? ';'
             | 'import' IDENT ( ',' IDENT )* 'from' 'gir' STRING? ';'          [0.3]
-            | 'uses' IDENT ';'                                                [0.10]
+            | 'uses' caps ';'                          (* `uses lua;` 0.10; capabilities 0.18 *)
+            | 'uses' 'pkg' STRING ';'                                         [0.15]
             ;
+caps        = cap ( ',' cap )* ;                                              [0.18]
+cap         = 'none' | IDENT ( '.' IDENT )* ( '(' ( STRING | INT ) ')' )? ;   (* fs("/tmp"), net.connect(443), exec, lua *)
 item        = fn | signature | definition | struct | sum | extern | const
             | attribute item | iface | impl | test                             [0.5+]
             ;
@@ -31,6 +34,7 @@ params      = param ( ',' param )* ','? ;
 param       = IDENT ':' type | 'self' ;          (* bare `self` (iface, impl) is a borrowed Self *)
 ret         = '->' type ( '!' 'GError' )? | '!' 'GError' ;
 body        = block | '=' expr ( 'where' binds )* ';'? ;
+fclause     = ( 'requires' | 'ensures' | 'decreases' ) expr | 'uses' caps ;   (* between a fn's ret and body, or after a signature: 0.15, uses 0.18 *)
 signature   = 'pure'? IDENT '::' ( constraints '=>' )? type ( '->' type )* ( '!' 'GError' )? ;   [pure 0.5]
 constraints = IDENT IDENT | '(' IDENT IDENT ( ',' IDENT IDENT )* ')' ;      (* `Describe a`, 0.6 *)
 tparams     = '<' IDENT ( ':' IDENT )? ( ',' IDENT ( ':' IDENT )? )* '>' ;   (* after `fn name`, 0.5/0.6 *)
@@ -48,7 +52,7 @@ field       = '@prop'? IDENT ':' type ;
 signal      = '@signal' IDENT '(' params? ')' ( '->' type )? ;                           [0.6]
 sum         = 'type' IDENT '=' '|'? variant ( '|' variant )* ';'? ;
 variant     = IDENT ( '{' ( field ( ( ',' | ';' ) field )* ( ',' | ';' )? )? '}' )? ;
-extern      = 'pure'? 'extern' 'fn' IDENT '(' params? ')' ret? ( '=' STRING )? ';'
+extern      = 'pure'? 'extern' 'fn' IDENT '(' params? ')' ret? ( '=' STRING )? ( 'uses' caps )? ';'   [uses 0.18]
             | 'extern' 'type' IDENT '=' STRING ( 'free' STRING )? ';'
             | 'extern' 'include' STRING ';'
             ;

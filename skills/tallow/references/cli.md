@@ -8,6 +8,7 @@ Exit 0 ok, 1 compile errors (stderr), 2 usage; `run`/`test` return the program's
 |---------|-------|
 | `tallow render FILE [-o out.c] [-H out.h] [--gir Ns-1.0.gir]` | 0.2 (`-H`/`--gir` 0.3) |
 | `tallow check FILE` | 0.2 |
+| `tallow check --caps FILE` (YAML: `program`, `sandbox`, `granted`, `needs`, per-function `needs`/`granted`) | 0.18 |
 | `tallow build FILE [-o prog] [-v]` (links GIR pkg-config packages) | 0.2 |
 | `tallow explain [-l LINE] [--c-only] FILE` (item source, then its C) | 0.3 |
 | `tallow run [--rebuild] FILE [ARGS...]` (cache: `$XDG_CACHE_HOME/tallow/run/HASH`) | 0.8 |
@@ -17,7 +18,7 @@ Exit 0 ok, 1 compile errors (stderr), 2 usage; `run`/`test` return the program's
 | `tallow lsp` (also `tallow-lsp`): diagnostics, hover (decl + C), definition, formatting | 0.9 |
 | `tallow version`, `--version`, `--license`, `--help` | 0.2 |
 
-Shared options: `-I DIR` (module search path, repeatable), `--std DIR`, `--no-line`, `--no-prelude`. `--test` renders/builds the test runner. Env: `TALLOW_GIR_PATH` (extra `.gir` dirs), `XDG_CACHE_HOME` (run/test cache), `TALLOW_SMT` (verify's solver). `-DTLW_CONTRACTS=0` on the C drops contract checks.
+Shared options: `-I DIR` (module search path, repeatable), `--std DIR`, `--no-line`, `--no-prelude`. `--test` renders/builds the test runner. Env: `TALLOW_GIR_PATH` (extra `.gir` dirs), `XDG_CACHE_HOME` (run/test cache), `TALLOW_SMT` (verify's solver). `-DTLW_CONTRACTS=0` on the C drops contract checks. `TLW_CAPS_DEBUG=1` makes a sandboxed program print its Landlock rules (0.18).
 
 ## Building rendered C by hand
 

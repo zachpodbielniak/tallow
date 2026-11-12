@@ -23,7 +23,7 @@
 
 Imports may form cycles; a program is compiled as a whole.
 
-A module that contains =inline lua= blocks declares =uses lua;= after its imports (E0806 otherwise; see [[file:inline-blocks.org][inline blocks]]). The standard modules beyond the prelude, such as =tallow.list=, are imported like any other: =import tallow.list as L;=.
+A module that contains =inline lua= blocks declares =uses lua;= after its imports (E0806 otherwise; see [[file:inline-blocks.org][inline blocks]]). The same =uses= line grants capabilities (0.18): =uses fs("/tmp"), net, exec;= limits what the module's functions may reach, checked through calls and enforced at run time when it is the root module (see [[file:capabilities.org][capabilities]]); an =extern fn= may end with =uses fs.read= to say what calling it needs. The standard modules beyond the prelude, such as =tallow.list=, are imported like any other: =import tallow.list as L;=.
 
 * The prelude
 :PROPERTIES:

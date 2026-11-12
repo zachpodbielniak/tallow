@@ -36,6 +36,7 @@ The whole program is compiled at once: the root file, every module it imports (t
 | =tallowc.parser= | =parser.tlw= | items, statements, Pratt expressions, interpolation |
 | =tallowc.types= | =types.tlw= | the =Compiler= state, type table, symbols, lookup, module loading |
 | =tallowc.check= | =check.tlw= | declarations, types, modes, exhaustiveness, divergence |
+| =tallowc.caps= | =caps.tlw= | capabilities (0.18): the call graph's needs against =uses= grants (E1001-E1004), the program's sandbox set, =check --caps= |
 | =tallowc.emit= | =emit.tlw= | C emission and re-indentation, the header (=-H=) and the GIR (=--gir=) |
 | =tallowc.xml= | =xml.tlw= | a small XML reader for =.gir= files |
 | =tallowc.gir= | =gir.tlw= | GIR import: repositories become modules of extern types and functions |

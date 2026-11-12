@@ -4763,6 +4763,14 @@ fn emit_main_wrapper(em: Em, out: Buf) {
 	let has_args = item_params(c, f).len() == 1;
 	let scalar = c.types[f.ret_ty].kind != KUnit;
 	let fallible = item_fallible(f);
+	if c.caps_sandbox {
+		/* the program's capabilities (tallow 0.18), applied before any code */
+		out.push("static const gchar *const tlw_caps[] = {\n");
+		for cap in c.caps_runtime {
+			out.push("${c_string(cap)},\n");
+		}
+		out.push("NULL\n};\n\n");
+	}
 	out.push("int\nmain(\nint argc,\nchar **argv\n){\n");
 	if has_args {
 		out.push("g_autoptr(GPtrArray) args = NULL;\n");
@@ -4774,6 +4782,9 @@ fn emit_main_wrapper(em: Em, out: Buf) {
 		}
 	}
 	out.push("\n");
+	if c.caps_sandbox {
+		out.push("tlw_caps_apply(tlw_caps);\n");
+	}
 	if c.uses_async {
 		out.push("dex_init();\n");
 	}

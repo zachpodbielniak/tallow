@@ -1,0 +1,4 @@
+read /etc/passwd: Permission denied
+write /tmp: ok
+read /tmp: ok
+write /var/tmp: Permission denied

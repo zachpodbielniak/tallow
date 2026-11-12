@@ -1,0 +1,29 @@
+/* @needs landlock: without `exec` and `net` the sandbox refuses processes and internet sockets, even from C (0.18) */
+uses ffi;
+
+extern include "errno.h";
+extern include "unistd.h";
+extern include "sys/socket.h";
+
+fn spawn_true() -> own str = inline c () -> own str {
+	g_autoptr(GError) error = NULL;
+	const gchar *argv[] = { "/bin/true", NULL };
+
+	if (!g_spawn_sync(NULL, (gchar **)argv, NULL, G_SPAWN_DEFAULT, NULL, NULL, NULL, NULL, NULL, &error))
+		return g_strdup("refused");
+	return g_strdup("ran");
+};
+
+fn open_socket(inet: bool) -> own str = inline c (inet) -> own str {
+	int fd = socket(inet ? AF_INET : AF_UNIX, SOCK_STREAM, 0);
+	if (fd < 0)
+		return g_strdup(g_strerror(errno));
+	close(fd);
+	return g_strdup("ok");
+};
+
+fn main() {
+	print("spawn: ${spawn_true()}");
+	print("inet socket: ${open_socket(true)}");
+	print("unix socket: ${open_socket(false)}");
+}

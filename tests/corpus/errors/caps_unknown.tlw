@@ -1,0 +1,6 @@
+/* E1001 / E1004: capability names and their arguments are checked (0.18) */
+uses fs("/tmp"), sockets, net("x"), env("HOME");
+
+fn main() uses exec(42) {
+	print("hi");
+}
