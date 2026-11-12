@@ -49403,7 +49403,7 @@ tc_parse_parse_unary(
 				guint64 uval = 0;
 				if ((((e)->k)->tag == TC_AST_EXPR_K_E_INT)) {
 					uval = ((e)->k)->u.e_int.uval;
-					return tc_ast_mk_expr(tc_ast_expr_k_new_e_int((0 - ((gint64)(uval))), uval, FALSE), g_steal_pointer(&l));
+					return tc_ast_mk_expr(tc_ast_expr_k_new_e_int(((gint64)((G_GUINT64_CONSTANT(0) - uval))), uval, FALSE), g_steal_pointer(&l));
 				}
 				else {
 				}

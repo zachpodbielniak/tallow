@@ -1528,7 +1528,7 @@ fn parse_unary(p: Parser) -> own Expr {
 				return mk_expr(EUnary { op = OpNeg, operand = parse_power(p, e) }, l);
 			}
 			match e.k {
-				EInt { uval, .. } => return mk_expr(EInt { ival = 0 - (uval as i64), uval = uval, uns = false }, l),
+				EInt { uval, .. } => return mk_expr(EInt { ival = (0 - uval) as i64, uval = uval, uns = false }, l),
 				_ => {}
 			}
 			return mk_expr(EUnary { op = OpNeg, operand = e }, l);

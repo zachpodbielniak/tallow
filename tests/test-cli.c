@@ -264,6 +264,13 @@ test_run(
 		g_assert_nonnull(strstr(r.err, "has no `fn main()`"));
 		g_assert_null(strstr(r.err, "undefined reference"));
 		tlw_run_clear(&r);
+		/* a violated contract (0.15) aborts with the clause and its place
+		 * (run/contract_fail checks the status and stdout) */
+		g_assert_true(g_file_set_contents(src, "fn next(n: i64) -> i64\n\tensures result > n\n{\n\treturn n;\n}\n\nfn main() {\n\tprint(\"${next(1)}\");\n}\n", -1, NULL));
+		tlw_test_run(argv, NULL, NULL, 300, &r);
+		g_assert_cmpint(r.status, !=, 0);
+		g_assert_nonnull(strstr(r.err, "tallow: contract violated: ensures result > n (script.tlw:2)"));
+		tlw_run_clear(&r);
 	}
 }
 
