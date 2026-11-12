@@ -1,0 +1,31 @@
+/* @changes: a pure function that changes a borrowed parameter in place, called from pure code on what that code owns */
+struct Acc {
+	xs: own [i64],
+	total: i64,
+}
+
+@changes(a)
+pure fn add(a: Acc, x: i64) {
+	a.xs.push(x);
+	a.total += x;
+}
+
+pure fn build(n: i64) -> own Acc {
+	let a = Acc { xs = [], total = 0 };
+	for i in 0..n {
+		add(a, i);
+	}
+	return a;
+}
+
+pure fn more(a: own Acc) -> own Acc {
+	add(a, 100);
+	return a;
+}
+
+fn main() {
+	let a = build(4);
+	add(a, 10);
+	let b = more(a);
+	print("${b.xs.len()} ${b.total}");
+}

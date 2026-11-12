@@ -1,0 +1,16 @@
+changes_attr.tlw:21:2: error[E0621]: @changes(n): `n` must be a borrowed parameter of a Tallow-owned pointer type (not `own`, not a scalar, not a GObject), found `i64`
+    21 | @changes(n)
+       |  ^
+changes_attr.tlw:26:2: error[E0621]: @changes is for a `pure` function (any other function may change its borrowed parameters already); mark `not_pure` pure or drop @changes
+    26 | @changes(a)
+       |  ^
+changes_attr.tlw:31:2: error[E0621]: @changes(b): `no_such` has no parameter `b`
+    31 | @changes(b)
+       |  ^
+changes_attr.tlw:12:6: error[E0608]: `from_borrowed` is `pure`, so it cannot let `add` change its borrowed parameter `a`: it changes its `a` (@changes) (take it `own` to change it)
+    12 | 	add(a, 1);
+       | 	    ^
+changes_attr.tlw:17:7: error[E0608]: `through_binding` is `pure`, so it cannot let `add` change its borrowed parameter `accs` (through `a`, which points into it): it changes its `a` (@changes) (take it `own` to change it)
+    17 | 		add(a, 2);
+       | 		    ^
+tallow: 5 errors

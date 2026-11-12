@@ -823,6 +823,22 @@ pure fn own_arg_entries(b: BB, i: i64, source: bool) -> own [str] {
 	return out;
 }
 
+/* does an extern change its parameter `i`: not pure, or listed in its @changes (0.22.1) */
+pure fn ext_changes(it: Item, params: [Param], i: i64) -> bool {
+	if !it.is_pure {
+		return true;
+	}
+	if i < 0 || i >= params.len() {
+		return false;
+	}
+	for n in it.changes {
+		if n == params[i].name {
+			return true;
+		}
+	}
+	return false;
+}
+
 /* flags for argument `i` of an extern (or other unknown) callee */
 pure fn unknown_flags(c: Compiler, impure: bool, ty: i64, source: bool) -> own str {
 	var f = "".dup();
@@ -936,7 +952,7 @@ pure fn b_call(b0: own BB, c: Compiler, e: Expr, callee: Expr, args: [Expr]) -> 
 			} else if !gir {
 				var f = "".dup();
 				if ext {
-					f = unknown_flags(c, !it.is_pure, r.ty, has_i64(srcs, 0));
+					f = unknown_flags(c, ext_changes(it, params, 0), r.ty, has_i64(srcs, 0));
 				}
 				entries = arg_entries(b, 0, f);
 			}
@@ -961,7 +977,7 @@ pure fn b_call(b0: own BB, c: Compiler, e: Expr, callee: Expr, args: [Expr]) -> 
 		}
 		var f = "".dup();
 		if ext {
-			f = unknown_flags(c, !it.is_pure, a.ty, has_i64(srcs, i + k));
+			f = unknown_flags(c, ext_changes(it, params, i + k), a.ty, has_i64(srcs, i + k));
 		}
 		entries = strs_union(entries, arg_entries(b, i + k, f));
 	}

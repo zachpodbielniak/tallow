@@ -451,6 +451,7 @@ fn declare_signatures(c: Compiler, m: i64) {
 				bind_self(c, it);
 				declare_params(c, params);
 				declare_ret(c, it, ret);
+				check_changes_attr(c, it, params);
 				c.tvars = {};
 				if it.is_prop {
 					for prm in params {
@@ -466,10 +467,53 @@ fn declare_signatures(c: Compiler, m: i64) {
 			IExternFn { params, ret, .. } => {
 				declare_params(c, params);
 				declare_ret(c, it, ret);
+				check_changes_attr(c, it, params);
 			}
 			_ => {}
 		}
 	}
+}
+
+/*
+ * `@changes(b)` (tallow 0.22.1) names borrowed pointer parameters of a
+ * `pure` function that it changes in place, like the 0.17 rule for `own`
+ * parameters: its pure callers pass only what they may change (E0608).
+ */
+fn check_changes_attr(c: Compiler, it: Item, params: [Param]) {
+	if it.changes.len() == 0 {
+		return;
+	}
+	if !it.is_pure {
+		c.d.error(it.changes_loc, "E0621", "@changes is for a `pure` function (any other function may change its borrowed parameters already); mark `${it.name}` pure or drop @changes");
+		return;
+	}
+	for n in it.changes {
+		var found = false;
+		for prm in params {
+			if prm.name == n {
+				found = true;
+				if prm.ownp || !is_pointer(c, prm.ty) || is_gobject_ty(c, prm.ty) {
+					c.d.error(it.changes_loc, "E0621", "@changes(${n}): `${n}` must be a borrowed parameter of a Tallow-owned pointer type (not `own`, not a scalar, not a GObject), found `${tname(c, prm.ty)}`");
+				}
+			}
+		}
+		if !found {
+			c.d.error(it.changes_loc, "E0621", "@changes(${n}): `${it.name}` has no parameter `${n}`");
+		}
+	}
+}
+
+/* is parameter `name` of the function `id` listed in its @changes? */
+pure fn fn_changes(c: Compiler, id: i64, name: str) -> bool {
+	if id < 0 {
+		return false;
+	}
+	for n in item_of(c, id).changes {
+		if n == name {
+			return true;
+		}
+	}
+	return false;
 }
 
 /* the field types of a sum's variants */
@@ -1299,6 +1343,29 @@ fn check_args(c: Compiler, call: Expr, args: [Expr], fn_id: i64, recv: ?Expr) {
 			check_expr(c, a, -1, true);
 		}
 	}
+	if it.changes.len() > 0 && in_pure(c) {
+		for i, prm in params {
+			if !fn_changes(c, fn_id, prm.name) {
+				continue;
+			}
+			if i < off {
+				match recv {
+					some r => check_changed_arg(c, it, prm, r),
+					none => {}
+				}
+			} else if i - off < args.len() {
+				check_changed_arg(c, it, prm, args[i - off]);
+			}
+		}
+	}
+}
+
+/* a pure caller hands a @changes parameter only what it may change itself */
+fn check_changed_arg(c: Compiler, it: Item, prm: Param, a: Expr) {
+	let guard = pure_write(c, a, false);
+	if guard.len() > 0 {
+		pure_error(c, a.loc, "let `${it.name}` change ${guard}: it changes its `${prm.name}` (@changes)${pure_write_hint(c, a)}");
+	}
 }
 
 /* ---- purity ---- */
@@ -1333,7 +1400,7 @@ pure fn pure_guard(c: Compiler, sid: i64) -> own str {
 	if y.is_capture {
 		return "its capture `${y.name}`";
 	}
-	if y.kind == YParam && !y.ownp {
+	if y.kind == YParam && !y.ownp && !(!c.in_contract && fn_changes(c, c.cur_fn, y.name)) {
 		return "its borrowed parameter `${y.name}`";
 	}
 	/* a contract sees the function's values; it changes none of them,
@@ -3695,7 +3762,8 @@ fn check_ident(c: Compiler, e: Expr, name: str, expect: i64) {
 		e.builtin = BFnValue;
 		/* a pure function's value has a `pure fn` type (tallow 0.17) */
 		let vt = fn_type(c, ptys, pown, fit.ret_ty, fit.ret_own);
-		c.types[vt].is_pure = fit.is_pure;
+		/* a @changes function needs its call checked: as a value it is plain */
+		c.types[vt].is_pure = fit.is_pure && fit.changes.len() == 0;
 		set(c, e, vt, MOwned);
 		return;
 	}

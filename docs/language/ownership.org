@@ -154,7 +154,7 @@ The body is checked against the signature (E0619 for a borrow of a parameter the
 :PROPERTIES:
 :CUSTOM_ID: summaries
 :END:
-A call is checked without inlining the callee: each function has a summary, computed from its body, of what it may change under its borrowed parameters (=rename= frees =u.name=), where its borrowed result points, and which parameters it changes while it still uses another one (see exclusivity). Summaries are computed for the whole program to a fixpoint, so recursion is handled. A function with no body the checker can see — an =extern fn=, a function value, an interface method — may change anything under each borrowed argument it gets, unless it is =pure=; a =str= argument is never changed (strings are immutable). A call to a =pure= function borrows its arguments read-only: it changes nothing a caller can see.
+A call is checked without inlining the callee: each function has a summary, computed from its body, of what it may change under its borrowed parameters (=rename= frees =u.name=), where its borrowed result points, and which parameters it changes while it still uses another one (see exclusivity). Summaries are computed for the whole program to a fixpoint, so recursion is handled. A function with no body the checker can see — an =extern fn=, a function value, an interface method — may change anything under each borrowed argument it gets, unless it is =pure=; a =str= argument is never changed (strings are immutable). A call to a =pure= function borrows its arguments read-only: it changes nothing a caller can see, except the arguments it lists in =@changes(..)= (tallow 0.22.1), which count as changed like an impure callee's.
 
 * Exclusivity: one writer or many readers (tallow 0.17)
 :PROPERTIES:

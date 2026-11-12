@@ -142,6 +142,7 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 | =pure fn(A) -> R= (tallow 0.17) | =TlwClosure *=, the same as =fn(A) -> R=; a pure lambda or a pure function's value is the same static function, env and trampoline; purity is checked only (E0608, E0612); a generic instance for it is named with =pfn= | pure_fn_types |
 | changing an =own= parameter in a =pure fn= (tallow 0.17) | the same C as in any function: the parameter's =<name>_owned= slot is changed in place and returned with =g_steal_pointer=, no copy | run/pure_state |
 | =unsafe { s }= (tallow 0.17) | the same C block as ={ s }=; the borrow checker reports nothing for an operation inside it | unsafe |
+| =@changes(b) pure fn f(b: T, ..)= / =@changes(b) pure extern fn= (tallow 0.22.1) | the same C as without it; checked only: the body may change =b=, a pure caller passes only what it may change (E0608), misuse is E0621, and the borrow checker counts the call as a change of =b= | run/changes_attr |
 | =unsafe fn f(..)= / =pure unsafe fn f(..)= (tallow 0.17) | the same C function as =fn f(..)=; its body is not borrow-checked, calls of it need an unsafe context (E0620) | unsafe |
 | =-> borrow(a, b) T= (tallow 0.17) | the same C as =-> T= (a borrowed result: =const gchar *=, a plain pointer); the parameters it names are checked only | run/borrowck_ok |
 | borrows, lifetimes, exclusivity (tallow 0.17) | nothing: the borrow checker only rejects programs (E0613–E0619), it never changes the C | errors/borrow_change |

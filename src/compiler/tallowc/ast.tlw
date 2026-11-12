@@ -406,6 +406,10 @@ struct Item {
 	 * is a self tail call, so the body is wrapped in a jump target */
 	tailrec: bool,
 	has_tail: bool,
+	/* `@changes(b)`: borrowed parameters a pure function may change; pure
+	 * callers pass only what they may change themselves (tallow 0.22.1) */
+	changes: own [str],
+	changes_loc: own Loc,
 	/* `@lua("a.b")`: exported to Lua as the global `a.b` (tallow 0.16) */
 	lua_export: own str,
 	/* an instance of a generic sum `type Tree<a>` (tallow 0.15): the
@@ -450,7 +454,7 @@ pure fn mk_item(k: own ItemK, l: own Loc, name: str) -> own Item {
 		is_instance = false, inst_tys = [], fn_checked = false, is_pure = false, is_signal = false, is_notify = false,
 		cap_weak = [], cons_iface = [], cons_tvar = [], specialize = false, is_dict = false, dict_tys = [], impl_self = "",
 		gtype = "", gtype_parent = "", signals = [], is_async = false, async_finish = "", gir_args = [], gir_outs = [], gir_ret = "", gir_sink = "", gir_prop = "",
-		async_args = [], test_title = "", tailrec = false, has_tail = false, generic_of = -1, inst_base = "", contracts = [], is_prop = false, const_eval = false, const_check = 0, const_state = 0, const_i = 0,
+		async_args = [], test_title = "", tailrec = false, has_tail = false, changes = [], changes_loc = loc_none(), generic_of = -1, inst_base = "", contracts = [], is_prop = false, const_eval = false, const_check = 0, const_state = 0, const_i = 0,
 		const_val = "", lua_export = "", is_unsafe = false, ret_from = [], ret_from_loc = loc_none(), caps = [], has_caps = false, user_extern = false };
 }
 

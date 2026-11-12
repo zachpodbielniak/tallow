@@ -147,6 +147,37 @@ A borrowed parameter stays read-only through every name that points into it. A =
 
 GObjects are shared and reference-counted, so a pure function may change a GObject (a field, a property, an element under one) only when it made it itself with a struct literal bound by =let= (=let d = Dog { n = 1 }; d.n = 2;=). Changing one reached any other way, even through an =own= parameter, is E0608: whoever else holds it sees the change.
 
+** Changing a borrowed parameter: =@changes= (tallow 0.22.1)
+:PROPERTIES:
+:CUSTOM_ID: pure-changes
+:END:
+=@changes(b)= before a =pure fn= or =pure extern fn= names borrowed parameters it changes in place. It is the =own= parameter rule without the move: the body may change =b=, and a pure caller may pass only something it may change itself (a local, an =own= parameter, something under them, or its own =@changes= parameter); anything else is E0608, so the function is still a function of what its caller owns. Impure callers pass anything. The C is unchanged. The borrow checker treats the call as a change of =b= (a borrow into it does not survive the call), and a =@changes= function used as a value has a plain =fn= type. =@changes= on an impure function, on an =own=, scalar or GObject parameter, or naming no parameter is E0621. The prelude's =Buf= functions use it, so a pure function can build a string in a local =Buf=.
+
+#+begin_src tallow :tangle tallow
+struct Acc {
+	xs: [i64],
+	total: i64,
+}
+
+@changes(a)
+pure fn add(a: Acc, x: i64) {
+	a.xs.push(x);
+	a.total += x;
+}
+
+pure fn build(n: i64) -> own Acc {
+	let a = Acc { xs = [], total = 0 };
+	for i in 0..n {
+		add(a, i);
+	}
+	return a;
+}
+
+fn main() {
+	print("${build(4).total}");
+}
+#+end_src
+
 ** Pure function types (tallow 0.17)
 :PROPERTIES:
 :CUSTOM_ID: pure-fn-types

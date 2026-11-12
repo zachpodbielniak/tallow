@@ -228,6 +228,7 @@ diag_codes() = [
 	"E0618 borrowed result needs its source parameters named",
 	"E0619 returned borrow does not come from the named parameters",
 	"E0620 unsafe fn used outside an unsafe context",
+	"E0621 @changes on something that is not a borrowed parameter of a pure function",
 	"E0701 inline block binding is not a simple name",
 	"E0702 unknown inline language",
 	"E0703 value cannot cross an inline boundary",
@@ -290,7 +291,7 @@ pure fn diag_explain_body(code: str) -> str {
 	/* by number: the check that every emitted code is tested greps for quoted codes */
 	let n = code[1..];
 	if n == "0613" {
-		return "A borrow points into a value, and the value is changed while the borrow is\nstill used: a field or element it points at is assigned, removed or\ncleared, or a function that may change it is called. The change frees what\nthe borrow points at.\n\n    let n = u.name;      /* n borrows u.name */\n    u.name = \"other\";  /* E0613: frees the string n points at */\n    print(n);\n\nFix: use the borrow before the change, copy it (`let n = u.name.dup();`),\nor change the value after the last use. A pure function never changes its\nborrowed arguments, so calling one is always fine. `unsafe { }` gets past\nthe check when you know better.\n";
+		return "A borrow points into a value, and the value is changed while the borrow is\nstill used: a field or element it points at is assigned, removed or\ncleared, or a function that may change it is called. The change frees what\nthe borrow points at.\n\n    let n = u.name;      /* n borrows u.name */\n    u.name = \"other\";  /* E0613: frees the string n points at */\n    print(n);\n\nFix: use the borrow before the change, copy it (`let n = u.name.dup();`),\nor change the value after the last use. A pure function changes no borrowed\nargument but those it lists in `@changes(..)`. `unsafe { }` gets past\nthe check when you know better.\n";
 	}
 	if n == "0614" {
 		return "A value is moved (`move x`, or handed to an `own` slot) while a borrow of\nit, or of something inside it, is still used. The new owner may free it.\n\n    let n = u.name;\n    keep(move u);        /* E0614 */\n    print(n);\n\nFix: use the borrow first, copy what you need (`.dup()`), or move later.\n";
