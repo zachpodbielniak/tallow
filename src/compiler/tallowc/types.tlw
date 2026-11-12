@@ -169,6 +169,9 @@ struct Compiler {
 	 * parameter, "data" for the user data. docs/reference/gir.org#callbacks
 	 */
 	gir_callbacks: own {str: str},
+	/* inside `unsafe { }` or an `unsafe fn` (tallow 0.17): calls of
+	 * `unsafe fn`s are allowed */
+	unsafe_depth: i64,
 }
 
 fn compiler_new() -> own Compiler {
@@ -178,7 +181,7 @@ fn compiler_new() -> own Compiler {
 		cur_mod = 0, cur_fn = -1, self_calls = [], tail_keys = {}, bind_rooted = false, in_contract = false, scopes = [], loop_depth = 0, cnames = {}, line_directives = true,
 		out_name = "<stdout>", header_text = "", chunks = {}, moved = {}, move_locs = [], loop_brk = [], loop_cont = [],
 		loop_first_sym = [], arg_reads = [], arg_moves = [], tuples = [], scope_floor = 0, tvars = {}, instances = {}, impls = {}, uses_async = false, test_mode = false, overrides = {},
-		uses_lua = false, lua_exports = [], lua_export_names = {}, gir_alias = {}, gir_copy = {}, gir_gtype = {}, gir_callbacks = {} };
+		uses_lua = false, lua_exports = [], lua_export_names = {}, gir_alias = {}, gir_copy = {}, gir_gtype = {}, gir_callbacks = {}, unsafe_depth = 0 };
 	/* the prebuilt types, in TY_* order */
 	mk_type(c, KError);
 	mk_type(c, KUnit);

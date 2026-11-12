@@ -1,0 +1,7 @@
+unsafe_call.tlw:12:11: error[E0620]: `poke` is an `unsafe fn`: call it only inside `unsafe { }` or another `unsafe fn`
+    12 | 	print("${poke(xs)}");
+       | 	         ^
+unsafe_call.tlw:13:17: error[E0620]: `poke` is an `unsafe fn`: take it only inside `unsafe { }` or another `unsafe fn`
+    13 | 	print("${apply(poke, xs)}");
+       | 	               ^
+tallow: 2 errors

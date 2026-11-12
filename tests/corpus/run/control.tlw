@@ -1,5 +1,5 @@
 /* while with conditions that need statements, break/continue in match arms, early returns */
-fn find_first(xs: [str], prefix: str) -> ?str {
+fn find_first(xs: [str], prefix: str) -> borrow(xs) ?str {
 	for x in xs {
 		if x.starts_with(prefix) {
 			return x;

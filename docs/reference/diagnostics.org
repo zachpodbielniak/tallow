@@ -3,7 +3,7 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs reference diagnostics
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-12T13:00:00-0500
+#+updated: 2026-11-12T20:00:00-0500
 #+version: 0.17.0
 
 * Format
@@ -193,7 +193,7 @@ In a =match= used as a value, a block arm must end with an expression (no =;=) o
 Moving a borrowed value into an owning slot (an =own= parameter or field, an owning container, an owning binding). Copy it explicitly with =.dup()= (strings) or =.ref()= (GObjects, tallow 0.4).
 
 ** E0602 returning a borrow of a local or temporary
-The function returns a borrow but the value is freed on return. Declare the result =own=.
+The function returns a borrow but the value is freed on return. Declare the result =own=. Since 0.17 the borrow checker follows the borrow to its owner, so this also covers a borrow of an owning local, an =own= parameter or something inside one returned through another local (=let n = p.name; return n;= with =p: own Pair=).
 
 ** E0603 borrow of a temporary outlives its statement
 A borrowing binding or field would point at a temporary that is freed at the end of the statement. Make the slot =own=. Since 0.14 this also covers a borrowed call result whose receiver or argument is a temporary (=let v = GLib.environ_getenv(["A=1"], "A");=: the result points into the array literal) and an element borrowed out of a temporary collection (=let x = s.split(",")[0];=): bind the temporary to a name first. The same applies to a =match= whose scrutinee is a temporary (a call result): a binding from its pattern only lives for that statement, so =let info = match it.next_file(none)? { some i => i, none => break };= is rejected; bind the scrutinee first (=let next = it.next_file(none)?; let info = match next { ... };=).
@@ -226,6 +226,30 @@ Reserved. Tallow has no capture by reference (every capture copies, moves, owns 
 
 ** E0612 impure function where a pure fn is expected
 (0.17.0) A plain =fn(..)= value went where a =pure fn(..)= is expected: =pure fn= types coerce to =fn=, never the reverse. Pass a =pure= named function or a lambda (a lambda written there is checked as pure). The same code reports a plain function value passed, from pure code, to a plain =fn= parameter of a =pure= function (such as =tallow.list='s =map= or =fold=): the pure function calls it, so from pure code it must be pure. Forwarding the calling pure function's own =fn= parameter is allowed. See [[file:../language/functions.org::#pure][pure functions]].
+
+** E0613 value changed while it is borrowed
+(0.17.0) A borrow points into a value and is used after a change that may free what it points at: an assignment to the place or a place above it (=u.name = v=, =xs[i] = v=), =remove= / =pop= / =clear= of the collection, =push= / =insert= / =sort= of an array whose elements are stored inline (tuples), or a call of a function whose summary says it may do one of those to an argument (a note shows where the callee does it; an =extern fn= or function value that is not =pure= may change anything under its borrowed arguments except strings). The error shows the change, the borrow and the later use. Fix: use the borrow before the change, copy it (=.dup()=), or move the change after the last use. =tallow explain E0613=; see [[file:../language/ownership.org::#borrows][borrows]].
+
+** E0614 value moved while it is borrowed
+(0.17.0) An owning local is moved (=move x=, or handed to an =own= parameter, field or element) while a borrow of it, or of something inside it, is still used: the new owner may free it. Use the borrow first or copy what you need. =tallow explain E0614=.
+
+** E0615 borrow outlives its owner
+(0.17.0) An owning local is freed at the end of its block or loop iteration (a =break= or =continue= included) while a borrow of it is still used later (=var b = ""; { let s = "x".dup(); b = s; } print(b);=), or a borrow of something the function owns (or of another parameter) is stored into a borrowing slot of a parameter, where it would outlive its owner. Declare the owner where it lives long enough, or keep an owned copy. =tallow explain E0615=.
+
+** E0616 collection changed while it is iterated
+(0.17.0) A =for= loop borrows the collection it walks for the whole loop (a fresh one such as =m.keys()= keeps its borrows of =m= too): a =push=, =insert=, =remove=, =pop=, =clear= or =sort= of the array, a new key or a =remove= on the map, an assignment of the whole collection, or a call that may do one, inside the loop, is rejected. Collect the changes and apply them after the loop, or walk by index (=while i < xs.len()=). =tallow explain E0616=.
+
+** E0617 one call may change a value another argument borrows
+(0.17.0) Exclusivity across a call: a function is checked assuming its borrowed parameters do not overlap, and this call passes the same Tallow-owned value (or a value and something inside it) to a parameter the callee changes and to one it still uses meanwhile (=reset(d.lines, d.lines[0])= where =reset= clears its first parameter, then reads its second). A note shows where the callee changes it. Pass a copy of one argument, or split the call. Reading the same value through several parameters is fine, and GObjects are never checked this way. =tallow explain E0617=; see [[file:../language/ownership.org::#exclusivity][exclusivity]].
+
+** E0618 borrowed result needs its source parameters named
+(0.17.0) A function returns a borrow (a borrowed pointer, or an owned value holding borrows such as =own [borrow T]=) and more than one borrowed parameter could be what it points into, so elision cannot pick one: write =-> borrow(a, b) T= with the parameters the result may point into. Elision needs nothing when one borrowed parameter's type can hold the result's type, or when a method's receiver is a candidate. Also reported when =borrow(x)= names a parameter that is =own=, a scalar or a GObject. =tallow explain E0618=; see [[file:../language/ownership.org::#lifetimes][lifetimes]].
+
+** E0619 returned borrow does not come from the named parameters
+(0.17.0) The function returns a borrow of a parameter that its signature does not list as a source (by =borrow(...)= or elision); callers would not know their argument stays borrowed. Add the parameter to =borrow(...)= or return something else. =tallow explain E0619=.
+
+** E0620 unsafe fn used outside an unsafe context
+(0.17.0) An =unsafe fn= is called, or taken as a function value, outside =unsafe { }= and outside another =unsafe fn=. Its body is not borrow-checked, so the caller vouches for it in an unsafe context. =tallow explain E0620=; see [[file:../language/ownership.org::#unsafe][unsafe]].
 
 ** E0701 inline block binding is not a simple name
 Inline bindings are plain local names.

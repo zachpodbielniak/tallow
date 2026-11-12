@@ -1,0 +1,80 @@
+/* code the borrow checker accepts (tallow 0.17) */
+struct Doc {
+	title: own str,
+	lines: own [str],
+	meta: own {str: str},
+}
+
+/* one borrowed parameter: the result borrows from it (elision) */
+fn first_line(d: Doc) -> str {
+	return d.lines[0];
+}
+
+/* a `str` key cannot hold a `[str]`: the result can only point into `d` */
+fn lines_of(d: Doc, key: str) -> [str] {
+	print(key);
+	return d.lines;
+}
+
+/* two candidates: the signature names the source */
+fn longer(a: str, b: str) -> borrow(a, b) str {
+	if a.len() >= b.len() {
+		return a;
+	}
+	return b;
+}
+
+pure fn count(a: Doc, b: Doc) -> i64 {
+	return a.lines.len() + b.lines.len();
+}
+
+/* growing an array while iterating it is rejected (E0616); here the
+ * author vouches for it: elements are boxed and the loop rereads the length */
+unsafe fn double_once(xs: [str]) {
+	let n = xs.len();
+	var seen = 0;
+	for x in xs {
+		if seen < n {
+			xs.push("${x}${x}");
+		}
+		seen += 1;
+	}
+}
+
+fn main() {
+	var d = Doc { title = "doc", lines = ["one", "three"], meta = {} };
+	/* a borrow that is dead before the change is fine */
+	let t = d.title;
+	print(t);
+	d.title = "changed";
+	print(d.title);
+	/* reading a borrow while building the pushed value (the push comes after) */
+	let f = first_line(d);
+	d.lines.push("${f}!");
+	/* a borrow reassigned before the change */
+	var cur = d.lines[0];
+	cur = d.title;
+	d.lines.clear();
+	print(cur);
+	/* a pure function may get the same value twice: it only reads */
+	print("${count(d, d)}");
+	print(longer("ab", "c"));
+	print("${lines_of(d, "k").len()}");
+	/* index loops may grow the array they walk */
+	var xs: [str] = ["a"];
+	var i = 0;
+	while i < xs.len() && i < 3 {
+		xs.push("${xs[i]}+");
+		i += 1;
+	}
+	print(xs.join(","));
+	/* an unsafe block is the way past a rejection */
+	unsafe {
+		double_once(xs);
+	}
+	print(xs.join(","));
+	d.meta["k"] = "v";
+	for k, v in d.meta {
+		print("${k}=${v}");
+	}
+}

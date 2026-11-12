@@ -28,6 +28,9 @@ struct Sig {
 	lua_export: own str,
 	/* contract clauses after the signature, for its definition (0.15) */
 	contracts: own [Contract],
+	/* `borrow(a, b)` on the result: the clauses' parameter names (0.17) */
+	ret_from: own [str],
+	ret_from_loc: own Loc,
 }
 
 struct Parser {
@@ -57,6 +60,9 @@ struct Parser {
 	 * struct being parsed */
 	attr_gtype: own str,
 	pending_signals: own [IfaceMethod],
+	/* `borrow(a, b) T`: the source parameters of the last such type (0.17) */
+	borrow_from: own [str],
+	borrow_from_loc: own Loc,
 }
 
 /* ---- token helpers ---- */
@@ -604,7 +610,7 @@ fn parse_sub_expr(p: Parser, start: i64, end: i64, l: Loc) -> own Expr {
 		toks = lex_range(p.d, p.kw, l.src, start, end, l.line, l.col), pos = 0, no_struct = false,
 		err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false, no_pipe = false, lambdas = [],
 		lambda_count = 0, attr_specialize = false, attr_tailrec = false, attr_lua = "", attr_gtype = "",
-		pending_signals = [] };
+		pending_signals = [], borrow_from = [], borrow_from_loc = loc_none() };
 	if sub.toks.len() == 1 {
 		p.d.error(l, "E0108", "empty interpolation `\${}`");
 		return mk_expr(EBool { value = false }, loc_copy(l));
@@ -971,6 +977,33 @@ fn close_angle(p: Parser) {
 	p.expect(Gt, "to close the type arguments");
 }
 
+/*
+ * borrow_sources_ahead: after `borrow`, is `(a, b)` a list of the
+ * parameters a result borrows from (tallow 0.17) rather than a
+ * parenthesized or tuple type? It is when names in parentheses are
+ * followed by the start of a type: `borrow(a, b) str`. Returns the number
+ * of tokens in the list (0 when it is not one).
+ */
+pure fn borrow_sources_ahead(p: Parser) -> i64 {
+	if !p.at(LParen) || p.tok_at(1).kind != TIdent {
+		return 0;
+	}
+	var i = 1;
+	while p.tok_at(i).kind == TIdent && p.tok_at(i + 1).kind == Comma {
+		i += 2;
+	}
+	if p.tok_at(i).kind != TIdent || p.tok_at(i + 1).kind != RParen {
+		return 0;
+	}
+	let next = p.tok_at(i + 2).kind;
+	let starts_type = next == TIdent || next == LBracket || next == LParen || next == Question || next == KwFn ||
+		next == KwPure || (next == LBrace && p.tok_at(i + 3).kind == TIdent && p.tok_at(i + 4).kind == Colon);
+	if !starts_type {
+		return 0;
+	}
+	return i + 2;
+}
+
 fn parse_type(p: Parser) -> own TypeExpr {
 	var q = QDefault;
 	var nullable = false;
@@ -980,6 +1013,20 @@ fn parse_type(p: Parser) -> own TypeExpr {
 			q = QOwn;
 		} else if p.accept(KwBorrow) {
 			q = QBorrow;
+			let n = borrow_sources_ahead(p);
+			if n > 0 {
+				/* `borrow(a, b) T`: the parameters the result points into */
+				p.borrow_from_loc = p.here();
+				p.borrow_from = [];
+				p.advance();
+				while p.at(TIdent) {
+					p.borrow_from.push(p.advance().text.dup());
+					if !p.accept(Comma) {
+						break;
+					}
+				}
+				p.expect(RParen, "to close the borrowed parameters");
+			}
 		} else if p.accept(Question) {
 			nullable = true;
 		} else {
@@ -1952,6 +1999,14 @@ fn parse_stmt(p: Parser, arm_mode: bool) -> own Stmt {
 			return mk_stmt(SFor { name = name, name2 = name2, iter = iter, hi = hi, range = range, body = body }, l);
 		}
 		LBrace => return mk_stmt(SBlock { body = parse_block(p) }, l),
+		KwUnsafe => {
+			/* unsafe { ... } (tallow 0.17): a plain block the borrow checker
+			 * does not reject anything in */
+			p.advance();
+			var us = mk_stmt(SBlock { body = parse_block(p) }, l);
+			us.is_unsafe = true;
+			return us;
+		}
 		_ => {}
 	}
 	/* expression or assignment */
@@ -2187,16 +2242,28 @@ fn parse_fn(p: Parser) -> own Item {
 		}
 		p.expect(Gt, "to close the type parameters");
 	}
+	p.borrow_from = [];
 	let params = parse_params(p);
+	if p.borrow_from.len() > 0 {
+		p.d.error(p.borrow_from_loc, "E0201", "`borrow(...)` names the parameters a result points into; it goes on the result type, not on a parameter");
+	}
 	var ret: ?TypeExpr = none;
+	p.borrow_from = [];
 	if p.accept(Arrow) {
 		ret = some parse_type(p);
 	}
+	var ret_from: [str] = [];
+	while p.borrow_from.len() > 0 {
+		ret_from.insert(0, p.borrow_from.pop());
+	}
+	let ret_from_loc = loc_copy(p.borrow_from_loc);
 	let fallible = parse_fallible(p);
 	var contracts: [Contract] = [];
 	parse_contracts(p, contracts, false);
 	let body = parse_fn_body(p);
 	var it = mk_item(IFn { params = params, ret = ret, fallible = fallible, body = body, from_sig = false }, l, name);
+	it.ret_from = ret_from;
+	it.ret_from_loc = ret_from_loc;
 	it.contracts = contracts;
 	it.tparams = tparams;
 	it.cons_iface = cons_iface;
@@ -2235,9 +2302,14 @@ fn parse_signature(p: Parser) {
 		p.expect(RParen, "to close the constraints");
 		p.expect(FatArrow, "after the constraints");
 	}
+	p.borrow_from = [];
 	types.push(parse_type(p));
 	while p.accept(Arrow) {
 		types.push(parse_type(p));
+	}
+	var sig_from: [str] = [];
+	while p.borrow_from.len() > 0 {
+		sig_from.insert(0, p.borrow_from.pop());
 	}
 	let fallible = parse_fallible(p);
 	var ptypes: [TypeExpr] = [];
@@ -2269,7 +2341,7 @@ fn parse_signature(p: Parser) {
 	p.sigs[t.text] = Sig { name = t.text.dup(), loc = loc_copy(t.loc), types = ptypes, ret = ret,
 		fallible = fallible, used = false, is_pure = false,
 		cons_iface = cons_iface, cons_tvar = cons_tvar, specialize = p.attr_specialize, tailrec = p.attr_tailrec,
-		lua_export = p.attr_lua.dup(), contracts = [] };
+		lua_export = p.attr_lua.dup(), contracts = [], ret_from = sig_from, ret_from_loc = loc_copy(p.borrow_from_loc) };
 	p.attr_specialize = false;
 	p.attr_tailrec = false;
 	p.attr_lua = "".dup();
@@ -2573,6 +2645,8 @@ fn parse_definition(p: Parser, m: Module) {
 	var def_spec = false;
 	var def_tailrec = false;
 	var def_lua = "".dup();
+	var def_from: [str] = [];
+	var def_from_loc = loc_none();
 	var def_contracts: [Contract] = [];
 	var item_loc = loc_copy(t.loc);
 	match p.sigs[fname] {
@@ -2600,6 +2674,10 @@ fn parse_definition(p: Parser, m: Module) {
 			def_spec = sig.specialize;
 			def_tailrec = sig.tailrec;
 			def_lua = sig.lua_export.dup();
+			for rf in sig.ret_from {
+				def_from.push(rf.dup());
+			}
+			def_from_loc = loc_copy(sig.ret_from_loc);
 			while sig.contracts.len() > 0 {
 				def_contracts.insert(0, sig.contracts.pop());
 			}
@@ -2641,6 +2719,8 @@ fn parse_definition(p: Parser, m: Module) {
 	def.tailrec = def_tailrec;
 	def.lua_export = def_lua;
 	def.contracts = def_contracts;
+	def.ret_from = def_from;
+	def.ret_from_loc = def_from_loc;
 	m.items.push(def);
 }
 
@@ -2837,7 +2917,7 @@ fn parse_fragment(d: Diag, kw: {str: TokKind}, src: i64, start: i64, end: i64, l
 	var p = Parser { d = d, kw = kw, src = src, toks = lex_range(d, kw, src, start, end, line, col), pos = 0,
 		no_struct = false, err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false, no_pipe = false, lambdas = [],
 		lambda_count = lambda_base, attr_specialize = false, attr_tailrec = false, attr_lua = "", attr_gtype = "",
-		pending_signals = [] };
+		pending_signals = [], borrow_from = [], borrow_from_loc = loc_none() };
 	var m = Module { name = none, prefix = none, type_prefix = "", src = src, imports = [], items = [],
 		names = {}, loc = p.here(), is_prelude = false, is_gir = false, c_includes = [], packages = [], lambda_next = 0, uses_lua = false };
 	parse_items(p, m);
@@ -2907,10 +2987,27 @@ fn parse_items(p: Parser, m: Module) {
 				}
 			}
 			KwFn => m.items.push(parse_fn(p)),
-			KwPure => {
-				/* pure fn / pure extern fn / pure name :: sig */
+			KwUnsafe => {
+				/* unsafe fn (tallow 0.17) */
 				p.advance();
 				if p.at(KwFn) {
+					var uf = parse_fn(p);
+					uf.is_unsafe = true;
+					m.items.push(uf);
+				} else {
+					p.d.error(p.tok().loc, "E0201", "expected `fn` after `unsafe` (an unsafe block `unsafe { }` goes inside a function)");
+				}
+			}
+			KwPure => {
+				/* pure fn / pure unsafe fn / pure extern fn / pure name :: sig */
+				p.advance();
+				if p.at(KwUnsafe) && p.tok_at(1).kind == KwFn {
+					p.advance();
+					var puf = parse_fn(p);
+					puf.is_pure = true;
+					puf.is_unsafe = true;
+					m.items.push(puf);
+				} else if p.at(KwFn) {
 					var pf = parse_fn(p);
 					pf.is_pure = true;
 					m.items.push(pf);
@@ -3134,7 +3231,7 @@ fn parse_module(d: Diag, kw: {str: TokKind}, src: i64) -> own Module {
 	var p = Parser { d = d, kw = kw, src = src, toks = lex_range(d, kw, src, 0, n, 1, 1), pos = 0,
 		no_struct = false, err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false, no_pipe = false, lambdas = [],
 		lambda_count = 0, attr_specialize = false, attr_tailrec = false, attr_lua = "", attr_gtype = "",
-		pending_signals = [] };
+		pending_signals = [], borrow_from = [], borrow_from_loc = loc_none() };
 	var m = Module { name = none, prefix = none, type_prefix = "", src = src, imports = [], items = [],
 		names = {}, loc = p.here(), is_prelude = false, is_gir = false, c_includes = [], packages = [], lambda_next = 0, uses_lua = false };
 	if p.at(KwModule) {
