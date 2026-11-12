@@ -26,7 +26,7 @@ Generated C includes =<tallow-rt.h>= and links =libtallow-rt-1.0= (=pkg-config t
 | =tlw-closure.h= | =TlwClosure= (boxed GType =tlw_closure_get_type=), =tlw_closure_new=, =tlw_closure_ref=, =tlw_closure_unref= — the value of a =fn(...)= type |
 | =tlw-sh.h= | =TlwCmd=: =tlw_cmd_new=, =_word=, =_pipe=, =_redirect=, =_output=, =_status=, =_check=, =_run=; =TlwProc=: =tlw_proc_status=, =_stdout=, =_stderr=, =_free=; =tlw_glob=, =tlw_glob_match= |
 | =tlw-io.h= | =tlw_print=, =tlw_printerr=, =tlw_write=, =tlw_write_err=, =tlw_file_read=, =tlw_file_write=, =tlw_file_exists=, =tlw_dir_exists=, =tlw_mkdir_p=, =tlw_getenv=, =tlw_read_stdin=, =tlw_run_command=, =tlw_application_run= |
-| =tlw-caps.h= | =tlw_caps_apply= (Landlock + seccomp from a capability set; called by a sandboxed =main=, 0.18), =tlw_caps_landlock_abi=, =tlw_caps_active=; =TLW_CAPS_DEBUG=1= prints the rules; see [[file:../language/capabilities.org::#sandbox][the sandbox]] |
+| =tlw-caps.h= | =tlw_caps_apply= (Landlock + seccomp from a capability set; called by a sandboxed =main=, 0.18), =tlw_caps_landlock_abi=, =tlw_caps_active=, =tlw_caps_inhibit= (for hosts running =main= in process); =TLW_CAPS_DEBUG=1= prints the rules; see [[file:../language/capabilities.org::#sandbox][the sandbox]] |
 
 Every function is documented with GTK-Doc / GIR annotations in its header.
 

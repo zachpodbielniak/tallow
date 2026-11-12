@@ -205,7 +205,7 @@ SKILLS_LINK ?= 0
 # Fedora packages, by feature (printed by `make list-packages`)
 # ---------------------------------------------------------------------------
 
-PKGS_CORE    := gcc make pkgconf-pkg-config glib2-devel ShellCheck
+PKGS_CORE    := gcc make pkgconf-pkg-config glib2-devel kernel-headers ShellCheck
 PKGS_GIR     := gobject-introspection-devel
 PKGS_ASYNC   := libdex-devel
 PKGS_LSP     :=

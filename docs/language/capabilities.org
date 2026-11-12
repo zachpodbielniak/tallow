@@ -149,6 +149,8 @@ Landlock restricts opening, creating, removing and executing, not looking: =file
 
 Children inherit the sandbox: a =$(...)= command started by a program granted =exec, fs("/tmp")= can read only what the program could. =PR_SET_NO_NEW_PRIVS= also means set-uid programs (=sudo=) do not gain privileges.
 
+Embedding hosts are not confined: libtallow's =tallow_module_run_main= runs =main= inside the host, so it calls =tlw_caps_inhibit()= first and the program is checked but not sandboxed (see [[file:../reference/libtallow.org][libtallow]]). C constructors in =inline c= run before =main= and so before the sandbox; that is part of what granting =ffi= means.
+
 =env= and =ffi= are checked by the compiler only: the environment is already in the process, and =inline c= runs inside the same sandbox as everything else.
 
 ** Degrading

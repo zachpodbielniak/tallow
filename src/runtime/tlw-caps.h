@@ -65,6 +65,20 @@ tlw_caps_landlock_abi(
 );
 
 /**
+ * tlw_caps_inhibit:
+ *
+ * Makes later tlw_caps_apply() calls in this process do nothing. For hosts
+ * that run a program's `main` inside their own process (libtallow's
+ * tallow_module_run_main()): a sandbox cannot be lifted once applied, so
+ * it would confine the host for the rest of its life. Such programs are
+ * still checked by the compiler; the host decides how to confine them.
+ */
+void
+tlw_caps_inhibit(
+	void
+);
+
+/**
  * tlw_caps_active:
  *
  * Whether tlw_caps_apply() confined this process.

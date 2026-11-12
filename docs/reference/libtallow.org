@@ -69,7 +69,7 @@ Every compile replaces the report and the diagnostics. On errors the =GError= is
 
 The shared object is opened with =G_MODULE_BIND_LOCAL= and linked =-Bsymbolic=, so a program's symbols never collide with the host's or another program's (a host that is itself a Tallow program exports =tlw_user_main= too). The module is closed when its last reference goes; do not keep pointers from =lookup()= past that.
 
-=run_main= runs in the calling thread. A program that calls =exit=, panics, or fails an =assert= ends the host process; run untrusted programs in a subprocess.
+=run_main= runs in the calling thread. A program that calls =exit=, panics, or fails an =assert= ends the host process; run untrusted programs in a subprocess. A program that declares capabilities (0.18) is checked as usual but not sandboxed by =run_main=: Landlock and seccomp cannot be lifted, so applying them would confine the host for good; =run_main= calls =tlw_caps_inhibit()= first. Build the program as its own process for its =main= to apply them.
 
 * Example (C)
 :PROPERTIES:

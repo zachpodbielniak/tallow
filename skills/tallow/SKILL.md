@@ -21,7 +21,7 @@ Tallow — **Tallow Ain't Like Lame Obsolete Wrappers** — is a procedural lang
 ## Prerequisites
 
 - For writing and running programs: `tallow` on `PATH`, or a source tree built with `make` (binaries in `build/release/`), plus `gcc` and `pkg-config tallow-rt-1.0`.
-- For building the tree: Fedora packages from `make list-packages` (core: `gcc make pkgconf-pkg-config glib2-devel ShellCheck`). Never install host packages without asking; report package names.
+- For building the tree: Fedora packages from `make list-packages` (core: `gcc make pkgconf-pkg-config glib2-devel kernel-headers ShellCheck`). Never install host packages without asking; report package names.
 - The repository's `AGENTS.md` and `docs/` (org-mode) are authoritative when present.
 
 ## Instructions

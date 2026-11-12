@@ -75,7 +75,11 @@ tallow_module_has_main(
  * @error: return location for a #TALLOW_COMPILER_ERROR
  *
  * Calls the program's `main` in this process and thread. A program that
- * calls `exit` (or panics) ends the host process too.
+ * calls `exit` (or panics) ends the host process too. A program that
+ * declares capabilities (`uses ...`, tallow 0.18) is not sandboxed here:
+ * the sandbox could never be lifted from the host, so run_main calls
+ * tlw_caps_inhibit() first; run the program as its own process (`tallow
+ * build`) to have `main` apply it.
  *
  * Returns: the program's exit status, or -1 with @error set when it has
  *   no `main`

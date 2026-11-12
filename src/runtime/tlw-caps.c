@@ -154,6 +154,7 @@ typedef struct
 } TlwCapsPlan;
 
 static gboolean caps_active = FALSE;
+static gboolean caps_inhibited = FALSE;
 
 static void
 caps_path_clear(
@@ -541,6 +542,10 @@ tlw_caps_apply(
 	gboolean full;
 	guint i;
 
+	/* an embedding host runs main in its own process: leave it alone */
+	if (caps_inhibited)
+		return FALSE;
+
 	/* parse the set */
 	memset(&plan, 0, sizeof(plan));
 	plan.paths = g_array_new(FALSE, FALSE, sizeof(TlwCapsPath));
@@ -576,6 +581,13 @@ tlw_caps_apply(
 	g_array_unref(plan.connect_ports);
 	g_array_unref(plan.bind_ports);
 	return full;
+}
+
+void
+tlw_caps_inhibit(
+	void
+){
+	caps_inhibited = TRUE;
 }
 
 gboolean

@@ -26,6 +26,6 @@ Clean then build in sequence: `make clean && make -j8` (never `make -j clean all
 | `docs/` | org-mode docs; `reference/lowering.org` is the contract |
 | `skills/tallow/` | this skill |
 
-Packages (Fedora): core `gcc make pkgconf-pkg-config glib2-devel ShellCheck`; GIR `gobject-introspection-devel`; async `libdex-devel`; Lua `lua-devel lua-lgi luajit-devel`; embedding `libgccjit-devel`; extras `libffi-devel gtk4-devel`; tooling `lcov american-fuzzy-lop valgrind`. Report missing ones; never install on the host without asking.
+Packages (Fedora): core `gcc make pkgconf-pkg-config glib2-devel kernel-headers ShellCheck`; GIR `gobject-introspection-devel`; async `libdex-devel`; Lua `lua-devel lua-lgi luajit-devel`; embedding `libgccjit-devel`; extras `libffi-devel gtk4-devel`; tooling `lcov american-fuzzy-lop valgrind`. Report missing ones; never install on the host without asking.
 
 Workflow: worktree under `trees/<name>`, Conventional Commits, docs + tests + skill in the same commit.

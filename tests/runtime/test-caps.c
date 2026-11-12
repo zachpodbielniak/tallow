@@ -155,6 +155,25 @@ test_caps_unknown(
 	g_test_trap_assert_stderr("*unknown capability `teleport`*");
 }
 
+/* after tlw_caps_inhibit (an embedding host), apply does nothing */
+static void
+test_caps_inhibit(
+	void
+){
+	if (g_test_subprocess()) {
+		static const gchar *const caps[] = { "fs:/tmp", NULL };
+
+		tlw_caps_inhibit();
+		g_assert_false(tlw_caps_apply(caps));
+		g_assert_false(tlw_caps_active());
+		g_assert_cmpint(socket_errno(AF_INET), ==, 0);
+		g_assert_cmpint(open_errno("/etc/passwd", O_RDONLY), ==, 0);
+		return;
+	}
+	g_test_trap_subprocess(NULL, 0, G_TEST_SUBPROCESS_DEFAULT);
+	g_test_trap_assert_passed();
+}
+
 /* a process that applied nothing is not sandboxed */
 static void
 test_caps_inactive(
@@ -176,5 +195,6 @@ main(
 	g_test_add_func("/caps/exec-net", test_caps_exec_net);
 	g_test_add_func("/caps/exec-net-granted", test_caps_exec_net_granted);
 	g_test_add_func("/caps/unknown", test_caps_unknown);
+	g_test_add_func("/caps/inhibit", test_caps_inhibit);
 	return g_test_run();
 }
