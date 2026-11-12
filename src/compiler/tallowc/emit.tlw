@@ -54,15 +54,15 @@ struct Em {
 	lua_host: bool,
 }
 
-fn cv(code: own str, owner: bool) -> own CVal {
+pure fn cv(code: own str, owner: bool) -> own CVal {
 	return CVal { code = code, owner = owner };
 }
 
-fn em_pre(em: Em) -> Buf {
+pure fn em_pre(em: Em) -> Buf {
 	return em.pres.last();
 }
 
-fn em_decls(em: Em) -> Buf {
+pure fn em_decls(em: Em) -> Buf {
 	return em.decls.last();
 }
 
@@ -73,7 +73,7 @@ fn new_tmp(em: Em, stem: str) -> own str {
 }
 
 /* C member name: never a C keyword */
-fn member(em: Em, s: str) -> own str {
+pure fn member(em: Em, s: str) -> own str {
 	if is_c_reserved(em.c.reserved, s) {
 		return "${s}_";
 	}
@@ -85,7 +85,7 @@ fn member(em: Em, s: str) -> own str {
  * directory it was found in (`tallow/ops.tlw`), so the C does not depend on
  * where the standard library or the checkout lives; #line keeps full paths
  */
-fn src_shown(c: Compiler, src: i64) -> own str {
+pure fn src_shown(c: Compiler, src: i64) -> own str {
 	let path = c.d.sources[src].path;
 	for dir in c.search {
 		var d = dir.dup();
@@ -99,13 +99,13 @@ fn src_shown(c: Compiler, src: i64) -> own str {
 	return path.dup();
 }
 
-fn c_string(s: str) -> own str {
+pure fn c_string(s: str) -> own str {
 	return "\"${s.c_escape()}\"";
 }
 
 /* ---- types ---- */
 
-fn scalar_ctype(k: TKind) -> str {
+pure fn scalar_ctype(k: TKind) -> str {
 	return match k {
 		KBool => "gboolean", KI8 => "gint8", KI16 => "gint16", KI32 => "gint32", KI64 => "gint64",
 		KU8 => "guint8", KU16 => "guint16", KU32 => "guint32", KU64 => "guint64", KInt => "gint",
@@ -113,7 +113,7 @@ fn scalar_ctype(k: TKind) -> str {
 	};
 }
 
-fn opt_stem(k: TKind) -> str {
+pure fn opt_stem(k: TKind) -> str {
 	return match k {
 		KBool => "Bool", KI8 => "I8", KI16 => "I16", KI32 => "I32", KI64 => "I64", KU8 => "U8",
 		KU16 => "U16", KU32 => "U32", KU64 => "U64", KInt => "Int", KF32 => "F32", KF64 => "F64",
@@ -121,7 +121,7 @@ fn opt_stem(k: TKind) -> str {
 	};
 }
 
-fn opt_lower(k: TKind) -> own str {
+pure fn opt_lower(k: TKind) -> own str {
 	return opt_stem(k).lower();
 }
 
@@ -168,7 +168,7 @@ fn cdecl_var(em: Em, t: i64, ownp: bool, name: str) -> own str {
 }
 
 /* the function releasing an owned value of type t ("" when none) */
-fn free_fn(em: Em, t: i64) -> own str {
+pure fn free_fn(em: Em, t: i64) -> own str {
 	let c = em.c;
 	let x = c.types[t];
 	return match x.kind {
@@ -258,7 +258,7 @@ fn decl_line(em: Em, t: i64, ownp: bool, name: str) -> own str {
 }
 
 /* GDestroyNotify for owned elements of a container */
-fn elem_free(em: Em, elem: i64, ownp: bool) -> own str {
+pure fn elem_free(em: Em, elem: i64, ownp: bool) -> own str {
 	if ownp && tuple_owns(em.c, elem) {
 		/* a boxed tuple (a map value) clears what it owns, then itself */
 		return "(GDestroyNotify)(GCallback)tlw_tuple${em.c.types[elem].tuple_id}_free";
@@ -279,7 +279,7 @@ fn elem_free(em: Em, elem: i64, ownp: bool) -> own str {
 	return "(GDestroyNotify)${f}";
 }
 
-fn opt_some(em: Em, inner: i64, v: str) -> own str {
+pure fn opt_some(em: Em, inner: i64, v: str) -> own str {
 	let x = em.c.types[inner];
 	if x.kind == KEnum {
 		return "${item_of(em.c, x.item).c_snake}_opt_some(${v})";
@@ -287,7 +287,7 @@ fn opt_some(em: Em, inner: i64, v: str) -> own str {
 	return "tlw_opt_${opt_lower(x.kind)}_some(${v})";
 }
 
-fn opt_none(em: Em, inner: i64) -> own str {
+pure fn opt_none(em: Em, inner: i64) -> own str {
 	let x = em.c.types[inner];
 	if x.kind == KEnum {
 		return "${item_of(em.c, x.item).c_snake}_opt_none()";
@@ -313,7 +313,7 @@ fn stmt_tmp_raw(em: Em, ct: str, init: str, stem: str) -> own str {
 }
 
 /* side-effect free and cheap to repeat: names and field reads */
-fn is_pure(c: Compiler, e: Expr) -> bool {
+pure fn is_pure(c: Compiler, e: Expr) -> bool {
 	return match e.k {
 		EIdent { .. } => true,
 		EField { obj, .. } => obj.ty >= 0 && !is_error(c, obj.ty) && is_pure(c, obj),
@@ -334,7 +334,7 @@ fn emit_once(em: Em, e: Expr) -> own str {
 
 /* ---- literals ---- */
 
-fn int_literal(em: Em, e: Expr, ival: i64, uval: u64, uns: bool) -> own str {
+pure fn int_literal(em: Em, e: Expr, ival: i64, uval: u64, uns: bool) -> own str {
 	if em.c.types[e.ty].kind == KU64 || uns {
 		return "G_GUINT64_CONSTANT(${uval})";
 	}
@@ -353,7 +353,7 @@ fn int_literal(em: Em, e: Expr, ival: i64, uval: u64, uns: bool) -> own str {
 	return "${ival}";
 }
 
-fn float_text(v: f64) -> own str {
+pure fn float_text(v: f64) -> own str {
 	let s = str_from_f64(v);
 	if v < 0.0 {
 		return "(${s})";
@@ -361,7 +361,7 @@ fn float_text(v: f64) -> own str {
 	return s;
 }
 
-fn char_literal(v: i64) -> own str {
+pure fn char_literal(v: i64) -> own str {
 	if v >= 32 && v < 127 && v != 39 && v != 92 {
 		return "'${str_from_byte(v as u8)}'";
 	}
@@ -488,7 +488,7 @@ fn emit_string(em: Em, parts: [StrPart]) -> own CVal {
 
 /* ---- calls ---- */
 
-fn want_for(ownp: bool) -> Want {
+pure fn want_for(ownp: bool) -> Want {
 	if ownp {
 		return WOwn;
 	}
@@ -820,7 +820,7 @@ fn gir_cb_tramp(em: Em, key: str, fty: i64, once: bool) -> own str {
 }
 
 /* the type of value `i` of a result with `total` values (a tuple when more than one) */
-fn elem_type_at(c: Compiler, t: i64, i: i64, total: i64) -> i64 {
+pure fn elem_type_at(c: Compiler, t: i64, i: i64, total: i64) -> i64 {
 	if total > 1 {
 		return c.types[t].elems[i];
 	}
@@ -889,7 +889,7 @@ fn upcast(em: Em, a: Expr, to: i64, code: str) -> own str {
 }
 
 /* the value a failing fallible function returns */
-fn fail_value(em: Em) -> str {
+pure fn fail_value(em: Em) -> str {
 	if em.fn_id < 0 {
 		return "";
 	}
@@ -1237,7 +1237,7 @@ fn variant_tag(em: Em, item: i64, idx: i64) -> own str {
 	return "${it.c_upper}_${upper_ascii(snake_case(v.name))}";
 }
 
-fn field_ty(fields: [Field], name: str) -> i64 {
+pure fn field_ty(fields: [Field], name: str) -> i64 {
 	let i = find_field(fields, name);
 	if i < 0 {
 		return -1;
@@ -1355,7 +1355,7 @@ fn pat_binds(em: Em, p: Pattern, acc: str, ty: i64, out: [str]) {
 	}
 }
 
-fn pat_total(p: Pattern) -> bool {
+pure fn pat_total(p: Pattern) -> bool {
 	return match p.k {
 		PWild => true,
 		PBind { .. } => true,
@@ -1371,7 +1371,7 @@ fn pat_total(p: Pattern) -> bool {
 	};
 }
 
-fn tuple_total(elems: [Pattern]) -> bool {
+pure fn tuple_total(elems: [Pattern]) -> bool {
 	for e in elems {
 		if !pat_total(e) {
 			return false;
@@ -1380,7 +1380,7 @@ fn tuple_total(elems: [Pattern]) -> bool {
 	return true;
 }
 
-fn fields_total(fields: [FieldPat]) -> bool {
+pure fn fields_total(fields: [FieldPat]) -> bool {
 	for fp in fields {
 		match fp.pat {
 			some sub => {
@@ -1685,7 +1685,7 @@ fn emit_index(em: Em, e: Expr, obj: Expr, index: Expr) -> own CVal {
 	return cv("((${p} = g_hash_table_lookup(${a}, ${i})) != NULL ? ${some_v} : ${opt_none(em, x.elem)})", false);
 }
 
-fn op_text(op: Op) -> str {
+pure fn op_text(op: Op) -> str {
 	return match op {
 		OpAdd => "+", OpSub => "-", OpMul => "*", OpDiv => "/", OpMod => "%", OpPow => "**", OpEq => "==", OpNe => "!=",
 		OpLt => "<", OpLe => "<=", OpGt => ">", OpGe => ">=", OpAnd => "&&", OpOr => "||", OpBitAnd => "&",
@@ -1694,7 +1694,7 @@ fn op_text(op: Op) -> str {
 	};
 }
 
-fn is_narrow(k: TKind) -> bool {
+pure fn is_narrow(k: TKind) -> bool {
 	return k == KI8 || k == KI16 || k == KU8 || k == KU16;
 }
 
@@ -1895,7 +1895,7 @@ fn emit_construct(em: Em, e: Expr, inits: [FieldInit]) -> own CVal {
 	return cv("${fname}(${args.str()})", false);
 }
 
-fn find_init(inits: [FieldInit], name: str) -> i64 {
+pure fn find_init(inits: [FieldInit], name: str) -> i64 {
 	for i, fi in inits {
 		if fi.name == name {
 			return i;
@@ -2286,7 +2286,7 @@ fn gi_ctype(em: Em, t: i64, ownp: bool, owner: Item) -> own str {
 }
 
 /* the GType of a property / signal value */
-fn gtype_of(em: Em, t: i64) -> own str {
+pure fn gtype_of(em: Em, t: i64) -> own str {
 	let c = em.c;
 	let k = gvalue_kind(c, t);
 	if k == "string" {
@@ -2329,7 +2329,7 @@ fn gtype_of(em: Em, t: i64) -> own str {
 }
 
 /* the GParamSpec of a property */
-fn param_spec(em: Em, f: Field) -> own str {
+pure fn param_spec(em: Em, f: Field) -> own str {
 	let c = em.c;
 	let n = f.name.replace("_", "-");
 	let k = gvalue_kind(c, f.ty);
@@ -2795,7 +2795,7 @@ fn lua_support(em: Em) {
 }
 
 /* C that pushes binding `name` of type t onto the Lua stack */
-fn lua_push(em: Em, t: i64, name: str) -> own str {
+pure fn lua_push(em: Em, t: i64, name: str) -> own str {
 	let c = em.c;
 	let x = c.types[t];
 	let k = x.kind;
@@ -2876,7 +2876,7 @@ fn lua_take(em: Em, t: i64, where: str) -> own str {
 }
 
 /* C that turns binding `name` of type t into a bash argument */
-fn bash_arg(em: Em, t: i64, name: str) -> own str {
+pure fn bash_arg(em: Em, t: i64, name: str) -> own str {
 	let k = em.c.types[t].kind;
 	if k == KStr {
 		return "tlw_cmd_word(cmd, ${name});\n";
@@ -3642,7 +3642,7 @@ fn emit_return_value(em: Em, value: ?Expr, core: Buf) {
 	}
 }
 
-fn assign_op_text(op: Op) -> str {
+pure fn assign_op_text(op: Op) -> str {
 	return match op {
 		OpAdd => "+=", OpSub => "-=", OpMul => "*=", OpDiv => "/=", _ => "%=",
 	};
@@ -4066,11 +4066,11 @@ fn fn_ret_ctype(em: Em, f: Item) -> own str {
 	return ctype(em, f.ret_ty, f.ret_own);
 }
 
-fn has_out_result(c: Compiler, f: Item) -> bool {
+pure fn has_out_result(c: Compiler, f: Item) -> bool {
 	return item_fallible(f) && !is_pointer(c, f.ret_ty) && c.types[f.ret_ty].kind != KUnit;
 }
 
-fn param_cname(c: Compiler, prm: Param) -> own str {
+pure fn param_cname(c: Compiler, prm: Param) -> own str {
 	if prm.sym >= 0 {
 		let cn = c.syms[prm.sym].c_name;
 		/* an async fn's parameter lives in its env inside the fiber */
@@ -4215,7 +4215,7 @@ fn contract_check(em: Em, k: Contract) -> own str {
 	return out.take();
 }
 
-fn has_contract(f: Item, kind: str) -> bool {
+pure fn has_contract(f: Item, kind: str) -> bool {
 	for k in f.contracts {
 		if k.kind == kind {
 			return true;
@@ -5233,7 +5233,7 @@ fn emit_program(c: Compiler) -> own str {
 }
 
 /* is a GIR module imported by a non-GIR module (its headers are needed) */
-fn gir_used(c: Compiler, md: Module) -> bool {
+pure fn gir_used(c: Compiler, md: Module) -> bool {
 	for other in c.modules {
 		if other.is_gir {
 			continue;
@@ -5295,7 +5295,7 @@ fn type_chunk(em: Em, it: Item) -> own str {
 /* ---- GIR emission (--gir Ns-Ver.gir) ---- */
 
 /* the GIR type name of a Tallow type ("" when not introspectable) */
-fn gir_type_name(c: Compiler, t: i64) -> own str {
+pure fn gir_type_name(c: Compiler, t: i64) -> own str {
 	let x = c.types[t];
 	return match x.kind {
 		KBool => "gboolean".dup(), KI8 => "gint8".dup(), KI16 => "gint16".dup(), KI32 => "gint32".dup(),
@@ -5309,7 +5309,7 @@ fn gir_type_name(c: Compiler, t: i64) -> own str {
 	};
 }
 
-fn xml_escape(s: str) -> own str {
+pure fn xml_escape(s: str) -> own str {
 	var o = s.replace("&", "&amp;");
 	o = o.replace("<", "&lt;");
 	o = o.replace(">", "&gt;");
@@ -5327,7 +5327,7 @@ fn gir_type_elem(em: Em, t: i64, ownp: bool) -> own str {
 	return "<type name=\"${tn}\" c:type=\"${xml_escape(ctype(em, strip_null(c, t), ownp).trim())}\"/>";
 }
 
-fn gir_transfer(c: Compiler, t: i64, ownp: bool) -> str {
+pure fn gir_transfer(c: Compiler, t: i64, ownp: bool) -> str {
 	if is_pointer(c, t) && ownp {
 		return "full";
 	}
@@ -5335,7 +5335,7 @@ fn gir_transfer(c: Compiler, t: i64, ownp: bool) -> str {
 }
 
 /* can this function be described in GIR */
-fn gir_callable(c: Compiler, f: Item) -> bool {
+pure fn gir_callable(c: Compiler, f: Item) -> bool {
 	/* generics have no C function of their own; lambdas are static */
 	if f.is_generic || f.is_lambda {
 		return false;
@@ -5401,7 +5401,7 @@ fn gir_callable_xml(em: Em, it: Item, tag: str, name: str, method: bool, ind: st
 }
 
 /* the class or interface item a root function is a method of (-1: none) */
-fn gir_method_owner(c: Compiler, it: Item) -> i64 {
+pure fn gir_method_owner(c: Compiler, it: Item) -> i64 {
 	let params = item_params(c, it);
 	if params.len() == 0 {
 		return -1;
@@ -5418,7 +5418,7 @@ fn gir_method_owner(c: Compiler, it: Item) -> i64 {
 }
 
 /* a method's GIR name: its C name less the class's (or the library's) prefix */
-fn gir_method_name(it: Item, cls: Item, pfx: str) -> own str {
+pure fn gir_method_name(it: Item, cls: Item, pfx: str) -> own str {
 	if it.c_name.starts_with("${cls.c_snake}_") {
 		return it.c_name[cls.c_snake.len() + 1..];
 	}
@@ -5429,7 +5429,7 @@ fn gir_method_name(it: Item, cls: Item, pfx: str) -> own str {
 }
 
 /* the GIR name of a class's parent ("GObject.Object" at the root) */
-fn gir_parent_name(c: Compiler, it: Item) -> own str {
+pure fn gir_parent_name(c: Compiler, it: Item) -> own str {
 	if it.parent_id < 0 {
 		return "GObject.Object".dup();
 	}

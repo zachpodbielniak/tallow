@@ -33,7 +33,7 @@ struct Token {
 }
 
 /* keyword table, built once and shared by every lex call */
-keywords :: () -> own {str: TokKind}
+pure keywords :: () -> own {str: TokKind}
 keywords() {
 	var m: {str: TokKind} = {};
 	m["module"] = KwModule;
@@ -72,13 +72,13 @@ keywords() {
 }
 
 /* is `k` a keyword token (used when keywords may act as path parts) */
-fn is_keyword(k: TokKind) -> bool {
+pure fn is_keyword(k: TokKind) -> bool {
 	let n = k as i64;
 	return n >= KwModule as i64 && n <= KwImpl as i64;
 }
 
 /* human-readable spelling for diagnostics (identical to tallow0's) */
-tok_name :: TokKind -> str
+pure tok_name :: TokKind -> str
 tok_name(k) = match k {
 	TEof => "end of file", TIdent => "identifier", TInt => "integer", TFloat => "float",
 	TString => "string", THeredoc => "heredoc", TChar => "character", TRawBlock => "inline block",
@@ -117,7 +117,7 @@ struct Lexer {
 }
 
 /* does a `{` here open a type (it follows `->`, `own`, `:`, ...)? */
-fn brace_starts_type(lx: Lexer) -> bool {
+pure fn brace_starts_type(lx: Lexer) -> bool {
 	if lx.toks.len() == 0 {
 		return false;
 	}
@@ -126,7 +126,7 @@ fn brace_starts_type(lx: Lexer) -> bool {
 	       k == LParen;
 }
 
-fn lexer_peek(lx: Lexer, ahead: i64) -> u8 {
+pure fn lexer_peek(lx: Lexer, ahead: i64) -> u8 {
 	let i = lx.pos + ahead;
 	if i >= lx.end {
 		return '\0';
@@ -148,7 +148,7 @@ fn lexer_bump(lx: Lexer) {
 	lx.pos += 1;
 }
 
-fn lexer_here(lx: Lexer) -> own Loc {
+pure fn lexer_here(lx: Lexer) -> own Loc {
 	return loc_new(lx.src, lx.line, lx.col, lx.pos);
 }
 

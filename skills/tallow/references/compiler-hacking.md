@@ -20,6 +20,8 @@ Stage 1 is gcc on `bootstrap/tallowc.c`, so `src/compiler/` may use only what th
 
 Key ideas: whole-program compilation (root + imports + prelude in one C file); every expression gets a type and a *mode* (owned / own-local / borrowed / literal / value); the emitter turns expressions into C plus "pre-statements" and wraps statements that need temporaries in their own C block so owned temporaries die with the statement; output is re-indented at the end.
 
+Purity: functions in `src/compiler/` and `std/` are `pure fn` (or `pure name ::`) wherever the checker accepts them; write new ones `pure` and drop it only when E0608 says so. Effects (diagnostics, I/O, changes to `Compiler`) stay in as few functions as possible at the edges of a pass. `pure` does not change the C.
+
 ## Adding a construct (one commit)
 
 1. Lowering row in `docs/reference/lowering.org` naming a golden case.

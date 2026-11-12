@@ -198,11 +198,11 @@ fn mk_type(c: Compiler, kind: TKind) -> i64 {
 	return c.types.len() - 1;
 }
 
-fn tget(c: Compiler, t: i64) -> Type {
+pure fn tget(c: Compiler, t: i64) -> Type {
 	return c.types[t];
 }
 
-fn tkind(c: Compiler, t: i64) -> TKind {
+pure fn tkind(c: Compiler, t: i64) -> TKind {
 	return c.types[t].kind;
 }
 
@@ -219,17 +219,17 @@ fn ty_copy(c: Compiler, t: i64) -> i64 {
 	return c.types.len() - 1;
 }
 
-fn is_int(c: Compiler, t: i64) -> bool {
+pure fn is_int(c: Compiler, t: i64) -> bool {
 	let k = c.types[t].kind as i64;
 	return k >= KI8 as i64 && k <= KInt as i64;
 }
 
-fn is_float(c: Compiler, t: i64) -> bool {
+pure fn is_float(c: Compiler, t: i64) -> bool {
 	let k = c.types[t].kind;
 	return k == KF32 || k == KF64;
 }
 
-fn is_pointer(c: Compiler, t: i64) -> bool {
+pure fn is_pointer(c: Compiler, t: i64) -> bool {
 	return match c.types[t].kind {
 		KStr => true, KArray => true, KMap => true, KStruct => true, KSum => true, KExtern => true,
 		KGError => true, KFn => true, KParam => true, KFuture => true,
@@ -239,19 +239,19 @@ fn is_pointer(c: Compiler, t: i64) -> bool {
 	};
 }
 
-fn is_scalar(c: Compiler, t: i64) -> bool {
+pure fn is_scalar(c: Compiler, t: i64) -> bool {
 	return is_int(c, t) || is_float(c, t) || c.types[t].kind == KBool || c.types[t].kind == KEnum;
 }
 
-fn is_error(c: Compiler, t: i64) -> bool {
+pure fn is_error(c: Compiler, t: i64) -> bool {
 	return t < 0 || c.types[t].kind == KError;
 }
 
-fn is_nullable(c: Compiler, t: i64) -> bool {
+pure fn is_nullable(c: Compiler, t: i64) -> bool {
 	return c.types[t].nullable;
 }
 
-fn ty_equal(c: Compiler, a: i64, b: i64) -> bool {
+pure fn ty_equal(c: Compiler, a: i64, b: i64) -> bool {
 	if a == b {
 		return true;
 	}
@@ -279,7 +279,7 @@ fn ty_equal(c: Compiler, a: i64, b: i64) -> bool {
 	};
 }
 
-fn tuple_equal(c: Compiler, x: Type, y: Type) -> bool {
+pure fn tuple_equal(c: Compiler, x: Type, y: Type) -> bool {
 	if x.elems.len() != y.elems.len() {
 		return false;
 	}
@@ -291,12 +291,12 @@ fn tuple_equal(c: Compiler, x: Type, y: Type) -> bool {
 	return true;
 }
 
-fn is_tuple(c: Compiler, t: i64) -> bool {
+pure fn is_tuple(c: Compiler, t: i64) -> bool {
 	return t >= 0 && c.types[t].kind == KTuple;
 }
 
 /* a tuple holding at least one owned pointer: it needs clearing */
-fn tuple_owns(c: Compiler, t: i64) -> bool {
+pure fn tuple_owns(c: Compiler, t: i64) -> bool {
 	if !is_tuple(c, t) || c.types[t].nullable {
 		return false;
 	}
@@ -310,7 +310,7 @@ fn tuple_owns(c: Compiler, t: i64) -> bool {
 }
 
 /* a type whose values carry ownership: pointers and tuples */
-fn is_owner_type(c: Compiler, t: i64) -> bool {
+pure fn is_owner_type(c: Compiler, t: i64) -> bool {
 	return is_pointer(c, t) || is_tuple(c, t);
 }
 
@@ -347,7 +347,7 @@ fn with_null(c: Compiler, t: i64) -> i64 {
 	return n;
 }
 
-fn prim_name(k: TKind) -> str {
+pure fn prim_name(k: TKind) -> str {
 	return match k {
 		KError => "<error>", KUnit => "()", KNever => "never", KBool => "bool", KI8 => "i8", KI16 => "i16",
 		KI32 => "i32", KI64 => "i64", KU8 => "u8", KU16 => "u16", KU32 => "u32", KU64 => "u64",
@@ -420,11 +420,11 @@ fn tname(c: Compiler, t: i64) -> own str {
 
 /* ---- items ---- */
 
-fn item_of(c: Compiler, id: i64) -> Item {
+pure fn item_of(c: Compiler, id: i64) -> Item {
 	return c.modules[id / ITEM_SHIFT].items[id % ITEM_SHIFT];
 }
 
-fn item_params(c: Compiler, it: Item) -> [Param] {
+pure fn item_params(c: Compiler, it: Item) -> [Param] {
 	return match it.k {
 		IFn { params, .. } => params,
 		IExternFn { params, .. } => params,
@@ -432,28 +432,28 @@ fn item_params(c: Compiler, it: Item) -> [Param] {
 	};
 }
 
-fn item_fields(c: Compiler, it: Item) -> [Field] {
+pure fn item_fields(c: Compiler, it: Item) -> [Field] {
 	return match it.k {
 		IStruct { fields } => fields,
 		_ => c.empty_fields,
 	};
 }
 
-fn item_variants(c: Compiler, it: Item) -> [Variant] {
+pure fn item_variants(c: Compiler, it: Item) -> [Variant] {
 	return match it.k {
 		ISum { variants, .. } => variants,
 		_ => c.empty_variants,
 	};
 }
 
-fn item_is_enum(it: Item) -> bool {
+pure fn item_is_enum(it: Item) -> bool {
 	return match it.k {
 		ISum { is_enum, .. } => is_enum,
 		_ => false,
 	};
 }
 
-fn item_fallible(it: Item) -> bool {
+pure fn item_fallible(it: Item) -> bool {
 	return match it.k {
 		IFn { fallible, .. } => fallible,
 		IExternFn { fallible, .. } => fallible,
@@ -461,7 +461,7 @@ fn item_fallible(it: Item) -> bool {
 	};
 }
 
-fn item_is_fn(it: Item) -> bool {
+pure fn item_is_fn(it: Item) -> bool {
 	return match it.k {
 		IFn { .. } => true,
 		IExternFn { .. } => true,
@@ -469,11 +469,11 @@ fn item_is_fn(it: Item) -> bool {
 	};
 }
 
-fn item_is_iface(it: Item) -> bool {
+pure fn item_is_iface(it: Item) -> bool {
 	return it.k is IIface;
 }
 
-fn item_is_type(it: Item) -> bool {
+pure fn item_is_type(it: Item) -> bool {
 	return match it.k {
 		IIface { .. } => it.gtype.len() > 0,
 		IStruct { .. } => true,
@@ -483,11 +483,11 @@ fn item_is_type(it: Item) -> bool {
 	};
 }
 
-fn item_is_const(it: Item) -> bool {
+pure fn item_is_const(it: Item) -> bool {
 	return it.k is IConst;
 }
 
-fn item_free_fn(it: Item) -> str {
+pure fn item_free_fn(it: Item) -> str {
 	return match it.k {
 		IExternType { free_fn, .. } => free_fn ?? "",
 		IIface { .. } => match it.gtype.len() > 0 { true => "g_object_unref", false => "" },
@@ -496,15 +496,15 @@ fn item_free_fn(it: Item) -> str {
 }
 
 /* a @gtype(final|derivable) struct or @gtype iface: a GObject type */
-fn item_is_gobject_type(it: Item) -> bool {
+pure fn item_is_gobject_type(it: Item) -> bool {
 	return (it.k is IStruct && (it.gtype == "final" || it.gtype == "derivable")) || (it.k is IIface && it.gtype.len() > 0);
 }
 
-fn variant_of(c: Compiler, item: i64, idx: i64) -> Variant {
+pure fn variant_of(c: Compiler, item: i64, idx: i64) -> Variant {
 	return item_variants(c, item_of(c, item))[idx];
 }
 
-fn find_field(fields: [Field], name: str) -> i64 {
+pure fn find_field(fields: [Field], name: str) -> i64 {
 	for i, f in fields {
 		if f.name == name {
 			return i;
@@ -513,7 +513,7 @@ fn find_field(fields: [Field], name: str) -> i64 {
 	return -1;
 }
 
-fn last_component(dotted: str) -> own str {
+pure fn last_component(dotted: str) -> own str {
 	match dotted.rfind(".") {
 		some i => return dotted[i + 1..],
 		none => return dotted.dup(),
@@ -558,7 +558,7 @@ fn declare_local(c: Compiler, name: str, ty: i64, ownp: bool, mutable: bool, kin
 	return id;
 }
 
-fn lookup_local(c: Compiler, name: str) -> i64 {
+pure fn lookup_local(c: Compiler, name: str) -> i64 {
 	var i = c.scopes.len() - 1;
 	while i >= c.scope_floor {
 		match c.scopes[i][name] {
@@ -571,7 +571,7 @@ fn lookup_local(c: Compiler, name: str) -> i64 {
 }
 
 /* a local of an enclosing function, hidden by a lambda's scope floor */
-fn lookup_outer_local(c: Compiler, name: str) -> i64 {
+pure fn lookup_outer_local(c: Compiler, name: str) -> i64 {
 	var i = c.scope_floor - 1;
 	while i >= 0 {
 		match c.scopes[i][name] {
@@ -642,7 +642,7 @@ fn lookup_item(c: Compiler, m: i64, name: str, l: ?Loc) -> i64 {
 }
 
 /* a module reachable by qualifier from `m`: `ast` or an `as` alias; -1 if none */
-fn lookup_module(c: Compiler, m: i64, name: str) -> i64 {
+pure fn lookup_module(c: Compiler, m: i64, name: str) -> i64 {
 	for imp in c.modules[m].imports {
 		if imp.mod_id < 0 {
 			continue;
@@ -810,7 +810,7 @@ fn compiler_load(c: Compiler, path: str, use_prelude: bool) -> bool {
 }
 
 /* the GParamSpec / GValue / GType family of a type ("" when none) */
-fn gvalue_kind(c: Compiler, t: i64) -> own str {
+pure fn gvalue_kind(c: Compiler, t: i64) -> own str {
 	if is_error(c, t) || c.types[t].nullable {
 		return "".dup();
 	}
@@ -859,7 +859,7 @@ fn gvalue_kind(c: Compiler, t: i64) -> own str {
  * future_kind: how a future carries a T (the dex_future_new_* / dex_await_*
  * family), "unit" for (), "" when it cannot yet
  */
-fn future_kind(c: Compiler, t: i64) -> own str {
+pure fn future_kind(c: Compiler, t: i64) -> own str {
 	if is_error(c, t) || c.types[t].nullable {
 		return "".dup();
 	}
@@ -901,7 +901,7 @@ fn future_kind(c: Compiler, t: i64) -> own str {
  * the get_type function of a boxed type ("" when it is not one): a GIR
  * record that has a GType, or a @gtype(boxed) struct
  */
-fn boxed_get_type(c: Compiler, t: i64) -> own str {
+pure fn boxed_get_type(c: Compiler, t: i64) -> own str {
 	let x = c.types[t];
 	if x.item < 0 || (x.kind != KExtern && x.kind != KStruct) {
 		return "".dup();
@@ -931,7 +931,7 @@ fn future_type(c: Compiler, t: i64) -> i64 {
  * for a property parameter, as the C fields of a TlwPropSpec before the
  * name ("TLW_PROP_INT, G_MININT8, G_MAXINT8"); "" when it cannot
  */
-fn prop_spec(c: Compiler, t: i64) -> own str {
+pure fn prop_spec(c: Compiler, t: i64) -> own str {
 	let x = c.types[t];
 	if x.nullable {
 		return "".dup();

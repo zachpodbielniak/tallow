@@ -28,16 +28,16 @@ struct Loc {
 	off: i64,
 }
 
-fn loc_new(src: i64, line: i64, col: i64, off: i64) -> own Loc {
+pure fn loc_new(src: i64, line: i64, col: i64, off: i64) -> own Loc {
 	return Loc { src = src, line = line, col = col, off = off };
 }
 
-fn loc_copy(l: Loc) -> own Loc {
+pure fn loc_copy(l: Loc) -> own Loc {
 	return Loc { src = l.src, line = l.line, col = l.col, off = l.off };
 }
 
 /* a location that points nowhere (no source line printed) */
-fn loc_none() -> own Loc {
+pure fn loc_none() -> own Loc {
 	return Loc { src = -1, line = 0, col = 0, off = 0 };
 }
 
@@ -59,7 +59,7 @@ struct Diag {
 	recs: own [DiagRec],
 }
 
-fn diag_new() -> own Diag {
+pure fn diag_new() -> own Diag {
 	return Diag { sources = [], out = buf_new(), errors = 0, limit = 50, recs = [] };
 }
 
@@ -137,7 +137,7 @@ fn diag_note(d: Diag, l: Loc, msg: str) {
  * The code table as "CODE title" lines; must match stage0/tlw0-common.c
  * and docs/reference/diagnostics.org (tests compare them).
  */
-diag_codes :: () -> own [str]
+pure diag_codes :: () -> own [str]
 diag_codes() = [
 	"E0101 unexpected character",
 	"E0102 unterminated string literal",

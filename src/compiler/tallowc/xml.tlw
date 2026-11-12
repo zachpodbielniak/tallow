@@ -26,12 +26,12 @@ struct XReader {
 }
 
 /* elements whose whole subtree is ignored */
-fn skipped_element(name: str) -> bool {
+pure fn skipped_element(name: str) -> bool {
 	return name == "doc" || name == "doc-deprecated" || name == "doc-version" || name == "doc-stability" ||
 	       name == "source-position" || name == "attribute" || name == "docsection";
 }
 
-fn xr_peek(r: XReader, ahead: i64) -> u8 {
+pure fn xr_peek(r: XReader, ahead: i64) -> u8 {
 	let i = r.pos + ahead;
 	if i >= r.b.len() {
 		return '\0';
@@ -39,7 +39,7 @@ fn xr_peek(r: XReader, ahead: i64) -> u8 {
 	return r.b[i];
 }
 
-fn xr_starts(r: XReader, s: str) -> bool {
+pure fn xr_starts(r: XReader, s: str) -> bool {
 	let n = s.len();
 	if r.pos + n > r.b.len() {
 		return false;
@@ -70,7 +70,7 @@ fn xr_space(r: XReader) {
 	}
 }
 
-fn is_name_byte(c: u8) -> bool {
+pure fn is_name_byte(c: u8) -> bool {
 	return is_alnum(c) || c == ':' || c == '-' || c == '_' || c == '.';
 }
 
@@ -83,7 +83,7 @@ fn xr_name(r: XReader) -> own str {
 }
 
 /* decode &lt; &gt; &amp; &quot; &apos; and numeric entities */
-fn decode_entities(s: str) -> own str {
+pure fn decode_entities(s: str) -> own str {
 	if !s.contains("&") {
 		return s.dup();
 	}
@@ -254,6 +254,6 @@ fn xml_parse(text: str) -> own XNode ! GError {
 }
 
 /* attribute value or "" */
-fn xattr(n: XNode, name: str) -> str {
+pure fn xattr(n: XNode, name: str) -> str {
 	return n.attrs[name] ?? "";
 }

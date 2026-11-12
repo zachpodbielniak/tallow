@@ -35,7 +35,7 @@ fn jr_space(r: JReader) {
 	}
 }
 
-fn jr_peek(r: JReader) -> u8 {
+pure fn jr_peek(r: JReader) -> u8 {
 	if r.pos >= r.b.len() {
 		return '\0';
 	}
@@ -246,7 +246,7 @@ fn json_parse(text: str) -> own Json ! GError {
 }
 
 /* the member `key` of an object, if any */
-fn json_get(o: Json, key: str) -> ?Json {
+pure fn json_get(o: Json, key: str) -> ?Json {
 	match o {
 		JObj { keys, vals } => {
 			for i, k in keys {
@@ -261,7 +261,7 @@ fn json_get(o: Json, key: str) -> ?Json {
 }
 
 /* a string member, or "" */
-fn json_str(o: Json, key: str) -> str {
+pure fn json_str(o: Json, key: str) -> str {
 	match json_get(o, key) {
 		some v => {
 			match v {
@@ -275,7 +275,7 @@ fn json_str(o: Json, key: str) -> str {
 }
 
 /* a number member as an integer, or -1 */
-fn json_int(o: Json, key: str) -> i64 {
+pure fn json_int(o: Json, key: str) -> i64 {
 	match json_get(o, key) {
 		some v => {
 			match v {
@@ -289,21 +289,21 @@ fn json_int(o: Json, key: str) -> i64 {
 }
 
 /* the same accessors on a member that may be missing */
-fn jo_get(o: ?Json, key: str) -> ?Json {
+pure fn jo_get(o: ?Json, key: str) -> ?Json {
 	match o {
 		some v => return json_get(v, key),
 		none => return none,
 	}
 }
 
-fn jo_str(o: ?Json, key: str) -> str {
+pure fn jo_str(o: ?Json, key: str) -> str {
 	match o {
 		some v => return json_str(v, key),
 		none => return "",
 	}
 }
 
-fn jo_int(o: ?Json, key: str) -> i64 {
+pure fn jo_int(o: ?Json, key: str) -> i64 {
 	match o {
 		some v => return json_int(v, key),
 		none => return -1,
