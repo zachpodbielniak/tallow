@@ -58,6 +58,7 @@ The version lives in `config.mk` (`VERSION_MAJOR`, `VERSION_MINOR`, `VERSION_MIC
 - **Micro** (+1): every change landing on master that changes what is built: bug fixes, patches, small features, options, polish (`fix`, `perf`, small `feat`, `refactor`). Changes that touch only docs, tests or tooling (`docs`, `test`, `ci`, `chore`) do not bump; they ride with the next release.
 - **Minor** (+1, micro back to 0): a major feature: a new subsystem, a milestone, or anything that breaks compatibility with earlier versions (language syntax or semantics, the lowering contract, CLI flags or output, runtime ABI, GIR API).
 - **Major**: never bumped without asking the user first.
+- **Compatibility:** while on 0.x, a minor may break existing code (syntax, semantics, CLI, ABI, GIR API). From 1.0, anything written for 1.x must keep building and behaving the same on every later 1.y (additions only, no new rejections of accepted code); only 2.0 may break it.
 - `API_VERSION` (the `tallow-rt-1.0` pkg-config name / GIR namespace version) and the shared-library soname are separate and not changed by these bumps.
 
 One bump per landing, the highest kind it contains: an integration that merges several branches bumps once (minor if any is a major feature, else micro).

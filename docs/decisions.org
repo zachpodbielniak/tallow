@@ -3,7 +3,7 @@
 #+authors: Zach Podbielniak
 #+categories: tallow design decisions
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-12T14:00:00-0500
 #+version: 0.0.1
 
 * Locked decisions
@@ -26,6 +26,10 @@
 | LSP JSON | a small JSON reader/writer in Tallow (=tallowc.json=) instead of json-glib, so the compiler needs no extra library; decided 2026-11-09 with 0.9 |
 | Name | final; no collision search |
 | libtallow | namespace =Tallow=, types =Tallow*=, functions =tallow_*= (distinct from the runtime's =TallowRt= / =Tlw= so GI languages never see two namespaces with one prefix); the compile is Tallow code (=src/compiler/libtallow/lib.tlw= rendered with =-H=), the GObject layer hand-written C; loading compiles C with libgccjit used as an in-process driver (=add_driver_option= on an empty context) or a =gcc= subprocess, caches by SHA-256, opens with =G_MODULE_BIND_LOCAL= and links =-Bsymbolic= |
+| VM name | =suet= (decided 2026-11-12): the raw fat before rendering, since it runs Tallow without rendering it to C; =tallow run --backend=suet=, =libtallow-suet=; not =tvm= (Apache TVM) |
+| Compatibility | 0.x minors may break anything; from 1.0, every program and library written for 1.x builds and behaves the same on every later 1.y; only 2.0 may break it (decided 2026-11-12; see [[file:development/versioning.org::#compatibility][versioning]]) |
+| Functional core | =pure= wherever it fits: new compiler passes (the borrow checker first), suet's compiler and interpreter step, and the standard library; effects at one impure edge (decided 2026-11-12) |
+| Exclusivity | one writer or many readers applies to Tallow-owned values only; GObjects and GIR values stay shared and reference-counted, with no =unsafe= around GTK; the absence of =pure= is what marks effectful code (decided 2026-11-12) |
 | C prefixes | types =Tlw*=, functions =tlw_*=, macros =TLW_*=; libtallow =Tallow*= / =tallow_*= |
 
 * Why these
@@ -46,6 +50,12 @@ A public function's C signature (and therefore its GIR) must not change because 
 
 ** =gchar *= strings and GLib containers
 Zero conversion at every GLib/GIR boundary. Copies are explicit, so no row of the lowering table hides an allocation.
+
+** suet as a functional core
+An interpreter that is =pure fn step(vm: own Vm) -> own Vm= cannot do anything but compute the next state; every effect comes back as a request the driver performs. That puts the whole sandbox in the driver: one function decides which GIR calls, files and sockets a program reaches, and the interpreter cannot bypass it because the checker forbids it from calling anything impure. The same shape makes the step testable in isolation (feed a state, compare the next one) and the corpus diff between the C and suet backends deterministic. It needs two extensions to =pure= (0.17): pure function types, and changing an =own= parameter the caller moved in, which no caller can observe.
+
+** No exclusivity for GObjects
+Rust-style exclusive mutable borrows do not fit GObject: signals, callbacks and reference counting all mean several holders that may each change the object. Enforcing exclusivity there would put =unsafe= around every GTK call, which is noise rather than safety. Tallow-owned memory (strings, arrays, maps, structs, sums) gets the full check; effects on shared objects are made visible by the lack of =pure= instead.
 
 ** Build-time Lua choice
 Aarch64 hosts (Asahi) may lack LuaJIT; PUC Lua has current semantics. =auto= keeps one build command working everywhere.

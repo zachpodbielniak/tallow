@@ -3,7 +3,7 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs development
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-12T14:00:00-0500
 #+version: 0.0.1
 
 The authoritative text is the Versioning section of =AGENTS.md=; this page summarises it.
@@ -18,6 +18,14 @@ The authoritative text is the Versioning section of =AGENTS.md=; this page summa
 - *Minor*: a milestone from [[file:../roadmap.org][the roadmap]] (which assigns the number), a new subsystem, or any incompatibility (syntax, semantics, the lowering contract, CLI, runtime ABI, GIR API).
 - *Major*: never without the maintainer's explicit approval.
 - =API_VERSION= (=tallow-rt-1.0=) and the runtime soname change independently.
+
+* Compatibility
+:PROPERTIES:
+:CUSTOM_ID: compatibility
+:END:
+- *0.x*: any minor may break syntax, semantics, the lowering contract, the CLI, the runtime ABI or the GIR API. Breaking existing code is acceptable while the language settles; the minor bump and the docs say what changed.
+- *1.x*: forward compatible. A program or library written for 1.x builds and behaves the same on every later 1.y: no removed or changed syntax, semantics, CLI flags or output, runtime ABI or GIR API. Additions only; a new diagnostic must not reject code an earlier 1.y accepted.
+- *2.0*: the only place 1.x code may break, and only with the maintainer's approval (as for every major).
 
 * Releasing
 :PROPERTIES:
