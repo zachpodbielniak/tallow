@@ -1,0 +1,34 @@
+/* regression: E0601's hint suggested `.dup()` for every type, but only strings have one; structs, sums and arrays get a hint that works */
+struct Point {
+	x: i64,
+	y: i64,
+}
+
+type Shape =
+	| Dot { p: own Point }
+	| Empty;
+
+fn keep(p: own Point) -> i64 {
+	return p.x + p.y;
+}
+
+fn keep_shape(s: own Shape) -> bool {
+	return s is Empty;
+}
+
+fn keep_all(xs: own [Point]) -> i64 {
+	return xs.len();
+}
+
+fn use_borrowed(p: Point, s: Shape, xs: [Point], name: str) -> i64 {
+	let n: own str = name;
+	print(n);
+	keep_shape(s);
+	keep_all(xs);
+	return keep(p);
+}
+
+fn main() {
+	let p = Point { x = 1, y = 2 };
+	print("${use_borrowed(p, Empty, [], "a")}");
+}

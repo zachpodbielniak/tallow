@@ -20,7 +20,7 @@ All codes: `docs/reference/diagnostics.org`. Format `file:line:col: error[CODE]:
 | E0415/E0416 | `?` outside `! GError` / unhandled fallible call | add `! GError` to the caller, or `match ... { ok .., err .. }` |
 | E0501 | non-exhaustive match | add the listed arms or `_` |
 | E0505 | block arm without value | end the block with an expression (no `;`) or `return` |
-| E0601 | borrowed into owned slot | `.dup()` |
+| E0601 | borrowed into owned slot | `.dup()` (str), `.ref()` (GObject); struct/sum/collection: move an owned one or rebuild from copies |
 | E0602 | returning a temporary (or, 0.17, a borrow of a local / `own` param, e.g. `names[i]` of a local array) from a borrow-returning fn | `-> own T` and `.dup()` |
 | E0603 | borrowing var given a temporary | `var s: own str = ...` |
 | E0608 | effect in a `pure fn` (impure call, plain `fn` value call, change to a borrowed param or a pure lambda's capture) | drop the effect, take the param `own` (0.17), give the value a `pure fn` type, or drop `pure` |

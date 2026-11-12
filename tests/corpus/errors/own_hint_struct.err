@@ -1,0 +1,13 @@
+own_hint_struct.tlw:24:19: error[E0601]: the initializer needs an owned `str` but this value is borrowed; copy it with `.dup()`
+    24 | 	let n: own str = name;
+       | 	                 ^
+own_hint_struct.tlw:26:13: error[E0601]: argument `s` of `keep_shape` needs an owned `Shape` but this value is borrowed; a `Shape` has no `.dup()`: move an owned one here (an `own` parameter or a local not used afterwards), or build a new one from copies of its fields
+    26 | 	keep_shape(s);
+       | 	           ^
+own_hint_struct.tlw:27:11: error[E0601]: argument `xs` of `keep_all` needs an owned `[Point]` but this value is borrowed; move an owned one here (an `own` parameter or a local not used afterwards), or build a new one from copies of its elements
+    27 | 	keep_all(xs);
+       | 	         ^
+own_hint_struct.tlw:28:14: error[E0601]: argument `p` of `keep` needs an owned `Point` but this value is borrowed; a `Point` has no `.dup()`: move an owned one here (an `own` parameter or a local not used afterwards), or build a new one from copies of its fields
+    28 | 	return keep(p);
+       | 	            ^
+tallow: 4 errors

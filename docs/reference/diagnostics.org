@@ -190,7 +190,7 @@ In a =match= used as a value, a block arm must end with an expression (no =;=) o
 (0.5.0) A clause with =where= bindings evaluates them before its guards, so the guards become an if chain inside one arm and cannot fall through to the next clause. End the guards with =| otherwise = ...=, or move the bindings into the guarded values.
 
 ** E0601 borrowed value used where an owned value is required
-Moving a borrowed value into an owning slot (an =own= parameter or field, an owning container, an owning binding). Copy it explicitly with =.dup()= (strings) or =.ref()= (GObjects, tallow 0.4).
+Moving a borrowed value into an owning slot (an =own= parameter or field, an owning container, an owning binding). Copy it explicitly with =.dup()= (strings) or =.ref()= (GObjects, tallow 0.4). Structs, sums, arrays and maps have no =.dup()=: move an owned one in (an =own= parameter, or a local not used afterwards) or build a new value from copies of its fields or elements; the hint says which.
 
 ** E0602 returning a borrow of a local or temporary
 The function returns a borrow but the value is freed on return. Declare the result =own=. Since 0.17 the borrow checker follows the borrow to its owner, so this also covers a borrow of an owning local, an =own= parameter or something inside one returned through another local (=let n = p.name; return n;= with =p: own Pair=).

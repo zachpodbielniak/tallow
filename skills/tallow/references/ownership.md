@@ -21,7 +21,7 @@ Every pointer slot owns or borrows.
 
 | Situation | Result |
 |-----------|--------|
-| borrowed value into an owning slot | E0601 → `.dup()` it, or make the source own |
+| borrowed value into an owning slot | E0601 → `.dup()` a `str` (`.ref()` a GObject); structs, sums, arrays, maps have no `.dup()`: move an owned one in or rebuild from copies |
 | return a temporary / an own local from a borrow-returning fn | E0602 → declare `-> own T` |
 | a borrowing var/field given a temporary | E0603 → make the slot `own` |
 | `let x = match call()? { some v => v, .. }` (a binding of a temporary scrutinee) | E0603 → `let r = call()?;` then `match r` |
