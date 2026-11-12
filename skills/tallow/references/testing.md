@@ -19,6 +19,7 @@ Corpus layout:
 | `explain/` | `N.tlw N.args N.out` | `tallow explain` output equals golden |
 | `fmt/` | `N.tlw N.out` | `tallow fmt` output equals golden |
 | `verify/` | `N.tlw N.out [N.args N.exit]` | `tallow verify` report equals golden; skipped without z3/cvc5 (0.15) |
+| `manifest/` | `N.yaml` + `N.out` or `N.err` | `tallow manifest N.yaml` prints the resolved tallow.yaml, or fails with exactly `N.err` (0.20) |
 First-line comment `@needs gtk` needs `TLW_TEST_GTK=1`; `@needs gmp` needs a runtime with tallow.num (`TLW_HAVE_GMP=1`, set by make) (`@needs tallow` on old cases is a no-op).
 
 Property tests (0.15): `prop "title" (n: i64, xs: [i64], s: str, b: bool) { assert(..); }` — run by `tallow test` 100× (`TLW_PROP_RUNS`) with growing random values, failures shrunk (toward 0 / shorter / 'a') and reported with `TLW_PROP_SEED=N` to replay. Params: ints (in range), bool, f64/f32, str, `[i64]`, `[str]` (else E0209). Runtime: `tlw_prop_run` + per-prop `TlwPropSpec[]` and thunk.

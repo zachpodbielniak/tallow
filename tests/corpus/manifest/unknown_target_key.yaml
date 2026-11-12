@@ -1,0 +1,5 @@
+name: a
+targets:
+  a:
+    kind: program
+    entrypoint: src/a.tlw

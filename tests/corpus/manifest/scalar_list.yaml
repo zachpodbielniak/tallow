@@ -1,0 +1,5 @@
+# a single string where a list goes is a list of one; null is an empty list
+name: one
+sources: code
+uses:
+tests: null

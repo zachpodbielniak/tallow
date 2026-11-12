@@ -1,0 +1,4 @@
+flow_map.yaml:2:10: error[E0902]: flow mappings are not supported (write a block mapping)
+     2 | targets: {a: {kind: program}}
+       |          ^
+tallow: 1 error in flow_map.yaml

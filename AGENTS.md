@@ -26,12 +26,12 @@ make install-skills            # install /tallow (SKILLS_LINK=1 to symlink)
 
 ## Key Files
 
-- `src/compiler/tallowc/` — the compiler in Tallow: `util`, `diag` (the code table), `lexer`, `ast`, `parser`, `types`, `check`, `emit`, `xml`, `gir`, `fmt`, `json`, `lsp`, `dap` (debug adapter over gdb/MI, 0.19), `main`
+- `src/compiler/tallowc/` — the compiler in Tallow: `util`, `diag` (the code table), `lexer`, `ast`, `parser`, `types`, `check`, `emit`, `xml`, `gir`, `fmt`, `json`, `lsp`, `dap` (debug adapter over gdb/MI, 0.19), `yaml` and `manifest` (tallow.yaml), `main`
 - `src/compiler/libtallow/lib.tlw` + `src/libtallow/` — libtallow-1.0, the compiler as a GObject library (`TallowCompiler`, `TallowModule`; GIR `Tallow-1.0`); loads programs via libgccjit or gcc
 - `bootstrap/tallowc.c` — generated C of the compiler; stage 1 is built from it with gcc. Never hand-edit; `make regen-bootstrap`
 - `src/runtime/` — libtallow-rt (`tallow-rt.h` umbrella); `src/gdb/tallow_gdb.py` — the gdb pretty-printers (embedded in the runtime's `.debug_gdb_scripts`; the one Python file)
 - `std/tallow/` — prelude and standard modules
-- `tests/` — GTest units (`runtime/`, `libtallow/`, `test-check.c`, `test-cli.c`, `test-corpus.c`, `test-debug.c`, `test-robustness.c`), `tests/corpus/{lowering,run,errors,leaks,gir,explain,fmt}`, `tests/support/*.sh`
+- `tests/` — GTest units (`runtime/`, `libtallow/`, `test-check.c`, `test-cli.c`, `test-corpus.c`, `test-debug.c`, `test-robustness.c`), `tests/corpus/{lowering,run,errors,leaks,gir,explain,fmt,verify,manifest}`, `tests/support/*.sh`
 - `examples/` — complete programs across GObject libraries; `make examples` (and `make tests`) builds all and runs the headless ones against `expected.out` (`TLW_UPDATE_GOLDEN=1` rewrites them)
 - `docs/reference/lowering.org` — **the contract**: every construct and the C it becomes
 - `config.mk` / `rules.mk` / `Makefile` — build

@@ -1,0 +1,4 @@
+block_scalar.yaml:2:14: error[E0902]: block scalars (`|` and `>`) are not supported (write one quoted line)
+     2 | description: >
+       |              ^
+tallow: 1 error in block_scalar.yaml

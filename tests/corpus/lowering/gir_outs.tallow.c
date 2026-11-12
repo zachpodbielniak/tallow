@@ -117,6 +117,27 @@ tlw_tuple22_zero(
 	return t;
 }
 
+static inline TlwTuple22
+tlw_tuple22_steal(
+	TlwTuple22 *t
+){
+	TlwTuple22 r;
+
+	r = *t;
+	*t = tlw_tuple22_zero();
+	return r;
+}
+
+/* ---- prototypes ---- */
+
+gboolean
+tlw_user_main(
+	gint *out_result,
+	GError **error
+);
+
+/* ---- tuple helpers that free ---- */
+
 static inline void
 tlw_tuple22_clear(
 	TlwTuple22 *t
@@ -138,25 +159,6 @@ tlw_tuple22_free(
 	tlw_tuple22_clear(t);
 	g_free(t);
 }
-
-static inline TlwTuple22
-tlw_tuple22_steal(
-	TlwTuple22 *t
-){
-	TlwTuple22 r;
-
-	r = *t;
-	*t = tlw_tuple22_zero();
-	return r;
-}
-
-/* ---- prototypes ---- */
-
-gboolean
-tlw_user_main(
-	gint *out_result,
-	GError **error
-);
 
 /* ---- functions ---- */
 

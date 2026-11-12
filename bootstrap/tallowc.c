@@ -88,6 +88,21 @@ typedef struct _TcVfyVOb TcVfyVOb;
 typedef struct _TcVfyVState TcVfyVState;
 typedef struct _TcVfyVCtx TcVfyVCtx;
 typedef struct _TcVfyVReport TcVfyVReport;
+typedef enum
+{
+	TC_YAML_YAML_Y_NULL,
+	TC_YAML_YAML_Y_STR,
+	TC_YAML_YAML_Y_SEQ,
+	TC_YAML_YAML_Y_MAP,
+	TC_YAML_YAML_Y_ERR
+} TcYamlYamlTag;
+
+typedef struct _TcYamlYaml TcYamlYaml;
+typedef struct _TcYamlYLine TcYamlYLine;
+typedef struct _TcYamlKeySplit TcYamlKeySplit;
+typedef struct _TcManTarget TcManTarget;
+typedef struct _TcManManErr TcManManErr;
+typedef struct _TcManManifest TcManManifest;
 /* TokKind (lexer.tlw:16) */
 typedef enum
 {
@@ -453,7 +468,7 @@ tlw_cleanup_TlwProc(
 
 /* ---- types ---- */
 
-/* Opts (main.tlw:56) */
+/* Opts (main.tlw:60) */
 struct _TcMainOpts
 {
 	gchar *command;
@@ -479,6 +494,9 @@ struct _TcMainOpts
 	gboolean no_cex;
 	gboolean caps;
 	gboolean debug;
+	gchar *cflags;
+	gchar *target;
+	gboolean lib;
 };
 
 /* Source (diag.tlw:17) */
@@ -664,6 +682,8 @@ struct _TcFmtFmtState
 	TcFmtFmtMode mode;
 	GArray *levels;
 	gint64 pending;
+	GArray *interp;
+	GArray *interp_heredoc;
 };
 
 /* Server (lsp.tlw:71) */
@@ -756,6 +776,105 @@ struct _TcVfyVReport
 	gint64 unknown;
 	gint64 skipped;
 	gint64 functions;
+};
+
+/* Yaml (yaml.tlw:25) */
+struct _TcYamlYaml
+{
+	TcYamlYamlTag tag;
+	union
+	{
+		struct
+		{
+			gint64 line;
+			gint64 col;
+		} y_null;
+		struct
+		{
+			gchar *s;
+			gboolean quoted;
+			gint64 line;
+			gint64 col;
+		} y_str;
+		struct
+		{
+			GPtrArray *items;
+			gint64 line;
+			gint64 col;
+		} y_seq;
+		struct
+		{
+			GPtrArray *keys;
+			GArray *klines;
+			GArray *kcols;
+			GPtrArray *vals;
+			gint64 line;
+			gint64 col;
+		} y_map;
+		struct
+		{
+			gchar *code;
+			gchar *msg;
+			gint64 line;
+			gint64 col;
+		} y_err;
+	} u;
+};
+
+/* YLine (yaml.tlw:38) */
+struct _TcYamlYLine
+{
+	gint64 indent;
+	gchar *text;
+	gint64 line;
+	gchar *code;
+	gchar *err;
+};
+
+/* KeySplit (yaml.tlw:428) */
+struct _TcYamlKeySplit
+{
+	gboolean is_key;
+	gchar *key;
+	gchar *rest;
+	gint64 rest_off;
+	TcYamlYaml *err;
+};
+
+/* Target (manifest.tlw:18) */
+struct _TcManTarget
+{
+	gchar *name;
+	gchar *kind;
+	gchar *entry;
+	gboolean header;
+	gchar *gir;
+};
+
+/* ManErr (manifest.tlw:31) */
+struct _TcManManErr
+{
+	gchar *code;
+	gchar *msg;
+	gint64 line;
+	gint64 col;
+};
+
+/* Manifest (manifest.tlw:38) */
+struct _TcManManifest
+{
+	gchar *name;
+	gchar *version;
+	gchar *license;
+	gchar *description;
+	GPtrArray *sources;
+	GPtrArray *include;
+	GPtrArray *uses;
+	gchar *cflags;
+	gchar *libs;
+	GPtrArray *tests;
+	GPtrArray *targets;
+	GPtrArray *errs;
 };
 
 /* Token (lexer.tlw:28) */
@@ -1666,6 +1785,211 @@ struct _TcXmlXReader
 	gchar *err;
 };
 
+/* tuple (Yaml, i64) */
+typedef struct
+{
+	TcYamlYaml *f0;
+	gint64 f1;
+} TlwTuple0;
+
+static inline TlwTuple0
+tlw_tuple0_make(
+	TcYamlYaml *a0,
+	gint64 a1
+){
+	TlwTuple0 t;
+
+	t.f0 = a0;
+	t.f1 = a1;
+	return t;
+}
+
+static inline TlwTuple0
+tlw_tuple0_zero(
+	void
+){
+	TlwTuple0 t;
+
+	t.f0 = NULL;
+	t.f1 = 0;
+	return t;
+}
+
+static inline TlwTuple0
+tlw_tuple0_steal(
+	TlwTuple0 *t
+){
+	TlwTuple0 r;
+
+	r = *t;
+	*t = tlw_tuple0_zero();
+	return r;
+}
+
+/* tuple (str, [ManErr]) */
+typedef struct
+{
+	gchar *f0;
+	GPtrArray *f1;
+} TlwTuple1;
+
+static inline TlwTuple1
+tlw_tuple1_make(
+	gchar *a0,
+	GPtrArray *a1
+){
+	TlwTuple1 t;
+
+	t.f0 = a0;
+	t.f1 = a1;
+	return t;
+}
+
+static inline TlwTuple1
+tlw_tuple1_zero(
+	void
+){
+	TlwTuple1 t;
+
+	t.f0 = NULL;
+	t.f1 = NULL;
+	return t;
+}
+
+static inline TlwTuple1
+tlw_tuple1_steal(
+	TlwTuple1 *t
+){
+	TlwTuple1 r;
+
+	r = *t;
+	*t = tlw_tuple1_zero();
+	return r;
+}
+
+/* tuple ([str], [ManErr]) */
+typedef struct
+{
+	GPtrArray *f0;
+	GPtrArray *f1;
+} TlwTuple2;
+
+static inline TlwTuple2
+tlw_tuple2_make(
+	GPtrArray *a0,
+	GPtrArray *a1
+){
+	TlwTuple2 t;
+
+	t.f0 = a0;
+	t.f1 = a1;
+	return t;
+}
+
+static inline TlwTuple2
+tlw_tuple2_zero(
+	void
+){
+	TlwTuple2 t;
+
+	t.f0 = NULL;
+	t.f1 = NULL;
+	return t;
+}
+
+static inline TlwTuple2
+tlw_tuple2_steal(
+	TlwTuple2 *t
+){
+	TlwTuple2 r;
+
+	r = *t;
+	*t = tlw_tuple2_zero();
+	return r;
+}
+
+/* tuple (bool, [ManErr]) */
+typedef struct
+{
+	gboolean f0;
+	GPtrArray *f1;
+} TlwTuple3;
+
+static inline TlwTuple3
+tlw_tuple3_make(
+	gboolean a0,
+	GPtrArray *a1
+){
+	TlwTuple3 t;
+
+	t.f0 = a0;
+	t.f1 = a1;
+	return t;
+}
+
+static inline TlwTuple3
+tlw_tuple3_zero(
+	void
+){
+	TlwTuple3 t;
+
+	t.f0 = 0;
+	t.f1 = NULL;
+	return t;
+}
+
+static inline TlwTuple3
+tlw_tuple3_steal(
+	TlwTuple3 *t
+){
+	TlwTuple3 r;
+
+	r = *t;
+	*t = tlw_tuple3_zero();
+	return r;
+}
+
+/* tuple (Target, [ManErr]) */
+typedef struct
+{
+	TcManTarget *f0;
+	GPtrArray *f1;
+} TlwTuple4;
+
+static inline TlwTuple4
+tlw_tuple4_make(
+	TcManTarget *a0,
+	GPtrArray *a1
+){
+	TlwTuple4 t;
+
+	t.f0 = a0;
+	t.f1 = a1;
+	return t;
+}
+
+static inline TlwTuple4
+tlw_tuple4_zero(
+	void
+){
+	TlwTuple4 t;
+
+	t.f0 = NULL;
+	t.f1 = NULL;
+	return t;
+}
+
+static inline TlwTuple4
+tlw_tuple4_steal(
+	TlwTuple4 *t
+){
+	TlwTuple4 r;
+
+	r = *t;
+	*t = tlw_tuple4_zero();
+	return r;
+}
+
 /* ---- prototypes ---- */
 
 TcMainOpts *
@@ -1692,7 +2016,10 @@ tc_main_opts_new(
 	gint64 timeout,
 	gboolean no_cex,
 	gboolean caps,
-	gboolean debug
+	gboolean debug,
+	gchar *cflags,
+	gchar *target,
+	gboolean lib
 );
 void
 tc_main_opts_free(
@@ -1921,7 +2248,9 @@ TcFmtFmtState *
 tc_fmt_fmt_state_new(
 	TcFmtFmtMode mode,
 	GArray *levels,
-	gint64 pending
+	gint64 pending,
+	GArray *interp,
+	GArray *interp_heredoc
 );
 void
 tc_fmt_fmt_state_free(
@@ -2048,6 +2377,122 @@ tc_vfy_v_report_free(
 	TcVfyVReport *self
 );
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(TcVfyVReport, tc_vfy_v_report_free)
+
+TcYamlYaml *
+tc_yaml_yaml_new_y_null(
+	gint64 line,
+	gint64 col
+);
+TcYamlYaml *
+tc_yaml_yaml_new_y_str(
+	gchar *s,
+	gboolean quoted,
+	gint64 line,
+	gint64 col
+);
+TcYamlYaml *
+tc_yaml_yaml_new_y_seq(
+	GPtrArray *items,
+	gint64 line,
+	gint64 col
+);
+TcYamlYaml *
+tc_yaml_yaml_new_y_map(
+	GPtrArray *keys,
+	GArray *klines,
+	GArray *kcols,
+	GPtrArray *vals,
+	gint64 line,
+	gint64 col
+);
+TcYamlYaml *
+tc_yaml_yaml_new_y_err(
+	gchar *code,
+	gchar *msg,
+	gint64 line,
+	gint64 col
+);
+void
+tc_yaml_yaml_free(
+	TcYamlYaml *self
+);
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(TcYamlYaml, tc_yaml_yaml_free)
+
+TcYamlYLine *
+tc_yaml_y_line_new(
+	gint64 indent,
+	gchar *text,
+	gint64 line,
+	gchar *code,
+	gchar *err
+);
+void
+tc_yaml_y_line_free(
+	TcYamlYLine *self
+);
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(TcYamlYLine, tc_yaml_y_line_free)
+
+TcYamlKeySplit *
+tc_yaml_key_split_new(
+	gboolean is_key,
+	gchar *key,
+	gchar *rest,
+	gint64 rest_off,
+	TcYamlYaml *err
+);
+void
+tc_yaml_key_split_free(
+	TcYamlKeySplit *self
+);
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(TcYamlKeySplit, tc_yaml_key_split_free)
+
+TcManTarget *
+tc_man_target_new(
+	gchar *name,
+	gchar *kind,
+	gchar *entry,
+	gboolean header,
+	gchar *gir
+);
+void
+tc_man_target_free(
+	TcManTarget *self
+);
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(TcManTarget, tc_man_target_free)
+
+TcManManErr *
+tc_man_man_err_new(
+	gchar *code,
+	gchar *msg,
+	gint64 line,
+	gint64 col
+);
+void
+tc_man_man_err_free(
+	TcManManErr *self
+);
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(TcManManErr, tc_man_man_err_free)
+
+TcManManifest *
+tc_man_manifest_new(
+	gchar *name,
+	gchar *version,
+	gchar *license,
+	gchar *description,
+	GPtrArray *sources,
+	GPtrArray *include,
+	GPtrArray *uses,
+	gchar *cflags,
+	gchar *libs,
+	GPtrArray *tests,
+	GPtrArray *targets,
+	GPtrArray *errs
+);
+void
+tc_man_manifest_free(
+	TcManManifest *self
+);
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(TcManManifest, tc_man_manifest_free)
 
 TcLexToken *
 tc_lex_token_new(
@@ -3255,6 +3700,86 @@ tc_main_has_main(
 );
 gint
 tc_main_cmd_build(
+	TcMainOpts *o
+);
+gchar *
+tc_main_current_dir(
+	void
+);
+gboolean
+tc_main_have_program(
+	const gchar *name
+);
+gchar *
+tc_main_find_manifest(
+	const gchar *dir
+);
+gchar *
+tc_main_under(
+	const gchar *root,
+	const gchar *p
+);
+gchar *
+tc_main_shown(
+	const gchar *root,
+	const gchar *p
+);
+gint64
+tc_main_offset_of(
+	const gchar *text,
+	gint64 line,
+	gint64 col
+);
+TcManManifest *
+tc_main_load_manifest(
+	const gchar *path
+);
+gboolean
+tc_main_is_project_call(
+	TcMainOpts *o
+);
+gboolean
+tc_main_project_opts(
+	TcMainOpts *o,
+	TcManManifest *m,
+	const gchar *root
+);
+GArray *
+tc_main_chosen_targets(
+	TcMainOpts *o,
+	TcManManifest *m
+);
+gint
+tc_main_project_library(
+	TcMainOpts *o,
+	TcManTarget *t,
+	const gchar *root,
+	const gchar *build
+);
+gint
+tc_main_project_build(
+	TcMainOpts *o,
+	TcManManifest *m,
+	const gchar *root
+);
+gint
+tc_main_project_run(
+	TcMainOpts *o,
+	TcManManifest *m,
+	const gchar *root
+);
+gint
+tc_main_project_packages(
+	TcMainOpts *o,
+	TcManManifest *m,
+	const gchar *root
+);
+gint
+tc_main_project_new(
+	TcMainOpts *o
+);
+gint
+tc_main_cmd_project(
 	TcMainOpts *o
 );
 gint
@@ -5605,7 +6130,8 @@ tc_emit_emit_types(
 void
 tc_emit_emit_tuple_types(
 	TcEmitEm *em,
-	GString *types
+	GString *types,
+	GString *clears_out
 );
 gchar *
 tc_emit_reindent(
@@ -6463,6 +6989,276 @@ tc_vfy_verify_program(
 	gboolean overflow,
 	gint64 timeout,
 	gboolean cex_on
+);
+TcYamlYLine *
+tc_yaml_yl(
+	gint64 indent,
+	const gchar *text,
+	gint64 line
+);
+TcYamlYLine *
+tc_yaml_yl_err(
+	gint64 indent,
+	gint64 line,
+	const gchar *code,
+	const gchar *msg
+);
+TcYamlYaml *
+tc_yaml_yerr(
+	const gchar *code,
+	const gchar *msg,
+	gint64 line,
+	gint64 col
+);
+gint64
+tc_yaml_yaml_line(
+	TcYamlYaml *v
+);
+gint64
+tc_yaml_yaml_col(
+	TcYamlYaml *v
+);
+const gchar *
+tc_yaml_yaml_kind(
+	TcYamlYaml *v
+);
+gchar *
+tc_yaml_strip_comment(
+	const gchar *t
+);
+gint64
+tc_yaml_indent_of(
+	const gchar *t
+);
+gboolean
+tc_yaml_is_dash(
+	const gchar *t
+);
+GPtrArray *
+tc_yaml_yaml_lines(
+	const gchar *text
+);
+GArray *
+tc_yaml_utf8_bytes(
+	gint64 cp
+);
+gint64
+tc_yaml_hex_at(
+	const gchar *t,
+	gint64 at,
+	gint64 n
+);
+TlwTuple0
+tc_yaml_quoted_at(
+	const gchar *t,
+	gint64 at,
+	gint64 line,
+	gint64 col
+);
+TcYamlYaml *
+tc_yaml_plain(
+	const gchar *s,
+	gint64 line,
+	gint64 col
+);
+TcYamlYaml *
+tc_yaml_flow_seq(
+	const gchar *t,
+	gint64 line,
+	gint64 col
+);
+TcYamlYaml *
+tc_yaml_yaml_inline(
+	const gchar *t,
+	gint64 line,
+	gint64 col
+);
+TcYamlKeySplit *
+tc_yaml_not_key(
+	void
+);
+TcYamlKeySplit *
+tc_yaml_split_key(
+	const gchar *t,
+	gint64 line,
+	gint64 col
+);
+gboolean
+tc_yaml_deeper(
+	GPtrArray *ls,
+	gint64 i,
+	gint64 ind
+);
+TlwTuple0
+tc_yaml_yp_seq(
+	GPtrArray *ls,
+	gint64 start,
+	gint64 ind,
+	gboolean in_map
+);
+TlwTuple0
+tc_yaml_yp_map(
+	GPtrArray *ls,
+	gint64 start,
+	gint64 ind
+);
+const gchar *
+tc_yaml_errcode(
+	TcYamlYaml *v
+);
+const gchar *
+tc_yaml_errmsg(
+	TcYamlYaml *v
+);
+TlwTuple0
+tc_yaml_yp_block(
+	GPtrArray *ls,
+	gint64 i,
+	gint64 ind
+);
+TcYamlYaml *
+tc_yaml_yaml_parse(
+	const gchar *text
+);
+TcYamlYaml *
+tc_yaml_yaml_get(
+	TcYamlYaml *m,
+	const gchar *key
+);
+const gchar *
+tc_yaml_yaml_str(
+	TcYamlYaml *v
+);
+GPtrArray *
+tc_man_top_keys(
+	void
+);
+GPtrArray *
+tc_man_target_keys(
+	void
+);
+gchar *
+tc_man_join(
+	GPtrArray *xs,
+	const gchar *sep
+);
+gboolean
+tc_man_has(
+	GPtrArray *xs,
+	const gchar *s
+);
+TcManManErr *
+tc_man_merr(
+	const gchar *code,
+	const gchar *msg,
+	gint64 line,
+	gint64 col
+);
+TcManManErr *
+tc_man_verr(
+	TcYamlYaml *v,
+	const gchar *msg
+);
+gboolean
+tc_man_valid_name(
+	const gchar *s
+);
+gboolean
+tc_man_valid_gir(
+	const gchar *s
+);
+TlwTuple1
+tc_man_want_str(
+	TcYamlYaml *v,
+	const gchar *what
+);
+TlwTuple2
+tc_man_want_list(
+	TcYamlYaml *v,
+	const gchar *what
+);
+TlwTuple3
+tc_man_want_bool(
+	TcYamlYaml *v,
+	const gchar *what
+);
+gchar *
+tc_man_default_entry(
+	const gchar *kind,
+	const gchar *name
+);
+TlwTuple4
+tc_man_read_target(
+	const gchar *name,
+	gint64 nline,
+	gint64 ncol,
+	TcYamlYaml *v
+);
+TcManManifest *
+tc_man_empty_manifest(
+	void
+);
+TcManManifest *
+tc_man_manifest_from_yaml(
+	TcYamlYaml *doc
+);
+gchar *
+tc_man_yq(
+	const gchar *s
+);
+gchar *
+tc_man_ylist(
+	GPtrArray *xs
+);
+gchar *
+tc_man_manifest_text(
+	TcManManifest *m
+);
+gchar *
+tc_man_fedora_package(
+	const gchar *pc
+);
+gchar *
+tc_man_module_name(
+	const gchar *name
+);
+gchar *
+tc_man_gir_namespace(
+	const gchar *name
+);
+gchar *
+tc_man_new_manifest(
+	const gchar *name,
+	gboolean lib
+);
+gchar *
+tc_man_new_module(
+	const gchar *name
+);
+gchar *
+tc_man_new_main(
+	const gchar *name
+);
+gchar *
+tc_man_new_test(
+	const gchar *name
+);
+gchar *
+tc_man_new_gitignore(
+	void
+);
+gchar *
+tc_man_new_config_mk(
+	const gchar *name,
+	gboolean lib
+);
+gchar *
+tc_man_new_rules_mk(
+	const gchar *name
+);
+gchar *
+tc_man_new_makefile(
+	const gchar *name
 );
 GHashTable *
 tc_lex_keywords(
@@ -8182,6 +8978,110 @@ tc_xml_xattr(
 	const gchar *name
 );
 
+/* ---- tuple helpers that free ---- */
+
+static inline void
+tlw_tuple0_clear(
+	TlwTuple0 *t
+){
+	if (t->f0 != NULL) {
+		tc_yaml_yaml_free(t->f0);
+		t->f0 = NULL;
+	}
+}
+
+static inline void
+tlw_tuple0_free(
+	TlwTuple0 *t
+){
+	tlw_tuple0_clear(t);
+	g_free(t);
+}
+
+static inline void
+tlw_tuple1_clear(
+	TlwTuple1 *t
+){
+	if (t->f0 != NULL) {
+		g_free(t->f0);
+		t->f0 = NULL;
+	}
+	if (t->f1 != NULL) {
+		g_ptr_array_unref(t->f1);
+		t->f1 = NULL;
+	}
+}
+
+static inline void
+tlw_tuple1_free(
+	TlwTuple1 *t
+){
+	tlw_tuple1_clear(t);
+	g_free(t);
+}
+
+static inline void
+tlw_tuple2_clear(
+	TlwTuple2 *t
+){
+	if (t->f0 != NULL) {
+		g_ptr_array_unref(t->f0);
+		t->f0 = NULL;
+	}
+	if (t->f1 != NULL) {
+		g_ptr_array_unref(t->f1);
+		t->f1 = NULL;
+	}
+}
+
+static inline void
+tlw_tuple2_free(
+	TlwTuple2 *t
+){
+	tlw_tuple2_clear(t);
+	g_free(t);
+}
+
+static inline void
+tlw_tuple3_clear(
+	TlwTuple3 *t
+){
+	if (t->f1 != NULL) {
+		g_ptr_array_unref(t->f1);
+		t->f1 = NULL;
+	}
+}
+
+static inline void
+tlw_tuple3_free(
+	TlwTuple3 *t
+){
+	tlw_tuple3_clear(t);
+	g_free(t);
+}
+
+static inline void
+tlw_tuple4_clear(
+	TlwTuple4 *t
+){
+	if (t->f0 != NULL) {
+		tc_man_target_free(t->f0);
+		t->f0 = NULL;
+	}
+	if (t->f1 != NULL) {
+		g_ptr_array_unref(t->f1);
+		t->f1 = NULL;
+	}
+}
+
+static inline void
+tlw_tuple4_free(
+	TlwTuple4 *t
+){
+	tlw_tuple4_clear(t);
+	g_free(t);
+}
+
 /* ---- constants ---- */
 
 const gint64 tc_ty_TY_ERROR = 0;
@@ -8200,6 +9100,7 @@ const gint64 tc_chk_CE_I64_MIN = G_MININT64;
 const gint64 tc_dap_VAR_BASE = 1000000;
 const gint64 tc_dap_FRAME_SHIFT = 1000;
 const gchar *const tc_vfy_SMT_PRELUDE = "(set-option :produce-models true)\n(set-logic ALL)\n(define-fun tdiv ((a Int) (b Int)) Int (ite (>= a 0) (ite (> b 0) (div a b) (- (div a (- b)))) (ite (> b 0) (- (div (- a) b)) (div (- a) (- b)))))\n(define-fun tmod ((a Int) (b Int)) Int (- a (* b (tdiv a b))))\n";
+const gchar *const tc_man_DEFAULT_LICENSE = "AGPL-3.0-or-later";
 const gint64 tc_bc_OP_NOP = 0;
 const gint64 tc_bc_OP_USE = 1;
 const gint64 tc_bc_OP_DEF = 2;
@@ -8218,7 +9119,7 @@ const gint64 tc_caps_CAP_KINDS = 8;
 
 /* ---- inline blocks ---- */
 
-/* inline c block from main.tlw:30 */
+/* inline c block from main.tlw:34 */
 static inline gchar *
 tlw_inline_c0(
 	const gchar *name
@@ -8244,7 +9145,7 @@ tlw_inline_c0(
 	}
 }
 
-/* inline c block from main.tlw:362 */
+/* inline c block from main.tlw:371 */
 static inline gchar *
 tlw_inline_c1(
 	const gchar *text
@@ -8256,7 +9157,7 @@ tlw_inline_c1(
 	}
 }
 
-/* inline c block from main.tlw:367 */
+/* inline c block from main.tlw:376 */
 static inline gchar *
 tlw_inline_c2(
 	void
@@ -8267,7 +9168,7 @@ tlw_inline_c2(
 	}
 }
 
-/* inline c block from main.tlw:387 */
+/* inline c block from main.tlw:396 */
 static inline gchar *
 tlw_inline_c3(
 	void
@@ -8289,7 +9190,7 @@ tlw_inline_c3(
 	}
 }
 
-/* inline c block from main.tlw:496 */
+/* inline c block from main.tlw:505 */
 static inline void
 tlw_inline_c4(
 	void
@@ -8300,7 +9201,7 @@ tlw_inline_c4(
 	}
 }
 
-/* inline c block from main.tlw:501 */
+/* inline c block from main.tlw:510 */
 static inline gchar *
 tlw_inline_c5(
 	const gchar *dir
@@ -8351,9 +9252,34 @@ tlw_inline_c5(
 	}
 }
 
-/* inline c block from check.tlw:1770 */
+/* inline c block from main.tlw:715 */
 static inline gchar *
 tlw_inline_c6(
+	void
+){
+	{
+
+		return g_get_current_dir();
+	}
+}
+
+/* inline c block from main.tlw:720 */
+static inline gboolean
+tlw_inline_c7(
+	const gchar *name
+){
+	(void)name;
+	{
+
+		g_autofree gchar *p = g_find_program_in_path(name);
+
+		return p != NULL;
+	}
+}
+
+/* inline c block from check.tlw:1770 */
+static inline gchar *
+tlw_inline_c8(
 	void
 ){
 	{
@@ -8364,7 +9290,7 @@ tlw_inline_c6(
 
 /* inline c block from lsp.tlw:29 */
 static inline gchar *
-tlw_inline_c7(
+tlw_inline_c9(
 	void
 ){
 	{
@@ -8391,7 +9317,7 @@ tlw_inline_c7(
 
 /* inline c block from lsp.tlw:50 */
 static inline void
-tlw_inline_c8(
+tlw_inline_c10(
 	const gchar *body
 ){
 	(void)body;
@@ -8404,7 +9330,7 @@ tlw_inline_c8(
 
 /* inline c block from lsp.tlw:56 */
 static inline gchar *
-tlw_inline_c9(
+tlw_inline_c11(
 	const gchar *uri
 ){
 	(void)uri;
@@ -8418,7 +9344,7 @@ tlw_inline_c9(
 
 /* inline c block from lsp.tlw:62 */
 static inline gchar *
-tlw_inline_c10(
+tlw_inline_c12(
 	const gchar *path
 ){
 	(void)path;
@@ -8434,7 +9360,7 @@ tlw_inline_c10(
 
 /* inline c block from dap.tlw:49 */
 static inline gchar *
-tlw_inline_c11(
+tlw_inline_c13(
 	void
 ){
 	{
@@ -8447,7 +9373,7 @@ tlw_inline_c11(
 
 /* inline c block from dap.tlw:56 */
 static inline gchar *
-tlw_inline_c12(
+tlw_inline_c14(
 	void
 ){
 	{
@@ -8478,7 +9404,7 @@ tlw_inline_c12(
 
 /* inline c block from dap.tlw:81 */
 static inline gchar *
-tlw_inline_c13(
+tlw_inline_c15(
 	void
 ){
 	{
@@ -8491,7 +9417,7 @@ tlw_inline_c13(
 
 /* inline c block from dap.tlw:88 */
 static inline void
-tlw_inline_c14(
+tlw_inline_c16(
 	const gchar *dir
 ){
 	(void)dir;
@@ -8518,7 +9444,7 @@ tlw_inline_c14(
 
 /* inline c block from dap.tlw:108 */
 static inline gchar *
-tlw_inline_c15(
+tlw_inline_c17(
 	GPtrArray *argv,
 	const gchar *cwd
 ){
@@ -8557,7 +9483,7 @@ tlw_inline_c15(
 
 /* inline c block from dap.tlw:138 */
 static inline gchar *
-tlw_inline_c16(
+tlw_inline_c18(
 	GPtrArray *argv,
 	const gchar *cwd
 ){
@@ -8586,7 +9512,7 @@ tlw_inline_c16(
 
 /* inline c block from dap.tlw:162 */
 static inline gchar *
-tlw_inline_c17(
+tlw_inline_c19(
 	void
 ){
 	{
@@ -8622,7 +9548,7 @@ tlw_inline_c17(
 
 /* inline c block from dap.tlw:192 */
 static inline gint64
-tlw_inline_c18(
+tlw_inline_c20(
 	gint64 a,
 	gint64 b,
 	gint64 c,
@@ -8662,7 +9588,7 @@ tlw_inline_c18(
 
 /* inline c block from dap.tlw:217 */
 static inline gboolean
-tlw_inline_c19(
+tlw_inline_c21(
 	gint64 fd,
 	GString *b
 ){
@@ -8686,7 +9612,7 @@ tlw_inline_c19(
 
 /* inline c block from dap.tlw:231 */
 static inline void
-tlw_inline_c20(
+tlw_inline_c22(
 	gint64 fd,
 	const gchar *s
 ){
@@ -8712,7 +9638,7 @@ tlw_inline_c20(
 
 /* inline c block from dap.tlw:248 */
 static inline gchar *
-tlw_inline_c21(
+tlw_inline_c23(
 	GString *b
 ){
 	(void)b;
@@ -8733,7 +9659,7 @@ tlw_inline_c21(
 
 /* inline c block from dap.tlw:262 */
 static inline gchar *
-tlw_inline_c22(
+tlw_inline_c24(
 	GString *b
 ){
 	(void)b;
@@ -8767,7 +9693,7 @@ tlw_inline_c22(
 
 /* inline c block from dap.tlw:289 */
 static inline gchar *
-tlw_inline_c23(
+tlw_inline_c25(
 	gint64 fd
 ){
 	(void)fd;
@@ -8787,7 +9713,7 @@ tlw_inline_c23(
 
 /* inline c block from dap.tlw:302 */
 static inline void
-tlw_inline_c24(
+tlw_inline_c26(
 	gint64 pid
 ){
 	(void)pid;
@@ -8810,7 +9736,7 @@ tlw_inline_c24(
 
 /* inline c block from dap.tlw:317 */
 static inline void
-tlw_inline_c25(
+tlw_inline_c27(
 	gint64 fd
 ){
 	(void)fd;
@@ -8823,7 +9749,7 @@ tlw_inline_c25(
 
 /* inline c block from dap.tlw:973 */
 static inline gchar *
-tlw_inline_c26(
+tlw_inline_c28(
 	void
 ){
 	{
@@ -8834,7 +9760,7 @@ tlw_inline_c26(
 
 /* inline c block from gir.tlw:80 */
 static inline gchar *
-tlw_inline_c27(
+tlw_inline_c29(
 	const gchar *dir,
 	const gchar *ns
 ){
@@ -8903,7 +9829,10 @@ tc_main_opts_new(
 	gint64 timeout,
 	gboolean no_cex,
 	gboolean caps,
-	gboolean debug
+	gboolean debug,
+	gchar *cflags,
+	gchar *target,
+	gboolean lib
 ){
 	TcMainOpts *self;
 
@@ -8931,6 +9860,9 @@ tc_main_opts_new(
 	self->no_cex = no_cex;
 	self->caps = caps;
 	self->debug = debug;
+	self->cflags = cflags;
+	self->target = target;
+	self->lib = lib;
 	return self;
 }
 
@@ -8955,6 +9887,8 @@ tc_main_opts_free(
 	g_clear_pointer(&self->gir, g_free);
 	g_clear_pointer(&self->prog_args, g_ptr_array_unref);
 	g_clear_pointer(&self->test_args, g_ptr_array_unref);
+	g_clear_pointer(&self->cflags, g_free);
+	g_clear_pointer(&self->target, g_free);
 	g_free(self);
 }
 
@@ -9600,7 +10534,9 @@ TcFmtFmtState *
 tc_fmt_fmt_state_new(
 	TcFmtFmtMode mode,
 	GArray *levels,
-	gint64 pending
+	gint64 pending,
+	GArray *interp,
+	GArray *interp_heredoc
 ){
 	TcFmtFmtState *self;
 
@@ -9608,6 +10544,8 @@ tc_fmt_fmt_state_new(
 	self->mode = mode;
 	self->levels = levels;
 	self->pending = pending;
+	self->interp = interp;
+	self->interp_heredoc = interp_heredoc;
 	return self;
 }
 
@@ -9624,6 +10562,8 @@ tc_fmt_fmt_state_free(
 	if (self == NULL)
 		return;
 	g_clear_pointer(&self->levels, g_array_unref);
+	g_clear_pointer(&self->interp, g_array_unref);
+	g_clear_pointer(&self->interp_heredoc, g_array_unref);
 	g_free(self);
 }
 
@@ -9986,6 +10926,405 @@ tc_vfy_v_report_free(
 	if (self == NULL)
 		return;
 	g_clear_pointer(&self->text, tlw_buf_free);
+	g_free(self);
+}
+
+/*
+ * tc_yaml_yaml_new_y_null:
+ *
+ * Generated constructor for `Yaml.YNull`.
+ *
+ * Returns: (transfer full): a new `Yaml`
+ */
+TcYamlYaml *
+tc_yaml_yaml_new_y_null(
+	gint64 line,
+	gint64 col
+){
+	TcYamlYaml *self;
+
+	self = g_new0(TcYamlYaml, 1);
+	self->tag = TC_YAML_YAML_Y_NULL;
+	self->u.y_null.line = line;
+	self->u.y_null.col = col;
+	return self;
+}
+
+/*
+ * tc_yaml_yaml_new_y_str:
+ *
+ * Generated constructor for `Yaml.YStr`.
+ *
+ * Returns: (transfer full): a new `Yaml`
+ */
+TcYamlYaml *
+tc_yaml_yaml_new_y_str(
+	gchar *s,
+	gboolean quoted,
+	gint64 line,
+	gint64 col
+){
+	TcYamlYaml *self;
+
+	self = g_new0(TcYamlYaml, 1);
+	self->tag = TC_YAML_YAML_Y_STR;
+	self->u.y_str.s = s;
+	self->u.y_str.quoted = quoted;
+	self->u.y_str.line = line;
+	self->u.y_str.col = col;
+	return self;
+}
+
+/*
+ * tc_yaml_yaml_new_y_seq:
+ *
+ * Generated constructor for `Yaml.YSeq`.
+ *
+ * Returns: (transfer full): a new `Yaml`
+ */
+TcYamlYaml *
+tc_yaml_yaml_new_y_seq(
+	GPtrArray *items,
+	gint64 line,
+	gint64 col
+){
+	TcYamlYaml *self;
+
+	self = g_new0(TcYamlYaml, 1);
+	self->tag = TC_YAML_YAML_Y_SEQ;
+	self->u.y_seq.items = items;
+	self->u.y_seq.line = line;
+	self->u.y_seq.col = col;
+	return self;
+}
+
+/*
+ * tc_yaml_yaml_new_y_map:
+ *
+ * Generated constructor for `Yaml.YMap`.
+ *
+ * Returns: (transfer full): a new `Yaml`
+ */
+TcYamlYaml *
+tc_yaml_yaml_new_y_map(
+	GPtrArray *keys,
+	GArray *klines,
+	GArray *kcols,
+	GPtrArray *vals,
+	gint64 line,
+	gint64 col
+){
+	TcYamlYaml *self;
+
+	self = g_new0(TcYamlYaml, 1);
+	self->tag = TC_YAML_YAML_Y_MAP;
+	self->u.y_map.keys = keys;
+	self->u.y_map.klines = klines;
+	self->u.y_map.kcols = kcols;
+	self->u.y_map.vals = vals;
+	self->u.y_map.line = line;
+	self->u.y_map.col = col;
+	return self;
+}
+
+/*
+ * tc_yaml_yaml_new_y_err:
+ *
+ * Generated constructor for `Yaml.YErr`.
+ *
+ * Returns: (transfer full): a new `Yaml`
+ */
+TcYamlYaml *
+tc_yaml_yaml_new_y_err(
+	gchar *code,
+	gchar *msg,
+	gint64 line,
+	gint64 col
+){
+	TcYamlYaml *self;
+
+	self = g_new0(TcYamlYaml, 1);
+	self->tag = TC_YAML_YAML_Y_ERR;
+	self->u.y_err.code = code;
+	self->u.y_err.msg = msg;
+	self->u.y_err.line = line;
+	self->u.y_err.col = col;
+	return self;
+}
+
+/*
+ * tc_yaml_yaml_free:
+ * @self: (transfer full) (nullable): a `Yaml`
+ *
+ * Generated destructor: frees the owned fields of the active variant.
+ */
+void
+tc_yaml_yaml_free(
+	TcYamlYaml *self
+){
+	if (self == NULL)
+		return;
+	switch (self->tag) {
+	case TC_YAML_YAML_Y_NULL:
+		break;
+	case TC_YAML_YAML_Y_STR:
+		g_clear_pointer(&self->u.y_str.s, g_free);
+		break;
+	case TC_YAML_YAML_Y_SEQ:
+		g_clear_pointer(&self->u.y_seq.items, g_ptr_array_unref);
+		break;
+	case TC_YAML_YAML_Y_MAP:
+		g_clear_pointer(&self->u.y_map.keys, g_ptr_array_unref);
+		g_clear_pointer(&self->u.y_map.klines, g_array_unref);
+		g_clear_pointer(&self->u.y_map.kcols, g_array_unref);
+		g_clear_pointer(&self->u.y_map.vals, g_ptr_array_unref);
+		break;
+	case TC_YAML_YAML_Y_ERR:
+		g_clear_pointer(&self->u.y_err.code, g_free);
+		g_clear_pointer(&self->u.y_err.msg, g_free);
+		break;
+	}
+	g_free(self);
+}
+
+/*
+ * tc_yaml_y_line_new:
+ *
+ * Generated constructor for `YLine`; owned fields are taken over.
+ *
+ * Returns: (transfer full): a new `YLine`
+ */
+TcYamlYLine *
+tc_yaml_y_line_new(
+	gint64 indent,
+	gchar *text,
+	gint64 line,
+	gchar *code,
+	gchar *err
+){
+	TcYamlYLine *self;
+
+	self = g_new0(TcYamlYLine, 1);
+	self->indent = indent;
+	self->text = text;
+	self->line = line;
+	self->code = code;
+	self->err = err;
+	return self;
+}
+
+/*
+ * tc_yaml_y_line_free:
+ * @self: (transfer full) (nullable): a `YLine`
+ *
+ * Generated destructor: frees the owned fields, then @self.
+ */
+void
+tc_yaml_y_line_free(
+	TcYamlYLine *self
+){
+	if (self == NULL)
+		return;
+	g_clear_pointer(&self->text, g_free);
+	g_clear_pointer(&self->code, g_free);
+	g_clear_pointer(&self->err, g_free);
+	g_free(self);
+}
+
+/*
+ * tc_yaml_key_split_new:
+ *
+ * Generated constructor for `KeySplit`; owned fields are taken over.
+ *
+ * Returns: (transfer full): a new `KeySplit`
+ */
+TcYamlKeySplit *
+tc_yaml_key_split_new(
+	gboolean is_key,
+	gchar *key,
+	gchar *rest,
+	gint64 rest_off,
+	TcYamlYaml *err
+){
+	TcYamlKeySplit *self;
+
+	self = g_new0(TcYamlKeySplit, 1);
+	self->is_key = is_key;
+	self->key = key;
+	self->rest = rest;
+	self->rest_off = rest_off;
+	self->err = err;
+	return self;
+}
+
+/*
+ * tc_yaml_key_split_free:
+ * @self: (transfer full) (nullable): a `KeySplit`
+ *
+ * Generated destructor: frees the owned fields, then @self.
+ */
+void
+tc_yaml_key_split_free(
+	TcYamlKeySplit *self
+){
+	if (self == NULL)
+		return;
+	g_clear_pointer(&self->key, g_free);
+	g_clear_pointer(&self->rest, g_free);
+	g_clear_pointer(&self->err, tc_yaml_yaml_free);
+	g_free(self);
+}
+
+/*
+ * tc_man_target_new:
+ *
+ * Generated constructor for `Target`; owned fields are taken over.
+ *
+ * Returns: (transfer full): a new `Target`
+ */
+TcManTarget *
+tc_man_target_new(
+	gchar *name,
+	gchar *kind,
+	gchar *entry,
+	gboolean header,
+	gchar *gir
+){
+	TcManTarget *self;
+
+	self = g_new0(TcManTarget, 1);
+	self->name = name;
+	self->kind = kind;
+	self->entry = entry;
+	self->header = header;
+	self->gir = gir;
+	return self;
+}
+
+/*
+ * tc_man_target_free:
+ * @self: (transfer full) (nullable): a `Target`
+ *
+ * Generated destructor: frees the owned fields, then @self.
+ */
+void
+tc_man_target_free(
+	TcManTarget *self
+){
+	if (self == NULL)
+		return;
+	g_clear_pointer(&self->name, g_free);
+	g_clear_pointer(&self->kind, g_free);
+	g_clear_pointer(&self->entry, g_free);
+	g_clear_pointer(&self->gir, g_free);
+	g_free(self);
+}
+
+/*
+ * tc_man_man_err_new:
+ *
+ * Generated constructor for `ManErr`; owned fields are taken over.
+ *
+ * Returns: (transfer full): a new `ManErr`
+ */
+TcManManErr *
+tc_man_man_err_new(
+	gchar *code,
+	gchar *msg,
+	gint64 line,
+	gint64 col
+){
+	TcManManErr *self;
+
+	self = g_new0(TcManManErr, 1);
+	self->code = code;
+	self->msg = msg;
+	self->line = line;
+	self->col = col;
+	return self;
+}
+
+/*
+ * tc_man_man_err_free:
+ * @self: (transfer full) (nullable): a `ManErr`
+ *
+ * Generated destructor: frees the owned fields, then @self.
+ */
+void
+tc_man_man_err_free(
+	TcManManErr *self
+){
+	if (self == NULL)
+		return;
+	g_clear_pointer(&self->code, g_free);
+	g_clear_pointer(&self->msg, g_free);
+	g_free(self);
+}
+
+/*
+ * tc_man_manifest_new:
+ *
+ * Generated constructor for `Manifest`; owned fields are taken over.
+ *
+ * Returns: (transfer full): a new `Manifest`
+ */
+TcManManifest *
+tc_man_manifest_new(
+	gchar *name,
+	gchar *version,
+	gchar *license,
+	gchar *description,
+	GPtrArray *sources,
+	GPtrArray *include,
+	GPtrArray *uses,
+	gchar *cflags,
+	gchar *libs,
+	GPtrArray *tests,
+	GPtrArray *targets,
+	GPtrArray *errs
+){
+	TcManManifest *self;
+
+	self = g_new0(TcManManifest, 1);
+	self->name = name;
+	self->version = version;
+	self->license = license;
+	self->description = description;
+	self->sources = sources;
+	self->include = include;
+	self->uses = uses;
+	self->cflags = cflags;
+	self->libs = libs;
+	self->tests = tests;
+	self->targets = targets;
+	self->errs = errs;
+	return self;
+}
+
+/*
+ * tc_man_manifest_free:
+ * @self: (transfer full) (nullable): a `Manifest`
+ *
+ * Generated destructor: frees the owned fields, then @self.
+ */
+void
+tc_man_manifest_free(
+	TcManManifest *self
+){
+	if (self == NULL)
+		return;
+	g_clear_pointer(&self->name, g_free);
+	g_clear_pointer(&self->version, g_free);
+	g_clear_pointer(&self->license, g_free);
+	g_clear_pointer(&self->description, g_free);
+	g_clear_pointer(&self->sources, g_ptr_array_unref);
+	g_clear_pointer(&self->include, g_ptr_array_unref);
+	g_clear_pointer(&self->uses, g_ptr_array_unref);
+	g_clear_pointer(&self->cflags, g_free);
+	g_clear_pointer(&self->libs, g_free);
+	g_clear_pointer(&self->tests, g_ptr_array_unref);
+	g_clear_pointer(&self->targets, g_ptr_array_unref);
+	g_clear_pointer(&self->errs, g_ptr_array_unref);
 	g_free(self);
 }
 
@@ -13973,7 +15312,7 @@ tc_xml_x_reader_free(
  * tc_main_cfg:
  * @name: (transfer none): a `str`
  *
- * Defined at main.tlw:30.
+ * Defined at main.tlw:34.
  *
  * Returns: (transfer full): a `str`
  */
@@ -13987,7 +15326,7 @@ tc_main_cfg(
 /*
  * tc_main_license_text:
  *
- * Defined at main.tlw:48.
+ * Defined at main.tlw:52.
  *
  * Returns: (transfer none): a `str`
  */
@@ -14001,7 +15340,7 @@ tc_main_license_text(
 /*
  * tc_main_usage:
  *
- * Defined at main.tlw:52.
+ * Defined at main.tlw:56.
  *
  * Returns: (transfer none): a `str`
  */
@@ -14009,14 +15348,14 @@ const gchar *
 tc_main_usage(
 	void
 ){
-	return "Usage:\n  tallow COMMAND [OPTION...] FILE.tlw\n\nCommands:\n  render     render FILE.tlw (and its imports) to C (tallowc is tallow render)\n  check      type-check only\n  build      render, then compile with gcc against libtallow-rt\n  explain    show each item (or the one at -l LINE) beside the C it becomes;\n             `explain E0613` explains a diagnostic code\n  run        build into a cache and run FILE with the remaining arguments\n  test       build and run the `test` blocks of PATHS (files or directories)\n  fmt        print FILES formatted (-w: rewrite them, --check: list unformatted)\n  verify     prove the contracts of FILE with an SMT solver (z3 or cvc5)\n  lsp        a language server on stdin/stdout (also installed as tallow-lsp)\n  dap        a debug adapter (DAP) over gdb on stdin/stdout (also installed as tallow-dap)\n  version    print the version\n\nOptions:\n  -o FILE          output file (render: C, default stdout; build: executable)\n  -H FILE          also write a C header for the program's types and functions\n  --gir FILE       also write a GIR description (FILE is Namespace-Version.gir)\n  -l LINE          explain: only the item containing LINE\n  --c-only         explain: print only the C\n  --rebuild        run, test: ignore the cache\n  --test           render, build: the test blocks and a GTest main\n  -p PATH, --tap   test: run one test path / TAP output\n  --no-overflow    verify: do not prove the absence of integer overflow\n  --timeout SECS   verify: solver time per obligation (default 10)\n  --no-counterexample  verify: do not print the solver's counterexamples\n  --caps           check: print the capabilities the program needs (YAML)\n  -I DIR           add DIR to the module search path (repeatable)\n  --std DIR        standard library directory\n  -g, --debug      render, build: a #line per statement; build at -O0 -g3 for gdb and tallow dap\n  --no-line        no #line directives\n  --no-prelude     do not load tallow.prelude\n  -v               show the gcc command (build)\n  -V, --version    print the version\n  --license        print the license (AGPLv3)\n  -h, --help       this help\n\nExamples:\n  tallow render hello.tlw -o hello.c\n  tallow build hello.tlw -o hello && ./hello\n  tallow build -g hello.tlw -o hello && gdb ./hello\n  tallow check -I src src/main.tlw\n  tallow check --caps tool.tlw\n  tallow explain shapes.tlw -l 12\n  tallow explain E0613\n  tallow run script.tlw --verbose input.txt\n  tallow test src/ --tap\n  tallow test lib.tlw -p '/lib/split keeps empty fields'\n  tallow fmt -w src/*.tlw\n  tallow verify isqrt.tlw\n  tallow verify -o smt/ --timeout 30 proofs.tlw\n  tallow render lib.tlw -o lib.c -H lib.h --gir Lib-1.0.gir\n  tallowc hello.tlw > hello.c\n\nTALLOW: Tallow Ain't Like Lame Obsolete Wrappers.";
+	return "Usage:\n  tallow COMMAND [OPTION...] FILE.tlw\n  tallow build|run|test|check [OPTION...]   (the project of the nearest tallow.yaml)\n\nCommands:\n  render     render FILE.tlw (and its imports) to C (tallowc is tallow render)\n  check      type-check only\n  build      render, then compile with gcc against libtallow-rt\n  explain    show each item (or the one at -l LINE) beside the C it becomes;\n             `explain E0613` explains a diagnostic code\n  run        build into a cache and run FILE with the remaining arguments\n  test       build and run the `test` blocks of PATHS (files or directories)\n  fmt        print FILES formatted (-w: rewrite them, --check: list unformatted)\n  verify     prove the contracts of FILE with an SMT solver (z3 or cvc5)\n  lsp        a language server on stdin/stdout (also installed as tallow-lsp)\n  dap        a debug adapter (DAP) over gdb on stdin/stdout (also installed as tallow-dap)\n  new        scaffold the project NAME: tallow.yaml, src/, tests/, Makefile (--lib: a library)\n  list-packages  the Fedora packages the project of tallow.yaml needs, one per line\n  manifest   print tallow.yaml (or FILE) with every default filled in\n  version    print the version\n\nOptions:\n  -o FILE          output file (render: C, default stdout; build: executable)\n  -H FILE          also write a C header for the program's types and functions\n  --gir FILE       also write a GIR description (FILE is Namespace-Version.gir)\n  -l LINE          explain: only the item containing LINE\n  --c-only         explain: print only the C\n  --rebuild        run, test: ignore the cache\n  --test           render, build: the test blocks and a GTest main\n  -p PATH, --tap   test: run one test path / TAP output\n  --no-overflow    verify: do not prove the absence of integer overflow\n  --timeout SECS   verify: solver time per obligation (default 10)\n  --no-counterexample  verify: do not print the solver's counterexamples\n  --caps           check: print the capabilities the program needs (YAML)\n  -t TARGET        build, run, check, list-packages: only this tallow.yaml target\n  --lib            new: scaffold a library instead of a program\n  -I DIR           add DIR to the module search path (repeatable)\n  --std DIR        standard library directory\n  -g, --debug      render, build: a #line per statement; build at -O0 -g3 for gdb and tallow dap\n  --no-line        no #line directives\n  --no-prelude     do not load tallow.prelude\n  -v               show the gcc command (build)\n  -V, --version    print the version\n  --license        print the license (AGPLv3)\n  -h, --help       this help\n\nExamples:\n  tallow render hello.tlw -o hello.c\n  tallow build hello.tlw -o hello && ./hello\n  tallow build -g hello.tlw -o hello && gdb ./hello\n  tallow check -I src src/main.tlw\n  tallow check --caps tool.tlw\n  tallow explain shapes.tlw -l 12\n  tallow explain E0613\n  tallow run script.tlw --verbose input.txt\n  tallow test src/ --tap\n  tallow test lib.tlw -p '/lib/split keeps empty fields'\n  tallow fmt -w src/*.tlw\n  tallow verify isqrt.tlw\n  tallow verify -o smt/ --timeout 30 proofs.tlw\n  tallow render lib.tlw -o lib.c -H lib.h --gir Lib-1.0.gir\n  tallowc hello.tlw > hello.c\n  tallow new greeter && cd greeter && tallow build && tallow test\n  tallow run -- --verbose input.txt\n  tallow list-packages\n\nTALLOW: Tallow Ain't Like Lame Obsolete Wrappers.";
 }
 
 /*
  * tc_main_report:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at main.tlw:89.
+ * Defined at main.tlw:98.
  */
 void
 tc_main_report(
@@ -14045,7 +15384,7 @@ tc_main_report(
  * @c: (transfer none): a `Compiler`
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:102.
+ * Defined at main.tlw:111.
  *
  * Returns: a `bool`
  */
@@ -14100,7 +15439,7 @@ tc_main_front(
  * @c: (transfer none): a `Compiler`
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:128.
+ * Defined at main.tlw:137.
  *
  * Returns: a `bool`
  */
@@ -14196,7 +15535,7 @@ tc_main_write_extras(
  * @from: a `i64`
  * @to: a `i64`
  *
- * Defined at main.tlw:166.
+ * Defined at main.tlw:175.
  *
  * Returns: (transfer full): a `str`
  */
@@ -14225,7 +15564,7 @@ tc_main_source_lines(
  * tc_main_cmd_explain:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:182.
+ * Defined at main.tlw:191.
  *
  * Returns: a `int`
  */
@@ -14344,7 +15683,7 @@ tc_main_cmd_explain(
  * tc_main_cmd_render:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:242.
+ * Defined at main.tlw:251.
  *
  * Returns: a `int`
  */
@@ -14388,7 +15727,7 @@ tc_main_cmd_render(
  * tc_main_cmd_verify:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:270.
+ * Defined at main.tlw:279.
  *
  * Returns: a `int`
  */
@@ -14475,7 +15814,7 @@ tc_main_cmd_verify(
  * tc_main_cmd_check:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:307.
+ * Defined at main.tlw:316.
  *
  * Returns: a `int`
  */
@@ -14498,7 +15837,7 @@ tc_main_cmd_check(
  * tc_main_cmd_fmt:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:323.
+ * Defined at main.tlw:332.
  *
  * Returns: a `int`
  */
@@ -14571,7 +15910,7 @@ tc_main_cmd_fmt(
  * tc_main_sha256:
  * @text: (transfer none): a `str`
  *
- * Defined at main.tlw:362.
+ * Defined at main.tlw:371.
  *
  * Returns: (transfer full): a `str`
  */
@@ -14585,7 +15924,7 @@ tc_main_sha256(
 /*
  * tc_main_user_cache_dir:
  *
- * Defined at main.tlw:367.
+ * Defined at main.tlw:376.
  *
  * Returns: (transfer full): a `str`
  */
@@ -14601,7 +15940,7 @@ tc_main_user_cache_dir(
  * @c: (transfer none): a `Compiler`
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:372.
+ * Defined at main.tlw:381.
  */
 void
 tc_main_set_search(
@@ -14635,7 +15974,7 @@ tc_main_set_search(
 /*
  * tc_main_self_stamp:
  *
- * Defined at main.tlw:387.
+ * Defined at main.tlw:396.
  *
  * Returns: (transfer full): a `str`
  */
@@ -14652,7 +15991,7 @@ tc_main_self_stamp(
  * @o: (transfer none): a `Opts`
  * @mode: (transfer none): a `str`
  *
- * Defined at main.tlw:408.
+ * Defined at main.tlw:417.
  *
  * Returns: (transfer full): a `str`
  */
@@ -14676,7 +16015,7 @@ tc_main_build_cached(
 			g_autofree gchar *tlw_t1 = NULL;
 			g_autofree gchar *tlw_t2 = NULL;
 			g_autofree gchar *tlw_t3 = NULL;
-			tlw_buf_push(key, (tlw_t3 = g_strdup_printf("tallow %s %s %s %s\n", (tlw_t0 = tc_main_cfg("version")), (tlw_t1 = tc_main_cfg("sha")), (tlw_t2 = tc_main_self_stamp()), mode)));
+			tlw_buf_push(key, (tlw_t3 = g_strdup_printf("tallow %s %s %s %s\n%s\n", (tlw_t0 = tc_main_cfg("version")), (tlw_t1 = tc_main_cfg("sha")), (tlw_t2 = tc_main_self_stamp()), mode, (o)->cflags)));
 		}
 		{
 			guint tlw_i4 = 0;
@@ -14735,7 +16074,7 @@ tc_main_build_cached(
 		tmp = g_strdup_printf("%s/prog.tmp", dir);
 		{
 			g_autofree gchar *tlw_t12 = NULL;
-			cmd = g_strdup_printf("gcc -std=gnu89 -O2 -g -o '%s' '%s' %s && mv -f '%s' '%s'", tmp, c_file, (tlw_t12 = tc_main_gcc_flags(c)), tmp, exe);
+			cmd = g_strdup_printf("gcc -std=gnu89 -O2 -g -o '%s' '%s' %s %s && mv -f '%s' '%s'", tmp, c_file, (tlw_t12 = tc_main_gcc_flags(c)), (o)->cflags, tmp, exe);
 		}
 		if ((o)->verbose) {
 			tlw_printerr(cmd);
@@ -14778,7 +16117,7 @@ tc_main_build_cached(
  * @args: (transfer none): a `[str]`
  * @what: (transfer none): a `str`
  *
- * Defined at main.tlw:463.
+ * Defined at main.tlw:472.
  *
  * Returns: a `int`
  */
@@ -14830,7 +16169,7 @@ tc_main_run_exe(
  * tc_main_cmd_run:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:482.
+ * Defined at main.tlw:491.
  *
  * Returns: a `int`
  */
@@ -14856,7 +16195,7 @@ tc_main_cmd_run(
 /*
  * tc_main_flush_stdout:
  *
- * Defined at main.tlw:496.
+ * Defined at main.tlw:505.
  */
 void
 tc_main_flush_stdout(
@@ -14870,7 +16209,7 @@ tc_main_flush_stdout(
  * tc_main_tlw_files_under:
  * @dir: (transfer none): a `str`
  *
- * Defined at main.tlw:501.
+ * Defined at main.tlw:510.
  *
  * Returns: (transfer full): a `str`
  */
@@ -14885,7 +16224,7 @@ tc_main_tlw_files_under(
  * tc_main_has_tests:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at main.tlw:545.
+ * Defined at main.tlw:554.
  *
  * Returns: a `bool`
  */
@@ -14912,7 +16251,7 @@ tc_main_has_tests(
  * tc_main_cmd_test:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:559.
+ * Defined at main.tlw:568.
  *
  * Returns: a `int`
  */
@@ -15024,7 +16363,7 @@ tc_main_cmd_test(
  * tc_main_gcc_flags:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at main.tlw:617.
+ * Defined at main.tlw:626.
  *
  * Returns: (transfer full): a `str`
  */
@@ -15122,7 +16461,7 @@ tc_main_gcc_flags(
  * @c: (transfer none): a `Compiler`
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:650.
+ * Defined at main.tlw:659.
  *
  * Returns: a `bool`
  */
@@ -15145,7 +16484,7 @@ tc_main_has_main(
  * tc_main_cmd_build:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:658.
+ * Defined at main.tlw:667.
  *
  * Returns: a `int`
  */
@@ -15204,7 +16543,7 @@ tc_main_cmd_build(
 		if ((o)->debug) {
 			opt = "-O0 -g3";
 		}
-		cmd = g_strdup_printf("gcc -std=gnu89 %s -o '%s' '%s' %s", opt, exe, c_file, flags);
+		cmd = g_strdup_printf("gcc -std=gnu89 %s -o '%s' '%s' %s %s", opt, exe, c_file, flags, (o)->cflags);
 		if ((o)->verbose) {
 			tlw_printerr(cmd);
 		}
@@ -15242,10 +16581,1157 @@ tc_main_cmd_build(
 }
 
 /*
+ * tc_main_current_dir:
+ *
+ * Defined at main.tlw:715.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tc_main_current_dir(
+	void
+){
+	return tlw_inline_c6();
+}
+
+/*
+ * tc_main_have_program:
+ * @name: (transfer none): a `str`
+ *
+ * Defined at main.tlw:720.
+ *
+ * Returns: a `bool`
+ */
+gboolean
+tc_main_have_program(
+	const gchar *name
+){
+	return tlw_inline_c7(name);
+}
+
+/*
+ * tc_main_find_manifest:
+ * @dir: (transfer none): a `str`
+ *
+ * Defined at main.tlw:727.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tc_main_find_manifest(
+	const gchar *dir
+){
+	g_autofree gchar *d = NULL;
+	d = g_strdup(dir);
+	{
+		gint64 _ = 0;
+		gint64 tlw_end0 = 0;
+		tlw_end0 = 4096;
+		for (_ = 0; _ < tlw_end0; _++) {
+			g_autofree gchar *p = NULL;
+			g_autofree gchar *up = NULL;
+			p = tlw_str_path_join(d, "tallow.yaml");
+			if (tlw_file_exists(p)) {
+				return g_steal_pointer(&p);
+			}
+			up = tlw_str_dirname(d);
+			if (tlw_str_eq(up, d)) {
+				break;
+			}
+			{
+				gchar *tlw_n1 = NULL;
+				tlw_n1 = g_steal_pointer(&up);
+				g_clear_pointer(&d, g_free);
+				d = tlw_n1;
+			}
+		}
+	}
+	return g_strdup("");
+}
+
+/*
+ * tc_main_under:
+ * @root: (transfer none): a `str`
+ * @p: (transfer none): a `str`
+ *
+ * Defined at main.tlw:744.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tc_main_under(
+	const gchar *root,
+	const gchar *p
+){
+	if (tlw_str_starts_with(p, "/")) {
+		return g_strdup(p);
+	}
+	return tlw_str_path_join(root, p);
+}
+
+/*
+ * tc_main_shown:
+ * @root: (transfer none): a `str`
+ * @p: (transfer none): a `str`
+ *
+ * Defined at main.tlw:752.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tc_main_shown(
+	const gchar *root,
+	const gchar *p
+){
+	{
+		g_autofree gchar *tlw_t0 = NULL;
+		if (tlw_str_starts_with(p, (tlw_t0 = g_strdup_printf("%s/", root)))) {
+			return tlw_str_slice_from(p, (tlw_str_len(root) + 1));
+		}
+	}
+	return g_strdup(p);
+}
+
+/*
+ * tc_main_offset_of:
+ * @text: (transfer none): a `str`
+ * @line: a `i64`
+ * @col: a `i64`
+ *
+ * Defined at main.tlw:760.
+ *
+ * Returns: a `i64`
+ */
+gint64
+tc_main_offset_of(
+	const gchar *text,
+	gint64 line,
+	gint64 col
+){
+	gint64 l = 0;
+	gint64 i = 0;
+	l = 1;
+	i = 0;
+	while (((i < tlw_str_len(text)) && (l < line))) {
+		if ((tlw_str_at(text, i) == '\n')) {
+			l += 1;
+		}
+		i += 1;
+	}
+	return ((i + col) - 1);
+}
+
+/*
+ * tc_main_load_manifest:
+ * @path: (transfer none): a `str`
+ *
+ * Defined at main.tlw:776.
+ *
+ * Returns: (transfer full): a `Manifest`
+ */
+TcManManifest *
+tc_main_load_manifest(
+	const gchar *path
+){
+	GError *tlw_err = NULL;
+	{
+		{
+			g_autofree gchar *tlw_r0 = NULL;
+			tlw_r0 = tlw_file_read(path, &tlw_err);
+			if ((tlw_err == NULL)) {
+				g_autoptr(TcManManifest) m = NULL;
+				g_autofree gchar *text = NULL;
+				text = g_steal_pointer(&tlw_r0);
+				{
+					g_autoptr(TcYamlYaml) tlw_t1 = NULL;
+					m = tc_man_manifest_from_yaml((tlw_t1 = tc_yaml_yaml_parse(text)));
+				}
+				if ((((gint64)((m)->errs)->len) > 0)) {
+					g_autoptr(TcDiagDiag) d = NULL;
+					gint64 src = 0;
+					const gchar *pl = NULL;
+					d = tc_diag_diag_new_2();
+					src = tc_diag_diag_add_source(d, path, text);
+					{
+						guint tlw_i2 = 0;
+						TcManManErr *e = NULL;
+						for (tlw_i2 = 0; tlw_i2 < (m)->errs->len; tlw_i2++) {
+							e = (TcManManErr *)g_ptr_array_index((m)->errs, tlw_i2);
+							{
+								g_autoptr(TcDiagLoc) tlw_t3 = NULL;
+								tc_diag_diag_error(d, (tlw_t3 = tc_diag_loc_new_2(src, (e)->line, (e)->col, tc_main_offset_of(text, (e)->line, (e)->col))), (e)->code, (e)->msg);
+							}
+						}
+					}
+					tlw_write_err(tlw_buf_str((d)->out));
+					pl = "s";
+					if (((d)->errors == 1)) {
+						pl = "";
+					}
+					{
+						g_autofree gchar *tlw_t4 = NULL;
+						tlw_printerr((tlw_t4 = g_strdup_printf("tallow: %" G_GINT64_FORMAT " error%s in %s", (gint64)((d)->errors), pl, path)));
+					}
+				}
+				return g_steal_pointer(&m);
+			}
+			else {
+				g_autoptr(TcManManifest) m_2 = NULL;
+				g_autoptr(GError) e_2 = g_steal_pointer(&tlw_err);
+				{
+					g_autofree gchar *tlw_t5 = NULL;
+					tlw_printerr((tlw_t5 = g_strdup_printf("tallow: error[E0802]: cannot read %s: %s", path, (e_2)->message)));
+				}
+				m_2 = tc_man_empty_manifest();
+				g_ptr_array_add((m_2)->errs, tc_man_man_err_new(g_strdup("E0802"), g_strdup((e_2)->message), 1, 1));
+				return g_steal_pointer(&m_2);
+			}
+		}
+	}
+	tlw_unreachable();
+}
+
+/*
+ * tc_main_is_project_call:
+ * @o: (transfer none): a `Opts`
+ *
+ * Defined at main.tlw:805.
+ *
+ * Returns: a `bool`
+ */
+gboolean
+tc_main_is_project_call(
+	TcMainOpts *o
+){
+	if ((tlw_str_eq((o)->command, "build") || tlw_str_eq((o)->command, "check"))) {
+		return (tlw_str_len((o)->file) == 0);
+	}
+	if (tlw_str_eq((o)->command, "run")) {
+		if ((tlw_str_len((o)->file) == 0)) {
+			return TRUE;
+		}
+		{
+			g_autofree gchar *tlw_t0 = NULL;
+			g_autofree gchar *tlw_t1 = NULL;
+			return (((!tlw_str_ends_with((o)->file, ".tlw")) && (!tlw_file_exists((o)->file))) && (tlw_str_len((tlw_t1 = tc_main_find_manifest((tlw_t0 = tc_main_current_dir())))) > 0));
+		}
+	}
+	if (tlw_str_eq((o)->command, "test")) {
+		{
+			g_autofree gchar *tlw_t2 = NULL;
+			g_autofree gchar *tlw_t3 = NULL;
+			return (tlw_str_len((tlw_t3 = tc_main_find_manifest((tlw_t2 = tc_main_current_dir())))) > 0);
+		}
+	}
+	return FALSE;
+}
+
+/*
+ * tc_main_project_opts:
+ * @o: (transfer none): a `Opts`
+ * @m: (transfer none): a `Manifest`
+ * @root: (transfer none): a `str`
+ *
+ * Defined at main.tlw:828.
+ *
+ * Returns: a `bool`
+ */
+gboolean
+tc_main_project_opts(
+	TcMainOpts *o,
+	TcManManifest *m,
+	const gchar *root
+){
+	GError *tlw_err = NULL;
+	{
+		g_autofree gchar *flags = NULL;
+		gint64 missing = 0;
+		{
+			guint tlw_i0 = 0;
+			const gchar *s = NULL;
+			for (tlw_i0 = 0; tlw_i0 < (m)->sources->len; tlw_i0++) {
+				s = (const gchar *)g_ptr_array_index((m)->sources, tlw_i0);
+				g_ptr_array_add((o)->includes, tc_main_under(root, s));
+			}
+		}
+		flags = g_strdup("");
+		{
+			guint tlw_i1 = 0;
+			const gchar *inc = NULL;
+			for (tlw_i1 = 0; tlw_i1 < (m)->include->len; tlw_i1++) {
+				inc = (const gchar *)g_ptr_array_index((m)->include, tlw_i1);
+				{
+					g_autofree gchar *tlw_t2 = NULL;
+					gchar *tlw_n3 = NULL;
+					tlw_n3 = g_strdup_printf("%s '-I%s'", flags, (tlw_t2 = tc_main_under(root, inc)));
+					g_clear_pointer(&flags, g_free);
+					flags = tlw_n3;
+				}
+			}
+		}
+		missing = 0;
+		{
+			guint tlw_i4 = 0;
+			const gchar *p = NULL;
+			for (tlw_i4 = 0; tlw_i4 < (m)->uses->len; tlw_i4++) {
+				gboolean found = 0;
+				p = (const gchar *)g_ptr_array_index((m)->uses, tlw_i4);
+				found = FALSE;
+				{
+					g_autoptr(GPtrArray) tlw_a5 = NULL;
+					gint64 tlw_r6 = 0;
+					tlw_a5 = g_ptr_array_new_with_free_func(g_free);
+					g_ptr_array_add(tlw_a5, g_strdup("pkg-config"));
+					g_ptr_array_add(tlw_a5, g_strdup("--exists"));
+					g_ptr_array_add(tlw_a5, g_strdup(p));
+					tlw_run_command(tlw_a5, &tlw_r6, &tlw_err);
+					if ((tlw_err == NULL)) {
+						gint64 status = 0;
+						status = tlw_r6;
+						found = (status == 0);
+					}
+					else {
+						g_clear_error(&tlw_err);
+					}
+				}
+				if ((!found)) {
+					{
+						g_autofree gchar *tlw_t7 = NULL;
+						g_autofree gchar *tlw_t8 = NULL;
+						tlw_printerr((tlw_t8 = g_strdup_printf("tallow: pkg-config package `%s` (tallow.yaml `uses`) is not installed; on Fedora it is %s", p, (tlw_t7 = tc_man_fedora_package(p)))));
+					}
+					missing += 1;
+				}
+			}
+		}
+		if ((missing > 0)) {
+			return FALSE;
+		}
+		if ((((gint64)((m)->uses)->len) > 0)) {
+			g_autofree gchar *names = NULL;
+			names = g_strdup("");
+			{
+				guint tlw_i9 = 0;
+				const gchar *p_2 = NULL;
+				for (tlw_i9 = 0; tlw_i9 < (m)->uses->len; tlw_i9++) {
+					g_autofree gchar *safe = NULL;
+					p_2 = (const gchar *)g_ptr_array_index((m)->uses, tlw_i9);
+					safe = tlw_str_replace(p_2, "'", "");
+					{
+						gchar *tlw_n10 = NULL;
+						tlw_n10 = g_strdup_printf("%s '%s'", names, safe);
+						g_clear_pointer(&names, g_free);
+						names = tlw_n10;
+					}
+				}
+			}
+			{
+				gchar *tlw_n11 = NULL;
+				tlw_n11 = g_strdup_printf("%s $(pkg-config --cflags --libs%s)", flags, names);
+				g_clear_pointer(&flags, g_free);
+				flags = tlw_n11;
+			}
+		}
+		if ((tlw_str_len((m)->cflags) > 0)) {
+			{
+				gchar *tlw_n12 = NULL;
+				tlw_n12 = g_strdup_printf("%s %s", flags, (m)->cflags);
+				g_clear_pointer(&flags, g_free);
+				flags = tlw_n12;
+			}
+		}
+		if ((tlw_str_len((m)->libs) > 0)) {
+			{
+				gchar *tlw_n13 = NULL;
+				tlw_n13 = g_strdup_printf("%s %s", flags, (m)->libs);
+				g_clear_pointer(&flags, g_free);
+				flags = tlw_n13;
+			}
+		}
+		{
+			gchar *tlw_n14 = NULL;
+			tlw_n14 = tlw_str_trim(flags);
+			g_clear_pointer(&(o)->cflags, g_free);
+			(o)->cflags = tlw_n14;
+		}
+		return TRUE;
+	}
+}
+
+/*
+ * tc_main_chosen_targets:
+ * @o: (transfer none): a `Opts`
+ * @m: (transfer none): a `Manifest`
+ *
+ * Defined at main.tlw:873.
+ *
+ * Returns: (transfer full): a `[i64]`
+ */
+GArray *
+tc_main_chosen_targets(
+	TcMainOpts *o,
+	TcManManifest *m
+){
+	g_autoptr(GArray) out = NULL;
+	out = g_array_new(FALSE, TRUE, sizeof(gint64));
+	{
+		guint tlw_i0 = 0;
+		gint64 i = 0;
+		TcManTarget *t = NULL;
+		for (tlw_i0 = 0; tlw_i0 < (m)->targets->len; tlw_i0++) {
+			i = (gint64)tlw_i0;
+			t = (TcManTarget *)g_ptr_array_index((m)->targets, tlw_i0);
+			if (((tlw_str_len((o)->target) == 0) || tlw_str_eq((t)->name, (o)->target))) {
+				{
+					gint64 tlw_e1 = 0;
+					tlw_e1 = i;
+					g_array_append_vals(out, &tlw_e1, 1);
+				}
+			}
+		}
+	}
+	if (((((gint64)(out)->len) == 0) && (tlw_str_len((o)->target) > 0))) {
+		g_autoptr(GPtrArray) names = NULL;
+		names = g_ptr_array_new_with_free_func(g_free);
+		{
+			guint tlw_i2 = 0;
+			TcManTarget *t_2 = NULL;
+			for (tlw_i2 = 0; tlw_i2 < (m)->targets->len; tlw_i2++) {
+				t_2 = (TcManTarget *)g_ptr_array_index((m)->targets, tlw_i2);
+				g_ptr_array_add(names, g_strdup((t_2)->name));
+			}
+		}
+		{
+			g_autofree gchar *tlw_t3 = NULL;
+			g_autofree gchar *tlw_t4 = NULL;
+			tlw_printerr((tlw_t4 = g_strdup_printf("tallow: tallow.yaml has no target `%s` (it has: %s)", (o)->target, (tlw_t3 = tlw_str_join(names, ", ")))));
+		}
+	}
+	return g_steal_pointer(&out);
+}
+
+/*
+ * tc_main_project_library:
+ * @o: (transfer none): a `Opts`
+ * @t: (transfer none): a `Target`
+ * @root: (transfer none): a `str`
+ * @build: (transfer none): a `str`
+ *
+ * Defined at main.tlw:895.
+ *
+ * Returns: a `int`
+ */
+gint
+tc_main_project_library(
+	TcMainOpts *o,
+	TcManTarget *t,
+	const gchar *root,
+	const gchar *build
+){
+	GError *tlw_err = NULL;
+	{
+		g_autofree gchar *c_file = NULL;
+		g_autofree gchar *so = NULL;
+		g_autoptr(TcTyCompiler) c = NULL;
+		g_autofree gchar *cmd = NULL;
+		c_file = g_strdup_printf("%s/%s.c", build, (t)->name);
+		so = g_strdup_printf("%s/lib%s.so", build, (t)->name);
+		if (tlw_str_starts_with((t)->name, "lib")) {
+			{
+				gchar *tlw_n0 = NULL;
+				tlw_n0 = g_strdup_printf("%s/%s.so", build, (t)->name);
+				g_clear_pointer(&so, g_free);
+				so = tlw_n0;
+			}
+		}
+		{
+			gchar *tlw_n1 = NULL;
+			tlw_n1 = g_strdup(c_file);
+			g_clear_pointer(&(o)->output, g_free);
+			(o)->output = tlw_n1;
+		}
+		{
+			gchar *tlw_n2 = NULL;
+			tlw_n2 = g_strdup("");
+			g_clear_pointer(&(o)->header, g_free);
+			(o)->header = tlw_n2;
+		}
+		{
+			gchar *tlw_n3 = NULL;
+			tlw_n3 = g_strdup("");
+			g_clear_pointer(&(o)->gir, g_free);
+			(o)->gir = tlw_n3;
+		}
+		if ((t)->header) {
+			{
+				gchar *tlw_n4 = NULL;
+				tlw_n4 = g_strdup_printf("%s/%s.h", build, (t)->name);
+				g_clear_pointer(&(o)->header, g_free);
+				(o)->header = tlw_n4;
+			}
+		}
+		if ((tlw_str_len((t)->gir) > 0)) {
+			{
+				gchar *tlw_n5 = NULL;
+				tlw_n5 = g_strdup_printf("%s/%s.gir", build, (t)->gir);
+				g_clear_pointer(&(o)->gir, g_free);
+				(o)->gir = tlw_n5;
+			}
+		}
+		c = tc_ty_compiler_new_2();
+		if ((!tc_main_front(c, o))) {
+			return 1;
+		}
+		{
+			g_autofree gchar *tlw_t6 = NULL;
+			tlw_file_write(c_file, (tlw_t6 = tc_emit_emit_program(c)), &tlw_err);
+			if ((tlw_err == NULL)) {
+			}
+			else {
+				g_autoptr(GError) e = g_steal_pointer(&tlw_err);
+				{
+					g_autofree gchar *tlw_t7 = NULL;
+					tlw_printerr((tlw_t7 = g_strdup_printf("tallow: cannot write %s: %s", c_file, (e)->message)));
+				}
+				return 1;
+			}
+		}
+		if ((!tc_main_write_extras(c, o))) {
+			return 1;
+		}
+		{
+			g_autofree gchar *tlw_t8 = NULL;
+			cmd = g_strdup_printf("gcc -std=gnu89 -O2 -g -fPIC -shared -o '%s' '%s' %s %s", so, c_file, (tlw_t8 = tc_main_gcc_flags(c)), (o)->cflags);
+		}
+		if ((o)->verbose) {
+			tlw_printerr(cmd);
+		}
+		{
+			g_autoptr(GPtrArray) tlw_a9 = NULL;
+			gint64 tlw_r10 = 0;
+			tlw_a9 = g_ptr_array_new_with_free_func(g_free);
+			g_ptr_array_add(tlw_a9, g_strdup("sh"));
+			g_ptr_array_add(tlw_a9, g_strdup("-c"));
+			g_ptr_array_add(tlw_a9, g_steal_pointer(&cmd));
+			tlw_run_command(tlw_a9, &tlw_r10, &tlw_err);
+			if ((tlw_err == NULL)) {
+				gint64 status = 0;
+				status = tlw_r10;
+				if ((status != 0)) {
+					{
+						g_autofree gchar *tlw_t11 = NULL;
+						tlw_printerr((tlw_t11 = g_strdup_printf("tallow: gcc failed (status %" G_GINT64_FORMAT "); the C is in %s", (gint64)(status), c_file)));
+					}
+					return 1;
+				}
+			}
+			else {
+				g_autoptr(GError) e_2 = g_steal_pointer(&tlw_err);
+				{
+					g_autofree gchar *tlw_t12 = NULL;
+					tlw_printerr((tlw_t12 = g_strdup_printf("tallow: cannot run gcc: %s", (e_2)->message)));
+				}
+				return 1;
+			}
+		}
+		{
+			g_autofree gchar *tlw_t13 = NULL;
+			g_autofree gchar *tlw_t14 = NULL;
+			tlw_print((tlw_t14 = g_strdup_printf("built %s", (tlw_t13 = tc_main_shown(root, so)))));
+		}
+		if ((tlw_str_len((t)->gir) > 0)) {
+			g_autofree gchar *typelib = NULL;
+			if ((!tc_main_have_program("g-ir-compiler"))) {
+				{
+					g_autofree gchar *tlw_t15 = NULL;
+					g_autofree gchar *tlw_t16 = NULL;
+					tlw_print((tlw_t16 = g_strdup_printf("wrote %s (no typelib: g-ir-compiler is not installed; Fedora: gobject-introspection-devel)", (tlw_t15 = tc_main_shown(root, (o)->gir)))));
+				}
+				return 0;
+			}
+			typelib = g_strdup_printf("%s/%s.typelib", build, (t)->gir);
+			{
+				g_autoptr(GPtrArray) tlw_a17 = NULL;
+				gint64 tlw_r18 = 0;
+				tlw_a17 = g_ptr_array_new_with_free_func(g_free);
+				g_ptr_array_add(tlw_a17, g_strdup("g-ir-compiler"));
+				g_ptr_array_add(tlw_a17, g_strdup((o)->gir));
+				g_ptr_array_add(tlw_a17, g_strdup("-o"));
+				g_ptr_array_add(tlw_a17, g_strdup(typelib));
+				tlw_run_command(tlw_a17, &tlw_r18, &tlw_err);
+				if ((tlw_err == NULL)) {
+					gint64 status_2 = 0;
+					status_2 = tlw_r18;
+					if ((status_2 != 0)) {
+						{
+							g_autofree gchar *tlw_t19 = NULL;
+							tlw_printerr((tlw_t19 = g_strdup_printf("tallow: g-ir-compiler failed on %s", (o)->gir)));
+						}
+						return 1;
+					}
+				}
+				else {
+					g_autoptr(GError) e_3 = g_steal_pointer(&tlw_err);
+					{
+						g_autofree gchar *tlw_t20 = NULL;
+						tlw_printerr((tlw_t20 = g_strdup_printf("tallow: cannot run g-ir-compiler: %s", (e_3)->message)));
+					}
+					return 1;
+				}
+			}
+			{
+				g_autofree gchar *tlw_t21 = NULL;
+				g_autofree gchar *tlw_t22 = NULL;
+				tlw_print((tlw_t22 = g_strdup_printf("built %s", (tlw_t21 = tc_main_shown(root, typelib)))));
+			}
+		}
+		return 0;
+	}
+}
+
+/*
+ * tc_main_project_build:
+ * @o: (transfer none): a `Opts`
+ * @m: (transfer none): a `Manifest`
+ * @root: (transfer none): a `str`
+ *
+ * Defined at main.tlw:966.
+ *
+ * Returns: a `int`
+ */
+gint
+tc_main_project_build(
+	TcMainOpts *o,
+	TcManManifest *m,
+	const gchar *root
+){
+	GError *tlw_err = NULL;
+	{
+		g_autofree gchar *build = NULL;
+		g_autoptr(GArray) chosen = NULL;
+		build = tlw_str_path_join(root, "build");
+		tlw_mkdir_p(build, &tlw_err);
+		if ((tlw_err == NULL)) {
+		}
+		else {
+			g_autoptr(GError) e = g_steal_pointer(&tlw_err);
+			{
+				g_autofree gchar *tlw_t0 = NULL;
+				tlw_printerr((tlw_t0 = g_strdup_printf("tallow: cannot create %s: %s", build, (e)->message)));
+			}
+			return 1;
+		}
+		chosen = tc_main_chosen_targets(o, m);
+		if ((((gint64)(chosen)->len) == 0)) {
+			return 1;
+		}
+		{
+			guint tlw_i1 = 0;
+			gint64 i = 0;
+			for (tlw_i1 = 0; tlw_i1 < chosen->len; tlw_i1++) {
+				TcManTarget *t = NULL;
+				i = g_array_index(chosen, gint64, tlw_i1);
+				t = ((TcManTarget *)g_ptr_array_index((m)->targets, tlw_index(i, (m)->targets->len)));
+				{
+					gchar *tlw_n2 = NULL;
+					tlw_n2 = tc_main_under(root, (t)->entry);
+					g_clear_pointer(&(o)->file, g_free);
+					(o)->file = tlw_n2;
+				}
+				if (tlw_str_eq((t)->kind, "library")) {
+					if ((tc_main_project_library(o, t, root, build) != 0)) {
+						return 1;
+					}
+					continue;
+				}
+				{
+					gchar *tlw_n3 = NULL;
+					tlw_n3 = g_strdup_printf("%s/%s", build, (t)->name);
+					g_clear_pointer(&(o)->output, g_free);
+					(o)->output = tlw_n3;
+				}
+				{
+					gchar *tlw_n4 = NULL;
+					tlw_n4 = g_strdup("");
+					g_clear_pointer(&(o)->header, g_free);
+					(o)->header = tlw_n4;
+				}
+				{
+					gchar *tlw_n5 = NULL;
+					tlw_n5 = g_strdup("");
+					g_clear_pointer(&(o)->gir, g_free);
+					(o)->gir = tlw_n5;
+				}
+				if ((tc_main_cmd_build(o) != 0)) {
+					return 1;
+				}
+				{
+					g_autofree gchar *tlw_t6 = NULL;
+					g_autofree gchar *tlw_t7 = NULL;
+					tlw_print((tlw_t7 = g_strdup_printf("built %s", (tlw_t6 = tc_main_shown(root, (o)->output)))));
+				}
+			}
+		}
+		return 0;
+	}
+}
+
+/*
+ * tc_main_project_run:
+ * @o: (transfer none): a `Opts`
+ * @m: (transfer none): a `Manifest`
+ * @root: (transfer none): a `str`
+ *
+ * Defined at main.tlw:1000.
+ *
+ * Returns: a `int`
+ */
+gint
+tc_main_project_run(
+	TcMainOpts *o,
+	TcManManifest *m,
+	const gchar *root
+){
+	if ((tlw_str_len((o)->file) > 0)) {
+		g_autoptr(GPtrArray) args = NULL;
+		{
+			g_autoptr(GPtrArray) tlw_a0 = NULL;
+			tlw_a0 = g_ptr_array_new_with_free_func(g_free);
+			g_ptr_array_add(tlw_a0, g_strdup((o)->file));
+			args = g_steal_pointer(&tlw_a0);
+		}
+		{
+			guint tlw_i1 = 0;
+			const gchar *a = NULL;
+			for (tlw_i1 = 0; tlw_i1 < (o)->prog_args->len; tlw_i1++) {
+				a = (const gchar *)g_ptr_array_index((o)->prog_args, tlw_i1);
+				g_ptr_array_add(args, g_strdup(a));
+			}
+		}
+		{
+			GPtrArray *tlw_n2 = NULL;
+			tlw_n2 = g_steal_pointer(&args);
+			g_clear_pointer(&(o)->prog_args, g_ptr_array_unref);
+			(o)->prog_args = tlw_n2;
+		}
+	}
+	{
+		g_autoptr(GArray) tlw_t3 = NULL;
+		GArray *tlw_v4 = NULL;
+		guint tlw_i5 = 0;
+		gint64 i = 0;
+		tlw_v4 = (tlw_t3 = tc_main_chosen_targets(o, m));
+		for (tlw_i5 = 0; tlw_i5 < tlw_v4->len; tlw_i5++) {
+			TcManTarget *t = NULL;
+			i = g_array_index(tlw_v4, gint64, tlw_i5);
+			t = ((TcManTarget *)g_ptr_array_index((m)->targets, tlw_index(i, (m)->targets->len)));
+			if (tlw_str_eq((t)->kind, "program")) {
+				{
+					gchar *tlw_n6 = NULL;
+					tlw_n6 = tc_main_under(root, (t)->entry);
+					g_clear_pointer(&(o)->file, g_free);
+					(o)->file = tlw_n6;
+				}
+				return tc_main_cmd_run(o);
+			}
+		}
+	}
+	{
+		const gchar *tlw_m7 = NULL;
+		gboolean tlw_v8 = 0;
+		g_autofree gchar *tlw_t9 = NULL;
+		tlw_v8 = (tlw_str_len((o)->target) > 0);
+		if ((tlw_v8)) {
+			tlw_m7 = " named that";
+		}
+		else {
+			tlw_m7 = "";
+		}
+		tlw_printerr((tlw_t9 = g_strdup_printf("tallow: tallow.yaml has no program target to run%s", tlw_m7)));
+	}
+	return 1;
+}
+
+/*
+ * tc_main_project_packages:
+ * @o: (transfer none): a `Opts`
+ * @m: (transfer none): a `Manifest`
+ * @root: (transfer none): a `str`
+ *
+ * Defined at main.tlw:1021.
+ *
+ * Returns: a `int`
+ */
+gint
+tc_main_project_packages(
+	TcMainOpts *o,
+	TcManManifest *m,
+	const gchar *root
+){
+	g_autoptr(GHashTable) seen = NULL;
+	g_autoptr(GPtrArray) pkgs = NULL;
+	gint64 status = 0;
+	seen = tlw_str_map_new(g_free);
+	{
+		g_autoptr(GPtrArray) tlw_a0 = NULL;
+		tlw_a0 = g_ptr_array_new_with_free_func(g_free);
+		g_ptr_array_add(tlw_a0, g_strdup("gcc"));
+		g_ptr_array_add(tlw_a0, g_strdup("pkgconf-pkg-config"));
+		g_ptr_array_add(tlw_a0, g_strdup("glib2-devel"));
+		pkgs = g_steal_pointer(&tlw_a0);
+	}
+	{
+		guint tlw_i1 = 0;
+		const gchar *p = NULL;
+		for (tlw_i1 = 0; tlw_i1 < (m)->uses->len; tlw_i1++) {
+			p = (const gchar *)g_ptr_array_index((m)->uses, tlw_i1);
+			g_ptr_array_add(pkgs, tc_man_fedora_package(p));
+		}
+	}
+	{
+		guint tlw_i2 = 0;
+		const gchar *s = NULL;
+		for (tlw_i2 = 0; tlw_i2 < (m)->sources->len; tlw_i2++) {
+			s = (const gchar *)g_ptr_array_index((m)->sources, tlw_i2);
+			g_ptr_array_add((o)->includes, tc_main_under(root, s));
+		}
+	}
+	status = 0;
+	{
+		g_autoptr(GArray) tlw_t3 = NULL;
+		GArray *tlw_v4 = NULL;
+		guint tlw_i5 = 0;
+		gint64 i = 0;
+		tlw_v4 = (tlw_t3 = tc_main_chosen_targets(o, m));
+		for (tlw_i5 = 0; tlw_i5 < tlw_v4->len; tlw_i5++) {
+			TcManTarget *t = NULL;
+			g_autoptr(TcTyCompiler) c = NULL;
+			i = g_array_index(tlw_v4, gint64, tlw_i5);
+			t = ((TcManTarget *)g_ptr_array_index((m)->targets, tlw_index(i, (m)->targets->len)));
+			if ((tlw_str_len((t)->gir) > 0)) {
+				g_ptr_array_add(pkgs, g_strdup("gobject-introspection-devel"));
+			}
+			c = tc_ty_compiler_new_2();
+			tc_main_set_search(c, o);
+			{
+				g_autofree gchar *tlw_t6 = NULL;
+				if (((!tc_ty_compiler_load(c, (tlw_t6 = tc_main_under(root, (t)->entry)), (!(o)->no_prelude))) || (!tc_chk_compiler_check(c)))) {
+					tc_main_report(c);
+					status = 1;
+					continue;
+				}
+			}
+			{
+				guint tlw_i7 = 0;
+				TcAstModule *md = NULL;
+				for (tlw_i7 = 0; tlw_i7 < (c)->modules->len; tlw_i7++) {
+					md = (TcAstModule *)g_ptr_array_index((c)->modules, tlw_i7);
+					{
+						guint tlw_i8 = 0;
+						const gchar *p_2 = NULL;
+						for (tlw_i8 = 0; tlw_i8 < (md)->packages->len; tlw_i8++) {
+							p_2 = (const gchar *)g_ptr_array_index((md)->packages, tlw_i8);
+							g_ptr_array_add(pkgs, tc_man_fedora_package(p_2));
+						}
+					}
+				}
+			}
+			if ((c)->uses_async) {
+				g_ptr_array_add(pkgs, g_strdup("libdex-devel"));
+			}
+			if ((c)->uses_lua) {
+				{
+					g_autofree gchar *tlw_t9 = NULL;
+					g_ptr_array_add(pkgs, tc_man_fedora_package((tlw_t9 = tc_chk_cfg_lua_pkg())));
+				}
+			}
+		}
+	}
+	tlw_str_array_sort(pkgs);
+	{
+		guint tlw_i10 = 0;
+		const gchar *p_3 = NULL;
+		for (tlw_i10 = 0; tlw_i10 < pkgs->len; tlw_i10++) {
+			p_3 = (const gchar *)g_ptr_array_index(pkgs, tlw_i10);
+			if ((!g_hash_table_contains(seen, p_3))) {
+				{
+					gboolean tlw_e11 = 0;
+					tlw_e11 = TRUE;
+					g_hash_table_replace(seen, g_strdup(p_3), g_memdup2(&tlw_e11, sizeof(tlw_e11)));
+				}
+				tlw_print(p_3);
+			}
+		}
+	}
+	return ((gint)(status));
+}
+
+/*
+ * tc_main_project_new:
+ * @o: (transfer none): a `Opts`
+ *
+ * Defined at main.tlw:1067.
+ *
+ * Returns: a `int`
+ */
+gint
+tc_main_project_new(
+	TcMainOpts *o
+){
+	GError *tlw_err = NULL;
+	{
+		g_autofree gchar *name = NULL;
+		g_autofree gchar *dir = NULL;
+		g_autofree gchar *mod = NULL;
+		g_autoptr(GPtrArray) files = NULL;
+		g_autoptr(GPtrArray) texts = NULL;
+		const gchar *what = NULL;
+		name = tlw_str_basename((o)->file);
+		if ((tlw_str_len((o)->file) == 0)) {
+			tlw_printerr("tallow: new needs a NAME (try --help)");
+			return 2;
+		}
+		if ((!tc_man_valid_name(name))) {
+			{
+				g_autofree gchar *tlw_t0 = NULL;
+				tlw_printerr((tlw_t0 = g_strdup_printf("tallow: `%s` cannot name a project: use letters, digits, `_` and `-`, starting with a letter or `_`", name)));
+			}
+			return 2;
+		}
+		dir = g_strdup((o)->file);
+		if ((tlw_file_exists(dir) || tlw_dir_exists(dir))) {
+			{
+				g_autofree gchar *tlw_t1 = NULL;
+				tlw_printerr((tlw_t1 = g_strdup_printf("tallow: %s already exists", dir)));
+			}
+			return 1;
+		}
+		mod = tc_man_module_name(name);
+		{
+			g_autoptr(GPtrArray) tlw_a2 = NULL;
+			tlw_a2 = g_ptr_array_new_with_free_func(g_free);
+			g_ptr_array_add(tlw_a2, g_strdup("tallow.yaml"));
+			g_ptr_array_add(tlw_a2, g_strdup_printf("src/%s.tlw", mod));
+			g_ptr_array_add(tlw_a2, g_strdup_printf("tests/%s_test.tlw", mod));
+			g_ptr_array_add(tlw_a2, g_strdup(".gitignore"));
+			g_ptr_array_add(tlw_a2, g_strdup("Makefile"));
+			g_ptr_array_add(tlw_a2, g_strdup("config.mk"));
+			g_ptr_array_add(tlw_a2, g_strdup("rules.mk"));
+			files = g_steal_pointer(&tlw_a2);
+		}
+		{
+			g_autoptr(GPtrArray) tlw_a3 = NULL;
+			tlw_a3 = g_ptr_array_new_with_free_func(g_free);
+			g_ptr_array_add(tlw_a3, tc_man_new_manifest(name, (o)->lib));
+			g_ptr_array_add(tlw_a3, tc_man_new_module(name));
+			g_ptr_array_add(tlw_a3, tc_man_new_test(name));
+			g_ptr_array_add(tlw_a3, tc_man_new_gitignore());
+			g_ptr_array_add(tlw_a3, tc_man_new_makefile(name));
+			g_ptr_array_add(tlw_a3, tc_man_new_config_mk(name, (o)->lib));
+			g_ptr_array_add(tlw_a3, tc_man_new_rules_mk(name));
+			texts = g_steal_pointer(&tlw_a3);
+		}
+		if ((!(o)->lib)) {
+			g_ptr_array_add(files, g_strdup("src/main.tlw"));
+			g_ptr_array_add(texts, tc_man_new_main(name));
+		}
+		{
+			guint tlw_i4 = 0;
+			gint64 i = 0;
+			const gchar *f = NULL;
+			for (tlw_i4 = 0; tlw_i4 < files->len; tlw_i4++) {
+				g_autofree gchar *path = NULL;
+				i = (gint64)tlw_i4;
+				f = (const gchar *)g_ptr_array_index(files, tlw_i4);
+				path = tlw_str_path_join(dir, f);
+				{
+					g_autofree gchar *tlw_t5 = NULL;
+					tlw_mkdir_p((tlw_t5 = tlw_str_dirname(path)), &tlw_err);
+					if ((tlw_err == NULL)) {
+					}
+					else {
+						g_autoptr(GError) e = g_steal_pointer(&tlw_err);
+						{
+							g_autofree gchar *tlw_t6 = NULL;
+							g_autofree gchar *tlw_t7 = NULL;
+							tlw_printerr((tlw_t7 = g_strdup_printf("tallow: cannot create %s: %s", (tlw_t6 = tlw_str_dirname(path)), (e)->message)));
+						}
+						return 1;
+					}
+				}
+				tlw_file_write(path, ((gchar *)g_ptr_array_index(texts, tlw_index(i, texts->len))), &tlw_err);
+				if ((tlw_err == NULL)) {
+				}
+				else {
+					g_autoptr(GError) e_2 = g_steal_pointer(&tlw_err);
+					{
+						g_autofree gchar *tlw_t8 = NULL;
+						tlw_printerr((tlw_t8 = g_strdup_printf("tallow: cannot write %s: %s", path, (e_2)->message)));
+					}
+					return 1;
+				}
+			}
+		}
+		what = "program";
+		if ((o)->lib) {
+			what = "library";
+		}
+		{
+			g_autofree gchar *tlw_t9 = NULL;
+			g_autofree gchar *tlw_t10 = NULL;
+			tlw_print((tlw_t10 = g_strdup_printf("created %s/ (a %s): %s", dir, what, (tlw_t9 = tlw_str_join(files, ", ")))));
+		}
+		{
+			g_autofree gchar *tlw_t11 = NULL;
+			tlw_print((tlw_t11 = g_strdup_printf("next: cd %s && tallow build && tallow test", dir)));
+		}
+		return 0;
+	}
+}
+
+/*
+ * tc_main_cmd_project:
+ * @o: (transfer none): a `Opts`
+ *
+ * Defined at main.tlw:1122.
+ *
+ * Returns: a `int`
+ */
+gint
+tc_main_cmd_project(
+	TcMainOpts *o
+){
+	g_autofree gchar *path = NULL;
+	g_autoptr(TcManManifest) m = NULL;
+	g_autofree gchar *root = NULL;
+	g_autoptr(GArray) chosen = NULL;
+	gint64 status = 0;
+	if (tlw_str_eq((o)->command, "new")) {
+		return tc_main_project_new(o);
+	}
+	path = g_strdup("");
+	if ((tlw_str_eq((o)->command, "manifest") && (tlw_str_len((o)->file) > 0))) {
+		{
+			gchar *tlw_n0 = NULL;
+			tlw_n0 = g_strdup((o)->file);
+			g_clear_pointer(&path, g_free);
+			path = tlw_n0;
+		}
+	}
+	else {
+		{
+			g_autofree gchar *tlw_t1 = NULL;
+			gchar *tlw_n2 = NULL;
+			tlw_n2 = tc_main_find_manifest((tlw_t1 = tc_main_current_dir()));
+			g_clear_pointer(&path, g_free);
+			path = tlw_n2;
+		}
+	}
+	if ((tlw_str_len(path) == 0)) {
+		if (((tlw_str_eq((o)->command, "build") || tlw_str_eq((o)->command, "run")) || tlw_str_eq((o)->command, "check"))) {
+			{
+				g_autofree gchar *tlw_t3 = NULL;
+				g_autofree gchar *tlw_t4 = NULL;
+				tlw_printerr((tlw_t4 = g_strdup_printf("tallow: error[E0905]: no FILE.tlw given and no tallow.yaml in %s or its parents (try `tallow new NAME`, or --help)", (tlw_t3 = tc_main_current_dir()))));
+			}
+		}
+		else {
+			{
+				g_autofree gchar *tlw_t5 = NULL;
+				g_autofree gchar *tlw_t6 = NULL;
+				tlw_printerr((tlw_t6 = g_strdup_printf("tallow: error[E0905]: no tallow.yaml in %s or its parents (try `tallow new NAME`)", (tlw_t5 = tc_main_current_dir()))));
+			}
+		}
+		return 2;
+	}
+	m = tc_main_load_manifest(path);
+	if ((((gint64)((m)->errs)->len) > 0)) {
+		return 1;
+	}
+	if (tlw_str_eq((o)->command, "manifest")) {
+		{
+			g_autofree gchar *tlw_t7 = NULL;
+			tlw_write((tlw_t7 = tc_man_manifest_text(m)));
+		}
+		return 0;
+	}
+	root = tlw_str_dirname(path);
+	if ((!tlw_str_starts_with(root, "/"))) {
+		{
+			g_autofree gchar *tlw_t8 = NULL;
+			gchar *tlw_n9 = NULL;
+			tlw_n9 = tlw_str_path_join((tlw_t8 = tc_main_current_dir()), root);
+			g_clear_pointer(&root, g_free);
+			root = tlw_n9;
+		}
+	}
+	if (tlw_str_eq((o)->command, "list-packages")) {
+		return tc_main_project_packages(o, m, root);
+	}
+	if ((!tc_main_project_opts(o, m, root))) {
+		return 1;
+	}
+	if (tlw_str_eq((o)->command, "build")) {
+		return tc_main_project_build(o, m, root);
+	}
+	if (tlw_str_eq((o)->command, "run")) {
+		return tc_main_project_run(o, m, root);
+	}
+	if ((tlw_str_eq((o)->command, "test") && (((gint64)((o)->prog_args)->len) > 0))) {
+		return tc_main_cmd_test(o);
+	}
+	if (tlw_str_eq((o)->command, "test")) {
+		{
+			guint tlw_i10 = 0;
+			const gchar *t = NULL;
+			for (tlw_i10 = 0; tlw_i10 < (m)->tests->len; tlw_i10++) {
+				g_autofree gchar *p = NULL;
+				t = (const gchar *)g_ptr_array_index((m)->tests, tlw_i10);
+				p = tc_main_under(root, t);
+				if ((tlw_dir_exists(p) || tlw_file_exists(p))) {
+					g_ptr_array_add((o)->prog_args, g_steal_pointer(&p));
+				}
+			}
+		}
+		if ((((gint64)((o)->prog_args)->len) == 0)) {
+			{
+				g_autofree gchar *tlw_t11 = NULL;
+				g_autofree gchar *tlw_t12 = NULL;
+				tlw_printerr((tlw_t12 = g_strdup_printf("tallow: none of the test paths of tallow.yaml exist (%s)", (tlw_t11 = tlw_str_join((m)->tests, ", ")))));
+			}
+			return 1;
+		}
+		return tc_main_cmd_test(o);
+	}
+	chosen = tc_main_chosen_targets(o, m);
+	if ((((gint64)(chosen)->len) == 0)) {
+		return 1;
+	}
+	status = 0;
+	{
+		guint tlw_i13 = 0;
+		gint64 i = 0;
+		for (tlw_i13 = 0; tlw_i13 < chosen->len; tlw_i13++) {
+			i = g_array_index(chosen, gint64, tlw_i13);
+			{
+				gchar *tlw_n14 = NULL;
+				tlw_n14 = tc_main_under(root, (((TcManTarget *)g_ptr_array_index((m)->targets, tlw_index(i, (m)->targets->len))))->entry);
+				g_clear_pointer(&(o)->file, g_free);
+				(o)->file = tlw_n14;
+			}
+			if ((tc_main_cmd_check(o) != 0)) {
+				status = 1;
+			}
+		}
+	}
+	return ((gint)(status));
+}
+
+/*
  * tlw_user_main:
  * @args: (transfer none): a `[str]`
  *
- * Defined at main.tlw:704.
+ * Defined at main.tlw:1196.
  *
  * Returns: a `int`
  */
@@ -15257,7 +17743,7 @@ tlw_user_main(
 	gint64 i = 0;
 	g_autofree gchar *invoked = NULL;
 	gboolean have_command = 0;
-	o = tc_main_opts_new(g_strdup("render"), g_strdup(""), g_strdup(""), g_ptr_array_new_with_free_func(g_free), g_strdup(""), FALSE, FALSE, FALSE, g_strdup(""), g_strdup(""), 0, FALSE, g_ptr_array_new_with_free_func(g_free), FALSE, g_ptr_array_new_with_free_func(g_free), FALSE, FALSE, FALSE, FALSE, 10, FALSE, FALSE, FALSE);
+	o = tc_main_opts_new(g_strdup("render"), g_strdup(""), g_strdup(""), g_ptr_array_new_with_free_func(g_free), g_strdup(""), FALSE, FALSE, FALSE, g_strdup(""), g_strdup(""), 0, FALSE, g_ptr_array_new_with_free_func(g_free), FALSE, g_ptr_array_new_with_free_func(g_free), FALSE, FALSE, FALSE, FALSE, 10, FALSE, FALSE, FALSE, g_strdup(""), g_strdup(""), FALSE);
 	i = 1;
 	invoked = tlw_str_basename(((gchar *)g_ptr_array_index(args, tlw_index(0, args->len))));
 	have_command = tlw_str_eq(invoked, "tallowc");
@@ -15424,31 +17910,53 @@ tlw_user_main(
 		else if ((tlw_str_eq((o)->command, "check") && tlw_str_eq(a, "--caps"))) {
 			(o)->caps = TRUE;
 		}
+		else if (((tlw_str_eq(a, "-t") || tlw_str_eq(a, "--target")) && (((tlw_str_eq((o)->command, "build") || tlw_str_eq((o)->command, "run")) || tlw_str_eq((o)->command, "check")) || tlw_str_eq((o)->command, "list-packages")))) {
+			i += 1;
+			if ((i < ((gint64)(args)->len))) {
+				{
+					gchar *tlw_n11 = NULL;
+					tlw_n11 = g_strdup(((gchar *)g_ptr_array_index(args, tlw_index(i, args->len))));
+					g_clear_pointer(&(o)->target, g_free);
+					(o)->target = tlw_n11;
+				}
+			}
+		}
+		else if ((tlw_str_eq(a, "--lib") && tlw_str_eq((o)->command, "new"))) {
+			(o)->lib = TRUE;
+		}
+		else if (((tlw_str_eq(a, "--") && tlw_str_eq((o)->command, "run")) && (tlw_str_len((o)->file) == 0))) {
+			i += 1;
+			while ((i < ((gint64)(args)->len))) {
+				g_ptr_array_add((o)->prog_args, g_strdup(((gchar *)g_ptr_array_index(args, tlw_index(i, args->len)))));
+				i += 1;
+			}
+			break;
+		}
 		else if (tlw_str_eq(a, "--rebuild")) {
 			(o)->rebuild = TRUE;
 		}
-		else if (((!have_command) && (((((((((tlw_str_eq(a, "render") || tlw_str_eq(a, "check")) || tlw_str_eq(a, "build")) || tlw_str_eq(a, "explain")) || tlw_str_eq(a, "run")) || tlw_str_eq(a, "test")) || tlw_str_eq(a, "fmt")) || tlw_str_eq(a, "lsp")) || tlw_str_eq(a, "dap")) || tlw_str_eq(a, "verify")))) {
+		else if (((!have_command) && ((((((((((((tlw_str_eq(a, "render") || tlw_str_eq(a, "check")) || tlw_str_eq(a, "build")) || tlw_str_eq(a, "explain")) || tlw_str_eq(a, "run")) || tlw_str_eq(a, "test")) || tlw_str_eq(a, "fmt")) || tlw_str_eq(a, "lsp")) || tlw_str_eq(a, "dap")) || tlw_str_eq(a, "verify")) || tlw_str_eq(a, "new")) || tlw_str_eq(a, "list-packages")) || tlw_str_eq(a, "manifest")))) {
 			{
-				gchar *tlw_n11 = NULL;
-				tlw_n11 = g_strdup(a);
+				gchar *tlw_n12 = NULL;
+				tlw_n12 = g_strdup(a);
 				g_clear_pointer(&(o)->command, g_free);
-				(o)->command = tlw_n11;
+				(o)->command = tlw_n12;
 			}
 			have_command = TRUE;
 		}
 		else if (tlw_str_starts_with(a, "-")) {
 			{
-				g_autofree gchar *tlw_t12 = NULL;
-				tlw_printerr((tlw_t12 = g_strdup_printf("tallow: unknown option %s (try --help)", a)));
+				g_autofree gchar *tlw_t13 = NULL;
+				tlw_printerr((tlw_t13 = g_strdup_printf("tallow: unknown option %s (try --help)", a)));
 			}
 			return 2;
 		}
 		else if ((tlw_str_len((o)->file) == 0)) {
 			{
-				gchar *tlw_n13 = NULL;
-				tlw_n13 = g_strdup(a);
+				gchar *tlw_n14 = NULL;
+				tlw_n14 = g_strdup(a);
 				g_clear_pointer(&(o)->file, g_free);
-				(o)->file = tlw_n13;
+				(o)->file = tlw_n14;
 			}
 			have_command = TRUE;
 		}
@@ -15457,6 +17965,9 @@ tlw_user_main(
 			return 2;
 		}
 		i += 1;
+	}
+	if ((((tlw_str_eq((o)->command, "new") || tlw_str_eq((o)->command, "list-packages")) || tlw_str_eq((o)->command, "manifest")) || tc_main_is_project_call(o))) {
+		return tc_main_cmd_project(o);
 	}
 	if (tlw_str_eq((o)->command, "test")) {
 		return tc_main_cmd_test(o);
@@ -16177,6 +18688,11 @@ tc_diag_diag_codes(
 		g_ptr_array_add(tlw_a0, g_strdup("E0807 tallow built without Lua"));
 		g_ptr_array_add(tlw_a0, g_strdup("E0808 @lua function cannot cross to Lua"));
 		g_ptr_array_add(tlw_a0, g_strdup("E0809 inline lua in a non-LuaState"));
+		g_ptr_array_add(tlw_a0, g_strdup("E0901 invalid YAML in tallow.yaml"));
+		g_ptr_array_add(tlw_a0, g_strdup("E0902 YAML outside the supported subset"));
+		g_ptr_array_add(tlw_a0, g_strdup("E0903 unknown tallow.yaml key"));
+		g_ptr_array_add(tlw_a0, g_strdup("E0904 invalid tallow.yaml value"));
+		g_ptr_array_add(tlw_a0, g_strdup("E0905 no tallow.yaml found"));
 		g_ptr_array_add(tlw_a0, g_strdup("E1001 unknown capability"));
 		g_ptr_array_add(tlw_a0, g_strdup("E1002 capability not granted"));
 		g_ptr_array_add(tlw_a0, g_strdup("E1003 function uses more than its module grants"));
@@ -16189,7 +18705,7 @@ tc_diag_diag_codes(
  * tc_diag_is_diag_code:
  * @s: (transfer none): a `str`
  *
- * Defined at diag.tlw:250.
+ * Defined at diag.tlw:255.
  *
  * Returns: a `bool`
  */
@@ -16217,7 +18733,7 @@ tc_diag_is_diag_code(
  * tc_diag_diag_explain:
  * @code: (transfer none): a `str`
  *
- * Defined at diag.tlw:267.
+ * Defined at diag.tlw:272.
  *
  * Returns: (transfer full): a `str`
  */
@@ -16263,7 +18779,7 @@ tc_diag_diag_explain(
  * tc_diag_diag_explain_body:
  * @code: (transfer none): a `str`
  *
- * Defined at diag.tlw:284.
+ * Defined at diag.tlw:289.
  *
  * Returns: (transfer none): a `str`
  */
@@ -22386,7 +24902,7 @@ gchar *
 tc_chk_cfg_lua_pkg(
 	void
 ){
-	return tlw_inline_c6();
+	return tlw_inline_c8();
 }
 
 /*
@@ -43863,13 +46379,15 @@ tc_emit_emit_types(
  * tc_emit_emit_tuple_types:
  * @em: (transfer none): a `Em`
  * @types: (transfer none): a `Buf`
+ * @clears_out: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:4650.
+ * Defined at emit.tlw:4653.
  */
 void
 tc_emit_emit_tuple_types(
 	TcEmitEm *em,
-	GString *types
+	GString *types,
+	GString *clears_out
 ){
 	TcTyCompiler *c = NULL;
 	gint64 k = 0;
@@ -43999,11 +46517,11 @@ tc_emit_emit_tuple_types(
 			if ((tlw_buf_len(clears) > 0)) {
 				{
 					g_autofree gchar *tlw_t24 = NULL;
-					tlw_buf_push(types, (tlw_t24 = g_strdup_printf("static inline void\n%s_clear(\n%s *t\n){\n%s}\n\n", sn, n, tlw_buf_str(clears))));
+					tlw_buf_push(clears_out, (tlw_t24 = g_strdup_printf("static inline void\n%s_clear(\n%s *t\n){\n%s}\n\n", sn, n, tlw_buf_str(clears))));
 				}
 				{
 					g_autofree gchar *tlw_t25 = NULL;
-					tlw_buf_push(types, (tlw_t25 = g_strdup_printf("static inline void\n%s_free(\n%s *t\n){\n%s_clear(t);\ng_free(t);\n}\n\n", sn, n, sn)));
+					tlw_buf_push(clears_out, (tlw_t25 = g_strdup_printf("static inline void\n%s_free(\n%s *t\n){\n%s_clear(t);\ng_free(t);\n}\n\n", sn, n, sn)));
 				}
 			}
 			{
@@ -44019,7 +46537,7 @@ tc_emit_emit_tuple_types(
  * @src: (transfer none): a `str`
  * @out_name: (transfer none): a `str`
  *
- * Defined at emit.tlw:4711.
+ * Defined at emit.tlw:4714.
  *
  * Returns: (transfer full): a `str`
  */
@@ -44181,7 +46699,7 @@ tc_emit_reindent(
  * @em: (transfer none): a `Em`
  * @out: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:4821.
+ * Defined at emit.tlw:4824.
  */
 void
 tc_emit_emit_main_wrapper(
@@ -44290,7 +46808,7 @@ tc_emit_emit_main_wrapper(
  * tc_emit_lua_host_used:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at emit.tlw:4894.
+ * Defined at emit.tlw:4897.
  *
  * Returns: a `bool`
  */
@@ -44319,7 +46837,7 @@ tc_emit_lua_host_used(
 /*
  * tc_emit_lua_host_support:
  *
- * Defined at emit.tlw:4914.
+ * Defined at emit.tlw:4917.
  *
  * Returns: (transfer full): a `str`
  */
@@ -44349,7 +46867,7 @@ tc_emit_lua_host_support(
  * @dst: (transfer none): a `str`
  * @lname: (transfer none): a `str`
  *
- * Defined at emit.tlw:4932.
+ * Defined at emit.tlw:4935.
  *
  * Returns: (transfer full): a `str`
  */
@@ -44464,7 +46982,7 @@ tc_emit_lua_arg(
  * @em: (transfer none): a `Em`
  * @out: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:4985.
+ * Defined at emit.tlw:4988.
  */
 void
 tc_emit_emit_lua_exports(
@@ -44684,7 +47202,7 @@ tc_emit_emit_lua_exports(
  * tc_emit_emit_program:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at emit.tlw:5085.
+ * Defined at emit.tlw:5088.
  *
  * Returns: (transfer full): a `str`
  */
@@ -44709,6 +47227,7 @@ tc_emit_emit_program(
 	GString *hfns __attribute__((cleanup(tlw_cleanup_GString))) = NULL;
 	gint64 fn_protos_end = 0;
 	GString *tuples __attribute__((cleanup(tlw_cleanup_GString))) = NULL;
+	GString *tuple_clears __attribute__((cleanup(tlw_cleanup_GString))) = NULL;
 	const gchar *types_raw = NULL;
 	g_autofree gchar *types_text = NULL;
 	GString *out __attribute__((cleanup(tlw_cleanup_GString))) = NULL;
@@ -44962,7 +47481,8 @@ tc_emit_emit_program(
 		}
 	}
 	tuples = tlw_buf_new();
-	tc_emit_emit_tuple_types(em, tuples);
+	tuple_clears = tlw_buf_new();
+	tc_emit_emit_tuple_types(em, tuples, tuple_clears);
 	types_raw = tlw_buf_str(types);
 	{
 		g_autofree gchar *tlw_t28 = NULL;
@@ -45051,34 +47571,40 @@ tc_emit_emit_program(
 			tlw_buf_push(out, (tlw_t40 = g_strdup_printf("/* ---- prototypes ---- */\n\n%s\n", tlw_buf_str(protos))));
 		}
 	}
-	if ((tlw_buf_len(consts) > 0)) {
+	if ((tlw_buf_len(tuple_clears) > 0)) {
 		{
 			g_autofree gchar *tlw_t41 = NULL;
-			tlw_buf_push(out, (tlw_t41 = g_strdup_printf("/* ---- constants ---- */\n\n%s\n", tlw_buf_str(consts))));
+			tlw_buf_push(out, (tlw_t41 = g_strdup_printf("/* ---- tuple helpers that free ---- */\n\n%s", tlw_buf_str(tuple_clears))));
+		}
+	}
+	if ((tlw_buf_len(consts) > 0)) {
+		{
+			g_autofree gchar *tlw_t42 = NULL;
+			tlw_buf_push(out, (tlw_t42 = g_strdup_printf("/* ---- constants ---- */\n\n%s\n", tlw_buf_str(consts))));
 		}
 	}
 	if ((tlw_buf_len((em)->inline_fns) > 0)) {
 		{
-			g_autofree gchar *tlw_t42 = NULL;
-			tlw_buf_push(out, (tlw_t42 = g_strdup_printf("/* ---- inline blocks ---- */\n\n%s", tlw_buf_str((em)->inline_fns))));
+			g_autofree gchar *tlw_t43 = NULL;
+			tlw_buf_push(out, (tlw_t43 = g_strdup_printf("/* ---- inline blocks ---- */\n\n%s", tlw_buf_str((em)->inline_fns))));
 		}
 	}
 	if ((tlw_buf_len(helpers) > 0)) {
 		{
-			g_autofree gchar *tlw_t43 = NULL;
-			tlw_buf_push(out, (tlw_t43 = g_strdup_printf("/* ---- generated helpers ---- */\n\n%s", tlw_buf_str(helpers))));
+			g_autofree gchar *tlw_t44 = NULL;
+			tlw_buf_push(out, (tlw_t44 = g_strdup_printf("/* ---- generated helpers ---- */\n\n%s", tlw_buf_str(helpers))));
 		}
 	}
 	if (((tlw_buf_len(lprotos) > 0) || (tlw_buf_len((em)->late_defs) > 0))) {
 		{
-			g_autofree gchar *tlw_t44 = NULL;
-			tlw_buf_push(out, (tlw_t44 = g_strdup_printf("/* ---- lambdas and function values ---- */\n\n%s\n%s%s", tlw_buf_str(lprotos), tlw_buf_str(lhelpers), tlw_buf_str((em)->late_defs))));
+			g_autofree gchar *tlw_t45 = NULL;
+			tlw_buf_push(out, (tlw_t45 = g_strdup_printf("/* ---- lambdas and function values ---- */\n\n%s\n%s%s", tlw_buf_str(lprotos), tlw_buf_str(lhelpers), tlw_buf_str((em)->late_defs))));
 		}
 	}
 	if ((tlw_buf_len(fns) > 0)) {
 		{
-			g_autofree gchar *tlw_t45 = NULL;
-			tlw_buf_push(out, (tlw_t45 = g_strdup_printf("/* ---- functions ---- */\n\n%s", tlw_buf_str(fns))));
+			g_autofree gchar *tlw_t46 = NULL;
+			tlw_buf_push(out, (tlw_t46 = g_strdup_printf("/* ---- functions ---- */\n\n%s", tlw_buf_str(fns))));
 		}
 	}
 	tlw_buf_push(out, tlw_buf_str(lua_exports));
@@ -45090,31 +47616,31 @@ tc_emit_emit_program(
 	}
 	h_3 = tlw_buf_new();
 	{
-		const gchar *tlw_c46 = NULL;
-		g_autofree gchar *tlw_t47 = NULL;
+		const gchar *tlw_c47 = NULL;
 		g_autofree gchar *tlw_t48 = NULL;
-		tlw_c46 = (((TcAstModule *)g_ptr_array_index((c)->modules, tlw_index((c)->root, (c)->modules->len))))->name;
-		guard = g_strdup_printf("TLW_%s_H", (tlw_t48 = tc_util_upper_ascii((tlw_t47 = tc_util_snake_case((tlw_c46 != NULL ? tlw_c46 : "program"))))));
-	}
-	{
 		g_autofree gchar *tlw_t49 = NULL;
-		tlw_buf_push(h_3, (tlw_t49 = g_strdup_printf("/* Generated by tallow from %s. Do not edit. */\n\n#ifndef %s\n#define %s\n\n#include <tallow-rt.h>\n", root_path, guard, guard)));
+		tlw_c47 = (((TcAstModule *)g_ptr_array_index((c)->modules, tlw_index((c)->root, (c)->modules->len))))->name;
+		guard = g_strdup_printf("TLW_%s_H", (tlw_t49 = tc_util_upper_ascii((tlw_t48 = tc_util_snake_case((tlw_c47 != NULL ? tlw_c47 : "program"))))));
 	}
 	{
-		guint tlw_i50 = 0;
+		g_autofree gchar *tlw_t50 = NULL;
+		tlw_buf_push(h_3, (tlw_t50 = g_strdup_printf("/* Generated by tallow from %s. Do not edit. */\n\n#ifndef %s\n#define %s\n\n#include <tallow-rt.h>\n", root_path, guard, guard)));
+	}
+	{
+		guint tlw_i51 = 0;
 		const gchar *hh = NULL;
-		for (tlw_i50 = 0; tlw_i50 < inc_list->len; tlw_i50++) {
-			hh = (const gchar *)g_ptr_array_index(inc_list, tlw_i50);
+		for (tlw_i51 = 0; tlw_i51 < inc_list->len; tlw_i51++) {
+			hh = (const gchar *)g_ptr_array_index(inc_list, tlw_i51);
 			if (tlw_str_starts_with(hh, "<")) {
 				{
-					g_autofree gchar *tlw_t51 = NULL;
-					tlw_buf_push(h_3, (tlw_t51 = g_strdup_printf("#include %s\n", hh)));
+					g_autofree gchar *tlw_t52 = NULL;
+					tlw_buf_push(h_3, (tlw_t52 = g_strdup_printf("#include %s\n", hh)));
 				}
 			}
 			else {
 				{
-					g_autofree gchar *tlw_t52 = NULL;
-					tlw_buf_push(h_3, (tlw_t52 = g_strdup_printf("#include <%s>\n", hh)));
+					g_autofree gchar *tlw_t53 = NULL;
+					tlw_buf_push(h_3, (tlw_t53 = g_strdup_printf("#include <%s>\n", hh)));
 				}
 			}
 		}
@@ -45127,23 +47653,23 @@ tc_emit_emit_program(
 	tlw_buf_push(h_3, types_text);
 	all_protos = tlw_buf_str(protos);
 	{
-		g_autofree gchar *tlw_t53 = NULL;
-		tlw_buf_push(h_3, (tlw_t53 = tlw_str_slice(all_protos, 0, fn_protos_start)));
+		g_autofree gchar *tlw_t54 = NULL;
+		tlw_buf_push(h_3, (tlw_t54 = tlw_str_slice(all_protos, 0, fn_protos_start)));
 	}
 	tlw_buf_push(h_3, tlw_buf_str(hfns));
 	{
-		g_autofree gchar *tlw_t54 = NULL;
-		tlw_buf_push(h_3, (tlw_t54 = tlw_str_slice_from(all_protos, fn_protos_end)));
-	}
-	{
 		g_autofree gchar *tlw_t55 = NULL;
-		tlw_buf_push(h_3, (tlw_t55 = g_strdup_printf("\nG_END_DECLS\n\n#endif /* %s */\n", guard)));
+		tlw_buf_push(h_3, (tlw_t55 = tlw_str_slice_from(all_protos, fn_protos_end)));
 	}
 	{
-		gchar *tlw_n56 = NULL;
-		tlw_n56 = tc_emit_reindent(tlw_buf_str(h_3), "out.h");
+		g_autofree gchar *tlw_t56 = NULL;
+		tlw_buf_push(h_3, (tlw_t56 = g_strdup_printf("\nG_END_DECLS\n\n#endif /* %s */\n", guard)));
+	}
+	{
+		gchar *tlw_n57 = NULL;
+		tlw_n57 = tc_emit_reindent(tlw_buf_str(h_3), "out.h");
 		g_clear_pointer(&(c)->header_text, g_free);
-		(c)->header_text = tlw_n56;
+		(c)->header_text = tlw_n57;
 	}
 	return tc_emit_reindent(tlw_buf_str(out), (c)->out_name);
 }
@@ -45153,7 +47679,7 @@ tc_emit_emit_program(
  * @c: (transfer none): a `Compiler`
  * @md: (transfer none): a `Module`
  *
- * Defined at emit.tlw:5308.
+ * Defined at emit.tlw:5315.
  *
  * Returns: a `bool`
  */
@@ -45190,7 +47716,7 @@ tc_emit_gir_used(
  * @em: (transfer none): a `Em`
  * @it: (transfer none): a `Item`
  *
- * Defined at emit.tlw:5323.
+ * Defined at emit.tlw:5330.
  *
  * Returns: (transfer full): a `str`
  */
@@ -45312,7 +47838,7 @@ tc_emit_type_chunk(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at emit.tlw:5370.
+ * Defined at emit.tlw:5377.
  *
  * Returns: (transfer full): a `str`
  */
@@ -45387,7 +47913,7 @@ tc_emit_gir_type_name(
  * tc_emit_xml_escape:
  * @s: (transfer none): a `str`
  *
- * Defined at emit.tlw:5384.
+ * Defined at emit.tlw:5391.
  *
  * Returns: (transfer full): a `str`
  */
@@ -45424,7 +47950,7 @@ tc_emit_xml_escape(
  * @t: a `i64`
  * @ownp: a `bool`
  *
- * Defined at emit.tlw:5393.
+ * Defined at emit.tlw:5400.
  *
  * Returns: (transfer full): a `str`
  */
@@ -45455,7 +47981,7 @@ tc_emit_gir_type_elem(
  * @t: a `i64`
  * @ownp: a `bool`
  *
- * Defined at emit.tlw:5402.
+ * Defined at emit.tlw:5409.
  *
  * Returns: (transfer none): a `str`
  */
@@ -45476,7 +48002,7 @@ tc_emit_gir_transfer(
  * @c: (transfer none): a `Compiler`
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:5410.
+ * Defined at emit.tlw:5417.
  *
  * Returns: a `bool`
  */
@@ -45524,7 +48050,7 @@ tc_emit_gir_callable(
  * @method: a `bool`
  * @ind: (transfer none): a `str`
  *
- * Defined at emit.tlw:5433.
+ * Defined at emit.tlw:5440.
  *
  * Returns: (transfer full): a `str`
  */
@@ -45628,7 +48154,7 @@ tc_emit_gir_callable_xml(
  * @c: (transfer none): a `Compiler`
  * @it: (transfer none): a `Item`
  *
- * Defined at emit.tlw:5476.
+ * Defined at emit.tlw:5483.
  *
  * Returns: a `i64`
  */
@@ -45661,7 +48187,7 @@ tc_emit_gir_method_owner(
  * @cls: (transfer none): a `Item`
  * @pfx: (transfer none): a `str`
  *
- * Defined at emit.tlw:5493.
+ * Defined at emit.tlw:5500.
  *
  * Returns: (transfer full): a `str`
  */
@@ -45691,7 +48217,7 @@ tc_emit_gir_method_name(
  * @c: (transfer none): a `Compiler`
  * @it: (transfer none): a `Item`
  *
- * Defined at emit.tlw:5504.
+ * Defined at emit.tlw:5511.
  *
  * Returns: (transfer full): a `str`
  */
@@ -45720,7 +48246,7 @@ tc_emit_gir_parent_name(
  * @id: a `i64`
  * @pfx: (transfer none): a `str`
  *
- * Defined at emit.tlw:5521.
+ * Defined at emit.tlw:5528.
  *
  * Returns: (transfer full): a `str`
  */
@@ -45922,7 +48448,7 @@ tc_emit_gir_class_xml(
  * @em: (transfer none): a `Em`
  * @it: (transfer none): a `Item`
  *
- * Defined at emit.tlw:5612.
+ * Defined at emit.tlw:5619.
  *
  * Returns: (transfer full): a `str`
  */
@@ -46013,7 +48539,7 @@ tc_emit_gir_iface_xml(
  * @version: (transfer none): a `str`
  * @header: (transfer none): a `str`
  *
- * Defined at emit.tlw:5648.
+ * Defined at emit.tlw:5655.
  *
  * Returns: (transfer full): a `str`
  */
@@ -46189,7 +48715,7 @@ tc_emit_emit_gir(
  * tc_fmt_is_space:
  * @c: a `u8`
  *
- * Defined at fmt.tlw:41.
+ * Defined at fmt.tlw:45.
  *
  * Returns: a `bool`
  */
@@ -46204,7 +48730,7 @@ tc_fmt_is_space(
  * tc_fmt_lead_cols:
  * @line: (transfer none): a `str`
  *
- * Defined at fmt.tlw:46.
+ * Defined at fmt.tlw:50.
  *
  * Returns: a `i64`
  */
@@ -46240,7 +48766,7 @@ tc_fmt_lead_cols(
  * @line: (transfer none): a `str`
  * @want: a `i64`
  *
- * Defined at fmt.tlw:62.
+ * Defined at fmt.tlw:66.
  *
  * Returns: (transfer full): a `str`
  */
@@ -46274,7 +48800,7 @@ tc_fmt_lead_extra(
  * tc_fmt_strip_ws:
  * @line: (transfer none): a `str`
  *
- * Defined at fmt.tlw:81.
+ * Defined at fmt.tlw:85.
  *
  * Returns: (transfer full): a `str`
  */
@@ -46299,7 +48825,7 @@ tc_fmt_strip_ws(
  * tc_fmt_leading_closers:
  * @s: (transfer none): a `str`
  *
- * Defined at fmt.tlw:94.
+ * Defined at fmt.tlw:98.
  *
  * Returns: a `i64`
  */
@@ -46332,7 +48858,7 @@ tc_fmt_leading_closers(
  * @st: (transfer none): a `FmtState`
  * @line: (transfer none): a `str`
  *
- * Defined at fmt.tlw:108.
+ * Defined at fmt.tlw:112.
  */
 void
 tc_fmt_scan_line(
@@ -46365,11 +48891,41 @@ tc_fmt_scan_line(
 				i += 2;
 				continue;
 			}
+			if ((((c == '$') && ((i + 1) < n)) && (tlw_str_at(line, (i + 1)) == '{'))) {
+				{
+					gint64 tlw_e0 = 0;
+					tlw_e0 = 0;
+					g_array_append_vals((st)->interp, &tlw_e0, 1);
+				}
+				{
+					gboolean tlw_e1 = 0;
+					tlw_e1 = TRUE;
+					g_array_append_vals((st)->interp_heredoc, &tlw_e1, 1);
+				}
+				(st)->mode = TC_FMT_FMT_MODE_F_CODE;
+				i += 2;
+				continue;
+			}
 			i += 1;
 			continue;
 		}
 		if (((st)->mode == TC_FMT_FMT_MODE_F_STRING)) {
 			if ((c == '\\')) {
+				i += 2;
+				continue;
+			}
+			if ((((c == '$') && ((i + 1) < n)) && (tlw_str_at(line, (i + 1)) == '{'))) {
+				{
+					gint64 tlw_e2 = 0;
+					tlw_e2 = 0;
+					g_array_append_vals((st)->interp, &tlw_e2, 1);
+				}
+				{
+					gboolean tlw_e3 = 0;
+					tlw_e3 = FALSE;
+					g_array_append_vals((st)->interp_heredoc, &tlw_e3, 1);
+				}
+				(st)->mode = TC_FMT_FMT_MODE_F_CODE;
 				i += 2;
 				continue;
 			}
@@ -46405,6 +48961,37 @@ tc_fmt_scan_line(
 			i += 1;
 			continue;
 		}
+		if ((((gint64)((st)->interp)->len) > 0)) {
+			gint64 k = 0;
+			k = (((gint64)((st)->interp)->len) - 1);
+			if ((c == '{')) {
+				g_array_index((st)->interp, gint64, tlw_index(k, (st)->interp->len)) = (g_array_index((st)->interp, gint64, tlw_index(k, (st)->interp->len)) + 1);
+			}
+			else if (((c == '}') && (g_array_index((st)->interp, gint64, tlw_index(k, (st)->interp->len)) > 0))) {
+				g_array_index((st)->interp, gint64, tlw_index(k, (st)->interp->len)) = (g_array_index((st)->interp, gint64, tlw_index(k, (st)->interp->len)) - 1);
+			}
+			else if ((c == '}')) {
+				{
+					gint64 tlw_e4 = 0;
+					tlw_e4 = g_array_index((st)->interp, gint64, tlw_array_pop_check((st)->interp->len));
+					g_array_set_size((st)->interp, (st)->interp->len - 1);
+					(void)(tlw_e4);
+				}
+				{
+					gboolean tlw_e5 = 0;
+					tlw_e5 = g_array_index((st)->interp_heredoc, gboolean, tlw_array_pop_check((st)->interp_heredoc->len));
+					g_array_set_size((st)->interp_heredoc, (st)->interp_heredoc->len - 1);
+					if (tlw_e5) {
+						(st)->mode = TC_FMT_FMT_MODE_F_HEREDOC;
+					}
+					else {
+						(st)->mode = TC_FMT_FMT_MODE_F_STRING;
+					}
+				}
+			}
+			i += 1;
+			continue;
+		}
 		if ((((c == '{') || (c == '(')) || (c == '['))) {
 			(st)->pending += 1;
 		}
@@ -46415,16 +49002,16 @@ tc_fmt_scan_line(
 			else if ((((gint64)((st)->levels)->len) > 0)) {
 				gint64 top = 0;
 				{
-					gint64 tlw_e0 = 0;
-					tlw_e0 = g_array_index((st)->levels, gint64, tlw_array_pop_check((st)->levels->len));
+					gint64 tlw_e6 = 0;
+					tlw_e6 = g_array_index((st)->levels, gint64, tlw_array_pop_check((st)->levels->len));
 					g_array_set_size((st)->levels, (st)->levels->len - 1);
-					top = tlw_e0;
+					top = tlw_e6;
 				}
 				if ((top > 1)) {
 					{
-						gint64 tlw_e1 = 0;
-						tlw_e1 = (top - 1);
-						g_array_append_vals((st)->levels, &tlw_e1, 1);
+						gint64 tlw_e7 = 0;
+						tlw_e7 = (top - 1);
+						g_array_append_vals((st)->levels, &tlw_e7, 1);
 					}
 				}
 			}
@@ -46437,7 +49024,7 @@ tc_fmt_scan_line(
  * tc_fmt_end_line:
  * @st: (transfer none): a `FmtState`
  *
- * Defined at fmt.tlw:191.
+ * Defined at fmt.tlw:228.
  */
 void
 tc_fmt_end_line(
@@ -46458,7 +49045,7 @@ tc_fmt_end_line(
  * @st: (transfer none): a `FmtState`
  * @closers: a `i64`
  *
- * Defined at fmt.tlw:199.
+ * Defined at fmt.tlw:236.
  *
  * Returns: a `i64`
  */
@@ -46492,7 +49079,7 @@ tc_fmt_closed_levels(
  * tc_fmt_format_source:
  * @text: (transfer none): a `str`
  *
- * Defined at fmt.tlw:220.
+ * Defined at fmt.tlw:257.
  *
  * Returns: (transfer full): a `str`
  */
@@ -46509,7 +49096,7 @@ tc_fmt_format_source(
 	guint8 last_end = 0;
 	unix_ = tlw_str_replace(text, "\r\n", "\n");
 	lines = tlw_str_split(unix_, "\n");
-	st = tc_fmt_fmt_state_new(TC_FMT_FMT_MODE_F_CODE, g_array_new(FALSE, TRUE, sizeof(gint64)), 0);
+	st = tc_fmt_fmt_state_new(TC_FMT_FMT_MODE_F_CODE, g_array_new(FALSE, TRUE, sizeof(gint64)), 0, g_array_new(FALSE, TRUE, sizeof(gint64)), g_array_new(FALSE, TRUE, sizeof(gboolean)));
 	out = tlw_buf_new();
 	pending_blank = FALSE;
 	started = FALSE;
@@ -46618,7 +49205,7 @@ gchar *
 tc_lsp_lsp_read(
 	void
 ){
-	return tlw_inline_c7();
+	return tlw_inline_c9();
 }
 
 /*
@@ -46631,7 +49218,7 @@ void
 tc_lsp_lsp_write(
 	const gchar *body
 ){
-	tlw_inline_c8(body);
+	tlw_inline_c10(body);
 	return;
 }
 
@@ -46647,7 +49234,7 @@ gchar *
 tc_lsp_uri_path(
 	const gchar *uri
 ){
-	return tlw_inline_c9(uri);
+	return tlw_inline_c11(uri);
 }
 
 /*
@@ -46662,7 +49249,7 @@ gchar *
 tc_lsp_path_uri(
 	const gchar *path
 ){
-	return tlw_inline_c10(path);
+	return tlw_inline_c12(path);
 }
 
 /*
@@ -47332,7 +49919,7 @@ gchar *
 tc_dap_dap_self_exe(
 	void
 ){
-	return tlw_inline_c11();
+	return tlw_inline_c13();
 }
 
 /*
@@ -47346,7 +49933,7 @@ gchar *
 tc_dap_dap_printers(
 	void
 ){
-	return tlw_inline_c12();
+	return tlw_inline_c14();
 }
 
 /*
@@ -47360,7 +49947,7 @@ gchar *
 tc_dap_dap_tmpdir(
 	void
 ){
-	return tlw_inline_c13();
+	return tlw_inline_c15();
 }
 
 /*
@@ -47373,7 +49960,7 @@ void
 tc_dap_dap_rmdir(
 	const gchar *dir
 ){
-	tlw_inline_c14(dir);
+	tlw_inline_c16(dir);
 	return;
 }
 
@@ -47391,7 +49978,7 @@ tc_dap_dap_run_capture(
 	GPtrArray *argv,
 	const gchar *cwd
 ){
-	return tlw_inline_c15(argv, cwd);
+	return tlw_inline_c17(argv, cwd);
 }
 
 /*
@@ -47408,7 +49995,7 @@ tc_dap_dap_spawn(
 	GPtrArray *argv,
 	const gchar *cwd
 ){
-	return tlw_inline_c16(argv, cwd);
+	return tlw_inline_c18(argv, cwd);
 }
 
 /*
@@ -47422,7 +50009,7 @@ gchar *
 tc_dap_dap_pty(
 	void
 ){
-	return tlw_inline_c17();
+	return tlw_inline_c19();
 }
 
 /*
@@ -47445,7 +50032,7 @@ tc_dap_dap_poll(
 	gint64 d,
 	gint64 ms
 ){
-	return tlw_inline_c18(a, b, c, d, ms);
+	return tlw_inline_c20(a, b, c, d, ms);
 }
 
 /*
@@ -47462,7 +50049,7 @@ tc_dap_dap_fill(
 	gint64 fd,
 	GString *b
 ){
-	return tlw_inline_c19(fd, b);
+	return tlw_inline_c21(fd, b);
 }
 
 /*
@@ -47477,7 +50064,7 @@ tc_dap_dap_write_fd(
 	gint64 fd,
 	const gchar *s
 ){
-	tlw_inline_c20(fd, s);
+	tlw_inline_c22(fd, s);
 	return;
 }
 
@@ -47493,7 +50080,7 @@ gchar *
 tc_dap_dap_take_line(
 	GString *b
 ){
-	return tlw_inline_c21(b);
+	return tlw_inline_c23(b);
 }
 
 /*
@@ -47508,7 +50095,7 @@ gchar *
 tc_dap_dap_take_frame(
 	GString *b
 ){
-	return tlw_inline_c22(b);
+	return tlw_inline_c24(b);
 }
 
 /*
@@ -47523,7 +50110,7 @@ gchar *
 tc_dap_dap_drain(
 	gint64 fd
 ){
-	return tlw_inline_c23(fd);
+	return tlw_inline_c25(fd);
 }
 
 /*
@@ -47536,7 +50123,7 @@ void
 tc_dap_dap_reap(
 	gint64 pid
 ){
-	tlw_inline_c24(pid);
+	tlw_inline_c26(pid);
 	return;
 }
 
@@ -47550,7 +50137,7 @@ void
 tc_dap_dap_close(
 	gint64 fd
 ){
-	tlw_inline_c25(fd);
+	tlw_inline_c27(fd);
 	return;
 }
 
@@ -48961,7 +51548,7 @@ gchar *
 tc_dap_dap_cwd(
 	void
 ){
-	return tlw_inline_c26();
+	return tlw_inline_c28();
 }
 
 /*
@@ -53359,6 +55946,2690 @@ tc_vfy_verify_program(
 		tlw_buf_push((rep)->text, (tlw_t1 = g_strdup_printf("verify: %" G_GINT64_FORMAT " functions, %" G_GINT64_FORMAT " proved, %" G_GINT64_FORMAT " failed, %" G_GINT64_FORMAT " unknown, %" G_GINT64_FORMAT " skipped\n", (gint64)((rep)->functions), (gint64)((rep)->proved), (gint64)((rep)->failed), (gint64)((rep)->unknown), (gint64)((rep)->skipped))));
 	}
 	return g_steal_pointer(&rep);
+}
+
+/*
+ * tc_yaml_yl:
+ * @indent: a `i64`
+ * @text: (transfer none): a `str`
+ * @line: a `i64`
+ *
+ * Defined at yaml.tlw:46.
+ *
+ * Returns: (transfer full): a `YLine`
+ */
+TcYamlYLine *
+tc_yaml_yl(
+	gint64 indent,
+	const gchar *text,
+	gint64 line
+){
+	return tc_yaml_y_line_new(indent, g_strdup(text), line, g_strdup(""), g_strdup(""));
+}
+
+/*
+ * tc_yaml_yl_err:
+ * @indent: a `i64`
+ * @line: a `i64`
+ * @code: (transfer none): a `str`
+ * @msg: (transfer none): a `str`
+ *
+ * Defined at yaml.tlw:50.
+ *
+ * Returns: (transfer full): a `YLine`
+ */
+TcYamlYLine *
+tc_yaml_yl_err(
+	gint64 indent,
+	gint64 line,
+	const gchar *code,
+	const gchar *msg
+){
+	return tc_yaml_y_line_new(indent, g_strdup(""), line, g_strdup(code), g_strdup(msg));
+}
+
+/*
+ * tc_yaml_yerr:
+ * @code: (transfer none): a `str`
+ * @msg: (transfer none): a `str`
+ * @line: a `i64`
+ * @col: a `i64`
+ *
+ * Defined at yaml.tlw:54.
+ *
+ * Returns: (transfer full): a `Yaml`
+ */
+TcYamlYaml *
+tc_yaml_yerr(
+	const gchar *code,
+	const gchar *msg,
+	gint64 line,
+	gint64 col
+){
+	return tc_yaml_yaml_new_y_err(g_strdup(code), g_strdup(msg), line, col);
+}
+
+/*
+ * tc_yaml_yaml_line:
+ * @v: (transfer none): a `Yaml`
+ *
+ * Defined at yaml.tlw:59.
+ *
+ * Returns: a `i64`
+ */
+gint64
+tc_yaml_yaml_line(
+	TcYamlYaml *v
+){
+	{
+		gint64 line = 0;
+		gint64 line_2 = 0;
+		gint64 line_3 = 0;
+		gint64 line_4 = 0;
+		gint64 line_5 = 0;
+		if (((v)->tag == TC_YAML_YAML_Y_NULL)) {
+			line = (v)->u.y_null.line;
+			return line;
+		}
+		else if (((v)->tag == TC_YAML_YAML_Y_STR)) {
+			line_2 = (v)->u.y_str.line;
+			return line_2;
+		}
+		else if (((v)->tag == TC_YAML_YAML_Y_SEQ)) {
+			line_3 = (v)->u.y_seq.line;
+			return line_3;
+		}
+		else if (((v)->tag == TC_YAML_YAML_Y_MAP)) {
+			line_4 = (v)->u.y_map.line;
+			return line_4;
+		}
+		else {
+			line_5 = (v)->u.y_err.line;
+			return line_5;
+		}
+	}
+	tlw_unreachable();
+}
+
+/*
+ * tc_yaml_yaml_col:
+ * @v: (transfer none): a `Yaml`
+ *
+ * Defined at yaml.tlw:69.
+ *
+ * Returns: a `i64`
+ */
+gint64
+tc_yaml_yaml_col(
+	TcYamlYaml *v
+){
+	{
+		gint64 col = 0;
+		gint64 col_2 = 0;
+		gint64 col_3 = 0;
+		gint64 col_4 = 0;
+		gint64 col_5 = 0;
+		if (((v)->tag == TC_YAML_YAML_Y_NULL)) {
+			col = (v)->u.y_null.col;
+			return col;
+		}
+		else if (((v)->tag == TC_YAML_YAML_Y_STR)) {
+			col_2 = (v)->u.y_str.col;
+			return col_2;
+		}
+		else if (((v)->tag == TC_YAML_YAML_Y_SEQ)) {
+			col_3 = (v)->u.y_seq.col;
+			return col_3;
+		}
+		else if (((v)->tag == TC_YAML_YAML_Y_MAP)) {
+			col_4 = (v)->u.y_map.col;
+			return col_4;
+		}
+		else {
+			col_5 = (v)->u.y_err.col;
+			return col_5;
+		}
+	}
+	tlw_unreachable();
+}
+
+/*
+ * tc_yaml_yaml_kind:
+ * @v: (transfer none): a `Yaml`
+ *
+ * Defined at yaml.tlw:80.
+ *
+ * Returns: (transfer none): a `str`
+ */
+const gchar *
+tc_yaml_yaml_kind(
+	TcYamlYaml *v
+){
+	if (((v)->tag == TC_YAML_YAML_Y_NULL)) {
+		return "nothing";
+	}
+	else if (((v)->tag == TC_YAML_YAML_Y_STR)) {
+		return "a string";
+	}
+	else if (((v)->tag == TC_YAML_YAML_Y_SEQ)) {
+		return "a list";
+	}
+	else if (((v)->tag == TC_YAML_YAML_Y_MAP)) {
+		return "a mapping";
+	}
+	else {
+		return "an error";
+	}
+	tlw_unreachable();
+}
+
+/*
+ * tc_yaml_strip_comment:
+ * @t: (transfer none): a `str`
+ *
+ * Defined at yaml.tlw:93.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tc_yaml_strip_comment(
+	const gchar *t
+){
+	guint8 quote = 0;
+	gint64 end = 0;
+	gboolean escaped = 0;
+	gint64 e = 0;
+	quote = 0;
+	end = tlw_str_len(t);
+	escaped = FALSE;
+	{
+		gint64 i = 0;
+		gint64 tlw_end0 = 0;
+		tlw_end0 = tlw_str_len(t);
+		for (i = 0; i < tlw_end0; i++) {
+			guint8 c = 0;
+			c = tlw_str_at(t, i);
+			if ((quote != 0)) {
+				if (escaped) {
+					escaped = FALSE;
+				}
+				else if (((c == '\\') && (quote == '"'))) {
+					escaped = TRUE;
+				}
+				else if ((c == quote)) {
+					quote = 0;
+				}
+				continue;
+			}
+			if ((((c == '\'') || (c == '"')) && (((((i == 0) || (tlw_str_at(t, (i - 1)) == ' ')) || (tlw_str_at(t, (i - 1)) == '\t')) || (tlw_str_at(t, (i - 1)) == '[')) || (tlw_str_at(t, (i - 1)) == ',')))) {
+				quote = c;
+			}
+			else if (((c == '#') && (((i == 0) || (tlw_str_at(t, (i - 1)) == ' ')) || (tlw_str_at(t, (i - 1)) == '\t')))) {
+				end = i;
+				break;
+			}
+		}
+	}
+	e = end;
+	while (((e > 0) && (((tlw_str_at(t, (e - 1)) == ' ') || (tlw_str_at(t, (e - 1)) == '\t')) || (tlw_str_at(t, (e - 1)) == '\r')))) {
+		e -= 1;
+	}
+	return tlw_str_slice(t, 0, e);
+}
+
+/*
+ * tc_yaml_indent_of:
+ * @t: (transfer none): a `str`
+ *
+ * Defined at yaml.tlw:125.
+ *
+ * Returns: a `i64`
+ */
+gint64
+tc_yaml_indent_of(
+	const gchar *t
+){
+	gint64 n = 0;
+	n = 0;
+	while ((n < tlw_str_len(t))) {
+		if ((tlw_str_at(t, n) == '\t')) {
+			return (-1);
+		}
+		if ((tlw_str_at(t, n) != ' ')) {
+			break;
+		}
+		n += 1;
+	}
+	return n;
+}
+
+/*
+ * tc_yaml_is_dash:
+ * @t: (transfer none): a `str`
+ *
+ * Defined at yaml.tlw:140.
+ *
+ * Returns: a `bool`
+ */
+gboolean
+tc_yaml_is_dash(
+	const gchar *t
+){
+	return (tlw_str_eq(t, "-") || tlw_str_starts_with(t, "- "));
+}
+
+/*
+ * tc_yaml_yaml_lines:
+ * @text: (transfer none): a `str`
+ *
+ * Defined at yaml.tlw:150.
+ *
+ * Returns: (transfer full): a `[YLine]`
+ */
+GPtrArray *
+tc_yaml_yaml_lines(
+	const gchar *text
+){
+	g_autoptr(GPtrArray) out = NULL;
+	g_autoptr(GPtrArray) raw = NULL;
+	gboolean seen = 0;
+	out = g_ptr_array_new_with_free_func((GDestroyNotify)tc_yaml_y_line_free);
+	raw = tlw_str_split(text, "\n");
+	seen = FALSE;
+	{
+		guint tlw_i0 = 0;
+		gint64 n = 0;
+		const gchar *r = NULL;
+		for (tlw_i0 = 0; tlw_i0 < raw->len; tlw_i0++) {
+			gint64 ln = 0;
+			gint64 ind = 0;
+			g_autofree gchar *t = NULL;
+			gint64 col = 0;
+			n = (gint64)tlw_i0;
+			r = (const gchar *)g_ptr_array_index(raw, tlw_i0);
+			ln = (n + 1);
+			ind = tc_yaml_indent_of(r);
+			if ((ind < 0)) {
+				g_autofree gchar *body = NULL;
+				body = tlw_str_trim(r);
+				if (((tlw_str_len(body) == 0) || tlw_str_starts_with(body, "#"))) {
+					continue;
+				}
+				g_ptr_array_add(out, tc_yaml_yl_err(0, ln, "E0901", "a tab in indentation (YAML indents with spaces)"));
+				return g_steal_pointer(&out);
+			}
+			{
+				g_autofree gchar *tlw_t1 = NULL;
+				t = tc_yaml_strip_comment((tlw_t1 = tlw_str_slice_from(r, ind)));
+			}
+			if ((tlw_str_len(t) == 0)) {
+				continue;
+			}
+			if (((ind == 0) && (tlw_str_eq(t, "---") || tlw_str_starts_with(t, "--- ")))) {
+				if (seen) {
+					g_ptr_array_add(out, tc_yaml_yl_err(0, ln, "E0902", "a second YAML document (`---`); tallow.yaml holds one"));
+					return g_steal_pointer(&out);
+				}
+				{
+					g_autofree gchar *tlw_t2 = NULL;
+					gchar *tlw_n3 = NULL;
+					tlw_n3 = tlw_str_trim((tlw_t2 = tlw_str_slice_from(t, 3)));
+					g_clear_pointer(&t, g_free);
+					t = tlw_n3;
+				}
+				if ((tlw_str_len(t) == 0)) {
+					seen = TRUE;
+					continue;
+				}
+			}
+			if (((ind == 0) && tlw_str_eq(t, "..."))) {
+				break;
+			}
+			seen = TRUE;
+			col = ind;
+			while (tc_yaml_is_dash(t)) {
+				g_autofree gchar *rest = NULL;
+				gint64 k = 0;
+				g_ptr_array_add(out, tc_yaml_yl(col, "-", ln));
+				rest = tlw_str_slice_from(t, 1);
+				k = tc_yaml_indent_of(rest);
+				if ((k < 0)) {
+					g_ptr_array_add(out, tc_yaml_yl_err((col + 1), ln, "E0901", "a tab after `-` (YAML indents with spaces)"));
+					return g_steal_pointer(&out);
+				}
+				col = ((col + 1) + k);
+				{
+					gchar *tlw_n4 = NULL;
+					tlw_n4 = tlw_str_slice_from(rest, k);
+					g_clear_pointer(&t, g_free);
+					t = tlw_n4;
+				}
+				if ((tlw_str_len(t) == 0)) {
+					break;
+				}
+			}
+			if ((tlw_str_len(t) > 0)) {
+				g_ptr_array_add(out, tc_yaml_yl(col, t, ln));
+			}
+		}
+	}
+	return g_steal_pointer(&out);
+}
+
+/*
+ * tc_yaml_utf8_bytes:
+ * @cp: a `i64`
+ *
+ * Defined at yaml.tlw:210.
+ *
+ * Returns: (transfer full): a `[u8]`
+ */
+GArray *
+tc_yaml_utf8_bytes(
+	gint64 cp
+){
+	g_autoptr(GArray) out = NULL;
+	out = g_array_new(FALSE, TRUE, sizeof(guint8));
+	if ((cp < 128)) {
+		{
+			guint8 tlw_e0 = 0;
+			tlw_e0 = ((guint8)(cp));
+			g_array_append_vals(out, &tlw_e0, 1);
+		}
+	}
+	else if ((cp < 2048)) {
+		{
+			guint8 tlw_e1 = 0;
+			tlw_e1 = ((guint8)((192 | (cp >> 6))));
+			g_array_append_vals(out, &tlw_e1, 1);
+		}
+		{
+			guint8 tlw_e2 = 0;
+			tlw_e2 = ((guint8)((128 | (cp & 63))));
+			g_array_append_vals(out, &tlw_e2, 1);
+		}
+	}
+	else if ((cp < 65536)) {
+		{
+			guint8 tlw_e3 = 0;
+			tlw_e3 = ((guint8)((224 | (cp >> 12))));
+			g_array_append_vals(out, &tlw_e3, 1);
+		}
+		{
+			guint8 tlw_e4 = 0;
+			tlw_e4 = ((guint8)((128 | ((cp >> 6) & 63))));
+			g_array_append_vals(out, &tlw_e4, 1);
+		}
+		{
+			guint8 tlw_e5 = 0;
+			tlw_e5 = ((guint8)((128 | (cp & 63))));
+			g_array_append_vals(out, &tlw_e5, 1);
+		}
+	}
+	else {
+		{
+			guint8 tlw_e6 = 0;
+			tlw_e6 = ((guint8)((240 | (cp >> 18))));
+			g_array_append_vals(out, &tlw_e6, 1);
+		}
+		{
+			guint8 tlw_e7 = 0;
+			tlw_e7 = ((guint8)((128 | ((cp >> 12) & 63))));
+			g_array_append_vals(out, &tlw_e7, 1);
+		}
+		{
+			guint8 tlw_e8 = 0;
+			tlw_e8 = ((guint8)((128 | ((cp >> 6) & 63))));
+			g_array_append_vals(out, &tlw_e8, 1);
+		}
+		{
+			guint8 tlw_e9 = 0;
+			tlw_e9 = ((guint8)((128 | (cp & 63))));
+			g_array_append_vals(out, &tlw_e9, 1);
+		}
+	}
+	return g_steal_pointer(&out);
+}
+
+/*
+ * tc_yaml_hex_at:
+ * @t: (transfer none): a `str`
+ * @at: a `i64`
+ * @n: a `i64`
+ *
+ * Defined at yaml.tlw:231.
+ *
+ * Returns: a `i64`
+ */
+gint64
+tc_yaml_hex_at(
+	const gchar *t,
+	gint64 at,
+	gint64 n
+){
+	gint64 v = 0;
+	if (((at + n) > tlw_str_len(t))) {
+		return (-1);
+	}
+	v = 0;
+	{
+		gint64 i = 0;
+		gint64 tlw_end0 = 0;
+		tlw_end0 = n;
+		for (i = 0; i < tlw_end0; i++) {
+			guint8 c = 0;
+			gint64 d = 0;
+			c = tlw_str_at(t, (at + i));
+			d = (-1);
+			if (((c >= '0') && (c <= '9'))) {
+				d = ((gint64)(((guint8)(c - '0'))));
+			}
+			else if (((c >= 'a') && (c <= 'f'))) {
+				d = (((gint64)(((guint8)(c - 'a')))) + 10);
+			}
+			else if (((c >= 'A') && (c <= 'F'))) {
+				d = (((gint64)(((guint8)(c - 'A')))) + 10);
+			}
+			if ((d < 0)) {
+				return (-1);
+			}
+			v = ((v * 16) + d);
+		}
+	}
+	return v;
+}
+
+/*
+ * tc_yaml_quoted_at:
+ * @t: (transfer none): a `str`
+ * @at: a `i64`
+ * @line: a `i64`
+ * @col: a `i64`
+ *
+ * Defined at yaml.tlw:258.
+ *
+ * Returns: a `(Yaml, i64)`
+ */
+TlwTuple0
+tc_yaml_quoted_at(
+	const gchar *t,
+	gint64 at,
+	gint64 line,
+	gint64 col
+){
+	guint8 q = 0;
+	g_autoptr(GArray) out = NULL;
+	gint64 i = 0;
+	q = tlw_str_at(t, at);
+	out = g_array_new(FALSE, TRUE, sizeof(guint8));
+	i = (at + 1);
+	while ((i < tlw_str_len(t))) {
+		guint8 c = 0;
+		c = tlw_str_at(t, i);
+		if ((c == q)) {
+			if ((((q == '\'') && ((i + 1) < tlw_str_len(t))) && (tlw_str_at(t, (i + 1)) == '\''))) {
+				{
+					guint8 tlw_e0 = 0;
+					tlw_e0 = q;
+					g_array_append_vals(out, &tlw_e0, 1);
+				}
+				i += 2;
+				continue;
+			}
+			return tlw_tuple0_make(tc_yaml_yaml_new_y_str(tlw_bytes_slice(out, 0, ((gint64)(out)->len)), TRUE, line, (col + at)), (i + 1));
+		}
+		if (((c == '\\') && (q == '"'))) {
+			guint8 e = 0;
+			gint64 n = 0;
+			if (((i + 1) >= tlw_str_len(t))) {
+				break;
+			}
+			e = tlw_str_at(t, (i + 1));
+			n = 0;
+			if ((e == 'n')) {
+				{
+					guint8 tlw_e1 = 0;
+					tlw_e1 = '\n';
+					g_array_append_vals(out, &tlw_e1, 1);
+				}
+			}
+			else if ((e == 't')) {
+				{
+					guint8 tlw_e2 = 0;
+					tlw_e2 = '\t';
+					g_array_append_vals(out, &tlw_e2, 1);
+				}
+			}
+			else if ((e == 'r')) {
+				{
+					guint8 tlw_e3 = 0;
+					tlw_e3 = '\r';
+					g_array_append_vals(out, &tlw_e3, 1);
+				}
+			}
+			else if ((e == '0')) {
+				{
+					guint8 tlw_e4 = 0;
+					tlw_e4 = 0;
+					g_array_append_vals(out, &tlw_e4, 1);
+				}
+			}
+			else if (((((e == '\\') || (e == '"')) || (e == '/')) || (e == ' '))) {
+				{
+					guint8 tlw_e5 = 0;
+					tlw_e5 = e;
+					g_array_append_vals(out, &tlw_e5, 1);
+				}
+			}
+			else if ((e == 'x')) {
+				n = 2;
+			}
+			else if ((e == 'u')) {
+				n = 4;
+			}
+			else if ((e == 'U')) {
+				n = 8;
+			}
+			else {
+				{
+					g_autofree gchar *tlw_t6 = NULL;
+					g_autofree gchar *tlw_t7 = NULL;
+					return tlw_tuple0_make(tc_yaml_yerr("E0901", (tlw_t7 = g_strdup_printf("unknown escape `\\%s` in a double-quoted string", (tlw_t6 = tlw_str_from_byte(e)))), line, (col + i)), (-1));
+				}
+			}
+			if ((n > 0)) {
+				gint64 cp = 0;
+				cp = tc_yaml_hex_at(t, (i + 2), n);
+				if (((cp < 0) || (cp > 1114111))) {
+					{
+						g_autofree gchar *tlw_t8 = NULL;
+						g_autofree gchar *tlw_t9 = NULL;
+						return tlw_tuple0_make(tc_yaml_yerr("E0901", (tlw_t9 = g_strdup_printf("`\\%s` needs %" G_GINT64_FORMAT " hex digits", (tlw_t8 = tlw_str_from_byte(e)), (gint64)(n))), line, (col + i)), (-1));
+					}
+				}
+				{
+					g_autoptr(GArray) tlw_t10 = NULL;
+					GArray *tlw_v11 = NULL;
+					guint tlw_i12 = 0;
+					guint8 b = 0;
+					tlw_v11 = (tlw_t10 = tc_yaml_utf8_bytes(cp));
+					for (tlw_i12 = 0; tlw_i12 < tlw_v11->len; tlw_i12++) {
+						b = g_array_index(tlw_v11, guint8, tlw_i12);
+						{
+							guint8 tlw_e13 = 0;
+							tlw_e13 = b;
+							g_array_append_vals(out, &tlw_e13, 1);
+						}
+					}
+				}
+			}
+			i += (2 + n);
+			continue;
+		}
+		{
+			guint8 tlw_e14 = 0;
+			tlw_e14 = c;
+			g_array_append_vals(out, &tlw_e14, 1);
+		}
+		i += 1;
+	}
+	return tlw_tuple0_make(tc_yaml_yerr("E0901", "unterminated quoted string (a quoted scalar must end on its line)", line, (col + at)), (-1));
+}
+
+/*
+ * tc_yaml_plain:
+ * @s: (transfer none): a `str`
+ * @line: a `i64`
+ * @col: a `i64`
+ *
+ * Defined at yaml.tlw:317.
+ *
+ * Returns: (transfer full): a `Yaml`
+ */
+TcYamlYaml *
+tc_yaml_plain(
+	const gchar *s,
+	gint64 line,
+	gint64 col
+){
+	if ((((((tlw_str_len(s) == 0) || tlw_str_eq(s, "~")) || tlw_str_eq(s, "null")) || tlw_str_eq(s, "Null")) || tlw_str_eq(s, "NULL"))) {
+		return tc_yaml_yaml_new_y_null(line, col);
+	}
+	return tc_yaml_yaml_new_y_str(g_strdup(s), FALSE, line, col);
+}
+
+/*
+ * tc_yaml_flow_seq:
+ * @t: (transfer none): a `str`
+ * @line: a `i64`
+ * @col: a `i64`
+ *
+ * Defined at yaml.tlw:325.
+ *
+ * Returns: (transfer full): a `Yaml`
+ */
+TcYamlYaml *
+tc_yaml_flow_seq(
+	const gchar *t,
+	gint64 line,
+	gint64 col
+){
+	g_autoptr(GPtrArray) items = NULL;
+	gint64 i = 0;
+	gboolean need_item = 0;
+	items = g_ptr_array_new_with_free_func((GDestroyNotify)tc_yaml_yaml_free);
+	i = 1;
+	need_item = TRUE;
+	while ((i < tlw_str_len(t))) {
+		guint8 c = 0;
+		c = tlw_str_at(t, i);
+		if (((c == ' ') || (c == '\t'))) {
+			i += 1;
+			continue;
+		}
+		if ((c == ']')) {
+			if (((i + 1) != tlw_str_len(t))) {
+				return tc_yaml_yerr("E0901", "text after the end of a flow sequence", line, ((col + i) + 1));
+			}
+			return tc_yaml_yaml_new_y_seq(g_steal_pointer(&items), line, col);
+		}
+		if ((c == ',')) {
+			if (need_item) {
+				return tc_yaml_yerr("E0901", "an empty item in a flow sequence", line, (col + i));
+			}
+			need_item = TRUE;
+			i += 1;
+			continue;
+		}
+		if ((!need_item)) {
+			return tc_yaml_yerr("E0901", "expected `,` or `]` in a flow sequence", line, (col + i));
+		}
+		if (((c == '[') || (c == '{'))) {
+			return tc_yaml_yerr("E0902", "nested flow collections are not supported (write a block list)", line, (col + i));
+		}
+		if (((c == '\'') || (c == '"'))) {
+			g_autoptr(TcYamlYaml) v = NULL;
+			gint64 next = 0;
+			{
+				TlwTuple0 tlw_d0 __attribute__((cleanup(tlw_tuple0_clear))) = tlw_tuple0_zero();
+				tlw_d0 = tc_yaml_quoted_at(t, i, line, col);
+				v = g_steal_pointer(&tlw_d0.f0);
+				next = tlw_d0.f1;
+			}
+			if ((next < 0)) {
+				return g_steal_pointer(&v);
+			}
+			g_ptr_array_add(items, g_steal_pointer(&v));
+			i = next;
+		}
+		else {
+			gint64 j = 0;
+			g_autofree gchar *s = NULL;
+			j = i;
+			while ((((j < tlw_str_len(t)) && (tlw_str_at(t, j) != ',')) && (tlw_str_at(t, j) != ']'))) {
+				j += 1;
+			}
+			{
+				g_autofree gchar *tlw_t1 = NULL;
+				s = tlw_str_trim((tlw_t1 = tlw_str_slice(t, i, j)));
+			}
+			if ((tlw_str_contains(s, ": ") || tlw_str_ends_with(s, ":"))) {
+				return tc_yaml_yerr("E0902", "flow mappings are not supported (write a block mapping)", line, (col + i));
+			}
+			g_ptr_array_add(items, tc_yaml_plain(s, line, (col + i)));
+			i = j;
+		}
+		need_item = FALSE;
+	}
+	return tc_yaml_yerr("E0901", "unterminated flow sequence (it must end with `]` on its line)", line, col);
+}
+
+/*
+ * tc_yaml_yaml_inline:
+ * @t: (transfer none): a `str`
+ * @line: a `i64`
+ * @col: a `i64`
+ *
+ * Defined at yaml.tlw:383.
+ *
+ * Returns: (transfer full): a `Yaml`
+ */
+TcYamlYaml *
+tc_yaml_yaml_inline(
+	const gchar *t,
+	gint64 line,
+	gint64 col
+){
+	guint8 c = 0;
+	if ((tlw_str_len(t) == 0)) {
+		return tc_yaml_yaml_new_y_null(line, col);
+	}
+	c = tlw_str_at(t, 0);
+	if ((c == '[')) {
+		return tc_yaml_flow_seq(t, line, col);
+	}
+	if ((c == '{')) {
+		{
+			g_autofree gchar *tlw_t0 = NULL;
+			g_autofree gchar *tlw_t1 = NULL;
+			if (tlw_str_eq((tlw_t1 = tlw_str_trim((tlw_t0 = tlw_str_strip_prefix(t, "{")))), "}")) {
+				return tc_yaml_yaml_new_y_map(g_ptr_array_new_with_free_func(g_free), g_array_new(FALSE, TRUE, sizeof(gint64)), g_array_new(FALSE, TRUE, sizeof(gint64)), g_ptr_array_new_with_free_func((GDestroyNotify)tc_yaml_yaml_free), line, col);
+			}
+		}
+		return tc_yaml_yerr("E0902", "flow mappings are not supported (write a block mapping)", line, col);
+	}
+	if (((c == '|') || (c == '>'))) {
+		return tc_yaml_yerr("E0902", "block scalars (`|` and `>`) are not supported (write one quoted line)", line, col);
+	}
+	if (((c == '&') || (c == '*'))) {
+		return tc_yaml_yerr("E0902", "anchors and aliases are not supported", line, col);
+	}
+	if ((c == '!')) {
+		return tc_yaml_yerr("E0902", "tags are not supported", line, col);
+	}
+	if (((c == '@') || (c == '`'))) {
+		{
+			g_autofree gchar *tlw_t2 = NULL;
+			g_autofree gchar *tlw_t3 = NULL;
+			return tc_yaml_yerr("E0901", (tlw_t3 = g_strdup_printf("a plain scalar cannot start with `%s` (quote it)", (tlw_t2 = tlw_str_from_byte(c)))), line, col);
+		}
+	}
+	if (((c == '\'') || (c == '"'))) {
+		g_autoptr(TcYamlYaml) v = NULL;
+		gint64 next = 0;
+		{
+			TlwTuple0 tlw_d4 __attribute__((cleanup(tlw_tuple0_clear))) = tlw_tuple0_zero();
+			tlw_d4 = tc_yaml_quoted_at(t, 0, line, col);
+			v = g_steal_pointer(&tlw_d4.f0);
+			next = tlw_d4.f1;
+		}
+		if ((next < 0)) {
+			return g_steal_pointer(&v);
+		}
+		if ((next != tlw_str_len(t))) {
+			return tc_yaml_yerr("E0901", "text after a quoted string", line, (col + next));
+		}
+		return g_steal_pointer(&v);
+	}
+	if ((tlw_str_contains(t, ": ") || tlw_str_ends_with(t, ":"))) {
+		return tc_yaml_yerr("E0901", "a mapping cannot start on the same line as a value (put it on its own lines)", line, col);
+	}
+	return tc_yaml_plain(t, line, col);
+}
+
+/*
+ * tc_yaml_not_key:
+ *
+ * Defined at yaml.tlw:436.
+ *
+ * Returns: (transfer full): a `KeySplit`
+ */
+TcYamlKeySplit *
+tc_yaml_not_key(
+	void
+){
+	return tc_yaml_key_split_new(FALSE, g_strdup(""), g_strdup(""), 0, tc_yaml_yaml_new_y_null(0, 0));
+}
+
+/*
+ * tc_yaml_split_key:
+ * @t: (transfer none): a `str`
+ * @line: a `i64`
+ * @col: a `i64`
+ *
+ * Defined at yaml.tlw:441.
+ *
+ * Returns: (transfer full): a `KeySplit`
+ */
+TcYamlKeySplit *
+tc_yaml_split_key(
+	const gchar *t,
+	gint64 line,
+	gint64 col
+){
+	g_autofree gchar *key = NULL;
+	gint64 colon = 0;
+	gint64 off = 0;
+	key = g_strdup("");
+	colon = (-1);
+	if (((tlw_str_at(t, 0) == '\'') || (tlw_str_at(t, 0) == '"'))) {
+		g_autoptr(TcYamlYaml) k = NULL;
+		gint64 next = 0;
+		gint64 j = 0;
+		{
+			TlwTuple0 tlw_d0 __attribute__((cleanup(tlw_tuple0_clear))) = tlw_tuple0_zero();
+			tlw_d0 = tc_yaml_quoted_at(t, 0, line, col);
+			k = g_steal_pointer(&tlw_d0.f0);
+			next = tlw_d0.f1;
+		}
+		if ((next < 0)) {
+			return tc_yaml_key_split_new(TRUE, g_strdup(""), g_strdup(""), 0, g_steal_pointer(&k));
+		}
+		j = next;
+		while (((j < tlw_str_len(t)) && (tlw_str_at(t, j) == ' '))) {
+			j += 1;
+		}
+		if ((((j >= tlw_str_len(t)) || (tlw_str_at(t, j) != ':')) || (((j + 1) < tlw_str_len(t)) && (tlw_str_at(t, (j + 1)) != ' ')))) {
+			return tc_yaml_not_key();
+		}
+		{
+			const gchar *s = NULL;
+			if (((k)->tag == TC_YAML_YAML_Y_STR)) {
+				s = (k)->u.y_str.s;
+				{
+					gchar *tlw_n1 = NULL;
+					tlw_n1 = g_strdup(s);
+					g_clear_pointer(&key, g_free);
+					key = tlw_n1;
+				}
+			}
+			else {
+			}
+		}
+		colon = j;
+	}
+	else {
+		gint64 j_2 = 0;
+		if (((tlw_str_at(t, 0) == '[') || (tlw_str_at(t, 0) == '{'))) {
+			return tc_yaml_not_key();
+		}
+		if (((tlw_str_at(t, 0) == '?') && ((tlw_str_len(t) == 1) || (tlw_str_at(t, 1) == ' ')))) {
+			return tc_yaml_key_split_new(TRUE, g_strdup(""), g_strdup(""), 0, tc_yaml_yerr("E0902", "complex keys (`? `) are not supported", line, col));
+		}
+		j_2 = 0;
+		while ((j_2 < tlw_str_len(t))) {
+			if (((tlw_str_at(t, j_2) == ':') && (((j_2 + 1) == tlw_str_len(t)) || (tlw_str_at(t, (j_2 + 1)) == ' ')))) {
+				colon = j_2;
+				break;
+			}
+			j_2 += 1;
+		}
+		if ((colon < 0)) {
+			return tc_yaml_not_key();
+		}
+		{
+			g_autofree gchar *tlw_t2 = NULL;
+			gchar *tlw_n3 = NULL;
+			tlw_n3 = tlw_str_trim((tlw_t2 = tlw_str_slice(t, 0, colon)));
+			g_clear_pointer(&key, g_free);
+			key = tlw_n3;
+		}
+		if ((tlw_str_len(key) == 0)) {
+			return tc_yaml_key_split_new(TRUE, g_strdup(""), g_strdup(""), 0, tc_yaml_yerr("E0901", "an empty key", line, col));
+		}
+	}
+	off = (colon + 1);
+	while (((off < tlw_str_len(t)) && (tlw_str_at(t, off) == ' '))) {
+		off += 1;
+	}
+	return tc_yaml_key_split_new(TRUE, g_steal_pointer(&key), tlw_str_slice_from(t, off), off, tc_yaml_yaml_new_y_null(0, 0));
+}
+
+/*
+ * tc_yaml_deeper:
+ * @ls: (transfer none): a `[YLine]`
+ * @i: a `i64`
+ * @ind: a `i64`
+ *
+ * Defined at yaml.tlw:495.
+ *
+ * Returns: a `bool`
+ */
+gboolean
+tc_yaml_deeper(
+	GPtrArray *ls,
+	gint64 i,
+	gint64 ind
+){
+	return ((i < ((gint64)(ls)->len)) && ((((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->indent > ind));
+}
+
+/*
+ * tc_yaml_yp_seq:
+ * @ls: (transfer none): a `[YLine]`
+ * @start: a `i64`
+ * @ind: a `i64`
+ * @in_map: a `bool`
+ *
+ * Defined at yaml.tlw:503.
+ *
+ * Returns: a `(Yaml, i64)`
+ */
+TlwTuple0
+tc_yaml_yp_seq(
+	GPtrArray *ls,
+	gint64 start,
+	gint64 ind,
+	gboolean in_map
+){
+	g_autoptr(GPtrArray) items = NULL;
+	gint64 i = 0;
+	gint64 line = 0;
+	items = g_ptr_array_new_with_free_func((GDestroyNotify)tc_yaml_yaml_free);
+	i = start;
+	line = (((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(start, ls->len))))->line;
+	while (((i < ((gint64)(ls)->len)) && ((((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->indent == ind))) {
+		gint64 dl = 0;
+		gint64 dc = 0;
+		if ((!tlw_str_eq((((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->text, "-"))) {
+			if (in_map) {
+				break;
+			}
+			return tlw_tuple0_make(tc_yaml_yerr("E0901", "expected a `- ` item: a list cannot continue with a mapping key", (((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->line, ((((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->indent + 1)), (-1));
+		}
+		dl = (((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->line;
+		dc = ((((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->indent + 1);
+		i += 1;
+		if (tc_yaml_deeper(ls, i, ind)) {
+			g_autoptr(TcYamlYaml) child = NULL;
+			gint64 next = 0;
+			{
+				TlwTuple0 tlw_d0 __attribute__((cleanup(tlw_tuple0_clear))) = tlw_tuple0_zero();
+				tlw_d0 = tc_yaml_yp_block(ls, i, (((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->indent);
+				child = g_steal_pointer(&tlw_d0.f0);
+				next = tlw_d0.f1;
+			}
+			if ((next < 0)) {
+				return tlw_tuple0_make(g_steal_pointer(&child), (-1));
+			}
+			g_ptr_array_add(items, g_steal_pointer(&child));
+			i = next;
+		}
+		else {
+			g_ptr_array_add(items, tc_yaml_yaml_new_y_null(dl, (dc + 1)));
+		}
+	}
+	if (tc_yaml_deeper(ls, i, ind)) {
+		return tlw_tuple0_make(tc_yaml_yerr("E0901", "inconsistent indentation", (((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->line, ((((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->indent + 1)), (-1));
+	}
+	return tlw_tuple0_make(tc_yaml_yaml_new_y_seq(g_steal_pointer(&items), line, (ind + 1)), i);
+}
+
+/*
+ * tc_yaml_yp_map:
+ * @ls: (transfer none): a `[YLine]`
+ * @start: a `i64`
+ * @ind: a `i64`
+ *
+ * Defined at yaml.tlw:535.
+ *
+ * Returns: a `(Yaml, i64)`
+ */
+TlwTuple0
+tc_yaml_yp_map(
+	GPtrArray *ls,
+	gint64 start,
+	gint64 ind
+){
+	g_autoptr(GPtrArray) keys = NULL;
+	g_autoptr(GArray) klines = NULL;
+	g_autoptr(GArray) kcols = NULL;
+	g_autoptr(GPtrArray) vals = NULL;
+	gint64 i = 0;
+	gint64 line = 0;
+	keys = g_ptr_array_new_with_free_func(g_free);
+	klines = g_array_new(FALSE, TRUE, sizeof(gint64));
+	kcols = g_array_new(FALSE, TRUE, sizeof(gint64));
+	vals = g_ptr_array_new_with_free_func((GDestroyNotify)tc_yaml_yaml_free);
+	i = start;
+	line = (((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(start, ls->len))))->line;
+	while (((i < ((gint64)(ls)->len)) && ((((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->indent == ind))) {
+		TcYamlYLine *l = NULL;
+		g_autoptr(TcYamlKeySplit) ks = NULL;
+		l = ((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len)));
+		if (tlw_str_eq((l)->text, "-")) {
+			return tlw_tuple0_make(tc_yaml_yerr("E0901", "a `- ` item inside a mapping (indent it under a key)", (l)->line, ((l)->indent + 1)), (-1));
+		}
+		ks = tc_yaml_split_key((l)->text, (l)->line, ((l)->indent + 1));
+		if ((!(ks)->is_key)) {
+			return tlw_tuple0_make(tc_yaml_yerr("E0901", "expected `key: value`", (l)->line, ((l)->indent + 1)), (-1));
+		}
+		if ((((ks)->err)->tag == TC_YAML_YAML_Y_ERR)) {
+			return tlw_tuple0_make(tc_yaml_yerr(tc_yaml_errcode((ks)->err), tc_yaml_errmsg((ks)->err), tc_yaml_yaml_line((ks)->err), tc_yaml_yaml_col((ks)->err)), (-1));
+		}
+		{
+			guint tlw_i0 = 0;
+			const gchar *k = NULL;
+			for (tlw_i0 = 0; tlw_i0 < keys->len; tlw_i0++) {
+				k = (const gchar *)g_ptr_array_index(keys, tlw_i0);
+				if (tlw_str_eq(k, (ks)->key)) {
+					{
+						g_autofree gchar *tlw_t1 = NULL;
+						return tlw_tuple0_make(tc_yaml_yerr("E0901", (tlw_t1 = g_strdup_printf("duplicate key `%s`", (ks)->key)), (l)->line, ((l)->indent + 1)), (-1));
+					}
+				}
+			}
+		}
+		g_ptr_array_add(keys, g_strdup((ks)->key));
+		{
+			gint64 tlw_e2 = 0;
+			tlw_e2 = (l)->line;
+			g_array_append_vals(klines, &tlw_e2, 1);
+		}
+		{
+			gint64 tlw_e3 = 0;
+			tlw_e3 = ((l)->indent + 1);
+			g_array_append_vals(kcols, &tlw_e3, 1);
+		}
+		i += 1;
+		if ((tlw_str_len((ks)->rest) > 0)) {
+			g_autoptr(TcYamlYaml) v = NULL;
+			v = tc_yaml_yaml_inline((ks)->rest, (l)->line, (((l)->indent + 1) + (ks)->rest_off));
+			if (((v)->tag == TC_YAML_YAML_Y_ERR)) {
+				return tlw_tuple0_make(g_steal_pointer(&v), (-1));
+			}
+			if (tc_yaml_deeper(ls, i, ind)) {
+				{
+					g_autofree gchar *tlw_t4 = NULL;
+					return tlw_tuple0_make(tc_yaml_yerr("E0901", (tlw_t4 = g_strdup_printf("unexpected indentation: `%s` already has a value", (ks)->key)), (((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->line, ((((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->indent + 1)), (-1));
+				}
+			}
+			g_ptr_array_add(vals, g_steal_pointer(&v));
+		}
+		else if (tc_yaml_deeper(ls, i, ind)) {
+			g_autoptr(TcYamlYaml) child = NULL;
+			gint64 next = 0;
+			{
+				TlwTuple0 tlw_d5 __attribute__((cleanup(tlw_tuple0_clear))) = tlw_tuple0_zero();
+				tlw_d5 = tc_yaml_yp_block(ls, i, (((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->indent);
+				child = g_steal_pointer(&tlw_d5.f0);
+				next = tlw_d5.f1;
+			}
+			if ((next < 0)) {
+				return tlw_tuple0_make(g_steal_pointer(&child), (-1));
+			}
+			g_ptr_array_add(vals, g_steal_pointer(&child));
+			i = next;
+		}
+		else if ((((i < ((gint64)(ls)->len)) && ((((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->indent == ind)) && tlw_str_eq((((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->text, "-"))) {
+			g_autoptr(TcYamlYaml) child_2 = NULL;
+			gint64 next_2 = 0;
+			{
+				TlwTuple0 tlw_d6 __attribute__((cleanup(tlw_tuple0_clear))) = tlw_tuple0_zero();
+				tlw_d6 = tc_yaml_yp_seq(ls, i, ind, TRUE);
+				child_2 = g_steal_pointer(&tlw_d6.f0);
+				next_2 = tlw_d6.f1;
+			}
+			if ((next_2 < 0)) {
+				return tlw_tuple0_make(g_steal_pointer(&child_2), (-1));
+			}
+			g_ptr_array_add(vals, g_steal_pointer(&child_2));
+			i = next_2;
+		}
+		else {
+			g_ptr_array_add(vals, tc_yaml_yaml_new_y_null((l)->line, (((l)->indent + 1) + (ks)->rest_off)));
+		}
+	}
+	if (tc_yaml_deeper(ls, i, ind)) {
+		return tlw_tuple0_make(tc_yaml_yerr("E0901", "inconsistent indentation", (((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->line, ((((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->indent + 1)), (-1));
+	}
+	return tlw_tuple0_make(tc_yaml_yaml_new_y_map(g_steal_pointer(&keys), g_steal_pointer(&klines), g_steal_pointer(&kcols), g_steal_pointer(&vals), line, (ind + 1)), i);
+}
+
+/*
+ * tc_yaml_errcode:
+ * @v: (transfer none): a `Yaml`
+ *
+ * Defined at yaml.tlw:597.
+ *
+ * Returns: (transfer none): a `str`
+ */
+const gchar *
+tc_yaml_errcode(
+	TcYamlYaml *v
+){
+	{
+		const gchar *code = NULL;
+		if (((v)->tag == TC_YAML_YAML_Y_ERR)) {
+			code = (v)->u.y_err.code;
+			return code;
+		}
+		else {
+			return "";
+		}
+	}
+	tlw_unreachable();
+}
+
+/*
+ * tc_yaml_errmsg:
+ * @v: (transfer none): a `Yaml`
+ *
+ * Defined at yaml.tlw:604.
+ *
+ * Returns: (transfer none): a `str`
+ */
+const gchar *
+tc_yaml_errmsg(
+	TcYamlYaml *v
+){
+	{
+		const gchar *msg = NULL;
+		if (((v)->tag == TC_YAML_YAML_Y_ERR)) {
+			msg = (v)->u.y_err.msg;
+			return msg;
+		}
+		else {
+			return "";
+		}
+	}
+	tlw_unreachable();
+}
+
+/*
+ * tc_yaml_yp_block:
+ * @ls: (transfer none): a `[YLine]`
+ * @i: a `i64`
+ * @ind: a `i64`
+ *
+ * Defined at yaml.tlw:612.
+ *
+ * Returns: a `(Yaml, i64)`
+ */
+TlwTuple0
+tc_yaml_yp_block(
+	GPtrArray *ls,
+	gint64 i,
+	gint64 ind
+){
+	TcYamlYLine *l = NULL;
+	g_autoptr(TcYamlKeySplit) ks = NULL;
+	g_autoptr(TcYamlYaml) v = NULL;
+	l = ((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len)));
+	if (tlw_str_eq((l)->text, "-")) {
+		return tc_yaml_yp_seq(ls, i, ind, FALSE);
+	}
+	ks = tc_yaml_split_key((l)->text, (l)->line, ((l)->indent + 1));
+	if ((ks)->is_key) {
+		return tc_yaml_yp_map(ls, i, ind);
+	}
+	v = tc_yaml_yaml_inline((l)->text, (l)->line, ((l)->indent + 1));
+	if (((v)->tag == TC_YAML_YAML_Y_ERR)) {
+		return tlw_tuple0_make(g_steal_pointer(&v), (-1));
+	}
+	if (tc_yaml_deeper(ls, (i + 1), ind)) {
+		return tlw_tuple0_make(tc_yaml_yerr("E0901", "unexpected indentation (multi-line plain scalars are not supported)", (((TcYamlYLine *)g_ptr_array_index(ls, tlw_index((i + 1), ls->len))))->line, ((((TcYamlYLine *)g_ptr_array_index(ls, tlw_index((i + 1), ls->len))))->indent + 1)), (-1));
+	}
+	return tlw_tuple0_make(g_steal_pointer(&v), (i + 1));
+}
+
+/*
+ * tc_yaml_yaml_parse:
+ * @text: (transfer none): a `str`
+ *
+ * Defined at yaml.tlw:636.
+ *
+ * Returns: (transfer full): a `Yaml`
+ */
+TcYamlYaml *
+tc_yaml_yaml_parse(
+	const gchar *text
+){
+	g_autoptr(GPtrArray) ls = NULL;
+	g_autoptr(TcYamlYaml) v = NULL;
+	gint64 next = 0;
+	ls = tc_yaml_yaml_lines(text);
+	{
+		guint tlw_i0 = 0;
+		TcYamlYLine *l = NULL;
+		for (tlw_i0 = 0; tlw_i0 < ls->len; tlw_i0++) {
+			l = (TcYamlYLine *)g_ptr_array_index(ls, tlw_i0);
+			if ((tlw_str_len((l)->err) > 0)) {
+				return tc_yaml_yerr((l)->code, (l)->err, (l)->line, ((l)->indent + 1));
+			}
+		}
+	}
+	if ((((gint64)(ls)->len) == 0)) {
+		return tc_yaml_yaml_new_y_null(1, 1);
+	}
+	{
+		TlwTuple0 tlw_d1 __attribute__((cleanup(tlw_tuple0_clear))) = tlw_tuple0_zero();
+		tlw_d1 = tc_yaml_yp_block(ls, 0, (((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(0, ls->len))))->indent);
+		v = g_steal_pointer(&tlw_d1.f0);
+		next = tlw_d1.f1;
+	}
+	if ((next < 0)) {
+		return g_steal_pointer(&v);
+	}
+	if ((next < ((gint64)(ls)->len))) {
+		return tc_yaml_yerr("E0901", "inconsistent indentation (less than the document's first line)", (((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(next, ls->len))))->line, ((((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(next, ls->len))))->indent + 1));
+	}
+	return g_steal_pointer(&v);
+}
+
+/*
+ * tc_yaml_yaml_get:
+ * @m: (transfer none): a `Yaml`
+ * @key: (transfer none): a `str`
+ *
+ * Defined at yaml.tlw:659.
+ *
+ * Returns: (transfer none) (nullable): a `?Yaml`
+ */
+TcYamlYaml *
+tc_yaml_yaml_get(
+	TcYamlYaml *m,
+	const gchar *key
+){
+	{
+		GPtrArray *keys = NULL;
+		GPtrArray *vals = NULL;
+		if (((m)->tag == TC_YAML_YAML_Y_MAP)) {
+			keys = (m)->u.y_map.keys;
+			vals = (m)->u.y_map.vals;
+			{
+				guint tlw_i0 = 0;
+				gint64 i = 0;
+				const gchar *k = NULL;
+				for (tlw_i0 = 0; tlw_i0 < keys->len; tlw_i0++) {
+					i = (gint64)tlw_i0;
+					k = (const gchar *)g_ptr_array_index(keys, tlw_i0);
+					if (tlw_str_eq(k, key)) {
+						return ((TcYamlYaml *)g_ptr_array_index(vals, tlw_index(i, vals->len)));
+					}
+				}
+			}
+		}
+		else {
+		}
+	}
+	return NULL;
+}
+
+/*
+ * tc_yaml_yaml_str:
+ * @v: (transfer none): a `Yaml`
+ *
+ * Defined at yaml.tlw:674.
+ *
+ * Returns: (transfer none): a `str`
+ */
+const gchar *
+tc_yaml_yaml_str(
+	TcYamlYaml *v
+){
+	{
+		const gchar *s = NULL;
+		if (((v)->tag == TC_YAML_YAML_Y_STR)) {
+			s = (v)->u.y_str.s;
+			return s;
+		}
+		else {
+			return "";
+		}
+	}
+	tlw_unreachable();
+}
+
+/*
+ * tc_man_top_keys:
+ *
+ * Defined at manifest.tlw:60.
+ *
+ * Returns: (transfer full): a `[str]`
+ */
+GPtrArray *
+tc_man_top_keys(
+	void
+){
+	{
+		g_autoptr(GPtrArray) tlw_a0 = NULL;
+		tlw_a0 = g_ptr_array_new_with_free_func(g_free);
+		g_ptr_array_add(tlw_a0, g_strdup("name"));
+		g_ptr_array_add(tlw_a0, g_strdup("version"));
+		g_ptr_array_add(tlw_a0, g_strdup("license"));
+		g_ptr_array_add(tlw_a0, g_strdup("description"));
+		g_ptr_array_add(tlw_a0, g_strdup("sources"));
+		g_ptr_array_add(tlw_a0, g_strdup("include"));
+		g_ptr_array_add(tlw_a0, g_strdup("uses"));
+		g_ptr_array_add(tlw_a0, g_strdup("cflags"));
+		g_ptr_array_add(tlw_a0, g_strdup("libs"));
+		g_ptr_array_add(tlw_a0, g_strdup("tests"));
+		g_ptr_array_add(tlw_a0, g_strdup("targets"));
+		return g_steal_pointer(&tlw_a0);
+	}
+}
+
+/*
+ * tc_man_target_keys:
+ *
+ * Defined at manifest.tlw:63.
+ *
+ * Returns: (transfer full): a `[str]`
+ */
+GPtrArray *
+tc_man_target_keys(
+	void
+){
+	{
+		g_autoptr(GPtrArray) tlw_a0 = NULL;
+		tlw_a0 = g_ptr_array_new_with_free_func(g_free);
+		g_ptr_array_add(tlw_a0, g_strdup("kind"));
+		g_ptr_array_add(tlw_a0, g_strdup("entry"));
+		g_ptr_array_add(tlw_a0, g_strdup("header"));
+		g_ptr_array_add(tlw_a0, g_strdup("gir"));
+		return g_steal_pointer(&tlw_a0);
+	}
+}
+
+/*
+ * tc_man_join:
+ * @xs: (transfer none): a `[str]`
+ * @sep: (transfer none): a `str`
+ *
+ * Defined at manifest.tlw:65.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tc_man_join(
+	GPtrArray *xs,
+	const gchar *sep
+){
+	g_autofree gchar *out = NULL;
+	out = g_strdup("");
+	{
+		guint tlw_i0 = 0;
+		gint64 i = 0;
+		const gchar *x = NULL;
+		for (tlw_i0 = 0; tlw_i0 < xs->len; tlw_i0++) {
+			i = (gint64)tlw_i0;
+			x = (const gchar *)g_ptr_array_index(xs, tlw_i0);
+			if ((i > 0)) {
+				{
+					gchar *tlw_n1 = NULL;
+					tlw_n1 = g_strdup_printf("%s%s", out, sep);
+					g_clear_pointer(&out, g_free);
+					out = tlw_n1;
+				}
+			}
+			{
+				gchar *tlw_n2 = NULL;
+				tlw_n2 = g_strdup_printf("%s%s", out, x);
+				g_clear_pointer(&out, g_free);
+				out = tlw_n2;
+			}
+		}
+	}
+	return g_steal_pointer(&out);
+}
+
+/*
+ * tc_man_has:
+ * @xs: (transfer none): a `[str]`
+ * @s: (transfer none): a `str`
+ *
+ * Defined at manifest.tlw:76.
+ *
+ * Returns: a `bool`
+ */
+gboolean
+tc_man_has(
+	GPtrArray *xs,
+	const gchar *s
+){
+	{
+		guint tlw_i0 = 0;
+		const gchar *x = NULL;
+		for (tlw_i0 = 0; tlw_i0 < xs->len; tlw_i0++) {
+			x = (const gchar *)g_ptr_array_index(xs, tlw_i0);
+			if (tlw_str_eq(x, s)) {
+				return TRUE;
+			}
+		}
+	}
+	return FALSE;
+}
+
+/*
+ * tc_man_merr:
+ * @code: (transfer none): a `str`
+ * @msg: (transfer none): a `str`
+ * @line: a `i64`
+ * @col: a `i64`
+ *
+ * Defined at manifest.tlw:85.
+ *
+ * Returns: (transfer full): a `ManErr`
+ */
+TcManManErr *
+tc_man_merr(
+	const gchar *code,
+	const gchar *msg,
+	gint64 line,
+	gint64 col
+){
+	return tc_man_man_err_new(g_strdup(code), g_strdup(msg), line, col);
+}
+
+/*
+ * tc_man_verr:
+ * @v: (transfer none): a `Yaml`
+ * @msg: (transfer none): a `str`
+ *
+ * Defined at manifest.tlw:89.
+ *
+ * Returns: (transfer full): a `ManErr`
+ */
+TcManManErr *
+tc_man_verr(
+	TcYamlYaml *v,
+	const gchar *msg
+){
+	return tc_man_merr("E0904", msg, tc_yaml_yaml_line(v), tc_yaml_yaml_col(v));
+}
+
+/*
+ * tc_man_valid_name:
+ * @s: (transfer none): a `str`
+ *
+ * Defined at manifest.tlw:94.
+ *
+ * Returns: a `bool`
+ */
+gboolean
+tc_man_valid_name(
+	const gchar *s
+){
+	if ((tlw_str_len(s) == 0)) {
+		return FALSE;
+	}
+	{
+		gint64 i = 0;
+		gint64 tlw_end0 = 0;
+		tlw_end0 = tlw_str_len(s);
+		for (i = 0; i < tlw_end0; i++) {
+			guint8 c = 0;
+			gboolean alpha = 0;
+			c = tlw_str_at(s, i);
+			alpha = ((((c >= 'a') && (c <= 'z')) || ((c >= 'A') && (c <= 'Z'))) || (c == '_'));
+			if (((!alpha) && (!((i > 0) && (((c >= '0') && (c <= '9')) || (c == '-')))))) {
+				return FALSE;
+			}
+		}
+	}
+	return TRUE;
+}
+
+/*
+ * tc_man_valid_gir:
+ * @s: (transfer none): a `str`
+ *
+ * Defined at manifest.tlw:109.
+ *
+ * Returns: a `bool`
+ */
+gboolean
+tc_man_valid_gir(
+	const gchar *s
+){
+	{
+		TlwOptI64 tlw_v0 = tlw_opt_i64_none();
+		gint64 dash = 0;
+		tlw_v0 = tlw_str_rfind(s, "-");
+		if ((tlw_v0).has) {
+			g_autofree gchar *ns = NULL;
+			g_autofree gchar *ver = NULL;
+			dash = (tlw_v0).val;
+			ns = tlw_str_slice(s, 0, dash);
+			ver = tlw_str_slice_from(s, (dash + 1));
+			if ((((tlw_str_len(ns) == 0) || (tlw_str_len(ver) == 0)) || (!((tlw_str_at(ns, 0) >= 'A') && (tlw_str_at(ns, 0) <= 'Z'))))) {
+				return FALSE;
+			}
+			{
+				gint64 i = 0;
+				gint64 tlw_end1 = 0;
+				tlw_end1 = tlw_str_len(ns);
+				for (i = 0; i < tlw_end1; i++) {
+					guint8 c = 0;
+					c = tlw_str_at(ns, i);
+					if ((!((((c >= 'a') && (c <= 'z')) || ((c >= 'A') && (c <= 'Z'))) || ((c >= '0') && (c <= '9'))))) {
+						return FALSE;
+					}
+				}
+			}
+			{
+				gint64 i_2 = 0;
+				gint64 tlw_end2 = 0;
+				tlw_end2 = tlw_str_len(ver);
+				for (i_2 = 0; i_2 < tlw_end2; i_2++) {
+					if ((!(((tlw_str_at(ver, i_2) >= '0') && (tlw_str_at(ver, i_2) <= '9')) || (tlw_str_at(ver, i_2) == '.')))) {
+						return FALSE;
+					}
+				}
+			}
+			return TRUE;
+		}
+		else {
+			return FALSE;
+		}
+	}
+	tlw_unreachable();
+}
+
+/*
+ * tc_man_want_str:
+ * @v: (transfer none): a `Yaml`
+ * @what: (transfer none): a `str`
+ *
+ * Defined at manifest.tlw:135.
+ *
+ * Returns: a `(str, [ManErr])`
+ */
+TlwTuple1
+tc_man_want_str(
+	TcYamlYaml *v,
+	const gchar *what
+){
+	g_autoptr(GPtrArray) out = NULL;
+	out = g_ptr_array_new_with_free_func((GDestroyNotify)tc_man_man_err_free);
+	{
+		const gchar *s = NULL;
+		if (((v)->tag == TC_YAML_YAML_Y_STR)) {
+			s = (v)->u.y_str.s;
+			return tlw_tuple1_make(g_strdup(s), g_steal_pointer(&out));
+		}
+		else {
+			{
+				g_autofree gchar *tlw_t0 = NULL;
+				g_ptr_array_add(out, tc_man_verr(v, (tlw_t0 = g_strdup_printf("`%s` must be a string, found %s", what, tc_yaml_yaml_kind(v)))));
+			}
+			return tlw_tuple1_make(g_strdup(""), g_steal_pointer(&out));
+		}
+	}
+	tlw_unreachable();
+}
+
+/*
+ * tc_man_want_list:
+ * @v: (transfer none): a `Yaml`
+ * @what: (transfer none): a `str`
+ *
+ * Defined at manifest.tlw:147.
+ *
+ * Returns: a `([str], [ManErr])`
+ */
+TlwTuple2
+tc_man_want_list(
+	TcYamlYaml *v,
+	const gchar *what
+){
+	g_autoptr(GPtrArray) out = NULL;
+	g_autoptr(GPtrArray) errs = NULL;
+	out = g_ptr_array_new_with_free_func(g_free);
+	errs = g_ptr_array_new_with_free_func((GDestroyNotify)tc_man_man_err_free);
+	{
+		const gchar *s = NULL;
+		GPtrArray *items = NULL;
+		if (((v)->tag == TC_YAML_YAML_Y_STR)) {
+			s = (v)->u.y_str.s;
+			g_ptr_array_add(out, g_strdup(s));
+		}
+		else if (((v)->tag == TC_YAML_YAML_Y_NULL)) {
+		}
+		else if (((v)->tag == TC_YAML_YAML_Y_SEQ)) {
+			items = (v)->u.y_seq.items;
+			{
+				guint tlw_i0 = 0;
+				TcYamlYaml *it = NULL;
+				for (tlw_i0 = 0; tlw_i0 < items->len; tlw_i0++) {
+					it = (TcYamlYaml *)g_ptr_array_index(items, tlw_i0);
+					{
+						const gchar *s_2 = NULL;
+						if (((it)->tag == TC_YAML_YAML_Y_STR)) {
+							s_2 = (it)->u.y_str.s;
+							g_ptr_array_add(out, g_strdup(s_2));
+						}
+						else {
+							{
+								g_autofree gchar *tlw_t1 = NULL;
+								g_ptr_array_add(errs, tc_man_verr(it, (tlw_t1 = g_strdup_printf("every item of `%s` must be a string, found %s", what, tc_yaml_yaml_kind(it)))));
+							}
+						}
+					}
+				}
+			}
+		}
+		else {
+			{
+				g_autofree gchar *tlw_t2 = NULL;
+				g_ptr_array_add(errs, tc_man_verr(v, (tlw_t2 = g_strdup_printf("`%s` must be a list of strings, found %s", what, tc_yaml_yaml_kind(v)))));
+			}
+		}
+	}
+	return tlw_tuple2_make(g_steal_pointer(&out), g_steal_pointer(&errs));
+}
+
+/*
+ * tc_man_want_bool:
+ * @v: (transfer none): a `Yaml`
+ * @what: (transfer none): a `str`
+ *
+ * Defined at manifest.tlw:175.
+ *
+ * Returns: a `(bool, [ManErr])`
+ */
+TlwTuple3
+tc_man_want_bool(
+	TcYamlYaml *v,
+	const gchar *what
+){
+	g_autoptr(GPtrArray) errs = NULL;
+	const gchar *s = NULL;
+	errs = g_ptr_array_new_with_free_func((GDestroyNotify)tc_man_man_err_free);
+	s = tc_yaml_yaml_str(v);
+	if (((tlw_str_eq(s, "true") || tlw_str_eq(s, "True")) || tlw_str_eq(s, "TRUE"))) {
+		return tlw_tuple3_make(TRUE, g_steal_pointer(&errs));
+	}
+	if (((tlw_str_eq(s, "false") || tlw_str_eq(s, "False")) || tlw_str_eq(s, "FALSE"))) {
+		return tlw_tuple3_make(FALSE, g_steal_pointer(&errs));
+	}
+	{
+		g_autofree gchar *tlw_t0 = NULL;
+		g_ptr_array_add(errs, tc_man_verr(v, (tlw_t0 = g_strdup_printf("`%s` must be `true` or `false`", what))));
+	}
+	return tlw_tuple3_make(FALSE, g_steal_pointer(&errs));
+}
+
+/*
+ * tc_man_default_entry:
+ * @kind: (transfer none): a `str`
+ * @name: (transfer none): a `str`
+ *
+ * Defined at manifest.tlw:189.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tc_man_default_entry(
+	const gchar *kind,
+	const gchar *name
+){
+	if (tlw_str_eq(kind, "library")) {
+		{
+			g_autofree gchar *tlw_t0 = NULL;
+			return g_strdup_printf("src/%s.tlw", (tlw_t0 = tlw_str_replace(name, "-", "_")));
+		}
+	}
+	return g_strdup("src/main.tlw");
+}
+
+/*
+ * tc_man_read_target:
+ * @name: (transfer none): a `str`
+ * @nline: a `i64`
+ * @ncol: a `i64`
+ * @v: (transfer none): a `Yaml`
+ *
+ * Defined at manifest.tlw:197.
+ *
+ * Returns: a `(Target, [ManErr])`
+ */
+TlwTuple4
+tc_man_read_target(
+	const gchar *name,
+	gint64 nline,
+	gint64 ncol,
+	TcYamlYaml *v
+){
+	g_autoptr(GPtrArray) errs = NULL;
+	g_autoptr(TcManTarget) t = NULL;
+	errs = g_ptr_array_new_with_free_func((GDestroyNotify)tc_man_man_err_free);
+	t = tc_man_target_new(g_strdup(name), g_strdup("program"), g_strdup(""), TRUE, g_strdup(""));
+	if ((!tc_man_valid_name(name))) {
+		{
+			g_autofree gchar *tlw_t0 = NULL;
+			g_ptr_array_add(errs, tc_man_merr("E0904", (tlw_t0 = g_strdup_printf("target name `%s` must be letters, digits, `_` and `-`, starting with a letter or `_`", name)), nline, ncol));
+		}
+	}
+	{
+		GPtrArray *keys = NULL;
+		GArray *klines = NULL;
+		GArray *kcols = NULL;
+		GPtrArray *vals = NULL;
+		if (((v)->tag == TC_YAML_YAML_Y_NULL)) {
+		}
+		else if (((v)->tag == TC_YAML_YAML_Y_MAP)) {
+			keys = (v)->u.y_map.keys;
+			klines = (v)->u.y_map.klines;
+			kcols = (v)->u.y_map.kcols;
+			vals = (v)->u.y_map.vals;
+			{
+				guint tlw_i1 = 0;
+				gint64 i = 0;
+				const gchar *k = NULL;
+				for (tlw_i1 = 0; tlw_i1 < keys->len; tlw_i1++) {
+					TcYamlYaml *val = NULL;
+					i = (gint64)tlw_i1;
+					k = (const gchar *)g_ptr_array_index(keys, tlw_i1);
+					val = ((TcYamlYaml *)g_ptr_array_index(vals, tlw_index(i, vals->len)));
+					if (tlw_str_eq(k, "kind")) {
+						g_autofree gchar *s = NULL;
+						g_autoptr(GPtrArray) es = NULL;
+						{
+							TlwTuple1 tlw_d2 __attribute__((cleanup(tlw_tuple1_clear))) = tlw_tuple1_zero();
+							tlw_d2 = tc_man_want_str(val, "kind");
+							s = g_steal_pointer(&tlw_d2.f0);
+							es = g_steal_pointer(&tlw_d2.f1);
+						}
+						{
+							guint tlw_i3 = 0;
+							TcManManErr *e = NULL;
+							for (tlw_i3 = 0; tlw_i3 < es->len; tlw_i3++) {
+								e = (TcManManErr *)g_ptr_array_index(es, tlw_i3);
+								g_ptr_array_add(errs, tc_man_merr((e)->code, (e)->msg, (e)->line, (e)->col));
+							}
+						}
+						if ((tlw_str_eq(s, "program") || tlw_str_eq(s, "library"))) {
+							{
+								gchar *tlw_n4 = NULL;
+								tlw_n4 = g_steal_pointer(&s);
+								g_clear_pointer(&(t)->kind, g_free);
+								(t)->kind = tlw_n4;
+							}
+						}
+						else if ((((gint64)(es)->len) == 0)) {
+							{
+								g_autofree gchar *tlw_t5 = NULL;
+								g_ptr_array_add(errs, tc_man_verr(val, (tlw_t5 = g_strdup_printf("`kind` is `program` or `library`, not `%s`", s))));
+							}
+						}
+					}
+					else if (tlw_str_eq(k, "entry")) {
+						g_autofree gchar *s_2 = NULL;
+						g_autoptr(GPtrArray) es_2 = NULL;
+						{
+							TlwTuple1 tlw_d6 __attribute__((cleanup(tlw_tuple1_clear))) = tlw_tuple1_zero();
+							tlw_d6 = tc_man_want_str(val, "entry");
+							s_2 = g_steal_pointer(&tlw_d6.f0);
+							es_2 = g_steal_pointer(&tlw_d6.f1);
+						}
+						{
+							guint tlw_i7 = 0;
+							TcManManErr *e_2 = NULL;
+							for (tlw_i7 = 0; tlw_i7 < es_2->len; tlw_i7++) {
+								e_2 = (TcManManErr *)g_ptr_array_index(es_2, tlw_i7);
+								g_ptr_array_add(errs, tc_man_merr((e_2)->code, (e_2)->msg, (e_2)->line, (e_2)->col));
+							}
+						}
+						if (((((gint64)(es_2)->len) == 0) && (!tlw_str_ends_with(s_2, ".tlw")))) {
+							{
+								g_autofree gchar *tlw_t8 = NULL;
+								g_ptr_array_add(errs, tc_man_verr(val, (tlw_t8 = g_strdup_printf("`entry` names a .tlw file, not `%s`", s_2))));
+							}
+						}
+						{
+							gchar *tlw_n9 = NULL;
+							tlw_n9 = g_steal_pointer(&s_2);
+							g_clear_pointer(&(t)->entry, g_free);
+							(t)->entry = tlw_n9;
+						}
+					}
+					else if (tlw_str_eq(k, "header")) {
+						gboolean b = 0;
+						g_autoptr(GPtrArray) es_3 = NULL;
+						{
+							TlwTuple3 tlw_d10 __attribute__((cleanup(tlw_tuple3_clear))) = tlw_tuple3_zero();
+							tlw_d10 = tc_man_want_bool(val, "header");
+							b = tlw_d10.f0;
+							es_3 = g_steal_pointer(&tlw_d10.f1);
+						}
+						{
+							guint tlw_i11 = 0;
+							TcManManErr *e_3 = NULL;
+							for (tlw_i11 = 0; tlw_i11 < es_3->len; tlw_i11++) {
+								e_3 = (TcManManErr *)g_ptr_array_index(es_3, tlw_i11);
+								g_ptr_array_add(errs, tc_man_merr((e_3)->code, (e_3)->msg, (e_3)->line, (e_3)->col));
+							}
+						}
+						(t)->header = b;
+					}
+					else if (tlw_str_eq(k, "gir")) {
+						g_autofree gchar *s_3 = NULL;
+						g_autoptr(GPtrArray) es_4 = NULL;
+						{
+							TlwTuple1 tlw_d12 __attribute__((cleanup(tlw_tuple1_clear))) = tlw_tuple1_zero();
+							tlw_d12 = tc_man_want_str(val, "gir");
+							s_3 = g_steal_pointer(&tlw_d12.f0);
+							es_4 = g_steal_pointer(&tlw_d12.f1);
+						}
+						{
+							guint tlw_i13 = 0;
+							TcManManErr *e_4 = NULL;
+							for (tlw_i13 = 0; tlw_i13 < es_4->len; tlw_i13++) {
+								e_4 = (TcManManErr *)g_ptr_array_index(es_4, tlw_i13);
+								g_ptr_array_add(errs, tc_man_merr((e_4)->code, (e_4)->msg, (e_4)->line, (e_4)->col));
+							}
+						}
+						if (((((gint64)(es_4)->len) == 0) && (!tc_man_valid_gir(s_3)))) {
+							{
+								g_autofree gchar *tlw_t14 = NULL;
+								g_ptr_array_add(errs, tc_man_verr(val, (tlw_t14 = g_strdup_printf("`gir` is `Namespace-Version` (like `Greet-1.0`), not `%s`", s_3))));
+							}
+						}
+						{
+							gchar *tlw_n15 = NULL;
+							tlw_n15 = g_steal_pointer(&s_3);
+							g_clear_pointer(&(t)->gir, g_free);
+							(t)->gir = tlw_n15;
+						}
+					}
+					else {
+						{
+							g_autoptr(GPtrArray) tlw_t16 = NULL;
+							g_autofree gchar *tlw_t17 = NULL;
+							g_autofree gchar *tlw_t18 = NULL;
+							g_ptr_array_add(errs, tc_man_merr("E0903", (tlw_t18 = g_strdup_printf("unknown target key `%s` (a target takes %s)", k, (tlw_t17 = tc_man_join((tlw_t16 = tc_man_target_keys()), ", ")))), g_array_index(klines, gint64, tlw_index(i, klines->len)), g_array_index(kcols, gint64, tlw_index(i, kcols->len))));
+						}
+					}
+				}
+			}
+		}
+		else {
+			{
+				g_autofree gchar *tlw_t19 = NULL;
+				g_ptr_array_add(errs, tc_man_verr(v, (tlw_t19 = g_strdup_printf("target `%s` must be a mapping (`kind:`, `entry:`, ...), found %s", name, tc_yaml_yaml_kind(v)))));
+			}
+		}
+	}
+	if ((tlw_str_eq((t)->kind, "program") && (tlw_str_len((t)->gir) > 0))) {
+		{
+			g_autofree gchar *tlw_t20 = NULL;
+			g_ptr_array_add(errs, tc_man_merr("E0904", (tlw_t20 = g_strdup_printf("`gir` is for a `library` target; `%s` is a program", name)), nline, ncol));
+		}
+	}
+	if ((tlw_str_len((t)->entry) == 0)) {
+		{
+			gchar *tlw_n21 = NULL;
+			tlw_n21 = tc_man_default_entry((t)->kind, name);
+			g_clear_pointer(&(t)->entry, g_free);
+			(t)->entry = tlw_n21;
+		}
+	}
+	return tlw_tuple4_make(g_steal_pointer(&t), g_steal_pointer(&errs));
+}
+
+/*
+ * tc_man_empty_manifest:
+ *
+ * Defined at manifest.tlw:260.
+ *
+ * Returns: (transfer full): a `Manifest`
+ */
+TcManManifest *
+tc_man_empty_manifest(
+	void
+){
+	{
+		g_autoptr(GPtrArray) tlw_a0 = NULL;
+		tlw_a0 = g_ptr_array_new_with_free_func(g_free);
+		g_ptr_array_add(tlw_a0, g_strdup("src"));
+		return tc_man_manifest_new(g_strdup(""), g_strdup("0.1.0"), g_strdup(tc_man_DEFAULT_LICENSE), g_strdup(""), g_steal_pointer(&tlw_a0), g_ptr_array_new_with_free_func(g_free), g_ptr_array_new_with_free_func(g_free), g_strdup(""), g_strdup(""), g_ptr_array_new_with_free_func(g_free), g_ptr_array_new_with_free_func((GDestroyNotify)tc_man_target_free), g_ptr_array_new_with_free_func((GDestroyNotify)tc_man_man_err_free));
+	}
+}
+
+/*
+ * tc_man_manifest_from_yaml:
+ * @doc: (transfer none): a `Yaml`
+ *
+ * Defined at manifest.tlw:270.
+ *
+ * Returns: (transfer full): a `Manifest`
+ */
+TcManManifest *
+tc_man_manifest_from_yaml(
+	TcYamlYaml *doc
+){
+	g_autoptr(TcManManifest) m = NULL;
+	g_autoptr(GPtrArray) errs = NULL;
+	gboolean tests_given = 0;
+	m = tc_man_empty_manifest();
+	errs = g_ptr_array_new_with_free_func((GDestroyNotify)tc_man_man_err_free);
+	tests_given = FALSE;
+	{
+		const gchar *code = NULL;
+		const gchar *msg = NULL;
+		gint64 line = 0;
+		gint64 col = 0;
+		GPtrArray *keys = NULL;
+		GArray *klines = NULL;
+		GArray *kcols = NULL;
+		GPtrArray *vals = NULL;
+		if (((doc)->tag == TC_YAML_YAML_Y_ERR)) {
+			code = (doc)->u.y_err.code;
+			msg = (doc)->u.y_err.msg;
+			line = (doc)->u.y_err.line;
+			col = (doc)->u.y_err.col;
+			g_ptr_array_add((m)->errs, tc_man_merr(code, msg, line, col));
+			return g_steal_pointer(&m);
+		}
+		else if (((doc)->tag == TC_YAML_YAML_Y_MAP)) {
+			keys = (doc)->u.y_map.keys;
+			klines = (doc)->u.y_map.klines;
+			kcols = (doc)->u.y_map.kcols;
+			vals = (doc)->u.y_map.vals;
+			{
+				guint tlw_i0 = 0;
+				gint64 i = 0;
+				const gchar *k = NULL;
+				for (tlw_i0 = 0; tlw_i0 < keys->len; tlw_i0++) {
+					TcYamlYaml *v = NULL;
+					i = (gint64)tlw_i0;
+					k = (const gchar *)g_ptr_array_index(keys, tlw_i0);
+					v = ((TcYamlYaml *)g_ptr_array_index(vals, tlw_index(i, vals->len)));
+					if ((((((tlw_str_eq(k, "name") || tlw_str_eq(k, "version")) || tlw_str_eq(k, "license")) || tlw_str_eq(k, "description")) || tlw_str_eq(k, "cflags")) || tlw_str_eq(k, "libs"))) {
+						g_autofree gchar *s = NULL;
+						g_autoptr(GPtrArray) es = NULL;
+						{
+							TlwTuple1 tlw_d1 __attribute__((cleanup(tlw_tuple1_clear))) = tlw_tuple1_zero();
+							tlw_d1 = tc_man_want_str(v, k);
+							s = g_steal_pointer(&tlw_d1.f0);
+							es = g_steal_pointer(&tlw_d1.f1);
+						}
+						{
+							guint tlw_i2 = 0;
+							TcManManErr *e = NULL;
+							for (tlw_i2 = 0; tlw_i2 < es->len; tlw_i2++) {
+								e = (TcManManErr *)g_ptr_array_index(es, tlw_i2);
+								g_ptr_array_add(errs, tc_man_merr((e)->code, (e)->msg, (e)->line, (e)->col));
+							}
+						}
+						if (tlw_str_eq(k, "name")) {
+							if (((((gint64)(es)->len) == 0) && (!tc_man_valid_name(s)))) {
+								{
+									g_autofree gchar *tlw_t3 = NULL;
+									g_ptr_array_add(errs, tc_man_verr(v, (tlw_t3 = g_strdup_printf("`name` must be letters, digits, `_` and `-`, starting with a letter or `_`, not `%s`", s))));
+								}
+							}
+							{
+								gchar *tlw_n4 = NULL;
+								tlw_n4 = g_steal_pointer(&s);
+								g_clear_pointer(&(m)->name, g_free);
+								(m)->name = tlw_n4;
+							}
+						}
+						else if (tlw_str_eq(k, "version")) {
+							{
+								gchar *tlw_n5 = NULL;
+								tlw_n5 = g_steal_pointer(&s);
+								g_clear_pointer(&(m)->version, g_free);
+								(m)->version = tlw_n5;
+							}
+						}
+						else if (tlw_str_eq(k, "license")) {
+							{
+								gchar *tlw_n6 = NULL;
+								tlw_n6 = g_steal_pointer(&s);
+								g_clear_pointer(&(m)->license, g_free);
+								(m)->license = tlw_n6;
+							}
+						}
+						else if (tlw_str_eq(k, "description")) {
+							{
+								gchar *tlw_n7 = NULL;
+								tlw_n7 = g_steal_pointer(&s);
+								g_clear_pointer(&(m)->description, g_free);
+								(m)->description = tlw_n7;
+							}
+						}
+						else if (tlw_str_eq(k, "cflags")) {
+							{
+								gchar *tlw_n8 = NULL;
+								tlw_n8 = g_steal_pointer(&s);
+								g_clear_pointer(&(m)->cflags, g_free);
+								(m)->cflags = tlw_n8;
+							}
+						}
+						else {
+							{
+								gchar *tlw_n9 = NULL;
+								tlw_n9 = g_steal_pointer(&s);
+								g_clear_pointer(&(m)->libs, g_free);
+								(m)->libs = tlw_n9;
+							}
+						}
+					}
+					else if ((((tlw_str_eq(k, "sources") || tlw_str_eq(k, "include")) || tlw_str_eq(k, "uses")) || tlw_str_eq(k, "tests"))) {
+						g_autoptr(GPtrArray) xs = NULL;
+						g_autoptr(GPtrArray) es_2 = NULL;
+						{
+							TlwTuple2 tlw_d10 __attribute__((cleanup(tlw_tuple2_clear))) = tlw_tuple2_zero();
+							tlw_d10 = tc_man_want_list(v, k);
+							xs = g_steal_pointer(&tlw_d10.f0);
+							es_2 = g_steal_pointer(&tlw_d10.f1);
+						}
+						{
+							guint tlw_i11 = 0;
+							TcManManErr *e_2 = NULL;
+							for (tlw_i11 = 0; tlw_i11 < es_2->len; tlw_i11++) {
+								e_2 = (TcManManErr *)g_ptr_array_index(es_2, tlw_i11);
+								g_ptr_array_add(errs, tc_man_merr((e_2)->code, (e_2)->msg, (e_2)->line, (e_2)->col));
+							}
+						}
+						if (tlw_str_eq(k, "sources")) {
+							{
+								GPtrArray *tlw_n12 = NULL;
+								tlw_n12 = g_steal_pointer(&xs);
+								g_clear_pointer(&(m)->sources, g_ptr_array_unref);
+								(m)->sources = tlw_n12;
+							}
+						}
+						else if (tlw_str_eq(k, "include")) {
+							{
+								GPtrArray *tlw_n13 = NULL;
+								tlw_n13 = g_steal_pointer(&xs);
+								g_clear_pointer(&(m)->include, g_ptr_array_unref);
+								(m)->include = tlw_n13;
+							}
+						}
+						else if (tlw_str_eq(k, "uses")) {
+							{
+								GPtrArray *tlw_n14 = NULL;
+								tlw_n14 = g_steal_pointer(&xs);
+								g_clear_pointer(&(m)->uses, g_ptr_array_unref);
+								(m)->uses = tlw_n14;
+							}
+						}
+						else {
+							{
+								GPtrArray *tlw_n15 = NULL;
+								tlw_n15 = g_steal_pointer(&xs);
+								g_clear_pointer(&(m)->tests, g_ptr_array_unref);
+								(m)->tests = tlw_n15;
+							}
+							tests_given = TRUE;
+						}
+					}
+					else if (tlw_str_eq(k, "targets")) {
+						{
+							GPtrArray *tkeys = NULL;
+							GArray *tlines = NULL;
+							GArray *tcols = NULL;
+							GPtrArray *tvals = NULL;
+							if (((v)->tag == TC_YAML_YAML_Y_MAP)) {
+								tkeys = (v)->u.y_map.keys;
+								tlines = (v)->u.y_map.klines;
+								tcols = (v)->u.y_map.kcols;
+								tvals = (v)->u.y_map.vals;
+								{
+									guint tlw_i16 = 0;
+									gint64 j = 0;
+									const gchar *tk = NULL;
+									for (tlw_i16 = 0; tlw_i16 < tkeys->len; tlw_i16++) {
+										g_autoptr(TcManTarget) t = NULL;
+										g_autoptr(GPtrArray) es_3 = NULL;
+										j = (gint64)tlw_i16;
+										tk = (const gchar *)g_ptr_array_index(tkeys, tlw_i16);
+										{
+											TlwTuple4 tlw_d17 __attribute__((cleanup(tlw_tuple4_clear))) = tlw_tuple4_zero();
+											tlw_d17 = tc_man_read_target(tk, g_array_index(tlines, gint64, tlw_index(j, tlines->len)), g_array_index(tcols, gint64, tlw_index(j, tcols->len)), ((TcYamlYaml *)g_ptr_array_index(tvals, tlw_index(j, tvals->len))));
+											t = g_steal_pointer(&tlw_d17.f0);
+											es_3 = g_steal_pointer(&tlw_d17.f1);
+										}
+										{
+											guint tlw_i18 = 0;
+											TcManManErr *e_3 = NULL;
+											for (tlw_i18 = 0; tlw_i18 < es_3->len; tlw_i18++) {
+												e_3 = (TcManManErr *)g_ptr_array_index(es_3, tlw_i18);
+												g_ptr_array_add(errs, tc_man_merr((e_3)->code, (e_3)->msg, (e_3)->line, (e_3)->col));
+											}
+										}
+										g_ptr_array_add((m)->targets, g_steal_pointer(&t));
+									}
+								}
+							}
+							else if (((v)->tag == TC_YAML_YAML_Y_NULL)) {
+							}
+							else {
+								{
+									g_autofree gchar *tlw_t19 = NULL;
+									g_ptr_array_add(errs, tc_man_verr(v, (tlw_t19 = g_strdup_printf("`targets` must be a mapping of target names, found %s", tc_yaml_yaml_kind(v)))));
+								}
+							}
+						}
+					}
+					else {
+						{
+							g_autoptr(GPtrArray) tlw_t20 = NULL;
+							g_autofree gchar *tlw_t21 = NULL;
+							g_autofree gchar *tlw_t22 = NULL;
+							g_ptr_array_add(errs, tc_man_merr("E0903", (tlw_t22 = g_strdup_printf("unknown key `%s` (tallow.yaml takes %s)", k, (tlw_t21 = tc_man_join((tlw_t20 = tc_man_top_keys()), ", ")))), g_array_index(klines, gint64, tlw_index(i, klines->len)), g_array_index(kcols, gint64, tlw_index(i, kcols->len))));
+						}
+					}
+				}
+			}
+			if (((tlw_str_len((m)->name) == 0) && (!tc_man_has(keys, "name")))) {
+				g_ptr_array_add(errs, tc_man_merr("E0904", "tallow.yaml needs a `name`", 1, 1));
+			}
+		}
+		else if (((doc)->tag == TC_YAML_YAML_Y_NULL)) {
+			g_ptr_array_add(errs, tc_man_merr("E0904", "tallow.yaml is empty; it needs at least a `name`", 1, 1));
+		}
+		else {
+			{
+				g_autofree gchar *tlw_t23 = NULL;
+				g_ptr_array_add(errs, tc_man_verr(doc, (tlw_t23 = g_strdup_printf("tallow.yaml must be a mapping of keys, found %s", tc_yaml_yaml_kind(doc)))));
+			}
+		}
+	}
+	if (((((gint64)((m)->targets)->len) == 0) && (tlw_str_len((m)->name) > 0))) {
+		g_ptr_array_add((m)->targets, tc_man_target_new(g_strdup((m)->name), g_strdup("program"), g_strdup("src/main.tlw"), TRUE, g_strdup("")));
+	}
+	if ((!tests_given)) {
+		g_autoptr(GPtrArray) ts = NULL;
+		ts = g_ptr_array_new_with_free_func(g_free);
+		{
+			guint tlw_i24 = 0;
+			const gchar *s_2 = NULL;
+			for (tlw_i24 = 0; tlw_i24 < (m)->sources->len; tlw_i24++) {
+				s_2 = (const gchar *)g_ptr_array_index((m)->sources, tlw_i24);
+				g_ptr_array_add(ts, g_strdup(s_2));
+			}
+		}
+		if ((!tc_man_has(ts, "tests"))) {
+			g_ptr_array_add(ts, g_strdup("tests"));
+		}
+		{
+			GPtrArray *tlw_n25 = NULL;
+			tlw_n25 = g_steal_pointer(&ts);
+			g_clear_pointer(&(m)->tests, g_ptr_array_unref);
+			(m)->tests = tlw_n25;
+		}
+	}
+	{
+		GPtrArray *tlw_n26 = NULL;
+		tlw_n26 = g_steal_pointer(&errs);
+		g_clear_pointer(&(m)->errs, g_ptr_array_unref);
+		(m)->errs = tlw_n26;
+	}
+	return g_steal_pointer(&m);
+}
+
+/*
+ * tc_man_yq:
+ * @s: (transfer none): a `str`
+ *
+ * Defined at manifest.tlw:368.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tc_man_yq(
+	const gchar *s
+){
+	gboolean plain_ok = 0;
+	{
+		g_autofree gchar *tlw_t0 = NULL;
+		plain_ok = ((((((tlw_str_len(s) > 0) && tlw_str_eq((tlw_t0 = tlw_str_trim(s)), s)) && (!tlw_str_eq(s, "~"))) && (!tlw_str_eq(s, "null"))) && (!tlw_str_eq(s, "true"))) && (!tlw_str_eq(s, "false")));
+	}
+	if (plain_ok) {
+		guint8 c = 0;
+		c = tlw_str_at(s, 0);
+		if (((((((((((((((c == '[') || (c == '{')) || (c == '|')) || (c == '>')) || (c == '&')) || (c == '*')) || (c == '!')) || (c == '@')) || (c == '`')) || (c == '\'')) || (c == '"')) || (c == '#')) || (c == '-')) || (c == '?'))) {
+			plain_ok = FALSE;
+		}
+		if (((((tlw_str_contains(s, ": ") || tlw_str_contains(s, " #")) || tlw_str_ends_with(s, ":")) || tlw_str_contains(s, ",")) || tlw_str_contains(s, "]"))) {
+			plain_ok = FALSE;
+		}
+	}
+	{
+		gint64 i = 0;
+		gint64 tlw_end1 = 0;
+		tlw_end1 = tlw_str_len(s);
+		for (i = 0; i < tlw_end1; i++) {
+			if (((tlw_str_at(s, i) < 32) || (tlw_str_at(s, i) == 127))) {
+				plain_ok = FALSE;
+			}
+		}
+	}
+	if (plain_ok) {
+		return g_strdup(s);
+	}
+	{
+		g_autofree gchar *tlw_t2 = NULL;
+		g_autofree gchar *tlw_t3 = NULL;
+		g_autofree gchar *tlw_t4 = NULL;
+		g_autofree gchar *tlw_t5 = NULL;
+		g_autofree gchar *tlw_t6 = NULL;
+		return g_strdup_printf("\"%s\"", (tlw_t6 = tlw_str_replace((tlw_t5 = tlw_str_replace((tlw_t4 = tlw_str_replace((tlw_t3 = tlw_str_replace((tlw_t2 = tlw_str_replace(s, "\\", "\\\\")), "\"", "\\\"")), "\n", "\\n")), "\t", "\\t")), "\r", "\\r")));
+	}
+}
+
+/*
+ * tc_man_ylist:
+ * @xs: (transfer none): a `[str]`
+ *
+ * Defined at manifest.tlw:391.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tc_man_ylist(
+	GPtrArray *xs
+){
+	g_autoptr(GPtrArray) parts = NULL;
+	parts = g_ptr_array_new_with_free_func(g_free);
+	{
+		guint tlw_i0 = 0;
+		const gchar *x = NULL;
+		for (tlw_i0 = 0; tlw_i0 < xs->len; tlw_i0++) {
+			x = (const gchar *)g_ptr_array_index(xs, tlw_i0);
+			g_ptr_array_add(parts, tc_man_yq(x));
+		}
+	}
+	{
+		g_autofree gchar *tlw_t1 = NULL;
+		return g_strdup_printf("[%s]", (tlw_t1 = tc_man_join(parts, ", ")));
+	}
+}
+
+/*
+ * tc_man_manifest_text:
+ * @m: (transfer none): a `Manifest`
+ *
+ * Defined at manifest.tlw:404.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tc_man_manifest_text(
+	TcManManifest *m
+){
+	g_autofree gchar *out = NULL;
+	{
+		g_autofree gchar *tlw_t0 = NULL;
+		g_autofree gchar *tlw_t1 = NULL;
+		g_autofree gchar *tlw_t2 = NULL;
+		g_autofree gchar *tlw_t3 = NULL;
+		out = g_strdup((tlw_t3 = g_strdup_printf("name: %s\nversion: %s\nlicense: %s\n", (tlw_t0 = tc_man_yq((m)->name)), (tlw_t1 = tc_man_yq((m)->version)), (tlw_t2 = tc_man_yq((m)->license)))));
+	}
+	if ((tlw_str_len((m)->description) > 0)) {
+		{
+			g_autofree gchar *tlw_t4 = NULL;
+			gchar *tlw_n5 = NULL;
+			tlw_n5 = g_strdup_printf("%sdescription: %s\n", out, (tlw_t4 = tc_man_yq((m)->description)));
+			g_clear_pointer(&out, g_free);
+			out = tlw_n5;
+		}
+	}
+	{
+		g_autofree gchar *tlw_t6 = NULL;
+		g_autofree gchar *tlw_t7 = NULL;
+		g_autofree gchar *tlw_t8 = NULL;
+		gchar *tlw_n9 = NULL;
+		tlw_n9 = g_strdup_printf("%ssources: %s\ninclude: %s\nuses: %s\n", out, (tlw_t6 = tc_man_ylist((m)->sources)), (tlw_t7 = tc_man_ylist((m)->include)), (tlw_t8 = tc_man_ylist((m)->uses)));
+		g_clear_pointer(&out, g_free);
+		out = tlw_n9;
+	}
+	if ((tlw_str_len((m)->cflags) > 0)) {
+		{
+			g_autofree gchar *tlw_t10 = NULL;
+			gchar *tlw_n11 = NULL;
+			tlw_n11 = g_strdup_printf("%scflags: %s\n", out, (tlw_t10 = tc_man_yq((m)->cflags)));
+			g_clear_pointer(&out, g_free);
+			out = tlw_n11;
+		}
+	}
+	if ((tlw_str_len((m)->libs) > 0)) {
+		{
+			g_autofree gchar *tlw_t12 = NULL;
+			gchar *tlw_n13 = NULL;
+			tlw_n13 = g_strdup_printf("%slibs: %s\n", out, (tlw_t12 = tc_man_yq((m)->libs)));
+			g_clear_pointer(&out, g_free);
+			out = tlw_n13;
+		}
+	}
+	{
+		g_autofree gchar *tlw_t14 = NULL;
+		gchar *tlw_n15 = NULL;
+		tlw_n15 = g_strdup_printf("%stests: %s\ntargets:\n", out, (tlw_t14 = tc_man_ylist((m)->tests)));
+		g_clear_pointer(&out, g_free);
+		out = tlw_n15;
+	}
+	{
+		guint tlw_i16 = 0;
+		TcManTarget *t = NULL;
+		for (tlw_i16 = 0; tlw_i16 < (m)->targets->len; tlw_i16++) {
+			t = (TcManTarget *)g_ptr_array_index((m)->targets, tlw_i16);
+			{
+				g_autofree gchar *tlw_t17 = NULL;
+				g_autofree gchar *tlw_t18 = NULL;
+				gchar *tlw_n19 = NULL;
+				tlw_n19 = g_strdup_printf("%s  %s:\n    kind: %s\n    entry: %s\n", out, (tlw_t17 = tc_man_yq((t)->name)), (t)->kind, (tlw_t18 = tc_man_yq((t)->entry)));
+				g_clear_pointer(&out, g_free);
+				out = tlw_n19;
+			}
+			if (tlw_str_eq((t)->kind, "library")) {
+				{
+					const gchar *tlw_m20 = NULL;
+					gchar *tlw_n21 = NULL;
+					if (((t)->header)) {
+						tlw_m20 = "true";
+					}
+					else {
+						tlw_m20 = "false";
+					}
+					tlw_n21 = g_strdup_printf("%s    header: %s\n", out, tlw_m20);
+					g_clear_pointer(&out, g_free);
+					out = tlw_n21;
+				}
+				if ((tlw_str_len((t)->gir) > 0)) {
+					{
+						gchar *tlw_n22 = NULL;
+						tlw_n22 = g_strdup_printf("%s    gir: %s\n", out, (t)->gir);
+						g_clear_pointer(&out, g_free);
+						out = tlw_n22;
+					}
+				}
+			}
+		}
+	}
+	return g_steal_pointer(&out);
+}
+
+/*
+ * tc_man_fedora_package:
+ * @pc: (transfer none): a `str`
+ *
+ * Defined at manifest.tlw:434.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tc_man_fedora_package(
+	const gchar *pc
+){
+	g_autoptr(GPtrArray) table = NULL;
+	if ((((((((tlw_str_eq(pc, "glib-2.0") || tlw_str_eq(pc, "gobject-2.0")) || tlw_str_eq(pc, "gio-2.0")) || tlw_str_eq(pc, "gio-unix-2.0")) || tlw_str_eq(pc, "gmodule-2.0")) || tlw_str_eq(pc, "gthread-2.0")) || tlw_str_eq(pc, "gmodule-no-export-2.0")) || tlw_str_eq(pc, "gobject-introspection-no-export-1.0"))) {
+		return g_strdup("glib2-devel");
+	}
+	{
+		g_autoptr(GPtrArray) tlw_a0 = NULL;
+		tlw_a0 = g_ptr_array_new_with_free_func(g_free);
+		g_ptr_array_add(tlw_a0, g_strdup("gtk4=gtk4-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("gtk+-3.0=gtk3-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("libadwaita-1=libadwaita-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("libsoup-3.0=libsoup3-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("json-glib-1.0=json-glib-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("libdex-1=libdex-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("gstreamer-1.0=gstreamer1-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("gstreamer-base-1.0=gstreamer1-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("gstreamer-check-1.0=gstreamer1-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("gstreamer-controller-1.0=gstreamer1-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("gstreamer-net-1.0=gstreamer1-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("gstreamer-audio-1.0=gstreamer1-plugins-base-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("gstreamer-video-1.0=gstreamer1-plugins-base-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("gstreamer-app-1.0=gstreamer1-plugins-base-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("gstreamer-pbutils-1.0=gstreamer1-plugins-base-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("lua=lua-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("lua-5.4=lua-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("luajit=luajit-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("gmp=gmp-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("mpfr=mpfr-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("gobject-introspection-1.0=gobject-introspection-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("libffi=libffi-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("libxml-2.0=libxml2-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("sqlite3=sqlite-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("zlib=zlib-ng-compat-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("openssl=openssl-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("libcurl=libcurl-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("yaml-0.1=libyaml-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("cairo=cairo-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("cairo-gobject=cairo-gobject-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("pango=pango-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("pangocairo=pango-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("gdk-pixbuf-2.0=gdk-pixbuf2-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("libpq=libpq-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("gtksourceview-5=gtksourceview5-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("vte-2.91-gtk4=vte291-gtk4-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("webkitgtk-6.0=webkitgtk6.0-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("graphene-1.0=graphene-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("harfbuzz=harfbuzz-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("libsecret-1=libsecret-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("dbus-1=dbus-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("uuid=libuuid-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("libnotify=libnotify-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("poppler-glib=poppler-glib-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("libportal=libportal-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("gcr-4=gcr-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("libgccjit=libgccjit-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("libarchive=libarchive-devel"));
+		g_ptr_array_add(tlw_a0, g_strdup("libzstd=libzstd-devel"));
+		table = g_steal_pointer(&tlw_a0);
+	}
+	{
+		guint tlw_i1 = 0;
+		const gchar *row = NULL;
+		for (tlw_i1 = 0; tlw_i1 < table->len; tlw_i1++) {
+			g_autoptr(GPtrArray) parts = NULL;
+			row = (const gchar *)g_ptr_array_index(table, tlw_i1);
+			parts = tlw_str_split(row, "=");
+			if (tlw_str_eq(((gchar *)g_ptr_array_index(parts, tlw_index(0, parts->len))), pc)) {
+				return g_strdup(((gchar *)g_ptr_array_index(parts, tlw_index(1, parts->len))));
+			}
+		}
+	}
+	return g_strdup_printf("pkgconfig(%s)", pc);
+}
+
+/*
+ * tc_man_module_name:
+ * @name: (transfer none): a `str`
+ *
+ * Defined at manifest.tlw:466.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tc_man_module_name(
+	const gchar *name
+){
+	return tlw_str_replace(name, "-", "_");
+}
+
+/*
+ * tc_man_gir_namespace:
+ * @name: (transfer none): a `str`
+ *
+ * Defined at manifest.tlw:469.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tc_man_gir_namespace(
+	const gchar *name
+){
+	g_autoptr(GArray) out = NULL;
+	gboolean up = 0;
+	out = g_array_new(FALSE, TRUE, sizeof(guint8));
+	up = TRUE;
+	{
+		gint64 i = 0;
+		gint64 tlw_end0 = 0;
+		tlw_end0 = tlw_str_len(name);
+		for (i = 0; i < tlw_end0; i++) {
+			guint8 c = 0;
+			c = tlw_str_at(name, i);
+			if (((c == '-') || (c == '_'))) {
+				up = TRUE;
+				continue;
+			}
+			if (((up && (c >= 'a')) && (c <= 'z'))) {
+				{
+					guint8 tlw_e1 = 0;
+					tlw_e1 = ((guint8)(c - 32));
+					g_array_append_vals(out, &tlw_e1, 1);
+				}
+			}
+			else {
+				{
+					guint8 tlw_e2 = 0;
+					tlw_e2 = c;
+					g_array_append_vals(out, &tlw_e2, 1);
+				}
+			}
+			up = FALSE;
+		}
+	}
+	return tlw_bytes_slice(out, 0, ((gint64)(out)->len));
+}
+
+/*
+ * tc_man_new_manifest:
+ * @name: (transfer none): a `str`
+ * @lib: a `bool`
+ *
+ * Defined at manifest.tlw:488.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tc_man_new_manifest(
+	const gchar *name,
+	gboolean lib
+){
+	g_autofree gchar *m = NULL;
+	g_autofree gchar *targets = NULL;
+	m = tc_man_module_name(name);
+	{
+		g_autofree gchar *tlw_t0 = NULL;
+		targets = g_strdup((tlw_t0 = g_strdup_printf("targets:\n  %s:\n    kind: program\n    entry: src/main.tlw\n", name)));
+	}
+	if (lib) {
+		{
+			g_autofree gchar *tlw_t1 = NULL;
+			gchar *tlw_n2 = NULL;
+			tlw_n2 = g_strdup_printf("targets:\n  %s:\n    kind: library\n    entry: src/%s.tlw\n    gir: %s-1.0\n", name, m, (tlw_t1 = tc_man_gir_namespace(name)));
+			g_clear_pointer(&targets, g_free);
+			targets = tlw_n2;
+		}
+	}
+	return g_strdup_printf("# tallow.yaml - the project manifest (docs/reference/manifest.org)\nname: %s\nversion: 0.1.0\nlicense: AGPL-3.0-or-later\ndescription: \"%s, written in Tallow\"\nsources: [src]\nuses: []\n%s", name, name, targets);
+}
+
+/*
+ * tc_man_new_module:
+ * @name: (transfer none): a `str`
+ *
+ * Defined at manifest.tlw:498.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tc_man_new_module(
+	const gchar *name
+){
+	g_autofree gchar *m = NULL;
+	m = tc_man_module_name(name);
+	return g_strdup_printf("/* SPDX-License-Identifier: AGPL-3.0-or-later */\n/* %s - the %s module */\nmodule %s prefix \"%s\";\n\n/* a greeting for `who` */\npure fn greeting(who: str) -> own str {\n\treturn \"hello, ${who}\";\n}\n", m, name, m, m);
+}
+
+/*
+ * tc_man_new_main:
+ * @name: (transfer none): a `str`
+ *
+ * Defined at manifest.tlw:503.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tc_man_new_main(
+	const gchar *name
+){
+	g_autofree gchar *m = NULL;
+	m = tc_man_module_name(name);
+	return g_strdup_printf("/* SPDX-License-Identifier: AGPL-3.0-or-later */\n/* %s - entry point */\nimport %s;\n\nfn main(args: [str]) -> int {\n\tvar who = \"world\".dup();\n\tif args.len() > 1 {\n\t\twho = args[1].dup();\n\t}\n\tprint(greeting(who));\n\treturn 0;\n}\n", name, m);
+}
+
+/*
+ * tc_man_new_test:
+ * @name: (transfer none): a `str`
+ *
+ * Defined at manifest.tlw:508.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tc_man_new_test(
+	const gchar *name
+){
+	g_autofree gchar *m = NULL;
+	m = tc_man_module_name(name);
+	return g_strdup_printf("/* SPDX-License-Identifier: AGPL-3.0-or-later */\n/* tests for %s (tallow test) */\nimport %s;\n\ntest \"greeting names who\" {\n\tassert(greeting(\"tallow\") == \"hello, tallow\");\n}\n", m, m);
+}
+
+/*
+ * tc_man_new_gitignore:
+ *
+ * Defined at manifest.tlw:513.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tc_man_new_gitignore(
+	void
+){
+	return g_strdup("/build/\n");
+}
+
+/*
+ * tc_man_new_config_mk:
+ * @name: (transfer none): a `str`
+ * @lib: a `bool`
+ *
+ * Defined at manifest.tlw:516.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tc_man_new_config_mk(
+	const gchar *name,
+	gboolean lib
+){
+	g_autofree gchar *out = NULL;
+	{
+		g_autofree gchar *tlw_t0 = NULL;
+		out = g_strdup((tlw_t0 = g_strdup_printf("build/%s", name)));
+	}
+	if (lib) {
+		{
+			gchar *tlw_n1 = NULL;
+			tlw_n1 = g_strdup_printf("build/lib%s.so", name);
+			g_clear_pointer(&out, g_free);
+			out = tlw_n1;
+		}
+	}
+	return g_strdup_printf("# SPDX-License-Identifier: AGPL-3.0-or-later\n# config.mk - settings for %s; the project itself is described by tallow.yaml\n\nTALLOW       ?= tallow\nTALLOW_FLAGS ?=\nBUILDDIR     := build\nOUTPUT       := %s\nSRCS         := $(wildcard src/*.tlw src/*/*.tlw)\n", name, out);
+}
+
+/*
+ * tc_man_new_rules_mk:
+ * @name: (transfer none): a `str`
+ *
+ * Defined at manifest.tlw:524.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tc_man_new_rules_mk(
+	const gchar *name
+){
+	return g_strdup_printf("# SPDX-License-Identifier: AGPL-3.0-or-later\n# rules.mk - %s's recipes: every one runs tallow on tallow.yaml\n\n$(OUTPUT): tallow.yaml $(SRCS)\n\t$(TALLOW) build $(TALLOW_FLAGS)\n\ntests:\n\t$(TALLOW) test $(TALLOW_FLAGS)\n\nrun:\n\t$(TALLOW) run $(TALLOW_FLAGS)\n\nlist-packages:\n\t@$(TALLOW) list-packages $(TALLOW_FLAGS)\n\nclean:\n\trm -rf $(BUILDDIR)\n", name);
+}
+
+/*
+ * tc_man_new_makefile:
+ * @name: (transfer none): a `str`
+ *
+ * Defined at manifest.tlw:528.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tc_man_new_makefile(
+	const gchar *name
+){
+	return g_strdup_printf("# SPDX-License-Identifier: AGPL-3.0-or-later\n# Makefile - %s\n#\n#   make                build (tallow build)\n#   make tests          run the test blocks (tallow test)\n#   make run            build and run (tallow run)\n#   make list-packages  the Fedora packages it needs\n#   make clean          remove build/\n\ninclude config.mk\n\n.DEFAULT_GOAL := all\n.PHONY: all tests run list-packages clean\n\nall: $(OUTPUT)\n\ninclude rules.mk\n", name);
 }
 
 /*
@@ -61048,7 +66319,7 @@ tc_gir_run_listing(
 	const gchar *dir,
 	const gchar *ns
 ){
-	return tlw_inline_c27(dir, ns);
+	return tlw_inline_c29(dir, ns);
 }
 
 /*

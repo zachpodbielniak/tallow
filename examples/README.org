@@ -28,6 +28,7 @@ Each directory is one program with a =README.org= saying what it shows. Line cou
 | [[file:calc/README.org][calc]] | expressions evaluated by embedded Lua, cross-checked by bash | Lua, bash | 76 (57) |
 | [[file:lua-host/README.org][lua-host]] | a plugin host: a Lua state per plugin, =@lua= callbacks, sandbox | Lua (=tallow.lua=) | 89 (64) |
 | [[file:geometry-lib/README.org][geometry-lib]] | a C library written in Tallow: header, GIR, a C consumer | (C ABI, GIR) | 49 (27) |
+| [[file:tally/README.org][tally]] | a =tallow.yaml= project: a program, a library target with a GIR, tests | (prelude), Gio | 71 (44) |
 
 * Running one
 :PROPERTIES:
@@ -48,7 +49,7 @@ tallow explain zoo.tlw -l 30       # the C behind line 30
 :PROPERTIES:
 :CUSTOM_ID: tests
 :END:
-=make examples= (also part of =make tests=) runs =tests/support/check-examples.sh=: every example is built in a scratch copy of its directory; the ones that can run headless run with =test.args= / =test.stdin= and their stdout must equal =expected.out=; =test.display= marks the GUI examples, which are built but not run; =test.needs= lists the pkg-config modules an example needs, and a missing one skips it. =geometry-lib= is rendered with =-H= and =--gir=, its GIR is compiled with =g-ir-compiler=, and =consumer.c= is built against the header and run. =TLW_UPDATE_GOLDEN=1 make examples= rewrites =expected.out=; review the diff.
+=make examples= (also part of =make tests=) runs =tests/support/check-examples.sh=: every example is built in a scratch copy of its directory; the ones that can run headless run with =test.args= / =test.stdin= and their stdout must equal =expected.out=; =test.display= marks the GUI examples, which are built but not run; =test.needs= lists the pkg-config modules an example needs, and a missing one skips it. A directory with a =tallow.yaml= is a project: =tallow build= and =tallow test= run in it with no file, then =build/NAME= runs against =expected.out=. =geometry-lib= is rendered with =-H= and =--gir=, its GIR is compiled with =g-ir-compiler=, and =consumer.c= is built against the header and run. =TLW_UPDATE_GOLDEN=1 make examples= rewrites =expected.out=; review the diff.
 
 * What writing them turned up
 :PROPERTIES:

@@ -1,0 +1,4 @@
+not_mapping.yaml:1:1: error[E0904]: tallow.yaml must be a mapping of keys, found a list
+     1 | - name: a
+       | ^
+tallow: 1 error in not_mapping.yaml

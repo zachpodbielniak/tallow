@@ -28,6 +28,7 @@ The formatter changes only whitespace between tokens; it never reorders, joins o
 - On a continuation line — the previous code line did not end with ={=, =}= or =;=, or the line starts with =|=, =&=, =.= or =?= — any indentation beyond the level (aligned operands, sum-type variants, clause guards, =where=) is kept as written after the tabs. Elsewhere extra indentation is removed.
 - Trailing whitespace is removed, runs of blank lines become one, blank lines at the start and end of the file go, the file ends with exactly one newline, CRLF becomes LF.
 - Lines that begin inside a string, a heredoc or a block comment are copied unchanged (heredoc text is significant); trailing whitespace after a closing quote or =*/= still goes.
+- An interpolation =${...}= inside a string or heredoc is read as code up to its matching =}=, so quotes in it (="${s.replace("'", "")}"=) neither end the string nor start a character literal; its brackets never change the indentation (0.20).
 - A =#!= first line is kept.
 
 Not done (yet): spacing inside a line, breaking long lines, aligning =>= or =:=. Those would need the token stream with comments attached; the conservative rules above are what can be guaranteed not to change a program.

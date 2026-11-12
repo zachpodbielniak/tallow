@@ -1,0 +1,16 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* tests for the tally module: tallow test (paths from tallow.yaml) */
+import tally;
+
+test "words are runs of non-blanks" {
+	assert(words_in("") == 0);
+	assert(words_in("  one\ttwo   three ") == 3);
+}
+
+test "count sees every line" {
+	let c = count("a b\nccc\n");
+	assert(c.lines == 2);
+	assert(c.words == 3);
+	assert(c.bytes == 8);
+	assert(c.longest == 3);
+}

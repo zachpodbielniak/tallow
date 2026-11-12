@@ -18,7 +18,7 @@ Hermetic (no network, no host changes), zero warnings, and required before any t
 | CLI | =tests/test-cli.c= | =--help= (with examples), =--version=, =--license=, usage errors and exit codes; =tallow build= producing a program that runs |
 | Runtime | =tests/runtime/= | every libtallow-rt function, panics in subprocesses |
 | libtallow | =tests/libtallow/= | check / render / load through =TallowCompiler=, both backends, the cache, toolchain errors, symbol isolation, and =embed.tlw= driving libtallow from Tallow through =Tallow-1.0.gir= |
-| Corpus | =tests/test-corpus.c= | =run/=, =leaks/=, =errors/=, =lowering/=, =gir/=, =explain/=, =fmt/= through =tallow= |
+| Corpus | =tests/test-corpus.c= | =run/=, =leaks/=, =errors/=, =lowering/=, =gir/=, =explain/=, =fmt/=, =verify/=, =manifest/= through =tallow= |
 | Debugging | =tests/test-debug.c= | =render -g= line directives, the gdb pretty-printers (golden =tests/debug/printers.out=, numbers, auto-load from =.debug_gdb_scripts=) and a scripted =tallow dap= session; the gdb cases skip without gdb ([[file:../compiler/debugging.org::#tests][debugging]]) |
 | Robustness | =tests/test-robustness.c= | seeded mutants of every corpus file through =tallow check= subprocesses: exit 0 or 1 only (no crash, no hang), never a rejection without a diagnostic |
 | Fixpoint | =make bootstrap-check= (from 0.2.0) | stage 2 and stage 3 C identical |
@@ -42,6 +42,7 @@ Hermetic (no network, no host changes), zero warnings, and required before any t
 | =lowering/= | =NAME.tlw=, =NAME.tallow.c= golden (named per compiler since the tallow0 days), optional =.out= | rendered C equals the golden, compiles, runs |
 | =gir/= | =NAME.tlw=, optional =.pkgs=, =.out= | renders, compiles against the packages, runs when =.out= exists; a =.consumer.c= makes it a library case: =-H= and =--gir=, =g-ir-compiler= on the GIR, the consumer compiled against the header and run |
 | =explain/= | =NAME.tlw=, =NAME.args= (one per line), =NAME.out= golden | =tallow explain ARGS NAME.tlw= prints the golden |
+| =manifest/= | =NAME.yaml= and =NAME.out=, or =NAME.err= (0.20) | =tallow manifest NAME.yaml= prints the resolved manifest, or fails (status 1) with exactly the diagnostics in =NAME.err=: the YAML reader and the =tallow.yaml= schema |
 | =fmt/= | =NAME.tlw=, =NAME.out= golden | =tallow fmt NAME.tlw= prints the golden |
 
 Any case may have =NAME.pkgs=: extra pkg-config packages (one line, space separated) its generated C is compiled and linked with; =@lua= stands for the configured Lua package (=lowering/async.pkgs=, =lowering/inline_scripts.pkgs=, most =gir/= cases).

@@ -1,0 +1,4 @@
+nested_flow.yaml:2:8: error[E0902]: nested flow collections are not supported (write a block list)
+     2 | uses: [[glib-2.0]]
+       |        ^
+tallow: 1 error in nested_flow.yaml

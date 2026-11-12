@@ -14,6 +14,7 @@
 | GIR in/out | `src/compiler/tallowc/gir.tlw`, `xml.tlw` |
 | fmt, lsp (+ JSON) | `fmt.tlw`, `lsp.tlw`, `json.tlw` |
 | dap (DAP over gdb/MI), `-g` line marks | `dap.tlw`; `line_mark` in `emit.tlw`, turned into `#line` by `reindent`; printers `src/gdb/tallow_gdb.py` |
+| tallow.yaml projects (reader, schema, `new`, `list-packages`) | `yaml.tlw`, `manifest.tlw`, project commands at the end of `main.tlw` |
 | diagnostic table | `src/compiler/tallowc/diag.tlw` |
 | driver | `src/compiler/tallowc/main.tlw` |
 

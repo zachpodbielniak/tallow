@@ -7,6 +7,8 @@
  *   tallow render FILE.tlw [-o out.c]   render to C (tallowc = tallow render)
  *   tallow check  FILE.tlw              type-check only
  *   tallow build  FILE.tlw [-o prog]    render, then gcc against libtallow-rt
+ *   tallow build | run | test | check   the project of the nearest tallow.yaml
+ *   tallow new NAME [--lib]             scaffold a project
  *   tallow version | --version | --license | --help
  *
  * Built by tallow0 (stage 1), then by itself (stage 2); stage 2 and
@@ -23,6 +25,8 @@ import tallowc.fmt;
 import tallowc.lsp;
 import tallowc.dap;
 import tallowc.verify;
+import tallowc.yaml;
+import tallowc.manifest;
 
 extern include "stdio.h";
 
@@ -50,7 +54,7 @@ pure fn license_text() -> str {
 }
 
 pure fn usage() -> str {
-	return "Usage:\n  tallow COMMAND [OPTION...] FILE.tlw\n\nCommands:\n  render     render FILE.tlw (and its imports) to C (tallowc is tallow render)\n  check      type-check only\n  build      render, then compile with gcc against libtallow-rt\n  explain    show each item (or the one at -l LINE) beside the C it becomes;\n             `explain E0613` explains a diagnostic code\n  run        build into a cache and run FILE with the remaining arguments\n  test       build and run the `test` blocks of PATHS (files or directories)\n  fmt        print FILES formatted (-w: rewrite them, --check: list unformatted)\n  verify     prove the contracts of FILE with an SMT solver (z3 or cvc5)\n  lsp        a language server on stdin/stdout (also installed as tallow-lsp)\n  dap        a debug adapter (DAP) over gdb on stdin/stdout (also installed as tallow-dap)\n  version    print the version\n\nOptions:\n  -o FILE          output file (render: C, default stdout; build: executable)\n  -H FILE          also write a C header for the program's types and functions\n  --gir FILE       also write a GIR description (FILE is Namespace-Version.gir)\n  -l LINE          explain: only the item containing LINE\n  --c-only         explain: print only the C\n  --rebuild        run, test: ignore the cache\n  --test           render, build: the test blocks and a GTest main\n  -p PATH, --tap   test: run one test path / TAP output\n  --no-overflow    verify: do not prove the absence of integer overflow\n  --timeout SECS   verify: solver time per obligation (default 10)\n  --no-counterexample  verify: do not print the solver's counterexamples\n  --caps           check: print the capabilities the program needs (YAML)\n  -I DIR           add DIR to the module search path (repeatable)\n  --std DIR        standard library directory\n  -g, --debug      render, build: a #line per statement; build at -O0 -g3 for gdb and tallow dap\n  --no-line        no #line directives\n  --no-prelude     do not load tallow.prelude\n  -v               show the gcc command (build)\n  -V, --version    print the version\n  --license        print the license (AGPLv3)\n  -h, --help       this help\n\nExamples:\n  tallow render hello.tlw -o hello.c\n  tallow build hello.tlw -o hello && ./hello\n  tallow build -g hello.tlw -o hello && gdb ./hello\n  tallow check -I src src/main.tlw\n  tallow check --caps tool.tlw\n  tallow explain shapes.tlw -l 12\n  tallow explain E0613\n  tallow run script.tlw --verbose input.txt\n  tallow test src/ --tap\n  tallow test lib.tlw -p '/lib/split keeps empty fields'\n  tallow fmt -w src/*.tlw\n  tallow verify isqrt.tlw\n  tallow verify -o smt/ --timeout 30 proofs.tlw\n  tallow render lib.tlw -o lib.c -H lib.h --gir Lib-1.0.gir\n  tallowc hello.tlw > hello.c\n\nTALLOW: Tallow Ain't Like Lame Obsolete Wrappers.";
+	return "Usage:\n  tallow COMMAND [OPTION...] FILE.tlw\n  tallow build|run|test|check [OPTION...]   (the project of the nearest tallow.yaml)\n\nCommands:\n  render     render FILE.tlw (and its imports) to C (tallowc is tallow render)\n  check      type-check only\n  build      render, then compile with gcc against libtallow-rt\n  explain    show each item (or the one at -l LINE) beside the C it becomes;\n             `explain E0613` explains a diagnostic code\n  run        build into a cache and run FILE with the remaining arguments\n  test       build and run the `test` blocks of PATHS (files or directories)\n  fmt        print FILES formatted (-w: rewrite them, --check: list unformatted)\n  verify     prove the contracts of FILE with an SMT solver (z3 or cvc5)\n  lsp        a language server on stdin/stdout (also installed as tallow-lsp)\n  dap        a debug adapter (DAP) over gdb on stdin/stdout (also installed as tallow-dap)\n  new        scaffold the project NAME: tallow.yaml, src/, tests/, Makefile (--lib: a library)\n  list-packages  the Fedora packages the project of tallow.yaml needs, one per line\n  manifest   print tallow.yaml (or FILE) with every default filled in\n  version    print the version\n\nOptions:\n  -o FILE          output file (render: C, default stdout; build: executable)\n  -H FILE          also write a C header for the program's types and functions\n  --gir FILE       also write a GIR description (FILE is Namespace-Version.gir)\n  -l LINE          explain: only the item containing LINE\n  --c-only         explain: print only the C\n  --rebuild        run, test: ignore the cache\n  --test           render, build: the test blocks and a GTest main\n  -p PATH, --tap   test: run one test path / TAP output\n  --no-overflow    verify: do not prove the absence of integer overflow\n  --timeout SECS   verify: solver time per obligation (default 10)\n  --no-counterexample  verify: do not print the solver's counterexamples\n  --caps           check: print the capabilities the program needs (YAML)\n  -t TARGET        build, run, check, list-packages: only this tallow.yaml target\n  --lib            new: scaffold a library instead of a program\n  -I DIR           add DIR to the module search path (repeatable)\n  --std DIR        standard library directory\n  -g, --debug      render, build: a #line per statement; build at -O0 -g3 for gdb and tallow dap\n  --no-line        no #line directives\n  --no-prelude     do not load tallow.prelude\n  -v               show the gcc command (build)\n  -V, --version    print the version\n  --license        print the license (AGPLv3)\n  -h, --help       this help\n\nExamples:\n  tallow render hello.tlw -o hello.c\n  tallow build hello.tlw -o hello && ./hello\n  tallow build -g hello.tlw -o hello && gdb ./hello\n  tallow check -I src src/main.tlw\n  tallow check --caps tool.tlw\n  tallow explain shapes.tlw -l 12\n  tallow explain E0613\n  tallow run script.tlw --verbose input.txt\n  tallow test src/ --tap\n  tallow test lib.tlw -p '/lib/split keeps empty fields'\n  tallow fmt -w src/*.tlw\n  tallow verify isqrt.tlw\n  tallow verify -o smt/ --timeout 30 proofs.tlw\n  tallow render lib.tlw -o lib.c -H lib.h --gir Lib-1.0.gir\n  tallowc hello.tlw > hello.c\n  tallow new greeter && cd greeter && tallow build && tallow test\n  tallow run -- --verbose input.txt\n  tallow list-packages\n\nTALLOW: Tallow Ain't Like Lame Obsolete Wrappers.";
 }
 
 struct Opts {
@@ -84,6 +88,11 @@ struct Opts {
 	caps: bool,
 	/* render/build -g: a #line per statement; build at -O0 -g3 (0.19) */
 	debug: bool,
+	/* projects (tallow.yaml, 0.20): extra gcc flags from the manifest,
+	 * -t TARGET, new --lib */
+	cflags: own str,
+	target: own str,
+	lib: bool,
 }
 
 fn report(c: Compiler) {
@@ -407,7 +416,7 @@ fn self_stamp() -> own str = inline c () -> own str {
  */
 fn build_cached(c: Compiler, o: Opts, mode: str) -> own str {
 	var key = buf_new();
-	key.push("tallow ${cfg("version")} ${cfg("sha")} ${self_stamp()} ${mode}\n");
+	key.push("tallow ${cfg("version")} ${cfg("sha")} ${self_stamp()} ${mode}\n${o.cflags}\n");
 	for s in c.d.sources {
 		key.push("${s.path}\n${s.text.len()}\n${s.text}\n");
 	}
@@ -440,7 +449,7 @@ fn build_cached(c: Compiler, o: Opts, mode: str) -> own str {
 	}
 	/* build to a temporary name so a failed build never leaves `prog` */
 	let tmp = "${dir}/prog.tmp";
-	let cmd = "gcc -std=gnu89 -O2 -g -o '${tmp}' '${c_file}' ${gcc_flags(c)} && mv -f '${tmp}' '${exe}'";
+	let cmd = "gcc -std=gnu89 -O2 -g -o '${tmp}' '${c_file}' ${gcc_flags(c)} ${o.cflags} && mv -f '${tmp}' '${exe}'";
 	if o.verbose {
 		printerr(cmd);
 	}
@@ -682,7 +691,7 @@ fn cmd_build(o: Opts) -> int {
 	if o.debug {
 		opt = "-O0 -g3";
 	}
-	let cmd = "gcc -std=gnu89 ${opt} -o '${exe}' '${c_file}' ${flags}";
+	let cmd = "gcc -std=gnu89 ${opt} -o '${exe}' '${c_file}' ${flags} ${o.cflags}";
 	if o.verbose {
 		printerr(cmd);
 	}
@@ -701,11 +710,494 @@ fn cmd_build(o: Opts) -> int {
 	}
 }
 
+/* ---- projects: tallow.yaml (tallow 0.20, tallowc.manifest) ---- */
+
+fn current_dir() -> own str = inline c () -> own str {
+	return g_get_current_dir();
+}
+
+/* is a program on PATH? */
+fn have_program(name: str) -> bool = inline c (name) -> bool {
+	g_autofree gchar *p = g_find_program_in_path(name);
+
+	return p != NULL;
+}
+
+/* tallow.yaml in `dir` or the nearest parent, or "" */
+fn find_manifest(dir: str) -> own str {
+	var d = dir.dup();
+	for _ in 0..4096 {
+		let p = d.path_join("tallow.yaml");
+		if file_exists(p) {
+			return p;
+		}
+		let up = d.dirname();
+		if up == d {
+			break;
+		}
+		d = up;
+	}
+	return "".dup();
+}
+
+/* a project path: relative ones are under the project root */
+pure fn under(root: str, p: str) -> own str {
+	if p.starts_with("/") {
+		return p.dup();
+	}
+	return root.path_join(p);
+}
+
+/* a path under the project root as the user sees it (build/x, not /home/.../build/x) */
+pure fn shown(root: str, p: str) -> own str {
+	if p.starts_with("${root}/") {
+		return p[root.len() + 1..];
+	}
+	return p.dup();
+}
+
+/* the byte offset of a 1-based line and column in text */
+pure fn offset_of(text: str, line: i64, col: i64) -> i64 {
+	var l = 1;
+	var i = 0;
+	while i < text.len() && l < line {
+		if text[i] == '\n' {
+			l += 1;
+		}
+		i += 1;
+	}
+	return i + col - 1;
+}
+
+/*
+ * read and check a manifest; its errors are printed like compiler
+ * diagnostics (path:line:col: error[E09xx]) and left in `errs`
+ */
+fn load_manifest(path: str) -> own Manifest {
+	match read_file(path) {
+		ok text => {
+			var m = manifest_from_yaml(yaml_parse(text));
+			if m.errs.len() > 0 {
+				var d = diag_new();
+				let src = diag_add_source(d, path, text);
+				for e in m.errs {
+					diag_error(d, loc_new(src, e.line, e.col, offset_of(text, e.line, e.col)), e.code, e.msg);
+				}
+				write_err(d.out.str());
+				var pl = "s";
+				if d.errors == 1 {
+					pl = "";
+				}
+				printerr("tallow: ${d.errors} error${pl} in ${path}");
+			}
+			return m;
+		}
+		err e => {
+			printerr("tallow: error[E0802]: cannot read ${path}: ${e.message}");
+			var m = empty_manifest();
+			m.errs.push(ManErr { code = "E0802", msg = e.message.dup(), line = 1, col = 1 });
+			return m;
+		}
+	}
+}
+
+/* is this a project command (no FILE, a tallow.yaml applies)? */
+fn is_project_call(o: Opts) -> bool {
+	if o.command == "build" || o.command == "check" {
+		return o.file.len() == 0;
+	}
+	if o.command == "run" {
+		if o.file.len() == 0 {
+			return true;
+		}
+		/* `tallow run ARG` where ARG is no script: the project's program gets it */
+		return !o.file.ends_with(".tlw") && !file_exists(o.file) && find_manifest(current_dir()).len() > 0;
+	}
+	if o.command == "test" {
+		/* with or without paths: the manifest's sources are on the search path */
+		return find_manifest(current_dir()).len() > 0;
+	}
+	return false;
+}
+
+/*
+ * the manifest's settings on the options: its source directories on the
+ * module search path; C include directories, pkg-config packages, cflags
+ * and libs for gcc. FALSE (after saying so) when a package is missing.
+ */
+fn project_opts(o: Opts, m: Manifest, root: str) -> bool {
+	for s in m.sources {
+		o.includes.push(under(root, s));
+	}
+	var flags = "".dup();
+	for inc in m.include {
+		flags = "${flags} '-I${under(root, inc)}'";
+	}
+	var missing = 0;
+	for p in m.uses {
+		var found = false;
+		match run_command(["pkg-config", "--exists", p.dup()]) {
+			ok status => {
+				found = status == 0;
+			}
+			err _ => {}
+		}
+		if !found {
+			printerr("tallow: pkg-config package `${p}` (tallow.yaml `uses`) is not installed; on Fedora it is ${fedora_package(p)}");
+			missing += 1;
+		}
+	}
+	if missing > 0 {
+		return false;
+	}
+	if m.uses.len() > 0 {
+		var names = "".dup();
+		for p in m.uses {
+			/* quoted for the shell; a name never holds a quote */
+			let safe = p.replace("'", "");
+			names = "${names} '${safe}'";
+		}
+		flags = "${flags} $(pkg-config --cflags --libs${names})";
+	}
+	if m.cflags.len() > 0 {
+		flags = "${flags} ${m.cflags}";
+	}
+	if m.libs.len() > 0 {
+		flags = "${flags} ${m.libs}";
+	}
+	o.cflags = flags.trim();
+	return true;
+}
+
+/* the targets -t selects (all without -t); reports an unknown name */
+fn chosen_targets(o: Opts, m: Manifest) -> own [i64] {
+	var out: [i64] = [];
+	for i, t in m.targets {
+		if o.target.len() == 0 || t.name == o.target {
+			out.push(i);
+		}
+	}
+	if out.len() == 0 && o.target.len() > 0 {
+		var names: [str] = [];
+		for t in m.targets {
+			names.push(t.name.dup());
+		}
+		printerr("tallow: tallow.yaml has no target `${o.target}` (it has: ${names.join(", ")})");
+	}
+	return out;
+}
+
+/*
+ * a library target: build/NAME.c, build/libNAME.so, build/NAME.h with
+ * `header`, build/NS-VER.gir with `gir` and its typelib when
+ * g-ir-compiler is installed
+ */
+fn project_library(o: Opts, t: Target, root: str, build: str) -> int {
+	let c_file = "${build}/${t.name}.c";
+	/* libNAME.so; a name that already starts with lib keeps it once */
+	var so = "${build}/lib${t.name}.so";
+	if t.name.starts_with("lib") {
+		so = "${build}/${t.name}.so";
+	}
+	o.output = c_file.dup();
+	o.header = "".dup();
+	o.gir = "".dup();
+	if t.header {
+		o.header = "${build}/${t.name}.h";
+	}
+	if t.gir.len() > 0 {
+		o.gir = "${build}/${t.gir}.gir";
+	}
+	var c = compiler_new();
+	if !front(c, o) {
+		return 1;
+	}
+	match write_file(c_file, emit_program(c)) {
+		ok _ => {}
+		err e => {
+			printerr("tallow: cannot write ${c_file}: ${e.message}");
+			return 1;
+		}
+	}
+	if !write_extras(c, o) {
+		return 1;
+	}
+	let cmd = "gcc -std=gnu89 -O2 -g -fPIC -shared -o '${so}' '${c_file}' ${gcc_flags(c)} ${o.cflags}";
+	if o.verbose {
+		printerr(cmd);
+	}
+	match run_command(["sh", "-c", cmd]) {
+		ok status => {
+			if status != 0 {
+				printerr("tallow: gcc failed (status ${status}); the C is in ${c_file}");
+				return 1;
+			}
+		}
+		err e => {
+			printerr("tallow: cannot run gcc: ${e.message}");
+			return 1;
+		}
+	}
+	print("built ${shown(root, so)}");
+	if t.gir.len() > 0 {
+		if !have_program("g-ir-compiler") {
+			print("wrote ${shown(root, o.gir)} (no typelib: g-ir-compiler is not installed; Fedora: gobject-introspection-devel)");
+			return 0;
+		}
+		let typelib = "${build}/${t.gir}.typelib";
+		match run_command(["g-ir-compiler", o.gir.dup(), "-o", typelib.dup()]) {
+			ok status => {
+				if status != 0 {
+					printerr("tallow: g-ir-compiler failed on ${o.gir}");
+					return 1;
+				}
+			}
+			err e => {
+				printerr("tallow: cannot run g-ir-compiler: ${e.message}");
+				return 1;
+			}
+		}
+		print("built ${shown(root, typelib)}");
+	}
+	return 0;
+}
+
+/* tallow build: every chosen target into build/ under the project */
+fn project_build(o: Opts, m: Manifest, root: str) -> int {
+	let build = root.path_join("build");
+	match mkdir_p(build) {
+		ok _ => {}
+		err e => {
+			printerr("tallow: cannot create ${build}: ${e.message}");
+			return 1;
+		}
+	}
+	let chosen = chosen_targets(o, m);
+	if chosen.len() == 0 {
+		return 1;
+	}
+	for i in chosen {
+		let t = m.targets[i];
+		o.file = under(root, t.entry);
+		if t.kind == "library" {
+			if project_library(o, t, root, build) != 0 {
+				return 1;
+			}
+			continue;
+		}
+		o.output = "${build}/${t.name}";
+		o.header = "".dup();
+		o.gir = "".dup();
+		if cmd_build(o) != 0 {
+			return 1;
+		}
+		print("built ${shown(root, o.output)}");
+	}
+	return 0;
+}
+
+/* tallow run: the program target (-t, or the first one), cached, with the arguments */
+fn project_run(o: Opts, m: Manifest, root: str) -> int {
+	if o.file.len() > 0 {
+		/* not a script: the first argument of the program */
+		var args: [str] = [o.file.dup()];
+		for a in o.prog_args {
+			args.push(a.dup());
+		}
+		o.prog_args = args;
+	}
+	for i in chosen_targets(o, m) {
+		let t = m.targets[i];
+		if t.kind == "program" {
+			o.file = under(root, t.entry);
+			return cmd_run(o);
+		}
+	}
+	printerr("tallow: tallow.yaml has no program target to run${match o.target.len() > 0 { true => " named that", false => "" }}");
+	return 1;
+}
+
+/* tallow list-packages: the Fedora packages to build the project, one per line */
+fn project_packages(o: Opts, m: Manifest, root: str) -> int {
+	var seen: {str: bool} = {};
+	var pkgs: [str] = ["gcc".dup(), "pkgconf-pkg-config".dup(), "glib2-devel".dup()];
+	for p in m.uses {
+		pkgs.push(fedora_package(p));
+	}
+	for s in m.sources {
+		o.includes.push(under(root, s));
+	}
+	var status = 0;
+	for i in chosen_targets(o, m) {
+		let t = m.targets[i];
+		if t.gir.len() > 0 {
+			pkgs.push("gobject-introspection-devel".dup());
+		}
+		/* the packages its GIR imports and features name */
+		var c = compiler_new();
+		set_search(c, o);
+		if !compiler_load(c, under(root, t.entry), !o.no_prelude) || !compiler_check(c) {
+			report(c);
+			status = 1;
+			continue;
+		}
+		for md in c.modules {
+			for p in md.packages {
+				pkgs.push(fedora_package(p));
+			}
+		}
+		if c.uses_async {
+			pkgs.push("libdex-devel".dup());
+		}
+		if c.uses_lua {
+			pkgs.push(fedora_package(cfg_lua_pkg()));
+		}
+	}
+	pkgs.sort();
+	for p in pkgs {
+		if !seen.has(p) {
+			seen[p] = true;
+			print(p);
+		}
+	}
+	return status as int;
+}
+
+/* tallow new NAME [--lib]: a project directory that builds, runs and tests */
+fn project_new(o: Opts) -> int {
+	let name = o.file.basename();
+	if o.file.len() == 0 {
+		printerr("tallow: new needs a NAME (try --help)");
+		return 2;
+	}
+	if !valid_name(name) {
+		printerr("tallow: `${name}` cannot name a project: use letters, digits, `_` and `-`, starting with a letter or `_`");
+		return 2;
+	}
+	let dir = o.file.dup();
+	if file_exists(dir) || dir_exists(dir) {
+		printerr("tallow: ${dir} already exists");
+		return 1;
+	}
+	let mod = module_name(name);
+	var files: [str] = ["tallow.yaml".dup(), "src/${mod}.tlw", "tests/${mod}_test.tlw", ".gitignore".dup(),
+		"Makefile".dup(), "config.mk".dup(), "rules.mk".dup()];
+	var texts: [str] = [new_manifest(name, o.lib), new_module(name), new_test(name), new_gitignore(), new_makefile(name),
+		new_config_mk(name, o.lib), new_rules_mk(name)];
+	if !o.lib {
+		files.push("src/main.tlw".dup());
+		texts.push(new_main(name));
+	}
+	for i, f in files {
+		let path = dir.path_join(f);
+		match mkdir_p(path.dirname()) {
+			ok _ => {}
+			err e => {
+				printerr("tallow: cannot create ${path.dirname()}: ${e.message}");
+				return 1;
+			}
+		}
+		match write_file(path, texts[i]) {
+			ok _ => {}
+			err e => {
+				printerr("tallow: cannot write ${path}: ${e.message}");
+				return 1;
+			}
+		}
+	}
+	var what = "program";
+	if o.lib {
+		what = "library";
+	}
+	print("created ${dir}/ (a ${what}): ${files.join(", ")}");
+	print("next: cd ${dir} && tallow build && tallow test");
+	return 0;
+}
+
+/*
+ * the project commands: find tallow.yaml (in the current directory or a
+ * parent; `manifest FILE` names one), load it, then build, run, test,
+ * check, list-packages or print it
+ */
+fn cmd_project(o: Opts) -> int {
+	if o.command == "new" {
+		return project_new(o);
+	}
+	var path = "".dup();
+	if o.command == "manifest" && o.file.len() > 0 {
+		path = o.file.dup();
+	} else {
+		path = find_manifest(current_dir());
+	}
+	if path.len() == 0 {
+		if o.command == "build" || o.command == "run" || o.command == "check" {
+			printerr("tallow: error[E0905]: no FILE.tlw given and no tallow.yaml in ${current_dir()} or its parents (try `tallow new NAME`, or --help)");
+		} else {
+			printerr("tallow: error[E0905]: no tallow.yaml in ${current_dir()} or its parents (try `tallow new NAME`)");
+		}
+		return 2;
+	}
+	let m = load_manifest(path);
+	if m.errs.len() > 0 {
+		return 1;
+	}
+	if o.command == "manifest" {
+		write(manifest_text(m));
+		return 0;
+	}
+	/* the project root: absolute, so the commands work from any subdirectory */
+	var root = path.dirname();
+	if !root.starts_with("/") {
+		root = current_dir().path_join(root);
+	}
+	if o.command == "list-packages" {
+		return project_packages(o, m, root);
+	}
+	if !project_opts(o, m, root) {
+		return 1;
+	}
+	if o.command == "build" {
+		return project_build(o, m, root);
+	}
+	if o.command == "run" {
+		return project_run(o, m, root);
+	}
+	if o.command == "test" && o.prog_args.len() > 0 {
+		return cmd_test(o);
+	}
+	if o.command == "test" {
+		for t in m.tests {
+			let p = under(root, t);
+			if dir_exists(p) || file_exists(p) {
+				o.prog_args.push(p);
+			}
+		}
+		if o.prog_args.len() == 0 {
+			printerr("tallow: none of the test paths of tallow.yaml exist (${m.tests.join(", ")})");
+			return 1;
+		}
+		return cmd_test(o);
+	}
+	/* check */
+	let chosen = chosen_targets(o, m);
+	if chosen.len() == 0 {
+		return 1;
+	}
+	var status = 0;
+	for i in chosen {
+		o.file = under(root, m.targets[i].entry);
+		if cmd_check(o) != 0 {
+			status = 1;
+		}
+	}
+	return status as int;
+}
+
 fn main(args: [str]) -> int {
 	var o = Opts { command = "render", file = "", output = "", includes = [], std = "", no_line = false,
 		no_prelude = false, verbose = false, header = "", gir = "", line = 0, c_only = false, prog_args = [],
 		rebuild = false, test_args = [], test = false, fmt_write = false, fmt_check = false, no_overflow = false,
-		timeout = 10, no_cex = false, caps = false, debug = false };
+		timeout = 10, no_cex = false, caps = false, debug = false, cflags = "", target = "", lib = false };
 	var i = 1;
 	/* `tallowc FILE` behaves as `tallow render FILE` */
 	let invoked = args[0].basename();
@@ -805,10 +1297,26 @@ fn main(args: [str]) -> int {
 			}
 		} else if o.command == "check" && a == "--caps" {
 			o.caps = true;
+		} else if (a == "-t" || a == "--target") && (o.command == "build" || o.command == "run" || o.command == "check" ||
+			       o.command == "list-packages") {
+			i += 1;
+			if i < args.len() {
+				o.target = args[i].dup();
+			}
+		} else if a == "--lib" && o.command == "new" {
+			o.lib = true;
+		} else if a == "--" && o.command == "run" && o.file.len() == 0 {
+			/* `tallow run -- ARGS`: the project's program, all of ARGS its own */
+			i += 1;
+			while i < args.len() {
+				o.prog_args.push(args[i].dup());
+				i += 1;
+			}
+			break;
 		} else if a == "--rebuild" {
 			o.rebuild = true;
 		} else if !have_command && (a == "render" || a == "check" || a == "build" || a == "explain" || a == "run" || a == "test" || a == "fmt" ||
-			       a == "lsp" || a == "dap" || a == "verify") {
+			       a == "lsp" || a == "dap" || a == "verify" || a == "new" || a == "list-packages" || a == "manifest") {
 			o.command = a.dup();
 			have_command = true;
 		} else if a.starts_with("-") {
@@ -822,6 +1330,9 @@ fn main(args: [str]) -> int {
 			return 2;
 		}
 		i += 1;
+	}
+	if o.command == "new" || o.command == "list-packages" || o.command == "manifest" || is_project_call(o) {
+		return cmd_project(o);
 	}
 	if o.command == "test" {
 		return cmd_test(o);

@@ -4646,8 +4646,11 @@ fn emit_types(em: Em, enums: Buf, types: Buf) {
  * elements f0, f1, ... and static inline helpers: _make (build), _zero
  * (the empty value), _steal (move out, leaving zero) and, when an element
  * owns a pointer, _clear (free what it owns; the cleanup of owning locals).
+ * The _clear and _free helpers go to `clears_out`, which the program
+ * places after the prototypes: an element can be a struct or sum whose
+ * free function is declared after the tuples.
  */
-fn emit_tuple_types(em: Em, types: Buf) {
+fn emit_tuple_types(em: Em, types: Buf, clears_out: Buf) {
 	let c = em.c;
 	/* a used tuple uses the tuples among its elements (registered first,
 	 * so a lower number: walking down from the top closes the set) */
@@ -4693,9 +4696,9 @@ fn emit_tuple_types(em: Em, types: Buf) {
 		types.push("static inline ${n}\n${sn}_make(\n${params.str()}){\n${n} t;\n\n${sets.str()}return t;\n}\n\n");
 		types.push("static inline ${n}\n${sn}_zero(\nvoid\n){\n${n} t;\n\n${zeros.str()}return t;\n}\n\n");
 		if clears.len() > 0 {
-			types.push("static inline void\n${sn}_clear(\n${n} *t\n){\n${clears.str()}}\n\n");
+			clears_out.push("static inline void\n${sn}_clear(\n${n} *t\n){\n${clears.str()}}\n\n");
 			/* a tuple boxed as a map value: clear it, then free the box */
-			types.push("static inline void\n${sn}_free(\n${n} *t\n){\n${sn}_clear(t);\ng_free(t);\n}\n\n");
+			clears_out.push("static inline void\n${sn}_free(\n${n} *t\n){\n${sn}_clear(t);\ng_free(t);\n}\n\n");
 		}
 		types.push("static inline ${n}\n${sn}_steal(\n${n} *t\n){\n${n} r;\n\nr = *t;\n*t = ${sn}_zero();\nreturn r;\n}\n\n");
 	}
@@ -5213,7 +5216,8 @@ fn emit_program(c: Compiler) -> own str {
 		}
 	}
 	var tuples = buf_new();
-	emit_tuple_types(em, tuples);
+	var tuple_clears = buf_new();
+	emit_tuple_types(em, tuples, tuple_clears);
 	let types_raw = types.str();
 	let types_text = "${types_raw[0..tup_pos]}${tuples.str()}${types_raw[tup_pos..]}";
 	var out = buf_new();
@@ -5256,6 +5260,9 @@ fn emit_program(c: Compiler) -> own str {
 	}
 	if protos.len() > 0 {
 		out.push("/* ---- prototypes ---- */\n\n${protos.str()}\n");
+	}
+	if tuple_clears.len() > 0 {
+		out.push("/* ---- tuple helpers that free ---- */\n\n${tuple_clears.str()}");
 	}
 	if consts.len() > 0 {
 		out.push("/* ---- constants ---- */\n\n${consts.str()}\n");

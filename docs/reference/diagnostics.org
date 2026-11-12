@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs reference diagnostics
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-12T20:00:00-0500
-#+version: 0.17.0
+#+updated: 2026-11-12T21:00:00-0500
+#+version: 0.20.0
 
 * Format
 :PROPERTIES:
@@ -17,7 +17,7 @@ file.tlw:12:9: error[E0501]: non-exhaustive match: missing Blue
 tallow: 1 error
 #+end_example
 
-Codes are stable: the hundreds digit names the stage (1 lexer, 2 parser, 3 names, 4 types, 5 match, 6 ownership, 7 inline blocks, 8 program). The table lives in =src/compiler/tallowc/diag.tlw=; =tests/support/check-diagnostics.sh= fails the build if this page and the compiler disagree, or if a code the compiler emits has no test in =tests/corpus/errors/= or =tests/*.c= (=tests/test-check.c= holds one small case per lexer, parser and checker code).
+Codes are stable: the hundreds digit names the stage (1 lexer, 2 parser, 3 names, 4 types, 5 match, 6 ownership, 7 inline blocks, 8 program, 9 the project manifest =tallow.yaml=). The table lives in =src/compiler/tallowc/diag.tlw=; =tests/support/check-diagnostics.sh= fails the build if this page and the compiler disagree, or if a code the compiler emits has no test in =tests/corpus/errors/=, =tests/corpus/manifest/= or =tests/*.c= (=tests/test-check.c= holds one small case per lexer, parser and checker code).
 
 * Codes
 :PROPERTIES:
@@ -287,6 +287,20 @@ The root file or an imported file could not be read.
 ** E0805 block() inside an async function
 (0.7.0) =block= iterates the main loop and would stall every fiber; use =await= inside an =async fn=.
 
+** E0901 invalid YAML in tallow.yaml
+(0.20.0) =tallow.yaml= is not well-formed YAML: a duplicate key, inconsistent or unexpected indentation, a tab in the indentation, an unterminated quoted string or flow sequence, an unknown escape in a double-quoted string, a =- = item inside a mapping. The position points at the offending line and column. See [[file:manifest.org::#yaml][the YAML subset]].
+
+** E0902 YAML outside the supported subset
+(0.20.0) Valid YAML that tallow's reader does not take: anchors and aliases (=&a=, =*a=), tags (=!x=), block scalars (=|=, =>=), flow mappings (={a: 1}=; ={}= is fine), nested flow collections, complex keys (=? =) and a second document. Write the value as a block mapping or list, or as one quoted line. See [[file:manifest.org::#yaml][the YAML subset]].
+
+** E0903 unknown tallow.yaml key
+(0.20.0) A key the schema does not have, at the top level or in a target. The message lists the keys that place takes; a typo (=source:= for =sources:=) is the usual cause. See [[file:manifest.org::#schema][the schema]].
+
+** E0904 invalid tallow.yaml value
+(0.20.0) A key has a value of the wrong shape or an impossible one: a list where a string goes, a target =kind= other than =program= or =library=, an =entry= that is not a =.tlw= file, =header= not =true= / =false=, =gir= not =Namespace-Version=, =gir= on a program, a =name= that cannot name files and modules, or no =name= at all.
+
+** E0905 no tallow.yaml found
+(0.20.0) =tallow build=, =run= and =check= without a =FILE.tlw=, and =tallow list-packages= and =tallow manifest=, look for =tallow.yaml= in the current directory and its parents; there is none. Give the file (=tallow build hello.tlw=), change into the project, or create one with =tallow new NAME=. Exit status 2, like a usage error.
 
 ** E1001 unknown capability
 (0.18.0) A =uses= list names a capability that does not exist. The capabilities are =fs=, =fs.read=, =fs.write=, =net=, =net.connect=, =net.bind=, =exec=, =env=, =ffi=, =gui= and =none=; =lua= in a module's list is the inline language. See [[file:../language/capabilities.org][capabilities]].

@@ -1,12 +1,13 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /*
  * test-cli.c - command-line behaviour of tallow (and tallowc, tallow-lsp): help with
- * examples, version, license, usage errors and exit codes, and
- * `tallow build` producing a runnable program.
+ * examples, version, license, usage errors and exit codes,
+ * `tallow build` producing a runnable program, and tallow.yaml projects.
  */
 
 #include "tlw-test.h"
 
+#include <stdarg.h>
 #include <string.h>
 
 static void
@@ -390,6 +391,229 @@ test_test(
 	}
 }
 
+/* run `tallow ARGS...` (NULL-terminated) in cwd with $XDG_CACHE_HOME set */
+static void
+run_in(
+	const gchar    *tallow,
+	const gchar    *cwd,
+	const gchar    *cache_env,
+	TlwRun         *r,
+	...
+){
+	g_autoptr(GPtrArray) argv = g_ptr_array_new();
+	const gchar *a;
+	va_list ap;
+
+	g_ptr_array_add(argv, (gpointer)"env");
+	g_ptr_array_add(argv, (gpointer)cache_env);
+	g_ptr_array_add(argv, (gpointer)tallow);
+	va_start(ap, r);
+	while ((a = va_arg(ap, const gchar *)) != NULL)
+		g_ptr_array_add(argv, (gpointer)a);
+	va_end(ap);
+	g_ptr_array_add(argv, NULL);
+	tlw_test_run((const gchar * const *)argv->pdata, cwd, NULL, 300, r);
+}
+
+/* does dir/name exist? */
+static gboolean
+exists_in(
+	const gchar    *dir,
+	const gchar    *name
+){
+	g_autofree gchar *p = g_build_filename(dir, name, NULL);
+
+	return g_file_test(p, G_FILE_TEST_EXISTS);
+}
+
+/*
+ * test_project:
+ *
+ * tallow.yaml projects (0.20): `tallow new` scaffolds a program that
+ * `tallow build`, `run`, `test`, `check` and `list-packages` handle from
+ * the project or a subdirectory, -t picks a target, a missing `uses`
+ * package names its Fedora package, a bad manifest is reported with its
+ * code, the scaffolded Makefile builds through tallow, and outside any
+ * project the commands fail with E0905. A `--lib` scaffold builds a
+ * shared library, its header and GIR.
+ */
+static void
+test_project(
+	void
+){
+	const TlwCompiler *list;
+	guint n;
+	guint i;
+
+	list = tlw_test_compilers(&n);
+	for (i = 0; i < n; i++) {
+		g_autofree gchar *dir = NULL;
+		g_autofree gchar *proj = NULL;
+		g_autofree gchar *src = NULL;
+		g_autofree gchar *libp = NULL;
+		g_autofree gchar *empty = NULL;
+		g_autofree gchar *cache_env = NULL;
+		g_autofree gchar *exe = NULL;
+		g_autofree gchar *yaml = NULL;
+		g_autofree gchar *good_yaml = NULL;
+		g_autofree gchar *make_tallow = NULL;
+		const gchar *t;
+		const gchar *argv[4];
+		TlwRun r;
+
+		if (!list[i].render_sub)
+			continue;
+		t = list[i].path;
+		dir = tlw_test_tmpdir("cli-project");
+		cache_env = g_strdup_printf("XDG_CACHE_HOME=%s/cache", dir);
+		proj = g_build_filename(dir, "demo", NULL);
+		src = g_build_filename(proj, "src", NULL);
+		libp = g_build_filename(dir, "shapes-lib", NULL);
+		empty = g_build_filename(dir, "empty", NULL);
+		/* the temporary directory outlives earlier runs */
+		argv[0] = "rm";
+		argv[1] = "-rf";
+		argv[2] = proj;
+		argv[3] = NULL;
+		tlw_test_run(argv, NULL, NULL, 60, &r);
+		tlw_run_clear(&r);
+		argv[2] = libp;
+		tlw_test_run(argv, NULL, NULL, 60, &r);
+		tlw_run_clear(&r);
+		g_mkdir_with_parents(empty, 0700);
+
+		/* new: the scaffold */
+		run_in(t, dir, cache_env, &r, "new", "demo", NULL);
+		g_assert_cmpint(r.status, ==, 0);
+		g_assert_nonnull(strstr(r.out, "created demo/"));
+		tlw_run_clear(&r);
+		g_assert_true(exists_in(proj, "tallow.yaml"));
+		g_assert_true(exists_in(proj, "src/main.tlw"));
+		g_assert_true(exists_in(proj, "src/demo.tlw"));
+		g_assert_true(exists_in(proj, "tests/demo_test.tlw"));
+		g_assert_true(exists_in(proj, ".gitignore"));
+		g_assert_true(exists_in(proj, "Makefile"));
+		g_assert_true(exists_in(proj, "config.mk"));
+		g_assert_true(exists_in(proj, "rules.mk"));
+		run_in(t, dir, cache_env, &r, "new", "demo", NULL);
+		g_assert_cmpint(r.status, ==, 1);
+		g_assert_nonnull(strstr(r.err, "already exists"));
+		tlw_run_clear(&r);
+		run_in(t, dir, cache_env, &r, "new", "9lives", NULL);
+		g_assert_cmpint(r.status, ==, 2);
+		tlw_run_clear(&r);
+
+		/* build: build/demo, which runs */
+		run_in(t, proj, cache_env, &r, "build", NULL);
+		if (r.status != 0)
+			g_error("tallow build of a project failed:\n%s", r.err);
+		g_assert_nonnull(strstr(r.out, "built build/demo"));
+		tlw_run_clear(&r);
+		exe = g_build_filename(proj, "build", "demo", NULL);
+		argv[0] = exe;
+		argv[1] = "you";
+		argv[2] = NULL;
+		tlw_test_run(argv, NULL, NULL, 30, &r);
+		g_assert_cmpint(r.status, ==, 0);
+		g_assert_cmpstr(r.out, ==, "hello, you\n");
+		tlw_run_clear(&r);
+
+		/* run, from a subdirectory: `--` and a plain argument */
+		run_in(t, src, cache_env, &r, "run", "--", "bob", NULL);
+		g_assert_cmpint(r.status, ==, 0);
+		g_assert_cmpstr(r.out, ==, "hello, bob\n");
+		tlw_run_clear(&r);
+		run_in(t, proj, cache_env, &r, "run", "ann", NULL);
+		g_assert_cmpint(r.status, ==, 0);
+		g_assert_cmpstr(r.out, ==, "hello, ann\n");
+		tlw_run_clear(&r);
+
+		/* test, check, list-packages */
+		run_in(t, proj, cache_env, &r, "test", NULL);
+		g_assert_cmpint(r.status, ==, 0);
+		g_assert_nonnull(strstr(r.out, "ok 1 /demo_test/greeting names who"));
+		tlw_run_clear(&r);
+		run_in(t, proj, cache_env, &r, "check", NULL);
+		g_assert_cmpint(r.status, ==, 0);
+		tlw_run_clear(&r);
+		run_in(t, proj, cache_env, &r, "list-packages", NULL);
+		g_assert_cmpint(r.status, ==, 0);
+		g_assert_cmpstr(r.out, ==, "gcc\nglib2-devel\npkgconf-pkg-config\n");
+		tlw_run_clear(&r);
+		run_in(t, proj, cache_env, &r, "build", "-t", "nope", NULL);
+		g_assert_cmpint(r.status, ==, 1);
+		g_assert_nonnull(strstr(r.err, "no target `nope`"));
+		tlw_run_clear(&r);
+
+		/* the scaffolded Makefile goes through tallow too */
+		make_tallow = g_strdup_printf("TALLOW=%s", t);
+		{
+			const gchar *margv[6];
+
+			margv[0] = "env";
+			margv[1] = cache_env;
+			margv[2] = "make";
+			margv[3] = "--no-print-directory";
+			margv[4] = make_tallow;
+			margv[5] = NULL;
+			tlw_test_run(margv, proj, NULL, 300, &r);
+			g_assert_cmpint(r.status, ==, 0);
+			tlw_run_clear(&r);
+		}
+
+		/* a missing `uses` package names its Fedora package; a bad key its code */
+		yaml = g_build_filename(proj, "tallow.yaml", NULL);
+		g_assert_true(g_file_get_contents(yaml, &good_yaml, NULL, NULL));
+		g_assert_true(g_file_set_contents(yaml, "name: demo\nuses: [tallow-no-such-pkg]\n", -1, NULL));
+		run_in(t, proj, cache_env, &r, "build", NULL);
+		g_assert_cmpint(r.status, ==, 1);
+		g_assert_nonnull(strstr(r.err, "pkgconfig(tallow-no-such-pkg)"));
+		tlw_run_clear(&r);
+		g_assert_true(g_file_set_contents(yaml, "name: demo\nsource: [src]\n", -1, NULL));
+		run_in(t, proj, cache_env, &r, "build", NULL);
+		g_assert_cmpint(r.status, ==, 1);
+		g_assert_nonnull(strstr(r.err, "tallow.yaml:2:1: error[E0903]: unknown key `source`"));
+		tlw_run_clear(&r);
+		g_assert_true(g_file_set_contents(yaml, good_yaml, -1, NULL));
+
+		/* outside any project: E0905, a usage error */
+		run_in(t, empty, cache_env, &r, "build", NULL);
+		g_assert_cmpint(r.status, ==, 2);
+		g_assert_nonnull(strstr(r.err, "E0905"));
+		tlw_run_clear(&r);
+		run_in(t, empty, cache_env, &r, "list-packages", NULL);
+		g_assert_cmpint(r.status, ==, 2);
+		g_assert_nonnull(strstr(r.err, "E0905"));
+		tlw_run_clear(&r);
+
+		/* a library: build/libshapes-lib.so, the header and the GIR */
+		run_in(t, dir, cache_env, &r, "new", "shapes-lib", "--lib", NULL);
+		g_assert_cmpint(r.status, ==, 0);
+		tlw_run_clear(&r);
+		g_assert_true(exists_in(libp, "src/shapes_lib.tlw"));
+		g_assert_false(exists_in(libp, "src/main.tlw"));
+		run_in(t, libp, cache_env, &r, "build", NULL);
+		if (r.status != 0)
+			g_error("tallow build of a library project failed:\n%s", r.err);
+		tlw_run_clear(&r);
+		g_assert_true(exists_in(libp, "build/libshapes-lib.so"));
+		g_assert_true(exists_in(libp, "build/shapes-lib.h"));
+		g_assert_true(exists_in(libp, "build/ShapesLib-1.0.gir"));
+		run_in(t, libp, cache_env, &r, "test", NULL);
+		g_assert_cmpint(r.status, ==, 0);
+		g_assert_nonnull(strstr(r.out, "ok 1 /shapes_lib_test/greeting names who"));
+		tlw_run_clear(&r);
+		run_in(t, libp, cache_env, &r, "list-packages", NULL);
+		g_assert_cmpint(r.status, ==, 0);
+		g_assert_nonnull(strstr(r.out, "gobject-introspection-devel\n"));
+		tlw_run_clear(&r);
+		run_in(t, libp, cache_env, &r, "run", NULL);
+		g_assert_cmpint(r.status, ==, 1);
+		g_assert_nonnull(strstr(r.err, "no program target"));
+		tlw_run_clear(&r);
+	}
+}
+
 /* append one Content-Length framed message */
 static void
 frame(
@@ -554,5 +778,6 @@ main(
 	g_test_add_func("/cli/tallow/test", test_test);
 	g_test_add_func("/cli/tallow/lsp", test_lsp);
 	g_test_add_func("/cli/tallow/check-caps", test_check_caps);
+	g_test_add_func("/cli/tallow/project", test_project);
 	return g_test_run();
 }

@@ -36,6 +36,10 @@ struct FmtState {
 	levels: own [i64],
 	/* brackets opened on the current line */
 	pending: i64,
+	/* open `${` interpolations, innermost last: the braces opened inside
+	 * each, and whether it returns to a heredoc (else a string) */
+	interp: own [i64],
+	interp_heredoc: own [bool],
 }
 
 pure fn is_space(c: u8) -> bool {
@@ -129,11 +133,26 @@ fn scan_line(st: FmtState, line: str) {
 				i += 2;
 				continue;
 			}
+			if c == '$' && i + 1 < n && line[i + 1] == '{' {
+				/* code until the matching `}`: its strings and quotes are code's */
+				st.interp.push(0);
+				st.interp_heredoc.push(true);
+				st.mode = FCode;
+				i += 2;
+				continue;
+			}
 			i += 1;
 			continue;
 		}
 		if st.mode == FString {
 			if c == '\\' {
+				i += 2;
+				continue;
+			}
+			if c == '$' && i + 1 < n && line[i + 1] == '{' {
+				st.interp.push(0);
+				st.interp_heredoc.push(false);
+				st.mode = FCode;
 				i += 2;
 				continue;
 			}
@@ -167,6 +186,24 @@ fn scan_line(st: FmtState, line: str) {
 					i += 1;
 				}
 				i += 1;
+			}
+			i += 1;
+			continue;
+		}
+		if st.interp.len() > 0 {
+			/* inside `${...}`: balanced on its line, so it never indents */
+			let k = st.interp.len() - 1;
+			if c == '{' {
+				st.interp[k] = st.interp[k] + 1;
+			} else if c == '}' && st.interp[k] > 0 {
+				st.interp[k] = st.interp[k] - 1;
+			} else if c == '}' {
+				st.interp.pop();
+				if st.interp_heredoc.pop() {
+					st.mode = FHeredoc;
+				} else {
+					st.mode = FString;
+				}
 			}
 			i += 1;
 			continue;
@@ -220,7 +257,7 @@ pure fn closed_levels(st: FmtState, closers: i64) -> i64 {
 fn format_source(text: str) -> own str {
 	let unix = text.replace("\r\n", "\n");
 	let lines = unix.split("\n");
-	var st = FmtState { mode = FCode, levels = [], pending = 0 };
+	var st = FmtState { mode = FCode, levels = [], pending = 0, interp = [], interp_heredoc = [] };
 	var out = buf_new();
 	var pending_blank = false;
 	var started = false;

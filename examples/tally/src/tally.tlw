@@ -1,0 +1,46 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tally - counting text: the module the program, the library target and
+ * the tests share. Pure functions: no effects, so the tests call them
+ * directly.
+ */
+module tally prefix "tally";
+
+struct Counts {
+	lines: i64,
+	words: i64,
+	bytes: i64,
+	longest: i64,
+}
+
+/* the words of a line: runs of anything but spaces and tabs */
+pure fn words_in(line: str) -> i64 {
+	var n = 0;
+	var inside = false;
+	for i in 0..line.len() {
+		let blank = line[i] == ' ' || line[i] == '\t';
+		if !blank && !inside {
+			n += 1;
+		}
+		inside = !blank;
+	}
+	return n;
+}
+
+/* lines, words, bytes and the longest line of a text */
+pure fn count(text: str) -> own Counts {
+	var c = Counts { lines = 0, words = 0, bytes = text.len(), longest = 0 };
+	for line in text.lines() {
+		c.lines += 1;
+		c.words += words_in(line);
+		if line.len() > c.longest {
+			c.longest = line.len();
+		}
+	}
+	return c;
+}
+
+/* the report line */
+pure fn summary(c: Counts) -> own str {
+	return "${c.lines:>6} lines ${c.words:>6} words ${c.bytes:>6} bytes (longest line ${c.longest})";
+}

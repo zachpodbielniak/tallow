@@ -1,0 +1,4 @@
+second_doc.yaml:2:1: error[E0902]: a second YAML document (`---`); tallow.yaml holds one
+     2 | ---
+       | ^
+tallow: 1 error in second_doc.yaml

@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs getting-started
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-08T21:00:00-0500
-#+version: 0.0.1
+#+updated: 2026-11-12T13:00:00-0500
+#+version: 0.20.0
 
 * Start here
 :PROPERTIES:
@@ -18,8 +18,9 @@ Tallow — *Tallow Ain't Like Lame Obsolete Wrappers* — is a procedural langua
 4. [[file:from-c.org][Tallow for C programmers]] — what you stop writing.
 5. [[file:scripting.org][Scripting]] — =tallow run= and shebang scripts (0.8.0).
 6. [[file:first-gtk-app.org][Your first GTK app]] — closures, signals and GIR imports (0.5.0).
-7. [[file:../../examples/README.org][Examples]] — thirteen complete programs across GTK 4, libadwaita, GIO, libsoup, json-glib, GStreamer, GObject classes, Lua and shell scripting, each built (and most run) by the test suite.
-8. [[file:embedding.org][Embedding Tallow]] — load and call Tallow code from your own C program with libtallow (0.12.0).
+7. [[file:projects.org][Your first project]] — =tallow new=, =tallow.yaml=, and =tallow build= / =test= / =run= without naming files (0.20.0).
+8. [[file:../../examples/README.org][Examples]] — complete programs across GTK 4, libadwaita, GIO, libsoup, json-glib, GStreamer, GObject classes, Lua and shell scripting, each built (and most run) by the test suite.
+9. [[file:embedding.org][Embedding Tallow]] — load and call Tallow code from your own C program with libtallow (0.12.0).
 
 There is one compiler, =tallow=, written in Tallow; it builds from its own checked-in C, so all you need is =gcc= and GLib.
 

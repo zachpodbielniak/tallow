@@ -1,0 +1,16 @@
+# tally - line, word and byte counts with a summary, as a tallow.yaml project
+name: tally
+version: 1.0.0
+license: AGPL-3.0-or-later
+description: "wc with a longest-line report, built from a manifest"
+sources: [src]
+uses: [gio-2.0]
+tests: [tests]
+targets:
+  tally:
+    kind: program
+    entry: src/main.tlw
+  libtally:
+    kind: library
+    entry: src/tally.tlw
+    gir: Tally-1.0

@@ -1,0 +1,4 @@
+tag.yaml:1:7: error[E0902]: tags are not supported
+     1 | name: !!str a
+       |       ^
+tallow: 1 error in tag.yaml

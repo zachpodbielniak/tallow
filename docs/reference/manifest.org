@@ -1,0 +1,162 @@
+#+title: Project manifest
+#+description: tallow.yaml: the schema, the YAML subset tallow reads, and how build, run, test, check, new and list-packages use it
+#+authors: Zach Podbielniak
+#+categories: tallow docs reference manifest
+#+created: 2026-11-12T13:00:00-0500
+#+updated: 2026-11-12T13:00:00-0500
+#+version: 0.20.0
+
+* Overview
+:PROPERTIES:
+:CUSTOM_ID: overview
+:END:
+A Tallow project is a directory with a =tallow.yaml= (tallow 0.20). It names the project, says where the modules live, which pkg-config packages every target links, and what to build: programs, shared libraries, GIR files. With a manifest the commands take no file:
+
+#+begin_src sh
+tallow new greeter            # scaffold: tallow.yaml, src/, tests/, .gitignore, Makefile
+cd greeter
+tallow build                  # every target into build/
+tallow test                   # the test blocks under the manifest's test paths
+tallow run -- --name you      # build the program (cached) and run it with the arguments
+tallow check                  # type-check every target
+tallow list-packages          # the Fedora packages to build it, one per line
+tallow manifest               # the manifest with every default written out
+#+end_src
+
+The commands look for =tallow.yaml= in the current directory, then each parent, so they work from =src/= or =tests/= too. Given a =FILE.tlw= they behave exactly as without a manifest (=tallow build hello.tlw -o hello=), so scripts and single files are unaffected. With no file and no manifest, =build=, =run=, =check=, =list-packages= and =manifest= stop with [[file:diagnostics.org::*E0905 no tallow.yaml found][E0905]] (exit status 2); =tallow test= without paths and without a manifest still tests the current directory.
+
+The reader and the schema are the compiler's own (=src/compiler/tallowc/yaml.tlw= and =manifest.tlw=, pure functions), like its JSON reader: no YAML library is needed. A manifest error is reported like a compiler diagnostic, with the line, a caret and a stable code (E0901 to E0904).
+
+* An example
+:PROPERTIES:
+:CUSTOM_ID: example
+:END:
+#+begin_src yaml
+# tallow.yaml
+name: weather
+version: 1.2.0
+license: AGPL-3.0-or-later
+description: "Forecasts from the command line"
+sources: [src]                 # module directories: -I for tallow
+include: [include]             # C include directories: -I for gcc
+uses: [libsoup-3.0, json-glib-1.0]
+cflags: -DWEATHER_DEBUG=1
+libs: -lm
+tests: [tests]
+targets:
+  weather:                     # build/weather
+    kind: program
+    entry: src/main.tlw
+  libweather:                  # build/libweather.so, build/libweather.h, build/Weather-1.0.gir (+ .typelib)
+    kind: library
+    entry: src/weather.tlw
+    gir: Weather-1.0
+#+end_src
+
+[[file:../../examples/tally/README.org][examples/tally]] is a complete project built this way by the test suite.
+
+* The schema
+:PROPERTIES:
+:CUSTOM_ID: schema
+:END:
+Paths are relative to the directory holding =tallow.yaml= (absolute paths are taken as they are). An unknown key is [[file:diagnostics.org::*E0903 unknown tallow.yaml key][E0903]]; a value of the wrong shape is [[file:diagnostics.org::*E0904 invalid tallow.yaml value][E0904]]. Every value is a string or a list of strings; where a list goes, one string is a list of one and an empty value (or =~=, =null=) an empty list.
+
+| Key | Value | Default | Used for |
+|-----+-------+---------+----------|
+| =name= | letters, digits, =_=, =-=; starting with a letter or =_= | (required) | the default program target; =tallow new= derives the module name (=-= becomes =_=) |
+| =version= | string | =0.1.0= | information; =tallow manifest= |
+| =license= | SPDX expression | =AGPL-3.0-or-later= | information; the scaffold's file headers |
+| =description= | string | none | information |
+| =sources= | list of directories | =[src]= | the module search path (=-I=) of every command |
+| =include= | list of directories | =[]= | C include directories for =gcc= (=extern include= headers) |
+| =uses= | list of pkg-config names | =[]= | =$(pkg-config --cflags --libs ...)= on every =gcc= command; checked with =pkg-config --exists= first; =list-packages= maps them to Fedora packages |
+| =cflags= | string | none | appended to every =gcc= command |
+| =libs= | string | none | appended after the C file (=-lm=, =-L...=) |
+| =tests= | list of files or directories | =sources= plus =tests= | what =tallow test= runs (paths that do not exist are skipped) |
+| =targets= | mapping of target names | one =program= named =name= with entry =src/main.tlw= | what =tallow build= builds |
+
+A target is a mapping (an empty one takes every default):
+
+| Key | Value | Default | Meaning |
+|-----+-------+---------+---------|
+| =kind= | =program= or =library= | =program= | an executable, or a shared library |
+| =entry= | a =.tlw= file | =src/main.tlw= (program), =src/NAME.tlw= (library, =-= as =_=) | the root module |
+| =header= | =true= / =false= | =true= | library: also write =build/NAME.h= (the =-H= header) |
+| =gir= | =Namespace-Version= (=Weather-1.0=) | none | library: also write =build/Namespace-Version.gir= (=--gir=) and, when =g-ir-compiler= is installed, =build/Namespace-Version.typelib= |
+
+Target names follow the same rule as =name=. =gir= on a program is E0904.
+
+** What tallow build makes
+:PROPERTIES:
+:CUSTOM_ID: outputs
+:END:
+Everything goes to =build/= under the project (the scaffold's =.gitignore= ignores it). =-t NAME= builds one target.
+
+| Target | Files |
+|--------+-------|
+| =program= =NAME= | =build/NAME= and its C, =build/NAME.c= |
+| =library= =NAME= | =build/libNAME.so= (=build/NAME.so= when the name already starts with =lib=), =build/NAME.c=, =build/NAME.h= unless =header: false=, =build/Ns-V.gir= and =build/Ns-V.typelib= with =gir= |
+
+The =gcc= command is the one =tallow build FILE= runs (the runtime, the packages of imported GIR repositories, =libdex-1= for =async=, Lua for =inline lua=), plus =-fPIC -shared= for a library, then =include=, =uses=, =cflags= and =libs=. =-v= prints it.
+
+** run, test and check
+:PROPERTIES:
+:CUSTOM_ID: commands
+:END:
+- =tallow run [-t NAME] [-- ARGS]= builds the program target (=-t=, else the first program) into the =tallow run= cache, keyed also by the manifest's flags, and runs it with =ARGS=. =tallow run ARG ...= works too when =ARG= is neither a =.tlw= file nor an existing file; =--= makes it explicit.
+- =tallow test [PATHS] [-p PATH] [--tap]= inside a project puts the manifest's =sources= on the search path and links its =uses=; with no =PATHS= it runs the test blocks of the manifest's =tests= paths, with =PATHS= those (as outside a project).
+- =tallow check [-t NAME]= type-checks every target's entry.
+
+** list-packages
+:PROPERTIES:
+:CUSTOM_ID: list-packages
+:END:
+=tallow list-packages= prints, sorted and one per line, the Fedora packages needed to build the project: =gcc=, =pkgconf-pkg-config= and =glib2-devel= always; the package of each =uses= entry; the packages of the GIR repositories the targets import (=gtk4-devel=, =libadwaita-devel=, ...); =libdex-devel= for =async= and the Lua package for =inline lua= (it loads and checks every target to find these); =gobject-introspection-devel= when a target has =gir=. A pkg-config name without a known package prints as =pkgconfig(NAME)=, which =dnf= resolves itself. Feed it to your image build or a container:
+
+#+begin_src sh
+tallow list-packages | xargs printf '%s\n' >> packages.txt
+#+end_src
+
+** tallow new
+:PROPERTIES:
+:CUSTOM_ID: new
+:END:
+=tallow new NAME= creates the directory =NAME/= (an error if it exists) with:
+
+| File | Contents |
+|------+----------|
+| =tallow.yaml= | the manifest: one =program= target, =sources: [src]=, =uses: []= |
+| =src/MODULE.tlw= | a module (=MODULE= is =NAME= with =-= as =_=) with a =pure fn greeting= |
+| =src/main.tlw= | =main=, importing the module |
+| =tests/MODULE_test.tlw= | a =test= block for =greeting= |
+| =.gitignore= | =/build/= |
+| =Makefile=, =config.mk=, =rules.mk= | the three-file make pattern; each recipe runs =tallow= on the manifest |
+
+=--lib= scaffolds a library instead: no =main.tlw=, and a =library= target with =gir: Namespace-1.0= (=my-lib= gives =MyLib-1.0=).
+
+The scaffolded Makefile keeps the three-file pattern working: =make= runs =tallow build= when =tallow.yaml= or a source changed, =make tests= runs =tallow test=, =make run=, =make list-packages=, =make clean=. =TALLOW= and =TALLOW_FLAGS= in =config.mk= (or on the command line, =make TALLOW=~/src/tallow/build/release/tallow=) choose the compiler. A project may drop the manifest and keep only a Makefile, as before 0.20: =tallow build FILE= and friends are unchanged.
+
+** tallow manifest
+:PROPERTIES:
+:CUSTOM_ID: manifest-command
+:END:
+=tallow manifest [FILE]= reads the nearest =tallow.yaml= (or =FILE=), checks it and prints it back with every default written out, in the subset below; exit status 1 with diagnostics when it is invalid. The =tests/corpus/manifest/= cases run it.
+
+* The YAML subset
+:PROPERTIES:
+:CUSTOM_ID: yaml
+:END:
+=tallow.yaml= is YAML 1.2 restricted to what a manifest needs. Everything outside the subset is refused with [[file:diagnostics.org::*E0902 YAML outside the supported subset][E0902]] rather than misread; malformed input is [[file:diagnostics.org::*E0901 invalid YAML in tallow.yaml][E0901]]. Both point at the line and column.
+
+Supported:
+- Block mappings, =key: value=, keys plain or quoted, each key once (a duplicate is E0901).
+- Block sequences, =- item=, including =- key: value= items, nested =- - x=, and a sequence at the same indentation as its parent key (=sources:= then =- src= on the next line).
+- Flow sequences of scalars on one line: =[a, "b c", 'd']=, =[]=, a trailing comma; and the empty mapping ={}=.
+- Scalars on one line: plain (=src/main.tlw=), ='single quoted'= (=''= is a quote) and ="double quoted"= with the escapes =\n \t \r \0 \\ \" \/ \xHH \uHHHH \UHHHHHHHH=.
+- Comments: =#= at the start of a line or after a space, outside quotes.
+- Indentation with spaces (any consistent amount); a tab in the indentation is E0901.
+- A leading =---=; a =...= line ends the document (nothing after it is read).
+
+Values stay strings; the schema decides what they mean (=true= / =false= for =header=, a version stays ="0.1"= rather than becoming a number). =~=, =null= and an empty value are null.
+
+Refused with E0902: anchors and aliases (=&a=, =*a=), tags (=!!str=), block scalars (=|=, =>=), flow mappings other than ={}=, nested flow collections (=[[a]]=), complex keys (=? =) and a second document (=---= after content). Refused with E0901: multi-line plain or quoted scalars, inconsistent indentation, a value followed by a deeper line, =key: a: b=, text after a closing quote or =]=, an unknown escape.

@@ -1,0 +1,4 @@
+dup_key.yaml:3:1: error[E0901]: duplicate key `name`
+     3 | name: b
+       | ^
+tallow: 1 error in dup_key.yaml

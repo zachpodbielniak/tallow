@@ -1,0 +1,4 @@
+after_quote.yaml:1:10: error[E0901]: text after a quoted string
+     1 | name: 'a' b
+       |          ^
+tallow: 1 error in after_quote.yaml
