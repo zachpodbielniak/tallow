@@ -255,7 +255,10 @@ regen-bootstrap: $(STAGE3_C) bootstrap-check
 
 # suet's tests reach into the VM itself, so they link its objects statically
 $(OBJDIR)/tests/libtallow-suet/%.o: CFLAGS += $(SUET_CFLAGS) -Isrc/libtallow-suet -I$(OUTDIR)/libtallow-suet
-$(OBJDIR)/tests/libtallow-suet/%.o: $(SUETLIB_GEN_H)
+# (an explicit list: a pattern rule without a recipe would cancel the
+# compile rule instead of adding the generated header as a prerequisite)
+SUET_TEST_OBJS := $(patsubst %.c,$(OBJDIR)/%.o,$(wildcard tests/libtallow-suet/test-*.c))
+$(SUET_TEST_OBJS): $(SUETLIB_GEN_H)
 
 $(OUTDIR)/tests/libtallow-suet/%: $(OBJDIR)/tests/libtallow-suet/%.o $(SUETLIB_OBJS) $(RT_STATIC) $(TEST_SUPPORT_OBJS)
 	@$(MKDIR_P) $(dir $@)
