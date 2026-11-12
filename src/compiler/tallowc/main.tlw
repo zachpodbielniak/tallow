@@ -827,7 +827,9 @@ fn project_opts(o: Opts, m: Manifest, root: str) -> bool {
 	if m.uses.len() > 0 {
 		var names = "".dup();
 		for p in m.uses {
-			names = "${names} '${p.replace("'", "")}'";
+			/* quoted for the shell; a name never holds a quote */
+			let safe = p.replace("'", "");
+			names = "${names} '${safe}'";
 		}
 		flags = "${flags} $(pkg-config --cflags --libs${names})";
 	}
