@@ -1,0 +1,10 @@
+$1 = Rect = {w = 2, h = 3}
+$2 = Rect = {w = 2, h = 3}
+$3 = Named = {name = "tri"}
+$4 = Empty
+$5 = (7, "seven") = {0 = 7, 1 = "seven"}
+$6 = <lambda at values.tlw:36> = {k = 5}
+$7 = some(4)
+$8 = none
+$9 = 1
+$10 = 2

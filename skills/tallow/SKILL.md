@@ -48,6 +48,7 @@ Which features work depends on the version (see the roadmap table in [references
 | `async`/`await` (0.7), `$(...)`, globs, heredocs, scripts, `test` blocks (0.8) | [references/async-bash-scripts.md](references/async-bash-scripts.md) |
 | `inline c` / `lua` / `bash` | [references/inline.md](references/inline.md) |
 | Capabilities: `uses fs/net/exec/env`, the sandbox, `check --caps` (0.18) | [references/language.md](references/language.md#capabilities-tallow-018) |
+| Debugging: `build -g`, gdb pretty-printers, `tallow dap` / Emacs dape (0.19) | [references/debugging.md](references/debugging.md) |
 | Embedding the compiler in a host (libtallow, `TallowCompiler`, load + run in process) | [references/embedding.md](references/embedding.md) |
 | What tallow0 accepted (historical) | [references/subset.md](references/subset.md) |
 

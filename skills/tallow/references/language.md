@@ -20,6 +20,7 @@ Source of truth: `docs/language/*.org` in the tallow tree. Versions: features ma
 | 0.16.0 | `tallow.lua` (`LuaState` per plugin), `inline lua in st`, `@lua("a.b")` functions Lua calls back |
 | 0.17.0 | `pure fn(..)` types, `own` params changeable in pure code, the borrow checker (E0613–E0620), `unsafe { }` / `unsafe fn`, `-> borrow(a, b) T`, `tallow explain CODE` |
 | 0.18.0 | capabilities: `uses fs("/tmp"), net, exec, env;` checked through calls; `main` sandboxed (Landlock + seccomp); `tallow check --caps` |
+| 0.19.0 | debugging: `tallow build -g`, gdb pretty-printers in libtallow-rt, `tallow dap` ([debugging.md](debugging.md)) |
 
 ## Lexical
 

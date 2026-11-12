@@ -24,7 +24,7 @@ Text sync is full-document. Positions are 0-based lines and byte columns, exact 
 :PROPERTIES:
 :CUSTOM_ID: editors
 :END:
-In Emacs / cmacs with eglot: =(add-to-list 'eglot-server-programs '(tallow-mode . ("tallow" "lsp")))=. Neovim: =vim.lsp.start({ name = "tallow", cmd = { "tallow", "lsp" } })=.
+In Emacs / cmacs with eglot: =(add-to-list 'eglot-server-programs '(tallow-mode . ("tallow" "lsp")))=. Neovim: =vim.lsp.start({ name = "tallow", cmd = { "tallow", "lsp" } })=. Its debugging counterpart is =tallow dap= ([[file:debugging.org::#dap][debugging]]).
 
 * Tests
 :PROPERTIES:

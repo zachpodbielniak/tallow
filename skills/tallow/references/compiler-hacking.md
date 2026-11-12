@@ -13,6 +13,7 @@
 | C emission | `src/compiler/tallowc/emit.tlw` |
 | GIR in/out | `src/compiler/tallowc/gir.tlw`, `xml.tlw` |
 | fmt, lsp (+ JSON) | `fmt.tlw`, `lsp.tlw`, `json.tlw` |
+| dap (DAP over gdb/MI), `-g` line marks | `dap.tlw`; `line_mark` in `emit.tlw`, turned into `#line` by `reindent`; printers `src/gdb/tallow_gdb.py` |
 | diagnostic table | `src/compiler/tallowc/diag.tlw` |
 | driver | `src/compiler/tallowc/main.tlw` |
 

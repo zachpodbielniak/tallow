@@ -16,4 +16,5 @@
 - [[file:bootstrap.org][Bootstrap]] — stages 1–3 from =bootstrap/tallowc.c=, the fixpoint, =make regen-bootstrap=, two-step changes, how tallow0 was retired.
 - [[file:adding-a-construct.org][Adding a construct]] — the checklist.
 - [[file:explain.org][tallow explain]], [[file:fmt.org][tallow fmt]], [[file:lsp.org][tallow-lsp]].
+- [[file:debugging.org][Debugging]] — =-g= line directives, the gdb pretty-printers, =tallow-dap= and Emacs (dape).
 - [[file:embedding.org][Embedding]] — libtallow: the compiler in a host process, loading through libgccjit or gcc.

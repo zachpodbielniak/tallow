@@ -1,0 +1,48 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* tests/test-debug.c: the gdb pretty-printers and tallow dap on this program */
+type Shape =
+	| Circle { r: f64 }
+	| Rect { w: f64, h: f64 }
+	| Named { name: own str }
+	| Empty;
+
+struct Point {
+	x: i64,
+	y: i64,
+	label: own str,
+}
+
+fn area(s: Shape) -> f64 {
+	return match s {
+		Circle { r } => 3.0 * r * r,
+		Rect { w, h } => w * h,
+		Named { name } => name.len() as f64,
+		Empty => 0.0,
+	};
+}
+
+fn take(p: own Point) -> i64 {
+	let sum = p.x + p.y;
+	return sum;
+}
+
+fn main() {
+	let shape = Rect { w = 2.0, h = 3.0 };
+	let named = Named { name = "tri" };
+	let empty = Empty;
+	let pair = (7, "seven".dup());
+	let p = Point { x = 1, y = 2, label = "origin".dup() };
+	let k = 5;
+	let add = \[k](a: i64) -> a + k;
+	let opt: ?i64 = some(4);
+	let none_opt: ?i64 = none;
+	let names = ["a".dup(), "b".dup()];
+	let nums = [1, 2, 3];
+	let flag = true;
+	var total = area(shape);
+	total += area(named) + area(empty);
+	let x = 1;
+	let x = x + 1;
+	let sum = take(p);
+	print("${total} ${add(1)} ${pair.0} ${opt ?? 0} ${none_opt ?? 0} ${names.len()} ${nums.len()} ${flag} ${x} ${sum}");
+}

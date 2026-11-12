@@ -21,6 +21,7 @@ import tallowc.check;
 import tallowc.emit;
 import tallowc.fmt;
 import tallowc.lsp;
+import tallowc.dap;
 import tallowc.verify;
 
 extern include "stdio.h";
@@ -49,7 +50,7 @@ pure fn license_text() -> str {
 }
 
 pure fn usage() -> str {
-	return "Usage:\n  tallow COMMAND [OPTION...] FILE.tlw\n\nCommands:\n  render     render FILE.tlw (and its imports) to C (tallowc is tallow render)\n  check      type-check only\n  build      render, then compile with gcc against libtallow-rt\n  explain    show each item (or the one at -l LINE) beside the C it becomes;\n             `explain E0613` explains a diagnostic code\n  run        build into a cache and run FILE with the remaining arguments\n  test       build and run the `test` blocks of PATHS (files or directories)\n  fmt        print FILES formatted (-w: rewrite them, --check: list unformatted)\n  verify     prove the contracts of FILE with an SMT solver (z3 or cvc5)\n  lsp        a language server on stdin/stdout (also installed as tallow-lsp)\n  version    print the version\n\nOptions:\n  -o FILE          output file (render: C, default stdout; build: executable)\n  -H FILE          also write a C header for the program's types and functions\n  --gir FILE       also write a GIR description (FILE is Namespace-Version.gir)\n  -l LINE          explain: only the item containing LINE\n  --c-only         explain: print only the C\n  --rebuild        run, test: ignore the cache\n  --test           render, build: the test blocks and a GTest main\n  -p PATH, --tap   test: run one test path / TAP output\n  --no-overflow    verify: do not prove the absence of integer overflow\n  --timeout SECS   verify: solver time per obligation (default 10)\n  --no-counterexample  verify: do not print the solver's counterexamples\n  --caps           check: print the capabilities the program needs (YAML)\n  -I DIR           add DIR to the module search path (repeatable)\n  --std DIR        standard library directory\n  --no-line        no #line directives\n  --no-prelude     do not load tallow.prelude\n  -v               show the gcc command (build)\n  -V, --version    print the version\n  --license        print the license (AGPLv3)\n  -h, --help       this help\n\nExamples:\n  tallow render hello.tlw -o hello.c\n  tallow build hello.tlw -o hello && ./hello\n  tallow check -I src src/main.tlw\n  tallow check --caps tool.tlw\n  tallow explain shapes.tlw -l 12\n  tallow explain E0613\n  tallow run script.tlw --verbose input.txt\n  tallow test src/ --tap\n  tallow test lib.tlw -p '/lib/split keeps empty fields'\n  tallow fmt -w src/*.tlw\n  tallow verify isqrt.tlw\n  tallow verify -o smt/ --timeout 30 proofs.tlw\n  tallow render lib.tlw -o lib.c -H lib.h --gir Lib-1.0.gir\n  tallowc hello.tlw > hello.c\n\nTALLOW: Tallow Ain't Like Lame Obsolete Wrappers.";
+	return "Usage:\n  tallow COMMAND [OPTION...] FILE.tlw\n\nCommands:\n  render     render FILE.tlw (and its imports) to C (tallowc is tallow render)\n  check      type-check only\n  build      render, then compile with gcc against libtallow-rt\n  explain    show each item (or the one at -l LINE) beside the C it becomes;\n             `explain E0613` explains a diagnostic code\n  run        build into a cache and run FILE with the remaining arguments\n  test       build and run the `test` blocks of PATHS (files or directories)\n  fmt        print FILES formatted (-w: rewrite them, --check: list unformatted)\n  verify     prove the contracts of FILE with an SMT solver (z3 or cvc5)\n  lsp        a language server on stdin/stdout (also installed as tallow-lsp)\n  dap        a debug adapter (DAP) over gdb on stdin/stdout (also installed as tallow-dap)\n  version    print the version\n\nOptions:\n  -o FILE          output file (render: C, default stdout; build: executable)\n  -H FILE          also write a C header for the program's types and functions\n  --gir FILE       also write a GIR description (FILE is Namespace-Version.gir)\n  -l LINE          explain: only the item containing LINE\n  --c-only         explain: print only the C\n  --rebuild        run, test: ignore the cache\n  --test           render, build: the test blocks and a GTest main\n  -p PATH, --tap   test: run one test path / TAP output\n  --no-overflow    verify: do not prove the absence of integer overflow\n  --timeout SECS   verify: solver time per obligation (default 10)\n  --no-counterexample  verify: do not print the solver's counterexamples\n  --caps           check: print the capabilities the program needs (YAML)\n  -I DIR           add DIR to the module search path (repeatable)\n  --std DIR        standard library directory\n  -g, --debug      render, build: a #line per statement; build at -O0 -g3 for gdb and tallow dap\n  --no-line        no #line directives\n  --no-prelude     do not load tallow.prelude\n  -v               show the gcc command (build)\n  -V, --version    print the version\n  --license        print the license (AGPLv3)\n  -h, --help       this help\n\nExamples:\n  tallow render hello.tlw -o hello.c\n  tallow build hello.tlw -o hello && ./hello\n  tallow build -g hello.tlw -o hello && gdb ./hello\n  tallow check -I src src/main.tlw\n  tallow check --caps tool.tlw\n  tallow explain shapes.tlw -l 12\n  tallow explain E0613\n  tallow run script.tlw --verbose input.txt\n  tallow test src/ --tap\n  tallow test lib.tlw -p '/lib/split keeps empty fields'\n  tallow fmt -w src/*.tlw\n  tallow verify isqrt.tlw\n  tallow verify -o smt/ --timeout 30 proofs.tlw\n  tallow render lib.tlw -o lib.c -H lib.h --gir Lib-1.0.gir\n  tallowc hello.tlw > hello.c\n\nTALLOW: Tallow Ain't Like Lame Obsolete Wrappers.";
 }
 
 struct Opts {
@@ -81,6 +82,8 @@ struct Opts {
 	no_cex: bool,
 	/* check --caps: print the capabilities the program needs (0.18) */
 	caps: bool,
+	/* render/build -g: a #line per statement; build at -O0 -g3 (0.19) */
+	debug: bool,
 }
 
 fn report(c: Compiler) {
@@ -108,6 +111,7 @@ fn front(c: Compiler, o: Opts) -> bool {
 		c.search.push(cfg("std"));
 	}
 	c.line_directives = !o.no_line;
+	c.debug_lines = o.debug;
 	c.test_mode = o.test;
 	c.caps_report = o.caps;
 	if o.output.len() > 0 {
@@ -664,6 +668,8 @@ fn cmd_build(o: Opts) -> int {
 		exe = o.file.basename().strip_suffix(".tlw");
 	}
 	let c_file = "${exe}.c";
+	/* #line directives that return to the C name the file gcc compiles */
+	c.out_name = c_file.dup();
 	match write_file(c_file, emit_program(c)) {
 		ok _ => {}
 		err e => {
@@ -672,7 +678,11 @@ fn cmd_build(o: Opts) -> int {
 		}
 	}
 	let flags = gcc_flags(c);
-	let cmd = "gcc -std=gnu89 -O2 -g -o '${exe}' '${c_file}' ${flags}";
+	var opt = "-O2 -g";
+	if o.debug {
+		opt = "-O0 -g3";
+	}
+	let cmd = "gcc -std=gnu89 ${opt} -o '${exe}' '${c_file}' ${flags}";
 	if o.verbose {
 		printerr(cmd);
 	}
@@ -695,7 +705,7 @@ fn main(args: [str]) -> int {
 	var o = Opts { command = "render", file = "", output = "", includes = [], std = "", no_line = false,
 		no_prelude = false, verbose = false, header = "", gir = "", line = 0, c_only = false, prog_args = [],
 		rebuild = false, test_args = [], test = false, fmt_write = false, fmt_check = false, no_overflow = false,
-		timeout = 10, no_cex = false, caps = false };
+		timeout = 10, no_cex = false, caps = false, debug = false };
 	var i = 1;
 	/* `tallowc FILE` behaves as `tallow render FILE` */
 	let invoked = args[0].basename();
@@ -703,6 +713,11 @@ fn main(args: [str]) -> int {
 	/* `tallow-lsp` is `tallow lsp` */
 	if invoked == "tallow-lsp" {
 		o.command = "lsp".dup();
+		have_command = true;
+	}
+	/* `tallow-dap` is `tallow dap` (0.19) */
+	if invoked == "tallow-dap" {
+		o.command = "dap".dup();
 		have_command = true;
 	}
 	while i < args.len() {
@@ -752,6 +767,8 @@ fn main(args: [str]) -> int {
 			o.c_only = true;
 		} else if a == "--no-line" {
 			o.no_line = true;
+		} else if a == "-g" || a == "--debug" {
+			o.debug = true;
 		} else if a == "--no-prelude" {
 			o.no_prelude = true;
 		} else if a == "-v" {
@@ -791,7 +808,7 @@ fn main(args: [str]) -> int {
 		} else if a == "--rebuild" {
 			o.rebuild = true;
 		} else if !have_command && (a == "render" || a == "check" || a == "build" || a == "explain" || a == "run" || a == "test" || a == "fmt" ||
-			       a == "lsp" || a == "verify") {
+			       a == "lsp" || a == "dap" || a == "verify") {
 			o.command = a.dup();
 			have_command = true;
 		} else if a.starts_with("-") {
@@ -816,6 +833,11 @@ fn main(args: [str]) -> int {
 		var c = compiler_new();
 		set_search(c, o);
 		return lsp_serve(c.search);
+	}
+	if o.command == "dap" {
+		var c = compiler_new();
+		set_search(c, o);
+		return dap_serve(c.search, o.includes);
 	}
 	if o.file.len() == 0 {
 		printerr("tallow: exactly one root FILE.tlw is required (try --help)");

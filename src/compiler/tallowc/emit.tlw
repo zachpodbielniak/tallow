@@ -1597,6 +1597,19 @@ fn emit_match(em: Em, scrut: Expr, arms: [Arm], target: str, want: Want) {
 
 /* ---- expressions ---- */
 
+/*
+ * with `-g` (tallow 0.19), a marker line placing the C that follows at a
+ * .tlw line; reindent() turns it into a #line before every C line up to
+ * the next marker or the end of the function, so gdb steps Tallow lines
+ */
+pure fn line_mark(c: Compiler, loc: Loc) -> own str {
+	if !c.debug_lines || !c.line_directives || loc.src < 0 || loc.src >= c.d.sources.len() || loc.line <= 0 {
+		return "".dup();
+	}
+	let path = c.d.sources[loc.src].path.replace("\\", "\\\\").replace("\"", "\\\"");
+	return "/*TLW_LINE ${loc.line} \"${path}\"*/\n";
+}
+
 fn emit_inline(em: Em, e: Expr, binds: [Expr], raw: str, raw_loc: Loc) -> own str {
 	let c = em.c;
 	let name = "tlw_inline_c${em.inline_count}";
@@ -3930,6 +3943,7 @@ fn emit_for(em: Em, s: Stmt, iter: Expr, hi: ?Expr, range: bool, body: Block, ou
 
 fn emit_stmt(em: Em, s: Stmt, out: Buf) {
 	let c = em.c;
+	out.push(line_mark(c, s.loc));
 	match s.k {
 		SFor { iter, hi, range, body, .. } => {
 			emit_for(em, s, iter, hi, range, body, out);
@@ -4057,6 +4071,7 @@ fn emit_block(em: Em, b: Block, prologue: str, value: ?Expr, target: str, want: 
 	}
 	match value {
 		some v => {
+			body.push(line_mark(em.c, v.loc));
 			stmt_begin(em);
 			var core = buf_new();
 			let vk = em.c.types[v.ty].kind;
@@ -4323,11 +4338,14 @@ fn emit_fn(em: Em, id: i64, out: Buf) {
 	} else if f.is_lambda {
 		let path = src_shown(c, f.loc.src);
 		out.push("/* lambda at ${path}:${f.loc.line} */\n");
+		out.push(line_mark(c, f.loc));
 		out.push(fn_signature(em, f, false));
 	} else if wrapped {
+		out.push(line_mark(c, f.loc));
 		out.push("static ${fn_signature(em, f, false)}");
 	} else {
 		out.push(fn_doc(em, f));
+		out.push(line_mark(c, f.loc));
 		out.push(fn_signature(em, f, false));
 	}
 	if f.is_lambda {
@@ -4378,6 +4396,10 @@ fn emit_fn(em: Em, id: i64, out: Buf) {
 			fbody = emit_block(em, body, "", none, "", WAny);
 			/* body is "{\n...}\n"; with a prologue it stays nested */
 			var head = buf_new();
+			/* -g: the entry code (locals, own parameters, contracts) is at the first statement's line */
+			if body.stmts.len() > 0 {
+				head.push(line_mark(c, body.stmts[0].loc));
+			}
 			head.push(em.decls().str());
 			if em.uses_err {
 				head.push("GError *tlw_err = NULL;\n");
@@ -4406,7 +4428,11 @@ fn emit_fn(em: Em, id: i64, out: Buf) {
 		}
 		_ => {}
 	}
-	out.push("}\n\n");
+	out.push("}\n");
+	if line_mark(c, f.loc).len() > 0 {
+		out.push("/*TLW_LINE_RESTORE*/\n");
+	}
+	out.push("\n");
 	em.decls.pop();
 	em.fn_id = -1;
 	if wrapped {
@@ -4689,12 +4715,23 @@ fn reindent(src: str, out_name: str) -> own str {
 	var lineno = 1;
 	var in_comment = false;
 	var hang = false;
+	/* `-g`: the #line every C line gets until the next marker */
+	var mark = "".dup();
 	for raw in lines {
 		let l = raw.trim_start();
 		if l == "/*TLW_LINE_RESTORE*/" {
+			mark = "".dup();
 			out.push("#line ${lineno + 1} \"${out_name}\"\n");
 			lineno += 1;
 			continue;
+		}
+		if l.starts_with("/*TLW_LINE ") && l.ends_with("*/") {
+			mark = "#line ${l[11..l.len() - 2]}\n";
+			continue;
+		}
+		if mark.len() > 0 && !in_comment {
+			out.push(mark);
+			lineno += 1;
 		}
 		let was_comment = in_comment;
 		var delta = 0;
