@@ -156,6 +156,21 @@ typedef struct
 static gboolean caps_active = FALSE;
 static gboolean caps_inhibited = FALSE;
 
+/*
+ * the deferred sandbox (`uses sandbox(deferred);`): the set main recorded
+ * with tlw_caps_defer(), and what the program decided about it
+ */
+typedef enum
+{
+	TLW_SANDBOX_PENDING = 0,
+	TLW_SANDBOX_APPLIED,
+	TLW_SANDBOX_DECLINED
+} TlwSandboxState;
+
+static gchar **caps_deferred = NULL;
+static TlwSandboxState sandbox_state = TLW_SANDBOX_PENDING;
+static gboolean sandbox_full = FALSE;
+
 static void
 caps_path_clear(
 	gpointer    p
@@ -581,6 +596,67 @@ tlw_caps_apply(
 	g_array_unref(plan.connect_ports);
 	g_array_unref(plan.bind_ports);
 	return full;
+}
+
+void
+tlw_caps_defer(
+	const gchar *const    *caps
+){
+	guint n;
+	guint i;
+
+	/* a copy: suet hands over a temporary vector */
+	g_strfreev(caps_deferred);
+	n = caps == NULL ? 0 : g_strv_length((gchar **)caps);
+	caps_deferred = g_new0(gchar *, n + 1);
+	for (i = 0; i < n; i++)
+		caps_deferred[i] = g_strdup(caps[i]);
+}
+
+gboolean
+tlw_caps_sandbox_apply(
+	void
+){
+	/* a decline is final: the program said it runs unsandboxed */
+	if (sandbox_state == TLW_SANDBOX_DECLINED) {
+		caps_warn("sandbox_apply() after sandbox_decline() refused; the program runs without the sandbox");
+		return FALSE;
+	}
+
+	/* idempotent: the first call decides */
+	if (sandbox_state == TLW_SANDBOX_APPLIED)
+		return sandbox_full;
+
+	/* nothing deferred: the sandbox was applied at startup, or there is none */
+	if (caps_deferred == NULL)
+		return caps_active;
+
+	/* tlw_caps_apply() honours tlw_caps_inhibit() (an embedding host) */
+	sandbox_state = TLW_SANDBOX_APPLIED;
+	sandbox_full = tlw_caps_apply((const gchar *const *)caps_deferred);
+	return sandbox_full;
+}
+
+void
+tlw_caps_sandbox_decline(
+	const gchar    *reason
+){
+	g_autofree gchar *msg = NULL;
+
+	/* too late: a sandbox cannot be lifted once applied */
+	if (caps_active || sandbox_state == TLW_SANDBOX_APPLIED) {
+		caps_warn("sandbox_decline() after the sandbox was applied ignored; the program stays sandboxed");
+		return;
+	}
+	if (sandbox_state == TLW_SANDBOX_DECLINED)
+		return;
+	sandbox_state = TLW_SANDBOX_DECLINED;
+
+	/* one notice, unless the host or the user silenced it */
+	if (caps_deferred == NULL || caps_inhibited || g_strcmp0(g_getenv("TLW_CAPS_QUIET"), "1") == 0)
+		return;
+	msg = g_strdup_printf("declined (%s); running without the sandbox", reason != NULL && *reason != '\0' ? reason : "no reason given");
+	caps_warn(msg);
 }
 
 void

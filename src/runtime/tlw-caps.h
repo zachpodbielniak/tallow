@@ -65,6 +65,54 @@ tlw_caps_landlock_abi(
 );
 
 /**
+ * tlw_caps_defer:
+ * @caps: (array zero-terminated=1): the granted capabilities, as for
+ *   tlw_caps_apply()
+ *
+ * Records @caps for a later tlw_caps_sandbox_apply() instead of applying
+ * them now. The generated `main` of a program that declares
+ * `uses sandbox(deferred);` calls this where it would otherwise call
+ * tlw_caps_apply(), so the program can read its configuration first and
+ * then apply the sandbox or decline it. The strings are copied.
+ */
+void
+tlw_caps_defer(
+	const gchar *const    *caps
+);
+
+/**
+ * tlw_caps_sandbox_apply:
+ *
+ * Applies the set recorded by tlw_caps_defer() with tlw_caps_apply(): the
+ * prelude's `sandbox_apply()`. Idempotent: later calls return what the
+ * first one did. Refused (with a warning, returning %FALSE) after
+ * tlw_caps_sandbox_decline(). Without a recorded set it changes nothing and
+ * reports tlw_caps_active(). Honours tlw_caps_inhibit().
+ *
+ * Returns: %TRUE when the whole set was applied
+ */
+gboolean
+tlw_caps_sandbox_apply(
+	void
+);
+
+/**
+ * tlw_caps_sandbox_decline:
+ * @reason: why the program runs without its sandbox, for the notice
+ *
+ * Records that the program deliberately runs unsandboxed: the prelude's
+ * `sandbox_decline(reason)`. Prints `tallow: sandbox: declined (REASON);
+ * running without the sandbox` on stderr once, unless `TLW_CAPS_QUIET=1`
+ * is set, no set was deferred, or tlw_caps_inhibit() was called. Later
+ * tlw_caps_sandbox_apply() calls are refused. After the sandbox was
+ * applied it changes nothing (a sandbox cannot be lifted) and warns.
+ */
+void
+tlw_caps_sandbox_decline(
+	const gchar    *reason
+);
+
+/**
  * tlw_caps_inhibit:
  *
  * Makes later tlw_caps_apply() calls in this process do nothing. For hosts

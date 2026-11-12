@@ -1,0 +1,25 @@
+/* @needs landlock: `uses sandbox(deferred)`: reads outside the set work before sandbox_apply() and fail after (0.24) */
+uses fs("/tmp"), sandbox(deferred);
+
+fn try_read(path: str) -> own str {
+	return match read_file(path) {
+		ok _ => "read".dup(),
+		err e => e.message.dup(),
+	};
+}
+
+fn main() -> int ! GError {
+	/* the configuration is read unconfined, but still checked: fs is granted */
+	print("active: ${sandbox_active()}");
+	print("/etc/passwd before: ${try_read("/etc/passwd")}");
+	let full = sandbox_apply();
+	print("active: ${sandbox_active()}");
+	print("/etc/passwd after: ${try_read("/etc/passwd")}");
+	print("idempotent: ${sandbox_apply() == full}");
+	write_file("/tmp/tallow-caps-deferred-apply.txt", "kept\n")?;
+	print("/tmp: ${read_file("/tmp/tallow-caps-deferred-apply.txt")?.trim()}");
+	/* too late: a sandbox cannot be lifted (a warning on stderr) */
+	sandbox_decline("after the fact");
+	print("still active: ${sandbox_active()}");
+	return 0;
+}

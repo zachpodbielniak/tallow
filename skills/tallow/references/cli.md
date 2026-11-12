@@ -8,7 +8,7 @@ Exit 0 ok, 1 compile errors (stderr), 2 usage; `run`/`test` return the program's
 |---------|-------|
 | `tallow render FILE [-o out.c] [-H out.h] [--gir Ns-1.0.gir]` | 0.2 (`-H`/`--gir` 0.3) |
 | `tallow check FILE` | 0.2 |
-| `tallow check --caps FILE` (YAML: `program`, `sandbox`, `granted`, `needs`, per-function `needs`/`granted`) | 0.18 |
+| `tallow check --caps FILE` (YAML: `program`, `sandbox` (`true`/`false`/`deferred` 0.24), `granted`, `needs`, per-function `needs`/`granted`) | 0.18 |
 | `tallow build FILE [-o prog] [-v]` (links GIR pkg-config packages) | 0.2 |
 | `tallow explain [-l LINE] [--c-only] FILE` (item source, then its C) | 0.3 |
 | `tallow explain E0613` (what a diagnostic means, how to fix it) | 0.17 |

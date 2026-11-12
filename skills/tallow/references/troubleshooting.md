@@ -36,6 +36,8 @@ All codes: `docs/reference/diagnostics.org`. Format `file:line:col: error[CODE]:
 | E1001 / E1004 | unknown capability / wrong argument in `uses` | names: `fs fs.read fs.write net net.connect net.bind exec env ffi gui none`; paths for fs/exec, port numbers for net |
 | E1002 | a fn reaches a capability its grant lacks (notes show the call chain) | add it to the module's `uses` (or the fn's clause), or move the effect out; `tallow check --caps` lists needs |
 | E1003 | fn `uses` clause wider than the module's | add the capability to the module's `uses` first |
+| E1005 | `uses sandbox(deferred)` but a path of main returns/finishes without `sandbox_apply()` / `sandbox_decline(..)` | call one directly in main on every path (both if branches); constant `return`s nested in if/match are exempt |
+| E1006 | `sandbox(deferred)` outside main's module / main's clause | move it to the module that defines main |
 | E0801 | bad `main` | `fn main()` / `fn main(args: [str]) -> int` (+ optional `! GError`) |
 | E0901/E0902 | tallow.yaml is malformed / uses YAML outside the subset | fix the line shown; write anchors, `|` scalars and flow maps as block maps/lists or one quoted line |
 | E0903/E0904 | unknown tallow.yaml key / wrong value | the message lists the valid keys; see `tallow manifest` for the resolved file |

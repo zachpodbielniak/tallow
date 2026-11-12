@@ -249,6 +249,8 @@ diag_codes() = [
 	"E1002 capability not granted",
 	"E1003 function uses more than its module grants",
 	"E1004 invalid capability argument",
+	"E1005 deferred sandbox never applied or declined",
+	"E1006 sandbox mode outside the program's main",
 ]
 
 /* is `s` a diagnostic code like E0613? */

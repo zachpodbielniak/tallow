@@ -73,7 +73,22 @@ pure fn cap_name_kinds(name: str) -> own [i64] {
 }
 
 pure fn cap_name_known(name: str) -> bool {
-	return name == "none" || cap_name_kinds(name).len() > 0;
+	return name == "none" || name == "sandbox" || cap_name_kinds(name).len() > 0;
+}
+
+/* `sandbox(deferred)` in a `uses` list is the sandbox's mode, not a grant */
+pure fn cap_is_mode(cu: CapUse) -> bool {
+	return cu.name == "sandbox";
+}
+
+/* does a `uses` list ask for the deferred sandbox */
+pure fn cap_list_deferred(caps: [CapUse]) -> bool {
+	for cu in caps {
+		if cap_is_mode(cu) && cu.arg == "deferred" {
+			return true;
+		}
+	}
+	return false;
 }
 
 /* a capability as written: `fs("/tmp")`, `net.connect(443)`, `exec` */
@@ -81,7 +96,7 @@ pure fn cap_use_text(cu: CapUse) -> own str {
 	if cu.arg.len() == 0 {
 		return cu.name.dup();
 	}
-	if cap_arg_is_port(cu.name) {
+	if cap_arg_is_port(cu.name) || cap_is_mode(cu) {
 		return "${cu.name}(${cu.arg})";
 	}
 	return "${cu.name}(\"${cu.arg}\")";
@@ -132,7 +147,7 @@ pure fn cap_list_kinds(caps: [CapUse]) -> own [bool] {
 pure fn cap_list_text(caps: [CapUse]) -> own str {
 	var parts: [str] = [];
 	for cu in caps {
-		if cu.name != "none" {
+		if cu.name != "none" && !cap_is_mode(cu) {
 			parts.push(cap_use_text(cu));
 		}
 	}
@@ -690,6 +705,12 @@ fn cap_validate(c: Compiler, caps: [CapUse], where: str) {
 			c.d.error(cu.loc, "E1001", "unknown capability `${cu.name}` in ${where} (fs, fs.read, fs.write, net, net.connect, net.bind, exec, env, ffi, gui or none)");
 			continue;
 		}
+		if cap_is_mode(cu) {
+			if cu.arg != "deferred" {
+				c.d.error(cu.loc, "E1004", "`sandbox` takes the mode `deferred`: `uses sandbox(deferred);`");
+			}
+			continue;
+		}
 		let ak = cap_arg_kind(cu.name);
 		if cu.arg.len() > 0 && ak.len() == 0 {
 			c.d.error(cu.loc, "E1004", "`${cu.name}` takes no argument");
@@ -845,7 +866,7 @@ pure fn yaml_list(indent: str, xs: [str]) -> own str {
 pure fn cap_use_texts(caps: [CapUse]) -> own [str] {
 	var out: [str] = [];
 	for cu in caps {
-		if cu.name != "none" {
+		if cu.name != "none" && !cap_is_mode(cu) {
 			out.push(cap_use_text(cu));
 		}
 	}
@@ -857,7 +878,11 @@ pure fn cap_report(c: Compiler, g: CapGraph) -> own str {
 	var out: [str] = [];
 	let root = c.modules[c.root];
 	out.push("program: ${yaml_quote(c.d.sources[root.src].path)}\n");
-	out.push("sandbox: ${c.caps_sandbox}\n");
+	if c.caps_sandbox && c.caps_deferred {
+		out.push("sandbox: deferred\n");
+	} else {
+		out.push("sandbox: ${c.caps_sandbox}\n");
+	}
 	var grants: [str] = [];
 	if c.caps_sandbox {
 		let mt = item_of(c, c.main_item);
@@ -926,7 +951,7 @@ pure fn cap_report(c: Compiler, g: CapGraph) -> own str {
 pure fn cap_runtime(caps: [CapUse]) -> own [str] {
 	var out: [str] = [];
 	for cu in caps {
-		if cu.name == "none" {
+		if cu.name == "none" || cap_is_mode(cu) {
 			continue;
 		}
 		if cu.arg.len() > 0 {
@@ -936,6 +961,299 @@ pure fn cap_runtime(caps: [CapUse]) -> own [str] {
 		}
 	}
 	return out;
+}
+
+/* ---- the deferred sandbox (`uses sandbox(deferred);`) ---- */
+
+/*
+ * E1006: the mode belongs to the program, so only main's module's `uses`
+ * list and main's own clause may state it
+ */
+fn cap_mode_placement(c: Compiler) {
+	var main_mod = -1;
+	if c.main_item >= 0 {
+		main_mod = c.main_item / ITEM_SHIFT;
+	}
+	for m in 0..c.modules.len() {
+		let md = c.modules[m];
+		if md.is_gir {
+			continue;
+		}
+		for cu in md.caps {
+			if cap_is_mode(cu) && m != main_mod {
+				c.d.error(cu.loc, "E1006", "`sandbox(${cu.arg})` sets the program's sandbox: only the module of `main` (or `main`'s own `uses` clause) may state it");
+			}
+		}
+		for i, it in md.items {
+			if !it.has_caps {
+				continue;
+			}
+			for cu in it.caps {
+				if cap_is_mode(cu) && m * ITEM_SHIFT + i != c.main_item {
+					c.d.error(cu.loc, "E1006", "`sandbox(${cu.arg})` in the `uses` clause of `${it.name}`: only `main` (or its module) may state the program's sandbox");
+				}
+			}
+		}
+	}
+}
+
+/*
+ * What main has done on the paths analysed so far: `done` when every path
+ * that is still running has called sandbox_apply() or sandbox_decline()
+ * (a path that has ended counts as done), and the `return`s that end main
+ * without having called either.
+ */
+struct SdState {
+	done: bool,
+	bad: own [Loc],
+}
+
+/* is `e` a call of the prelude's sandbox_apply or sandbox_decline */
+pure fn sd_is_call(c: Compiler, e: Expr) -> bool {
+	if !(e.k is ECall) || e.item < 0 || e.builtin != BNone {
+		return false;
+	}
+	let it = item_of(c, e.item);
+	if !c.modules[e.item / ITEM_SHIFT].is_prelude {
+		return false;
+	}
+	return it.name == "sandbox_apply" || it.name == "sandbox_decline";
+}
+
+/* an early exit's value: a constant, nothing that does the main work */
+pure fn sd_constant(e: ?Expr) -> bool {
+	return match e {
+		some x => match x.k {
+			EInt { .. } => true,
+			EBool { .. } => true,
+			ENone => true,
+			EUnary { op, operand } => op == OpNeg && operand.k is EInt,
+			_ => false,
+		},
+		none => true,
+	};
+}
+
+pure fn sd_join(a: own SdState, b: own SdState, done: bool) -> own SdState {
+	var g = a;
+	for l in b.bad {
+		g.bad.push(loc_copy(l));
+	}
+	g.done = done;
+	return g;
+}
+
+/* a path that may or may not run: its exits count, its calls do not */
+pure fn sd_maybe(c: Compiler, st: own SdState, e: Expr) -> own SdState {
+	let done = st.done;
+	return sd_join(st, sd_expr(c, SdState { done = done, bad = [] }, e, 1), done);
+}
+
+pure fn sd_exprs(c: Compiler, st: own SdState, es: [Expr], depth: i64) -> own SdState {
+	var g = st;
+	for e in es {
+		g = sd_expr(c, g, e, depth);
+	}
+	return g;
+}
+
+pure fn sd_opt(c: Compiler, st: own SdState, e: ?Expr, depth: i64) -> own SdState {
+	var g = st;
+	match e {
+		some x => {
+			g = sd_expr(c, g, x, depth);
+		}
+		none => {}
+	}
+	return g;
+}
+
+/* an expression evaluated in order; `depth` 0 is main's own block */
+pure fn sd_expr(c: Compiler, st: own SdState, e: Expr, depth: i64) -> own SdState {
+	var g = st;
+	match e.k {
+		ECall { callee, args } => {
+			g = sd_expr(c, g, callee, depth);
+			g = sd_exprs(c, g, args, depth);
+			if sd_is_call(c, e) {
+				g.done = true;
+			}
+		}
+		ETry { call } => {
+			g = sd_expr(c, g, call, depth);
+		}
+		EField { obj, .. } => {
+			g = sd_expr(c, g, obj, depth);
+		}
+		EIndex { obj, index } => {
+			g = sd_expr(c, g, obj, depth);
+			g = sd_expr(c, g, index, depth);
+		}
+		EUnary { operand, .. } => {
+			g = sd_expr(c, g, operand, depth);
+		}
+		EBinary { op, lhs, rhs } => {
+			g = sd_expr(c, g, lhs, depth);
+			if op == OpAnd || op == OpOr {
+				g = sd_maybe(c, g, rhs);
+			} else {
+				g = sd_expr(c, g, rhs, depth);
+			}
+		}
+		ECast { operand, .. } => {
+			g = sd_expr(c, g, operand, depth);
+		}
+		EMove { operand } => {
+			g = sd_expr(c, g, operand, depth);
+		}
+		ESome { inner } => {
+			g = sd_expr(c, g, inner, depth);
+		}
+		ECoalesce { lhs, rhs } => {
+			g = sd_expr(c, g, lhs, depth);
+			g = sd_maybe(c, g, rhs);
+		}
+		EStr { parts } => {
+			for p in parts {
+				g = sd_opt(c, g, p.expr, depth);
+			}
+		}
+		EArray { elems } => {
+			g = sd_exprs(c, g, elems, depth);
+		}
+		ETuple { elems } => {
+			g = sd_exprs(c, g, elems, depth);
+		}
+		EConstruct { fields, .. } => {
+			for f in fields {
+				g = sd_expr(c, g, f.value, depth);
+			}
+		}
+		EBlock { block, value } => {
+			g = sd_block(c, g, block, depth + 1);
+			g = sd_opt(c, g, value, depth + 1);
+		}
+		EMatch { scrut, arms } => {
+			g = sd_expr(c, g, scrut, depth);
+			if !g.done && arms.len() > 0 {
+				/* done after the match when every arm is */
+				var all = true;
+				for a in arms {
+					let arm = sd_expr(c, SdState { done = false, bad = [] }, a.body, depth + 1);
+					if !arm.done {
+						all = false;
+					}
+					g = sd_join(g, arm, false);
+				}
+				g.done = all;
+			}
+		}
+		EAwait { operand } => {
+			g = sd_expr(c, g, operand, depth);
+		}
+		_ => {}
+	}
+	return g;
+}
+
+pure fn sd_block(c: Compiler, st: own SdState, b: Block, depth: i64) -> own SdState {
+	var g = st;
+	for s in b.stmts {
+		g = sd_stmt(c, g, s, depth);
+	}
+	return g;
+}
+
+pure fn sd_stmt(c: Compiler, st: own SdState, s: Stmt, depth: i64) -> own SdState {
+	var g = st;
+	if g.done {
+		return g;
+	}
+	match s.k {
+		SLet { init, .. } => {
+			g = sd_expr(c, g, init, depth);
+		}
+		SLetTuple { init, .. } => {
+			g = sd_expr(c, g, init, depth);
+		}
+		SAssign { target, value, .. } => {
+			g = sd_expr(c, g, value, depth);
+			g = sd_expr(c, g, target, depth);
+		}
+		SExpr { e } => {
+			g = sd_expr(c, g, e, depth);
+		}
+		SIf { cond, then_b, else_s } => {
+			g = sd_expr(c, g, cond, depth);
+			if !g.done {
+				let t = sd_block(c, SdState { done = false, bad = [] }, then_b, depth + 1);
+				var el = SdState { done = false, bad = [] };
+				match else_s {
+					some es => {
+						el = sd_stmt(c, el, es, depth + 1);
+					}
+					none => {}
+				}
+				let both = t.done && el.done;
+				g = sd_join(sd_join(g, t, false), el, both);
+			}
+		}
+		SWhile { cond, body } => {
+			g = sd_expr(c, g, cond, depth);
+			if !g.done {
+				/* the body may run no times: its exits count, its calls do not */
+				let b = sd_block(c, SdState { done = false, bad = [] }, body, depth + 1);
+				g = sd_join(g, b, false);
+			}
+		}
+		SFor { iter, hi, body, .. } => {
+			g = sd_expr(c, g, iter, depth);
+			g = sd_opt(c, g, hi, depth);
+			if !g.done {
+				let b = sd_block(c, SdState { done = false, bad = [] }, body, depth + 1);
+				g = sd_join(g, b, false);
+			}
+		}
+		SReturn { value } => {
+			g = sd_opt(c, g, value, depth);
+			if !g.done && !(depth > 0 && sd_constant(value)) {
+				/* main's work ends here unsandboxed and undeclined */
+				g.bad.push(loc_copy(s.loc));
+			}
+			/* the path ends */
+			g.done = true;
+		}
+		SBlock { body } => {
+			g = sd_block(c, g, body, depth + 1);
+		}
+		_ => {}
+	}
+	return g;
+}
+
+/*
+ * E1005: with `uses sandbox(deferred);` main must call sandbox_apply() or
+ * sandbox_decline(...) on every path that reaches its end or a `return`,
+ * directly in main's body. An early exit, a `return` of a constant (or
+ * of nothing) nested in an `if`, `match` or loop, needs neither; so does
+ * leaving through `?`. A call inside a loop body, a lambda, a called
+ * function or the right side of `&&`, `||` or `??` does not count (it may
+ * not run). docs/language/capabilities.org#deferred
+ */
+fn cap_check_deferred(c: Compiler) {
+	let it = item_of(c, c.main_item);
+	match it.k {
+		IFn { body, .. } => {
+			let st = sd_block(c, SdState { done = false, bad = [] }, body, 0);
+			for l in st.bad {
+				c.d.error(l, "E1005", "`main` returns here without calling `sandbox_apply()` or `sandbox_decline(...)` (it declares `uses sandbox(deferred)`)");
+			}
+			if !st.done {
+				c.d.error(it.loc, "E1005", "`main` declares `uses sandbox(deferred)` but can finish without calling `sandbox_apply()` or `sandbox_decline(...)`");
+			}
+		}
+		_ => {}
+	}
 }
 
 /*
@@ -961,6 +1279,7 @@ fn caps_check(c: Compiler) {
 			}
 		}
 	}
+	cap_mode_placement(c);
 	if c.d.errors > 0 {
 		return;
 	}
@@ -977,6 +1296,10 @@ fn caps_check(c: Compiler) {
 				c.caps_runtime = cap_runtime(it.caps);
 			} else {
 				c.caps_runtime = cap_runtime(c.modules[c.main_item / ITEM_SHIFT].caps);
+			}
+			c.caps_deferred = cap_list_deferred(it.caps) || cap_list_deferred(c.modules[c.main_item / ITEM_SHIFT].caps);
+			if c.caps_deferred {
+				cap_check_deferred(c);
 			}
 		}
 	}

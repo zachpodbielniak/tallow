@@ -1,0 +1,7 @@
+caps_deferred_mode.tlw:2:23: error[E1004]: `sandbox` takes the mode `deferred`: `uses sandbox(deferred);`
+     2 | uses fs.read("/tmp"), sandbox(eager);
+       |                       ^
+caps_deferred_mode.tlw:4:18: error[E1006]: `sandbox(deferred)` in the `uses` clause of `helper`: only `main` (or its module) may state the program's sandbox
+     4 | fn helper() uses sandbox(deferred) {
+       |                  ^
+tallow: 2 errors

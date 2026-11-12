@@ -2221,7 +2221,8 @@ fn parse_cap_list(p: Parser, out: [CapUse]) {
 		var arg = "".dup();
 		if p.accept(LParen) {
 			let a = p.tok();
-			if a.kind == TString || a.kind == TInt {
+			if a.kind == TString || a.kind == TInt || (a.kind == TIdent && name == "sandbox") {
+				/* `sandbox(deferred)` takes a word: the sandbox's mode */
 				arg = a.text.dup();
 				p.advance();
 			} else {

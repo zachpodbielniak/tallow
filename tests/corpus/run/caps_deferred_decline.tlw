@@ -1,0 +1,26 @@
+/* `uses sandbox(deferred)` with sandbox_decline(): the program runs unsandboxed, and a later sandbox_apply() is refused (0.24) */
+uses fs("/tmp"), sandbox(deferred);
+
+fn try_read(path: str) -> own str {
+	return match read_file(path) {
+		ok _ => "read".dup(),
+		err e => e.message.dup(),
+	};
+}
+
+/* what a configuration file would say */
+fn want_sandbox() -> bool {
+	return false;
+}
+
+fn main() {
+	if want_sandbox() {
+		sandbox_apply();
+	} else {
+		sandbox_decline("the configuration turns it off");
+	}
+	print("active: ${sandbox_active()}");
+	print("/etc/passwd: ${try_read("/etc/passwd")}");
+	print("refused: ${!sandbox_apply()}");
+	print("active: ${sandbox_active()}");
+}

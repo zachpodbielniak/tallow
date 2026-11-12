@@ -48,7 +48,7 @@ Which features work depends on the version (see the roadmap table in [references
 | `pure fn`, pure function types `pure fn(a) -> b`, `own` params in pure code (0.5, 0.17) | [references/language.md](references/language.md#pure-functions-tallow-05-017) |
 | `async`/`await` (0.7), `$(...)`, globs, heredocs, scripts, `test` blocks (0.8) | [references/async-bash-scripts.md](references/async-bash-scripts.md) |
 | `inline c` / `lua` / `bash` | [references/inline.md](references/inline.md) |
-| Capabilities: `uses fs/net/exec/env`, the sandbox, `check --caps` (0.18) | [references/language.md](references/language.md#capabilities-tallow-018) |
+| Capabilities: `uses fs/net/exec/env`, the sandbox, `sandbox(deferred)` + `sandbox_apply()`, `check --caps` (0.18, 0.24) | [references/language.md](references/language.md#capabilities-tallow-018) |
 | Debugging: `build -g`, gdb pretty-printers, `tallow dap` / Emacs dape (0.19) | [references/debugging.md](references/debugging.md) |
 | Projects: `tallow.yaml`, `tallow new`, `tallow build`/`run`/`test` without a file, `list-packages` (0.20) | [references/cli.md](references/cli.md#projects-tallowyaml-020) |
 | Hot reload: `--reloadable`, `tallow run --watch`, `TallowModule` reload/watch (0.21) | [references/embedding.md](references/embedding.md) and [references/cli.md](references/cli.md) |

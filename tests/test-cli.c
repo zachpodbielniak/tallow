@@ -753,6 +753,14 @@ test_check_caps(
 		g_assert_cmpint(r.status, ==, 1);
 		g_assert_nonnull(strstr(r.err, "error[E1002]"));
 		tlw_run_clear(&r);
+
+		/* the deferred sandbox (0.24): reported as such; the mode is not a grant */
+		g_assert_true(g_file_set_contents(src,
+			"uses fs(\"/tmp\"), sandbox(deferred);\n\nfn main() {\n\tsandbox_apply();\n}\n", -1, NULL));
+		tlw_test_run(argv, dir, NULL, 60, &r);
+		g_assert_cmpint(r.status, ==, 0);
+		g_assert_nonnull(strstr(r.out, "sandbox: deferred\ngranted:\n  - 'fs(\"/tmp\")'\nneeds: []\n"));
+		tlw_run_clear(&r);
 	}
 }
 

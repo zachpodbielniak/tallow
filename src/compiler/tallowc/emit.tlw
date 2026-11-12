@@ -5057,7 +5057,10 @@ fn emit_main_wrapper(em: Em, out: Buf) {
 		}
 	}
 	out.push("\n");
-	if c.caps_sandbox {
+	if c.caps_sandbox && c.caps_deferred {
+		/* `uses sandbox(deferred);`: main's sandbox_apply() applies it */
+		out.push("tlw_caps_defer(tlw_caps);\n");
+	} else if c.caps_sandbox {
 		out.push("tlw_caps_apply(tlw_caps);\n");
 	}
 	if c.uses_async {
