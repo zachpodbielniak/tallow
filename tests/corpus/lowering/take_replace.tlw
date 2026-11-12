@@ -1,0 +1,31 @@
+/* take(p) / replace(p, v): tlw_replace_ptr swaps the slot's pointer and returns the old, owned value; `move t` of an owning tuple steals it */
+struct Ui {
+	lines: own [str],
+	title: own str,
+}
+
+struct Holder {
+	ui: own Ui,
+	name: own str,
+	opt: own ?Ui,
+	uis: own [Ui],
+}
+
+pure fn update(u: own Ui, ev: str) -> own Ui {
+	u.lines.push(ev.dup());
+	return u;
+}
+
+fn main() {
+	let h = Holder { ui = Ui { lines = [], title = "a" }, name = "n", opt = none, uis = [] };
+	h.ui = update(replace(h.ui, Ui { lines = [], title = "" }), "ev");
+	let n = take(h.name);
+	let o = take(h.opt);
+	h.uis.push(Ui { lines = [], title = "b" });
+	let u = replace(h.uis[0], Ui { lines = [], title = "c" });
+	let ls = take(u.lines);
+	print("${h.ui.lines.len()} ${n} ${o == none} ${u.title} ${ls.len()} ${h.uis[0].title}");
+	let t = (ls, n.dup());
+	let (xs, s) = move t;
+	print("${xs.len()} ${s}");
+}

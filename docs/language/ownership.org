@@ -75,6 +75,43 @@ fn main(args: [str]) {
 
 Paths that end (=return=, =break=, =continue=, a =fail=, a diverging arm) do not flow on, so moving on an early-exit branch is fine. The analysis is per function: a =move= capture moves the value into the lambda like any move (a later use is E0604), copied and =weak= captures leave it usable, and a lambda body is checked as a function of its own (0.5.0). Stage 2 checks =src/compiler/= itself when it rebuilds it.
 
+* Taking a value out of a place: =take= and =replace= (tallow 0.22.1)
+:PROPERTIES:
+:CUSTOM_ID: take
+:END:
+=move= works on owning locals only: a field cannot be moved out (E0605), because its owner would be left holding a freed pointer. =replace(p, v)= stores =v= in the place =p= and returns the value it held, owned by the caller; =take(p)= does the same with the type's empty value (=none= for =?T=, =""= for =str=, =[]= for arrays, ={}= for maps; other types have none, E0623). The place stays valid at every point, so owned state threads through a field, of a struct or of a GObject:
+
+#+begin_src tallow :tangle tallow
+struct Ui {
+	lines: [str],
+	count: i64,
+}
+
+struct App {
+	ui: Ui,
+	title: str,
+}
+
+pure fn update(u: own Ui, ev: str) -> own Ui {
+	u.lines.push(ev.dup());
+	u.count += 1;
+	return u;
+}
+
+fn main() {
+	let app = App { ui = Ui { lines = [], count = 0 }, title = "demo" };
+	let s = replace(app.ui, Ui { lines = [], count = 0 });
+	app.ui = update(s, "click");
+	let t = take(app.title);
+	print("${app.ui.count} ${t} [${app.title}]");
+}
+#+end_src
+
+- The place is an owning slot: an owning =var= local or =own= parameter, an owning struct field (plain fields of a =@gtype= class too), an owning element of a tuple in a =var= local, or an owning array element. A scalar, a borrowing slot, a =let= local, a map lookup or a GObject property is E0622.
+- It is a write of the place: a borrow taken from it before is invalid afterwards (E0613), and pure code takes only from what it may change (E0608).
+- =v= is evaluated before the place is read, so =replace(x.f, make(x.f.len()))= sees the old value.
+- A tuple local holding owned values moves whole: =let (a, b) = move t;= takes its parts over (a tuple of scalars is copied; =move= of it is E0605). A =match= on a tuple binds by borrow; destructure it with =let= first to own the parts.
+
 * Temporaries
 :PROPERTIES:
 :CUSTOM_ID: temporaries

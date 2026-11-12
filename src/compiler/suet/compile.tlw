@@ -945,6 +945,9 @@ pure fn cbuiltin(b_in: own Bc, e: Expr, callee: Expr, args: [Expr]) -> own Bc {
 		}
 		return op0(b, OP_RET);
 	}
+	if (bi == BTake || bi == BReplace) && args.len() == 2 {
+		return creplace(b, e, args[0], args[1]);
+	}
 	if bi == BCallClosure {
 		for a in args {
 			b = cx(b, a);
@@ -1628,6 +1631,68 @@ pure fn loop_leave(b_in: own Bc, cont_pc: i64) -> own Bc {
 	}
 	let bs = b.brk.pop();
 	return patch_all(b, bs);
+}
+
+/*
+ * take(p) / replace(p, v) (tallow 0.22.1; `take` carries its empty value
+ * as v): v first, then the old value of the place is pushed and v stored
+ * in its slot. The old value stays live on the stack.
+ */
+pure fn creplace(b_in: own Bc, e: Expr, place: Expr, value: Expr) -> own Bc {
+	var b = b_in;
+	b = cx(b, value);
+	b = tmp(b);
+	let tv = b.r;
+	b = op1(b, OP_STORE, tv);
+	match place.k {
+		EIdent { .. } => {
+			if place.sym < 0 {
+				return unsup(b, e.loc, "this `take` / `replace`");
+			}
+			b = load_sym(b, place.sym);
+			b = op1(b, OP_LOAD, tv);
+			return store_sym(b, place.sym);
+		}
+		EField { obj, name } => {
+			let ok = kind(b, obj.ty);
+			var fi = -1;
+			if ok == KTuple {
+				fi = place.vidx;
+			} else if ok == KStruct && place.vitem == b.c.types[obj.ty].item && item_of(b.c, place.vitem).gtype.len() == 0 {
+				fi = field_index(b, place.vitem, name);
+			}
+			if fi < 0 {
+				return unsup(b, e.loc, "`take` / `replace` of `${name}` here (@gtype fields)");
+			}
+			b = cx(b, obj);
+			b = tmp(b);
+			let to = b.r;
+			b = op1(b, OP_STORE, to);
+			b = op1(b, OP_LOAD, to);
+			b = op1(b, OP_GETF, fi);
+			b = op1(b, OP_LOAD, to);
+			b = op1(b, OP_LOAD, tv);
+			return op1(b, OP_SETF, fi);
+		}
+		EIndex { obj, index } => {
+			b = cx(b, obj);
+			b = tmp(b);
+			let to = b.r;
+			b = op1(b, OP_STORE, to);
+			b = cx(b, index);
+			b = tmp(b);
+			let ti = b.r;
+			b = op1(b, OP_STORE, ti);
+			b = op1(b, OP_LOAD, to);
+			b = op1(b, OP_LOAD, ti);
+			b = op0(b, OP_AGET);
+			b = op1(b, OP_LOAD, to);
+			b = op1(b, OP_LOAD, ti);
+			b = op1(b, OP_LOAD, tv);
+			return op0(b, OP_ASET);
+		}
+		_ => return unsup(b, e.loc, "this `take` / `replace`"),
+	}
 }
 
 pure fn cassign(b_in: own Bc, s: Stmt, target: Expr, value: Expr, compound: bool, op: Op) -> own Bc {

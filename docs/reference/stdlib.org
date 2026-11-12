@@ -42,6 +42,7 @@ All of them are =pure= (tallow 0.22.1); the ones that change the buffer (=push*=
 :PROPERTIES:
 :CUSTOM_ID: builtins
 :END:
+- Functions: =panic(msg)=, =exit(code)=, =assert(cond)=, =fail(msg)=, =block(future)=, and (tallow 0.22.1) =take(place)= / =replace(place, v)=, which move an owned value out of a field, element or variable and leave the empty value or =v= behind (see [[file:../language/ownership.org::#take][take and replace]]).
 - Arrays: =len=, =is_empty=, =push=, =pop=, =last=, =insert= (arrays of pointers only), =remove=, =clear=, =sort= and =join= (=[str]= only).
 - Maps: =len=, =has=, =remove=, =keys= (sorted).
 - Optionals: =unwrap=, =is_some=, =is_none=.

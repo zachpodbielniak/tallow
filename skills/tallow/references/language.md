@@ -24,6 +24,7 @@ Source of truth: `docs/language/*.org` in the tallow tree. Versions: features ma
 | 0.20.0 | projects: `tallow.yaml`, `tallow new`, `tallow list-packages` |
 | 0.21.0 | hot reload: `--reloadable`, `TallowModule` reload, `tallow run --watch` |
 | 0.22.0 | suet: the bytecode VM (`tallow run --backend=suet`, `tallow repl`, `libtallow-suet`; see suet.md), held to a program's `uses`; borrowck: `own` params holding borrows hand them on and count in elision, `-> borrow(a, b) own T` |
+| 0.22.1 | purity follows bindings into params (match/for/let), GObjects read-only in pure code unless made there; `own` params assignable; `@changes(b)`; pure `Buf`; `take(p)` / `replace(p, v)`; `move t` of owning tuples; `s[i]` O(i) |
 
 ## Lexical
 
@@ -157,7 +158,7 @@ Dictionary passing: one C fn with `const DescribeVtable *tlw_dict_a`; `x.describ
 
 ## Functions and methods
 
-`x.m(a)` → `typename_m(x, a)` looked up in the type's module, current scope, prelude (`s.trim()` → `str_trim(s)`). Builtins: `panic(msg)`, `exit(code)`, `assert(cond)`, `fail(msg|err)`.
+`x.m(a)` → `typename_m(x, a)` looked up in the type's module, current scope, prelude (`s.trim()` → `str_trim(s)`). Builtins: `panic(msg)`, `exit(code)`, `assert(cond)`, `fail(msg|err)`, `take(place)` / `replace(place, v)` (0.22.1, ownership.md).
 Borrowed results: `fn get(m: Map, key: str) -> borrow(m) str` names the params the result points into when elision cannot tell (0.17, E0618); `name :: Map -> str -> borrow(m) str` too. `unsafe fn` / `pure unsafe fn` and `unsafe { }` (0.17) switch off borrow errors and change no C; calls of an `unsafe fn` need `unsafe { }` (E0620). See ownership.md.
 `main`: `fn main()`, `fn main(args: [str]) -> int`, optional `! GError` (failure prints `prog: error: msg`, exit 1).
 

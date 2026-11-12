@@ -1,0 +1,34 @@
+/* take/replace need an owning slot; take needs a type with an empty value; pure code takes only from what it may change */
+struct Pt {
+	x: i64,
+}
+
+struct Ui {
+	name: own str,
+	pt: own Pt,
+	n: i64,
+	b: borrow str,
+}
+
+pure fn from_borrowed(u: Ui) -> own str {
+	return take(u.name);
+}
+
+fn bad(u: Ui, m: {str: i64}, s: str) {
+	let p = take(u.pt);
+	let n = replace(u.n, 3);
+	let b = take(u.b);
+	let e = take(m["a"]);
+	let k = "fixed".dup();
+	let x = take(k);
+	let y = take(s);
+	let z = take("lit");
+	let w = replace(u.name, 5);
+	let plain = (1, 2);
+	let q = move plain;
+	print("${p.x} ${n} ${b} ${x} ${y} ${z} ${w} ${q.0}");
+}
+
+fn main() {
+	print("x");
+}

@@ -213,7 +213,7 @@ CAT
 
 | Not yet | Programs | Why |
 |---------+----------+-----|
-| =@gtype= classes | =run/gtype_signals=, =examples/zoo= | registering a GType whose instances are VM values |
+| =@gtype= classes | =run/gtype_signals=, =run/take_gobject=, =examples/zoo= | registering a GType whose instances are VM values |
 | C calling back into the VM | =gir/callbacks=, =gir/signals=, =examples/http-hello= | a GIR callback or signal handler needs a nested run of the machine from inside a foreign call |
 | GIR call layouts | =gir/out_params=, =gir/containers= | out parameters, C arrays, =GList= / =GHashTable= marshalling |
 | =inline c=, =inline lua=, =inline bash= | =run/caps_sandbox_exec_net=, =run/caps_sandbox_fs=, =examples/gst-tone=, =examples/calc=, =examples/lua-host= | inline C needs a C compiler, which suet exists to avoid; Lua and bash blocks are not wired to the driver yet. The two capability cases observe the kernel sandbox from C; suet applies the same sandbox, and =run/caps_sandbox_prelude= and =run/caps_sandbox_io= show it on both backends |

@@ -229,6 +229,8 @@ diag_codes() = [
 	"E0619 returned borrow does not come from the named parameters",
 	"E0620 unsafe fn used outside an unsafe context",
 	"E0621 @changes on something that is not a borrowed parameter of a pure function",
+	"E0622 take or replace of something that is not an owning slot",
+	"E0623 take of a type with no empty value",
 	"E0701 inline block binding is not a simple name",
 	"E0702 unknown inline language",
 	"E0703 value cannot cross an inline boundary",

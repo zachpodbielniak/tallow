@@ -204,7 +204,7 @@ A borrowing binding or field would point at a temporary that is freed at the end
 (0.4.0) An owning local is read after it was moved — by =move x=, or implicitly by handing it to an owning slot (an =own= parameter, =xs.push(x)=, a field, an owning =let=, a match arm's value) — on some path to this use. Also reported at the move when a local from outside a loop is moved inside it and the next iteration would see it empty. Fix: move a copy (=x.dup()=, =obj.ref()=), assign the variable again before the use, or =break= / =return= after the move. Also reported when one call, constructor or literal both moves a local and reads it in another operand (=Pair { a = s.dup(), b = s }=): C evaluates operands in no fixed order, so the read could see the moved-out =NULL=; copy what you need into a local first.
 
 ** E0605 move out of a borrow
-(0.4.0) =move= of something that is not an owning local: a borrowed parameter or binding, a field (bind it first), or a scalar (scalars are copied, there is nothing to move). Also: a lambda giving away one of its captures (=\[s]() -> keep(s)= where =keep= takes =own=); the closure may run again, so move a copy.
+(0.4.0) =move= of something that is not an owning local: a borrowed parameter or binding, a field (bind it first, or take it out with =take= / =replace=, 0.22.1), or a scalar (scalars are copied, there is nothing to move). A tuple local holding owned values moves (0.22.1); a tuple of scalars is copied. Also: a lambda giving away one of its captures (=\[s]() -> keep(s)= where =keep= takes =own=); the closure may run again, so move a copy.
 
 ** E0606 escaping closure captures a mutable outer variable
 Reserved. Tallow has no capture by reference (every capture copies, moves, owns state or holds a weak reference), so this cannot happen today.
@@ -254,6 +254,12 @@ Reserved. Tallow has no capture by reference (every capture copies, moves, owns 
 
 ** E0621 @changes on something that is not a borrowed parameter of a pure function
 (0.22.1) =@changes(b)= lists borrowed parameters a =pure= function changes in place. It is rejected on a function that is not =pure= (any other function may change its borrowed parameters already), on a name that is not a parameter, and on an =own=, scalar or GObject parameter (an =own= one may change anyway; scalars are copies; GObjects are shared). A pure caller of such a function passes only what it may change itself (E0608). See [[file:../language/functions.org::#pure-changes][@changes]].
+
+** E0622 take or replace of something that is not an owning slot
+(0.22.1) =take(p)= and =replace(p, v)= move the owned value out of a place that keeps a valid value: an owning =var= local or =own= parameter, an owning field of a struct (a =@gtype= class's plain fields too), an owning element of a tuple held in a =var= local, or an owning element of an array. Not a scalar (it is copied: read it and assign), a borrowing field, variable or parameter (they own nothing), a =let= local (=var=, or =move= it whole), a map lookup (=m.remove(k)=), a GObject property (its getter hands out a copy) or an expression that is not a place. In pure code the place must also be one the function may change (E0608). See [[file:../language/ownership.org::#take][take and replace]].
+
+** E0623 take of a type with no empty value
+(0.22.1) =take(p)= leaves the type's empty value in the place: =none= for =?T=, =""= for =str=, =[]= for arrays, ={}= for maps. Other types (structs, sums, GObjects, extern types) have none; use =replace(p, new_value)=. See [[file:../language/ownership.org::#take][take and replace]].
 
 ** E0620 unsafe fn used outside an unsafe context
 (0.17.0) An =unsafe fn= is called, or taken as a function value, outside =unsafe { }= and outside another =unsafe fn=. Its body is not borrow-checked, so the caller vouches for it in an unsafe context. =tallow explain E0620=; see [[file:../language/ownership.org::#unsafe][unsafe]].

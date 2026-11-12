@@ -1,0 +1,10 @@
+take_borrow.tlw:9:19: error[E0613]: cannot take from `u.lines` while `first` borrows `u.lines[..]`
+     9 | 	let old = take(u.lines);
+       | 	                 ^
+take_borrow.tlw:8:21: note: `first` borrows `u.lines[..]` here
+     8 | 	let first = u.lines[0];
+       | 	                   ^
+take_borrow.tlw:10:11: note: the borrow is used here, after the change
+    10 | 	print("${first} ${old.len()}");
+       | 	         ^
+tallow: 1 error

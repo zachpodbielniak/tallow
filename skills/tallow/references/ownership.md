@@ -31,7 +31,7 @@ Every pointer slot owns or borrows.
 | reassigning an own var | old value freed after the new one is computed |
 | use after a move on any path (tallow 0.4) | E0604 → move `x.dup()`/`obj.ref()`, reassign, or return/break after the move |
 | outer local moved inside a loop | E0604 at the move (next iteration sees it empty) |
-| `move` of a borrow / field / scalar | E0605 |
+| `move` of a borrow / field / scalar | E0605 → a field: `take(x.f)` / `replace(x.f, v)` (0.22.1) |
 
 ## Moves (tallow 0.4)
 
@@ -41,6 +41,8 @@ xs.push(t);                 /* implicit move of an own local */
 s = "again";                /* reassignment refills s */
 let g = f.ref();            /* GObject copy: g_object_ref */
 ```
+Taking out of a place (0.22.1): `replace(p, v)` stores `v` in `p` and returns the old value (owned); `take(p)` leaves the empty value (`none`, `""`, `[]`, `{}`; other types E0623 → use `replace`). `p` = owning `var` local / `own` param / owning struct field (also plain `@gtype` fields) / owning element of a `var` tuple / owning array element; else E0622 (scalar, borrowing slot, `let` local, map lookup, GObject property). It is a write: earlier borrows of `p` die (E0613); pure code takes only from what it may change (E0608). State threading: `app.ui = update(take_or_replace(app.ui), ev);`. An owning tuple local moves whole: `let (a, b) = move t;` (a `match` on a tuple binds by borrow).
+
 Branches join conservatively (moved on any live path = moved); diverging paths (`return`, `break`, `continue`, diverging arms) are dropped.
 
 ## C shape

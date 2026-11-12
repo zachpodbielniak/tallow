@@ -1839,7 +1839,7 @@ fn check_builtin_method(c: Compiler, e: Expr, args: [Expr], recv: Expr, m: str) 
 }
 
 pure fn is_builtin_fn(n: str) -> bool {
-	return n == "panic" || n == "exit" || n == "assert" || n == "fail" || n == "block";
+	return n == "panic" || n == "exit" || n == "assert" || n == "fail" || n == "block" || n == "take" || n == "replace";
 }
 
 /*
@@ -2049,6 +2049,10 @@ pure fn in_async(c: Compiler) -> bool {
 }
 
 fn check_builtin_call(c: Compiler, e: Expr, args: [Expr], n: str) {
+	if n == "take" || n == "replace" {
+		check_take(c, e, args, n == "take");
+		return;
+	}
 	if n == "block" {
 		/* block(future): run the main loop until it settles; fallible */
 		e.builtin = BBlock;
@@ -2121,6 +2125,180 @@ fn check_builtin_call(c: Compiler, e: Expr, args: [Expr], n: str) {
 		}
 		set(c, e, TY_NEVER, MValue);
 	}
+}
+
+/*
+ * take_slot: why the place `p` cannot give its value up to `take` /
+ * `replace` (tallow 0.22.1), or "" when it can. It must be an owning slot
+ * that stays valid: an owning `var` local or `own` parameter, an owning
+ * field of a struct (a @gtype class's plain fields included), an owning
+ * element of a tuple held in a `var` local, or an owning element of an
+ * array of pointers.
+ */
+fn take_slot(c: Compiler, p: Expr) -> own str {
+	match p.k {
+		EIndex { obj, .. } => {
+			if !is_error(c, obj.ty) && c.types[obj.ty].kind == KMap {
+				return "a map lookup is an optional copy of the slot; use `m.remove(k)` and insert the new value".dup();
+			}
+		}
+		_ => {}
+	}
+	if !is_pointer(c, p.ty) || c.types[p.ty].kind == KTuple {
+		return "a `${tname(c, p.ty)}` is a plain value (it is copied); read it and assign the new one";
+	}
+	match p.k {
+		EIdent { name } => {
+			if p.sym < 0 {
+				return "".dup();
+			}
+			let y = c.syms[p.sym];
+			if y.kind == YItem || y.is_capture {
+				return "`${name}` is not a local variable of this function";
+			}
+			if !y.ownp {
+				return "`${name}` borrows its value, so it has nothing to give up";
+			}
+			if !y.mutable {
+				return "`${name}` is immutable; declare it with `var` (or `move ${name}` to take all of it)";
+			}
+			return "".dup();
+		}
+		EField { obj, name } => {
+			if is_error(c, obj.ty) {
+				return "".dup();
+			}
+			if p.builtin == BProp {
+				return "`${name}` is a GObject property: its getter hands out a copy, so there is no slot to take from";
+			}
+			let ok = c.types[obj.ty].kind;
+			if ok == KGError {
+				return "GError fields are read-only";
+			}
+			if ok == KTuple {
+				if !(obj.k is EIdent) || obj.sym < 0 || !c.syms[obj.sym].mutable {
+					return "a tuple element changes only in a tuple held in a `var` local";
+				}
+				let x = c.types[obj.ty];
+				if p.vidx < 0 || p.vidx >= x.elems_own.len() || !x.elems_own[p.vidx] {
+					return "this tuple element borrows its value, so it has nothing to give up";
+				}
+				return "".dup();
+			}
+			if ok != KStruct {
+				return "a `${tname(c, obj.ty)}` has no fields to take from";
+			}
+			var owner = c.types[obj.ty].item;
+			if p.vitem >= 0 {
+				owner = p.vitem;
+			}
+			let fields = item_fields(c, item_of(c, owner));
+			let fi = find_field(fields, name);
+			if fi < 0 {
+				return "".dup();
+			}
+			if fields[fi].is_prop {
+				return "`${name}` is a GObject property: its getter hands out a copy, so there is no slot to take from";
+			}
+			if !fields[fi].ownp {
+				return "the field `${name}` borrows its value, so it has nothing to give up";
+			}
+			return "".dup();
+		}
+		EIndex { obj, .. } => {
+			if is_error(c, obj.ty) {
+				return "".dup();
+			}
+			let x = c.types[obj.ty];
+			if x.kind != KArray || !x.elem_own {
+				return "only an owning element of an array can give its value up";
+			}
+			return "".dup();
+		}
+		_ => return "only a place can give its value up: a variable, a field or an array element".dup(),
+	}
+}
+
+/* does a slot of type t have an empty value for `take` to leave: ?T, str, [T], {K: V} */
+pure fn has_empty(c: Compiler, t: i64) -> bool {
+	let x = c.types[t];
+	return x.nullable || x.kind == KStr || x.kind == KArray || x.kind == KMap;
+}
+
+/* that empty value: none, "", [] or {} */
+pure fn empty_of(c: Compiler, t: i64, l: Loc) -> own Expr {
+	let x = c.types[t];
+	if x.nullable {
+		return mk_expr(ENone, loc_copy(l));
+	}
+	if x.kind == KStr {
+		return mk_expr(EStr { parts = [] }, loc_copy(l));
+	}
+	if x.kind == KArray {
+		return mk_expr(EArray { elems = [] }, loc_copy(l));
+	}
+	return mk_expr(EMap { keys = [], vals = [] }, loc_copy(l));
+}
+
+/*
+ * take(place) / replace(place, v) (tallow 0.22.1): the owned value moves
+ * out of the slot and the slot gets v (for `take`, the type's empty value,
+ * added here as the second argument so both backends lower one form). The
+ * place stays valid, so a field of a struct or a GObject can thread state:
+ * `app.ui = update(take(app.ui), ev);`. It is a write of the place: pure
+ * code may take only from what it may change, and the borrow checker
+ * treats it like an assignment.
+ */
+fn check_take(c: Compiler, e: Expr, args: [Expr], is_take: bool) {
+	var n = "replace";
+	var want = 2;
+	if is_take {
+		n = "take";
+		want = 1;
+	}
+	if is_take {
+		e.builtin = BTake;
+	} else {
+		e.builtin = BReplace;
+	}
+	if args.len() != want {
+		expect_args(c, e, args, want, n);
+		check_all(c, args);
+		set(c, e, TY_ERROR, MValue);
+		return;
+	}
+	check_expr(c, args[0], -1, true);
+	let t = args[0].ty;
+	if is_error(c, t) {
+		if !is_take {
+			check_expr(c, args[1], -1, true);
+		}
+		set(c, e, TY_ERROR, MValue);
+		return;
+	}
+	let why = take_slot(c, args[0]);
+	if why.len() > 0 {
+		c.d.error(args[0].loc, "E0622", "`${n}` cannot take from this: ${why}");
+	}
+	if in_pure(c) {
+		let guard = pure_write(c, args[0], false);
+		if guard.len() > 0 {
+			pure_error(c, args[0].loc, "`${n}` from ${guard}${pure_write_hint(c, args[0])}");
+		}
+	}
+	if is_take {
+		if !has_empty(c, t) {
+			if why.len() == 0 {
+				c.d.error(args[0].loc, "E0623", "`take` leaves the type's empty value behind, and a `${tname(c, t)}` has none (only `?T`, `str`, arrays and maps do); use `replace(x, new_value)`");
+			}
+			set(c, e, t, MOwned);
+			return;
+		}
+		args.push(empty_of(c, t, e.loc));
+	}
+	check_expr(c, args[1], t, true);
+	coerce(c, args[1], t, true, "the new value");
+	set(c, e, t, MOwned);
 }
 
 fn check_all(c: Compiler, args: [Expr]) {
@@ -4553,7 +4731,10 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 			if is_error(c, operand.ty) {
 				return;
 			}
-			if !is_pointer(c, operand.ty) {
+			/* a tuple holding owned values moves like a pointer (tallow 0.22.1):
+			 * `let (a, b) = move t;` takes them over */
+			let owning_tuple = is_tuple(c, operand.ty) && !c.types[operand.ty].nullable && tuple_owns(c, operand.ty);
+			if !is_pointer(c, operand.ty) && !owning_tuple {
 				c.d.error(e.loc, "E0605", "nothing to move: a `${tname(c, operand.ty)}` is a plain value and is copied");
 				return;
 			}

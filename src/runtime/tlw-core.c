@@ -46,6 +46,21 @@ tlw_index(
 	return (guint)index;
 }
 
+gpointer
+tlw_replace_ptr(
+	gpointer    slot,
+	gpointer    value
+){
+	gpointer *p;
+	gpointer old;
+
+	/* the old value moves to the caller; the slot takes the new one */
+	p = (gpointer *)slot;
+	old = *p;
+	*p = value;
+	return old;
+}
+
 void
 tlw_exit(
 	gint64      code

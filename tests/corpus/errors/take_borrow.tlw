@@ -1,0 +1,11 @@
+/* take is a write of the place: a borrow taken from it before does not survive */
+struct Ui {
+	lines: own [str],
+}
+
+fn main() {
+	var u = Ui { lines = ["a"] };
+	let first = u.lines[0];
+	let old = take(u.lines);
+	print("${first} ${old.len()}");
+}
