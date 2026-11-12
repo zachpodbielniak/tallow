@@ -168,6 +168,9 @@ A call to a function that returns nothing used as a value.
 ** E0420 invalid GType name
 A =@gtype= struct registers a GType under its own name, and GLib refuses names shorter than three characters (=struct Q= fails at run time with "type name 'Q' is too short"). Rename the struct.
 
+** E0421 self call not in tail position
+A function marked =@tailrec= calls itself where the call cannot become a jump: the call is not returned directly (=n * f(n - 1)=), or an argument for a borrowed pointer parameter borrows from a local the jump frees (bind nothing new: pass a parameter, a field or element of one, or a literal; or make the parameter =own=). Lambdas, =async=, fallible and dictionary-passing functions cannot be =@tailrec= at all. See [[file:../language/functions.org::#tail-calls][tail calls]].
+
 ** E0501 non-exhaustive match
 Some values have no arm; the message lists them (variants, =true=/=false=, =some=/=none=, =ok=/=err=, or =_=).
 

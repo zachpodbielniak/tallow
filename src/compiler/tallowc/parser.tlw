@@ -23,6 +23,7 @@ struct Sig {
 	cons_iface: own [str],
 	cons_tvar: own [str],
 	specialize: bool,
+	tailrec: bool,
 }
 
 struct Parser {
@@ -44,6 +45,8 @@ struct Parser {
 	lambda_count: i64,
 	/* `@specialize` seen, for the next function */
 	attr_specialize: bool,
+	/* `@tailrec` seen, for the next function */
+	attr_tailrec: bool,
 	/* `@gtype(kind)` seen, for the next struct or iface; @signals of the
 	 * struct being parsed */
 	attr_gtype: own str,
@@ -594,7 +597,7 @@ fn parse_sub_expr(p: Parser, start: i64, end: i64, l: Loc) -> own Expr {
 	var sub = Parser { d = p.d, kw = p.kw, src = p.src,
 		toks = lex_range(p.d, p.kw, l.src, start, end, l.line, l.col), pos = 0, no_struct = false,
 		err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false, no_pipe = false, lambdas = [],
-		lambda_count = 0, attr_specialize = false, attr_gtype = "",
+		lambda_count = 0, attr_specialize = false, attr_tailrec = false, attr_gtype = "",
 		pending_signals = [] };
 	if sub.toks.len() == 1 {
 		p.d.error(l, "E0108", "empty interpolation `\${}`");
@@ -2092,6 +2095,8 @@ fn parse_fn(p: Parser) -> own Item {
 	it.cons_tvar = cons_tvar;
 	it.specialize = p.attr_specialize;
 	p.attr_specialize = false;
+	it.tailrec = p.attr_tailrec;
+	p.attr_tailrec = false;
 	return it;
 }
 
@@ -2153,8 +2158,9 @@ fn parse_signature(p: Parser) {
 	}
 	p.sigs[t.text] = Sig { name = t.text.dup(), loc = loc_copy(t.loc), types = ptypes, ret = ret,
 		fallible = fallible, used = false, is_pure = false,
-		cons_iface = cons_iface, cons_tvar = cons_tvar, specialize = p.attr_specialize };
+		cons_iface = cons_iface, cons_tvar = cons_tvar, specialize = p.attr_specialize, tailrec = p.attr_tailrec };
 	p.attr_specialize = false;
+	p.attr_tailrec = false;
 	p.accept(Semi);
 }
 
@@ -2449,6 +2455,7 @@ fn parse_definition(p: Parser, m: Module) {
 	var def_ci: [str] = [];
 	var def_ct: [str] = [];
 	var def_spec = false;
+	var def_tailrec = false;
 	var item_loc = loc_copy(t.loc);
 	match p.sigs[fname] {
 		some sig => {
@@ -2473,6 +2480,7 @@ fn parse_definition(p: Parser, m: Module) {
 				def_ct.push(ct.dup());
 			}
 			def_spec = sig.specialize;
+			def_tailrec = sig.tailrec;
 			/* the item starts at its signature (explain shows both lines) */
 			item_loc = loc_copy(sig.loc);
 		}
@@ -2508,6 +2516,7 @@ fn parse_definition(p: Parser, m: Module) {
 	def.cons_iface = def_ci;
 	def.cons_tvar = def_ct;
 	def.specialize = def_spec;
+	def.tailrec = def_tailrec;
 	m.items.push(def);
 }
 
@@ -2689,7 +2698,7 @@ fn parse_fragment(d: Diag, kw: {str: TokKind}, src: i64, start: i64, end: i64, l
 		lambda_base: i64) -> own Module {
 	var p = Parser { d = d, kw = kw, src = src, toks = lex_range(d, kw, src, start, end, line, col), pos = 0,
 		no_struct = false, err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false, no_pipe = false, lambdas = [],
-		lambda_count = lambda_base, attr_specialize = false, attr_gtype = "",
+		lambda_count = lambda_base, attr_specialize = false, attr_tailrec = false, attr_gtype = "",
 		pending_signals = [] };
 	var m = Module { name = none, prefix = none, type_prefix = "", src = src, imports = [], items = [],
 		names = {}, loc = p.here(), is_prelude = false, is_gir = false, c_includes = [], packages = [], lambda_next = 0, uses_lua = false };
@@ -2865,6 +2874,10 @@ fn parse_items(p: Parser, m: Module) {
 						p.expect(RParen, "to close @specialize");
 					}
 					p.attr_specialize = true;
+				} else if an.kind == TIdent && an.text == "tailrec" {
+					/* @tailrec: every self call is a tail call (tallow 0.15) */
+					p.advance();
+					p.attr_tailrec = true;
 				} else if an.kind == TIdent && an.text == "gtype" {
 					/* @gtype, @gtype(final|derivable|boxed) */
 					p.advance();
@@ -2879,7 +2892,7 @@ fn parse_items(p: Parser, m: Module) {
 					}
 					p.attr_gtype = kind;
 				} else {
-					p.d.error(an.loc, "E0201", "unknown attribute `@${an.text}` (@gtype, @specialize, and @prop / @signal inside a struct)");
+					p.d.error(an.loc, "E0201", "unknown attribute `@${an.text}` (@gtype, @specialize, @tailrec, and @prop / @signal inside a struct)");
 					p.advance();
 				}
 			}
@@ -2950,7 +2963,7 @@ fn parse_module(d: Diag, kw: {str: TokKind}, src: i64) -> own Module {
 	let n = d.sources[src].bytes.len();
 	var p = Parser { d = d, kw = kw, src = src, toks = lex_range(d, kw, src, 0, n, 1, 1), pos = 0,
 		no_struct = false, err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false, no_pipe = false, lambdas = [],
-		lambda_count = 0, attr_specialize = false, attr_gtype = "",
+		lambda_count = 0, attr_specialize = false, attr_tailrec = false, attr_gtype = "",
 		pending_signals = [] };
 	var m = Module { name = none, prefix = none, type_prefix = "", src = src, imports = [], items = [],
 		names = {}, loc = p.here(), is_prelude = false, is_gir = false, c_includes = [], packages = [], lambda_next = 0, uses_lua = false };

@@ -98,6 +98,10 @@ Adjacent clauses → one fn whose body is a match on the params (tuple of them i
 
 `pure fn f(..)`, `pure f :: ..`, `pure extern fn`. Checked only (same C): calls only pure fns, no fn-value calls, no `inline`, no mutation of params (locals are fine) → else E0608. Prelude `str_*`, `bytes_slice`, `buf_new/len/str` are pure.
 
+## Tail calls (tallow 0.15)
+
+`return f(..)` inside `f` (also a clause/guard value) → jump to the top with params reassigned: constant stack. Borrowed pointer params must get a borrowed param / its field or element / a literal (locals are freed by the jump); scalars and `own` params take anything. Not in lambdas, async, fallible or dict fns; no mutual recursion. `@tailrec` before the fn → every self call must be such a tail call (E0421).
+
 ## Interfaces (tallow 0.6)
 
 ```tallow

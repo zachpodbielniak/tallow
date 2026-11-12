@@ -47,6 +47,9 @@ struct Em {
 	/* tuple types the C mentions: only these get a struct (an imported GIR
 	 * function with out values has a tuple type whether used or not) */
 	used_tuples: own {i64: bool},
+	/* the C parameter names of the function being emitted (tail calls
+	 * assign them before jumping back to `tlw_tail`) */
+	tail_params: own [str],
 }
 
 fn cv(code: own str, owner: bool) -> own CVal {
@@ -3407,6 +3410,33 @@ fn stmt_end(em: Em, core: str, out: Buf) {
 	}
 }
 
+/*
+ * a self call in tail position: evaluate every argument first (they may
+ * read the parameters), then assign the parameters and jump back to the
+ * top of the function. Owned parameters are taken again by the prologue.
+ */
+fn emit_tail_call(em: Em, f: Item, v: Expr, core: Buf) {
+	let c = em.c;
+	let params = item_params(c, f);
+	match v.k {
+		ECall { callee, args } => {
+			let codes = call_arg_codes(em, v, callee, args);
+			var b = buf_new();
+			var assigns = buf_new();
+			b.push("{\n");
+			for i, prm in params {
+				let t = new_tmp(em, "tc");
+				b.push("${ctype(em, prm.ty, prm.ownp)} ${t} = ${codes[i]};\n");
+				assigns.push("${em.tail_params[i]} = ${t};\n");
+			}
+			b.push(assigns.str());
+			b.push("}\ngoto tlw_tail;\n");
+			core.push(b.str());
+		}
+		_ => {}
+	}
+}
+
 fn emit_return_value(em: Em, value: ?Expr, core: Buf) {
 	let c = em.c;
 	let f = item_of(c, em.fn_id);
@@ -3414,6 +3444,15 @@ fn emit_return_value(em: Em, value: ?Expr, core: Buf) {
 	if f.is_async {
 		emit_async_return(em, f, value, core);
 		return;
+	}
+	match value {
+		some v => {
+			if v.tail {
+				emit_tail_call(em, f, v, core);
+				return;
+			}
+		}
+		none => {}
 	}
 	match value {
 		none => {
@@ -4024,6 +4063,10 @@ fn emit_fn(em: Em, id: i64, out: Buf) {
 			pro.push("(void)tlw_env_p;\n");
 		}
 	}
+	em.tail_params = [];
+	for prm in item_params(c, f) {
+		em.tail_params.push(param_cname(c, prm));
+	}
 	/* own parameters move into self-freeing locals */
 	for prm in item_params(c, f) {
 		if prm.sym < 0 || f.is_async {
@@ -4058,7 +4101,10 @@ fn emit_fn(em: Em, id: i64, out: Buf) {
 				head.push("GError *tlw_err = NULL;\n");
 			}
 			head.push(pro.str());
-			if head.len() > 0 {
+			if f.has_tail {
+				/* tail calls jump here; leaving the block frees its locals */
+				out.push("tlw_tail:\n{\n${head.str()}${fbody}}\n");
+			} else if head.len() > 0 {
 				out.push(head.str());
 				out.push(fbody);
 			} else {
@@ -4506,7 +4552,7 @@ fn emit_main_wrapper(em: Em, out: Buf) {
  * Render the whole checked program as one C translation unit.
  */
 fn emit_program(c: Compiler) -> own str {
-	var em = Em { c = c, fn_id = -1, tmp = 0, pres = [buf_new()], decls = [buf_new()], block_decls = [buf_new()],
+	var em = Em { c = c, fn_id = -1, tail_params = [], tmp = 0, pres = [buf_new()], decls = [buf_new()], block_decls = [buf_new()],
 		uses_err = false, inline_fns = buf_new(), inline_count = 0, cleanups = {}, cleanup_defs = buf_new(),
 		trampolines = {}, late_defs = buf_new(), sig_tramps = {}, used_tuples = {} };
 	var enums = buf_new();
@@ -5056,7 +5102,7 @@ fn gir_iface_xml(em: Em, it: Item) -> own str {
  * enums, and structs / sums as opaque records.
  */
 fn emit_gir(c: Compiler, ns: str, version: str, header: str) -> own str {
-	var em = Em { c = c, fn_id = -1, tmp = 0, pres = [buf_new()], decls = [buf_new()], block_decls = [buf_new()],
+	var em = Em { c = c, fn_id = -1, tail_params = [], tmp = 0, pres = [buf_new()], decls = [buf_new()], block_decls = [buf_new()],
 		uses_err = false, inline_fns = buf_new(), inline_count = 0, cleanups = {}, cleanup_defs = buf_new(),
 		trampolines = {}, late_defs = buf_new(), sig_tramps = {}, used_tuples = {} };
 	let md = c.modules[c.root];

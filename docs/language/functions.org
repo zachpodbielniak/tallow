@@ -110,6 +110,35 @@ fn main() {
 
 =pure fn=, =pure name :: ...= and =pure extern fn= mark functions without effects. The C is unchanged; the checker enforces that a pure function calls only pure functions, calls no function values, contains no =inline= block and changes none of its parameters (E0608). It may build and change its own locals. The prelude's =str_*= functions, =bytes_slice= and =buf_new= / =buf_len= / =buf_str= are pure, as are =tallow.list='s =range=, =sum=, =take=, =drop= and =reverse=.
 
+* Tail calls (tallow 0.15)
+:PROPERTIES:
+:CUSTOM_ID: tail-calls
+:END:
+A function that returns a call to itself (=return f(..)=, or the value of a clause or guard) does not grow the stack: the call becomes a jump back to the top of the function with the parameters reassigned, so recursion in tail position runs as a loop.
+
+#+begin_src tallow :tangle tallow
+@tailrec
+gcd :: i64 -> i64 -> i64
+gcd(a, 0) = a
+gcd(a, b) = gcd(b, a % b)
+
+@tailrec
+fn sum_to(n: i64, acc: i64) -> i64 {
+	if n == 0 {
+		return acc;
+	}
+	return sum_to(n - 1, acc + n);
+}
+
+fn main() {
+	print("${gcd(1071, 462)} ${sum_to(10000000, 0)}");
+}
+#+end_src
+
+- The jump leaves the body, which frees its locals, so an argument for a borrowed pointer parameter (=str=, a struct, an array, ...) must be a borrowed parameter, a field or element of one, or a literal. Scalars and =own= parameters take any argument (an owned parameter is freed or moved on every round, like a return).
+- Lambdas, =async=, fallible (=! GError=) and dictionary-passing functions keep ordinary calls, as do calls that are not returned (=n * f(n - 1)=) and mutual recursion.
+- =@tailrec= before a function makes the guarantee checked: every call of the function to itself must be such a tail call, else E0421 names the call. Without it the lowering still happens wherever it can.
+
 * Generic functions (tallow 0.5)
 :PROPERTIES:
 :CUSTOM_ID: generics

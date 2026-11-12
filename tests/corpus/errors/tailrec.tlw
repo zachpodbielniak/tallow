@@ -1,0 +1,26 @@
+@tailrec
+fn fact(n: i64) -> i64 {
+	if n == 0 {
+		return 1;
+	}
+	return n * fact(n - 1);
+}
+
+/* `t` is freed by the jump, so the call stays ordinary */
+@tailrec
+fn walk(s: str, n: i64) -> i64 {
+	if n == 0 {
+		return 0;
+	}
+	let t = s.upper();
+	return walk(t, n - 1);
+}
+
+@tailrec
+fn read(path: str) -> own str ! GError {
+	return path.dup();
+}
+
+fn main() {
+	print("${fact(3)} ${walk("a", 2)}");
+}

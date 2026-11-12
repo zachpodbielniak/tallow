@@ -1,0 +1,10 @@
+tailrec.tlw:6:13: error[E0421]: `fact` is `@tailrec` but this call is not a tail call: write `return fact(...)`, with every borrowed argument a parameter, a field of one, or a literal
+     6 | 	return n * fact(n - 1);
+       | 	           ^
+tailrec.tlw:16:9: error[E0421]: `walk` is `@tailrec` but this call is not a tail call: write `return walk(...)`, with every borrowed argument a parameter, a field of one, or a literal
+    16 | 	return walk(t, n - 1);
+       | 	       ^
+tailrec.tlw:20:4: error[E0421]: `@tailrec` needs a plain function: `read` is a lambda, async, fallible or dictionary-passing function
+    20 | fn read(path: str) -> own str ! GError {
+       |    ^
+tallow: 3 errors

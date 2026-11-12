@@ -1,0 +1,27 @@
+/* @needs tallow: a returned self call becomes a jump back to the top of the function (tallow 0.15) */
+type Tree =
+	| Leaf { value: i64 }
+	| Node { left: own Tree, right: own Tree };
+
+/* scalars and an owned accumulator */
+@tailrec
+join_down :: str -> i64 -> own str -> own str
+join_down(sep, n, acc)
+	| n == 0 = acc
+	| otherwise = join_down(sep, n - 1, "${acc}${sep}${n}")
+
+/* a borrowed argument rooted at a borrowed parameter */
+@tailrec
+fn leftmost(t: Tree) -> i64 {
+	return match t {
+		Leaf { value } => value,
+		Node { left, .. } => {
+			return leftmost(left);
+		}
+	};
+}
+
+fn main() {
+	print(join_down(",", 3, "x"));
+	print("${leftmost(Node { left = Node { left = Leaf { value = 7 }, right = Leaf { value = 1 } }, right = Leaf { value = 2 } })}");
+}

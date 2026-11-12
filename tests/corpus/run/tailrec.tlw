@@ -1,0 +1,36 @@
+/* self tail calls run in constant stack: ten million frames would overflow */
+@tailrec
+fn sum_to(n: i64, acc: i64) -> i64 {
+	if n == 0 {
+		return acc;
+	}
+	return sum_to(n - 1, acc + n);
+}
+
+@tailrec
+gcd :: i64 -> i64 -> i64
+gcd(a, 0) = a
+gcd(a, b) = gcd(b, a % b)
+
+/* a unit function: `return f(..)` still jumps */
+@tailrec
+fn tick(n: i64) {
+	if n == 0 {
+		print("done");
+		return;
+	}
+	return tick(n - 1);
+}
+
+/* an owned parameter is freed on every round */
+fn spin(s: own str, n: i64) -> i64 {
+	if n == 0 {
+		return s.len();
+	}
+	return spin("${s}.", n - 1);
+}
+
+fn main() {
+	print("${sum_to(10000000, 0)} ${gcd(1071, 462)} ${spin("a", 5)}");
+	tick(10000000);
+}

@@ -3455,7 +3455,12 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 		}
 		EIdent { name } => check_ident(c, e, name, expect),
 		EField { obj, name } => check_field(c, e, obj, name, expect),
-		ECall { callee, args } => check_call(c, e, callee, args),
+		ECall { callee, args } => {
+			check_call(c, e, callee, args);
+			if c.cur_fn >= 0 && e.item == c.cur_fn && e.builtin == BNone {
+				c.self_calls.push(loc_copy(e.loc));
+			}
+		}
 		EIndex { obj, index } => {
 			check_expr(c, obj, -1, true);
 			let t = obj.ty;
@@ -3834,6 +3839,23 @@ fn variant_pat_total(fields: [FieldPat]) -> bool {
 fn bind_pattern(c: Compiler, p: Pattern, name: str, ty: i64, ownp: bool) {
 	p.sym = declare_local(c, name, ty, ownp, false, YLocal);
 	c.syms[p.sym].is_binding = true;
+	c.syms[p.sym].param_root = c.bind_rooted && !ownp;
+}
+
+/* is a match scrutinee rooted at a borrowed parameter (pointer columns of
+ * a tuple scrutinee all are)? */
+fn scrut_rooted(c: Compiler, scrut: Expr) -> bool {
+	match scrut.k {
+		ETuple { elems } => {
+			for el in elems {
+				if is_pointer(c, el.ty) && !tail_arg_ok(c, el) {
+					return false;
+				}
+			}
+			return true;
+		}
+		_ => return tail_arg_ok(c, scrut),
+	}
 }
 
 fn check_pattern(c: Compiler, p: Pattern, ty: i64) {
@@ -4432,9 +4454,13 @@ fn check_match(c: Compiler, e: Expr, scrut: Expr, arms: [Arm], expect: i64, want
 				}
 			}
 		} else if tuple {
+			c.bind_rooted = scrut_rooted(c, scrut);
 			check_tuple_pattern(c, arm.pat, ttys);
+			c.bind_rooted = false;
 		} else {
+			c.bind_rooted = scrut_rooted(c, scrut);
 			check_pattern(c, arm.pat, sty);
+			c.bind_rooted = false;
 		}
 		match arm.guard {
 			some g => {
@@ -4979,6 +5005,101 @@ fn check_for(c: Compiler, s: Stmt, name: str, name2: ?str, iter: Expr, hi: ?Expr
 	pop_scope(c);
 }
 
+/*
+ * tail calls (tallow 0.15): `return f(args)` inside `f` itself is lowered
+ * to a jump back to the top of `f` with the parameters reassigned, so
+ * recursion in tail position runs in constant stack. The jump leaves the
+ * body's block, which frees its locals, so an argument for a borrowed
+ * pointer parameter must not borrow from them: it has to be a borrowed
+ * parameter (or a field or element of one) or a literal. Otherwise, and in
+ * lambdas, async, fallible, test and dictionary-passing functions, the
+ * call stays an ordinary call (and `@tailrec` reports it, E0421).
+ */
+fn tail_fn_ok(f: Item) -> bool {
+	if f.is_lambda || f.is_async || f.is_dict || item_fallible(f) || f.test_title.len() > 0 {
+		return false;
+	}
+	return f.k is IFn;
+}
+
+/* an argument that stays valid after the body's locals are freed */
+fn tail_arg_ok(c: Compiler, a: Expr) -> bool {
+	if a.mode == MOwned || a.mode == MLocalOwn {
+		return false;
+	}
+	match a.k {
+		EIdent { .. } => {
+			if a.sym < 0 {
+				return false;
+			}
+			let s = c.syms[a.sym];
+			return (s.kind == YParam && !s.ownp) || s.param_root;
+		}
+		EField { obj, .. } => return tail_arg_ok(c, obj),
+		EIndex { obj, .. } => return tail_arg_ok(c, obj),
+		_ => return a.mode == MLiteral,
+	}
+}
+
+fn tail_param_ok(c: Compiler, prm: Param, a: Expr) -> bool {
+	if !is_pointer(c, prm.ty) || prm.ownp {
+		return true;
+	}
+	return tail_arg_ok(c, a);
+}
+
+/* mark a returned self call that can be lowered to a jump */
+fn mark_tail(c: Compiler, f: Item, v: Expr) {
+	if v.item != c.cur_fn || v.builtin != BNone || v.fallible || !tail_fn_ok(f) {
+		return;
+	}
+	match v.k {
+		ECall { callee, args } => {
+			let params = item_params(c, f);
+			var off = 0;
+			if v.is_method {
+				off = 1;
+				match callee.k {
+					EField { obj, .. } => {
+						if !tail_param_ok(c, params[0], obj) {
+							return;
+						}
+					}
+					_ => return,
+				}
+			}
+			if args.len() + off != params.len() {
+				return;
+			}
+			for i, a in args {
+				if !tail_param_ok(c, params[i + off], a) {
+					return;
+				}
+			}
+			v.tail = true;
+			f.has_tail = true;
+			c.tail_keys["${v.loc.src}:${v.loc.line}:${v.loc.col}"] = true;
+		}
+		_ => {}
+	}
+}
+
+/* `@tailrec`: every self call recorded while checking must be a tail call */
+fn check_tailrec(c: Compiler, it: Item) {
+	if !it.tailrec {
+		return;
+	}
+	if !tail_fn_ok(it) {
+		c.d.error(it.loc, "E0421", "`@tailrec` needs a plain function: `${it.name}` is a lambda, async, fallible or dictionary-passing function");
+		return;
+	}
+	for l in c.self_calls {
+		if !c.tail_keys.has("${l.src}:${l.line}:${l.col}") {
+			c.d.error(l, "E0421", "`${it.name}` is `@tailrec` but this call is not a tail call: write `return ${it.name}(...)`, with every borrowed argument a parameter, a field of one, or a literal");
+		}
+	}
+}
+
 fn check_return(c: Compiler, s: Stmt, value: ?Expr) {
 	if c.cur_fn < 0 {
 		return;
@@ -5019,9 +5140,11 @@ fn check_return(c: Compiler, s: Stmt, value: ?Expr) {
 				if vk != KUnit && vk != KNever && !is_error(c, v.ty) {
 					c.d.error(v.loc, "E0401", "`${f.name}` returns nothing, but this is a `${tname(c, v.ty)}`");
 				}
+				mark_tail(c, f, v);
 				return;
 			}
 			coerce(c, v, rt, f.ret_own, "the return value");
+			mark_tail(c, f, v);
 			if !f.ret_own && is_pointer(c, rt) {
 				if v.mode == MOwned {
 					c.d.error(v.loc, "E0602", "`${f.name}` returns a borrow but this value is a temporary; declare `-> own ${tname(c, rt)}`");
@@ -5123,6 +5246,8 @@ fn check_fn(c: Compiler, id: i64) {
 		}
 	}
 	c.cur_fn = id;
+	c.self_calls = [];
+	c.tail_keys = {};
 	c.cnames = {};
 	/* names the emitter uses inside every function */
 	c.cnames["error"] = true;
@@ -5148,6 +5273,7 @@ fn check_fn(c: Compiler, id: i64) {
 			if c.types[rt].kind != KUnit && !is_error(c, rt) && !block_diverges_c(c, body) {
 				c.d.error(body.end_loc, "E0413", "`${it.name}` must return a `${tname(c, rt)}` on every path");
 			}
+			check_tailrec(c, it);
 		}
 		_ => {}
 	}

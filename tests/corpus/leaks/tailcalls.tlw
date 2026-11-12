@@ -1,0 +1,22 @@
+/* owned parameters and stolen accumulators across tail jumps leak nothing */
+fn spin(s: own str, n: i64) -> i64 {
+	if n == 0 {
+		return s.len();
+	}
+	return spin("${s}.", n - 1);
+}
+
+@tailrec
+fn build(xs: own [str], n: i64) -> own [str] {
+	if n == 0 {
+		return xs;
+	}
+	var ys = move xs;
+	ys.push("n${n}");
+	return build(move ys, n - 1);
+}
+
+fn main() {
+	let xs = build([], 4);
+	print("${spin("a", 50)} ${xs.join(",")}");
+}
