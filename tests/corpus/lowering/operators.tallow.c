@@ -44,55 +44,55 @@ struct _Money
 	} u;
 };
 
-/* interface Add (/var/home/zach/source/projects/tallow/trees/v0.15/std/tallow/ops.tlw:23) */
+/* interface Add (tallow/ops.tlw:23) */
 struct _TlwOpsAddVtable
 {
 	gpointer (*add)(gpointer self, gpointer);
 };
 
-/* interface Sub (/var/home/zach/source/projects/tallow/trees/v0.15/std/tallow/ops.tlw:27) */
+/* interface Sub (tallow/ops.tlw:27) */
 struct _TlwOpsSubVtable
 {
 	gpointer (*sub)(gpointer self, gpointer);
 };
 
-/* interface Mul (/var/home/zach/source/projects/tallow/trees/v0.15/std/tallow/ops.tlw:31) */
+/* interface Mul (tallow/ops.tlw:31) */
 struct _TlwOpsMulVtable
 {
 	gpointer (*mul)(gpointer self, gpointer);
 };
 
-/* interface Div (/var/home/zach/source/projects/tallow/trees/v0.15/std/tallow/ops.tlw:35) */
+/* interface Div (tallow/ops.tlw:35) */
 struct _TlwOpsDivVtable
 {
 	gpointer (*div_)(gpointer self, gpointer);
 };
 
-/* interface Rem (/var/home/zach/source/projects/tallow/trees/v0.15/std/tallow/ops.tlw:39) */
+/* interface Rem (tallow/ops.tlw:39) */
 struct _TlwOpsRemVtable
 {
 	gpointer (*rem)(gpointer self, gpointer);
 };
 
-/* interface Pow (/var/home/zach/source/projects/tallow/trees/v0.15/std/tallow/ops.tlw:43) */
+/* interface Pow (tallow/ops.tlw:43) */
 struct _TlwOpsPowVtable
 {
 	gpointer (*pow_)(gpointer self, gint64);
 };
 
-/* interface Neg (/var/home/zach/source/projects/tallow/trees/v0.15/std/tallow/ops.tlw:47) */
+/* interface Neg (tallow/ops.tlw:47) */
 struct _TlwOpsNegVtable
 {
 	gpointer (*neg)(gpointer self);
 };
 
-/* interface Eq (/var/home/zach/source/projects/tallow/trees/v0.15/std/tallow/ops.tlw:51) */
+/* interface Eq (tallow/ops.tlw:51) */
 struct _TlwOpsEqVtable
 {
 	gboolean (*eq)(gpointer self, gpointer);
 };
 
-/* interface Ord (/var/home/zach/source/projects/tallow/trees/v0.15/std/tallow/ops.tlw:55) */
+/* interface Ord (tallow/ops.tlw:55) */
 struct _TlwOpsOrdVtable
 {
 	gint64 (*cmp)(gpointer self, gpointer);

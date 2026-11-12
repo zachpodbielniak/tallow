@@ -78,6 +78,25 @@ fn member(em: Em, s: str) -> own str {
 	return s.dup();
 }
 
+/*
+ * a source path for comments in the C: relative to the module search
+ * directory it was found in (`tallow/ops.tlw`), so the C does not depend on
+ * where the standard library or the checkout lives; #line keeps full paths
+ */
+fn src_shown(c: Compiler, src: i64) -> own str {
+	let path = c.d.sources[src].path;
+	for dir in c.search {
+		var d = dir.dup();
+		if !d.ends_with("/") {
+			d = "${d}/";
+		}
+		if d.len() > 1 && path.starts_with(d) {
+			return path[d.len()..];
+		}
+	}
+	return path.dup();
+}
+
 fn c_string(s: str) -> own str {
 	return "\"${s.c_escape()}\"";
 }
@@ -1581,7 +1600,7 @@ fn emit_inline(em: Em, e: Expr, binds: [Expr], raw: str, raw_loc: Loc) -> own st
 	let name = "tlw_inline_c${em.inline_count}";
 	em.inline_count += 1;
 	let rt = ctype(em, e.ty, e.mode == MOwned);
-	let path = c.d.sources[e.loc.src].path;
+	let path = src_shown(c, e.loc.src);
 	var f = buf_new();
 	f.push("/* inline c block from ${path}:${e.loc.line} */\nstatic inline ${rt}\n${name}(\n");
 	var call = buf_new();
@@ -4122,7 +4141,7 @@ fn fn_doc(em: Em, f: Item) -> own str {
 	if item_fallible(f) {
 		s.push(" * @error: return location for a #GError\n");
 	}
-	s.push(" *\n * Defined at ${c.d.sources[f.loc.src].path}:${f.loc.line}.\n");
+	s.push(" *\n * Defined at ${src_shown(c, f.loc.src)}:${f.loc.line}.\n");
 	let rk = c.types[f.ret_ty].kind;
 	if rk != KUnit || item_fallible(f) {
 		let tn = tname(c, f.ret_ty);
@@ -4250,7 +4269,7 @@ fn emit_fn(em: Em, id: i64, out: Buf) {
 		em.decls().push("${et} *tlw_env = (${et} *)tlw_env_p;\nGError *tlw_aerr = NULL;\nGError **error = &tlw_aerr;\n");
 		pro.push("(void)tlw_env;\n(void)error;\n");
 	} else if f.is_lambda {
-		let path = c.d.sources[f.loc.src].path;
+		let path = src_shown(c, f.loc.src);
 		out.push("/* lambda at ${path}:${f.loc.line} */\n");
 		out.push(fn_signature(em, f, false));
 	} else if wrapped {
@@ -4434,7 +4453,7 @@ fn emit_types(em: Em, enums: Buf, types: Buf) {
 			continue;
 		}
 		for it in md.items {
-			let path = c.d.sources[it.loc.src].path;
+			let path = src_shown(c, it.loc.src);
 			match it.k {
 				ISum { variants, is_enum } => {
 					if it.is_generic {
