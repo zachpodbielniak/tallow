@@ -121,7 +121,7 @@ main(
 }
 #+end_src
 
-Build with =gcc -std=gnu89 host.c $(pkg-config --cflags --libs tallow-suet-1.0)=. Against a source tree that is not installed, point =PKG_CONFIG_PATH= at its =build/release= (0.25.1: =tallow-suet-1.0-uninstalled.pc=, [[file:../development/building.org::#uninstalled][building against the tree]]).
+Build with =gcc -std=gnu89 host.c $(pkg-config --cflags --libs tallow-suet-1.0)=. Against a source tree that is not installed, point =PKG_CONFIG_PATH= at its =build/release= (0.25.1: =tallow-suet-1.0-uninstalled.pc=, [[file:../development/building.org::#uninstalled][building against the tree]]). A host links the *shared* libtallow-rt that libtallow-suet itself uses (its =.pc= =Requires= =tallow-rt-1.0= since 0.25.1); never also the static =libtallow-rt-1.0.a= ([[file:runtime.org::#one-runtime][one runtime per process]]).
 
 * Example (REPL in a host)
 :PROPERTIES:

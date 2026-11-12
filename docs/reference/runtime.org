@@ -3,14 +3,26 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs reference
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-12T12:00:00-0500
-#+version: 0.21.0
+#+updated: 2026-11-12T22:00:00-0500
+#+version: 0.25.1
 
 * Linking
 :PROPERTIES:
 :CUSTOM_ID: linking
 :END:
 Generated C includes =<tallow-rt.h>= and links =libtallow-rt-1.0= (=pkg-config tallow-rt-1.0=). The runtime is thin glue over GLib; =make GIR=1 gir= builds =TallowRt-1.0.gir= from its annotations.
+
+** One runtime per process
+:PROPERTIES:
+:CUSTOM_ID: one-runtime
+:END:
+The runtime comes as =libtallow-rt-1.0.a= and =libtallow-rt-1.0.so=. A process must hold *one* copy of it: two copies share no state (the capability sandbox, the output hooks) and register the same GTypes (=TlwClosure=) twice. =libtallow-1.0= and =libtallow-suet-1.0= link the shared runtime, so a program that uses either links the shared one too:
+
+- Their =.pc= files =Require= =tallow-rt-1.0= publicly (0.25.1; it was =Requires.private=), so =pkg-config --libs tallow-suet-1.0= gives =-ltallow-rt-1.0=, which the linker resolves to the =.so= when both are in the directory. A C host built with =pkg-config= is therefore right as it is.
+- =tallow build= / =tallow run= link the static runtime of a source tree for speed, except for a program that imports the GIR of =Tallow-1.0= or =TallowSuet-1.0= (their GIRs name the =tallow-1.0= / =tallow-suet-1.0= packages since 0.25.1): it is linked against the tree's shared runtime with an rpath, and the tree's packages come from its =-uninstalled.pc= files ([[file:../development/building.org::#uninstalled][building against the tree]]). An installed =tallow= always links the shared runtime (=-ltallow-rt-1.0=).
+- Linking =libtallow-rt-1.0.a= by hand into a program that also links libtallow-suet or libtallow is the mistake: each copy of the runtime announces itself when it starts (a constructor in =tlw-gdb.c=, the object every program links), and the second one warns =libtallow-rt is loaded twice in this process ...= on stderr. =tests/support/check-build.sh= checks both that warning and its absence for hosts built through =pkg-config=.
+
+Resolving the runtime's symbols from the program instead (a libtallow-suet without its own runtime) was considered and not done: it would need every host to export the whole static runtime (=-rdynamic= and =--whole-archive=, as =tallow-suet= itself does), it breaks loading the library from GObject Introspection (Python, GJS), and the shared runtime already gives one copy.
 
 * API
 :PROPERTIES:

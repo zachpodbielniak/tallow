@@ -34,7 +34,7 @@ From Tallow (GIR): `import Tallow from gir "Tallow-1.0";` with `TALLOW_GIR_PATH`
 
 ## libtallow-suet-1.0 (0.22): the VM in process, sandboxed
 
-`#include <tallow-suet.h>`, `pkg-config tallow-suet-1.0`, GIR `TallowSuet-1.0`. No C compiler; nothing the program does aborts the host. Full API: `docs/reference/libtallow-suet.org`. Uninstalled tree (0.25.1): `PKG_CONFIG_PATH=TREE/build/release` picks `NAME-uninstalled.pc` (src/ headers, build libs, rpath); libtallow/libtallow-suet find libtallow-rt via `$ORIGIN`.
+`#include <tallow-suet.h>`, `pkg-config tallow-suet-1.0`, GIR `TallowSuet-1.0`. No C compiler; nothing the program does aborts the host. Full API: `docs/reference/libtallow-suet.org`. Uninstalled tree (0.25.1): `PKG_CONFIG_PATH=TREE/build/release` picks `NAME-uninstalled.pc` (src/ headers, build libs, rpath); libtallow/libtallow-suet find libtallow-rt via `$ORIGIN`. One runtime per process: `tallow-suet-1.0.pc`/`tallow-1.0.pc` `Requires: tallow-rt-1.0` (shared); never link `libtallow-rt-1.0.a` too (a second copy warns `libtallow-rt is loaded twice`); `tallow build` of a program importing `TallowSuet-1.0`/`Tallow-1.0` GIR (they carry `<package>` since 0.25.1) links the shared runtime.
 
 | Call | Does |
 |------|------|
