@@ -10,6 +10,17 @@ fib(
 	gint64 n
 );
 gint64
+max2(
+	gint64 a,
+	gint64 b
+);
+gint64
+clamp(
+	gint64 n,
+	gint64 lo,
+	gint64 hi
+);
+gint64
 collatz(
 	gint64 n,
 	gint64 steps
@@ -17,63 +28,6 @@ collatz(
 void
 tlw_user_main(
 	void
-);
-gint64
-tlw_math_lcm_(
-	gint64 a,
-	gint64 b
-);
-gint64
-tlw_math_abs_(
-	gint64 n
-);
-gint64
-tlw_math_min_(
-	gint64 a,
-	gint64 b
-);
-gint64
-tlw_math_max_(
-	gint64 a,
-	gint64 b
-);
-gint64
-tlw_math_clamp_(
-	gint64 n,
-	gint64 lo,
-	gint64 hi
-);
-gdouble
-tlw_math_fmin_(
-	gdouble a,
-	gdouble b
-);
-gdouble
-tlw_math_fmax_(
-	gdouble a,
-	gdouble b
-);
-gint64
-tlw_math_signum_(
-	gint64 n
-);
-gboolean
-tlw_math_is_prime_(
-	gint64 n
-);
-gint64
-tlw_math_factorial_acc_(
-	gint64 n,
-	gint64 acc
-);
-gint64
-tlw_math_factorial_(
-	gint64 n
-);
-TlwOptI64
-tlw_math_choose_(
-	gint64 n,
-	gint64 k
 );
 
 /* ---- constants ---- */
@@ -85,13 +39,6 @@ const gint64 BIG = G_GINT64_CONSTANT(4611686018427387904);
 const guint8 TABLE_SIZE = 128;
 const gboolean HAS = TRUE;
 const gint64 NEG = (-G_GINT64_CONSTANT(9223372036854775807) - 1);
-const gdouble tlw_math_PI_ = 3.1415926535897931;
-const gdouble tlw_math_TAU_ = 6.2831853071795862;
-const gdouble tlw_math_E_ = 2.7182818284590451;
-const gdouble tlw_math_SQRT2_ = 1.4142135623730951;
-const gdouble tlw_math_LN2_ = 0.69314718055994529;
-const gint64 tlw_math_I64_MAX_ = G_GINT64_CONSTANT(9223372036854775807);
-const gint64 tlw_math_I64_MIN_ = G_MININT64;
 
 /* ---- functions ---- */
 
@@ -99,7 +46,7 @@ const gint64 tlw_math_I64_MIN_ = G_MININT64;
  * fib:
  * @n: a `i64`
  *
- * Defined at consteval.tlw:4.
+ * Defined at consteval.tlw:2.
  *
  * Returns: a `i64`
  */
@@ -126,11 +73,62 @@ fib(
 }
 
 /*
+ * max2:
+ * @a: a `i64`
+ * @b: a `i64`
+ *
+ * Defined at consteval.tlw:13.
+ *
+ * Returns: a `i64`
+ */
+gint64
+max2(
+	gint64 a,
+	gint64 b
+){
+	if (((b > a))) {
+		return b;
+	}
+	else {
+		return a;
+	}
+	tlw_unreachable();
+}
+
+/*
+ * clamp:
+ * @n: a `i64`
+ * @lo: a `i64`
+ * @hi: a `i64`
+ *
+ * Defined at consteval.tlw:18.
+ *
+ * Returns: a `i64`
+ */
+gint64
+clamp(
+	gint64 n,
+	gint64 lo,
+	gint64 hi
+){
+	if (((n < lo))) {
+		return lo;
+	}
+	else if (((n > hi))) {
+		return hi;
+	}
+	else {
+		return n;
+	}
+	tlw_unreachable();
+}
+
+/*
  * collatz:
  * @n: a `i64`
  * @steps: a `i64`
  *
- * Defined at consteval.tlw:15.
+ * Defined at consteval.tlw:24.
  *
  * Returns: a `i64`
  */
@@ -171,7 +169,7 @@ collatz(
 /*
  * tlw_user_main:
  *
- * Defined at consteval.tlw:29.
+ * Defined at consteval.tlw:38.
  */
 void
 tlw_user_main(
@@ -181,318 +179,6 @@ tlw_user_main(
 		g_autofree gchar *tlw_t0 = NULL;
 		tlw_print((tlw_t0 = g_strdup_printf("%" G_GINT64_FORMAT " %" G_GINT64_FORMAT " %" G_GINT64_FORMAT " %u %s %" G_GINT64_FORMAT " %" G_GINT64_FORMAT, (gint64)(FIB_50), (gint64)(C27), (gint64)(BIG), (guint)(TABLE_SIZE), tlw_bool_str(HAS), (gint64)(SQ), (gint64)(NEG))));
 	}
-}
-
-/*
- * tlw_math_lcm_:
- * @a: a `i64`
- * @b: a `i64`
- *
- * Defined at /var/home/zach/source/projects/tallow/trees/v0.15/std/tallow/math.tlw:81.
- *
- * Returns: a `i64`
- */
-gint64
-tlw_math_lcm_(
-	gint64 a,
-	gint64 b
-){
-	if ((((a == 0) || (b == 0)))) {
-		return 0;
-	}
-	else {
-		return tlw_math_abs_(((a / tlw_gcd_i64(a, b)) * b));
-	}
-	tlw_unreachable();
-}
-
-/*
- * tlw_math_abs_:
- * @n: a `i64`
- *
- * Defined at /var/home/zach/source/projects/tallow/trees/v0.15/std/tallow/math.tlw:86.
- *
- * Returns: a `i64`
- */
-gint64
-tlw_math_abs_(
-	gint64 n
-){
-	if (((n < 0))) {
-		return (-n);
-	}
-	else {
-		return n;
-	}
-	tlw_unreachable();
-}
-
-/*
- * tlw_math_min_:
- * @a: a `i64`
- * @b: a `i64`
- *
- * Defined at /var/home/zach/source/projects/tallow/trees/v0.15/std/tallow/math.tlw:91.
- *
- * Returns: a `i64`
- */
-gint64
-tlw_math_min_(
-	gint64 a,
-	gint64 b
-){
-	if (((b < a))) {
-		return b;
-	}
-	else {
-		return a;
-	}
-	tlw_unreachable();
-}
-
-/*
- * tlw_math_max_:
- * @a: a `i64`
- * @b: a `i64`
- *
- * Defined at /var/home/zach/source/projects/tallow/trees/v0.15/std/tallow/math.tlw:96.
- *
- * Returns: a `i64`
- */
-gint64
-tlw_math_max_(
-	gint64 a,
-	gint64 b
-){
-	if (((b > a))) {
-		return b;
-	}
-	else {
-		return a;
-	}
-	tlw_unreachable();
-}
-
-/*
- * tlw_math_clamp_:
- * @n: a `i64`
- * @lo: a `i64`
- * @hi: a `i64`
- *
- * Defined at /var/home/zach/source/projects/tallow/trees/v0.15/std/tallow/math.tlw:101.
- *
- * Returns: a `i64`
- */
-gint64
-tlw_math_clamp_(
-	gint64 n,
-	gint64 lo,
-	gint64 hi
-){
-	if (((n < lo))) {
-		return lo;
-	}
-	else if (((n > hi))) {
-		return hi;
-	}
-	else {
-		return n;
-	}
-	tlw_unreachable();
-}
-
-/*
- * tlw_math_fmin_:
- * @a: a `f64`
- * @b: a `f64`
- *
- * Defined at /var/home/zach/source/projects/tallow/trees/v0.15/std/tallow/math.tlw:107.
- *
- * Returns: a `f64`
- */
-gdouble
-tlw_math_fmin_(
-	gdouble a,
-	gdouble b
-){
-	if (((b < a))) {
-		return b;
-	}
-	else {
-		return a;
-	}
-	tlw_unreachable();
-}
-
-/*
- * tlw_math_fmax_:
- * @a: a `f64`
- * @b: a `f64`
- *
- * Defined at /var/home/zach/source/projects/tallow/trees/v0.15/std/tallow/math.tlw:112.
- *
- * Returns: a `f64`
- */
-gdouble
-tlw_math_fmax_(
-	gdouble a,
-	gdouble b
-){
-	if (((b > a))) {
-		return b;
-	}
-	else {
-		return a;
-	}
-	tlw_unreachable();
-}
-
-/*
- * tlw_math_signum_:
- * @n: a `i64`
- *
- * Defined at /var/home/zach/source/projects/tallow/trees/v0.15/std/tallow/math.tlw:118.
- *
- * Returns: a `i64`
- */
-gint64
-tlw_math_signum_(
-	gint64 n
-){
-	if (((n < 0))) {
-		return (-1);
-	}
-	else if (((n > 0))) {
-		return 1;
-	}
-	else {
-		return 0;
-	}
-	tlw_unreachable();
-}
-
-/*
- * tlw_math_is_prime_:
- * @n: a `i64`
- *
- * Defined at /var/home/zach/source/projects/tallow/trees/v0.15/std/tallow/math.tlw:125.
- *
- * Returns: a `bool`
- */
-gboolean
-tlw_math_is_prime_(
-	gint64 n
-){
-	gint64 i = 0;
-	if ((n < 2)) {
-		return FALSE;
-	}
-	if ((n < 4)) {
-		return TRUE;
-	}
-	if ((((n % 2) == 0) || ((n % 3) == 0))) {
-		return FALSE;
-	}
-	i = 5;
-	while ((i <= (n / i))) {
-		if ((((n % i) == 0) || ((n % (i + 2)) == 0))) {
-			return FALSE;
-		}
-		i += 6;
-	}
-	return TRUE;
-}
-
-/*
- * tlw_math_factorial_acc_:
- * @n: a `i64`
- * @acc: a `i64`
- *
- * Defined at /var/home/zach/source/projects/tallow/trees/v0.15/std/tallow/math.tlw:147.
- *
- * Returns: a `i64`
- */
-gint64
-tlw_math_factorial_acc_(
-	gint64 n,
-	gint64 acc
-){
-	tlw_tail:
-	{
-		{
-			if ((n <= 1)) {
-				return acc;
-			}
-			{
-				gint64 tlw_tc0 = (n - 1);
-				gint64 tlw_tc1 = tlw_wrapping_mul_i64(acc, n);
-				n = tlw_tc0;
-				acc = tlw_tc1;
-			}
-			goto tlw_tail;
-		}
-	}
-}
-
-/*
- * tlw_math_factorial_:
- * @n: a `i64`
- *
- * Defined at /var/home/zach/source/projects/tallow/trees/v0.15/std/tallow/math.tlw:154.
- *
- * Returns: a `i64`
- */
-gint64
-tlw_math_factorial_(
-	gint64 n
-){
-	return tlw_math_factorial_acc_(n, 1);
-}
-
-/*
- * tlw_math_choose_:
- * @n: a `i64`
- * @k: a `i64`
- *
- * Defined at /var/home/zach/source/projects/tallow/trees/v0.15/std/tallow/math.tlw:158.
- *
- * Returns: a `?i64`
- */
-TlwOptI64
-tlw_math_choose_(
-	gint64 n,
-	gint64 k
-){
-	gint64 kk = 0;
-	gint64 r = 0;
-	gint64 i = 0;
-	if (((k < 0) || (k > n))) {
-		return tlw_opt_i64_some(0);
-	}
-	kk = k;
-	if (((n - k) < k)) {
-		kk = (n - k);
-	}
-	r = 1;
-	i = 1;
-	while ((i <= kk)) {
-		gint64 g = 0;
-		TlwOptI64 num = tlw_opt_i64_none();
-		g = tlw_gcd_i64(r, i);
-		num = tlw_checked_mul_i64((r / g), (((n - kk) + i) / (i / g)));
-		{
-			gint64 v = 0;
-			if ((num).has) {
-				v = (num).val;
-				r = v;
-			}
-			else {
-				return tlw_opt_i64_none();
-			}
-		}
-		i += 1;
-	}
-	return tlw_opt_i64_some(r);
 }
 
 int
