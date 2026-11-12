@@ -1,0 +1,13 @@
+/* regression: `> /dev/null` made every command's status a failure (put_file
+ * replaced the path through a temporary file, which /dev cannot hold) */
+fn main() -> int ! GError {
+	if $(echo hidden > /dev/null) {
+		print("status ok");
+	}
+	if $(echo hidden > /dev/null 2>&1) {
+		print("merged ok");
+	}
+	$(echo again >> /dev/null)?;
+	print("checked ok");
+	return 0;
+}
