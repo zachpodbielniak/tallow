@@ -1,0 +1,84 @@
+/* @needs tallow: a pure function cannot change a borrowed parameter or capture through a binding that points into it, nor a GObject it did not create */
+struct P { c: i64 }
+struct U { pos: own {str: P}, xs: own [P], p: own P, op: own ?P }
+
+@gtype(final)
+struct Dog { n: i64 }
+
+pure fn by_match(u: U) {
+	match u.pos["a"] {
+		some p => { p.c = 99; }
+		none => {}
+	}
+}
+
+pure fn by_loop(u: U) {
+	for p in u.xs {
+		p.c = 98;
+	}
+}
+
+pure fn by_let(u: U) {
+	let q = u.xs[0];
+	q.c = 97;
+	let ys = u.xs;
+	ys.push(P { c = 1 });
+}
+
+pure fn by_tuple(u: U) {
+	match (u.p, u.xs) {
+		(a, _) => { a.c = 96; }
+	}
+}
+
+pure fn by_value(u: U) {
+	let q = match u.op { some x => x, none => u.p };
+	q.c = 95;
+}
+
+pure fn by_owned_gobject(d: own Dog) {
+	d.n = 94;
+}
+
+pure fn by_gobject_alias(d: Dog) {
+	let e = d;
+	e.n = 93;
+}
+
+pure fn run(f: pure fn() -> i64) -> i64 {
+	return f();
+}
+
+fn by_capture(u: own U) -> i64 {
+	return run(\[move u]() {
+		for p in u.xs {
+			p.c = 92;
+		}
+		return 0;
+	});
+}
+
+/* a contract changes nothing, not even an `own` parameter */
+fn contract(u: own U) -> i64
+	requires match u.op { some p => { p.c = 91; true }, none => true }
+{
+	return u.p.c;
+}
+
+/* fine: an `own` parameter, a GObject made here, rebinding a local */
+pure fn fine(u: own U) -> own U {
+	for p in u.xs {
+		p.c = 1;
+	}
+	let d = Dog { n = 1 };
+	d.n = 2;
+	var q = u.p;
+	q = u.xs[0];
+	q.c = d.n;
+	return u;
+}
+
+fn main() {
+	let u = fine(U { pos = {}, xs = [P { c = 0 }], p = P { c = 0 }, op = none });
+	print("${by_capture(u)}");
+}

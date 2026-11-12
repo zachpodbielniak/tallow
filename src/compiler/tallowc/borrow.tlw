@@ -823,6 +823,22 @@ pure fn own_arg_entries(b: BB, i: i64, source: bool) -> own [str] {
 	return out;
 }
 
+/* does an extern change its parameter `i`: not pure, or listed in its @changes (0.25.0) */
+pure fn ext_changes(it: Item, params: [Param], i: i64) -> bool {
+	if !it.is_pure {
+		return true;
+	}
+	if i < 0 || i >= params.len() {
+		return false;
+	}
+	for n in it.changes {
+		if n == params[i].name {
+			return true;
+		}
+	}
+	return false;
+}
+
 /* flags for argument `i` of an extern (or other unknown) callee */
 pure fn unknown_flags(c: Compiler, impure: bool, ty: i64, source: bool) -> own str {
 	var f = "".dup();
@@ -855,6 +871,9 @@ pure fn b_call(b0: own BB, c: Compiler, e: Expr, callee: Expr, args: [Expr]) -> 
 			}
 		}
 		none => {}
+	}
+	if (bi == BTake || bi == BReplace) && args.len() == 2 {
+		return b_take(b, c, e, args[0], args[1]);
 	}
 	if bi == BPanic || bi == BExit || bi == BFail || bi == BAssert || bi == BBlock {
 		b = b_exprs(b, c, args);
@@ -936,7 +955,7 @@ pure fn b_call(b0: own BB, c: Compiler, e: Expr, callee: Expr, args: [Expr]) -> 
 			} else if !gir {
 				var f = "".dup();
 				if ext {
-					f = unknown_flags(c, !it.is_pure, r.ty, has_i64(srcs, 0));
+					f = unknown_flags(c, ext_changes(it, params, 0), r.ty, has_i64(srcs, 0));
 				}
 				entries = arg_entries(b, 0, f);
 			}
@@ -961,7 +980,7 @@ pure fn b_call(b0: own BB, c: Compiler, e: Expr, callee: Expr, args: [Expr]) -> 
 		}
 		var f = "".dup();
 		if ext {
-			f = unknown_flags(c, !it.is_pure, a.ty, has_i64(srcs, i + k));
+			f = unknown_flags(c, ext_changes(it, params, i + k), a.ty, has_i64(srcs, i + k));
 		}
 		entries = strs_union(entries, arg_entries(b, i + k, f));
 	}
@@ -1454,6 +1473,21 @@ pure fn b_for(b0: own BB, c: Compiler, s: Stmt, iter: Expr, hi: ?Expr, range: bo
 }
 
 pure fn b_assign(b0: own BB, c: Compiler, s: Stmt, target: Expr, value: Expr, compound: bool) -> own BB {
+	return b_assign_at(b0, c, s.loc, target, value, compound, "assign to");
+}
+
+/*
+ * take(p) / replace(p, v) (tallow 0.25.0) is an assignment of v to p
+ * whose result is p's old value, now owned by the caller: fresh, with no
+ * loan on the place (a borrow taken from p before is invalidated like
+ * any assignment's).
+ */
+pure fn b_take(b0: own BB, c: Compiler, e: Expr, place: Expr, value: Expr) -> own BB {
+	var b = b_assign_at(b0, c, e.loc, place, value, false, "take from");
+	return b_none(b);
+}
+
+pure fn b_assign_at(b0: own BB, c: Compiler, at: Loc, target: Expr, value: Expr, compound: bool, how: str) -> own BB {
 	var b = b0;
 	if compound {
 		b = b_expr(b, c, target);
@@ -1471,11 +1505,11 @@ pure fn b_assign(b0: own BB, c: Compiler, s: Stmt, target: Expr, value: Expr, co
 			}
 			let ty = c.syms[sid].ty;
 			if !carries(c, ty) {
-				return b_def(b_none(b), sid, [], s.loc);
+				return b_def(b_none(b), sid, [], at);
 			}
 			if c.syms[sid].ownp {
 				/* the old value is freed */
-				b = b_inval(b, IK_FREE, ["${sid}"], target.loc, "assign to");
+				b = b_inval(b, IK_FREE, ["${sid}"], target.loc, how);
 				var v: [str] = [];
 				if !vp {
 					v = strs_copy(vv);
@@ -1502,13 +1536,13 @@ pure fn b_assign(b0: own BB, c: Compiler, s: Stmt, target: Expr, value: Expr, co
 			}
 			if seg.starts_with("&") {
 				/* a borrowing field takes a new borrow; nothing is freed */
-				b = b_store(b, ov, strs_copy(vv), s.loc);
+				b = b_store(b, ov, strs_copy(vv), at);
 				return b_none(b);
 			}
 			if carries(c, target.ty) {
-				b = b_inval(b, IK_FREE, strs_seg(ov, seg), target.loc, "assign to");
+				b = b_inval(b, IK_FREE, strs_seg(ov, seg), target.loc, how);
 				if !vp && vv.len() > 0 {
-					b = b_store(b, ov, strs_copy(vv), s.loc);
+					b = b_store(b, ov, strs_copy(vv), at);
 				}
 			}
 			return b_none(b);
@@ -1525,16 +1559,16 @@ pure fn b_assign(b0: own BB, c: Compiler, s: Stmt, target: Expr, value: Expr, co
 			let k = c.types[ct].kind;
 			let seg = elem_seg(c, ct);
 			if carries(c, target.ty) && !seg.starts_with("&") {
-				b = b_inval(b, IK_FREE, strs_seg(ov, seg), target.loc, "assign to");
+				b = b_inval(b, IK_FREE, strs_seg(ov, seg), target.loc, how);
 			}
 			if k == KMap {
 				/* a new key grows the map */
 				b = b_inval(b, IK_GROW, ov, target.loc, "insert into");
 			}
 			if seg.starts_with("&") {
-				b = b_store(b, ov, strs_copy(vv), s.loc);
+				b = b_store(b, ov, strs_copy(vv), at);
 			} else if !vp && vv.len() > 0 {
-				b = b_store(b, ov, strs_copy(vv), s.loc);
+				b = b_store(b, ov, strs_copy(vv), at);
 			}
 			return b_none(b);
 		}
@@ -3084,7 +3118,7 @@ pure fn conflict_err(c: Compiler, f: BFlow, ln: BLoan, ev: BEv, m: i64) -> own B
 	let node = f.bb.nodes[m];
 	let code = conflict_code(ev.kind, ln.iter);
 	var what = place_text(c, f, strip_deep(ev.place));
-	if ev.via.len() == 0 && node.what != "assign to" && what.ends_with("[..]") {
+	if ev.via.len() == 0 && node.what != "assign to" && node.what != "take from" && what.ends_with("[..]") {
 		/* `xs.clear()` changes the elements of xs: name the collection */
 		what = what[0..what.len() - 4];
 	}

@@ -95,6 +95,20 @@ It stays sound by keeping the polymorphic case narrow: only the parameter itself
 
 Changing an =own= parameter is allowed because it is unobservable: the caller gave the value up, so the only way to see the change is the result. That keeps =pure fn step(vm: own Vm) -> own Vm= a function of its arguments while it updates the state in place, with no copy.
 
+** Purity follows what points into a parameter; =@changes= (0.25.0)
+:PROPERTIES:
+:CUSTOM_ID: pure-alias
+:END:
+The 0.17 purity check looked at the root symbol of the changed place, so =for p in u.xs { p.c = 1; }= or a =match= binding of =u.pos["a"]= changed a borrowed parameter through a name rooted at a local. Every borrowing local now records the root it points into (a parameter, a capture, an owning local), carried through =let=, =match=, =for=, =??=, block values and borrowed call results; a change through it is a change of that root. Following the borrow checker's places instead was rejected: it runs only on programs that check, and purity is a type-level property that has to hold before it. GObjects are shared, so the =own= rule cannot apply to them: a pure function changes only a GObject it built with a =let= of a struct literal.
+
+=@changes(b)= extends the =own= rule to a borrowed parameter without moving it: the callee may change =b=, and a pure caller passes only what it may change itself. The function stays a function of what its caller owns (the change is to a value the pure caller could change in place anyway). This is what makes =Buf= usable in pure code: a parameter qualifier (=b: var Buf=) was rejected because the type of the parameter does not change, only what the function does to it, and attributes already carry that kind of fact (=@tailrec=).
+
+** Taking a value out of a place: =take= and =replace= (0.25.0)
+:PROPERTIES:
+:CUSTOM_ID: take-replace
+:END:
+Threading owned state through a field (=app.ui = update(app.ui, ev)= with =update(u: own Ui, ..)=) needs the field's value moved out while the owner stays valid; =move app.ui= cannot be allowed, because the owner would hold a freed pointer until the assignment and every reader in between (a signal handler, a panic's cleanup) would see it. Two builtins keep the slot valid at every point: =replace(p, v)= stores =v= and returns the old value, owned; =take(p)= is =replace= with the type's empty value (=none=, =""=, =[]=, ={}=) and is refused for types without one rather than inventing a default (a struct's "default" would be a guess). Both are writes of the place (purity, the borrow checker), lower to one runtime call (=tlw_replace_ptr=) and work on GObject fields, where the state lives in GUI programs. Tuples are values with owned parts, so =move t= of an owning tuple local is a move like any other, and =let (a, b) = move t;= takes the parts over; =match= on a tuple still binds by borrow.
+
 ** No exclusivity for GObjects
 Rust-style exclusive mutable borrows do not fit GObject: signals, callbacks and reference counting all mean several holders that may each change the object. Enforcing exclusivity there would put =unsafe= around every GTK call, which is noise rather than safety. Tallow-owned memory (strings, arrays, maps, structs, sums) gets the full check; effects on shared objects are made visible by the lack of =pure= instead.
 

@@ -19,11 +19,20 @@ tlw_str_len(
 	return (gint64)strlen(s);
 }
 
+/*
+ * tlw_str_at:
+ * The string has no stored length, so the bounds check scans only the
+ * first i + 1 bytes (strnlen stops at the terminator): O(i), not O(n).
+ * The full length is measured only on the way to the out-of-range panic,
+ * whose message names it.
+ */
 guint8
 tlw_str_at(
 	const gchar    *s,
 	gint64          i
 ){
+	if (i >= 0 && strnlen(s, (gsize)i + 1) > (gsize)i)
+		return (guint8)s[i];
 	return (guint8)s[tlw_index(i, (guint)strlen(s))];
 }
 

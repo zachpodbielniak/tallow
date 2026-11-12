@@ -1,0 +1,30 @@
+/* take/replace on a field of a GObject: state held inside a @gtype class threads through a pure update */
+struct Ui {
+	lines: own [str],
+	count: i64,
+}
+
+@gtype(final)
+struct App {
+	ui: own Ui,
+	label: own str,
+}
+
+pure fn update(u: own Ui, ev: str) -> own Ui {
+	u.lines.push(ev.dup());
+	u.count += 1;
+	return u;
+}
+
+fn on_event(app: App, ev: str) {
+	let s = replace(app.ui, Ui { lines = [], count = 0 });
+	app.ui = update(s, ev);
+}
+
+fn main() {
+	let app = App { ui = Ui { lines = [], count = 0 }, label = "app" };
+	on_event(app, "click");
+	on_event(app, "key");
+	let old = take(app.label);
+	print("${app.ui.count} ${app.ui.lines.join(",")} ${old} [${app.label}]");
+}

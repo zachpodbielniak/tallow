@@ -451,6 +451,7 @@ fn declare_signatures(c: Compiler, m: i64) {
 				bind_self(c, it);
 				declare_params(c, params);
 				declare_ret(c, it, ret);
+				check_changes_attr(c, it, params);
 				c.tvars = {};
 				if it.is_prop {
 					for prm in params {
@@ -466,10 +467,53 @@ fn declare_signatures(c: Compiler, m: i64) {
 			IExternFn { params, ret, .. } => {
 				declare_params(c, params);
 				declare_ret(c, it, ret);
+				check_changes_attr(c, it, params);
 			}
 			_ => {}
 		}
 	}
+}
+
+/*
+ * `@changes(b)` (tallow 0.25.0) names borrowed pointer parameters of a
+ * `pure` function that it changes in place, like the 0.17 rule for `own`
+ * parameters: its pure callers pass only what they may change (E0608).
+ */
+fn check_changes_attr(c: Compiler, it: Item, params: [Param]) {
+	if it.changes.len() == 0 {
+		return;
+	}
+	if !it.is_pure {
+		c.d.error(it.changes_loc, "E0621", "@changes is for a `pure` function (any other function may change its borrowed parameters already); mark `${it.name}` pure or drop @changes");
+		return;
+	}
+	for n in it.changes {
+		var found = false;
+		for prm in params {
+			if prm.name == n {
+				found = true;
+				if prm.ownp || !is_pointer(c, prm.ty) || is_gobject_ty(c, prm.ty) {
+					c.d.error(it.changes_loc, "E0621", "@changes(${n}): `${n}` must be a borrowed parameter of a Tallow-owned pointer type (not `own`, not a scalar, not a GObject), found `${tname(c, prm.ty)}`");
+				}
+			}
+		}
+		if !found {
+			c.d.error(it.changes_loc, "E0621", "@changes(${n}): `${it.name}` has no parameter `${n}`");
+		}
+	}
+}
+
+/* is parameter `name` of the function `id` listed in its @changes? */
+pure fn fn_changes(c: Compiler, id: i64, name: str) -> bool {
+	if id < 0 {
+		return false;
+	}
+	for n in item_of(c, id).changes {
+		if n == name {
+			return true;
+		}
+	}
+	return false;
 }
 
 /* the field types of a sum's variants */
@@ -675,8 +719,9 @@ pure fn item_derives(c: Compiler, a: i64, b: i64, depth: i64) -> bool {
 	return item_derives(c, it.parent_id, b, depth + 1);
 }
 
-/* resolve `Ns.Type` parent / interface names of GIR classes to item ids */
-pure fn resolve_gir_hierarchy(c: Compiler) {
+/* resolve `Ns.Type` parent / interface names of GIR classes to item ids
+ * (it fills in the items of c, so it is not pure) */
+fn resolve_gir_hierarchy(c: Compiler) {
 	for md in c.modules {
 		if !md.is_gir {
 			continue;
@@ -1298,6 +1343,29 @@ fn check_args(c: Compiler, call: Expr, args: [Expr], fn_id: i64, recv: ?Expr) {
 			check_expr(c, a, -1, true);
 		}
 	}
+	if it.changes.len() > 0 && in_pure(c) {
+		for i, prm in params {
+			if !fn_changes(c, fn_id, prm.name) {
+				continue;
+			}
+			if i < off {
+				match recv {
+					some r => check_changed_arg(c, it, prm, r),
+					none => {}
+				}
+			} else if i - off < args.len() {
+				check_changed_arg(c, it, prm, args[i - off]);
+			}
+		}
+	}
+}
+
+/* a pure caller hands a @changes parameter only what it may change itself */
+fn check_changed_arg(c: Compiler, it: Item, prm: Param, a: Expr) {
+	let guard = pure_write(c, a, false);
+	if guard.len() > 0 {
+		pure_error(c, a.loc, "let `${it.name}` change ${guard}: it changes its `${prm.name}` (@changes)${pure_write_hint(c, a)}");
+	}
 }
 
 /* ---- purity ---- */
@@ -1323,7 +1391,7 @@ pure fn place_root(e: Expr) -> i64 {
 	}
 }
 
-/* what a pure function may not change at `sid`: "" when it may */
+/* what a pure function may not change at `sid` itself: "" when it may */
 pure fn pure_guard(c: Compiler, sid: i64) -> own str {
 	if sid < 0 {
 		return "".dup();
@@ -1332,21 +1400,192 @@ pure fn pure_guard(c: Compiler, sid: i64) -> own str {
 	if y.is_capture {
 		return "its capture `${y.name}`";
 	}
-	if y.kind == YParam && !y.ownp {
+	if y.kind == YParam && !y.ownp && !(!c.in_contract && fn_changes(c, c.cur_fn, y.name)) {
 		return "its borrowed parameter `${y.name}`";
+	}
+	/* a contract sees the function's values; it changes none of them,
+	 * `own` parameters and an `ensures`' `result` included */
+	if c.in_contract && (y.kind == YParam || y.name == "result") {
+		return "`${y.name}`";
+	}
+	return "".dup();
+}
+
+/*
+ * the root whose memory the symbol `sid` may point into: itself for a
+ * parameter, a capture or an owning local, else the root its borrowing
+ * value came from (Sym.origin), or -1 for a borrowing local of nothing
+ * outside (a literal, a temporary)
+ */
+pure fn sym_origin(c: Compiler, sid: i64) -> i64 {
+	if sid < 0 {
+		return -1;
+	}
+	let y = c.syms[sid];
+	if y.kind == YParam || y.is_capture || y.origin < 0 {
+		return sid;
+	}
+	return y.origin;
+}
+
+/* of two roots, the one a pure function may not change (else the first set) */
+pure fn worse_origin(c: Compiler, a: i64, b: i64) -> i64 {
+	if a >= 0 && pure_guard(c, a).len() > 0 {
+		return a;
+	}
+	if b >= 0 && pure_guard(c, b).len() > 0 {
+		return b;
+	}
+	if a >= 0 {
+		return a;
+	}
+	return b;
+}
+
+/*
+ * alias_origin: the root (see sym_origin) a borrowed value may point into,
+ * or -1 when it is a fresh value, a copy or a literal. Every form that can
+ * hand back a borrow is followed: places (x.f[i], slices), `??`, casts,
+ * `some`, tuples, match and block values, and a borrowed call result (it
+ * may point into any argument or the receiver). Tallow 0.25.0: a pure
+ * function changing a match binding, a loop variable or a `let` of a
+ * borrowed place changes what it points into.
+ */
+pure fn alias_origin(c: Compiler, e: Expr) -> i64 {
+	if e.mode == MOwned || e.mode == MLiteral {
+		return -1;
+	}
+	match e.k {
+		EIdent { .. } => return sym_origin(c, e.sym),
+		EField { obj, .. } => return alias_origin(c, obj),
+		EIndex { obj, .. } => return alias_origin(c, obj),
+		ESlice { obj, .. } => return alias_origin(c, obj),
+		ECast { operand, .. } => return alias_origin(c, operand),
+		ESome { inner } => return alias_origin(c, inner),
+		ETry { call } => return alias_origin(c, call),
+		EAwait { operand } => return alias_origin(c, operand),
+		ECoalesce { lhs, rhs } => return worse_origin(c, alias_origin(c, lhs), alias_origin(c, rhs)),
+		ETuple { elems } => {
+			var r = -1;
+			for x in elems {
+				r = worse_origin(c, r, alias_origin(c, x));
+			}
+			return r;
+		}
+		EMatch { scrut, arms } => {
+			var r = alias_origin(c, scrut);
+			for a in arms {
+				r = worse_origin(c, r, alias_origin(c, a.body));
+			}
+			return r;
+		}
+		EBlock { value, .. } => {
+			match value {
+				some v => return alias_origin(c, v),
+				none => return -1,
+			}
+		}
+		ECall { callee, args } => {
+			var r = -1;
+			match callee.k {
+				EField { obj, .. } => {
+					if e.is_method {
+						r = alias_origin(c, obj);
+					}
+				}
+				_ => {}
+			}
+			for a in args {
+				r = worse_origin(c, r, alias_origin(c, a));
+			}
+			return r;
+		}
+		_ => return -1,
+	}
+}
+
+/* the type of `t` is a GObject class or interface (shared, refcounted) */
+pure fn is_gobject_ty(c: Compiler, t: i64) -> bool {
+	if t < 0 {
+		return false;
+	}
+	let x = c.types[t];
+	return (x.kind == KExtern || x.kind == KStruct) && x.item >= 0 && is_gobject_item(item_of(c, x.item));
+}
+
+/*
+ * a GObject on the way to the place `e` that a pure function did not make
+ * itself: GObjects are shared, so changing one (a field, a property, an
+ * element under it) is seen by everyone holding it, even through an `own`
+ * parameter. The name of the first such object's expression, or "".
+ */
+pure fn shared_gobject_on(c: Compiler, e: Expr) -> own str {
+	match e.k {
+		EField { obj, .. } => {
+			let inner = shared_gobject_on(c, obj);
+			if inner.len() > 0 {
+				return inner;
+			}
+			if !is_gobject_ty(c, obj.ty) {
+				return "".dup();
+			}
+			match obj.k {
+				EIdent { name } => {
+					if obj.sym >= 0 && c.syms[obj.sym].fresh {
+						return "".dup();
+					}
+					return "`${name}`";
+				}
+				_ => return "this object".dup(),
+			}
+		}
+		EIndex { obj, .. } => return shared_gobject_on(c, obj),
+		_ => return "".dup(),
+	}
+}
+
+/*
+ * pure_write: what a pure function may not change by writing the place
+ * `e` (an assignment target, or the receiver of a changing method): ""
+ * when it may. `rebind`: `e` is assigned as a whole, so a bare local name
+ * is a new binding, not a change of what it pointed into.
+ */
+pure fn pure_write(c: Compiler, e: Expr, rebind: bool) -> own str {
+	let root = place_root(e);
+	if root < 0 {
+		return "".dup();
+	}
+	let bare = e.k is EIdent;
+	let y = c.syms[root];
+	if bare && rebind && !y.is_capture {
+		/* a parameter itself is immutable (E0407); a local may be rebound */
+		return "".dup();
+	}
+	let o = sym_origin(c, root);
+	let g = pure_guard(c, o);
+	if g.len() > 0 {
+		if o != root {
+			return "${g} (through `${y.name}`, which points into it)";
+		}
+		return g;
+	}
+	let sh = shared_gobject_on(c, e);
+	if sh.len() > 0 {
+		return "the GObject ${sh}, which it did not create (GObjects are shared: the change is seen outside)";
+	}
+	return "".dup();
+}
+
+/* advice after a pure_write message */
+pure fn pure_write_hint(c: Compiler, e: Expr) -> own str {
+	let o = sym_origin(c, place_root(e));
+	if !c.in_contract && o >= 0 && c.syms[o].kind == YParam && !c.syms[o].ownp && !is_gobject_ty(c, c.syms[o].ty) {
+		return " (take it `own` to change it)".dup();
 	}
 	return "".dup();
 }
 
 /* a plain (not `pure`), non-optional function type */
-/* advice after a pure_guard message */
-pure fn pure_guard_hint(c: Compiler, sid: i64) -> str {
-	if sid >= 0 && c.syms[sid].kind == YParam {
-		return " (take it `own` to change it)";
-	}
-	return "";
-}
-
 pure fn is_plain_fn(c: Compiler, t: i64) -> bool {
 	return t >= 0 && c.types[t].kind == KFn && !c.types[t].is_pure && !c.types[t].nullable;
 }
@@ -1600,7 +1839,7 @@ fn check_builtin_method(c: Compiler, e: Expr, args: [Expr], recv: Expr, m: str) 
 }
 
 pure fn is_builtin_fn(n: str) -> bool {
-	return n == "panic" || n == "exit" || n == "assert" || n == "fail" || n == "block";
+	return n == "panic" || n == "exit" || n == "assert" || n == "fail" || n == "block" || n == "take" || n == "replace";
 }
 
 /*
@@ -1810,6 +2049,10 @@ pure fn in_async(c: Compiler) -> bool {
 }
 
 fn check_builtin_call(c: Compiler, e: Expr, args: [Expr], n: str) {
+	if n == "take" || n == "replace" {
+		check_take(c, e, args, n == "take");
+		return;
+	}
 	if n == "block" {
 		/* block(future): run the main loop until it settles; fallible */
 		e.builtin = BBlock;
@@ -1882,6 +2125,180 @@ fn check_builtin_call(c: Compiler, e: Expr, args: [Expr], n: str) {
 		}
 		set(c, e, TY_NEVER, MValue);
 	}
+}
+
+/*
+ * take_slot: why the place `p` cannot give its value up to `take` /
+ * `replace` (tallow 0.25.0), or "" when it can. It must be an owning slot
+ * that stays valid: an owning `var` local or `own` parameter, an owning
+ * field of a struct (a @gtype class's plain fields included), an owning
+ * element of a tuple held in a `var` local, or an owning element of an
+ * array of pointers.
+ */
+fn take_slot(c: Compiler, p: Expr) -> own str {
+	match p.k {
+		EIndex { obj, .. } => {
+			if !is_error(c, obj.ty) && c.types[obj.ty].kind == KMap {
+				return "a map lookup is an optional copy of the slot; use `m.remove(k)` and insert the new value".dup();
+			}
+		}
+		_ => {}
+	}
+	if !is_pointer(c, p.ty) || c.types[p.ty].kind == KTuple {
+		return "a `${tname(c, p.ty)}` is a plain value (it is copied); read it and assign the new one";
+	}
+	match p.k {
+		EIdent { name } => {
+			if p.sym < 0 {
+				return "".dup();
+			}
+			let y = c.syms[p.sym];
+			if y.kind == YItem || y.is_capture {
+				return "`${name}` is not a local variable of this function";
+			}
+			if !y.ownp {
+				return "`${name}` borrows its value, so it has nothing to give up";
+			}
+			if !y.mutable {
+				return "`${name}` is immutable; declare it with `var` (or `move ${name}` to take all of it)";
+			}
+			return "".dup();
+		}
+		EField { obj, name } => {
+			if is_error(c, obj.ty) {
+				return "".dup();
+			}
+			if p.builtin == BProp {
+				return "`${name}` is a GObject property: its getter hands out a copy, so there is no slot to take from";
+			}
+			let ok = c.types[obj.ty].kind;
+			if ok == KGError {
+				return "GError fields are read-only";
+			}
+			if ok == KTuple {
+				if !(obj.k is EIdent) || obj.sym < 0 || !c.syms[obj.sym].mutable {
+					return "a tuple element changes only in a tuple held in a `var` local";
+				}
+				let x = c.types[obj.ty];
+				if p.vidx < 0 || p.vidx >= x.elems_own.len() || !x.elems_own[p.vidx] {
+					return "this tuple element borrows its value, so it has nothing to give up";
+				}
+				return "".dup();
+			}
+			if ok != KStruct {
+				return "a `${tname(c, obj.ty)}` has no fields to take from";
+			}
+			var owner = c.types[obj.ty].item;
+			if p.vitem >= 0 {
+				owner = p.vitem;
+			}
+			let fields = item_fields(c, item_of(c, owner));
+			let fi = find_field(fields, name);
+			if fi < 0 {
+				return "".dup();
+			}
+			if fields[fi].is_prop {
+				return "`${name}` is a GObject property: its getter hands out a copy, so there is no slot to take from";
+			}
+			if !fields[fi].ownp {
+				return "the field `${name}` borrows its value, so it has nothing to give up";
+			}
+			return "".dup();
+		}
+		EIndex { obj, .. } => {
+			if is_error(c, obj.ty) {
+				return "".dup();
+			}
+			let x = c.types[obj.ty];
+			if x.kind != KArray || !x.elem_own {
+				return "only an owning element of an array can give its value up";
+			}
+			return "".dup();
+		}
+		_ => return "only a place can give its value up: a variable, a field or an array element".dup(),
+	}
+}
+
+/* does a slot of type t have an empty value for `take` to leave: ?T, str, [T], {K: V} */
+pure fn has_empty(c: Compiler, t: i64) -> bool {
+	let x = c.types[t];
+	return x.nullable || x.kind == KStr || x.kind == KArray || x.kind == KMap;
+}
+
+/* that empty value: none, "", [] or {} */
+pure fn empty_of(c: Compiler, t: i64, l: Loc) -> own Expr {
+	let x = c.types[t];
+	if x.nullable {
+		return mk_expr(ENone, loc_copy(l));
+	}
+	if x.kind == KStr {
+		return mk_expr(EStr { parts = [] }, loc_copy(l));
+	}
+	if x.kind == KArray {
+		return mk_expr(EArray { elems = [] }, loc_copy(l));
+	}
+	return mk_expr(EMap { keys = [], vals = [] }, loc_copy(l));
+}
+
+/*
+ * take(place) / replace(place, v) (tallow 0.25.0): the owned value moves
+ * out of the slot and the slot gets v (for `take`, the type's empty value,
+ * added here as the second argument so both backends lower one form). The
+ * place stays valid, so a field of a struct or a GObject can thread state:
+ * `app.ui = update(take(app.ui), ev);`. It is a write of the place: pure
+ * code may take only from what it may change, and the borrow checker
+ * treats it like an assignment.
+ */
+fn check_take(c: Compiler, e: Expr, args: [Expr], is_take: bool) {
+	var n = "replace";
+	var want = 2;
+	if is_take {
+		n = "take";
+		want = 1;
+	}
+	if is_take {
+		e.builtin = BTake;
+	} else {
+		e.builtin = BReplace;
+	}
+	if args.len() != want {
+		expect_args(c, e, args, want, n);
+		check_all(c, args);
+		set(c, e, TY_ERROR, MValue);
+		return;
+	}
+	check_expr(c, args[0], -1, true);
+	let t = args[0].ty;
+	if is_error(c, t) {
+		if !is_take {
+			check_expr(c, args[1], -1, true);
+		}
+		set(c, e, TY_ERROR, MValue);
+		return;
+	}
+	let why = take_slot(c, args[0]);
+	if why.len() > 0 {
+		c.d.error(args[0].loc, "E0622", "`${n}` cannot take from this: ${why}");
+	}
+	if in_pure(c) {
+		let guard = pure_write(c, args[0], false);
+		if guard.len() > 0 {
+			pure_error(c, args[0].loc, "`${n}` from ${guard}${pure_write_hint(c, args[0])}");
+		}
+	}
+	if is_take {
+		if !has_empty(c, t) {
+			if why.len() == 0 {
+				c.d.error(args[0].loc, "E0623", "`take` leaves the type's empty value behind, and a `${tname(c, t)}` has none (only `?T`, `str`, arrays and maps do); use `replace(x, new_value)`");
+			}
+			set(c, e, t, MOwned);
+			return;
+		}
+		args.push(empty_of(c, t, e.loc));
+	}
+	check_expr(c, args[1], t, true);
+	coerce(c, args[1], t, true, "the new value");
+	set(c, e, t, MOwned);
 }
 
 fn check_all(c: Compiler, args: [Expr]) {
@@ -2082,12 +2499,13 @@ fn check_call(c: Compiler, e: Expr, callee: Expr, args: [Expr]) {
 			}
 			if check_builtin_method(c, e, args, obj, name) {
 				let b = e.builtin;
-				let root = place_root(obj);
-				let guard = pure_guard(c, root);
-				if in_pure(c) && guard.len() > 0 &&
+				if in_pure(c) &&
 				   (b == BArrayPush || b == BArrayPop || b == BArrayInsert || b == BArrayRemove || b == BArrayClear ||
 					b == BArraySort || b == BMapRemove) {
-					pure_error(c, e.loc, "change ${guard} with `.${name}()`${pure_guard_hint(c, root)}");
+					let guard = pure_write(c, obj, false);
+					if guard.len() > 0 {
+						pure_error(c, e.loc, "change ${guard} with `.${name}()`${pure_write_hint(c, obj)}");
+					}
 				}
 				return;
 			}
@@ -3422,7 +3840,7 @@ fn check_lambda_body(c: Compiler, id: i64, caps: [Cap]) {
 	match it.k {
 		IFn { params, body, .. } => {
 			for prm in params {
-				prm.sym = declare_local(c, prm.name, prm.ty, prm.ownp, false, YParam);
+				prm.sym = declare_local(c, prm.name, prm.ty, prm.ownp, prm.ownp && is_owner_type(c, prm.ty), YParam);
 			}
 			check_block(c, body);
 			if it.ret_ty == -2 {
@@ -3522,7 +3940,8 @@ fn check_ident(c: Compiler, e: Expr, name: str, expect: i64) {
 		e.builtin = BFnValue;
 		/* a pure function's value has a `pure fn` type (tallow 0.17) */
 		let vt = fn_type(c, ptys, pown, fit.ret_ty, fit.ret_own);
-		c.types[vt].is_pure = fit.is_pure;
+		/* a @changes function needs its call checked: as a value it is plain */
+		c.types[vt].is_pure = fit.is_pure && fit.changes.len() == 0;
 		set(c, e, vt, MOwned);
 		return;
 	}
@@ -4014,7 +4433,11 @@ fn check_let_tuple(c: Compiler, s: Stmt, names: [str], mutable: bool, init: Expr
 		}
 		let x = c.types[init.ty];
 		let ety = x.elems[i];
-		s.syms.push(declare_local(c, n, ety, owned && x.elems_own[i] && is_pointer(c, ety), mutable, YLocal));
+		let sid = declare_local(c, n, ety, owned && x.elems_own[i] && is_pointer(c, ety), mutable, YLocal);
+		if !c.syms[sid].ownp {
+			c.syms[sid].origin = alias_origin(c, init);
+		}
+		s.syms.push(sid);
 	}
 }
 
@@ -4308,7 +4731,10 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 			if is_error(c, operand.ty) {
 				return;
 			}
-			if !is_pointer(c, operand.ty) {
+			/* a tuple holding owned values moves like a pointer (tallow 0.25.0):
+			 * `let (a, b) = move t;` takes them over */
+			let owning_tuple = is_tuple(c, operand.ty) && !c.types[operand.ty].nullable && tuple_owns(c, operand.ty);
+			if !is_pointer(c, operand.ty) && !owning_tuple {
 				c.d.error(e.loc, "E0605", "nothing to move: a `${tname(c, operand.ty)}` is a plain value and is copied");
 				return;
 			}
@@ -4493,6 +4919,9 @@ fn bind_pattern(c: Compiler, p: Pattern, name: str, ty: i64, ownp: bool) {
 	p.sym = declare_local(c, name, ty, ownp, false, YLocal);
 	c.syms[p.sym].is_binding = true;
 	c.syms[p.sym].param_root = c.bind_rooted && !ownp;
+	if !c.syms[p.sym].ownp {
+		c.syms[p.sym].origin = c.bind_origin;
+	}
 }
 
 /* is a match scrutinee rooted at a borrowed parameter (pointer columns of
@@ -5108,12 +5537,16 @@ fn check_match(c: Compiler, e: Expr, scrut: Expr, arms: [Arm], expect: i64, want
 			}
 		} else if tuple {
 			c.bind_rooted = scrut_rooted(c, scrut);
+			c.bind_origin = alias_origin(c, scrut);
 			check_tuple_pattern(c, arm.pat, ttys);
 			c.bind_rooted = false;
+			c.bind_origin = -1;
 		} else {
 			c.bind_rooted = scrut_rooted(c, scrut);
+			c.bind_origin = alias_origin(c, scrut);
 			check_pattern(c, arm.pat, sty);
 			c.bind_rooted = false;
+			c.bind_origin = -1;
 		}
 		match arm.guard {
 			some g => {
@@ -5352,11 +5785,9 @@ pure fn find_struct_field(c: Compiler, t: i64, name: str) -> i64 {
 fn check_assign(c: Compiler, s: Stmt, target: Expr, value: Expr, compound: bool, op: Op) {
 	check_assign_k(c, s, target, value, compound, op);
 	if in_pure(c) {
-		let root = place_root(target);
-		let guard = pure_guard(c, root);
-		/* a parameter itself is immutable (E0407); a capture is not */
-		if guard.len() > 0 && (!(target.k is EIdent) || c.syms[root].is_capture) {
-			pure_error(c, target.loc, "assign into ${guard}${pure_guard_hint(c, root)}");
+		let guard = pure_write(c, target, true);
+		if guard.len() > 0 {
+			pure_error(c, target.loc, "assign into ${guard}${pure_write_hint(c, target)}");
 		}
 	}
 }
@@ -5382,7 +5813,14 @@ fn check_assign_k(c: Compiler, s: Stmt, target: Expr, value: Expr, compound: boo
 				return;
 			}
 			if target.sym >= 0 && !c.syms[target.sym].mutable {
-				c.d.error(target.loc, "E0407", "`${name}` is immutable; declare it with `var`");
+				let y = c.syms[target.sym];
+				if y.kind == YParam && is_owner_type(c, y.ty) {
+					c.d.error(target.loc, "E0407", "`${name}` is a borrowed parameter, so it cannot be assigned; take it `own` (an `own` parameter is the function's own value) or copy it into a `var`");
+				} else if y.kind == YParam {
+					c.d.error(target.loc, "E0407", "`${name}` is a parameter, so it cannot be assigned; copy it into a `var`");
+				} else {
+					c.d.error(target.loc, "E0407", "`${name}` is immutable; declare it with `var`");
+				}
 			}
 		}
 		EField { obj, .. } => {
@@ -5522,6 +5960,10 @@ fn check_let(c: Compiler, s: Stmt, name: str, mutable: bool, texpr: ?TypeExpr, i
 		ty = TY_ERROR;
 	}
 	s.sym = declare_local(c, name, ty, ownp, mutable, YLocal);
+	if !c.syms[s.sym].ownp {
+		c.syms[s.sym].origin = alias_origin(c, init);
+	}
+	c.syms[s.sym].fresh = !mutable && init.k is EConstruct;
 }
 
 /*
@@ -5647,6 +6089,10 @@ fn check_for(c: Compiler, s: Stmt, name: str, name2: ?str, iter: Expr, hi: ?Expr
 		}
 		if s.sym >= 0 {
 			c.syms[s.sym].is_loop = true;
+			c.syms[s.sym].origin = alias_origin(c, iter);
+		}
+		if s.sym2 >= 0 {
+			c.syms[s.sym2].origin = alias_origin(c, iter);
 		}
 		if s.sym2 >= 0 {
 			c.syms[s.sym2].is_loop = true;
@@ -6039,7 +6485,7 @@ fn check_fn(c: Compiler, id: i64) {
 	match it.k {
 		IFn { params, body, .. } => {
 			for prm in params {
-				prm.sym = declare_local(c, prm.name, prm.ty, prm.ownp, false, YParam);
+				prm.sym = declare_local(c, prm.name, prm.ty, prm.ownp, prm.ownp && is_owner_type(c, prm.ty), YParam);
 				if it.is_async {
 					/* the fiber reads its arguments from its environment */
 					let field = c.syms[prm.sym].c_name.dup();

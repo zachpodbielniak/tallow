@@ -116,6 +116,24 @@ tlw_index(
 );
 
 /**
+ * tlw_replace_ptr:
+ * @slot: (not nullable): the address of a pointer slot (a variable, a
+ *   field or an array element)
+ * @value: (transfer full) (nullable): the new value of the slot
+ *
+ * Stores @value in the slot and hands back what it held: `take(x.f)` and
+ * `replace(x.f, v)` (tallow 0.25.0). The slot keeps a valid value, so an
+ * owner can give one field up without being moved.
+ *
+ * Returns: (transfer full) (nullable): the old value of the slot
+ */
+gpointer
+tlw_replace_ptr(
+	gpointer    slot,
+	gpointer    value
+);
+
+/**
  * tlw_exit:
  * @code: process exit status
  *

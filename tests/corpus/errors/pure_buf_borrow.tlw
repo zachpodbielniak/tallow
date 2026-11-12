@@ -1,0 +1,12 @@
+/* a @changes callee changes its argument: a borrow of a Buf's text dies at the next push, in pure code too */
+pure fn stale() -> own str {
+	let b = buf_new();
+	b.push("a");
+	let s = b.str();
+	b.push("b");
+	return s.dup();
+}
+
+fn main() {
+	print(stale());
+}

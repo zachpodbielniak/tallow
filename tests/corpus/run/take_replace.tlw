@@ -1,0 +1,56 @@
+/* take(p) and replace(p, v): an owned value moves out of a field, an element, a tuple element or a variable, and the place keeps a valid value; an owning tuple moves whole */
+struct Ui {
+	lines: own [str],
+	title: own str,
+}
+
+struct Pt {
+	x: i64,
+}
+
+struct Holder {
+	ui: own Ui,
+	name: own str,
+	opt: own ?Ui,
+	pts: own [Pt],
+	counts: own {str: i64},
+}
+
+pure fn update(u: own Ui, ev: str) -> own Ui {
+	u.lines.push(ev.dup());
+	return u;
+}
+
+/* state threading on a field, in pure code on an `own` parameter */
+pure fn step(h: own Holder, ev: str) -> own Holder {
+	h.ui = update(replace(h.ui, Ui { lines = [], title = "" }), ev);
+	let n = take(h.name);
+	h.name = "${n}+";
+	return h;
+}
+
+fn main() {
+	var h = Holder { ui = Ui { lines = [], title = "main" }, name = "h", opt = some Ui { lines = ["o"], title = "opt" },
+		pts = [Pt { x = 1 }, Pt { x = 2 }], counts = {"a": 1} };
+	h = step(h, "first");
+	h = step(h, "second");
+	print("${h.ui.title} ${h.ui.lines.join(",")} ${h.name}");
+	let o = take(h.opt);
+	print("${o != none} ${h.opt == none}");
+	let p = replace(h.pts[1], Pt { x = 9 });
+	print("${p.x} ${h.pts[1].x}");
+	let m = take(h.counts);
+	print("${m.len()} ${h.counts.len()}");
+	let ls = take(h.ui.lines);
+	print("${ls.len()} ${h.ui.lines.len()}");
+	var t = ("left".dup(), 1);
+	let a = take(t.0);
+	print("${a} [${t.0}] ${t.1}");
+	var s = "whole".dup();
+	let s2 = take(s);
+	print("${s2} [${s}]");
+	let pair = (Ui { lines = ["p"], title = "pair" }, ls);
+	let (pu, pl) = move pair;
+	let kept = update(pu, "moved");
+	print("${kept.title} ${kept.lines.join(",")} ${pl.len()}");
+}

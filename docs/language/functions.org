@@ -108,13 +108,13 @@ fn main() {
 }
 #+end_src
 
-=pure fn=, =pure name :: ...= and =pure extern fn= mark functions without effects. The C is unchanged; the checker enforces that a pure function calls only pure functions, calls no function values other than those below, contains no =inline= block and changes none of its borrowed parameters (E0608). It may build and change its own locals. The prelude's =str_*= functions, =bytes_slice= and =buf_new= / =buf_len= / =buf_str= are pure, as is all of =tallow.list= (its functions that take a function are pure in the way of that function, see below).
+=pure fn=, =pure name :: ...= and =pure extern fn= mark functions without effects. The C is unchanged; the checker enforces that a pure function calls only pure functions, calls no function values other than those below, contains no =inline= block and changes none of its borrowed parameters (E0608). It may build and change its own locals. The prelude's =str_*= functions, =bytes_slice= and all the =Buf= functions (the changing ones with =@changes(b)=, tallow 0.25.0) are pure, as is all of =tallow.list= (its functions that take a function are pure in the way of that function, see below).
 
 ** Changing an =own= parameter (tallow 0.17)
 :PROPERTIES:
 :CUSTOM_ID: pure-own
 :END:
-A pure function may change a parameter it takes =own=: assign to it, its fields and elements, and call =push=, =pop=, =insert=, =remove=, =clear=, =sort= and map =remove= on it. The caller moved the value in, so no caller can observe the change, and the function is still a function of its arguments. State threads through a pure step with no copies: the C takes the pointer, changes it in place and returns it.
+A pure function may change a parameter it takes =own=: assign to it, its fields and elements, and call =push=, =pop=, =insert=, =remove=, =clear=, =sort= and map =remove= on it. The caller moved the value in, so no caller can observe the change, and the function is still a function of its arguments. Since tallow 0.25.0 the parameter itself may also be assigned (=c = Counter { .. };=), in pure code and out of it. State threads through a pure step with no copies: the C takes the pointer, changes it in place and returns it.
 
 #+begin_src tallow :tangle tallow
 struct Counter {
@@ -138,6 +138,45 @@ fn main() {
 #+end_src
 
 A borrowed parameter (the default) stays read-only: =c.n += 1= on =c: Counter= is E0608, which suggests taking it =own=.
+
+** What points into a parameter (tallow 0.25.0)
+:PROPERTIES:
+:CUSTOM_ID: pure-alias
+:END:
+A borrowed parameter stays read-only through every name that points into it. A =match= binding (=some p= of =u.pos["a"]=, a tuple column), a =for= loop variable over =u.xs=, a =let= or =var= bound to a borrowed place (=let q = u.xs[0];=), a value picked by =match= or =??= from such places, and a borrowed call result (it may point into any argument) all carry the parameter they came from; =p.c = 1= or =q.push(x)= through them is E0608 and the message names both (=its borrowed parameter `u` (through `p`, which points into it)=). The same holds for a pure lambda's captures and, in a contract condition, for every parameter (=own= ones included) and =result=. Rebinding the local itself (=q = u.xs[1];=) changes nothing and is allowed; bindings into an =own= parameter or a local may change.
+
+GObjects are shared and reference-counted, so a pure function may change a GObject (a field, a property, an element under one) only when it made it itself with a struct literal bound by =let= (=let d = Dog { n = 1 }; d.n = 2;=). Changing one reached any other way, even through an =own= parameter, is E0608: whoever else holds it sees the change.
+
+** Changing a borrowed parameter: =@changes= (tallow 0.25.0)
+:PROPERTIES:
+:CUSTOM_ID: pure-changes
+:END:
+=@changes(b)= before a =pure fn= or =pure extern fn= names borrowed parameters it changes in place. It is the =own= parameter rule without the move: the body may change =b=, and a pure caller may pass only something it may change itself (a local, an =own= parameter, something under them, or its own =@changes= parameter); anything else is E0608, so the function is still a function of what its caller owns. Impure callers pass anything. The C is unchanged. The borrow checker treats the call as a change of =b= (a borrow into it does not survive the call), and a =@changes= function used as a value has a plain =fn= type. =@changes= on an impure function, on an =own=, scalar or GObject parameter, or naming no parameter is E0621. The prelude's =Buf= functions use it, so a pure function can build a string in a local =Buf=.
+
+#+begin_src tallow :tangle tallow
+struct Acc {
+	xs: [i64],
+	total: i64,
+}
+
+@changes(a)
+pure fn add(a: Acc, x: i64) {
+	a.xs.push(x);
+	a.total += x;
+}
+
+pure fn build(n: i64) -> own Acc {
+	let a = Acc { xs = [], total = 0 };
+	for i in 0..n {
+		add(a, i);
+	}
+	return a;
+}
+
+fn main() {
+	print("${build(4).total}");
+}
+#+end_src
 
 ** Pure function types (tallow 0.17)
 :PROPERTIES:

@@ -15,10 +15,10 @@ Two words (tag, value): `T_UNIT T_BOOL T_INT T_FLOAT(bits) T_REF(heap) T_NONE T_
 
 ## Writing pure VM code (gotchas met)
 
-- Own params cannot be reassigned: `pure fn f(vm_in: own Vm) -> own Vm { var vm = vm_in; ... }`.
+- Own params can be reassigned since 0.25.0 (`vm = step(vm);`); before that, `var vm = vm_in;`.
 - Do not read `vm.x` in the same call that moves `vm`: `let r = vm.r; return push(vm, T_REF, r);`.
-- A field cannot be moved out of a struct: copy arrays element-wise, or keep the owned value in a local and thread it (`repl.tlw` passes `own Vm` beside the session).
-- `Buf` methods are impure; in pure code build `[str]` and `.join("")`.
+- A field cannot be `move`d out of a struct; since 0.25.0 use `take(s.vm)` / `replace(s.vm, v)` (the field keeps a valid value) instead of copying arrays element-wise or threading the value beside its owner.
+- `Buf` methods are pure since 0.25.0 (`@changes(b)`): pure code may push to a `Buf` it owns (a local or an `own` param), not a borrowed one.
 
 ## Adding a construct to suet
 

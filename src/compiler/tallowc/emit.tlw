@@ -1061,6 +1061,9 @@ fn emit_builtin(em: Em, e: Expr, callee: Expr, args: [Expr]) -> own CVal {
 			_ => {}
 		}
 	}
+	if e.builtin == BTake || e.builtin == BReplace {
+		return emit_take(em, e, args[0], args[1]);
+	}
 	if e.builtin == BPanic {
 		em.pre().push("tlw_panic(${emit_val(em, args[0], WBorrow)});\n");
 		return cv("".dup(), false);
@@ -1094,6 +1097,54 @@ fn emit_builtin(em: Em, e: Expr, callee: Expr, args: [Expr]) -> own CVal {
 	match callee.k {
 		EField { obj, .. } => return emit_builtin_method(em, e, obj, args),
 		_ => return cv("0".dup(), false),
+	}
+}
+
+/*
+ * take(p) / replace(p, v) (tallow 0.25.0): the new value is evaluated
+ * first into a temporary (it may read the place), then
+ * tlw_replace_ptr(&slot, new) stores it and hands back the old value,
+ * owned by the caller. `take` reaches here with the empty value the
+ * checker added as v.
+ */
+fn emit_take(em: Em, e: Expr, place: Expr, value: Expr) -> own CVal {
+	let c = em.c;
+	let ct = ctype(em, e.ty, true);
+	let nv = stmt_tmp_raw(em, ct, "NULL", "n");
+	em.pre().push("${nv} = ${emit_val(em, value, WOwn)};\n");
+	let slot = take_lvalue(em, place);
+	return cv("((${ct})tlw_replace_ptr(&${slot}, ${nv}))", false);
+}
+
+/* the C lvalue of a place checked by take_slot */
+fn take_lvalue(em: Em, p: Expr) -> own str {
+	let c = em.c;
+	match p.k {
+		EIdent { name } => {
+			if p.sym >= 0 {
+				return "(${c.syms[p.sym].c_name})";
+			}
+			return "(${name})";
+		}
+		EField { obj, name } => {
+			if is_tuple(c, obj.ty) {
+				return "((${emit_val(em, obj, WBorrow)}).f${p.vidx})";
+			}
+			var owner = c.types[obj.ty].item;
+			if p.vitem >= 0 {
+				owner = p.vitem;
+			}
+			var o = emit_once(em, obj);
+			if owner >= 0 && owner != c.types[obj.ty].item {
+				o = "((${item_of(c, owner).c_name} *)(${o}))";
+			}
+			return "((${o})->${member(em, name)})";
+		}
+		EIndex { obj, index } => {
+			let a = emit_once(em, obj);
+			return "(g_ptr_array_index(${a}, tlw_index(${emit_val(em, index, WBorrow)}, ${a}->len)))";
+		}
+		_ => return "(*(gpointer *)NULL)".dup(),
 	}
 }
 
@@ -2179,6 +2230,10 @@ fn emit_raw(em: Em, e: Expr) -> own CVal {
 			let v = emit_raw(em, operand);
 			if e.mode != MOwned {
 				return cv(v.code.dup(), false);
+			}
+			if is_tuple(c, e.ty) {
+				/* a tuple local: its values move, the local reads zero */
+				return cv("tlw_tuple${c.types[e.ty].tuple_id}_steal(&${v.code})", false);
 			}
 			return cv("g_steal_pointer(&${v.code})", false);
 		}

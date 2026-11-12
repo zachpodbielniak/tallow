@@ -76,16 +76,27 @@ pure extern fn bytes_slice(b: [u8], start: i64, end: i64) -> own str = "tlw_byte
 
 extern type Buf = "GString" free "tlw_buf_free";
 
+/*
+ * The changing functions are pure with @changes(b) (tallow 0.25.0): pure
+ * code builds a string in a Buf it owns (a local, an `own` parameter).
+ */
 pure extern fn buf_new() -> own Buf = "tlw_buf_new";
-extern fn buf_push(b: Buf, s: str) = "tlw_buf_push";
-extern fn buf_push_byte(b: Buf, byte: u8) = "tlw_buf_push_byte";
-extern fn buf_push_i64(b: Buf, n: i64) = "tlw_buf_push_i64";
-extern fn buf_push_indent(b: Buf, depth: i64) = "tlw_buf_push_indent";
+@changes(b)
+pure extern fn buf_push(b: Buf, s: str) = "tlw_buf_push";
+@changes(b)
+pure extern fn buf_push_byte(b: Buf, byte: u8) = "tlw_buf_push_byte";
+@changes(b)
+pure extern fn buf_push_i64(b: Buf, n: i64) = "tlw_buf_push_i64";
+@changes(b)
+pure extern fn buf_push_indent(b: Buf, depth: i64) = "tlw_buf_push_indent";
 pure extern fn buf_len(b: Buf) -> i64 = "tlw_buf_len";
 pure extern fn buf_str(b: Buf) -> str = "tlw_buf_str";
-extern fn buf_take(b: Buf) -> own str = "tlw_buf_take";
-extern fn buf_clear(b: Buf) = "tlw_buf_clear";
-extern fn buf_truncate(b: Buf, len: i64) = "tlw_buf_truncate";
+@changes(b)
+pure extern fn buf_take(b: Buf) -> own str = "tlw_buf_take";
+@changes(b)
+pure extern fn buf_clear(b: Buf) = "tlw_buf_clear";
+@changes(b)
+pure extern fn buf_truncate(b: Buf, len: i64) = "tlw_buf_truncate";
 
 /* ---- commands (tallow 0.8): the outcome of `$(...).proc()` ---- */
 

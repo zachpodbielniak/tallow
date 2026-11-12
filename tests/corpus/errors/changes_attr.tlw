@@ -1,0 +1,40 @@
+/* @changes names borrowed pointer parameters of a pure function; pure callers pass only what they may change */
+struct Acc {
+	xs: own [i64],
+}
+
+@changes(a)
+pure fn add(a: Acc, x: i64) {
+	a.xs.push(x);
+}
+
+pure fn from_borrowed(a: Acc) {
+	add(a, 1);
+}
+
+pure fn through_binding(accs: [Acc]) {
+	for a in accs {
+		add(a, 2);
+	}
+}
+
+@changes(n)
+pure fn scalar(n: i64) -> i64 {
+	return n;
+}
+
+@changes(a)
+fn not_pure(a: Acc) {
+	a.xs.clear();
+}
+
+@changes(b)
+pure fn no_such(a: Acc) -> i64 {
+	return a.xs.len();
+}
+
+fn main() {
+	let a = Acc { xs = [] };
+	add(a, 1);
+	print("${scalar(1)} ${no_such(a)}");
+}

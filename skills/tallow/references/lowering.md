@@ -22,6 +22,8 @@ Authoritative table: `docs/reference/lowering.org`; every row is pinned by a gol
 | `match s { A {x} => .., B => .. }` | `if (((s)->tag == T_A)) { x = (s)->u.a.x; .. } else { .. }` |
 | guard `A {x} if x > 0` | `((s)->tag == T_A && ((void)(x = ..), TRUE) && ((x > 0)))` |
 | `xs[i]` | `g_ptr_array_index(xs, tlw_index(i, xs->len))` |
+| `take(p)` / `replace(p, v)` (0.25.0) | `tmp = v_or_empty; ((T *)tlw_replace_ptr(&slot, tmp))` |
+| `move t` (owning tuple, 0.25.0) | `tlw_tupleN_steal(&t)` |
 | `for x in xs` | `for (tlw_i0 = 0; tlw_i0 < xs->len; tlw_i0++) { x = ..; }` |
 | `for k, v in m` | `GHashTableIter` loop (hash order; use `m.keys()` for sorted) |
 | `for i in a..b` | `tlw_end0 = b; for (i = a; i < tlw_end0; i++)` |

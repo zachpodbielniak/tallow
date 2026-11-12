@@ -1,0 +1,31 @@
+take_replace.tlw:14:16: error[E0608]: `from_borrowed` is `pure`, so it cannot `take` from its borrowed parameter `u` (take it `own` to change it)
+    14 | 	return take(u.name);
+       | 	              ^
+take_replace.tlw:18:17: error[E0623]: `take` leaves the type's empty value behind, and a `Pt` has none (only `?T`, `str`, arrays and maps do); use `replace(x, new_value)`
+    18 | 	let p = take(u.pt);
+       | 	               ^
+take_replace.tlw:19:20: error[E0622]: `replace` cannot take from this: a `i64` is a plain value (it is copied); read it and assign the new one
+    19 | 	let n = replace(u.n, 3);
+       | 	                  ^
+take_replace.tlw:20:17: error[E0622]: `take` cannot take from this: the field `b` borrows its value, so it has nothing to give up
+    20 | 	let b = take(u.b);
+       | 	               ^
+take_replace.tlw:21:16: error[E0622]: `take` cannot take from this: a map lookup is an optional copy of the slot; use `m.remove(k)` and insert the new value
+    21 | 	let e = take(m["a"]);
+       | 	              ^
+take_replace.tlw:23:15: error[E0622]: `take` cannot take from this: `k` is immutable; declare it with `var` (or `move k` to take all of it)
+    23 | 	let x = take(k);
+       | 	             ^
+take_replace.tlw:24:15: error[E0622]: `take` cannot take from this: `s` borrows its value, so it has nothing to give up
+    24 | 	let y = take(s);
+       | 	             ^
+take_replace.tlw:25:15: error[E0622]: `take` cannot take from this: only a place can give its value up: a variable, a field or an array element
+    25 | 	let z = take("lit");
+       | 	             ^
+take_replace.tlw:26:26: error[E0401]: the new value: expected `str`, found `i64`
+    26 | 	let w = replace(u.name, 5);
+       | 	                        ^
+take_replace.tlw:28:10: error[E0605]: nothing to move: a `(i64, i64)` is a plain value and is copied
+    28 | 	let q = move plain;
+       | 	        ^
+tallow: 10 errors

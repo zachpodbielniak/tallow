@@ -1,0 +1,40 @@
+/* the Buf functions are pure with @changes(b): pure code builds strings in a Buf it owns */
+pure fn render(xs: [i64]) -> own str {
+	let b = buf_new();
+	b.push("[");
+	for i, x in xs {
+		if i > 0 {
+			b.push(", ");
+		}
+		b.push_i64(x);
+	}
+	b.push_byte(']');
+	return b.take();
+}
+
+pure fn indent(b: own Buf, depth: i64, line: str) -> own Buf {
+	b.push_indent(depth);
+	b.push(line);
+	b.push("\n");
+	return b;
+}
+
+pure fn trimmed(n: i64) -> own str {
+	let b = buf_new();
+	for i in 0..n {
+		b.push_i64(i);
+	}
+	b.truncate(b.len() - 1);
+	let s = b.str().dup();
+	b.clear();
+	return s;
+}
+
+fn main() {
+	print(render([1, 2, 3]));
+	var b = buf_new();
+	b = indent(b, 1, "x");
+	b = indent(b, 2, "y");
+	print(b.take());
+	print(trimmed(5));
+}

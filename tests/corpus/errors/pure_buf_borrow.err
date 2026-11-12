@@ -1,0 +1,10 @@
+pure_buf_borrow.tlw:6:4: error[E0613]: this call may change what is under `b` while `s` borrows `b`; the callee is not a Tallow function the checker can see into
+     6 | 	b.push("b");
+       | 	  ^
+pure_buf_borrow.tlw:5:12: note: `s` borrows `b` here
+     5 | 	let s = b.str();
+       | 	          ^
+pure_buf_borrow.tlw:7:9: note: the borrow is used here, after the change
+     7 | 	return s.dup();
+       | 	       ^
+tallow: 1 error

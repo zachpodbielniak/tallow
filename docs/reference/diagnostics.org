@@ -128,6 +128,8 @@ The operator does not apply to those types (strings join with interpolation, not
 ** E0407 assignment to an immutable binding
 =let= bindings, parameters and constants cannot be assigned; use =var=.
 
+(0.25.0) An =own= parameter is the function's own value and may be assigned like a =var=; a borrowed or scalar parameter cannot (the message says to take it =own= or copy it into a =var=).
+
 ** E0408 nullable value used where a value is required
 A =?T= used as a =T=: handle =none= first with =??=, =match=, =.unwrap()= or a === none= test.
 
@@ -202,7 +204,7 @@ A borrowing binding or field would point at a temporary that is freed at the end
 (0.4.0) An owning local is read after it was moved — by =move x=, or implicitly by handing it to an owning slot (an =own= parameter, =xs.push(x)=, a field, an owning =let=, a match arm's value) — on some path to this use. Also reported at the move when a local from outside a loop is moved inside it and the next iteration would see it empty. Fix: move a copy (=x.dup()=, =obj.ref()=), assign the variable again before the use, or =break= / =return= after the move. Also reported when one call, constructor or literal both moves a local and reads it in another operand (=Pair { a = s.dup(), b = s }=): C evaluates operands in no fixed order, so the read could see the moved-out =NULL=; copy what you need into a local first.
 
 ** E0605 move out of a borrow
-(0.4.0) =move= of something that is not an owning local: a borrowed parameter or binding, a field (bind it first), or a scalar (scalars are copied, there is nothing to move). Also: a lambda giving away one of its captures (=\[s]() -> keep(s)= where =keep= takes =own=); the closure may run again, so move a copy.
+(0.4.0) =move= of something that is not an owning local: a borrowed parameter or binding, a field (bind it first, or take it out with =take= / =replace=, 0.25.0), or a scalar (scalars are copied, there is nothing to move). A tuple local holding owned values moves (0.25.0); a tuple of scalars is copied. Also: a lambda giving away one of its captures (=\[s]() -> keep(s)= where =keep= takes =own=); the closure may run again, so move a copy.
 
 ** E0606 escaping closure captures a mutable outer variable
 Reserved. Tallow has no capture by reference (every capture copies, moves, owns state or holds a weak reference), so this cannot happen today.
@@ -223,6 +225,8 @@ Reserved. Tallow has no capture by reference (every capture copies, moves, owns 
 (0.5.0) A =pure= function calls only =pure= functions (the prelude's string functions are pure), has no =inline= blocks, and does not change its borrowed parameters (no =p.f = v=, =xs[i] = v= or =xs.push(v)= on a parameter). Locals it creates it may change freely. Remove the effect or drop =pure=.
 
 (0.17.0) It may call a value of a =pure fn(..)= type and its own plain =fn(..)= parameters (their effects are its caller's, see E0612), but no other function value. It may change an =own= parameter (fields, elements, =push= / =pop= / =insert= / =remove= / =clear= / =sort= / map =remove=): the caller moved the value in, so no caller sees the change. A lambda passed where a =pure fn= is expected is checked as pure, and its captures are read-only there (=n += 1= on a =var= capture is E0608). See [[file:../language/functions.org::#pure][pure functions]].
+
+(0.25.0) A change through a name that points into a borrowed parameter or a capture is the same change: a =match= binding, a =for= loop variable, a =let= / =var= of a borrowed place or a borrowed call result (the message says =through `p`=). A pure function changes a GObject only when it created it with a =let= of a struct literal; GObjects are shared, so one reached through a parameter, even an =own= one, is read-only. A contract condition changes no parameter (=own= included) and not =result=. See [[file:../language/functions.org::#pure-alias][what points into a parameter]]. A pure function may call a =@changes(b)= function only with something it may change itself for =b= (E0621 for the attribute's own misuse).
 
 ** E0612 impure function where a pure fn is expected
 (0.17.0) A plain =fn(..)= value went where a =pure fn(..)= is expected: =pure fn= types coerce to =fn=, never the reverse. Pass a =pure= named function or a lambda (a lambda written there is checked as pure). The same code reports a plain function value passed, from pure code, to a plain =fn= parameter of a =pure= function (such as =tallow.list='s =map= or =fold=): the pure function calls it, so from pure code it must be pure. Forwarding the calling pure function's own =fn= parameter is allowed. See [[file:../language/functions.org::#pure][pure functions]].
@@ -247,6 +251,15 @@ Reserved. Tallow has no capture by reference (every capture copies, moves, owns 
 
 ** E0619 returned borrow does not come from the named parameters
 (0.17.0) The function returns a borrow of a parameter that its signature does not list as a source (by =borrow(...)= or elision); callers would not know their argument stays borrowed. Add the parameter to =borrow(...)= or return something else. =tallow explain E0619=.
+
+** E0621 @changes on something that is not a borrowed parameter of a pure function
+(0.25.0) =@changes(b)= lists borrowed parameters a =pure= function changes in place. It is rejected on a function that is not =pure= (any other function may change its borrowed parameters already), on a name that is not a parameter, and on an =own=, scalar or GObject parameter (an =own= one may change anyway; scalars are copies; GObjects are shared). A pure caller of such a function passes only what it may change itself (E0608). See [[file:../language/functions.org::#pure-changes][@changes]].
+
+** E0622 take or replace of something that is not an owning slot
+(0.25.0) =take(p)= and =replace(p, v)= move the owned value out of a place that keeps a valid value: an owning =var= local or =own= parameter, an owning field of a struct (a =@gtype= class's plain fields too), an owning element of a tuple held in a =var= local, or an owning element of an array. Not a scalar (it is copied: read it and assign), a borrowing field, variable or parameter (they own nothing), a =let= local (=var=, or =move= it whole), a map lookup (=m.remove(k)=), a GObject property (its getter hands out a copy) or an expression that is not a place. In pure code the place must also be one the function may change (E0608). See [[file:../language/ownership.org::#take][take and replace]].
+
+** E0623 take of a type with no empty value
+(0.25.0) =take(p)= leaves the type's empty value in the place: =none= for =?T=, =""= for =str=, =[]= for arrays, ={}= for maps. Other types (structs, sums, GObjects, extern types) have none; use =replace(p, new_value)=. See [[file:../language/ownership.org::#take][take and replace]].
 
 ** E0620 unsafe fn used outside an unsafe context
 (0.17.0) An =unsafe fn= is called, or taken as a function value, outside =unsafe { }= and outside another =unsafe fn=. Its body is not borrow-checked, so the caller vouches for it in an unsafe context. =tallow explain E0620=; see [[file:../language/ownership.org::#unsafe][unsafe]].

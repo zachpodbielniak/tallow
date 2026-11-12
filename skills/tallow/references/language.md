@@ -25,6 +25,7 @@ Source of truth: `docs/language/*.org` in the tallow tree. Versions: features ma
 | 0.21.0 | hot reload: `--reloadable`, `TallowModule` reload, `tallow run --watch` |
 | 0.22.0 | suet: the bytecode VM (`tallow run --backend=suet`, `tallow repl`, `libtallow-suet`; see suet.md), held to a program's `uses`; borrowck: `own` params holding borrows hand them on and count in elision, `-> borrow(a, b) own T` |
 | 0.24.0 | deferred sandbox: `uses sandbox(deferred);` + `sandbox_apply()` / `sandbox_decline(r)` / `sandbox_active()` (E1005, E1006) |
+| 0.25.0 | purity follows bindings into params (match/for/let), GObjects read-only in pure code unless made there; `own` params assignable; `@changes(b)`; pure `Buf`; `take(p)` / `replace(p, v)`; `move t` of owning tuples; `s[i]` O(i) |
 
 ## Lexical
 
@@ -105,12 +106,14 @@ Adjacent clauses → one fn whose body is a match on the params (tuple of them i
 
 ## Pure functions (tallow 0.5, 0.17)
 
-`pure fn f(..)`, `pure f :: ..`, `pure extern fn`. Checked only (same C): calls only pure fns, no `inline`, no mutation of borrowed params (locals are fine) → else E0608. Prelude `str_*`, `bytes_slice`, `buf_new/len/str` and all of `tallow.list` are pure.
+`pure fn f(..)`, `pure f :: ..`, `pure extern fn`. Checked only (same C): calls only pure fns, no `inline`, no mutation of borrowed params (locals are fine) → else E0608. Prelude `str_*`, `bytes_slice`, all `buf_*` (changing ones `@changes(b)`: pure code may use a Buf it owns, 0.25.0) and all of `tallow.list` are pure.
 
 0.17 (pure reach):
-- `own` params may change (assign, fields, elements, push/pop/insert/remove/clear/sort, map remove): the caller moved them in. `pure fn step(vm: own Vm) -> own Vm { vm.pc += 1; return vm; }` threads state with no copy.
+- `own` params may change (assign, fields, elements, push/pop/insert/remove/clear/sort, map remove): the caller moved them in. Since 0.25.0 the param itself is assignable too (`s = "${s}!";`); borrowed/scalar params stay E0407. `pure fn step(vm: own Vm) -> own Vm { vm.pc += 1; return vm; }` threads state with no copy.
 - `pure fn(A) -> R` type: pure code may call it; same C (`TlwClosure *`). A pure named fn's value is `pure fn`; a lambda where `pure fn` is expected is checked pure, captures read-only (`var` capture `+=` → E0608). `pure fn` → `fn` coerces; `fn` → `pure fn` is E0612. Invariant inside `[..]`/maps/tuples. Generic instances for it mangle `pfn`.
 - A pure fn may call its own plain `fn` params (effect polymorphism): from impure code pass anything; from pure code args for plain `fn` params of a pure callee must be pure (E0612): `pure fn` value, pure named fn, lambda (checked pure), or the caller's own `fn` param forwarded. So `L.map(xs, \x -> x * x)` works inside `pure fn`. Not callable: a plain `fn` in a local, field, optional or capture.
+- 0.25.0 `@changes(b) pure fn f(b: T, ..)` / `@changes(b) pure extern fn`: may change borrowed param `b` in place (same C); pure callers pass only what they may change (local, own param, under those, their own @changes param) else E0608; misuse (impure fn, own/scalar/GObject/unknown param) E0621; borrowck counts the call as changing `b`; as a value it is a plain `fn`. Prelude Buf fns use it.
+- 0.25.0: a borrowed param stays read-only through anything pointing into it: match bindings, `for` vars, `let`/`var` of a borrowed place, values picked by `match`/`??`, borrowed call results (E0608 "... (through `p`, which points into it)"). Same for pure-lambda captures; contracts change no param (`own` too) nor `result`. Rebinding the local is fine. GObjects are shared: pure code changes only one it made with `let d = Cls { .. }`; via a param (even `own`) is E0608.
 
 ## Tail calls (tallow 0.15)
 
@@ -158,13 +161,13 @@ Dictionary passing: one C fn with `const DescribeVtable *tlw_dict_a`; `x.describ
 
 ## Functions and methods
 
-`x.m(a)` → `typename_m(x, a)` looked up in the type's module, current scope, prelude (`s.trim()` → `str_trim(s)`). Builtins: `panic(msg)`, `exit(code)`, `assert(cond)`, `fail(msg|err)`.
+`x.m(a)` → `typename_m(x, a)` looked up in the type's module, current scope, prelude (`s.trim()` → `str_trim(s)`). Builtins: `panic(msg)`, `exit(code)`, `assert(cond)`, `fail(msg|err)`, `take(place)` / `replace(place, v)` (0.25.0, ownership.md).
 Borrowed results: `fn get(m: Map, key: str) -> borrow(m) str` names the params the result points into when elision cannot tell (0.17, E0618); `name :: Map -> str -> borrow(m) str` too. `unsafe fn` / `pure unsafe fn` and `unsafe { }` (0.17) switch off borrow errors and change no C; calls of an `unsafe fn` need `unsafe { }` (E0620). See ownership.md.
 `main`: `fn main()`, `fn main(args: [str]) -> int`, optional `! GError` (failure prints `prog: error: msg`, exit 1).
 
 ## Strings
 
-`len bytes starts_with ends_with contains find rfind find_byte rfind_byte parse_i64 parse_f64 parse_u64_radix trim trim_start upper lower replace repeat strip_prefix strip_suffix split lines basename dirname path_join c_escape dedent cmp dup`; `s[i]` → `u8`; `s[i..j]`, `s[i..]` → owned copies. `Buf`: `buf_new() push push_byte push_i64 push_indent len str take clear truncate`.
+`len bytes starts_with ends_with contains find rfind find_byte rfind_byte parse_i64 parse_f64 parse_u64_radix trim trim_start upper lower replace repeat strip_prefix strip_suffix split lines basename dirname path_join c_escape dedent cmp dup`; `s[i]` → `u8` (O(i): no stored length; loop with `for i, c in s` or `s.bytes()[i]`, not `while i < s.len()`); `s[i..j]`, `s[i..]` → owned copies. `Buf`: `buf_new() push push_byte push_i64 push_indent len str take clear truncate`.
 
 ## Collections
 

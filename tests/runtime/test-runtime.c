@@ -22,6 +22,9 @@ test_str_basics(
 
 	g_assert_cmpint(tlw_str_len("héllo"), ==, 6);
 	g_assert_cmpint(tlw_str_at("abc", 1), ==, 'b');
+	g_assert_cmpint(tlw_str_at("abc", 0), ==, 'a');
+	g_assert_cmpint(tlw_str_at("abc", 2), ==, 'c');
+	g_assert_cmpint(tlw_str_at("h\xc3\xa9", 2), ==, 0xa9);
 	a = tlw_str_slice("abcdef", 1, 4);
 	g_assert_cmpstr(a, ==, "bcd");
 	/* out-of-range and inverted slices clamp instead of reading past the end */
@@ -316,6 +319,12 @@ test_panics(
 			tlw_index(3, 3);
 		else if (g_strcmp0(which, "neg") == 0)
 			tlw_index(-1, 3);
+		else if (g_strcmp0(which, "str_end") == 0)
+			tlw_str_at("abc", 3);
+		else if (g_strcmp0(which, "str_far") == 0)
+			tlw_str_at("abc", G_MAXINT64);
+		else if (g_strcmp0(which, "str_neg") == 0)
+			tlw_str_at("abc", -1);
 		else if (g_strcmp0(which, "unwrap") == 0)
 			tlw_unwrap(NULL);
 		else if (g_strcmp0(which, "pop") == 0)
@@ -325,7 +334,7 @@ test_panics(
 		return;
 	}
 	{
-		static const gchar *const cases[] = { "index", "neg", "unwrap", "pop", "unreachable" };
+		static const gchar *const cases[] = { "index", "neg", "str_end", "str_far", "str_neg", "unwrap", "pop", "unreachable" };
 		gsize i;
 
 		for (i = 0; i < G_N_ELEMENTS(cases); i++) {
@@ -333,6 +342,9 @@ test_panics(
 			g_test_trap_subprocess(NULL, 0, G_TEST_SUBPROCESS_INHERIT_STDIN);
 			g_test_trap_assert_failed();
 			g_test_trap_assert_stderr("*tallow: panic:*");
+			/* a string index past the end still names the full length */
+			if (g_str_has_prefix(cases[i], "str_"))
+				g_test_trap_assert_stderr("*(length 3)*");
 		}
 	}
 }

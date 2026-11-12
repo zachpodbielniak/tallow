@@ -59,6 +59,9 @@ struct Parser {
 	attr_tailrec: bool,
 	/* `@lua("name")` seen, for the next function (0.16) */
 	attr_lua: own str,
+	/* `@changes(a, b)` seen, for the next function (0.25.0) */
+	attr_changes: own [str],
+	attr_changes_loc: own Loc,
 	/* `@gtype(kind)` seen, for the next struct or iface; @signals of the
 	 * struct being parsed */
 	attr_gtype: own str,
@@ -612,7 +615,7 @@ fn parse_sub_expr(p: Parser, start: i64, end: i64, l: Loc) -> own Expr {
 	var sub = Parser { d = p.d, kw = p.kw, src = p.src,
 		toks = lex_range(p.d, p.kw, l.src, start, end, l.line, l.col), pos = 0, no_struct = false,
 		err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false, no_pipe = false, lambdas = [],
-		lambda_count = 0, attr_specialize = false, attr_tailrec = false, attr_lua = "", attr_gtype = "",
+		lambda_count = 0, attr_specialize = false, attr_tailrec = false, attr_lua = "", attr_changes = [], attr_changes_loc = loc_none(), attr_gtype = "",
 		pending_signals = [], borrow_from = [], borrow_from_loc = loc_none() };
 	if sub.toks.len() == 1 {
 		p.d.error(l, "E0108", "empty interpolation `\${}`");
@@ -2325,11 +2328,24 @@ fn parse_fn(p: Parser) -> own Item {
 	p.attr_tailrec = false;
 	it.lua_export = p.attr_lua.dup();
 	p.attr_lua = "".dup();
+	take_changes(p, it);
 	return it;
+}
+
+/* hand a pending `@changes(..)` to the function just parsed */
+fn take_changes(p: Parser, it: Item) {
+	while p.attr_changes.len() > 0 {
+		it.changes.insert(0, p.attr_changes.pop());
+	}
+	it.changes_loc = loc_copy(p.attr_changes_loc);
 }
 
 /* name :: A -> B -> R ! GError */
 fn parse_signature(p: Parser) {
+	if p.attr_changes.len() > 0 {
+		p.d.error(p.attr_changes_loc, "E0201", "@changes goes before `fn` or `extern fn`, not a `name :: ...` signature");
+		p.attr_changes = [];
+	}
 	let t = p.advance();
 	p.advance();
 	var types: [TypeExpr] = [];
@@ -2956,6 +2972,7 @@ fn parse_extern(p: Parser) -> own Item {
 	it.caps = caps;
 	it.has_caps = has_caps;
 	it.user_extern = true;
+	take_changes(p, it);
 	return it;
 }
 
@@ -2990,7 +3007,7 @@ fn parse_fragment(d: Diag, kw: {str: TokKind}, src: i64, start: i64, end: i64, l
 		lambda_base: i64) -> own Module {
 	var p = Parser { d = d, kw = kw, src = src, toks = lex_range(d, kw, src, start, end, line, col), pos = 0,
 		no_struct = false, err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false, no_pipe = false, lambdas = [],
-		lambda_count = lambda_base, attr_specialize = false, attr_tailrec = false, attr_lua = "", attr_gtype = "",
+		lambda_count = lambda_base, attr_specialize = false, attr_tailrec = false, attr_lua = "", attr_changes = [], attr_changes_loc = loc_none(), attr_gtype = "",
 		pending_signals = [], borrow_from = [], borrow_from_loc = loc_none() };
 	var m = Module { name = none, prefix = none, type_prefix = "", src = src, imports = [], items = [],
 		names = {}, loc = p.here(), is_prelude = false, is_gir = false, c_includes = [], packages = [], lambda_next = 0, uses_lua = false, caps = [], has_caps = false };
@@ -3183,6 +3200,18 @@ fn parse_items(p: Parser, m: Module) {
 						p.expect(RParen, "to close @specialize");
 					}
 					p.attr_specialize = true;
+				} else if an.kind == TIdent && an.text == "changes" {
+					/* @changes(b, ..): the borrowed parameters a pure function changes (0.25.0) */
+					p.advance();
+					p.attr_changes_loc = loc_copy(an.loc);
+					p.expect(LParen, "after @changes");
+					while !p.at(RParen) && !p.at(TEof) {
+						p.attr_changes.push(p.expect_ident("a parameter name"));
+						if !p.accept(Comma) {
+							break;
+						}
+					}
+					p.expect(RParen, "to close @changes");
 				} else if an.kind == TIdent && an.text == "tailrec" {
 					/* @tailrec: every self call is a tail call (tallow 0.15) */
 					p.advance();
@@ -3213,7 +3242,7 @@ fn parse_items(p: Parser, m: Module) {
 					}
 					p.attr_gtype = kind;
 				} else {
-					p.d.error(an.loc, "E0201", "unknown attribute `@${an.text}` (@gtype, @lua, @specialize, @tailrec, and @prop / @signal inside a struct)");
+					p.d.error(an.loc, "E0201", "unknown attribute `@${an.text}` (@changes, @gtype, @lua, @specialize, @tailrec, and @prop / @signal inside a struct)");
 					p.advance();
 				}
 			}
@@ -3308,7 +3337,7 @@ fn parse_module(d: Diag, kw: {str: TokKind}, src: i64) -> own Module {
 	let n = d.sources[src].bytes.len();
 	var p = Parser { d = d, kw = kw, src = src, toks = lex_range(d, kw, src, 0, n, 1, 1), pos = 0,
 		no_struct = false, err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false, no_pipe = false, lambdas = [],
-		lambda_count = 0, attr_specialize = false, attr_tailrec = false, attr_lua = "", attr_gtype = "",
+		lambda_count = 0, attr_specialize = false, attr_tailrec = false, attr_lua = "", attr_changes = [], attr_changes_loc = loc_none(), attr_gtype = "",
 		pending_signals = [], borrow_from = [], borrow_from_loc = loc_none() };
 	var m = Module { name = none, prefix = none, type_prefix = "", src = src, imports = [], items = [],
 		names = {}, loc = p.here(), is_prelude = false, is_gir = false, c_includes = [], packages = [], lambda_next = 0, uses_lua = false, caps = [], has_caps = false };

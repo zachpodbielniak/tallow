@@ -1,0 +1,31 @@
+pure_alias.tlw:10:17: error[E0608]: `by_match` is `pure`, so it cannot assign into its borrowed parameter `u` (through `p`, which points into it) (take it `own` to change it)
+    10 | 		some p => { p.c = 99; }
+       | 		              ^
+pure_alias.tlw:17:5: error[E0608]: `by_loop` is `pure`, so it cannot assign into its borrowed parameter `u` (through `p`, which points into it) (take it `own` to change it)
+    17 | 		p.c = 98;
+       | 		  ^
+pure_alias.tlw:23:4: error[E0608]: `by_let` is `pure`, so it cannot assign into its borrowed parameter `u` (through `q`, which points into it) (take it `own` to change it)
+    23 | 	q.c = 97;
+       | 	  ^
+pure_alias.tlw:25:5: error[E0608]: `by_let` is `pure`, so it cannot change its borrowed parameter `u` (through `ys`, which points into it) with `.push()` (take it `own` to change it)
+    25 | 	ys.push(P { c = 1 });
+       | 	   ^
+pure_alias.tlw:30:17: error[E0608]: `by_tuple` is `pure`, so it cannot assign into its borrowed parameter `u` (through `a`, which points into it) (take it `own` to change it)
+    30 | 		(a, _) => { a.c = 96; }
+       | 		              ^
+pure_alias.tlw:36:4: error[E0608]: `by_value` is `pure`, so it cannot assign into its borrowed parameter `u` (through `q`, which points into it) (take it `own` to change it)
+    36 | 	q.c = 95;
+       | 	  ^
+pure_alias.tlw:40:4: error[E0608]: `by_owned_gobject` is `pure`, so it cannot assign into the GObject `d`, which it did not create (GObjects are shared: the change is seen outside)
+    40 | 	d.n = 94;
+       | 	  ^
+pure_alias.tlw:45:4: error[E0608]: `by_gobject_alias` is `pure`, so it cannot assign into its borrowed parameter `d` (through `e`, which points into it)
+    45 | 	e.n = 93;
+       | 	  ^
+pure_alias.tlw:55:6: error[E0608]: this lambda goes where a `pure fn` is expected, so it is checked as pure and cannot assign into its capture `u` (through `p`, which points into it)
+    55 | 			p.c = 92;
+       | 			  ^
+pure_alias.tlw:63:38: error[E0608]: a contract condition is checked like a `pure` function, so it cannot assign into `u` (through `p`, which points into it)
+    63 | 	requires match u.op { some p => { p.c = 91; true }, none => true }
+       | 	                                    ^
+tallow: 10 errors
