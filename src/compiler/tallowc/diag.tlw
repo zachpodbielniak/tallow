@@ -205,6 +205,7 @@ diag_codes() = [
 	"E0609 lambda uses a local it did not capture",
 	"E0610 ensures reads an owned parameter",
 	"E0611 constant cannot be computed at compile time",
+	"E0612 impure function where a pure fn is expected",
 	"E0701 inline block binding is not a simple name",
 	"E0702 unknown inline language",
 	"E0703 value cannot cross an inline boundary",

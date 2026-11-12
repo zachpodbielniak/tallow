@@ -29,6 +29,7 @@
 | VM name | =suet= (decided 2026-11-12): the raw fat before rendering, since it runs Tallow without rendering it to C; =tallow run --backend=suet=, =libtallow-suet=; not =tvm= (Apache TVM) |
 | Compatibility | 0.x minors may break anything; from 1.0, every program and library written for 1.x builds and behaves the same on every later 1.y; only 2.0 may break it (decided 2026-11-12; see [[file:development/versioning.org::#compatibility][versioning]]) |
 | Functional core | =pure= wherever it fits: new compiler passes (the borrow checker first), suet's compiler and interpreter step, and the standard library; effects at one impure edge (decided 2026-11-12) |
+| Pure reach | =pure fn(..)= types coerce to =fn(..)= only; a lambda where one is expected is checked as pure, captures read-only; a pure function may call its own plain =fn= parameters, and pure callers must pass pure functions there (one implicit effect variable), so =tallow.list= is =pure= without pure copies; a pure function may change an =own= parameter (decided 2026-11-12 with 0.17; see [[#pure-reach][why]]) |
 | Exclusivity | one writer or many readers applies to Tallow-owned values only; GObjects and GIR values stay shared and reference-counted, with no =unsafe= around GTK; the absence of =pure= is what marks effectful code (decided 2026-11-12) |
 | C prefixes | types =Tlw*=, functions =tlw_*=, macros =TLW_*=; libtallow =Tallow*= / =tallow_*= |
 
@@ -53,6 +54,20 @@ Zero conversion at every GLib/GIR boundary. Copies are explicit, so no row of th
 
 ** suet as a functional core
 An interpreter that is =pure fn step(vm: own Vm) -> own Vm= cannot do anything but compute the next state; every effect comes back as a request the driver performs. That puts the whole sandbox in the driver: one function decides which GIR calls, files and sockets a program reaches, and the interpreter cannot bypass it because the checker forbids it from calling anything impure. The same shape makes the step testable in isolation (feed a state, compare the next one) and the corpus diff between the C and suet backends deterministic. It needs two extensions to =pure= (0.17): pure function types, and changing an =own= parameter the caller moved in, which no caller can observe.
+
+** Pure reach: function types and higher-order pure code
+:PROPERTIES:
+:CUSTOM_ID: pure-reach
+:END:
+Pure code has to be higher-order (a VM step dispatching through a table, =map= / =fold= over the checked AST) without giving up the guarantee that a =pure= function has no effects. Three designs were weighed for the standard library's =map=, =filter=, =fold= and the rest:
+
+- Change their parameters to =pure fn(..)=. Simple, but every existing caller that passes a printing or counting lambda breaks, and impure code loses the functions.
+- Keep them impure and add pure copies (=map_pure=, ...). Sound and simple to check, but it doubles the library and every future higher-order function, and the names leak into every caller.
+- Effect polymorphism with one implicit effect variable, the one chosen: a =pure= function may call its own plain =fn= parameters, and the effect of such a call is its caller's. Callers from impure code pass anything, as before. Callers from pure code must pass pure functions there (E0612), and a lambda written there is checked as pure. A pure function passing its own =fn= parameter on is fine, because its caller already passed a pure function. No signature in the tree changed and no copies exist.
+
+It stays sound by keeping the polymorphic case narrow: only the parameter itself is callable this way. A plain =fn= reached through a local, a field, an optional, an array or a capture is not, because the call site cannot see what it holds; and every call made from pure code, of a named function or a function value, checks its =fn= arguments the same way, so a pure function type taking a =fn= (=pure fn(fn(i64)) -> i64=) is pure in the way of its argument too. Explicit =pure fn= types cover the rest (tables and fields of functions, captures): they are checked at the point a function becomes one, and =pure fn= only ever weakens to =fn=. Function types inside other types are invariant, because a =[pure fn]= that could be read as a =[fn]= could have an impure function pushed into it.
+
+Changing an =own= parameter is allowed because it is unobservable: the caller gave the value up, so the only way to see the change is the result. That keeps =pure fn step(vm: own Vm) -> own Vm= a function of its arguments while it updates the state in place, with no copy.
 
 ** No exclusivity for GObjects
 Rust-style exclusive mutable borrows do not fit GObject: signals, callbacks and reference counting all mean several holders that may each change the object. Enforcing exclusivity there would put =unsafe= around every GTK call, which is noise rather than safety. Tallow-owned memory (strings, arrays, maps, structs, sums) gets the full check; effects on shared objects are made visible by the lack of =pure= instead.

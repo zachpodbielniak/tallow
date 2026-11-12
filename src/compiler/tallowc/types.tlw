@@ -36,6 +36,9 @@ struct Type {
 	/* KParam: the type variable's name (its dictionary is tlw_dict_<name>);
 	 * item is the interface constraining it */
 	pname: own str,
+	/* KFn: a `pure fn(...)` type (tallow 0.17): it holds only pure
+	 * functions, so pure code may call it */
+	is_pure: bool,
 }
 
 type SymKind = YLocal | YParam | YItem;
@@ -194,7 +197,7 @@ fn compiler_new() -> own Compiler {
 
 fn mk_type(c: Compiler, kind: TKind) -> i64 {
 	c.types.push(Type { kind = kind, nullable = false, elem = -1, key = -1, elem_own = false, item = -1, elems = [],
-		elems_own = [], tuple_id = -1, pname = "" });
+		elems_own = [], tuple_id = -1, pname = "", is_pure = false });
 	return c.types.len() - 1;
 }
 
@@ -215,7 +218,7 @@ fn ty_copy(c: Compiler, t: i64) -> i64 {
 		eo.push(s.elems_own[i]);
 	}
 	c.types.push(Type { kind = s.kind, nullable = s.nullable, elem = s.elem, key = s.key, elem_own = s.elem_own,
-		item = s.item, elems = es, elems_own = eo, tuple_id = s.tuple_id, pname = s.pname.dup() });
+		item = s.item, elems = es, elems_own = eo, tuple_id = s.tuple_id, pname = s.pname.dup(), is_pure = s.is_pure });
 	return c.types.len() - 1;
 }
 
@@ -274,9 +277,14 @@ pure fn ty_equal(c: Compiler, a: i64, b: i64) -> bool {
 		KTuple => tuple_equal(c, x, y),
 		KParam => x.item == y.item,
 		KFuture => ty_equal(c, x.elem, y.elem),
-		KFn => tuple_equal(c, x, y) && x.elem_own == y.elem_own && ty_equal(c, x.elem, y.elem),
+		KFn => x.is_pure == y.is_pure && fn_shape_equal(c, x, y),
 		_ => true,
 	};
+}
+
+/* two function types with the same parameters and result (purity aside) */
+pure fn fn_shape_equal(c: Compiler, x: Type, y: Type) -> bool {
+	return tuple_equal(c, x, y) && x.elem_own == y.elem_own && ty_equal(c, x.elem, y.elem);
 }
 
 pure fn tuple_equal(c: Compiler, x: Type, y: Type) -> bool {
@@ -384,6 +392,9 @@ fn tname(c: Compiler, t: i64) -> own str {
 		KParam => s.push(x.pname),
 		KFuture => s.push("future<${tname(c, x.elem)}>"),
 		KFn => {
+			if x.is_pure {
+				s.push("pure ");
+			}
 			s.push("fn(");
 			for i, e in x.elems {
 				if i > 0 {

@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs language
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-08T21:00:00-0500
-#+version: 0.5.0
+#+updated: 2026-11-12T13:00:00-0500
+#+version: 0.17.0
 
 * Two ways to define a function
 :PROPERTIES:
@@ -89,7 +89,7 @@ fn main() {
 :END:
 =x |> f(a)= is =f(x, a)= and =x |> f= is =f(x)=: the left side becomes the first argument, with no allocation. =|>= binds looser than every binary operator and associates to the left, so =n |> double |> add(1)= is =add(double(n), 1)=. Only =??= is looser.
 
-* Pure functions (tallow 0.5)
+* Pure functions (tallow 0.5, 0.17)
 :PROPERTIES:
 :CUSTOM_ID: pure
 :END:
@@ -108,7 +108,88 @@ fn main() {
 }
 #+end_src
 
-=pure fn=, =pure name :: ...= and =pure extern fn= mark functions without effects. The C is unchanged; the checker enforces that a pure function calls only pure functions, calls no function values, contains no =inline= block and changes none of its parameters (E0608). It may build and change its own locals. The prelude's =str_*= functions, =bytes_slice= and =buf_new= / =buf_len= / =buf_str= are pure, as are =tallow.list='s =range=, =sum=, =take=, =drop= and =reverse=.
+=pure fn=, =pure name :: ...= and =pure extern fn= mark functions without effects. The C is unchanged; the checker enforces that a pure function calls only pure functions, calls no function values other than those below, contains no =inline= block and changes none of its borrowed parameters (E0608). It may build and change its own locals. The prelude's =str_*= functions, =bytes_slice= and =buf_new= / =buf_len= / =buf_str= are pure, as is all of =tallow.list= (its functions that take a function are pure in the way of that function, see below).
+
+** Changing an =own= parameter (tallow 0.17)
+:PROPERTIES:
+:CUSTOM_ID: pure-own
+:END:
+A pure function may change a parameter it takes =own=: assign to it, its fields and elements, and call =push=, =pop=, =insert=, =remove=, =clear=, =sort= and map =remove= on it. The caller moved the value in, so no caller can observe the change, and the function is still a function of its arguments. State threads through a pure step with no copies: the C takes the pointer, changes it in place and returns it.
+
+#+begin_src tallow :tangle tallow
+struct Counter {
+	n: i64,
+	seen: [i64],
+}
+
+pure fn tick(c: own Counter, x: i64) -> own Counter {
+	c.n += 1;
+	c.seen.push(x);
+	return c;
+}
+
+fn main() {
+	var c = Counter { n = 0, seen = [] };
+	for x in 0..3 {
+		c = tick(c, x);
+	}
+	print("${c.n} ${c.seen.len()}");
+}
+#+end_src
+
+A borrowed parameter (the default) stays read-only: =c.n += 1= on =c: Counter= is E0608, which suggests taking it =own=.
+
+** Pure function types (tallow 0.17)
+:PROPERTIES:
+:CUSTOM_ID: pure-fn-types
+:END:
+=pure fn(A) -> R= is the type of a function value that has no effects. Pure code may call it. Its C is the same =TlwClosure *= as =fn(A) -> R=.
+
+- A pure named function used as a value has a =pure fn= type; an impure one has a plain =fn= type.
+- A lambda written where a =pure fn= is expected (an argument, an annotated =let=, an element of a =[pure fn(..)]=, a =return=) is checked as a pure function: its body follows the rules above, and its captures are read-only (a =var= capture cannot change).
+- A lambda elsewhere has a plain =fn= type, even if its body is pure; annotate the binding (=let f: pure fn(i64) -> i64 = \x -> x + 1;=) to make it pure.
+- =pure fn= coerces to =fn= (purity is forgotten), never the reverse (E0612). Inside other types (=[pure fn(..)]=, maps, tuples) the function types must match exactly.
+
+#+begin_src tallow :tangle tallow
+pure fn twice(f: pure fn(i64) -> i64, x: i64) -> i64 {
+	return f(f(x));
+}
+
+pure fn inc(x: i64) -> i64 {
+	return x + 1;
+}
+
+fn main() {
+	let k = 3;
+	print("${twice(inc, 1)} ${twice(\[k](x) -> x * k, 1)}");
+}
+#+end_src
+
+** Higher-order pure functions (tallow 0.17)
+:PROPERTIES:
+:CUSTOM_ID: pure-higher-order
+:END:
+A pure function may also call its own plain =fn(..)= parameters. Such a function is pure in the way of its function arguments (effect polymorphism with one implicit effect: the caller's):
+
+- Called from impure code, it takes any function, pure or not, exactly as before; =L.each(xs, \(x: i64) { print("${x}"); })= still works.
+- Called from pure code, every argument for a plain =fn= parameter must be pure (E0612): a =pure fn= value, a pure named function, a lambda (written there, it is checked as pure), or the calling pure function's own =fn= parameter passed on.
+
+This is what makes =tallow.list= usable from pure code without pure copies of every function: =map=, =map_indexed=, =filter=, =fold=, =each=, =any=, =all=, =count=, =find= and =index_of= are =pure= with plain =fn= parameters.
+
+#+begin_src tallow :tangle tallow
+import tallow.list as L;
+
+pure fn sum_of_squares(xs: [i64]) -> i64 {
+	let sq = L.map(xs, \x -> x * x);
+	return L.fold(sq, 0, \(a, b) -> a + b);
+}
+
+fn main() {
+	print("${sum_of_squares([1, 2, 3])}");
+}
+#+end_src
+
+Only the parameter itself is called this way: a plain =fn= value reached through a local, a field, an optional or a capture is not callable from pure code (a pure lambda cannot call a plain =fn= it captured; write a loop or give the parameter a =pure fn= type). Generic functions follow the same rules; the instance for a =pure fn= type argument is separate from the one for =fn= (its C name says =pfn=). The design is recorded in [[file:../decisions.org::#pure-reach][decisions]].
 
 * Tail calls (tallow 0.15)
 :PROPERTIES:

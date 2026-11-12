@@ -60,7 +60,7 @@ Imported into every module. All functions are =extern= bindings to [[file:runtim
 :PROPERTIES:
 :CUSTOM_ID: list
 :END:
-=import tallow.list as L;= (since 0.5). The functions over element types are generic and instantiated per element type they are used with; =range= (=i64 -> i64 -> own [i64]=) and =sum= (=[i64] -> i64=) are plain functions.
+=import tallow.list as L;= (since 0.5). The functions over element types are generic and instantiated per element type they are used with; =range= (=i64 -> i64 -> own [i64]=) and =sum= (=[i64] -> i64=) are plain functions. Every function is =pure= (0.17): those taking a function are pure in the way of that function, so pure code may call them with pure functions or lambdas (checked as pure there), and other code with any function ([[file:../language/functions.org::#pure-higher-order][higher-order pure functions]]).
 
 | Function | Signature | Result |
 |----------+-----------+--------|

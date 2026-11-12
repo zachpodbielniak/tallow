@@ -68,7 +68,7 @@ base        = path                                   (* i64, str, Token, ast.Exp
             | '(' ')'
             | '(' type ')'                           (* grouping: (fn(i64) -> i64) -> i64 *)
             | '(' type ( ',' type )+ ')'             [0.5]
-            | 'fn' '(' ( type ( ',' type )* )? ')' ( '->' type )?     [0.5]
+            | 'pure'? 'fn' '(' ( type ( ',' type )* )? ')' ( '->' type )?     [0.5; 'pure' 0.17]
             ;
 #+end_example
 

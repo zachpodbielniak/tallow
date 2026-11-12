@@ -10,11 +10,16 @@
  * Functions that select elements without copying them (filter, take,
  * drop, reverse, find) return borrowed views: `[borrow a]` / `?a` point
  * into the input, which must outlive the result.
+ *
+ * Every function is `pure`. Those taking a function (map, filter, fold,
+ * ...) are pure in the way of their argument (tallow 0.17): called from
+ * pure code they take only a pure function, and a lambda written there is
+ * checked as one; called from other code they take any function.
  */
 module tallow.list prefix "tallow_list";
 
 /* f applied to every element */
-map :: [a] -> (fn(a) -> b) -> own [b]
+pure map :: [a] -> (fn(a) -> b) -> own [b]
 map(xs, f) {
 	var out: [b] = [];
 	for x in xs {
@@ -24,7 +29,7 @@ map(xs, f) {
 }
 
 /* f applied to every element with its index */
-map_indexed :: [a] -> (fn(i64, a) -> b) -> own [b]
+pure map_indexed :: [a] -> (fn(i64, a) -> b) -> own [b]
 map_indexed(xs, f) {
 	var out: [b] = [];
 	for i, x in xs {
@@ -34,7 +39,7 @@ map_indexed(xs, f) {
 }
 
 /* the elements for which keep holds, in order (borrowed) */
-filter :: [a] -> (fn(a) -> bool) -> own [borrow a]
+pure filter :: [a] -> (fn(a) -> bool) -> own [borrow a]
 filter(xs, keep) {
 	var out: [borrow a] = [];
 	for x in xs {
@@ -46,7 +51,7 @@ filter(xs, keep) {
 }
 
 /* f(...f(f(init, x0), x1)..., xn) */
-fold :: [a] -> b -> (fn(b, a) -> b) -> b
+pure fold :: [a] -> b -> (fn(b, a) -> b) -> b
 fold(xs, init, f) {
 	var acc = init;
 	for x in xs {
@@ -56,7 +61,7 @@ fold(xs, init, f) {
 }
 
 /* f called on every element, for its effect */
-each :: [a] -> (fn(a)) -> ()
+pure each :: [a] -> (fn(a)) -> ()
 each(xs, f) {
 	for x in xs {
 		f(x);
@@ -64,7 +69,7 @@ each(xs, f) {
 }
 
 /* does any element satisfy p? */
-any :: [a] -> (fn(a) -> bool) -> bool
+pure any :: [a] -> (fn(a) -> bool) -> bool
 any(xs, p) {
 	for x in xs {
 		if p(x) {
@@ -75,7 +80,7 @@ any(xs, p) {
 }
 
 /* does every element satisfy p? (true for an empty array) */
-all :: [a] -> (fn(a) -> bool) -> bool
+pure all :: [a] -> (fn(a) -> bool) -> bool
 all(xs, p) {
 	for x in xs {
 		if !p(x) {
@@ -86,7 +91,7 @@ all(xs, p) {
 }
 
 /* how many elements satisfy p */
-count :: [a] -> (fn(a) -> bool) -> i64
+pure count :: [a] -> (fn(a) -> bool) -> i64
 count(xs, p) {
 	var n = 0;
 	for x in xs {
@@ -98,7 +103,7 @@ count(xs, p) {
 }
 
 /* the first element satisfying p, if any (borrowed) */
-find :: [a] -> (fn(a) -> bool) -> ?a
+pure find :: [a] -> (fn(a) -> bool) -> ?a
 find(xs, p) {
 	for x in xs {
 		if p(x) {
@@ -109,7 +114,7 @@ find(xs, p) {
 }
 
 /* the index of the first element satisfying p, or -1 */
-index_of :: [a] -> (fn(a) -> bool) -> i64
+pure index_of :: [a] -> (fn(a) -> bool) -> i64
 index_of(xs, p) {
 	for i, x in xs {
 		if p(x) {

@@ -1,0 +1,48 @@
+/* @needs tallow: pure reach (0.17): plain fn values never become pure fn, pure lambdas and borrowed params stay read-only */
+import tallow.list as L;
+
+struct Vm {
+	pc: i64,
+	stack: [i64],
+}
+
+fn noisy(x: i64) -> i64 {
+	print("x");
+	return x;
+}
+
+pure fn twice(f: pure fn(i64) -> i64, x: i64) -> i64 {
+	return f(f(x));
+}
+
+/* borrowed: the caller still sees vm */
+pure fn bump(vm: Vm) {
+	vm.pc += 1;
+	vm.stack.push(1);
+}
+
+pure fn forward(f: fn(i64) -> i64, xs: [i64]) -> i64 {
+	return L.map(xs, f).len();
+}
+
+pure fn bad_lambdas(xs: [i64]) -> i64 {
+	let ys = L.map(xs, \x -> noisy(x));
+	let zs = L.map(xs, \[var n = 0](x) {
+		n += 1;
+		return x + n;
+	});
+	return ys.len() + zs.len() + forward(noisy, xs);
+}
+
+pure fn plain_local(f: fn(i64) -> i64) -> i64 {
+	let g = f;
+	return g(1);
+}
+
+fn main() {
+	let p: pure fn(i64) -> i64 = noisy;
+	print("${twice(noisy, 1)}");
+	var fs: [pure fn(i64) -> i64] = [];
+	let q: fn(i64) -> i64 = \x -> x;
+	fs.push(q);
+}
