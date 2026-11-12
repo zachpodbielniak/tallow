@@ -101,7 +101,7 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 | =a ?? b= (pointer) | =(a != NULL ? a : b)= (=a= evaluated once) | values |
 | =a ?? b= (scalar) | =tlw_c0 = a;= then =(tlw_c0.has ? tlw_c0.val : b)= | values |
 | =s[i..j]= | =tlw_str_slice(s, i, j)= | values |
-| =s[i]= | =tlw_str_at(s, i)= | values |
+| =s[i]= | =tlw_str_at(s, i)= (checks against =strnlen(s, i + 1)=: O(i); the full length only for the panic message, 0.22.1) | values |
 | =xs[i]= | =g_ptr_array_index(xs, tlw_index(i, xs->len))= | loops |
 | =a == b= on =str= | =tlw_str_eq(a, b)= | values |
 | =e as i64= | =((gint64)(e))= | values |

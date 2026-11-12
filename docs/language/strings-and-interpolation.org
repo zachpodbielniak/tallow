@@ -45,7 +45,7 @@ Heredocs (="""..."""=, margin-stripped) and =glob"..."= patterns are covered wit
 :PROPERTIES:
 :CUSTOM_ID: bytes
 :END:
-=s[i]= is the byte at =i= (=u8=, bounds-checked). =s[i..j]= and =s[i..]= are owned copies of a byte range (clamped). =for c in s= walks bytes; =for i, c in s= adds the index.
+=s[i]= is the byte at =i= (=u8=, bounds-checked). A =str= is a C string with no stored length, so the check reads the first =i + 1= bytes: =s[i]= costs O(i) (tallow 0.22.1; it was O(n), a =strlen= per index), and =s.len()= is O(n). A loop that indexes every byte should walk =for i, c in s= or index =s.bytes()= (an =[u8]=, O(1) per index) instead of =while i < s.len() { .. s[i] .. }=, which is quadratic. =s[i..j]= and =s[i..]= are owned copies of a byte range (clamped). =for c in s= walks bytes; =for i, c in s= adds the index.
 
 * Buf
 :PROPERTIES:

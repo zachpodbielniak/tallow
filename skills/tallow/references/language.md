@@ -163,7 +163,7 @@ Borrowed results: `fn get(m: Map, key: str) -> borrow(m) str` names the params t
 
 ## Strings
 
-`len bytes starts_with ends_with contains find rfind find_byte rfind_byte parse_i64 parse_f64 parse_u64_radix trim trim_start upper lower replace repeat strip_prefix strip_suffix split lines basename dirname path_join c_escape dedent cmp dup`; `s[i]` → `u8`; `s[i..j]`, `s[i..]` → owned copies. `Buf`: `buf_new() push push_byte push_i64 push_indent len str take clear truncate`.
+`len bytes starts_with ends_with contains find rfind find_byte rfind_byte parse_i64 parse_f64 parse_u64_radix trim trim_start upper lower replace repeat strip_prefix strip_suffix split lines basename dirname path_join c_escape dedent cmp dup`; `s[i]` → `u8` (O(i): no stored length; loop with `for i, c in s` or `s.bytes()[i]`, not `while i < s.len()`); `s[i..j]`, `s[i..]` → owned copies. `Buf`: `buf_new() push push_byte push_i64 push_indent len str take clear truncate`.
 
 ## Collections
 

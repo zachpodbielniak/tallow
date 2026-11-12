@@ -35,6 +35,10 @@ tlw_str_len(
  * @s: a string
  * @i: byte index, bounds checked
  *
+ * The check reads only the first @i + 1 bytes, so it costs O(@i), not
+ * the O(n) of a strlen; `s.bytes()` gives O(1) indexing for a loop.
+ * Panics when @i is negative or not below the length.
+ *
  * Returns: the byte at @i (`s[i]`)
  */
 guint8
