@@ -1442,7 +1442,7 @@ pure fn b_assign(b0: own BB, c: Compiler, s: Stmt, target: Expr, value: Expr, co
 			}
 			if c.syms[sid].ownp {
 				/* the old value is freed */
-				b = b_inval(b, IK_FREE, ["${sid}"], target.loc, c.syms[sid].name);
+				b = b_inval(b, IK_FREE, ["${sid}"], target.loc, "assign to");
 				var v: [str] = [];
 				if !vp {
 					v = strs_copy(vv);

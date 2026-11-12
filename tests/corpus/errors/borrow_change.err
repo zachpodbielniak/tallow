@@ -1,31 +1,49 @@
-borrow_change.tlw:14:4: error[E0613]: cannot assign to `u.name` while `n` borrows `u.name`
-    14 | 	u.name = "other";
-       | 	  ^
-borrow_change.tlw:13:12: note: `n` borrows `u.name` here
-    13 | 	let n = u.name;
-       | 	          ^
-borrow_change.tlw:15:8: note: the borrow is used here, after the change
-    15 | 	print(n);
-       | 	      ^
-borrow_change.tlw:17:9: error[E0613]: cannot clear `u.tags` while `first` borrows `u.tags[..]`
-    17 | 	u.tags.clear();
-       | 	       ^
-borrow_change.tlw:16:20: note: `first` borrows `u.tags[..]` here
-    16 | 	let first = u.tags[0];
-       | 	                  ^
-borrow_change.tlw:18:8: note: the borrow is used here, after the change
-    18 | 	print(first);
-       | 	      ^
-borrow_change.tlw:20:2: error[E0613]: `rename` may change `u.name` while `m` borrows `u.name`
-    20 | 	rename(u);
+borrow_change.tlw:17:2: error[E0613]: cannot assign to `s` while `lab` borrows `s.label`
+    17 | 	s = Square { side = 2 };
        | 	^
-borrow_change.tlw:8:4: note: `rename` changes it here
-     8 | 	u.name = "renamed";
-       | 	  ^
-borrow_change.tlw:19:12: note: `m` borrows `u.name` here
-    19 | 	let m = u.name;
+borrow_change.tlw:13:12: note: `lab` borrows `s.label` here
+    13 | 	let lab = match s {
        | 	          ^
-borrow_change.tlw:21:8: note: the borrow is used here, after the change
-    21 | 	print(m);
+borrow_change.tlw:18:8: note: the borrow is used here, after the change
+    18 | 	print(lab);
        | 	      ^
-tallow: 3 errors
+borrow_change.tlw:22:5: error[E0613]: cannot push onto `ts` while `t` borrows `ts[..]` (its elements are stored inline and move when it grows)
+    22 | 	ts.push((2, "b"));
+       | 	   ^
+borrow_change.tlw:21:12: note: `t` borrows `ts[..]` here
+    21 | 	let t = ts[0];
+       | 	          ^
+borrow_change.tlw:23:8: note: the borrow is used here, after the change
+    23 | 	print(t.1);
+       | 	      ^
+borrow_change.tlw:33:4: error[E0613]: cannot assign to `u.name` while `n` borrows `u.name`
+    33 | 	u.name = "other";
+       | 	  ^
+borrow_change.tlw:32:12: note: `n` borrows `u.name` here
+    32 | 	let n = u.name;
+       | 	          ^
+borrow_change.tlw:34:8: note: the borrow is used here, after the change
+    34 | 	print(n);
+       | 	      ^
+borrow_change.tlw:36:9: error[E0613]: cannot clear `u.tags` while `first` borrows `u.tags[..]`
+    36 | 	u.tags.clear();
+       | 	       ^
+borrow_change.tlw:35:20: note: `first` borrows `u.tags[..]` here
+    35 | 	let first = u.tags[0];
+       | 	                  ^
+borrow_change.tlw:37:8: note: the borrow is used here, after the change
+    37 | 	print(first);
+       | 	      ^
+borrow_change.tlw:39:2: error[E0613]: `rename` may change `u.name` while `m` borrows `u.name`
+    39 | 	rename(u);
+       | 	^
+borrow_change.tlw:27:4: note: `rename` changes it here
+    27 | 	u.name = "renamed";
+       | 	  ^
+borrow_change.tlw:38:12: note: `m` borrows `u.name` here
+    38 | 	let m = u.name;
+       | 	          ^
+borrow_change.tlw:40:8: note: the borrow is used here, after the change
+    40 | 	print(m);
+       | 	      ^
+tallow: 5 errors
