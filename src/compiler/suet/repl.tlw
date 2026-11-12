@@ -191,7 +191,7 @@ fn run_input(s: Session, vm: own Vm, p: Program, stmt: str) -> own Vm {
 	s.drv.stop = "".dup();
 	/* the session's own `uses` grant, checked by the driver (a REPL is
 	 * never confined by the kernel: later inputs may need more) */
-	if p.caps_sandbox {
+	if p.caps_sandbox && !p.caps_deferred {
 		s.drv.pol.prog = caps_resolve(caps_of(p.caps));
 	} else {
 		s.drv.pol.prog = caps_all();

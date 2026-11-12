@@ -85,7 +85,10 @@ fn cmd_run(o: Opts) -> int {
 			 * that set and the command line's
 			 */
 			var kernel = false;
-			if p.caps_sandbox {
+			if p.caps_sandbox && p.caps_deferred {
+				/* `uses sandbox(deferred);`: main's sandbox_apply() confines */
+				suet_caps_defer(p.caps);
+			} else if p.caps_sandbox {
 				kernel = suet_caps_apply(p.caps);
 			}
 			let pol = policy_for(o.pol, p, kernel);

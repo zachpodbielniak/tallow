@@ -52,6 +52,8 @@ gchar    *suet_self_dir(void);
 
 gchar    *suet_abs_path(const gchar *path);
 gboolean  suet_caps_apply(GPtrArray *caps);
+void      suet_caps_defer(GPtrArray *caps);
+gboolean  suet_caps_kernel(void);
 
 /* ---- foreign calls ---- */
 

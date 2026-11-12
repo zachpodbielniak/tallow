@@ -301,6 +301,8 @@ struct Program {
 	 * root module's non-generic functions) */
 	tys: own [TyDesc],
 	entries: own {str: i64},
+	/* `uses sandbox(deferred);`: enforced from main's sandbox_apply() on */
+	caps_deferred: bool,
 }
 
 /* a listing of the code, one instruction per line */

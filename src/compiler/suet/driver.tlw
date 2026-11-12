@@ -259,11 +259,12 @@ fn caps_resolve(k: own Caps) -> own Caps {
  * with the program's own set when it declares capabilities (the same
  * condition under which the C backend's main sandboxes itself), its paths
  * made absolute. `kernel` says the process was confined with that set
- * (suet_caps_apply).
+ * (suet_caps_apply). A deferred set (`uses sandbox(deferred);`) starts
+ * unenforced; perform switches it on at sandbox_apply().
  */
 fn policy_for(base: Policy, p: Program, kernel: bool) -> own Policy {
 	var pol = policy_copy(base);
-	if p.caps_sandbox {
+	if p.caps_sandbox && !p.caps_deferred {
 		pol.prog = caps_resolve(caps_of(p.caps));
 		pol.prog.kernel = kernel;
 	} else {
@@ -588,11 +589,13 @@ struct Driver {
 	/* the host's bindings (libtallow-suet): its functions for `extern fn`
 	 * symbols and its output hook; empty in tallow-suet */
 	host: own SuetHost,
+	/* the program called sandbox_decline() (a deferred sandbox) */
+	declined: bool,
 }
 
 fn driver_new(pol: own Policy, abort_on_panic: bool) -> own Driver {
 	return Driver { ffi = suet_ffi_new(), pol = pol, abort_on_panic = abort_on_panic, stop = "", stop_msg = "",
-		gir_kinds = {}, host = suet_host_new() };
+		gir_kinds = {}, host = suet_host_new(), declined = false };
 }
 
 /* the directory host modules (libtallow-suet's add_module_source) live
@@ -874,6 +877,17 @@ fn perform(d: Driver, vm: own Vm, p: Program, ext: i64, nargs: i64) -> own Vm {
 		d.stop_msg = "suet: cannot call ${x.name}: ${suet_ffi_error(d.ffi)}";
 		return m;
 	}
+	/* a deferred sandbox: the program's set holds from sandbox_apply() on
+	 * (the call above confined the process when tallow-suet run deferred
+	 * it), and never after sandbox_decline() */
+	if p.caps_sandbox && p.caps_deferred && d.pol.prog.all {
+		if x.cname == "tlw_caps_sandbox_decline" {
+			d.declined = true;
+		} else if x.cname == "tlw_caps_sandbox_apply" && !d.declined {
+			d.pol.prog = caps_resolve(caps_of(p.caps));
+			d.pol.prog.kernel = suet_caps_kernel();
+		}
+	}
 	return take_result(d, m, x, nargs);
 }
 
@@ -1041,3 +1055,5 @@ extern fn suet_flush() = "suet_flush";
 extern fn suet_abort_panic(msg: str) = "suet_abort_panic";
 extern fn suet_abs_path(path: str) -> own str = "suet_abs_path";
 extern fn suet_caps_apply(caps: [str]) -> bool = "suet_caps_apply";
+extern fn suet_caps_defer(caps: [str]) = "suet_caps_defer";
+extern fn suet_caps_kernel() -> bool = "suet_caps_kernel";
