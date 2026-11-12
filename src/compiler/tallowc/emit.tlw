@@ -1751,6 +1751,22 @@ fn emit_op_call(em: Em, e: Expr, op: Op, l: Expr, r: ?Expr) -> own CVal {
 }
 
 /* binary operators; && and || with statement-needing operands short-circuit by hand */
+/*
+ * c_int_literal: e is an i64 literal that int_literal renders as a plain
+ * C `int` constant (it fits 32 bits), or `-`/`~` of one: C evaluates
+ * arithmetic on two of them in `int`, not 64 bits
+ */
+pure fn c_int_literal(c: Compiler, e: Expr) -> bool {
+	if e.ty < 0 || c.types[e.ty].kind != KI64 || e.op_fn >= 0 {
+		return false;
+	}
+	return match e.k {
+		EInt { ival, uns, .. } => !uns && ival <= 2147483647 && ival >= 0 - 2147483647,
+		EUnary { op, operand } => (op == OpNeg || op == OpBitNot) && c_int_literal(c, operand),
+		_ => false,
+	};
+}
+
 fn emit_binary(em: Em, op: Op, l: Expr, r: Expr) -> own CVal {
 	let c = em.c;
 	let lt = l.ty;
@@ -1801,6 +1817,14 @@ fn emit_binary(em: Em, op: Op, l: Expr, r: Expr) -> own CVal {
 	/* narrow integer arithmetic is truncated back to its type */
 	let arith = op == OpAdd || op == OpSub || op == OpMul || op == OpDiv || op == OpMod ||
 	            op == OpBitAnd || op == OpBitOr || op == OpBitXor || op == OpShl || op == OpShr;
+	/* i64 arithmetic whose C operands are both plain `int` literals (or the
+	 * left operand of a shift is one) would be computed in C `int`:
+	 * widen the left operand so `1 << 62` and `1000000 * 1000000` are
+	 * 64-bit */
+	let shift = op == OpShl || op == OpShr;
+	if arith && c.types[lt].kind == KI64 && c_int_literal(c, l) && (shift || c_int_literal(c, r)) {
+		return cv("((gint64)${lc} ${op_text(op)} ${rc})", false);
+	}
 	if arith && is_narrow(c.types[lt].kind) {
 		return cv("((${ctype(em, lt, false)})(${lc} ${op_text(op)} ${rc}))", false);
 	}

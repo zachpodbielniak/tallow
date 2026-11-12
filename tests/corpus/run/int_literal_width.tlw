@@ -1,0 +1,18 @@
+/* integer literals are i64: arithmetic on two of them, or a shift of one,
+ * is computed in 64 bits, not C int */
+fn main() {
+	let n = 62;
+	print("${1 << 62}");
+	print("${1 << n}");
+	print("${(1 << 40) >> 8}");
+	print("${1000000 * 1000000}");
+	print("${2147483647 + 1}");
+	print("${0 - 2147483647 - 2}");
+	print("${-2147483647 * 2}");
+	print("${~0 << 40}");
+	let i: i32 = 1 << 20;
+	print("${i}");
+	print("${S}");
+}
+
+let S: i64 = (1 << 62) + 1000000 * 1000000;
