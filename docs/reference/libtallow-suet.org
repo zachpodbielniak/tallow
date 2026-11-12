@@ -234,6 +234,17 @@ if (!tallow_suet_get_function_signature(vm, "on_event", &names, &types, &result,
 - is passed back in =tallow_suet_call()= as an argument of the same Tallow type (checked: =ARGS= otherwise) without copying: a struct changed by the call is changed for every holder, as in Tallow;
 - has =tallow_suet_value_get_type_name()= (="State"=, ="[str]"=, ="?i64"=), =tallow_suet_value_get_suet()=, and =tallow_suet_value_to_variant(value, &error)= for its GVariant form (a new, non-floating reference).
 
+Parts of a value (0.25.1), so a host need not convert a whole state to a GVariant to read one piece of it:
+
+| Function | Does |
+|----------+------|
+| =tallow_suet_value_get_child(value, key, &error)= | a part as a =TallowSuetValue= of its own (a new root, of the part's Tallow type): a tuple's or an array's element by index (="0"=, ="1"=), a struct's field by name (or position), the field of a sum's payload by name (or position), a map's entry by key; =ARGS= when there is no such part |
+| =tallow_suet_value_get_length(value, &error)= | how many parts it has (elements, fields, payload fields, entries); =-1= and =ARGS= for a value without parts (a scalar, a string, =none=) |
+| =tallow_suet_value_dup_variant_name(value, &error)= | the variant a sum or a Tallow enum holds (="Circle"=), so the host knows which payload fields there are; =NULL= and =ARGS= for other types |
+| =tallow_suet_value_new_from_variant(self, type_name, variant, &error)= | a value made from its GVariant form without a call (a saved state restored): =type_name= is spelled as =get_type_name= spells it and must be a type the loaded program's callable functions or host functions pass (=NOT_FOUND= otherwise); =variant= is checked like a call argument (=ARGS=); a floating =variant= is sunk |
+
+A part is not a copy: it is the VM value the parent holds, and it keeps it alive on its own. A function returning a state and a reply, =fn on_event(s: own State, ev: str) -> own (State, str)=, is split with =get_child(pair, "0")= and =get_child(pair, "1")=; the pair can then be released.
+
 This is what a functional plugin needs: the host keeps =state=, and calls =on_event(state, ev) -> state= for every event.
 
 ** Marshalling
@@ -393,6 +404,5 @@ Build with =gcc -std=gnu89 host.c $(pkg-config --cflags --libs tallow-suet-1.0)=
 :CUSTOM_ID: not-yet
 :END:
 - A host function calling back into the =TallowSuet= that called it (=BUSY=), and GObject or =extern type= handles as host-function arguments or results (pass them inside a =TallowSuetValue=).
-- Making a =TallowSuetValue= from a GVariant without a call (the host passes the GVariant itself, or a function such as =init= builds the value).
 - Stepping the machine from the host: =step= is internal (tested in =tests/libtallow-suet/test-suet.c=).
 - Confining the host process with a program's =uses= set: a host is never confined (a sandbox cannot be lifted), so the driver checks the program's paths itself instead ([[file:../compiler/suet.org::#sandbox][suet's sandbox]]).

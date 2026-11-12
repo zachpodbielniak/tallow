@@ -251,6 +251,289 @@ fn plugin_variant(pl: Plugin, vm: Vm, root: i64, ty: i64) -> own str {
 	}
 }
 
+/* ---- the parts of a value the host holds (0.25.1) ---- */
+
+/* one part of a value: its type index and VM value, or why there is none */
+struct Part {
+	msg: own str,
+	ty: i64,
+	t: i64,
+	v: i64,
+}
+
+/* the slots of a record or array on the heap, and a sum's variant */
+struct Slots {
+	ok: bool,
+	t: own [i64],
+	v: own [i64],
+	variant: i64,
+}
+
+pure fn slots_of(vm: Vm, t: i64, v: i64) -> own Slots {
+	var out = Slots { ok = false, t = [], v = [], variant = -1 };
+	if t != T_REF || v < 0 || v >= vm.heap.len() {
+		return out;
+	}
+	match vm.heap[v] {
+		OArr { t = ts, v = vs } => {
+			out.ok = true;
+			out.t = ints_copy(ts);
+			out.v = ints_copy(vs);
+		}
+		ORec { t = ts, v = vs, variant, .. } => {
+			out.ok = true;
+			out.t = ints_copy(ts);
+			out.v = ints_copy(vs);
+			out.variant = variant;
+		}
+		_ => {}
+	}
+	return out;
+}
+
+pure fn no_part(msg: str) -> own Part {
+	return Part { msg = msg.dup(), ty = -1, t = 0, v = 0 };
+}
+
+/* the descriptor of a sum's variant `vi` (its fields), or -1 */
+pure fn field_desc(d: TyDesc, vi: i64) -> i64 {
+	if d.k != "sum" || vi < 0 || vi >= d.sub.len() {
+		return -1;
+	}
+	return d.sub[vi];
+}
+
+/*
+ * part_of :: Vm -> Program -> i64 -> i64 -> i64 -> str -> own Part
+ * Child `key` of value (t, v) of type `ty`: a tuple's or array's element
+ * by index, a struct's field (or a sum's payload field) by name or
+ * index, a map's entry by key.
+ */
+pure fn part_of(vm: Vm, p: Program, ty: i64, t: i64, v: i64, key: str) -> own Part {
+	let d = p.tys[ty];
+	if t == T_NONE {
+		return no_part("the ${d.name} is none");
+	}
+	let k = d.k;
+	let idx = key.parse_i64();
+	if k == "smap" || k == "imap" {
+		if t != T_REF {
+			return no_part("a ${d.name} was expected");
+		}
+		match vm.heap[v] {
+			OMapS { t = ts, v = vs } => {
+				match ts[key] {
+					some et => return Part { msg = "", ty = d.sub[0], t = et, v = vs[key] ?? 0 },
+					none => return no_part("the ${d.name} has no key ${key}"),
+				}
+			}
+			OMapI { t = ts, v = vs } => {
+				match idx {
+					some i => {
+						match ts[i] {
+							some et => return Part { msg = "", ty = d.sub[0], t = et, v = vs[i] ?? 0 },
+							none => return no_part("the ${d.name} has no key ${key}"),
+						}
+					}
+					none => return no_part("the ${d.name} has integer keys, not ${key}"),
+				}
+			}
+			_ => return no_part("a ${d.name} was expected"),
+		}
+	}
+	if k != "tuple" && k != "arr" && k != "struct" && k != "sum" {
+		return no_part("a value of type ${d.name} has no parts");
+	}
+	let sl = slots_of(vm, t, v);
+	if !sl.ok {
+		return no_part("a ${d.name} was expected");
+	}
+	/* the descriptor whose names and sub types the slots follow */
+	var fd = ty;
+	if k == "sum" {
+		fd = field_desc(d, sl.variant);
+		if fd < 0 {
+			return no_part("a ${d.name} was expected");
+		}
+	}
+	let f = p.tys[fd];
+	var i = -1;
+	match idx {
+		some n => {
+			i = n;
+		}
+		none => {
+			if k == "struct" || k == "sum" {
+				i = name_index(f.names, key);
+				if i < 0 {
+					return no_part("${f.name} has no field ${key}");
+				}
+			} else {
+				return no_part("a ${d.name} is indexed by number, not ${key}");
+			}
+		}
+	}
+	if i < 0 || i >= sl.t.len() {
+		return no_part("index ${key} is out of range for a ${f.name} of ${sl.t.len()}");
+	}
+	var sub = 0;
+	if k == "arr" {
+		sub = d.sub[0];
+	} else {
+		sub = f.sub[i];
+	}
+	return Part { msg = "", ty = sub, t = sl.t[i], v = sl.v[i] };
+}
+
+/* how many parts value (t, v) of type `ty` has, or -1 when it has none */
+pure fn parts_len(vm: Vm, p: Program, ty: i64, t: i64, v: i64) -> i64 {
+	let d = p.tys[ty];
+	let k = d.k;
+	if t != T_REF {
+		return -1;
+	}
+	if k == "smap" || k == "imap" {
+		match vm.heap[v] {
+			OMapS { t = ts, .. } => return ts.len(),
+			OMapI { t = ts, .. } => return ts.len(),
+			_ => return -1,
+		}
+	}
+	if k != "tuple" && k != "arr" && k != "struct" && k != "sum" {
+		return -1;
+	}
+	let sl = slots_of(vm, t, v);
+	if !sl.ok {
+		return -1;
+	}
+	return sl.t.len();
+}
+
+/*
+ * plugin_child :: Plugin -> own Vm -> i64 -> i64 -> str -> own Vm
+ * Child `key` of root `root` (type `ty`) as a new root: on success
+ * pl.how is "ok", the machine's r the root and pl.code its type index;
+ * otherwise pl.how is "args" and pl.msg says why.
+ */
+fn plugin_child(pl: Plugin, vm: own Vm, root: i64, ty: i64, key: str) -> own Vm {
+	var m = vm;
+	pl.how = "args".dup();
+	match m.roots_t[root] {
+		some t => {
+			let part = part_of(m, pl.p, ty, t, m.roots_v[root] ?? 0, key);
+			if part.msg.len() > 0 {
+				pl.msg = part.msg.dup();
+				return m;
+			}
+			m = root_add(m, part.t, part.v);
+			pl.how = "ok".dup();
+			pl.msg = "".dup();
+			pl.code = part.ty;
+			return m;
+		}
+		none => {
+			pl.msg = "the value was released".dup();
+			return m;
+		}
+	}
+}
+
+/* r: how many parts root `root` (type `ty`) has, -1 when none */
+pure fn plugin_length(vm: own Vm, p: Program, root: i64, ty: i64) -> own Vm {
+	var m = vm;
+	var n = -1;
+	match m.roots_t[root] {
+		some t => {
+			n = parts_len(m, p, ty, t, m.roots_v[root] ?? 0);
+		}
+		none => {}
+	}
+	m.r = n;
+	return m;
+}
+
+/* the name of the variant of root `root` (a sum or a Tallow enum of type
+ * `ty`), or "" */
+pure fn plugin_variant_name(vm: Vm, p: Program, root: i64, ty: i64) -> own str {
+	let d = p.tys[ty];
+	match vm.roots_t[root] {
+		some t => {
+			let v = vm.roots_v[root] ?? 0;
+			if d.k == "enum" && t == T_INT && v >= 0 && v < d.names.len() {
+				return d.names[v].dup();
+			}
+			if d.k == "sum" {
+				let sl = slots_of(vm, t, v);
+				if sl.ok && sl.variant >= 0 && sl.variant < d.names.len() {
+					return d.names[sl.variant].dup();
+				}
+			}
+		}
+		none => {}
+	}
+	return "".dup();
+}
+
+/* the Tallow name of type index `ty` */
+pure fn plugin_type_name(pl: Plugin, ty: i64) -> own str {
+	if ty < 0 || ty >= pl.p.tys.len() {
+		return "?".dup();
+	}
+	return pl.p.tys[ty].name.dup();
+}
+
+/* the index of the type named `name` that values cross as (not a sum's
+ * variant record), or -1 */
+pure fn plugin_type_index(pl: Plugin, name: str) -> i64 {
+	for i, d in pl.p.tys {
+		if d.name == name && d.k != "variant" && d.k != "x" {
+			return i;
+		}
+	}
+	return -1;
+}
+
+/*
+ * plugin_from_variant :: Plugin -> own Vm -> str -> SuetGv -> own Vm
+ * A new root of type `type_name` made from GVariant `g` (its GVariant
+ * form, checked): pl.how "ok", the machine's r the root and pl.code its
+ * type index; otherwise pl.how "args" (or "notfound" for an unknown type)
+ * and pl.msg.
+ */
+fn plugin_from_variant(pl: Plugin, vm: own Vm, type_name: str, g: SuetGv) -> own Vm {
+	var m = vm_idle(vm);
+	pl.how = "args".dup();
+	let ty = plugin_type_index(pl, type_name);
+	if ty < 0 {
+		pl.how = "notfound".dup();
+		pl.msg = "the program passes no value of type ${type_name} (only the types of its callable functions and host functions)";
+		return m;
+	}
+	let d = pl.p.tys[ty];
+	if d.gv.len() == 0 {
+		pl.msg = "a value of type ${d.name} cannot come from a GVariant";
+		return m;
+	}
+	if !suet_gv_is(g, d.gv) && !(d.nullable && suet_gv_is(g, base_gv(d))) {
+		pl.msg = "expected a GVariant of type ${d.gv} (${d.name}), got ${suet_gv_type(g)}";
+		return m;
+	}
+	var pr = problem_new();
+	m = import_gv(m, pl.p, ty, g, pr);
+	if pr.msg.len() > 0 {
+		pl.msg = pr.msg.dup();
+		return vm_idle(m);
+	}
+	let t = top_t(m);
+	let v = top_v(m);
+	m = drop_n(m, 1);
+	m = root_add(m, t, v);
+	pl.how = "ok".dup();
+	pl.msg = "".dup();
+	pl.code = ty;
+	return m;
+}
+
 /* r: how many heap objects are live (after a collection with `collect`) */
 pure fn heap_live(vm: own Vm, collect: bool) -> own Vm {
 	var m = vm;

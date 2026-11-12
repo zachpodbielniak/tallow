@@ -333,6 +333,27 @@ host_output(
 	return TRUE;
 }
 
+/* a new TallowSuetValue for root `root` (type index `type_index`) of the
+ * loaded program */
+static TallowSuetValue *
+value_new(
+	TallowSuet     *self,
+	gint64          root,
+	gint64          type_index,
+	const gchar    *type_name
+){
+	TallowSuetValue *v;
+
+	v = g_new0(TallowSuetValue, 1);
+	v->ref_count = 1;
+	v->owner = g_object_ref(self);
+	v->root = root;
+	v->type_index = type_index;
+	v->generation = self->generation;
+	v->type_name = g_strdup(type_name);
+	return v;
+}
+
 /* SuetHostWrap: a new TallowSuetValue for a root of the loaded program */
 static void
 host_wrap(
@@ -343,18 +364,10 @@ host_wrap(
 	GValue         *out
 ){
 	TallowSuet *self;
-	TallowSuetValue *v;
 
 	self = TALLOW_SUET(owner);
-	v = g_new0(TallowSuetValue, 1);
-	v->ref_count = 1;
-	v->owner = g_object_ref(self);
-	v->root = root;
-	v->type_index = type_index;
-	v->generation = self->generation;
-	v->type_name = g_strdup(type_name);
 	g_value_init(out, TALLOW_TYPE_SUET_VALUE);
-	g_value_take_boxed(out, v);
+	g_value_take_boxed(out, value_new(self, root, type_index, type_name));
 }
 
 /* SuetHostUnwrap: the root of a TallowSuetValue (-2: not one; -1: not
@@ -1587,6 +1600,200 @@ tallow_suet_value_to_variant(
 	if (v == NULL)
 		g_set_error_literal(error, TALLOW_SUET_ERROR, TALLOW_SUET_ERROR_ARGS, "the value has no GVariant form");
 	return v;
+}
+
+/* the value can be read now: its host idle, its program the current one */
+static gboolean
+value_usable(
+	TallowSuetValue    *value,
+	GError            **error
+){
+	TallowSuet *self;
+
+	self = value->owner;
+	if (!check_idle(self, error))
+		return FALSE;
+	if (self->plugin == NULL || value->generation != self->generation) {
+		g_set_error_literal(error, TALLOW_SUET_ERROR, TALLOW_SUET_ERROR_NOT_LOADED,
+			"the TallowSuetValue belongs to a program loaded before the current one");
+		return FALSE;
+	}
+	flush_released(self);
+	return TRUE;
+}
+
+/**
+ * tallow_suet_value_get_child:
+ * @value: a #TallowSuetValue
+ * @key: which part: an element of a tuple or an array by index ("0",
+ *   "1", ...), a field of a struct by name (or position), a field of a
+ *   sum's payload by name (or position), an entry of a map by key
+ * @error: return location for a #TallowSuetError
+ *
+ * A part of the value as a #TallowSuetValue of its own (a new root), so a
+ * host can split a `(State, str)` result, or read one field of a state,
+ * without converting the whole value to a #GVariant. The part is not a
+ * copy: it is the same VM value the parent holds, as in Tallow. Fails
+ * with %TALLOW_SUET_ERROR_ARGS when the value has no such part (an index
+ * out of range, an unknown field, a scalar, `none`), and as
+ * tallow_suet_value_to_variant() does for a value of an earlier program
+ * or a busy #TallowSuet.
+ *
+ * Returns: (transfer full) (nullable): the part
+ *
+ * Since: 0.25.1
+ */
+TallowSuetValue *
+tallow_suet_value_get_child(
+	TallowSuetValue    *value,
+	const gchar        *key,
+	GError            **error
+){
+	TallowSuet *self;
+	g_autofree gchar *name = NULL;
+
+	g_return_val_if_fail(value != NULL, NULL);
+	g_return_val_if_fail(key != NULL, NULL);
+	g_return_val_if_fail(error == NULL || *error == NULL, NULL);
+	if (!value_usable(value, error))
+		return NULL;
+	self = value->owner;
+	self->pmachine = suet_plg_plugin_child(self->plugin, g_steal_pointer(&self->pmachine), value->root,
+		value->type_index, key);
+	if (g_strcmp0(self->plugin->how, "ok") != 0) {
+		g_set_error_literal(error, TALLOW_SUET_ERROR, TALLOW_SUET_ERROR_ARGS, self->plugin->msg);
+		return NULL;
+	}
+	name = suet_plg_plugin_type_name(self->plugin, self->plugin->code);
+	return value_new(self, self->pmachine->r, self->plugin->code, name);
+}
+
+/**
+ * tallow_suet_value_get_length:
+ * @value: a #TallowSuetValue
+ * @error: return location for a #TallowSuetError
+ *
+ * How many parts tallow_suet_value_get_child() can reach: the elements
+ * of a tuple or an array, the fields of a struct or of a sum's payload,
+ * the entries of a map.
+ *
+ * Returns: the number of parts, or -1 (with @error set: %TALLOW_SUET_ERROR_ARGS)
+ *   when the value has none (a scalar, a string, `none`)
+ *
+ * Since: 0.25.1
+ */
+gint64
+tallow_suet_value_get_length(
+	TallowSuetValue    *value,
+	GError            **error
+){
+	TallowSuet *self;
+
+	g_return_val_if_fail(value != NULL, -1);
+	g_return_val_if_fail(error == NULL || *error == NULL, -1);
+	if (!value_usable(value, error))
+		return -1;
+	self = value->owner;
+	self->pmachine = suet_plg_plugin_length(g_steal_pointer(&self->pmachine), self->plugin->p, value->root,
+		value->type_index);
+	if (self->pmachine->r < 0) {
+		g_set_error(error, TALLOW_SUET_ERROR, TALLOW_SUET_ERROR_ARGS, "a value of type %s has no parts",
+			value->type_name);
+		return -1;
+	}
+	return self->pmachine->r;
+}
+
+/**
+ * tallow_suet_value_dup_variant_name:
+ * @value: a #TallowSuetValue
+ * @error: return location for a #TallowSuetError
+ *
+ * The variant a value of a sum type (`type Shape = | Circle { r: f64 } |
+ * ...`) or a Tallow enum holds, by name ("Circle"): with it a host picks
+ * the payload fields tallow_suet_value_get_child() can read.
+ *
+ * Returns: (transfer full) (nullable): the variant's name, or %NULL (with
+ *   @error set: %TALLOW_SUET_ERROR_ARGS) for a value of another type
+ *
+ * Since: 0.25.1
+ */
+gchar *
+tallow_suet_value_dup_variant_name(
+	TallowSuetValue    *value,
+	GError            **error
+){
+	TallowSuet *self;
+	gchar *name;
+
+	g_return_val_if_fail(value != NULL, NULL);
+	g_return_val_if_fail(error == NULL || *error == NULL, NULL);
+	if (!value_usable(value, error))
+		return NULL;
+	self = value->owner;
+	name = suet_plg_plugin_variant_name(self->pmachine, self->plugin->p, value->root, value->type_index);
+	if (name[0] == '\0') {
+		g_free(name);
+		g_set_error(error, TALLOW_SUET_ERROR, TALLOW_SUET_ERROR_ARGS, "a value of type %s has no variant",
+			value->type_name);
+		return NULL;
+	}
+	return name;
+}
+
+/**
+ * tallow_suet_value_new_from_variant:
+ * @self: a #TallowSuet with a program loaded
+ * @type_name: a Tallow type the program passes ("State", "[str]",
+ *   "(State, str)"), spelled as tallow_suet_value_get_type_name() and
+ *   tallow_suet_get_function_signature() spell it
+ * @variant: a #GVariant of the type's GVariant form (a floating
+ *   reference is sunk)
+ * @error: return location for a #TallowSuetError
+ *
+ * Makes a VM value from @variant without calling the program, as a
+ * #TallowSuetValue: a saved state restored, say. The type must be one the
+ * loaded program's callable functions or host functions pass (a type no
+ * signature mentions is %TALLOW_SUET_ERROR_NOT_FOUND); @variant is
+ * checked like a call argument (%TALLOW_SUET_ERROR_ARGS when it does not
+ * fit).
+ *
+ * Returns: (transfer full) (nullable): the new value
+ *
+ * Since: 0.25.1
+ */
+TallowSuetValue *
+tallow_suet_value_new_from_variant(
+	TallowSuet     *self,
+	const gchar    *type_name,
+	GVariant       *variant,
+	GError        **error
+){
+	g_autoptr(GVariant) v = NULL;
+	g_autofree gchar *name = NULL;
+
+	g_return_val_if_fail(TALLOW_IS_SUET(self), NULL);
+	g_return_val_if_fail(type_name != NULL, NULL);
+	g_return_val_if_fail(variant != NULL, NULL);
+	g_return_val_if_fail(error == NULL || *error == NULL, NULL);
+	v = g_variant_ref_sink(variant);
+	if (!check_idle(self, error))
+		return NULL;
+	if (self->plugin == NULL) {
+		g_set_error_literal(error, TALLOW_SUET_ERROR, TALLOW_SUET_ERROR_NOT_LOADED,
+			"no program is loaded (tallow_suet_load_file)");
+		return NULL;
+	}
+	flush_released(self);
+	self->pmachine = suet_plg_plugin_from_variant(self->plugin, g_steal_pointer(&self->pmachine), type_name, v);
+	if (g_strcmp0(self->plugin->how, "ok") != 0) {
+		g_set_error_literal(error, TALLOW_SUET_ERROR,
+			g_strcmp0(self->plugin->how, "notfound") == 0 ? TALLOW_SUET_ERROR_NOT_FOUND : TALLOW_SUET_ERROR_ARGS,
+			self->plugin->msg);
+		return NULL;
+	}
+	name = suet_plg_plugin_type_name(self->plugin, self->plugin->code);
+	return value_new(self, self->pmachine->r, self->plugin->code, name);
 }
 
 /* ---- for tests (not exported) ---- */

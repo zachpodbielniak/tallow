@@ -150,6 +150,11 @@ void             tallow_suet_value_unref(TallowSuetValue *value);
 TallowSuet      *tallow_suet_value_get_suet(TallowSuetValue *value);
 const gchar     *tallow_suet_value_get_type_name(TallowSuetValue *value);
 GVariant        *tallow_suet_value_to_variant(TallowSuetValue *value, GError **error);
+TallowSuetValue *tallow_suet_value_get_child(TallowSuetValue *value, const gchar *key, GError **error);
+gint64           tallow_suet_value_get_length(TallowSuetValue *value, GError **error);
+gchar           *tallow_suet_value_dup_variant_name(TallowSuetValue *value, GError **error);
+TallowSuetValue *tallow_suet_value_new_from_variant(TallowSuet *self, const gchar *type_name, GVariant *variant,
+                                                    GError **error);
 
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(TallowSuetValue, tallow_suet_value_unref)
 

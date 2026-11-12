@@ -167,6 +167,27 @@ static const gchar *PLUGIN =
 	"fn speak() {\n"
 	"\tprint(\"hello\");\n"
 	"\tprinterr(\"oops\");\n"
+	"}\n"
+	"\n"
+	"fn step(s: own State, ev: str) -> own (State, str) {\n"
+	"\tvar st = s;\n"
+	"\tst.count += 1;\n"
+	"\tst.seen.push(ev.dup());\n"
+	"\treturn (st, \"saw ${ev}\");\n"
+	"}\n"
+	"\n"
+	"fn shape(n: i64) -> own Shape {\n"
+	"\tif n > 0 {\n"
+	"\t\treturn Circle { r = 2.5 };\n"
+	"\t}\n"
+	"\treturn Square { side = 4 };\n"
+	"}\n"
+	"\n"
+	"fn tally() -> own {str: i64} {\n"
+	"\tvar m: {str: i64} = {};\n"
+	"\tm[\"a\"] = 1;\n"
+	"\tm[\"b\"] = 2;\n"
+	"\treturn m;\n"
 	"}\n";
 
 /* ---- host functions ---- */
@@ -731,6 +752,165 @@ test_signature(
 	g_assert_error(error, TALLOW_SUET_ERROR, TALLOW_SUET_ERROR_NOT_LOADED);
 }
 
+/* a value's parts as values of their own, and a value from a GVariant
+ * without a call (0.25.1) */
+static void
+test_value_parts(
+	void
+){
+	g_autoptr(TallowSuet) vm = make_host();
+	g_autoptr(GError) error = NULL;
+	GValue args[2] = { G_VALUE_INIT, G_VALUE_INIT };
+	GValue r = G_VALUE_INIT;
+	TallowSuetValue *pair;
+	g_autoptr(TallowSuetValue) st = NULL;
+	g_autoptr(TallowSuetValue) msg = NULL;
+	g_autoptr(TallowSuetValue) count = NULL;
+	g_autoptr(TallowSuetValue) seen = NULL;
+	g_autoptr(TallowSuetValue) first = NULL;
+	g_autoptr(TallowSuetValue) sh = NULL;
+	g_autoptr(TallowSuetValue) radius = NULL;
+	g_autoptr(TallowSuetValue) map = NULL;
+	g_autoptr(TallowSuetValue) entry = NULL;
+	g_autoptr(TallowSuetValue) restored = NULL;
+	g_autoptr(TallowSuetValue) bad = NULL;
+	g_autoptr(GVariant) v = NULL;
+	g_autofree gchar *variant = NULL;
+	gint64 live_before;
+	gint64 live_held;
+
+	live_before = _tallow_suet_heap_live(vm, TRUE);
+
+	/* a (State, str) result split into its state and its message */
+	g_assert_true(tallow_suet_call(vm, "init", NULL, 0, &args[0], &error));
+	g_value_init(&args[1], G_TYPE_STRING);
+	g_value_set_string(&args[1], "play");
+	g_assert_true(tallow_suet_call(vm, "step", args, 2, &r, &error));
+	g_assert_no_error(error);
+	g_value_unset(&args[0]);
+	g_value_unset(&args[1]);
+	pair = g_value_get_boxed(&r);
+	g_assert_cmpstr(tallow_suet_value_get_type_name(pair), ==, "(State, str)");
+	g_assert_cmpint(tallow_suet_value_get_length(pair, &error), ==, 2);
+	st = tallow_suet_value_get_child(pair, "0", &error);
+	g_assert_no_error(error);
+	msg = tallow_suet_value_get_child(pair, "1", &error);
+	g_assert_cmpstr(tallow_suet_value_get_type_name(st), ==, "State");
+	g_assert_cmpstr(tallow_suet_value_get_type_name(msg), ==, "str");
+	v = tallow_suet_value_to_variant(msg, &error);
+	g_assert_cmpstr(g_variant_get_string(v, NULL), ==, "saw play");
+	g_clear_pointer(&v, g_variant_unref);
+	/* the parts outlive the pair: they are roots of their own */
+	g_value_unset(&r);
+	(void)_tallow_suet_heap_live(vm, TRUE);
+	g_value_init(&args[0], TALLOW_TYPE_SUET_VALUE);
+	g_value_set_boxed(&args[0], st);
+	g_assert_true(tallow_suet_call(vm, "count", args, 1, &r, &error));
+	g_assert_cmpint(g_value_get_int64(&r), ==, 1);
+	g_value_unset(&r);
+	g_value_unset(&args[0]);
+
+	/* struct fields by name and by position, array elements by index */
+	g_assert_cmpint(tallow_suet_value_get_length(st, &error), ==, 2);
+	count = tallow_suet_value_get_child(st, "count", &error);
+	g_assert_cmpstr(tallow_suet_value_get_type_name(count), ==, "i64");
+	seen = tallow_suet_value_get_child(st, "1", &error);
+	g_assert_cmpstr(tallow_suet_value_get_type_name(seen), ==, "[str]");
+	g_assert_cmpint(tallow_suet_value_get_length(seen, &error), ==, 1);
+	first = tallow_suet_value_get_child(seen, "0", &error);
+	v = tallow_suet_value_to_variant(first, &error);
+	g_assert_cmpstr(g_variant_get_string(v, NULL), ==, "play");
+	g_clear_pointer(&v, g_variant_unref);
+
+	/* no such part */
+	g_assert_null(tallow_suet_value_get_child(st, "nope", &error));
+	g_assert_error(error, TALLOW_SUET_ERROR, TALLOW_SUET_ERROR_ARGS);
+	g_assert_nonnull(strstr(error->message, "no field nope"));
+	g_clear_error(&error);
+	g_assert_null(tallow_suet_value_get_child(seen, "3", &error));
+	g_assert_error(error, TALLOW_SUET_ERROR, TALLOW_SUET_ERROR_ARGS);
+	g_clear_error(&error);
+	g_assert_null(tallow_suet_value_get_child(count, "0", &error));
+	g_assert_error(error, TALLOW_SUET_ERROR, TALLOW_SUET_ERROR_ARGS);
+	g_clear_error(&error);
+	g_assert_cmpint(tallow_suet_value_get_length(count, &error), ==, -1);
+	g_assert_error(error, TALLOW_SUET_ERROR, TALLOW_SUET_ERROR_ARGS);
+	g_clear_error(&error);
+
+	/* a sum: its variant, then the payload's fields */
+	g_value_init(&args[0], G_TYPE_INT64);
+	g_value_set_int64(&args[0], 1);
+	g_value_init(&r, TALLOW_TYPE_SUET_VALUE);
+	g_assert_true(tallow_suet_call(vm, "shape", args, 1, &r, &error));
+	g_value_unset(&args[0]);
+	sh = g_value_dup_boxed(&r);
+	g_value_unset(&r);
+	variant = tallow_suet_value_dup_variant_name(sh, &error);
+	g_assert_cmpstr(variant, ==, "Circle");
+	radius = tallow_suet_value_get_child(sh, "r", &error);
+	g_assert_no_error(error);
+	v = tallow_suet_value_to_variant(radius, &error);
+	g_assert_cmpfloat(g_variant_get_double(v), ==, 2.5);
+	g_clear_pointer(&v, g_variant_unref);
+	g_assert_null(tallow_suet_value_dup_variant_name(st, &error));
+	g_assert_error(error, TALLOW_SUET_ERROR, TALLOW_SUET_ERROR_ARGS);
+	g_clear_error(&error);
+
+	/* a map's entries by key */
+	g_value_init(&r, TALLOW_TYPE_SUET_VALUE);
+	g_assert_true(tallow_suet_call(vm, "tally", NULL, 0, &r, &error));
+	map = g_value_dup_boxed(&r);
+	g_value_unset(&r);
+	g_assert_cmpint(tallow_suet_value_get_length(map, &error), ==, 2);
+	entry = tallow_suet_value_get_child(map, "b", &error);
+	v = tallow_suet_value_to_variant(entry, &error);
+	g_assert_cmpint(g_variant_get_int64(v), ==, 2);
+	g_clear_pointer(&v, g_variant_unref);
+
+	/* a State from a GVariant, no call needed */
+	restored = tallow_suet_value_new_from_variant(vm, "State",
+		g_variant_new_parsed("{'count': <int64 41>, 'seen': <@as ['x']>}"), &error);
+	g_assert_no_error(error);
+	g_assert_cmpstr(tallow_suet_value_get_type_name(restored), ==, "State");
+	g_value_init(&args[0], TALLOW_TYPE_SUET_VALUE);
+	g_value_set_boxed(&args[0], restored);
+	g_assert_true(tallow_suet_call(vm, "count", args, 1, &r, &error));
+	g_assert_cmpint(g_value_get_int64(&r), ==, 41);
+	g_value_unset(&r);
+	g_value_unset(&args[0]);
+	/* a GVariant of the wrong form, a type the program never passes */
+	bad = tallow_suet_value_new_from_variant(vm, "State", g_variant_new_int64(1), &error);
+	g_assert_null(bad);
+	g_assert_error(error, TALLOW_SUET_ERROR, TALLOW_SUET_ERROR_ARGS);
+	g_clear_error(&error);
+	bad = tallow_suet_value_new_from_variant(vm, "Nope", g_variant_new_int64(1), &error);
+	g_assert_null(bad);
+	g_assert_error(error, TALLOW_SUET_ERROR, TALLOW_SUET_ERROR_NOT_FOUND);
+	g_clear_error(&error);
+
+	/* every part released: the heap is back to where it started */
+	live_held = _tallow_suet_heap_live(vm, TRUE);
+	g_assert_cmpint(live_held, >, live_before);
+	g_clear_pointer(&st, tallow_suet_value_unref);
+	g_clear_pointer(&msg, tallow_suet_value_unref);
+	g_clear_pointer(&count, tallow_suet_value_unref);
+	g_clear_pointer(&seen, tallow_suet_value_unref);
+	g_clear_pointer(&first, tallow_suet_value_unref);
+	g_clear_pointer(&sh, tallow_suet_value_unref);
+	g_clear_pointer(&radius, tallow_suet_value_unref);
+	g_clear_pointer(&map, tallow_suet_value_unref);
+	g_clear_pointer(&entry, tallow_suet_value_unref);
+	g_clear_pointer(&restored, tallow_suet_value_unref);
+	g_assert_cmpint(_tallow_suet_heap_live(vm, TRUE), ==, live_before);
+
+	/* after another load the old values are refused */
+	g_assert_true(tallow_suet_call(vm, "init", NULL, 0, &r, &error));
+	g_assert_true(tallow_suet_load_source(vm, "plugin.tlw", PLUGIN, &error));
+	g_assert_null(tallow_suet_value_get_child(g_value_get_boxed(&r), "count", &error));
+	g_assert_error(error, TALLOW_SUET_ERROR, TALLOW_SUET_ERROR_NOT_LOADED);
+	g_value_unset(&r);
+}
+
 /* a value of an earlier program or another host is refused */
 static void
 test_value_ownership(
@@ -916,6 +1096,7 @@ main(
 	g_test_add_func("/suet/host/call-args", test_call_args);
 	g_test_add_func("/suet/host/state", test_state);
 	g_test_add_func("/suet/host/signature", test_signature);
+	g_test_add_func("/suet/host/value-parts", test_value_parts);
 	g_test_add_func("/suet/host/value-ownership", test_value_ownership);
 	g_test_add_func("/suet/host/limits", test_limits);
 	g_test_add_func("/suet/host/sandbox", test_sandbox);
