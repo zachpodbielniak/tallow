@@ -36,6 +36,7 @@ Authoritative table: `docs/reference/lowering.org`; every row is pinned by a gol
 | `x \|> f(a)` | `f(x, a)` |
 | `Tree<i64>` of `type Tree<a>` (0.15) | an ordinary sum `Tree__i64` (`tree__i64_new_node`, `tree__i64_free`); the generic emits nothing |
 | `a ** b` (0.15) | `pow(a, b)` / `tlw_pow_i64(a, b)` |
+| `1 << 62`, `1000000 * 1000000` (i64 literals) | `((gint64)1 << 62)`: the left literal is widened so C does not compute in `int` |
 | `a + b` with `impl Add for T` (0.15) | `t_add(a, b)`; `a < b` → `(t_cmp(a, b) < 0)` |
 | `requires e` (0.15) | prologue `if (TLW_CONTRACTS && !(e)) { tlw_contract_failed("requires", "f.tlw:3", "e"); }` |
 | `ensures e` (0.15) | wrapper `f` around `static f__body`; `tlw_result` checked, returned |
