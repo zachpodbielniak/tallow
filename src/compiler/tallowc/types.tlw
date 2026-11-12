@@ -777,7 +777,9 @@ fn find_module_file(c: Compiler, dotted: str) -> own ?str {
 	let rel = "${dotted.replace(".", "/")}.tlw";
 	for dir in c.search {
 		let cand = dir.path_join(rel);
-		if file_exists(cand) && !dir_exists(cand) {
+		/* a source override (an editor buffer, a host module of
+		 * libtallow-suet) is a module even without a file */
+		if c.overrides.has(cand) || (file_exists(cand) && !dir_exists(cand)) {
 			return some cand.dup();
 		}
 	}

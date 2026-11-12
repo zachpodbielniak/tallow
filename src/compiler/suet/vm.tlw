@@ -91,6 +91,11 @@ struct Vm {
 	live_h: own [i64],
 	h_seen: i64,
 	eff: own Effect,
+	/* values a host holds (libtallow-suet's TallowSuetValue): GC roots by
+	 * number, kept across calls until the host lets go */
+	roots_t: own {i64: i64},
+	roots_v: own {i64: i64},
+	root_next: i64,
 	/* a result handed back by a helper (a heap index) */
 	r: i64,
 }
@@ -102,7 +107,8 @@ pure fn vm_empty() -> own Vm {
 	return Vm { code = [], fn_entry = [], fn_nparams = [], fn_nlocals = [], enum_vals = [], consts = [], gen = 0,
 		pc = 0, bp = 0, env = -1, fnx = -1, tg = [], st = [], f_fn = [], f_pc = [], f_bp = [], f_env = [], heap = [],
 		free = [], mem = 0, allocs = 0, gc_at = 4096, gc_due = false, gcs = 0, max_mem = 0, max_depth = 100000,
-		max_steps = 0, steps = 0, h_count = 0, live_h = [], h_seen = 0, eff = Running, r = 0 };
+		max_steps = 0, steps = 0, h_count = 0, live_h = [], h_seen = 0, eff = Running, roots_t = {}, roots_v = {},
+		root_next = 1, r = 0 };
 }
 
 /*
@@ -218,6 +224,54 @@ pure fn vm_start_at(vm_in: own Vm, main_fn: i64, pc: i64, slots: [i64], tags: [i
 		}
 	}
 	vm.pc = pc;
+	return vm;
+}
+
+/* ---- host calls (libtallow-suet) ---- */
+
+/* no function running: the stack and frames empty, the heap and the
+ * roots kept (before a host's call, and after one that failed) */
+pure fn vm_idle(vm_in: own Vm) -> own Vm {
+	var vm = vm_in;
+	vm.tg.clear();
+	vm.st.clear();
+	vm.f_fn.clear();
+	vm.f_pc.clear();
+	vm.f_bp.clear();
+	vm.f_env.clear();
+	vm.pc = 0;
+	vm.bp = 0;
+	vm.env = -1;
+	vm.fnx = -1;
+	vm.eff = Running;
+	return vm;
+}
+
+/* call function `f` with the `nargs` values on the stack; the step count
+ * starts again, so max_steps is per call */
+pure fn vm_call(vm_in: own Vm, f: i64, nargs: i64) -> own Vm {
+	var vm = vm_in;
+	vm.eff = Running;
+	vm.steps = 0;
+	return enter(vm, f, nargs, -1);
+}
+
+/* keep the value (t, v) alive for the host: r is its root number */
+pure fn root_add(vm_in: own Vm, t: i64, v: i64) -> own Vm {
+	var vm = vm_in;
+	let id = vm.root_next;
+	vm.root_next += 1;
+	vm.roots_t[id] = t;
+	vm.roots_v[id] = v;
+	vm.r = id;
+	return vm;
+}
+
+/* the host let go of root `id`: the next collection may free its value */
+pure fn root_drop(vm_in: own Vm, id: i64) -> own Vm {
+	var vm = vm_in;
+	vm.roots_t.remove(id);
+	vm.roots_v.remove(id);
 	return vm;
 }
 
@@ -372,6 +426,13 @@ pure fn gc(vm_in: own Vm) -> own Vm {
 	}
 	if vm.env >= 0 {
 		work.push(vm.env);
+	}
+	for id, t in vm.roots_t {
+		if is_ref(t) {
+			work.push(vm.roots_v[id] ?? -1);
+		} else if t == T_HANDLE {
+			live_h.push(vm.roots_v[id] ?? -1);
+		}
 	}
 	for e in vm.f_env {
 		if e >= 0 {

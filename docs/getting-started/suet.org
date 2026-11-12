@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs getting-started suet
 #+created: 2026-11-12T13:30:00-0500
-#+updated: 2026-11-12T13:30:00-0500
-#+version: 0.22.0
+#+updated: 2026-11-12T18:00:00-0500
+#+version: 0.23.0
 
 * No C compiler needed
 :PROPERTIES:
@@ -67,3 +67,48 @@ suet> :quit
 #+end_example
 
 Every input is checked with the whole session, so the errors are the compiler's. The same session is available to programs embedding Tallow through =tallow_suet_eval()= ([[file:../reference/libtallow-suet.org][libtallow-suet]]).
+
+* Plugins in your application
+:PROPERTIES:
+:CUSTOM_ID: plugins
+:END:
+Since 0.23 an application can run plugins written in Tallow through libtallow-suet. The application describes its API as a Tallow module, implements its =extern fn=s in C, and calls the plugin's functions as events happen:
+
+#+begin_src tallow
+/* the application registers this as module "player" */
+module player;
+
+extern fn notify(title: str, body: str) = "player_notify";
+#+end_src
+
+#+begin_src tallow
+/* counter.tlw: a plugin; the application keeps its state between calls */
+import player;
+
+struct State {
+	played: i64,
+}
+
+fn init() -> own State {
+	return State { played = 0 };
+}
+
+fn on_track(s: own State, title: str) -> own State {
+	var st = s;
+	st.played += 1;
+	notify("now playing", "${title} (#${st.played})");
+	return st;
+}
+#+end_src
+
+#+begin_src c
+tallow_suet_add_module_source(vm, "player", PLAYER_MODULE);
+tallow_suet_add_host_function(vm, "player_notify", player_notify, NULL, NULL);
+tallow_suet_set_sandbox(vm, TRUE);                       /* the plugin reaches only the host's functions */
+tallow_suet_load_file(vm, "counter.tlw", &error);
+tallow_suet_call(vm, "init", NULL, 0, &state, &error);   /* state: a TallowSuetValue */
+/* per track: args = { state, title }; the result replaces state */
+tallow_suet_call(vm, "on_track", args, 2, &next, &error);
+#+end_src
+
+Strings and numbers cross as plain =GValue=s, structs and other values as GVariants or stay in the VM as a =TallowSuetValue=; every call has its own step limit, and a plugin that panics only fails that call. The [[file:../reference/libtallow-suet.org::#host-bindings][reference]] has the marshalling table and a complete host.

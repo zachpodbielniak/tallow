@@ -196,6 +196,12 @@ struct FnInfo {
 	entry: i64,
 	nparams: i64,
 	nlocals: i64,
+	/* host calls (libtallow-suet): the parameter and result types as
+	 * indices into Program.tys, and whether it is `! GError`; filled for
+	 * the entry functions of a program loaded for a host, else empty / -1 */
+	ptys: own [i64],
+	rty: i64,
+	fallible: bool,
 }
 
 /*
@@ -224,6 +230,37 @@ struct ExtInfo {
 	 * string, "strv" a NULL-terminated string vector, "len:N" the length
 	 * of Tallow argument N, "null"); empty when they map one to one */
 	layout: own [str],
+	/* a host function (libtallow-suet's add_host_function): the driver
+	 * calls the host instead of C, marshalling by the types `ptys` and
+	 * `rty` (indices into Program.tys) instead of the kinds above */
+	host: bool,
+	ptys: own [i64],
+	rty: i64,
+}
+
+/*
+ * a Tallow type as the host bindings marshal it
+ * (docs/reference/libtallow-suet.org#marshalling). `k` is "unit", "bool",
+ * "int" (bits 8..64, signed), "f64", "str", "enum" (a Tallow enum: its
+ * variant names), "cenum" (a GIR enum, its C value), "arr" (sub: the
+ * element), "smap" / "imap" (a map with str / integer keys; sub: the
+ * value), "tuple" (sub: the elements), "struct" (sub and names: the
+ * fields), "sum" (names: the variants; sub: a "variant" each), "variant"
+ * (one variant of a sum: bits is its index, sub and names its fields),
+ * "handle" (a C pointer) or "x" (a function, an error, a future: no
+ * marshalling). `gv` is the GVariant type string ("" for none); `item`
+ * the struct or sum item (the record kind).
+ */
+struct TyDesc {
+	k: own str,
+	name: own str,
+	gv: own str,
+	nullable: bool,
+	bits: i64,
+	signed: bool,
+	sub: own [i64],
+	names: own [str],
+	item: i64,
 }
 
 /* a GIR enum member whose C value the driver looks up before running */
@@ -259,6 +296,11 @@ struct Program {
 	 * hands tlw_caps_apply ("fs:/tmp", "net.connect:443", "env") */
 	caps_sandbox: bool,
 	caps: own [str],
+	/* host calls (libtallow-suet): the types the entries and host
+	 * functions marshal, and the functions a host may call by name (the
+	 * root module's non-generic functions) */
+	tys: own [TyDesc],
+	entries: own {str: i64},
 }
 
 /* a listing of the code, one instruction per line */

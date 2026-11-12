@@ -24,6 +24,7 @@ import tallowc.caps;
 import suet.bc;
 import suet.compile;
 import suet.vm;
+import suet.marshal;
 
 extern include "suet-rt.h";
 
@@ -584,11 +585,87 @@ struct Driver {
 	/* what each GIR function needs, by C symbol (tallowc.caps' table),
 	 * as space-separated kind numbers */
 	gir_kinds: own {str: str},
+	/* the host's bindings (libtallow-suet): its functions for `extern fn`
+	 * symbols and its output hook; empty in tallow-suet */
+	host: own SuetHost,
 }
 
 fn driver_new(pol: own Policy, abort_on_panic: bool) -> own Driver {
 	return Driver { ffi = suet_ffi_new(), pol = pol, abort_on_panic = abort_on_panic, stop = "", stop_msg = "",
-		gir_kinds = {} };
+		gir_kinds = {}, host = suet_host_new() };
+}
+
+/* the directory host modules (libtallow-suet's add_module_source) live
+ * in: no file is read from it, every module there is a source override */
+let HOST_DIR = "<host>";
+
+/* make host modules importable: `names` ("szzl", "szzl.ui") and their
+ * `sources`, searched before every other directory */
+fn add_host_modules(c: Compiler, names: [str], sources: [str]) {
+	if names.len() == 0 {
+		return;
+	}
+	for i, n in names {
+		if i < sources.len() {
+			c.overrides[HOST_DIR.path_join("${n.replace(".", "/")}.tlw")] = sources[i].dup();
+		}
+	}
+	c.search.insert(0, HOST_DIR.dup());
+}
+
+/*
+ * call the host function bound to `x` with the top `nargs` values: the
+ * arguments are marshalled by their types (scalars, strings and [str]
+ * as plain GValues, other values as GVariants), the result back by the
+ * extern's result type. A failing host function is an error value for a
+ * `! GError` extern and stops the run otherwise ("host": the library
+ * returns the host's own GError).
+ */
+fn host_call(d: Driver, vm: own Vm, p: Program, x: ExtInfo, nargs: i64) -> own Vm {
+	var m = vm;
+	var pr = problem_new();
+	suet_host_clear(d.host);
+	for i, ty in x.ptys {
+		let k = nargs - 1 - i;
+		let t = arg_t(m, k);
+		let v = arg_v(m, k);
+		m = stage(m, p, d.host, ty, t, v, "natural", "variant", pr);
+		if pr.msg.len() > 0 {
+			d.stop = "error".dup();
+			d.stop_msg = "suet: ${x.name}: argument ${i + 1}: ${pr.msg}";
+			return m;
+		}
+	}
+	if !suet_host_invoke(d.host, x.cname) {
+		if x.fallible {
+			return reply_err(m, nargs, suet_host_err_message(d.host), suet_host_err_code(d.host),
+				suet_host_err_domain(d.host));
+		}
+		d.stop = "host".dup();
+		d.stop_msg = "${x.name}: ${suet_host_err_message(d.host)}";
+		return m;
+	}
+	let rd = p.tys[x.rty];
+	if rd.k == "unit" && !rd.nullable {
+		suet_host_clear(d.host);
+		return reply(m, nargs, T_UNIT, 0);
+	}
+	m = unstage(m, p, d.host, 0, x.rty, pr);
+	suet_host_clear(d.host);
+	if pr.msg.len() > 0 {
+		d.stop = "error".dup();
+		d.stop_msg = "suet: ${x.name} returned ${pr.msg}";
+		return m;
+	}
+	let rt = m.tg.pop();
+	let rv = m.st.pop();
+	return reply(m, nargs, rt, rv);
+}
+
+/* print, printerr, write and write_err to the host's output hook, when
+ * it routes output; true when it took the call */
+pure fn is_output(cname: str) -> bool {
+	return cname == "tlw_print" || cname == "tlw_printerr" || cname == "tlw_write" || cname == "tlw_write_err";
 }
 
 /* what the GIR function `x` needs: the capability table's kinds (a
@@ -722,6 +799,18 @@ fn take_result(d: Driver, vm: own Vm, x: ExtInfo, nargs: i64) -> own Vm {
 fn perform(d: Driver, vm: own Vm, p: Program, ext: i64, nargs: i64) -> own Vm {
 	var m = vm;
 	let x = p.exts[ext];
+	if x.host && suet_host_bound(d.host, x.cname) {
+		/* the host's own function: its binding is the host's grant */
+		return host_call(d, m, p, x, nargs);
+	}
+	if is_output(x.cname) && suet_host_wants_output(d.host) {
+		var text = sarg(m, nargs, 0);
+		if x.cname == "tlw_print" || x.cname == "tlw_printerr" {
+			text = "${text}\n";
+		}
+		suet_host_output(d.host, text, x.cname == "tlw_printerr" || x.cname == "tlw_write_err");
+		return reply(m, nargs, T_UNIT, 0);
+	}
 	let known = suet_ffi_known(d.ffi, x.cname);
 	let req = req_resolve(classify(m, x, nargs, known, gir_needs(d, x)));
 	match policy_check(d.pol, req) {

@@ -66,6 +66,21 @@ Built in 0.22.0 ([[file:compiler/suet.org][suet]]), with these choices:
 - *Two-word values, a mark-and-sweep heap.* A value is a tag and a payload in two parallel =[i64]= stacks, so arithmetic and locals never allocate; strings, collections and records live in a heap of =Obj= that the collector sweeps between instructions (the only moment every live value is on the stack). Reference semantics match the C's pointers; tuples (C values) are the exception.
 - *Refuse, do not half-run.* A program that uses a construct suet cannot run is refused with the full list before anything runs; the differential test keeps an explicit skip list, printed with the coverage.
 
+*** Host bindings (0.23)
+:PROPERTIES:
+:CUSTOM_ID: suet-host-bindings
+:END:
+libtallow-suet became a plugin host (first user: the szzl music player), with these choices ([[file:reference/libtallow-suet.org::#host-bindings][reference]]):
+- *Host functions are effects, not foreign C.* A bound =extern fn= is a request like any other; the driver hands it to the host instead of libffi, so the step stays pure and the sandbox stays in one place. Binding a symbol is the host's grant: the call needs no capability (=ffi= included), and the capability pass does not ask =ffi= for the =extern fn=s of a host module, so a plugin that declares =uses= can still call its host.
+- *Host modules are source overrides.* =add_module_source= puts the text at =<host>/NAME.tlw= on the search path; the compiler's module lookup accepts an override without a file. No new module kind, no new syntax: a host module is a Tallow module the host wrote.
+- *Marshal by Tallow type, with GLib's two vocabularies.* Scalars, strings, enums and =[str]= are plain =GValue=s (what a C host wants to read); everything else has one GVariant form (structs as =a{sv}= by field name, sums as =(sv)=, so a host reads them with =g_variant_lookup= and a field added to a plugin's struct breaks no host). The types are described once at compile time (=TyDesc=, for bound externs and the callable functions only); the conversion is Tallow (=suet.marshal=) over a small C staging area (=SuetHost=), so the driver never links the library.
+- *Opaque values are roots, not copies.* A =TallowSuetValue= is a number in the VM's root table; the collector marks roots like the stack. State threaded through =on_event(state, ev) -> state= is never converted, and identity is kept (a struct changed by a call is changed for every holder, as in Tallow). Releasing is deferred to the next idle moment, so a value dropped inside a host function never touches a machine the driver holds.
+- *The result's form is the caller's choice.* An unset result gets the plain value or an opaque one; a result initialised to =G_TYPE_VARIANT= or =TALLOW_TYPE_SUET_VALUE= gets that form. One call, no flags.
+- *Loading runs nothing.* Tallow modules have no initialisers (a module-level =let= is a constant), so =load= only checks and compiles every non-generic function of the root module; a plugin that needs setting up exports =init=.
+- *Limits per call.* The step count starts at zero for each call (a plugin is bounded per event, not over its lifetime); memory is the whole heap, since what a plugin keeps between calls is what a host has to bound.
+- *No re-entrancy.* The running driver owns the machine (=own Vm= threaded through =drive=), so a host function cannot run the same machine again; it gets =BUSY=. A second machine state would be needed to allow it soundly.
+- *Output is a signal.* =::output= takes =print= and friends only while a handler is connected, so a host routes plugin output to its log and an unconnected host behaves as before.
+
 ** Pure reach: function types and higher-order pure code
 :PROPERTIES:
 :CUSTOM_ID: pure-reach
