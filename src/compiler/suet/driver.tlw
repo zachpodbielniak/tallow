@@ -272,6 +272,8 @@ fn pass_arg(d: Driver, vm: Vm, kind: str, k: i64) -> bool {
 	}
 	if base == "str" || base == "ostr" {
 		suet_ffi_arg_str(f, hs(vm, v), base == "ostr");
+	} else if base == "cstrv" {
+		suet_ffi_arg_cstrv(f, arg_strs(vm, k));
 	} else if base == "strv" || base == "ostrv" {
 		suet_ffi_arg_strv(f, arg_strs(vm, k), base == "ostrv");
 	} else if base == "bytes" || base == "obytes" {
@@ -367,11 +369,43 @@ fn perform(d: Driver, vm: own Vm, p: Program, ext: i64, nargs: i64) -> own Vm {
 		return m;
 	}
 	suet_ffi_begin(d.ffi);
-	for i, kind in x.params {
-		if !pass_arg(d, m, kind, nargs - 1 - i) {
-			d.stop = "error".dup();
-			d.stop_msg = "suet: ${x.name}: argument ${i + 1} is a released handle";
-			return m;
+	if x.layout.len() > 0 {
+		/* a GIR call whose C arguments differ from the Tallow ones */
+		var ti = 0;
+		for ent in x.layout {
+			if ent == "p" || ent == "sarr" || ent == "strv" {
+				if ti < x.params.len() && !pass_arg(d, m, x.params[ti], nargs - 1 - ti) {
+					d.stop = "error".dup();
+					d.stop_msg = "suet: ${x.name}: argument ${ti + 1} is a released handle";
+					return m;
+				}
+				ti += 1;
+			} else if ent.starts_with("len:") {
+				let k = nargs - 1 - (ent[4..].parse_i64() ?? 0);
+				var n = 0;
+				if arg_t(m, k) == T_REF {
+					match m.heap[arg_v(m, k)] {
+						OStr { s } => {
+							n = s.len();
+						}
+						OArr { t, .. } => {
+							n = t.len();
+						}
+						_ => {}
+					}
+				}
+				suet_ffi_arg_int(d.ffi, "i64", n);
+			} else {
+				suet_ffi_arg_null(d.ffi);
+			}
+		}
+	} else {
+		for i, kind in x.params {
+			if !pass_arg(d, m, kind, nargs - 1 - i) {
+				d.stop = "error".dup();
+				d.stop_msg = "suet: ${x.name}: argument ${i + 1} is a released handle";
+				return m;
+			}
 		}
 	}
 	if !suet_ffi_call(d.ffi, x.cname, x.ns, x.version, x.ret, x.fallible, x.free_fn, x.sink) {
@@ -522,6 +556,7 @@ extern fn suet_ffi_arg_f64(f: SuetFfi, kind: str, v: f64) = "suet_ffi_arg_f64";
 extern fn suet_ffi_arg_str(f: SuetFfi, s: str, owned: bool) = "suet_ffi_arg_str";
 extern fn suet_ffi_arg_null(f: SuetFfi) = "suet_ffi_arg_null";
 extern fn suet_ffi_arg_strv(f: SuetFfi, xs: [str], owned: bool) = "suet_ffi_arg_strv";
+extern fn suet_ffi_arg_cstrv(f: SuetFfi, xs: [str]) = "suet_ffi_arg_cstrv";
 extern fn suet_ffi_arg_bytes(f: SuetFfi, xs: [i64]) = "suet_ffi_arg_bytes";
 extern fn suet_ffi_arg_i64v(f: SuetFfi, xs: [i64], owned: bool) = "suet_ffi_arg_i64v";
 extern fn suet_ffi_arg_handle(f: SuetFfi, h: i64, steal: bool) -> bool = "suet_ffi_arg_handle";

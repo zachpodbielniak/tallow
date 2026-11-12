@@ -135,7 +135,7 @@ Each parameter and result of an external function has a kind, from its Tallow ty
 | =?i64=, =?f64=, ... | =?i64= results | the runtime's =TlwOpt*= structs (a libffi struct type) |
 | =unit= | =()= | =void=, or the =gboolean= of a fallible function |
 
-A fallible function gets a trailing =GError **=; a reported error becomes an error value (the program's =err e= sees its message and code). A function whose GIR call layout is not one to one (out parameters, C arrays, counted strings, =GList= / =GHashTable= containers, callbacks) is reported as unsupported when the program is compiled.
+A fallible function gets a trailing =GError **=; a reported error becomes an error value (the program's =err e= sees its message and code). A GIR function whose C arguments differ from its Tallow ones is called through its layout (=ExtInfo.layout=, the importer's =gir_args=, [[file:../reference/gir.org][GIR]]): counted strings (=sarr=, with their =len:N=), =NULL=-terminated string vectors (=strv=, a =gchar **=) and arguments passed as =NULL= work; one with out parameters, C arrays, =GList= / =GHashTable= containers or callbacks is reported as unsupported when the program is compiled.
 
 Symbols resolve through the generated dispatch table, then the namespace's typelib (=gi_repository_require= + =gi_typelib_symbol=), then the process (=dlsym=; =tallow-suet= links the runtime whole and exports it). Handles are released when the collector finds no value referring to them, and all at exit.
 
@@ -180,13 +180,13 @@ CAT
 :PROPERTIES:
 :CUSTOM_ID: coverage
 :END:
-=make tests= runs =tests/support/check-suet.sh=: every program of =tests/corpus/run/=, the GIR corpus cases that run without extra packages and the headless examples run once with =tallow run= (C) and once with =tallow run --backend=suet=, and stdout, stderr (not for examples, whose libraries print their own) and the exit status must be identical. =tests/corpus/suet/= adds suet-only goldens (limits, the sandbox, the GIR allowlist, a REPL transcript). At 0.22.0 the coverage is 46 of 58 programs (=tests/corpus/run/= 35 of 36, the headless GIR corpus 6 of 11, the headless examples 5 of 11), printed per group by the test; the skip list (=tests/corpus/suet-skip.txt=, printed by the test) is:
+=make tests= runs =tests/support/check-suet.sh=: every program of =tests/corpus/run/=, the GIR corpus cases that run without extra packages and the headless examples run once with =tallow run= (C) and once with =tallow run --backend=suet=, and stdout, stderr (not for examples, whose libraries print their own) and the exit status must be identical. =tests/corpus/suet/= adds suet-only goldens (limits, the sandbox, the GIR allowlist, a REPL transcript). At 0.22.0 the coverage is 47 of 58 programs (=tests/corpus/run/= 35 of 36, the headless GIR corpus 7 of 11, the headless examples 5 of 11), printed per group by the test; the skip list (=tests/corpus/suet-skip.txt=, printed by the test) is:
 
 | Not yet | Programs | Why |
 |---------+----------+-----|
 | =@gtype= classes | =run/gtype_signals=, =examples/zoo= | registering a GType whose instances are VM values |
 | C calling back into the VM | =gir/callbacks=, =gir/signals=, =examples/http-hello= | a GIR callback or signal handler needs a nested run of the machine from inside a foreign call |
-| GIR call layouts | =gir/out_params=, =gir/containers=, =gir/counted_text= | out parameters, C arrays, counted strings, =GList= / =GHashTable= marshalling |
+| GIR call layouts | =gir/out_params=, =gir/containers= | out parameters, C arrays, =GList= / =GHashTable= marshalling |
 | =inline c=, =inline lua=, =inline bash= | =examples/gst-tone=, =examples/calc=, =examples/lua-host= | inline C needs a C compiler, which suet exists to avoid; Lua and bash blocks are not wired to the driver yet |
 | =async fn=, =await=, =block()= | =examples/catalog=, =examples/http-hello= | futures need the libdex main loop driven from the VM |
 

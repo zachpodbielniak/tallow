@@ -955,6 +955,33 @@ suet_ffi_arg_strv(
 }
 
 /**
+ * suet_ffi_arg_cstrv:
+ * @f: an engine
+ * @xs: (element-type utf8): the strings
+ *
+ * A `[str]` for a C `gchar **` (NULL-terminated, borrowed for the call).
+ */
+void
+suet_ffi_arg_cstrv(
+	SuetFfi    *f,
+	GPtrArray  *xs
+){
+	SuetSlot *slot;
+	GPtrArray *a;
+	guint i;
+
+	slot = next_slot(f, &ffi_type_pointer);
+	if (slot == NULL)
+		return;
+	a = g_ptr_array_new_full(xs->len + 1, g_free);
+	for (i = 0; i < xs->len; i++)
+		g_ptr_array_add(a, g_strdup(g_ptr_array_index(xs, i)));
+	g_ptr_array_add(a, NULL);
+	g_ptr_array_add(f->temp_arrays, a);
+	slot->p = a->pdata;
+}
+
+/**
  * suet_ffi_arg_bytes:
  * @f: an engine
  * @xs: (element-type gint64): the bytes, one per element

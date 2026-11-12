@@ -404,8 +404,26 @@ pure fn ext_item(b_in: own Bc, id: i64) -> own Bc {
 		}
 		_ => {}
 	}
-	if it.gir_args.len() > 0 || it.gir_outs.len() > 0 || it.gir_ret.len() > 0 {
-		params.push("x:a GIR call with out parameters, C arrays or hidden arguments".dup());
+	/* GIR calls whose C arguments differ: counted strings, string vectors,
+	 * lengths and NULLs are passed; out parameters, C arrays, containers
+	 * and callbacks are not yet */
+	var layout: [str] = [];
+	if it.gir_outs.len() > 0 || (it.gir_ret.len() > 0 && it.gir_ret != "drop") {
+		params.push("x:a GIR call with out parameters or a converted result".dup());
+	}
+	var ti = 0;
+	for ent in it.gir_args {
+		if ent == "p" || ent == "sarr" {
+			ti += 1;
+		} else if ent == "strv" {
+			if ti < params.len() {
+				params[ti] = "cstrv".dup();
+			}
+			ti += 1;
+		} else if !(ent == "null" || ent.starts_with("len:")) {
+			params.push("x:a GIR call with C arrays, lists or callbacks".dup());
+		}
+		layout.push(ent.dup());
 	}
 	let ns = gir_ns(c, m);
 	var name = it.name.dup();
@@ -418,7 +436,7 @@ pure fn ext_item(b_in: own Bc, id: i64) -> own Bc {
 		free_fn = free_of(c, it.ret_ty);
 	}
 	b.exts.push(ExtInfo { name = name, cname = cname, ns = ns.dup(), version = gir_version(c, m), params = params, ret = ret,
-		fallible = fallible, free_fn = free_fn, sink = it.gir_sink.len() > 0, cap = "" });
+		fallible = fallible, free_fn = free_fn, sink = it.gir_sink.len() > 0, cap = "", layout = layout });
 	b.r = b.exts.len() - 1;
 	b.ext_of[key] = b.r;
 	return b;
@@ -439,7 +457,7 @@ pure fn ext_rt(b_in: own Bc, cname: str, params: [str], ret: str, fallible: bool
 		ps.push(p.dup());
 	}
 	b.exts.push(ExtInfo { name = cname.dup(), cname = cname.dup(), ns = "", version = "", params = ps, ret = ret.dup(),
-		fallible = fallible, free_fn = free_fn.dup(), sink = false, cap = "" });
+		fallible = fallible, free_fn = free_fn.dup(), sink = false, cap = "", layout = [] });
 	b.r = b.exts.len() - 1;
 	b.ext_of[cname] = b.r;
 	return b;
@@ -522,7 +540,7 @@ pure fn ext_prop(b_in: own Bc, id: i64, get: bool) -> own Bc {
 	}
 	b.exts.push(ExtInfo { name = "${ns}.${it.name.replace("_:prop:", ":")}", cname = "suet_prop_${what}_${pk}", ns = ns.dup(),
 		version = gir_version(c, m), params = params, ret = ret, fallible = false, free_fn = "g_object_unref", sink = false,
-		cap = pname });
+		cap = pname, layout = [] });
 	b.r = b.exts.len() - 1;
 	b.ext_of[key] = b.r;
 	return b;
@@ -2035,7 +2053,8 @@ pure fn compile_program(c: Compiler, repl: bool) -> own Program {
 			ps.push(q.dup());
 		}
 		exts.push(ExtInfo { name = x.name.dup(), cname = x.cname.dup(), ns = x.ns.dup(), version = x.version.dup(),
-			params = ps, ret = x.ret.dup(), fallible = x.fallible, free_fn = x.free_fn.dup(), sink = x.sink, cap = x.cap.dup() });
+			params = ps, ret = x.ret.dup(), fallible = x.fallible, free_fn = x.free_fn.dup(), sink = x.sink, cap = x.cap.dup(),
+			layout = strs_copy(x.layout) });
 	}
 	var enums: [EnumRef] = [];
 	for en in b.enums {

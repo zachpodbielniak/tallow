@@ -28,4 +28,4 @@ Two words (tag, value): `T_UNIT T_BOOL T_INT T_FLOAT(bits) T_REF(heap) T_NONE T_
 
 ## Not yet (refused up front, status 2)
 
-`@gtype` classes; GIR callbacks/signal handlers (C calling the VM); GIR out params, C arrays, counted strings, GList/GHashTable; `inline c/lua/bash`; `async`/`await`/`block`; interface dictionaries (use `@specialize`); weak captures; `GApplication.run`. Wiring 0.18 `uses` into `Caps` is the one TODO in `suet.driver`.
+`@gtype` classes; GIR callbacks/signal handlers (C calling the VM); GIR out params, C arrays, GList/GHashTable (counted strings, strv, NULL args work); `inline c/lua/bash`; `async`/`await`/`block`; interface dictionaries (use `@specialize`); weak captures; `GApplication.run`. Wiring 0.18 `uses` into `Caps` is the one TODO in `suet.driver`.

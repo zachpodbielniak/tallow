@@ -217,9 +217,13 @@ struct ExtInfo {
 	fallible: bool,
 	free_fn: own str,
 	sink: bool,
-	/* the capability a call needs ("" none; "fs-read:N", "fs-write:N",
-	 * "exec", "env:N", "net" with N the path or name argument) */
+	/* GIR property helpers: the property's GObject name */
 	cap: own str,
+	/* a GIR call whose C arguments differ from its Tallow ones: one entry
+	 * per C argument ("p" the next Tallow argument, "sarr" a counted
+	 * string, "strv" a NULL-terminated string vector, "len:N" the length
+	 * of Tallow argument N, "null"); empty when they map one to one */
+	layout: own [str],
 }
 
 /* a GIR enum member whose C value the driver looks up before running */

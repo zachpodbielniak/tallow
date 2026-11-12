@@ -62,6 +62,7 @@ void      suet_ffi_arg_f64(SuetFfi *f, const gchar *kind, gdouble v);
 void      suet_ffi_arg_str(SuetFfi *f, const gchar *s, gboolean owned);
 void      suet_ffi_arg_null(SuetFfi *f);
 void      suet_ffi_arg_strv(SuetFfi *f, GPtrArray *xs, gboolean owned);
+void      suet_ffi_arg_cstrv(SuetFfi *f, GPtrArray *xs);
 void      suet_ffi_arg_bytes(SuetFfi *f, GArray *xs);
 void      suet_ffi_arg_i64v(SuetFfi *f, GArray *xs, gboolean owned);
 gboolean  suet_ffi_arg_handle(SuetFfi *f, gint64 h, gboolean steal);
