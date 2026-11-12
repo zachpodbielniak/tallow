@@ -1,0 +1,10 @@
+type Box<a> = Box { item: a } | Nothing;
+
+type Two<a, b> = Two { a: a, b: b };
+
+fn main() {
+	let x = Nothing;
+	let y: Box = Box { item = 1 };
+	let z: Two<i64> = Two { a = 1, b = 2 };
+	let w: i64 = Box { item = "s" };
+}

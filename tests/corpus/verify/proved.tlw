@@ -1,0 +1,65 @@
+/* recursion with a measure, clauses with guards, modular calls, a pure helper without a contract */
+@tailrec
+gcd :: i64 -> i64 -> i64
+	requires a >= 0 && b >= 0
+	ensures result >= 0
+	decreases b
+gcd(a, b)
+	| b == 0 = a
+	| otherwise = gcd(b, a % b)
+
+pure fn twice(x: i64) -> i64 {
+	return x * 2;
+}
+
+clamp :: i64 -> i64 -> i64 -> i64
+	requires lo <= hi
+	ensures result >= lo && result <= hi
+clamp(n, lo, hi)
+	| n < lo = lo
+	| n > hi = hi
+	| otherwise = n
+
+fn sign(n: i64) -> i64
+	ensures result == -1 || result == 0 || result == 1
+	ensures (n > 0) == (result == 1)
+{
+	return match n > 0 {
+		true => 1,
+		false => match n == 0 {
+			true => 0,
+			false => -1,
+		},
+	};
+}
+
+fn sum_to(n: i64) -> i64
+	requires n >= 0 && n <= 1000
+	ensures result == n * (n + 1) / 2
+{
+	var i = 0;
+	var s = 0;
+	while i < n
+		invariant 0 <= i && i <= n
+		invariant s == i * (i + 1) / 2
+		decreases n - i
+	{
+		i += 1;
+		s += i;
+	}
+	return s;
+}
+
+fn uses_helpers(a: i64) -> i64
+	requires a >= 0 && a <= 100
+	ensures result >= 0 && result <= 100
+{
+	let g = gcd(a, 12);
+	let t = twice(g);
+	assert(t == twice(g));
+	return clamp(g, 0, 100);
+}
+
+fn main() {
+	print("${gcd(12, 18)} ${clamp(5, 0, 3)} ${sign(-4)} ${sum_to(10)} ${uses_helpers(30)}");
+}

@@ -1,0 +1,13 @@
+generic_sums.tlw:6:10: error[E0406]: cannot infer `a` of `Box` from `Nothing`; give the type, as in `let x: Box<...> = Nothing ...`
+     6 | 	let x = Nothing;
+       | 	        ^
+generic_sums.tlw:7:9: error[E0406]: `Box` takes 1 type argument, 0 given
+     7 | 	let y: Box = Box { item = 1 };
+       | 	       ^
+generic_sums.tlw:8:9: error[E0406]: `Two` takes 2 type arguments, 1 given
+     8 | 	let z: Two<i64> = Two { a = 1, b = 2 };
+       | 	       ^
+generic_sums.tlw:9:15: error[E0401]: the initializer: expected `i64`, found `Box<str>`
+     9 | 	let w: i64 = Box { item = "s" };
+       | 	             ^
+tallow: 4 errors

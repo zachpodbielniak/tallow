@@ -1,0 +1,26 @@
+off_by_one:
+  FAILED   line 5: `ensures result > n` (line 3) at this return
+weak_invariant:
+  proved   line 13: `invariant r <= 1000` holds on entry
+  proved   line 14: `invariant r * r <= n` holds on entry
+  proved   line 12: no overflow in `+` (`i64`)
+  proved   line 12: no overflow in `+` (`i64`)
+  proved   line 12: no overflow in `*` (`i64`)
+  proved   line 17: no overflow in `+=` (`i64`)
+  proved   line 13: `invariant r <= 1000` is kept by the body
+  proved   line 14: `invariant r * r <= n` is kept by the body
+  FAILED   line 15: `decreases n - r * r` goes down in the body and stays at least 0
+half:
+  proved   line 25: no division by zero
+  proved   line 25: no overflow in `/` (`i64`)
+caller:
+  FAILED   line 31: `requires n % 2 == 0` of `half` holds at this call
+  FAILED   line 32: no division by zero
+  FAILED   line 32: no overflow in `/` (`i64`)
+  proved   line 32: no overflow in `*` (`i64`)
+  FAILED   line 32: no overflow in `+` (`i64`)
+overflowing:
+  FAILED   line 38: assert
+  FAILED   line 39: no overflow in `+` (`i64`)
+not_verified: skipped: it takes a `str` (`s`)
+verify: 6 functions, 11 proved, 8 failed, 0 unknown, 1 skipped

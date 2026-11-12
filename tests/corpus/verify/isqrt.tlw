@@ -1,0 +1,20 @@
+/* every obligation of a loop with invariants and a measure is proved */
+fn isqrt(n: i64) -> i64
+	requires n >= 0 && n <= 1_000_000_000_000
+	ensures result * result <= n
+	ensures (result + 1) * (result + 1) > n
+{
+	var r = 0;
+	while (r + 1) * (r + 1) <= n
+		invariant r >= 0 && r <= 1_000_000
+		invariant r * r <= n
+		decreases n - r * r
+	{
+		r += 1;
+	}
+	return r;
+}
+
+fn main() {
+	print("${isqrt(99)}");
+}

@@ -1,0 +1,13 @@
+/* tallow.math: libm, checked / wrapping / saturating integers, number theory */
+import tallow.math as M;
+
+fn main() {
+	let x = 3.0;
+	let y = 4.0;
+	print("${M.sqrt(x ** 2.0 + y ** 2.0)} ${2 ** 10} ${-2 ** 2} ${2 ** 3 ** 2} ${2.0 ** -1.0}");
+	print("${M.checked_add(M.I64_MAX, 1) ?? -1} ${M.saturating_add(M.I64_MAX, 5) == M.I64_MAX} ${M.wrapping_add(M.I64_MAX, 1) == M.I64_MIN}");
+	print("${M.div_floor(-7, 2)} ${M.mod_floor(-7, 2)} ${M.gcd(1071, 462)} ${M.lcm(4, 6)} ${M.isqrt(99)} ${M.factorial(10)}");
+	print("${M.choose(52, 5) ?? -1} ${M.choose(100, 50) ?? -1} ${M.is_prime(97)} ${M.checked_pow(3, 39) ?? -1} ${M.checked_pow(3, 40) ?? -1}");
+	let b: u8 = 3;
+	print("${b ** 5} ${M.PI:.4f}");
+}

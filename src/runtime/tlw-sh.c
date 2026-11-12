@@ -15,6 +15,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <errno.h>
 
 struct _TlwCmd
 {
@@ -99,7 +100,12 @@ tlw_cmd_redirect(
 	}
 }
 
-/* write (or append) bytes to a file; failures become the error */
+/*
+ * write (or append) bytes to a file; failures become the error. Like the
+ * shell's `>` it opens the path and writes in place (truncating first),
+ * so device files such as /dev/null and FIFOs work: g_file_replace()
+ * would write a temporary file beside the path and rename it over.
+ */
 static gboolean
 put_file(
 	const gchar    *path,
@@ -107,24 +113,31 @@ put_file(
 	gboolean        append,
 	GError        **error
 ){
-	g_autoptr(GFile) file = NULL;
-	g_autoptr(GFileOutputStream) stream = NULL;
+	FILE *f;
 	gsize size;
 	gconstpointer data;
+	gboolean ok;
+	int saved;
 
-	file = g_file_new_for_path(path);
-	if (append)
-		stream = g_file_append_to(file, G_FILE_CREATE_NONE, NULL, error);
-	else
-		stream = g_file_replace(file, NULL, FALSE, G_FILE_CREATE_NONE, NULL, error);
-	if (stream == NULL)
+	f = fopen(path, append ? "ab" : "wb");
+	if (f == NULL) {
+		saved = errno;
+		g_set_error(error, G_FILE_ERROR, g_file_error_from_errno(saved), "cannot open %s: %s", path, g_strerror(saved));
 		return FALSE;
+	}
+	size = 0;
 	data = bytes != NULL ? g_bytes_get_data(bytes, &size) : NULL;
-	if (bytes == NULL)
-		size = 0;
-	if (size > 0 && !g_output_stream_write_all(G_OUTPUT_STREAM(stream), data, size, NULL, NULL, error))
+	ok = size == 0 || fwrite(data, 1, size, f) == size;
+	saved = errno;
+	if (fclose(f) != 0 && ok) {
+		ok = FALSE;
+		saved = errno;
+	}
+	if (!ok) {
+		g_set_error(error, G_FILE_ERROR, g_file_error_from_errno(saved), "cannot write %s: %s", path, g_strerror(saved));
 		return FALSE;
-	return g_output_stream_close(G_OUTPUT_STREAM(stream), NULL, error);
+	}
+	return TRUE;
 }
 
 static gchar *

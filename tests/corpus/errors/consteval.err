@@ -1,0 +1,4 @@
+consteval.tlw:21:9: error[E0611]: `C` depends on itself
+    21 | let D = C + 1;
+       |         ^
+tallow: 1 error

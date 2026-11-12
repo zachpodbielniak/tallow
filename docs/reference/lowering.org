@@ -103,6 +103,7 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 | =a == b= on =str= | =tlw_str_eq(a, b)= | values |
 | =e as i64= | =((gint64)(e))= | values |
 | constants | =const gint64 LIMIT = 10;=, =const gchar *const NAME = "..";= | values |
+| =let FIB = fib(50);= (an integer or bool from pure functions, tallow 0.15) | computed by the compiler: =const gint64 FIB = G_GINT64_CONSTANT(12586269025);= | consteval |
 | clauses =f(Circle { r }) = ..= / =f(Rect { w, h }) = ..= (tallow 0.5) | one C function; parameters named by the first clause (=arg0= where it has a pattern); the body is the match on them, each clause an arm ending in =return= | clauses |
 | guards =f(n) \vert n < 0 = a \vert otherwise = b= | one arm per guard with the guard in its condition; =otherwise= is an unguarded arm, so failing guards fall through to the next clause | clauses |
 | =.. where s = e= | =s= is a local of the arm (hoisted), assigned before the value; with guards they become an =if= chain inside the arm | clauses |
@@ -124,6 +125,16 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 | =f(x)= on a function value | =((R (*)(gpointer, A))(f)->fn)((f)->env, x)= | closures |
 | =add(1, _)= | a lambda capturing =1= that calls =add(tlw_env->tlw_p0, tlw_h0)= | closures |
 | =first :: [a] -> a -> a= used with =[i64]= and =[str]= (tallow 0.5) | one C function per distinct binding, named =first__i64= and =first__str= (a two-variable generic such as =tallow.list.map= gives =map__i64__str=); the generic itself emits nothing | generics |
+| =return f(a, b)= inside =f= (a self tail call, tallow 0.15) | the body is wrapped as =tlw_tail: { .. }=; the call becomes ={ T tlw_tc0 = a; T tlw_tc1 = b; p0 = tlw_tc0; p1 = tlw_tc1; } goto tlw_tail;= (every argument is evaluated before any parameter changes; leaving the block frees the locals and the prologue takes owned parameters again) | tailcalls |
+| =@tailrec= (tallow 0.15) | the same C; checked only: every self call must be lowered as a tail call (E0421) | errors/tailrec |
+| =a ** b= (tallow 0.15) | =pow(a, b)= / =powf= on floats; =tlw_pow_i64(a, b)= / =tlw_pow_u64=, narrower integers cast through 64 bits: =((guint8)tlw_pow_u64((guint64)(a), (guint64)(b)))= | operators |
+| =a + b= on a type with =impl Add= (tallow.ops, 0.15) | =t_add(a, b)= (a direct call; temporaries freed at the end of the statement); =-a= is =t_neg(a)= | operators |
+| =a < b= with =impl Ord=; ~a != b~ with =impl Eq= | =(t_cmp(a, b) < 0)=; =(!t_eq(a, b))=; ~==~ without =Eq= is =(t_cmp(a, b) == 0)= | operators |
+| =uses pkg "gmp";= (0.15) | nothing in the C; =tallow build= adds =$(pkg-config --cflags --libs gmp)= | leaks/num |
+| =type Tree<a> = ..= used as =Tree<i64>= (tallow 0.15) | nothing for the generic; per instance an ordinary sum named from its arguments: =typedef struct _Tree__i64 Tree__i64;=, =TREE__I64_NODE=, =tree__i64_new_node(..)=, =tree__i64_free= | generic_sums |
+| =requires e= / =decreases m= without =ensures= (tallow 0.15) | in the prologue: =if (TLW_CONTRACTS && !(e)) { tlw_contract_failed("requires", "f.tlw:3", "e"); }= (=(m) >= 0= for the measure) | contracts |
+| =ensures e= | the body becomes =static R f__body(..)=; =f= checks =requires=, does =tlw_result = f__body(..);=, checks each =ensures= with =result= read as =tlw_result=, returns it | contracts |
+| =while c invariant i { .. }= | =for (;;) { if (TLW_CONTRACTS && !(i)) { tlw_contract_failed("invariant", ..); } if (!(c)) break; .. }= | contracts |
 | =pure fn f(..)= / =pure f :: ..= (tallow 0.5) | the same C as =fn=; purity is checked only (E0608) | run/pure |
 | =obj.clicked.connect(f)= (tallow 0.5) | =g_signal_connect_data(obj, "clicked", G_CALLBACK(tlw_signal_tramp0), closure, tlw_signal_closure_notify, (GConnectFlags)0)=; the trampoline has the signal's C signature and calls the closure | signals |
 | =\[weak x](..)=, =x.upgrade()= | env field =GWeakRef x= (=g_weak_ref_init= / =g_weak_ref_clear=); =((T *)g_weak_ref_get(&tlw_env->x))= | signals |
@@ -155,6 +166,7 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 | =glob"${d}/**/*.org"= | =tlw_glob(pattern)= (=GPtrArray *= of paths) | leaks/commands |
 | ="""= heredoc | a string literal with the margin removed at compile time | leaks/commands |
 | =test "t" { .. }= (tallow 0.8) | with =--test= / =tallow test=: =gboolean tlw_test0(GError **error)= (an =assert= sets =TLW_ERROR_TEST= and returns), a case =tlw_testcase0= calling it and =g_test_fail()= on error, and =main= registering =/module/t=; otherwise nothing | run/test_blocks |
+| =prop "t" (a: i64, xs: [i64]) { .. }= (tallow 0.15) | with =--test=: =gboolean tlw_test0(gint64 a, GArray *xs, GError **error)=, a =static const TlwPropSpec tlw_testcase0_specs[]= (={ TLW_PROP_INT, G_MININT64, G_MAXINT64, "a" }, ..=), a thunk =tlw_testcase0_thunk(const TlwPropVal *a, GError **error)= calling =tlw_test0((gint64)a[0].i, (GArray *)a[1].a, error)=, and a case calling =tlw_prop_run("t", specs, 2, thunk, &error)=; otherwise nothing | run/props |
 | =#!= first line | skipped by the lexer | leaks/commands |
 | =double= used as a value | =tlw_closure_new((GCallback)tlw_fnval_double_, NULL, NULL)= with a generated trampoline (=tlw_fnval_= + the function's C name) | leaks/closures |
 | =fn main(args: [str]) -> int= | =gint tlw_user_main(GPtrArray *args)= + a C =main= building =args= | values |

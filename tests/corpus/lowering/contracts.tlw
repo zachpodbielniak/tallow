@@ -1,0 +1,31 @@
+/* contracts (tallow 0.15): requires in the prologue, ensures through a wrapper, invariants at the loop head */
+fn half(n: i64) -> i64
+	requires n % 2 == 0
+{
+	return n / 2;
+}
+
+fn isqrt(n: i64) -> i64
+	requires n >= 0
+	ensures result * result <= n
+	ensures (result + 1) * (result + 1) > n
+{
+	var r = 0;
+	while (r + 1) * (r + 1) <= n
+		invariant r * r <= n
+		decreases n - r * r
+	{
+		r += 1;
+	}
+	return r;
+}
+
+fn shout(s: str) -> own str
+	ensures result.len() == s.len() + 1
+{
+	return "${s}!";
+}
+
+fn main() {
+	print("${half(10)} ${isqrt(99)} ${shout("hi")}");
+}

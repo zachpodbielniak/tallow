@@ -45,7 +45,7 @@ See [[file:collections.org][collections]].
 :PROPERTIES:
 :CUSTOM_ID: nominal
 :END:
-=struct= declares a heap record with a generated constructor and destructor; =type= declares a sum; a sum whose variants carry no fields is a C =enum= passed by value. See [[file:sum-types-and-match.org][sum types]].
+=struct= declares a heap record with a generated constructor and destructor; =type= declares a sum; a sum whose variants carry no fields is a C =enum= passed by value. See [[file:sum-types-and-match.org][sum types]]. A sum may be generic (=type Tree<a> = ..=, used as =Tree<i64>=, since 0.15); see [[file:sum-types-and-match.org::#generic][generic sums]].
 
 * Extern types
 :PROPERTIES:

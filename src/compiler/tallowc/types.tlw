@@ -50,6 +50,9 @@ struct Sym {
 	item: i64,
 	used: bool,
 	is_binding: bool,
+	/* a match binding borrowed from a borrowed parameter: it outlives a
+	 * tail call's jump (tallow 0.15) */
+	param_root: bool,
 	is_loop: bool,
 	/* a lambda capture: an env field, never moved out */
 	is_capture: bool,
@@ -92,6 +95,15 @@ struct Compiler {
 	/* checking state */
 	cur_mod: i64,
 	cur_fn: i64,
+	/* the self calls of the function being checked, and those lowered as
+	 * tail calls (keyed by "src:line:col"): `@tailrec` compares them */
+	self_calls: own [Loc],
+	tail_keys: own {str: bool},
+	/* the scrutinee of the arm patterns being bound is rooted at a borrowed
+	 * parameter */
+	bind_rooted: bool,
+	/* checking a contract clause: only pure calls (tallow 0.15) */
+	in_contract: bool,
 	scopes: own [{str: i64}],
 	loop_depth: i64,
 	cnames: own {str: bool},
@@ -157,7 +169,7 @@ fn compiler_new() -> own Compiler {
 	var c = Compiler { d = diag_new(), kw = keywords(), search = [], modules = [], by_name = {},
 		root = -1, prelude = -1, main_item = -1, c_globals = {}, reserved = reserved_names(),
 		opt_enums = [], types = [], syms = [], empty_params = [], empty_fields = [], empty_variants = [], empty_inits = [],
-		cur_mod = 0, cur_fn = -1, scopes = [], loop_depth = 0, cnames = {}, line_directives = true,
+		cur_mod = 0, cur_fn = -1, self_calls = [], tail_keys = {}, bind_rooted = false, in_contract = false, scopes = [], loop_depth = 0, cnames = {}, line_directives = true,
 		out_name = "<stdout>", header_text = "", chunks = {}, moved = {}, move_locs = [], loop_brk = [], loop_cont = [],
 		loop_first_sym = [], arg_reads = [], arg_moves = [], tuples = [], scope_floor = 0, tvars = {}, instances = {}, impls = {}, uses_async = false, test_mode = false, overrides = {},
 		uses_lua = false, gir_alias = {}, gir_copy = {}, gir_gtype = {}, gir_callbacks = {} };
@@ -534,7 +546,7 @@ fn alloc_cname(c: Compiler, name: str) -> own str {
 fn declare_local(c: Compiler, name: str, ty: i64, ownp: bool, mutable: bool, kind: SymKind) -> i64 {
 	let cname = alloc_cname(c, name);
 	c.syms.push(Sym { kind = kind, name = name.dup(), ty = ty, ownp = ownp && is_owner_type(c, ty), mutable = mutable,
-		c_name = cname, item = -1, used = false, is_binding = false, is_loop = false,
+		c_name = cname, item = -1, used = false, is_binding = false, param_root = false, is_loop = false,
 		is_capture = false, is_weak = false });
 	let id = c.syms.len() - 1;
 	if name != "_" {
@@ -572,7 +584,7 @@ fn lookup_outer_local(c: Compiler, name: str) -> i64 {
 fn item_symbol(c: Compiler, item: i64) -> i64 {
 	let it = item_of(c, item);
 	c.syms.push(Sym { kind = YItem, name = it.name.dup(), ty = it.ty, ownp = false, mutable = false,
-		c_name = it.c_name.dup(), item = item, used = true, is_binding = false, is_loop = false,
+		c_name = it.c_name.dup(), item = item, used = true, is_binding = false, param_root = false, is_loop = false,
 		is_capture = false, is_weak = false });
 	return c.syms.len() - 1;
 }
@@ -909,4 +921,39 @@ fn future_type(c: Compiler, t: i64) -> i64 {
 	let f = mk_type(c, KFuture);
 	c.types[f].elem = t;
 	return f;
+}
+
+/*
+ * prop_spec (tallow 0.15): how `tallow test` generates a value of type t
+ * for a property parameter, as the C fields of a TlwPropSpec before the
+ * name ("TLW_PROP_INT, G_MININT8, G_MAXINT8"); "" when it cannot
+ */
+fn prop_spec(c: Compiler, t: i64) -> own str {
+	let x = c.types[t];
+	if x.nullable {
+		return "".dup();
+	}
+	return match x.kind {
+		KI8 => "TLW_PROP_INT, G_MININT8, G_MAXINT8".dup(),
+		KI16 => "TLW_PROP_INT, G_MININT16, G_MAXINT16".dup(),
+		KI32 => "TLW_PROP_INT, G_MININT32, G_MAXINT32".dup(),
+		KInt => "TLW_PROP_INT, G_MININT, G_MAXINT".dup(),
+		KI64 => "TLW_PROP_INT, G_MININT64, G_MAXINT64".dup(),
+		KU8 => "TLW_PROP_INT, 0, G_MAXUINT8".dup(),
+		KU16 => "TLW_PROP_INT, 0, G_MAXUINT16".dup(),
+		KU32 => "TLW_PROP_INT, 0, G_MAXUINT32".dup(),
+		KU64 => "TLW_PROP_U64, 0, 0".dup(),
+		KBool => "TLW_PROP_BOOL, 0, 1".dup(),
+		KF32 => "TLW_PROP_F64, 0, 0".dup(),
+		KF64 => "TLW_PROP_F64, 0, 0".dup(),
+		KStr => "TLW_PROP_STR, 0, 0".dup(),
+		KArray => match c.types[x.elem].kind == KI64 && !c.types[x.elem].nullable {
+			true => "TLW_PROP_ARR_INT, 0, 0".dup(),
+			false => match c.types[x.elem].kind == KStr && !c.types[x.elem].nullable {
+				true => "TLW_PROP_ARR_STR, 0, 0".dup(),
+				false => "".dup(),
+			},
+		},
+		_ => "".dup(),
+	};
 }

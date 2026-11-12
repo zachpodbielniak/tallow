@@ -151,6 +151,13 @@ fn declare_item_types(c: Compiler, m: i64, i: i64, it: Item, tp: str) {
 				}
 			}
 			ISum { is_enum, variants } => {
+				if it.tparams.len() > 0 && !it.is_instance {
+					/* a generic sum: only its instances have C (instantiate_sum) */
+					it.is_generic = true;
+					it.ty = mk_type(c, KSum);
+					c.types[it.ty].item = id;
+					return;
+				}
 				if is_enum {
 					it.ty = mk_type(c, KEnum);
 				} else {
@@ -308,7 +315,29 @@ fn resolve_type(c: Compiler, te: TypeExpr) -> i64 {
 						c.d.error(te.loc, "E0302", "unknown type `${te.name}`");
 						return TY_ERROR;
 					}
-					t = ty_copy(c, item_of(c, id).ty);
+					let ti = item_of(c, id);
+					if ti.is_generic || te.elems.len() > 0 {
+						/* `Tree<i64>`: an instance of a generic sum */
+						if ti.tparams.len() != te.elems.len() || !ti.is_generic {
+							c.d.error(te.loc, "E0406", "`${te.name}` takes ${ti.tparams.len()} type argument${match ti.tparams.len() == 1 { true => "", false => "s" }}, ${te.elems.len()} given");
+							return TY_ERROR;
+						}
+						var args: [i64] = [];
+						for a in te.elems {
+							let at = resolve_type(c, a);
+							if is_error(c, at) {
+								return TY_ERROR;
+							}
+							args.push(at);
+						}
+						let inst = instantiate_sum(c, id, args, te.loc);
+						if inst < 0 {
+							return TY_ERROR;
+						}
+						t = ty_copy(c, item_of(c, inst).ty);
+					} else {
+						t = ty_copy(c, ti.ty);
+					}
 				}
 			}
 		}
@@ -367,20 +396,28 @@ fn declare_signatures(c: Compiler, m: i64) {
 				}
 			}
 			ISum { variants, .. } => {
+				if it.is_generic {
+					/* reported once here; the instances repeat no errors */
+					for j, v in variants {
+						for k in 0..j {
+							if variants[k].name == v.name {
+								c.d.error(v.loc, "E0304", "duplicate variant `${v.name}`");
+							}
+						}
+					}
+					continue;
+				}
+				if it.is_instance {
+					continue;
+				}
 				for j, v in variants {
 					for k in 0..j {
 						if variants[k].name == v.name {
 							c.d.error(v.loc, "E0304", "duplicate variant `${v.name}`");
 						}
 					}
-					for f in v.fields {
-						f.ty = resolve_type(c, f.texpr);
-						f.ownp = slot_own(c, f.texpr.q, f.ty, true);
-						if is_tuple(c, f.ty) {
-							c.d.error(f.loc, "E0209", "a tuple as a field is not implemented in this tallow yet; use a struct");
-						}
-					}
 				}
+				declare_sum_fields(c, variants);
 			}
 			IFn { params, ret, .. } => {
 				if it.is_lambda {
@@ -406,6 +443,13 @@ fn declare_signatures(c: Compiler, m: i64) {
 				declare_params(c, params);
 				declare_ret(c, it, ret);
 				c.tvars = {};
+				if it.is_prop {
+					for prm in params {
+						if !is_error(c, prm.ty) && prop_spec(c, prm.ty).len() == 0 {
+							c.d.error(prm.loc, "E0209", "a `prop` parameter of type `${tname(c, prm.ty)}` is not generated in this tallow yet (integers, `bool`, `f64`, `str`, `[i64]`, `[str]`)");
+						}
+					}
+				}
 				if it.is_async {
 					check_async_sig(c, it, params);
 				}
@@ -417,6 +461,103 @@ fn declare_signatures(c: Compiler, m: i64) {
 			_ => {}
 		}
 	}
+}
+
+/* the field types of a sum's variants */
+fn declare_sum_fields(c: Compiler, variants: [Variant]) {
+	for v in variants {
+		for f in v.fields {
+			f.ty = resolve_type(c, f.texpr);
+			f.ownp = slot_own(c, f.texpr.q, f.ty, true);
+			if is_tuple(c, f.ty) {
+				c.d.error(f.loc, "E0209", "a tuple as a field is not implemented in this tallow yet; use a struct");
+			}
+		}
+	}
+}
+
+/*
+ * instantiate_sum (tallow 0.15): the instance of generic sum `gid` for the
+ * type arguments `tys`, made on first use by re-parsing the generic's
+ * declaration. The instance is an ordinary sum named `Tree<i64>` (C base
+ * name `Tree__i64`) in the generic's module. It is cached before its fields
+ * are resolved, so a recursive field (`own Tree<a>`) finds it.
+ */
+fn instantiate_sum(c: Compiler, gid: i64, tys: [i64], l: Loc) -> i64 {
+	let g = item_of(c, gid);
+	var key = buf_new();
+	var base = buf_new();
+	var shown = buf_new();
+	key.push("sum:${gid}:");
+	base.push(g.name);
+	shown.push("${g.name}<");
+	for i, t in tys {
+		if c.types[t].kind == KParam {
+			c.d.error(l, "E0209", "`${g.name}<${tname(c, t)}>` over a constrained type variable needs `@specialize` on the function");
+			return -1;
+		}
+		key.push("${tname(c, t)},");
+		base.push("__${mangle_type(c, t)}");
+		if i > 0 {
+			shown.push(", ");
+		}
+		shown.push(tname(c, t));
+	}
+	shown.push(">");
+	match c.instances[key.str()] {
+		some id => return id,
+		none => {}
+	}
+	let m = gid / ITEM_SHIFT;
+	let md = c.modules[m];
+	let frag = parse_fragment(c.d, c.kw, md.src, g.src_off, g.src_end, g.src_line, g.src_col, md.lambda_next);
+	md.lambda_next = frag.lambda_next;
+	var inst = -1;
+	var rev: [Item] = [];
+	while frag.items.len() > 0 {
+		rev.push(frag.items.pop());
+	}
+	while rev.len() > 0 {
+		var it = rev.pop();
+		if inst >= 0 || it.name != g.name || !(it.k is ISum) {
+			continue;
+		}
+		let idx = md.items.len();
+		it.is_instance = true;
+		it.generic_of = gid;
+		it.inst_base = base.str().dup();
+		for t in tys {
+			it.inst_tys.push(t);
+		}
+		/* C names come from the base name, messages show `Tree<i64>` */
+		it.name = base.str().dup();
+		it.mod_id = m;
+		md.names[it.name] = idx;
+		md.items.push(it);
+		inst = m * ITEM_SHIFT + idx;
+	}
+	if inst < 0 {
+		return -1;
+	}
+	c.instances[key.str()] = inst;
+	let ii = item_of(c, inst);
+	declare_item_types(c, m, inst % ITEM_SHIFT, ii, md.type_prefix);
+	ii.name = shown.str().dup();
+	/* the fields, with the type parameters bound, in the generic's module */
+	let saved = tvars_copy(c.tvars);
+	let saved_mod = c.cur_mod;
+	c.tvars = {};
+	for i, tp in g.tparams {
+		c.tvars[tp] = tys[i];
+	}
+	c.cur_mod = m;
+	match ii.k {
+		ISum { variants, .. } => declare_sum_fields(c, variants),
+		_ => {}
+	}
+	c.tvars = saved;
+	c.cur_mod = saved_mod;
+	return inst;
 }
 
 fn declare_params(c: Compiler, params: [Param]) {
@@ -675,9 +816,13 @@ fn variant_index(c: Compiler, id: i64, name: str) -> i64 {
 fn find_variant(c: Compiler, name: str, hint: i64, l: Loc) -> i64 {
 	match name.rfind(".") {
 		some dot => {
-			let id = lookup_path(c, name[0..dot], some loc_copy(l));
+			var id = lookup_path(c, name[0..dot], some loc_copy(l));
 			if id < 0 || !(item_of(c, id).k is ISum) {
 				return -1;
+			}
+			/* `Tree.Leaf` against a `Tree<i64>`: the instance's variant */
+			if hint >= 0 && c.types[hint].kind == KSum && item_of(c, c.types[hint].item).generic_of == id {
+				id = c.types[hint].item;
 			}
 			let idx = variant_index(c, id, name[dot + 1..]);
 			if idx < 0 {
@@ -707,6 +852,10 @@ fn find_variant(c: Compiler, name: str, hint: i64, l: Loc) -> i64 {
 	var found_idx = -1;
 	for m in mods {
 		for j, it in c.modules[m].items {
+			if it.is_instance {
+				/* instances are reached through their generic */
+				continue;
+			}
 			match it.k {
 				ISum { variants, .. } => {
 					for k, v in variants {
@@ -742,6 +891,78 @@ fn find_init(fields: [FieldInit], name: str) -> i64 {
 	return -1;
 }
 
+/* an expression whose type comes from where it goes */
+fn needs_expected(e: Expr) -> bool {
+	return match e.k {
+		EIdent { name } => starts_upper(name),
+		EConstruct { .. } => true,
+		ENone => true,
+		EArray { elems } => elems.len() == 0,
+		EMap { keys, .. } => keys.len() == 0,
+		_ => false,
+	};
+}
+
+/*
+ * the instance of generic sum `gid` a construction of its variant `vidx`
+ * builds: the expected type's when it is one, else bound from the field
+ * values (checked here, without an expected type) by unifying them with
+ * the variant's field types. -1 after E0406.
+ */
+fn construct_instance(c: Compiler, e: Expr, gid: i64, vidx: i64, inits: [FieldInit], hint: i64, checked: [bool]) -> i64 {
+	for _ in inits {
+		checked.push(false);
+	}
+	if hint >= 0 && c.types[hint].kind == KSum && item_of(c, c.types[hint].item).generic_of == gid {
+		return c.types[hint].item;
+	}
+	let g = item_of(c, gid);
+	let v = variant_of(c, gid, vidx);
+	var binds: {str: i64} = {};
+	/* values that need an expected type (`Leaf`, `none`, `[]`) wait until the
+	 * others have bound the parameters, then get their field's type */
+	for round in 0..2 {
+		var all = true;
+		for tp in g.tparams {
+			if !binds.has(tp) {
+				all = false;
+			}
+		}
+		if round == 1 && all {
+			break;
+		}
+		for i, fi in inits {
+			if checked[i] || (round == 0 && needs_expected(fi.value)) {
+				continue;
+			}
+			let fidx = find_field(v.fields, fi.name);
+			check_expr(c, fi.value, -1, true);
+			checked[i] = true;
+			if fidx >= 0 {
+				unify(c, v.fields[fidx].texpr, fi.value.ty, g.tparams, binds);
+			}
+		}
+	}
+	var missing = buf_new();
+	var tys: [i64] = [];
+	for tp in g.tparams {
+		match binds[tp] {
+			some t => tys.push(t),
+			none => {
+				if missing.len() > 0 {
+					missing.push(", ");
+				}
+				missing.push("`${tp}`");
+			}
+		}
+	}
+	if missing.len() > 0 {
+		c.d.error(e.loc, "E0406", "cannot infer ${missing.str()} of `${g.name}` from `${v.name}`; give the type, as in `let x: ${g.name}<...> = ${v.name} ...`");
+		return -1;
+	}
+	return instantiate_sum(c, gid, tys, e.loc);
+}
+
 /* constructor: struct literal, variant with fields, or bare variant */
 fn check_construct(c: Compiler, e: Expr, name: str, inits: [FieldInit], hint: i64) {
 	var struct_id = -1;
@@ -751,6 +972,8 @@ fn check_construct(c: Compiler, e: Expr, name: str, inits: [FieldInit], hint: i6
 	}
 	var fields_item = -1;
 	var vidx = -1;
+	/* field values already checked (inferring a generic sum's arguments) */
+	var prechecked: [bool] = [];
 	if struct_id >= 0 {
 		e.vitem = -1;
 		fields_item = struct_id;
@@ -768,6 +991,15 @@ fn check_construct(c: Compiler, e: Expr, name: str, inits: [FieldInit], hint: i6
 		}
 		fields_item = r / 4096;
 		vidx = r % 4096;
+		if item_of(c, fields_item).is_generic {
+			/* a generic sum's variant: the instance from the expected type,
+			 * else from the field values */
+			fields_item = construct_instance(c, e, fields_item, vidx, inits, h, prechecked);
+			if fields_item < 0 {
+				set(c, e, TY_ERROR, MOwned);
+				return;
+			}
+		}
 		e.vitem = fields_item;
 		e.vidx = vidx;
 		set(c, e, item_of(c, fields_item).ty, MOwned);
@@ -797,7 +1029,11 @@ fn check_construct(c: Compiler, e: Expr, name: str, inits: [FieldInit], hint: i6
 		}
 		if vidx >= 0 {
 			let f = variant_of(c, fields_item, vidx).fields[fidx];
-			coerce(c, fi.value, f.ty, f.ownp, "field `${f.name}`");
+			if i < prechecked.len() && prechecked[i] {
+				coerce_after(c, fi.value, f.ty, f.ownp, "field `${f.name}`");
+			} else {
+				coerce(c, fi.value, f.ty, f.ownp, "field `${f.name}`");
+			}
 		} else {
 			let f = item_fields(c, it)[fidx];
 			coerce(c, fi.value, f.ty, f.ownp, "field `${f.name}`");
@@ -866,12 +1102,21 @@ fn check_string(c: Compiler, e: Expr, parts: [StrPart]) {
 }
 
 /* the snake prefix and module for `x.m()` on a value of type `t` */
+/* methods of a generic sum's instance are the generic's: `tree_size` */
+fn method_type_name(c: Compiler, id: i64) -> str {
+	let it = item_of(c, id);
+	if it.generic_of >= 0 {
+		return item_of(c, it.generic_of).name;
+	}
+	return it.name;
+}
+
 fn method_prefix(c: Compiler, t: i64) -> own str {
 	let x = c.types[t];
 	return match x.kind {
 		KStr => "str".dup(),
 		KStruct => snake_case(item_of(c, x.item).name),
-		KSum => snake_case(item_of(c, x.item).name),
+		KSum => snake_case(method_type_name(c, x.item)),
 		KEnum => snake_case(item_of(c, x.item).name),
 		KExtern => snake_case(item_of(c, x.item).name),
 		_ => match is_int(c, t) || is_float(c, t) || x.kind == KBool {
@@ -993,7 +1238,7 @@ fn check_args(c: Compiler, call: Expr, args: [Expr], fn_id: i64, recv: ?Expr) {
 
 /* is the function being checked `pure`? */
 fn in_pure(c: Compiler) -> bool {
-	return c.cur_fn >= 0 && item_of(c, c.cur_fn).is_pure;
+	return c.in_contract || (c.cur_fn >= 0 && item_of(c, c.cur_fn).is_pure);
 }
 
 /* does a place (x.f[i]...) start at a parameter of the current function? */
@@ -1007,6 +1252,10 @@ fn rooted_in_param(c: Compiler, e: Expr) -> bool {
 }
 
 fn pure_error(c: Compiler, l: Loc, what: str) {
+	if c.in_contract {
+		c.d.error(l, "E0608", "a contract condition is checked like a `pure` function, so it cannot ${what}");
+		return;
+	}
 	let f = item_of(c, c.cur_fn);
 	c.d.error(l, "E0608", "`${f.name}` is `pure`, so it cannot ${what}");
 }
@@ -1763,6 +2012,17 @@ fn unify(c: Compiler, te: TypeExpr, t: i64, tps: [str], binds: {str: i64}) {
 					binds[te.name] = b;
 				}
 			}
+			/* `Tree<a>` against a `Tree<i64>`: the arguments pairwise */
+			if te.elems.len() > 0 && x.kind == KSum {
+				let xi = item_of(c, x.item);
+				if xi.generic_of >= 0 && lookup_path(c, te.name, none) == xi.generic_of {
+					for i, a in te.elems {
+						if i < xi.inst_tys.len() {
+							unify(c, a, xi.inst_tys[i], tps, binds);
+						}
+					}
+				}
+			}
 			return;
 		}
 		TEArray => {
@@ -2060,6 +2320,15 @@ fn instantiate(c: Compiler, gid: i64, binds: {str: i64}) -> i64 {
 	return inst;
 }
 
+/* a sum's name for C spellings: an instance's base (`Tree__i64`) */
+fn sum_base_name(c: Compiler, id: i64) -> str {
+	let it = item_of(c, id);
+	if it.inst_base.len() > 0 {
+		return it.inst_base;
+	}
+	return it.name;
+}
+
 /* a C-safe spelling of a type for instance names: [i64] -> arr_i64 */
 fn mangle_type(c: Compiler, t: i64) -> own str {
 	let x = c.types[t];
@@ -2084,7 +2353,7 @@ fn mangle_type(c: Compiler, t: i64) -> own str {
 			s.push("_to_${mangle_type(c, x.elem)}");
 		}
 		KStruct => s.push(snake_case(item_of(c, x.item).name)),
-		KSum => s.push(snake_case(item_of(c, x.item).name)),
+		KSum => s.push(snake_case(sum_base_name(c, x.item))),
 		KEnum => s.push(snake_case(item_of(c, x.item).name)),
 		KExtern => s.push(snake_case(item_of(c, x.item).name)),
 		_ => s.push(prim_name(x.kind)),
@@ -2148,9 +2417,6 @@ fn declare_ifaces(c: Compiler, m: i64) {
 						none => {
 							im.ret_ty = TY_UNIT;
 						}
-					}
-					if c.types[im.ret_ty].kind == KParam && im.ret_own {
-						c.d.error(im.loc, "E0209", "an interface method cannot return an owned `Self` yet");
 					}
 				}
 				c.tvars = {};
@@ -2455,6 +2721,10 @@ fn check_dict_method(c: Compiler, e: Expr, obj: Expr, name: str, args: [Expr]) {
 			var rt = im.ret_ty;
 			if c.types[rt].kind == KParam {
 				rt = obj.ty;
+			}
+			if c.types[im.ret_ty].kind == KParam && im.ret_own {
+				/* an erased value has no free function to own it with */
+				c.d.error(e.loc, "E0209", "`${name}` returns an owned `Self`, which a dictionary-passing function cannot hold; add `@specialize`");
 			}
 			e.builtin = BDictCall;
 			e.vidx = idx;
@@ -3015,6 +3285,7 @@ fn check_ident(c: Compiler, e: Expr, name: str, expect: i64) {
 	}
 	let id = lookup_item(c, c.cur_mod, name, some loc_copy(e.loc));
 	if id >= 0 && item_is_const(item_of(c, id)) {
+		const_ready(c, id, e.loc);
 		e.sym = item_symbol(c, id);
 		let ity = item_of(c, id).ty;
 		if ity < 0 {
@@ -3079,6 +3350,7 @@ fn check_field(c: Compiler, e: Expr, obj: Expr, name: str, expect: i64) {
 						none => {}
 					}
 					if id >= 0 && item_is_const(item_of(c, id)) {
+						const_ready(c, id, e.loc);
 						e.sym = item_symbol(c, id);
 						let ity = item_of(c, id).ty;
 						if ity < 0 {
@@ -3199,6 +3471,167 @@ fn is_cmp(op: Op) -> bool {
 	return op == OpEq || op == OpNe || op == OpLt || op == OpLe || op == OpGt || op == OpGe;
 }
 
+/*
+ * operators on other types (tallow 0.15): `a + b` on a struct, sum or
+ * extern type is a call of its impl of an interface in tallow.ops (Add,
+ * Sub, Mul, Div, Rem, Pow, Neg, Eq, Ord). Comparisons use Ord's
+ * `cmp(a, b) <op> 0`; `==` and `!=` use Eq (or Ord when there is no Eq).
+ */
+fn is_op_type(c: Compiler, t: i64) -> bool {
+	let k = c.types[t].kind;
+	return (k == KStruct || k == KSum || k == KExtern) && !c.types[t].nullable;
+}
+
+/* the tallow.ops interface `name`, or -1 when no module imports tallow.ops */
+fn ops_iface(c: Compiler, name: str) -> i64 {
+	for mi, md in c.modules {
+		match md.name {
+			some n => {
+				if n == "tallow.ops" {
+					match md.names[name] {
+						some idx => return mi * ITEM_SHIFT + idx,
+						none => return -1,
+					}
+				}
+			}
+			none => {}
+		}
+	}
+	return -1;
+}
+
+/* the method `mname` of type t's impl of tallow.ops.`iname`, or -1 */
+fn op_impl(c: Compiler, iname: str, mname: str, t: i64) -> i64 {
+	let iid = ops_iface(c, iname);
+	if iid < 0 {
+		return -1;
+	}
+	match c.impls["${iid}:${c.types[t].item}"] {
+		some impl_id => {
+			let im = item_of(c, impl_id);
+			match im.k {
+				IImpl { target, .. } => return impl_method(c, impl_id / ITEM_SHIFT, target, mname),
+				_ => return -1,
+			}
+		}
+		none => return -1,
+	}
+}
+
+fn op_iface_name(op: Op) -> str {
+	return match op {
+		OpAdd => "Add", OpSub => "Sub", OpMul => "Mul", OpDiv => "Div", OpMod => "Rem", OpPow => "Pow",
+		OpEq => "Eq", OpNe => "Eq", _ => "Ord",
+	};
+}
+
+fn op_method_name(op: Op) -> str {
+	return match op {
+		OpAdd => "add", OpSub => "sub", OpMul => "mul", OpDiv => "div", OpMod => "rem", OpPow => "pow",
+		OpEq => "eq", OpNe => "eq", _ => "cmp",
+	};
+}
+
+/* an impl method whose signature failed to resolve (already reported) */
+fn op_fn_broken(c: Compiler, fid: i64) -> bool {
+	let f = item_of(c, fid);
+	if f.ret_ty < 0 || is_error(c, f.ret_ty) {
+		return true;
+	}
+	for prm in item_params(c, f) {
+		if prm.ty < 0 || is_error(c, prm.ty) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* annotate an operator expression with its impl method */
+fn op_finish(c: Compiler, e: Expr, fid: i64, kind: i64) {
+	let f = item_of(c, fid);
+	if in_pure(c) && !f.is_pure {
+		pure_error(c, e.loc, "use an operator whose impl method `${f.name}` is not pure");
+	}
+	e.op_fn = fid;
+	e.op_kind = kind;
+	if kind != 0 {
+		set(c, e, TY_BOOL, MValue);
+	} else if f.ret_own {
+		set(c, e, f.ret_ty, MOwned);
+	} else {
+		set(c, e, f.ret_ty, MBorrowed);
+	}
+}
+
+fn check_op_call(c: Compiler, e: Expr, op: Op, l: Expr, r: Expr) {
+	let lt = l.ty;
+	let rt = r.ty;
+	if op == OpBitAnd || op == OpBitOr || op == OpBitXor || op == OpShl || op == OpShr {
+		c.d.error(e.loc, "E0405", "bitwise operators need two integers of one type");
+		set(c, e, TY_ERROR, MValue);
+		return;
+	}
+	let iname = op_iface_name(op);
+	let mname = op_method_name(op);
+	var fid = op_impl(c, iname, mname, lt);
+	var kind = 0;
+	if is_cmp(op) {
+		kind = 1;
+		if op == OpEq || op == OpNe {
+			if fid < 0 {
+				fid = op_impl(c, "Ord", "cmp", lt);
+			} else if op == OpNe {
+				kind = 2;
+			} else {
+				kind = 0;
+			}
+		}
+	}
+	if fid < 0 {
+		var how = "`impl ${iname} for ${tname(c, lt)}`";
+		if is_cmp(op) && op != OpEq && op != OpNe {
+			how = "`impl Ord for ${tname(c, lt)}`";
+		} else if op == OpEq || op == OpNe {
+			how = "`impl Eq for ${tname(c, lt)}` or `impl Ord for ${tname(c, lt)}`";
+		}
+		c.d.error(e.loc, "E0405", "invalid operands `${tname(c, lt)}` and `${tname(c, rt)}`: operators on this type need ${how} (interfaces in tallow.ops)");
+		set(c, e, TY_ERROR, MValue);
+		return;
+	}
+	if op_fn_broken(c, fid) {
+		set(c, e, TY_ERROR, MValue);
+		return;
+	}
+	/* the right operand must fit the method's second parameter */
+	let ps = item_params(c, item_of(c, fid));
+	if ps.len() == 2 && !ty_equal(c, rt, ps[1].ty) {
+		c.d.error(r.loc, "E0405", "invalid operands `${tname(c, lt)}` and `${tname(c, rt)}`: `${mname}` takes a `${tname(c, ps[1].ty)}`");
+		set(c, e, TY_ERROR, MValue);
+		return;
+	}
+	if kind == 0 && op == OpEq {
+		/* Eq.eq gives the bool itself */
+		op_finish(c, e, fid, 0);
+		set(c, e, TY_BOOL, MValue);
+		return;
+	}
+	op_finish(c, e, fid, kind);
+}
+
+fn check_op_neg(c: Compiler, e: Expr, operand: Expr) {
+	let fid = op_impl(c, "Neg", "neg", operand.ty);
+	if fid < 0 {
+		c.d.error(e.loc, "E0405", "invalid operand `${tname(c, operand.ty)}`: `-` on this type needs `impl Neg for ${tname(c, operand.ty)}` (tallow.ops)");
+		set(c, e, TY_ERROR, MValue);
+		return;
+	}
+	if op_fn_broken(c, fid) {
+		set(c, e, TY_ERROR, MValue);
+		return;
+	}
+	op_finish(c, e, fid, 0);
+}
+
 fn check_binary(c: Compiler, e: Expr, op: Op, l: Expr, r: Expr, expect: i64) {
 	if op == OpAnd || op == OpOr {
 		coerce(c, l, TY_BOOL, false, "the left operand");
@@ -3231,6 +3664,10 @@ fn check_binary(c: Compiler, e: Expr, op: Op, l: Expr, r: Expr, expect: i64) {
 	}
 	let lt = l.ty;
 	let rt = r.ty;
+	if is_op_type(c, lt) && !(l.k is ENone) && !(r.k is ENone) {
+		check_op_call(c, e, op, l, r);
+		return;
+	}
 	if op == OpEq || op == OpNe {
 		/* x == none / x != none on optionals */
 		if (l.k is ENone && c.types[rt].nullable) || (r.k is ENone && c.types[lt].nullable) {
@@ -3251,7 +3688,7 @@ fn check_binary(c: Compiler, e: Expr, op: Op, l: Expr, r: Expr, expect: i64) {
 		set(c, e, TY_BOOL, MValue);
 		return;
 	}
-	let arith = op == OpAdd || op == OpSub || op == OpMul || op == OpDiv || op == OpMod;
+	let arith = op == OpAdd || op == OpSub || op == OpMul || op == OpDiv || op == OpMod || op == OpPow;
 	if arith {
 		if !ty_equal(c, lt, rt) || c.types[lt].nullable || !(is_int(c, lt) || (is_float(c, lt) && op != OpMod)) {
 			var hint = "";
@@ -3455,7 +3892,12 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 		}
 		EIdent { name } => check_ident(c, e, name, expect),
 		EField { obj, name } => check_field(c, e, obj, name, expect),
-		ECall { callee, args } => check_call(c, e, callee, args),
+		ECall { callee, args } => {
+			check_call(c, e, callee, args);
+			if c.cur_fn >= 0 && e.item == c.cur_fn && e.builtin == BNone {
+				c.self_calls.push(loc_copy(e.loc));
+			}
+		}
 		EIndex { obj, index } => {
 			check_expr(c, obj, -1, true);
 			let t = obj.ty;
@@ -3508,6 +3950,10 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 			} else {
 				check_expr(c, operand, expect, true);
 				let t = operand.ty;
+				if op == OpNeg && is_op_type(c, t) {
+					check_op_neg(c, e, operand);
+					return;
+				}
 				if !is_error(c, t) && (c.types[t].nullable || !(is_int(c, t) || (op == OpNeg && is_float(c, t)))) {
 					c.d.error(e.loc, "E0405", "invalid operand `${tname(c, t)}`");
 				}
@@ -3834,6 +4280,23 @@ fn variant_pat_total(fields: [FieldPat]) -> bool {
 fn bind_pattern(c: Compiler, p: Pattern, name: str, ty: i64, ownp: bool) {
 	p.sym = declare_local(c, name, ty, ownp, false, YLocal);
 	c.syms[p.sym].is_binding = true;
+	c.syms[p.sym].param_root = c.bind_rooted && !ownp;
+}
+
+/* is a match scrutinee rooted at a borrowed parameter (pointer columns of
+ * a tuple scrutinee all are)? */
+fn scrut_rooted(c: Compiler, scrut: Expr) -> bool {
+	match scrut.k {
+		ETuple { elems } => {
+			for el in elems {
+				if is_pointer(c, el.ty) && !tail_arg_ok(c, el) {
+					return false;
+				}
+			}
+			return true;
+		}
+		_ => return tail_arg_ok(c, scrut),
+	}
 }
 
 fn check_pattern(c: Compiler, p: Pattern, ty: i64) {
@@ -4432,9 +4895,13 @@ fn check_match(c: Compiler, e: Expr, scrut: Expr, arms: [Arm], expect: i64, want
 				}
 			}
 		} else if tuple {
+			c.bind_rooted = scrut_rooted(c, scrut);
 			check_tuple_pattern(c, arm.pat, ttys);
+			c.bind_rooted = false;
 		} else {
+			c.bind_rooted = scrut_rooted(c, scrut);
 			check_pattern(c, arm.pat, sty);
+			c.bind_rooted = false;
 		}
 		match arm.guard {
 			some g => {
@@ -4979,6 +5446,214 @@ fn check_for(c: Compiler, s: Stmt, name: str, name2: ?str, iter: Expr, hi: ?Expr
 	pop_scope(c);
 }
 
+/*
+ * contracts (tallow 0.15): each condition is checked like the body of a
+ * `pure` function (only pure calls, E0608). `requires` sees the
+ * parameters; `ensures` also sees `result`, the return value, and runs
+ * after the body, so it cannot read an owned parameter (the body took it,
+ * E0610); `decreases` is an integer measure.
+ */
+fn check_contracts(c: Compiler, it: Item) {
+	if it.contracts.len() == 0 {
+		return;
+	}
+	if it.is_async {
+		c.d.error(it.loc, "E0209", "contracts on an `async` function are not implemented in this tallow yet");
+		return;
+	}
+	var has_post = false;
+	c.in_contract = true;
+	for k in it.contracts {
+		if k.kind == "requires" {
+			coerce(c, k.cond, TY_BOOL, false, "the `requires` condition");
+		} else if k.kind == "decreases" {
+			check_expr(c, k.cond, TY_I64, true);
+			if !is_error(c, k.cond.ty) && (!is_int(c, k.cond.ty) || c.types[k.cond.ty].nullable) {
+				c.d.error(k.cond.loc, "E0401", "a `decreases` measure is an integer, not `${tname(c, k.cond.ty)}`");
+			}
+		} else {
+			has_post = true;
+			push_scope(c);
+			if c.types[it.ret_ty].kind != KUnit {
+				k.sym = declare_local(c, "result", it.ret_ty, false, false, YLocal);
+				c.syms[k.sym].used = true;
+			}
+			coerce(c, k.cond, TY_BOOL, false, "the `ensures` condition");
+			for prm in item_params(c, it) {
+				if prm.ownp && prm.sym >= 0 && expr_mentions(k.cond, prm.sym) {
+					c.d.error(k.cond.loc, "E0610", "`ensures` runs after the body, which takes the owned parameter `${prm.name}`; declare it `borrow` or leave it out of the condition");
+				}
+			}
+			pop_scope(c);
+		}
+	}
+	c.in_contract = false;
+	if has_post && item_fallible(it) {
+		c.d.error(it.loc, "E0209", "`ensures` on a fallible function is not implemented in this tallow yet (use `requires`)");
+	}
+}
+
+/* `invariant` (bool) and `decreases` (integer) on a while loop */
+fn check_loop_contracts(c: Compiler, ks: [Contract]) {
+	c.in_contract = true;
+	for k in ks {
+		if k.kind == "invariant" {
+			coerce(c, k.cond, TY_BOOL, false, "the loop `invariant`");
+		} else {
+			check_expr(c, k.cond, TY_I64, true);
+			if !is_error(c, k.cond.ty) && (!is_int(c, k.cond.ty) || c.types[k.cond.ty].nullable) {
+				c.d.error(k.cond.loc, "E0401", "a `decreases` measure is an integer, not `${tname(c, k.cond.ty)}`");
+			}
+		}
+	}
+	c.in_contract = false;
+}
+
+/* does e read symbol `sym` anywhere? */
+fn expr_mentions(e: Expr, sym: i64) -> bool {
+	match e.k {
+		EIdent { .. } => return e.sym == sym,
+		EField { obj, .. } => return expr_mentions(obj, sym),
+		EIndex { obj, index } => return expr_mentions(obj, sym) || expr_mentions(index, sym),
+		ECall { callee, args } => {
+			if expr_mentions(callee, sym) {
+				return true;
+			}
+			for a in args {
+				if expr_mentions(a, sym) {
+					return true;
+				}
+			}
+			return false;
+		}
+		EUnary { operand, .. } => return expr_mentions(operand, sym),
+		EBinary { lhs, rhs, .. } => return expr_mentions(lhs, sym) || expr_mentions(rhs, sym),
+		ECast { operand, .. } => return expr_mentions(operand, sym),
+		ECoalesce { lhs, rhs } => return expr_mentions(lhs, sym) || expr_mentions(rhs, sym),
+		EIs { operand, .. } => return expr_mentions(operand, sym),
+		EMatch { scrut, arms } => {
+			if expr_mentions(scrut, sym) {
+				return true;
+			}
+			for a in arms {
+				if expr_mentions(a.body, sym) {
+					return true;
+				}
+			}
+			return false;
+		}
+		EStr { parts } => {
+			for pt in parts {
+				match pt.expr {
+					some x => {
+						if expr_mentions(x, sym) {
+							return true;
+						}
+					}
+					none => {}
+				}
+			}
+			return false;
+		}
+		_ => return false,
+	}
+}
+
+/*
+ * tail calls (tallow 0.15): `return f(args)` inside `f` itself is lowered
+ * to a jump back to the top of `f` with the parameters reassigned, so
+ * recursion in tail position runs in constant stack. The jump leaves the
+ * body's block, which frees its locals, so an argument for a borrowed
+ * pointer parameter must not borrow from them: it has to be a borrowed
+ * parameter (or a field or element of one) or a literal. Otherwise, and in
+ * lambdas, async, fallible, test and dictionary-passing functions, the
+ * call stays an ordinary call (and `@tailrec` reports it, E0421).
+ */
+fn tail_fn_ok(f: Item) -> bool {
+	if f.is_lambda || f.is_async || f.is_dict || item_fallible(f) || f.test_title.len() > 0 {
+		return false;
+	}
+	return f.k is IFn;
+}
+
+/* an argument that stays valid after the body's locals are freed */
+fn tail_arg_ok(c: Compiler, a: Expr) -> bool {
+	if a.mode == MOwned || a.mode == MLocalOwn {
+		return false;
+	}
+	match a.k {
+		EIdent { .. } => {
+			if a.sym < 0 {
+				return false;
+			}
+			let s = c.syms[a.sym];
+			return (s.kind == YParam && !s.ownp) || s.param_root;
+		}
+		EField { obj, .. } => return tail_arg_ok(c, obj),
+		EIndex { obj, .. } => return tail_arg_ok(c, obj),
+		_ => return a.mode == MLiteral,
+	}
+}
+
+fn tail_param_ok(c: Compiler, prm: Param, a: Expr) -> bool {
+	if !is_pointer(c, prm.ty) || prm.ownp {
+		return true;
+	}
+	return tail_arg_ok(c, a);
+}
+
+/* mark a returned self call that can be lowered to a jump */
+fn mark_tail(c: Compiler, f: Item, v: Expr) {
+	if v.item != c.cur_fn || v.builtin != BNone || v.fallible || !tail_fn_ok(f) {
+		return;
+	}
+	match v.k {
+		ECall { callee, args } => {
+			let params = item_params(c, f);
+			var off = 0;
+			if v.is_method {
+				off = 1;
+				match callee.k {
+					EField { obj, .. } => {
+						if !tail_param_ok(c, params[0], obj) {
+							return;
+						}
+					}
+					_ => return,
+				}
+			}
+			if args.len() + off != params.len() {
+				return;
+			}
+			for i, a in args {
+				if !tail_param_ok(c, params[i + off], a) {
+					return;
+				}
+			}
+			v.tail = true;
+			f.has_tail = true;
+			c.tail_keys["${v.loc.src}:${v.loc.line}:${v.loc.col}"] = true;
+		}
+		_ => {}
+	}
+}
+
+/* `@tailrec`: every self call recorded while checking must be a tail call */
+fn check_tailrec(c: Compiler, it: Item) {
+	if !it.tailrec {
+		return;
+	}
+	if !tail_fn_ok(it) {
+		c.d.error(it.loc, "E0421", "`@tailrec` needs a plain function: `${it.name}` is a lambda, async, fallible or dictionary-passing function");
+		return;
+	}
+	for l in c.self_calls {
+		if !c.tail_keys.has("${l.src}:${l.line}:${l.col}") {
+			c.d.error(l, "E0421", "`${it.name}` is `@tailrec` but this call is not a tail call: write `return ${it.name}(...)`, with every borrowed argument a parameter, a field of one, or a literal");
+		}
+	}
+}
+
 fn check_return(c: Compiler, s: Stmt, value: ?Expr) {
 	if c.cur_fn < 0 {
 		return;
@@ -5019,9 +5694,11 @@ fn check_return(c: Compiler, s: Stmt, value: ?Expr) {
 				if vk != KUnit && vk != KNever && !is_error(c, v.ty) {
 					c.d.error(v.loc, "E0401", "`${f.name}` returns nothing, but this is a `${tname(c, v.ty)}`");
 				}
+				mark_tail(c, f, v);
 				return;
 			}
 			coerce(c, v, rt, f.ret_own, "the return value");
+			mark_tail(c, f, v);
 			if !f.ret_own && is_pointer(c, rt) {
 				if v.mode == MOwned {
 					c.d.error(v.loc, "E0602", "`${f.name}` returns a borrow but this value is a temporary; declare `-> own ${tname(c, rt)}`");
@@ -5075,6 +5752,7 @@ fn check_stmt(c: Compiler, s: Stmt) {
 		}
 		SWhile { cond, body } => {
 			coerce(c, cond, TY_BOOL, false, "the loop condition");
+			check_loop_contracts(c, s.contracts);
 			let entry = moves_copy(c.moved);
 			loop_enter(c);
 			push_scope(c);
@@ -5123,6 +5801,8 @@ fn check_fn(c: Compiler, id: i64) {
 		}
 	}
 	c.cur_fn = id;
+	c.self_calls = [];
+	c.tail_keys = {};
 	c.cnames = {};
 	/* names the emitter uses inside every function */
 	c.cnames["error"] = true;
@@ -5143,11 +5823,13 @@ fn check_fn(c: Compiler, id: i64) {
 					it.cap_weak.push(false);
 				}
 			}
+			check_contracts(c, it);
 			check_block(c, body);
 			let rt = it.ret_ty;
 			if c.types[rt].kind != KUnit && !is_error(c, rt) && !block_diverges_c(c, body) {
 				c.d.error(body.end_loc, "E0413", "`${it.name}` must return a `${tname(c, rt)}` on every path");
 			}
+			check_tailrec(c, it);
 		}
 		_ => {}
 	}
@@ -5188,7 +5870,34 @@ fn check_main(c: Compiler, id: i64) {
 	}
 }
 
+/*
+ * a constant used before its turn is checked on the spot (so `let A = B + 1;
+ * let B = 2;` works); one that depends on itself is E0611
+ */
+fn const_ready(c: Compiler, id: i64, l: Loc) {
+	let it = item_of(c, id);
+	if it.const_check == 2 {
+		return;
+	}
+	if it.const_check == 1 {
+		c.d.error(l, "E0611", "`${it.name}` depends on itself");
+		it.ty = TY_ERROR;
+		return;
+	}
+	let saved = c.cur_mod;
+	c.cur_mod = id / ITEM_SHIFT;
+	match it.k {
+		IConst { texpr, value } => check_const(c, it, texpr, value),
+		_ => {}
+	}
+	c.cur_mod = saved;
+}
+
 fn check_const(c: Compiler, it: Item, texpr: ?TypeExpr, value: Expr) {
+	if it.const_check != 0 {
+		return;
+	}
+	it.const_check = 1;
 	var ty = -1;
 	match texpr {
 		some te => {
@@ -5216,13 +5925,25 @@ fn check_const(c: Compiler, it: Item, texpr: ?TypeExpr, value: Expr) {
 		lit = true;
 	}
 	if !lit {
-		c.d.error(value.loc, "E0401", "a constant must be a literal (number, bool, character or plain string)");
+		/* integers and bools may be computed at compile time (0.15) */
+		let vt = match ty >= 0 {
+			true => ty,
+			false => value.ty,
+		};
+		if !is_error(c, vt) && !c.types[vt].nullable && (is_int(c, vt) || c.types[vt].kind == KBool) {
+			it.const_eval = true;
+		} else if !is_error(c, vt) {
+			c.d.error(value.loc, "E0401", "a constant must be a literal (number, bool, character or plain string), or an integer or bool computed from pure functions");
+		}
 	}
-	if ty >= 0 {
-		it.ty = ty;
-	} else {
-		it.ty = value.ty;
+	if it.const_check == 1 {
+		if ty >= 0 {
+			it.ty = ty;
+		} else {
+			it.ty = value.ty;
+		}
 	}
+	it.const_check = 2;
 }
 
 /*
@@ -5282,5 +6003,556 @@ fn compiler_check(c: Compiler) -> bool {
 	if c.main_item >= 0 {
 		check_main(c, c.main_item);
 	}
+	if c.d.errors == 0 {
+		fold_consts(c);
+	}
 	return c.d.errors == 0;
+}
+
+/* ---- constants computed at compile time (tallow 0.15) ---- */
+
+/*
+ * The evaluator runs the checked tree of integer and bool code: constants,
+ * arithmetic (overflow is an error, like division by zero), `let`, `var`,
+ * assignment, `if`, `while`, `for i in a..b`, `match` on integers and bools
+ * (tuples of them for clauses), `return`, and calls of `pure` functions,
+ * recursive ones included. It stops after 10,000,000 steps or 10,000 nested
+ * calls.
+ */
+struct CEv {
+	c: borrow Compiler,
+	steps: i64,
+	depth: i64,
+	err: own str,
+	err_line: i64,
+	ret: i64,
+	returned: bool,
+	brk: bool,
+	cont: bool,
+}
+
+let CE_I64_MAX = 9223372036854775807;
+let CE_I64_MIN = -9223372036854775808;
+
+fn ce_fail(ev: CEv, l: Loc, why: str) {
+	if ev.err.len() == 0 {
+		ev.err = why.dup();
+		ev.err_line = l.line;
+	}
+}
+
+fn ce_stop(ev: CEv) -> bool {
+	return ev.err.len() > 0 || ev.returned || ev.brk || ev.cont;
+}
+
+/* the range of an integer type (u64 only as far as i64 reaches) */
+fn ce_lo(k: TKind) -> i64 {
+	return match k {
+		KI8 => -128, KI16 => -32768, KI32 => -2147483648, KInt => -2147483648, KI64 => CE_I64_MIN,
+		KBool => 0, _ => 0,
+	};
+}
+
+fn ce_hi(k: TKind) -> i64 {
+	return match k {
+		KI8 => 127, KI16 => 32767, KI32 => 2147483647, KInt => 2147483647, KU8 => 255, KU16 => 65535,
+		KU32 => 4294967295, KBool => 1, _ => CE_I64_MAX,
+	};
+}
+
+fn ce_fit(ev: CEv, e: Expr, v: i64) -> i64 {
+	let c = ev.c;
+	if !is_int(c, e.ty) {
+		return v;
+	}
+	let k = c.types[e.ty].kind;
+	if v < ce_lo(k) || v > ce_hi(k) {
+		ce_fail(ev, e.loc, "${v} does not fit `${tname(c, e.ty)}`");
+	}
+	return v;
+}
+
+/* checked i64 arithmetic: the range tests run before the operation */
+fn ce_arith(ev: CEv, l: Loc, op: Op, a: i64, b: i64) -> i64 {
+	if op == OpAdd {
+		if (b > 0 && a > CE_I64_MAX - b) || (b < 0 && a < CE_I64_MIN - b) {
+			ce_fail(ev, l, "`+` overflows");
+			return 0;
+		}
+		return a + b;
+	}
+	if op == OpSub {
+		if (b < 0 && a > CE_I64_MAX + b) || (b > 0 && a < CE_I64_MIN + b) {
+			ce_fail(ev, l, "`-` overflows");
+			return 0;
+		}
+		return a - b;
+	}
+	if op == OpMul {
+		var over = false;
+		if a > 0 {
+			if b > 0 {
+				over = a > CE_I64_MAX / b;
+			} else if b < 0 {
+				over = b < CE_I64_MIN / a;
+			}
+		} else if a < 0 {
+			if b > 0 {
+				over = a < CE_I64_MIN / b;
+			} else if b < 0 {
+				over = b < CE_I64_MAX / a;
+			}
+		}
+		if over {
+			ce_fail(ev, l, "`*` overflows");
+			return 0;
+		}
+		return a * b;
+	}
+	if op == OpDiv || op == OpMod {
+		if b == 0 {
+			ce_fail(ev, l, "division by zero");
+			return 0;
+		}
+		if a == CE_I64_MIN && b == -1 {
+			if op == OpMod {
+				return 0;
+			}
+			ce_fail(ev, l, "`/` overflows");
+			return 0;
+		}
+		if op == OpDiv {
+			return a / b;
+		}
+		return a % b;
+	}
+	if op == OpPow {
+		if b < 0 {
+			ce_fail(ev, l, "negative exponent");
+			return 0;
+		}
+		var r = 1;
+		var i = 0;
+		while i < b && ev.err.len() == 0 {
+			r = ce_arith(ev, l, OpMul, r, a);
+			i += 1;
+			if r == 0 || r == 1 {
+				break;
+			}
+		}
+		if r == 1 && a == -1 && b % 2 == 1 {
+			return -1;
+		}
+		return r;
+	}
+	if op == OpBitAnd {
+		return a & b;
+	}
+	if op == OpBitOr {
+		return a | b;
+	}
+	if op == OpBitXor {
+		return a ^ b;
+	}
+	if op == OpShl {
+		if b < 0 || b > 62 {
+			ce_fail(ev, l, "shift by ${b}");
+			return 0;
+		}
+		var r = a;
+		for _ in 0..b {
+			r = ce_arith(ev, l, OpMul, r, 2);
+		}
+		return r;
+	}
+	if op == OpShr {
+		if b < 0 || b > 63 {
+			ce_fail(ev, l, "shift by ${b}");
+			return 0;
+		}
+		return a >> b;
+	}
+	ce_fail(ev, l, "an operator outside compile-time evaluation");
+	return 0;
+}
+
+fn ce_bool(b: bool) -> i64 {
+	if b {
+		return 1;
+	}
+	return 0;
+}
+
+fn ce_const(ev: CEv, id: i64, l: Loc) -> i64 {
+	let c = ev.c;
+	let it = item_of(c, id);
+	if it.const_state == 2 {
+		return it.const_i;
+	}
+	if it.const_state == 1 {
+		ce_fail(ev, l, "`${it.name}` depends on itself");
+		return 0;
+	}
+	match it.k {
+		IConst { value, .. } => {
+			it.const_state = 1;
+			var env: {i64: i64} = {};
+			let v = ce_expr(ev, env, value);
+			it.const_i = v;
+			it.const_state = 2;
+			return v;
+		}
+		_ => {}
+	}
+	ce_fail(ev, l, "`${it.name}` is not a constant");
+	return 0;
+}
+
+fn ce_expr(ev: CEv, env: {i64: i64}, e: Expr) -> i64 {
+	let c = ev.c;
+	if ev.err.len() > 0 {
+		return 0;
+	}
+	ev.steps += 1;
+	if ev.steps > 10000000 {
+		ce_fail(ev, e.loc, "it did not finish within 10,000,000 steps");
+		return 0;
+	}
+	match e.k {
+		EInt { ival, uval, uns } => {
+			if uns && uval > (CE_I64_MAX as u64) {
+				ce_fail(ev, e.loc, "${uval} is beyond i64");
+			}
+			return ival;
+		}
+		EBool { value } => return ce_bool(value),
+		EChar { value } => return value,
+		EIdent { name } => {
+			if e.sym >= 0 {
+				match env[e.sym] {
+					some v => return v,
+					none => {}
+				}
+				if c.syms[e.sym].kind == YItem && item_is_const(item_of(c, c.syms[e.sym].item)) {
+					return ce_const(ev, c.syms[e.sym].item, e.loc);
+				}
+			}
+			ce_fail(ev, e.loc, "`${name}` is not known at compile time");
+			return 0;
+		}
+		EField { name, .. } => {
+			if e.sym >= 0 && c.syms[e.sym].kind == YItem && item_is_const(item_of(c, c.syms[e.sym].item)) {
+				return ce_const(ev, c.syms[e.sym].item, e.loc);
+			}
+			ce_fail(ev, e.loc, "`.${name}` is not known at compile time");
+			return 0;
+		}
+		EUnary { op, operand } => {
+			let v = ce_expr(ev, env, operand);
+			if op == OpNot {
+				return ce_bool(v == 0);
+			}
+			if op == OpNeg {
+				return ce_fit(ev, e, ce_arith(ev, e.loc, OpSub, 0, v));
+			}
+			if v == CE_I64_MIN {
+				return CE_I64_MAX;
+			}
+			return ce_fit(ev, e, 0 - v - 1);
+		}
+		EBinary { op, lhs, rhs } => {
+			if e.op_fn >= 0 {
+				ce_fail(ev, e.loc, "an operator on `${tname(c, lhs.ty)}`");
+				return 0;
+			}
+			let a = ce_expr(ev, env, lhs);
+			if op == OpAnd {
+				if a == 0 {
+					return 0;
+				}
+				return ce_bool(ce_expr(ev, env, rhs) != 0);
+			}
+			if op == OpOr {
+				if a != 0 {
+					return 1;
+				}
+				return ce_bool(ce_expr(ev, env, rhs) != 0);
+			}
+			let b = ce_expr(ev, env, rhs);
+			return match op {
+				OpEq => ce_bool(a == b),
+				OpNe => ce_bool(a != b),
+				OpLt => ce_bool(a < b),
+				OpLe => ce_bool(a <= b),
+				OpGt => ce_bool(a > b),
+				OpGe => ce_bool(a >= b),
+				_ => ce_fit(ev, e, ce_arith(ev, e.loc, op, a, b)),
+			};
+		}
+		ECast { operand, .. } => {
+			if !is_int(c, operand.ty) && c.types[operand.ty].kind != KBool && c.types[operand.ty].kind != KU8 {
+				ce_fail(ev, e.loc, "a cast from `${tname(c, operand.ty)}`");
+				return 0;
+			}
+			return ce_fit(ev, e, ce_expr(ev, env, operand));
+		}
+		ECall { args, .. } => {
+			if e.builtin != BNone || e.is_method || e.item < 0 || e.fallible {
+				ce_fail(ev, e.loc, "a call outside compile-time evaluation");
+				return 0;
+			}
+			let f = item_of(c, e.item);
+			if !f.is_pure || !(f.k is IFn) {
+				ce_fail(ev, e.loc, "it calls `${f.name}`, which is not a `pure` Tallow function");
+				return 0;
+			}
+			var vals: [i64] = [];
+			for a in args {
+				vals.push(ce_expr(ev, env, a));
+			}
+			return ce_fit(ev, e, ce_call(ev, e.item, vals, e.loc));
+		}
+		EMatch { scrut, arms } => return ce_match(ev, env, scrut, arms, e.loc),
+		EBlock { block, value } => {
+			ce_block(ev, env, block);
+			if ce_stop(ev) {
+				return 0;
+			}
+			match value {
+				some x => return ce_expr(ev, env, x),
+				none => return 0,
+			}
+		}
+		_ => {
+			ce_fail(ev, e.loc, "an expression outside compile-time evaluation (integers and bools)");
+			return 0;
+		}
+	}
+}
+
+fn ce_call(ev: CEv, id: i64, args: [i64], l: Loc) -> i64 {
+	let c = ev.c;
+	let f = item_of(c, id);
+	ev.depth += 1;
+	if ev.depth > 10000 {
+		ce_fail(ev, l, "calls nest deeper than 10,000");
+		ev.depth -= 1;
+		return 0;
+	}
+	var env: {i64: i64} = {};
+	for i, prm in item_params(c, f) {
+		if !is_int(c, prm.ty) && c.types[prm.ty].kind != KBool {
+			ce_fail(ev, l, "`${f.name}` takes a `${tname(c, prm.ty)}`");
+			ev.depth -= 1;
+			return 0;
+		}
+		if prm.sym >= 0 && i < args.len() {
+			env[prm.sym] = args[i];
+		}
+	}
+	match f.k {
+		IFn { body, .. } => ce_block(ev, env, body),
+		_ => {}
+	}
+	let r = ev.ret;
+	ev.returned = false;
+	ev.ret = 0;
+	ev.depth -= 1;
+	return r;
+}
+
+fn ce_pat(ev: CEv, env: {i64: i64}, p: Pattern, vals: [i64], col: i64) -> bool {
+	match p.k {
+		PWild => return true,
+		PBind { .. } => {
+			if p.sym >= 0 {
+				env[p.sym] = vals[col];
+			}
+			return true;
+		}
+		PInt { value } => return vals[col] == value,
+		PChar { value } => return vals[col] == value,
+		PBool { value } => return (vals[col] != 0) == value,
+		PTuple { elems } => {
+			for i, el in elems {
+				if i >= vals.len() || !ce_pat(ev, env, el, vals, i) {
+					return false;
+				}
+			}
+			return true;
+		}
+		_ => {
+			ce_fail(ev, p.loc, "a pattern outside compile-time evaluation");
+			return false;
+		}
+	}
+}
+
+fn ce_match(ev: CEv, env: {i64: i64}, scrut: Expr, arms: [Arm], l: Loc) -> i64 {
+	var vals: [i64] = [];
+	match scrut.k {
+		ETuple { elems } => {
+			for el in elems {
+				vals.push(ce_expr(ev, env, el));
+			}
+		}
+		_ => vals.push(ce_expr(ev, env, scrut)),
+	}
+	for a in arms {
+		if ev.err.len() > 0 {
+			return 0;
+		}
+		if !ce_pat(ev, env, a.pat, vals, 0) {
+			continue;
+		}
+		match a.guard {
+			some g => {
+				if ce_expr(ev, env, g) == 0 {
+					continue;
+				}
+			}
+			none => {}
+		}
+		return ce_expr(ev, env, a.body);
+	}
+	ce_fail(ev, l, "no arm matched");
+	return 0;
+}
+
+fn ce_block(ev: CEv, env: {i64: i64}, b: Block) {
+	for s in b.stmts {
+		ce_stmt(ev, env, s);
+		if ce_stop(ev) {
+			return;
+		}
+	}
+}
+
+fn ce_stmt(ev: CEv, env: {i64: i64}, s: Stmt) {
+	match s.k {
+		SLet { init, .. } => {
+			let v = ce_expr(ev, env, init);
+			if s.sym >= 0 {
+				env[s.sym] = v;
+			}
+		}
+		SAssign { target, value, compound, op } => {
+			if target.sym < 0 || !(target.k is EIdent) {
+				ce_fail(ev, s.loc, "an assignment to something other than a local");
+				return;
+			}
+			var v = ce_expr(ev, env, value);
+			if compound {
+				v = ce_fit(ev, target, ce_arith(ev, s.loc, op, env[target.sym] ?? 0, v));
+			}
+			env[target.sym] = v;
+		}
+		SExpr { e } => {
+			ce_expr(ev, env, e);
+		}
+		SIf { cond, then_b, else_s } => {
+			if ce_expr(ev, env, cond) != 0 {
+				ce_block(ev, env, then_b);
+			} else {
+				match else_s {
+					some x => ce_stmt(ev, env, x),
+					none => {}
+				}
+			}
+		}
+		SWhile { cond, body } => {
+			while ev.err.len() == 0 && ce_expr(ev, env, cond) != 0 {
+				ce_block(ev, env, body);
+				ev.cont = false;
+				if ev.brk {
+					ev.brk = false;
+					return;
+				}
+				if ev.returned || ev.err.len() > 0 {
+					return;
+				}
+			}
+		}
+		SFor { iter, hi, range, body, .. } => {
+			if !range || s.sym < 0 {
+				ce_fail(ev, s.loc, "a `for` loop over a collection");
+				return;
+			}
+			var i = ce_expr(ev, env, iter);
+			var end = 0;
+			match hi {
+				some h => {
+					end = ce_expr(ev, env, h);
+				}
+				none => {}
+			}
+			while i < end && ev.err.len() == 0 {
+				env[s.sym] = i;
+				ce_block(ev, env, body);
+				ev.cont = false;
+				if ev.brk {
+					ev.brk = false;
+					return;
+				}
+				if ev.returned {
+					return;
+				}
+				i += 1;
+			}
+		}
+		SReturn { value } => {
+			match value {
+				some x => {
+					ev.ret = ce_expr(ev, env, x);
+				}
+				none => {
+					ev.ret = 0;
+				}
+			}
+			ev.returned = ev.err.len() == 0;
+		}
+		SBreak => {
+			ev.brk = true;
+		}
+		SContinue => {
+			ev.cont = true;
+		}
+		SBlock { body } => ce_block(ev, env, body),
+		SLetTuple { .. } => ce_fail(ev, s.loc, "a tuple"),
+	}
+}
+
+/* compute every constant that is not a literal; its C value is the result */
+fn fold_consts(c: Compiler) {
+	for m in 0..c.modules.len() {
+		for i, it in c.modules[m].items {
+			if !it.const_eval || it.const_state == 2 {
+				continue;
+			}
+			var ev = CEv { c = c, steps = 0, depth = 0, err = "", err_line = 0, ret = 0, returned = false,
+				brk = false, cont = false };
+			let v = ce_const(ev, m * ITEM_SHIFT + i, it.loc);
+			if ev.err.len() > 0 {
+				match it.k {
+					IConst { value, .. } => c.d.error(value.loc, "E0611", "`${it.name}` cannot be computed at compile time: ${ev.err} (line ${ev.err_line})"),
+					_ => {}
+				}
+				it.const_state = 0;
+				continue;
+			}
+			let k = c.types[it.ty].kind;
+			if k == KBool {
+				it.const_val = match v != 0 {
+					true => "TRUE".dup(),
+					false => "FALSE".dup(),
+				};
+			} else if v == CE_I64_MIN {
+				it.const_val = "(-G_GINT64_CONSTANT(9223372036854775807) - 1)".dup();
+			} else if k == KI64 || k == KU64 {
+				it.const_val = "G_GINT64_CONSTANT(${v})";
+			} else {
+				it.const_val = "${v}";
+			}
+		}
+	}
 }

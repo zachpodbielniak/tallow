@@ -1,0 +1,11 @@
+/* a violated `ensures` aborts with the clause, its source and position */
+fn next(n: i64) -> i64
+	ensures result > n
+{
+	print("computing");
+	return n;
+}
+
+fn main() {
+	print("${next(1)}");
+}

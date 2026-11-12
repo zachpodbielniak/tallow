@@ -1,0 +1,181 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallow.math - numeric functions (tallow 0.15).
+ *
+ *   import tallow.math as M;
+ *   let h = M.sqrt(x ** 2.0 + y ** 2.0);
+ *   let s = M.checked_add(a, b) ?? M.I64_MAX;
+ *
+ * Floating functions are libm (linked into every program). Integer
+ * arithmetic with a defined result on overflow comes in three flavours:
+ * `checked_*` (an optional, `none` on overflow), `wrapping_*` (two's
+ * complement) and `saturating_*` (clamped). Plain `+ - *` on integers
+ * are C arithmetic, where signed overflow is undefined. Everything here
+ * is `pure`.
+ */
+module tallow.math prefix "tlw_math";
+
+/* ---- constants ---- */
+
+let PI: f64 = 3.141592653589793;
+let TAU: f64 = 6.283185307179586;
+let E: f64 = 2.718281828459045;
+let SQRT2: f64 = 1.4142135623730951;
+let LN2: f64 = 0.6931471805599453;
+let I64_MAX: i64 = 9223372036854775807;
+let I64_MIN: i64 = -9223372036854775808;
+
+/* ---- floating point (libm) ---- */
+
+pure extern fn sqrt(x: f64) -> f64 = "sqrt";
+pure extern fn cbrt(x: f64) -> f64 = "cbrt";
+pure extern fn pow(x: f64, y: f64) -> f64 = "pow";
+pure extern fn exp(x: f64) -> f64 = "exp";
+pure extern fn exp2(x: f64) -> f64 = "exp2";
+pure extern fn ln(x: f64) -> f64 = "log";
+pure extern fn log2(x: f64) -> f64 = "log2";
+pure extern fn log10(x: f64) -> f64 = "log10";
+pure extern fn sin(x: f64) -> f64 = "sin";
+pure extern fn cos(x: f64) -> f64 = "cos";
+pure extern fn tan(x: f64) -> f64 = "tan";
+pure extern fn asin(x: f64) -> f64 = "asin";
+pure extern fn acos(x: f64) -> f64 = "acos";
+pure extern fn atan(x: f64) -> f64 = "atan";
+pure extern fn atan2(y: f64, x: f64) -> f64 = "atan2";
+pure extern fn sinh(x: f64) -> f64 = "sinh";
+pure extern fn cosh(x: f64) -> f64 = "cosh";
+pure extern fn tanh(x: f64) -> f64 = "tanh";
+pure extern fn hypot(x: f64, y: f64) -> f64 = "hypot";
+pure extern fn floor(x: f64) -> f64 = "floor";
+pure extern fn ceil(x: f64) -> f64 = "ceil";
+pure extern fn round(x: f64) -> f64 = "round";
+pure extern fn trunc(x: f64) -> f64 = "trunc";
+pure extern fn fabs(x: f64) -> f64 = "fabs";
+pure extern fn fmod(x: f64, y: f64) -> f64 = "fmod";
+pure extern fn is_nan(x: f64) -> bool = "tlw_f64_is_nan";
+pure extern fn is_finite(x: f64) -> bool = "tlw_f64_is_finite";
+
+/* ---- integers with a defined overflow ---- */
+
+pure extern fn checked_add(a: i64, b: i64) -> ?i64 = "tlw_checked_add_i64";
+pure extern fn checked_sub(a: i64, b: i64) -> ?i64 = "tlw_checked_sub_i64";
+pure extern fn checked_mul(a: i64, b: i64) -> ?i64 = "tlw_checked_mul_i64";
+pure extern fn checked_div(a: i64, b: i64) -> ?i64 = "tlw_checked_div_i64";
+pure extern fn checked_pow(base: i64, exp: i64) -> ?i64 = "tlw_checked_pow_i64";
+pure extern fn wrapping_add(a: i64, b: i64) -> i64 = "tlw_wrapping_add_i64";
+pure extern fn wrapping_sub(a: i64, b: i64) -> i64 = "tlw_wrapping_sub_i64";
+pure extern fn wrapping_mul(a: i64, b: i64) -> i64 = "tlw_wrapping_mul_i64";
+pure extern fn saturating_add(a: i64, b: i64) -> i64 = "tlw_saturating_add_i64";
+pure extern fn saturating_sub(a: i64, b: i64) -> i64 = "tlw_saturating_sub_i64";
+pure extern fn saturating_mul(a: i64, b: i64) -> i64 = "tlw_saturating_mul_i64";
+
+/* ---- integer helpers ---- */
+
+/* division rounding down, and its remainder (the sign of the divisor) */
+pure extern fn div_floor(a: i64, b: i64) -> i64 = "tlw_div_floor_i64";
+pure extern fn mod_floor(a: i64, b: i64) -> i64 = "tlw_mod_floor_i64";
+pure extern fn gcd(a: i64, b: i64) -> i64 = "tlw_gcd_i64";
+/* the largest r with r * r <= n */
+pure extern fn isqrt(n: i64) -> i64 = "tlw_isqrt_i64";
+
+pure lcm :: i64 -> i64 -> i64
+lcm(a, b)
+	| a == 0 || b == 0 = 0
+	| otherwise = abs(a / gcd(a, b) * b)
+
+pure abs :: i64 -> i64
+abs(n)
+	| n < 0 = -n
+	| otherwise = n
+
+pure min :: i64 -> i64 -> i64
+min(a, b)
+	| b < a = b
+	| otherwise = a
+
+pure max :: i64 -> i64 -> i64
+max(a, b)
+	| b > a = b
+	| otherwise = a
+
+pure clamp :: i64 -> i64 -> i64 -> i64
+clamp(n, lo, hi)
+	| n < lo = lo
+	| n > hi = hi
+	| otherwise = n
+
+pure fmin :: f64 -> f64 -> f64
+fmin(a, b)
+	| b < a = b
+	| otherwise = a
+
+pure fmax :: f64 -> f64 -> f64
+fmax(a, b)
+	| b > a = b
+	| otherwise = a
+
+/* the sign of n: -1, 0 or 1 */
+pure signum :: i64 -> i64
+signum(n)
+	| n < 0 = -1
+	| n > 0 = 1
+	| otherwise = 0
+
+/* is n prime? trial division by 6k +- 1 */
+pure fn is_prime(n: i64) -> bool {
+	if n < 2 {
+		return false;
+	}
+	if n < 4 {
+		return true;
+	}
+	if n % 2 == 0 || n % 3 == 0 {
+		return false;
+	}
+	var i = 5;
+	while i <= n / i {
+		if n % i == 0 || n % (i + 2) == 0 {
+			return false;
+		}
+		i += 6;
+	}
+	return true;
+}
+
+/* n! (wrapping past 20!) */
+@tailrec
+pure fn factorial_acc(n: i64, acc: i64) -> i64 {
+	if n <= 1 {
+		return acc;
+	}
+	return factorial_acc(n - 1, wrapping_mul(acc, n));
+}
+
+pure factorial :: i64 -> i64
+factorial(n) = factorial_acc(n, 1)
+
+/* the binomial coefficient n choose k, none when it overflows i64 */
+pure fn choose(n: i64, k: i64) -> ?i64 {
+	if k < 0 || k > n {
+		return some 0;
+	}
+	var kk = k;
+	if n - k < k {
+		kk = n - k;
+	}
+	var r = 1;
+	var i = 1;
+	while i <= kk {
+		/* r * (n - kk + i) / i stays exact: r is C(n - kk + i - 1, i - 1) */
+		let g = gcd(r, i);
+		let num = checked_mul(r / g, (n - kk + i) / (i / g));
+		match num {
+			some v => {
+				r = v;
+			}
+			none => return none,
+		}
+		i += 1;
+	}
+	return some r;
+}

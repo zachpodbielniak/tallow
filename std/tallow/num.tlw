@@ -1,0 +1,205 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallow.num - arbitrary precision numbers (tallow 0.15).
+ *
+ *   import tallow.num as N;
+ *   let f = N.big_factorial(100);
+ *   let half = N.rational(1, 2);
+ *   let pi = N.big_pi(256);
+ *   print(f.to_str());
+ *
+ * BigInt is an integer of any size (GMP mpz), Rational an exact fraction
+ * in lowest terms (GMP mpq), BigFloat a binary floating point number with
+ * a precision in bits chosen per value (MPFR, rounding to nearest). They
+ * implement `tallow.ops`' Add, Sub, Mul, Div, Neg, Eq and Ord (and BigInt
+ * Rem), so `a + b`, `a < b` and `-a` work on them. Every operation
+ * returns a new owned value and changes nothing, so all of it is `pure`.
+ * Division by zero panics.
+ *
+ * The runtime carries these types when it was built with GMP and MPFR
+ * (gmp-devel, mpfr-devel); the `uses pkg` lines link them.
+ */
+module tallow.num prefix "tlw_num";
+
+uses pkg "gmp";
+uses pkg "mpfr";
+
+import tallow.ops;
+
+extern type BigInt = "TlwBigInt" free "tlw_bigint_free";
+extern type Rational = "TlwRational" free "tlw_rational_free";
+extern type BigFloat = "TlwBigFloat" free "tlw_bigfloat_free";
+
+/* ---- BigInt ---- */
+
+pure extern fn big(v: i64) -> own BigInt = "tlw_bigint_from_i64";
+/* digits with an optional sign; radix 2..62, or 0 for a 0x / 0b / 0 prefix */
+pure extern fn big_parse(s: str, radix: i64) -> own ?BigInt = "tlw_bigint_parse";
+pure extern fn big_factorial(n: i64) -> own BigInt = "tlw_bigint_factorial";
+pure extern fn big_binomial(n: i64, k: i64) -> own BigInt = "tlw_bigint_binomial";
+
+pure extern fn big_int_copy(a: BigInt) -> own BigInt = "tlw_bigint_copy";
+pure extern fn bigint_add(a: BigInt, b: BigInt) -> own BigInt = "tlw_bigint_add";
+pure extern fn bigint_sub(a: BigInt, b: BigInt) -> own BigInt = "tlw_bigint_sub";
+pure extern fn bigint_mul(a: BigInt, b: BigInt) -> own BigInt = "tlw_bigint_mul";
+/* truncating, as `/` and `%` on i64 */
+pure extern fn bigint_div(a: BigInt, b: BigInt) -> own BigInt = "tlw_bigint_div";
+pure extern fn bigint_rem(a: BigInt, b: BigInt) -> own BigInt = "tlw_bigint_rem";
+/* rounding down, and the remainder with the divisor's sign */
+pure extern fn big_int_div_floor(a: BigInt, b: BigInt) -> own BigInt = "tlw_bigint_div_floor";
+pure extern fn big_int_mod_floor(a: BigInt, b: BigInt) -> own BigInt = "tlw_bigint_mod_floor";
+pure extern fn bigint_neg(a: BigInt) -> own BigInt = "tlw_bigint_neg";
+pure extern fn big_int_abs(a: BigInt) -> own BigInt = "tlw_bigint_abs";
+pure extern fn bigint_pow(a: BigInt, exp: i64) -> own BigInt = "tlw_bigint_pow";
+pure extern fn big_int_pow_mod(a: BigInt, exp: BigInt, m: BigInt) -> own BigInt = "tlw_bigint_pow_mod";
+pure extern fn big_int_gcd(a: BigInt, b: BigInt) -> own BigInt = "tlw_bigint_gcd";
+pure extern fn big_int_lcm(a: BigInt, b: BigInt) -> own BigInt = "tlw_bigint_lcm";
+pure extern fn big_int_isqrt(a: BigInt) -> own BigInt = "tlw_bigint_isqrt";
+/* -1, 0 or 1 */
+pure extern fn bigint_cmp(a: BigInt, b: BigInt) -> i64 = "tlw_bigint_cmp";
+pure extern fn bigint_eq(a: BigInt, b: BigInt) -> bool = "tlw_bigint_eq";
+pure extern fn big_int_sign(a: BigInt) -> i64 = "tlw_bigint_sign";
+/* probably prime (Baillie-PSW plus reps Miller-Rabin rounds) */
+pure extern fn big_int_is_prime(a: BigInt, reps: i64) -> bool = "tlw_bigint_is_prime";
+pure extern fn big_int_bit_len(a: BigInt) -> i64 = "tlw_bigint_bit_len";
+/* none when it does not fit */
+pure extern fn big_int_to_i64(a: BigInt) -> ?i64 = "tlw_bigint_to_i64";
+pure extern fn big_int_to_f64(a: BigInt) -> f64 = "tlw_bigint_to_f64";
+pure extern fn big_int_to_str(a: BigInt) -> own str = "tlw_bigint_to_str";
+pure extern fn big_int_to_str_radix(a: BigInt, radix: i64) -> own str = "tlw_bigint_to_str_radix";
+
+impl Add for BigInt {
+	fn add(self, other: BigInt) -> own BigInt = bigint_add(self, other);
+}
+impl Sub for BigInt {
+	fn sub(self, other: BigInt) -> own BigInt = bigint_sub(self, other);
+}
+impl Mul for BigInt {
+	fn mul(self, other: BigInt) -> own BigInt = bigint_mul(self, other);
+}
+impl Div for BigInt {
+	fn div(self, other: BigInt) -> own BigInt = bigint_div(self, other);
+}
+impl Rem for BigInt {
+	fn rem(self, other: BigInt) -> own BigInt = bigint_rem(self, other);
+}
+impl Neg for BigInt {
+	fn neg(self) -> own BigInt = bigint_neg(self);
+}
+impl Eq for BigInt {
+	fn eq(self, other: BigInt) -> bool = bigint_eq(self, other);
+}
+impl Ord for BigInt {
+	fn cmp(self, other: BigInt) -> i64 = bigint_cmp(self, other);
+}
+
+/* ---- Rational ---- */
+
+/* n / d in lowest terms; d == 0 panics */
+pure extern fn rational(n: i64, d: i64) -> own Rational = "tlw_rational_new";
+pure extern fn rational_of(n: BigInt, d: BigInt) -> own Rational = "tlw_rational_from_bigints";
+pure extern fn rational_from_big(n: BigInt) -> own Rational = "tlw_rational_from_bigint";
+/* "n" or "n/d" */
+pure extern fn rational_parse(s: str) -> own ?Rational = "tlw_rational_parse";
+
+pure extern fn rational_copy(a: Rational) -> own Rational = "tlw_rational_copy";
+pure extern fn rat_add(a: Rational, b: Rational) -> own Rational = "tlw_rational_add";
+pure extern fn rat_sub(a: Rational, b: Rational) -> own Rational = "tlw_rational_sub";
+pure extern fn rat_mul(a: Rational, b: Rational) -> own Rational = "tlw_rational_mul";
+pure extern fn rat_div(a: Rational, b: Rational) -> own Rational = "tlw_rational_div";
+pure extern fn rat_neg(a: Rational) -> own Rational = "tlw_rational_neg";
+pure extern fn rational_abs(a: Rational) -> own Rational = "tlw_rational_abs";
+pure extern fn rational_inv(a: Rational) -> own Rational = "tlw_rational_inv";
+/* a negative exponent inverts */
+pure extern fn rat_pow(a: Rational, exp: i64) -> own Rational = "tlw_rational_pow";
+pure extern fn rat_cmp(a: Rational, b: Rational) -> i64 = "tlw_rational_cmp";
+pure extern fn rat_eq(a: Rational, b: Rational) -> bool = "tlw_rational_eq";
+pure extern fn rational_sign(a: Rational) -> i64 = "tlw_rational_sign";
+pure extern fn rational_num(a: Rational) -> own BigInt = "tlw_rational_num";
+pure extern fn rational_den(a: Rational) -> own BigInt = "tlw_rational_den";
+pure extern fn rational_floor(a: Rational) -> own BigInt = "tlw_rational_floor";
+pure extern fn rational_to_f64(a: Rational) -> f64 = "tlw_rational_to_f64";
+pure extern fn rational_to_str(a: Rational) -> own str = "tlw_rational_to_str";
+
+impl Add for Rational {
+	fn add(self, other: Rational) -> own Rational = rat_add(self, other);
+}
+impl Sub for Rational {
+	fn sub(self, other: Rational) -> own Rational = rat_sub(self, other);
+}
+impl Mul for Rational {
+	fn mul(self, other: Rational) -> own Rational = rat_mul(self, other);
+}
+impl Div for Rational {
+	fn div(self, other: Rational) -> own Rational = rat_div(self, other);
+}
+impl Neg for Rational {
+	fn neg(self) -> own Rational = rat_neg(self);
+}
+impl Eq for Rational {
+	fn eq(self, other: Rational) -> bool = rat_eq(self, other);
+}
+impl Ord for Rational {
+	fn cmp(self, other: Rational) -> i64 = rat_cmp(self, other);
+}
+
+/* ---- BigFloat ---- */
+
+/* prec is the significand precision in bits (53 is an f64) */
+pure extern fn big_float(v: f64, prec: i64) -> own BigFloat = "tlw_bigfloat_from_f64";
+pure extern fn big_float_of(v: BigInt, prec: i64) -> own BigFloat = "tlw_bigfloat_from_bigint";
+pure extern fn big_float_of_rational(v: Rational, prec: i64) -> own BigFloat = "tlw_bigfloat_from_rational";
+pure extern fn big_float_parse(s: str, prec: i64) -> own ?BigFloat = "tlw_bigfloat_parse";
+pure extern fn big_pi(prec: i64) -> own BigFloat = "tlw_bigfloat_pi";
+pure extern fn big_e(prec: i64) -> own BigFloat = "tlw_bigfloat_e";
+
+pure extern fn big_float_copy(a: BigFloat) -> own BigFloat = "tlw_bigfloat_copy";
+/* binary operations round to the larger precision of the two */
+pure extern fn bigfloat_add(a: BigFloat, b: BigFloat) -> own BigFloat = "tlw_bigfloat_add";
+pure extern fn bigfloat_sub(a: BigFloat, b: BigFloat) -> own BigFloat = "tlw_bigfloat_sub";
+pure extern fn bigfloat_mul(a: BigFloat, b: BigFloat) -> own BigFloat = "tlw_bigfloat_mul";
+pure extern fn bigfloat_div(a: BigFloat, b: BigFloat) -> own BigFloat = "tlw_bigfloat_div";
+pure extern fn big_float_pow(a: BigFloat, b: BigFloat) -> own BigFloat = "tlw_bigfloat_pow";
+pure extern fn bigfloat_neg(a: BigFloat) -> own BigFloat = "tlw_bigfloat_neg";
+pure extern fn big_float_abs(a: BigFloat) -> own BigFloat = "tlw_bigfloat_abs";
+pure extern fn big_float_sqrt(a: BigFloat) -> own BigFloat = "tlw_bigfloat_sqrt";
+pure extern fn big_float_exp(a: BigFloat) -> own BigFloat = "tlw_bigfloat_exp";
+pure extern fn big_float_ln(a: BigFloat) -> own BigFloat = "tlw_bigfloat_ln";
+pure extern fn big_float_sin(a: BigFloat) -> own BigFloat = "tlw_bigfloat_sin";
+pure extern fn big_float_cos(a: BigFloat) -> own BigFloat = "tlw_bigfloat_cos";
+pure extern fn big_float_atan(a: BigFloat) -> own BigFloat = "tlw_bigfloat_atan";
+pure extern fn bigfloat_cmp(a: BigFloat, b: BigFloat) -> i64 = "tlw_bigfloat_cmp";
+pure extern fn bigfloat_eq(a: BigFloat, b: BigFloat) -> bool = "tlw_bigfloat_eq";
+pure extern fn big_float_prec(a: BigFloat) -> i64 = "tlw_bigfloat_prec";
+pure extern fn big_float_to_f64(a: BigFloat) -> f64 = "tlw_bigfloat_to_f64";
+/* digits significant decimal digits */
+pure extern fn big_float_to_str(a: BigFloat, digits: i64) -> own str = "tlw_bigfloat_to_str";
+
+impl Add for BigFloat {
+	fn add(self, other: BigFloat) -> own BigFloat = bigfloat_add(self, other);
+}
+impl Sub for BigFloat {
+	fn sub(self, other: BigFloat) -> own BigFloat = bigfloat_sub(self, other);
+}
+impl Mul for BigFloat {
+	fn mul(self, other: BigFloat) -> own BigFloat = bigfloat_mul(self, other);
+}
+impl Div for BigFloat {
+	fn div(self, other: BigFloat) -> own BigFloat = bigfloat_div(self, other);
+}
+impl Neg for BigFloat {
+	fn neg(self) -> own BigFloat = bigfloat_neg(self);
+}
+impl Eq for BigFloat {
+	fn eq(self, other: BigFloat) -> bool = bigfloat_eq(self, other);
+}
+impl Ord for BigFloat {
+	fn cmp(self, other: BigFloat) -> i64 = bigfloat_cmp(self, other);
+}
+
+impl Pow for BigInt {
+	fn pow(self, exp: i64) -> own BigInt = bigint_pow(self, exp);
+}
+impl Pow for Rational {
+	fn pow(self, exp: i64) -> own Rational = rat_pow(self, exp);
+}

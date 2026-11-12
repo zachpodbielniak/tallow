@@ -1,0 +1,43 @@
+fn noisy(x: i64) -> bool {
+	print("side effect");
+	return x > 0;
+}
+
+fn take(s: own str) -> i64
+	ensures result == s.len()
+{
+	return s.len();
+}
+
+fn checked(n: i64) -> i64
+	requires noisy(n)
+	requires n
+	decreases "far"
+{
+	return n;
+}
+
+async fn later(n: i64) -> i64
+	requires n > 0
+{
+	return n;
+}
+
+fn fallible(n: i64) -> i64 ! GError
+	ensures result > 0
+{
+	return n;
+}
+
+fn looping(n: i64) {
+	var i = 0;
+	while i < n
+		invariant i
+	{
+		i += 1;
+	}
+}
+
+fn main() {
+	print("${take("a".dup())} ${checked(1)}");
+}

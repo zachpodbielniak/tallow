@@ -47,6 +47,9 @@ struct Em {
 	/* tuple types the C mentions: only these get a struct (an imported GIR
 	 * function with out values has a tuple type whether used or not) */
 	used_tuples: own {i64: bool},
+	/* the C parameter names of the function being emitted (tail calls
+	 * assign them before jumping back to `tlw_tail`) */
+	tail_params: own [str],
 }
 
 fn cv(code: own str, owner: bool) -> own CVal {
@@ -73,6 +76,25 @@ fn member(em: Em, s: str) -> own str {
 		return "${s}_";
 	}
 	return s.dup();
+}
+
+/*
+ * a source path for comments in the C: relative to the module search
+ * directory it was found in (`tallow/ops.tlw`), so the C does not depend on
+ * where the standard library or the checkout lives; #line keeps full paths
+ */
+fn src_shown(c: Compiler, src: i64) -> own str {
+	let path = c.d.sources[src].path;
+	for dir in c.search {
+		var d = dir.dup();
+		if !d.ends_with("/") {
+			d = "${d}/";
+		}
+		if d.len() > 1 && path.starts_with(d) {
+			return path[d.len()..];
+		}
+	}
+	return path.dup();
 }
 
 fn c_string(s: str) -> own str {
@@ -1578,7 +1600,7 @@ fn emit_inline(em: Em, e: Expr, binds: [Expr], raw: str, raw_loc: Loc) -> own st
 	let name = "tlw_inline_c${em.inline_count}";
 	em.inline_count += 1;
 	let rt = ctype(em, e.ty, e.mode == MOwned);
-	let path = c.d.sources[e.loc.src].path;
+	let path = src_shown(c, e.loc.src);
 	var f = buf_new();
 	f.push("/* inline c block from ${path}:${e.loc.line} */\nstatic inline ${rt}\n${name}(\n");
 	var call = buf_new();
@@ -1663,7 +1685,7 @@ fn emit_index(em: Em, e: Expr, obj: Expr, index: Expr) -> own CVal {
 
 fn op_text(op: Op) -> str {
 	return match op {
-		OpAdd => "+", OpSub => "-", OpMul => "*", OpDiv => "/", OpMod => "%", OpEq => "==", OpNe => "!=",
+		OpAdd => "+", OpSub => "-", OpMul => "*", OpDiv => "/", OpMod => "%", OpPow => "**", OpEq => "==", OpNe => "!=",
 		OpLt => "<", OpLe => "<=", OpGt => ">", OpGe => ">=", OpAnd => "&&", OpOr => "||", OpBitAnd => "&",
 		OpBitOr => "|", OpBitXor => "^", OpShl => "<<", OpShr => ">>", OpNeg => "-", OpNot => "!",
 		OpBitNot => "~",
@@ -1672,6 +1694,58 @@ fn op_text(op: Op) -> str {
 
 fn is_narrow(k: TKind) -> bool {
 	return k == KI8 || k == KI16 || k == KU8 || k == KU16;
+}
+
+/*
+ * `a ** b` (tallow 0.15): libm pow/powf for floats; for integers the
+ * runtime's exponentiation by squaring (wrapping on overflow, a negative
+ * exponent panics), in 64 bits and cast back for narrower types
+ */
+fn emit_pow(em: Em, t: i64, lc: str, rc: str) -> own CVal {
+	let c = em.c;
+	let k = c.types[t].kind;
+	if k == KF64 {
+		return cv("pow(${lc}, ${rc})", false);
+	}
+	if is_float(c, t) {
+		return cv("powf(${lc}, ${rc})", false);
+	}
+	let unsigned = k == KU8 || k == KU16 || k == KU32 || k == KU64;
+	if unsigned {
+		if k == KU64 {
+			return cv("tlw_pow_u64(${lc}, ${rc})", false);
+		}
+		return cv("((${ctype(em, t, false)})tlw_pow_u64((guint64)(${lc}), (guint64)(${rc})))", false);
+	}
+	if k == KI64 {
+		return cv("tlw_pow_i64(${lc}, ${rc})", false);
+	}
+	return cv("((${ctype(em, t, false)})tlw_pow_i64((gint64)(${lc}), (gint64)(${rc})))", false);
+}
+
+/*
+ * an operator on a type with a tallow.ops impl (tallow 0.15): a call of
+ * the impl method, `type_add(a, b)`; comparisons through Ord become
+ * `(type_cmp(a, b) < 0)` and `!=` through Eq `(!type_eq(a, b))`
+ */
+fn emit_op_call(em: Em, e: Expr, op: Op, l: Expr, r: ?Expr) -> own CVal {
+	let c = em.c;
+	let f = item_of(c, e.op_fn);
+	let ps = item_params(c, f);
+	var args: [str] = [];
+	args.push(upcast(em, l, ps[0].ty, emit_val(em, l, want_for(ps[0].ownp))));
+	match r {
+		some rr => args.push(upcast(em, rr, ps[1].ty, emit_val(em, rr, want_for(ps[1].ownp)))),
+		none => {}
+	}
+	let call = "${f.c_name}(${args.join(", ")})";
+	if e.op_kind == 1 {
+		return cv("(${call} ${op_text(op)} 0)", false);
+	}
+	if e.op_kind == 2 {
+		return cv("(!${call})", false);
+	}
+	return cv(call, false);
 }
 
 /* binary operators; && and || with statement-needing operands short-circuit by hand */
@@ -1718,6 +1792,9 @@ fn emit_binary(em: Em, op: Op, l: Expr, r: Expr) -> own CVal {
 			return cv("(!tlw_str_eq(${lc}, ${rc}))", false);
 		}
 		return cv("(tlw_str_cmp(${lc}, ${rc}) ${op_text(op)} 0)", false);
+	}
+	if op == OpPow {
+		return emit_pow(em, lt, lc, rc);
 	}
 	/* narrow integer arithmetic is truncated back to its type */
 	let arith = op == OpAdd || op == OpSub || op == OpMul || op == OpDiv || op == OpMod ||
@@ -1990,8 +2067,18 @@ fn emit_raw(em: Em, e: Expr) -> own CVal {
 				none => return cv("tlw_str_slice_from(${emit_val(em, obj, WBorrow)}, ${emit_val(em, lo, WBorrow)})", false),
 			}
 		}
-		EUnary { op, operand } => return cv("(${op_text(op)}${emit_val(em, operand, WBorrow)})", false),
-		EBinary { op, lhs, rhs } => return emit_binary(em, op, lhs, rhs),
+		EUnary { op, operand } => {
+			if e.op_fn >= 0 {
+				return emit_op_call(em, e, op, operand, none);
+			}
+			return cv("(${op_text(op)}${emit_val(em, operand, WBorrow)})", false);
+		}
+		EBinary { op, lhs, rhs } => {
+			if e.op_fn >= 0 {
+				return emit_op_call(em, e, op, lhs, some rhs);
+			}
+			return emit_binary(em, op, lhs, rhs);
+		}
 		ECast { operand, .. } => return cv("((${ctype(em, e.ty, false)})(${emit_val(em, operand, WBorrow)}))", false),
 		ETry { call } => {
 			let v = emit_fallible_call(em, call);
@@ -2628,6 +2715,24 @@ fn emit_ginterface_impl(em: Em, m: i64, it: Item, iface_name: str, target: str) 
  * emit_test_main: one GTest case per `test` block of the root module
  * (/module/title); a case fails with the error its body returned.
  */
+/* a generated property value as the C argument of parameter type t */
+fn prop_arg(em: Em, t: i64, k: i64) -> own str {
+	let c = em.c;
+	let x = c.types[t];
+	return match x.kind {
+		KU64 => "a[${k}].u".dup(),
+		KBool => "(a[${k}].i != 0)".dup(),
+		KF32 => "(gfloat)a[${k}].f".dup(),
+		KF64 => "a[${k}].f".dup(),
+		KStr => "a[${k}].s".dup(),
+		KArray => match c.types[x.elem].kind == KStr {
+			true => "(GPtrArray *)a[${k}].a".dup(),
+			false => "(GArray *)a[${k}].a".dup(),
+		},
+		_ => "(${ctype(em, t, false)})a[${k}].i".dup(),
+	};
+}
+
 fn emit_test_main(em: Em, out: Buf) {
 	let c = em.c;
 	let md = c.modules[c.root];
@@ -2641,7 +2746,27 @@ fn emit_test_main(em: Em, out: Buf) {
 			continue;
 		}
 		let case = "tlw_testcase${i}";
-		out.push("static void\n${case}(\nvoid\n){\nGError *error = NULL;\n\nif (!${it.c_name}(&error)) {\ng_test_message(\"%s\", error->message);\ng_test_fail();\ng_error_free(error);\n}\n}\n\n");
+		var call = "${it.c_name}(&error)".dup();
+		if it.is_prop {
+			/* a property: a spec per parameter and a thunk unpacking generated
+			 * values into a call; tlw_prop_run draws, runs and shrinks */
+			let params = item_params(c, it);
+			var specs = buf_new();
+			var args: [str] = [];
+			for k, prm in params {
+				specs.push("{ ${prop_spec(c, prm.ty)}, ${c_string(prm.name)} },\n");
+				args.push(prop_arg(em, prm.ty, k));
+			}
+			args.push("error");
+			out.push("static const TlwPropSpec ${case}_specs[] = {\n${specs.str()}{ TLW_PROP_INT, 0, 0, NULL }\n};\n\n");
+			out.push("static gboolean\n${case}_thunk(\nconst TlwPropVal *a,\nGError **error\n){\n");
+			if params.len() == 0 {
+				out.push("(void)a;\n");
+			}
+			out.push("return ${it.c_name}(${args.join(", ")});\n}\n\n");
+			call = "tlw_prop_run(${c_string(it.test_title)}, ${case}_specs, ${params.len()}, ${case}_thunk, &error)";
+		}
+		out.push("static void\n${case}(\nvoid\n){\nGError *error = NULL;\n\nif (!${call}) {\ng_test_message(\"%s\", error->message);\ng_test_fail();\ng_error_free(error);\n}\n}\n\n");
 		adds.push("g_test_add_func(${c_string("/${stem}/${it.test_title}")}, ${case});\n");
 	}
 	out.push("int\nmain(\nint argc,\nchar **argv\n){\ng_test_init(&argc, &argv, NULL);\n");
@@ -3407,6 +3532,33 @@ fn stmt_end(em: Em, core: str, out: Buf) {
 	}
 }
 
+/*
+ * a self call in tail position: evaluate every argument first (they may
+ * read the parameters), then assign the parameters and jump back to the
+ * top of the function. Owned parameters are taken again by the prologue.
+ */
+fn emit_tail_call(em: Em, f: Item, v: Expr, core: Buf) {
+	let c = em.c;
+	let params = item_params(c, f);
+	match v.k {
+		ECall { callee, args } => {
+			let codes = call_arg_codes(em, v, callee, args);
+			var b = buf_new();
+			var assigns = buf_new();
+			b.push("{\n");
+			for i, prm in params {
+				let t = new_tmp(em, "tc");
+				b.push("${ctype(em, prm.ty, prm.ownp)} ${t} = ${codes[i]};\n");
+				assigns.push("${em.tail_params[i]} = ${t};\n");
+			}
+			b.push(assigns.str());
+			b.push("}\ngoto tlw_tail;\n");
+			core.push(b.str());
+		}
+		_ => {}
+	}
+}
+
 fn emit_return_value(em: Em, value: ?Expr, core: Buf) {
 	let c = em.c;
 	let f = item_of(c, em.fn_id);
@@ -3414,6 +3566,15 @@ fn emit_return_value(em: Em, value: ?Expr, core: Buf) {
 	if f.is_async {
 		emit_async_return(em, f, value, core);
 		return;
+	}
+	match value {
+		some v => {
+			if v.tail {
+				emit_tail_call(em, f, v, core);
+				return;
+			}
+		}
+		none => {}
 	}
 	match value {
 		none => {
@@ -3798,18 +3959,29 @@ fn emit_stmt(em: Em, s: Stmt, out: Buf) {
 			}
 		}
 		SWhile { cond, body } => {
+			/* invariants are checked at the head of every round, before the
+			 * condition: `for (;;) { checks; if (!c) break; body }` */
+			var inv = buf_new();
+			for k in s.contracts {
+				if k.kind == "invariant" {
+					inv.push(contract_check(em, k));
+				}
+			}
 			/* evaluate the condition in its own context to see if it is simple */
 			em.pres.push(buf_new());
 			em.decls.push(buf_new());
 			let cc = emit_val(em, cond, WBorrow);
 			let cpre = em.pres.pop();
 			let cdecls = em.decls.pop();
-			if cdecls.len() == 0 && cpre.len() == 0 {
+			if inv.len() > 0 && cdecls.len() == 0 && cpre.len() == 0 {
+				let b = emit_block(em, body, "${inv.str()}if (!(${cc}))\nbreak;\n", none, "", WAny);
+				core.push("for (;;) ${b}");
+			} else if cdecls.len() == 0 && cpre.len() == 0 {
 				let b = emit_block(em, body, "", none, "", WAny);
 				core.push("while (${cc}) ${b}");
 			} else {
 				let w = new_tmp(em, "w");
-				let pro = "{\n${cdecls.str()}${cpre.str()}${w} = ${cc};\n}\nif (!${w})\nbreak;\n";
+				let pro = "${inv.str()}{\n${cdecls.str()}${cpre.str()}${w} = ${cc};\n}\nif (!${w})\nbreak;\n";
 				em.decls().push("gboolean ${w} = FALSE;\n");
 				let b = emit_block(em, body, pro, none, "", WAny);
 				core.push("for (;;) ${b}");
@@ -3969,7 +4141,7 @@ fn fn_doc(em: Em, f: Item) -> own str {
 	if item_fallible(f) {
 		s.push(" * @error: return location for a #GError\n");
 	}
-	s.push(" *\n * Defined at ${c.d.sources[f.loc.src].path}:${f.loc.line}.\n");
+	s.push(" *\n * Defined at ${src_shown(c, f.loc.src)}:${f.loc.line}.\n");
 	let rk = c.types[f.ret_ty].kind;
 	if rk != KUnit || item_fallible(f) {
 		let tn = tname(c, f.ret_ty);
@@ -3993,9 +4165,97 @@ fn fn_doc(em: Em, f: Item) -> own str {
 	return s.take();
 }
 
+/*
+ * contracts (tallow 0.15): one clause as a C statement,
+ * `if (TLW_CONTRACTS && !(cond)) tlw_contract_failed(kind, where, text);`
+ * (a `decreases` measure is checked to be at least 0)
+ */
+fn contract_check(em: Em, k: Contract) -> own str {
+	let c = em.c;
+	stmt_begin(em);
+	var v = emit_val(em, k.cond, WBorrow);
+	if k.kind == "decreases" {
+		v = "(${v}) >= 0";
+	}
+	let path = c.d.sources[k.loc.src].path.basename();
+	var text = k.text.dup();
+	if k.kind == "decreases" {
+		text = "${k.text} >= 0";
+	}
+	var out = buf_new();
+	stmt_end(em, "if (TLW_CONTRACTS && !(${v})) {\ntlw_contract_failed(\"${k.kind}\", \"${path}:${k.loc.line}\", ${c_string(text)});\n}\n", out);
+	return out.take();
+}
+
+fn has_contract(f: Item, kind: str) -> bool {
+	for k in f.contracts {
+		if k.kind == kind {
+			return true;
+		}
+	}
+	return false;
+}
+
+/*
+ * a function with `ensures`: the public function is a wrapper that checks
+ * `requires` and `decreases`, calls the body (`f__body`, static), keeps its
+ * value in `tlw_result` for the `ensures` clauses and returns it
+ */
+fn emit_contract_wrapper(em: Em, f: Item, out: Buf) {
+	let c = em.c;
+	let params = item_params(c, f);
+	var args: [str] = [];
+	for prm in params {
+		args.push(param_cname(c, prm));
+	}
+	let orig = f.c_name.dup();
+	f.c_name = "${orig}__body";
+	out.push("static ${fn_signature(em, f, true)}\n");
+	f.c_name = orig.dup();
+	out.push(fn_doc(em, f));
+	out.push(fn_signature(em, f, false));
+	let unit = c.types[f.ret_ty].kind == KUnit;
+	var b = buf_new();
+	em.decls.push(buf_new());
+	if !unit {
+		b.push("${ctype(em, f.ret_ty, f.ret_own)} tlw_result;\n");
+	}
+	for k in f.contracts {
+		if k.kind != "ensures" {
+			b.push(contract_check(em, k));
+		}
+	}
+	if unit {
+		b.push("${orig}__body(${args.join(", ")});\n");
+	} else {
+		b.push("tlw_result = ${orig}__body(${args.join(", ")});\n");
+	}
+	for k in f.contracts {
+		if k.kind == "ensures" {
+			if k.sym >= 0 {
+				c.syms[k.sym].c_name = "tlw_result".dup();
+			}
+			b.push(contract_check(em, k));
+		}
+	}
+	if !unit {
+		b.push("return tlw_result;\n");
+	}
+	em.decls.pop();
+	out.push("${b.str()}}\n\n");
+}
+
 fn emit_fn(em: Em, id: i64, out: Buf) {
 	let c = em.c;
 	let f = item_of(c, id);
+	/* `ensures` makes the function a wrapper around a static body */
+	let wrapped = has_contract(f, "ensures") && f.k is IFn && !f.is_lambda && !f.is_async;
+	if wrapped {
+		em.fn_id = id;
+		em.tmp = 0;
+		emit_contract_wrapper(em, f, out);
+		f.c_name = "${f.c_name}__body";
+	}
 	em.fn_id = id;
 	em.tmp = 0;
 	em.uses_err = false;
@@ -4009,9 +4269,11 @@ fn emit_fn(em: Em, id: i64, out: Buf) {
 		em.decls().push("${et} *tlw_env = (${et} *)tlw_env_p;\nGError *tlw_aerr = NULL;\nGError **error = &tlw_aerr;\n");
 		pro.push("(void)tlw_env;\n(void)error;\n");
 	} else if f.is_lambda {
-		let path = c.d.sources[f.loc.src].path;
+		let path = src_shown(c, f.loc.src);
 		out.push("/* lambda at ${path}:${f.loc.line} */\n");
 		out.push(fn_signature(em, f, false));
+	} else if wrapped {
+		out.push("static ${fn_signature(em, f, false)}");
 	} else {
 		out.push(fn_doc(em, f));
 		out.push(fn_signature(em, f, false));
@@ -4023,6 +4285,10 @@ fn emit_fn(em: Em, id: i64, out: Buf) {
 		} else {
 			pro.push("(void)tlw_env_p;\n");
 		}
+	}
+	em.tail_params = [];
+	for prm in item_params(c, f) {
+		em.tail_params.push(param_cname(c, prm));
 	}
 	/* own parameters move into self-freeing locals */
 	for prm in item_params(c, f) {
@@ -4047,6 +4313,13 @@ fn emit_fn(em: Em, id: i64, out: Buf) {
 			c.syms[prm.sym].c_name = local.dup();
 		}
 	}
+	/* without `ensures`, `requires` and `decreases` are checked in the
+	 * prologue (again on every tail-call round) */
+	if !wrapped && !f.is_lambda && !f.is_async {
+		for k in f.contracts {
+			pro.push(contract_check(em, k));
+		}
+	}
 	var fbody = "".dup();
 	match f.k {
 		IFn { body, .. } => {
@@ -4058,7 +4331,10 @@ fn emit_fn(em: Em, id: i64, out: Buf) {
 				head.push("GError *tlw_err = NULL;\n");
 			}
 			head.push(pro.str());
-			if head.len() > 0 {
+			if f.has_tail {
+				/* tail calls jump here; leaving the block frees its locals */
+				out.push("tlw_tail:\n{\n${head.str()}${fbody}}\n");
+			} else if head.len() > 0 {
 				out.push(head.str());
 				out.push(fbody);
 			} else {
@@ -4081,6 +4357,9 @@ fn emit_fn(em: Em, id: i64, out: Buf) {
 	out.push("}\n\n");
 	em.decls.pop();
 	em.fn_id = -1;
+	if wrapped {
+		f.c_name = f.c_name.strip_suffix("__body");
+	}
 }
 
 fn emit_struct_helpers(em: Em, it: Item, protos: Buf, defs: Buf) {
@@ -4174,9 +4453,13 @@ fn emit_types(em: Em, enums: Buf, types: Buf) {
 			continue;
 		}
 		for it in md.items {
-			let path = c.d.sources[it.loc.src].path;
+			let path = src_shown(c, it.loc.src);
 			match it.k {
 				ISum { variants, is_enum } => {
+					if it.is_generic {
+						/* only a generic sum's instances have C */
+						continue;
+					}
 					var tags = buf_new();
 					for k, v in variants {
 						var comma = "";
@@ -4506,7 +4789,7 @@ fn emit_main_wrapper(em: Em, out: Buf) {
  * Render the whole checked program as one C translation unit.
  */
 fn emit_program(c: Compiler) -> own str {
-	var em = Em { c = c, fn_id = -1, tmp = 0, pres = [buf_new()], decls = [buf_new()], block_decls = [buf_new()],
+	var em = Em { c = c, fn_id = -1, tail_params = [], tmp = 0, pres = [buf_new()], decls = [buf_new()], block_decls = [buf_new()],
 		uses_err = false, inline_fns = buf_new(), inline_count = 0, cleanups = {}, cleanup_defs = buf_new(),
 		trampolines = {}, late_defs = buf_new(), sig_tramps = {}, used_tuples = {} };
 	var enums = buf_new();
@@ -4539,14 +4822,14 @@ fn emit_program(c: Compiler) -> own str {
 					helpers.push(hd.str());
 				}
 				ISum { is_enum, .. } => {
-					if !is_enum {
+					if !is_enum && !it.is_generic {
 						var hp = buf_new();
 						var hd = buf_new();
 						emit_sum_helpers(em, it, hp, hd);
 						c.chunks[m * ITEM_SHIFT + i] = "${type_chunk(em, it)}${reindent(hd.str(), "")}";
 						protos.push(hp.str());
 						helpers.push(hd.str());
-					} else if !md.is_gir {
+					} else if !md.is_gir && !it.is_generic {
 						c.chunks[m * ITEM_SHIFT + i] = type_chunk(em, it);
 					}
 				}
@@ -4568,7 +4851,11 @@ fn emit_program(c: Compiler) -> own str {
 					}
 				}
 				IConst { value, .. } => {
-					let v = emit_raw(em, value);
+					var v = emit_raw(em, value);
+					if it.const_val.len() > 0 {
+						/* folded at compile time (tallow 0.15) */
+						v = cv(it.const_val.dup(), false);
+					}
 					if c.types[it.ty].kind == KStr {
 						consts.push("const gchar *const ${it.c_name} = ${v.code};\n");
 					} else {
@@ -5056,7 +5343,7 @@ fn gir_iface_xml(em: Em, it: Item) -> own str {
  * enums, and structs / sums as opaque records.
  */
 fn emit_gir(c: Compiler, ns: str, version: str, header: str) -> own str {
-	var em = Em { c = c, fn_id = -1, tmp = 0, pres = [buf_new()], decls = [buf_new()], block_decls = [buf_new()],
+	var em = Em { c = c, fn_id = -1, tail_params = [], tmp = 0, pres = [buf_new()], decls = [buf_new()], block_decls = [buf_new()],
 		uses_err = false, inline_fns = buf_new(), inline_count = 0, cleanups = {}, cleanup_defs = buf_new(),
 		trampolines = {}, late_defs = buf_new(), sig_tramps = {}, used_tuples = {} };
 	let md = c.modules[c.root];
@@ -5091,6 +5378,10 @@ fn emit_gir(c: Compiler, ns: str, version: str, header: str) -> own str {
 				}
 			}
 			ISum { variants, is_enum } => {
+				if it.is_generic || it.is_instance {
+					/* generic sums and their instances stay out of the GIR */
+					continue;
+				}
 				if is_enum {
 					o.push("    <enumeration name=\"${it.name}\" c:type=\"${it.c_name}\">\n");
 					for k, v in variants {

@@ -1,0 +1,40 @@
+/* integer and bool constants computed at compile time from pure functions (tallow 0.15) */
+pure fn fib(n: i64) -> i64 {
+	var a = 0;
+	var b = 1;
+	for _ in 0..n {
+		let t = a + b;
+		a = b;
+		b = t;
+	}
+	return a;
+}
+
+pure max2 :: i64 -> i64 -> i64
+max2(a, b)
+	| b > a = b
+	| otherwise = a
+
+pure clamp :: i64 -> i64 -> i64 -> i64
+clamp(n, lo, hi)
+	| n < lo = lo
+	| n > hi = hi
+	| otherwise = n
+
+pure collatz :: i64 -> i64 -> i64
+collatz(n, steps)
+	| n == 1 = steps
+	| n % 2 == 0 = collatz(n / 2, steps + 1)
+	| otherwise = collatz(3 * n + 1, steps + 1)
+
+let FIB_50: i64 = fib(50);
+let C27 = collatz(27, 0);
+let SQ = clamp(max2(3, 9), 0, 5);
+let BIG = 2 ** 62;
+let TABLE_SIZE: u8 = 1 << 7;
+let HAS = FIB_50 > 1000 && C27 == 111;
+let NEG = -(2 ** 62) * 2;
+
+fn main() {
+	print("${FIB_50} ${C27} ${BIG} ${TABLE_SIZE} ${HAS} ${SQ} ${NEG}");
+}

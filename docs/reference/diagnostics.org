@@ -168,6 +168,9 @@ A call to a function that returns nothing used as a value.
 ** E0420 invalid GType name
 A =@gtype= struct registers a GType under its own name, and GLib refuses names shorter than three characters (=struct Q= fails at run time with "type name 'Q' is too short"). Rename the struct.
 
+** E0421 self call not in tail position
+A function marked =@tailrec= calls itself where the call cannot become a jump: the call is not returned directly (=n * f(n - 1)=), or an argument for a borrowed pointer parameter borrows from a local the jump frees (bind nothing new: pass a parameter, a field or element of one, or a literal; or make the parameter =own=). Lambdas, =async=, fallible and dictionary-passing functions cannot be =@tailrec= at all. See [[file:../language/functions.org::#tail-calls][tail calls]].
+
 ** E0501 non-exhaustive match
 Some values have no arm; the message lists them (variants, =true=/=false=, =some=/=none=, =ok=/=err=, or =_=).
 
@@ -206,6 +209,12 @@ Reserved. Tallow has no capture by reference (every capture copies, moves, owns 
 
 ** E0607 weak capture of a non-GObject value
 (0.5.0) =weak x= needs a GObject (an imported class or interface, or a =@gtype= object); and a weak capture is read with =x.upgrade()= (=?T=), not directly.
+
+** E0610 ensures reads an owned parameter
+(0.15.0) An =ensures= clause is checked after the body returns, and the body has taken (and freed or moved) its =own= parameters by then. Declare the parameter =borrow= (the default), or state the property without it. See [[file:../language/contracts.org][contracts]].
+
+** E0611 constant cannot be computed at compile time
+(0.15.0) A constant that is not a literal is computed by the compiler; this one cannot be: it calls something other than a =pure= Tallow function (an =extern= C function cannot run in the compiler), overflows, divides by zero, does not fit its type, depends on itself, or runs past 10,000,000 steps or 10,000 nested calls. The message names the line where evaluation stopped. See [[file:../language/bindings.org::#constants][constants]].
 
 ** E0609 lambda uses a local it did not capture
 (0.5.0) A lambda sees only its parameters, its captures and module-level names. List the local in the capture brackets: =\[base](x) -> x + base= (a copy), =\[move xs]= (ownership), =\[var n = 0]= (state).

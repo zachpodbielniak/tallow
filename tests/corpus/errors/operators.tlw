@@ -1,0 +1,35 @@
+import tallow.ops;
+
+struct P {
+	v: i64,
+}
+
+impl Add for P {
+	fn add(self, other: P) -> own P = P { v = self.v + other.v };
+}
+
+struct Q {
+	v: i64,
+}
+
+/* an impl whose signature does not resolve: reported once, no crash */
+struct R {
+	v: i64,
+}
+
+impl Ord for R {
+	fn cmp(self, other: R) -> il4 = self.v - other.v;
+}
+
+fn main() {
+	let p = P { v = 1 };
+	let q = Q { v = 2 };
+	let a = p * p;
+	let b = p < p;
+	let c = -p;
+	let d = p & p;
+	let e = q == q;
+	let f = p + 1;
+	let r = R { v = 1 };
+	print("${a.v} ${b} ${c.v} ${d.v} ${e} ${f.v} ${r < r}");
+}

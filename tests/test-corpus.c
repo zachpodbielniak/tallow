@@ -16,11 +16,15 @@
  *                      with -Werror, and runs against NAME.out when present
  *   explain/NAME.tlw   `tallow explain NAME.args... NAME.tlw` prints NAME.out
  *   fmt/NAME.tlw       `tallow fmt NAME.tlw` prints NAME.out
+ *   verify/NAME.tlw    `tallow verify NAME.args... NAME.tlw` prints NAME.out
+ *                      and exits with NAME.exit (default 0); skipped without
+ *                      z3 or cvc5
  *   gir/NAME.tlw       uses GIR repositories: renders and compiles (NAME.pkgs
  *                      lists extra pkg-config packages); runs against NAME.out
  *                      when present
  *
- * A first-line comment `@needs gtk` skips a case unless TLW_TEST_GTK=1.
+ * A first-line comment `@needs gtk` skips a case unless TLW_TEST_GTK=1;
+ * `@needs gmp` skips it unless the runtime has tallow.num (TLW_HAVE_GMP=1).
  * `@needs tallow` is a leftover marker from the stage-0 days (the case used
  * features outside the tallow0 subset) and no longer changes anything.
  */
@@ -193,6 +197,11 @@ test_case(
 		g_test_skip("GTK case (make test-gtk)");
 		return;
 	}
+	/* tallow.num needs a runtime built with GMP and MPFR */
+	if (needs(src, "gmp") && g_strcmp0(g_getenv("TLW_HAVE_GMP"), "1") != 0) {
+		g_test_skip("needs a runtime built with GMP and MPFR");
+		return;
+	}
 	tag = g_strdup_printf("%s-%s-%s", c->compiler->name, c->kind, c->name);
 	tmp = tlw_test_tmpdir(tag);
 
@@ -225,6 +234,49 @@ test_case(
 		tlw_test_run((const gchar * const *)argv->pdata, c->dir, NULL, 60, &r);
 		if (r.status != 0) {
 			g_test_message("explain failed:\n%s", r.err);
+			g_test_fail();
+		}
+		tlw_test_golden(out_path, r.out);
+		tlw_run_clear(&r);
+		return;
+	}
+
+	/* verify: `tallow verify NAME.tlw` prints NAME.out (needs a solver) */
+	if (strcmp(c->kind, "verify") == 0) {
+		g_autofree gchar *out_path = side(c, "out");
+		g_autofree gchar *exit_path = side(c, "exit");
+		g_autofree gchar *exit_text = tlw_test_read(exit_path);
+		g_autofree gchar *z3 = g_find_program_in_path("z3");
+		g_autofree gchar *cvc5 = g_find_program_in_path("cvc5");
+		g_autofree gchar *args_path = side(c, "args");
+		g_autofree gchar *args_text = tlw_test_read(args_path);
+		g_autoptr(GPtrArray) argv = g_ptr_array_new_with_free_func(g_free);
+		gint want;
+
+		if (!c->compiler->render_sub) {
+			g_test_skip("verify is a tallow subcommand");
+			return;
+		}
+		if (z3 == NULL && cvc5 == NULL && g_getenv("TALLOW_SMT") == NULL) {
+			g_test_skip("no SMT solver (z3 or cvc5)");
+			return;
+		}
+		want = exit_text != NULL ? (gint)g_ascii_strtoll(exit_text, NULL, 10) : 0;
+		g_ptr_array_add(argv, g_strdup(c->compiler->path));
+		g_ptr_array_add(argv, g_strdup("verify"));
+		if (args_text != NULL) {
+			g_auto(GStrv) lines = g_strsplit(args_text, "\n", -1);
+			guint i;
+
+			for (i = 0; lines[i] != NULL; i++)
+				if (lines[i][0] != '\0')
+					g_ptr_array_add(argv, g_strdup(lines[i]));
+		}
+		g_ptr_array_add(argv, g_strdup(rel));
+		g_ptr_array_add(argv, NULL);
+		tlw_test_run((const gchar * const *)argv->pdata, c->dir, NULL, 300, &r);
+		if (r.status != want) {
+			g_test_message("verify exited %d, expected %d:\n%s%s", r.status, want, r.out, r.err);
 			g_test_fail();
 		}
 		tlw_test_golden(out_path, r.out);
@@ -422,6 +474,7 @@ main(
 		add_dir(&compilers[i], "gir", keep);
 		add_dir(&compilers[i], "explain", keep);
 		add_dir(&compilers[i], "fmt", keep);
+		add_dir(&compilers[i], "verify", keep);
 	}
 	rc = g_test_run();
 	return rc;

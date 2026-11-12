@@ -1,0 +1,113 @@
+#+title: Math
+#+description: The ** operator, operators on your own types, tallow.math and arbitrary precision numbers in tallow.num
+#+authors: Zach Podbielniak
+#+categories: tallow docs language math
+#+created: 2026-11-11T20:00:00-0500
+#+updated: 2026-11-11T20:00:00-0500
+#+version: 0.15.0
+
+Everything on this page is new in tallow 0.15.
+
+* Exponentiation
+:PROPERTIES:
+:CUSTOM_ID: pow
+:END:
+=a ** b= raises =a= to =b=. Both operands have one numeric type, like the other arithmetic operators.
+
+- It binds tighter than =*= and than prefix =-=: =-x ** 2= is =-(x ** 2)=, =2 * 3 ** 2= is 18.
+- It is right-associative: =2 ** 3 ** 2= is =2 ** 9=.
+- The exponent may be negated without parentheses: =2.0 ** -1.0=.
+- On =f64= it is libm's =pow= (=powf= on =f32=).
+- On integers it is exact exponentiation by squaring that wraps on overflow, computed in 64 bits and cast back for narrower types. A negative integer exponent panics; =tallow.math='s =checked_pow= returns =none= instead.
+
+* Operators on your own types
+:PROPERTIES:
+:CUSTOM_ID: operators
+:END:
+A struct, sum or extern type gets operators by implementing the interfaces of =tallow.ops=:
+
+| Operator | Interface | Method |
+|----------+-----------+--------|
+| =a + b= | =Add= | =fn add(self, other: Self) -> own Self= |
+| =a - b= | =Sub= | =fn sub(self, other: Self) -> own Self= |
+| =a * b= | =Mul= | =fn mul(self, other: Self) -> own Self= |
+| =a / b= | =Div= | =fn div(self, other: Self) -> own Self= |
+| =a % b= | =Rem= | =fn rem(self, other: Self) -> own Self= |
+| =a ** n= | =Pow= | =fn pow(self, exp: i64) -> own Self= |
+| =-a= | =Neg= | =fn neg(self) -> own Self= |
+| ~a == b~, ~a != b~ | =Eq= (else =Ord=) | =fn eq(self, other: Self) -> bool= |
+| =a < b=, =<== , =>=, =>== | =Ord= | =fn cmp(self, other: Self) -> i64= (negative, zero or positive) |
+
+#+begin_src tallow :tangle tallow
+import tallow.ops;
+
+struct V2 {
+	x: f64,
+	y: f64,
+}
+
+impl Add for V2 {
+	fn add(self, other: V2) -> own V2 = V2 { x = self.x + other.x, y = self.y + other.y };
+}
+
+impl Eq for V2 {
+	fn eq(self, other: V2) -> bool = self.x == other.x && self.y == other.y;
+}
+
+fn main() {
+	let a = V2 { x = 1.0, y = 2.0 };
+	let s = a + a + V2 { x = 0.5, y = 0.5 };
+	print("${s.x} ${s.y} ${a == s}");
+}
+#+end_src
+
+- Operators are resolved statically: =a + b= is the direct call =v2_add(a, b)=, with no vtable. Operands are borrowed; an intermediate result (=a + a= above) is a temporary freed at the end of the statement.
+- =a < b= is =(t_cmp(a, b) < 0)=; ~a != b~ is =(!t_eq(a, b))=. Without an =Eq= impl, ~==~ and ~!=~ use =Ord= (=t_cmp(a, b) == 0=).
+- Bitwise operators stay integer-only. A missing impl is E0405, naming the interface to implement.
+- An interface method may now return an owned =Self=. Calling such a method through a dictionary (=Add a => ..= without =@specialize=) is E0209: the erased value would have no free function.
+
+* tallow.math
+:PROPERTIES:
+:CUSTOM_ID: tallow-math
+:END:
+=import tallow.math as M;= gives libm and integer helpers, all =pure=:
+
+- constants =PI=, =TAU=, =E=, =SQRT2=, =LN2=, =I64_MAX=, =I64_MIN=;
+- floating point: =sqrt=, =cbrt=, =pow=, =exp=, =exp2=, =ln=, =log2=, =log10=, =sin=, =cos=, =tan=, =asin=, =acos=, =atan=, =atan2=, =sinh=, =cosh=, =tanh=, =hypot=, =floor=, =ceil=, =round=, =trunc=, =fabs=, =fmod=, =fmin=, =fmax=, =is_nan=, =is_finite=;
+- integers with a defined overflow: =checked_add=, =checked_sub=, =checked_mul=, =checked_div=, =checked_pow= (=?i64=, =none= on overflow), =wrapping_add=, =wrapping_sub=, =wrapping_mul= (two's complement), =saturating_add=, =saturating_sub=, =saturating_mul= (clamped);
+- number theory: =div_floor= / =mod_floor= (rounding down; the remainder has the divisor's sign), =gcd=, =lcm=, =isqrt=, =abs=, =min=, =max=, =clamp=, =signum=, =is_prime=, =factorial=, =choose= (=?i64=).
+
+Plain =+ - *= on integers are C arithmetic, where signed overflow is undefined; use these functions when overflow is possible.
+
+* tallow.num: arbitrary precision
+:PROPERTIES:
+:CUSTOM_ID: tallow-num
+:END:
+=import tallow.num as N;= gives three types, each implementing =Add=, =Sub=, =Mul=, =Div=, =Neg=, =Eq= and =Ord= (=BigInt= also =Rem= and =Pow=, =Rational= =Pow=):
+
+| Type | Backed by | Make one |
+|------+-----------+----------|
+| =BigInt= | GMP =mpz_t= | =N.big(42)=, =N.big_parse("123", 10)= (=?BigInt=), =N.big_factorial(n)=, =N.big_binomial(n, k)= |
+| =Rational= | GMP =mpq_t=, in lowest terms | =N.rational(1, 3)=, =N.rational_of(n, d)=, =N.rational_parse("3/4")= |
+| =BigFloat= | MPFR, rounding to nearest | =N.big_float(2.0, 256)= (precision in bits), =N.big_pi(prec)=, =N.big_e(prec)=, =N.big_float_parse(s, prec)= |
+
+#+begin_src tallow :tangle tallow
+import tallow.num as N;
+
+fn main() {
+	let f = N.big_factorial(30);
+	let h = N.rational(1, 3) + N.rational(1, 6);
+	print("${(f * N.big(2) + N.big(1)).to_str()} ${h.to_str()} ${N.big_pi(200).to_str(40)}");
+}
+#+end_src
+
+- Methods: =BigInt= has =to_str=, =to_str_radix=, =to_i64= (=?i64=), =to_f64=, =abs=, =div_floor=, =mod_floor=, =pow_mod=, =gcd=, =lcm=, =isqrt=, =sign=, =is_prime(reps)=, =bit_len=; =Rational= has =num=, =den=, =floor= (=BigInt=), =inv=, =abs=, =sign=, =to_f64=, =to_str=; =BigFloat= has =sqrt=, =exp=, =ln=, =sin=, =cos=, =atan=, =abs=, =prec=, =to_f64=, =to_str(digits)=.
+- Every operation returns a new owned value and changes nothing, so all of it is =pure=. Division by zero panics.
+- =BigInt= =/= and =%= truncate, like =i64='s; =div_floor= and =mod_floor= round down. A =BigFloat= result has the larger precision of its operands.
+- The runtime carries these types when it is built with GMP and MPFR (=gmp-devel=, =mpfr-devel=); =tallow.num= declares =uses pkg "gmp"; uses pkg "mpfr";= so =tallow build= links them.
+
+* uses pkg
+:PROPERTIES:
+:CUSTOM_ID: uses-pkg
+:END:
+=uses pkg "name";= at the top level of a module adds a pkg-config package to every program that imports it: =tallow build= and =tallow run= pass =$(pkg-config --cflags --libs name)= to gcc, and libtallow reports it among the module's packages. It is how a Tallow binding to a C library brings its library along.

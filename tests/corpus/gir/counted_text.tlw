@@ -1,0 +1,10 @@
+/* counted text: a utf8 followed by a gssize <name>_len is one str (GLib 2.90 dropped the array annotation); g_strstr_len, g_regex_replace_literal */
+import GLib from gir;
+
+fn main() -> int ! GError {
+	print(GLib.strstr_len("haystack", "st") ?? "none");
+	print(GLib.strstr_len("haystack", "zz") ?? "none");
+	let re = GLib.Regex.new("[0-9]+", .default, .default)? ?? fail("no regex");
+	print(re.replace_literal("a1b22", 0, "#", .default)?);
+	return 0;
+}

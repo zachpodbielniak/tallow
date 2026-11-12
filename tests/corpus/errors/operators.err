@@ -1,0 +1,22 @@
+operators.tlw:21:5: error[E0311]: `R.cmp` does not match `Ord.cmp`
+    21 | 	fn cmp(self, other: R) -> il4 = self.v - other.v;
+       | 	   ^
+operators.tlw:27:12: error[E0405]: invalid operands `P` and `P`: operators on this type need `impl Mul for P` (interfaces in tallow.ops)
+    27 | 	let a = p * p;
+       | 	          ^
+operators.tlw:28:12: error[E0405]: invalid operands `P` and `P`: operators on this type need `impl Ord for P` (interfaces in tallow.ops)
+    28 | 	let b = p < p;
+       | 	          ^
+operators.tlw:29:10: error[E0405]: invalid operand `P`: `-` on this type needs `impl Neg for P` (tallow.ops)
+    29 | 	let c = -p;
+       | 	        ^
+operators.tlw:30:12: error[E0405]: bitwise operators need two integers of one type
+    30 | 	let d = p & p;
+       | 	          ^
+operators.tlw:31:12: error[E0405]: invalid operands `Q` and `Q`: operators on this type need `impl Eq for Q` or `impl Ord for Q` (interfaces in tallow.ops)
+    31 | 	let e = q == q;
+       | 	          ^
+operators.tlw:32:14: error[E0405]: invalid operands `P` and `i64`: `add` takes a `P`
+    32 | 	let f = p + 1;
+       | 	            ^
+tallow: 7 errors

@@ -50,6 +50,9 @@ Imported into every module. All functions are =extern= bindings to [[file:runtim
 :END:
 | Module | Contents | Since |
 |--------+----------+-------|
+| =tallow.math= (=M=) | libm, constants, checked / wrapping / saturating integer arithmetic, =gcd=, =isqrt=, =is_prime=, =choose= ([[file:../language/math.org::#tallow-math][math]]) | 0.15.0 |
+| =tallow.ops= | =Add=, =Sub=, =Mul=, =Div=, =Rem=, =Pow=, =Neg=, =Eq=, =Ord=: the interfaces behind operators on your own types ([[file:../language/math.org::#operators][math]]) | 0.15.0 |
+| =tallow.num= (=N=) | =BigInt=, =Rational=, =BigFloat= on GMP / MPFR, with operators ([[file:../language/math.org::#tallow-num][math]]) | 0.15.0 |
 | =tallow.list= (=L=) | =map=, =map_indexed=, =filter=, =fold=, =each=, =any=, =all=, =count=, =find=, =index_of=, =take=, =drop=, =reverse=, =range=, =sum= (see below) | 0.5.0 |
 
 * tallow.list

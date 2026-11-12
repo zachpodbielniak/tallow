@@ -16,6 +16,7 @@ Source of truth: `docs/language/*.org` in the tallow tree. Versions: features ma
 | 0.10.0 | `inline lua`, `inline bash` |
 | 0.11.0 | builds from checked-in `bootstrap/tallowc.c`; tallow0 gone (no language change) |
 | 0.12.0 | libtallow-1.0 (embedding, see embedding.md); GIR `GLib.PtrArray` of utf8 ↔ `[str]`, throwing GIR scalar results |
+| 0.15.0 | tail calls + `@tailrec`, generic sums `type T<a>`, `**`, operator ifaces (`tallow.ops`), `tallow.math`, `tallow.num` (GMP/MPFR), `uses pkg`, contracts + `tallow verify`, `prop` tests |
 
 ## Lexical
 
@@ -97,6 +98,26 @@ Adjacent clauses → one fn whose body is a match on the params (tuple of them i
 ## Pure functions (tallow 0.5)
 
 `pure fn f(..)`, `pure f :: ..`, `pure extern fn`. Checked only (same C): calls only pure fns, no fn-value calls, no `inline`, no mutation of params (locals are fine) → else E0608. Prelude `str_*`, `bytes_slice`, `buf_new/len/str` are pure.
+
+## Tail calls (tallow 0.15)
+
+`return f(..)` inside `f` (also a clause/guard value) → jump to the top with params reassigned: constant stack. Borrowed pointer params must get a borrowed param / its field or element / a literal (locals are freed by the jump); scalars and `own` params take anything. Not in lambdas, async, fallible or dict fns; no mutual recursion. `@tailrec` before the fn → every self call must be such a tail call (E0421).
+
+## Computed constants (tallow 0.15)
+
+Top-level `let X = fib(50);` / `let N = 1 << 7;` / `let OK = A > B;`: integer/bool constants may call `pure` Tallow fns (loops, match, recursion; not `extern` C) and refer to other constants in any order; folded to a C literal (`G_GINT64_CONSTANT(...)`). Overflow, /0, out of type range, cycles, >10M steps, >10k nested calls, impure/extern calls → E0611.
+
+## Contracts (tallow 0.15)
+
+`fn f(n: i64) -> i64 requires n >= 0 ensures result >= n decreases n { .. }` (clauses between signature and body; after a `::` signature use the first clause's param names); `while c invariant e decreases m { .. }`. Conditions are pure (E0608); `ensures` sees `result`, not `own` params (E0610). Runtime: `tlw_contract_failed` abort, `-DTLW_CONTRACTS=0` drops checks; `ensures` → wrapper around static `f__body`. `tallow verify FILE` (z3/cvc5, `TALLOW_SMT`): proves ensures/requires-at-calls/asserts/invariants/decreases/no div-by-zero/no overflow (`--no-overflow`) for int/bool functions; modular calls; pure uncontracted calls are uninterpreted; loops cut by invariant; other functions "skipped". `-o DIR` keeps .smt2, `--timeout`, `--no-counterexample`. Not on async (E0209), no `ensures` on fallible.
+
+## Generic sums (tallow 0.15)
+
+`type Tree<a> = Leaf | Node { left: own Tree<a>, value: a, right: own Tree<a> };` used as `Tree<i64>` (`Result<t, e>`, nested `Box<Box<i64>>` ok). Each argument list is its own C sum (`Tree__i64`, `tree__i64_new_node`). Construction takes args from the expected type, else infers from field values; `Leaf`/`Err {..}` alone need an expected type (E0406). Generic fns: `size :: Tree<a> -> i64`. Wrong arg count E0406. Not over dict-constrained tvars (E0209, use @specialize); not in `--gir`.
+
+## Math (tallow 0.15)
+
+`a ** b`: tighter than `*` and prefix `-` (`-x ** 2` = `-(x ** 2)`), right-assoc, rhs may be negated; f64 → `pow`, ints → `tlw_pow_i64` (wraps, negative exp panics). Operators on structs/sums/externs via `import tallow.ops;` impls: Add Sub Mul Div Rem Pow(`exp: i64`) Neg (`-> own Self`), Eq (`eq -> bool`), Ord (`cmp -> i64`; `<` = `cmp(a,b) < 0`; `==` falls back to Ord). Static direct calls; missing impl E0405. `own Self` iface returns allowed; calling one through a dict is E0209. `import tallow.math as M`: libm (`sqrt sin ln ...`), `PI E I64_MAX`, `checked_add/sub/mul/div/pow -> ?i64`, `wrapping_*`, `saturating_*`, `div_floor mod_floor gcd lcm isqrt is_prime factorial choose`. `import tallow.num as N` (GMP/MPFR): `N.big(5)`, `N.big_parse(s, 10)`, `N.big_factorial(n)`, `N.rational(1, 3)`, `N.big_float(2.0, 256)`, `N.big_pi(prec)`; operators work; `x.to_str()` (`BigFloat.to_str(digits)`). `uses pkg "name";` links a pkg-config package.
 
 ## Interfaces (tallow 0.6)
 
