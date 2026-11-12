@@ -269,6 +269,33 @@ pure fn is_error(c: Compiler, t: i64) -> bool {
 	return t < 0 || c.types[t].kind == KError;
 }
 
+/*
+ * has_error: an error type, or a composite one with an error inside (a
+ * function type made from a function with a parameter of an unknown
+ * type); diagnostics about such a type would only cascade
+ */
+pure fn has_error(c: Compiler, t: i64) -> bool {
+	if is_error(c, t) {
+		return true;
+	}
+	let x = c.types[t];
+	if x.kind == KArray || x.kind == KFuture {
+		return has_error(c, x.elem);
+	}
+	if x.kind == KMap {
+		return has_error(c, x.key) || has_error(c, x.elem);
+	}
+	if x.kind == KTuple || x.kind == KFn {
+		for e in x.elems {
+			if has_error(c, e) {
+				return true;
+			}
+		}
+		return x.kind == KFn && x.elem >= 0 && has_error(c, x.elem);
+	}
+	return false;
+}
+
 pure fn is_nullable(c: Compiler, t: i64) -> bool {
 	return c.types[t].nullable;
 }
@@ -384,6 +411,10 @@ pure fn prim_name(k: TKind) -> str {
 
 /* the Tallow spelling of a type, for diagnostics */
 fn tname(c: Compiler, t: i64) -> own str {
+	if t < 0 {
+		/* an unresolved type (an error was reported where it arose) */
+		return "?".dup();
+	}
 	let x = c.types[t];
 	var s = buf_new();
 	if x.nullable {

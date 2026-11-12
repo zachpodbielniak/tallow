@@ -1,0 +1,4 @@
+unknown_param_type_fn.tlw:49:16: error[E0406]: cannot infer the type variable `i64x` of `scale` from these arguments
+    49 | 	print("${4 |> scale(_, 5)}");
+       | 	              ^
+tallow: 1 error
