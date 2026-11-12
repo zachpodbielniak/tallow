@@ -1,0 +1,22 @@
+/* @changes before a `name :: Sig` signature is checked like one before `fn` (tallow 0.25.1) */
+struct U {
+	n: i64,
+}
+
+@changes(n)
+pure scalar :: i64 -> i64
+scalar(n) {
+	return n;
+}
+
+@changes(u)
+impure :: U -> ()
+impure(u) {
+	u.n = 0;
+}
+
+fn main() {
+	let u = U { n = 1 };
+	impure(u);
+	print("${scalar(1)}");
+}

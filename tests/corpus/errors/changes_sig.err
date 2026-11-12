@@ -1,0 +1,7 @@
+changes_sig.tlw:6:2: error[E0621]: @changes(n): `n` must be a borrowed parameter of a Tallow-owned pointer type (not `own`, not a scalar, not a GObject), found `i64`
+     6 | @changes(n)
+       |  ^
+changes_sig.tlw:12:2: error[E0621]: @changes is for a `pure` function (any other function may change its borrowed parameters already); mark `impure` pure or drop @changes
+    12 | @changes(u)
+       |  ^
+tallow: 2 errors

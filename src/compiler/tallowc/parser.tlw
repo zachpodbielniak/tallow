@@ -34,6 +34,9 @@ struct Sig {
 	/* a `uses` clause after the signature (0.18) */
 	caps: own [CapUse],
 	has_caps: bool,
+	/* `@changes(a, ..)` before the signature (0.25.1) */
+	changes: own [str],
+	changes_loc: own Loc,
 }
 
 struct Parser {
@@ -2342,10 +2345,12 @@ fn take_changes(p: Parser, it: Item) {
 
 /* name :: A -> B -> R ! GError */
 fn parse_signature(p: Parser) {
-	if p.attr_changes.len() > 0 {
-		p.d.error(p.attr_changes_loc, "E0201", "@changes goes before `fn` or `extern fn`, not a `name :: ...` signature");
-		p.attr_changes = [];
+	/* a pending `@changes(..)` belongs to the definition (0.25.1) */
+	var sig_changes: [str] = [];
+	while p.attr_changes.len() > 0 {
+		sig_changes.insert(0, p.attr_changes.pop());
 	}
+	let sig_changes_loc = loc_copy(p.attr_changes_loc);
 	let t = p.advance();
 	p.advance();
 	var types: [TypeExpr] = [];
@@ -2408,7 +2413,8 @@ fn parse_signature(p: Parser) {
 	p.sigs[t.text] = Sig { name = t.text.dup(), loc = loc_copy(t.loc), types = ptypes, ret = ret,
 		fallible = fallible, used = false, is_pure = false,
 		cons_iface = cons_iface, cons_tvar = cons_tvar, specialize = p.attr_specialize, tailrec = p.attr_tailrec,
-		lua_export = p.attr_lua.dup(), contracts = [], ret_from = sig_from, ret_from_loc = loc_copy(p.borrow_from_loc), caps = [], has_caps = false };
+		lua_export = p.attr_lua.dup(), contracts = [], ret_from = sig_from, ret_from_loc = loc_copy(p.borrow_from_loc), caps = [], has_caps = false,
+		changes = sig_changes, changes_loc = sig_changes_loc };
 	p.attr_specialize = false;
 	p.attr_tailrec = false;
 	p.attr_lua = "".dup();
@@ -2719,6 +2725,8 @@ fn parse_definition(p: Parser, m: Module) {
 	var def_from_loc = loc_none();
 	var def_contracts: [Contract] = [];
 	var def_caps: [CapUse] = [];
+	var def_changes: [str] = [];
+	var def_changes_loc = loc_none();
 	var def_has_caps = false;
 	var item_loc = loc_copy(t.loc);
 	match p.sigs[fname] {
@@ -2757,6 +2765,10 @@ fn parse_definition(p: Parser, m: Module) {
 				def_caps.push(cap_use_copy(cu));
 			}
 			def_has_caps = sig.has_caps;
+			for ch in sig.changes {
+				def_changes.push(ch.dup());
+			}
+			def_changes_loc = loc_copy(sig.changes_loc);
 			/* the item starts at its signature (explain shows both lines) */
 			item_loc = loc_copy(sig.loc);
 		}
@@ -2799,6 +2811,10 @@ fn parse_definition(p: Parser, m: Module) {
 	def.ret_from_loc = def_from_loc;
 	def.caps = def_caps;
 	def.has_caps = def_has_caps;
+	if def_changes.len() > 0 {
+		def.changes = def_changes;
+		def.changes_loc = def_changes_loc;
+	}
 	m.items.push(def);
 }
 
