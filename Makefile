@@ -58,7 +58,8 @@ WATCH       := $(OUTDIR)/tallow-watch
 SUET_TLW      := $(sort $(wildcard src/compiler/suet/*.tlw))
 SUET_DISPATCH := $(OUTDIR)/suet/suet-dispatch.c
 SUET_GEN_C    := $(OUTDIR)/suet/tallow-suet.c
-SUET_OBJS     := $(OBJDIR)/suet/tallow-suet.o $(OBJDIR)/src/suet/suet-rt.o $(OBJDIR)/suet/suet-dispatch.o
+SUET_OBJS     := $(OBJDIR)/suet/tallow-suet.o $(OBJDIR)/src/suet/suet-rt.o $(OBJDIR)/src/suet/suet-host.o \
+                 $(OBJDIR)/suet/suet-dispatch.o
 SUET          := $(OUTDIR)/tallow-suet
 SUETLIB_NAME  := tallow-suet-$(API_VERSION)
 SUETLIB_GEN_C := $(OUTDIR)/libtallow-suet/tlwsuet.c
@@ -66,7 +67,7 @@ SUETLIB_GEN_H := $(OUTDIR)/libtallow-suet/tlwsuet.h
 SUETLIB_SRCS  := $(sort $(wildcard src/libtallow-suet/*.c))
 SUETLIB_HDRS  := src/libtallow-suet/tallow-suet.h
 SUETLIB_OBJS  := $(patsubst %.c,$(OBJDIR)/%.o,$(SUETLIB_SRCS)) $(OBJDIR)/libtallow-suet/tlwsuet.o \
-                 $(OBJDIR)/src/suet/suet-rt.o $(OBJDIR)/suet/suet-dispatch.o
+                 $(OBJDIR)/src/suet/suet-rt.o $(OBJDIR)/src/suet/suet-host.o $(OBJDIR)/suet/suet-dispatch.o
 SUETLIB_SHARED := $(OUTDIR)/lib$(SUETLIB_NAME).so
 SUETLIB_PC    := $(OUTDIR)/$(SUETLIB_NAME).pc
 ifeq ($(HAVE_FFI),1)

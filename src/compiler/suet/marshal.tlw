@@ -1,0 +1,684 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * suet.marshal - VM values to and from the host's GValues and GVariants.
+ *
+ * TALLOW: Tallow Ain't Like Lame Obsolete Wrappers.
+ *
+ * libtallow-suet's host bindings (docs/reference/libtallow-suet.org)
+ * pass values both ways: the arguments of a host function and of a call
+ * into the program, and their results. Every value is converted by its
+ * Tallow type, described at compile time as a TyDesc (suet.bc,
+ * suet.compile's tydesc). Scalars, strings and [str] become plain GValues;
+ * other types become a GVariant (the mapping is in the reference), or stay
+ * in the VM as a root the host holds through a boxed TallowSuetValue.
+ *
+ * The values cross through SuetHost (src/suet/suet-host.c): a staging area
+ * of GValues, a GVariantBuilder stack and GVariant readers. Making a VM
+ * value only allocates on the heap (pure); reading and writing the host's
+ * side are effects, which is why these functions are not `pure`. A value
+ * made from the host is pushed on the VM's stack, where the collector sees
+ * it, and no collection runs while marshalling (collections run in
+ * `step`).
+ */
+module suet.marshal prefix "suet_msh";
+
+import suet.bc;
+import suet.vm;
+
+extern include "suet-rt.h";
+
+/* why a conversion failed; empty while it has not */
+struct Problem {
+	msg: own str,
+}
+
+pure fn problem_new() -> own Problem {
+	return Problem { msg = "" };
+}
+
+/* ---- type descriptions ---- */
+
+/* the GVariant type of the non-optional part of `d` */
+pure fn base_gv(d: TyDesc) -> own str {
+	if d.nullable && d.gv.starts_with("m") {
+		return d.gv[1..];
+	}
+	return d.gv.dup();
+}
+
+/* do two type indices describe the same Tallow type */
+pure fn same_type(p: Program, a: i64, b: i64) -> bool {
+	if a == b {
+		return true;
+	}
+	if a < 0 || b < 0 || a >= p.tys.len() || b >= p.tys.len() {
+		return false;
+	}
+	let x = p.tys[a];
+	let y = p.tys[b];
+	return x.k == y.k && x.name == y.name && x.item == y.item && x.gv == y.gv;
+}
+
+/* is `d` passed as a plain GValue (not a GVariant or a boxed value) */
+pure fn is_natural(p: Program, d: TyDesc) -> bool {
+	if d.k == "unit" || d.k == "bool" || d.k == "int" || d.k == "f64" || d.k == "str" || d.k == "enum" || d.k == "cenum" {
+		return true;
+	}
+	if d.k == "arr" && !d.nullable {
+		let e = p.tys[d.sub[0]];
+		return e.k == "str" && !e.nullable;
+	}
+	return false;
+}
+
+/* ---- the error record of a `! GError` result ---- */
+
+pure fn err_field(vm: Vm, r: i64, i: i64) -> i64 {
+	if r < 0 || r >= vm.heap.len() {
+		return 0;
+	}
+	match vm.heap[r] {
+		ORec { v = vs, .. } => {
+			if i < vs.len() {
+				return vs[i];
+			}
+		}
+		_ => {}
+	}
+	return 0;
+}
+
+/* ---- VM value -> GVariant ---- */
+
+/*
+ * build_gv :: SuetHost -> Vm -> Program -> i64 -> i64 -> i64 -> own str
+ * Adds the GVariant of value (t, v), of type `ty`, to the host's builder;
+ * returns why it cannot ("" when it could).
+ */
+fn build_gv(h: SuetHost, vm: Vm, p: Program, ty: i64, t: i64, v: i64) -> own str {
+	let d = p.tys[ty];
+	if d.gv.len() == 0 {
+		return "a value of type ${d.name} has no GVariant form";
+	}
+	if !d.nullable {
+		return build_base(h, vm, p, ty, t, v);
+	}
+	suet_gvb_open(h, d.gv);
+	if t != T_NONE {
+		let why = build_base(h, vm, p, ty, t, v);
+		if why.len() > 0 {
+			return why;
+		}
+	}
+	suet_gvb_close(h);
+	return "".dup();
+}
+
+/* the fields of a record as an "a{sv}" dictionary */
+fn build_fields(h: SuetHost, vm: Vm, p: Program, d: TyDesc, r: i64) -> own str {
+	suet_gvb_open(h, "a{sv}");
+	match vm.heap[r] {
+		ORec { t = ts, v = vs, .. } => {
+			for i, name in d.names {
+				if i < ts.len() {
+					suet_gvb_open(h, "{sv}");
+					suet_gvb_str(h, name);
+					suet_gvb_open(h, "v");
+					let why = build_gv(h, vm, p, d.sub[i], ts[i], vs[i]);
+					if why.len() > 0 {
+						return "field ${name}: ${why}";
+					}
+					suet_gvb_close(h);
+					suet_gvb_close(h);
+				}
+			}
+		}
+		_ => return "a record was expected".dup(),
+	}
+	suet_gvb_close(h);
+	return "".dup();
+}
+
+fn build_base(h: SuetHost, vm: Vm, p: Program, ty: i64, t: i64, v: i64) -> own str {
+	let d = p.tys[ty];
+	let k = d.k;
+	let g = base_gv(d);
+	if k == "unit" {
+		suet_gvb_open(h, "()");
+		suet_gvb_close(h);
+	} else if k == "bool" {
+		suet_gvb_bool(h, v != 0);
+	} else if k == "int" || k == "cenum" {
+		suet_gvb_int(h, g, v);
+	} else if k == "f64" {
+		suet_gvb_f64(h, suet_bits_f64(v));
+	} else if k == "str" {
+		suet_gvb_str(h, hs(vm, v));
+	} else if k == "enum" {
+		if v < 0 || v >= d.names.len() {
+			return "enum ${d.name} has no variant ${v}";
+		}
+		suet_gvb_str(h, d.names[v]);
+	} else if k == "arr" || k == "tuple" {
+		if t != T_REF {
+			return "a ${d.name} was expected".dup();
+		}
+		suet_gvb_open(h, g);
+		var et: [i64] = [];
+		var ev: [i64] = [];
+		match vm.heap[v] {
+			OArr { t = ts, v = vs } => {
+				for i, x in ts {
+					et.push(x);
+					ev.push(vs[i]);
+				}
+			}
+			ORec { t = ts, v = vs, .. } => {
+				for i, x in ts {
+					et.push(x);
+					ev.push(vs[i]);
+				}
+			}
+			_ => {}
+		}
+		for i, x in et {
+			var sub = d.sub[0];
+			if k == "tuple" {
+				sub = d.sub[i];
+			}
+			let why = build_gv(h, vm, p, sub, x, ev[i]);
+			if why.len() > 0 {
+				return why;
+			}
+		}
+		suet_gvb_close(h);
+	} else if k == "smap" || k == "imap" {
+		if t != T_REF {
+			return "a ${d.name} was expected".dup();
+		}
+		suet_gvb_open(h, g);
+		let entry = g[1..];
+		match vm.heap[v] {
+			OMapS { t = ts, v = vs } => {
+				for key in ts.keys() {
+					suet_gvb_open(h, entry);
+					suet_gvb_str(h, key);
+					let why = build_gv(h, vm, p, d.sub[0], ts[key] ?? T_UNIT, vs[key] ?? 0);
+					if why.len() > 0 {
+						return why;
+					}
+					suet_gvb_close(h);
+				}
+			}
+			OMapI { t = ts, v = vs } => {
+				for key in ts.keys() {
+					suet_gvb_open(h, entry);
+					suet_gvb_int(h, "x", key);
+					let why = build_gv(h, vm, p, d.sub[0], ts[key] ?? T_UNIT, vs[key] ?? 0);
+					if why.len() > 0 {
+						return why;
+					}
+					suet_gvb_close(h);
+				}
+			}
+			_ => {}
+		}
+		suet_gvb_close(h);
+	} else if k == "struct" {
+		if t != T_REF {
+			return "a ${d.name} was expected".dup();
+		}
+		return build_fields(h, vm, p, d, v);
+	} else if k == "sum" {
+		if t != T_REF {
+			return "a ${d.name} was expected".dup();
+		}
+		var vi = -1;
+		match vm.heap[v] {
+			ORec { variant, .. } => {
+				vi = variant;
+			}
+			_ => {}
+		}
+		if vi < 0 || vi >= d.sub.len() {
+			return "a ${d.name} was expected".dup();
+		}
+		suet_gvb_open(h, "(sv)");
+		suet_gvb_str(h, d.names[vi]);
+		suet_gvb_open(h, "v");
+		let why = build_fields(h, vm, p, p.tys[d.sub[vi]], v);
+		if why.len() > 0 {
+			return "${d.names[vi]}: ${why}";
+		}
+		suet_gvb_close(h);
+		suet_gvb_close(h);
+	} else {
+		return "a value of type ${d.name} has no GVariant form";
+	}
+	return "".dup();
+}
+
+/* ---- GVariant -> VM value (pushed on the stack) ---- */
+
+/* the top `n` values popped into a record (or, kind -4, an array) */
+pure fn pack(vm_in: own Vm, n: i64, kind: i64, variant: i64) -> own Vm {
+	var vm = vm_in;
+	var t: [i64] = [];
+	var v: [i64] = [];
+	for k in 0..n {
+		t.push(arg_t(vm, n - 1 - k));
+		v.push(arg_v(vm, n - 1 - k));
+	}
+	vm = drop_n(vm, n);
+	if kind == -4 {
+		vm = alloc(vm, OArr { t = t, v = v }, 48 + 16 * n);
+	} else {
+		vm = alloc(vm, ORec { kind = kind, variant = variant, t = t, v = v }, 64 + 16 * n);
+	}
+	let r = vm.r;
+	return push(vm, T_REF, r);
+}
+
+/* an integer of type `d`, wrapped to its width like `as` */
+pure fn int_of(d: TyDesc, v: i64) -> i64 {
+	if d.bits == 0 || d.bits >= 64 {
+		return v;
+	}
+	return suet_trunc(v, d.bits, b2i(d.signed));
+}
+
+/* the index of `name` among `names`, or -1 */
+pure fn name_index(names: [str], name: str) -> i64 {
+	for i, n in names {
+		if n == name {
+			return i;
+		}
+	}
+	return -1;
+}
+
+/*
+ * import_gv :: own Vm -> Program -> i64 -> SuetGv -> Problem -> own Vm
+ * Pushes the VM value of GVariant `g`, of type `ty` (its type string was
+ * checked by the caller; the "v" inside a struct is checked here). On
+ * failure pr.msg says why and the stack is left as it is.
+ */
+fn import_gv(vm_in: own Vm, p: Program, ty: i64, g: SuetGv, pr: Problem) -> own Vm {
+	var vm = vm_in;
+	let d = p.tys[ty];
+	if d.nullable && suet_gv_is(g, d.gv) {
+		match suet_gv_maybe(g) {
+			some inner => return import_base(vm, p, ty, inner, pr),
+			none => return push(vm, T_NONE, 0),
+		}
+	}
+	return import_base(vm, p, ty, g, pr);
+}
+
+/* the fields of a record from an "a{sv}" dictionary, pushed in order */
+fn import_fields(vm_in: own Vm, p: Program, d: TyDesc, g: SuetGv, pr: Problem) -> own Vm {
+	var vm = vm_in;
+	if !suet_gv_is(g, "a{sv}") {
+		pr.msg = "${d.name}: expected an a{sv} dictionary, got ${suet_gv_type(g)}";
+		return vm;
+	}
+	for i, name in d.names {
+		let fd = p.tys[d.sub[i]];
+		match suet_gv_lookup(g, name) {
+			some fg => {
+				if !suet_gv_is(fg, fd.gv) && !(fd.nullable && suet_gv_is(fg, base_gv(fd))) {
+					pr.msg = "${d.name}: field ${name}: expected ${fd.gv} (${fd.name}), got ${suet_gv_type(fg)}";
+					return vm;
+				}
+				vm = import_gv(vm, p, d.sub[i], fg, pr);
+				if pr.msg.len() > 0 {
+					return vm;
+				}
+			}
+			none => {
+				if !fd.nullable {
+					pr.msg = "${d.name}: field ${name} is missing";
+					return vm;
+				}
+				vm = push(vm, T_NONE, 0);
+			}
+		}
+	}
+	return vm;
+}
+
+fn import_base(vm_in: own Vm, p: Program, ty: i64, g: SuetGv, pr: Problem) -> own Vm {
+	var vm = vm_in;
+	let d = p.tys[ty];
+	let k = d.k;
+	if k == "unit" {
+		return push(vm, T_UNIT, 0);
+	}
+	if k == "bool" {
+		return push(vm, T_BOOL, b2i(suet_gv_bool(g)));
+	}
+	if k == "int" || k == "cenum" {
+		return push(vm, T_INT, int_of(d, suet_gv_int(g)));
+	}
+	if k == "f64" {
+		return push(vm, T_FLOAT, suet_f64_bits(suet_gv_f64(g)));
+	}
+	if k == "str" {
+		vm = new_str(vm, suet_gv_str(g));
+		let r = vm.r;
+		return push(vm, T_REF, r);
+	}
+	if k == "enum" {
+		let name = suet_gv_str(g);
+		let i = name_index(d.names, name);
+		if i < 0 {
+			pr.msg = "${d.name} has no variant ${name}";
+			return vm;
+		}
+		return push(vm, T_INT, i);
+	}
+	if k == "arr" || k == "tuple" {
+		let n = suet_gv_n(g);
+		for i in 0..n {
+			var sub = d.sub[0];
+			if k == "tuple" {
+				sub = d.sub[i];
+			}
+			vm = import_gv(vm, p, sub, suet_gv_child(g, i), pr);
+			if pr.msg.len() > 0 {
+				return vm;
+			}
+		}
+		if k == "tuple" {
+			return pack(vm, n, K_TUPLE, 0);
+		}
+		return pack(vm, n, -4, 0);
+	}
+	if k == "smap" || k == "imap" {
+		var st: {str: i64} = {};
+		var sv: {str: i64} = {};
+		var it: {i64: i64} = {};
+		var iv: {i64: i64} = {};
+		let n = suet_gv_n(g);
+		for i in 0..n {
+			let e = suet_gv_child(g, i);
+			vm = import_gv(vm, p, d.sub[0], suet_gv_child(e, 1), pr);
+			if pr.msg.len() > 0 {
+				return vm;
+			}
+			let vt = vm.tg.pop();
+			let vv = vm.st.pop();
+			let key = suet_gv_child(e, 0);
+			if k == "smap" {
+				let ks = suet_gv_str(key);
+				st[ks] = vt;
+				sv[ks] = vv;
+			} else {
+				let ki = suet_gv_int(key);
+				it[ki] = vt;
+				iv[ki] = vv;
+			}
+		}
+		if k == "smap" {
+			vm = alloc(vm, OMapS { t = st, v = sv }, 64 + 48 * n);
+		} else {
+			vm = alloc(vm, OMapI { t = it, v = iv }, 64 + 40 * n);
+		}
+		let r = vm.r;
+		return push(vm, T_REF, r);
+	}
+	if k == "struct" {
+		vm = import_fields(vm, p, d, g, pr);
+		if pr.msg.len() > 0 {
+			return vm;
+		}
+		return pack(vm, d.names.len(), d.item, 0);
+	}
+	if k == "sum" {
+		let name = suet_gv_str(suet_gv_child(g, 0));
+		let vi = name_index(d.names, name);
+		if vi < 0 {
+			pr.msg = "${d.name} has no variant ${name}";
+			return vm;
+		}
+		let vd = p.tys[d.sub[vi]];
+		vm = import_fields(vm, p, vd, suet_gv_child(g, 1), pr);
+		if pr.msg.len() > 0 {
+			return vm;
+		}
+		return pack(vm, vd.names.len(), d.item, vi);
+	}
+	pr.msg = "a value of type ${d.name} cannot come from a GVariant";
+	return vm;
+}
+
+/* ---- staged GValue -> VM value ---- */
+
+/*
+ * unstage :: own Vm -> Program -> SuetHost -> i64 -> i64 -> Problem -> own Vm
+ * Pushes the VM value of staged GValue `i`, of type `ty`: a plain value
+ * by the table, a GVariant of the type's GVariant form, or a boxed value
+ * of the same type. On failure pr.msg says why.
+ */
+fn unstage(vm_in: own Vm, p: Program, h: SuetHost, i: i64, ty: i64, pr: Problem) -> own Vm {
+	var vm = vm_in;
+	let d = p.tys[ty];
+	let kind = suet_host_kind(h, i).dup();
+	if kind == "value" {
+		let root = suet_host_get_root(h, i);
+		if root < 0 {
+			pr.msg = suet_host_problem(h).dup();
+			return vm;
+		}
+		let rt = suet_host_root_type(h);
+		if !same_type(p, rt, ty) {
+			var got = "?".dup();
+			if rt >= 0 && rt < p.tys.len() {
+				got = p.tys[rt].name.dup();
+			}
+			pr.msg = "expected ${d.name}, got a TallowSuetValue of type ${got}";
+			return vm;
+		}
+		match vm.roots_t[root] {
+			some t => {
+				let v = vm.roots_v[root] ?? 0;
+				return push(vm, t, v);
+			}
+			none => {
+				pr.msg = "the TallowSuetValue was released".dup();
+				return vm;
+			}
+		}
+	}
+	if kind == "variant" {
+		match suet_host_get_variant(h, i) {
+			some g => {
+				if d.gv.len() == 0 {
+					pr.msg = "a value of type ${d.name} cannot come from a GVariant";
+					return vm;
+				}
+				if !suet_gv_is(g, d.gv) && !(d.nullable && suet_gv_is(g, base_gv(d))) {
+					pr.msg = "expected a GVariant of type ${d.gv} (${d.name}), got ${suet_gv_type(g)}";
+					return vm;
+				}
+				return import_gv(vm, p, ty, g, pr);
+			}
+			none => {}
+		}
+	}
+	if kind == "unset" {
+		if d.nullable {
+			return push(vm, T_NONE, 0);
+		}
+		if d.k == "unit" {
+			return push(vm, T_UNIT, 0);
+		}
+		pr.msg = "expected ${d.name}, got no value";
+		return vm;
+	}
+	let k = d.k;
+	if k == "unit" {
+		return push(vm, T_UNIT, 0);
+	}
+	if (k == "int" || k == "cenum") && (kind == "int" || kind == "u64") {
+		return push(vm, T_INT, int_of(d, suet_host_get_int(h, i)));
+	}
+	if k == "f64" && (kind == "f64" || kind == "int") {
+		return push(vm, T_FLOAT, suet_f64_bits(suet_host_get_f64(h, i)));
+	}
+	if k == "bool" && kind == "bool" {
+		return push(vm, T_BOOL, b2i(suet_host_get_bool(h, i)));
+	}
+	if k == "str" && kind == "str" {
+		vm = new_str(vm, suet_host_get_str(h, i) ?? "".dup());
+		let r = vm.r;
+		return push(vm, T_REF, r);
+	}
+	if k == "enum" && kind == "str" {
+		let name = suet_host_get_str(h, i) ?? "".dup();
+		let x = name_index(d.names, name);
+		if x < 0 {
+			pr.msg = "${d.name} has no variant ${name}";
+			return vm;
+		}
+		return push(vm, T_INT, x);
+	}
+	if k == "arr" && kind == "strv" && is_natural(p, d) {
+		let xs = suet_host_get_strv(h, i);
+		for x in xs {
+			vm = new_str(vm, x.dup());
+			let r = vm.r;
+			vm = push(vm, T_REF, r);
+		}
+		return pack(vm, xs.len(), -4, 0);
+	}
+	var form = "a GVariant of type ${d.gv} or a TallowSuetValue";
+	if is_natural(p, d) {
+		form = "the plain GValue of the marshalling table, a GVariant of type ${d.gv} or a TallowSuetValue";
+	} else if d.gv.len() == 0 {
+		form = "a TallowSuetValue".dup();
+	}
+	pr.msg = "expected ${d.name} (${form}), got ${suet_host_type_name(h, i)}";
+	return vm;
+}
+
+/* ---- VM value -> staged GValue ---- */
+
+/*
+ * stage :: own Vm -> Program -> SuetHost -> i64 -> i64 -> i64 -> str -> Problem -> own Vm
+ * Stages value (t, v), of type `ty`, as one GValue. `want` is "natural"
+ * (the table; other types as `complex`), "variant" or "value" (a boxed
+ * value the host keeps: the value becomes a root). On failure pr.msg says
+ * why.
+ */
+fn stage(vm_in: own Vm, p: Program, h: SuetHost, ty: i64, t: i64, v: i64, want: str, complex: str, pr: Problem) -> own Vm {
+	var vm = vm_in;
+	let d = p.tys[ty];
+	var how = want.dup();
+	if how == "natural" && !is_natural(p, d) {
+		how = complex.dup();
+	}
+	if how == "value" {
+		vm = root_add(vm, t, v);
+		let r = vm.r;
+		suet_host_put_root(h, r, ty, d.name);
+		return vm;
+	}
+	if how == "variant" {
+		suet_gvb_begin(h);
+		let why = build_gv(h, vm, p, ty, t, v);
+		if why.len() > 0 {
+			pr.msg = why;
+			return vm;
+		}
+		suet_host_put_built(h);
+		return vm;
+	}
+	if t == T_NONE || d.k == "unit" {
+		suet_host_put_null(h);
+		return vm;
+	}
+	let k = d.k;
+	if k == "bool" {
+		suet_host_put_bool(h, v != 0);
+	} else if k == "int" || k == "cenum" {
+		suet_host_put_int(h, v, !d.signed && d.bits == 64);
+	} else if k == "f64" {
+		suet_host_put_f64(h, suet_bits_f64(v));
+	} else if k == "str" {
+		suet_host_put_str(h, hs(vm, v));
+	} else if k == "enum" {
+		if v >= 0 && v < d.names.len() {
+			suet_host_put_str(h, d.names[v]);
+		} else {
+			suet_host_put_null(h);
+		}
+	} else {
+		var xs: [str] = [];
+		match vm.heap[v] {
+			OArr { v = vs, .. } => {
+				for x in vs {
+					xs.push(hs(vm, x).dup());
+				}
+			}
+			_ => {}
+		}
+		suet_host_put_strv(h, xs);
+	}
+	return vm;
+}
+
+/* ---- the C side (src/suet/suet-host.c) ---- */
+
+extern type SuetHost = "SuetHost" free "suet_host_unref";
+extern type SuetGv = "GVariant" free "g_variant_unref";
+
+extern fn suet_host_new() -> own SuetHost = "suet_host_new";
+extern fn suet_host_ref(h: SuetHost) -> own SuetHost = "suet_host_ref";
+extern fn suet_host_bound(h: SuetHost, symbol: str) -> bool = "suet_host_bound";
+extern fn suet_host_symbols(h: SuetHost) -> own [str] = "suet_host_symbols";
+extern fn suet_host_wants_output(h: SuetHost) -> bool = "suet_host_wants_output";
+extern fn suet_host_output(h: SuetHost, text: str, is_error: bool) = "suet_host_output";
+extern fn suet_host_clear(h: SuetHost) = "suet_host_clear";
+extern fn suet_host_count(h: SuetHost) -> i64 = "suet_host_count";
+extern fn suet_host_want(h: SuetHost) -> str = "suet_host_want";
+extern fn suet_host_problem(h: SuetHost) -> str = "suet_host_problem";
+extern fn suet_host_put_int(h: SuetHost, v: i64, is_u64: bool) = "suet_host_put_int";
+extern fn suet_host_put_f64(h: SuetHost, v: f64) = "suet_host_put_f64";
+extern fn suet_host_put_bool(h: SuetHost, v: bool) = "suet_host_put_bool";
+extern fn suet_host_put_str(h: SuetHost, s: str) = "suet_host_put_str";
+extern fn suet_host_put_strv(h: SuetHost, xs: [str]) = "suet_host_put_strv";
+extern fn suet_host_put_null(h: SuetHost) = "suet_host_put_null";
+extern fn suet_host_put_built(h: SuetHost) = "suet_host_put_built";
+extern fn suet_host_put_root(h: SuetHost, root: i64, type_index: i64, type_name: str) = "suet_host_put_root";
+extern fn suet_host_kind(h: SuetHost, i: i64) -> str = "suet_host_kind";
+extern fn suet_host_type_name(h: SuetHost, i: i64) -> str = "suet_host_type_name";
+extern fn suet_host_get_int(h: SuetHost, i: i64) -> i64 = "suet_host_get_int";
+extern fn suet_host_get_f64(h: SuetHost, i: i64) -> f64 = "suet_host_get_f64";
+extern fn suet_host_get_bool(h: SuetHost, i: i64) -> bool = "suet_host_get_bool";
+extern fn suet_host_get_str(h: SuetHost, i: i64) -> own ?str = "suet_host_get_str";
+extern fn suet_host_get_strv(h: SuetHost, i: i64) -> own [str] = "suet_host_get_strv";
+extern fn suet_host_get_variant(h: SuetHost, i: i64) -> own ?SuetGv = "suet_host_get_variant";
+extern fn suet_host_get_root(h: SuetHost, i: i64) -> i64 = "suet_host_get_root";
+extern fn suet_host_root_type(h: SuetHost) -> i64 = "suet_host_root_type";
+extern fn suet_host_invoke(h: SuetHost, symbol: str) -> bool = "suet_host_invoke";
+extern fn suet_host_err_message(h: SuetHost) -> str = "suet_host_err_message";
+extern fn suet_host_err_code(h: SuetHost) -> i64 = "suet_host_err_code";
+extern fn suet_host_err_domain(h: SuetHost) -> i64 = "suet_host_err_domain";
+extern fn suet_gvb_begin(h: SuetHost) = "suet_gvb_begin";
+extern fn suet_gvb_open(h: SuetHost, type_: str) = "suet_gvb_open";
+extern fn suet_gvb_close(h: SuetHost) = "suet_gvb_close";
+extern fn suet_gvb_int(h: SuetHost, gv: str, v: i64) = "suet_gvb_int";
+extern fn suet_gvb_f64(h: SuetHost, v: f64) = "suet_gvb_f64";
+extern fn suet_gvb_bool(h: SuetHost, v: bool) = "suet_gvb_bool";
+extern fn suet_gvb_str(h: SuetHost, s: str) = "suet_gvb_str";
+extern fn suet_gv_is(g: SuetGv, type_: str) -> bool = "suet_gv_is";
+extern fn suet_gv_type(g: SuetGv) -> own str = "suet_gv_type";
+extern fn suet_gv_n(g: SuetGv) -> i64 = "suet_gv_n";
+extern fn suet_gv_child(g: SuetGv, i: i64) -> own SuetGv = "suet_gv_child";
+extern fn suet_gv_maybe(g: SuetGv) -> own ?SuetGv = "suet_gv_maybe";
+extern fn suet_gv_lookup(g: SuetGv, key: str) -> own ?SuetGv = "suet_gv_lookup";
+extern fn suet_gv_int(g: SuetGv) -> i64 = "suet_gv_int";
+extern fn suet_gv_f64(g: SuetGv) -> f64 = "suet_gv_f64";
+extern fn suet_gv_bool(g: SuetGv) -> bool = "suet_gv_bool";
+extern fn suet_gv_str(g: SuetGv) -> own str = "suet_gv_str";

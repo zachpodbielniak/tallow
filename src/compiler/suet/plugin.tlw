@@ -1,0 +1,222 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * suet.plugin - a program loaded for a host: compiled once, its
+ * functions called by name with marshalled arguments, its heap kept
+ * between calls (libtallow-suet's load_file / call, the plugin API).
+ *
+ * TALLOW: Tallow Ain't Like Lame Obsolete Wrappers.
+ *
+ * A Plugin holds the compiled Program and its Driver (the policy, the
+ * foreign-call engine and the host's bindings); the caller holds the
+ * machine and threads it through every call (`own Vm` in, `own Vm` out),
+ * as the REPL session does. Loading runs nothing: a Tallow module has no
+ * initialisation code (a module-level `let` is a constant, evaluated
+ * where it is used), so there is nothing to run before the first call.
+ *
+ * A call stages its arguments in the SuetHost (the C side puts them
+ * there), converts them to VM values by the function's parameter types
+ * (suet.marshal), runs the function under the policy of the moment (the
+ * step limit counts from zero for each call) and stages the result as the
+ * caller wants it. A failed call (a panic, a limit, a denial) leaves the
+ * heap and the values the host holds as they were.
+ */
+module suet.plugin prefix "suet_plg";
+
+import tallowc.util;
+import tallowc.diag;
+import tallowc.types;
+import tallowc.check;
+import suet.bc;
+import suet.compile;
+import suet.vm;
+import suet.driver;
+import suet.marshal;
+
+struct Plugin {
+	p: own Program,
+	d: own Driver,
+	/* how the last call went: "ok", "notfound", "args", "panic", "limit",
+	 * "denied", "error", "host" (a host function failed: the host's own
+	 * error), "failed" (the function returned an error value: msg, code,
+	 * domain) or "exit" (it called exit()) */
+	how: own str,
+	msg: own str,
+	code: i64,
+	domain: i64,
+}
+
+/* how a load went: "ok" with the plugin, else "compile" or "unsupported"
+ * with the report */
+struct Loaded {
+	how: own str,
+	msg: own str,
+	report: own str,
+	plugin: own ?Plugin,
+}
+
+/*
+ * load the program at `path` (or `source` standing in for it) for the
+ * host `host`: checked and compiled with every non-generic function of
+ * its root module as an entry; `main` need not exist and is not run
+ */
+fn plugin_load(path: str, source: str, use_source: bool, std: str, includes: [str], mod_names: [str],
+		mod_sources: [str], host: SuetHost) -> own Loaded {
+	var c = compiler_new();
+	for dir in includes {
+		c.search.push(dir.dup());
+	}
+	c.search.push(std.dup());
+	add_host_modules(c, mod_names, mod_sources);
+	if use_source {
+		c.overrides[path] = source.dup();
+	}
+	if !compiler_load(c, path, true) || !compiler_check(c) {
+		return Loaded { how = "compile", msg = "the program has errors", report = c.d.out.str().dup(), plugin = none };
+	}
+	let syms = suet_host_symbols(host);
+	let p = compile_program_host(c, false, syms, true);
+	if p.unsupported.len() > 0 {
+		return Loaded { how = "unsupported", msg = "suet cannot run this program yet",
+			report = "${p.unsupported.join("\n")}\n", plugin = none };
+	}
+	var d = driver_new(policy_open(), false);
+	d.host = suet_host_ref(host);
+	return Loaded { how = "ok", msg = "", report = "", plugin = some Plugin { p = p, d = d, how = "ok", msg = "", code = 0,
+		domain = 0 } };
+}
+
+/* a fresh machine for the plugin's program (its GIR enums looked up) */
+fn plugin_machine(pl: Plugin) -> own Vm {
+	return machine(pl.d, pl.p);
+}
+
+/* can the host call `name` */
+pure fn plugin_has(pl: Plugin, name: str) -> bool {
+	return pl.p.entries.has(name);
+}
+
+/* the functions the host can call, sorted */
+pure fn plugin_names(pl: Plugin) -> own [str] {
+	var out: [str] = [];
+	for k in pl.p.entries.keys() {
+		out.push(k.dup());
+	}
+	return out;
+}
+
+/* a failed call: how and why, the machine idle again */
+fn call_failed(pl: Plugin, m: own Vm, how: str, msg: str) -> own Vm {
+	pl.how = how.dup();
+	pl.msg = msg.dup();
+	suet_host_clear(pl.d.host);
+	return vm_idle(m);
+}
+
+/*
+ * plugin_call :: Plugin -> own Vm -> str -> own Policy -> own Vm
+ * Calls entry `name` with the staged arguments under `pol` (the host's
+ * limits and capabilities now, narrowed by the program's `uses`). On
+ * success pl.how is "ok" and the result is staged as suet_host_want()
+ * says; otherwise pl.how and pl.msg say what went wrong.
+ */
+fn plugin_call(pl: Plugin, vm: own Vm, name: str, pol: own Policy) -> own Vm {
+	var m = vm_idle(vm);
+	pl.how = "ok".dup();
+	pl.msg = "".dup();
+	pl.code = 0;
+	pl.domain = 0;
+	let f = pl.p.entries[name] ?? -1;
+	if f < 0 {
+		return call_failed(pl, m, "notfound", "the program has no function `${name}`");
+	}
+	let ptys = ints_copy(pl.p.fns[f].ptys);
+	let rty = pl.p.fns[f].rty;
+	let n = ptys.len();
+	let given = suet_host_count(pl.d.host);
+	if given != n {
+		var pl_ = "s";
+		if n == 1 {
+			pl_ = "";
+		}
+		return call_failed(pl, m, "args", "`${name}` takes ${n} argument${pl_}, ${given} given");
+	}
+	var pr = problem_new();
+	for i, ty in ptys {
+		m = unstage(m, pl.p, pl.d.host, i, ty, pr);
+		if pr.msg.len() > 0 {
+			return call_failed(pl, m, "args", "argument ${i + 1} of `${name}`: ${pr.msg}");
+		}
+	}
+	let want = suet_host_want(pl.d.host).dup();
+	suet_host_clear(pl.d.host);
+	pl.d.pol = policy_for(pol, pl.p, false);
+	pl.d.stop = "".dup();
+	pl.d.stop_msg = "".dup();
+	m.max_steps = pl.d.pol.max_steps;
+	m.max_mem = pl.d.pol.max_mem;
+	m.max_depth = pl.d.pol.max_depth;
+	m = vm_call(m, f, n);
+	m = drive(pl.d, m, pl.p);
+	if pl.d.stop.len() > 0 {
+		let how = pl.d.stop.dup();
+		let msg = pl.d.stop_msg.dup();
+		return call_failed(pl, m, how, msg);
+	}
+	if m.eff is Halt {
+		let t = top_t(m);
+		let v = top_v(m);
+		if t == T_ERR {
+			pl.code = err_field(m, v, 1);
+			pl.domain = err_field(m, v, 2);
+			let msg = err_message(m, v).dup();
+			return call_failed(pl, m, "failed", msg);
+		}
+		m = stage(m, pl.p, pl.d.host, rty, t, v, want, "value", pr);
+		if pr.msg.len() > 0 {
+			return call_failed(pl, m, "error", "the result of `${name}`: ${pr.msg}");
+		}
+		return vm_idle(m);
+	}
+	let o = outcome(pl.d, m, pl.p);
+	if o.how == "exit" {
+		return call_failed(pl, m, "exit", "`${name}` called exit(${o.code})");
+	}
+	return call_failed(pl, m, o.how, o.msg);
+}
+
+/* the host let go of these roots */
+pure fn plugin_release(vm: own Vm, ids: [i64]) -> own Vm {
+	var m = vm;
+	for id in ids {
+		m = root_drop(m, id);
+	}
+	return m;
+}
+
+/* build the GVariant of root `root` (type `ty`) in the host's builder;
+ * "" or why it has none */
+fn plugin_variant(pl: Plugin, vm: Vm, root: i64, ty: i64) -> own str {
+	match vm.roots_t[root] {
+		some t => {
+			suet_gvb_begin(pl.d.host);
+			return build_gv(pl.d.host, vm, pl.p, ty, t, vm.roots_v[root] ?? 0);
+		}
+		none => return "the value was released".dup(),
+	}
+}
+
+/* r: how many heap objects are live (after a collection with `collect`) */
+pure fn heap_live(vm: own Vm, collect: bool) -> own Vm {
+	var m = vm;
+	if collect {
+		m = gc(m);
+	}
+	var n = 0;
+	for o in m.heap {
+		if !(o is OFree) {
+			n += 1;
+		}
+	}
+	m.r = n;
+	return m;
+}

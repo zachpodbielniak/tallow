@@ -45,5 +45,19 @@ From Tallow (GIR): `import Tallow from gir "Tallow-1.0";` with `TALLOW_GIR_PATH`
 | `eval(s, input, &err)` / `reset(s)` | REPL session (items + bindings kept); a failed input changes nothing |
 | `disassemble(s, path, source, &err)` | bytecode listing |
 
-Errors (`TALLOW_SUET_ERROR`): `COMPILE` (report), `UNSUPPORTED` (list), `PANIC` (incl. contracts), `LIMIT`, `DENIED`, `FAILED` (main's error; any failed `eval`), `CALL` (symbol/typelib missing). A denied *fallible* call is an error value the program handles, not a host error. Output goes to the process stdout.
+Errors (`TALLOW_SUET_ERROR`): `COMPILE` (report), `UNSUPPORTED` (list), `PANIC` (incl. contracts), `LIMIT`, `DENIED`, `FAILED` (main's error; any failed `eval`), `CALL` (symbol/typelib missing), and (0.23) `NOT_LOADED`, `NOT_FOUND`, `ARGS` (marshalling), `BUSY` (re-entry). A denied *fallible* call is an error value the program handles, not a host error. Output goes to the process stdout unless an `output` handler is connected.
+
+### Plugin host (0.23)
+
+| Call | Does |
+|------|------|
+| `add_module_source(s, "szzl", src)` | `import szzl;` works (override at `<host>/szzl.tlw`); its externs need no `ffi` |
+| `add_host_function(s, "szzl_now", func, data, destroy)` | `extern fn ... = "szzl_now"` calls `gboolean func(TallowSuet*, const GValue *args, guint n, GValue *result, gpointer data, GError **err)`; bound = granted (sandbox lets it through) |
+| `load_file(s, path, &err)` / `load_source(s, name, text, &err)` | check + compile, keep program + heap; runs nothing (no `main` needed; no module initialisers exist) |
+| `has_function` / `list_functions` / `is_loaded` / `unload` | root-module non-generic fns are callable |
+| `call(s, "on_event", args, n, &result, &err)` | per-call limits (steps restart), sandbox; failure leaves heap + values intact |
+| `TallowSuetValue` (boxed): `ref/unref`, `get_suet`, `get_type_name`, `to_variant` | a GC root while referenced; belongs to its `TallowSuet` and load generation |
+| signal `output(text, is_error)` | routes print/printerr/write/write_err while connected |
+
+Marshalling: i64/int/iN/u8..u32 -> `G_TYPE_INT64` (GVariant x/i/n/y/q/u), u64 -> `G_TYPE_UINT64` (t), f64/f32 -> `G_TYPE_DOUBLE` (d), bool (b), str (s), `[str]` -> `G_TYPE_STRV` (as), Tallow enum -> variant name string (s), GIR enum -> int64 (i), `()` and `none` -> unset GValue, `?T` -> T or unset (mT); everything else as `G_TYPE_VARIANT`: `[T]` aT, `{str: T}` a{sT}, `{i64: T}` a{xT}, tuples (..), structs a{sv} by field name, sums (sv) = (variant name, a{sv} fields). Handles, functions: only as `TallowSuetValue`. Call result: unset `result` -> plain or TallowSuetValue; pre-init `G_TYPE_VARIANT` / `TALLOW_TYPE_SUET_VALUE` / other GType (transformed) to choose. Args accept plain, GVariant of the form, or a TallowSuetValue of the same type. Host-function args: plain or GVariant. Host error: `! GError` extern -> error value (domain/code kept); otherwise the call returns the host's GError. A host function calling back into the same TallowSuet -> `BUSY`.
 

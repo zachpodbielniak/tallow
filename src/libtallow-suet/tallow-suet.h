@@ -32,6 +32,15 @@ G_BEGIN_DECLS
  * @TALLOW_SUET_ERROR_DENIED: the sandbox refused a request the program made
  * @TALLOW_SUET_ERROR_FAILED: a fallible `main` returned an error
  * @TALLOW_SUET_ERROR_CALL: an external (C or GIR) function could not be called
+ * @TALLOW_SUET_ERROR_NOT_LOADED: tallow_suet_call() or a #TallowSuetValue
+ *   needs a program loaded with tallow_suet_load_file() (or the value
+ *   belongs to a program loaded before the current one); since 0.23
+ * @TALLOW_SUET_ERROR_NOT_FOUND: the loaded program has no function of that
+ *   name; since 0.23
+ * @TALLOW_SUET_ERROR_ARGS: arguments or a result could not be marshalled
+ *   (wrong count, wrong type, a value of another #TallowSuet); since 0.23
+ * @TALLOW_SUET_ERROR_BUSY: the #TallowSuet is running (a host function
+ *   called back into the machine that called it); since 0.23
  *
  * Errors of #TallowSuet.
  */
@@ -43,12 +52,49 @@ typedef enum
 	TALLOW_SUET_ERROR_LIMIT,
 	TALLOW_SUET_ERROR_DENIED,
 	TALLOW_SUET_ERROR_FAILED,
-	TALLOW_SUET_ERROR_CALL
+	TALLOW_SUET_ERROR_CALL,
+	TALLOW_SUET_ERROR_NOT_LOADED,
+	TALLOW_SUET_ERROR_NOT_FOUND,
+	TALLOW_SUET_ERROR_ARGS,
+	TALLOW_SUET_ERROR_BUSY
 } TallowSuetError;
 
 #define TALLOW_TYPE_SUET (tallow_suet_get_type())
 
 G_DECLARE_FINAL_TYPE(TallowSuet, tallow_suet, TALLOW, SUET, GObject)
+
+/**
+ * TallowSuetValue:
+ *
+ * A value of the loaded program's machine that the host holds: a GC root
+ * while any reference is alive. It belongs to the #TallowSuet that made it
+ * (and keeps it alive) and to the program loaded then: after another
+ * tallow_suet_load_file() it can no longer be used. Since 0.23.
+ */
+typedef struct _TallowSuetValue TallowSuetValue;
+
+#define TALLOW_TYPE_SUET_VALUE (tallow_suet_value_get_type())
+
+/**
+ * TallowSuetHostFunc:
+ * @self: the #TallowSuet running the program
+ * @args: (array length=n_args): the arguments, marshalled by their Tallow types
+ * @n_args: how many
+ * @result: (out caller-allocates): an unset #GValue to set to the result
+ *   (left unset for `()` and `none`)
+ * @user_data: the data given to tallow_suet_add_host_function()
+ * @error: return location for the function's error
+ *
+ * A host function bound to an `extern fn` symbol. It runs on the thread
+ * that called into @self, which is busy meanwhile: calling back into @self
+ * fails with %TALLOW_SUET_ERROR_BUSY. Since 0.23.
+ *
+ * Returns: %FALSE (with @error set) when it failed: a `! GError` extern
+ *   returns @error to the program as an error value, any other ends the
+ *   run with @error
+ */
+typedef gboolean (*TallowSuetHostFunc)(TallowSuet *self, const GValue *args, guint n_args, GValue *result,
+                                       gpointer user_data, GError **error);
 
 GQuark       tallow_suet_error_quark(void);
 
@@ -78,6 +124,29 @@ gchar       *tallow_suet_disassemble(TallowSuet *self, const gchar *path, const 
 
 gboolean     tallow_suet_eval(TallowSuet *self, const gchar *input, GError **error);
 void         tallow_suet_reset(TallowSuet *self);
+
+/* host bindings (since 0.23) */
+void         tallow_suet_add_module_source(TallowSuet *self, const gchar *module_name, const gchar *source);
+void         tallow_suet_add_host_function(TallowSuet *self, const gchar *symbol, TallowSuetHostFunc func,
+                                           gpointer user_data, GDestroyNotify destroy);
+
+gboolean     tallow_suet_load_file(TallowSuet *self, const gchar *path, GError **error);
+gboolean     tallow_suet_load_source(TallowSuet *self, const gchar *name, const gchar *source, GError **error);
+gboolean     tallow_suet_is_loaded(TallowSuet *self);
+void         tallow_suet_unload(TallowSuet *self);
+gboolean     tallow_suet_has_function(TallowSuet *self, const gchar *name);
+gchar      **tallow_suet_list_functions(TallowSuet *self);
+gboolean     tallow_suet_call(TallowSuet *self, const gchar *name, const GValue *args, guint n_args, GValue *result,
+                              GError **error);
+
+GType            tallow_suet_value_get_type(void);
+TallowSuetValue *tallow_suet_value_ref(TallowSuetValue *value);
+void             tallow_suet_value_unref(TallowSuetValue *value);
+TallowSuet      *tallow_suet_value_get_suet(TallowSuetValue *value);
+const gchar     *tallow_suet_value_get_type_name(TallowSuetValue *value);
+GVariant        *tallow_suet_value_to_variant(TallowSuetValue *value, GError **error);
+
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(TallowSuetValue, tallow_suet_value_unref)
 
 G_END_DECLS
 

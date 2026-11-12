@@ -3,14 +3,16 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs reference embedding suet
 #+created: 2026-11-12T13:30:00-0500
-#+updated: 2026-11-12T13:30:00-0500
-#+version: 0.22.0
+#+updated: 2026-11-12T18:00:00-0500
+#+version: 0.23.0
 
 * Overview
 :PROPERTIES:
 :CUSTOM_ID: overview
 :END:
 =libtallow-suet-1.0= (pkg-config =tallow-suet-1.0=, header =tallow-suet.h=, GIR =TallowSuet-1.0=, since 0.22.0) runs Tallow on [[file:../compiler/suet.org][suet]], the bytecode VM, inside a host process. Where libtallow ([[file:libtallow.org][reference]]) renders a program to C and loads the compiled shared object, libtallow-suet needs no C compiler at all and confines the program: instruction, memory and call-depth limits, a GIR allowlist and a capability set (file paths, network, commands, environment). Nothing the program does aborts the host: a panic, a violated contract, a limit or a denied request comes back as a =GError=.
+
+Since 0.23 it is also a plugin host ([[#host-bindings][host bindings]]): the application registers Tallow modules the program can =import= and binds their =extern fn= symbols to its own C functions, loads a program once without running =main=, and calls its functions by name with marshalled arguments, keeping VM values (a plugin's state) in boxed =TallowSuetValue=s between calls.
 
 It is built by =make= when libffi is installed (=libffi-devel=; GIR calls also need =gobject-introspection-devel= for libgirepository), and =make GIR=1 gir= writes =TallowSuet-1.0.gir= and its typelib.
 
@@ -41,8 +43,17 @@ A final GObject. A new one has no limits and grants every capability, like the C
 | =tallow_suet_disassemble(self, path, source, &error)= | the bytecode listing (=source= may be =NULL=) |
 | =tallow_suet_eval(self, input, &error)= | the REPL: one input (statement, expression, items) in this host's session, which keeps the items and bindings of every earlier input that succeeded |
 | =tallow_suet_reset(self)= | forget the session; changing any setting does too |
+| =tallow_suet_add_module_source(self, module_name, source)= | (0.23) a host module the program can =import= ([[#host-modules][host modules]]) |
+| =tallow_suet_add_host_function(self, symbol, func, user_data, destroy)= | (0.23) bind an =extern fn= symbol to a host function ([[#host-functions][host functions]]) |
+| =tallow_suet_load_file(self, path, &error)= / =tallow_suet_load_source(self, name, source, &error)= | (0.23) check and compile a program and keep it, with its heap, for calls; runs nothing ([[#load-call][loading and calling]]) |
+| =tallow_suet_is_loaded(self)= / =tallow_suet_unload(self)= | (0.23) whether a program is loaded; forget it |
+| =tallow_suet_has_function(self, name)= / =tallow_suet_list_functions(self)= | (0.23) the functions a host can call |
+| =tallow_suet_call(self, name, args, n_args, &result, &error)= | (0.23) call one function with arguments |
 
-The program's output goes to the process's stdout and stderr (=print= is =tlw_print=).
+** Signals
+| Signal | Arguments | Emitted |
+|--------+-----------+---------|
+| =output= (0.23) | =const gchar *text=, =gboolean is_error= | for =print=, =printerr=, =write= and =write_err= of every program the host runs (=run_*=, =eval=, =call=) while a handler is connected; =print= / =printerr= text ends in its newline. With no handler the program's output goes to the process's stdout and stderr (=print= is =tlw_print=) |
 
 ** Errors
 =TALLOW_SUET_ERROR=, codes =TallowSuetError=:
@@ -55,7 +66,13 @@ The program's output goes to the process's stdout and stderr (=print= is =tlw_pr
 | =LIMIT= | a limit was reached | =limit reached: instructions (N steps)= |
 | =DENIED= | the sandbox refused a request the program could not handle | =sandbox: denied reading the environment variable HOME (capability env)= |
 | =FAILED= | a fallible =main= returned an error; for =eval=, any failed input | the error's message |
-| =CALL= | an external function could not be called (a missing symbol or typelib) | why |
+| =CALL= | an external function could not be called (a missing symbol or typelib); a host function's argument or result could not be marshalled | why |
+| =NOT_LOADED= (0.23) | =tallow_suet_call()= with no program loaded; a =TallowSuetValue= of a program loaded before the current one | why |
+| =NOT_FOUND= (0.23) | the loaded program has no callable function of that name | =the program has no function `f`= |
+| =ARGS= (0.23) | an argument or the result of =tallow_suet_call()= could not be marshalled: the wrong count, the wrong type, a value of another =TallowSuet= or an earlier program | which argument and why |
+| =BUSY= (0.23) | the =TallowSuet= is running a program: a host function called back into the machine that called it | why |
+
+A host function that fails in a call the program cannot handle (its extern is not =! GError=) ends the run with the host function's own =GError=, domain and code as it set them. A call whose function returns an error value fails with =FAILED=, or with the error's own domain and code when the program got it from a host function or a GIR call.
 
 A denied request to a fallible function (=read_file=, =write_file=, a throwing GIR function) is not an error of the host: the program gets an error value (=sandbox: denied ...=) it may handle.
 
@@ -103,11 +120,239 @@ if (!tallow_suet_eval(vm, "total", &error))     /* prints 42 */
 	g_printerr("%s\n", error->message);
 #+end_src
 
+* Host bindings
+:PROPERTIES:
+:CUSTOM_ID: host-bindings
+:END:
+An application that runs plugins written in Tallow does three things: it gives the plugins a module to =import= (the application's API as Tallow declarations), it implements the =extern fn=s of that module in C, and it loads each plugin once and calls its functions as events happen. A plugin is an ordinary Tallow program; it needs no =main=.
+
+** Host modules
+:PROPERTIES:
+:CUSTOM_ID: host-modules
+:END:
+=tallow_suet_add_module_source(self, "szzl", source)= registers =source= as module =szzl= (a dotted name =szzl.ui= is module =szzl.ui=). It is a module like any file, found before the search path, and diagnostics name it =<host>/szzl.tlw=. Typically it declares the host's functions as =extern fn=s and adds the types and helpers written in Tallow around them:
+
+#+begin_src tallow
+module szzl;
+
+struct Track {
+	title: own str,
+	artist: own str,
+	secs: i64,
+}
+
+extern fn now_playing() -> own ?Track = "szzl_now_playing";
+extern fn notify(title: str, body: str) = "szzl_notify";
+extern fn queue(paths: [str]) -> i64 ! GError = "szzl_queue";
+
+fn minutes(t: Track) -> own str {
+	return "${t.secs / 60}:${t.secs % 60:02}";
+}
+#+end_src
+
+The =extern fn=s of a host module need no =ffi= capability: a plugin that declares =uses fs("/tmp");= may call them. Registering a module or a host function takes effect for the next load, run or REPL session (it ends the current REPL session).
+
+** Host functions
+:PROPERTIES:
+:CUSTOM_ID: host-functions
+:END:
+=tallow_suet_add_host_function(self, "szzl_notify", func, user_data, destroy)= binds the symbol of an =extern fn= to =func=:
+
+#+begin_src c
+typedef gboolean (*TallowSuetHostFunc)(TallowSuet *self, const GValue *args, guint n_args, GValue *result,
+                                       gpointer user_data, GError **error);
+#+end_src
+
+When a program calls an extern whose symbol is bound, the driver calls =func= instead of a C function: =args= are the arguments marshalled by their Tallow types ([[#marshalling][marshalling]]), =result= is an unset =GValue= to set to the result (left unset for =()= and =none=). The extern's types may be anything with a marshalling, Tallow structs, sums, maps and tuples included (a plain C extern could not take those). A host function:
+
+- is the host's grant: the sandbox lets it through like the standard library (it needs no capability, =ffi= included), whatever =sandbox= and =allow_capability= say. An extern of a host module whose symbol is not bound is plain foreign C, refused under the sandbox;
+- is an effect like every other: the pure step asks for it (=Extern=) and the driver performs it;
+- fails by returning =FALSE= with =error= set: for an extern declared =! GError= the program gets the error as an error value (=err e= sees its message; =e.code= and the domain are kept, so a call that propagates it with =?= fails with the host's domain and code); for any other extern the run ends and the call (or =run_*=) returns the host's =GError= as it was;
+- runs on the caller's thread while the =TallowSuet= is busy: calling back into the same =TallowSuet= (=call=, =run_*=, =eval=, =load_*=, =tallow_suet_value_to_variant=) fails with =BUSY=. Supporting it would need a second machine state while the first one is held by the running driver, and a plugin that wants to call itself calls its own function directly;
+- is kept until the =TallowSuet= is finalized or the symbol is bound again; =destroy= frees =user_data= then.
+
+** Loading and calling
+:PROPERTIES:
+:CUSTOM_ID: load-call
+:END:
+=tallow_suet_load_file(self, path, &error)= (or =load_source=) checks and compiles a program and keeps it with a fresh heap. Every non-generic function of its root module (not those of the modules it imports, not lambdas, =async= functions or interface methods) can then be called by name: =has_function=, =list_functions=. =main= need not exist and is not run. A Tallow module has no initialisation code (a module-level =let= is a constant, evaluated where it is used), so loading runs nothing; a plugin that needs setting up exports a function, say =init=, which the host calls first. A load replaces the program loaded before; when it fails (=COMPILE=, =UNSUPPORTED=) no program is loaded.
+
+=tallow_suet_call(self, name, args, n_args, &result, &error)= calls one function:
+
+- =args= are marshalled by the function's parameter types; their number must match (=ARGS= otherwise).
+- =result= decides the result's form: unset (=G_VALUE_INIT=) gets the plain =GValue= of the table for scalars, strings, enums and =[str]=, and a =TallowSuetValue= for anything else; initialised to =G_TYPE_VARIANT= it gets the GVariant form; to =TALLOW_TYPE_SUET_VALUE= a =TallowSuetValue= (any type); to another =GType=, the plain value transformed to it (=g_value_transform=, =ARGS= when it cannot be). A =()= or =none= result leaves =result= unset. =result= may be =NULL=.
+- Each call runs under the settings of the moment: =max-steps= counts from zero for every call, =max-memory= measures the whole heap (what earlier calls keep included), =max-depth= the call's frames; the sandbox, the GIR allowlist and the program's own =uses= are checked as for =run_*=.
+- A call that fails (=PANIC=, =LIMIT=, =DENIED=, =CALL=, =FAILED=, a host function's error) leaves the heap and every =TallowSuetValue= as they were; the next call starts on an empty stack.
+
+** Values
+:PROPERTIES:
+:CUSTOM_ID: values
+:END:
+=TallowSuetValue= (boxed, =TALLOW_TYPE_SUET_VALUE=, refcounted) is a value of the loaded program's machine that the host holds: while any reference is alive it is a root of the collector, so the VM value (and everything it refers to) survives every call and collection; with the last =tallow_suet_value_unref= it is a root no more and the next collection may free it. A value:
+
+- belongs to its =TallowSuet= (which it keeps alive) and to the program loaded at the time: passing it to another =TallowSuet= is =ARGS=, using it after another load is =ARGS= in a call and =NOT_LOADED= for =to_variant=;
+- is passed back in =tallow_suet_call()= as an argument of the same Tallow type (checked: =ARGS= otherwise) without copying: a struct changed by the call is changed for every holder, as in Tallow;
+- has =tallow_suet_value_get_type_name()= (="State"=, ="[str]"=, ="?i64"=), =tallow_suet_value_get_suet()=, and =tallow_suet_value_to_variant(value, &error)= for its GVariant form (a new, non-floating reference).
+
+This is what a functional plugin needs: the host keeps =state=, and calls =on_event(state, ev) -> state= for every event.
+
+** Marshalling
+:PROPERTIES:
+:CUSTOM_ID: marshalling
+:END:
+Values cross by their Tallow types, both ways (host function arguments and results, call arguments and results):
+
+| Tallow type | Plain =GValue= | GVariant form |
+|-------------+----------------+---------------|
+| =i64= | =G_TYPE_INT64= | =x= |
+| =int=, =i32= | =G_TYPE_INT64= | =i= |
+| =i8=, =i16= | =G_TYPE_INT64= | =n= |
+| =u8= | =G_TYPE_INT64= | =y= |
+| =u16= | =G_TYPE_INT64= | =q= |
+| =u32= | =G_TYPE_INT64= | =u= |
+| =u64= | =G_TYPE_UINT64= | =t= |
+| =f64=, =f32= | =G_TYPE_DOUBLE= | =d= |
+| =bool= | =G_TYPE_BOOLEAN= | =b= |
+| =str= | =G_TYPE_STRING= | =s= |
+| =[str]= | =G_TYPE_STRV= | =as= |
+| a Tallow enum (=type Mode = Shuffle \vert Repeat;=) | =G_TYPE_STRING=, the variant's name | =s=, the variant's name |
+| a GIR enum or flags | =G_TYPE_INT64=, its C value | =i= |
+| =()= | unset | =()= |
+| =?T= | =T='s, or unset (=G_VALUE_INIT=; a =NULL= string, =GStrv= or =GVariant= also count) for =none= | =mT= |
+| =[T]= | GVariant | =aT= |
+| ={str: T}= | GVariant | =a{sT}= |
+| ={i64: T}= (any integer key) | GVariant | =a{xT}= |
+| =(A, B, ...)= | GVariant | =(AB...)= |
+| a struct | GVariant | =a{sv}=: each field by name, its value in the field type's form; a missing field is =none= for an optional field and an error otherwise |
+| a sum (=type Shape = \vert Circle { r: f64 } \vert Square { side: i64 };=) | GVariant | =(sv)=: the variant's name and an =a{sv}= of its fields (empty for a variant without fields) |
+| a GObject or =extern type= handle, a function, a closure, =GError= | — (only as a =TallowSuetValue=) | none |
+
+Rules:
+- *Host → VM*: an argument (or a host function's result) may be the plain =GValue= of its row, a =GVariant= of its GVariant form (for a =?T= also of =T='s form), or a =TallowSuetValue= of the same Tallow type. A plain value is taken with =g_value_transform= where GLib can (=G_TYPE_INT=, =G_TYPE_UINT=, =G_TYPE_LONG=, enums and flags for integers; integers for floats). Narrow integers are wrapped to their width like =as=. A GVariant's type is checked exactly (=g_variant_is_of_type=), each struct field's =v= again; a mismatch is =ARGS= in a call, and ends the run for a host function's result.
+- *VM → host function*: plain =GValue=s for the rows that have one, a =G_TYPE_VARIANT= for the rest; a value with no GVariant form ends the run (a handle or a function cannot be passed to a host function yet).
+- *VM → call result*: see =tallow_suet_call()= above: plain, else =TallowSuetValue=, or as =result= asks.
+- Struct and sum names in the GVariant forms are the Tallow names (fields as declared); map entries are in key order.
+
+** Example: a plugin host (C)
+:PROPERTIES:
+:CUSTOM_ID: example-plugin
+:END:
+The host module and the plugin:
+
+#+begin_src tallow
+/* the host module, registered as "szzl" */
+module szzl;
+
+extern fn notify(title: str, body: str) = "szzl_notify";
+extern fn volume() -> f64 = "szzl_volume";
+#+end_src
+
+#+begin_src tallow
+/* scrobble.tlw: a plugin; its state is threaded through on_event */
+import szzl;
+
+struct State {
+	played: i64,
+	last: own str,
+}
+
+fn init() -> own State {
+	return State { played = 0, last = "" };
+}
+
+fn on_event(s: own State, ev: str, title: str) -> own State {
+	var st = s;
+	if ev == "track-started" {
+		st.played += 1;
+		st.last = title.dup();
+		if st.played % 10 == 0 {
+			notify("scrobble", "${st.played} tracks, volume ${(volume() * 100.0) as i64}%");
+		}
+	}
+	return st;
+}
+#+end_src
+
+The host:
+
+#+begin_src c
+#include <tallow-suet.h>
+
+static gboolean
+szzl_notify(TallowSuet *vm, const GValue *args, guint n_args, GValue *result, gpointer data, GError **error)
+{
+	g_print("[%s] %s\n", g_value_get_string(&args[0]), g_value_get_string(&args[1]));
+	return TRUE;                               /* () result: left unset */
+}
+
+static gboolean
+szzl_volume(TallowSuet *vm, const GValue *args, guint n_args, GValue *result, gpointer data, GError **error)
+{
+	g_value_init(result, G_TYPE_DOUBLE);
+	g_value_set_double(result, 0.8);
+	return TRUE;
+}
+
+static void
+plugin_output(TallowSuet *vm, const gchar *text, gboolean is_error, gpointer data)
+{
+	g_log("szzl-plugin", is_error ? G_LOG_LEVEL_WARNING : G_LOG_LEVEL_MESSAGE, "%s", text);
+}
+
+int
+main(void)
+{
+	g_autoptr(TallowSuet) vm = tallow_suet_new();
+	g_autoptr(GError) error = NULL;
+	GValue state = G_VALUE_INIT;              /* the plugin's State, as a TallowSuetValue */
+	const gchar *titles[] = { "One", "Two", "Three" };
+	guint i;
+
+	tallow_suet_add_module_source(vm, "szzl", SZZL_MODULE_SOURCE);
+	tallow_suet_add_host_function(vm, "szzl_notify", szzl_notify, NULL, NULL);
+	tallow_suet_add_host_function(vm, "szzl_volume", szzl_volume, NULL, NULL);
+	g_signal_connect(vm, "output", G_CALLBACK(plugin_output), NULL);
+	tallow_suet_set_sandbox(vm, TRUE);           /* host functions only: no files, no commands */
+	tallow_suet_set_max_steps(vm, 1000000);      /* per call */
+
+	if (!tallow_suet_load_file(vm, "plugins/scrobble.tlw", &error)
+	    || !tallow_suet_call(vm, "init", NULL, 0, &state, &error)) {
+		g_printerr("plugin: %s\n", error->message);
+		return 1;
+	}
+	for (i = 0; i < G_N_ELEMENTS(titles); i++) {
+		GValue args[3] = { G_VALUE_INIT, G_VALUE_INIT, G_VALUE_INIT };
+		GValue next = G_VALUE_INIT;
+
+		g_value_init(&args[0], TALLOW_TYPE_SUET_VALUE);
+		g_value_copy(&state, &args[0]);
+		g_value_init(&args[1], G_TYPE_STRING);
+		g_value_set_static_string(&args[1], "track-started");
+		g_value_init(&args[2], G_TYPE_STRING);
+		g_value_set_static_string(&args[2], titles[i]);
+		if (tallow_suet_call(vm, "on_event", args, 3, &next, &error)) {
+			g_value_unset(&state);
+			state = next;                        /* the new state replaces the old */
+		} else {
+			g_printerr("on_event: %s\n", error->message);   /* the old state is still good */
+			g_clear_error(&error);
+		}
+		g_value_unset(&args[0]);
+		g_value_unset(&args[1]);
+		g_value_unset(&args[2]);
+	}
+	g_value_unset(&state);                       /* released: the collector may free it */
+	return 0;
+}
+#+end_src
+
+Build with =gcc -std=gnu89 host.c $(pkg-config --cflags --libs tallow-suet-1.0)=. =tests/libtallow-suet/test-host.c= exercises every row of the marshalling table, errors, limits, the sandbox and the roots.
+
 * Not in the API (yet)
 :PROPERTIES:
 :CUSTOM_ID: not-yet
 :END:
-- Calling a single Tallow function with arguments from the host (only whole programs and REPL inputs run); use libtallow for that.
-- Capturing the program's output in a string (it goes to the process's stdout).
+- A host function calling back into the =TallowSuet= that called it (=BUSY=), and GObject or =extern type= handles as host-function arguments or results (pass them inside a =TallowSuetValue=).
+- Making a =TallowSuetValue= from a GVariant without a call (the host passes the GVariant itself, or a function such as =init= builds the value).
 - Stepping the machine from the host: =step= is internal (tested in =tests/libtallow-suet/test-suet.c=).
 - Confining the host process with a program's =uses= set: a host is never confined (a sandbox cannot be lifted), so the driver checks the program's paths itself instead ([[file:../compiler/suet.org::#sandbox][suet's sandbox]]).

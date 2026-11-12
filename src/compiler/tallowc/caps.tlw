@@ -263,6 +263,13 @@ pure fn is_std_module(md: Module) -> bool {
 	return md.is_prelude || (md.name ?? "").starts_with("tallow.");
 }
 
+/* a host module of libtallow-suet (add_module_source, read from the
+ * virtual directory `<host>`): its externs are the host's functions,
+ * which its binding grants, so they need no ffi */
+pure fn is_host_module(c: Compiler, md: Module) -> bool {
+	return md.src >= 0 && md.src < c.d.sources.len() && c.d.sources[md.src].path.starts_with("<host>/");
+}
+
 /* every implementation of interface method `name` ("" for all of them) */
 pure fn cw_dispatch(c: Compiler, w: own CapWalk, name: str, l: Loc) -> own CapWalk {
 	var g = w;
@@ -308,7 +315,7 @@ pure fn cw_call(c: Compiler, w: own CapWalk, id: i64, l: Loc, method: str) -> ow
 						g = cw_need(g, k, l, "`${it.name}` needs ${cap_kind_name(k)}");
 					}
 				}
-				if !is_std_module(md) {
+				if !is_std_module(md) && !is_host_module(c, md) {
 					g = cw_need(g, 6, l, "`${it.name}` is an `extern fn` (C the compiler cannot see into)");
 				}
 			}

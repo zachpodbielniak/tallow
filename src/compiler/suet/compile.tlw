@@ -58,6 +58,11 @@ struct Bc {
 	stmt_pcs: own [i64],
 	bind_names: own [str],
 	bind_slots: own [i64],
+	/* host bindings (libtallow-suet): the C symbols the host binds to its
+	 * own functions, and the marshalling types made so far (by type id) */
+	host: own {str: bool},
+	tys: own [TyDesc],
+	ty_of: own {i64: i64},
 	/* a result handed back by a helper (a slot, an index, a patch address) */
 	r: i64,
 }
@@ -256,7 +261,8 @@ pure fn fn_ref(b_in: own Bc, id: i64) -> own Bc {
 		none => {}
 	}
 	let it = item_of(b.c, id);
-	b.fns.push(FnInfo { name = it.name.dup(), item = id, entry = -1, nparams = item_params(b.c, it).len(), nlocals = 0 });
+	b.fns.push(FnInfo { name = it.name.dup(), item = id, entry = -1, nparams = item_params(b.c, it).len(), nlocals = 0,
+		ptys = [], rty = -1, fallible = false });
 	b.r = b.fns.len() - 1;
 	b.fn_of[id] = b.r;
 	b.queue.push(id);
@@ -435,8 +441,21 @@ pure fn ext_item(b_in: own Bc, id: i64) -> own Bc {
 	if it.ret_ty >= 0 {
 		free_fn = free_of(c, it.ret_ty);
 	}
+	/* a host function marshals by its Tallow types */
+	let host = ns.len() == 0 && (b.host[cname] ?? false);
+	var ptys: [i64] = [];
+	var rty = -1;
+	if host {
+		for prm in item_params(c, it) {
+			b = tydesc(b, prm.ty);
+			ptys.push(b.r);
+		}
+		b = tydesc(b, it.ret_ty);
+		rty = b.r;
+	}
 	b.exts.push(ExtInfo { name = name, cname = cname, ns = ns.dup(), version = gir_version(c, m), params = params, ret = ret,
-		fallible = fallible, free_fn = free_fn, sink = it.gir_sink.len() > 0, cap = "", layout = layout });
+		fallible = fallible, free_fn = free_fn, sink = it.gir_sink.len() > 0, cap = "", layout = layout, host = host,
+		ptys = ptys, rty = rty });
 	b.r = b.exts.len() - 1;
 	b.ext_of[key] = b.r;
 	return b;
@@ -457,7 +476,7 @@ pure fn ext_rt(b_in: own Bc, cname: str, params: [str], ret: str, fallible: bool
 		ps.push(p.dup());
 	}
 	b.exts.push(ExtInfo { name = cname.dup(), cname = cname.dup(), ns = "", version = "", params = ps, ret = ret.dup(),
-		fallible = fallible, free_fn = free_fn.dup(), sink = false, cap = "", layout = [] });
+		fallible = fallible, free_fn = free_fn.dup(), sink = false, cap = "", layout = [], host = false, ptys = [], rty = -1 });
 	b.r = b.exts.len() - 1;
 	b.ext_of[cname] = b.r;
 	return b;
@@ -540,7 +559,7 @@ pure fn ext_prop(b_in: own Bc, id: i64, get: bool) -> own Bc {
 	}
 	b.exts.push(ExtInfo { name = "${ns}.${it.name.replace("_:prop:", ":")}", cname = "suet_prop_${what}_${pk}", ns = ns.dup(),
 		version = gir_version(c, m), params = params, ret = ret, fallible = false, free_fn = "g_object_unref", sink = false,
-		cap = pname, layout = [] });
+		cap = pname, layout = [], host = false, ptys = [], rty = -1 });
 	b.r = b.exts.len() - 1;
 	b.ext_of[key] = b.r;
 	return b;
@@ -1052,12 +1071,14 @@ pure fn ccall(b_in: own Bc, e: Expr, callee: Expr, args: [Expr]) -> own Bc {
 			b = ext_item(b, e.item);
 			let x = b.r;
 			var why = "".dup();
+			/* a host function takes any type: the host bindings marshal it */
+			let hosted = b.exts[x].host;
 			for k in b.exts[x].params {
-				if k.starts_with("x:") {
+				if k.starts_with("x:") && !hosted {
 					why = "calling `${b.exts[x].name}`: ${k[2..]}";
 				}
 			}
-			if b.exts[x].ret.starts_with("x:") {
+			if b.exts[x].ret.starts_with("x:") && !hosted {
 				why = "calling `${b.exts[x].name}`: it returns ${b.exts[x].ret[2..]}";
 			}
 			if why.len() > 0 {
@@ -2013,10 +2034,55 @@ pure fn cfn(b_in: own Bc, fidx: i64) -> own Bc {
  * `repl` keeps main's frame at the end and records its statements
  */
 pure fn compile_program(c: Compiler, repl: bool) -> own Program {
+	return compile_program_host(c, repl, [], false);
+}
+
+/* can a host call function item `it` by name */
+pure fn is_entry(it: Item) -> bool {
+	match it.k {
+		IFn { .. } => {}
+		_ => return false,
+	}
+	return !it.is_generic && !it.is_instance && it.tparams.len() == 0 && !it.is_lambda && !it.is_async && !it.is_dict &&
+		!it.is_signal && it.impl_self.len() == 0 && it.gtype.len() == 0;
+}
+
+/*
+ * the same for a host (libtallow-suet): `host` lists the C symbols the
+ * host binds to its own functions (their externs marshal by type), and
+ * with `entries` every non-generic function of the root module is
+ * compiled and listed in Program.entries, with its marshalling types, so
+ * the host can call it by name (main need not exist)
+ */
+pure fn compile_program_host(c: Compiler, repl: bool, host: [str], entries: bool) -> own Program {
+	var hs_: {str: bool} = {};
+	for h in host {
+		hs_[h] = true;
+	}
 	var b = Bc { c = c, code = [], lines = [], line = 0, fns = [], fn_of = {}, queue = [], strs = [], str_of = {},
 		exts = [], ext_of = {}, enums = [], enum_of = {}, slots = {}, nslots = 0, cur = -1, lam_caps = {}, caps = [],
 		brk = [], cont = [], fails = [], ens_slot = -1, ens_jumps = [], unsupported = [], repl = repl, stmt_pcs = [],
-		bind_names = [], bind_slots = [], r = 0 };
+		bind_names = [], bind_slots = [], host = hs_, tys = [], ty_of = {}, r = 0 };
+	var ents: {str: i64} = {};
+	if entries && c.root >= 0 {
+		for i, it in c.modules[c.root].items {
+			if is_entry(it) {
+				let id = c.root * ITEM_SHIFT + i;
+				b = fn_ref(b, id);
+				let f = b.r;
+				ents[it.name] = f;
+				var ptys: [i64] = [];
+				for prm in item_params(c, it) {
+					b = tydesc(b, prm.ty);
+					ptys.push(b.r);
+				}
+				b = tydesc(b, it.ret_ty);
+				b.fns[f].ptys = ptys;
+				b.fns[f].rty = b.r;
+				b.fns[f].fallible = item_fallible(it);
+			}
+		}
+	}
 	var main_fn = -1;
 	var main_args = false;
 	var main_int = false;
@@ -2044,7 +2110,8 @@ pure fn compile_program(c: Compiler, repl: bool) -> own Program {
 	}
 	var fns: [FnInfo] = [];
 	for f in b.fns {
-		fns.push(FnInfo { name = f.name.dup(), item = f.item, entry = f.entry, nparams = f.nparams, nlocals = f.nlocals });
+		fns.push(FnInfo { name = f.name.dup(), item = f.item, entry = f.entry, nparams = f.nparams, nlocals = f.nlocals,
+			ptys = ints_copy(f.ptys), rty = f.rty, fallible = f.fallible });
 	}
 	var exts: [ExtInfo] = [];
 	for x in b.exts {
@@ -2054,7 +2121,7 @@ pure fn compile_program(c: Compiler, repl: bool) -> own Program {
 		}
 		exts.push(ExtInfo { name = x.name.dup(), cname = x.cname.dup(), ns = x.ns.dup(), version = x.version.dup(),
 			params = ps, ret = x.ret.dup(), fallible = x.fallible, free_fn = x.free_fn.dup(), sink = x.sink, cap = x.cap.dup(),
-			layout = strs_copy(x.layout) });
+			layout = strs_copy(x.layout), host = x.host, ptys = ints_copy(x.ptys), rty = x.rty });
 	}
 	var enums: [EnumRef] = [];
 	for en in b.enums {
@@ -2063,7 +2130,228 @@ pure fn compile_program(c: Compiler, repl: bool) -> own Program {
 	return Program { code = code, lines = lines, fns = fns, strs = strs_copy(b.strs), exts = exts, enums = enums,
 		main_fn = main_fn, main_args = main_args, main_int = main_int, main_fallible = main_fallible,
 		unsupported = strs_copy(b.unsupported), stmt_pcs = ints_copy(b.stmt_pcs), bind_names = strs_copy(b.bind_names),
-		bind_slots = ints_copy(b.bind_slots), caps_sandbox = c.caps_sandbox, caps = strs_copy(c.caps_runtime) };
+		bind_slots = ints_copy(b.bind_slots), caps_sandbox = c.caps_sandbox, caps = strs_copy(c.caps_runtime),
+		tys = tys_copy(b.tys), entries = ents };
+}
+
+pure fn tys_copy(xs: [TyDesc]) -> own [TyDesc] {
+	var out: [TyDesc] = [];
+	for x in xs {
+		out.push(TyDesc { k = x.k.dup(), name = x.name.dup(), gv = x.gv.dup(), nullable = x.nullable, bits = x.bits,
+			signed = x.signed, sub = ints_copy(x.sub), names = strs_copy(x.names), item = x.item });
+	}
+	return out;
+}
+
+/* ---- host marshalling types ---- */
+
+/* the width, signedness, GVariant type and name of an integer kind */
+pure fn int_desc(k: TKind) -> own TyDesc {
+	var bits = 64;
+	var signed = true;
+	var gv = "x";
+	var name = "i64";
+	if k == KI8 {
+		bits = 8;
+		gv = "n";
+		name = "i8";
+	} else if k == KI16 {
+		bits = 16;
+		gv = "n";
+		name = "i16";
+	} else if k == KI32 {
+		bits = 32;
+		gv = "i";
+		name = "i32";
+	} else if k == KInt {
+		bits = 32;
+		gv = "i";
+		name = "int";
+	} else if k == KU8 {
+		bits = 8;
+		signed = false;
+		gv = "y";
+		name = "u8";
+	} else if k == KU16 {
+		bits = 16;
+		signed = false;
+		gv = "q";
+		name = "u16";
+	} else if k == KU32 {
+		bits = 32;
+		signed = false;
+		gv = "u";
+		name = "u32";
+	} else if k == KU64 {
+		signed = false;
+		gv = "t";
+		name = "u64";
+	}
+	return TyDesc { k = "int", name = name.dup(), gv = gv.dup(), nullable = false, bits = bits, signed = signed, sub = [],
+		names = [], item = -1 };
+}
+
+pure fn is_int_kind(k: TKind) -> bool {
+	return k == KI8 || k == KI16 || k == KI32 || k == KI64 || k == KInt || k == KU8 || k == KU16 || k == KU32 || k == KU64;
+}
+
+/* a GVariant type that holds every element ("" when one has none) */
+pure fn gv_all(prefix: str, parts: [str], suffix: str) -> own str {
+	for g in parts {
+		if g.len() == 0 {
+			return "".dup();
+		}
+	}
+	return "${prefix}${parts.join("")}${suffix}";
+}
+
+/*
+ * tydesc :: own Bc -> i64 -> own Bc
+ * The marshalling type of type `t` (bc's TyDesc): r is its index in
+ * b.tys. A type is described once; its entry is reserved before its
+ * parts so a recursive struct or sum refers to itself.
+ */
+pure fn tydesc(b_in: own Bc, t: i64) -> own Bc {
+	var b = b_in;
+	match b.ty_of[t] {
+		some i => {
+			b.r = i;
+			return b;
+		}
+		none => {}
+	}
+	let idx = b.tys.len();
+	b.tys.push(TyDesc { k = "x", name = "?", gv = "", nullable = false, bits = 0, signed = true, sub = [], names = [],
+		item = -1 });
+	b.ty_of[t] = idx;
+	if t < 0 {
+		b.tys[idx] = TyDesc { k = "unit", name = "()", gv = "()", nullable = false, bits = 0, signed = true, sub = [],
+			names = [], item = -1 };
+		b.r = idx;
+		return b;
+	}
+	let c = b.c;
+	let x = c.types[t];
+	let k = x.kind;
+	var d = TyDesc { k = "x", name = "?", gv = "", nullable = false, bits = 0, signed = true, sub = [], names = [], item = -1 };
+	if k == KUnit || k == KNever {
+		d.k = "unit".dup();
+		d.name = "()".dup();
+		d.gv = "()".dup();
+	} else if k == KBool {
+		d.k = "bool".dup();
+		d.name = "bool".dup();
+		d.gv = "b".dup();
+	} else if is_int_kind(k) {
+		d = int_desc(k);
+	} else if k == KF32 || k == KF64 {
+		d.k = "f64".dup();
+		d.name = "f64".dup();
+		if k == KF32 {
+			d.name = "f32".dup();
+		}
+		d.gv = "d".dup();
+	} else if k == KStr {
+		d.k = "str".dup();
+		d.name = "str".dup();
+		d.gv = "s".dup();
+	} else if k == KEnum {
+		let eit = item_of(c, x.item);
+		d.name = eit.name.dup();
+		d.item = x.item;
+		if c.modules[x.item / ITEM_SHIFT].is_gir {
+			d.k = "cenum".dup();
+			d.gv = "i".dup();
+		} else {
+			d.k = "enum".dup();
+			d.gv = "s".dup();
+			for v in item_variants(c, eit) {
+				d.names.push(v.name.dup());
+			}
+		}
+	} else if k == KArray {
+		b = tydesc(b, x.elem);
+		let e = b.r;
+		d.k = "arr".dup();
+		d.sub.push(e);
+		d.name = "[${b.tys[e].name}]";
+		d.gv = gv_all("a", [b.tys[e].gv.dup()], "");
+	} else if k == KMap {
+		b = tydesc(b, x.elem);
+		let e = b.r;
+		d.sub.push(e);
+		if c.types[x.key].kind == KStr {
+			d.k = "smap".dup();
+			d.name = "{str: ${b.tys[e].name}}";
+			d.gv = gv_all("a{s", [b.tys[e].gv.dup()], "}");
+		} else {
+			d.k = "imap".dup();
+			d.name = "{i64: ${b.tys[e].name}}";
+			d.gv = gv_all("a{x", [b.tys[e].gv.dup()], "}");
+		}
+	} else if k == KTuple {
+		var names: [str] = [];
+		var gvs: [str] = [];
+		for et in x.elems {
+			b = tydesc(b, et);
+			d.sub.push(b.r);
+			names.push(b.tys[b.r].name.dup());
+			gvs.push(b.tys[b.r].gv.dup());
+		}
+		d.k = "tuple".dup();
+		d.name = "(${names.join(", ")})";
+		d.gv = gv_all("(", gvs, ")");
+	} else if k == KStruct {
+		let sit = item_of(c, x.item);
+		d.name = sit.name.dup();
+		d.item = x.item;
+		if item_is_gobject_type(sit) {
+			d.k = "handle".dup();
+		} else {
+			d.k = "struct".dup();
+			d.gv = "a{sv}".dup();
+			for f in item_fields(c, sit) {
+				b = tydesc(b, f.ty);
+				d.sub.push(b.r);
+				d.names.push(f.name.dup());
+			}
+		}
+	} else if k == KSum {
+		let sit = item_of(c, x.item);
+		d.k = "sum".dup();
+		d.name = sit.name.dup();
+		d.item = x.item;
+		d.gv = "(sv)".dup();
+		for vi, v in item_variants(c, sit) {
+			var vd = TyDesc { k = "variant", name = "${sit.name}.${v.name}", gv = "a{sv}", nullable = false, bits = vi,
+				signed = true, sub = [], names = [], item = x.item };
+			for f in v.fields {
+				b = tydesc(b, f.ty);
+				vd.sub.push(b.r);
+				vd.names.push(f.name.dup());
+			}
+			b.tys.push(vd);
+			d.sub.push(b.tys.len() - 1);
+			d.names.push(v.name.dup());
+		}
+	} else if k == KExtern {
+		d.k = "handle".dup();
+		if x.item >= 0 {
+			d.name = item_of(c, x.item).name.dup();
+		}
+	} else if k == KFn {
+		d.name = "fn".dup();
+	}
+	if x.nullable {
+		d.nullable = true;
+		d.name = "?${d.name}";
+		if d.gv.len() > 0 {
+			d.gv = "m${d.gv}";
+		}
+	}
+	b.tys[idx] = d;
+	b.r = idx;
+	return b;
 }
 
 pure fn strs_copy(xs: [str]) -> own [str] {

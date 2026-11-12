@@ -107,6 +107,87 @@ void      suet_prop_set_f64(GObject *o, const gchar *name, gdouble value);
 void      suet_prop_set_str(GObject *o, const gchar *name, const gchar *value);
 void      suet_prop_set_obj(GObject *o, const gchar *name, GObject *value);
 
+/* ---- host bindings (suet-host.c; libtallow-suet's host functions,
+ * calls and values) ---- */
+
+typedef struct _SuetHost SuetHost;
+
+/* the library's side of a SuetHost: `owner` is its TallowSuet */
+typedef gboolean (*SuetHostInvoke)(gpointer owner, const gchar *symbol, const GValue *args, guint n_args,
+                                   GValue *result, GError **error);
+typedef gboolean (*SuetHostOutput)(gpointer owner, const gchar *text, gboolean is_error);
+typedef void     (*SuetHostWrap)(gpointer owner, gint64 root, gint64 type_index, const gchar *type_name, GValue *out);
+typedef gint64   (*SuetHostUnwrap)(gpointer owner, const GValue *value, gint64 *type_index, GError **error);
+
+SuetHost *suet_host_new(void);
+SuetHost *suet_host_ref(SuetHost *h);
+void      suet_host_unref(SuetHost *h);
+void      suet_host_set_owner(SuetHost *h, gpointer owner, SuetHostInvoke invoke, SuetHostOutput output,
+                              SuetHostWrap wrap, SuetHostUnwrap unwrap);
+void      suet_host_bind(SuetHost *h, const gchar *symbol);
+gboolean  suet_host_bound(SuetHost *h, const gchar *symbol);
+GPtrArray *suet_host_symbols(SuetHost *h);
+gboolean  suet_host_wants_output(SuetHost *h);
+void      suet_host_output(SuetHost *h, const gchar *text, gboolean is_error);
+
+/* the staged values: a call's arguments (either way), then its result */
+void      suet_host_clear(SuetHost *h);
+GValue   *suet_host_vals(SuetHost *h, guint *n);
+void      suet_host_stage(SuetHost *h, const GValue *value);
+void      suet_host_take_result(SuetHost *h, GValue *out);
+gint64    suet_host_count(SuetHost *h);
+void      suet_host_set_want(SuetHost *h, const gchar *want);
+const gchar *suet_host_want(SuetHost *h);
+const gchar *suet_host_problem(SuetHost *h);
+void      suet_host_set_problem(SuetHost *h, const gchar *msg);
+void      suet_host_put_int(SuetHost *h, gint64 v, gboolean is_u64);
+void      suet_host_put_f64(SuetHost *h, gdouble v);
+void      suet_host_put_bool(SuetHost *h, gboolean v);
+void      suet_host_put_str(SuetHost *h, const gchar *s);
+void      suet_host_put_strv(SuetHost *h, GPtrArray *xs);
+void      suet_host_put_null(SuetHost *h);
+void      suet_host_put_built(SuetHost *h);
+void      suet_host_put_root(SuetHost *h, gint64 root, gint64 type_index, const gchar *type_name);
+const gchar *suet_host_kind(SuetHost *h, gint64 i);
+const gchar *suet_host_type_name(SuetHost *h, gint64 i);
+gint64    suet_host_get_int(SuetHost *h, gint64 i);
+gdouble   suet_host_get_f64(SuetHost *h, gint64 i);
+gboolean  suet_host_get_bool(SuetHost *h, gint64 i);
+gchar    *suet_host_get_str(SuetHost *h, gint64 i);
+GPtrArray *suet_host_get_strv(SuetHost *h, gint64 i);
+GVariant *suet_host_get_variant(SuetHost *h, gint64 i);
+gint64    suet_host_get_root(SuetHost *h, gint64 i);
+gint64    suet_host_root_type(SuetHost *h);
+
+/* calling the host */
+gboolean  suet_host_invoke(SuetHost *h, const gchar *symbol);
+const gchar *suet_host_err_message(SuetHost *h);
+gint64    suet_host_err_code(SuetHost *h);
+gint64    suet_host_err_domain(SuetHost *h);
+GError   *suet_host_steal_error(SuetHost *h);
+
+/* building a GVariant from a VM value */
+void      suet_gvb_begin(SuetHost *h);
+void      suet_gvb_open(SuetHost *h, const gchar *type);
+void      suet_gvb_close(SuetHost *h);
+void      suet_gvb_int(SuetHost *h, const gchar *gv, gint64 v);
+void      suet_gvb_f64(SuetHost *h, gdouble v);
+void      suet_gvb_bool(SuetHost *h, gboolean v);
+void      suet_gvb_str(SuetHost *h, const gchar *s);
+GVariant *suet_gvb_take(SuetHost *h);
+
+/* reading a GVariant into a VM value */
+gboolean  suet_gv_is(GVariant *v, const gchar *type);
+gchar    *suet_gv_type(GVariant *v);
+gint64    suet_gv_n(GVariant *v);
+GVariant *suet_gv_child(GVariant *v, gint64 i);
+GVariant *suet_gv_maybe(GVariant *v);
+GVariant *suet_gv_lookup(GVariant *v, const gchar *key);
+gint64    suet_gv_int(GVariant *v);
+gdouble   suet_gv_f64(GVariant *v);
+gboolean  suet_gv_bool(GVariant *v);
+gchar    *suet_gv_str(GVariant *v);
+
 G_END_DECLS
 
 #endif /* SUET_RT_H */

@@ -48,6 +48,11 @@ struct Session {
 	ok: bool,
 	error: own str,
 	quiet: bool,
+	/* a library host's modules (names and sources) and the symbols it
+	 * binds to its own functions (libtallow-suet) */
+	mod_names: own [str],
+	mod_sources: own [str],
+	host_syms: own [str],
 }
 
 /* a session under `pol`, with nothing entered yet */
@@ -57,7 +62,8 @@ fn session_make(std: str, includes: [str], pol: own Policy) -> own Session {
 		incs.push(i.dup());
 	}
 	return Session { items = [], stmts = [], ran = 0, names = [], tags = [], vals = [], std = std.dup(), includes = incs,
-		drv = driver_new(pol, false), quit = false, code = 0, ok = true, error = "", quiet = false };
+		drv = driver_new(pol, false), quit = false, code = 0, ok = true, error = "", quiet = false, mod_names = [],
+		mod_sources = [], host_syms = [] };
 }
 
 /* report a failed input */
@@ -130,11 +136,12 @@ fn attempt(s: Session, text: str) -> own Attempt {
 		c.search.push(dir.dup());
 	}
 	c.search.push(s.std.dup());
+	add_host_modules(c, s.mod_names, s.mod_sources);
 	c.overrides["repl.tlw"] = text.dup();
 	if !compiler_load(c, "repl.tlw", true) || !compiler_check(c) {
 		return Attempt { prog = none, report = c.d.out.str().dup() };
 	}
-	let p = compile_program(c, true);
+	let p = compile_program_host(c, true, s.host_syms, false);
 	if p.unsupported.len() > 0 {
 		var lines: [str] = [];
 		for u in p.unsupported {
