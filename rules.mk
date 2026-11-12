@@ -89,6 +89,87 @@ $(RT_PC): Makefile config.mk
 	     echo "Cflags: -I\$${includedir}"; } > $@
 
 # ---------------------------------------------------------------------------
+# suet: the bytecode VM (tallow-suet, libtallow-suet)
+# ---------------------------------------------------------------------------
+
+SUET_PKGS := libffi gmodule-2.0
+ifeq ($(HAVE_GIREPO),1)
+SUET_PKGS += girepository-2.0
+SUET_DEFS := -DSUET_HAVE_GIREPOSITORY=1
+endif
+SUET_CFLAGS  = $(shell $(PKG_CONFIG) --cflags $(SUET_PKGS) 2>/dev/null) $(SUET_DEFS) -Isrc/suet -I$(OUTDIR)/suet
+SUET_LDFLAGS = $(shell $(PKG_CONFIG) --libs $(SUET_PKGS) 2>/dev/null)
+
+$(SUET_DISPATCH): src/suet/gen-dispatch.sh std/tallow/prelude.tlw std/tallow/math.tlw
+	@$(MKDIR_P) $(dir $@)
+	@echo "  GEN     $@"
+	$(Q)bash src/suet/gen-dispatch.sh std/tallow/prelude.tlw std/tallow/math.tlw > $@
+
+$(OBJDIR)/suet/suet-dispatch.o: $(SUET_DISPATCH)
+	@$(MKDIR_P) $(dir $@)
+	@echo "  CC      $<"
+	$(Q)$(CC) $(CFLAGS) -DTALLOW_RT_COMPILATION $(SUET_CFLAGS) -c $< -o $@
+
+$(OBJDIR)/src/suet/%.o: src/suet/%.c
+	@$(MKDIR_P) $(dir $@)
+	@echo "  CC      $<"
+	$(Q)$(CC) $(CFLAGS) $(SUET_CFLAGS) -c $< -o $@
+
+$(SUET_GEN_C): $(TALLOW) $(SUET_TLW) $(TALLOWC_SRCS) $(STD_SRCS)
+	@$(MKDIR_P) $(dir $@)
+	@echo "  TALLOW  src/compiler/suet/main.tlw"
+	$(Q)$(TALLOW) render $(TALLOWC_FLAGS) --no-line src/compiler/suet/main.tlw -o $@
+
+$(OBJDIR)/suet/tallow-suet.o: $(SUET_GEN_C) src/suet/suet-rt.h
+	@$(MKDIR_P) $(dir $@)
+	@echo "  CC      $<"
+	$(Q)$(GEN_CC) $(TALLOWC_DEFS) $(SUET_CFLAGS) -c $< -o $@
+
+# the whole runtime is linked in (and exported) so dlsym finds any of it
+$(SUET): $(SUET_OBJS) $(RT_STATIC)
+	@echo "  LD      $@"
+	$(Q)$(CC) $(LDFLAGS) -rdynamic -o $@ $(SUET_OBJS) -Wl,--whole-archive $(RT_STATIC) -Wl,--no-whole-archive \
+		$(LDFLAGS_DEPS) $(SUET_LDFLAGS)
+
+$(SUETLIB_GEN_C): $(TALLOW) $(SUET_TLW) $(TALLOWC_SRCS) $(STD_SRCS)
+	@$(MKDIR_P) $(dir $@)
+	@echo "  TALLOW  src/compiler/suet/lib.tlw"
+	$(Q)$(TALLOW) render $(TALLOWC_FLAGS) --no-line src/compiler/suet/lib.tlw -o $@ -H $(SUETLIB_GEN_H)
+
+$(SUETLIB_GEN_H): $(SUETLIB_GEN_C)
+
+$(OBJDIR)/libtallow-suet/tlwsuet.o: $(SUETLIB_GEN_C)
+	@$(MKDIR_P) $(dir $@)
+	@echo "  CC      $<"
+	$(Q)$(GEN_CC) -fPIC $(TALLOWC_DEFS) $(SUET_CFLAGS) -c $< -o $@
+
+$(OBJDIR)/src/libtallow-suet/%.o: src/libtallow-suet/%.c $(SUETLIB_GEN_H)
+	@$(MKDIR_P) $(dir $@)
+	@echo "  CC      $<"
+	$(Q)$(CC) $(CFLAGS) $(SUET_CFLAGS) -I$(OUTDIR)/libtallow-suet -c $< -o $@
+
+$(SUETLIB_SHARED): $(SUETLIB_OBJS) $(RT_SHARED) src/libtallow-suet/libtallow-suet.map
+	@echo "  LD      $@"
+	$(Q)$(CC) -shared -Wl,-soname,lib$(SUETLIB_NAME).so.0 -Wl,--version-script=src/libtallow-suet/libtallow-suet.map \
+		$(LDFLAGS) -o $@ $(SUETLIB_OBJS) -L$(OUTDIR) -l$(RT_NAME) $(LDFLAGS_DEPS) $(SUET_LDFLAGS)
+	$(Q)ln -sf lib$(SUETLIB_NAME).so $(OUTDIR)/lib$(SUETLIB_NAME).so.0
+
+$(SUETLIB_PC): Makefile config.mk
+	@$(MKDIR_P) $(dir $@)
+	@echo "  GEN     $@"
+	$(Q){ echo "prefix=$(PREFIX)"; \
+	     echo "libdir=$(LIBDIR)"; \
+	     echo "includedir=$(LIBINCLUDEDIR)"; \
+	     echo ""; \
+	     echo "Name: $(SUETLIB_NAME)"; \
+	     echo "Description: libtallow-suet: run Tallow on the suet bytecode VM in process, sandboxed"; \
+	     echo "Version: $(VERSION)"; \
+	     echo "Requires: glib-2.0 gobject-2.0"; \
+	     echo "Requires.private: $(RT_NAME) $(SUET_PKGS)"; \
+	     echo "Libs: -L\$${libdir} -l$(SUETLIB_NAME)"; \
+	     echo "Cflags: -I\$${includedir}"; } > $@
+
+# ---------------------------------------------------------------------------
 # Self-hosted compiler: stage 1 is bootstrap/tallowc.c (checked-in C that
 # an earlier tallow rendered of itself) compiled with gcc; stage 2 is
 # tallowc built by stage 1 from src/compiler/; stage 3 is the C stage 2 renders

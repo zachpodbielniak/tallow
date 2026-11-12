@@ -104,6 +104,10 @@ ifneq ($(filter-out $(SKIP_DEP_CHECK_GOALS),$(or $(MAKECMDGOALS),all)),)
 endif
 
 HAVE_DEX  := $(shell $(PKG_CONFIG) --exists $(DEPS_DEX) && echo 1 || echo 0)
+# suet, the bytecode VM (tallow 0.22): libffi for every foreign call, and
+# libgirepository (girepository-2.0, part of GLib >= 2.80) for GIR calls
+HAVE_FFI  := $(shell $(PKG_CONFIG) --exists libffi && echo 1 || echo 0)
+HAVE_GIREPO := $(shell $(PKG_CONFIG) --exists girepository-2.0 && echo 1 || echo 0)
 HAVE_GIR  := $(shell $(PKG_CONFIG) --exists gobject-introspection-1.0 && echo 1 || echo 0)
 # tallow.num (BigInt, Rational, BigFloat): the runtime carries them when
 # both GMP and MPFR are found (tallow 0.15)
@@ -213,5 +217,6 @@ PKGS_EMBED   := libgccjit-devel
 PKGS_NUM     := gmp-devel mpfr-devel
 PKGS_LUA     := lua-devel lua-lgi luajit-devel
 PKGS_EXTRA   := libffi-devel gtk4-devel
+PKGS_SUET    := libffi-devel gobject-introspection-devel
 PKGS_TOOLING := lcov american-fuzzy-lop valgrind
 PKGS_VERIFY  := z3

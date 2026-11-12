@@ -1,0 +1,211 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallow-suet - run Tallow on the suet bytecode VM.
+ *
+ * TALLOW: Tallow Ain't Like Lame Obsolete Wrappers.
+ *
+ *   tallow-suet run [OPTION...] FILE.tlw [ARG...]   (tallow run --backend=suet)
+ *   tallow-suet repl [OPTION...]                     (tallow repl)
+ *   tallow-suet disasm FILE.tlw                      the bytecode listing
+ *
+ * `tallow` hands these commands to this program (found beside itself), so
+ * the self-hosted compiler's own bootstrap needs neither libffi nor
+ * libgirepository.
+ */
+module suet.main prefix "suet_main";
+
+import tallowc.util;
+import tallowc.diag;
+import tallowc.types;
+import suet.bc;
+import suet.compile;
+import suet.vm;
+import suet.driver;
+import suet.repl;
+
+extern include "suet-rt.h";
+
+/* build-time configuration (the Makefile's -D macros) */
+fn cfg(name: str) -> own str = inline c (name) -> own str {
+	if (g_strcmp0(name, "version") == 0)
+		return g_strdup(TLW_VERSION_STRING);
+	if (g_strcmp0(name, "std") == 0)
+		return g_strdup(TLW_STD_DIR);
+	if (g_strcmp0(name, "dev_std") == 0)
+		return g_strdup(TLW_DEV_STD_DIR);
+	return g_strdup("");
+}
+
+pure fn usage() -> str {
+	return "Usage:\n  tallow run --backend=suet [OPTION...] FILE.tlw [ARG...]\n  tallow repl [OPTION...]\n  tallow-suet run|repl|disasm [OPTION...] [FILE.tlw [ARG...]]\n\nRun Tallow on suet, the bytecode VM: no C compiler, every effect through one\nsandboxed driver.\n\nOptions:\n  -I DIR               add DIR to the module search path (repeatable)\n  --std DIR            standard library directory\n  --max-steps N        stop after N instructions\n  --max-mem BYTES      stop when the heap grows past BYTES (estimated)\n  --max-depth N        stop past N nested calls (default 100000)\n  --sandbox            grant no capabilities and no foreign C calls\n  --allow CAP          grant a capability: fs:DIR, fs-write:DIR, net, exec,\n                       env:NAME, env:* (repeatable; implies --sandbox)\n  --gir PATTERN        allow GIR calls matching Ns, Ns.* or Ns.function\n                       (repeatable; without any every namespace is allowed)\n  --no-c               refuse C functions outside the standard library\n  -h, --help           this help\n  --license            print the license (AGPLv3)\n\nExamples:\n  tallow run --backend=suet hello.tlw\n  tallow run --backend=suet --max-steps 1000000 --sandbox --allow fs:/tmp script.tlw\n  tallow run --backend=suet --gir GLib --gir Gio.File.* app.tlw\n  tallow repl\n  tallow-suet disasm hello.tlw";
+}
+
+pure fn license_text() -> str {
+	return "tallow-suet - the Tallow bytecode VM\nCopyright (C) 2026  Zach Podbielniak\n\nThis program is free software: you can redistribute it and/or modify\nit under the terms of the GNU Affero General Public License as published by\nthe Free Software Foundation, either version 3 of the License, or\n(at your option) any later version.\n\nThis program is distributed in the hope that it will be useful,\nbut WITHOUT ANY WARRANTY; without even the implied warranty of\nMERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the\nGNU Affero General Public License for more details.\n\nYou should have received a copy of the GNU Affero General Public License\nalong with this program.  If not, see <https://www.gnu.org/licenses/>.";
+}
+
+struct Opts {
+	command: own str,
+	file: own str,
+	args: own [str],
+	includes: own [str],
+	std: own str,
+	pol: own Policy,
+}
+
+fn std_dir(o: Opts) -> own str {
+	if o.std.len() > 0 {
+		return o.std.dup();
+	}
+	if dir_exists(cfg("dev_std")) {
+		return cfg("dev_std");
+	}
+	return cfg("std");
+}
+
+fn cmd_run(o: Opts) -> int {
+	match compile_file(o.file, none, std_dir(o), o.includes, false) {
+		some p => {
+			if p.unsupported.len() > 0 {
+				printerr("tallow: suet cannot run ${o.file} yet:");
+				for u in p.unsupported {
+					printerr("  ${u}");
+				}
+				return 2;
+			}
+			var args: [str] = [o.file.dup()];
+			for a in o.args {
+				args.push(a.dup());
+			}
+			var pol = policy_open();
+			pol.max_steps = o.pol.max_steps;
+			pol.max_mem = o.pol.max_mem;
+			pol.max_depth = o.pol.max_depth;
+			pol.c_allow = o.pol.c_allow;
+			pol.caps = caps_copy(o.pol.caps);
+			for g in o.pol.gir_allow {
+				pol.gir_allow.push(g.dup());
+			}
+			let out = run_program(p, args, pol, o.file.basename().strip_suffix(".tlw"), true);
+			return out.code as int;
+		}
+		none => return 1,
+	}
+}
+
+fn cmd_disasm(o: Opts) -> int {
+	match compile_file(o.file, none, std_dir(o), o.includes, false) {
+		some p => {
+			write(disasm(p));
+			for u in p.unsupported {
+				printerr("unsupported: ${u}");
+			}
+			return 0;
+		}
+		none => return 1,
+	}
+}
+
+pure fn caps_copy(k: Caps) -> own Caps {
+	var c = Caps { all = k.all, fs_read = [], fs_write = [], net = k.net, exec = k.exec, env = [] };
+	for x in k.fs_read {
+		c.fs_read.push(x.dup());
+	}
+	for x in k.fs_write {
+		c.fs_write.push(x.dup());
+	}
+	for x in k.env {
+		c.env.push(x.dup());
+	}
+	return c;
+}
+
+/* --allow CAP: fs:DIR, fs-write:DIR, net, exec, env:NAME */
+fn grant(o: Opts, cap: str) -> bool {
+	o.pol.caps.all = false;
+	o.pol.c_allow = false;
+	if cap.starts_with("fs:") {
+		o.pol.caps.fs_read.push(cap[3..]);
+	} else if cap.starts_with("fs-write:") {
+		o.pol.caps.fs_write.push(cap[9..]);
+	} else if cap == "net" {
+		o.pol.caps.net = true;
+	} else if cap == "exec" {
+		o.pol.caps.exec = true;
+	} else if cap.starts_with("env:") {
+		o.pol.caps.env.push(cap[4..]);
+	} else {
+		printerr("tallow-suet: unknown capability `${cap}` (fs:DIR, fs-write:DIR, net, exec, env:NAME)");
+		return false;
+	}
+	return true;
+}
+
+fn main(argv: [str]) -> int {
+	var o = Opts { command = "", file = "", args = [], includes = [], std = "", pol = policy_open() };
+	var i = 1;
+	while i < argv.len() {
+		let a = argv[i];
+		if o.command.len() > 0 && o.file.len() > 0 {
+			o.args.push(a.dup());
+		} else if a == "-h" || a == "--help" {
+			print(usage());
+			return 0;
+		} else if a == "--license" {
+			print(license_text());
+			return 0;
+		} else if a == "--backend=suet" {
+			/* the default here */
+		} else if a == "-I" || a == "--std" || a == "--max-steps" || a == "--max-mem" || a == "--max-depth" ||
+		          a == "--allow" || a == "--gir" {
+			i += 1;
+			if i >= argv.len() {
+				printerr("tallow-suet: ${a} needs a value");
+				return 2;
+			}
+			let v = argv[i];
+			if a == "-I" {
+				o.includes.push(v.dup());
+			} else if a == "--std" {
+				o.std = v.dup();
+			} else if a == "--max-steps" {
+				o.pol.max_steps = v.parse_i64() ?? 0;
+			} else if a == "--max-mem" {
+				o.pol.max_mem = v.parse_i64() ?? 0;
+			} else if a == "--max-depth" {
+				o.pol.max_depth = v.parse_i64() ?? 100000;
+			} else if a == "--gir" {
+				o.pol.gir_allow.push(v.dup());
+			} else if !grant(o, v) {
+				return 2;
+			}
+		} else if a == "--sandbox" {
+			o.pol.caps = caps_none();
+			o.pol.c_allow = false;
+		} else if a == "--no-c" {
+			o.pol.c_allow = false;
+		} else if o.command.len() == 0 && (a == "run" || a == "repl" || a == "disasm") {
+			o.command = a.dup();
+		} else if a.starts_with("-") && o.file.len() == 0 {
+			printerr("tallow-suet: unknown option `${a}`\n${usage()}");
+			return 2;
+		} else if o.file.len() == 0 {
+			if o.command.len() == 0 {
+				o.command = "run".dup();
+			}
+			o.file = a.dup();
+		}
+		i += 1;
+	}
+	if o.command == "repl" {
+		return repl_main(std_dir(o), o.includes, o.pol) as int;
+	}
+	if o.file.len() == 0 {
+		printerr(usage());
+		return 2;
+	}
+	if o.command == "disasm" {
+		return cmd_disasm(o);
+	}
+	return cmd_run(o);
+}

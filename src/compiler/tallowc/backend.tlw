@@ -1,0 +1,64 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallowc.backend - which backend runs a program (tallow 0.22).
+ *
+ * TALLOW: Tallow Ain't Like Lame Obsolete Wrappers.
+ *
+ * `tallow run` renders to C and builds with gcc (the default,
+ * `--backend=c`); `tallow run --backend=suet` and `tallow repl` run on
+ * suet, the bytecode VM. suet lives in its own program, tallow-suet,
+ * installed beside tallow, so the compiler's bootstrap needs neither
+ * libffi nor libgirepository; this module hands the command over to it.
+ */
+module tallowc.backend prefix "tc_backend";
+
+/* `tallow repl`, or `tallow run --backend=suet ...` (before the file) */
+pure fn suet_requested(args: [str]) -> bool {
+	if args.len() < 2 {
+		return false;
+	}
+	if args[1] == "repl" {
+		return true;
+	}
+	if args[1] != "run" {
+		return false;
+	}
+	for i in 2..args.len() {
+		let a = args[i];
+		if a == "--backend=suet" {
+			return true;
+		}
+		if !a.starts_with("-") {
+			return false;
+		}
+	}
+	return false;
+}
+
+/* the directory of the running executable */
+fn self_dir() -> own str = inline c () -> own str {
+	g_autofree gchar *exe = g_file_read_link("/proc/self/exe", NULL);
+
+	if (exe == NULL)
+		return g_strdup("");
+	return g_path_get_dirname(exe);
+}
+
+/* run tallow-suet (beside this tallow, else on PATH) with our arguments */
+fn suet_handover(args: [str]) -> int {
+	var exe = "${self_dir()}/tallow-suet";
+	if !file_exists(exe) {
+		exe = "tallow-suet".dup();
+	}
+	var argv: [str] = [exe.dup()];
+	for i in 1..args.len() {
+		argv.push(args[i].dup());
+	}
+	match run_command(argv) {
+		ok status => return status as int,
+		err e => {
+			printerr("tallow: cannot run tallow-suet (the suet backend; build it with libffi-devel): ${e.message}");
+			return 1;
+		}
+	}
+}

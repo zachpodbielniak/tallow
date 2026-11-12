@@ -1,0 +1,401 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * suet.repl - `tallow repl`: a line-oriented read-eval-print loop on suet.
+ *
+ * TALLOW: Tallow Ain't Like Lame Obsolete Wrappers.
+ *
+ * The session is a program that grows: items (fn, struct, type, import,
+ * ...) entered so far, then `fn main()` holding every statement that ran.
+ * Each input is checked as part of that whole program, so names, types
+ * and ownership are the compiler's own; only the new statements run, in
+ * the same machine (its heap keeps every earlier value), with main's
+ * slots preloaded from the bindings the earlier inputs left. An input
+ * that is an expression prints its value.
+ */
+module suet.repl prefix "suet_repl";
+
+import tallowc.util;
+import tallowc.diag;
+import tallowc.types;
+import tallowc.check;
+import suet.bc;
+import suet.compile;
+import suet.vm;
+import suet.driver;
+
+extern include "suet-rt.h";
+
+extern fn suet_read_line(prompt: str) -> own ?str = "suet_read_line";
+extern fn suet_stdin_is_tty() -> bool = "suet_stdin_is_tty";
+
+struct Session {
+	items: own [str],
+	stmts: own [str],
+	/* top-level statements of main that already ran */
+	ran: i64,
+	/* the bindings they left: name, tag, value */
+	names: own [str],
+	tags: own [i64],
+	vals: own [i64],
+	std: own str,
+	includes: own [str],
+	drv: own Driver,
+	/* set by `exit(n)` in an input */
+	quit: bool,
+	code: i64,
+	/* how the last input went; a quiet session (a library host) only
+	 * records its errors instead of printing them */
+	ok: bool,
+	error: own str,
+	quiet: bool,
+}
+
+/* a session under `pol`, with nothing entered yet */
+fn session_make(std: str, includes: [str], pol: own Policy) -> own Session {
+	var incs: [str] = [];
+	for i in includes {
+		incs.push(i.dup());
+	}
+	return Session { items = [], stmts = [], ran = 0, names = [], tags = [], vals = [], std = std.dup(), includes = incs,
+		drv = driver_new(pol, false), quit = false, code = 0, ok = true, error = "", quiet = false };
+}
+
+/* report a failed input */
+fn fail_input(s: Session, msg: str) {
+	s.ok = false;
+	s.error = msg.dup();
+	if !s.quiet {
+		write_err(msg);
+		if !msg.ends_with("\n") {
+			write_err("\n");
+		}
+	}
+}
+
+/* a compile of the session's text: the program, or the diagnostics */
+struct Attempt {
+	prog: own ?Program,
+	report: own str,
+}
+
+pure fn starts_word(s: str, w: str) -> bool {
+	return s == w || s.starts_with("${w} ") || s.starts_with("${w}\t");
+}
+
+/* does the input declare items rather than run statements */
+pure fn is_item(text: str) -> bool {
+	let t = text.trim();
+	for w in ["fn", "pure", "struct", "type", "import", "extern", "iface", "impl", "async", "module", "uses"] {
+		if starts_word(t, w) {
+			return true;
+		}
+	}
+	if t.starts_with("@") {
+		return true;
+	}
+	/* `name :: A -> B` signatures and their clauses */
+	match t.find(" ::") {
+		some i => {
+			let head = t[0..i];
+			return !head.contains(" ") && !head.contains("(");
+		}
+		none => return false,
+	}
+}
+
+/* the whole program text: imports, items, then main with the statements */
+pure fn assemble(items: [str], stmts: [str]) -> own str {
+	var out: [str] = [];
+	for it in items {
+		if it.trim().starts_with("import") {
+			out.push(it.dup());
+		}
+	}
+	for it in items {
+		if !it.trim().starts_with("import") {
+			out.push(it.dup());
+		}
+	}
+	out.push("fn main() {");
+	for s in stmts {
+		out.push(s.dup());
+	}
+	out.push("}");
+	return out.join("\n");
+}
+
+fn attempt(s: Session, text: str) -> own Attempt {
+	var c = compiler_new();
+	for dir in s.includes {
+		c.search.push(dir.dup());
+	}
+	c.search.push(s.std.dup());
+	c.overrides["repl.tlw"] = text.dup();
+	if !compiler_load(c, "repl.tlw", true) || !compiler_check(c) {
+		return Attempt { prog = none, report = c.d.out.str().dup() };
+	}
+	let p = compile_program(c, true);
+	if p.unsupported.len() > 0 {
+		var lines: [str] = [];
+		for u in p.unsupported {
+			lines.push("suet cannot run this yet: ${u}");
+		}
+		return Attempt { prog = none, report = "${lines.join("\n")}\n" };
+	}
+	return Attempt { prog = some p, report = "" };
+}
+
+/* a binding of a function value cannot outlive its program's numbering */
+fn keepable(m: Vm, t: i64, v: i64) -> bool {
+	if t == T_FN {
+		return false;
+	}
+	if t == T_REF && v >= 0 && v < m.heap.len() {
+		match m.heap[v] {
+			ORec { kind, .. } => return kind != K_CLOSURE,
+			_ => {}
+		}
+	}
+	return true;
+}
+
+/* run the new statements of program p (after the `s.ran` earlier ones) */
+fn run_input(s: Session, vm: own Vm, p: Program, stmt: str) -> own Vm {
+	var m = vm;
+	var slots: [i64] = [];
+	var tags: [i64] = [];
+	var vals: [i64] = [];
+	for i, name in p.bind_names {
+		for k, sn in s.names {
+			if sn == name {
+				slots.push(p.bind_slots[i]);
+				tags.push(s.tags[k]);
+				vals.push(s.vals[k]);
+			}
+		}
+	}
+	var pc = 0;
+	if s.ran < p.stmt_pcs.len() {
+		pc = p.stmt_pcs[s.ran];
+	}
+	m = vm_load(m, p);
+	m.enum_vals = resolve_enums(s.drv, p);
+	m = vm_start_at(m, p.main_fn, pc, slots, tags, vals);
+	s.drv.stop = "".dup();
+	m = drive(s.drv, m, p);
+	let o = outcome(s.drv, m, p);
+	suet_flush();
+	if o.how == "kept" {
+		s.stmts.push(stmt.dup());
+		s.ran = p.stmt_pcs.len() - 1;
+		var names: [str] = [];
+		var nt: [i64] = [];
+		var nv: [i64] = [];
+		for i, name in p.bind_names {
+			let at = m.bp + p.bind_slots[i];
+			if at >= m.st.len() {
+				continue;
+			}
+			let t = m.tg[at];
+			let v = m.st[at];
+			if !keepable(m, t, v) {
+				if !s.quiet {
+					printerr("(the function value `${name}` is not kept between inputs: name a `fn` instead, or use it in the same input)");
+				}
+				continue;
+			}
+			names.push(name.dup());
+			nt.push(t);
+			nv.push(v);
+		}
+		s.names = names;
+		s.tags = nt;
+		s.vals = nv;
+		return m;
+	}
+	if o.how == "exit" {
+		s.quit = true;
+		s.code = o.code;
+		return m;
+	}
+	if o.how == "panic" {
+		fail_input(s, "tallow: panic: ${o.msg}");
+	} else if o.how == "failed" {
+		fail_input(s, "error: ${o.msg}");
+	} else if o.how == "denied" {
+		fail_input(s, "tallow: suet: sandbox: denied ${o.msg}");
+	} else {
+		fail_input(s, "tallow: suet: ${o.msg}");
+	}
+	return m;
+}
+
+/* one input: an item, a statement, or an expression to print */
+fn eval_input(s: Session, vm: own Vm, input: str) -> own Vm {
+	var m = vm;
+	s.ok = true;
+	s.error = "".dup();
+	let text = input.trim();
+	if text.len() == 0 {
+		return m;
+	}
+	if is_item(text) {
+		var items: [str] = [];
+		for it in s.items {
+			items.push(it.dup());
+		}
+		items.push(text.dup());
+		let a = attempt(s, assemble(items, s.stmts));
+		match a.prog {
+			some _ => s.items.push(text.dup()),
+			none => fail_input(s, a.report),
+		}
+		return m;
+	}
+	var cands: [str] = [];
+	if text.ends_with(";") {
+		cands.push(text.dup());
+	} else {
+		/* an expression prints its value; else a statement missing its `;`,
+		 * else a block statement (`if`, `for`, ...) as written */
+		cands.push("print(\"\${${text}}\");");
+		cands.push("${text};");
+		cands.push(text.dup());
+	}
+	var report = "".dup();
+	/* the diagnostics shown when nothing fits: the statement form's, or
+	 * the block form's for an input ending in `}` */
+	var shown = cands.len() - 1;
+	if cands.len() == 3 && !text.ends_with("}") {
+		shown = 1;
+	}
+	for ci, cand in cands {
+		var stmts: [str] = [];
+		for st in s.stmts {
+			stmts.push(st.dup());
+		}
+		stmts.push(cand.dup());
+		let a = attempt(s, assemble(s.items, stmts));
+		match a.prog {
+			some p => {
+				return run_input(s, m, p, cand);
+			}
+			none => {
+				if ci == shown {
+					report = a.report.dup();
+				}
+			}
+		}
+	}
+	fail_input(s, report);
+	return m;
+}
+
+/* how deep the braces of `text` are still open (strings and chars skipped) */
+pure fn open_braces(text: str) -> i64 {
+	var depth = 0;
+	var in_str = false;
+	var i = 0;
+	while i < text.len() {
+		let ch = text[i];
+		if in_str {
+			if ch == '\\' {
+				i += 1;
+			} else if ch == '"' {
+				in_str = false;
+			}
+		} else if ch == '"' {
+			in_str = true;
+		} else if ch == '{' || ch == '(' || ch == '[' {
+			depth += 1;
+		} else if ch == '}' || ch == ')' || ch == ']' {
+			depth -= 1;
+		}
+		i += 1;
+	}
+	return depth;
+}
+
+pure fn repl_help() -> str {
+	return "suet REPL: enter statements, expressions (their value is printed) or items (fn, struct, type, import, ...).\nAn unfinished line (open brace) continues on the next. Commands:\n  :help   this text\n  :items  the items entered so far\n  :reset  forget everything\n  :quit   leave (also end of input, or exit(n))";
+}
+
+/*
+ * the loop: read an input (more lines while braces are open), evaluate,
+ * repeat until end of input, `:quit` or `exit(n)`
+ */
+fn repl_main(std: str, includes: [str], pol: Policy) -> i64 {
+	var p = policy_open();
+	p.max_steps = pol.max_steps;
+	p.max_mem = pol.max_mem;
+	p.max_depth = pol.max_depth;
+	p.c_allow = pol.c_allow;
+	p.caps.all = pol.caps.all;
+	p.caps.net = pol.caps.net;
+	p.caps.exec = pol.caps.exec;
+	for x in pol.caps.fs_read {
+		p.caps.fs_read.push(x.dup());
+	}
+	for x in pol.caps.fs_write {
+		p.caps.fs_write.push(x.dup());
+	}
+	for x in pol.caps.env {
+		p.caps.env.push(x.dup());
+	}
+	for g in pol.gir_allow {
+		p.gir_allow.push(g.dup());
+	}
+	var s = session_make(std, includes, p);
+	var vm = vm_empty();
+	if suet_stdin_is_tty() {
+		print("tallow repl (suet) - :help for help, :quit to leave");
+	}
+	while !s.quit {
+		var input = "".dup();
+		var prompt = "suet> ";
+		var done = false;
+		while true {
+			match suet_read_line(prompt) {
+				some line => {
+					if input.len() > 0 {
+						input = "${input}\n${line}";
+					} else {
+						input = line.dup();
+					}
+				}
+				none => {
+					done = true;
+					break;
+				}
+			}
+			if open_braces(input) <= 0 {
+				break;
+			}
+			prompt = "....> ";
+		}
+		let t = input.trim();
+		if t == ":quit" || t == ":q" {
+			break;
+		}
+		if t == ":help" {
+			print(repl_help());
+		} else if t == ":items" {
+			for it in s.items {
+				print(it);
+			}
+		} else if t == ":reset" {
+			s.items.clear();
+			s.stmts.clear();
+			s.names.clear();
+			s.tags.clear();
+			s.vals.clear();
+			s.ran = 0;
+		} else {
+			vm = eval_input(s, vm, input);
+		}
+		if done {
+			break;
+		}
+	}
+	return s.code;
+}

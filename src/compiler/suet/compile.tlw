@@ -1,0 +1,2065 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * suet.compile - the checked AST to suet bytecode.
+ *
+ * TALLOW: Tallow Ain't Like Lame Obsolete Wrappers.
+ *
+ * The whole pass is `pure`: it reads the checker's annotations (types,
+ * symbols, resolved items, builtins) and threads one owned `Bc` through
+ * every function, so it can change it without anyone else seeing. It
+ * compiles the functions reachable from `main` (one worklist), each into
+ * the shared code array. Constructs the VM cannot run yet are collected in
+ * `unsupported` with their position instead of being compiled; a program
+ * with any is refused before it starts (docs/compiler/suet.org).
+ */
+module suet.compile prefix "suet_cc";
+
+import tallowc.util;
+import tallowc.diag;
+import tallowc.ast;
+import tallowc.types;
+import suet.bc;
+import suet.vm;
+
+/* the compile state, threaded (own) through every function of the pass */
+struct Bc {
+	c: borrow Compiler,
+	code: own [i64],
+	lines: own [i64],
+	line: i64,
+	fns: own [FnInfo],
+	fn_of: own {i64: i64},
+	queue: own [i64],
+	strs: own [str],
+	str_of: own {str: i64},
+	exts: own [ExtInfo],
+	ext_of: own {str: i64},
+	enums: own [EnumRef],
+	enum_of: own {str: i64},
+	/* the function being compiled: symbol -> frame slot, slot count */
+	slots: own {i64: i64},
+	nslots: i64,
+	cur: i64,
+	/* the capture symbols of each lambda item, and the current lambda's */
+	lam_caps: own {i64: [i64]},
+	caps: own [i64],
+	/* loops: jumps to patch at the end (break) and the continue point */
+	brk: own [[i64]],
+	cont: own [[i64]],
+	/* the failing jumps of the pattern being compiled */
+	fails: own [i64],
+	/* `ensures`: the result slot and the returns that jump to the checks */
+	ens_slot: i64,
+	ens_jumps: own [i64],
+	unsupported: own [str],
+	/* REPL: compile main's top-level statements with their pcs and keep
+	 * the frame at the end instead of returning */
+	repl: bool,
+	stmt_pcs: own [i64],
+	bind_names: own [str],
+	bind_slots: own [i64],
+	/* a result handed back by a helper (a slot, an index, a patch address) */
+	r: i64,
+}
+
+/* ---- emitting ---- */
+
+pure fn emit(b_in: own Bc, w: i64) -> own Bc {
+	var b = b_in;
+	b.code.push(w);
+	b.lines.push(b.line);
+	return b;
+}
+
+pure fn op0(b_in: own Bc, o: i64) -> own Bc {
+	var b = b_in;
+	return emit(b, o);
+}
+
+pure fn op1(b_in: own Bc, o: i64, a: i64) -> own Bc {
+	var b = b_in;
+	b = emit(b, o);
+	return emit(b, a);
+}
+
+/* the same with the helper result r as the (first) operand */
+pure fn op1r(b_in: own Bc, o: i64) -> own Bc {
+	var b = b_in;
+	let r = b.r;
+	return op1(b, o, r);
+}
+
+pure fn op2r(b_in: own Bc, o: i64, x: i64) -> own Bc {
+	var b = b_in;
+	let r = b.r;
+	return op2(b, o, r, x);
+}
+
+pure fn callxr(b_in: own Bc, nargs: i64) -> own Bc {
+	var b = b_in;
+	let r = b.r;
+	return op2(b, OP_CALLX, r, nargs);
+}
+
+pure fn op2(b_in: own Bc, o: i64, a: i64, x: i64) -> own Bc {
+	var b = b_in;
+	b = emit(b, o);
+	b = emit(b, a);
+	return emit(b, x);
+}
+
+/* a jump whose target is not known yet: r is the word to patch */
+pure fn jump(b_in: own Bc, o: i64) -> own Bc {
+	var b = b_in;
+	b = op1(b, o, -1);
+	b.r = b.code.len() - 1;
+	return b;
+}
+
+/* point the jump word `at` here */
+pure fn patch(b_in: own Bc, at: i64) -> own Bc {
+	var b = b_in;
+	b.code[at] = b.code.len();
+	return b;
+}
+
+pure fn patch_all(b_in: own Bc, ats: [i64]) -> own Bc {
+	var b = b_in;
+	for a in ats {
+		b.code[a] = b.code.len();
+	}
+	return b;
+}
+
+/* a constant string: r is its index */
+pure fn sconst(b_in: own Bc, s: str) -> own Bc {
+	var b = b_in;
+	match b.str_of[s] {
+		some k => {
+			b.r = k;
+			return b;
+		}
+		none => {}
+	}
+	b.strs.push(s.dup());
+	b.r = b.strs.len() - 1;
+	b.str_of[s] = b.r;
+	return b;
+}
+
+pure fn push_str(b_in: own Bc, s: str) -> own Bc {
+	var b = b_in;
+	b = sconst(b, s);
+	return op1r(b, OP_PUSH_STR);
+}
+
+/* the frame slot of a symbol (allocated on first sight): r */
+pure fn slot(b_in: own Bc, sym: i64) -> own Bc {
+	var b = b_in;
+	match b.slots[sym] {
+		some s => {
+			b.r = s;
+			return b;
+		}
+		none => {}
+	}
+	b.slots[sym] = b.nslots;
+	b.r = b.nslots;
+	b.nslots += 1;
+	return b;
+}
+
+/* a fresh temporary slot: r */
+pure fn tmp(b_in: own Bc) -> own Bc {
+	var b = b_in;
+	b.r = b.nslots;
+	b.nslots += 1;
+	return b;
+}
+
+pure fn loc_text(c: Compiler, l: Loc) -> own str {
+	if l.src >= 0 && l.src < c.d.sources.len() {
+		return "${c.d.sources[l.src].path}:${l.line}";
+	}
+	return "?:${l.line}".dup();
+}
+
+/* a construct suet cannot run: recorded, and a panic in its place */
+pure fn unsup(b_in: own Bc, l: Loc, what: str) -> own Bc {
+	var b = b_in;
+	let msg = "${loc_text(b.c, l)}: ${what}";
+	var seen = false;
+	for u in b.unsupported {
+		if u == msg {
+			seen = true;
+		}
+	}
+	if !seen {
+		b.unsupported.push(msg.dup());
+	}
+	b = push_str(b, "suet cannot run ${what}");
+	return op0(b, OP_PANIC);
+}
+
+/* ---- types ---- */
+
+pure fn kind(b: Bc, t: i64) -> TKind {
+	if t < 0 {
+		return KError;
+	}
+	return b.c.types[t].kind;
+}
+
+pure fn is_unsigned(k: TKind) -> bool {
+	return k == KU8 || k == KU16 || k == KU32 || k == KU64;
+}
+
+/* the width an integer kind wraps at (0: 64 bits, nothing to do) */
+pure fn int_bits(k: TKind) -> i64 {
+	if k == KI8 || k == KU8 {
+		return 8;
+	}
+	if k == KI16 || k == KU16 {
+		return 16;
+	}
+	if k == KI32 || k == KU32 || k == KInt {
+		return 32;
+	}
+	return 0;
+}
+
+/* wrap the value on top of the stack to the width of type t */
+pure fn trunc(b_in: own Bc, t: i64) -> own Bc {
+	var b = b_in;
+	let k = kind(b, t);
+	let bits = int_bits(k);
+	if bits == 0 {
+		return b;
+	}
+	var signed = 1;
+	if is_unsigned(k) {
+		signed = 0;
+	}
+	return op2(b, OP_TRUNC, bits, signed);
+}
+
+/* ---- functions, externs, enums ---- */
+
+/* the function index of a Tallow function item (queued on first use): r */
+pure fn fn_ref(b_in: own Bc, id: i64) -> own Bc {
+	var b = b_in;
+	match b.fn_of[id] {
+		some f => {
+			b.r = f;
+			return b;
+		}
+		none => {}
+	}
+	let it = item_of(b.c, id);
+	b.fns.push(FnInfo { name = it.name.dup(), item = id, entry = -1, nparams = item_params(b.c, it).len(), nlocals = 0 });
+	b.r = b.fns.len() - 1;
+	b.fn_of[id] = b.r;
+	b.queue.push(id);
+	return b;
+}
+
+/* the marshalling kind of a value of type t crossing to C */
+pure fn mkind(c: Compiler, t: i64, ownp: bool) -> own str {
+	if t < 0 {
+		return "x:an unknown type".dup();
+	}
+	let x = c.types[t];
+	let k = x.kind;
+	var q = "";
+	if x.nullable {
+		q = "?";
+	}
+	if k == KUnit || k == KNever {
+		return "unit".dup();
+	}
+	if k == KStr {
+		if ownp {
+			return "${q}ostr";
+		}
+		return "${q}str";
+	}
+	if k == KArray && !x.nullable {
+		let ek = c.types[x.elem].kind;
+		var o = "";
+		if ownp {
+			o = "o";
+		}
+		if ek == KStr {
+			return "${o}strv";
+		}
+		if ek == KU8 {
+			return "${o}bytes";
+		}
+		if ek == KI64 {
+			return "${o}i64v";
+		}
+		return "x:an array of this element type".dup();
+	}
+	if k == KExtern || k == KStruct {
+		if k == KStruct && !item_is_gobject_type(item_of(c, x.item)) {
+			return "x:a Tallow struct".dup();
+		}
+		if ownp {
+			return "${q}H";
+		}
+		return "${q}h";
+	}
+	var base = "";
+	if k == KBool {
+		base = "bool";
+	} else if k == KI8 {
+		base = "i8";
+	} else if k == KI16 {
+		base = "i16";
+	} else if k == KI32 {
+		base = "i32";
+	} else if k == KI64 {
+		base = "i64";
+	} else if k == KInt {
+		base = "int";
+	} else if k == KU8 {
+		base = "u8";
+	} else if k == KU16 {
+		base = "u16";
+	} else if k == KU32 {
+		base = "u32";
+	} else if k == KU64 {
+		base = "u64";
+	} else if k == KF32 {
+		base = "f32";
+	} else if k == KF64 {
+		base = "f64";
+	} else if k == KEnum {
+		base = "int";
+	} else {
+		return "x:a value of this type".dup();
+	}
+	return "${q}${base}";
+}
+
+/* the free function of a handle result of type t */
+pure fn free_of(c: Compiler, t: i64) -> own str {
+	let x = c.types[t];
+	if x.kind != KExtern && x.kind != KStruct {
+		return "".dup();
+	}
+	if x.item < 0 {
+		return "".dup();
+	}
+	let it = item_of(c, x.item);
+	if item_is_gobject_type(it) {
+		return "g_object_unref".dup();
+	}
+	return item_free_fn(it).dup();
+}
+
+/* the GIR namespace and version a module was imported as */
+pure fn gir_ns(c: Compiler, m: i64) -> own str {
+	if m < 0 || m >= c.modules.len() || !c.modules[m].is_gir {
+		return "".dup();
+	}
+	return (c.modules[m].name ?? "").dup();
+}
+
+pure fn gir_version(c: Compiler, m: i64) -> own str {
+	for md in c.modules {
+		for imp in md.imports {
+			if imp.mod_id == m && imp.gir && imp.version.len() > 0 {
+				return imp.version.dup();
+			}
+		}
+	}
+	return "".dup();
+}
+
+/* the extern descriptor of an `extern fn` item (GIR functions too): r */
+pure fn ext_item(b_in: own Bc, id: i64) -> own Bc {
+	var b = b_in;
+	let key = "i${id}";
+	match b.ext_of[key] {
+		some x => {
+			b.r = x;
+			return b;
+		}
+		none => {}
+	}
+	let c = b.c;
+	let it = item_of(c, id);
+	let m = id / ITEM_SHIFT;
+	var params: [str] = [];
+	for prm in item_params(c, it) {
+		params.push(mkind(c, prm.ty, prm.ownp));
+	}
+	var cname = "".dup();
+	var fallible = false;
+	match it.k {
+		IExternFn { cname = cn, fallible = fl, .. } => {
+			cname = cn.dup();
+			fallible = fl;
+		}
+		_ => {}
+	}
+	if it.gir_args.len() > 0 || it.gir_outs.len() > 0 || it.gir_ret.len() > 0 {
+		params.push("x:a GIR call with out parameters, C arrays or hidden arguments".dup());
+	}
+	let ns = gir_ns(c, m);
+	var name = it.name.dup();
+	if ns.len() > 0 {
+		name = "${ns}.${it.name}";
+	}
+	var ret = mkind(c, it.ret_ty, it.ret_own);
+	var free_fn = "".dup();
+	if it.ret_ty >= 0 {
+		free_fn = free_of(c, it.ret_ty);
+	}
+	b.exts.push(ExtInfo { name = name, cname = cname, ns = ns.dup(), version = gir_version(c, m), params = params, ret = ret,
+		fallible = fallible, free_fn = free_fn, sink = it.gir_sink.len() > 0, cap = "" });
+	b.r = b.exts.len() - 1;
+	b.ext_of[key] = b.r;
+	return b;
+}
+
+/* a runtime function the lowering calls that no Tallow item declares: r */
+pure fn ext_rt(b_in: own Bc, cname: str, params: [str], ret: str, fallible: bool, free_fn: str) -> own Bc {
+	var b = b_in;
+	match b.ext_of[cname] {
+		some x => {
+			b.r = x;
+			return b;
+		}
+		none => {}
+	}
+	var ps: [str] = [];
+	for p in params {
+		ps.push(p.dup());
+	}
+	b.exts.push(ExtInfo { name = cname.dup(), cname = cname.dup(), ns = "", version = "", params = ps, ret = ret.dup(),
+		fallible = fallible, free_fn = free_fn.dup(), sink = false, cap = "" });
+	b.r = b.exts.len() - 1;
+	b.ext_of[cname] = b.r;
+	return b;
+}
+
+/* the GObject name of a GIR property item */
+pure fn prop_cname(b: Bc, id: i64) -> own str {
+	match item_of(b.c, id).k {
+		IExternFn { cname, .. } => return cname.dup(),
+		_ => return "".dup(),
+	}
+}
+
+/* the property helper kind of a GIR property of type t */
+pure fn prop_kind(b: Bc, t: i64) -> str {
+	let k = kind(b, t);
+	if k == KStr {
+		return "str";
+	}
+	if k == KBool {
+		return "bool";
+	}
+	if k == KF32 || k == KF64 {
+		return "f64";
+	}
+	if k == KExtern || k == KStruct {
+		return "obj";
+	}
+	return "int";
+}
+
+/* a GIR property read (`get`) or write (`set`) of item `id`: r is the ext */
+pure fn ext_prop(b_in: own Bc, id: i64, get: bool) -> own Bc {
+	var b = b_in;
+	let c = b.c;
+	let it = item_of(c, id);
+	let pk = prop_kind(b, it.ret_ty);
+	var what = "set";
+	if get {
+		what = "get";
+	}
+	let key = "p${id}:${what}";
+	match b.ext_of[key] {
+		some x => {
+			b.r = x;
+			return b;
+		}
+		none => {}
+	}
+	var pname = "".dup();
+	match it.k {
+		IExternFn { cname, .. } => {
+			pname = cname.dup();
+		}
+		_ => {}
+	}
+	let m = id / ITEM_SHIFT;
+	let ns = gir_ns(c, m);
+	var params: [str] = ["h", "str"];
+	var ret = "unit".dup();
+	var vk = "i64".dup();
+	if pk == "str" {
+		vk = "?str".dup();
+	} else if pk == "bool" {
+		vk = "bool".dup();
+	} else if pk == "f64" {
+		vk = "f64".dup();
+	} else if pk == "obj" {
+		vk = "?h".dup();
+	}
+	if get {
+		ret = vk.dup();
+		if pk == "str" {
+			ret = "?ostr".dup();
+		} else if pk == "obj" {
+			ret = "?H".dup();
+		}
+	} else {
+		params.push(vk.dup());
+	}
+	b.exts.push(ExtInfo { name = "${ns}.${it.name.replace("_:prop:", ":")}", cname = "suet_prop_${what}_${pk}", ns = ns.dup(),
+		version = gir_version(c, m), params = params, ret = ret, fallible = false, free_fn = "g_object_unref", sink = false,
+		cap = pname });
+	b.r = b.exts.len() - 1;
+	b.ext_of[key] = b.r;
+	return b;
+}
+
+pure fn callx(b_in: own Bc, x: i64, nargs: i64) -> own Bc {
+	var b = b_in;
+	return op2(b, OP_CALLX, x, nargs);
+}
+
+/* push the value of variant vidx of enum item `item` */
+pure fn enum_val(b_in: own Bc, item: i64, vidx: i64) -> own Bc {
+	var b = b_in;
+	let c = b.c;
+	let m = item / ITEM_SHIFT;
+	if !c.modules[m].is_gir {
+		return op1(b, OP_PUSH_INT, vidx);
+	}
+	let it = item_of(c, item);
+	let v = variant_of(c, item, vidx);
+	let key = "${item}:${vidx}";
+	match b.enum_of[key] {
+		some k => return op1(b, OP_PUSH_ENUM, k),
+		none => {}
+	}
+	b.enums.push(EnumRef { ns = gir_ns(c, m), version = gir_version(c, m), type_name = it.name.dup(), member = v.name.dup() });
+	let k = b.enums.len() - 1;
+	b.enum_of[key] = k;
+	return op1(b, OP_PUSH_ENUM, k);
+}
+
+/* ---- expressions ---- */
+
+/* the FMT kind of an interpolated value of type t */
+pure fn fmt_kind(k: TKind) -> i64 {
+	if k == KStr {
+		return 0;
+	}
+	if k == KBool {
+		return 1;
+	}
+	if k == KF32 || k == KF64 {
+		return 2;
+	}
+	if k == KU64 {
+		return 4;
+	}
+	if k == KI8 || k == KI16 || k == KI32 || k == KInt {
+		return 5;
+	}
+	if k == KU8 || k == KU16 || k == KU32 {
+		return 6;
+	}
+	return 3;
+}
+
+pure fn cstring(b_in: own Bc, parts: [StrPart]) -> own Bc {
+	var b = b_in;
+	var n = 0;
+	var pending: [str] = [];
+	for part in parts {
+		match part.expr {
+			some pe => {
+				if pending.len() > 0 {
+					b = push_str(b, pending.join(""));
+					pending.clear();
+					n += 1;
+				}
+				b = cx(b, pe);
+				var spec = -1;
+				match part.spec {
+					some sp => {
+						b = sconst(b, sp);
+						spec = b.r;
+					}
+					none => {}
+				}
+				let fk = fmt_kind(kind(b, pe.ty));
+				b = op2(b, OP_FMT, fk, spec);
+				n += 1;
+			}
+			none => pending.push((part.text ?? "").dup()),
+		}
+	}
+	if pending.len() > 0 || n == 0 {
+		b = push_str(b, pending.join(""));
+		n += 1;
+	}
+	if n > 1 {
+		b = op1(b, OP_CAT, n);
+	}
+	return b;
+}
+
+/* a constant item's value */
+pure fn cconst(b_in: own Bc, id: i64, l: Loc) -> own Bc {
+	var b = b_in;
+	let it = item_of(b.c, id);
+	if it.const_eval && it.const_state == 2 {
+		if kind(b, it.ty) == KBool {
+			return op1(b, OP_PUSH_BOOL, it.const_i);
+		}
+		return op1(b, OP_PUSH_INT, it.const_i);
+	}
+	match it.k {
+		IConst { value, .. } => return cx(b, value),
+		_ => {}
+	}
+	return unsup(b, l, "this constant");
+}
+
+/* read a local or capture symbol */
+pure fn load_sym(b_in: own Bc, sym: i64) -> own Bc {
+	var b = b_in;
+	if b.c.syms[sym].is_capture {
+		for i, s in b.caps {
+			if s == sym {
+				return op1(b, OP_LOAD_CAP, i);
+			}
+		}
+	}
+	b = slot(b, sym);
+	return op1r(b, OP_LOAD);
+}
+
+pure fn store_sym(b_in: own Bc, sym: i64) -> own Bc {
+	var b = b_in;
+	if sym < 0 {
+		return op0(b, OP_POP);
+	}
+	if b.c.syms[sym].is_capture {
+		for i, s in b.caps {
+			if s == sym {
+				return op1(b, OP_STORE_CAP, i);
+			}
+		}
+	}
+	b = slot(b, sym);
+	return op1r(b, OP_STORE);
+}
+
+/* the index of a field of a struct (its own fields; -1 when inherited) */
+pure fn field_index(b: Bc, item: i64, name: str) -> i64 {
+	if item < 0 {
+		return -1;
+	}
+	return find_field(item_fields(b.c, item_of(b.c, item)), name);
+}
+
+/* a struct or sum variant value from field initialisers */
+pure fn cconstruct(b_in: own Bc, e: Expr, inits: [FieldInit]) -> own Bc {
+	var b = b_in;
+	let c = b.c;
+	if e.vitem >= 0 {
+		let sit = item_of(c, e.vitem);
+		if item_is_enum(sit) {
+			return enum_val(b, e.vitem, e.vidx);
+		}
+		let v = variant_of(c, e.vitem, e.vidx);
+		for f in v.fields {
+			b = cinit(b, inits, f.name);
+		}
+		return op2(b, OP_NEW_REC, e.vitem, e.vidx) |> emit(v.fields.len());
+	}
+	let t = e.ty;
+	if t < 0 || kind(b, t) != KStruct {
+		return unsup(b, e.loc, "this constructor");
+	}
+	let sid = c.types[t].item;
+	let sit = item_of(c, sid);
+	if sit.gtype.len() > 0 {
+		return unsup(b, e.loc, "@gtype classes (GObject subclasses defined in Tallow)");
+	}
+	let fields = item_fields(c, sit);
+	for f in fields {
+		b = cinit(b, inits, f.name);
+	}
+	return op2(b, OP_NEW_REC, sid, 0) |> emit(fields.len());
+}
+
+pure fn cinit(b_in: own Bc, inits: [FieldInit], name: str) -> own Bc {
+	var b = b_in;
+	for fi in inits {
+		if fi.name == name {
+			return cx(b, fi.value);
+		}
+	}
+	return op0(b, OP_PUSH_NONE);
+}
+
+/* arithmetic and bitwise operators on two values of type t */
+pure fn arith(b_in: own Bc, op: Op, t: i64) -> own Bc {
+	var b = b_in;
+	let k = kind(b, t);
+	if k == KF32 || k == KF64 {
+		return match op {
+			OpAdd => op0(b, OP_FADD),
+			OpSub => op0(b, OP_FSUB),
+			OpMul => op0(b, OP_FMUL),
+			OpDiv => op0(b, OP_FDIV),
+			_ => op0(b, OP_POWF),
+		};
+	}
+	let u = is_unsigned(k);
+	var o = OP_ADD;
+	if op == OpSub {
+		o = OP_SUB;
+	} else if op == OpMul {
+		o = OP_MUL;
+	} else if op == OpDiv {
+		o = match u { true => OP_DIVU, false => OP_DIV };
+	} else if op == OpMod {
+		o = match u { true => OP_MODU, false => OP_MOD };
+	} else if op == OpPow {
+		o = match u { true => OP_POWU, false => OP_POWI };
+	} else if op == OpBitAnd {
+		o = OP_BAND;
+	} else if op == OpBitOr {
+		o = OP_BOR;
+	} else if op == OpBitXor {
+		o = OP_BXOR;
+	} else if op == OpShl {
+		o = OP_SHL;
+	} else if op == OpShr {
+		o = match u { true => OP_SHRU, false => OP_SHR };
+	}
+	b = op0(b, o);
+	return trunc(b, t);
+}
+
+/* a comparison of two values of type t */
+pure fn compare(b_in: own Bc, op: Op, t: i64) -> own Bc {
+	var b = b_in;
+	let k = kind(b, t);
+	var idx = 0;
+	if op == OpNe {
+		idx = 1;
+	} else if op == OpLt {
+		idx = 2;
+	} else if op == OpLe {
+		idx = 3;
+	} else if op == OpGt {
+		idx = 4;
+	} else if op == OpGe {
+		idx = 5;
+	}
+	if k == KStr {
+		return op1(b, OP_SCMP, idx);
+	}
+	if k == KF32 || k == KF64 {
+		return op0(b, OP_FEQ + idx);
+	}
+	if is_unsigned(k) && idx >= 2 {
+		return op0(b, OP_LTU + idx - 2);
+	}
+	return op0(b, OP_EQ + idx);
+}
+
+pure fn is_cmp_op(op: Op) -> bool {
+	return op == OpEq || op == OpNe || op == OpLt || op == OpLe || op == OpGt || op == OpGe;
+}
+
+pure fn cbinary(b_in: own Bc, e: Expr, op: Op, lhs: Expr, rhs: Expr) -> own Bc {
+	var b = b_in;
+	if op == OpAnd || op == OpOr {
+		b = cx(b, lhs);
+		b = op0(b, OP_DUP);
+		if op == OpAnd {
+			b = jump(b, OP_JF);
+		} else {
+			b = jump(b, OP_JT);
+		}
+		let j = b.r;
+		b = op0(b, OP_POP);
+		b = cx(b, rhs);
+		return patch(b, j);
+	}
+	if e.op_fn >= 0 {
+		/* an operator from a tallow.ops impl: a direct call */
+		b = cx(b, lhs);
+		b = cx(b, rhs);
+		b = fn_ref(b, e.op_fn);
+		b = op2r(b, OP_CALL, 2);
+		if e.op_kind == 1 {
+			b = op1(b, OP_PUSH_INT, 0);
+			return compare(b, op, TY_I64);
+		}
+		if e.op_kind == 2 {
+			return op0(b, OP_NOT);
+		}
+		return b;
+	}
+	if (op == OpEq || op == OpNe) && (lhs.k is ENone || rhs.k is ENone) {
+		if lhs.k is ENone {
+			b = cx(b, rhs);
+		} else {
+			b = cx(b, lhs);
+		}
+		b = op0(b, OP_IS_NONE);
+		if op == OpNe {
+			b = op0(b, OP_NOT);
+		}
+		return b;
+	}
+	b = cx(b, lhs);
+	b = cx(b, rhs);
+	if is_cmp_op(op) {
+		return compare(b, op, lhs.ty);
+	}
+	return arith(b, op, e.ty);
+}
+
+pure fn ccast(b_in: own Bc, e: Expr, operand: Expr) -> own Bc {
+	var b = b_in;
+	b = cx(b, operand);
+	let fk = kind(b, operand.ty);
+	let tk = kind(b, e.ty);
+	let ffloat = fk == KF32 || fk == KF64;
+	let tfloat = tk == KF32 || tk == KF64;
+	if ffloat && tfloat {
+		return b;
+	}
+	if tfloat {
+		if fk == KU64 {
+			return op0(b, OP_U2F);
+		}
+		return op0(b, OP_I2F);
+	}
+	if ffloat {
+		if tk == KU64 {
+			b = op0(b, OP_F2U);
+		} else {
+			b = op0(b, OP_F2I);
+		}
+	}
+	return trunc(b, e.ty);
+}
+
+/* the arguments of a call: the receiver first for a method */
+pure fn cargs(b_in: own Bc, e: Expr, callee: Expr, args: [Expr]) -> own Bc {
+	var b = b_in;
+	var n = args.len();
+	if e.is_method {
+		match callee.k {
+			EField { obj, .. } => {
+				b = cx(b, obj);
+				n += 1;
+			}
+			_ => {}
+		}
+	}
+	for a in args {
+		b = cx(b, a);
+	}
+	b.r = n;
+	return b;
+}
+
+/* the receiver of a builtin method */
+pure fn crecv(b_in: own Bc, callee: Expr) -> own Bc {
+	var b = b_in;
+	match callee.k {
+		EField { obj, .. } => return cx(b, obj),
+		_ => return op0(b, OP_PUSH_UNIT),
+	}
+}
+
+pure fn recv_ty(callee: Expr) -> i64 {
+	match callee.k {
+		EField { obj, .. } => return obj.ty,
+		_ => return -1,
+	}
+}
+
+pure fn cbuiltin(b_in: own Bc, e: Expr, callee: Expr, args: [Expr]) -> own Bc {
+	var b = b_in;
+	let bi = e.builtin;
+	if bi == BPanic {
+		b = cx(b, args[0]);
+		return op0(b, OP_PANIC);
+	}
+	if bi == BExit {
+		b = cx(b, args[0]);
+		return op0(b, OP_EXIT);
+	}
+	if bi == BAssert {
+		b = cx(b, args[0]);
+		b = jump(b, OP_JT);
+		let j = b.r;
+		let msg = "assertion failed at ${b.c.d.sources[args[0].loc.src].path}:${args[0].loc.line}";
+		b = push_str(b, msg);
+		b = op0(b, OP_PANIC);
+		b = patch(b, j);
+		return op0(b, OP_PUSH_UNIT);
+	}
+	if bi == BFail {
+		b = cx(b, args[0]);
+		if kind(b, args[0].ty) == KGError {
+			b = op0(b, OP_TO_ERR);
+		} else {
+			b = op0(b, OP_MK_ERR);
+		}
+		return op0(b, OP_RET);
+	}
+	if bi == BCallClosure {
+		for a in args {
+			b = cx(b, a);
+		}
+		b = cx(b, callee);
+		return op1(b, OP_CALLV, args.len());
+	}
+	if bi == BDup || bi == BRef {
+		return crecv(b, callee);
+	}
+	if bi == BOptUnwrap {
+		b = crecv(b, callee);
+		return op0(b, OP_UNWRAP);
+	}
+	if bi == BOptIsSome || bi == BOptIsNone {
+		b = crecv(b, callee);
+		b = op0(b, OP_IS_NONE);
+		if bi == BOptIsSome {
+			b = op0(b, OP_NOT);
+		}
+		return b;
+	}
+	if bi == BArrayLen || bi == BArrayIsEmpty {
+		b = crecv(b, callee);
+		b = op0(b, OP_ALEN);
+		if bi == BArrayIsEmpty {
+			b = op1(b, OP_PUSH_INT, 0);
+			b = op0(b, OP_EQ);
+		}
+		return b;
+	}
+	let simple = [BArrayPush, BArrayPop, BArrayLast, BArrayInsert, BArrayRemove, BArrayClear, BArraySort, BArrayJoin,
+		BMapLen, BMapHas, BMapRemove, BMapKeys];
+	let ops = [OP_APUSH, OP_APOP, OP_ALAST, OP_AINSERT, OP_AREMOVE, OP_ACLEAR, OP_ASORT, OP_AJOIN, OP_MLEN, OP_MHAS,
+		OP_MREMOVE, OP_MKEYS];
+	for i, s in simple {
+		if s == bi {
+			b = crecv(b, callee);
+			for a in args {
+				b = cx(b, a);
+			}
+			return op0(b, ops[i]);
+		}
+	}
+	if bi == BProc {
+		match callee.k {
+			EField { obj, .. } => {
+				b = cmd_build(b, obj);
+				b = ext_rt(b, "tlw_cmd_run", ["H"], "H", false, "tlw_proc_free");
+				return callxr(b, 1);
+			}
+			_ => {}
+		}
+	}
+	if bi == BSignalConnect || bi == BSignalEmit {
+		return unsup(b, e.loc, "GObject signals");
+	}
+	if bi == BWeakUpgrade {
+		return unsup(b, e.loc, "weak captures");
+	}
+	if bi == BAppRun {
+		return unsup(b, e.loc, "GApplication.run (a main loop)");
+	}
+	if bi == BBlock {
+		return unsup(b, e.loc, "async functions and block()");
+	}
+	if bi == BDictCall {
+		return unsup(b, e.loc, "interface dictionaries (constrained generics without @specialize)");
+	}
+	return unsup(b, e.loc, "this builtin");
+}
+
+pure fn ccall(b_in: own Bc, e: Expr, callee: Expr, args: [Expr]) -> own Bc {
+	var b = b_in;
+	if e.builtin != BNone && e.builtin != BFnValue {
+		return cbuiltin(b, e, callee, args);
+	}
+	if e.item < 0 {
+		return unsup(b, e.loc, "this call");
+	}
+	if e.dicts.len() > 0 {
+		return unsup(b, e.loc, "interface dictionaries (constrained generics without @specialize)");
+	}
+	let it = item_of(b.c, e.item);
+	if it.is_async {
+		return unsup(b, e.loc, "async functions and block()");
+	}
+	if it.is_dict {
+		return unsup(b, e.loc, "interface dictionaries (constrained generics without @specialize)");
+	}
+	match it.k {
+		IFn { .. } => {
+			b = cargs(b, e, callee, args);
+			let n = b.r;
+			b = fn_ref(b, e.item);
+			let f = b.r;
+			if e.tail {
+				return op2(b, OP_TAIL, f, n);
+			}
+			b = op2(b, OP_CALL, f, n);
+		}
+		IExternFn { .. } => {
+			b = cargs(b, e, callee, args);
+			let n = b.r;
+			b = ext_item(b, e.item);
+			let x = b.r;
+			var why = "".dup();
+			for k in b.exts[x].params {
+				if k.starts_with("x:") {
+					why = "calling `${b.exts[x].name}`: ${k[2..]}";
+				}
+			}
+			if b.exts[x].ret.starts_with("x:") {
+				why = "calling `${b.exts[x].name}`: it returns ${b.exts[x].ret[2..]}";
+			}
+			if why.len() > 0 {
+				return unsup(b, e.loc, why);
+			}
+			b = callx(b, x, n);
+		}
+		_ => return unsup(b, e.loc, "a call of `${it.name}`"),
+	}
+	if e.fallible && !e.try_target {
+		return b;
+	}
+	return b;
+}
+
+/* $(...): the words and redirections into a command handle on the stack */
+pure fn cmd_build(b_in: own Bc, e: Expr) -> own Bc {
+	var b = b_in;
+	match e.k {
+		ECommand { words, stage_ends, redir_ops, redir_targets } => {
+			b = ext_rt(b, "tlw_cmd_new", [], "H", false, "");
+			b = callxr(b, 0);
+			var stage = 0;
+			for i, w in words {
+				while stage < stage_ends.len() && stage_ends[stage] == i {
+					b = op0(b, OP_DUP);
+					b = ext_rt(b, "tlw_cmd_pipe", ["h"], "unit", false, "");
+					b = callxr(b, 1);
+					b = op0(b, OP_POP);
+					stage += 1;
+				}
+				b = op0(b, OP_DUP);
+				b = cx(b, w);
+				b = ext_rt(b, "tlw_cmd_word", ["h", "str"], "unit", false, "");
+				b = callxr(b, 2);
+				b = op0(b, OP_POP);
+			}
+			for k, rop in redir_ops {
+				b = op0(b, OP_DUP);
+				b = push_str(b, rop);
+				if rop != "2>&1" && k < redir_targets.len() {
+					b = cx(b, redir_targets[k]);
+				} else {
+					b = op0(b, OP_PUSH_NONE);
+				}
+				b = ext_rt(b, "tlw_cmd_redirect", ["h", "str", "?str"], "unit", false, "");
+				b = callxr(b, 3);
+				b = op0(b, OP_POP);
+			}
+		}
+		_ => {}
+	}
+	return b;
+}
+
+pure fn ccommand(b_in: own Bc, e: Expr) -> own Bc {
+	var b = b_in;
+	b = cmd_build(b, e);
+	if e.vidx == 1 {
+		b = ext_rt(b, "tlw_cmd_status", ["H"], "bool", false, "");
+	} else if e.vidx == 2 {
+		b = ext_rt(b, "tlw_cmd_check", ["H"], "bool", true, "");
+	} else {
+		b = ext_rt(b, "tlw_cmd_output", ["H"], "ostr", true, "");
+	}
+	return callxr(b, 1);
+}
+
+pure fn cx(b_in: own Bc, e: Expr) -> own Bc {
+	var b = b_in;
+	if e.loc.line > 0 {
+		b.line = e.loc.line;
+	}
+	match e.k {
+		EInt { ival, uval, uns } => {
+			let k = kind(b, e.ty);
+			if k == KF32 || k == KF64 {
+				return op1(b, OP_PUSH_FLOAT, suet_f64_bits(ival as f64));
+			}
+			if uns {
+				return op1(b, OP_PUSH_INT, uval as i64);
+			}
+			return op1(b, OP_PUSH_INT, ival);
+		}
+		EFloat { value } => return op1(b, OP_PUSH_FLOAT, suet_f64_bits(value)),
+		EStr { parts } => return cstring(b, parts),
+		EChar { value } => return op1(b, OP_PUSH_INT, value),
+		EBool { value } => {
+			var v = 0;
+			if value {
+				v = 1;
+			}
+			return op1(b, OP_PUSH_BOOL, v);
+		}
+		ENone => return op0(b, OP_PUSH_NONE),
+		ESome { inner } => return cx(b, inner),
+		EIdent { name } => {
+			if e.builtin == BFnValue && e.item >= 0 {
+				b = fn_or_ext_value(b, e);
+				return b;
+			}
+			if e.is_ctor {
+				return cconstruct(b, e, []);
+			}
+			if e.sym >= 0 && b.c.syms[e.sym].kind == YItem {
+				let ci = b.c.syms[e.sym].item;
+				return cconst(b, ci, e.loc);
+			}
+			if e.sym >= 0 {
+				return load_sym(b, e.sym);
+			}
+			return unsup(b, e.loc, "the name `${name}`");
+		}
+		EField { obj, name } => {
+			if e.is_ctor {
+				return cconstruct(b, e, []);
+			}
+			if e.sym >= 0 && b.c.syms[e.sym].kind == YItem {
+				let ci = b.c.syms[e.sym].item;
+				return cconst(b, ci, e.loc);
+			}
+			if e.builtin == BProp {
+				b = cx(b, obj);
+				let pn = prop_cname(b, e.item);
+				b = push_str(b, pn);
+				b = ext_prop(b, e.item, true);
+				return callxr(b, 2);
+			}
+			let ok = kind(b, obj.ty);
+			if ok == KGError {
+				b = cx(b, obj);
+				if name == "code" {
+					return op1(b, OP_GETF, 1);
+				}
+				return op1(b, OP_GETF, 0);
+			}
+			if ok == KTuple {
+				b = cx(b, obj);
+				return op1(b, OP_GETF, e.vidx);
+			}
+			let fi = field_index(b, e.vitem, name);
+			if ok != KStruct || fi < 0 || e.vitem != b.c.types[obj.ty].item {
+				return unsup(b, e.loc, "the field `${name}` here (@gtype parents and GIR fields)");
+			}
+			if item_of(b.c, e.vitem).gtype.len() > 0 {
+				return unsup(b, e.loc, "@gtype classes (GObject subclasses defined in Tallow)");
+			}
+			b = cx(b, obj);
+			return op1(b, OP_GETF, fi);
+		}
+		ECall { callee, args } => return ccall(b, e, callee, args),
+		EIndex { obj, index } => {
+			let k = kind(b, obj.ty);
+			b = cx(b, obj);
+			b = cx(b, index);
+			if k == KStr {
+				return op0(b, OP_STR_AT);
+			}
+			if k == KMap {
+				return op0(b, OP_MGET);
+			}
+			return op0(b, OP_AGET);
+		}
+		ESlice { obj, lo, hi } => {
+			b = cx(b, obj);
+			b = cx(b, lo);
+			match hi {
+				some h => {
+					b = cx(b, h);
+					return op1(b, OP_STR_SLICE, 1);
+				}
+				none => return op1(b, OP_STR_SLICE, 0),
+			}
+		}
+		EUnary { op, operand } => {
+			if e.op_fn >= 0 {
+				b = cx(b, operand);
+				b = fn_ref(b, e.op_fn);
+				return op2r(b, OP_CALL, 1);
+			}
+			b = cx(b, operand);
+			if op == OpNot {
+				return op0(b, OP_NOT);
+			}
+			let k = kind(b, e.ty);
+			if op == OpNeg && (k == KF32 || k == KF64) {
+				return op0(b, OP_FNEG);
+			}
+			if op == OpNeg {
+				b = op0(b, OP_NEG);
+			} else {
+				b = op0(b, OP_BNOT);
+			}
+			return trunc(b, e.ty);
+		}
+		EBinary { op, lhs, rhs } => return cbinary(b, e, op, lhs, rhs),
+		ECast { operand, .. } => return ccast(b, e, operand),
+		ETry { call } => {
+			b = cx(b, call);
+			return op0(b, OP_TRY);
+		}
+		ECoalesce { lhs, rhs } => {
+			b = cx(b, lhs);
+			b = op0(b, OP_DUP);
+			b = op0(b, OP_IS_NONE);
+			b = jump(b, OP_JF);
+			let j = b.r;
+			b = op0(b, OP_POP);
+			b = cx(b, rhs);
+			return patch(b, j);
+		}
+		EConstruct { fields, .. } => return cconstruct(b, e, fields),
+		EArray { elems } => {
+			for el in elems {
+				b = cx(b, el);
+			}
+			return op1(b, OP_NEW_ARR, elems.len());
+		}
+		EMap { keys, vals } => {
+			for i, k in keys {
+				b = cx(b, k);
+				b = cx(b, vals[i]);
+			}
+			var kstr = 0;
+			if kind(b, e.ty) == KMap && kind(b, b.c.types[e.ty].key) == KStr {
+				kstr = 1;
+			}
+			return op2(b, OP_NEW_MAP, kstr, keys.len());
+		}
+		EMatch { scrut, arms } => return cmatch(b, e, scrut, arms),
+		EIs { operand, .. } => {
+			if e.vitem < 0 {
+				return unsup(b, e.loc, "this `is` test");
+			}
+			b = cx(b, operand);
+			if item_is_enum(item_of(b.c, e.vitem)) {
+				b = enum_val(b, e.vitem, e.vidx);
+				return op0(b, OP_EQ);
+			}
+			b = op0(b, OP_VTAG);
+			b = op1(b, OP_PUSH_INT, e.vidx);
+			return op0(b, OP_EQ);
+		}
+		EInline { lang, .. } => return unsup(b, e.loc, "inline ${lang} blocks"),
+		EBlock { block, value } => {
+			b = cblock(b, block);
+			match value {
+				some v => return cx(b, v),
+				none => return op0(b, OP_PUSH_UNIT),
+			}
+		}
+		EEnumShort { .. } => return enum_val(b, e.vitem, e.vidx),
+		EMove { operand } => return cx(b, operand),
+		ETuple { elems } => {
+			for el in elems {
+				b = cx(b, el);
+			}
+			return op2(b, OP_NEW_REC, K_TUPLE, 0) |> emit(elems.len());
+		}
+		ELambda { caps, .. } => {
+			var syms: [i64] = [];
+			for cap in caps {
+				b = cx(b, cap.value);
+				syms.push(cap.sym);
+			}
+			b.lam_caps[e.item] = syms;
+			b = fn_ref(b, e.item);
+			return op2r(b, OP_MK_CLOSURE, caps.len());
+		}
+		EAwait { .. } => return unsup(b, e.loc, "async functions and block()"),
+		ECommand { .. } => return ccommand(b, e),
+		EGlob { pattern } => {
+			b = cx(b, pattern);
+			b = ext_rt(b, "tlw_glob", ["str"], "ostrv", false, "");
+			return callxr(b, 1);
+		}
+		EHole => return unsup(b, e.loc, "`_` outside a call"),
+	}
+}
+
+/* a named function used as a value */
+pure fn fn_or_ext_value(b_in: own Bc, e: Expr) -> own Bc {
+	var b = b_in;
+	let it = item_of(b.c, e.item);
+	if it.k is IFn {
+		b = fn_ref(b, e.item);
+		return op1r(b, OP_PUSH_FN);
+	}
+	return unsup(b, e.loc, "an extern function as a value");
+}
+
+/* ---- match ---- */
+
+/* add the failing jump of the current pattern test */
+pure fn fail_if(b_in: own Bc, o: i64) -> own Bc {
+	var b = b_in;
+	b = jump(b, o);
+	b.fails.push(b.r);
+	return b;
+}
+
+/* test pattern p against the value in slot s (of type ty), binding names */
+pure fn cpat(b_in: own Bc, p: Pattern, s: i64, ty: i64) -> own Bc {
+	var b = b_in;
+	match p.k {
+		PWild => return b,
+		PBind { .. } => {
+			if p.sym < 0 {
+				return b;
+			}
+			b = op1(b, OP_LOAD, s);
+			return store_sym(b, p.sym);
+		}
+		PInt { value } => {
+			b = op1(b, OP_LOAD, s);
+			b = op1(b, OP_PUSH_INT, value);
+			b = op0(b, OP_EQ);
+			return fail_if(b, OP_JF);
+		}
+		PChar { value } => {
+			b = op1(b, OP_LOAD, s);
+			b = op1(b, OP_PUSH_INT, value);
+			b = op0(b, OP_EQ);
+			return fail_if(b, OP_JF);
+		}
+		PBool { value } => {
+			b = op1(b, OP_LOAD, s);
+			if value {
+				return fail_if(b, OP_JF);
+			}
+			return fail_if(b, OP_JT);
+		}
+		PStr { value } => {
+			b = op1(b, OP_LOAD, s);
+			b = push_str(b, value);
+			b = op1(b, OP_SCMP, 0);
+			return fail_if(b, OP_JF);
+		}
+		PEnumShort { .. } => {
+			b = op1(b, OP_LOAD, s);
+			b = enum_val(b, p.vitem, p.vidx);
+			b = op0(b, OP_EQ);
+			return fail_if(b, OP_JF);
+		}
+		PVariant { fields, .. } => {
+			if p.vitem < 0 {
+				return unsup(b, p.loc, "this pattern");
+			}
+			if item_is_enum(item_of(b.c, p.vitem)) {
+				b = op1(b, OP_LOAD, s);
+				b = enum_val(b, p.vitem, p.vidx);
+				b = op0(b, OP_EQ);
+				return fail_if(b, OP_JF);
+			}
+			b = op1(b, OP_LOAD, s);
+			b = op0(b, OP_VTAG);
+			b = op1(b, OP_PUSH_INT, p.vidx);
+			b = op0(b, OP_EQ);
+			b = fail_if(b, OP_JF);
+			let v = variant_of(b.c, p.vitem, p.vidx);
+			for fp in fields {
+				let fi = find_field(v.fields, fp.name);
+				if fi < 0 {
+					continue;
+				}
+				match fp.pat {
+					some sub => {
+						if sub.k is PWild {
+							continue;
+						}
+						b = tmp(b);
+						let t = b.r;
+						b = op1(b, OP_LOAD, s);
+						b = op1(b, OP_GETF, fi);
+						b = op1(b, OP_STORE, t);
+						b = cpat(b, sub, t, v.fields[fi].ty);
+					}
+					none => {}
+				}
+			}
+			return b;
+		}
+		PSome { sub } => {
+			b = op1(b, OP_LOAD, s);
+			b = op0(b, OP_IS_NONE);
+			b = fail_if(b, OP_JT);
+			return cpat(b, sub, s, ty);
+		}
+		PNone => {
+			b = op1(b, OP_LOAD, s);
+			b = op0(b, OP_IS_NONE);
+			return fail_if(b, OP_JF);
+		}
+		POk { sub } => {
+			b = op1(b, OP_LOAD, s);
+			b = op0(b, OP_IS_ERR);
+			b = fail_if(b, OP_JT);
+			return cpat(b, sub, s, ty);
+		}
+		PErr { sub } => {
+			b = op1(b, OP_LOAD, s);
+			b = op0(b, OP_IS_ERR);
+			b = fail_if(b, OP_JF);
+			b = tmp(b);
+			let t = b.r;
+			b = op1(b, OP_LOAD, s);
+			b = op0(b, OP_ERR_VAL);
+			b = op1(b, OP_STORE, t);
+			return cpat(b, sub, t, TY_GERROR);
+		}
+		PTuple { .. } => return unsup(b, p.loc, "a nested tuple pattern"),
+	}
+}
+
+pure fn cmatch(b_in: own Bc, e: Expr, scrut: Expr, arms: [Arm]) -> own Bc {
+	var b = b_in;
+	/* the scrutinee, or its columns, in temporaries */
+	var cols: [i64] = [];
+	var col_tys: [i64] = [];
+	var tuple = false;
+	match scrut.k {
+		ETuple { elems } => {
+			tuple = true;
+			for el in elems {
+				b = cx(b, el);
+				b = tmp(b);
+				b = op1r(b, OP_STORE);
+				cols.push(b.r);
+				col_tys.push(el.ty);
+			}
+		}
+		_ => {
+			b = cx(b, scrut);
+			b = tmp(b);
+			b = op1r(b, OP_STORE);
+			cols.push(b.r);
+			col_tys.push(scrut.ty);
+		}
+	}
+	var is_result = false;
+	for a in arms {
+		if a.pat.k is POk || a.pat.k is PErr {
+			is_result = true;
+		}
+	}
+	if !tuple && !is_result && kind(b, scrut.ty) == KTuple && !b.c.types[scrut.ty].nullable {
+		/* a tuple value: its elements are the columns */
+		let whole = cols[0];
+		let tys = b.c.types[scrut.ty].elems;
+		cols.clear();
+		col_tys.clear();
+		for i, et in tys {
+			b = op1(b, OP_LOAD, whole);
+			b = op1(b, OP_GETF, i);
+			b = tmp(b);
+			b = op1r(b, OP_STORE);
+			cols.push(b.r);
+			col_tys.push(et);
+		}
+		tuple = true;
+	}
+	var ends: [i64] = [];
+	for a in arms {
+		var outer: [i64] = [];
+		for f in b.fails {
+			outer.push(f);
+		}
+		b.fails.clear();
+		match a.pat.k {
+			PTuple { elems } => {
+				for i, sub in elems {
+					if i < cols.len() {
+						b = cpat(b, sub, cols[i], col_tys[i]);
+					}
+				}
+			}
+			_ => {
+				b = cpat(b, a.pat, cols[0], col_tys[0]);
+			}
+		}
+		match a.guard {
+			some g => {
+				b = cx(b, g);
+				b = fail_if(b, OP_JF);
+			}
+			none => {}
+		}
+		b = cx(b, a.body);
+		b = jump(b, OP_JMP);
+		ends.push(b.r);
+		/* the next arm starts where this one's tests fail */
+		var mine: [i64] = [];
+		for f in b.fails {
+			mine.push(f);
+		}
+		b = patch_all(b, mine);
+		b.fails.clear();
+		for f in outer {
+			b.fails.push(f);
+		}
+	}
+	b = push_str(b, "reached code the compiler proved unreachable");
+	b = op0(b, OP_PANIC);
+	return patch_all(b, ends);
+}
+
+/* ---- statements ---- */
+
+pure fn cblock(b_in: own Bc, blk: Block) -> own Bc {
+	var b = b_in;
+	for s in blk.stmts {
+		b = cs(b, s);
+	}
+	return b;
+}
+
+/* a contract clause: `kind` fails through tlw_contract_failed */
+pure fn ccontract(b_in: own Bc, k: Contract) -> own Bc {
+	var b = b_in;
+	b = cx(b, k.cond);
+	var text = k.text.dup();
+	if k.kind == "decreases" {
+		b = op1(b, OP_PUSH_INT, 0);
+		b = op0(b, OP_GE);
+		text = "${k.text} >= 0";
+	}
+	b = jump(b, OP_JT);
+	let j = b.r;
+	b = push_str(b, k.kind);
+	let where = "${b.c.d.sources[k.loc.src].path.basename()}:${k.loc.line}";
+	b = push_str(b, where);
+	b = push_str(b, text);
+	b = ext_rt(b, "tlw_contract_failed", ["str", "str", "str"], "unit", false, "");
+	b = callxr(b, 3);
+	b = op0(b, OP_POP);
+	return patch(b, j);
+}
+
+/* return the value on the stack (through the `ensures` checks if any) */
+pure fn creturn(b_in: own Bc) -> own Bc {
+	var b = b_in;
+	if b.ens_slot >= 0 {
+		let es = b.ens_slot;
+		b = op1(b, OP_STORE, es);
+		b = jump(b, OP_JMP);
+		b.ens_jumps.push(b.r);
+		return b;
+	}
+	if b.repl && b.cur == b.c.main_item {
+		return op0(b, OP_KEEP);
+	}
+	return op0(b, OP_RET);
+}
+
+pure fn loop_enter(b_in: own Bc) -> own Bc {
+	var b = b_in;
+	b.brk.push([]);
+	b.cont.push([]);
+	return b;
+}
+
+/* patch the loop's continues to `cont_pc` and its breaks to here */
+pure fn loop_leave(b_in: own Bc, cont_pc: i64) -> own Bc {
+	var b = b_in;
+	let cs_ = b.cont.pop();
+	for a in cs_ {
+		b.code[a] = cont_pc;
+	}
+	let bs = b.brk.pop();
+	return patch_all(b, bs);
+}
+
+pure fn cassign(b_in: own Bc, s: Stmt, target: Expr, value: Expr, compound: bool, op: Op) -> own Bc {
+	var b = b_in;
+	match target.k {
+		EIdent { .. } => {
+			if target.sym < 0 {
+				return unsup(b, s.loc, "this assignment");
+			}
+			if compound {
+				b = load_sym(b, target.sym);
+				b = cx(b, value);
+				b = arith(b, op, target.ty);
+			} else {
+				b = cx(b, value);
+			}
+			return store_sym(b, target.sym);
+		}
+		EField { obj, name } => {
+			let ok = kind(b, obj.ty);
+			var fi = -1;
+			if ok == KTuple {
+				fi = target.vidx;
+			} else if ok == KStruct && target.vitem == b.c.types[obj.ty].item && item_of(b.c, target.vitem).gtype.len() == 0 {
+				fi = field_index(b, target.vitem, name);
+			}
+			if target.builtin == BProp {
+				b = cx(b, obj);
+				let pn = prop_cname(b, target.item);
+				b = push_str(b, pn);
+				b = cx(b, value);
+				b = ext_prop(b, target.item, false);
+				b = callxr(b, 3);
+				return op0(b, OP_POP);
+			}
+			if fi < 0 {
+				return unsup(b, s.loc, "assigning `${name}` here (GObject properties and @gtype fields)");
+			}
+			b = cx(b, obj);
+			if compound {
+				b = op0(b, OP_DUP);
+				b = op1(b, OP_GETF, fi);
+				b = cx(b, value);
+				b = arith(b, op, target.ty);
+			} else {
+				b = cx(b, value);
+			}
+			return op1(b, OP_SETF, fi);
+		}
+		EIndex { obj, index } => {
+			let k = kind(b, obj.ty);
+			b = cx(b, obj);
+			b = tmp(b);
+			let to = b.r;
+			b = op1(b, OP_STORE, to);
+			b = cx(b, index);
+			b = tmp(b);
+			let ti = b.r;
+			b = op1(b, OP_STORE, ti);
+			b = op1(b, OP_LOAD, to);
+			b = op1(b, OP_LOAD, ti);
+			if compound {
+				b = op1(b, OP_LOAD, to);
+				b = op1(b, OP_LOAD, ti);
+				if k == KMap {
+					b = op0(b, OP_MGET);
+					b = op0(b, OP_UNWRAP);
+				} else {
+					b = op0(b, OP_AGET);
+				}
+				b = cx(b, value);
+				b = arith(b, op, target.ty);
+			} else {
+				b = cx(b, value);
+			}
+			if k == KMap {
+				return op0(b, OP_MSET);
+			}
+			return op0(b, OP_ASET);
+		}
+		_ => return unsup(b, s.loc, "this assignment target"),
+	}
+}
+
+pure fn cfor(b_in: own Bc, s: Stmt, iter: Expr, hi: ?Expr, range: bool, body: Block) -> own Bc {
+	var b = b_in;
+	b = tmp(b);
+	let ta = b.r;
+	b = tmp(b);
+	let ti = b.r;
+	b = tmp(b);
+	let tn = b.r;
+	var unsigned = false;
+	if range {
+		b = cx(b, iter);
+		b = op1(b, OP_STORE, ti);
+		match hi {
+			some h => {
+				b = cx(b, h);
+			}
+			none => {
+				b = op1(b, OP_PUSH_INT, 0);
+			}
+		}
+		b = op1(b, OP_STORE, tn);
+		unsigned = is_unsigned(kind(b, iter.ty));
+	} else {
+		let k = kind(b, iter.ty);
+		b = cx(b, iter);
+		if k == KMap {
+			b = op0(b, OP_MKEYS);
+		}
+		b = op0(b, OP_DUP);
+		b = op1(b, OP_STORE, ta);
+		if k == KStr {
+			b = op0(b, OP_STR_LEN);
+		} else {
+			b = op0(b, OP_ALEN);
+		}
+		b = op1(b, OP_STORE, tn);
+		b = op1(b, OP_PUSH_INT, 0);
+		b = op1(b, OP_STORE, ti);
+	}
+	let top = b.code.len();
+	b = op1(b, OP_LOAD, ti);
+	b = op1(b, OP_LOAD, tn);
+	if unsigned {
+		b = op0(b, OP_LTU);
+	} else {
+		b = op0(b, OP_LT);
+	}
+	b = jump(b, OP_JF);
+	let jend = b.r;
+	b = loop_enter(b);
+	if range {
+		b = op1(b, OP_LOAD, ti);
+		b = store_sym(b, s.sym);
+	} else {
+		let k = kind(b, iter.ty);
+		var elem_op = OP_AGET;
+		if k == KStr {
+			elem_op = OP_STR_AT;
+		}
+		if k == KMap {
+			/* the key, then the value under it */
+			b = op1(b, OP_LOAD, ta);
+			b = op1(b, OP_LOAD, ti);
+			b = op0(b, OP_AGET);
+			b = store_sym(b, s.sym);
+			if s.sym2 >= 0 {
+				b = cx_map_value(b, iter, ta, ti);
+				b = store_sym(b, s.sym2);
+			}
+		} else if s.sym2 >= 0 {
+			b = op1(b, OP_LOAD, ti);
+			b = store_sym(b, s.sym);
+			b = op1(b, OP_LOAD, ta);
+			b = op1(b, OP_LOAD, ti);
+			b = op0(b, elem_op);
+			b = store_sym(b, s.sym2);
+		} else {
+			b = op1(b, OP_LOAD, ta);
+			b = op1(b, OP_LOAD, ti);
+			b = op0(b, elem_op);
+			b = store_sym(b, s.sym);
+		}
+	}
+	b = cblock(b, body);
+	let cont = b.code.len();
+	b = op1(b, OP_LOAD, ti);
+	b = op1(b, OP_PUSH_INT, 1);
+	b = op0(b, OP_ADD);
+	b = op1(b, OP_STORE, ti);
+	b = op1(b, OP_JMP, top);
+	b = loop_leave(b, cont);
+	return patch(b, jend);
+}
+
+/* m[keys[i]] while iterating a map: the map is evaluated again */
+pure fn cx_map_value(b_in: own Bc, iter: Expr, ta: i64, ti: i64) -> own Bc {
+	var b = b_in;
+	b = cx(b, iter);
+	b = op1(b, OP_LOAD, ta);
+	b = op1(b, OP_LOAD, ti);
+	b = op0(b, OP_AGET);
+	return op0(b, OP_MGET);
+}
+
+pure fn cs(b_in: own Bc, s: Stmt) -> own Bc {
+	var b = b_in;
+	if s.loc.line > 0 {
+		b.line = s.loc.line;
+	}
+	match s.k {
+		SLet { init, .. } => {
+			b = cx(b, init);
+			return store_sym(b, s.sym);
+		}
+		SLetTuple { init, .. } => {
+			b = cx(b, init);
+			b = tmp(b);
+			let t = b.r;
+			b = op1(b, OP_STORE, t);
+			for i, sym in s.syms {
+				if sym >= 0 {
+					b = op1(b, OP_LOAD, t);
+					b = op1(b, OP_GETF, i);
+					b = store_sym(b, sym);
+				}
+			}
+			return b;
+		}
+		SAssign { target, value, compound, op } => return cassign(b, s, target, value, compound, op),
+		SExpr { e } => {
+			b = cx(b, e);
+			return op0(b, OP_POP);
+		}
+		SIf { cond, then_b, else_s } => {
+			b = cx(b, cond);
+			b = jump(b, OP_JF);
+			let jelse = b.r;
+			b = cblock(b, then_b);
+			match else_s {
+				some x => {
+					b = jump(b, OP_JMP);
+					let jend = b.r;
+					b = patch(b, jelse);
+					b = cs(b, x);
+					return patch(b, jend);
+				}
+				none => return patch(b, jelse),
+			}
+		}
+		SWhile { cond, body } => {
+			let top = b.code.len();
+			for k in s.contracts {
+				if k.kind == "invariant" {
+					b = ccontract(b, k);
+				}
+			}
+			b = cx(b, cond);
+			b = jump(b, OP_JF);
+			let jend = b.r;
+			b = loop_enter(b);
+			b = cblock(b, body);
+			b = op1(b, OP_JMP, top);
+			b = loop_leave(b, top);
+			return patch(b, jend);
+		}
+		SFor { iter, hi, range, body, .. } => return cfor(b, s, iter, hi, range, body),
+		SReturn { value } => {
+			match value {
+				some v => {
+					match v.k {
+						ECall { .. } => {
+							if v.tail {
+								return cx(b, v);
+							}
+						}
+						_ => {}
+					}
+					b = cx(b, v);
+				}
+				none => {
+					b = op0(b, OP_PUSH_UNIT);
+				}
+			}
+			return creturn(b);
+		}
+		SBreak => {
+			b = jump(b, OP_JMP);
+			if b.brk.len() > 0 {
+				b.brk[b.brk.len() - 1].push(b.r);
+			}
+			return b;
+		}
+		SContinue => {
+			b = jump(b, OP_JMP);
+			if b.cont.len() > 0 {
+				b.cont[b.cont.len() - 1].push(b.r);
+			}
+			return b;
+		}
+		SBlock { body } => return cblock(b, body),
+	}
+}
+
+/* ---- functions ---- */
+
+pure fn cfn(b_in: own Bc, fidx: i64) -> own Bc {
+	var b = b_in;
+	let id = b.fns[fidx].item;
+	let it = item_of(b.c, id);
+	b.cur = id;
+	b.slots = {};
+	b.nslots = 0;
+	b.ens_slot = -1;
+	b.ens_jumps.clear();
+	b.caps.clear();
+	match b.lam_caps[id] {
+		some cs_ => {
+			for x in cs_ {
+				b.caps.push(x);
+			}
+		}
+		none => {}
+	}
+	b.line = it.loc.line;
+	b.fns[fidx].entry = b.code.len();
+	/* parameters are the first slots */
+	let params = item_params(b.c, it);
+	for prm in params {
+		if prm.sym >= 0 {
+			b = slot(b, prm.sym);
+		} else {
+			b = tmp(b);
+		}
+	}
+	/* requires / decreases at entry; ensures around every return */
+	var has_ens = false;
+	for k in it.contracts {
+		if k.kind == "ensures" {
+			has_ens = true;
+		} else {
+			b = ccontract(b, k);
+		}
+	}
+	if has_ens {
+		b = tmp(b);
+		b.ens_slot = b.r;
+		for k in it.contracts {
+			if k.kind == "ensures" && k.sym >= 0 {
+				b.slots[k.sym] = b.ens_slot;
+			}
+		}
+	}
+	match it.k {
+		IFn { body, .. } => {
+			if b.repl && id == b.c.main_item {
+				for st in body.stmts {
+					b.stmt_pcs.push(b.code.len());
+					b = cs(b, st);
+					match st.k {
+						SLet { name, .. } => {
+							if st.sym >= 0 {
+								b = slot(b, st.sym);
+								b.bind_names.push(name.dup());
+								b.bind_slots.push(b.r);
+							}
+						}
+						_ => {}
+					}
+				}
+				b.stmt_pcs.push(b.code.len());
+			} else {
+				b = cblock(b, body);
+			}
+		}
+		_ => {}
+	}
+	b = op0(b, OP_PUSH_UNIT);
+	b = creturn(b);
+	if has_ens {
+		var js: [i64] = [];
+		for j in b.ens_jumps {
+			js.push(j);
+		}
+		b = patch_all(b, js);
+		for k in it.contracts {
+			if k.kind == "ensures" {
+				b = ccontract(b, k);
+			}
+		}
+		let es = b.ens_slot;
+		b = op1(b, OP_LOAD, es);
+		b = op0(b, OP_RET);
+	}
+	b.fns[fidx].nlocals = b.nslots;
+	return b;
+}
+
+/*
+ * compile the program whose `main` the checker found into bytecode;
+ * `repl` keeps main's frame at the end and records its statements
+ */
+pure fn compile_program(c: Compiler, repl: bool) -> own Program {
+	var b = Bc { c = c, code = [], lines = [], line = 0, fns = [], fn_of = {}, queue = [], strs = [], str_of = {},
+		exts = [], ext_of = {}, enums = [], enum_of = {}, slots = {}, nslots = 0, cur = -1, lam_caps = {}, caps = [],
+		brk = [], cont = [], fails = [], ens_slot = -1, ens_jumps = [], unsupported = [], repl = repl, stmt_pcs = [],
+		bind_names = [], bind_slots = [], r = 0 };
+	var main_fn = -1;
+	var main_args = false;
+	var main_int = false;
+	var main_fallible = false;
+	if c.main_item >= 0 {
+		b = fn_ref(b, c.main_item);
+		main_fn = b.r;
+		let m = item_of(c, c.main_item);
+		main_args = item_params(c, m).len() == 1;
+		main_int = m.ret_ty >= 0 && c.types[m.ret_ty].kind != KUnit;
+		main_fallible = item_fallible(m);
+	}
+	var next = 0;
+	while next < b.fns.len() {
+		b = cfn(b, next);
+		next += 1;
+	}
+	var code: [i64] = [];
+	for w in b.code {
+		code.push(w);
+	}
+	var lines: [i64] = [];
+	for w in b.lines {
+		lines.push(w);
+	}
+	var fns: [FnInfo] = [];
+	for f in b.fns {
+		fns.push(FnInfo { name = f.name.dup(), item = f.item, entry = f.entry, nparams = f.nparams, nlocals = f.nlocals });
+	}
+	var exts: [ExtInfo] = [];
+	for x in b.exts {
+		var ps: [str] = [];
+		for q in x.params {
+			ps.push(q.dup());
+		}
+		exts.push(ExtInfo { name = x.name.dup(), cname = x.cname.dup(), ns = x.ns.dup(), version = x.version.dup(),
+			params = ps, ret = x.ret.dup(), fallible = x.fallible, free_fn = x.free_fn.dup(), sink = x.sink, cap = x.cap.dup() });
+	}
+	var enums: [EnumRef] = [];
+	for en in b.enums {
+		enums.push(EnumRef { ns = en.ns.dup(), version = en.version.dup(), type_name = en.type_name.dup(), member = en.member.dup() });
+	}
+	return Program { code = code, lines = lines, fns = fns, strs = strs_copy(b.strs), exts = exts, enums = enums,
+		main_fn = main_fn, main_args = main_args, main_int = main_int, main_fallible = main_fallible,
+		unsupported = strs_copy(b.unsupported), stmt_pcs = ints_copy(b.stmt_pcs), bind_names = strs_copy(b.bind_names),
+		bind_slots = ints_copy(b.bind_slots) };
+}
+
+pure fn strs_copy(xs: [str]) -> own [str] {
+	var out: [str] = [];
+	for x in xs {
+		out.push(x.dup());
+	}
+	return out;
+}
+
+pure fn ints_copy(xs: [i64]) -> own [i64] {
+	var out: [i64] = [];
+	for x in xs {
+		out.push(x);
+	}
+	return out;
+}

@@ -1,0 +1,538 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * suet.driver - the imperative shell around the VM: the one place effects
+ * happen, so the one place the sandbox lives.
+ *
+ * TALLOW: Tallow Ain't Like Lame Obsolete Wrappers.
+ *
+ * `drive` runs the pure `step` in slices and performs what the machine
+ * asks for: an external call (prelude and runtime C, user `extern fn`,
+ * GIR) through SuetFfi (libffi, libgirepository), after the policy allows
+ * it. A `Policy` is the sandbox: limits on instructions, memory and call
+ * depth; an allowlist of GIR namespaces and functions; and a capability
+ * set (fs paths, net, exec, env) every request is checked against.
+ */
+module suet.driver prefix "suet_drv";
+
+import tallowc.util;
+import tallowc.diag;
+import tallowc.types;
+import tallowc.check;
+import suet.bc;
+import suet.compile;
+import suet.vm;
+
+extern include "suet-rt.h";
+
+/*
+ * the capabilities a program may use (the shape of 0.18's `uses` set):
+ * file paths it may read and write (a path is allowed under a listed
+ * directory), the network, running commands, environment variables
+ * ("*" for all)
+ *
+ * TODO(0.18): build this from the program's `uses fs(...)/net/exec/env`
+ * declarations once capabilities land; until then hosts and the command
+ * line fill it (all granted by default).
+ */
+struct Caps {
+	all: bool,
+	fs_read: own [str],
+	fs_write: own [str],
+	net: bool,
+	exec: bool,
+	env: own [str],
+}
+
+/* the sandbox: limits, the GIR allowlist and the capabilities */
+struct Policy {
+	/* 0: unlimited */
+	max_steps: i64,
+	max_mem: i64,
+	max_depth: i64,
+	/* GIR: "Ns", "Ns.*" or "Ns.function_name"; empty allows every namespace */
+	gir_allow: own [str],
+	/* C functions outside the standard library (a user `extern fn`) */
+	c_allow: bool,
+	caps: own Caps,
+}
+
+/* one capability request, classified from an external call */
+type CapReq =
+	| CNone
+	| CFsRead { path: own str }
+	| CFsWrite { path: own str }
+	| CExec { what: own str }
+	| CEnv { name: own str }
+	| CNet { what: own str }
+	| CGir { name: own str, cname: own str }
+	| CForeign { name: own str };
+
+pure fn caps_all() -> own Caps {
+	return Caps { all = true, fs_read = [], fs_write = [], net = true, exec = true, env = [] };
+}
+
+pure fn caps_none() -> own Caps {
+	return Caps { all = false, fs_read = [], fs_write = [], net = false, exec = false, env = [] };
+}
+
+/* the default: nothing limited, everything granted (like the C backend) */
+pure fn policy_open() -> own Policy {
+	return Policy { max_steps = 0, max_mem = 0, max_depth = 100000, gir_allow = [], c_allow = true, caps = caps_all() };
+}
+
+/* is `path` (made absolute against nothing: compared textually) under `dir` */
+pure fn path_under(path: str, dir: str) -> bool {
+	if dir == "*" || path == dir {
+		return true;
+	}
+	var d = dir.dup();
+	if !d.ends_with("/") {
+		d = "${d}/";
+	}
+	return path.starts_with(d);
+}
+
+pure fn any_under(path: str, dirs: [str]) -> bool {
+	for d in dirs {
+		if path_under(path, d) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* does a GIR allowlist entry admit `name` ("Ns.fn") */
+pure fn gir_allowed(allow: [str], name: str, cname: str) -> bool {
+	if allow.len() == 0 {
+		return true;
+	}
+	for a in allow {
+		if a == name || a == cname || a == "*" {
+			return true;
+		}
+		if a.ends_with(".*") && name.starts_with(a[0..a.len() - 1]) {
+			return true;
+		}
+		if !a.contains(".") && name.starts_with("${a}.") {
+			return true;
+		}
+	}
+	return false;
+}
+
+/*
+ * the policy hook: none when `req` is allowed, else why not. Every
+ * external call goes through here before the driver makes it.
+ */
+pure fn policy_check(p: Policy, req: CapReq) -> own ?str {
+	let k = p.caps;
+	match req {
+		CNone => return none,
+		CFsRead { path } => {
+			if k.all || any_under(path, k.fs_read) || any_under(path, k.fs_write) {
+				return none;
+			}
+			return some "reading ${path} (capability fs)";
+		}
+		CFsWrite { path } => {
+			if k.all || any_under(path, k.fs_write) {
+				return none;
+			}
+			return some "writing ${path} (capability fs)";
+		}
+		CExec { what } => {
+			if k.all || k.exec {
+				return none;
+			}
+			return some "running a command with ${what} (capability exec)";
+		}
+		CEnv { name } => {
+			if k.all {
+				return none;
+			}
+			for e in k.env {
+				if e == name || e == "*" {
+					return none;
+				}
+			}
+			return some "reading the environment variable ${name} (capability env)";
+		}
+		CNet { what } => {
+			if k.all || k.net {
+				return none;
+			}
+			return some "using the network through ${what} (capability net)";
+		}
+		CGir { name, cname } => {
+			if gir_allowed(p.gir_allow, name, cname) {
+				return none;
+			}
+			return some "calling ${name} (not in the GIR allowlist)";
+		}
+		CForeign { name } => {
+			if p.c_allow {
+				return none;
+			}
+			return some "calling the C function ${name} (foreign C calls are off)";
+		}
+	}
+}
+
+/* GIR namespaces whose functions reach the network */
+pure fn is_net_ns(ns: str) -> bool {
+	return ns == "Soup" || ns == "NM" || ns == "GSSDP" || ns == "Rest";
+}
+
+/* the string argument `i` of an external call with `nargs` arguments */
+pure fn sarg(vm: Vm, nargs: i64, i: i64) -> own str {
+	let k = nargs - 1 - i;
+	if k < 0 || arg_t(vm, k) != T_REF {
+		return "".dup();
+	}
+	return hs(vm, arg_v(vm, k)).dup();
+}
+
+/* the capability an external call needs */
+pure fn classify(vm: Vm, x: ExtInfo, nargs: i64, known: bool) -> own CapReq {
+	let n = x.cname;
+	if n == "tlw_file_read" || n == "tlw_file_exists" || n == "tlw_dir_exists" {
+		return CFsRead { path = sarg(vm, nargs, 0) };
+	}
+	if n == "tlw_glob" {
+		return CFsRead { path = sarg(vm, nargs, 0).dirname() };
+	}
+	if n == "tlw_file_write" || n == "tlw_mkdir_p" {
+		return CFsWrite { path = sarg(vm, nargs, 0) };
+	}
+	if n == "tlw_getenv" {
+		return CEnv { name = sarg(vm, nargs, 0) };
+	}
+	if n == "tlw_run_command" || n == "tlw_cmd_status" || n == "tlw_cmd_check" || n == "tlw_cmd_output" ||
+	   n == "tlw_cmd_run" {
+		return CExec { what = n.dup() };
+	}
+	if x.ns.len() > 0 {
+		if is_net_ns(x.ns) {
+			return CNet { what = x.name.dup() };
+		}
+		return CGir { name = x.name.dup(), cname = n.dup() };
+	}
+	if !known {
+		return CForeign { name = n.dup() };
+	}
+	return CNone;
+}
+
+/* how a run ended */
+struct Outcome {
+	/* "exit" (code), "panic" (msg), "limit" (msg), "denied" (msg), "error"
+	 * (msg: the call could not be made), "failed" (main returned an error:
+	 * msg), "kept" (a REPL input ran) */
+	how: own str,
+	code: i64,
+	msg: own str,
+}
+
+struct Driver {
+	ffi: own SuetFfi,
+	pol: own Policy,
+	/* panics and contract failures abort the process like the C backend */
+	abort_on_panic: bool,
+	/* set when a request ends the run */
+	stop: own str,
+	stop_msg: own str,
+}
+
+fn driver_new(pol: own Policy, abort_on_panic: bool) -> own Driver {
+	return Driver { ffi = suet_ffi_new(), pol = pol, abort_on_panic = abort_on_panic, stop = "", stop_msg = "" };
+}
+
+/* look up the C values of the program's GIR enum members */
+fn resolve_enums(d: Driver, p: Program) -> own [i64] {
+	var out: [i64] = [];
+	for en in p.enums {
+		let v = suet_ffi_enum_lookup(d.ffi, en.ns, en.version, en.type_name, en.member);
+		out.push(v);
+	}
+	return out;
+}
+
+/* the bytes of an array argument */
+fn pass_arg(d: Driver, vm: Vm, kind: str, k: i64) -> bool {
+	let t = arg_t(vm, k);
+	let v = arg_v(vm, k);
+	let f = d.ffi;
+	var base = kind.dup();
+	if kind.starts_with("?") {
+		base = kind[1..];
+	}
+	if t == T_NONE {
+		suet_ffi_arg_null(f);
+		return true;
+	}
+	if base == "str" || base == "ostr" {
+		suet_ffi_arg_str(f, hs(vm, v), base == "ostr");
+	} else if base == "strv" || base == "ostrv" {
+		suet_ffi_arg_strv(f, arg_strs(vm, k), base == "ostrv");
+	} else if base == "bytes" || base == "obytes" {
+		suet_ffi_arg_bytes(f, arg_ints(vm, k));
+	} else if base == "i64v" || base == "oi64v" {
+		suet_ffi_arg_i64v(f, arg_ints(vm, k), base == "oi64v");
+	} else if base == "h" || base == "H" {
+		return suet_ffi_arg_handle(f, v, base == "H");
+	} else if base == "f64" || base == "f32" {
+		suet_ffi_arg_f64(f, base, suet_bits_f64(v));
+	} else {
+		suet_ffi_arg_int(f, base, v);
+	}
+	return true;
+}
+
+/* the reply to a finished call, from its result kind */
+fn take_result(d: Driver, vm: own Vm, x: ExtInfo, nargs: i64) -> own Vm {
+	let f = d.ffi;
+	var m = vm;
+	m.h_count = suet_ffi_handles(f);
+	if suet_ffi_failed(f) {
+		return reply_err(m, nargs, suet_ffi_err_message(f), suet_ffi_err_code(f), suet_ffi_err_domain(f));
+	}
+	let r = x.ret;
+	let nullable = r.starts_with("?");
+	var base = r.dup();
+	if nullable {
+		base = r[1..];
+	}
+	if base == "unit" {
+		return reply(m, nargs, T_UNIT, 0);
+	}
+	if base == "str" || base == "ostr" {
+		match suet_ffi_ret_str(f) {
+			some s => return reply_str(m, nargs, s),
+			none => {
+				if nullable {
+					return reply(m, nargs, T_NONE, 0);
+				}
+				return reply_str(m, nargs, "");
+			}
+		}
+	}
+	if base == "strv" || base == "ostrv" {
+		return reply_strs(m, nargs, suet_ffi_ret_strv(f));
+	}
+	if base == "bytes" || base == "obytes" || base == "i64v" || base == "oi64v" {
+		return reply_ints(m, nargs, suet_ffi_ret_ints(f));
+	}
+	if base == "h" || base == "H" {
+		let h = suet_ffi_ret_handle(f);
+		if h < 0 {
+			return reply(m, nargs, T_NONE, 0);
+		}
+		return reply(m, nargs, T_HANDLE, h);
+	}
+	if nullable && !suet_ffi_ret_has(f) {
+		return reply(m, nargs, T_NONE, 0);
+	}
+	if base == "f64" || base == "f32" {
+		return reply(m, nargs, T_FLOAT, suet_f64_bits(suet_ffi_ret_f64(f)));
+	}
+	if base == "bool" {
+		var b = 0;
+		if suet_ffi_ret_int(f) != 0 {
+			b = 1;
+		}
+		return reply(m, nargs, T_BOOL, b);
+	}
+	return reply(m, nargs, T_INT, suet_ffi_ret_int(f));
+}
+
+/* perform the Extern request on top of the machine */
+fn perform(d: Driver, vm: own Vm, p: Program, ext: i64, nargs: i64) -> own Vm {
+	var m = vm;
+	let x = p.exts[ext];
+	let known = suet_ffi_known(d.ffi, x.cname);
+	match policy_check(d.pol, classify(m, x, nargs, known)) {
+		some why => {
+			if x.fallible {
+				return reply_err(m, nargs, "sandbox: denied ${why}", 1, 0);
+			}
+			d.stop = "denied".dup();
+			d.stop_msg = why.dup();
+			return m;
+		}
+		none => {}
+	}
+	if x.cname == "tlw_contract_failed" && !d.abort_on_panic {
+		d.stop = "panic".dup();
+		d.stop_msg = "contract violated: ${sarg(m, nargs, 0)} ${sarg(m, nargs, 2)} (${sarg(m, nargs, 1)})";
+		return m;
+	}
+	suet_ffi_begin(d.ffi);
+	for i, kind in x.params {
+		if !pass_arg(d, m, kind, nargs - 1 - i) {
+			d.stop = "error".dup();
+			d.stop_msg = "suet: ${x.name}: argument ${i + 1} is a released handle";
+			return m;
+		}
+	}
+	if !suet_ffi_call(d.ffi, x.cname, x.ns, x.version, x.ret, x.fallible, x.free_fn, x.sink) {
+		d.stop = "error".dup();
+		d.stop_msg = "suet: cannot call ${x.name}: ${suet_ffi_error(d.ffi)}";
+		return m;
+	}
+	return take_result(d, m, x, nargs);
+}
+
+/*
+ * drive: run until the machine halts, exits, panics, hits a limit or is
+ * denied something; the outcome says which
+ */
+fn drive(d: Driver, vm: own Vm, p: Program) -> own Vm {
+	var m = vm;
+	var gcs = m.gcs;
+	while true {
+		m = run(m, 65536);
+		if m.gcs != gcs {
+			/* the collector listed the handles still referred to */
+			gcs = m.gcs;
+			var live: [i64] = [];
+			for h in m.live_h {
+				live.push(h);
+			}
+			live.push(m.h_seen);
+			suet_ffi_release_unmarked(d.ffi, live);
+		}
+		match m.eff {
+			Running => continue,
+			Extern { ext, nargs } => {
+				m = perform(d, m, p, ext, nargs);
+				if d.stop.len() > 0 {
+					return m;
+				}
+			}
+			_ => return m,
+		}
+	}
+	return m;
+}
+
+/* the outcome of a finished machine */
+fn outcome(d: Driver, vm: Vm, p: Program) -> own Outcome {
+	if d.stop.len() > 0 {
+		return Outcome { how = d.stop.dup(), code = 1, msg = d.stop_msg.dup() };
+	}
+	match vm.eff {
+		Halt => {
+			if top_t(vm) == T_ERR {
+				return Outcome { how = "failed", code = 1, msg = err_message(vm, top_v(vm)).dup() };
+			}
+			if p.main_int {
+				return Outcome { how = "exit", code = top_v(vm), msg = "" };
+			}
+			return Outcome { how = "exit", code = 0, msg = "" };
+		}
+		Exit { code } => return Outcome { how = "exit", code = code, msg = "" },
+		Panic { msg } => return Outcome { how = "panic", code = 134, msg = msg.dup() },
+		Limit { what } => return Outcome { how = "limit", code = 1, msg = "limit reached: ${what}" },
+		Kept => return Outcome { how = "kept", code = 0, msg = "" },
+		_ => return Outcome { how = "error", code = 1, msg = "suet: stopped unexpectedly" },
+	}
+}
+
+/* a fresh machine for a program under a driver's policy */
+fn machine(d: Driver, p: Program) -> own Vm {
+	var m = vm_new(p);
+	m.enum_vals = resolve_enums(d, p);
+	m.max_steps = d.pol.max_steps;
+	m.max_mem = d.pol.max_mem;
+	m.max_depth = d.pol.max_depth;
+	return m;
+}
+
+/*
+ * run a compiled program to its end; `prog` names it in error messages.
+ * With abort_on_panic (the command line) a panic aborts exactly like the
+ * C backend; otherwise the outcome reports it.
+ */
+fn run_program(p: Program, args: [str], pol: own Policy, prog: str, abort_on_panic: bool) -> own Outcome {
+	var d = driver_new(pol, abort_on_panic);
+	var m = machine(d, p);
+	m = vm_start(m, p.main_fn, p.main_args, args);
+	m = drive(d, m, p);
+	let o = outcome(d, m, p);
+	suet_flush();
+	if o.how == "panic" && abort_on_panic {
+		suet_abort_panic(o.msg);
+	}
+	if o.how == "failed" {
+		printerr("${prog}: error: ${o.msg}");
+	} else if o.how == "limit" || o.how == "error" {
+		printerr("tallow: suet: ${o.msg}");
+	} else if o.how == "denied" {
+		printerr("tallow: suet: sandbox: denied ${o.msg}");
+	} else if o.how == "panic" {
+		printerr("tallow: panic: ${o.msg}");
+	}
+	return o;
+}
+
+/* ---- loading ---- */
+
+/*
+ * load, check and compile FILE (or `source` standing in for it): the
+ * program, or none with the diagnostics written to stderr
+ */
+fn compile_file(path: str, source: ?str, std: str, includes: [str], repl: bool) -> own ?Program {
+	var c = compiler_new();
+	for dir in includes {
+		c.search.push(dir.dup());
+	}
+	c.search.push(std.dup());
+	match source {
+		some s => {
+			c.overrides[path] = s.dup();
+		}
+		none => {}
+	}
+	if !compiler_load(c, path, true) || !compiler_check(c) {
+		write_err(c.d.out.str());
+		printerr("tallow: ${c.d.errors} error(s)");
+		return none;
+	}
+	if c.main_item < 0 {
+		printerr("tallow: ${path} has no `fn main()`; `run` and `build` need one (`check` and `render` also take libraries)");
+		return none;
+	}
+	return some compile_program(c, repl);
+}
+
+/* the C SuetFfi engine (src/suet/suet-rt.c) */
+extern type SuetFfi = "SuetFfi" free "suet_ffi_free";
+extern fn suet_ffi_new() -> own SuetFfi = "suet_ffi_new";
+extern fn suet_ffi_known(f: SuetFfi, cname: str) -> bool = "suet_ffi_known";
+extern fn suet_ffi_begin(f: SuetFfi) = "suet_ffi_begin";
+extern fn suet_ffi_arg_int(f: SuetFfi, kind: str, v: i64) = "suet_ffi_arg_int";
+extern fn suet_ffi_arg_f64(f: SuetFfi, kind: str, v: f64) = "suet_ffi_arg_f64";
+extern fn suet_ffi_arg_str(f: SuetFfi, s: str, owned: bool) = "suet_ffi_arg_str";
+extern fn suet_ffi_arg_null(f: SuetFfi) = "suet_ffi_arg_null";
+extern fn suet_ffi_arg_strv(f: SuetFfi, xs: [str], owned: bool) = "suet_ffi_arg_strv";
+extern fn suet_ffi_arg_bytes(f: SuetFfi, xs: [i64]) = "suet_ffi_arg_bytes";
+extern fn suet_ffi_arg_i64v(f: SuetFfi, xs: [i64], owned: bool) = "suet_ffi_arg_i64v";
+extern fn suet_ffi_arg_handle(f: SuetFfi, h: i64, steal: bool) -> bool = "suet_ffi_arg_handle";
+extern fn suet_ffi_call(f: SuetFfi, cname: str, ns: str, version: str, ret: str, fallible: bool, free_fn: str, sink: bool) -> bool = "suet_ffi_call";
+extern fn suet_ffi_error(f: SuetFfi) -> str = "suet_ffi_error";
+extern fn suet_ffi_failed(f: SuetFfi) -> bool = "suet_ffi_failed";
+extern fn suet_ffi_err_message(f: SuetFfi) -> str = "suet_ffi_err_message";
+extern fn suet_ffi_err_code(f: SuetFfi) -> i64 = "suet_ffi_err_code";
+extern fn suet_ffi_err_domain(f: SuetFfi) -> i64 = "suet_ffi_err_domain";
+extern fn suet_ffi_ret_int(f: SuetFfi) -> i64 = "suet_ffi_ret_int";
+extern fn suet_ffi_ret_f64(f: SuetFfi) -> f64 = "suet_ffi_ret_f64";
+extern fn suet_ffi_ret_has(f: SuetFfi) -> bool = "suet_ffi_ret_has";
+extern fn suet_ffi_ret_str(f: SuetFfi) -> own ?str = "suet_ffi_ret_str";
+extern fn suet_ffi_ret_strv(f: SuetFfi) -> own [str] = "suet_ffi_ret_strv";
+extern fn suet_ffi_ret_ints(f: SuetFfi) -> own [i64] = "suet_ffi_ret_ints";
+extern fn suet_ffi_ret_handle(f: SuetFfi) -> i64 = "suet_ffi_ret_handle";
+extern fn suet_ffi_handles(f: SuetFfi) -> i64 = "suet_ffi_handles";
+extern fn suet_ffi_release_unmarked(f: SuetFfi, live: [i64]) = "suet_ffi_release_unmarked";
+extern fn suet_ffi_enum_lookup(f: SuetFfi, ns: str, version: str, type_name: str, member: str) -> i64 = "suet_ffi_enum_lookup";
+extern fn suet_flush() = "suet_flush";
+extern fn suet_abort_panic(msg: str) = "suet_abort_panic";

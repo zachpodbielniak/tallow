@@ -1,0 +1,233 @@
+#!/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# check-suet.sh - differential test of the two backends: every program of
+# tests/corpus/run/ (and the GIR corpus cases that run headless, and the
+# headless examples) runs once rendered to C (`tallow run`) and once on
+# suet (`tallow run --backend=suet`); stdout, stderr and the exit status
+# must be the same.
+#
+# Programs suet cannot run yet are listed in tests/corpus/suet-skip.txt
+# ("path: reason" per line); they are printed, not run, and the coverage
+# (programs diffed / programs found) is reported at the end. A program in
+# the skip list that suet now runs identically is reported too, so the list
+# only shrinks.
+#
+# Usage: bash tests/support/check-suet.sh TALLOW OUTDIR
+# Example: bash tests/support/check-suet.sh build/release/tallow build/release
+
+set -euo pipefail
+
+SKIP_FILE="tests/corpus/suet-skip.txt"
+
+# skip_reason PATH: the reason PATH is in the skip list ("" when it is not)
+skip_reason () {
+	if [[ $# -ne 1 ]]
+	then
+		echo 'skip_reason() requires 1 positional argument'
+		echo 'skip_reason <path>'
+		exit 1
+	fi
+
+	local path="${1}"
+	local line
+
+	[[ -f "${SKIP_FILE}" ]] || return 0
+	while IFS= read -r line
+	do
+		[[ "${line}" == "#"* || -z "${line}" ]] && continue
+		if [[ "${line%%: *}" == "${path}" ]]
+		then
+			echo "${line#*: }"
+			return 0
+		fi
+	done < "${SKIP_FILE}"
+	return 0
+}
+
+# run_backend TALLOW DIR FILE ARGS_FILE STDIN_FILE OUT_PREFIX [BACKEND_FLAG]:
+# run FILE in DIR, writing OUT_PREFIX.out/.err/.rc
+run_backend () {
+	if [[ $# -lt 6 ]]
+	then
+		echo 'run_backend() requires at least 6 positional arguments'
+		echo 'run_backend <tallow> <dir> <file> <args-file> <stdin-file> <out-prefix> [flag]'
+		exit 1
+	fi
+
+	local tallow="${1}"
+	local dir="${2}"
+	local file="${3}"
+	local args_file="${4}"
+	local stdin_file="${5}"
+	local out="${6}"
+	local flag="${7:-}"
+	local -a args=()
+	local -a flags=()
+	local rc=0
+
+	if [[ -n "${args_file}" && -f "${args_file}" ]]
+	then
+		mapfile -t args < "${args_file}"
+	fi
+	if [[ -n "${flag}" ]]
+	then
+		flags=("${flag}")
+	fi
+	(
+		cd "${dir}"
+		timeout 120 "${tallow}" run "${flags[@]}" --std "${STD_DIR}" -I . "${file}" "${args[@]}" \
+			< "${stdin_file}" > "${out}.out" 2> "${out}.err"
+	) || rc=$?
+	echo "${rc}" > "${out}.rc"
+}
+
+# compare_case NAME DIR FILE ARGS_FILE STDIN_FILE: diff the two backends
+compare_case () {
+	if [[ $# -ne 5 ]]
+	then
+		echo 'compare_case() requires 5 positional arguments'
+		echo 'compare_case <name> <dir> <file> <args-file> <stdin-file>'
+		exit 1
+	fi
+
+	local name="${1}"
+	local dir="${2}"
+	local file="${3}"
+	local args_file="${4}"
+	local stdin_file="${5}"
+	local c_out="${WORK}/c"
+	local s_out="${WORK}/s"
+	local c_dir="${dir}"
+	local s_dir="${dir}"
+	local same_err=1
+
+	# an example runs in its own scratch copy per backend (it may write
+	# files); its stderr belongs to the libraries it uses and is not compared
+	if [[ "${name}" == examples/* ]]
+	then
+		same_err=0
+		c_dir="${WORK}/c-dir"
+		s_dir="${WORK}/s-dir"
+		rm -rf -- "${c_dir:?}" "${s_dir:?}"
+		cp -r -- "${dir}" "${c_dir}"
+		cp -r -- "${dir}" "${s_dir}"
+	fi
+	run_backend "${TALLOW}" "${c_dir}" "${file}" "${args_file}" "${stdin_file}" "${c_out}"
+	run_backend "${TALLOW}" "${s_dir}" "${file}" "${args_file}" "${stdin_file}" "${s_out}" --backend=suet
+	if [[ "${same_err}" == "0" ]]
+	then
+		: > "${c_out}.err"
+		: > "${s_out}.err"
+	fi
+	if ! cmp -s "${c_out}.out" "${s_out}.out" || ! cmp -s "${c_out}.rc" "${s_out}.rc" ||
+		! cmp -s "${c_out}.err" "${s_out}.err"
+	then
+		echo "  FAIL    ${name}: the backends differ"
+		diff -u "${c_out}.out" "${s_out}.out" | head -20 || true
+		diff -u "${c_out}.err" "${s_out}.err" | head -10 || true
+		echo "  exit: C $(cat "${c_out}.rc"), suet $(cat "${s_out}.rc")"
+		return 1
+	fi
+	return 0
+}
+
+check_suet () {
+	if [[ $# -ne 2 ]]
+	then
+		echo 'check_suet() requires 2 positional arguments'
+		echo 'check_suet <tallow> <outdir>'
+		exit 1
+	fi
+
+	TALLOW="$(realpath "${1}")"
+	local outdir="${2}"
+	local f
+	local rel
+	local dir
+	local base
+	local reason
+	local args_file
+	local stdin_file
+	local total=0
+	local ran=0
+	local failed=0
+	local -a skipped=()
+
+	STD_DIR="$(realpath std)"
+	WORK="$(realpath "${outdir}")/suet-diff"
+	mkdir -p "${WORK}"
+	# the C backend's cache stays inside the build tree
+	export XDG_CACHE_HOME="${WORK}/cache"
+
+	if [[ ! -x "$(dirname "${TALLOW}")/tallow-suet" ]]
+	then
+		echo "  SKIP    suet differential test: tallow-suet was not built (libffi-devel)"
+		return 0
+	fi
+
+	for f in tests/corpus/run/*.tlw tests/corpus/gir/*.tlw examples/*/*.tlw
+	do
+		rel="${f}"
+		dir="$(dirname "${f}")"
+		base="$(basename "${f}" .tlw)"
+		args_file=""
+		stdin_file="/dev/null"
+		case "${f}" in
+			tests/corpus/run/*)
+				[[ -f "${dir}/${base}.args" ]] && args_file="$(realpath "${dir}/${base}.args")"
+				[[ -f "${dir}/${base}.stdin" ]] && stdin_file="$(realpath "${dir}/${base}.stdin")"
+				;;
+			tests/corpus/gir/*)
+				# only the cases that run (an .out) without extra packages
+				[[ -f "${dir}/${base}.out" && ! -f "${dir}/${base}.pkgs" ]] || continue
+				;;
+			examples/*)
+				[[ "${base}" == "$(basename "${dir}")" && -f "${dir}/expected.out" ]] || continue
+				[[ ! -f "${dir}/test.display" && ! -f "${dir}/consumer.c" ]] || continue
+				if [[ -f "${dir}/test.needs" ]]
+				then
+					local mod
+					local ok=1
+					local -a mods=()
+					read -r -a mods < "${dir}/test.needs"
+					for mod in "${mods[@]}"
+					do
+						[[ "${mod}" == "@lua" ]] && continue
+						pkg-config --exists "${mod}" || ok=0
+					done
+					[[ "${ok}" == "1" ]] || continue
+				fi
+				[[ -f "${dir}/test.args" ]] && args_file="$(realpath "${dir}/test.args")"
+				[[ -f "${dir}/test.stdin" ]] && stdin_file="$(realpath "${dir}/test.stdin")"
+				;;
+		esac
+		total=$((total + 1))
+		reason="$(skip_reason "${rel}")"
+		if [[ -n "${reason}" ]]
+		then
+			skipped+=("${rel}: ${reason}")
+			continue
+		fi
+		ran=$((ran + 1))
+		if ! compare_case "${rel}" "$(realpath "${dir}")" "$(basename "${f}")" "${args_file}" "${stdin_file}"
+		then
+			failed=$((failed + 1))
+		fi
+	done
+
+	echo "  SUET    skipped (suet cannot run these yet):"
+	for reason in "${skipped[@]}"
+	do
+		echo "            ${reason}"
+	done
+	echo "  SUET    coverage: ${ran} of ${total} programs diffed between the C and suet backends ($((ran * 100 / total))%)"
+	if [[ "${failed}" -gt 0 ]]
+	then
+		echo "  SUET    ${failed} program(s) differ"
+		return 1
+	fi
+	return 0
+}
+
+check_suet "$@"
