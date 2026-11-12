@@ -13,6 +13,7 @@
 #include "tallow-private.h"
 
 #include <gmodule.h>
+#include <tallow-rt.h>
 
 struct _TallowModule
 {
@@ -193,6 +194,9 @@ tallow_module_run_main(
 	for (i = 0; args != NULL && i < args->len; i++)
 		g_ptr_array_add(argv, g_strdup((const gchar *)g_ptr_array_index(args, i)));
 	g_ptr_array_add(argv, NULL);
+	/* a program's capability sandbox (0.18) would confine this host for
+	 * good: in process, its capabilities are checked but not applied */
+	tlw_caps_inhibit();
 	status = main_func((int)(argv->len - 1), (char **)argv->pdata);
 	return status;
 }

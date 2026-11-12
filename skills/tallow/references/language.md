@@ -19,6 +19,7 @@ Source of truth: `docs/language/*.org` in the tallow tree. Versions: features ma
 | 0.15.0 | tail calls + `@tailrec`, generic sums `type T<a>`, `**`, operator ifaces (`tallow.ops`), `tallow.math`, `tallow.num` (GMP/MPFR), `uses pkg`, contracts + `tallow verify`, `prop` tests |
 | 0.16.0 | `tallow.lua` (`LuaState` per plugin), `inline lua in st`, `@lua("a.b")` functions Lua calls back |
 | 0.17.0 | `pure fn(..)` types, `own` params changeable in pure code, the borrow checker (E0613–E0620), `unsafe { }` / `unsafe fn`, `-> borrow(a, b) T`, `tallow explain CODE` |
+| 0.18.0 | capabilities: `uses fs("/tmp"), net, exec, env;` checked through calls; `main` sandboxed (Landlock + seccomp); `tallow check --caps` |
 
 ## Lexical
 
@@ -125,6 +126,10 @@ Top-level `let X = fib(50);` / `let N = 1 << 7;` / `let OK = A > B;`: integer/bo
 ## Math (tallow 0.15)
 
 `a ** b`: tighter than `*` and prefix `-` (`-x ** 2` = `-(x ** 2)`), right-assoc, rhs may be negated; f64 → `pow`, ints → `tlw_pow_i64` (wraps, negative exp panics). Operators on structs/sums/externs via `import tallow.ops;` impls: Add Sub Mul Div Rem Pow(`exp: i64`) Neg (`-> own Self`), Eq (`eq -> bool`), Ord (`cmp -> i64`; `<` = `cmp(a,b) < 0`; `==` falls back to Ord). Static direct calls; missing impl E0405. `own Self` iface returns allowed; calling one through a dict is E0209. `import tallow.math as M`: libm (`sqrt sin ln ...`), `PI E I64_MAX`, `checked_add/sub/mul/div/pow -> ?i64`, `wrapping_*`, `saturating_*`, `div_floor mod_floor gcd lcm isqrt is_prime factorial choose`. `import tallow.num as N` (GMP/MPFR): `N.big(5)`, `N.big_parse(s, 10)`, `N.big_factorial(n)`, `N.rational(1, 3)`, `N.big_float(2.0, 256)`, `N.big_pi(prec)`; operators work; `x.to_str()` (`BigFloat.to_str(digits)`). `uses pkg "name";` links a pkg-config package.
+
+## Capabilities (tallow 0.18)
+
+Opt-in: nothing checked or sandboxed until a module/fn outside std declares one (`uses none;` = empty set, checking on). Module: `uses fs.read("/etc"), fs("/tmp"), net.connect(443), exec, env;` (several lines add up; `lua` in the list = `uses lua`). Fn clause after the signature (beside `requires`): `fn f() -> own str ! GError uses exec { .. }`; must stay within the module's grant (E1003). Extern: `extern fn x(..) = "c_x" uses fs.read;` (trusted in `tallow.*`/prelude; a user `extern fn` also needs `ffi`). Names: `fs fs.read fs.write` (path arg), `net net.connect net.bind` (port arg), `exec` (path arg), `env ffi gui none`; unknown E1001, wrong arg E1004. Static check per kind, transitive: a fn needs its own effects (`$(...)`/pipelines/`.proc()`/`inline bash`/`run_command` → exec; `read_file file_exists dir_exists glob""` `<` → fs.read; `write_file mkdir_p` `>`/`>>` → fs.write; `getenv` → env; `inline c`/`inline lua`/user extern → ffi; GIR by table: GLib none except getenv/spawn/file fns, Gio fs except path-only GFile/list/action/stream bits, sockets/resolver/dbus → net, subprocess → exec, Gtk/Gdk/Adw/Pango → gui, Soup → net, unknown namespace → ffi) plus its callees'; missing → E1002 with call-chain notes. Fn values/lambdas charged where made; iface calls charge every impl. Tests unchecked. Paths/ports enforced at run time: `main` gets `static const gchar *const tlw_caps[] = {"fs:/tmp", ..., NULL};` + `tlw_caps_apply(tlw_caps);` first (Landlock fs + TCP ports from ABI 4, seccomp: no execve without exec, no AF_INET/AF_INET6/AF_PACKET sockets without net, no io_uring). Baseline: read /usr /lib* /proc/self ld.so.cache localtime, rw /dev/null; stdio fds kept. No Landlock → warning, runs. `TLW_CAPS_DEBUG=1` prints rules. `tallow check --caps f.tlw` → YAML needs per fn. Docs: docs/language/capabilities.org.
 
 ## Interfaces (tallow 0.6)
 

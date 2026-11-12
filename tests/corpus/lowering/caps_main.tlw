@@ -1,0 +1,16 @@
+/* capabilities (0.18): `uses` grants; main applies the set through tlw_caps_apply before any code */
+uses fs.read("/etc"), fs("/tmp"), net.connect(443), exec, env, ffi;
+
+/* what calling the C function needs (a user extern also needs ffi) */
+extern fn cpus() -> u32 = "g_get_num_processors" uses fs.read;
+
+/* a narrower grant for one function */
+fn tmp_listing() -> own str ! GError uses exec, fs("/tmp") {
+	return $(ls /tmp)?;
+}
+
+fn main() -> int ! GError {
+	let s = tmp_listing()?;
+	print("${s.len() >= 0} ${cpus() > 0}");
+	return 0;
+}

@@ -287,3 +287,15 @@ The root file or an imported file could not be read.
 ** E0805 block() inside an async function
 (0.7.0) =block= iterates the main loop and would stall every fiber; use =await= inside an =async fn=.
 
+
+** E1001 unknown capability
+(0.18.0) A =uses= list names a capability that does not exist. The capabilities are =fs=, =fs.read=, =fs.write=, =net=, =net.connect=, =net.bind=, =exec=, =env=, =ffi=, =gui= and =none=; =lua= in a module's list is the inline language. See [[file:../language/capabilities.org][capabilities]].
+
+** E1002 capability not granted
+(0.18.0) A function needs a capability its grant (its own =uses= clause, else its module's =uses= list) does not include. The notes follow the calls from the function to the code that needs it: a =$(...)=, a file function, a GIR call, an =inline c= block. Grant the capability (=uses exec;=), move the code to a function that is granted it, or remove it. The error is reported where the capability is first missing; callers of a function that already reports it are not reported again.
+
+** E1003 function uses more than its module grants
+(0.18.0) A function's =uses= clause may narrow its module's grant, never widen it: add the capability to the module's =uses= list first.
+
+** E1004 invalid capability argument
+(0.18.0) =fs=, =fs.read=, =fs.write= and =exec= take a path string (=fs("/tmp")=), =net=, =net.connect= and =net.bind= a TCP port number (=net.connect(443)=); =env=, =ffi=, =gui= and =none= take no argument.

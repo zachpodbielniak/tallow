@@ -13,7 +13,7 @@
 
 PROJECT_NAME  := tallow
 VERSION_MAJOR := 0
-VERSION_MINOR := 17
+VERSION_MINOR := 18
 VERSION_MICRO := 0
 VERSION       := $(VERSION_MAJOR).$(VERSION_MINOR).$(VERSION_MICRO)
 API_VERSION   := 1.0
@@ -205,7 +205,7 @@ SKILLS_LINK ?= 0
 # Fedora packages, by feature (printed by `make list-packages`)
 # ---------------------------------------------------------------------------
 
-PKGS_CORE    := gcc make pkgconf-pkg-config glib2-devel ShellCheck
+PKGS_CORE    := gcc make pkgconf-pkg-config glib2-devel kernel-headers ShellCheck
 PKGS_GIR     := gobject-introspection-devel
 PKGS_ASYNC   := libdex-devel
 PKGS_LSP     :=

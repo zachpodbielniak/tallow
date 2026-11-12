@@ -1,0 +1,16 @@
+/* E1002 through the prelude: its externs say what they need (0.18) */
+uses fs.read;
+
+fn save(path: str) ! GError {
+	write_file(path, "x")?;
+}
+
+fn home() -> own str = (getenv("HOME") ?? "/").dup();
+
+fn run() -> i64 ! GError = run_command(["true"])?;
+
+fn main() -> int ! GError {
+	save("/tmp/x")?;
+	print("${home()} ${run()?} ${file_exists("/etc")}");
+	return 0;
+}

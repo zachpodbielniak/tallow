@@ -252,6 +252,21 @@ pure fn mk_stmt(k: own StmtK, l: own Loc) -> own Stmt {
 
 /* ---- items ---- */
 
+/*
+ * a capability in a `uses` list (tallow 0.18): `fs`, `fs.read("/etc")`,
+ * `net.connect(443)`, `exec`, `none`, ... `arg` is the path or port as
+ * written ("" without one). docs/language/capabilities.org
+ */
+struct CapUse {
+	name: own str,
+	arg: own str,
+	loc: own Loc,
+}
+
+pure fn cap_use_copy(cu: CapUse) -> own CapUse {
+	return CapUse { name = cu.name.dup(), arg = cu.arg.dup(), loc = loc_copy(cu.loc) };
+}
+
 struct Param {
 	name: own str,
 	texpr: own TypeExpr,
@@ -419,6 +434,12 @@ struct Item {
 	 * may point into, when elision cannot tell */
 	ret_from: own [str],
 	ret_from_loc: own Loc,
+	/* a `uses` clause (tallow 0.18): on a fn the capabilities granted to
+	 * it, on an extern fn those it needs; a written `extern fn` (not a
+	 * GIR, signal or interface item) */
+	caps: own [CapUse],
+	has_caps: bool,
+	user_extern: bool,
 }
 
 pure fn mk_item(k: own ItemK, l: own Loc, name: str) -> own Item {
@@ -430,7 +451,7 @@ pure fn mk_item(k: own ItemK, l: own Loc, name: str) -> own Item {
 		cap_weak = [], cons_iface = [], cons_tvar = [], specialize = false, is_dict = false, dict_tys = [], impl_self = "",
 		gtype = "", gtype_parent = "", signals = [], is_async = false, async_finish = "", gir_args = [], gir_outs = [], gir_ret = "", gir_sink = "", gir_prop = "",
 		async_args = [], test_title = "", tailrec = false, has_tail = false, generic_of = -1, inst_base = "", contracts = [], is_prop = false, const_eval = false, const_check = 0, const_state = 0, const_i = 0,
-		const_val = "", lua_export = "", is_unsafe = false, ret_from = [], ret_from_loc = loc_none() };
+		const_val = "", lua_export = "", is_unsafe = false, ret_from = [], ret_from_loc = loc_none(), caps = [], has_caps = false, user_extern = false };
 }
 
 struct Import {
@@ -459,4 +480,8 @@ struct Module {
 	lambda_next: i64,
 	/* `uses lua;`: the module may contain inline lua blocks */
 	uses_lua: bool,
+	/* `uses fs, net, ...;` (tallow 0.18): the capabilities the module's
+	 * functions are granted; has_caps once any is declared */
+	caps: own [CapUse],
+	has_caps: bool,
 }

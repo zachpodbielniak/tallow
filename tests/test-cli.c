@@ -468,6 +468,67 @@ test_lsp(
 	}
 }
 
+/*
+ * test_check_caps:
+ *
+ * `tallow check --caps FILE` (0.18) prints the capabilities the program
+ * needs as YAML, per function, with the program's grant; without
+ * capabilities declared the report still lists the needs.
+ */
+static void
+test_check_caps(
+	void
+){
+	const TlwCompiler *list;
+	guint n;
+	guint i;
+
+	list = tlw_test_compilers(&n);
+	for (i = 0; i < n; i++) {
+		g_autofree gchar *dir = NULL;
+		g_autofree gchar *src = NULL;
+		const gchar *argv[5];
+		TlwRun r;
+
+		if (!list[i].render_sub)
+			continue;
+		dir = tlw_test_tmpdir("cli-caps");
+		src = g_build_filename(dir, "tool.tlw", NULL);
+		g_assert_true(g_file_set_contents(src,
+			"uses exec, fs(\"/tmp\");\n\nfn list() -> own str ! GError {\n\treturn $(ls /tmp)?;\n}\n\n"
+			"fn main() -> int ! GError {\n\tlet s = list()?;\n\tprint(\"${s.len() >= 0}\");\n\treturn 0;\n}\n",
+			-1, NULL));
+		argv[0] = list[i].path;
+		argv[1] = "check";
+		argv[2] = "--caps";
+		argv[3] = src;
+		argv[4] = NULL;
+		tlw_test_run(argv, dir, NULL, 60, &r);
+		g_assert_cmpint(r.status, ==, 0);
+		g_assert_nonnull(strstr(r.out, "sandbox: true\n"));
+		g_assert_nonnull(strstr(r.out, "granted:\n  - 'exec'\n  - 'fs(\"/tmp\")'\n"));
+		g_assert_nonnull(strstr(r.out, "needs:\n  - 'exec'\nfunctions:\n"));
+		g_assert_nonnull(strstr(r.out, "  - name: 'list'\n    module: 'tool'\n    line: 3\n    needs:\n      - 'exec'\n"));
+		tlw_run_clear(&r);
+
+		/* no `uses`: no sandbox, but the needs are still listed */
+		g_assert_true(g_file_set_contents(src,
+			"fn main() {\n\tif $(true) {\n\t\tprint(\"yes\");\n\t}\n}\n", -1, NULL));
+		tlw_test_run(argv, dir, NULL, 60, &r);
+		g_assert_cmpint(r.status, ==, 0);
+		g_assert_nonnull(strstr(r.out, "sandbox: false\ngranted: []\nneeds:\n  - 'exec'\n"));
+		tlw_run_clear(&r);
+
+		/* a violation: E1002 on stderr, status 1 */
+		g_assert_true(g_file_set_contents(src,
+			"uses none;\n\nfn main() {\n\tif $(true) {\n\t\tprint(\"yes\");\n\t}\n}\n", -1, NULL));
+		tlw_test_run(argv, dir, NULL, 60, &r);
+		g_assert_cmpint(r.status, ==, 1);
+		g_assert_nonnull(strstr(r.err, "error[E1002]"));
+		tlw_run_clear(&r);
+	}
+}
+
 int
 main(
 	int     argc,
@@ -492,5 +553,6 @@ main(
 	g_test_add_func("/cli/tallow/run", test_run);
 	g_test_add_func("/cli/tallow/test", test_test);
 	g_test_add_func("/cli/tallow/lsp", test_lsp);
+	g_test_add_func("/cli/tallow/check-caps", test_check_caps);
 	return g_test_run();
 }

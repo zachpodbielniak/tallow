@@ -33,6 +33,9 @@ All codes: `docs/reference/diagnostics.org`. Format `file:line:col: error[CODE]:
 | E0618 | borrowed result, several possible source params | `-> borrow(a, b) T` (or `name :: .. -> borrow(a) R`) |
 | E0619 | returns a borrow of a param not named by `borrow(...)` | add it, or return an owned copy |
 | E0620 | `unsafe fn` used outside `unsafe { }` / `unsafe fn` | wrap the call in `unsafe { }` |
+| E1001 / E1004 | unknown capability / wrong argument in `uses` | names: `fs fs.read fs.write net net.connect net.bind exec env ffi gui none`; paths for fs/exec, port numbers for net |
+| E1002 | a fn reaches a capability its grant lacks (notes show the call chain) | add it to the module's `uses` (or the fn's clause), or move the effect out; `tallow check --caps` lists needs |
+| E1003 | fn `uses` clause wider than the module's | add the capability to the module's `uses` first |
 | E0801 | bad `main` | `fn main()` / `fn main(args: [str]) -> int` (+ optional `! GError`) |
 
 ## Generated C problems
@@ -42,4 +45,5 @@ All codes: `docs/reference/diagnostics.org`. Format `file:line:col: error[CODE]:
 - **Leaks / use-after-free:** build with `make DEBUG=1 SANITIZE=1` and run the program with `G_DEBUG=gc-friendly`; LeakSanitizer reports the allocation site in generated C. Most leaks are a borrow/own annotation mistake in an `extern` or `inline c` boundary.
 - **`tallow: panic: index N out of range`**: an out-of-bounds `xs[i]` / `s[i]`; panics abort by design.
 - **Nondeterministic output (fixpoint fails):** iterating a map to produce output; iterate `m.keys()` (sorted) instead.
+- **`tallow: sandbox: ...` warnings / `Permission denied` at run time (0.18):** the program declares capabilities and `main` applied them. A path outside the grant (and the baseline: /usr, /lib*, /proc/self, /dev/null, ...) is EACCES even from inline C; `execve` without `exec` and inet sockets without `net` are EACCES. Widen the `uses` path, or run with `TLW_CAPS_DEBUG=1` to see the rules. "no Landlock" means the kernel lacks it (check `/sys/kernel/security/lsm`); the program still runs.
 - **Slow `make tests`:** most time is gcc compiling corpus programs; `build/release/tests/test-corpus -p /corpus/tallow/run` runs one slice (see testing.md for the env).

@@ -21,7 +21,7 @@ Tallow — **Tallow Ain't Like Lame Obsolete Wrappers** — is a procedural lang
 ## Prerequisites
 
 - For writing and running programs: `tallow` on `PATH`, or a source tree built with `make` (binaries in `build/release/`), plus `gcc` and `pkg-config tallow-rt-1.0`.
-- For building the tree: Fedora packages from `make list-packages` (core: `gcc make pkgconf-pkg-config glib2-devel ShellCheck`). Never install host packages without asking; report package names.
+- For building the tree: Fedora packages from `make list-packages` (core: `gcc make pkgconf-pkg-config glib2-devel kernel-headers ShellCheck`). Never install host packages without asking; report package names.
 - The repository's `AGENTS.md` and `docs/` (org-mode) are authoritative when present.
 
 ## Instructions
@@ -47,6 +47,7 @@ Which features work depends on the version (see the roadmap table in [references
 | Lambdas, captures, pipelines (0.5) | [references/closures.md](references/closures.md) |
 | `async`/`await` (0.7), `$(...)`, globs, heredocs, scripts, `test` blocks (0.8) | [references/async-bash-scripts.md](references/async-bash-scripts.md) |
 | `inline c` / `lua` / `bash` | [references/inline.md](references/inline.md) |
+| Capabilities: `uses fs/net/exec/env`, the sandbox, `check --caps` (0.18) | [references/language.md](references/language.md#capabilities-tallow-018) |
 | Embedding the compiler in a host (libtallow, `TallowCompiler`, load + run in process) | [references/embedding.md](references/embedding.md) |
 | What tallow0 accepted (historical) | [references/subset.md](references/subset.md) |
 

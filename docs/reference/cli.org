@@ -18,6 +18,7 @@ Exit status: 0 success, 1 compile errors (diagnostics on stderr), 2 usage error;
 |------------+------+-------|
 | =tallow render FILE -o out.c= | render to C; =-H out.h= also writes a header, =--gir Ns-1.0.gir= a GIR file | 0.2.0 (=--gir= 0.3.0) |
 | =tallow check FILE= | type-check only | 0.2.0 |
+| =tallow check --caps FILE= | type-check, then print the capabilities the program needs as YAML (=program=, =sandbox=, =granted=, =needs=, and per function =name=, =module=, =line=, =needs=, =granted=); see [[file:../language/capabilities.org::#report][capabilities]] | 0.18.0 |
 | =tallow build FILE -o prog= | render, then =gcc= with the runtime flags and the pkg-config packages of imported GIR repositories | 0.2.0 |
 | =tallow explain [-l LINE] [--c-only] FILE= | each item (or the item at a line) beside the C it lowers to; see [[file:../compiler/explain.org][explain]] | 0.3.0 |
 | =tallow explain CODE= | what diagnostic =CODE= (=E0613=) means and how to fix it, with an example (long texts for the borrow checker's codes; the title for the rest); exit 1 for an unknown code | 0.17.0 |

@@ -365,6 +365,37 @@ test_load_file(
 }
 
 /*
+ * regression (0.18): a program that declares capabilities, run in process,
+ * does not sandbox its host: the host still reads /etc/passwd after it
+ */
+static void
+test_run_main_caps(
+	void
+){
+	g_autoptr(TallowCompiler) c = NULL;
+	g_autoptr(TallowModule) m = NULL;
+	g_autoptr(GError) error = NULL;
+	static const gchar src[] = "uses none;\n\nfn main() {\n\tprint(\"boxed\");\n}\n";
+
+	c = new_compiler("lib-run-caps");
+	m = tallow_compiler_load_source(c, "boxed.tlw", src, &error);
+	g_assert_no_error(error);
+	if (g_test_subprocess()) {
+		gchar *text = NULL;
+
+		tallow_module_run_main(m, NULL, &error);
+		g_assert_no_error(error);
+		g_assert_true(g_file_get_contents("/etc/passwd", &text, NULL, NULL));
+		g_free(text);
+		fflush(stdout);
+		exit(0);
+	}
+	g_test_trap_subprocess(NULL, 60 * G_USEC_PER_SEC, G_TEST_SUBPROCESS_DEFAULT);
+	g_test_trap_assert_passed();
+	g_test_trap_assert_stdout("boxed\n");
+}
+
+/*
  * A Tallow program drives libtallow through Tallow-1.0.gir: tallow renders
  * tests/libtallow/embed.tlw (GIR import, [str] arguments, a throwing gint
  * result), gcc links it against libtallow, and it checks and loads a
@@ -465,6 +496,7 @@ main(
 	g_test_add_func("/libtallow/load-errors", test_load_errors);
 	g_test_add_func("/libtallow/toolchain-error", test_toolchain_error);
 	g_test_add_func("/libtallow/load-file", test_load_file);
+	g_test_add_func("/libtallow/run-main-caps", test_run_main_caps);
 	g_test_add_func("/libtallow/gir-embed", test_gir_embed);
 	return g_test_run();
 }

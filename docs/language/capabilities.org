@@ -1,0 +1,204 @@
+#+title: Capabilities
+#+description: uses fs, net, exec, env, ffi, gui: what a program may reach, checked through calls and enforced at run time with Landlock and seccomp
+#+authors: Zach Podbielniak
+#+categories: tallow docs language capabilities security
+#+created: 2026-11-12T18:00:00-0500
+#+updated: 2026-11-12T18:00:00-0500
+#+version: 0.18.0
+
+* Overview
+:PROPERTIES:
+:CUSTOM_ID: overview
+:END:
+A module states what its functions may reach with a =uses= list (tallow 0.18):
+
+#+begin_src tallow :tangle check
+uses fs.read("/etc"), fs("/tmp"), net.connect(443), env;
+
+fn config() -> own str ! GError {
+	return read_file("/etc/hostname")?;
+}
+
+fn main() -> int ! GError {
+	print(config()?.trim());
+	return 0;
+}
+#+end_src
+
+Two things follow from it:
+
+1. *The compiler checks it through calls.* Each function needs what it does directly (a file read, a =$(...)=, a GIR call into the network) and everything the functions it calls need. A function that needs a capability its grant does not include is rejected (E1002) with the chain of calls that reaches it, so a function cannot reach a capability its callers did not grant.
+2. *=main= enforces it.* The generated =main= calls =tlw_caps_apply= with the program's set before any code runs. The runtime confines the process with Landlock (filesystem paths, TCP ports) and a seccomp filter (no process execution without =exec=, no internet sockets without =net=). The sandbox holds for the C the program renders to, =inline c= included, for every thread and for every child process.
+
+Capabilities are opt-in. A program in which no module and no function declares capabilities compiles and runs exactly as before: nothing is checked and nothing is sandboxed. =uses none;= declares that a module needs nothing, which turns checking (and, for the root module, the sandbox) on.
+
+* The capabilities
+:PROPERTIES:
+:CUSTOM_ID: kinds
+:END:
+| Capability | Grants | Argument | Static kinds |
+|------------+--------+----------+--------------|
+| =fs= | reading and writing files and directories | optional path: =fs("/tmp")= | =fs.read=, =fs.write= |
+| =fs.read= | reading files, listing directories | optional path | =fs.read= |
+| =fs.write= | creating, writing, truncating, renaming and removing | optional path | =fs.write= |
+| =net= | TCP and UDP sockets, connecting and binding | optional TCP port | =net.connect=, =net.bind= |
+| =net.connect= | outgoing connections | optional TCP port: =net.connect(443)= | =net.connect= |
+| =net.bind= | listening sockets | optional TCP port | =net.bind= |
+| =exec= | starting processes: =$(...)=, pipelines, =inline bash=, =GSubprocess=, =g_spawn_*= | optional program or directory: =exec("/usr/bin/git")= | =exec= |
+| =env= | reading and changing environment variables (=getenv=, =g_getenv=, =g_setenv=) | none | =env= |
+| =ffi= | code the compiler cannot see into: =inline c=, =inline lua=, a user =extern fn=, GIR namespaces without a mapping | none | =ffi= |
+| =gui= | a display connection: Gtk, Gdk, Gsk, Adw, Pango, GdkPixbuf | none | =gui= |
+| =none= | nothing; turns checking on | none | |
+
+A path is absolute, relative to the working directory at startup, or starts with =~= for the home directory. A path given to =fs= covers everything beneath it.
+
+The compiler checks *kinds*: =fs("/tmp")= grants the kinds =fs.read= and =fs.write=, and a call to =read_file(p)= needs =fs.read= wherever =p= points. Paths and ports are enforced by the sandbox at run time, where the actual path is known: a program granted =fs("/tmp")= that reads =/etc/passwd= gets =EACCES= from the kernel.
+
+* Where grants come from
+:PROPERTIES:
+:CUSTOM_ID: grants
+:END:
+- *Module.* =uses ...;= among a module's items grants its list to every function of the module. Several =uses= lines add up. =lua= in the list is the inline language (=uses lua, net;= enables =inline lua= and grants =net=); =uses pkg "gmp";= keeps its meaning.
+- *Function.* A =uses= clause after the signature (beside =requires= / =ensures=) gives that function its own grant, which must stay within its module's grant when the module declares one (E1003):
+
+#+begin_src tallow :tangle check
+uses fs("/tmp"), exec;
+
+fn listing() -> own str ! GError uses exec {
+	return $(ls /tmp)?;
+}
+
+fn main() -> int ! GError {
+	print(listing()?);
+	return 0;
+}
+#+end_src
+
+  With a =::= signature, the clause follows the signature line: =count :: str -> i64= then =uses fs.read= on the next line.
+- *Extern functions.* =extern fn read_file(path: str) -> own str ! GError = "tlw_file_read" uses fs.read;= states what calling the C function needs. In the standard library (=tallow.*= modules and the prelude) the clause is trusted. Elsewhere an =extern fn= also needs =ffi=, because the compiler cannot see what the C does.
+- *No grant.* A function in a module without =uses= and without a clause is not checked; its needs flow to its callers. A library module therefore needs no =uses= of its own: the program that imports it is checked against what it reaches.
+
+Test blocks are not checked (=tallow test= runs them unsandboxed). Generic functions are checked per instance.
+
+* What needs what
+:PROPERTIES:
+:CUSTOM_ID: needs
+:END:
+| Code | Needs |
+|------+-------|
+| =read_file=, =file_exists=, =dir_exists=, =glob""=, a =<= redirection | =fs.read= |
+| =write_file=, =mkdir_p=, a =>= / =>>= / =2>= redirection | =fs.write= |
+| =$(...)=, a pipeline, =.proc()=, =run_command=, =inline bash= | =exec= |
+| =getenv= | =env= |
+| =inline c=, =inline lua=, a user =extern fn=, the =tallow.lua= states | =ffi= |
+| =print=, =printerr=, =write=, =read_stdin=, strings, collections, maths | nothing |
+| a GIR function | the GIR table below |
+
+Function values are charged where they are made: naming a function as a value (=apply(size)=) or writing a lambda adds what it needs to the function that does so, so calling a =fn= value needs nothing more. A call through an interface (a constrained generic's dictionary or a =@gtype= GInterface) needs what every implementation of that method in the program needs. Operators on your own types (=tallow.ops=) follow the =impl= method the checker resolved. Signal handlers are lambdas or function values, so connecting one is where its needs are charged.
+
+* GIR functions
+:PROPERTIES:
+:CUSTOM_ID: gir
+:END:
+GIR calls are mapped by namespace and C symbol prefix (=gir_cap_table= in =src/compiler/tallowc/caps.tlw=; the longest matching prefix wins):
+
+| Namespace | Default | Exceptions |
+|-----------+---------+------------|
+| =GLib=, =GObject= | nothing | =g_getenv= / =g_setenv= / =g_unsetenv= / =g_get_environ= / =g_listenv=: =env=; =g_spawn_*=: =exec=; =g_file_get_contents=, =g_file_test=, =g_dir_*=, =g_stat=, =g_key_file_load_from_*=, ...: =fs.read=; =g_file_set_contents=, =g_mkdir*=, =g_remove=, =g_rename=, =g_mkstemp=, ...: =fs.write= |
+| =Gio= | =fs.read= + =fs.write= (GIO is I/O) | path-only =GFile= functions (=g_file_new_for_*=, =get_path=, =get_basename=, =get_parent=, =get_child=, =equal=, ...), list stores, menus, actions, cancellables, memory and generic streams, tasks, =GApplication=, =GFileInfo=: nothing; =g_file_read=, =g_file_load_*=, =g_file_query_*=, =g_file_enumerate_*=, =g_content_type_*=: =fs.read=; =g_socket_client_*=, resolvers, TLS, D-Bus: =net.connect=; =g_socket_listener_*= / =g_socket_service_*=: =net.bind=; =g_subprocess*=, =g_app_info_launch*=: =exec= |
+| =Gtk=, =Gdk=, =Gsk=, =Adw=, =Pango=, =PangoCairo=, =GdkPixbuf= | =gui= | |
+| =Graphene=, =cairo=, =Json= | nothing | =json_parser_load_from_*file=: =fs.read=; =json_generator_to_file=: =fs.write= |
+| =Soup= | =net.connect= | =soup_server_*=: =net.bind= |
+| any other namespace (=Gst=, =GModule=, ...) | =ffi= | |
+
+The rule for an unknown namespace is conservative on purpose: code the table knows nothing about may do anything, so it needs =ffi=, the capability that stands for that. GStreamer is in this group because a pipeline description can open files, devices and network streams. GIR properties and signals of an object need nothing beyond what making the object needed.
+
+* The sandbox
+:PROPERTIES:
+:CUSTOM_ID: sandbox
+:END:
+When =main='s module declares capabilities (or =main= has a =uses= clause), =main= applies that set first thing:
+
+#+begin_src c
+static const gchar *const tlw_caps[] = {
+	"fs.read:/etc",
+	"fs:/tmp",
+	"net.connect:443",
+	"env",
+	NULL
+};
+
+int
+main(
+	int argc,
+	char **argv
+){
+	tlw_caps_apply(tlw_caps);
+	...
+}
+#+end_src
+
+=tlw_caps_apply= (=src/runtime/tlw-caps.c=) sets =PR_SET_NO_NEW_PRIVS=, then:
+
+- *Landlock* handles every filesystem right the kernel's ABI knows (read, write, create, remove, rename across directories from ABI 2, truncate from ABI 3), so they are denied except beneath the granted paths. From ABI 4 TCP connect and bind are handled too: =net.connect= alone denies binding, =net.connect(443)= allows only port 443. From ABI 6 the program cannot signal processes outside its sandbox, and without =net= or =gui= it cannot reach abstract unix sockets outside it.
+- *seccomp* (a BPF filter synchronised to every thread): without =exec=, =execve= and =execveat= fail with =EACCES=; without =net=, =socket()= for =AF_INET=, =AF_INET6= and =AF_PACKET= fails with =EACCES= (unix sockets stay available); =io_uring_setup= fails with =ENOSYS= (io_uring could open sockets the filter never sees); syscalls of a foreign ABI (x32, 32-bit) fail with =ENOSYS=.
+
+Every program keeps a baseline so GLib and the C library work: read access to =/usr=, =/lib=, =/lib64=, =/etc/ld.so.cache=, =/etc/localtime=, =/etc/locale.conf=, =/proc/self=, =/sys/devices/system/cpu=, =/dev/zero=, =/dev/urandom=, =/dev/random=, and read-write =/dev/null= and =/dev/full=. Standard input, output and error, and every file opened before =main=, stay usable. =net= adds the resolver and certificate files (=/etc/hosts=, =/etc/resolv.conf=, =/etc/nsswitch.conf=, =/etc/ssl=, =/etc/pki=, ...). =exec= adds execute rights on =/usr=, =/bin=, =/sbin= and the library directories, or only on the program given to =exec("/path")=. =gui= adds read access to the whole filesystem (themes, fonts, icons, settings) and write access to =/dev= and the user's runtime, cache, config and data directories; it is deliberately coarse.
+
+Landlock restricts opening, creating, removing and executing, not looking: =file_exists= and =dir_exists= (=stat=) still answer for paths outside the grant, while reading them fails.
+
+Children inherit the sandbox: a =$(...)= command started by a program granted =exec, fs("/tmp")= can read only what the program could. =PR_SET_NO_NEW_PRIVS= also means set-uid programs (=sudo=) do not gain privileges.
+
+Embedding hosts are not confined: libtallow's =tallow_module_run_main= runs =main= inside the host, so it calls =tlw_caps_inhibit()= first and the program is checked but not sandboxed (see [[file:../reference/libtallow.org][libtallow]]). C constructors in =inline c= run before =main= and so before the sandbox; that is part of what granting =ffi= means.
+
+=env= and =ffi= are checked by the compiler only: the environment is already in the process, and =inline c= runs inside the same sandbox as everything else.
+
+** Degrading
+:PROPERTIES:
+:CUSTOM_ID: degrade
+:END:
+The program runs with whatever the kernel can enforce and prints one warning per missing piece on stderr (=tallow: sandbox: ...=):
+
+- no Landlock (an old kernel, or =landlock= missing from the =lsm== list): filesystem rules are not enforced; the seccomp part still is;
+- Landlock before ABI 4: =net.connect=, =net.bind= and ports cannot be told apart, so =net= is granted whole;
+- an architecture without a seccomp table here (anything but x86_64, aarch64, riscv64, ppc64le and s390x): =exec= and =net= are not enforced.
+
+=TLW_CAPS_DEBUG=1= prints every rule as it is added. =tlw_caps_landlock_abi()= and =tlw_caps_active()= report what the process got.
+
+* Listing what a program needs
+:PROPERTIES:
+:CUSTOM_ID: report
+:END:
+=tallow check --caps FILE= prints YAML: whether =main= is sandboxed, its grant, what the program needs (what =main= reaches, or everything for a library) and each function's needs and grant. It works without any =uses=, which is how to find out what to declare:
+
+#+begin_src yaml
+program: 'tool.tlw'
+sandbox: true
+granted:
+  - 'exec'
+  - 'fs("/tmp")'
+needs:
+  - 'exec'
+functions:
+  - name: 'list'
+    module: 'tool'
+    line: 3
+    needs:
+      - 'exec'
+    granted:
+      - 'exec'
+      - 'fs("/tmp")'
+#+end_src
+
+* Diagnostics
+:PROPERTIES:
+:CUSTOM_ID: diagnostics
+:END:
+| Code | Meaning |
+|------+---------|
+| E1001 | an unknown capability name in a =uses= list |
+| E1002 | a function needs a capability it is not granted; notes follow the call chain to the code that needs it |
+| E1003 | a function's =uses= clause grants more than its module does |
+| E1004 | a capability argument of the wrong kind (a path for =net=, an argument for =env=) |
+
+E1002 is reported where the missing capability starts: when a granted callee already lacks it, its callers are not reported again.

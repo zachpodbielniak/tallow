@@ -1,0 +1,17 @@
+/* @needs landlock: `uses fs("/tmp")` lets read_file and write_file reach /tmp only; the rest is EACCES (0.18) */
+uses fs("/tmp");
+
+fn try_read(path: str) -> own str {
+	return match read_file(path) {
+		ok _ => "read".dup(),
+		err e => e.message.dup(),
+	};
+}
+
+fn main() -> int ! GError {
+	print("/etc/passwd: ${try_read("/etc/passwd")}");
+	write_file("/tmp/tallow-caps-sandbox-prelude.txt", "kept\n")?;
+	print("/tmp: ${read_file("/tmp/tallow-caps-sandbox-prelude.txt")?.trim()}");
+	print("/etc exists: ${dir_exists("/etc")}");
+	return 0;
+}

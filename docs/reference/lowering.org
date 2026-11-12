@@ -235,3 +235,15 @@ GIR rows were =tallow=-only while tallow0 existed. See [[file:gir.org][GIR refer
 | a GIR property write, =a.enabled = false= | =g_object_set(a, "enabled", (gboolean)(FALSE), NULL);= (E0207 for a read-only or construct-only property) | gir_containers |
 | a function of the root module, rendered with =-H= / =--gir= | prototype with GTK-Doc annotations in the header; a =<function>= with =transfer-ownership= in the =.gir= | gir/lib_shapes |
 | a =@gtype= class, interface or boxed struct of the root module, rendered with =--gir= (0.14) | a =<class>= (=parent=, =glib:type-name=, =glib:get-type=, =glib:type-struct=) with =<implements>=, getter / setter =<method>=s and a =<property>= per =@prop=, a =<glib:signal>= per =@signal=, the module functions taking the class first as =<method>=s, and its =<record ... glib:is-gtype-struct-for>=; an =<interface>= with its dispatchers (now also declared in the =-H= header); a boxed =<record>= with =glib:get-type= | gir/lib_zoo |
+
+* Capabilities
+:PROPERTIES:
+:CUSTOM_ID: capabilities
+:END:
+Capabilities (tallow 0.18) are checked by the compiler (=tallowc.caps=) and change the C only in =main=. See [[file:../language/capabilities.org][capabilities]].
+| Tallow | C | Golden |
+|--------+---+--------|
+| =uses fs.read("/etc"), fs("/tmp"), net.connect(443), exec, env;= in the module of =main= (or a =uses= clause on =main=) | before =main=: =static const gchar *const tlw_caps[] = { "fs.read:/etc", "fs:/tmp", "net.connect:443", "exec", "env", NULL };= and, first in =main=, =tlw_caps_apply(tlw_caps);=; =uses none;= gives an empty list | caps_main |
+| =fn f() uses exec, fs("/tmp") { .. }= (a function's grant) | nothing: checked by the compiler only | caps_main |
+| =extern fn f(..) = "c_f" uses fs.read;= | the extern as before; the clause is what callers need | caps_main |
+| a program without capabilities | no =tlw_caps= and no call: unchanged C | clauses |

@@ -1,0 +1,979 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallowc.caps - capabilities (tallow 0.18): what each function can reach,
+ * checked against what it was granted.
+ *
+ * A module grants its functions capabilities with `uses fs("/tmp"), net;`
+ * and a function narrows that with a `uses` clause after its signature.
+ * Static checking works on capability kinds:
+ *
+ *   fs.read  fs.write  net.connect  net.bind  exec  env  ffi  gui
+ *
+ * (`fs` is fs.read + fs.write, `net` is net.connect + net.bind; paths and
+ * ports are enforced at run time by the sandbox, not here).
+ *
+ * The pass runs over the checked tree, after tallowc.check:
+ *
+ *   1. walk every function body once (pure): its primitive effects become
+ *      direct needs (`$(...)` and inline bash need exec, a redirection
+ *      fs, `glob""` fs.read, inline c / inline lua ffi, an extern or GIR
+ *      function what its `uses` clause or the GIR table says) and the
+ *      functions it calls or turns into values become edges;
+ *   2. propagate needs along the edges until nothing changes (pure), so a
+ *      function needs everything its callees need, each need remembering
+ *      the call it came through;
+ *   3. compare every function that has a grant with its needs and report
+ *      E1002 with the call chain to the primitive that needs it.
+ *
+ * Function values are charged where they are made: naming a function as a
+ * value or writing a lambda adds its needs to the function that does it,
+ * so a call through a value needs nothing more. A call through an
+ * interface (a dictionary or a GInterface dispatcher) needs what every
+ * implementation of that method needs. docs/language/capabilities.org
+ */
+module tallowc.caps prefix "tc_caps";
+
+import tallowc.util;
+import tallowc.diag;
+import tallowc.ast;
+import tallowc.types;
+
+/* ---- capability kinds ---- */
+
+let CAP_KINDS = 8;
+
+pure fn cap_kind_name(k: i64) -> str {
+	return match k {
+		0 => "fs.read",
+		1 => "fs.write",
+		2 => "net.connect",
+		3 => "net.bind",
+		4 => "exec",
+		5 => "env",
+		6 => "ffi",
+		_ => "gui",
+	};
+}
+
+/* the kinds a capability name stands for ([] for an unknown name) */
+pure fn cap_name_kinds(name: str) -> own [i64] {
+	return match name {
+		"fs" => [0, 1],
+		"fs.read" => [0],
+		"fs.write" => [1],
+		"net" => [2, 3],
+		"net.connect" => [2],
+		"net.bind" => [3],
+		"exec" => [4],
+		"env" => [5],
+		"ffi" => [6],
+		"gui" => [7],
+		_ => [],
+	};
+}
+
+pure fn cap_name_known(name: str) -> bool {
+	return name == "none" || cap_name_kinds(name).len() > 0;
+}
+
+/* a capability as written: `fs("/tmp")`, `net.connect(443)`, `exec` */
+pure fn cap_use_text(cu: CapUse) -> own str {
+	if cu.arg.len() == 0 {
+		return cu.name.dup();
+	}
+	if cap_arg_is_port(cu.name) {
+		return "${cu.name}(${cu.arg})";
+	}
+	return "${cu.name}(\"${cu.arg}\")";
+}
+
+pure fn cap_arg_is_port(name: str) -> bool {
+	return name.starts_with("net");
+}
+
+/* the argument a capability takes: "path", "port" or "" (none) */
+pure fn cap_arg_kind(name: str) -> str {
+	if name == "fs" || name == "fs.read" || name == "fs.write" || name == "exec" {
+		return "path";
+	}
+	if name == "net" || name == "net.connect" || name == "net.bind" {
+		return "port";
+	}
+	return "";
+}
+
+pure fn all_digits(s: str) -> bool {
+	if s.len() == 0 {
+		return false;
+	}
+	for b in s.bytes() {
+		if !is_digit(b) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/* the kinds a `uses` list grants, as CAP_KINDS flags */
+pure fn cap_list_kinds(caps: [CapUse]) -> own [bool] {
+	var out: [bool] = [];
+	for k in 0..CAP_KINDS {
+		out.push(false);
+	}
+	for cu in caps {
+		for k in cap_name_kinds(cu.name) {
+			out[k] = true;
+		}
+	}
+	return out;
+}
+
+/* `fs("/tmp"), net` or `none` */
+pure fn cap_list_text(caps: [CapUse]) -> own str {
+	var parts: [str] = [];
+	for cu in caps {
+		if cu.name != "none" {
+			parts.push(cap_use_text(cu));
+		}
+	}
+	if parts.len() == 0 {
+		return "none".dup();
+	}
+	return parts.join(", ");
+}
+
+/* ---- GIR functions and the capability they need ---- */
+
+/*
+ * "Namespace|C symbol prefix|kinds": the longest matching prefix of the
+ * namespace wins; the row with an empty prefix is the namespace's default.
+ * A namespace without rows needs ffi (unknown code can do anything).
+ * docs/language/capabilities.org#gir has the reasoning per row.
+ */
+pure fn gir_cap_table() -> own [str] {
+	return [
+		"GLib||",
+		"GLib|g_getenv|env", "GLib|g_setenv|env", "GLib|g_unsetenv|env", "GLib|g_get_environ|env", "GLib|g_listenv|env",
+		"GLib|g_spawn_|exec",
+		"GLib|g_file_get_contents|fs.read", "GLib|g_file_test|fs.read", "GLib|g_file_read_link|fs.read",
+		"GLib|g_dir_|fs.read", "GLib|g_stat|fs.read", "GLib|g_lstat|fs.read", "GLib|g_access|fs.read",
+		"GLib|g_chdir|fs.read", "GLib|g_mapped_file_new|fs.read", "GLib|g_key_file_load_from_|fs.read",
+		"GLib|g_bookmark_file_load_from_|fs.read",
+		"GLib|g_file_set_contents|fs.write", "GLib|g_file_open_tmp|fs.write", "GLib|g_mkdtemp|fs.write",
+		"GLib|g_mkstemp|fs.write", "GLib|g_mkdir|fs.write", "GLib|g_remove|fs.write", "GLib|g_rmdir|fs.write",
+		"GLib|g_unlink|fs.write", "GLib|g_rename|fs.write", "GLib|g_chmod|fs.write", "GLib|g_creat|fs.write",
+		"GLib|g_utime|fs.write", "GLib|g_key_file_save_to_file|fs.write", "GLib|g_bookmark_file_to_file|fs.write",
+		"GLib|g_open|fs.read fs.write", "GLib|g_fopen|fs.read fs.write", "GLib|g_freopen|fs.read fs.write",
+		"GLib|g_io_channel_new_file|fs.read fs.write",
+		"GObject||",
+		"Gio||fs.read fs.write",
+		"Gio|g_list_store_|", "Gio|g_list_model_|", "Gio|g_menu|", "Gio|g_simple_action|", "Gio|g_action|",
+		"Gio|g_property_action_|", "Gio|g_cancellable_|", "Gio|g_icon_|", "Gio|g_themed_icon_|", "Gio|g_emblem|",
+		"Gio|g_bytes_icon_|", "Gio|g_memory_input_stream_|", "Gio|g_memory_output_stream_|", "Gio|g_input_stream_|",
+		"Gio|g_output_stream_|", "Gio|g_io_stream_|", "Gio|g_pollable_|", "Gio|g_converter|", "Gio|g_charset_converter_|",
+		"Gio|g_zlib_|", "Gio|g_seekable_|", "Gio|g_data_input_stream_|", "Gio|g_data_output_stream_|", "Gio|g_buffered_|",
+		"Gio|g_filter_|", "Gio|g_task_|", "Gio|g_async_result_|", "Gio|g_simple_async_result_|", "Gio|g_initable_|",
+		"Gio|g_async_initable_|", "Gio|g_application_|", "Gio|g_notification_|", "Gio|g_file_info_|",
+		"Gio|g_file_attribute_|", "Gio|g_resources_|",
+		"Gio|g_file_new_for_|", "Gio|g_file_parse_name|", "Gio|g_file_get_path|", "Gio|g_file_peek_path|",
+		"Gio|g_file_get_uri|", "Gio|g_file_get_basename|", "Gio|g_file_get_parent|", "Gio|g_file_get_child|",
+		"Gio|g_file_get_parse_name|", "Gio|g_file_get_relative_path|", "Gio|g_file_resolve_relative_path|",
+		"Gio|g_file_equal|", "Gio|g_file_hash|", "Gio|g_file_has_prefix|", "Gio|g_file_has_parent|", "Gio|g_file_dup|",
+		"Gio|g_file_has_uri_scheme|", "Gio|g_file_is_native|",
+		"Gio|g_file_read|fs.read", "Gio|g_file_load_|fs.read", "Gio|g_file_query_|fs.read",
+		"Gio|g_file_enumerate_|fs.read", "Gio|g_file_enumerator_|fs.read", "Gio|g_file_monitor|fs.read",
+		"Gio|g_file_input_stream_|fs.read", "Gio|g_file_measure_disk_usage|fs.read", "Gio|g_content_type_|fs.read",
+		"Gio|g_socket_client_|net.connect", "Gio|g_socket_listener_|net.bind", "Gio|g_socket_service_|net.bind",
+		"Gio|g_threaded_socket_service_|net.bind", "Gio|g_socket|net.connect net.bind",
+		"Gio|g_network_|net.connect", "Gio|g_resolver_|net.connect", "Gio|g_inet_|net.connect net.bind",
+		"Gio|g_tcp_|net.connect net.bind", "Gio|g_tls_|net.connect", "Gio|g_dtls_|net.connect",
+		"Gio|g_proxy|net.connect", "Gio|g_simple_proxy_resolver_|net.connect", "Gio|g_dbus_|net.connect",
+		"Gio|g_bus_|net.connect", "Gio|g_unix_connection_|net.connect",
+		"Gio|g_subprocess|exec", "Gio|g_app_info_launch|exec", "Gio|g_app_launch_context_|exec",
+		"Gio|g_desktop_app_info_|exec",
+		"Gtk||gui", "Gdk||gui", "Gsk||gui", "Adw||gui", "Pango||gui", "PangoCairo||gui", "GdkPixbuf||gui",
+		"Graphene||", "cairo||",
+		"Soup||net.connect", "Soup|soup_server_|net.bind",
+		"Json||", "Json|json_parser_load_from_file|fs.read", "Json|json_parser_load_from_mapped_file|fs.read",
+		"Json|json_generator_to_file|fs.write",
+	];
+}
+
+/* the kinds a GIR function of namespace `ns` with C symbol `sym` needs */
+pure fn gir_cap_kinds(ns: str, sym: str) -> own [i64] {
+	var best = -1;
+	var best_kinds = "".dup();
+	for row in gir_cap_table() {
+		let f = row.split("|");
+		if f.len() != 3 || f[0] != ns {
+			continue;
+		}
+		if sym.starts_with(f[1]) && f[1].len() > best {
+			best = f[1].len();
+			best_kinds = f[2].dup();
+		}
+	}
+	var out: [i64] = [];
+	if best < 0 {
+		out.push(6);
+		return out;
+	}
+	for w in best_kinds.split(" ") {
+		for k in cap_name_kinds(w) {
+			out.push(k);
+		}
+	}
+	return out;
+}
+
+/* ---- step 1: what one function does ---- */
+
+/* a direct need: the kind and how the function reaches it */
+struct CapWhy {
+	kind: i64,
+	/* the called function (an item id) it came through, or -1 */
+	via: i64,
+	loc: own Loc,
+	text: own str,
+}
+
+/* what the walk of one body collects */
+struct CapWalk {
+	/* the standard library: inline c is trusted there */
+	std: bool,
+	whys: own [CapWhy],
+	edges: own [i64],
+	edge_locs: own [Loc],
+}
+
+pure fn cw_need(w: own CapWalk, kind: i64, l: Loc, text: str) -> own CapWalk {
+	var g = w;
+	g.whys.push(CapWhy { kind = kind, via = -1, loc = loc_copy(l), text = text.dup() });
+	return g;
+}
+
+pure fn cw_edge(w: own CapWalk, id: i64, l: Loc) -> own CapWalk {
+	var g = w;
+	g.edges.push(id);
+	g.edge_locs.push(loc_copy(l));
+	return g;
+}
+
+pure fn is_std_module(md: Module) -> bool {
+	return md.is_prelude || (md.name ?? "").starts_with("tallow.");
+}
+
+/* every implementation of interface method `name` ("" for all of them) */
+pure fn cw_dispatch(c: Compiler, w: own CapWalk, name: str, l: Loc) -> own CapWalk {
+	var g = w;
+	for m in 0..c.modules.len() {
+		for i, it in c.modules[m].items {
+			if it.k is IFn && it.impl_self.len() > 0 && (name.len() == 0 || it.name.ends_with("_${name}")) {
+				g = cw_edge(g, m * ITEM_SHIFT + i, l);
+			}
+		}
+	}
+	return g;
+}
+
+/* a call of (or a value made from) item `id` at `l`; `method` names the
+ * interface method of a dispatcher call when the callee says it */
+pure fn cw_call(c: Compiler, w: own CapWalk, id: i64, l: Loc, method: str) -> own CapWalk {
+	var g = w;
+	if id < 0 {
+		return g;
+	}
+	let it = item_of(c, id);
+	let md = c.modules[id / ITEM_SHIFT];
+	match it.k {
+		IFn { .. } => {
+			g = cw_edge(g, id, l);
+		}
+		IExternFn { cname, .. } => {
+			if md.is_gir {
+				if it.is_signal || it.gir_prop.len() > 0 {
+					/* a property or signal of an object already made */
+					return g;
+				}
+				let ns = md.name ?? "";
+				for k in gir_cap_kinds(ns, cname) {
+					g = cw_need(g, k, l, "`${ns}` function `${cname}` needs ${cap_kind_name(k)}");
+				}
+			} else if it.impl_self.len() > 0 && cname.len() == 0 {
+				/* a GInterface dispatcher: any implementation may run */
+				g = cw_dispatch(c, g, method, l);
+			} else if it.user_extern {
+				for cu in it.caps {
+					for k in cap_name_kinds(cu.name) {
+						g = cw_need(g, k, l, "`${it.name}` needs ${cap_kind_name(k)}");
+					}
+				}
+				if !is_std_module(md) {
+					g = cw_need(g, 6, l, "`${it.name}` is an `extern fn` (C the compiler cannot see into)");
+				}
+			}
+		}
+		_ => {}
+	}
+	return g;
+}
+
+pure fn cw_block(c: Compiler, w: own CapWalk, b: Block) -> own CapWalk {
+	var g = w;
+	for s in b.stmts {
+		g = cw_stmt(c, g, s);
+	}
+	return g;
+}
+
+pure fn cw_opt(c: Compiler, w: own CapWalk, e: ?Expr) -> own CapWalk {
+	var g = w;
+	match e {
+		some x => {
+			g = cw_expr(c, g, x);
+		}
+		none => {}
+	}
+	return g;
+}
+
+pure fn cw_stmt(c: Compiler, w: own CapWalk, s: Stmt) -> own CapWalk {
+	var g = w;
+	match s.k {
+		SLet { init, .. } => {
+			g = cw_expr(c, g, init);
+		}
+		SLetTuple { init, .. } => {
+			g = cw_expr(c, g, init);
+		}
+		SAssign { target, value, .. } => {
+			g = cw_expr(c, g, target);
+			g = cw_expr(c, g, value);
+		}
+		SExpr { e } => {
+			g = cw_expr(c, g, e);
+		}
+		SIf { cond, then_b, else_s } => {
+			g = cw_expr(c, g, cond);
+			g = cw_block(c, g, then_b);
+			match else_s {
+				some es => {
+					g = cw_stmt(c, g, es);
+				}
+				none => {}
+			}
+		}
+		SWhile { cond, body } => {
+			g = cw_expr(c, g, cond);
+			g = cw_block(c, g, body);
+		}
+		SFor { iter, hi, body, .. } => {
+			g = cw_expr(c, g, iter);
+			g = cw_opt(c, g, hi);
+			g = cw_block(c, g, body);
+		}
+		SReturn { value } => {
+			g = cw_opt(c, g, value);
+		}
+		SBlock { body } => {
+			g = cw_block(c, g, body);
+		}
+		_ => {}
+	}
+	return g;
+}
+
+pure fn cw_exprs(c: Compiler, w: own CapWalk, es: [Expr]) -> own CapWalk {
+	var g = w;
+	for e in es {
+		g = cw_expr(c, g, e);
+	}
+	return g;
+}
+
+pure fn cw_expr(c: Compiler, w: own CapWalk, e: Expr) -> own CapWalk {
+	var g = w;
+	/* an operator implemented by an interface method (tallow.ops) */
+	if e.op_fn >= 0 {
+		g = cw_call(c, g, e.op_fn, e.loc, "");
+	}
+	match e.k {
+		EStr { parts } => {
+			for p in parts {
+				g = cw_opt(c, g, p.expr);
+			}
+		}
+		ESome { inner } => {
+			g = cw_expr(c, g, inner);
+		}
+		EIdent { .. } => {
+			if e.builtin == BFnValue {
+				/* a named function as a value: charged where it is made */
+				g = cw_call(c, g, e.item, e.loc, "");
+			}
+		}
+		EField { obj, .. } => {
+			g = cw_expr(c, g, obj);
+			if e.builtin == BFnValue {
+				g = cw_call(c, g, e.item, e.loc, "");
+			}
+		}
+		ECall { callee, args } => {
+			g = cw_expr(c, g, callee);
+			g = cw_exprs(c, g, args);
+			if e.builtin == BNone || e.builtin == BSignalConnect || e.builtin == BProp {
+				var method = "".dup();
+				match callee.k {
+					EField { name, .. } => {
+						method = name.dup();
+					}
+					_ => {}
+				}
+				g = cw_call(c, g, e.item, e.loc, method);
+			} else if e.builtin == BDictCall {
+				match callee.k {
+					EField { name, .. } => {
+						g = cw_dispatch(c, g, name, e.loc);
+					}
+					_ => {
+						g = cw_dispatch(c, g, "", e.loc);
+					}
+				}
+			}
+		}
+		EIndex { obj, index } => {
+			g = cw_expr(c, g, obj);
+			g = cw_expr(c, g, index);
+		}
+		ESlice { obj, lo, hi } => {
+			g = cw_expr(c, g, obj);
+			g = cw_expr(c, g, lo);
+			g = cw_opt(c, g, hi);
+		}
+		EUnary { operand, .. } => {
+			g = cw_expr(c, g, operand);
+		}
+		EBinary { lhs, rhs, .. } => {
+			g = cw_expr(c, g, lhs);
+			g = cw_expr(c, g, rhs);
+		}
+		ECast { operand, .. } => {
+			g = cw_expr(c, g, operand);
+		}
+		ETry { call } => {
+			g = cw_expr(c, g, call);
+		}
+		ECoalesce { lhs, rhs } => {
+			g = cw_expr(c, g, lhs);
+			g = cw_expr(c, g, rhs);
+		}
+		EConstruct { fields, .. } => {
+			for f in fields {
+				g = cw_expr(c, g, f.value);
+			}
+		}
+		EArray { elems } => {
+			g = cw_exprs(c, g, elems);
+		}
+		EMap { keys, vals } => {
+			g = cw_exprs(c, g, keys);
+			g = cw_exprs(c, g, vals);
+		}
+		EMatch { scrut, arms } => {
+			g = cw_expr(c, g, scrut);
+			for a in arms {
+				g = cw_opt(c, g, a.guard);
+				g = cw_expr(c, g, a.body);
+			}
+		}
+		EIs { operand, .. } => {
+			g = cw_expr(c, g, operand);
+		}
+		EInline { lang, binds, .. } => {
+			g = cw_exprs(c, g, binds);
+			if lang == "bash" {
+				g = cw_need(g, 4, e.loc, "`inline bash` runs a process");
+			} else if lang == "lua" {
+				g = cw_need(g, 6, e.loc, "`inline lua` runs code the compiler cannot see into");
+			} else if !g.std {
+				g = cw_need(g, 6, e.loc, "`inline c` is C the compiler cannot see into");
+			}
+		}
+		EBlock { block, value } => {
+			g = cw_block(c, g, block);
+			g = cw_opt(c, g, value);
+		}
+		EMove { operand } => {
+			g = cw_expr(c, g, operand);
+		}
+		ETuple { elems } => {
+			g = cw_exprs(c, g, elems);
+		}
+		ELambda { caps, .. } => {
+			for cp in caps {
+				g = cw_expr(c, g, cp.value);
+			}
+			/* the lambda's body: charged where the lambda is made */
+			g = cw_call(c, g, e.item, e.loc, "");
+		}
+		EAwait { operand } => {
+			g = cw_expr(c, g, operand);
+		}
+		ECommand { words, redir_ops, redir_targets, .. } => {
+			g = cw_exprs(c, g, words);
+			g = cw_exprs(c, g, redir_targets);
+			g = cw_need(g, 4, e.loc, "`$(...)` runs a process");
+			for op in redir_ops {
+				if op == "<" {
+					g = cw_need(g, 0, e.loc, "the redirection `<` reads a file");
+				} else if op != "2>&1" {
+					g = cw_need(g, 1, e.loc, "the redirection `${op}` writes a file");
+				}
+			}
+		}
+		EGlob { pattern } => {
+			g = cw_expr(c, g, pattern);
+			g = cw_need(g, 0, e.loc, "`glob\"\"` reads directories");
+		}
+		_ => {}
+	}
+	return g;
+}
+
+/* ---- the graph ---- */
+
+/* one function: its edges, and per kind the why that first brought it */
+struct CapNode {
+	id: i64,
+	/* the walk: edges, edge_locs and whys */
+	w: own CapWalk,
+	/* per kind: an index into whys, or -1 when not needed */
+	need: own [i64],
+	/* the grant: has_grant, the kinds, and how it reads */
+	has_grant: bool,
+	grant: own [bool],
+	grant_text: own str,
+	checked: bool,
+}
+
+struct CapGraph {
+	nodes: own [CapNode],
+	/* item id -> index in nodes */
+	index: own {i64: i64},
+}
+
+/* walk one function into a node */
+pure fn cap_node(c: Compiler, id: i64) -> own CapNode {
+	let it = item_of(c, id);
+	let md = c.modules[id / ITEM_SHIFT];
+	var w = CapWalk { std = is_std_module(md), whys = [], edges = [], edge_locs = [] };
+	match it.k {
+		IFn { body, .. } => {
+			w = cw_block(c, w, body);
+		}
+		_ => {}
+	}
+	/* the standard library states what its opaque functions need */
+	if w.std {
+		for cu in it.caps {
+			for k in cap_name_kinds(cu.name) {
+				w = cw_need(w, k, it.loc, "`${it.name}` needs ${cap_kind_name(k)}");
+			}
+		}
+	}
+	var need: [i64] = [];
+	for k in 0..CAP_KINDS {
+		need.push(-1);
+	}
+	for i, wy in w.whys {
+		if need[wy.kind] < 0 {
+			need[wy.kind] = i;
+		}
+	}
+	var grant: [bool] = [];
+	for k in 0..CAP_KINDS {
+		grant.push(false);
+	}
+	return CapNode { id = id, w = w, need = need,
+		has_grant = false, grant = grant, grant_text = "", checked = false };
+}
+
+/* the functions whose bodies are checked trees: no generic templates */
+pure fn cap_walkable(it: Item) -> bool {
+	return it.k is IFn && !it.is_generic && (it.fn_checked || it.lambda_checked);
+}
+
+pure fn cap_graph(c: Compiler) -> own CapGraph {
+	var g = CapGraph { nodes = [], index = {} };
+	for m in 0..c.modules.len() {
+		if c.modules[m].is_gir {
+			continue;
+		}
+		for i, it in c.modules[m].items {
+			if cap_walkable(it) {
+				let id = m * ITEM_SHIFT + i;
+				g.index[id] = g.nodes.len();
+				g.nodes.push(cap_node(c, id));
+			}
+		}
+	}
+	return g;
+}
+
+/* step 2: needs flow from callees to callers until nothing changes */
+pure fn cap_propagate(gr: own CapGraph) -> own CapGraph {
+	var g = gr;
+	var changed = true;
+	while changed {
+		changed = false;
+		for n in 0..g.nodes.len() {
+			var add_kind: [i64] = [];
+			var add_via: [i64] = [];
+			var add_loc: [Loc] = [];
+			for j, callee in g.nodes[n].w.edges {
+				let ci = g.index[callee] ?? -1;
+				if ci < 0 {
+					continue;
+				}
+				for k in 0..CAP_KINDS {
+					if g.nodes[ci].need[k] >= 0 && g.nodes[n].need[k] < 0 && !has_i64(add_kind, k) {
+						add_kind.push(k);
+						add_via.push(callee);
+						add_loc.push(loc_copy(g.nodes[n].w.edge_locs[j]));
+					}
+				}
+			}
+			for a, k in add_kind {
+				g.nodes[n].need[k] = g.nodes[n].w.whys.len();
+				g.nodes[n].w.whys.push(CapWhy { kind = k, via = add_via[a], loc = loc_copy(add_loc[a]), text = "" });
+				changed = true;
+			}
+		}
+	}
+	return g;
+}
+
+pure fn has_i64(xs: [i64], v: i64) -> bool {
+	for x in xs {
+		if x == v {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* how a function is named in messages */
+pure fn cap_fn_name(c: Compiler, id: i64) -> own str {
+	let it = item_of(c, id);
+	if it.is_lambda {
+		return "the lambda at line ${it.loc.line}";
+	}
+	if it.test_title.len() > 0 {
+		return "test \"${it.test_title}\"";
+	}
+	return "`${it.name}`";
+}
+
+/* ---- step 3: grants and the check ---- */
+
+/* E1001 / E1004: every name known, every argument of the right kind */
+fn cap_validate(c: Compiler, caps: [CapUse], where: str) {
+	for cu in caps {
+		if !cap_name_known(cu.name) {
+			c.d.error(cu.loc, "E1001", "unknown capability `${cu.name}` in ${where} (fs, fs.read, fs.write, net, net.connect, net.bind, exec, env, ffi, gui or none)");
+			continue;
+		}
+		let ak = cap_arg_kind(cu.name);
+		if cu.arg.len() > 0 && ak.len() == 0 {
+			c.d.error(cu.loc, "E1004", "`${cu.name}` takes no argument");
+		} else if cu.arg.len() > 0 && ak == "port" && !all_digits(cu.arg) {
+			c.d.error(cu.loc, "E1004", "`${cu.name}` takes a TCP port number, not `${cu.arg}`");
+		} else if cu.arg.len() > 0 && ak == "path" && all_digits(cu.arg) && cu.arg != "/" {
+			c.d.error(cu.loc, "E1004", "`${cu.name}` takes a path string");
+		}
+	}
+}
+
+/* is the analysis wanted: --caps, or a module or function outside the
+ * standard library declares capabilities */
+pure fn caps_wanted(c: Compiler) -> bool {
+	if c.caps_report {
+		return true;
+	}
+	for md in c.modules {
+		if md.is_gir || is_std_module(md) {
+			continue;
+		}
+		if md.has_caps {
+			return true;
+		}
+		for it in md.items {
+			if it.k is IFn && it.has_caps {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+/* the grants: a function's own `uses` clause, else its module's */
+fn cap_grants(c: Compiler, g: CapGraph) {
+	for n in g.nodes {
+		let it = item_of(c, n.id);
+		let md = c.modules[n.id / ITEM_SHIFT];
+		if is_std_module(md) || it.test_title.len() > 0 {
+			continue;
+		}
+		if it.has_caps {
+			n.has_grant = true;
+			n.grant = cap_list_kinds(it.caps);
+			n.grant_text = cap_list_text(it.caps);
+			if md.has_caps {
+				/* E1003: a function cannot grant itself more than its module */
+				let mg = cap_list_kinds(md.caps);
+				for cu in it.caps {
+					var over: [str] = [];
+					for k in cap_name_kinds(cu.name) {
+						if !mg[k] {
+							over.push(cap_kind_name(k).dup());
+						}
+					}
+					if over.len() > 0 {
+						var which = "".dup();
+						if over.len() < cap_name_kinds(cu.name).len() {
+							which = " (${over.join(", ")})";
+						}
+						c.d.error(cu.loc, "E1003", "${cap_fn_name(c, n.id)} uses `${cap_use_text(cu)}`${which}, which its module does not grant (it grants ${cap_list_text(md.caps)})");
+					}
+				}
+			}
+		} else if md.has_caps {
+			n.has_grant = true;
+			n.grant = cap_list_kinds(md.caps);
+			n.grant_text = cap_list_text(md.caps);
+		}
+	}
+}
+
+/* E1002 for every needed kind a granted function lacks, with the chain */
+fn cap_check_nodes(c: Compiler, g: CapGraph) {
+	for n in g.nodes {
+		if !n.has_grant {
+			continue;
+		}
+		for k in 0..CAP_KINDS {
+			let wi = n.need[k];
+			if wi < 0 || n.grant[k] {
+				continue;
+			}
+			/* reported where it starts: a callee that lacks it too */
+			let via = n.w.whys[wi].via;
+			if via >= 0 {
+				let ci = g.index[via] ?? -1;
+				if ci >= 0 && g.nodes[ci].has_grant && !g.nodes[ci].grant[k] {
+					continue;
+				}
+			}
+			let it = item_of(c, n.id);
+			c.d.error(it.loc, "E1002", "${cap_fn_name(c, n.id)} needs `${cap_kind_name(k)}`, which it is not granted (it is granted ${n.grant_text})");
+			cap_chain_notes(c, g, n.id, k);
+		}
+	}
+}
+
+/* one note per step from a function to the primitive that needs kind k */
+fn cap_chain_notes(c: Compiler, g: CapGraph, id: i64, k: i64) {
+	var cur = id;
+	var steps = 0;
+	while steps < 32 {
+		let ni = g.index[cur] ?? -1;
+		if ni < 0 {
+			return;
+		}
+		let wi = g.nodes[ni].need[k];
+		if wi < 0 {
+			return;
+		}
+		let wy = g.nodes[ni].w.whys[wi];
+		if wy.via < 0 {
+			c.d.note(wy.loc, wy.text);
+			return;
+		}
+		c.d.note(wy.loc, "${cap_fn_name(c, cur)} calls ${cap_fn_name(c, wy.via)}, which needs ${cap_kind_name(k)}");
+		cur = wy.via;
+		steps += 1;
+	}
+}
+
+/* ---- the program's set and the report ---- */
+
+pure fn cap_need_list(n: CapNode) -> own [str] {
+	var out: [str] = [];
+	for k in 0..CAP_KINDS {
+		if n.need[k] >= 0 {
+			out.push(cap_kind_name(k).dup());
+		}
+	}
+	return out;
+}
+
+/* a YAML single-quoted scalar (the quote is byte 39: a quote character
+ * in the source would read as a char literal to tallow fmt) */
+pure fn yaml_quote(s: str) -> own str {
+	let q = str_from_byte(39 as u8);
+	return "${q}${s.replace(q, "${q}${q}")}${q}";
+}
+
+pure fn yaml_list(indent: str, xs: [str]) -> own str {
+	if xs.len() == 0 {
+		return " []\n";
+	}
+	var parts: [str] = [];
+	for x in xs {
+		parts.push("${indent}- ${yaml_quote(x)}\n");
+	}
+	return "\n${parts.join("")}";
+}
+
+pure fn cap_use_texts(caps: [CapUse]) -> own [str] {
+	var out: [str] = [];
+	for cu in caps {
+		if cu.name != "none" {
+			out.push(cap_use_text(cu));
+		}
+	}
+	return out;
+}
+
+/* `tallow check --caps`: the program's needs and every function's */
+pure fn cap_report(c: Compiler, g: CapGraph) -> own str {
+	var out: [str] = [];
+	let root = c.modules[c.root];
+	out.push("program: ${yaml_quote(c.d.sources[root.src].path)}\n");
+	out.push("sandbox: ${c.caps_sandbox}\n");
+	var grants: [str] = [];
+	if c.caps_sandbox {
+		let mt = item_of(c, c.main_item);
+		if mt.has_caps {
+			grants = cap_use_texts(mt.caps);
+		} else {
+			grants = cap_use_texts(c.modules[c.main_item / ITEM_SHIFT].caps);
+		}
+	}
+	out.push("granted:${yaml_list("  ", grants)}");
+	/* the program needs what main reaches, a library what all of it does */
+	var need: [bool] = [];
+	for k in 0..CAP_KINDS {
+		need.push(false);
+	}
+	for n in g.nodes {
+		let md = c.modules[n.id / ITEM_SHIFT];
+		if is_std_module(md) || item_of(c, n.id).test_title.len() > 0 {
+			continue;
+		}
+		if c.main_item >= 0 && n.id != c.main_item {
+			continue;
+		}
+		for k in 0..CAP_KINDS {
+			if n.need[k] >= 0 {
+				need[k] = true;
+			}
+		}
+	}
+	var nl: [str] = [];
+	for k in 0..CAP_KINDS {
+		if need[k] {
+			nl.push(cap_kind_name(k).dup());
+		}
+	}
+	out.push("needs:${yaml_list("  ", nl)}");
+	out.push("functions:\n");
+	for n in g.nodes {
+		let it = item_of(c, n.id);
+		let md = c.modules[n.id / ITEM_SHIFT];
+		if is_std_module(md) || it.is_lambda || it.test_title.len() > 0 {
+			continue;
+		}
+		out.push("  - name: ${yaml_quote(it.name)}\n");
+		var mname = (md.name ?? "").dup();
+		if mname.len() == 0 {
+			mname = c.d.sources[md.src].path.basename().strip_suffix(".tlw");
+		}
+		out.push("    module: ${yaml_quote(mname)}\n");
+		out.push("    line: ${it.loc.line}\n");
+		out.push("    needs:${yaml_list("      ", cap_need_list(n))}");
+		if n.has_grant {
+			var gl: [str] = [];
+			if it.has_caps {
+				gl = cap_use_texts(it.caps);
+			} else {
+				gl = cap_use_texts(md.caps);
+			}
+			out.push("    granted:${yaml_list("      ", gl)}");
+		}
+	}
+	return out.join("");
+}
+
+/* the runtime strings of a `uses` list: "fs:/tmp", "net", ... */
+pure fn cap_runtime(caps: [CapUse]) -> own [str] {
+	var out: [str] = [];
+	for cu in caps {
+		if cu.name == "none" {
+			continue;
+		}
+		if cu.arg.len() > 0 {
+			out.push("${cu.name}:${cu.arg}");
+		} else {
+			out.push(cu.name.dup());
+		}
+	}
+	return out;
+}
+
+/*
+ * caps_check :: borrow Compiler -> ()
+ * The capability pass: validate every `uses` list, build and propagate
+ * the call graph, check each granted function, decide the program's
+ * sandbox and, for --caps, write the report. Does nothing for programs
+ * that declare no capabilities (unless --caps asks).
+ */
+fn caps_check(c: Compiler) {
+	if !caps_wanted(c) {
+		return;
+	}
+	/* E1001 / E1004 */
+	for md in c.modules {
+		if md.is_gir {
+			continue;
+		}
+		cap_validate(c, md.caps, "`uses`");
+		for it in md.items {
+			if it.has_caps {
+				cap_validate(c, it.caps, "the `uses` clause of `${it.name}`");
+			}
+		}
+	}
+	if c.d.errors > 0 {
+		return;
+	}
+	var g = cap_propagate(cap_graph(c));
+	cap_grants(c, g);
+	cap_check_nodes(c, g);
+	/* main applies its grant at startup */
+	if c.main_item >= 0 && !c.test_mode {
+		let mi = g.index[c.main_item] ?? -1;
+		if mi >= 0 && g.nodes[mi].has_grant {
+			let it = item_of(c, c.main_item);
+			c.caps_sandbox = true;
+			if it.has_caps {
+				c.caps_runtime = cap_runtime(it.caps);
+			} else {
+				c.caps_runtime = cap_runtime(c.modules[c.main_item / ITEM_SHIFT].caps);
+			}
+		}
+	}
+	if c.caps_report {
+		c.caps_yaml = cap_report(c, g);
+	}
+}

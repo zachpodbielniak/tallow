@@ -10,19 +10,19 @@
 :PROPERTIES:
 :CUSTOM_ID: prelude
 :END:
-Imported into every module. All functions are =extern= bindings to [[file:runtime.org][libtallow-rt]].
+Imported into every module. All functions are =extern= bindings to [[file:runtime.org][libtallow-rt]]. The capability a function needs (tallow 0.18) is its =uses= clause in =std/tallow/prelude.tlw=; see [[file:../language/capabilities.org][capabilities]].
 
 | Function | Type |
 |----------+------|
 | =print(s)=, =printerr(s)= | line to stdout / stderr |
 | =write(s)=, =write_err(s)= | no newline |
-| =read_file(path)= | =-> own str ! GError= |
-| =write_file(path, contents)= | =! GError= (atomic rename) |
+| =read_file(path)= | =-> own str ! GError=; needs =fs.read= |
+| =write_file(path, contents)= | =! GError= (atomic rename); needs =fs.write= |
 | =read_stdin()= | =-> own str ! GError= |
-| =file_exists(p)=, =dir_exists(p)= | =-> bool= |
-| =mkdir_p(p)= | =! GError= |
-| =getenv(name)= | =-> ?str= |
-| =run_command(argv)= | =-> i64 ! GError= — run a program (inherited stdio), return its exit status |
+| =file_exists(p)=, =dir_exists(p)= | =-> bool=; needs =fs.read= |
+| =mkdir_p(p)= | =! GError=; needs =fs.write= |
+| =getenv(name)= | =-> ?str=; needs =env= |
+| =run_command(argv)= | =-> i64 ! GError= — run a program (inherited stdio), return its exit status; needs =exec= |
 | =str_bytes(s)= | =-> own [u8]= — the bytes of a string, O(1) indexing |
 | =bytes_slice(b, i, j)= | =-> own str= — bytes [i, j) of a =[u8]= as a string |
 | =str_from_f64(v)= | =-> own str= — shortest round-trip text |
@@ -53,7 +53,7 @@ Imported into every module. All functions are =extern= bindings to [[file:runtim
 | =tallow.math= (=M=) | libm, constants, checked / wrapping / saturating integer arithmetic, =gcd=, =isqrt=, =is_prime=, =choose= ([[file:../language/math.org::#tallow-math][math]]) | 0.15.0 |
 | =tallow.ops= | =Add=, =Sub=, =Mul=, =Div=, =Rem=, =Pow=, =Neg=, =Eq=, =Ord=: the interfaces behind operators on your own types ([[file:../language/math.org::#operators][math]]) | 0.15.0 |
 | =tallow.num= (=N=) | =BigInt=, =Rational=, =BigFloat= on GMP / MPFR, with operators ([[file:../language/math.org::#tallow-num][math]]) | 0.15.0 |
-| =tallow.lua= (=Lua=) | =LuaState= (=new=, =name=, =dostring=, =dofile=, =has_function=, =remove=), =current_name=; with =@lua= exports ([[file:../language/inline-blocks.org::#lua-host][Lua host]]) | 0.16.0 |
+| =tallow.lua= (=Lua=) | =LuaState= (=new=, =name=, =dostring= (needs =ffi=), =dofile= (=ffi=, =fs.read=), =has_function=, =remove=), =current_name=; with =@lua= exports ([[file:../language/inline-blocks.org::#lua-host][Lua host]]) | 0.16.0 |
 | =tallow.list= (=L=) | =map=, =map_indexed=, =filter=, =fold=, =each=, =any=, =all=, =count=, =find=, =index_of=, =take=, =drop=, =reverse=, =range=, =sum= (see below) | 0.5.0 |
 
 * tallow.list

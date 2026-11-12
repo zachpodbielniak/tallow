@@ -1,0 +1,21 @@
+caps_not_granted.tlw:20:17: error[E1003]: `serve` uses `net`, which its module does not grant (it grants fs.read, env, ffi)
+    20 | fn serve() uses net, fs {
+       |                 ^
+caps_not_granted.tlw:20:22: error[E1003]: `serve` uses `fs` (fs.write), which its module does not grant (it grants fs.read, env, ffi)
+    20 | fn serve() uses net, fs {
+       |                      ^
+caps_not_granted.tlw:5:4: error[E1002]: `listing` needs `exec`, which it is not granted (it is granted fs.read, env, ffi)
+     5 | fn listing() -> own str ! GError {
+       |    ^
+caps_not_granted.tlw:6:9: note: `$(...)` runs a process
+caps_not_granted.tlw:15:4: error[E1002]: `count` needs `fs.read`, which it is not granted (it is granted env)
+    15 | fn count() -> i64 uses env {
+       |    ^
+caps_not_granted.tlw:16:9: note: `count` calls `sources`, which needs fs.read
+caps_not_granted.tlw:12:29: note: `glob""` reads directories
+caps_not_granted.tlw:29:4: error[E1002]: `indirect` needs `ffi`, which it is not granted (it is granted env)
+    29 | fn indirect() -> i64 uses env {
+       |    ^
+caps_not_granted.tlw:30:15: note: `indirect` calls `native`, which needs ffi
+caps_not_granted.tlw:24:22: note: `inline c` is C the compiler cannot see into
+tallow: 5 errors

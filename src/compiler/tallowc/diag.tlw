@@ -240,6 +240,10 @@ diag_codes() = [
 	"E0807 tallow built without Lua",
 	"E0808 @lua function cannot cross to Lua",
 	"E0809 inline lua in a non-LuaState",
+	"E1001 unknown capability",
+	"E1002 capability not granted",
+	"E1003 function uses more than its module grants",
+	"E1004 invalid capability argument",
 ]
 
 /* is `s` a diagnostic code like E0613? */
