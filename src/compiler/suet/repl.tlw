@@ -240,14 +240,19 @@ fn eval_input(s: Session, vm: own Vm, input: str) -> own Vm {
 		return m;
 	}
 	if is_item(text) {
+		/* `import X` and `extern ...` may leave out their `;` */
+		var item = text.dup();
+		if !text.ends_with(";") && !text.ends_with("}") && !text.contains("\n") && !text.contains("::") {
+			item = "${text};";
+		}
 		var items: [str] = [];
 		for it in s.items {
 			items.push(it.dup());
 		}
-		items.push(text.dup());
+		items.push(item.dup());
 		let a = attempt(s, assemble(items, s.stmts));
 		match a.prog {
-			some _ => s.items.push(text.dup()),
+			some _ => s.items.push(item.dup()),
 			none => fail_input(s, a.report),
 		}
 		return m;
@@ -354,9 +359,11 @@ fn repl_main(std: str, includes: [str], pol: Policy) -> i64 {
 		var input = "".dup();
 		var prompt = "suet> ";
 		var done = false;
+		var last_blank = false;
 		while true {
 			match suet_read_line(prompt) {
 				some line => {
+					last_blank = line.trim().len() == 0;
 					if input.len() > 0 {
 						input = "${input}\n${line}";
 					} else {
@@ -368,7 +375,12 @@ fn repl_main(std: str, includes: [str], pol: Policy) -> i64 {
 					break;
 				}
 			}
-			if open_braces(input) <= 0 {
+			/* a `name :: T` signature takes its clauses up to an empty line */
+			if is_item(input) && input.contains(" ::") {
+				if last_blank {
+					break;
+				}
+			} else if open_braces(input) <= 0 {
 				break;
 			}
 			prompt = "....> ";

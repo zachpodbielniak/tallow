@@ -157,7 +157,7 @@ The capability set has the shape of 0.18's =uses fs(...)/net/exec/env= declarati
 :CUSTOM_ID: repl
 :END:
 =tallow repl= reads an input (more lines while a brace, bracket or parenthesis is open) and:
-- an item (=fn=, =pure=, =struct=, =type=, =import=, =extern=, =iface=, =impl=, =@...=, a =name ::= signature) is added to the session when the whole program still checks;
+- an item (=fn=, =pure=, =struct=, =type=, =import=, =extern=, =iface=, =impl=, =@...=, a =name ::= signature) is added to the session when the whole program still checks (=import X= may leave out its =;=; a signature reads its clauses up to an empty line);
 - anything else is tried as =print("${INPUT}")= (an expression: its value is printed), then as =INPUT;= (a statement missing its semicolon), then as written (a block statement such as =for=).
 
 The session is one program that grows: imports, items, then =fn main()= with every statement that ran. Each input is checked as part of it, so names, types and ownership are the compiler's; only the new statements run. The program is compiled with =main= ending in =keep= instead of =ret=, loaded into the same machine (=vm_load= keeps the heap), main's slots are preloaded with the bindings the earlier inputs left (matched by name), and execution starts at the first new statement. A failed input (diagnostics, a panic, a limit) changes nothing.

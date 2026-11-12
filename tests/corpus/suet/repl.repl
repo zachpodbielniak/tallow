@@ -20,5 +20,11 @@ missing_name + 1
 count
 assert(count == 0);
 count
+import tallow.math as M
+M.isqrt(99)
+sq :: i64 -> i64
+sq(x) = x * x
+
+sq(count + 1)
 exit(4);
 print("not reached")
