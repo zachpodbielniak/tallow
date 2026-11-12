@@ -26,6 +26,7 @@ Each directory is one program with a =README.org= saying what it shows. Line cou
 | [[file:gst-tone/README.org][gst-tone]] | render a sine tone to a WAV file | GStreamer, Gio | 70 (48) |
 | [[file:report/README.org][report]] | a =#!= script: globs, command pipelines, heredoc report | (commands) | 61 (37) |
 | [[file:calc/README.org][calc]] | expressions evaluated by embedded Lua, cross-checked by bash | Lua, bash | 76 (57) |
+| [[file:lua-host/README.org][lua-host]] | a plugin host: a Lua state per plugin, =@lua= callbacks, sandbox | Lua (=tallow.lua=) | 89 (64) |
 | [[file:geometry-lib/README.org][geometry-lib]] | a C library written in Tallow: header, GIR, a C consumer | (C ABI, GIR) | 49 (27) |
 
 * Running one

@@ -195,6 +195,9 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 | =inline lua (n) -> i64 { .. }?= (tallow 0.10) | =static gint64 tlw_inline_lua0(gint64 a0, GError **error)=: =luaL_loadbuffer= once (registry ref), push bindings, =lua_pcall=, checked conversion; the call site propagates =tlw_err= | inline_scripts |
 | =inline bash (x) -> str { .. }?= | =static gchar *tlw_inline_bash1(..)=: =tlw_cmd_new()= with =bash=, =-c=, the block, =tallow-inline= and the bindings as words; =tlw_cmd_output= and a parse into the result type | inline_scripts |
 | =uses lua;= | =#include <lua.h>= / =<lauxlib.h>= / =<lualib.h>= and one shared =lua_State= | gir/inline_scripts |
+| =import tallow.lua= / =@lua= (tallow 0.16) | after the includes: =typedef struct { lua_State *L; gchar *name; } TlwLua;=, =tlw_lua_new(name)= (=luaL_newstate=, =luaL_openlibs=, name in the registry at ="tallow.name"=, =tlw_lua_install_exports(L)=), =tlw_lua_free=, =tlw_lua_set_path(L, "a.b")= and =static lua_State *tlw_lua_calling=; the shared state installs the exports too | lua_host |
+| =@lua("host.add") fn add(a: i64, b: i64) -> i64= | =static int tlw_lua_export0(lua_State *L)=: each argument checked and converted from its stack slot (containers built fresh, a borrowed one freed after), =tlw_lua_calling = L= around the call, the result pushed; a wrong argument or the function's =GError= frees what was built and ends in =lua_error=. =static void tlw_lua_install_exports(lua_State *L)= does =lua_pushcfunction= + =tlw_lua_set_path= for each | lua_host |
+| =inline lua in st (n) -> i64 { .. }?= | =static gint64 tlw_inline_luaN(TlwLua *a0, gint64 a1, GError **error)= on =a0->L=: the chunk is cached in that state's registry under the address of a =static const char key= in the function, then pushed bindings (not the state), =lua_pcall= and the checked conversion as for =inline lua= | lua_host |
 
 * GIR imports and exports
 :PROPERTIES:

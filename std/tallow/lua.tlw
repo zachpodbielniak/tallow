@@ -1,0 +1,131 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallow.lua - Lua states a program owns, and functions Lua calls back
+ * (tallow 0.16).
+ *
+ *   uses lua;
+ *   import tallow.lua as Lua;
+ *
+ *   @lua("app.notify")
+ *   fn notify(msg: str) { print("[${Lua.current_name()}] ${msg}"); }
+ *
+ *   let st = Lua.new("plugin-a");
+ *   st.dostring("app.notify('hello')", "init")?;
+ *   inline lua in st (title) -> () { if on_track then on_track(title) end }?;
+ *
+ * Each LuaState has its own globals (one per plugin keeps plugins apart);
+ * the standard libraries are open and every `@lua` function of the
+ * program is installed at its dotted name. `inline lua in st (..)` runs a
+ * block in that state (the chunk is cached per state); a plain
+ * `inline lua` keeps using the program's one shared state, which gets
+ * the `@lua` functions too. Values cross by copy with the same types as
+ * inline lua; a Lua error, or an `@lua` function's GError, is an error on
+ * the other side, never a crash. Freeing a LuaState closes it.
+ */
+module tallow.lua prefix "tlw_lua_std";
+
+uses lua;
+
+extern type LuaState = "TlwLua" free "tlw_lua_free";
+
+/* a new state named `name` (Lua sees it as current_name() in @lua calls) */
+new :: str -> own LuaState
+new(name) = inline c (name) -> own LuaState {
+	return tlw_lua_new(name);
+}
+
+/* the name the state was made with */
+lua_state_name :: LuaState -> own str
+lua_state_name(st) = inline c (st) -> own str {
+	return g_strdup(st->name);
+}
+
+/* run `code` as a chunk named `chunk` (shown in Lua error messages) */
+lua_state_dostring :: LuaState -> str -> str -> () ! GError
+lua_state_dostring(st, code, chunk) {
+	let msg = inline c (st, code, chunk) -> own ?str {
+		lua_State *L = st->L;
+		int top = lua_gettop(L);
+		gchar *name = g_strconcat("=", chunk, NULL);
+		gchar *msg = NULL;
+
+		if (luaL_loadbuffer(L, code, strlen(code), name) != 0 || lua_pcall(L, 0, 0, 0) != 0) {
+			const gchar *m = lua_tostring(L, -1);
+
+			msg = g_strdup(m != NULL ? m : "a Lua error that is not a string");
+		}
+		lua_settop(L, top);
+		g_free(name);
+		return msg;
+	};
+	match msg {
+		some m => fail(m),
+		none => {}
+	}
+}
+
+/* run the Lua file at `path` */
+lua_state_dofile :: LuaState -> str -> () ! GError
+lua_state_dofile(st, path) {
+	let msg = inline c (st, path) -> own ?str {
+		lua_State *L = st->L;
+		int top = lua_gettop(L);
+		gchar *msg = NULL;
+
+		if (luaL_loadfile(L, path) != 0 || lua_pcall(L, 0, 0, 0) != 0) {
+			const gchar *m = lua_tostring(L, -1);
+
+			msg = g_strdup(m != NULL ? m : "a Lua error that is not a string");
+		}
+		lua_settop(L, top);
+		return msg;
+	};
+	match msg {
+		some m => fail(m),
+		none => {}
+	}
+}
+
+/* is the global `name` (dotted: "app.on_track") a function */
+lua_state_has_function :: LuaState -> str -> bool
+lua_state_has_function(st, name) = inline c (st, name) -> bool {
+	lua_State *L = st->L;
+	int top = lua_gettop(L);
+	gchar **parts = g_strsplit(name, ".", -1);
+	guint i;
+	gboolean found;
+
+	lua_getglobal(L, parts[0]);
+	for (i = 1; parts[i] != NULL && lua_istable(L, -1); i++)
+		lua_getfield(L, -1, parts[i]);
+	found = parts[i] == NULL && lua_isfunction(L, -1);
+	lua_settop(L, top);
+	g_strfreev(parts);
+	return found;
+}
+
+/* remove the globals in `names` (dotted names allowed), e.g. a sandbox
+ * dropping "os.execute", "io", "dofile", "loadfile", "require" */
+lua_state_remove :: LuaState -> [str] -> ()
+lua_state_remove(st, names) = inline c (st, names) -> () {
+	guint i;
+
+	for (i = 0; i < names->len; i++) {
+		lua_pushnil(st->L);
+		tlw_lua_set_path(st->L, (const gchar *)g_ptr_array_index(names, i));
+	}
+}
+
+/* the name of the state whose `@lua` function is running ("" outside one) */
+current_name :: () -> own str
+current_name() = inline c () -> own str {
+	const gchar *n = NULL;
+
+	if (tlw_lua_calling == NULL)
+		return g_strdup("");
+	lua_getfield(tlw_lua_calling, LUA_REGISTRYINDEX, "tallow.name");
+	n = lua_tostring(tlw_lua_calling, -1);
+	n = g_strdup(n != NULL ? n : "");
+	lua_pop(tlw_lua_calling, 1);
+	return (gchar *)n;
+}

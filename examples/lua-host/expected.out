@@ -1,0 +1,7 @@
+loaded 2 plugins
+announcer | ready
+announcer | now playing Blue in Green by Miles Davis
+repeater | queued 2 more
+repeater | refused: cannot queue Blue in Green -1 times
+repeater | io is nil, os.execute is nil
+repeater | error: lua block at lua-host.tlw:71: plugins/repeater.lua:9: boom on stop

@@ -149,6 +149,9 @@ struct Compiler {
 	overrides: own {str: str},
 	/* the program has inline lua blocks: link the Lua tallow was built with */
 	uses_lua: bool,
+	/* @lua functions (item ids, in check order) and their Lua names (0.16) */
+	lua_exports: own [i64],
+	lua_export_names: own {str: bool},
 	/* GIR: an alias ("Gst.ClockTime") -> the Tallow type it names, and a
 	 * boxed record ("Gtk.TextIter") -> how to copy one: "m:<copy fn>" or
 	 * "t:<get_type fn>" (g_boxed_copy) */
@@ -172,7 +175,7 @@ fn compiler_new() -> own Compiler {
 		cur_mod = 0, cur_fn = -1, self_calls = [], tail_keys = {}, bind_rooted = false, in_contract = false, scopes = [], loop_depth = 0, cnames = {}, line_directives = true,
 		out_name = "<stdout>", header_text = "", chunks = {}, moved = {}, move_locs = [], loop_brk = [], loop_cont = [],
 		loop_first_sym = [], arg_reads = [], arg_moves = [], tuples = [], scope_floor = 0, tvars = {}, instances = {}, impls = {}, uses_async = false, test_mode = false, overrides = {},
-		uses_lua = false, gir_alias = {}, gir_copy = {}, gir_gtype = {}, gir_callbacks = {} };
+		uses_lua = false, lua_exports = [], lua_export_names = {}, gir_alias = {}, gir_copy = {}, gir_gtype = {}, gir_callbacks = {} };
 	/* the prebuilt types, in TY_* order */
 	mk_type(c, KError);
 	mk_type(c, KUnit);

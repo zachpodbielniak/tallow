@@ -1,0 +1,22 @@
+#+title: lua-host
+#+description: A tiny plugin host: one Lua state per plugin, @lua functions the plugins call back
+#+authors: Zach Podbielniak
+#+categories: tallow examples
+#+created: 2026-11-11T12:00:00-0500
+#+updated: 2026-11-11T12:00:00-0500
+#+version: 0.16.0
+
+* Run
+#+begin_src sh
+tallow run lua-host.tlw            # loads plugins/*.lua
+tallow run lua-host.tlw ~/my-plugins
+#+end_src
+
+Needs Lua (=lua-devel= or =luajit-devel=).
+
+* What it shows
+- =import tallow.lua as Lua;= and =Lua.new(name)=: every plugin gets its own =LuaState=, so plugins never share globals.
+- A small sandbox with =st.remove([...])= (no =io=, =os.execute=, =dofile=, ...).
+- =@lua("app.log")=, =@lua("app.track")= and =@lua("app.queue")=: program functions the plugins call, with typed arguments and results (a ={str: str}= becomes a Lua table); =app.queue= fails with a =GError= that Lua sees as an error (caught with =pcall=).
+- =Lua.current_name()= in =app.log= tells which plugin is speaking.
+- =inline lua in st (fname, arg) -> () { .. }= calls a plugin's handler in that plugin's state; a plugin's own =error()= becomes a =GError= the host prints and survives.

@@ -215,4 +215,6 @@ diag_codes() = [
 	"E0805 block() inside an async function",
 	"E0806 inline lua without uses lua",
 	"E0807 tallow built without Lua",
+	"E0808 @lua function cannot cross to Lua",
+	"E0809 inline lua in a non-LuaState",
 ]

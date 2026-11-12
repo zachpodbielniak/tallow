@@ -1,0 +1,62 @@
+/* @needs tallow: @lua functions become lua_CFunction wrappers installed in every state; inline lua in st runs in a tallow.lua LuaState */
+uses lua;
+import tallow.lua as Lua;
+
+@lua("host.add")
+fn add(a: i64, b: i64) -> i64 {
+	return a + b;
+}
+
+@lua("host.greet")
+fn greet(who: str) -> own str {
+	return "hi ${who} from ${Lua.current_name()}";
+}
+
+@lua("host.total")
+fn total(xs: [i64]) -> i64 {
+	var s = 0;
+	for x in xs {
+		s += x;
+	}
+	return s;
+}
+
+@lua("host.check")
+fn check(n: i64) -> i64 ! GError {
+	if n < 0 {
+		fail("negative: ${n}");
+	}
+	return n;
+}
+
+@lua("host.log")
+fn log(msg: str) {
+	print("log: ${msg}");
+}
+
+fn main() -> int ! GError {
+	let a = Lua.new("a");
+	let b = Lua.new("b");
+	a.dostring("counter = 1; host.log(host.greet('lua'))", "init-a")?;
+	b.dostring("counter = 100", "init-b")?;
+	let n = 2;
+	let ra = inline lua in a (n) -> i64 { counter = counter + n; return host.add(counter, 10) }?;
+	let rb = inline lua in b (n) -> i64 { counter = counter + n; return host.add(counter, 10) }?;
+	print("a=${ra} b=${rb}");
+	print("total=${inline lua in a () -> i64 { return host.total({1, 2, 3}) }?}");
+	let shared = inline lua () -> str { return host.greet("shared") }?;
+	print(shared);
+	print("has: ${a.has_function("host.add")} ${a.has_function("nope.x")}");
+	match a.dostring("host.check(-5)", "bad") {
+		ok _ => print("no error?"),
+		err e => print("error: ${e.message}"),
+	}
+	match a.dostring("host.add('x', 1)", "badarg") {
+		ok _ => print("no error?"),
+		err e => print("error: ${e.message}"),
+	}
+	a.remove(["os.execute", "io"]);
+	print("sandboxed: ${inline lua in a () -> bool { return io == nil and os.execute == nil }?}");
+	print("name: ${b.name()}");
+	return 0;
+}

@@ -30,6 +30,7 @@ Each milestone's completion sets the minor version below (see [[file:development
 | 0.13.0 | Source layout | the compiler, runtime and libtallow move under =src/=; =std/=, =bootstrap/=, =tests/=, =docs/= and =skills/= stay at the top |
 | 0.14.0 | GObject reach | floating GIR results sunk and owned, borrows of temporary arguments rejected; GIR callbacks take Tallow functions; GLib containers and GIR properties; =--gir= exports =@gtype= classes, interfaces and boxed types; tuples in arrays and maps, =t.0 = v=, =for _=; signals with results emitted from Tallow and more =@prop= types |
 | 0.15.0 | Functional and math | self tail calls lowered to jumps and =@tailrec=; generic sum types (=type Tree<a>=); =**=; operators on your own types through =tallow.ops=; =tallow.math= (libm, checked / wrapping / saturating integers); =tallow.num= (=BigInt=, =Rational=, =BigFloat= on GMP / MPFR) and =uses pkg=; contracts (=requires=, =ensures=, =decreases=, loop =invariant=) checked at run time and proved by =tallow verify= (z3 / cvc5); =prop= tests with shrinking; integer and bool constants computed at compile time |
+| 0.16.0 | Lua host | =tallow.lua= (=LuaState=: a Lua state per plugin, =dostring= / =dofile= / =remove=), =inline lua in st=, =@lua("a.b")= functions Lua calls back, =Lua.current_name()= |
 | 1.0.0 | — | only on the maintainer's call |
 
 * Backlog after 0.12

@@ -1,0 +1,9 @@
+log: hi lua from a
+a=13 b=112
+total=6
+hi shared from main
+has: true false
+error: negative: -5
+error: host.add: argument 1 must be i64, not string
+sandboxed: true
+name: b
