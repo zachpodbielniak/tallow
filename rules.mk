@@ -241,7 +241,7 @@ gir: $(RT_SHARED) $(LIB_SHARED)
 		--identifier-prefix=Tlw --symbol-prefix=tlw --include=GLib-2.0 --include=GObject-2.0 \
 		--include=Gio-2.0 --library=$(RT_NAME) --library-path=$(OUTDIR) \
 		-DTALLOW_RT_COMPILATION -Isrc/runtime $(CFLAGS_DEPS) \
-		--output=$(OUTDIR)/TallowRt-$(API_VERSION).gir $(RT_HDRS) $(RT_SRCS) >/dev/null
+		--output=$(OUTDIR)/TallowRt-$(API_VERSION).gir $(RT_GIR_HDRS) $(RT_GIR_SRCS) >/dev/null
 	$(Q)$(GIR_COMPILER) --output=$(OUTDIR)/TallowRt-$(API_VERSION).typelib $(OUTDIR)/TallowRt-$(API_VERSION).gir
 	@echo "  GIR     Tallow-$(API_VERSION).gir"
 	$(Q)LD_LIBRARY_PATH=$(CURDIR)/$(OUTDIR) $(GIR_SCANNER) --warn-all --warn-error --namespace=Tallow --nsversion=$(API_VERSION) \

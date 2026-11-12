@@ -22,6 +22,7 @@
 #define TLW_NUM_H
 
 #include <glib.h>
+#include <glib-object.h>
 #include "tlw-types.h"
 
 G_BEGIN_DECLS
@@ -29,6 +30,32 @@ G_BEGIN_DECLS
 typedef struct _TlwBigInt TlwBigInt;
 typedef struct _TlwRational TlwRational;
 typedef struct _TlwBigFloat TlwBigFloat;
+
+/* the three are boxed types (copy and free below), so they introspect */
+#define TLW_TYPE_BIGINT (tlw_bigint_get_type())
+#define TLW_TYPE_RATIONAL (tlw_rational_get_type())
+#define TLW_TYPE_BIGFLOAT (tlw_bigfloat_get_type())
+
+/**
+ * tlw_bigint_get_type:
+ *
+ * Returns: the boxed #GType of #TlwBigInt
+ */
+GType tlw_bigint_get_type(void) G_GNUC_CONST;
+
+/**
+ * tlw_rational_get_type:
+ *
+ * Returns: the boxed #GType of #TlwRational
+ */
+GType tlw_rational_get_type(void) G_GNUC_CONST;
+
+/**
+ * tlw_bigfloat_get_type:
+ *
+ * Returns: the boxed #GType of #TlwBigFloat
+ */
+GType tlw_bigfloat_get_type(void) G_GNUC_CONST;
 
 /* ---- BigInt ---- */
 
@@ -87,6 +114,14 @@ gint64       tlw_bigint_sign(const TlwBigInt *a);
 gboolean     tlw_bigint_is_prime(const TlwBigInt *a, gint64 reps);
 /* the number of bits in |a| (0 for 0) */
 gint64       tlw_bigint_bit_len(const TlwBigInt *a);
+/**
+ * tlw_bigint_to_i64: (skip)
+ * @a: a big integer
+ *
+ * Returns a scalar optional; for generated code, not introspection.
+ *
+ * Returns: @a, or none when it does not fit an i64
+ */
 TlwOptI64    tlw_bigint_to_i64(const TlwBigInt *a);
 gdouble      tlw_bigint_to_f64(const TlwBigInt *a);
 gchar       *tlw_bigint_to_str(const TlwBigInt *a);

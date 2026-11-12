@@ -97,7 +97,7 @@ typedef gboolean (*TlwPropThunk)(const TlwPropVal *args, GError **error);
  * @title: the property's title
  * @specs: (array length=n): one spec per parameter
  * @n: the number of parameters
- * @thunk: calls the property
+ * @thunk: (scope call): calls the property
  * @error: the shrunk counterexample, when the property fails
  *
  * Runs the property against generated values.

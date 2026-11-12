@@ -37,6 +37,10 @@ struct _TlwBigFloat {
 
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(TlwBigInt, tlw_bigint_free)
 
+G_DEFINE_BOXED_TYPE(TlwBigInt, tlw_bigint, tlw_bigint_copy, tlw_bigint_free)
+G_DEFINE_BOXED_TYPE(TlwRational, tlw_rational, tlw_rational_copy, tlw_rational_free)
+G_DEFINE_BOXED_TYPE(TlwBigFloat, tlw_bigfloat, tlw_bigfloat_copy, tlw_bigfloat_free)
+
 /* ---- BigInt ---- */
 
 /* a new zero-valued big integer */

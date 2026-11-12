@@ -23,6 +23,14 @@ include config.mk
 RT_SRCS := $(sort $(wildcard src/runtime/*.c))
 RT_HDRS := $(sort $(wildcard src/runtime/*.h))
 RT_OBJS := $(patsubst %.c,$(OBJDIR)/%.o,$(RT_SRCS))
+# tallow.num's types exist only in a runtime built with GMP and MPFR
+ifeq ($(HAVE_GMP),1)
+RT_GIR_HDRS := $(RT_HDRS)
+RT_GIR_SRCS := $(RT_SRCS)
+else
+RT_GIR_HDRS := $(filter-out src/runtime/tlw-num.h,$(RT_HDRS))
+RT_GIR_SRCS := $(filter-out src/runtime/tlw-num.c,$(RT_SRCS))
+endif
 RT_STATIC := $(OUTDIR)/lib$(RT_NAME).a
 RT_SHARED := $(OUTDIR)/lib$(RT_NAME).so
 RT_PC     := $(OUTDIR)/$(RT_NAME).pc

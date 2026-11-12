@@ -54,9 +54,11 @@ tlw_pow_u64(
 );
 
 /**
- * tlw_checked_add_i64:
+ * tlw_checked_add_i64: (skip)
  * @a: an operand
  * @b: an operand
+ *
+ * Returns a scalar optional; for generated code, not introspection.
  *
  * Returns: `a + b`, or none when it overflows
  */
@@ -67,7 +69,7 @@ tlw_checked_add_i64(
 );
 
 /**
- * tlw_checked_sub_i64:
+ * tlw_checked_sub_i64: (skip)
  * @a: an operand
  * @b: an operand
  *
@@ -80,7 +82,7 @@ tlw_checked_sub_i64(
 );
 
 /**
- * tlw_checked_mul_i64:
+ * tlw_checked_mul_i64: (skip)
  * @a: an operand
  * @b: an operand
  *
@@ -93,7 +95,7 @@ tlw_checked_mul_i64(
 );
 
 /**
- * tlw_checked_pow_i64:
+ * tlw_checked_pow_i64: (skip)
  * @base: the base
  * @exp: the exponent
  *
@@ -106,7 +108,7 @@ tlw_checked_pow_i64(
 );
 
 /**
- * tlw_checked_div_i64:
+ * tlw_checked_div_i64: (skip)
  * @a: the dividend
  * @b: the divisor
  *
