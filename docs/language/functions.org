@@ -108,7 +108,7 @@ fn main() {
 }
 #+end_src
 
-=pure fn=, =pure name :: ...= and =pure extern fn= mark functions without effects. The C is unchanged; the checker enforces that a pure function calls only pure functions, calls no function values other than those below, contains no =inline= block and changes none of its borrowed parameters (E0608). It may build and change its own locals. The prelude's =str_*= functions, =bytes_slice= and =buf_new= / =buf_len= / =buf_str= are pure, as is all of =tallow.list= (its functions that take a function are pure in the way of that function, see below).
+=pure fn=, =pure name :: ...= and =pure extern fn= mark functions without effects. The C is unchanged; the checker enforces that a pure function calls only pure functions, calls no function values other than those below, contains no =inline= block and changes none of its borrowed parameters (E0608). It may build and change its own locals. The prelude's =str_*= functions, =bytes_slice= and all the =Buf= functions (the changing ones with =@changes(b)=, tallow 0.22.1) are pure, as is all of =tallow.list= (its functions that take a function are pure in the way of that function, see below).
 
 ** Changing an =own= parameter (tallow 0.17)
 :PROPERTIES:

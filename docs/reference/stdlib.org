@@ -36,6 +36,8 @@ Imported into every module. All functions are =extern= bindings to [[file:runtim
 ** Buf methods
 =push(s)=, =push_byte(b)=, =push_i64(n)=, =push_indent(depth)=, =len()=, =str()= (borrow), =take()= (own, empties the buffer), =clear()=, =truncate(n)=.
 
+All of them are =pure= (tallow 0.22.1); the ones that change the buffer (=push*=, =take=, =clear=, =truncate=) are =@changes(b)=, so pure code may call them on a =Buf= it owns (a local from =buf_new()=, an =own Buf= parameter) but not on a borrowed one (E0608). A borrow from =str()= dies at the next change (E0613). See [[file:../language/functions.org::#pure-changes][@changes]].
+
 * Builtin methods
 :PROPERTIES:
 :CUSTOM_ID: builtins

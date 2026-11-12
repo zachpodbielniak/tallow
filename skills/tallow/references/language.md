@@ -104,7 +104,7 @@ Adjacent clauses → one fn whose body is a match on the params (tuple of them i
 
 ## Pure functions (tallow 0.5, 0.17)
 
-`pure fn f(..)`, `pure f :: ..`, `pure extern fn`. Checked only (same C): calls only pure fns, no `inline`, no mutation of borrowed params (locals are fine) → else E0608. Prelude `str_*`, `bytes_slice`, `buf_new/len/str` and all of `tallow.list` are pure.
+`pure fn f(..)`, `pure f :: ..`, `pure extern fn`. Checked only (same C): calls only pure fns, no `inline`, no mutation of borrowed params (locals are fine) → else E0608. Prelude `str_*`, `bytes_slice`, all `buf_*` (changing ones `@changes(b)`: pure code may use a Buf it owns, 0.22.1) and all of `tallow.list` are pure.
 
 0.17 (pure reach):
 - `own` params may change (assign, fields, elements, push/pop/insert/remove/clear/sort, map remove): the caller moved them in. Since 0.22.1 the param itself is assignable too (`s = "${s}!";`); borrowed/scalar params stay E0407. `pure fn step(vm: own Vm) -> own Vm { vm.pc += 1; return vm; }` threads state with no copy.

@@ -51,4 +51,4 @@ Heredocs (="""..."""=, margin-stripped) and =glob"..."= patterns are covered wit
 :PROPERTIES:
 :CUSTOM_ID: buf
 :END:
-=buf_new()= returns an owned string builder (a =GString=): =push=, =push_byte=, =push_i64=, =push_indent=, =len=, =str= (borrow), =take= (move the contents out), =clear=, =truncate=.
+=buf_new()= returns an owned string builder (a =GString=): =push=, =push_byte=, =push_i64=, =push_indent=, =len=, =str= (borrow), =take= (move the contents out), =clear=, =truncate=. They are all =pure=: the changing ones are =@changes(b)= (tallow 0.22.1), so a =pure fn= may build a string in a =Buf= it owns (see [[file:functions.org::#pure-changes][@changes]]).

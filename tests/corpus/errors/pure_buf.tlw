@@ -1,0 +1,9 @@
+/* a pure function changes only a Buf it owns, not a borrowed one */
+pure fn into_borrowed(b: Buf) {
+	b.push("x");
+}
+
+fn main() {
+	let b = buf_new();
+	into_borrowed(b);
+}

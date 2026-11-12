@@ -1,0 +1,4 @@
+pure_buf.tlw:3:2: error[E0608]: `into_borrowed` is `pure`, so it cannot let `buf_push` change its borrowed parameter `b`: it changes its `b` (@changes) (take it `own` to change it)
+     3 | 	b.push("x");
+       | 	^
+tallow: 1 error
