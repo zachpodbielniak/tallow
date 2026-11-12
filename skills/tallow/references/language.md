@@ -96,9 +96,14 @@ Adjacent clauses → one fn whose body is a match on the params (tuple of them i
 
 `async fn f(a: str) -> own str { let v = await g(1); .. }`; calls return `future<T>` (a display name only; not writable in annotations); `await` only in async fns (E0804), rejections propagate; `fail`/`?` reject. Sync code: `block(f(x))?` or `match block(..) { ok/err }` (E0805 inside async). Futures carry (), bool, int, i64, u64, f64, own str, GObjects, boxed types (GIR records with a GType like `GLib.Bytes`, `@gtype(boxed)`; 0.13.4). Borrowed args copied (str/GObject/fn) else `own`. GIO `foo_async`+`foo_finish` → `x.foo_async(args)` future. C: `DexFuture *f(..)` + `f__fiber`; `tallow build` links libdex-1.
 
-## Pure functions (tallow 0.5)
+## Pure functions (tallow 0.5, 0.17)
 
-`pure fn f(..)`, `pure f :: ..`, `pure extern fn`. Checked only (same C): calls only pure fns, no fn-value calls, no `inline`, no mutation of params (locals are fine) → else E0608. Prelude `str_*`, `bytes_slice`, `buf_new/len/str` are pure.
+`pure fn f(..)`, `pure f :: ..`, `pure extern fn`. Checked only (same C): calls only pure fns, no `inline`, no mutation of borrowed params (locals are fine) → else E0608. Prelude `str_*`, `bytes_slice`, `buf_new/len/str` and all of `tallow.list` are pure.
+
+0.17 (pure reach):
+- `own` params may change (assign, fields, elements, push/pop/insert/remove/clear/sort, map remove): the caller moved them in. `pure fn step(vm: own Vm) -> own Vm { vm.pc += 1; return vm; }` threads state with no copy.
+- `pure fn(A) -> R` type: pure code may call it; same C (`TlwClosure *`). A pure named fn's value is `pure fn`; a lambda where `pure fn` is expected is checked pure, captures read-only (`var` capture `+=` → E0608). `pure fn` → `fn` coerces; `fn` → `pure fn` is E0612. Invariant inside `[..]`/maps/tuples. Generic instances for it mangle `pfn`.
+- A pure fn may call its own plain `fn` params (effect polymorphism): from impure code pass anything; from pure code args for plain `fn` params of a pure callee must be pure (E0612): `pure fn` value, pure named fn, lambda (checked pure), or the caller's own `fn` param forwarded. So `L.map(xs, \x -> x * x)` works inside `pure fn`. Not callable: a plain `fn` in a local, field, optional or capture.
 
 ## Tail calls (tallow 0.15)
 

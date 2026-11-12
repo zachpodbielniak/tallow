@@ -1,0 +1,90 @@
+/* @needs tallow: pure reach (0.17): `own` state threaded through a pure step with no copies, pure fn types, list functions from pure code */
+import tallow.list as L;
+
+struct Vm {
+	pc: i64,
+	acc: i64,
+	stack: [i64],
+	code: [i64],
+	log: {str: i64},
+}
+
+/* one instruction: the caller moved the machine in, so changing it is unobservable */
+pure fn step(vm: own Vm) -> own Vm {
+	let op = vm.code[vm.pc];
+	vm.pc += 1;
+	if op == 0 {
+		vm.stack.push(vm.acc);
+		vm.acc = 0;
+	} else if op < 0 {
+		vm.acc += vm.stack.pop();
+	} else {
+		vm.acc = vm.acc * 10 + op;
+	}
+	vm.log["steps"] = (vm.log["steps"] ?? 0) + 1;
+	return vm;
+}
+
+pure fn done(vm: Vm) -> bool {
+	return vm.pc >= vm.code.len();
+}
+
+/* a pure loop over the state: each step consumes and returns it */
+pure fn run(vm: own Vm) -> own Vm {
+	var m = vm;
+	while !done(m) {
+		m = step(m);
+	}
+	return m;
+}
+
+/* a pure function type: pure code may call it */
+pure fn twice(f: pure fn(i64) -> i64, x: i64) -> i64 {
+	return f(f(x));
+}
+
+pure fn inc(x: i64) -> i64 {
+	return x + 1;
+}
+
+/* a plain fn parameter: pure in the way of its argument */
+pure fn apply_all(fs: [pure fn(i64) -> i64], x: i64, f: fn(i64) -> i64) -> own [i64] {
+	var out: [i64] = [];
+	for g in fs {
+		out.push(f(g(x)));
+	}
+	return out;
+}
+
+pure fn stats(xs: [i64]) -> own str {
+	let base = 100;
+	let sq = L.map(xs, \[base](x) -> base + x * x);
+	let odd = L.filter(xs, \x -> x % 2 == 1);
+	let total = L.fold(sq, 0, \(a, b) -> a + b);
+	return "${total} ${odd.len()} ${L.count(xs, \x -> x > 1)} ${twice(inc, 0)} ${twice(\x -> x * 3, 1)}";
+}
+
+/* a pure state machine kept in a table of pure functions */
+pure fn table() -> own [pure fn(i64) -> i64] {
+	return [inc, \x -> x * 2, \x -> x - 3];
+}
+
+fn main() {
+	let vm = Vm { pc = 0, acc = 0, stack = [], code = [4, 2, 0, 7, -1], log = {} };
+	let out = run(vm);
+	print("acc=${out.acc} pc=${out.pc} steps=${out.log["steps"] ?? 0}");
+	print(stats([1, 2, 3]));
+	var parts: [str] = [];
+	for v in apply_all(table(), 5, \x -> x * 100) {
+		parts.push("${v}");
+	}
+	print(parts.join(","));
+	/* a pure fn value goes where a plain fn is expected */
+	let plain: fn(i64) -> i64 = inc;
+	/* from impure code a list function takes any function */
+	L.each([1, 2], \[var seen = 0](x) {
+		seen += 1;
+		print("each ${x} #${seen}");
+	});
+	print("${plain(41)}");
+}

@@ -1,0 +1,28 @@
+pure_fn_types.tlw:20:5: error[E0608]: `bump` is `pure`, so it cannot assign into its borrowed parameter `vm` (take it `own` to change it)
+    20 | 	vm.pc += 1;
+       | 	   ^
+pure_fn_types.tlw:21:11: error[E0608]: `bump` is `pure`, so it cannot change its borrowed parameter `vm` with `.push()` (take it `own` to change it)
+    21 | 	vm.stack.push(1);
+       | 	         ^
+pure_fn_types.tlw:29:27: error[E0608]: this lambda goes where a `pure fn` is expected, so it is checked as pure and cannot call `noisy`, which is not pure (mark it `pure fn` if it has no effects)
+    29 | 	let ys = L.map(xs, \x -> noisy(x));
+       | 	                         ^
+pure_fn_types.tlw:31:3: error[E0608]: this lambda goes where a `pure fn` is expected, so it is checked as pure and cannot assign into its capture `n`
+    31 | 		n += 1;
+       | 		^
+pure_fn_types.tlw:34:39: error[E0612]: argument `f` of `forward` is called from pure code, so it must be a pure function (a `pure fn`, a pure named function or a lambda), not a `fn(i64) -> i64`
+    34 | 	return ys.len() + zs.len() + forward(noisy, xs);
+       | 	                                     ^
+pure_fn_types.tlw:39:9: error[E0608]: `plain_local` is `pure`, so it cannot call a `fn(i64) -> i64` value (it may have effects; a `pure fn` type or a `fn` parameter may be called)
+    39 | 	return g(1);
+       | 	       ^
+pure_fn_types.tlw:43:31: error[E0612]: the initializer: expected `pure fn(i64) -> i64`, found `fn(i64) -> i64`; only a pure function (a `pure fn`, or a lambda checked as one) goes where a `pure fn` is expected
+    43 | 	let p: pure fn(i64) -> i64 = noisy;
+       | 	                             ^
+pure_fn_types.tlw:44:17: error[E0612]: argument `f` of `twice`: expected `pure fn(i64) -> i64`, found `fn(i64) -> i64`; only a pure function (a `pure fn`, or a lambda checked as one) goes where a `pure fn` is expected
+    44 | 	print("${twice(noisy, 1)}");
+       | 	               ^
+pure_fn_types.tlw:47:10: error[E0612]: the pushed element: expected `pure fn(i64) -> i64`, found `fn(i64) -> i64`; only a pure function (a `pure fn`, or a lambda checked as one) goes where a `pure fn` is expected
+    47 | 	fs.push(q);
+       | 	        ^
+tallow: 9 errors

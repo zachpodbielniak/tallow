@@ -933,7 +933,7 @@ fn parser_path(p: Parser) -> own str {
 }
 
 pure fn te_new(kind: TEKind, l: own Loc) -> own TypeExpr {
-	return TypeExpr { kind = kind, loc = l, q = QDefault, nullable = false, name = "", elem = none, key = none, elems = [] };
+	return TypeExpr { kind = kind, loc = l, q = QDefault, nullable = false, name = "", elem = none, key = none, elems = [], is_pure = false };
 }
 
 /* deep copy (a signature's types are shared by name with its definition) */
@@ -941,6 +941,7 @@ pure fn te_copy(t: TypeExpr) -> own TypeExpr {
 	var c = te_new(t.kind, loc_copy(t.loc));
 	c.q = t.q;
 	c.nullable = t.nullable;
+	c.is_pure = t.is_pure;
 	c.name = t.name.dup();
 	match t.elem {
 		some e => {
@@ -1041,10 +1042,13 @@ fn parse_type(p: Parser) -> own TypeExpr {
 			}
 			close_angle(p);
 		}
-	} else if p.at(KwFn) {
-		/* `fn(A, B) -> R`: a closure type */
+	} else if p.at(KwFn) || (p.at(KwPure) && p.tok_at(1).kind == KwFn) {
+		/* `fn(A, B) -> R`: a closure type; `pure fn(A) -> R` (tallow 0.17)
+		 * holds only pure functions, so pure code may call it */
+		let pure_fn = p.accept(KwPure);
 		p.advance();
 		te = te_new(TEFn, loc_copy(start));
+		te.is_pure = pure_fn;
 		p.expect(LParen, "after `fn` in a function type");
 		while !p.at(RParen) && !p.at(TEof) {
 			te.elems.push(parse_type(p));

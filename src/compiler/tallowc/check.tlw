@@ -246,6 +246,7 @@ fn resolve_type(c: Compiler, te: TypeExpr) -> i64 {
 				none => {}
 			}
 			t = fn_type(c, ptys, pown, rt, rown);
+			c.types[t].is_pure = te.is_pure;
 		}
 		TETuple => {
 			t = mk_type(c, KTuple);
@@ -603,13 +604,31 @@ fn assignable(c: Compiler, from: i64, to: i64) -> bool {
 	if is_error(c, from) || is_error(c, to) || c.types[from].kind == KNever {
 		return true;
 	}
-	if ty_equal(c, from, to) {
+	if ty_equal(c, from, to) || fn_weakens(c, from, to) {
 		return true;
 	}
 	if c.types[to].nullable && !c.types[from].nullable {
 		return ty_equal(c, strip_null(c, to), from) || is_upcast(c, from, to);
 	}
 	return is_upcast(c, from, to);
+}
+
+/*
+ * a `pure fn(...)` value where the same `fn(...)` is expected (tallow
+ * 0.17): purity is forgotten, never gained. Function types inside other
+ * types ([fn], {str: fn}, tuples) must match exactly.
+ */
+pure fn fn_weakens(c: Compiler, from: i64, to: i64) -> bool {
+	let f = c.types[from];
+	let t = c.types[to];
+	return f.kind == KFn && t.kind == KFn && f.is_pure && !t.is_pure && (!f.nullable || t.nullable) && fn_shape_equal(c, f, t);
+}
+
+/* a plain `fn(...)` value where the same `pure fn(...)` is expected */
+pure fn fn_needs_pure(c: Compiler, from: i64, to: i64) -> bool {
+	let f = c.types[from];
+	let t = c.types[to];
+	return f.kind == KFn && t.kind == KFn && !f.is_pure && t.is_pure && fn_shape_equal(c, f, t);
 }
 
 /* a GObject class value where an ancestor class or an implemented interface is expected */
@@ -776,6 +795,10 @@ fn coerce_after(c: Compiler, e: Expr, ty: i64, ownp: bool, what: str) {
 		return;
 	}
 	if !assignable(c, e.ty, ty) {
+		if fn_needs_pure(c, e.ty, ty) {
+			c.d.error(e.loc, "E0612", "${what}: expected `${tname(c, ty)}`, found `${tname(c, e.ty)}`; only a pure function (a `pure fn`, or a lambda checked as one) goes where a `pure fn` is expected");
+			return;
+		}
 		if c.types[e.ty].nullable && !c.types[ty].nullable && ty_equal(c, strip_null(c, e.ty), ty) {
 			c.d.error(e.loc, "E0408", "${what} may be `none` (type `${tname(c, e.ty)}`); handle it with `??`, `match` or `.unwrap()`");
 			return;
@@ -1227,7 +1250,10 @@ fn check_args(c: Compiler, call: Expr, args: [Expr], fn_id: i64, recv: ?Expr) {
 	for i, a in args {
 		if i + off < params.len() {
 			let prm = params[i + off];
-			coerce(c, a, prm.ty, prm.ownp, "argument `${prm.name}` of `${it.name}`");
+			let what = "argument `${prm.name}` of `${it.name}`";
+			check_expr(c, a, arg_expect(c, it.is_pure, prm.ty), true);
+			coerce_after(c, a, prm.ty, prm.ownp, what);
+			check_effect_arg(c, it.is_pure, prm.ty, a, what);
 		} else {
 			check_expr(c, a, -1, true);
 		}
@@ -1241,14 +1267,89 @@ pure fn in_pure(c: Compiler) -> bool {
 	return c.in_contract || (c.cur_fn >= 0 && item_of(c, c.cur_fn).is_pure);
 }
 
-/* does a place (x.f[i]...) start at a parameter of the current function? */
-pure fn rooted_in_param(c: Compiler, e: Expr) -> bool {
+/*
+ * the symbol a place (x.f[i]...) starts at, or -1. A pure function may not
+ * change a place rooted at a borrowed parameter (its caller sees the
+ * change) or, in a lambda, at a capture (the next call sees it); an `own`
+ * parameter was moved in by the caller, so changing it is unobservable
+ * (tallow 0.17).
+ */
+pure fn place_root(e: Expr) -> i64 {
 	match e.k {
-		EIdent { .. } => return e.sym >= 0 && c.syms[e.sym].kind == YParam,
-		EField { obj, .. } => return rooted_in_param(c, obj),
-		EIndex { obj, .. } => return rooted_in_param(c, obj),
+		EIdent { .. } => return e.sym,
+		EField { obj, .. } => return place_root(obj),
+		EIndex { obj, .. } => return place_root(obj),
+		_ => return -1,
+	}
+}
+
+/* what a pure function may not change at `sid`: "" when it may */
+pure fn pure_guard(c: Compiler, sid: i64) -> own str {
+	if sid < 0 {
+		return "".dup();
+	}
+	let y = c.syms[sid];
+	if y.is_capture {
+		return "its capture `${y.name}`";
+	}
+	if y.kind == YParam && !y.ownp {
+		return "its borrowed parameter `${y.name}`";
+	}
+	return "".dup();
+}
+
+/* a plain (not `pure`), non-optional function type */
+/* advice after a pure_guard message */
+pure fn pure_guard_hint(c: Compiler, sid: i64) -> str {
+	if sid >= 0 && c.syms[sid].kind == YParam {
+		return " (take it `own` to change it)";
+	}
+	return "";
+}
+
+pure fn is_plain_fn(c: Compiler, t: i64) -> bool {
+	return t >= 0 && c.types[t].kind == KFn && !c.types[t].is_pure && !c.types[t].nullable;
+}
+
+/*
+ * is_effect_param: a plain `fn` parameter of the pure function being
+ * checked. A pure function may call it: whoever calls the pure function
+ * from pure code must pass a pure function there (check_effect_arg), so
+ * the call is pure exactly when its caller is (tallow 0.17).
+ */
+pure fn is_effect_param(c: Compiler, e: Expr) -> bool {
+	if c.in_contract || c.cur_fn < 0 || !item_of(c, c.cur_fn).is_pure {
+		return false;
+	}
+	match e.k {
+		EIdent { .. } => return e.sym >= 0 && c.syms[e.sym].kind == YParam && is_plain_fn(c, c.syms[e.sym].ty),
 		_ => return false,
 	}
+}
+
+/*
+ * arg_expect: the type a lambda argument is checked against. In pure code
+ * a plain `fn` parameter of a pure callee takes a pure function, so the
+ * lambda is checked as `pure fn` (and its type is one).
+ */
+fn arg_expect(c: Compiler, callee_pure: bool, pt: i64) -> i64 {
+	if !in_pure(c) || !callee_pure || !is_plain_fn(c, pt) {
+		return pt;
+	}
+	let t = ty_copy(c, pt);
+	c.types[t].is_pure = true;
+	return t;
+}
+
+/* in pure code, the argument for a plain `fn` parameter of a pure callee is pure (E0612) */
+fn check_effect_arg(c: Compiler, callee_pure: bool, pt: i64, a: Expr, what: str) {
+	if !in_pure(c) || !callee_pure || !is_plain_fn(c, pt) || is_error(c, a.ty) || c.types[a.ty].kind != KFn {
+		return;
+	}
+	if c.types[a.ty].is_pure || is_effect_param(c, a) {
+		return;
+	}
+	c.d.error(a.loc, "E0612", "${what} is called from pure code, so it must be a pure function (a `pure fn`, a pure named function or a lambda), not a `${tname(c, a.ty)}`");
 }
 
 fn pure_error(c: Compiler, l: Loc, what: str) {
@@ -1257,6 +1358,10 @@ fn pure_error(c: Compiler, l: Loc, what: str) {
 		return;
 	}
 	let f = item_of(c, c.cur_fn);
+	if f.is_lambda {
+		c.d.error(l, "E0608", "this lambda goes where a `pure fn` is expected, so it is checked as pure and cannot ${what}");
+		return;
+	}
 	c.d.error(l, "E0608", "`${f.name}` is `pure`, so it cannot ${what}");
 }
 
@@ -1923,10 +2028,12 @@ fn check_call(c: Compiler, e: Expr, callee: Expr, args: [Expr]) {
 			}
 			if check_builtin_method(c, e, args, obj, name) {
 				let b = e.builtin;
-				if in_pure(c) && rooted_in_param(c, obj) &&
+				let root = place_root(obj);
+				let guard = pure_guard(c, root);
+				if in_pure(c) && guard.len() > 0 &&
 				   (b == BArrayPush || b == BArrayPop || b == BArrayInsert || b == BArrayRemove || b == BArrayClear ||
 					b == BArraySort || b == BMapRemove) {
-					pure_error(c, e.loc, "change its parameter with `.${name}()`");
+					pure_error(c, e.loc, "change ${guard} with `.${name}()`${pure_guard_hint(c, root)}");
 				}
 				return;
 			}
@@ -2150,7 +2257,9 @@ fn resolve_bound(c: Compiler, te: TypeExpr, tps: [str], binds: {str: i64}, gm: i
 			}
 			c.tvars = saved;
 			c.cur_mod = saved_mod;
-			return fn_type(c, ptys, pown, -1, false);
+			let ft = fn_type(c, ptys, pown, -1, false);
+			c.types[ft].is_pure = te.is_pure;
+			return ft;
 		}
 		return -1;
 	}
@@ -2205,7 +2314,7 @@ fn check_generic_call(c: Compiler, e: Expr, args: [Expr], recv: ?Expr, gid: i64)
 		if a.k is ELambda {
 			continue;
 		}
-		check_expr(c, a, resolve_bound(c, params[k].texpr, g.tparams, binds, gm), true);
+		check_expr(c, a, arg_expect(c, g.is_pure, resolve_bound(c, params[k].texpr, g.tparams, binds, gm)), true);
 		unify(c, params[k].texpr, a.ty, g.tparams, binds);
 	}
 	for k in 0..n {
@@ -2213,7 +2322,7 @@ fn check_generic_call(c: Compiler, e: Expr, args: [Expr], recv: ?Expr, gid: i64)
 		if !(a.k is ELambda) {
 			continue;
 		}
-		check_expr(c, a, resolve_bound(c, params[k].texpr, g.tparams, binds, gm), true);
+		check_expr(c, a, arg_expect(c, g.is_pure, resolve_bound(c, params[k].texpr, g.tparams, binds, gm)), true);
 		unify(c, params[k].texpr, a.ty, g.tparams, binds);
 	}
 	var missing = buf_new();
@@ -2256,6 +2365,7 @@ fn check_generic_call(c: Compiler, e: Expr, args: [Expr], recv: ?Expr, gid: i64)
 				pt = a.ty;
 			}
 			coerce_after(c, a, pt, ip[k].ownp, what);
+			check_effect_arg(c, g.is_pure, ip[k].ty, a, what);
 		}
 	}
 	finish_call(c, e, inst);
@@ -2365,6 +2475,9 @@ fn mangle_type(c: Compiler, t: i64) -> own str {
 			}
 		}
 		KFn => {
+			if x.is_pure {
+				s.push("p");
+			}
 			s.push("fn");
 			for e in x.elems {
 				s.push("_${mangle_type(c, e)}");
@@ -3024,16 +3137,22 @@ fn check_closure_call(c: Compiler, e: Expr, callee: Expr, args: [Expr]) {
 		}
 		c.d.error(e.loc, "E0402", "this `${tname(c, ft)}` takes ${n} argument${plural}, ${args.len()} given");
 	}
+	/* a `pure fn` value, or a plain `fn` parameter of the pure function
+	 * being checked (its caller's effect), is called like a pure function */
+	let callee_pure = c.types[ft].is_pure || is_effect_param(c, callee);
 	for i, a in args {
 		if i < n {
-			coerce(c, a, c.types[ft].elems[i], c.types[ft].elems_own[i], "argument ${i + 1}");
+			let pt = c.types[ft].elems[i];
+			check_expr(c, a, arg_expect(c, callee_pure, pt), true);
+			coerce_after(c, a, pt, c.types[ft].elems_own[i], "argument ${i + 1}");
+			check_effect_arg(c, callee_pure, pt, a, "argument ${i + 1}");
 		} else {
 			check_expr(c, a, -1, true);
 		}
 	}
 	e.builtin = BCallClosure;
-	if in_pure(c) {
-		pure_error(c, e.loc, "call a function value (it may have effects)");
+	if in_pure(c) && !callee_pure {
+		pure_error(c, e.loc, "call a `${tname(c, ft)}` value (it may have effects; a `pure fn` type or a `fn` parameter may be called)");
 	}
 	if c.types[ft].elem_own {
 		set(c, e, c.types[ft].elem, MOwned);
@@ -3178,6 +3297,11 @@ fn check_lambda(c: Compiler, e: Expr, name: str, caps: [Cap], holes: [i64], expe
 				prm.ty = TY_ERROR;
 			}
 		}
+		/* a lambda where a `pure fn` is expected is checked as a pure function
+		 * (tallow 0.17); its captures are read-only there */
+		if fty >= 0 && c.types[fty].is_pure {
+			it.is_pure = true;
+		}
 		if fty >= 0 && c.types[fty].elem >= 0 {
 			it.ret_ty = c.types[fty].elem;
 			it.ret_own = c.types[fty].elem_own;
@@ -3195,7 +3319,9 @@ fn check_lambda(c: Compiler, e: Expr, name: str, caps: [Cap], holes: [i64], expe
 		ptys.push(prm.ty);
 		pown.push(prm.ownp);
 	}
-	set(c, e, fn_type(c, ptys, pown, it.ret_ty, it.ret_own), MOwned);
+	let lt = fn_type(c, ptys, pown, it.ret_ty, it.ret_own);
+	c.types[lt].is_pure = it.is_pure;
+	set(c, e, lt, MOwned);
 }
 
 /* check the hidden function of a lambda as its own function, then restore */
@@ -3330,7 +3456,10 @@ fn check_ident(c: Compiler, e: Expr, name: str, expect: i64) {
 		}
 		e.item = id;
 		e.builtin = BFnValue;
-		set(c, e, fn_type(c, ptys, pown, fit.ret_ty, fit.ret_own), MOwned);
+		/* a pure function's value has a `pure fn` type (tallow 0.17) */
+		let vt = fn_type(c, ptys, pown, fit.ret_ty, fit.ret_own);
+		c.types[vt].is_pure = fit.is_pure;
+		set(c, e, vt, MOwned);
 		return;
 	}
 	if starts_upper(name) {
@@ -5158,8 +5287,13 @@ pure fn find_struct_field(c: Compiler, t: i64, name: str) -> i64 {
 
 fn check_assign(c: Compiler, s: Stmt, target: Expr, value: Expr, compound: bool, op: Op) {
 	check_assign_k(c, s, target, value, compound, op);
-	if in_pure(c) && !(target.k is EIdent) && rooted_in_param(c, target) {
-		pure_error(c, target.loc, "assign into its parameter");
+	if in_pure(c) {
+		let root = place_root(target);
+		let guard = pure_guard(c, root);
+		/* a parameter itself is immutable (E0407); a capture is not */
+		if guard.len() > 0 && (!(target.k is EIdent) || c.syms[root].is_capture) {
+			pure_error(c, target.loc, "assign into ${guard}${pure_guard_hint(c, root)}");
+		}
 	}
 }
 

@@ -200,7 +200,7 @@ pure fn conv_value_type(c: Compiler, g: GirConv, v: XNode, is_return: bool) -> o
 	}
 	let l = loc_new(g.src, 1, 1, 0);
 	if tn == "()" {
-		return some TypeExpr { kind = TEUnit, loc = l, q = QDefault, nullable = false, name = "", elem = none, key = none, elems = [] };
+		return some TypeExpr { kind = TEUnit, loc = l, q = QDefault, nullable = false, name = "", elem = none, key = none, elems = [], is_pure = false };
 	}
 	var q = QBorrow;
 	let transfer = xattr(v, "transfer-ownership");
@@ -208,7 +208,7 @@ pure fn conv_value_type(c: Compiler, g: GirConv, v: XNode, is_return: bool) -> o
 		q = QOwn;
 	}
 	let nullable = xattr(v, "nullable") == "1" || xattr(v, "allow-none") == "1";
-	return some TypeExpr { kind = TENamed, loc = l, q = q, nullable = nullable, name = tn, elem = none, key = none, elems = [] };
+	return some TypeExpr { kind = TENamed, loc = l, q = q, nullable = nullable, name = tn, elem = none, key = none, elems = [], is_pure = false };
 }
 
 /*
@@ -239,9 +239,9 @@ pure fn conv_str_array(g: GirConv, v: XNode, arr: XNode, is_return: bool) -> own
 		return none;
 	}
 	let l = loc_new(g.src, 1, 1, 0);
-	let elem = TypeExpr { kind = TENamed, loc = loc_copy(l), q = QDefault, nullable = false, name = "str", elem = none, key = none, elems = [] };
+	let elem = TypeExpr { kind = TENamed, loc = loc_copy(l), q = QDefault, nullable = false, name = "str", elem = none, key = none, elems = [], is_pure = false };
 	let nullable = xattr(v, "nullable") == "1" || xattr(v, "allow-none") == "1";
-	return some TypeExpr { kind = TEArray, loc = l, q = q, nullable = nullable, name = "", elem = some elem, key = none, elems = [] };
+	return some TypeExpr { kind = TEArray, loc = l, q = q, nullable = nullable, name = "", elem = some elem, key = none, elems = [], is_pure = false };
 }
 
 fn conv_add_item(g: GirConv, it: own Item) {
@@ -514,7 +514,7 @@ fn conv_callable_as(c: Compiler, g: GirConv, f: XNode, name: str, self_type: str
 						return;
 					}
 					params.push(Param { name = "self".dup(), texpr = TypeExpr { kind = TENamed, loc = loc_new(g.src, 1, 1, 0),
-						q = QBorrow, nullable = false, name = self_type.dup(), elem = none, key = none, elems = [] },
+						q = QBorrow, nullable = false, name = self_type.dup(), elem = none, key = none, elems = [], is_pure = false },
 						loc = loc_new(g.src, 1, 1, 0), ty = -1, ownp = false, sym = -1 });
 					layout.push("p".dup());
 					continue;
@@ -694,7 +694,7 @@ fn conv_callable_as(c: Compiler, g: GirConv, f: XNode, name: str, self_type: str
 					plain = false;
 					let l = loc_new(g.src, 1, 1, 0);
 					params.push(Param { name = pname, texpr = TypeExpr { kind = TENamed, loc = loc_copy(l), q = QBorrow,
-						nullable = optional, name = "str", elem = none, key = none, elems = [] }, loc = loc_new(g.src, 1, 1, 0), ty = -1,
+						nullable = optional, name = "str", elem = none, key = none, elems = [], is_pure = false }, loc = loc_new(g.src, 1, 1, 0), ty = -1,
 						ownp = false, sym = -1 });
 					continue;
 				}
@@ -720,7 +720,7 @@ fn conv_callable_as(c: Compiler, g: GirConv, f: XNode, name: str, self_type: str
 								plain = false;
 								let l = loc_new(g.src, 1, 1, 0);
 								params.push(Param { name = pname, texpr = TypeExpr { kind = TENamed, loc = loc_copy(l), q = QBorrow,
-									nullable = optional, name = "str", elem = none, key = none, elems = [] }, loc = loc_new(g.src, 1, 1, 0), ty = -1,
+									nullable = optional, name = "str", elem = none, key = none, elems = [], is_pure = false }, loc = loc_new(g.src, 1, 1, 0), ty = -1,
 									ownp = false, sym = -1 });
 								continue;
 							}
@@ -803,7 +803,7 @@ fn conv_callable_as(c: Compiler, g: GirConv, f: XNode, name: str, self_type: str
 			ret = some elems.pop();
 		} else {
 			ret = some TypeExpr { kind = TETuple, loc = loc_new(g.src, 1, 1, 0), q = QOwn, nullable = false, name = "",
-				elem = none, key = none, elems = elems };
+				elem = none, key = none, elems = elems, is_pure = false };
 		}
 	}
 	var it = mk_item(IExternFn { params = params, ret = ret, fallible = throws, cname = cname.dup() },
@@ -967,15 +967,15 @@ pure fn callback_te(g: GirConv, spec: str) -> own TypeExpr {
 					q = QOwn;
 				}
 				ret = some TypeExpr { kind = TENamed, loc = loc_copy(l), q = q, nullable = false, name = tn, elem = none,
-					key = none, elems = [] };
+					key = none, elems = [], is_pure = false };
 			}
 			continue;
 		}
 		elems.push(TypeExpr { kind = TENamed, loc = loc_copy(l), q = QBorrow, nullable = f[2] == "1", name = tn,
-			elem = none, key = none, elems = [] });
+			elem = none, key = none, elems = [], is_pure = false });
 	}
 	return TypeExpr { kind = TEFn, loc = l, q = QDefault, nullable = false, name = "", elem = ret, key = none,
-		elems = elems };
+		elems = elems, is_pure = false };
 }
 
 /* the name bindings use: a function that `shadows` another takes its name
@@ -1138,15 +1138,15 @@ pure fn container_te(c: Compiler, g: GirConv, v: XNode, is_ret: bool) -> own Typ
 		ename = names[names.len() - 1].dup();
 	}
 	let elem = TypeExpr { kind = TENamed, loc = loc_copy(l), q = QDefault, nullable = false, name = ename, elem = none,
-		key = none, elems = [] };
+		key = none, elems = [], is_pure = false };
 	if hash {
 		let key = TypeExpr { kind = TENamed, loc = loc_copy(l), q = QDefault, nullable = false, name = "str", elem = none,
-			key = none, elems = [] };
+			key = none, elems = [], is_pure = false };
 		return TypeExpr { kind = TEMap, loc = l, q = q, nullable = false, name = "", elem = some elem, key = some key,
-			elems = [] };
+			elems = [], is_pure = false };
 	}
 	return TypeExpr { kind = TEArray, loc = l, q = q, nullable = false, name = "", elem = some elem, key = none,
-		elems = [] };
+		elems = [], is_pure = false };
 }
 
 /*
@@ -1185,7 +1185,7 @@ fn conv_property(c: Compiler, g: GirConv, k: XNode, prefix: str, type_name: str)
 	let l = loc_new(g.src, 1, 1, 0);
 	var params: [Param] = [];
 	params.push(Param { name = "self".dup(), texpr = TypeExpr { kind = TENamed, loc = loc_copy(l), q = QBorrow,
-		nullable = false, name = type_name.dup(), elem = none, key = none, elems = [] }, loc = loc_copy(l), ty = -1,
+		nullable = false, name = type_name.dup(), elem = none, key = none, elems = [], is_pure = false }, loc = loc_copy(l), ty = -1,
 		ownp = false, sym = -1 });
 	var it = mk_item(IExternFn { params = params, ret = some te, fallible = false, cname = pn.dup() }, l, name);
 	it.gir_prop = mode;
@@ -1250,9 +1250,9 @@ pure fn carray_elem(c: Compiler, g: GirConv, a: XNode) -> own str {
 pure fn carray_te(c: Compiler, g: GirConv, a: XNode) -> own TypeExpr {
 	let l = loc_new(g.src, 1, 1, 0);
 	let elem = TypeExpr { kind = TENamed, loc = loc_copy(l), q = QDefault, nullable = false, name = carray_elem(c, g, a),
-		elem = none, key = none, elems = [] };
+		elem = none, key = none, elems = [], is_pure = false };
 	return TypeExpr { kind = TEArray, loc = l, q = QOwn, nullable = false, name = "", elem = some elem, key = none,
-		elems = [] };
+		elems = [], is_pure = false };
 }
 
 /*
@@ -1298,7 +1298,7 @@ pure fn te_clone(t: TypeExpr) -> own TypeExpr {
 		none => {}
 	}
 	return TypeExpr { kind = t.kind, loc = loc_copy(t.loc), q = t.q, nullable = t.nullable, name = t.name.dup(),
-		elem = elem, key = none, elems = [] };
+		elem = elem, key = none, elems = [], is_pure = t.is_pure };
 }
 
 /* the function freeing a value of a record / boxed type ("" if none) */
@@ -1458,7 +1458,7 @@ fn conv_async_pair(c: Compiler, g: GirConv, a: XNode, f: XNode, name: str, self_
 	var params: [Param] = [];
 	var layout: [str] = [];
 	params.push(Param { name = "self".dup(), texpr = TypeExpr { kind = TENamed, loc = loc_new(g.src, 1, 1, 0),
-		q = QBorrow, nullable = false, name = self_type.dup(), elem = none, key = none, elems = [] },
+		q = QBorrow, nullable = false, name = self_type.dup(), elem = none, key = none, elems = [], is_pure = false },
 		loc = loc_new(g.src, 1, 1, 0), ty = -1, ownp = false, sym = -1 });
 	match first_kid(a, "parameters") {
 		some ps => {
@@ -1530,7 +1530,7 @@ fn conv_signal(c: Compiler, g: GirConv, k: XNode, prefix: str, type_name: str) {
 	}
 	var params: [Param] = [];
 	params.push(Param { name = "self".dup(), texpr = TypeExpr { kind = TENamed, loc = loc_new(g.src, 1, 1, 0),
-		q = QBorrow, nullable = false, name = type_name.dup(), elem = none, key = none, elems = [] },
+		q = QBorrow, nullable = false, name = type_name.dup(), elem = none, key = none, elems = [], is_pure = false },
 		loc = loc_new(g.src, 1, 1, 0), ty = -1, ownp = false, sym = -1 });
 	match first_kid(k, "parameters") {
 		some ps => {

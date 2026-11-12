@@ -1,0 +1,24 @@
+/* @needs tallow: a `pure fn` type is the same TlwClosure as `fn`; a pure lambda is the same static function plus env */
+pure fn twice(f: pure fn(i64) -> i64, x: i64) -> i64 {
+	return f(f(x));
+}
+
+/* a plain fn parameter of a pure function: called like any closure */
+pure fn apply(f: fn(i64) -> i64, x: i64) -> i64 {
+	return f(x);
+}
+
+pure fn inc(x: i64) -> i64 {
+	return x + 1;
+}
+
+pure fn grow(xs: own [i64], n: i64) -> own [i64] {
+	xs.push(n);
+	return xs;
+}
+
+fn main() {
+	let k = 3;
+	print("${twice(inc, 1)} ${twice(\[k](x) -> x * k, 1)} ${apply(inc, 1)}");
+	print("${grow([1], 2).len()}");
+}

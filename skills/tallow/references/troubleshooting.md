@@ -23,6 +23,8 @@ All codes: `docs/reference/diagnostics.org`. Format `file:line:col: error[CODE]:
 | E0601 | borrowed into owned slot | `.dup()` |
 | E0602 | returning a temporary from a borrow-returning fn | `-> own T` |
 | E0603 | borrowing var given a temporary | `var s: own str = ...` |
+| E0608 | effect in a `pure fn` (impure call, plain `fn` value call, change to a borrowed param or a pure lambda's capture) | drop the effect, take the param `own` (0.17), give the value a `pure fn` type, or drop `pure` |
+| E0612 | plain `fn` where `pure fn` is expected, or passed from pure code to a pure fn's `fn` param | pass a pure named fn or a lambda; mark the function `pure` |
 | E0801 | bad `main` | `fn main()` / `fn main(args: [str]) -> int` (+ optional `! GError`) |
 
 ## Generated C problems

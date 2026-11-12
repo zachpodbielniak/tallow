@@ -1,9 +1,10 @@
-/* @needs tallow: a pure function cannot call impure functions or function values, nor change its parameters */
+/* @needs tallow: a pure function cannot call impure functions or plain function values, nor change its borrowed parameters */
 pure fn bad(xs: [i64], f: fn(i64) -> i64) -> i64 {
 	print("x");
 	xs.push(1);
 	xs[0] = 2;
-	return f(1);
+	let g = f;
+	return g(1);
 }
 
 fn main() {

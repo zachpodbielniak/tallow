@@ -47,6 +47,8 @@ struct TypeExpr {
 	key: ?TypeExpr,
 	/* TETuple: the element types */
 	elems: own [TypeExpr],
+	/* TEFn: `pure fn(...)` (tallow 0.17) */
+	is_pure: bool,
 }
 
 /* ---- expressions ---- */
