@@ -23,7 +23,7 @@ Source of truth: `docs/language/*.org` in the tallow tree. Versions: features ma
 | 0.19.0 | debugging: `tallow build -g`, gdb pretty-printers in libtallow-rt, `tallow dap` ([debugging.md](debugging.md)) |
 | 0.20.0 | projects: `tallow.yaml`, `tallow new`, `tallow list-packages` |
 | 0.21.0 | hot reload: `--reloadable`, `TallowModule` reload, `tallow run --watch` |
-| 0.22.0 | suet: the bytecode VM (`tallow run --backend=suet`, `tallow repl`, `libtallow-suet`; see suet.md) — no language change |
+| 0.22.0 | suet: the bytecode VM (`tallow run --backend=suet`, `tallow repl`, `libtallow-suet`; see suet.md), held to a program's `uses`; borrowck: `own` params holding borrows hand them on and count in elision, `-> borrow(a, b) own T` |
 
 ## Lexical
 
