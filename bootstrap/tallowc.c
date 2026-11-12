@@ -647,6 +647,8 @@ struct _TcFmtFmtState
 	TcFmtFmtMode mode;
 	GArray *levels;
 	gint64 pending;
+	GArray *interp;
+	GArray *interp_heredoc;
 };
 
 /* Server (lsp.tlw:71) */
@@ -1976,7 +1978,9 @@ TcFmtFmtState *
 tc_fmt_fmt_state_new(
 	TcFmtFmtMode mode,
 	GArray *levels,
-	gint64 pending
+	gint64 pending,
+	GArray *interp,
+	GArray *interp_heredoc
 );
 void
 tc_fmt_fmt_state_free(
@@ -8181,7 +8185,9 @@ TcFmtFmtState *
 tc_fmt_fmt_state_new(
 	TcFmtFmtMode mode,
 	GArray *levels,
-	gint64 pending
+	gint64 pending,
+	GArray *interp,
+	GArray *interp_heredoc
 ){
 	TcFmtFmtState *self;
 
@@ -8189,6 +8195,8 @@ tc_fmt_fmt_state_new(
 	self->mode = mode;
 	self->levels = levels;
 	self->pending = pending;
+	self->interp = interp;
+	self->interp_heredoc = interp_heredoc;
 	return self;
 }
 
@@ -8205,6 +8213,8 @@ tc_fmt_fmt_state_free(
 	if (self == NULL)
 		return;
 	g_clear_pointer(&self->levels, g_array_unref);
+	g_clear_pointer(&self->interp, g_array_unref);
+	g_clear_pointer(&self->interp_heredoc, g_array_unref);
 	g_free(self);
 }
 
@@ -13591,44 +13601,45 @@ tc_main_project_opts(
 				guint tlw_i9 = 0;
 				const gchar *p_2 = NULL;
 				for (tlw_i9 = 0; tlw_i9 < (m)->uses->len; tlw_i9++) {
+					g_autofree gchar *safe = NULL;
 					p_2 = (const gchar *)g_ptr_array_index((m)->uses, tlw_i9);
+					safe = tlw_str_replace(p_2, "'", "");
 					{
-						g_autofree gchar *tlw_t10 = NULL;
-						gchar *tlw_n11 = NULL;
-						tlw_n11 = g_strdup_printf("%s '%s'", names, (tlw_t10 = tlw_str_replace(p_2, "'", "")));
+						gchar *tlw_n10 = NULL;
+						tlw_n10 = g_strdup_printf("%s '%s'", names, safe);
 						g_clear_pointer(&names, g_free);
-						names = tlw_n11;
+						names = tlw_n10;
 					}
 				}
 			}
 			{
-				gchar *tlw_n12 = NULL;
-				tlw_n12 = g_strdup_printf("%s $(pkg-config --cflags --libs%s)", flags, names);
+				gchar *tlw_n11 = NULL;
+				tlw_n11 = g_strdup_printf("%s $(pkg-config --cflags --libs%s)", flags, names);
 				g_clear_pointer(&flags, g_free);
-				flags = tlw_n12;
+				flags = tlw_n11;
 			}
 		}
 		if ((tlw_str_len((m)->cflags) > 0)) {
 			{
-				gchar *tlw_n13 = NULL;
-				tlw_n13 = g_strdup_printf("%s %s", flags, (m)->cflags);
+				gchar *tlw_n12 = NULL;
+				tlw_n12 = g_strdup_printf("%s %s", flags, (m)->cflags);
 				g_clear_pointer(&flags, g_free);
-				flags = tlw_n13;
+				flags = tlw_n12;
 			}
 		}
 		if ((tlw_str_len((m)->libs) > 0)) {
 			{
-				gchar *tlw_n14 = NULL;
-				tlw_n14 = g_strdup_printf("%s %s", flags, (m)->libs);
+				gchar *tlw_n13 = NULL;
+				tlw_n13 = g_strdup_printf("%s %s", flags, (m)->libs);
 				g_clear_pointer(&flags, g_free);
-				flags = tlw_n14;
+				flags = tlw_n13;
 			}
 		}
 		{
-			gchar *tlw_n15 = NULL;
-			tlw_n15 = tlw_str_trim(flags);
+			gchar *tlw_n14 = NULL;
+			tlw_n14 = tlw_str_trim(flags);
 			g_clear_pointer(&(o)->cflags, g_free);
-			(o)->cflags = tlw_n15;
+			(o)->cflags = tlw_n14;
 		}
 		return TRUE;
 	}
@@ -13639,7 +13650,7 @@ tc_main_project_opts(
  * @o: (transfer none): a `Opts`
  * @m: (transfer none): a `Manifest`
  *
- * Defined at main.tlw:845.
+ * Defined at main.tlw:847.
  *
  * Returns: (transfer full): a `[i64]`
  */
@@ -13693,7 +13704,7 @@ tc_main_chosen_targets(
  * @root: (transfer none): a `str`
  * @build: (transfer none): a `str`
  *
- * Defined at main.tlw:867.
+ * Defined at main.tlw:869.
  *
  * Returns: a `int`
  */
@@ -13871,7 +13882,7 @@ tc_main_project_library(
  * @m: (transfer none): a `Manifest`
  * @root: (transfer none): a `str`
  *
- * Defined at main.tlw:938.
+ * Defined at main.tlw:940.
  *
  * Returns: a `int`
  */
@@ -13958,7 +13969,7 @@ tc_main_project_build(
  * @m: (transfer none): a `Manifest`
  * @root: (transfer none): a `str`
  *
- * Defined at main.tlw:972.
+ * Defined at main.tlw:974.
  *
  * Returns: a `int`
  */
@@ -14034,7 +14045,7 @@ tc_main_project_run(
  * @m: (transfer none): a `Manifest`
  * @root: (transfer none): a `str`
  *
- * Defined at main.tlw:993.
+ * Defined at main.tlw:995.
  *
  * Returns: a `int`
  */
@@ -14146,7 +14157,7 @@ tc_main_project_packages(
  * tc_main_project_new:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:1039.
+ * Defined at main.tlw:1041.
  *
  * Returns: a `int`
  */
@@ -14269,7 +14280,7 @@ tc_main_project_new(
  * tc_main_cmd_project:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:1094.
+ * Defined at main.tlw:1096.
  *
  * Returns: a `int`
  */
@@ -14407,7 +14418,7 @@ tc_main_cmd_project(
  * tlw_user_main:
  * @args: (transfer none): a `[str]`
  *
- * Defined at main.tlw:1168.
+ * Defined at main.tlw:1170.
  *
  * Returns: a `int`
  */
@@ -44668,7 +44679,7 @@ tc_emit_emit_gir(
  * tc_fmt_is_space:
  * @c: a `u8`
  *
- * Defined at fmt.tlw:41.
+ * Defined at fmt.tlw:45.
  *
  * Returns: a `bool`
  */
@@ -44683,7 +44694,7 @@ tc_fmt_is_space(
  * tc_fmt_lead_cols:
  * @line: (transfer none): a `str`
  *
- * Defined at fmt.tlw:46.
+ * Defined at fmt.tlw:50.
  *
  * Returns: a `i64`
  */
@@ -44719,7 +44730,7 @@ tc_fmt_lead_cols(
  * @line: (transfer none): a `str`
  * @want: a `i64`
  *
- * Defined at fmt.tlw:62.
+ * Defined at fmt.tlw:66.
  *
  * Returns: (transfer full): a `str`
  */
@@ -44753,7 +44764,7 @@ tc_fmt_lead_extra(
  * tc_fmt_strip_ws:
  * @line: (transfer none): a `str`
  *
- * Defined at fmt.tlw:81.
+ * Defined at fmt.tlw:85.
  *
  * Returns: (transfer full): a `str`
  */
@@ -44778,7 +44789,7 @@ tc_fmt_strip_ws(
  * tc_fmt_leading_closers:
  * @s: (transfer none): a `str`
  *
- * Defined at fmt.tlw:94.
+ * Defined at fmt.tlw:98.
  *
  * Returns: a `i64`
  */
@@ -44811,7 +44822,7 @@ tc_fmt_leading_closers(
  * @st: (transfer none): a `FmtState`
  * @line: (transfer none): a `str`
  *
- * Defined at fmt.tlw:108.
+ * Defined at fmt.tlw:112.
  */
 void
 tc_fmt_scan_line(
@@ -44844,11 +44855,41 @@ tc_fmt_scan_line(
 				i += 2;
 				continue;
 			}
+			if ((((c == '$') && ((i + 1) < n)) && (tlw_str_at(line, (i + 1)) == '{'))) {
+				{
+					gint64 tlw_e0 = 0;
+					tlw_e0 = 0;
+					g_array_append_vals((st)->interp, &tlw_e0, 1);
+				}
+				{
+					gboolean tlw_e1 = 0;
+					tlw_e1 = TRUE;
+					g_array_append_vals((st)->interp_heredoc, &tlw_e1, 1);
+				}
+				(st)->mode = TC_FMT_FMT_MODE_F_CODE;
+				i += 2;
+				continue;
+			}
 			i += 1;
 			continue;
 		}
 		if (((st)->mode == TC_FMT_FMT_MODE_F_STRING)) {
 			if ((c == '\\')) {
+				i += 2;
+				continue;
+			}
+			if ((((c == '$') && ((i + 1) < n)) && (tlw_str_at(line, (i + 1)) == '{'))) {
+				{
+					gint64 tlw_e2 = 0;
+					tlw_e2 = 0;
+					g_array_append_vals((st)->interp, &tlw_e2, 1);
+				}
+				{
+					gboolean tlw_e3 = 0;
+					tlw_e3 = FALSE;
+					g_array_append_vals((st)->interp_heredoc, &tlw_e3, 1);
+				}
+				(st)->mode = TC_FMT_FMT_MODE_F_CODE;
 				i += 2;
 				continue;
 			}
@@ -44884,6 +44925,37 @@ tc_fmt_scan_line(
 			i += 1;
 			continue;
 		}
+		if ((((gint64)((st)->interp)->len) > 0)) {
+			gint64 k = 0;
+			k = (((gint64)((st)->interp)->len) - 1);
+			if ((c == '{')) {
+				g_array_index((st)->interp, gint64, tlw_index(k, (st)->interp->len)) = (g_array_index((st)->interp, gint64, tlw_index(k, (st)->interp->len)) + 1);
+			}
+			else if (((c == '}') && (g_array_index((st)->interp, gint64, tlw_index(k, (st)->interp->len)) > 0))) {
+				g_array_index((st)->interp, gint64, tlw_index(k, (st)->interp->len)) = (g_array_index((st)->interp, gint64, tlw_index(k, (st)->interp->len)) - 1);
+			}
+			else if ((c == '}')) {
+				{
+					gint64 tlw_e4 = 0;
+					tlw_e4 = g_array_index((st)->interp, gint64, tlw_array_pop_check((st)->interp->len));
+					g_array_set_size((st)->interp, (st)->interp->len - 1);
+					(void)(tlw_e4);
+				}
+				{
+					gboolean tlw_e5 = 0;
+					tlw_e5 = g_array_index((st)->interp_heredoc, gboolean, tlw_array_pop_check((st)->interp_heredoc->len));
+					g_array_set_size((st)->interp_heredoc, (st)->interp_heredoc->len - 1);
+					if (tlw_e5) {
+						(st)->mode = TC_FMT_FMT_MODE_F_HEREDOC;
+					}
+					else {
+						(st)->mode = TC_FMT_FMT_MODE_F_STRING;
+					}
+				}
+			}
+			i += 1;
+			continue;
+		}
 		if ((((c == '{') || (c == '(')) || (c == '['))) {
 			(st)->pending += 1;
 		}
@@ -44894,16 +44966,16 @@ tc_fmt_scan_line(
 			else if ((((gint64)((st)->levels)->len) > 0)) {
 				gint64 top = 0;
 				{
-					gint64 tlw_e0 = 0;
-					tlw_e0 = g_array_index((st)->levels, gint64, tlw_array_pop_check((st)->levels->len));
+					gint64 tlw_e6 = 0;
+					tlw_e6 = g_array_index((st)->levels, gint64, tlw_array_pop_check((st)->levels->len));
 					g_array_set_size((st)->levels, (st)->levels->len - 1);
-					top = tlw_e0;
+					top = tlw_e6;
 				}
 				if ((top > 1)) {
 					{
-						gint64 tlw_e1 = 0;
-						tlw_e1 = (top - 1);
-						g_array_append_vals((st)->levels, &tlw_e1, 1);
+						gint64 tlw_e7 = 0;
+						tlw_e7 = (top - 1);
+						g_array_append_vals((st)->levels, &tlw_e7, 1);
 					}
 				}
 			}
@@ -44916,7 +44988,7 @@ tc_fmt_scan_line(
  * tc_fmt_end_line:
  * @st: (transfer none): a `FmtState`
  *
- * Defined at fmt.tlw:191.
+ * Defined at fmt.tlw:228.
  */
 void
 tc_fmt_end_line(
@@ -44937,7 +45009,7 @@ tc_fmt_end_line(
  * @st: (transfer none): a `FmtState`
  * @closers: a `i64`
  *
- * Defined at fmt.tlw:199.
+ * Defined at fmt.tlw:236.
  *
  * Returns: a `i64`
  */
@@ -44971,7 +45043,7 @@ tc_fmt_closed_levels(
  * tc_fmt_format_source:
  * @text: (transfer none): a `str`
  *
- * Defined at fmt.tlw:220.
+ * Defined at fmt.tlw:257.
  *
  * Returns: (transfer full): a `str`
  */
@@ -44988,7 +45060,7 @@ tc_fmt_format_source(
 	guint8 last_end = 0;
 	unix_ = tlw_str_replace(text, "\r\n", "\n");
 	lines = tlw_str_split(unix_, "\n");
-	st = tc_fmt_fmt_state_new(TC_FMT_FMT_MODE_F_CODE, g_array_new(FALSE, TRUE, sizeof(gint64)), 0);
+	st = tc_fmt_fmt_state_new(TC_FMT_FMT_MODE_F_CODE, g_array_new(FALSE, TRUE, sizeof(gint64)), 0, g_array_new(FALSE, TRUE, sizeof(gint64)), g_array_new(FALSE, TRUE, sizeof(gboolean)));
 	out = tlw_buf_new();
 	pending_blank = FALSE;
 	started = FALSE;
