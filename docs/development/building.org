@@ -17,7 +17,8 @@
 | =make DEBUG=1 SANITIZE=1 tests= | the suite under ASan/UBSan with leak checking, in =build/debug-sanitize/= |
 | =make bootstrap-check= | stage 2 and stage 3 C byte-identical |
 | =make regen-bootstrap= | write =bootstrap/tallowc.c= (0.11.0) |
-| =make GIR=1 gir= | =TallowRt-1.0.gir= and =Tallow-1.0.gir= with their typelibs (=make tests= builds them too when GObject Introspection is installed, except under =SANITIZE=1=) |
+| =make suet= (part of =all=) | =tallow-suet= and =libtallow-suet-1.0= (=.so=, =.pc=), the bytecode VM (0.22.0); skipped without libffi |
+| =make GIR=1 gir= | =TallowRt-1.0.gir=, =Tallow-1.0.gir= and (with suet) =TallowSuet-1.0.gir= with their typelibs (=make tests= builds them too when GObject Introspection is installed, except under =SANITIZE=1=) |
 | =make GCCJIT=0= | build libtallow without libgccjit (default =auto=: on when =/usr/include/libgccjit.h= exists); loading then always uses =gcc= |
 | =make fuzz=, =make coverage=, =make test-valgrind= | opt-in long runs |
 | =make examples= | build every program under =examples/= and run the headless ones against =expected.out= (part of =make tests=) |
@@ -32,7 +33,7 @@ Clean and build in sequence (=make clean && make -j8=), never =make -j clean all
 :PROPERTIES:
 :CUSTOM_ID: packages
 :END:
-=make list-packages= prints the Fedora packages by feature: core (=gcc make pkgconf-pkg-config glib2-devel kernel-headers ShellCheck=; =kernel-headers=, normally present with =gcc=, gives the runtime the Landlock and seccomp UAPI headers for the capability sandbox, 0.18), GIR (=gobject-introspection-devel=), async (=libdex-devel=), Lua (=lua-devel lua-lgi luajit-devel=), embedding (=libgccjit-devel=, libtallow's in-process backend), numbers (=gmp-devel mpfr-devel=, =tallow.num='s =BigInt=, =Rational= and =BigFloat=, 0.15), extras (=libffi-devel gtk4-devel=), verification (=z3=, or =cvc5=: =tallow verify= and the =tests/corpus/verify/= cases, which are skipped without a solver; 0.15), debugging (=gdb=: =tallow dap= and the pretty-printer and DAP cases of =tests/test-debug.c=, which are skipped without it; 0.19), tooling (=lcov american-fuzzy-lop valgrind=). Optional features switch off when their package is missing; =make check-deps= reports which. No package is new in 0.20: =tallow.yaml= is read by the compiler itself, and a project's =gir= target compiles its typelib only when =g-ir-compiler= (=gobject-introspection-devel=) is installed. For a project's own packages, run =tallow list-packages= in it (that is the project's list, not tallow's; =make list-packages= is tallow's).
+=make list-packages= prints the Fedora packages by feature: core (=gcc make pkgconf-pkg-config glib2-devel kernel-headers ShellCheck=; =kernel-headers=, normally present with =gcc=, gives the runtime the Landlock and seccomp UAPI headers for the capability sandbox, 0.18), GIR (=gobject-introspection-devel=), async (=libdex-devel=), Lua (=lua-devel lua-lgi luajit-devel=), embedding (=libgccjit-devel=, libtallow's in-process backend), numbers (=gmp-devel mpfr-devel=, =tallow.num='s =BigInt=, =Rational= and =BigFloat=, 0.15), suet (=libffi-devel= for =tallow-suet= and =libtallow-suet=, =gobject-introspection-devel= for its GIR calls through libgirepository =girepository-2.0=, which GLib 2.80 and later ship; 0.22), extras (=libffi-devel gtk4-devel=), verification (=z3=, or =cvc5=: =tallow verify= and the =tests/corpus/verify/= cases, which are skipped without a solver; 0.15), debugging (=gdb=: =tallow dap= and the pretty-printer and DAP cases of =tests/test-debug.c=, which are skipped without it; 0.19), tooling (=lcov american-fuzzy-lop valgrind=). Optional features switch off when their package is missing; =make check-deps= reports which. No package is new in 0.20: =tallow.yaml= is read by the compiler itself, and a project's =gir= target compiles its typelib only when =g-ir-compiler= (=gobject-introspection-devel=) is installed. For a project's own packages, run =tallow list-packages= in it (that is the project's list, not tallow's; =make list-packages= is tallow's).
 
 * Layout
 :PROPERTIES:
@@ -46,6 +47,9 @@ Clean and build in sequence (=make clean && make -j8=), never =make -j clean all
 | =src/compiler/tallowc/= | the self-hosted compiler |
 | =src/compiler/libtallow/= | the Tallow entry point of libtallow (rendered with =-H=) |
 | =src/libtallow/= | libtallow's GObject layer (=tallow.h=, =TallowCompiler=, =TallowModule=) and its export map |
+| =src/compiler/suet/= | suet, the bytecode VM, in Tallow: bytecode, compiler, step, driver, REPL, =tallow-suet= and libtallow-suet's entry points |
+| =src/suet/= | suet's C: foreign calls (libffi, libgirepository), the dispatch table generator |
+| =src/libtallow-suet/= | libtallow-suet's GObject layer (=tallow-suet.h=, =TallowSuet=) and its export map |
 | =std/tallow/= | prelude and standard modules |
 | =examples/= | complete example programs, built and run by =make examples= |
 | =tests/= | unit tests, corpus, support scripts |

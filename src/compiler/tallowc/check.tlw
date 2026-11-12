@@ -800,9 +800,34 @@ fn coerce(c: Compiler, e: Expr, ty: i64, ownp: bool, what: str) {
 	coerce_after(c, e, ty, ownp, what);
 }
 
+/*
+ * own_hint: how to get an owned value of type t from a borrowed one, for
+ * E0601. Only strings have `.dup()` and only GObjects `.ref()`; a struct,
+ * sum or collection is moved in or rebuilt from copies.
+ */
+fn own_hint(c: Compiler, t: i64) -> own str {
+	if t < 0 {
+		return "pass an owned value".dup();
+	}
+	let x = c.types[t];
+	if x.kind == KStr {
+		return "copy it with `.dup()`".dup();
+	}
+	if (x.kind == KExtern || x.kind == KStruct) && is_gobject_item(item_of(c, x.item)) {
+		return "take a new reference with `.ref()`".dup();
+	}
+	if x.kind == KStruct || x.kind == KSum {
+		return "a `${tname(c, t)}` has no `.dup()`: move an owned one here (an `own` parameter or a local not used afterwards), or build a new one from copies of its fields".dup();
+	}
+	if x.kind == KArray || x.kind == KMap {
+		return "move an owned one here (an `own` parameter or a local not used afterwards), or build a new one from copies of its elements".dup();
+	}
+	return "move an owned one here (an `own` parameter or a local not used afterwards)".dup();
+}
+
 /* coerce for an expression that is already checked */
 fn coerce_after(c: Compiler, e: Expr, ty: i64, ownp: bool, what: str) {
-	if is_error(c, e.ty) || is_error(c, ty) {
+	if has_error(c, e.ty) || has_error(c, ty) {
 		return;
 	}
 	if c.types[e.ty].kind == KUnit && c.types[ty].kind != KUnit {
@@ -829,7 +854,7 @@ fn coerce_after(c: Compiler, e: Expr, ty: i64, ownp: bool, what: str) {
 		return;
 	}
 	if ownp && e.mode == MBorrowed {
-		c.d.error(e.loc, "E0601", "${what} needs an owned `${tname(c, ty)}` but this value is borrowed; copy it with `.dup()`");
+		c.d.error(e.loc, "E0601", "${what} needs an owned `${tname(c, ty)}` but this value is borrowed; ${own_hint(c, ty)}");
 	}
 	if ownp {
 		note_move(c, e);
@@ -3943,7 +3968,7 @@ fn check_tuple_value(c: Compiler, e: Expr, elems: [Expr], expect: i64) {
 			ety = el.ty;
 			eown = is_pointer(c, ety);
 			if eown && el.mode == MBorrowed {
-				c.d.error(el.loc, "E0601", "tuple element ${i} needs an owned `${tname(c, ety)}` but this value is borrowed; copy it with `.dup()`");
+				c.d.error(el.loc, "E0601", "tuple element ${i} needs an owned `${tname(c, ety)}` but this value is borrowed; ${own_hint(c, ety)}");
 			}
 			if eown {
 				note_move(c, el);

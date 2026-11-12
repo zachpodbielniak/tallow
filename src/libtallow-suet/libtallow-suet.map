@@ -1,0 +1,9 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* libtallow-suet exports only its public tallow_suet_* API; the VM's own
+ * generated functions (suet_*, tc_*, tlwsuet_*) stay internal. */
+{
+	global:
+		tallow_suet_*;
+	local:
+		*;
+};

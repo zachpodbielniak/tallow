@@ -21,7 +21,7 @@ Every pointer slot owns or borrows.
 
 | Situation | Result |
 |-----------|--------|
-| borrowed value into an owning slot | E0601 → `.dup()` it, or make the source own |
+| borrowed value into an owning slot | E0601 → `.dup()` a `str` (`.ref()` a GObject); structs, sums, arrays, maps have no `.dup()`: move an owned one in or rebuild from copies |
 | return a temporary / an own local from a borrow-returning fn | E0602 → declare `-> own T` |
 | a borrowing var/field given a temporary | E0603 → make the slot `own` |
 | `let x = match call()? { some v => v, .. }` (a binding of a temporary scrutinee) | E0603 → `let r = call()?;` then `match r` |
@@ -73,7 +73,8 @@ Every borrow is followed to its owner (through fields, elements, match bindings,
 | calls / takes an `unsafe fn` outside `unsafe { }` / `unsafe fn` | E0620 | wrap in `unsafe { }` |
 
 - Not a write (never ends a borrow): scalar stores (`it.count = 3`), `push` / `insert` / `sort` on arrays of pointers (`[str]`, `[Item]`) and any map insert, which do not move existing elements (iterations still conflict).
-- Elision: one borrowed Tallow-owned param whose type can hold the result's type → that one; a method (`impl` / first param `self`) → the receiver; else write `-> borrow(a, b) T` (also on `name :: A -> B -> borrow(x) R`).
+- Elision: one candidate → that one; a method (`impl` / first param `self`) → the receiver; else write `-> borrow(a, b) T` (`-> borrow(a, b) own T` for an owned result holding borrows; also on `name :: A -> B -> borrow(x) R`). Candidates: borrowed Tallow-owned params whose type can hold what the result points at (its type, or for an owned result the types of its `borrow` slots), and (0.22) `own` params holding borrows of such types — e.g. `pure fn cargs(b_in: own Bc, e: Expr) -> own Bc` with `Bc.c: borrow Compiler` elides to `b_in`.
+- (0.22) An owned argument holding borrows hands them to the call's result: after `let a = step(Acc { c = c })`, `a` still borrows `c`.
 - Calls use the callee's summary (computed from its body, to a fixpoint): what it frees under each borrowed param, where its result points (`item_of(c, id)` → `c.modules[..].items[..]`), which params must not alias. `pure` callees change nothing; `extern` / closure / interface calls may change anything under a non-`str` borrowed arg unless `pure`.
 - One writer or many readers applies to Tallow-owned values only. GObjects, GIR values, closures, `GError`, futures: shared, untracked, never need `unsafe`.
 - Closures hold no borrows (captures copy/move); `move` capture of a borrowed value is E0614.

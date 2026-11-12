@@ -984,7 +984,8 @@ fn close_angle(p: Parser) {
  * borrow_sources_ahead: after `borrow`, is `(a, b)` a list of the
  * parameters a result borrows from (tallow 0.17) rather than a
  * parenthesized or tuple type? It is when names in parentheses are
- * followed by the start of a type: `borrow(a, b) str`. Returns the number
+ * followed by the start of a type: `borrow(a, b) str`, or by `own` for an
+ * owned result holding borrows: `borrow(v, s) own View`. Returns the number
  * of tokens in the list (0 when it is not one).
  */
 pure fn borrow_sources_ahead(p: Parser) -> i64 {
@@ -1000,7 +1001,7 @@ pure fn borrow_sources_ahead(p: Parser) -> i64 {
 	}
 	let next = p.tok_at(i + 2).kind;
 	let starts_type = next == TIdent || next == LBracket || next == LParen || next == Question || next == KwFn ||
-		next == KwPure || (next == LBrace && p.tok_at(i + 3).kind == TIdent && p.tok_at(i + 4).kind == Colon);
+		next == KwPure || next == KwOwn || (next == LBrace && p.tok_at(i + 3).kind == TIdent && p.tok_at(i + 4).kind == Colon);
 	if !starts_type {
 		return 0;
 	}

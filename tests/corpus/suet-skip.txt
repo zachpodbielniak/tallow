@@ -1,0 +1,17 @@
+# suet-skip.txt - programs the differential test (tests/support/check-suet.sh)
+# does not run on suet yet, one "path: reason" per line. The test prints
+# this list and the coverage; docs/compiler/suet.org#coverage explains each
+# reason. Remove a line as soon as suet runs the program.
+tests/corpus/run/gtype_signals.tlw: @gtype classes (GObject subclasses defined in Tallow) and their signals
+tests/corpus/run/caps_sandbox_exec_net.tlw: inline c blocks (the case observes the kernel sandbox from C; suet applies the same sandbox, and caps_sandbox_io runs on both)
+tests/corpus/run/caps_sandbox_fs.tlw: inline c blocks (the case observes the kernel sandbox from C; suet applies the same sandbox, and caps_sandbox_prelude runs on both)
+tests/corpus/gir/callbacks.tlw: GIR callbacks (C calling a Tallow function value back)
+tests/corpus/gir/signals.tlw: GObject signal handlers (C calling a Tallow function value back)
+tests/corpus/gir/out_params.tlw: GIR calls with out parameters, C arrays and counted strings
+tests/corpus/gir/containers.tlw: GIR calls taking or returning GList/GHashTable containers
+examples/zoo/zoo.tlw: @gtype classes (GObject subclasses defined in Tallow)
+examples/calc/calc.tlw: inline lua and inline bash blocks
+examples/lua-host/lua-host.tlw: inline lua and inline c blocks (tallow.lua)
+examples/gst-tone/gst-tone.tlw: inline c blocks
+examples/catalog/catalog.tlw: async functions and block()
+examples/http-hello/http-hello.tlw: async functions, block() and GObject signal handlers

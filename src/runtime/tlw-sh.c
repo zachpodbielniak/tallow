@@ -28,12 +28,21 @@ struct _TlwCmd
 	gboolean    merge_err;
 };
 
+static void cmd_free(TlwCmd *cmd);
+
 struct _TlwProc
 {
 	gint64      status;
 	gchar      *out;
 	gchar      *err;
 };
+
+void
+tlw_cmd_free(
+	TlwCmd         *cmd
+){
+	cmd_free(cmd);
+}
 
 TlwCmd *
 tlw_cmd_new(

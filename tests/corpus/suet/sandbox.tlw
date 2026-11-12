@@ -1,0 +1,11 @@
+/* suet: under --sandbox only granted capabilities pass; a denied fallible
+ * call is an error the program handles, a denied plain call stops it */
+fn main() {
+	match read_file("/etc/hostname") {
+		ok _ => print("read it"),
+		err e => print("refused: ${e.message}"),
+	}
+	print("/tmp exists: ${dir_exists("/tmp")}");
+	print(getenv("HOME") ?? "no HOME");
+	print("never printed");
+}

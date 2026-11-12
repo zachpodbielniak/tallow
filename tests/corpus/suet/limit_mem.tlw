@@ -1,0 +1,9 @@
+/* suet: --max-mem stops a heap that keeps growing */
+fn main() {
+	var parts: [str] = [];
+	var s = "x".dup();
+	while true {
+		s = "${s}${s}";
+		parts.push(s.dup());
+	}
+}

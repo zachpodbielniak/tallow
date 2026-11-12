@@ -168,6 +168,18 @@ tlw_proc_stderr(
 );
 
 /**
+ * tlw_cmd_free: (skip)
+ * @cmd: (transfer full) (nullable): a command that was never run
+ *
+ * Frees a command without running it (the run functions consume theirs);
+ * suet releases a command the sandbox refused to run with it.
+ */
+void
+tlw_cmd_free(
+	TlwCmd         *cmd
+);
+
+/**
  * tlw_proc_free: (skip)
  * @proc: (transfer full) (nullable): an outcome
  */

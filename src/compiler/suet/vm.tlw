@@ -1,0 +1,1537 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * suet.vm - the interpreter, a functional core.
+ *
+ * TALLOW: Tallow Ain't Like Lame Obsolete Wrappers.
+ *
+ * `step` is `pure fn step(vm: own Vm) -> own Vm`: it runs one instruction
+ * and returns the next state. It cannot do anything else: an instruction
+ * that needs the world (a C or GIR call, I/O, exit) leaves a request in
+ * `vm.eff` (an `Effect` sum) and the impure driver (suet.driver) performs
+ * it and hands the answer back through the `reply_*` functions, which are
+ * pure too. The caller moved the machine in, so `step` changes it in place
+ * without a copy (docs/decisions.org#pure-reach).
+ *
+ * The heap is an array of `Obj` (strings, arrays, records, maps) with a
+ * mark-and-sweep collector that runs between instructions, when every
+ * live value is on the stack. Limits on steps, memory and call depth are
+ * set by the driver and enforced here, at the one place each is spent.
+ */
+module suet.vm prefix "suet_vm";
+
+import suet.bc;
+
+/* function values are gen * FN_GEN + function index */
+let FN_GEN = 4294967296;
+
+/* one heap object */
+type Obj =
+	| OFree
+	| OStr { s: own str }
+	| OArr { t: own [i64], v: own [i64] }
+	| ORec { kind: i64, variant: i64, t: own [i64], v: own [i64] }
+	| OMapS { t: own {str: i64}, v: own {str: i64} }
+	| OMapI { t: own {i64: i64}, v: own {i64: i64} };
+
+/*
+ * what the machine wants next: `Running` keeps stepping; `Extern` asks
+ * the driver to call external function `ext` with the top `nargs` stack
+ * values; the rest end the run (or, `Kept`, a REPL input)
+ */
+type Effect =
+	| Running
+	| Extern { ext: i64, nargs: i64 }
+	| Halt
+	| Exit { code: i64 }
+	| Panic { msg: own str }
+	| Limit { what: own str }
+	| Kept;
+
+struct Vm {
+	code: own [i64],
+	fn_entry: own [i64],
+	fn_nparams: own [i64],
+	fn_nlocals: own [i64],
+	/* GIR enum member values (looked up by the driver) */
+	enum_vals: own [i64],
+	/* the heap objects of the program's constant strings */
+	consts: own [i64],
+	/* the program generation (each vm_load starts one): function values
+	 * hold it, so one from an earlier REPL program is refused, not misread */
+	gen: i64,
+	/* registers: program counter, frame base, closure environment, function */
+	pc: i64,
+	bp: i64,
+	env: i64,
+	fnx: i64,
+	/* the value stack: locals of every frame, then operands */
+	tg: own [i64],
+	st: own [i64],
+	/* saved frames */
+	f_fn: own [i64],
+	f_pc: own [i64],
+	f_bp: own [i64],
+	f_env: own [i64],
+	heap: own [Obj],
+	free: own [i64],
+	/* memory accounting (bytes, estimated) and the collector's trigger */
+	mem: i64,
+	allocs: i64,
+	gc_at: i64,
+	gc_due: bool,
+	gcs: i64,
+	/* limits the driver sets (0: none) */
+	max_mem: i64,
+	max_depth: i64,
+	max_steps: i64,
+	steps: i64,
+	/* handles: how many the driver has made, and (after a collection) the
+	 * ones still referred to and how many existed then */
+	h_count: i64,
+	live_h: own [i64],
+	h_seen: i64,
+	eff: own Effect,
+	/* a result handed back by a helper (a heap index) */
+	r: i64,
+}
+
+/* ---- construction ---- */
+
+/* an empty machine: no program, an empty heap */
+pure fn vm_empty() -> own Vm {
+	return Vm { code = [], fn_entry = [], fn_nparams = [], fn_nlocals = [], enum_vals = [], consts = [], gen = 0,
+		pc = 0, bp = 0, env = -1, fnx = -1, tg = [], st = [], f_fn = [], f_pc = [], f_bp = [], f_env = [], heap = [],
+		free = [], mem = 0, allocs = 0, gc_at = 4096, gc_due = false, gcs = 0, max_mem = 0, max_depth = 100000,
+		max_steps = 0, steps = 0, h_count = 0, live_h = [], h_seen = 0, eff = Running, r = 0 };
+}
+
+/*
+ * load a program into a machine, keeping its heap (the REPL loads each
+ * input's program into the machine that holds the earlier values): the
+ * code and function tables are replaced, the constant strings allocated,
+ * the stack and frames emptied
+ */
+pure fn vm_load(vm_in: own Vm, p: Program) -> own Vm {
+	var vm = vm_in;
+	var code: [i64] = [];
+	for w in p.code {
+		code.push(w);
+	}
+	vm.code = code;
+	var entry: [i64] = [];
+	var np: [i64] = [];
+	var nl: [i64] = [];
+	for f in p.fns {
+		entry.push(f.entry);
+		np.push(f.nparams);
+		nl.push(f.nlocals);
+	}
+	vm.fn_entry = entry;
+	vm.fn_nparams = np;
+	vm.fn_nlocals = nl;
+	vm.tg.clear();
+	vm.st.clear();
+	vm.f_fn.clear();
+	vm.f_pc.clear();
+	vm.f_bp.clear();
+	vm.f_env.clear();
+	vm.pc = 0;
+	vm.bp = 0;
+	vm.env = -1;
+	vm.fnx = -1;
+	var consts: [i64] = [];
+	for s in p.strs {
+		vm = new_str(vm, s.dup());
+		consts.push(vm.r);
+	}
+	vm.consts = consts;
+	vm.gen += 1;
+	vm.eff = Running;
+	return vm;
+}
+
+/* a machine loaded with a program, before `start` */
+pure fn vm_new(p: Program) -> own Vm {
+	return vm_load(vm_empty(), p);
+}
+
+/* enter function `f` with the top `nargs` stack values as its arguments */
+pure fn enter(vm_in: own Vm, f: i64, nargs: i64, env: i64) -> own Vm {
+	var vm = vm_in;
+	if vm.max_depth > 0 && vm.f_fn.len() >= vm.max_depth {
+		let h1 = "call depth (${vm.max_depth} frames)";
+		return limit(vm, h1);
+	}
+	if vm.fnx >= 0 {
+		vm.f_fn.push(vm.fnx);
+		vm.f_pc.push(vm.pc);
+		vm.f_bp.push(vm.bp);
+		vm.f_env.push(vm.env);
+	}
+	vm.fnx = f;
+	vm.env = env;
+	vm.bp = vm.st.len() - nargs;
+	var k = nargs;
+	let nl = vm.fn_nlocals[f];
+	while k < nl {
+		vm.tg.push(T_UNIT);
+		vm.st.push(0);
+		k += 1;
+	}
+	vm.pc = vm.fn_entry[f];
+	return vm;
+}
+
+/* start `main`, with `args` when it takes them */
+pure fn vm_start(vm_in: own Vm, main_fn: i64, takes_args: bool, args: [str]) -> own Vm {
+	var vm = vm_in;
+	var n = 0;
+	if takes_args {
+		var t: [i64] = [];
+		var v: [i64] = [];
+		for a in args {
+			vm = alloc(vm, OStr { s = a.dup() }, 32 + a.len());
+			t.push(T_REF);
+			v.push(vm.r);
+		}
+		vm = alloc(vm, OArr { t = t, v = v }, 48 + 16 * args.len());
+		let h2 = vm.r;
+		vm = push(vm, T_REF, h2);
+		n = 1;
+	}
+	vm.eff = Running;
+	return enter(vm, main_fn, n, -1);
+}
+
+/*
+ * start `main` at `pc` with some of its slots preloaded (the REPL: the
+ * earlier inputs' bindings, then only the new statements run)
+ */
+pure fn vm_start_at(vm_in: own Vm, main_fn: i64, pc: i64, slots: [i64], tags: [i64], vals: [i64]) -> own Vm {
+	var vm = vm_in;
+	vm.eff = Running;
+	vm = enter(vm, main_fn, 0, -1);
+	for i, s in slots {
+		if vm.bp + s < vm.st.len() {
+			vm.tg[vm.bp + s] = tags[i];
+			vm.st[vm.bp + s] = vals[i];
+		}
+	}
+	vm.pc = pc;
+	return vm;
+}
+
+/* ---- the stack ---- */
+
+pure fn push(vm_in: own Vm, t: i64, v: i64) -> own Vm {
+	var vm = vm_in;
+	vm.tg.push(t);
+	vm.st.push(v);
+	return vm;
+}
+
+pure fn top_t(vm: Vm) -> i64 {
+	return vm.tg[vm.tg.len() - 1];
+}
+
+pure fn top_v(vm: Vm) -> i64 {
+	return vm.st[vm.st.len() - 1];
+}
+
+/* the value `k` places below the top (0 is the top) */
+pure fn arg_t(vm: Vm, k: i64) -> i64 {
+	return vm.tg[vm.tg.len() - 1 - k];
+}
+
+pure fn arg_v(vm: Vm, k: i64) -> i64 {
+	return vm.st[vm.st.len() - 1 - k];
+}
+
+pure fn drop_n(vm_in: own Vm, n: i64) -> own Vm {
+	var vm = vm_in;
+	var k = 0;
+	while k < n {
+		vm.tg.pop();
+		vm.st.pop();
+		k += 1;
+	}
+	return vm;
+}
+
+pure fn b2i(b: bool) -> i64 {
+	if b {
+		return 1;
+	}
+	return 0;
+}
+
+/* ---- effects ---- */
+
+pure fn panic_(vm_in: own Vm, msg: str) -> own Vm {
+	var vm = vm_in;
+	vm.eff = Panic { msg = msg.dup() };
+	return vm;
+}
+
+pure fn limit(vm_in: own Vm, what: str) -> own Vm {
+	var vm = vm_in;
+	vm.eff = Limit { what = what.dup() };
+	return vm;
+}
+
+pure fn index_panic(vm_in: own Vm, i: i64, len: i64) -> own Vm {
+	var vm = vm_in;
+	return panic_(vm, "index ${i} out of range (length ${len})");
+}
+
+/* ---- the heap ---- */
+
+/* a new heap object of about `size` bytes: r is its index */
+pure fn alloc(vm_in: own Vm, o: own Obj, size: i64) -> own Vm {
+	var vm = vm_in;
+	vm.mem += size;
+	vm.allocs += 1;
+	if vm.allocs >= vm.gc_at || (vm.max_mem > 0 && vm.mem > vm.max_mem) {
+		vm.gc_due = true;
+	}
+	if vm.free.len() > 0 {
+		let i = vm.free.pop();
+		vm.heap[i] = o;
+		vm.r = i;
+		return vm;
+	}
+	vm.heap.push(o);
+	vm.r = vm.heap.len() - 1;
+	return vm;
+}
+
+/* an object grew by about `size` bytes */
+pure fn grow(vm_in: own Vm, size: i64) -> own Vm {
+	var vm = vm_in;
+	vm.mem += size;
+	if vm.max_mem > 0 && vm.mem > vm.max_mem {
+		vm.gc_due = true;
+	}
+	return vm;
+}
+
+pure fn new_str(vm_in: own Vm, s: own str) -> own Vm {
+	var vm = vm_in;
+	let n = s.len();
+	return alloc(vm, OStr { s = s }, 32 + n);
+}
+
+/* the string a reference holds ("" for anything else) */
+pure fn hs(vm: Vm, r: i64) -> str {
+	if r < 0 || r >= vm.heap.len() {
+		return "";
+	}
+	match vm.heap[r] {
+		OStr { s } => return s,
+		_ => return "",
+	}
+}
+
+pure fn obj_size(o: Obj) -> i64 {
+	return match o {
+		OFree => 0,
+		OStr { s } => 32 + s.len(),
+		OArr { t, .. } => 48 + 16 * t.len(),
+		ORec { t, .. } => 64 + 16 * t.len(),
+		OMapS { t, .. } => 64 + 48 * t.len(),
+		OMapI { t, .. } => 64 + 40 * t.len(),
+	};
+}
+
+pure fn is_ref(t: i64) -> bool {
+	return t == T_REF || t == T_ERR;
+}
+
+/*
+ * gc: mark from the stack and the saved closure environments, sweep the
+ * rest onto the free list, recount memory, and set the next trigger
+ */
+pure fn gc(vm_in: own Vm) -> own Vm {
+	var vm = vm_in;
+	let n = vm.heap.len();
+	var marked: [bool] = [];
+	for i in 0..n {
+		marked.push(false);
+	}
+	var work: [i64] = [];
+	for k in vm.consts {
+		work.push(k);
+	}
+	var live_h: [i64] = [];
+	for i, t in vm.tg {
+		if is_ref(t) {
+			work.push(vm.st[i]);
+		} else if t == T_HANDLE {
+			live_h.push(vm.st[i]);
+		}
+	}
+	if vm.env >= 0 {
+		work.push(vm.env);
+	}
+	for e in vm.f_env {
+		if e >= 0 {
+			work.push(e);
+		}
+	}
+	while work.len() > 0 {
+		let i = work.pop();
+		if i < 0 || i >= n || marked[i] {
+			continue;
+		}
+		marked[i] = true;
+		match vm.heap[i] {
+			OArr { t, v } => {
+				for k, tt in t {
+					if is_ref(tt) {
+						work.push(v[k]);
+					} else if tt == T_HANDLE {
+						live_h.push(v[k]);
+					}
+				}
+			}
+			ORec { t, v, .. } => {
+				for k, tt in t {
+					if is_ref(tt) {
+						work.push(v[k]);
+					} else if tt == T_HANDLE {
+						live_h.push(v[k]);
+					}
+				}
+			}
+			OMapS { t, v } => {
+				for k, tt in t {
+					if is_ref(tt) {
+						work.push(v[k] ?? -1);
+					} else if tt == T_HANDLE {
+						live_h.push(v[k] ?? -1);
+					}
+				}
+			}
+			OMapI { t, v } => {
+				for k, tt in t {
+					if is_ref(tt) {
+						work.push(v[k] ?? -1);
+					} else if tt == T_HANDLE {
+						live_h.push(v[k] ?? -1);
+					}
+				}
+			}
+			_ => {}
+		}
+	}
+	var mem = 0;
+	for i in 0..n {
+		if marked[i] {
+			mem += obj_size(vm.heap[i]);
+		} else if !(vm.heap[i] is OFree) {
+			vm.heap[i] = OFree;
+			vm.free.push(i);
+		}
+	}
+	vm.mem = mem;
+	vm.live_h = live_h;
+	vm.h_seen = vm.h_count;
+	vm.allocs = 0;
+	var live = n - vm.free.len();
+	if live < 4096 {
+		live = 4096;
+	}
+	vm.gc_at = live;
+	vm.gc_due = false;
+	vm.gcs += 1;
+	return vm;
+}
+
+/* ---- strings ---- */
+
+pure fn scmp(a: str, b: str, op: i64) -> bool {
+	if op == 0 {
+		return a == b;
+	}
+	if op == 1 {
+		return a != b;
+	}
+	let c = str_cmp(a, b);
+	if op == 2 {
+		return c < 0;
+	}
+	if op == 3 {
+		return c <= 0;
+	}
+	if op == 4 {
+		return c > 0;
+	}
+	return c >= 0;
+}
+
+/* `${v:spec}`: kind 0 str, 1 bool, 2 float, 3 i64, 4 u64, 5 narrow signed, 6 narrow unsigned */
+pure fn format(vm: Vm, t: i64, v: i64, k: i64, spec: str) -> own str {
+	if k == 0 {
+		return suet_fmt_str(hs(vm, v), spec);
+	}
+	if k == 1 {
+		if v != 0 {
+			return "true".dup();
+		}
+		return "false".dup();
+	}
+	if k == 2 {
+		return suet_fmt_f64(suet_bits_f64(v), spec);
+	}
+	return suet_fmt_int(v, k, spec);
+}
+
+/* ---- records ---- */
+
+pure fn rec_get(vm_in: own Vm, r: i64, i: i64) -> own Vm {
+	var vm = vm_in;
+	var t = T_UNIT;
+	var v = 0;
+	var ok = false;
+	match vm.heap[r] {
+		ORec { t = ts, v = vs, .. } => {
+			if i < ts.len() {
+				t = ts[i];
+				v = vs[i];
+				ok = true;
+			}
+		}
+		_ => {}
+	}
+	if !ok {
+		return panic_(vm, "suet: bad field access");
+	}
+	return push(vm, t, v);
+}
+
+/* ---- the step ---- */
+
+/*
+ * step: one instruction. Ops are grouped by number so the dispatch is a
+ * dense chain gcc turns into a jump table.
+ */
+pure fn step(vm_in: own Vm) -> own Vm {
+	var vm = vm_in;
+	if vm.gc_due {
+		vm = gc(vm);
+		if vm.max_mem > 0 && vm.mem > vm.max_mem {
+			let h3 = "memory (${vm.max_mem} bytes)";
+			return limit(vm, h3);
+		}
+	}
+	vm.steps += 1;
+	if vm.max_steps > 0 && vm.steps > vm.max_steps {
+		let h4 = "instructions (${vm.max_steps} steps)";
+		return limit(vm, h4);
+	}
+	let op = vm.code[vm.pc];
+	if op < OP_JMP {
+		return step_a(vm, op);
+	}
+	if op < OP_NEW_ARR {
+		return step_b(vm, op);
+	}
+	return step_c(vm, op);
+}
+
+/* constants, locals, arithmetic, comparisons */
+pure fn step_a(vm_in: own Vm, op: i64) -> own Vm {
+	var vm = vm_in;
+	let pc = vm.pc;
+	if op == OP_PUSH_INT {
+		vm.pc = pc + 2;
+		let h5 = vm.code[pc + 1];
+		return push(vm, T_INT, h5);
+	}
+	if op == OP_LOAD {
+		vm.pc = pc + 2;
+		let i = vm.bp + vm.code[pc + 1];
+		let h6 = vm.tg[i];
+		let h7 = vm.st[i];
+		return push(vm, h6, h7);
+	}
+	if op == OP_STORE {
+		vm.pc = pc + 2;
+		let i = vm.bp + vm.code[pc + 1];
+		vm.tg[i] = vm.tg.pop();
+		vm.st[i] = vm.st.pop();
+		return vm;
+	}
+	if op >= OP_ADD && op <= OP_SHRU && op != OP_NEG && op != OP_FNEG && op != OP_NOT && op != OP_BNOT {
+		vm.pc = pc + 1;
+		vm.tg.pop();
+		let b = vm.st.pop();
+		let a = vm.st.pop();
+		let at = vm.tg.pop();
+		if op >= OP_FADD && op <= OP_FDIV || op == OP_POWF {
+			let x = suet_bits_f64(a);
+			let y = suet_bits_f64(b);
+			var z = 0.0;
+			if op == OP_FADD {
+				z = x + y;
+			} else if op == OP_FSUB {
+				z = x - y;
+			} else if op == OP_FMUL {
+				z = x * y;
+			} else if op == OP_FDIV {
+				z = x / y;
+			} else {
+				z = x ** y;
+			}
+			return push(vm, T_FLOAT, suet_f64_bits(z));
+		}
+		if (op == OP_DIV || op == OP_MOD || op == OP_DIVU || op == OP_MODU) && b == 0 {
+			return panic_(vm, "division by zero");
+		}
+		if (op == OP_POWI) && b < 0 {
+			return panic_(vm, "negative exponent in an integer `**`");
+		}
+		return push(vm, at, suet_arith(op, a, b));
+	}
+	if op == OP_PUSH_STR {
+		vm.pc = pc + 2;
+		let h8 = vm.consts[vm.code[pc + 1]];
+		return push(vm, T_REF, h8);
+	}
+	if op == OP_PUSH_BOOL {
+		vm.pc = pc + 2;
+		let h9 = vm.code[pc + 1];
+		return push(vm, T_BOOL, h9);
+	}
+	if op == OP_PUSH_FLOAT {
+		vm.pc = pc + 2;
+		let h10 = vm.code[pc + 1];
+		return push(vm, T_FLOAT, h10);
+	}
+	if op == OP_PUSH_UNIT {
+		vm.pc = pc + 1;
+		return push(vm, T_UNIT, 0);
+	}
+	if op == OP_PUSH_NONE {
+		vm.pc = pc + 1;
+		return push(vm, T_NONE, 0);
+	}
+	if op == OP_PUSH_FN {
+		vm.pc = pc + 2;
+		let fg = vm.gen * FN_GEN + vm.code[pc + 1];
+		return push(vm, T_FN, fg);
+	}
+	if op == OP_LOAD_CAP || op == OP_STORE_CAP {
+		vm.pc = pc + 2;
+		let i = vm.code[pc + 1];
+		if op == OP_LOAD_CAP {
+			let h12 = vm.env;
+			return rec_get(vm, h12, i);
+		}
+		let t = vm.tg.pop();
+		let v = vm.st.pop();
+		match vm.heap[vm.env] {
+			ORec { t = ts, v = vs, .. } => {
+				ts[i] = t;
+				vs[i] = v;
+			}
+			_ => {}
+		}
+		return vm;
+	}
+	if op == OP_POP {
+		vm.pc = pc + 1;
+		vm.tg.pop();
+		vm.st.pop();
+		return vm;
+	}
+	if op == OP_DUP {
+		vm.pc = pc + 1;
+		let h13 = top_t(vm);
+		let h14 = top_v(vm);
+		return push(vm, h13, h14);
+	}
+	if op == OP_NEG || op == OP_FNEG || op == OP_NOT || op == OP_BNOT {
+		vm.pc = pc + 1;
+		let t = vm.tg.pop();
+		let a = vm.st.pop();
+		if op == OP_FNEG {
+			return push(vm, T_FLOAT, suet_f64_bits(0.0 - suet_bits_f64(a)));
+		}
+		if op == OP_NOT {
+			return push(vm, T_BOOL, b2i(a == 0));
+		}
+		if op == OP_NEG {
+			return push(vm, t, suet_arith(OP_SUB, 0, a));
+		}
+		return push(vm, t, suet_arith(OP_BXOR, a, -1));
+	}
+	if op == OP_TRUNC {
+		vm.pc = pc + 3;
+		let v = vm.st.pop();
+		vm.st.push(suet_trunc(v, vm.code[pc + 1], vm.code[pc + 2]));
+		return vm;
+	}
+	if op >= OP_EQ && op <= OP_FGE {
+		vm.pc = pc + 1;
+		vm.tg.pop();
+		vm.tg.pop();
+		let b = vm.st.pop();
+		let a = vm.st.pop();
+		var r = false;
+		if op == OP_EQ {
+			r = a == b;
+		} else if op == OP_NE {
+			r = a != b;
+		} else if op == OP_LT {
+			r = a < b;
+		} else if op == OP_LE {
+			r = a <= b;
+		} else if op == OP_GT {
+			r = a > b;
+		} else if op == OP_GE {
+			r = a >= b;
+		} else if op <= OP_GEU {
+			r = suet_cmpu(op - OP_LTU, a, b);
+		} else {
+			let x = suet_bits_f64(a);
+			let y = suet_bits_f64(b);
+			if op == OP_FEQ {
+				r = x == y;
+			} else if op == OP_FNE {
+				r = x != y;
+			} else if op == OP_FLT {
+				r = x < y;
+			} else if op == OP_FLE {
+				r = x <= y;
+			} else if op == OP_FGT {
+				r = x > y;
+			} else {
+				r = x >= y;
+			}
+		}
+		return push(vm, T_BOOL, b2i(r));
+	}
+	if op == OP_SCMP {
+		vm.pc = pc + 2;
+		vm.tg.pop();
+		vm.tg.pop();
+		let b = vm.st.pop();
+		let a = vm.st.pop();
+		let r = scmp(hs(vm, a), hs(vm, b), vm.code[pc + 1]);
+		return push(vm, T_BOOL, b2i(r));
+	}
+	if op >= OP_I2F && op <= OP_F2U {
+		vm.pc = pc + 1;
+		vm.tg.pop();
+		let a = vm.st.pop();
+		if op == OP_I2F {
+			return push(vm, T_FLOAT, suet_f64_bits(a as f64));
+		}
+		if op == OP_U2F {
+			return push(vm, T_FLOAT, suet_f64_bits(suet_u2f(a)));
+		}
+		return push(vm, T_INT, suet_f2i(suet_bits_f64(a), op == OP_F2U));
+	}
+	if op == OP_SWAP {
+		vm.pc = pc + 1;
+		let t = vm.tg.pop();
+		let v = vm.st.pop();
+		let t2 = vm.tg.pop();
+		let v2 = vm.st.pop();
+		vm = push(vm, t, v);
+		return push(vm, t2, v2);
+	}
+	if op == OP_NOP {
+		vm.pc = pc + 1;
+		return vm;
+	}
+	return panic_(vm, "suet: bad opcode ${op} at ${pc}");
+}
+
+/* control flow, calls, optionals, strings */
+pure fn step_b(vm_in: own Vm, op: i64) -> own Vm {
+	var vm = vm_in;
+	let pc = vm.pc;
+	if op == OP_JMP {
+		vm.pc = vm.code[pc + 1];
+		return vm;
+	}
+	if op == OP_JF || op == OP_JT {
+		vm.tg.pop();
+		let c = vm.st.pop() != 0;
+		if c == (op == OP_JT) {
+			vm.pc = vm.code[pc + 1];
+		} else {
+			vm.pc = pc + 2;
+		}
+		return vm;
+	}
+	if op == OP_CALL {
+		vm.pc = pc + 3;
+		let h15 = vm.code[pc + 1];
+		let h16 = vm.code[pc + 2];
+		return enter(vm, h15, h16, -1);
+	}
+	if op == OP_RET {
+		return ret(vm);
+	}
+	if op == OP_TAIL {
+		let n = vm.code[pc + 2];
+		let base = vm.st.len() - n;
+		for k in 0..n {
+			vm.tg[vm.bp + k] = vm.tg[base + k];
+			vm.st[vm.bp + k] = vm.st[base + k];
+		}
+		let h17 = vm.st.len() - vm.bp - n;
+		vm = drop_n(vm, h17);
+		var k = n;
+		let nl = vm.fn_nlocals[vm.fnx];
+		while k < nl {
+			vm.tg.push(T_UNIT);
+			vm.st.push(0);
+			k += 1;
+		}
+		vm.pc = vm.fn_entry[vm.fnx];
+		return vm;
+	}
+	if op == OP_CALLV {
+		vm.pc = pc + 2;
+		let ct = vm.tg.pop();
+		let cv = vm.st.pop();
+		let n = vm.code[pc + 1];
+		/* a function value carries the program generation it belongs to */
+		var fv = -1;
+		var env = -1;
+		if ct == T_FN {
+			fv = cv;
+		} else if ct == T_REF && cv >= 0 && cv < vm.heap.len() {
+			match vm.heap[cv] {
+				ORec { kind, variant, .. } => {
+					if kind == K_CLOSURE {
+						fv = variant;
+						env = cv;
+					}
+				}
+				_ => {}
+			}
+		}
+		if fv < 0 {
+			return panic_(vm, "suet: calling a value that is not a function");
+		}
+		if fv / FN_GEN != vm.gen {
+			return panic_(vm, "suet: a function value from an earlier REPL input cannot be called");
+		}
+		return enter(vm, fv % FN_GEN, n, env);
+	}
+	if op == OP_CALLX {
+		vm.pc = pc + 3;
+		vm.eff = Extern { ext = vm.code[pc + 1], nargs = vm.code[pc + 2] };
+		return vm;
+	}
+	if op == OP_IS_NONE {
+		vm.pc = pc + 1;
+		let t = vm.tg.pop();
+		vm.st.pop();
+		return push(vm, T_BOOL, b2i(t == T_NONE));
+	}
+	if op == OP_UNWRAP {
+		vm.pc = pc + 1;
+		if top_t(vm) == T_NONE {
+			return panic_(vm, "unwrap of none");
+		}
+		return vm;
+	}
+	if op == OP_CAT {
+		vm.pc = pc + 2;
+		let n = vm.code[pc + 1];
+		var parts: [str] = [];
+		for k in 0..n {
+			parts.push(hs(vm, arg_v(vm, n - 1 - k)).dup());
+		}
+		vm = drop_n(vm, n);
+		vm = new_str(vm, parts.join(""));
+		let h18 = vm.r;
+		return push(vm, T_REF, h18);
+	}
+	if op == OP_FMT {
+		vm.pc = pc + 3;
+		let t = vm.tg.pop();
+		let v = vm.st.pop();
+		let sk = vm.code[pc + 2];
+		var spec = "";
+		if sk >= 0 {
+			spec = hs(vm, vm.consts[sk]);
+		}
+		let s = format(vm, t, v, vm.code[pc + 1], spec);
+		vm = new_str(vm, s);
+		let h19 = vm.r;
+		return push(vm, T_REF, h19);
+	}
+	if op == OP_STR_AT {
+		vm.pc = pc + 1;
+		vm.tg.pop();
+		let i = vm.st.pop();
+		vm.tg.pop();
+		let r = vm.st.pop();
+		let s = hs(vm, r);
+		let n = s.len();
+		if i < 0 || i >= n {
+			/* the length is taken before vm moves into index_panic */
+			return index_panic(vm, i, n);
+		}
+		let byte = s[i] as i64;
+		return push(vm, T_INT, byte);
+	}
+	if op == OP_STR_SLICE {
+		vm.pc = pc + 2;
+		var hi = -1;
+		let has_hi = vm.code[pc + 1] != 0;
+		if has_hi {
+			vm.tg.pop();
+			hi = vm.st.pop();
+		}
+		vm.tg.pop();
+		let lo = vm.st.pop();
+		vm.tg.pop();
+		let r = vm.st.pop();
+		var out = "".dup();
+		if has_hi {
+			out = hs(vm, r)[lo..hi];
+		} else {
+			out = hs(vm, r)[lo..];
+		}
+		vm = new_str(vm, out);
+		let h20 = vm.r;
+		return push(vm, T_REF, h20);
+	}
+	if op == OP_STR_LEN {
+		vm.pc = pc + 1;
+		vm.tg.pop();
+		let r = vm.st.pop();
+		let n = hs(vm, r).len();
+		return push(vm, T_INT, n);
+	}
+	return panic_(vm, "suet: bad opcode ${op} at ${pc}");
+}
+
+/* return the value on top of the stack to the caller */
+pure fn ret(vm_in: own Vm) -> own Vm {
+	var vm = vm_in;
+	let t = vm.tg.pop();
+	let v = vm.st.pop();
+	let h21 = vm.st.len() - vm.bp;
+	vm = drop_n(vm, h21);
+	vm = push(vm, t, v);
+	if vm.f_fn.len() == 0 {
+		vm.eff = Halt;
+		return vm;
+	}
+	vm.fnx = vm.f_fn.pop();
+	vm.pc = vm.f_pc.pop();
+	vm.bp = vm.f_bp.pop();
+	vm.env = vm.f_env.pop();
+	return vm;
+}
+
+/* collections, records, errors, closures, exits */
+pure fn step_c(vm_in: own Vm, op: i64) -> own Vm {
+	var vm = vm_in;
+	let pc = vm.pc;
+	if op >= OP_NEW_ARR && op <= OP_AJOIN {
+		return step_arr(vm, op);
+	}
+	if op >= OP_NEW_MAP && op <= OP_MKEYS || op == OP_MVALS {
+		return step_map(vm, op);
+	}
+	if op == OP_NEW_REC || op == OP_MK_CLOSURE {
+		var kind = K_CLOSURE;
+		var variant = vm.gen * FN_GEN + vm.code[pc + 1];
+		var n = vm.code[pc + 2];
+		if op == OP_NEW_REC {
+			kind = vm.code[pc + 1];
+			variant = vm.code[pc + 2];
+			n = vm.code[pc + 3];
+			vm.pc = pc + 4;
+		} else {
+			vm.pc = pc + 3;
+		}
+		var t: [i64] = [];
+		var v: [i64] = [];
+		for k in 0..n {
+			t.push(arg_t(vm, n - 1 - k));
+			v.push(arg_v(vm, n - 1 - k));
+		}
+		vm = drop_n(vm, n);
+		vm = alloc(vm, ORec { kind = kind, variant = variant, t = t, v = v }, 64 + 16 * n);
+		let h22 = vm.r;
+		return push(vm, T_REF, h22);
+	}
+	if op == OP_GETF {
+		vm.pc = pc + 2;
+		vm.tg.pop();
+		let r = vm.st.pop();
+		let h23 = vm.code[pc + 1];
+		return rec_get(vm, r, h23);
+	}
+	if op == OP_SETF {
+		vm.pc = pc + 2;
+		let t = vm.tg.pop();
+		let v = vm.st.pop();
+		vm.tg.pop();
+		let r = vm.st.pop();
+		let i = vm.code[pc + 1];
+		match vm.heap[r] {
+			ORec { t = ts, v = vs, .. } => {
+				if i < ts.len() {
+					ts[i] = t;
+					vs[i] = v;
+				}
+			}
+			_ => {}
+		}
+		return vm;
+	}
+	if op == OP_VTAG {
+		vm.pc = pc + 1;
+		let t = vm.tg.pop();
+		let r = vm.st.pop();
+		if t != T_REF {
+			return push(vm, T_INT, r);
+		}
+		var vt = -1;
+		match vm.heap[r] {
+			ORec { variant, .. } => {
+				vt = variant;
+			}
+			_ => {}
+		}
+		return push(vm, T_INT, vt);
+	}
+	if op == OP_MK_ERR {
+		vm.pc = pc + 1;
+		vm.tg.pop();
+		let m = vm.st.pop();
+		vm = alloc(vm, ORec { kind = K_ERROR, variant = 0, t = [T_REF, T_INT, T_INT], v = [m, 0, 0] }, 112);
+		let h24 = vm.r;
+		return push(vm, T_ERR, h24);
+	}
+	if op == OP_TO_ERR || op == OP_ERR_VAL {
+		vm.pc = pc + 1;
+		vm.tg.pop();
+		if op == OP_TO_ERR {
+			vm.tg.push(T_ERR);
+		} else {
+			vm.tg.push(T_REF);
+		}
+		return vm;
+	}
+	if op == OP_IS_ERR {
+		vm.pc = pc + 1;
+		let t = vm.tg.pop();
+		vm.st.pop();
+		return push(vm, T_BOOL, b2i(t == T_ERR));
+	}
+	if op == OP_TRY {
+		vm.pc = pc + 1;
+		if top_t(vm) == T_ERR {
+			return ret(vm);
+		}
+		return vm;
+	}
+	if op == OP_PANIC {
+		vm.tg.pop();
+		let m = vm.st.pop();
+		let msg = hs(vm, m).dup();
+		return panic_(vm, msg);
+	}
+	if op == OP_EXIT {
+		vm.tg.pop();
+		let code = vm.st.pop();
+		vm.eff = Exit { code = code };
+		return vm;
+	}
+	if op == OP_KEEP {
+		vm.eff = Kept;
+		return vm;
+	}
+	if op == OP_PUSH_ENUM {
+		vm.pc = pc + 2;
+		let k = vm.code[pc + 1];
+		var v = 0;
+		if k < vm.enum_vals.len() {
+			v = vm.enum_vals[k];
+		}
+		return push(vm, T_INT, v);
+	}
+	return panic_(vm, "suet: bad opcode ${op} at ${pc}");
+}
+
+pure fn step_arr(vm_in: own Vm, op: i64) -> own Vm {
+	var vm = vm_in;
+	let pc = vm.pc;
+	if op == OP_NEW_ARR {
+		vm.pc = pc + 2;
+		let n = vm.code[pc + 1];
+		var t: [i64] = [];
+		var v: [i64] = [];
+		for k in 0..n {
+			t.push(arg_t(vm, n - 1 - k));
+			v.push(arg_v(vm, n - 1 - k));
+		}
+		vm = drop_n(vm, n);
+		vm = alloc(vm, OArr { t = t, v = v }, 48 + 16 * n);
+		let h25 = vm.r;
+		return push(vm, T_REF, h25);
+	}
+	vm.pc = pc + 1;
+	if op == OP_AGET || op == OP_AREMOVE {
+		vm.tg.pop();
+		let i = vm.st.pop();
+		vm.tg.pop();
+		let r = vm.st.pop();
+		var len = 0;
+		var t = T_UNIT;
+		var v = 0;
+		match vm.heap[r] {
+			OArr { t = ts, v = vs } => {
+				len = ts.len();
+				if i >= 0 && i < len {
+					t = ts[i];
+					v = vs[i];
+					if op == OP_AREMOVE {
+						ts.remove(i);
+						vs.remove(i);
+					}
+				}
+			}
+			_ => {}
+		}
+		if i < 0 || i >= len {
+			return index_panic(vm, i, len);
+		}
+		if op == OP_AREMOVE {
+			return push(vm, T_UNIT, 0);
+		}
+		return push(vm, t, v);
+	}
+	if op == OP_ASET || op == OP_AINSERT {
+		let t = vm.tg.pop();
+		let v = vm.st.pop();
+		vm.tg.pop();
+		let i = vm.st.pop();
+		vm.tg.pop();
+		let r = vm.st.pop();
+		var len = 0;
+		match vm.heap[r] {
+			OArr { t = ts, v = vs } => {
+				len = ts.len();
+				if op == OP_ASET && i >= 0 && i < len {
+					ts[i] = t;
+					vs[i] = v;
+				}
+				if op == OP_AINSERT && i >= 0 && i <= len {
+					ts.push(t);
+					vs.push(v);
+					var k = len;
+					while k > i {
+						ts[k] = ts[k - 1];
+						vs[k] = vs[k - 1];
+						k -= 1;
+					}
+					ts[i] = t;
+					vs[i] = v;
+				}
+			}
+			_ => {}
+		}
+		if op == OP_AINSERT {
+			if i < 0 || i > len {
+				return panic_(vm, "insert index out of range");
+			}
+			vm = grow(vm, 16);
+			return push(vm, T_UNIT, 0);
+		}
+		if i < 0 || i >= len {
+			return index_panic(vm, i, len);
+		}
+		/* an assignment statement leaves nothing */
+		return vm;
+	}
+	if op == OP_APUSH {
+		let t = vm.tg.pop();
+		let v = vm.st.pop();
+		vm.tg.pop();
+		let r = vm.st.pop();
+		match vm.heap[r] {
+			OArr { t = ts, v = vs } => {
+				ts.push(t);
+				vs.push(v);
+			}
+			_ => {}
+		}
+		vm = grow(vm, 16);
+		return push(vm, T_UNIT, 0);
+	}
+	vm.tg.pop();
+	if op == OP_AJOIN {
+		let sep = vm.st.pop();
+		vm.tg.pop();
+		let r = vm.st.pop();
+		var parts: [str] = [];
+		match vm.heap[r] {
+			OArr { v = vs, .. } => {
+				for x in vs {
+					parts.push(hs(vm, x).dup());
+				}
+			}
+			_ => {}
+		}
+		let h26 = parts.join(hs(vm, sep));
+		vm = new_str(vm, h26);
+		let h27 = vm.r;
+		return push(vm, T_REF, h27);
+	}
+	let r = vm.st.pop();
+	if op == OP_ALEN {
+		var n = 0;
+		match vm.heap[r] {
+			OArr { t = ts, .. } => {
+				n = ts.len();
+			}
+			_ => {}
+		}
+		return push(vm, T_INT, n);
+	}
+	if op == OP_APOP || op == OP_ALAST {
+		var ok = false;
+		var t = T_UNIT;
+		var v = 0;
+		match vm.heap[r] {
+			OArr { t = ts, v = vs } => {
+				if ts.len() > 0 {
+					ok = true;
+					if op == OP_APOP {
+						t = ts.pop();
+						v = vs.pop();
+					} else {
+						t = ts.last();
+						v = vs.last();
+					}
+				}
+			}
+			_ => {}
+		}
+		if !ok {
+			return panic_(vm, "pop/last on an empty array");
+		}
+		return push(vm, t, v);
+	}
+	if op == OP_ACLEAR {
+		match vm.heap[r] {
+			OArr { t = ts, v = vs } => {
+				ts.clear();
+				vs.clear();
+			}
+			_ => {}
+		}
+		return push(vm, T_UNIT, 0);
+	}
+	if op == OP_ASORT {
+		var parts: [str] = [];
+		match vm.heap[r] {
+			OArr { v = vs, .. } => {
+				for x in vs {
+					parts.push(hs(vm, x).dup());
+				}
+			}
+			_ => {}
+		}
+		parts.sort();
+		var refs: [i64] = [];
+		for p in parts {
+			vm = new_str(vm, p.dup());
+			refs.push(vm.r);
+		}
+		match vm.heap[r] {
+			OArr { v = vs, .. } => {
+				for i, x in refs {
+					vs[i] = x;
+				}
+			}
+			_ => {}
+		}
+		return push(vm, T_UNIT, 0);
+	}
+	return panic_(vm, "suet: bad opcode ${op} at ${pc}");
+}
+
+pure fn step_map(vm_in: own Vm, op: i64) -> own Vm {
+	var vm = vm_in;
+	let pc = vm.pc;
+	if op == OP_NEW_MAP {
+		vm.pc = pc + 3;
+		let kstr = vm.code[pc + 1] != 0;
+		let n = vm.code[pc + 2];
+		if kstr {
+			var t: {str: i64} = {};
+			var v: {str: i64} = {};
+			for k in 0..n {
+				let key = hs(vm, arg_v(vm, 2 * (n - 1 - k) + 1));
+				t[key] = arg_t(vm, 2 * (n - 1 - k));
+				v[key] = arg_v(vm, 2 * (n - 1 - k));
+			}
+			vm = drop_n(vm, 2 * n);
+			vm = alloc(vm, OMapS { t = t, v = v }, 64 + 48 * n);
+		} else {
+			var t: {i64: i64} = {};
+			var v: {i64: i64} = {};
+			for k in 0..n {
+				let key = arg_v(vm, 2 * (n - 1 - k) + 1);
+				t[key] = arg_t(vm, 2 * (n - 1 - k));
+				v[key] = arg_v(vm, 2 * (n - 1 - k));
+			}
+			vm = drop_n(vm, 2 * n);
+			vm = alloc(vm, OMapI { t = t, v = v }, 64 + 40 * n);
+		}
+		let h28 = vm.r;
+		return push(vm, T_REF, h28);
+	}
+	vm.pc = pc + 1;
+	if op == OP_MSET {
+		let t = vm.tg.pop();
+		let v = vm.st.pop();
+		vm.tg.pop();
+		let key = vm.st.pop();
+		vm.tg.pop();
+		let r = vm.st.pop();
+		let ks = hs(vm, key).dup();
+		match vm.heap[r] {
+			OMapS { t = ts, v = vs } => {
+				ts[ks] = t;
+				vs[ks] = v;
+			}
+			OMapI { t = ts, v = vs } => {
+				ts[key] = t;
+				vs[key] = v;
+			}
+			_ => {}
+		}
+		vm = grow(vm, 48);
+		return vm;
+	}
+	if op == OP_MGET || op == OP_MHAS || op == OP_MREMOVE {
+		vm.tg.pop();
+		let key = vm.st.pop();
+		vm.tg.pop();
+		let r = vm.st.pop();
+		var t = T_NONE;
+		var v = 0;
+		match vm.heap[r] {
+			OMapS { t = ts, v = vs } => {
+				let ks = hs(vm, key);
+				t = ts[ks] ?? T_NONE;
+				v = vs[ks] ?? 0;
+				if op == OP_MREMOVE {
+					ts.remove(ks);
+					vs.remove(ks);
+				}
+			}
+			OMapI { t = ts, v = vs } => {
+				t = ts[key] ?? T_NONE;
+				v = vs[key] ?? 0;
+				if op == OP_MREMOVE {
+					ts.remove(key);
+					vs.remove(key);
+				}
+			}
+			_ => {}
+		}
+		if op == OP_MHAS {
+			return push(vm, T_BOOL, b2i(t != T_NONE));
+		}
+		if op == OP_MREMOVE {
+			return push(vm, T_UNIT, 0);
+		}
+		return push(vm, t, v);
+	}
+	vm.tg.pop();
+	let r = vm.st.pop();
+	if op == OP_MLEN {
+		var n = 0;
+		match vm.heap[r] {
+			OMapS { t = ts, .. } => {
+				n = ts.len();
+			}
+			OMapI { t = ts, .. } => {
+				n = ts.len();
+			}
+			_ => {}
+		}
+		return push(vm, T_INT, n);
+	}
+	if op == OP_MKEYS {
+		var skeys: [str] = [];
+		var ikeys: [i64] = [];
+		var is_s = false;
+		match vm.heap[r] {
+			OMapS { t = ts, .. } => {
+				is_s = true;
+				for k in ts.keys() {
+					skeys.push(k.dup());
+				}
+			}
+			OMapI { t = ts, .. } => {
+				for k in ts.keys() {
+					ikeys.push(k);
+				}
+			}
+			_ => {}
+		}
+		var t: [i64] = [];
+		var v: [i64] = [];
+		if is_s {
+			for k in skeys {
+				vm = new_str(vm, k.dup());
+				t.push(T_REF);
+				v.push(vm.r);
+			}
+		} else {
+			for k in ikeys {
+				t.push(T_INT);
+				v.push(k);
+			}
+		}
+		let n = t.len();
+		vm = alloc(vm, OArr { t = t, v = v }, 48 + 16 * n);
+		let h29 = vm.r;
+		return push(vm, T_REF, h29);
+	}
+	return panic_(vm, "suet: bad opcode ${op} at ${pc}");
+}
+
+/* ---- running ---- */
+
+pure fn running(vm: Vm) -> bool {
+	return vm.eff is Running;
+}
+
+/* step until the machine wants an effect or `budget` steps have run */
+pure fn run(vm_in: own Vm, budget: i64) -> own Vm {
+	var vm = vm_in;
+	var n = 0;
+	while n < budget && vm.eff is Running {
+		vm = step(vm);
+		n += 1;
+	}
+	return vm;
+}
+
+/* ---- the driver's answers (pure: they only change the machine) ---- */
+
+/* pop the `nargs` arguments of an Extern request and push its result */
+pure fn reply(vm_in: own Vm, nargs: i64, t: i64, v: i64) -> own Vm {
+	var vm = vm_in;
+	vm = drop_n(vm, nargs);
+	vm = push(vm, t, v);
+	vm.eff = Running;
+	return vm;
+}
+
+pure fn reply_str(vm_in: own Vm, nargs: i64, s: str) -> own Vm {
+	var vm = vm_in;
+	vm = new_str(vm, s.dup());
+	let r = vm.r;
+	return reply(vm, nargs, T_REF, r);
+}
+
+pure fn reply_strs(vm_in: own Vm, nargs: i64, xs: [str]) -> own Vm {
+	var vm = vm_in;
+	var t: [i64] = [];
+	var v: [i64] = [];
+	for x in xs {
+		vm = new_str(vm, x.dup());
+		t.push(T_REF);
+		v.push(vm.r);
+	}
+	vm = alloc(vm, OArr { t = t, v = v }, 48 + 16 * xs.len());
+	let r = vm.r;
+	return reply(vm, nargs, T_REF, r);
+}
+
+pure fn reply_ints(vm_in: own Vm, nargs: i64, xs: [i64]) -> own Vm {
+	var vm = vm_in;
+	var t: [i64] = [];
+	var v: [i64] = [];
+	for x in xs {
+		t.push(T_INT);
+		v.push(x);
+	}
+	vm = alloc(vm, OArr { t = t, v = v }, 48 + 16 * xs.len());
+	let r = vm.r;
+	return reply(vm, nargs, T_REF, r);
+}
+
+pure fn reply_err(vm_in: own Vm, nargs: i64, msg: str, code: i64, domain: i64) -> own Vm {
+	var vm = vm_in;
+	vm = new_str(vm, msg.dup());
+	let m = vm.r;
+	vm = alloc(vm, ORec { kind = K_ERROR, variant = 0, t = [T_REF, T_INT, T_INT], v = [m, code, domain] }, 112);
+	let r = vm.r;
+	return reply(vm, nargs, T_ERR, r);
+}
+
+/* the elements of an array argument (`k` below the top) */
+pure fn arg_strs(vm: Vm, k: i64) -> own [str] {
+	var out: [str] = [];
+	match vm.heap[arg_v(vm, k)] {
+		OArr { v = vs, .. } => {
+			for x in vs {
+				out.push(hs(vm, x).dup());
+			}
+		}
+		_ => {}
+	}
+	return out;
+}
+
+pure fn arg_ints(vm: Vm, k: i64) -> own [i64] {
+	var out: [i64] = [];
+	match vm.heap[arg_v(vm, k)] {
+		OArr { v = vs, .. } => {
+			for x in vs {
+				out.push(x);
+			}
+		}
+		_ => {}
+	}
+	return out;
+}
+
+/* the message of an error value */
+pure fn err_message(vm: Vm, r: i64) -> str {
+	match vm.heap[r] {
+		ORec { v = vs, .. } => {
+			if vs.len() > 0 {
+				return hs(vm, vs[0]);
+			}
+		}
+		_ => {}
+	}
+	return "";
+}
+
+/* ---- C helpers (src/suet/suet-rt.c) ---- */
+
+extern include "suet-rt.h";
+
+pure extern fn suet_f64_bits(v: f64) -> i64 = "suet_f64_bits";
+pure extern fn suet_bits_f64(v: i64) -> f64 = "suet_bits_f64";
+pure extern fn suet_arith(op: i64, a: i64, b: i64) -> i64 = "suet_arith";
+pure extern fn suet_cmpu(op: i64, a: i64, b: i64) -> bool = "suet_cmpu";
+pure extern fn suet_trunc(v: i64, bits: i64, signed: i64) -> i64 = "suet_trunc";
+pure extern fn suet_u2f(v: i64) -> f64 = "suet_u2f";
+pure extern fn suet_f2i(v: f64, unsigned: bool) -> i64 = "suet_f2i";
+pure extern fn suet_fmt_int(v: i64, kind: i64, spec: str) -> own str = "suet_fmt_int";
+pure extern fn suet_fmt_f64(v: f64, spec: str) -> own str = "suet_fmt_f64";
+pure extern fn suet_fmt_str(s: str, spec: str) -> own str = "suet_fmt_str";

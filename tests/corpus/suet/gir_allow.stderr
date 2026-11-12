@@ -1,0 +1,1 @@
+tallow: suet: sandbox: denied calling GLib.get_tmp_dir (not in the GIR allowlist)

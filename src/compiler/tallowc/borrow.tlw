@@ -92,6 +92,12 @@ struct BFlow {
 	params: own [i64],
 	/* the first pseudo symbol (loop iterations, pinned values) */
 	pseudo_base: i64,
+	/*
+	 * per parameter: for an owned parameter whose type holds borrows, the
+	 * pseudo symbol standing for what its argument's borrowing slots point
+	 * into (the caller's memory, which nothing here changes); -1 otherwise
+	 */
+	held: own [i64],
 }
 
 /* the builder threaded through the passes that make a flow graph */
@@ -795,6 +801,28 @@ pure fn arg_entries(b: BB, i: i64, flags: str) -> own [str] {
 	return out;
 }
 
+/*
+ * the entries "index|o|place" of an argument given to an owned parameter
+ * that holds borrows: the places its borrowing slots point into, which the
+ * callee's result may hold on (flag `o`; `s` too for an unknown callee
+ * whose result may)
+ */
+pure fn own_arg_entries(b: BB, i: i64, source: bool) -> own [str] {
+	var out: [str] = [];
+	var f = "o".dup();
+	if source {
+		f = "os".dup();
+	}
+	for p in b.vals {
+		if b.vals_place {
+			out.push("${i}|${f}|${p}/&*");
+		} else {
+			out.push("${i}|${f}|${p}");
+		}
+	}
+	return out;
+}
+
 /* flags for argument `i` of an extern (or other unknown) callee */
 pure fn unknown_flags(c: Compiler, impure: bool, ty: i64, source: bool) -> own str {
 	var f = "".dup();
@@ -903,7 +931,9 @@ pure fn b_call(b0: own BB, c: Compiler, e: Expr, callee: Expr, args: [Expr]) -> 
 	match recv {
 		some r => {
 			b = b_expr(b, c, r);
-			if !gir {
+			if !gir && params.len() > 0 && params[0].ownp && holds_borrows(c, params[0].ty) {
+				entries = own_arg_entries(b, 0, ext && has_i64(srcs, 0));
+			} else if !gir {
 				var f = "".dup();
 				if ext {
 					f = unknown_flags(c, !it.is_pure, r.ty, has_i64(srcs, 0));
@@ -924,6 +954,9 @@ pure fn b_call(b0: own BB, c: Compiler, e: Expr, callee: Expr, args: [Expr]) -> 
 			own_param = params[i + k].ownp;
 		}
 		if own_param {
+			if holds_borrows(c, params[i + k].ty) {
+				entries = strs_union(entries, own_arg_entries(b, i + k, ext && has_i64(srcs, i + k)));
+			}
 			continue;
 		}
 		var f = "".dup();
@@ -1531,7 +1564,17 @@ pure fn build_flow(c: Compiler, fid: i64) -> own BFlow {
 		}
 		_ => {}
 	}
-	return BFlow { fid = fid, bb = b, params = params, pseudo_base = c.syms.len() };
+	/* a held root for each owned parameter that holds borrows */
+	var held: [i64] = [];
+	for p in params {
+		if p >= 0 && c.syms[p].ownp && holds_borrows(c, c.syms[p].ty) {
+			b = b_pseudo(b);
+			held.push(b.made);
+		} else {
+			held.push(-1);
+		}
+	}
+	return BFlow { fid = fid, bb = b, params = params, pseudo_base = c.syms.len(), held = held };
 }
 
 /* ---- signatures: where a borrowed result may point ---- */
@@ -1572,69 +1615,133 @@ pure fn same_shape(c: Compiler, a: i64, b: i64) -> bool {
 /*
  * can_reach: can a value of type `from` hold (in itself, a field, an
  * element, a variant payload) a value of type `to`? A result of type `to`
- * can only point into a parameter for which this holds.
+ * can only point into a parameter for which this holds. Every type
+ * reachable from `from` is visited once (recursive types end at their
+ * second visit), so the answer is exact rather than cut off at a depth.
  */
-pure fn can_reach(c: Compiler, from: i64, to: i64, depth: i64) -> bool {
-	if from < 0 || to < 0 || depth > 6 {
-		return depth > 6;
-	}
-	if same_shape(c, from, to) {
-		return true;
-	}
-	let x = c.types[from];
-	if x.kind == KArray || x.kind == KMap {
-		return can_reach(c, x.elem, to, depth + 1);
-	}
-	if x.kind == KTuple {
-		for e in x.elems {
-			if can_reach(c, e, to, depth + 1) {
-				return true;
-			}
-		}
+pure fn can_reach(c: Compiler, from: i64, to: i64) -> bool {
+	if from < 0 || to < 0 {
 		return false;
 	}
-	if x.kind == KStruct {
-		for fl in item_fields(c, item_of(c, x.item)) {
-			if can_reach(c, fl.ty, to, depth + 1) {
-				return true;
-			}
+	var work: [i64] = [from];
+	var seen: {i64: bool} = {};
+	while work.len() > 0 {
+		let t = work.pop();
+		if t < 0 || seen.has(t) {
+			continue;
 		}
-		return false;
-	}
-	if x.kind == KSum {
-		for v in item_variants(c, item_of(c, x.item)) {
-			for fl in v.fields {
-				if can_reach(c, fl.ty, to, depth + 1) {
-					return true;
+		seen[t] = true;
+		if same_shape(c, t, to) {
+			return true;
+		}
+		let x = c.types[t];
+		if x.kind == KArray || x.kind == KMap {
+			work.push(x.elem);
+		} else if x.kind == KTuple {
+			for e in x.elems {
+				work.push(e);
+			}
+		} else if x.kind == KStruct {
+			for fl in item_fields(c, item_of(c, x.item)) {
+				work.push(fl.ty);
+			}
+		} else if x.kind == KSum {
+			for v in item_variants(c, item_of(c, x.item)) {
+				for fl in v.fields {
+					work.push(fl.ty);
 				}
 			}
+		} else if x.kind == KExtern {
+			/* opaque runtime types may hold anything */
+			return true;
 		}
-		return false;
 	}
-	/* opaque runtime types may hold anything */
-	return x.kind == KExtern;
-}
-
-/* the type a borrowed result points at: an element for an owned
- * `[borrow T]`, the value itself otherwise */
-pure fn result_target(c: Compiler, it: Item) -> i64 {
-	let rt = it.ret_ty;
-	if it.ret_own && (c.types[rt].kind == KArray || c.types[rt].kind == KMap) {
-		return c.types[rt].elem;
-	}
-	return rt;
+	return false;
 }
 
 /*
- * parameters a result can point into: borrowed, of a Tallow-owned type
- * that can hold a value of the result's type (a `?Json` result cannot
- * point into a `str` key)
+ * held_types: the types the borrowing slots inside an owned value of type
+ * t point at, following holds_borrows: the elements of `[borrow T]` (and
+ * of nested collections), borrowed tuple elements, borrowing fields
+ */
+pure fn held_types(c: Compiler, t: i64) -> own [i64] {
+	var out: [i64] = [];
+	if t < 0 || is_error(c, t) {
+		return out;
+	}
+	let x = c.types[t];
+	if x.kind == KArray || x.kind == KMap {
+		if elem_borrows(c, t) {
+			out.push(x.elem);
+		}
+		for h in held_types(c, x.elem) {
+			out.push(h);
+		}
+		return out;
+	}
+	if x.kind == KTuple {
+		for i, e in x.elems {
+			if !x.elems_own[i] && is_owner_type(c, e) {
+				out.push(e);
+			}
+		}
+		return out;
+	}
+	if x.kind == KStruct && tracked(c, t) {
+		for f in item_fields(c, item_of(c, x.item)) {
+			if !f.ownp && f.ty >= 0 && is_owner_type(c, f.ty) && tracked(c, f.ty) {
+				out.push(f.ty);
+			}
+		}
+	}
+	return out;
+}
+
+/* can a value of type `from` hold a value of one of the types `tos`? */
+pure fn can_reach_any(c: Compiler, from: i64, tos: [i64]) -> bool {
+	for t in tos {
+		if t < 0 || can_reach(c, from, t) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* can an owned parameter of type t hand on a borrow of one of `tos`? */
+pure fn held_can_reach(c: Compiler, t: i64, tos: [i64]) -> bool {
+	if !holds_borrows(c, t) {
+		return false;
+	}
+	for h in held_types(c, t) {
+		if can_reach_any(c, h, tos) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/*
+ * borrow_candidates: the parameters a borrowed result, or the borrows an
+ * owned result holds, can come from. The result points at values of the
+ * target types: its own type when it is a borrow, the types of its
+ * borrowing slots (held_types) when it is owned. A borrowed parameter is a
+ * candidate when its type can hold a value of a target type (a `?Json`
+ * result cannot point into a `str` key); an owned parameter whose type
+ * holds borrows is one when what its slots point at can (its borrows are
+ * the caller's, and may be handed on into the result).
  */
 pure fn borrow_candidates(c: Compiler, it: Item) -> own [i64] {
 	var out: [i64] = [];
-	let target = result_target(c, it);
+	var targets: [i64] = [];
+	if it.ret_own {
+		targets = held_types(c, it.ret_ty);
+	} else {
+		targets.push(it.ret_ty);
+	}
 	for i, p in item_params(c, it) {
-		if !p.ownp && carries(c, p.ty) && (target < 0 || it.ret_own && holds_borrows(c, it.ret_ty) && !(c.types[it.ret_ty].kind == KArray || c.types[it.ret_ty].kind == KMap) || can_reach(c, p.ty, target, 0)) {
+		if !p.ownp && carries(c, p.ty) && can_reach_any(c, p.ty, targets) {
+			out.push(i);
+		} else if p.ownp && held_can_reach(c, p.ty, targets) {
 			out.push(i);
 		}
 	}
@@ -1798,6 +1905,39 @@ pure fn loans_count(l: BLoans) -> i64 {
 	return n;
 }
 
+/* how many resolutions (a call's result, a borrowing local, a held
+ * borrow) one place is followed through before norm gives up */
+let NORM_DEPTH = 12;
+
+/*
+ * norm_wide: every root of the function, anywhere under it: what a place
+ * norm cannot follow to the end may stand for. Borrowed parameters,
+ * owned parameters' held roots and every owning local or pseudo value
+ * (each def's symbol that is not a borrowing local). It only widens:
+ * loans on it conflict with any change, and a result through it is
+ * summarised against every parameter it may come from.
+ */
+pure fn norm_wide(c: Compiler, f: BFlow) -> own [str] {
+	var out: [str] = [];
+	var seen: {i64: bool} = {};
+	for i, p in f.params {
+		if borrowed_param(c, p) && carries(c, c.syms[p].ty) {
+			seen[p] = true;
+			out.push("${p}/*");
+		} else if i < f.held.len() && f.held[i] >= 0 {
+			seen[f.held[i]] = true;
+			out.push("${f.held[i]}/*");
+		}
+	}
+	for n in f.bb.nodes {
+		if (n.op == OP_DEF || n.op == OP_ITER) && n.sym >= 0 && !seen.has(n.sym) && !expandable(c, n.sym) {
+			seen[n.sym] = true;
+			out.push("${n.sym}/*");
+		}
+	}
+	return out;
+}
+
 /*
  * norm: the places p stands for, each rooted at a parameter, an owning
  * local or a capture: a borrowing local is replaced by what it borrows,
@@ -1806,8 +1946,10 @@ pure fn loans_count(l: BLoans) -> i64 {
  */
 pure fn norm(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans, p: str, depth: i64) -> own [str] {
 	var out: [str] = [];
-	if depth > 6 {
-		return out;
+	if depth > NORM_DEPTH {
+		/* too deep to follow (nested calls, or an owning local's borrows
+		 * through its own fields): fail closed, the place may be anywhere */
+		return norm_wide(c, f);
 	}
 	/* the common case: a short path from a root, nothing to resolve */
 	if !p.starts_with("@") && !p.contains("&") && !p.contains("*/") && p.len() < 48 {
@@ -1893,11 +2035,16 @@ pure fn norm(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans, p: str, depth
 			return out;
 		}
 		if sg.starts_with("&") && !outer_root(c, s) {
+			let rest = join_from(segs, i + 1);
+			/* an owned parameter's slots point where its argument's did */
+			let hr = held_root(f, s);
+			if hr >= 0 {
+				out.push(cap_path("${hr}${rest}"));
+			}
 			let k = ls.idx[s] ?? -1;
 			if k < 0 {
 				return out;
 			}
-			let rest = join_from(segs, i + 1);
 			for q in ls.sets[k].keys() {
 				if q.ends_with("/*") {
 					out.push(q.dup());
@@ -2281,6 +2428,28 @@ pure fn seg_type(c: Compiler, t: i64, sg: str) -> i64 {
 	return -1;
 }
 
+/* the held root of owned parameter s (see BFlow.held), or -1 */
+pure fn held_root(f: BFlow, s: i64) -> i64 {
+	let pi = param_index(f, s);
+	if pi < 0 || pi >= f.held.len() {
+		return -1;
+	}
+	return f.held[pi];
+}
+
+/* the parameter whose held root is s, or -1 */
+pure fn held_param(f: BFlow, s: i64) -> i64 {
+	if s < 0 {
+		return -1;
+	}
+	for i, h in f.held {
+		if h == s {
+			return i;
+		}
+	}
+	return -1;
+}
+
 /* the parameter index of a root symbol, or -1 */
 pure fn param_index(f: BFlow, s: i64) -> i64 {
 	for i, p in f.params {
@@ -2614,13 +2783,18 @@ pure fn analyse(c: Compiler, f: BFlow, sums: {i64: BSum}, mode: i64) -> own BRes
 			sum = sum_add(sum, 0, "${pi}|${e.kind}|${rel_typed(c, e.place)}", l);
 		}
 	}
-	/* where a borrowed result points */
+	/* where a borrowed result points (and what an owned parameter's
+	 * borrows it hands on: rooted at that parameter's held root) */
 	for n in f.bb.nodes {
 		if n.op == OP_RET {
 			for q in norm_all(c, f, sums, ls, n.places) {
 				let r = place_root_sym(q);
-				let pi = param_index(f, r);
-				if r >= 0 && pi >= 0 && borrowed_param(c, r) {
+				var pi = param_index(f, r);
+				let hp = held_param(f, r);
+				if hp >= 0 {
+					pi = hp;
+				}
+				if r >= 0 && pi >= 0 && (borrowed_param(c, r) || hp >= 0) {
 					sum = sum_add(sum, 2, "${pi}|${rel_typed(c, q)}", n.loc);
 				}
 			}
@@ -2759,17 +2933,22 @@ pure fn analyse(c: Compiler, f: BFlow, sums: {i64: BSum}, mode: i64) -> own BRes
 				if r < 0 {
 					continue;
 				}
-				let pi = param_index(f, r);
-				if borrowed_param(c, r) && pi >= 0 {
+				var pi = param_index(f, r);
+				let hp = held_param(f, r);
+				if hp >= 0 {
+					pi = hp;
+				}
+				if (borrowed_param(c, r) && pi >= 0) || hp >= 0 {
 					sum = sum_add(sum, 2, "${pi}|${rel_typed(c, q)}", n.loc);
 					if report && !n.in_unsafe && !it.is_lambda && !has_i64(srcs, pi) && result_borrows(c, it) {
 						let key = "${ni}|ret|${pi}";
 						if !reported.has(key) {
 							reported[key] = true;
-							errs.push(mk_err("E0619", n.loc, "`${fn_name(it)}` returns a borrow of its parameter `${c.syms[r].name}`, but its result ${sources_text(c, it, srcs)}; name it: `-> borrow(${sources_names(c, it, srcs, c.syms[r].name)}) ${ret_text(c, it)}`"));
+							let pname = c.syms[f.params[pi]].name;
+							errs.push(mk_err("E0619", n.loc, "`${fn_name(it)}` returns a borrow of its parameter `${pname}`, but its result ${sources_text(c, it, srcs)}; name it: `-> borrow(${sources_names(c, it, srcs, pname)}) ${ret_text(c, it)}`"));
 						}
 					}
-				} else if report && !n.in_unsafe && !c.syms[r].is_capture {
+				} else if report && !n.in_unsafe && (r >= c.syms.len() || !c.syms[r].is_capture) {
 					let key = "${ni}|ret|local";
 					if !reported.has(key) {
 						reported[key] = true;
@@ -2874,11 +3053,15 @@ pure fn te_text(t: TypeExpr) -> own str {
 }
 
 pure fn ret_text(c: Compiler, it: Item) -> own str {
+	var q = "".dup();
+	if it.ret_own {
+		q = "own ".dup();
+	}
 	match it.k {
 		IFn { ret, .. } => {
 			match ret {
 				some t => {
-					return te_text(t);
+					return "${q}${te_text(t)}";
 				}
 				none => {}
 			}
@@ -2886,7 +3069,7 @@ pure fn ret_text(c: Compiler, it: Item) -> own str {
 		IExternFn { ret, .. } => {
 			match ret {
 				some t => {
-					return te_text(t);
+					return "${q}${te_text(t)}";
 				}
 				none => {}
 			}
@@ -3159,8 +3342,8 @@ pure fn signature_errs(c: Compiler) -> own [BErr] {
 				}
 				if found < 0 {
 					out.push(mk_err("E0301", it.ret_from_loc, "`borrow(${n})`: `${fn_name(it)}` has no parameter `${n}`"));
-				} else if ps[found].ownp || !carries(c, ps[found].ty) {
-					out.push(mk_err("E0618", it.ret_from_loc, "`borrow(${n})`: the result cannot point into `${n}`, which is not a borrowed Tallow value (it is `own`, a scalar or a GObject)"));
+				} else if (ps[found].ownp && !holds_borrows(c, ps[found].ty)) || (!ps[found].ownp && !carries(c, ps[found].ty)) {
+					out.push(mk_err("E0618", it.ret_from_loc, "`borrow(${n})`: the result cannot point into `${n}`, which is not a borrowed Tallow value nor an owned value holding borrows (it is `own`, a scalar or a GObject)"));
 				}
 			}
 			if it.ret_from.len() > 0 || !result_borrows(c, it) {
@@ -3177,7 +3360,7 @@ pure fn signature_errs(c: Compiler) -> own [BErr] {
 				}
 				names = "${names}${ps[k].name}";
 			}
-			out.push(mk_err("E0618", it.loc, "`${fn_name(it)}` returns a borrow and takes several borrowed parameters (${names}); say which ones the result points into: `-> borrow(${names}) ${ret_text(c, it)}` (or fewer)"));
+			out.push(mk_err("E0618", it.loc, "`${fn_name(it)}` returns a borrow and takes several parameters it may borrow from (${names}); say which ones the result points into: `-> borrow(${names}) ${ret_text(c, it)}` (or fewer)"));
 		}
 	}
 	return out;

@@ -19,3 +19,4 @@
 - [[file:runtime.org][Runtime]] — the =libtallow-rt= C API generated code calls.
 - [[file:gir.org][GIR]] — how imported and emitted GIR map to Tallow.
 - [[file:libtallow.org][libtallow]] — the compiler as a GObject library: =TallowCompiler=, =TallowModule=.
+- [[file:libtallow-suet.org][libtallow-suet]] — the bytecode VM as a GObject library: =TallowSuet= (0.22.0).

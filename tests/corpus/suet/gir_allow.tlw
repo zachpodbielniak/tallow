@@ -1,0 +1,8 @@
+/* suet: --gir lists the GIR functions a program may call */
+import GLib from gir;
+
+fn main() {
+	print("${GLib.ascii_digit_value(55)}");
+	print(GLib.get_tmp_dir());
+	print("never printed");
+}

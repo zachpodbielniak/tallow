@@ -3,7 +3,7 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs language capabilities security
 #+created: 2026-11-12T18:00:00-0500
-#+updated: 2026-11-12T18:00:00-0500
+#+updated: 2026-11-12T19:00:00-0500
 #+version: 0.18.0
 
 * Overview
@@ -164,6 +164,19 @@ The program runs with whatever the kernel can enforce and prints one warning per
 - an architecture without a seccomp table here (anything but x86_64, aarch64, riscv64, ppc64le and s390x): =exec= and =net= are not enforced.
 
 =TLW_CAPS_DEBUG=1= prints every rule as it is added. =tlw_caps_landlock_abi()= and =tlw_caps_active()= report what the process got.
+
+* On suet
+:PROPERTIES:
+:CUSTOM_ID: suet
+:END:
+A program run on suet, the bytecode VM (=tallow run --backend=suet=, [[file:../compiler/suet.org::#sandbox][suet's sandbox]]), is held to the same set:
+
+- The checker is the same, so E1001 to E1004 are reported before anything runs.
+- =tallow-suet run= confines its own process with the program's set before the machine starts, through the same =tlw_caps_apply= and so the same Landlock ruleset, seccomp filter, baseline and warnings. A read outside the grant fails with the same =EACCES= error, a command's redirection and its children are confined the same way, a refused =execve= or socket is refused alike.
+- The driver also checks every request it performs against the set: the kind of each prelude call, command and GIR function (by the same GIR table as the checker), =env= and =ffi= included. With Landlock active it leaves paths and ports to the kernel, so a program sees the error a C program would. Where the process is not confined (no Landlock, the REPL, a host embedding libtallow-suet) the driver checks the paths it can see and refuses a request whose path or port it cannot see unless the grant covers every one; that is stricter than C, which runs unconfined without Landlock.
+- The command line narrows the set: =--sandbox= and =--allow CAP= (=CAP= written as the runtime strings above: =fs:/tmp=, =fs.read=, =net.connect:443=, =exec=, =env=, =ffi=, =gui=) form a second set, and a request runs only when both allow it. The command line never grants a program more than its =uses= list does.
+
+=inline c= does not run on suet (it needs a C compiler), so the sandbox cases that observe the kernel from C (=tests/corpus/run/caps_sandbox_fs.tlw=, =caps_sandbox_exec_net.tlw=) are C-only; =caps_sandbox_prelude.tlw= and =caps_sandbox_io.tlw= run on both backends with identical output.
 
 * Listing what a program needs
 :PROPERTIES:

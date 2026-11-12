@@ -1,0 +1,3 @@
+refused: sandbox: denied writing /tmp/tallow-suet-caps-narrow.txt (capability fs.write)
+/tmp exists: true
+HOME is set

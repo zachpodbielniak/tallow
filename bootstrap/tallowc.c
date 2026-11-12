@@ -469,7 +469,7 @@ tlw_cleanup_TlwProc(
 
 /* ---- types ---- */
 
-/* Opts (main.tlw:62) */
+/* Opts (main.tlw:63) */
 struct _TcMainOpts
 {
 	gchar *command;
@@ -637,7 +637,7 @@ struct _TcTyCompiler
 	GPtrArray *caps_runtime;
 };
 
-/* CEv (check.tlw:6314) */
+/* CEv (check.tlw:6339) */
 struct _TcChkCEv
 {
 	TcTyCompiler *c;
@@ -1599,9 +1599,10 @@ struct _TcBcBFlow
 	TcBcBB *bb;
 	GArray *params;
 	gint64 pseudo_base;
+	GArray *held;
 };
 
-/* BB (borrow.tlw:98) */
+/* BB (borrow.tlw:104) */
 struct _TcBcBB
 {
 	GPtrArray *nodes;
@@ -1618,7 +1619,7 @@ struct _TcBcBB
 	gint64 made;
 };
 
-/* BErr (borrow.tlw:1682) */
+/* BErr (borrow.tlw:1789) */
 struct _TcBcBErr
 {
 	gchar *code;
@@ -1628,7 +1629,7 @@ struct _TcBcBErr
 	GPtrArray *notes;
 };
 
-/* BSum (borrow.tlw:1700) */
+/* BSum (borrow.tlw:1807) */
 struct _TcBcBSum
 {
 	GPtrArray *inv;
@@ -1640,14 +1641,14 @@ struct _TcBcBSum
 	GHashTable *raw;
 };
 
-/* BLoans (borrow.tlw:1776) */
+/* BLoans (borrow.tlw:1883) */
 struct _TcBcBLoans
 {
 	GHashTable *idx;
 	GPtrArray *sets;
 };
 
-/* BEv (borrow.tlw:2303) */
+/* BEv (borrow.tlw:2472) */
 struct _TcBcBEv
 {
 	gint64 node;
@@ -1658,7 +1659,7 @@ struct _TcBcBEv
 	TcDiagLoc *via_loc;
 };
 
-/* BEvs (borrow.tlw:2319) */
+/* BEvs (borrow.tlw:2488) */
 struct _TcBcBEvs
 {
 	GPtrArray *evs;
@@ -1667,7 +1668,7 @@ struct _TcBcBEvs
 	GHashTable *memo;
 };
 
-/* BLoan (borrow.tlw:2431) */
+/* BLoan (borrow.tlw:2600) */
 struct _TcBcBLoan
 {
 	gint64 sym;
@@ -1676,14 +1677,14 @@ struct _TcBcBLoan
 	gboolean iter;
 };
 
-/* BRes (borrow.tlw:2545) */
+/* BRes (borrow.tlw:2714) */
 struct _TcBcBRes
 {
 	TcBcBSum *sum;
 	GPtrArray *errs;
 };
 
-/* BHaz (borrow.tlw:2960) */
+/* BHaz (borrow.tlw:3143) */
 struct _TcBcBHaz
 {
 	gchar *q;
@@ -1693,7 +1694,7 @@ struct _TcBcBHaz
 	TcDiagLoc *where_;
 };
 
-/* BOut (borrow.tlw:3217) */
+/* BOut (borrow.tlw:3400) */
 struct _TcBcBOut
 {
 	GPtrArray *errs;
@@ -3331,7 +3332,8 @@ tc_bc_b_flow_new(
 	gint64 fid,
 	TcBcBB *bb,
 	GArray *params,
-	gint64 pseudo_base
+	gint64 pseudo_base,
+	GArray *held
 );
 void
 tc_bc_b_flow_free(
@@ -3982,6 +3984,11 @@ tc_ty_is_error(
 	gint64 t
 );
 gboolean
+tc_ty_has_error(
+	TcTyCompiler *c,
+	gint64 t
+);
+gboolean
 tc_ty_is_nullable(
 	TcTyCompiler *c,
 	gint64 t
@@ -4390,6 +4397,11 @@ tc_chk_coerce(
 	gint64 ty,
 	gboolean ownp,
 	const gchar *what
+);
+gchar *
+tc_chk_own_hint(
+	TcTyCompiler *c,
+	gint64 t
 );
 void
 tc_chk_coerce_after(
@@ -7344,6 +7356,18 @@ gchar *
 tc_man_new_makefile(
 	const gchar *name
 );
+gboolean
+tc_backend_suet_requested(
+	GPtrArray *args
+);
+gchar *
+tc_backend_self_dir(
+	void
+);
+gint
+tc_backend_suet_handover(
+	GPtrArray *args
+);
 GHashTable *
 tc_lex_keywords(
 	void
@@ -8292,6 +8316,12 @@ tc_bc_arg_entries(
 	gint64 i,
 	const gchar *flags
 );
+GPtrArray *
+tc_bc_own_arg_entries(
+	TcBcBB *b,
+	gint64 i,
+	gboolean source
+);
 gchar *
 tc_bc_unknown_flags(
 	TcTyCompiler *c,
@@ -8406,13 +8436,24 @@ gboolean
 tc_bc_can_reach(
 	TcTyCompiler *c,
 	gint64 from,
-	gint64 to,
-	gint64 depth
+	gint64 to
 );
-gint64
-tc_bc_result_target(
+GArray *
+tc_bc_held_types(
 	TcTyCompiler *c,
-	TcAstItem *it
+	gint64 t
+);
+gboolean
+tc_bc_can_reach_any(
+	TcTyCompiler *c,
+	gint64 from,
+	GArray *tos
+);
+gboolean
+tc_bc_held_can_reach(
+	TcTyCompiler *c,
+	gint64 t,
+	GArray *tos
 );
 GArray *
 tc_bc_borrow_candidates(
@@ -8470,6 +8511,11 @@ tc_bc_loans_add(
 gint64
 tc_bc_loans_count(
 	TcBcBLoans *l
+);
+GPtrArray *
+tc_bc_norm_wide(
+	TcTyCompiler *c,
+	TcBcBFlow *f
 );
 GPtrArray *
 tc_bc_norm(
@@ -8556,6 +8602,16 @@ tc_bc_seg_type(
 	TcTyCompiler *c,
 	gint64 t,
 	const gchar *sg
+);
+gint64
+tc_bc_held_root(
+	TcBcBFlow *f,
+	gint64 s
+);
+gint64
+tc_bc_held_param(
+	TcBcBFlow *f,
+	gint64 s
 );
 gint64
 tc_bc_param_index(
@@ -9199,11 +9255,12 @@ const gint64 tc_bc_IK_MOVE = 3;
 const gint64 tc_bc_IK_SCOPE = 4;
 const gint64 tc_bc_CALL_UNKNOWN = (-1);
 const gint64 tc_bc_CALL_NONE = (-2);
+const gint64 tc_bc_NORM_DEPTH = 12;
 const gint64 tc_caps_CAP_KINDS = 8;
 
 /* ---- inline blocks ---- */
 
-/* inline c block from main.tlw:36 */
+/* inline c block from main.tlw:37 */
 static inline gchar *
 tlw_inline_c0(
 	const gchar *name
@@ -9229,7 +9286,7 @@ tlw_inline_c0(
 	}
 }
 
-/* inline c block from main.tlw:377 */
+/* inline c block from main.tlw:378 */
 static inline gchar *
 tlw_inline_c1(
 	const gchar *text
@@ -9241,7 +9298,7 @@ tlw_inline_c1(
 	}
 }
 
-/* inline c block from main.tlw:382 */
+/* inline c block from main.tlw:383 */
 static inline gchar *
 tlw_inline_c2(
 	void
@@ -9252,7 +9309,7 @@ tlw_inline_c2(
 	}
 }
 
-/* inline c block from main.tlw:402 */
+/* inline c block from main.tlw:403 */
 static inline gchar *
 tlw_inline_c3(
 	void
@@ -9274,7 +9331,7 @@ tlw_inline_c3(
 	}
 }
 
-/* inline c block from main.tlw:519 */
+/* inline c block from main.tlw:520 */
 static inline gint
 tlw_inline_c4(
 	const gchar *name,
@@ -9312,7 +9369,7 @@ tlw_inline_c4(
 	}
 }
 
-/* inline c block from main.tlw:569 */
+/* inline c block from main.tlw:570 */
 static inline void
 tlw_inline_c5(
 	void
@@ -9323,7 +9380,7 @@ tlw_inline_c5(
 	}
 }
 
-/* inline c block from main.tlw:574 */
+/* inline c block from main.tlw:575 */
 static inline gchar *
 tlw_inline_c6(
 	const gchar *dir
@@ -9374,7 +9431,7 @@ tlw_inline_c6(
 	}
 }
 
-/* inline c block from main.tlw:779 */
+/* inline c block from main.tlw:780 */
 static inline gchar *
 tlw_inline_c7(
 	void
@@ -9385,7 +9442,7 @@ tlw_inline_c7(
 	}
 }
 
-/* inline c block from main.tlw:784 */
+/* inline c block from main.tlw:785 */
 static inline gboolean
 tlw_inline_c8(
 	const gchar *name
@@ -9399,7 +9456,7 @@ tlw_inline_c8(
 	}
 }
 
-/* inline c block from check.tlw:1770 */
+/* inline c block from check.tlw:1795 */
 static inline gchar *
 tlw_inline_c9(
 	void
@@ -9880,9 +9937,24 @@ tlw_inline_c29(
 	}
 }
 
-/* inline c block from gir.tlw:80 */
+/* inline c block from backend.tlw:39 */
 static inline gchar *
 tlw_inline_c30(
+	void
+){
+	{
+
+		g_autofree gchar *exe = g_file_read_link("/proc/self/exe", NULL);
+
+		if (exe == NULL)
+			return g_strdup("");
+		return g_path_get_dirname(exe);
+	}
+}
+
+/* inline c block from gir.tlw:80 */
+static inline gchar *
+tlw_inline_c31(
 	const gchar *dir,
 	const gchar *ns
 ){
@@ -14532,7 +14604,8 @@ tc_bc_b_flow_new(
 	gint64 fid,
 	TcBcBB *bb,
 	GArray *params,
-	gint64 pseudo_base
+	gint64 pseudo_base,
+	GArray *held
 ){
 	TcBcBFlow *self;
 
@@ -14541,6 +14614,7 @@ tc_bc_b_flow_new(
 	self->bb = bb;
 	self->params = params;
 	self->pseudo_base = pseudo_base;
+	self->held = held;
 	return self;
 }
 
@@ -14558,6 +14632,7 @@ tc_bc_b_flow_free(
 		return;
 	g_clear_pointer(&self->bb, tc_bc_bb_free);
 	g_clear_pointer(&self->params, g_array_unref);
+	g_clear_pointer(&self->held, g_array_unref);
 	g_free(self);
 }
 
@@ -15445,7 +15520,7 @@ tc_xml_x_reader_free(
  * tc_main_cfg:
  * @name: (transfer none): a `str`
  *
- * Defined at main.tlw:36.
+ * Defined at main.tlw:37.
  *
  * Returns: (transfer full): a `str`
  */
@@ -15459,7 +15534,7 @@ tc_main_cfg(
 /*
  * tc_main_license_text:
  *
- * Defined at main.tlw:54.
+ * Defined at main.tlw:55.
  *
  * Returns: (transfer none): a `str`
  */
@@ -15473,7 +15548,7 @@ tc_main_license_text(
 /*
  * tc_main_usage:
  *
- * Defined at main.tlw:58.
+ * Defined at main.tlw:59.
  *
  * Returns: (transfer none): a `str`
  */
@@ -15481,14 +15556,14 @@ const gchar *
 tc_main_usage(
 	void
 ){
-	return "Usage:\n  tallow COMMAND [OPTION...] FILE.tlw\n  tallow build|run|test|check [OPTION...]   (the project of the nearest tallow.yaml)\n\nCommands:\n  render     render FILE.tlw (and its imports) to C (tallowc is tallow render)\n  check      type-check only\n  build      render, then compile with gcc against libtallow-rt\n  explain    show each item (or the one at -l LINE) beside the C it becomes;\n             `explain E0613` explains a diagnostic code\n  run        build into a cache and run FILE with the remaining arguments\n  test       build and run the `test` blocks of PATHS (files or directories)\n  fmt        print FILES formatted (-w: rewrite them, --check: list unformatted)\n  verify     prove the contracts of FILE with an SMT solver (z3 or cvc5)\n  lsp        a language server on stdin/stdout (also installed as tallow-lsp)\n  dap        a debug adapter (DAP) over gdb on stdin/stdout (also installed as tallow-dap)\n  new        scaffold the project NAME: tallow.yaml, src/, tests/, Makefile (--lib: a library)\n  list-packages  the Fedora packages the project of tallow.yaml needs, one per line\n  manifest   print tallow.yaml (or FILE) with every default filled in\n  version    print the version\n\nOptions:\n  -o FILE          output file (render: C, default stdout; build: executable)\n  -H FILE          also write a C header for the program's types and functions\n  --gir FILE       also write a GIR description (FILE is Namespace-Version.gir)\n  -l LINE          explain: only the item containing LINE\n  --c-only         explain: print only the C\n  --rebuild        run, test: ignore the cache\n  --test           render, build: the test blocks and a GTest main\n  -p PATH, --tap   test: run one test path / TAP output\n  --no-overflow    verify: do not prove the absence of integer overflow\n  --timeout SECS   verify: solver time per obligation (default 10)\n  --no-counterexample  verify: do not print the solver's counterexamples\n  --caps           check: print the capabilities the program needs (YAML)\n  --watch          run: hot-reload FILE when it or an import changes (tallow-watch)\n  --reloadable     render, build, explain: calls through a table a host can repoint\n  -t TARGET        build, run, check, list-packages: only this tallow.yaml target\n  --lib            new: scaffold a library instead of a program\n  -I DIR           add DIR to the module search path (repeatable)\n  --std DIR        standard library directory\n  -g, --debug      render, build: a #line per statement; build at -O0 -g3 for gdb and tallow dap\n  --no-line        no #line directives\n  --no-prelude     do not load tallow.prelude\n  -v               show the gcc command (build)\n  -V, --version    print the version\n  --license        print the license (AGPLv3)\n  -h, --help       this help\n\nExamples:\n  tallow render hello.tlw -o hello.c\n  tallow build hello.tlw -o hello && ./hello\n  tallow build -g hello.tlw -o hello && gdb ./hello\n  tallow check -I src src/main.tlw\n  tallow check --caps tool.tlw\n  tallow explain shapes.tlw -l 12\n  tallow explain E0613\n  tallow run script.tlw --verbose input.txt\n  tallow run --watch app.tlw\n  tallow test src/ --tap\n  tallow test lib.tlw -p '/lib/split keeps empty fields'\n  tallow fmt -w src/*.tlw\n  tallow verify isqrt.tlw\n  tallow verify -o smt/ --timeout 30 proofs.tlw\n  tallow render lib.tlw -o lib.c -H lib.h --gir Lib-1.0.gir\n  tallowc hello.tlw > hello.c\n  tallow new greeter && cd greeter && tallow build && tallow test\n  tallow run -- --verbose input.txt\n  tallow list-packages\n\nTALLOW: Tallow Ain't Like Lame Obsolete Wrappers.";
+	return "Usage:\n  tallow COMMAND [OPTION...] FILE.tlw\n  tallow build|run|test|check [OPTION...]   (the project of the nearest tallow.yaml)\n\nCommands:\n  render     render FILE.tlw (and its imports) to C (tallowc is tallow render)\n  check      type-check only\n  build      render, then compile with gcc against libtallow-rt\n  explain    show each item (or the one at -l LINE) beside the C it becomes;\n             `explain E0613` explains a diagnostic code\n  run        build into a cache and run FILE with the remaining arguments\n             (--backend=suet: on the bytecode VM instead, see tallow-suet --help)\n  repl       a read-eval-print loop on suet, the bytecode VM\n  test       build and run the `test` blocks of PATHS (files or directories)\n  fmt        print FILES formatted (-w: rewrite them, --check: list unformatted)\n  verify     prove the contracts of FILE with an SMT solver (z3 or cvc5)\n  lsp        a language server on stdin/stdout (also installed as tallow-lsp)\n  dap        a debug adapter (DAP) over gdb on stdin/stdout (also installed as tallow-dap)\n  new        scaffold the project NAME: tallow.yaml, src/, tests/, Makefile (--lib: a library)\n  list-packages  the Fedora packages the project of tallow.yaml needs, one per line\n  manifest   print tallow.yaml (or FILE) with every default filled in\n  version    print the version\n\nOptions:\n  -o FILE          output file (render: C, default stdout; build: executable)\n  -H FILE          also write a C header for the program's types and functions\n  --gir FILE       also write a GIR description (FILE is Namespace-Version.gir)\n  -l LINE          explain: only the item containing LINE\n  --c-only         explain: print only the C\n  --rebuild        run, test: ignore the cache\n  --test           render, build: the test blocks and a GTest main\n  -p PATH, --tap   test: run one test path / TAP output\n  --no-overflow    verify: do not prove the absence of integer overflow\n  --timeout SECS   verify: solver time per obligation (default 10)\n  --no-counterexample  verify: do not print the solver's counterexamples\n  --caps           check: print the capabilities the program needs (YAML)\n  --watch          run: hot-reload FILE when it or an import changes (tallow-watch)\n  --reloadable     render, build, explain: calls through a table a host can repoint\n  -t TARGET        build, run, check, list-packages: only this tallow.yaml target\n  --lib            new: scaffold a library instead of a program\n  -I DIR           add DIR to the module search path (repeatable)\n  --std DIR        standard library directory\n  -g, --debug      render, build: a #line per statement; build at -O0 -g3 for gdb and tallow dap\n  --no-line        no #line directives\n  --no-prelude     do not load tallow.prelude\n  -v               show the gcc command (build)\n  -V, --version    print the version\n  --license        print the license (AGPLv3)\n  -h, --help       this help\n\nExamples:\n  tallow render hello.tlw -o hello.c\n  tallow build hello.tlw -o hello && ./hello\n  tallow build -g hello.tlw -o hello && gdb ./hello\n  tallow check -I src src/main.tlw\n  tallow check --caps tool.tlw\n  tallow explain shapes.tlw -l 12\n  tallow explain E0613\n  tallow run script.tlw --verbose input.txt\n  tallow run --watch app.tlw\n  tallow run --backend=suet --max-steps 1000000 script.tlw\n  tallow repl\n  tallow test src/ --tap\n  tallow test lib.tlw -p '/lib/split keeps empty fields'\n  tallow fmt -w src/*.tlw\n  tallow verify isqrt.tlw\n  tallow verify -o smt/ --timeout 30 proofs.tlw\n  tallow render lib.tlw -o lib.c -H lib.h --gir Lib-1.0.gir\n  tallowc hello.tlw > hello.c\n  tallow new greeter && cd greeter && tallow build && tallow test\n  tallow run -- --verbose input.txt\n  tallow list-packages\n\nTALLOW: Tallow Ain't Like Lame Obsolete Wrappers.";
 }
 
 /*
  * tc_main_report:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at main.tlw:103.
+ * Defined at main.tlw:104.
  */
 void
 tc_main_report(
@@ -15517,7 +15592,7 @@ tc_main_report(
  * @c: (transfer none): a `Compiler`
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:116.
+ * Defined at main.tlw:117.
  *
  * Returns: a `bool`
  */
@@ -15573,7 +15648,7 @@ tc_main_front(
  * @c: (transfer none): a `Compiler`
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:143.
+ * Defined at main.tlw:144.
  *
  * Returns: a `bool`
  */
@@ -15669,7 +15744,7 @@ tc_main_write_extras(
  * @from: a `i64`
  * @to: a `i64`
  *
- * Defined at main.tlw:181.
+ * Defined at main.tlw:182.
  *
  * Returns: (transfer full): a `str`
  */
@@ -15698,7 +15773,7 @@ tc_main_source_lines(
  * tc_main_cmd_explain:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:197.
+ * Defined at main.tlw:198.
  *
  * Returns: a `int`
  */
@@ -15817,7 +15892,7 @@ tc_main_cmd_explain(
  * tc_main_cmd_render:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:257.
+ * Defined at main.tlw:258.
  *
  * Returns: a `int`
  */
@@ -15861,7 +15936,7 @@ tc_main_cmd_render(
  * tc_main_cmd_verify:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:285.
+ * Defined at main.tlw:286.
  *
  * Returns: a `int`
  */
@@ -15948,7 +16023,7 @@ tc_main_cmd_verify(
  * tc_main_cmd_check:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:322.
+ * Defined at main.tlw:323.
  *
  * Returns: a `int`
  */
@@ -15971,7 +16046,7 @@ tc_main_cmd_check(
  * tc_main_cmd_fmt:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:338.
+ * Defined at main.tlw:339.
  *
  * Returns: a `int`
  */
@@ -16044,7 +16119,7 @@ tc_main_cmd_fmt(
  * tc_main_sha256:
  * @text: (transfer none): a `str`
  *
- * Defined at main.tlw:377.
+ * Defined at main.tlw:378.
  *
  * Returns: (transfer full): a `str`
  */
@@ -16058,7 +16133,7 @@ tc_main_sha256(
 /*
  * tc_main_user_cache_dir:
  *
- * Defined at main.tlw:382.
+ * Defined at main.tlw:383.
  *
  * Returns: (transfer full): a `str`
  */
@@ -16074,7 +16149,7 @@ tc_main_user_cache_dir(
  * @c: (transfer none): a `Compiler`
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:387.
+ * Defined at main.tlw:388.
  */
 void
 tc_main_set_search(
@@ -16108,7 +16183,7 @@ tc_main_set_search(
 /*
  * tc_main_self_stamp:
  *
- * Defined at main.tlw:402.
+ * Defined at main.tlw:403.
  *
  * Returns: (transfer full): a `str`
  */
@@ -16125,7 +16200,7 @@ tc_main_self_stamp(
  * @o: (transfer none): a `Opts`
  * @mode: (transfer none): a `str`
  *
- * Defined at main.tlw:423.
+ * Defined at main.tlw:424.
  *
  * Returns: (transfer full): a `str`
  */
@@ -16251,7 +16326,7 @@ tc_main_build_cached(
  * @args: (transfer none): a `[str]`
  * @what: (transfer none): a `str`
  *
- * Defined at main.tlw:478.
+ * Defined at main.tlw:479.
  *
  * Returns: a `int`
  */
@@ -16303,7 +16378,7 @@ tc_main_run_exe(
  * tc_main_exec_watch:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:497.
+ * Defined at main.tlw:498.
  *
  * Returns: a `int`
  */
@@ -16352,7 +16427,7 @@ tc_main_exec_watch(
  * @name: (transfer none): a `str`
  * @argv: (transfer none): a `[str]`
  *
- * Defined at main.tlw:519.
+ * Defined at main.tlw:520.
  *
  * Returns: a `int`
  */
@@ -16368,7 +16443,7 @@ tc_main_exec_helper(
  * tc_main_cmd_run:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:552.
+ * Defined at main.tlw:553.
  *
  * Returns: a `int`
  */
@@ -16397,7 +16472,7 @@ tc_main_cmd_run(
 /*
  * tc_main_flush_stdout:
  *
- * Defined at main.tlw:569.
+ * Defined at main.tlw:570.
  */
 void
 tc_main_flush_stdout(
@@ -16411,7 +16486,7 @@ tc_main_flush_stdout(
  * tc_main_tlw_files_under:
  * @dir: (transfer none): a `str`
  *
- * Defined at main.tlw:574.
+ * Defined at main.tlw:575.
  *
  * Returns: (transfer full): a `str`
  */
@@ -16426,7 +16501,7 @@ tc_main_tlw_files_under(
  * tc_main_has_tests:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at main.tlw:618.
+ * Defined at main.tlw:619.
  *
  * Returns: a `bool`
  */
@@ -16453,7 +16528,7 @@ tc_main_has_tests(
  * tc_main_cmd_test:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:632.
+ * Defined at main.tlw:633.
  *
  * Returns: a `int`
  */
@@ -16565,7 +16640,7 @@ tc_main_cmd_test(
  * tc_main_gcc_flags:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at main.tlw:690.
+ * Defined at main.tlw:691.
  *
  * Returns: (transfer full): a `str`
  */
@@ -16663,7 +16738,7 @@ tc_main_gcc_flags(
  * @c: (transfer none): a `Compiler`
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:723.
+ * Defined at main.tlw:724.
  *
  * Returns: a `bool`
  */
@@ -16686,7 +16761,7 @@ tc_main_has_main(
  * tc_main_cmd_build:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:731.
+ * Defined at main.tlw:732.
  *
  * Returns: a `int`
  */
@@ -16785,7 +16860,7 @@ tc_main_cmd_build(
 /*
  * tc_main_current_dir:
  *
- * Defined at main.tlw:779.
+ * Defined at main.tlw:780.
  *
  * Returns: (transfer full): a `str`
  */
@@ -16800,7 +16875,7 @@ tc_main_current_dir(
  * tc_main_have_program:
  * @name: (transfer none): a `str`
  *
- * Defined at main.tlw:784.
+ * Defined at main.tlw:785.
  *
  * Returns: a `bool`
  */
@@ -16815,7 +16890,7 @@ tc_main_have_program(
  * tc_main_find_manifest:
  * @dir: (transfer none): a `str`
  *
- * Defined at main.tlw:791.
+ * Defined at main.tlw:792.
  *
  * Returns: (transfer full): a `str`
  */
@@ -16856,7 +16931,7 @@ tc_main_find_manifest(
  * @root: (transfer none): a `str`
  * @p: (transfer none): a `str`
  *
- * Defined at main.tlw:808.
+ * Defined at main.tlw:809.
  *
  * Returns: (transfer full): a `str`
  */
@@ -16876,7 +16951,7 @@ tc_main_under(
  * @root: (transfer none): a `str`
  * @p: (transfer none): a `str`
  *
- * Defined at main.tlw:816.
+ * Defined at main.tlw:817.
  *
  * Returns: (transfer full): a `str`
  */
@@ -16900,7 +16975,7 @@ tc_main_shown(
  * @line: a `i64`
  * @col: a `i64`
  *
- * Defined at main.tlw:824.
+ * Defined at main.tlw:825.
  *
  * Returns: a `i64`
  */
@@ -16927,7 +17002,7 @@ tc_main_offset_of(
  * tc_main_load_manifest:
  * @path: (transfer none): a `str`
  *
- * Defined at main.tlw:840.
+ * Defined at main.tlw:841.
  *
  * Returns: (transfer full): a `Manifest`
  */
@@ -16997,7 +17072,7 @@ tc_main_load_manifest(
  * tc_main_is_project_call:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:869.
+ * Defined at main.tlw:870.
  *
  * Returns: a `bool`
  */
@@ -17034,7 +17109,7 @@ tc_main_is_project_call(
  * @m: (transfer none): a `Manifest`
  * @root: (transfer none): a `str`
  *
- * Defined at main.tlw:892.
+ * Defined at main.tlw:893.
  *
  * Returns: a `bool`
  */
@@ -17165,7 +17240,7 @@ tc_main_project_opts(
  * @o: (transfer none): a `Opts`
  * @m: (transfer none): a `Manifest`
  *
- * Defined at main.tlw:937.
+ * Defined at main.tlw:938.
  *
  * Returns: (transfer full): a `[i64]`
  */
@@ -17219,7 +17294,7 @@ tc_main_chosen_targets(
  * @root: (transfer none): a `str`
  * @build: (transfer none): a `str`
  *
- * Defined at main.tlw:959.
+ * Defined at main.tlw:960.
  *
  * Returns: a `int`
  */
@@ -17397,7 +17472,7 @@ tc_main_project_library(
  * @m: (transfer none): a `Manifest`
  * @root: (transfer none): a `str`
  *
- * Defined at main.tlw:1030.
+ * Defined at main.tlw:1031.
  *
  * Returns: a `int`
  */
@@ -17484,7 +17559,7 @@ tc_main_project_build(
  * @m: (transfer none): a `Manifest`
  * @root: (transfer none): a `str`
  *
- * Defined at main.tlw:1064.
+ * Defined at main.tlw:1065.
  *
  * Returns: a `int`
  */
@@ -17560,7 +17635,7 @@ tc_main_project_run(
  * @m: (transfer none): a `Manifest`
  * @root: (transfer none): a `str`
  *
- * Defined at main.tlw:1085.
+ * Defined at main.tlw:1086.
  *
  * Returns: a `int`
  */
@@ -17672,7 +17747,7 @@ tc_main_project_packages(
  * tc_main_project_new:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:1131.
+ * Defined at main.tlw:1132.
  *
  * Returns: a `int`
  */
@@ -17795,7 +17870,7 @@ tc_main_project_new(
  * tc_main_cmd_project:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:1186.
+ * Defined at main.tlw:1187.
  *
  * Returns: a `int`
  */
@@ -17933,7 +18008,7 @@ tc_main_cmd_project(
  * tlw_user_main:
  * @args: (transfer none): a `[str]`
  *
- * Defined at main.tlw:1260.
+ * Defined at main.tlw:1261.
  *
  * Returns: a `int`
  */
@@ -17946,6 +18021,9 @@ tlw_user_main(
 	g_autofree gchar *invoked = NULL;
 	gboolean have_command = 0;
 	o = tc_main_opts_new(g_strdup("render"), g_strdup(""), g_strdup(""), g_ptr_array_new_with_free_func(g_free), g_strdup(""), FALSE, FALSE, FALSE, g_strdup(""), g_strdup(""), 0, FALSE, g_ptr_array_new_with_free_func(g_free), FALSE, g_ptr_array_new_with_free_func(g_free), FALSE, FALSE, FALSE, FALSE, 10, FALSE, FALSE, FALSE, g_strdup(""), g_strdup(""), FALSE, FALSE, FALSE);
+	if (tc_backend_suet_requested(args)) {
+		return tc_backend_suet_handover(args);
+	}
 	i = 1;
 	invoked = tlw_str_basename(((gchar *)g_ptr_array_index(args, tlw_index(0, args->len))));
 	have_command = tlw_str_eq(invoked, "tallowc");
@@ -18142,6 +18220,8 @@ tlw_user_main(
 		}
 		else if ((tlw_str_eq((o)->command, "run") && tlw_str_eq(a, "--watch"))) {
 			(o)->watch = TRUE;
+		}
+		else if (tlw_str_eq(a, "--backend=c")) {
 		}
 		else if (((!have_command) && ((((((((((((tlw_str_eq(a, "render") || tlw_str_eq(a, "check")) || tlw_str_eq(a, "build")) || tlw_str_eq(a, "explain")) || tlw_str_eq(a, "run")) || tlw_str_eq(a, "test")) || tlw_str_eq(a, "fmt")) || tlw_str_eq(a, "lsp")) || tlw_str_eq(a, "dap")) || tlw_str_eq(a, "verify")) || tlw_str_eq(a, "new")) || tlw_str_eq(a, "list-packages")) || tlw_str_eq(a, "manifest")))) {
 			{
@@ -19013,7 +19093,7 @@ tc_diag_diag_explain_body(
 		return "One call is given the same value twice (or a value and something inside\nit), and the callee changes it through one parameter while it still uses\nthe other: one writer and a reader at once. The callee was checked\nassuming its parameters do not overlap; this call makes them overlap.\n\n    fn reset(xs: [str], x: str) { xs.clear(); xs.push(x.dup()); }\n    reset(d.lines, d.lines[0]);    /* E0617: x dies in the clear */\n\nFix: pass a copy (`d.lines[0].dup()`), or split the call. GObjects are\nshared and reference-counted: this rule does not apply to them.\n";
 	}
 	if (tlw_str_eq(n, "0618")) {
-		return "A function returns a borrow and takes several borrowed parameters the\nresult could point into, so elision cannot tell which. Name them on the\nresult: the result borrows only from those.\n\n    fn longer(a: str, b: str) -> borrow(a, b) str { ... }\n    fn get(m: Map, key: str) -> borrow(m) str { ... }\n\nElision needs no annotation when there is one borrowed parameter, when a\nmethod's receiver (`self`) is one, or when only one parameter's type can\nhold the result's type (a `?Json` cannot live in a `str`). Also reported\nwhen `borrow(x)` names a parameter that is not a borrowed Tallow value.\n";
+		return "A function returns a borrow (or an owned value holding borrows) and\ntakes several parameters the result could point into, so elision cannot\ntell which. Name them on the result: the result borrows only from those.\n\n    fn longer(a: str, b: str) -> borrow(a, b) str { ... }\n    fn get(m: Map, key: str) -> borrow(m) str { ... }\n    fn with(v: own View, s: str) -> borrow(v, s) own View { ... }\n\nThe candidates are the borrowed parameters whose type can hold what the\nresult points at (its type, or the types of its borrowing slots) and the\nowned parameters holding borrows of such types, whose borrows are handed\non. Elision needs no annotation when there is one candidate, or when a\nmethod's receiver (`self`) is one (a `?Json` cannot live in a `str`; a\n`Bc` with a `borrow Compiler` field cannot borrow from an `Expr`). Also\nreported when `borrow(x)` names a parameter that is neither a borrowed\nTallow value nor an owned value holding borrows.\n";
 	}
 	if (tlw_str_eq(n, "0619")) {
 		return "A function returns a borrow of a parameter its signature does not list as\na source (`-> borrow(a) T` names `a`; elision names the only candidate).\nCallers rely on the signature to know what the result keeps borrowed.\n\n    fn left(p: Pair, q: Pair) -> borrow(p) str { return q.a; }  /* E0619 */\n\nFix: add the parameter to `borrow(...)`, or return a borrow of a listed\none (or an owned copy, `-> own str` and `.dup()`).\n";
@@ -19279,11 +19359,63 @@ tc_ty_is_error(
 }
 
 /*
+ * tc_ty_has_error:
+ * @c: (transfer none): a `Compiler`
+ * @t: a `i64`
+ *
+ * Defined at types.tlw:277.
+ *
+ * Returns: a `bool`
+ */
+gboolean
+tc_ty_has_error(
+	TcTyCompiler *c,
+	gint64 t
+){
+	tlw_tail:
+	{
+		{
+			TcTyType *x = NULL;
+			if (tc_ty_is_error(c, t)) {
+				return TRUE;
+			}
+			x = ((TcTyType *)g_ptr_array_index((c)->types, tlw_index(t, (c)->types->len)));
+			if ((((x)->kind == TC_TY_T_KIND_K_ARRAY) || ((x)->kind == TC_TY_T_KIND_K_FUTURE))) {
+				{
+					TcTyCompiler * tlw_tc0 = c;
+					gint64 tlw_tc1 = (x)->elem;
+					c = tlw_tc0;
+					t = tlw_tc1;
+				}
+				goto tlw_tail;
+			}
+			if (((x)->kind == TC_TY_T_KIND_K_MAP)) {
+				return (tc_ty_has_error(c, (x)->key) || tc_ty_has_error(c, (x)->elem));
+			}
+			if ((((x)->kind == TC_TY_T_KIND_K_TUPLE) || ((x)->kind == TC_TY_T_KIND_K_FN))) {
+				{
+					guint tlw_i2 = 0;
+					gint64 e = 0;
+					for (tlw_i2 = 0; tlw_i2 < (x)->elems->len; tlw_i2++) {
+						e = g_array_index((x)->elems, gint64, tlw_i2);
+						if (tc_ty_has_error(c, e)) {
+							return TRUE;
+						}
+					}
+				}
+				return ((((x)->kind == TC_TY_T_KIND_K_FN) && ((x)->elem >= 0)) && tc_ty_has_error(c, (x)->elem));
+			}
+			return FALSE;
+		}
+	}
+}
+
+/*
  * tc_ty_is_nullable:
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at types.tlw:272.
+ * Defined at types.tlw:299.
  *
  * Returns: a `bool`
  */
@@ -19301,7 +19433,7 @@ tc_ty_is_nullable(
  * @a: a `i64`
  * @b: a `i64`
  *
- * Defined at types.tlw:276.
+ * Defined at types.tlw:303.
  *
  * Returns: a `bool`
  */
@@ -19369,7 +19501,7 @@ tc_ty_ty_equal(
  * @x: (transfer none): a `Type`
  * @y: (transfer none): a `Type`
  *
- * Defined at types.tlw:305.
+ * Defined at types.tlw:332.
  *
  * Returns: a `bool`
  */
@@ -19388,7 +19520,7 @@ tc_ty_fn_shape_equal(
  * @x: (transfer none): a `Type`
  * @y: (transfer none): a `Type`
  *
- * Defined at types.tlw:309.
+ * Defined at types.tlw:336.
  *
  * Returns: a `bool`
  */
@@ -19421,7 +19553,7 @@ tc_ty_tuple_equal(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at types.tlw:321.
+ * Defined at types.tlw:348.
  *
  * Returns: a `bool`
  */
@@ -19438,7 +19570,7 @@ tc_ty_is_tuple(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at types.tlw:326.
+ * Defined at types.tlw:353.
  *
  * Returns: a `bool`
  */
@@ -19472,7 +19604,7 @@ tc_ty_tuple_owns(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at types.tlw:340.
+ * Defined at types.tlw:367.
  *
  * Returns: a `bool`
  */
@@ -19489,7 +19621,7 @@ tc_ty_is_owner_type(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at types.tlw:348.
+ * Defined at types.tlw:375.
  */
 void
 tc_ty_register_tuple(
@@ -19528,7 +19660,7 @@ tc_ty_register_tuple(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at types.tlw:359.
+ * Defined at types.tlw:386.
  *
  * Returns: a `i64`
  */
@@ -19555,7 +19687,7 @@ tc_ty_strip_null(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at types.tlw:368.
+ * Defined at types.tlw:395.
  *
  * Returns: a `i64`
  */
@@ -19581,7 +19713,7 @@ tc_ty_with_null(
  * tc_ty_prim_name:
  * @k: a `TKind`
  *
- * Defined at types.tlw:377.
+ * Defined at types.tlw:404.
  *
  * Returns: (transfer none): a `str`
  */
@@ -19654,7 +19786,7 @@ tc_ty_prim_name(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at types.tlw:386.
+ * Defined at types.tlw:413.
  *
  * Returns: (transfer full): a `str`
  */
@@ -19665,6 +19797,9 @@ tc_ty_tname(
 ){
 	TcTyType *x = NULL;
 	GString *s __attribute__((cleanup(tlw_cleanup_GString))) = NULL;
+	if ((t < 0)) {
+		return g_strdup("?");
+	}
 	x = ((TcTyType *)g_ptr_array_index((c)->types, tlw_index(t, (c)->types->len)));
 	s = tlw_buf_new();
 	if ((x)->nullable) {
@@ -19784,7 +19919,7 @@ tc_ty_tname(
  * @c: (transfer none): a `Compiler`
  * @id: a `i64`
  *
- * Defined at types.tlw:453.
+ * Defined at types.tlw:484.
  *
  * Returns: (transfer none): a `Item`
  */
@@ -19805,7 +19940,7 @@ tc_ty_item_of(
  * @c: (transfer none): a `Compiler`
  * @it: (transfer none): a `Item`
  *
- * Defined at types.tlw:457.
+ * Defined at types.tlw:488.
  *
  * Returns: (transfer none): a `[Param]`
  */
@@ -19838,7 +19973,7 @@ tc_ty_item_params(
  * @c: (transfer none): a `Compiler`
  * @it: (transfer none): a `Item`
  *
- * Defined at types.tlw:465.
+ * Defined at types.tlw:496.
  *
  * Returns: (transfer none): a `[Field]`
  */
@@ -19866,7 +20001,7 @@ tc_ty_item_fields(
  * @c: (transfer none): a `Compiler`
  * @it: (transfer none): a `Item`
  *
- * Defined at types.tlw:472.
+ * Defined at types.tlw:503.
  *
  * Returns: (transfer none): a `[Variant]`
  */
@@ -19893,7 +20028,7 @@ tc_ty_item_variants(
  * tc_ty_item_is_enum:
  * @it: (transfer none): a `Item`
  *
- * Defined at types.tlw:479.
+ * Defined at types.tlw:510.
  *
  * Returns: a `bool`
  */
@@ -19919,7 +20054,7 @@ tc_ty_item_is_enum(
  * tc_ty_item_fallible:
  * @it: (transfer none): a `Item`
  *
- * Defined at types.tlw:486.
+ * Defined at types.tlw:517.
  *
  * Returns: a `bool`
  */
@@ -19950,7 +20085,7 @@ tc_ty_item_fallible(
  * tc_ty_item_is_fn:
  * @it: (transfer none): a `Item`
  *
- * Defined at types.tlw:494.
+ * Defined at types.tlw:525.
  *
  * Returns: a `bool`
  */
@@ -19977,7 +20112,7 @@ tc_ty_item_is_fn(
  * tc_ty_item_is_iface:
  * @it: (transfer none): a `Item`
  *
- * Defined at types.tlw:502.
+ * Defined at types.tlw:533.
  *
  * Returns: a `bool`
  */
@@ -19992,7 +20127,7 @@ tc_ty_item_is_iface(
  * tc_ty_item_is_type:
  * @it: (transfer none): a `Item`
  *
- * Defined at types.tlw:506.
+ * Defined at types.tlw:537.
  *
  * Returns: a `bool`
  */
@@ -20025,7 +20160,7 @@ tc_ty_item_is_type(
  * tc_ty_item_is_const:
  * @it: (transfer none): a `Item`
  *
- * Defined at types.tlw:516.
+ * Defined at types.tlw:547.
  *
  * Returns: a `bool`
  */
@@ -20040,7 +20175,7 @@ tc_ty_item_is_const(
  * tc_ty_item_free_fn:
  * @it: (transfer none): a `Item`
  *
- * Defined at types.tlw:520.
+ * Defined at types.tlw:551.
  *
  * Returns: (transfer none): a `str`
  */
@@ -20078,7 +20213,7 @@ tc_ty_item_free_fn(
  * tc_ty_item_is_gobject_type:
  * @it: (transfer none): a `Item`
  *
- * Defined at types.tlw:529.
+ * Defined at types.tlw:560.
  *
  * Returns: a `bool`
  */
@@ -20095,7 +20230,7 @@ tc_ty_item_is_gobject_type(
  * @item: a `i64`
  * @idx: a `i64`
  *
- * Defined at types.tlw:533.
+ * Defined at types.tlw:564.
  *
  * Returns: (transfer none): a `Variant`
  */
@@ -20117,7 +20252,7 @@ tc_ty_variant_of(
  * @fields: (transfer none): a `[Field]`
  * @name: (transfer none): a `str`
  *
- * Defined at types.tlw:537.
+ * Defined at types.tlw:568.
  *
  * Returns: a `i64`
  */
@@ -20145,7 +20280,7 @@ tc_ty_find_field(
  * tc_ty_last_component:
  * @dotted: (transfer none): a `str`
  *
- * Defined at types.tlw:546.
+ * Defined at types.tlw:577.
  *
  * Returns: (transfer full): a `str`
  */
@@ -20172,7 +20307,7 @@ tc_ty_last_component(
  * tc_ty_push_scope:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at types.tlw:555.
+ * Defined at types.tlw:586.
  */
 void
 tc_ty_push_scope(
@@ -20185,7 +20320,7 @@ tc_ty_push_scope(
  * tc_ty_pop_scope:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at types.tlw:559.
+ * Defined at types.tlw:590.
  */
 void
 tc_ty_pop_scope(
@@ -20199,7 +20334,7 @@ tc_ty_pop_scope(
  * @c: (transfer none): a `Compiler`
  * @name: (transfer none): a `str`
  *
- * Defined at types.tlw:564.
+ * Defined at types.tlw:595.
  *
  * Returns: (transfer full): a `str`
  */
@@ -20248,7 +20383,7 @@ tc_ty_alloc_cname(
  * @mutable: a `bool`
  * @kind: a `SymKind`
  *
- * Defined at types.tlw:579.
+ * Defined at types.tlw:610.
  *
  * Returns: a `i64`
  */
@@ -20281,7 +20416,7 @@ tc_ty_declare_local(
  * @c: (transfer none): a `Compiler`
  * @name: (transfer none): a `str`
  *
- * Defined at types.tlw:591.
+ * Defined at types.tlw:622.
  *
  * Returns: a `i64`
  */
@@ -20315,7 +20450,7 @@ tc_ty_lookup_local(
  * @c: (transfer none): a `Compiler`
  * @name: (transfer none): a `str`
  *
- * Defined at types.tlw:604.
+ * Defined at types.tlw:635.
  *
  * Returns: a `i64`
  */
@@ -20349,7 +20484,7 @@ tc_ty_lookup_outer_local(
  * @c: (transfer none): a `Compiler`
  * @item: a `i64`
  *
- * Defined at types.tlw:617.
+ * Defined at types.tlw:648.
  *
  * Returns: a `i64`
  */
@@ -20371,7 +20506,7 @@ tc_ty_item_symbol(
  * @name: (transfer none): a `str`
  * @l: (transfer none) (nullable): a `?Loc`
  *
- * Defined at types.tlw:632.
+ * Defined at types.tlw:663.
  *
  * Returns: a `i64`
  */
@@ -20475,7 +20610,7 @@ tc_ty_lookup_item(
  * @m: a `i64`
  * @name: (transfer none): a `str`
  *
- * Defined at types.tlw:675.
+ * Defined at types.tlw:706.
  *
  * Returns: a `i64`
  */
@@ -20523,7 +20658,7 @@ tc_ty_lookup_module(
  * @path: (transfer none): a `str`
  * @l: (transfer none) (nullable): a `?Loc`
  *
- * Defined at types.tlw:697.
+ * Defined at types.tlw:728.
  *
  * Returns: a `i64`
  */
@@ -20583,7 +20718,7 @@ tc_ty_lookup_path(
  * @path: (transfer none): a `str`
  * @l: (transfer none): a `Loc`
  *
- * Defined at types.tlw:721.
+ * Defined at types.tlw:752.
  *
  * Returns: a `i64`
  */
@@ -20638,7 +20773,7 @@ tc_ty_load_file(
  * @c: (transfer none): a `Compiler`
  * @dotted: (transfer none): a `str`
  *
- * Defined at types.tlw:745.
+ * Defined at types.tlw:776.
  *
  * Returns: (transfer full) (nullable): a `?str`
  */
@@ -20672,7 +20807,7 @@ tc_ty_find_module_file(
  * @c: (transfer none): a `Compiler`
  * @m: a `i64`
  *
- * Defined at types.tlw:756.
+ * Defined at types.tlw:787.
  */
 void
 tc_ty_register_module(
@@ -20702,7 +20837,7 @@ tc_ty_register_module(
  * @dotted: (transfer none): a `str`
  * @l: (transfer none): a `Loc`
  *
- * Defined at types.tlw:765.
+ * Defined at types.tlw:796.
  *
  * Returns: a `i64`
  */
@@ -20781,7 +20916,7 @@ tc_ty_import_module(
  * @path: (transfer none): a `str`
  * @use_prelude: a `bool`
  *
- * Defined at types.tlw:802.
+ * Defined at types.tlw:833.
  *
  * Returns: a `bool`
  */
@@ -20876,7 +21011,7 @@ tc_ty_compiler_load(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at types.tlw:843.
+ * Defined at types.tlw:874.
  *
  * Returns: (transfer full): a `str`
  */
@@ -20937,7 +21072,7 @@ tc_ty_gvalue_kind(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at types.tlw:892.
+ * Defined at types.tlw:923.
  *
  * Returns: (transfer full): a `str`
  */
@@ -20993,7 +21128,7 @@ tc_ty_future_kind(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at types.tlw:934.
+ * Defined at types.tlw:965.
  *
  * Returns: (transfer full): a `str`
  */
@@ -21033,7 +21168,7 @@ tc_ty_boxed_get_type(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at types.tlw:953.
+ * Defined at types.tlw:984.
  *
  * Returns: a `i64`
  */
@@ -21057,7 +21192,7 @@ tc_ty_future_type(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at types.tlw:964.
+ * Defined at types.tlw:995.
  *
  * Returns: (transfer full): a `str`
  */
@@ -23097,6 +23232,44 @@ tc_chk_coerce(
 }
 
 /*
+ * tc_chk_own_hint:
+ * @c: (transfer none): a `Compiler`
+ * @t: a `i64`
+ *
+ * Defined at check.tlw:808.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tc_chk_own_hint(
+	TcTyCompiler *c,
+	gint64 t
+){
+	TcTyType *x = NULL;
+	if ((t < 0)) {
+		return g_strdup("pass an owned value");
+	}
+	x = ((TcTyType *)g_ptr_array_index((c)->types, tlw_index(t, (c)->types->len)));
+	if (((x)->kind == TC_TY_T_KIND_K_STR)) {
+		return g_strdup("copy it with `.dup()`");
+	}
+	if (((((x)->kind == TC_TY_T_KIND_K_EXTERN) || ((x)->kind == TC_TY_T_KIND_K_STRUCT)) && tc_chk_is_gobject_item(tc_ty_item_of(c, (x)->item)))) {
+		return g_strdup("take a new reference with `.ref()`");
+	}
+	if ((((x)->kind == TC_TY_T_KIND_K_STRUCT) || ((x)->kind == TC_TY_T_KIND_K_SUM))) {
+		{
+			g_autofree gchar *tlw_t0 = NULL;
+			g_autofree gchar *tlw_t1 = NULL;
+			return g_strdup((tlw_t1 = g_strdup_printf("a `%s` has no `.dup()`: move an owned one here (an `own` parameter or a local not used afterwards), or build a new one from copies of its fields", (tlw_t0 = tc_ty_tname(c, t)))));
+		}
+	}
+	if ((((x)->kind == TC_TY_T_KIND_K_ARRAY) || ((x)->kind == TC_TY_T_KIND_K_MAP))) {
+		return g_strdup("move an owned one here (an `own` parameter or a local not used afterwards), or build a new one from copies of its elements");
+	}
+	return g_strdup("move an owned one here (an `own` parameter or a local not used afterwards)");
+}
+
+/*
  * tc_chk_coerce_after:
  * @c: (transfer none): a `Compiler`
  * @e: (transfer none): a `Expr`
@@ -23104,7 +23277,7 @@ tc_chk_coerce(
  * @ownp: a `bool`
  * @what: (transfer none): a `str`
  *
- * Defined at check.tlw:804.
+ * Defined at check.tlw:829.
  */
 void
 tc_chk_coerce_after(
@@ -23114,7 +23287,7 @@ tc_chk_coerce_after(
 	gboolean ownp,
 	const gchar *what
 ){
-	if ((tc_ty_is_error(c, (e)->ty) || tc_ty_is_error(c, ty))) {
+	if ((tc_ty_has_error(c, (e)->ty) || tc_ty_has_error(c, ty))) {
 		return;
 	}
 	if ((((((TcTyType *)g_ptr_array_index((c)->types, tlw_index((e)->ty, (c)->types->len))))->kind == TC_TY_T_KIND_K_UNIT) && ((((TcTyType *)g_ptr_array_index((c)->types, tlw_index(ty, (c)->types->len))))->kind != TC_TY_T_KIND_K_UNIT))) {
@@ -23165,7 +23338,8 @@ tc_chk_coerce_after(
 		{
 			g_autofree gchar *tlw_t11 = NULL;
 			g_autofree gchar *tlw_t12 = NULL;
-			tc_diag_diag_error((c)->d, (e)->loc, "E0601", (tlw_t12 = g_strdup_printf("%s needs an owned `%s` but this value is borrowed; copy it with `.dup()`", what, (tlw_t11 = tc_ty_tname(c, ty)))));
+			g_autofree gchar *tlw_t13 = NULL;
+			tc_diag_diag_error((c)->d, (e)->loc, "E0601", (tlw_t13 = g_strdup_printf("%s needs an owned `%s` but this value is borrowed; %s", what, (tlw_t11 = tc_ty_tname(c, ty)), (tlw_t12 = tc_chk_own_hint(c, ty)))));
 		}
 	}
 	if (ownp) {
@@ -23179,7 +23353,7 @@ tc_chk_coerce_after(
  * @id: a `i64`
  * @name: (transfer none): a `str`
  *
- * Defined at check.tlw:840.
+ * Defined at check.tlw:865.
  *
  * Returns: a `i64`
  */
@@ -23213,7 +23387,7 @@ tc_chk_variant_index(
  * @hint: a `i64`
  * @l: (transfer none): a `Loc`
  *
- * Defined at check.tlw:854.
+ * Defined at check.tlw:879.
  *
  * Returns: a `i64`
  */
@@ -23363,7 +23537,7 @@ tc_chk_find_variant(
  * @fields: (transfer none): a `[FieldInit]`
  * @name: (transfer none): a `str`
  *
- * Defined at check.tlw:923.
+ * Defined at check.tlw:948.
  *
  * Returns: a `i64`
  */
@@ -23391,7 +23565,7 @@ tc_chk_find_init(
  * tc_chk_needs_expected:
  * @e: (transfer none): a `Expr`
  *
- * Defined at check.tlw:933.
+ * Defined at check.tlw:958.
  *
  * Returns: a `bool`
  */
@@ -23439,7 +23613,7 @@ tc_chk_needs_expected(
  * @hint: a `i64`
  * @checked: (transfer none): a `[bool]`
  *
- * Defined at check.tlw:950.
+ * Defined at check.tlw:975.
  *
  * Returns: a `i64`
  */
@@ -23563,7 +23737,7 @@ tc_chk_construct_instance(
  * @inits: (transfer none): a `[FieldInit]`
  * @hint: a `i64`
  *
- * Defined at check.tlw:1005.
+ * Defined at check.tlw:1030.
  */
 void
 tc_chk_check_construct(
@@ -23744,7 +23918,7 @@ tc_chk_check_construct(
  * @item: a `i64`
  * @name: (transfer none): a `str`
  *
- * Defined at check.tlw:1097.
+ * Defined at check.tlw:1122.
  *
  * Returns: a `i64`
  */
@@ -23779,7 +23953,7 @@ tc_chk_enum_short_index(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at check.tlw:1106.
+ * Defined at check.tlw:1131.
  *
  * Returns: a `bool`
  */
@@ -23802,7 +23976,7 @@ tc_chk_interpolable(
  * @e: (transfer none): a `Expr`
  * @parts: (transfer none): a `[StrPart]`
  *
- * Defined at check.tlw:1114.
+ * Defined at check.tlw:1139.
  */
 void
 tc_chk_check_string(
@@ -23857,7 +24031,7 @@ tc_chk_check_string(
  * @c: (transfer none): a `Compiler`
  * @id: a `i64`
  *
- * Defined at check.tlw:1144.
+ * Defined at check.tlw:1169.
  *
  * Returns: (transfer none): a `str`
  */
@@ -23879,7 +24053,7 @@ tc_chk_method_type_name(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at check.tlw:1152.
+ * Defined at check.tlw:1177.
  *
  * Returns: (transfer full): a `str`
  */
@@ -23928,7 +24102,7 @@ tc_chk_method_prefix(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at check.tlw:1167.
+ * Defined at check.tlw:1192.
  *
  * Returns: a `i64`
  */
@@ -23966,7 +24140,7 @@ tc_chk_method_module(
  * @t: a `i64`
  * @m: (transfer none): a `str`
  *
- * Defined at check.tlw:1179.
+ * Defined at check.tlw:1204.
  *
  * Returns: a `i64`
  */
@@ -24020,7 +24194,7 @@ tc_chk_find_method(
  * @m: (transfer none): a `str`
  * @depth: a `i64`
  *
- * Defined at check.tlw:1208.
+ * Defined at check.tlw:1233.
  *
  * Returns: a `i64`
  */
@@ -24089,7 +24263,7 @@ tc_chk_inherited_method(
  * @fn_id: a `i64`
  * @recv_: (transfer none) (nullable): a `?Expr`
  *
- * Defined at check.tlw:1240.
+ * Defined at check.tlw:1265.
  */
 void
 tc_chk_check_args(
@@ -24163,7 +24337,7 @@ tc_chk_check_args(
  * tc_chk_in_pure:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at check.tlw:1281.
+ * Defined at check.tlw:1306.
  *
  * Returns: a `bool`
  */
@@ -24178,7 +24352,7 @@ tc_chk_in_pure(
  * tc_chk_place_root:
  * @e: (transfer none): a `Expr`
  *
- * Defined at check.tlw:1292.
+ * Defined at check.tlw:1317.
  *
  * Returns: a `i64`
  */
@@ -24225,7 +24399,7 @@ tc_chk_place_root(
  * @c: (transfer none): a `Compiler`
  * @sid: a `i64`
  *
- * Defined at check.tlw:1302.
+ * Defined at check.tlw:1327.
  *
  * Returns: (transfer full): a `str`
  */
@@ -24253,7 +24427,7 @@ tc_chk_pure_guard(
  * @c: (transfer none): a `Compiler`
  * @sid: a `i64`
  *
- * Defined at check.tlw:1318.
+ * Defined at check.tlw:1343.
  *
  * Returns: (transfer none): a `str`
  */
@@ -24273,7 +24447,7 @@ tc_chk_pure_guard_hint(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at check.tlw:1325.
+ * Defined at check.tlw:1350.
  *
  * Returns: a `bool`
  */
@@ -24290,7 +24464,7 @@ tc_chk_is_plain_fn(
  * @c: (transfer none): a `Compiler`
  * @e: (transfer none): a `Expr`
  *
- * Defined at check.tlw:1335.
+ * Defined at check.tlw:1360.
  *
  * Returns: a `bool`
  */
@@ -24317,7 +24491,7 @@ tc_chk_is_effect_param(
  * @callee_pure: a `bool`
  * @pt: a `i64`
  *
- * Defined at check.tlw:1350.
+ * Defined at check.tlw:1375.
  *
  * Returns: a `i64`
  */
@@ -24348,7 +24522,7 @@ tc_chk_arg_expect(
  * @a: (transfer none): a `Expr`
  * @what: (transfer none): a `str`
  *
- * Defined at check.tlw:1360.
+ * Defined at check.tlw:1385.
  */
 void
 tc_chk_check_effect_arg(
@@ -24377,7 +24551,7 @@ tc_chk_check_effect_arg(
  * @l: (transfer none): a `Loc`
  * @what: (transfer none): a `str`
  *
- * Defined at check.tlw:1370.
+ * Defined at check.tlw:1395.
  */
 void
 tc_chk_pure_error(
@@ -24414,7 +24588,7 @@ tc_chk_pure_error(
  * @it: (transfer none): a `Item`
  * @how: (transfer none): a `str`
  *
- * Defined at check.tlw:1384.
+ * Defined at check.tlw:1409.
  */
 void
 tc_chk_check_unsafe_use(
@@ -24437,7 +24611,7 @@ tc_chk_check_unsafe_use(
  * @e: (transfer none): a `Expr`
  * @fn_id: a `i64`
  *
- * Defined at check.tlw:1390.
+ * Defined at check.tlw:1415.
  */
 void
 tc_chk_finish_call(
@@ -24493,7 +24667,7 @@ tc_chk_finish_call(
  * @n: a `i64`
  * @name: (transfer none): a `str`
  *
- * Defined at check.tlw:1416.
+ * Defined at check.tlw:1441.
  */
 void
 tc_chk_expect_args(
@@ -24520,7 +24694,7 @@ tc_chk_expect_args(
  * tc_chk_is_gobject_item:
  * @it: (transfer none): a `Item`
  *
- * Defined at check.tlw:1428.
+ * Defined at check.tlw:1453.
  *
  * Returns: a `bool`
  */
@@ -24552,7 +24726,7 @@ tc_chk_is_gobject_item(
  * @recv_: (transfer none): a `Expr`
  * @m: (transfer none): a `str`
  *
- * Defined at check.tlw:1438.
+ * Defined at check.tlw:1463.
  *
  * Returns: a `bool`
  */
@@ -24735,7 +24909,7 @@ tc_chk_check_builtin_method(
  * tc_chk_is_builtin_fn:
  * @n: (transfer none): a `str`
  *
- * Defined at check.tlw:1577.
+ * Defined at check.tlw:1602.
  *
  * Returns: a `bool`
  */
@@ -24752,7 +24926,7 @@ tc_chk_is_builtin_fn(
  * @it: (transfer none): a `Item`
  * @params: (transfer none): a `[Param]`
  *
- * Defined at check.tlw:1586.
+ * Defined at check.tlw:1611.
  */
 void
 tc_chk_check_async_sig(
@@ -24808,7 +24982,7 @@ tc_chk_check_async_sig(
  * @targets: (transfer none): a `[Expr]`
  * @expect: a `i64`
  *
- * Defined at check.tlw:1614.
+ * Defined at check.tlw:1639.
  */
 void
 tc_chk_check_command(
@@ -24864,7 +25038,7 @@ tc_chk_check_command(
  * @t: a `i64`
  * @result: a `bool`
  *
- * Defined at check.tlw:1644.
+ * Defined at check.tlw:1669.
  *
  * Returns: a `bool`
  */
@@ -24909,7 +25083,7 @@ tc_chk_lua_marshals(
  * @t: a `i64`
  * @result: a `bool`
  *
- * Defined at check.tlw:1671.
+ * Defined at check.tlw:1696.
  *
  * Returns: a `bool`
  */
@@ -24943,7 +25117,7 @@ tc_chk_bash_marshals(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at check.tlw:1690.
+ * Defined at check.tlw:1715.
  *
  * Returns: a `bool`
  */
@@ -24982,7 +25156,7 @@ tc_chk_is_lua_state(
  * @result: (transfer none) (nullable): a `?TypeExpr`
  * @in_state: a `bool`
  *
- * Defined at check.tlw:1707.
+ * Defined at check.tlw:1732.
  */
 void
 tc_chk_check_script_inline(
@@ -25084,7 +25258,7 @@ tc_chk_check_script_inline(
 /*
  * tc_chk_bc_stats_wanted:
  *
- * Defined at check.tlw:1766.
+ * Defined at check.tlw:1791.
  *
  * Returns: a `bool`
  */
@@ -25102,7 +25276,7 @@ tc_chk_bc_stats_wanted(
 /*
  * tc_chk_cfg_lua_pkg:
  *
- * Defined at check.tlw:1770.
+ * Defined at check.tlw:1795.
  *
  * Returns: (transfer full): a `str`
  */
@@ -25117,7 +25291,7 @@ tc_chk_cfg_lua_pkg(
  * tc_chk_can_fail:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at check.tlw:1775.
+ * Defined at check.tlw:1800.
  *
  * Returns: a `bool`
  */
@@ -25137,7 +25311,7 @@ tc_chk_can_fail(
  * tc_chk_in_async:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at check.tlw:1783.
+ * Defined at check.tlw:1808.
  *
  * Returns: a `bool`
  */
@@ -25155,7 +25329,7 @@ tc_chk_in_async(
  * @args: (transfer none): a `[Expr]`
  * @n: (transfer none): a `str`
  *
- * Defined at check.tlw:1787.
+ * Defined at check.tlw:1812.
  */
 void
 tc_chk_check_builtin_call(
@@ -25259,7 +25433,7 @@ tc_chk_check_builtin_call(
  * @c: (transfer none): a `Compiler`
  * @args: (transfer none): a `[Expr]`
  *
- * Defined at check.tlw:1862.
+ * Defined at check.tlw:1887.
  */
 void
 tc_chk_check_all(
@@ -25283,7 +25457,7 @@ tc_chk_check_all(
  * @callee: (transfer none): a `Expr`
  * @args: (transfer none): a `[Expr]`
  *
- * Defined at check.tlw:1868.
+ * Defined at check.tlw:1893.
  */
 void
 tc_chk_check_call(
@@ -25650,7 +25824,7 @@ tc_chk_check_call(
  * @te: (transfer none): a `TypeExpr`
  * @out: (transfer none): a `[str]`
  *
- * Defined at check.tlw:2113.
+ * Defined at check.tlw:2138.
  */
 void
 tc_chk_collect_tvars(
@@ -25708,7 +25882,7 @@ tc_chk_collect_tvars(
  * @xs: (transfer none): a `[str]`
  * @n: (transfer none): a `str`
  *
- * Defined at check.tlw:2141.
+ * Defined at check.tlw:2166.
  *
  * Returns: a `bool`
  */
@@ -25738,7 +25912,7 @@ tc_chk_has_name(
  * @tps: (transfer none): a `[str]`
  * @binds: (transfer none): a `{str: i64}`
  *
- * Defined at check.tlw:2154.
+ * Defined at check.tlw:2179.
  */
 void
 tc_chk_unify(
@@ -25874,7 +26048,7 @@ tc_chk_unify(
  * @tps: (transfer none): a `[str]`
  * @binds: (transfer none): a `{str: i64}`
  *
- * Defined at check.tlw:2230.
+ * Defined at check.tlw:2255.
  *
  * Returns: a `bool`
  */
@@ -25926,7 +26100,7 @@ tc_chk_te_bound(
  * tc_chk_tvars_copy:
  * @m: (transfer none): a `{str: i64}`
  *
- * Defined at check.tlw:2258.
+ * Defined at check.tlw:2283.
  *
  * Returns: (transfer full): a `{str: i64}`
  */
@@ -25964,7 +26138,7 @@ tc_chk_tvars_copy(
  * @binds: (transfer none): a `{str: i64}`
  * @gm: a `i64`
  *
- * Defined at check.tlw:2267.
+ * Defined at check.tlw:2292.
  *
  * Returns: a `i64`
  */
@@ -26069,7 +26243,7 @@ tc_chk_resolve_bound(
  * @recv_: (transfer none) (nullable): a `?Expr`
  * @k: a `i64`
  *
- * Defined at check.tlw:2306.
+ * Defined at check.tlw:2331.
  *
  * Returns: (transfer none): a `Expr`
  */
@@ -26103,7 +26277,7 @@ tc_chk_call_arg(
  * @recv_: (transfer none) (nullable): a `?Expr`
  * @gid: a `i64`
  *
- * Defined at check.tlw:2324.
+ * Defined at check.tlw:2349.
  */
 void
 tc_chk_check_generic_call(
@@ -26275,7 +26449,7 @@ tc_chk_check_generic_call(
  * @gid: a `i64`
  * @binds: (transfer none): a `{str: i64}`
  *
- * Defined at check.tlw:2409.
+ * Defined at check.tlw:2434.
  *
  * Returns: a `i64`
  */
@@ -26457,7 +26631,7 @@ tc_chk_instantiate(
  * @c: (transfer none): a `Compiler`
  * @id: a `i64`
  *
- * Defined at check.tlw:2482.
+ * Defined at check.tlw:2507.
  *
  * Returns: (transfer none): a `str`
  */
@@ -26479,7 +26653,7 @@ tc_chk_sum_base_name(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at check.tlw:2491.
+ * Defined at check.tlw:2516.
  *
  * Returns: (transfer full): a `str`
  */
@@ -26573,7 +26747,7 @@ tc_chk_mangle_type(
  * @l: (transfer none): a `Loc`
  * @m: a `i64`
  *
- * Defined at check.tlw:2528.
+ * Defined at check.tlw:2553.
  *
  * Returns: a `i64`
  */
@@ -26605,7 +26779,7 @@ tc_chk_find_iface(
  * @c: (transfer none): a `Compiler`
  * @it: (transfer none): a `Item`
  *
- * Defined at check.tlw:2541.
+ * Defined at check.tlw:2566.
  */
 void
 tc_chk_bind_self(
@@ -26632,7 +26806,7 @@ tc_chk_bind_self(
  * @iid: a `i64`
  * @name: (transfer none): a `str`
  *
- * Defined at check.tlw:2552.
+ * Defined at check.tlw:2577.
  *
  * Returns: a `i64`
  */
@@ -26665,7 +26839,7 @@ tc_chk_param_type(
  * @c: (transfer none): a `Compiler`
  * @m: a `i64`
  *
- * Defined at check.tlw:2560.
+ * Defined at check.tlw:2585.
  */
 void
 tc_chk_declare_ifaces(
@@ -26747,7 +26921,7 @@ tc_chk_declare_ifaces(
  * @params: (transfer none): a `[Param]`
  * @ret: (transfer none) (nullable): a `?TypeExpr`
  *
- * Defined at check.tlw:2600.
+ * Defined at check.tlw:2625.
  */
 void
 tc_chk_declare_dict_fn(
@@ -26826,7 +27000,7 @@ tc_chk_declare_dict_fn(
  * @target: (transfer none): a `str`
  * @name: (transfer none): a `str`
  *
- * Defined at check.tlw:2626.
+ * Defined at check.tlw:2651.
  *
  * Returns: a `i64`
  */
@@ -26864,7 +27038,7 @@ tc_chk_impl_method(
  * @c: (transfer none): a `Compiler`
  * @m: a `i64`
  *
- * Defined at check.tlw:2635.
+ * Defined at check.tlw:2660.
  */
 void
 tc_chk_check_impls(
@@ -27043,7 +27217,7 @@ tc_chk_check_impls(
  * @l: (transfer none): a `Loc`
  * @gm: a `i64`
  *
- * Defined at check.tlw:2724.
+ * Defined at check.tlw:2749.
  *
  * Returns: (transfer full): a `str`
  */
@@ -27101,7 +27275,7 @@ tc_chk_impl_vtable(
  * @at: a `i64`
  * @pt: a `i64`
  *
- * Defined at check.tlw:2752.
+ * Defined at check.tlw:2777.
  *
  * Returns: a `bool`
  */
@@ -27145,7 +27319,7 @@ tc_chk_view_fits_param(
  * @recv_: (transfer none) (nullable): a `?Expr`
  * @gid: a `i64`
  *
- * Defined at check.tlw:2771.
+ * Defined at check.tlw:2796.
  */
 void
 tc_chk_check_dict_call(
@@ -27300,7 +27474,7 @@ tc_chk_check_dict_call(
  * @name: (transfer none): a `str`
  * @args: (transfer none): a `[Expr]`
  *
- * Defined at check.tlw:2850.
+ * Defined at check.tlw:2875.
  */
 void
 tc_chk_check_dict_method(
@@ -27420,7 +27594,7 @@ tc_chk_check_dict_method(
  * @c: (transfer none): a `Compiler`
  * @recv_: (transfer none): a `Expr`
  *
- * Defined at check.tlw:2916.
+ * Defined at check.tlw:2941.
  *
  * Returns: a `bool`
  */
@@ -27448,7 +27622,7 @@ tc_chk_signal_receiver_ok(
  * @t: a `i64`
  * @member: (transfer none): a `str`
  *
- * Defined at check.tlw:2924.
+ * Defined at check.tlw:2949.
  *
  * Returns: a `i64`
  */
@@ -27495,7 +27669,7 @@ tc_chk_find_signal(
  * @it: (transfer none): a `Item`
  * @f: (transfer none): a `Field`
  *
- * Defined at check.tlw:2940.
+ * Defined at check.tlw:2965.
  */
 void
 tc_chk_check_gtype_field(
@@ -27537,7 +27711,7 @@ tc_chk_check_gtype_field(
  * @c: (transfer none): a `Compiler`
  * @m: a `i64`
  *
- * Defined at check.tlw:2954.
+ * Defined at check.tlw:2979.
  */
 void
 tc_chk_resolve_gtypes(
@@ -27595,7 +27769,7 @@ tc_chk_resolve_gtypes(
  * @member: (transfer none): a `str`
  * @args: (transfer none): a `[Expr]`
  *
- * Defined at check.tlw:2987.
+ * Defined at check.tlw:3012.
  *
  * Returns: a `bool`
  */
@@ -27669,7 +27843,7 @@ tc_chk_try_signal_emit(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at check.tlw:3031.
+ * Defined at check.tlw:3056.
  *
  * Returns: a `bool`
  */
@@ -27711,7 +27885,7 @@ tc_chk_is_application(
  * @ht: a `i64`
  * @fty: a `i64`
  *
- * Defined at check.tlw:3058.
+ * Defined at check.tlw:3083.
  *
  * Returns: a `bool`
  */
@@ -27750,7 +27924,7 @@ tc_chk_base_handler_fits(
  * @t: a `i64`
  * @name: (transfer none): a `str`
  *
- * Defined at check.tlw:3077.
+ * Defined at check.tlw:3102.
  *
  * Returns: a `i64`
  */
@@ -27799,7 +27973,7 @@ tc_chk_find_gir_prop(
  * @member: (transfer none): a `str`
  * @args: (transfer none): a `[Expr]`
  *
- * Defined at check.tlw:3097.
+ * Defined at check.tlw:3122.
  *
  * Returns: a `bool`
  */
@@ -27901,7 +28075,7 @@ tc_chk_try_signal_connect(
  * @ret: a `i64`
  * @ret_own: a `bool`
  *
- * Defined at check.tlw:3137.
+ * Defined at check.tlw:3162.
  *
  * Returns: a `i64`
  */
@@ -27958,7 +28132,7 @@ tc_chk_fn_type(
  * @callee: (transfer none): a `Expr`
  * @args: (transfer none): a `[Expr]`
  *
- * Defined at check.tlw:3149.
+ * Defined at check.tlw:3174.
  */
 void
 tc_chk_check_closure_call(
@@ -28055,7 +28229,7 @@ tc_chk_check_closure_call(
  * tc_chk_names_copy:
  * @m: (transfer none): a `{str: bool}`
  *
- * Defined at check.tlw:3199.
+ * Defined at check.tlw:3224.
  *
  * Returns: (transfer full): a `{str: bool}`
  */
@@ -28090,7 +28264,7 @@ tc_chk_names_copy(
  * @c: (transfer none): a `Compiler`
  * @cap: (transfer none): a `Cap`
  *
- * Defined at check.tlw:3212.
+ * Defined at check.tlw:3237.
  */
 void
 tc_chk_check_capture(
@@ -28156,7 +28330,7 @@ tc_chk_check_capture(
  * @holes: (transfer none): a `[i64]`
  * @expect: a `i64`
  *
- * Defined at check.tlw:3255.
+ * Defined at check.tlw:3280.
  */
 void
 tc_chk_check_lambda(
@@ -28358,7 +28532,7 @@ tc_chk_check_lambda(
  * @id: a `i64`
  * @caps: (transfer none): a `[Cap]`
  *
- * Defined at check.tlw:3362.
+ * Defined at check.tlw:3387.
  */
 void
 tc_chk_check_lambda_body(
@@ -28522,7 +28696,7 @@ tc_chk_check_lambda_body(
  * @a: a `Mode`
  * @b: a `Mode`
  *
- * Defined at check.tlw:3425.
+ * Defined at check.tlw:3450.
  *
  * Returns: a `Mode`
  */
@@ -28553,7 +28727,7 @@ tc_chk_merge_mode(
  * @name: (transfer none): a `str`
  * @expect: a `i64`
  *
- * Defined at check.tlw:3441.
+ * Defined at check.tlw:3466.
  */
 void
 tc_chk_check_ident(
@@ -28733,7 +28907,7 @@ tc_chk_check_ident(
  * @name: (transfer none): a `str`
  * @expect: a `i64`
  *
- * Defined at check.tlw:3525.
+ * Defined at check.tlw:3550.
  */
 void
 tc_chk_check_field(
@@ -28937,7 +29111,7 @@ tc_chk_check_field(
  * tc_chk_is_numeric_literal:
  * @e: (transfer none): a `Expr`
  *
- * Defined at check.tlw:3653.
+ * Defined at check.tlw:3678.
  *
  * Returns: a `bool`
  */
@@ -28952,7 +29126,7 @@ tc_chk_is_numeric_literal(
  * tc_chk_is_cmp:
  * @op: a `Op`
  *
- * Defined at check.tlw:3657.
+ * Defined at check.tlw:3682.
  *
  * Returns: a `bool`
  */
@@ -28968,7 +29142,7 @@ tc_chk_is_cmp(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at check.tlw:3667.
+ * Defined at check.tlw:3692.
  *
  * Returns: a `bool`
  */
@@ -28987,7 +29161,7 @@ tc_chk_is_op_type(
  * @c: (transfer none): a `Compiler`
  * @name: (transfer none): a `str`
  *
- * Defined at check.tlw:3673.
+ * Defined at check.tlw:3698.
  *
  * Returns: a `i64`
  */
@@ -29038,7 +29212,7 @@ tc_chk_ops_iface(
  * @mname: (transfer none): a `str`
  * @t: a `i64`
  *
- * Defined at check.tlw:3691.
+ * Defined at check.tlw:3716.
  *
  * Returns: a `i64`
  */
@@ -29086,7 +29260,7 @@ tc_chk_op_impl(
  * tc_chk_op_iface_name:
  * @op: a `Op`
  *
- * Defined at check.tlw:3708.
+ * Defined at check.tlw:3733.
  *
  * Returns: (transfer none): a `str`
  */
@@ -29131,7 +29305,7 @@ tc_chk_op_iface_name(
  * tc_chk_op_method_name:
  * @op: a `Op`
  *
- * Defined at check.tlw:3715.
+ * Defined at check.tlw:3740.
  *
  * Returns: (transfer none): a `str`
  */
@@ -29177,7 +29351,7 @@ tc_chk_op_method_name(
  * @c: (transfer none): a `Compiler`
  * @fid: a `i64`
  *
- * Defined at check.tlw:3723.
+ * Defined at check.tlw:3748.
  *
  * Returns: a `bool`
  */
@@ -29213,7 +29387,7 @@ tc_chk_op_fn_broken(
  * @fid: a `i64`
  * @kind: a `i64`
  *
- * Defined at check.tlw:3737.
+ * Defined at check.tlw:3762.
  */
 void
 tc_chk_op_finish(
@@ -29251,7 +29425,7 @@ tc_chk_op_finish(
  * @l: (transfer none): a `Expr`
  * @r: (transfer none): a `Expr`
  *
- * Defined at check.tlw:3753.
+ * Defined at check.tlw:3778.
  */
 void
 tc_chk_check_op_call(
@@ -29357,7 +29531,7 @@ tc_chk_check_op_call(
  * @e: (transfer none): a `Expr`
  * @operand: (transfer none): a `Expr`
  *
- * Defined at check.tlw:3808.
+ * Defined at check.tlw:3833.
  */
 void
 tc_chk_check_op_neg(
@@ -29393,7 +29567,7 @@ tc_chk_check_op_neg(
  * @r: (transfer none): a `Expr`
  * @expect: a `i64`
  *
- * Defined at check.tlw:3822.
+ * Defined at check.tlw:3847.
  */
 void
 tc_chk_check_binary(
@@ -29511,7 +29685,7 @@ tc_chk_check_binary(
  * @uns: a `bool`
  * @expect: a `i64`
  *
- * Defined at check.tlw:3904.
+ * Defined at check.tlw:3929.
  */
 void
 tc_chk_check_int(
@@ -29555,7 +29729,7 @@ tc_chk_check_int(
  * @elems: (transfer none): a `[Expr]`
  * @expect: a `i64`
  *
- * Defined at check.tlw:3931.
+ * Defined at check.tlw:3956.
  */
 void
 tc_chk_check_tuple_value(
@@ -29603,7 +29777,8 @@ tc_chk_check_tuple_value(
 					{
 						g_autofree gchar *tlw_t4 = NULL;
 						g_autofree gchar *tlw_t5 = NULL;
-						tc_diag_diag_error((c)->d, (el)->loc, "E0601", (tlw_t5 = g_strdup_printf("tuple element %" G_GINT64_FORMAT " needs an owned `%s` but this value is borrowed; copy it with `.dup()`", (gint64)(i), (tlw_t4 = tc_ty_tname(c, ety)))));
+						g_autofree gchar *tlw_t6 = NULL;
+						tc_diag_diag_error((c)->d, (el)->loc, "E0601", (tlw_t6 = g_strdup_printf("tuple element %" G_GINT64_FORMAT " needs an owned `%s` but this value is borrowed; %s", (gint64)(i), (tlw_t4 = tc_ty_tname(c, ety)), (tlw_t5 = tc_chk_own_hint(c, ety)))));
 					}
 				}
 				if (eown) {
@@ -29615,25 +29790,25 @@ tc_chk_check_tuple_value(
 				k = (((TcTyType *)g_ptr_array_index((c)->types, tlw_index(ety, (c)->types->len))))->kind;
 				if ((((k == TC_TY_T_KIND_K_UNIT) || (k == TC_TY_T_KIND_K_NEVER)) || tc_ty_is_tuple(c, ety))) {
 					{
-						g_autofree gchar *tlw_t6 = NULL;
 						g_autofree gchar *tlw_t7 = NULL;
-						tc_diag_diag_error((c)->d, (el)->loc, "E0209", (tlw_t7 = g_strdup_printf("a tuple element of type `%s` is not implemented in this tallow yet", (tlw_t6 = tc_ty_tname(c, ety)))));
+						g_autofree gchar *tlw_t8 = NULL;
+						tc_diag_diag_error((c)->d, (el)->loc, "E0209", (tlw_t8 = g_strdup_printf("a tuple element of type `%s` is not implemented in this tallow yet", (tlw_t7 = tc_ty_tname(c, ety)))));
 					}
 				}
 			}
 			{
-				GArray *tlw_v8 = NULL;
-				gint64 tlw_e9 = 0;
-				tlw_v8 = (((TcTyType *)g_ptr_array_index((c)->types, tlw_index(t, (c)->types->len))))->elems;
-				tlw_e9 = ety;
-				g_array_append_vals(tlw_v8, &tlw_e9, 1);
+				GArray *tlw_v9 = NULL;
+				gint64 tlw_e10 = 0;
+				tlw_v9 = (((TcTyType *)g_ptr_array_index((c)->types, tlw_index(t, (c)->types->len))))->elems;
+				tlw_e10 = ety;
+				g_array_append_vals(tlw_v9, &tlw_e10, 1);
 			}
 			{
-				GArray *tlw_v10 = NULL;
-				gboolean tlw_e11 = 0;
-				tlw_v10 = (((TcTyType *)g_ptr_array_index((c)->types, tlw_index(t, (c)->types->len))))->elems_own;
-				tlw_e11 = eown;
-				g_array_append_vals(tlw_v10, &tlw_e11, 1);
+				GArray *tlw_v11 = NULL;
+				gboolean tlw_e12 = 0;
+				tlw_v11 = (((TcTyType *)g_ptr_array_index((c)->types, tlw_index(t, (c)->types->len))))->elems_own;
+				tlw_e12 = eown;
+				g_array_append_vals(tlw_v11, &tlw_e12, 1);
 			}
 		}
 	}
@@ -29649,7 +29824,7 @@ tc_chk_check_tuple_value(
  * @mutable: a `bool`
  * @init: (transfer none): a `Expr`
  *
- * Defined at check.tlw:3966.
+ * Defined at check.tlw:3991.
  */
 void
 tc_chk_check_let_tuple(
@@ -29722,7 +29897,7 @@ tc_chk_check_let_tuple(
  * tc_chk_opens_arg_frame:
  * @e: (transfer none): a `Expr`
  *
- * Defined at check.tlw:3997.
+ * Defined at check.tlw:4022.
  *
  * Returns: a `bool`
  */
@@ -29737,7 +29912,7 @@ tc_chk_opens_arg_frame(
  * tc_chk_close_arg_frame:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at check.tlw:4006.
+ * Defined at check.tlw:4031.
  */
 void
 tc_chk_close_arg_frame(
@@ -29817,7 +29992,7 @@ tc_chk_close_arg_frame(
  * @expect: a `i64`
  * @want_value: a `bool`
  *
- * Defined at check.tlw:4025.
+ * Defined at check.tlw:4050.
  */
 void
 tc_chk_check_expr(
@@ -29843,7 +30018,7 @@ tc_chk_check_expr(
  * @expect: a `i64`
  * @want_value: a `bool`
  *
- * Defined at check.tlw:4036.
+ * Defined at check.tlw:4061.
  */
 void
 tc_chk_check_expr_k(
@@ -30521,7 +30696,7 @@ tc_chk_check_expr_k(
  * @rhs: (transfer none): a `Expr`
  * @expect: a `i64`
  *
- * Defined at check.tlw:4392.
+ * Defined at check.tlw:4417.
  */
 void
 tc_chk_check_coalesce(
@@ -30592,7 +30767,7 @@ tc_chk_check_coalesce(
  * tc_chk_pat_irrefutable:
  * @p: (transfer none): a `Pattern`
  *
- * Defined at check.tlw:4438.
+ * Defined at check.tlw:4463.
  *
  * Returns: a `bool`
  */
@@ -30627,7 +30802,7 @@ tc_chk_pat_irrefutable(
  * tc_chk_variant_pat_total:
  * @fields: (transfer none): a `[FieldPat]`
  *
- * Defined at check.tlw:4453.
+ * Defined at check.tlw:4478.
  *
  * Returns: a `bool`
  */
@@ -30664,7 +30839,7 @@ tc_chk_variant_pat_total(
  * @ty: a `i64`
  * @ownp: a `bool`
  *
- * Defined at check.tlw:4467.
+ * Defined at check.tlw:4492.
  */
 void
 tc_chk_bind_pattern(
@@ -30692,7 +30867,7 @@ tc_chk_bind_pattern(
  * @c: (transfer none): a `Compiler`
  * @scrut: (transfer none): a `Expr`
  *
- * Defined at check.tlw:4475.
+ * Defined at check.tlw:4500.
  *
  * Returns: a `bool`
  */
@@ -30730,7 +30905,7 @@ tc_chk_scrut_rooted(
  * @p: (transfer none): a `Pattern`
  * @ty: a `i64`
  *
- * Defined at check.tlw:4489.
+ * Defined at check.tlw:4514.
  */
 void
 tc_chk_check_pattern(
@@ -30916,7 +31091,7 @@ tc_chk_check_pattern(
  * tc_chk_is_result_match:
  * @arms: (transfer none): a `[Arm]`
  *
- * Defined at check.tlw:4583.
+ * Defined at check.tlw:4608.
  *
  * Returns: a `bool`
  */
@@ -30942,7 +31117,7 @@ tc_chk_is_result_match(
  * @c: (transfer none): a `Compiler`
  * @scrut: (transfer none): a `Expr`
  *
- * Defined at check.tlw:4593.
+ * Defined at check.tlw:4618.
  *
  * Returns: (transfer full): a `[i64]`
  */
@@ -30999,7 +31174,7 @@ tc_chk_scrut_tys(
  * @p: (transfer none): a `Pattern`
  * @tys: (transfer none): a `[i64]`
  *
- * Defined at check.tlw:4613.
+ * Defined at check.tlw:4638.
  */
 void
 tc_chk_check_tuple_pattern(
@@ -31049,7 +31224,7 @@ tc_chk_check_tuple_pattern(
  * @c: (transfer none): a `Compiler`
  * @ty: a `i64`
  *
- * Defined at check.tlw:4631.
+ * Defined at check.tlw:4656.
  *
  * Returns: a `i64`
  */
@@ -31075,7 +31250,7 @@ tc_chk_shape_count(
  * @p: (transfer none): a `Pattern`
  * @ty: a `i64`
  *
- * Defined at check.tlw:4643.
+ * Defined at check.tlw:4668.
  *
  * Returns: a `i64`
  */
@@ -31135,7 +31310,7 @@ tc_chk_shape_slot(
  * @ty: a `i64`
  * @i: a `i64`
  *
- * Defined at check.tlw:4679.
+ * Defined at check.tlw:4704.
  *
  * Returns: (transfer full): a `str`
  */
@@ -31181,7 +31356,7 @@ tc_chk_shape_name(
  * @p: (transfer none): a `Pattern`
  * @col: a `i64`
  *
- * Defined at check.tlw:4690.
+ * Defined at check.tlw:4715.
  *
  * Returns: (transfer none): a `Pattern`
  */
@@ -31213,7 +31388,7 @@ tc_chk_col_pat(
  * @tys: (transfer none): a `[i64]`
  * @wit: (transfer none): a `[str]`
  *
- * Defined at check.tlw:4712.
+ * Defined at check.tlw:4737.
  *
  * Returns: a `bool`
  */
@@ -31365,7 +31540,7 @@ tc_chk_tuple_useful(
  * @arms: (transfer none): a `[Arm]`
  * @tys: (transfer none): a `[i64]`
  *
- * Defined at check.tlw:4788.
+ * Defined at check.tlw:4813.
  */
 void
 tc_chk_check_exhaustive_tuple(
@@ -31454,7 +31629,7 @@ tc_chk_check_exhaustive_tuple(
  * @ty: a `i64`
  * @result: a `bool`
  *
- * Defined at check.tlw:4830.
+ * Defined at check.tlw:4855.
  */
 void
 tc_chk_check_exhaustive(
@@ -31668,7 +31843,7 @@ tc_chk_check_exhaustive(
  * tc_chk_expr_has_pre:
  * @e: (transfer none): a `Expr`
  *
- * Defined at check.tlw:4948.
+ * Defined at check.tlw:4973.
  *
  * Returns: a `bool`
  */
@@ -31781,7 +31956,7 @@ tc_chk_expr_has_pre(
  * tc_chk_opt_has_pre:
  * @e: (transfer none) (nullable): a `?Expr`
  *
- * Defined at check.tlw:4972.
+ * Defined at check.tlw:4997.
  *
  * Returns: a `bool`
  */
@@ -31807,7 +31982,7 @@ tc_chk_opt_has_pre(
  * tc_chk_any_has_pre:
  * @es: (transfer none): a `[Expr]`
  *
- * Defined at check.tlw:4979.
+ * Defined at check.tlw:5004.
  *
  * Returns: a `bool`
  */
@@ -31832,7 +32007,7 @@ tc_chk_any_has_pre(
  * tc_chk_parts_have_pre:
  * @parts: (transfer none): a `[StrPart]`
  *
- * Defined at check.tlw:4988.
+ * Defined at check.tlw:5013.
  *
  * Returns: a `bool`
  */
@@ -31857,7 +32032,7 @@ tc_chk_parts_have_pre(
  * tc_chk_inits_have_pre:
  * @fields: (transfer none): a `[FieldInit]`
  *
- * Defined at check.tlw:4997.
+ * Defined at check.tlw:5022.
  *
  * Returns: a `bool`
  */
@@ -31887,7 +32062,7 @@ tc_chk_inits_have_pre(
  * @expect: a `i64`
  * @want_value: a `bool`
  *
- * Defined at check.tlw:5006.
+ * Defined at check.tlw:5031.
  */
 void
 tc_chk_check_match(
@@ -32195,7 +32370,7 @@ tc_chk_check_match(
  * @c: (transfer none): a `Compiler`
  * @e: (transfer none): a `Expr`
  *
- * Defined at check.tlw:5192.
+ * Defined at check.tlw:5217.
  *
  * Returns: a `bool`
  */
@@ -32261,7 +32436,7 @@ tc_chk_expr_diverges(
  * tc_chk_contains_break:
  * @b: (transfer none): a `Block`
  *
- * Defined at check.tlw:5224.
+ * Defined at check.tlw:5249.
  *
  * Returns: a `bool`
  */
@@ -32347,7 +32522,7 @@ tc_chk_contains_break(
  * tc_chk_stmt_contains_break:
  * @s: (transfer none): a `Stmt`
  *
- * Defined at check.tlw:5269.
+ * Defined at check.tlw:5294.
  *
  * Returns: a `bool`
  */
@@ -32380,7 +32555,7 @@ tc_chk_stmt_contains_break(
  * tc_chk_opt_stmt_contains_break:
  * @s: (transfer none) (nullable): a `?Stmt`
  *
- * Defined at check.tlw:5277.
+ * Defined at check.tlw:5302.
  *
  * Returns: a `bool`
  */
@@ -32407,7 +32582,7 @@ tc_chk_opt_stmt_contains_break(
  * @c: (transfer none): a `Compiler`
  * @s: (transfer none): a `Stmt`
  *
- * Defined at check.tlw:5284.
+ * Defined at check.tlw:5309.
  *
  * Returns: a `bool`
  */
@@ -32481,7 +32656,7 @@ tc_chk_stmt_diverges_c(
  * @c: (transfer none): a `Compiler`
  * @b: (transfer none): a `Block`
  *
- * Defined at check.tlw:5303.
+ * Defined at check.tlw:5328.
  *
  * Returns: a `bool`
  */
@@ -32508,7 +32683,7 @@ tc_chk_block_diverges_c(
  * @c: (transfer none): a `Compiler`
  * @b: (transfer none): a `Block`
  *
- * Defined at check.tlw:5314.
+ * Defined at check.tlw:5339.
  */
 void
 tc_chk_check_block(
@@ -32531,7 +32706,7 @@ tc_chk_check_block(
  * @t: a `i64`
  * @name: (transfer none): a `str`
  *
- * Defined at check.tlw:5320.
+ * Defined at check.tlw:5345.
  *
  * Returns: a `i64`
  */
@@ -32556,7 +32731,7 @@ tc_chk_find_struct_field(
  * @compound: a `bool`
  * @op: a `Op`
  *
- * Defined at check.tlw:5327.
+ * Defined at check.tlw:5352.
  */
 void
 tc_chk_check_assign(
@@ -32591,7 +32766,7 @@ tc_chk_check_assign(
  * @compound: a `bool`
  * @op: a `Op`
  *
- * Defined at check.tlw:5339.
+ * Defined at check.tlw:5364.
  */
 void
 tc_chk_check_assign_k(
@@ -32813,7 +32988,7 @@ tc_chk_check_assign_k(
  * @texpr: (transfer none) (nullable): a `?TypeExpr`
  * @init: (transfer none): a `Expr`
  *
- * Defined at check.tlw:5463.
+ * Defined at check.tlw:5488.
  */
 void
 tc_chk_check_let(
@@ -32882,7 +33057,7 @@ tc_chk_check_let(
  * @v: (transfer none): a `Expr`
  * @what: (transfer none): a `str`
  *
- * Defined at check.tlw:5508.
+ * Defined at check.tlw:5533.
  */
 void
 tc_chk_check_match_temp(
@@ -32971,7 +33146,7 @@ tc_chk_check_match_temp(
  * @c: (transfer none): a `Compiler`
  * @a: (transfer none): a `Expr`
  *
- * Defined at check.tlw:5555.
+ * Defined at check.tlw:5580.
  *
  * Returns: a `bool`
  */
@@ -32994,7 +33169,7 @@ tc_chk_is_owned_temp(
  * @range: a `bool`
  * @body: (transfer none): a `Block`
  *
- * Defined at check.tlw:5559.
+ * Defined at check.tlw:5584.
  */
 void
 tc_chk_check_for(
@@ -33135,7 +33310,7 @@ tc_chk_check_for(
  * @c: (transfer none): a `Compiler`
  * @it: (transfer none): a `Item`
  *
- * Defined at check.tlw:5648.
+ * Defined at check.tlw:5673.
  */
 void
 tc_chk_check_contracts(
@@ -33212,7 +33387,7 @@ tc_chk_check_contracts(
  * @c: (transfer none): a `Compiler`
  * @ks: (transfer none): a `[Contract]`
  *
- * Defined at check.tlw:5689.
+ * Defined at check.tlw:5714.
  */
 void
 tc_chk_check_loop_contracts(
@@ -33248,7 +33423,7 @@ tc_chk_check_loop_contracts(
  * @e: (transfer none): a `Expr`
  * @sym: a `i64`
  *
- * Defined at check.tlw:5705.
+ * Defined at check.tlw:5730.
  *
  * Returns: a `bool`
  */
@@ -33405,7 +33580,7 @@ tc_chk_expr_mentions(
  * tc_chk_tail_fn_ok:
  * @f: (transfer none): a `Item`
  *
- * Defined at check.tlw:5764.
+ * Defined at check.tlw:5789.
  *
  * Returns: a `bool`
  */
@@ -33424,7 +33599,7 @@ tc_chk_tail_fn_ok(
  * @c: (transfer none): a `Compiler`
  * @a: (transfer none): a `Expr`
  *
- * Defined at check.tlw:5772.
+ * Defined at check.tlw:5797.
  *
  * Returns: a `bool`
  */
@@ -33485,7 +33660,7 @@ tc_chk_tail_arg_ok(
  * @prm: (transfer none): a `Param`
  * @a: (transfer none): a `Expr`
  *
- * Defined at check.tlw:5790.
+ * Defined at check.tlw:5815.
  *
  * Returns: a `bool`
  */
@@ -33507,7 +33682,7 @@ tc_chk_tail_param_ok(
  * @f: (transfer none): a `Item`
  * @v: (transfer none): a `Expr`
  *
- * Defined at check.tlw:5798.
+ * Defined at check.tlw:5823.
  */
 void
 tc_chk_mark_tail(
@@ -33577,7 +33752,7 @@ tc_chk_mark_tail(
  * @c: (transfer none): a `Compiler`
  * @it: (transfer none): a `Item`
  *
- * Defined at check.tlw:5834.
+ * Defined at check.tlw:5859.
  */
 void
 tc_chk_check_tailrec(
@@ -33618,7 +33793,7 @@ tc_chk_check_tailrec(
  * @s: (transfer none): a `Stmt`
  * @value: (transfer none) (nullable): a `?Expr`
  *
- * Defined at check.tlw:5849.
+ * Defined at check.tlw:5874.
  */
 void
 tc_chk_check_return(
@@ -33709,7 +33884,7 @@ tc_chk_check_return(
  * @c: (transfer none): a `Compiler`
  * @s: (transfer none): a `Stmt`
  *
- * Defined at check.tlw:5905.
+ * Defined at check.tlw:5930.
  */
 void
 tc_chk_check_stmt(
@@ -33879,7 +34054,7 @@ tc_chk_check_stmt(
  * @c: (transfer none): a `Compiler`
  * @id: a `i64`
  *
- * Defined at check.tlw:5987.
+ * Defined at check.tlw:6012.
  */
 void
 tc_chk_check_fn(
@@ -34041,7 +34216,7 @@ tc_chk_check_fn(
  * tc_chk_lua_name_ok:
  * @n: (transfer none): a `str`
  *
- * Defined at check.tlw:6046.
+ * Defined at check.tlw:6071.
  *
  * Returns: a `bool`
  */
@@ -34088,7 +34263,7 @@ tc_chk_lua_name_ok(
  * @id: a `i64`
  * @it: (transfer none): a `Item`
  *
- * Defined at check.tlw:6072.
+ * Defined at check.tlw:6097.
  */
 void
 tc_chk_check_lua_export(
@@ -34182,7 +34357,7 @@ tc_chk_check_lua_export(
  * @c: (transfer none): a `Compiler`
  * @id: a `i64`
  *
- * Defined at check.tlw:6112.
+ * Defined at check.tlw:6137.
  */
 void
 tc_chk_check_main(
@@ -34233,7 +34408,7 @@ tc_chk_check_main(
  * @id: a `i64`
  * @l: (transfer none): a `Loc`
  *
- * Defined at check.tlw:6148.
+ * Defined at check.tlw:6173.
  */
 void
 tc_chk_const_ready(
@@ -34278,7 +34453,7 @@ tc_chk_const_ready(
  * @texpr: (transfer none) (nullable): a `?TypeExpr`
  * @value: (transfer none): a `Expr`
  *
- * Defined at check.tlw:6167.
+ * Defined at check.tlw:6192.
  */
 void
 tc_chk_check_const(
@@ -34373,7 +34548,7 @@ tc_chk_check_const(
  * tc_chk_compiler_check:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at check.tlw:6224.
+ * Defined at check.tlw:6249.
  *
  * Returns: a `bool`
  */
@@ -34542,7 +34717,7 @@ tc_chk_compiler_check(
  * @l: (transfer none): a `Loc`
  * @why: (transfer none): a `str`
  *
- * Defined at check.tlw:6329.
+ * Defined at check.tlw:6354.
  */
 void
 tc_chk_ce_fail(
@@ -34565,7 +34740,7 @@ tc_chk_ce_fail(
  * tc_chk_ce_stop:
  * @ev: (transfer none): a `CEv`
  *
- * Defined at check.tlw:6336.
+ * Defined at check.tlw:6361.
  *
  * Returns: a `bool`
  */
@@ -34580,7 +34755,7 @@ tc_chk_ce_stop(
  * tc_chk_ce_lo:
  * @k: a `TKind`
  *
- * Defined at check.tlw:6341.
+ * Defined at check.tlw:6366.
  *
  * Returns: a `i64`
  */
@@ -34619,7 +34794,7 @@ tc_chk_ce_lo(
  * tc_chk_ce_hi:
  * @k: a `TKind`
  *
- * Defined at check.tlw:6348.
+ * Defined at check.tlw:6373.
  *
  * Returns: a `i64`
  */
@@ -34666,7 +34841,7 @@ tc_chk_ce_hi(
  * @e: (transfer none): a `Expr`
  * @v: a `i64`
  *
- * Defined at check.tlw:6355.
+ * Defined at check.tlw:6380.
  *
  * Returns: a `i64`
  */
@@ -34701,7 +34876,7 @@ tc_chk_ce_fit(
  * @a: a `i64`
  * @b: a `i64`
  *
- * Defined at check.tlw:6368.
+ * Defined at check.tlw:6393.
  *
  * Returns: a `i64`
  */
@@ -34837,7 +35012,7 @@ tc_chk_ce_arith(
  * tc_chk_ce_bool:
  * @b: a `bool`
  *
- * Defined at check.tlw:6471.
+ * Defined at check.tlw:6496.
  *
  * Returns: a `i64`
  */
@@ -34857,7 +35032,7 @@ tc_chk_ce_bool(
  * @id: a `i64`
  * @l: (transfer none): a `Loc`
  *
- * Defined at check.tlw:6478.
+ * Defined at check.tlw:6503.
  *
  * Returns: a `i64`
  */
@@ -34910,7 +35085,7 @@ tc_chk_ce_const(
  * @env: (transfer none): a `{i64: i64}`
  * @e: (transfer none): a `Expr`
  *
- * Defined at check.tlw:6503.
+ * Defined at check.tlw:6528.
  *
  * Returns: a `i64`
  */
@@ -35171,7 +35346,7 @@ tc_chk_ce_expr(
  * @args: (transfer none): a `[i64]`
  * @l: (transfer none): a `Loc`
  *
- * Defined at check.tlw:6625.
+ * Defined at check.tlw:6650.
  *
  * Returns: a `i64`
  */
@@ -35246,7 +35421,7 @@ tc_chk_ce_call(
  * @vals: (transfer none): a `[i64]`
  * @col: a `i64`
  *
- * Defined at check.tlw:6656.
+ * Defined at check.tlw:6681.
  *
  * Returns: a `bool`
  */
@@ -35320,7 +35495,7 @@ tc_chk_ce_pat(
  * @arms: (transfer none): a `[Arm]`
  * @l: (transfer none): a `Loc`
  *
- * Defined at check.tlw:6683.
+ * Defined at check.tlw:6708.
  *
  * Returns: a `i64`
  */
@@ -35392,7 +35567,7 @@ tc_chk_ce_match(
  * @env: (transfer none): a `{i64: i64}`
  * @b: (transfer none): a `Block`
  *
- * Defined at check.tlw:6714.
+ * Defined at check.tlw:6739.
  */
 void
 tc_chk_ce_block(
@@ -35419,7 +35594,7 @@ tc_chk_ce_block(
  * @env: (transfer none): a `{i64: i64}`
  * @s: (transfer none): a `Stmt`
  *
- * Defined at check.tlw:6723.
+ * Defined at check.tlw:6748.
  */
 void
 tc_chk_ce_stmt(
@@ -35596,7 +35771,7 @@ tc_chk_ce_stmt(
  * tc_chk_fold_consts:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at check.tlw:6818.
+ * Defined at check.tlw:6843.
  */
 void
 tc_chk_fold_consts(
@@ -59711,6 +59886,122 @@ tc_man_new_makefile(
 }
 
 /*
+ * tc_backend_suet_requested:
+ * @args: (transfer none): a `[str]`
+ *
+ * Defined at backend.tlw:16.
+ *
+ * Returns: a `bool`
+ */
+gboolean
+tc_backend_suet_requested(
+	GPtrArray *args
+){
+	if ((((gint64)(args)->len) < 2)) {
+		return FALSE;
+	}
+	if (tlw_str_eq(((gchar *)g_ptr_array_index(args, tlw_index(1, args->len))), "repl")) {
+		return TRUE;
+	}
+	if ((!tlw_str_eq(((gchar *)g_ptr_array_index(args, tlw_index(1, args->len))), "run"))) {
+		return FALSE;
+	}
+	{
+		gint64 i = 0;
+		gint64 tlw_end0 = 0;
+		tlw_end0 = ((gint64)(args)->len);
+		for (i = 2; i < tlw_end0; i++) {
+			const gchar *a = NULL;
+			a = ((gchar *)g_ptr_array_index(args, tlw_index(i, args->len)));
+			if (tlw_str_eq(a, "--backend=suet")) {
+				return TRUE;
+			}
+			if ((!tlw_str_starts_with(a, "-"))) {
+				return FALSE;
+			}
+		}
+	}
+	return FALSE;
+}
+
+/*
+ * tc_backend_self_dir:
+ *
+ * Defined at backend.tlw:39.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tc_backend_self_dir(
+	void
+){
+	return tlw_inline_c30();
+}
+
+/*
+ * tc_backend_suet_handover:
+ * @args: (transfer none): a `[str]`
+ *
+ * Defined at backend.tlw:48.
+ *
+ * Returns: a `int`
+ */
+gint
+tc_backend_suet_handover(
+	GPtrArray *args
+){
+	GError *tlw_err = NULL;
+	{
+		g_autofree gchar *exe = NULL;
+		g_autoptr(GPtrArray) argv = NULL;
+		{
+			g_autofree gchar *tlw_t0 = NULL;
+			exe = g_strdup_printf("%s/tallow-suet", (tlw_t0 = tc_backend_self_dir()));
+		}
+		if ((!tlw_file_exists(exe))) {
+			{
+				gchar *tlw_n1 = NULL;
+				tlw_n1 = g_strdup("tallow-suet");
+				g_clear_pointer(&exe, g_free);
+				exe = tlw_n1;
+			}
+		}
+		{
+			g_autoptr(GPtrArray) tlw_a2 = NULL;
+			tlw_a2 = g_ptr_array_new_with_free_func(g_free);
+			g_ptr_array_add(tlw_a2, g_strdup(exe));
+			argv = g_steal_pointer(&tlw_a2);
+		}
+		{
+			gint64 i = 0;
+			gint64 tlw_end3 = 0;
+			tlw_end3 = ((gint64)(args)->len);
+			for (i = 1; i < tlw_end3; i++) {
+				g_ptr_array_add(argv, g_strdup(((gchar *)g_ptr_array_index(args, tlw_index(i, args->len)))));
+			}
+		}
+		{
+			gint64 tlw_r4 = 0;
+			tlw_run_command(argv, &tlw_r4, &tlw_err);
+			if ((tlw_err == NULL)) {
+				gint64 status = 0;
+				status = tlw_r4;
+				return ((gint)(status));
+			}
+			else {
+				g_autoptr(GError) e = g_steal_pointer(&tlw_err);
+				{
+					g_autofree gchar *tlw_t5 = NULL;
+					tlw_printerr((tlw_t5 = g_strdup_printf("tallow: cannot run tallow-suet (the suet backend; build it with libffi-devel): %s", (e)->message)));
+				}
+				return 1;
+			}
+		}
+	}
+	tlw_unreachable();
+}
+
+/*
  * tc_lex_keywords:
  *
  * Defined at lexer.tlw:36.
@@ -62914,7 +63205,7 @@ tc_parse_close_angle(
  * tc_parse_borrow_sources_ahead:
  * @p: (transfer none): a `Parser`
  *
- * Defined at parser.tlw:990.
+ * Defined at parser.tlw:991.
  *
  * Returns: a `i64`
  */
@@ -62936,7 +63227,7 @@ tc_parse_borrow_sources_ahead(
 		return 0;
 	}
 	next = (tc_parse_parser_tok_at(p, (i + 2)))->kind;
-	starts_type = (((((((next == TC_LEX_TOK_KIND_T_IDENT) || (next == TC_LEX_TOK_KIND_L_BRACKET)) || (next == TC_LEX_TOK_KIND_L_PAREN)) || (next == TC_LEX_TOK_KIND_QUESTION)) || (next == TC_LEX_TOK_KIND_KW_FN)) || (next == TC_LEX_TOK_KIND_KW_PURE)) || (((next == TC_LEX_TOK_KIND_L_BRACE) && ((tc_parse_parser_tok_at(p, (i + 3)))->kind == TC_LEX_TOK_KIND_T_IDENT)) && ((tc_parse_parser_tok_at(p, (i + 4)))->kind == TC_LEX_TOK_KIND_COLON)));
+	starts_type = ((((((((next == TC_LEX_TOK_KIND_T_IDENT) || (next == TC_LEX_TOK_KIND_L_BRACKET)) || (next == TC_LEX_TOK_KIND_L_PAREN)) || (next == TC_LEX_TOK_KIND_QUESTION)) || (next == TC_LEX_TOK_KIND_KW_FN)) || (next == TC_LEX_TOK_KIND_KW_PURE)) || (next == TC_LEX_TOK_KIND_KW_OWN)) || (((next == TC_LEX_TOK_KIND_L_BRACE) && ((tc_parse_parser_tok_at(p, (i + 3)))->kind == TC_LEX_TOK_KIND_T_IDENT)) && ((tc_parse_parser_tok_at(p, (i + 4)))->kind == TC_LEX_TOK_KIND_COLON)));
 	if ((!starts_type)) {
 		return 0;
 	}
@@ -62947,7 +63238,7 @@ tc_parse_borrow_sources_ahead(
  * tc_parse_parse_type:
  * @p: (transfer none): a `Parser`
  *
- * Defined at parser.tlw:1010.
+ * Defined at parser.tlw:1011.
  *
  * Returns: (transfer full): a `TypeExpr`
  */
@@ -63157,7 +63448,7 @@ tc_parse_parse_type(
  * tc_parse_parse_fallible:
  * @p: (transfer none): a `Parser`
  *
- * Defined at parser.tlw:1126.
+ * Defined at parser.tlw:1127.
  *
  * Returns: a `bool`
  */
@@ -63189,7 +63480,7 @@ tc_parse_parse_fallible(
  * tc_parse_parse_args:
  * @p: (transfer none): a `Parser`
  *
- * Defined at parser.tlw:1145.
+ * Defined at parser.tlw:1146.
  *
  * Returns: (transfer full): a `[Expr]`
  */
@@ -63223,7 +63514,7 @@ tc_parse_parse_args(
  * @l: (transfer none): a `Loc`
  * @name: (transfer none): a `str`
  *
- * Defined at parser.tlw:1163.
+ * Defined at parser.tlw:1164.
  *
  * Returns: (transfer full): a `Expr`
  */
@@ -63266,7 +63557,7 @@ tc_parse_parse_construct(
  * tc_parse_parse_jump_arm:
  * @p: (transfer none): a `Parser`
  *
- * Defined at parser.tlw:1191.
+ * Defined at parser.tlw:1192.
  *
  * Returns: (transfer full): a `Expr`
  */
@@ -63318,7 +63609,7 @@ tc_parse_parse_jump_arm(
  * tc_parse_parse_match:
  * @p: (transfer none): a `Parser`
  *
- * Defined at parser.tlw:1216.
+ * Defined at parser.tlw:1217.
  *
  * Returns: (transfer full): a `Expr`
  */
@@ -63422,7 +63713,7 @@ tc_parse_parse_match(
  * tc_parse_parse_inline:
  * @p: (transfer none): a `Parser`
  *
- * Defined at parser.tlw:1266.
+ * Defined at parser.tlw:1267.
  *
  * Returns: (transfer full): a `Expr`
  */
@@ -63499,7 +63790,7 @@ tc_parse_parse_inline(
  * tc_parse_placeholder:
  * @l: (transfer none): a `Loc`
  *
- * Defined at parser.tlw:1312.
+ * Defined at parser.tlw:1313.
  *
  * Returns: (transfer full): a `Expr`
  */
@@ -63515,7 +63806,7 @@ tc_parse_placeholder(
  * @p: (transfer none): a `Parser`
  * @t: (transfer none): a `Token`
  *
- * Defined at parser.tlw:1316.
+ * Defined at parser.tlw:1317.
  *
  * Returns: (transfer full): a `Expr`
  */
@@ -63571,7 +63862,7 @@ tc_parse_parse_int_text(
  * tc_parse_parse_primary:
  * @p: (transfer none): a `Parser`
  *
- * Defined at parser.tlw:1339.
+ * Defined at parser.tlw:1340.
  *
  * Returns: (transfer full): a `Expr`
  */
@@ -63800,7 +64091,7 @@ tc_parse_parse_primary(
  * tc_parse_parse_postfix:
  * @p: (transfer none): a `Parser`
  *
- * Defined at parser.tlw:1524.
+ * Defined at parser.tlw:1525.
  *
  * Returns: (transfer full): a `Expr`
  */
@@ -63951,7 +64242,7 @@ tc_parse_parse_postfix(
  * tc_parse_parse_unary:
  * @p: (transfer none): a `Parser`
  *
- * Defined at parser.tlw:1589.
+ * Defined at parser.tlw:1590.
  *
  * Returns: (transfer full): a `Expr`
  */
@@ -64053,7 +64344,7 @@ tc_parse_parse_unary(
  * @p: (transfer none): a `Parser`
  * @base: (transfer full): a `Expr`
  *
- * Defined at parser.tlw:1653.
+ * Defined at parser.tlw:1654.
  *
  * Returns: (transfer full): a `Expr`
  */
@@ -64077,7 +64368,7 @@ tc_parse_parse_power(
  * tc_parse_binop_prec:
  * @k: a `TokKind`
  *
- * Defined at parser.tlw:1660.
+ * Defined at parser.tlw:1661.
  *
  * Returns: a `i64`
  */
@@ -64152,7 +64443,7 @@ tc_parse_binop_prec(
  * tc_parse_binop_op:
  * @k: a `TokKind`
  *
- * Defined at parser.tlw:1675.
+ * Defined at parser.tlw:1676.
  *
  * Returns: a `Op`
  */
@@ -64225,7 +64516,7 @@ tc_parse_binop_op(
  * @p: (transfer none): a `Parser`
  * @min_prec: a `i64`
  *
- * Defined at parser.tlw:1683.
+ * Defined at parser.tlw:1684.
  *
  * Returns: (transfer full): a `Expr`
  */
@@ -64264,7 +64555,7 @@ tc_parse_parse_binary(
  * tc_parse_parse_pipeline:
  * @p: (transfer none): a `Parser`
  *
- * Defined at parser.tlw:1706.
+ * Defined at parser.tlw:1707.
  *
  * Returns: (transfer full): a `Expr`
  */
@@ -64344,7 +64635,7 @@ tc_parse_parse_pipeline(
  * tc_parse_parse_expr:
  * @p: (transfer none): a `Parser`
  *
- * Defined at parser.tlw:1736.
+ * Defined at parser.tlw:1737.
  *
  * Returns: (transfer full): a `Expr`
  */
@@ -64368,7 +64659,7 @@ tc_parse_parse_expr(
  * tc_parse_parse_pattern:
  * @p: (transfer none): a `Parser`
  *
- * Defined at parser.tlw:1749.
+ * Defined at parser.tlw:1750.
  *
  * Returns: (transfer full): a `Pattern`
  */
@@ -64558,7 +64849,7 @@ tc_parse_parse_pattern(
  * @p: (transfer none): a `Parser`
  * @neg: a `bool`
  *
- * Defined at parser.tlw:1886.
+ * Defined at parser.tlw:1887.
  *
  * Returns: (transfer full): a `Pattern`
  */
@@ -64602,7 +64893,7 @@ tc_parse_parse_int_pattern(
  * tc_parse_is_block_like:
  * @e: (transfer none): a `Expr`
  *
- * Defined at parser.tlw:1906.
+ * Defined at parser.tlw:1907.
  *
  * Returns: a `bool`
  */
@@ -64629,7 +64920,7 @@ tc_parse_is_block_like(
  * tc_parse_parse_if:
  * @p: (transfer none): a `Parser`
  *
- * Defined at parser.tlw:1914.
+ * Defined at parser.tlw:1915.
  *
  * Returns: (transfer full): a `Stmt`
  */
@@ -64679,7 +64970,7 @@ tc_parse_parse_if(
  * @p: (transfer none): a `Parser`
  * @arm_mode: a `bool`
  *
- * Defined at parser.tlw:1939.
+ * Defined at parser.tlw:1940.
  *
  * Returns: (transfer full): a `Stmt`
  */
@@ -64875,7 +65166,7 @@ tc_parse_parse_stmt(
  * @p: (transfer none): a `Parser`
  * @mutable: a `bool`
  *
- * Defined at parser.tlw:2062.
+ * Defined at parser.tlw:2063.
  *
  * Returns: (transfer full): a `Stmt`
  */
@@ -64941,7 +65232,7 @@ tc_parse_parse_let(
  * tc_parse_parse_block:
  * @p: (transfer none): a `Parser`
  *
- * Defined at parser.tlw:2098.
+ * Defined at parser.tlw:2099.
  *
  * Returns: (transfer full): a `Block`
  */
@@ -64957,7 +65248,7 @@ tc_parse_parse_block(
  * @p: (transfer none): a `Parser`
  * @arm_mode: a `bool`
  *
- * Defined at parser.tlw:2103.
+ * Defined at parser.tlw:2104.
  *
  * Returns: (transfer full): a `Block`
  */
@@ -65000,7 +65291,7 @@ tc_parse_parse_block_value(
  * tc_parse_parse_params:
  * @p: (transfer none): a `Parser`
  *
- * Defined at parser.tlw:2130.
+ * Defined at parser.tlw:2131.
  *
  * Returns: (transfer full): a `[Param]`
  */
@@ -65054,7 +65345,7 @@ tc_parse_parse_params(
  * @caps: (transfer none): a `[CapUse]`
  * @is_loop: a `bool`
  *
- * Defined at parser.tlw:2162.
+ * Defined at parser.tlw:2163.
  */
 void
 tc_parse_parse_contracts(
@@ -65119,7 +65410,7 @@ tc_parse_parse_contracts(
  * @p: (transfer none): a `Parser`
  * @out: (transfer none): a `[CapUse]`
  *
- * Defined at parser.tlw:2204.
+ * Defined at parser.tlw:2205.
  */
 void
 tc_parse_parse_cap_list(
@@ -65189,7 +65480,7 @@ tc_parse_parse_cap_list(
  * tc_parse_parse_fn_body:
  * @p: (transfer none): a `Parser`
  *
- * Defined at parser.tlw:2236.
+ * Defined at parser.tlw:2237.
  *
  * Returns: (transfer full): a `Block`
  */
@@ -65238,7 +65529,7 @@ tc_parse_parse_fn_body(
  * tc_parse_parse_fn:
  * @p: (transfer none): a `Parser`
  *
- * Defined at parser.tlw:2268.
+ * Defined at parser.tlw:2269.
  *
  * Returns: (transfer full): a `Item`
  */
@@ -65383,7 +65674,7 @@ tc_parse_parse_fn(
  * tc_parse_parse_signature:
  * @p: (transfer none): a `Parser`
  *
- * Defined at parser.tlw:2330.
+ * Defined at parser.tlw:2331.
  */
 void
 tc_parse_parse_signature(
@@ -65508,7 +65799,7 @@ tc_parse_parse_signature(
  * tc_parse_pat_copy:
  * @p: (transfer none): a `Pattern`
  *
- * Defined at parser.tlw:2408.
+ * Defined at parser.tlw:2409.
  *
  * Returns: (transfer full): a `Pattern`
  */
@@ -65627,7 +65918,7 @@ tc_parse_pat_copy(
  * @v: (transfer full): a `Expr`
  * @unit: a `bool`
  *
- * Defined at parser.tlw:2447.
+ * Defined at parser.tlw:2448.
  *
  * Returns: (transfer full): a `Stmt`
  */
@@ -65652,7 +65943,7 @@ tc_parse_clause_result(
  * tc_parse_one_stmt_block:
  * @s: (transfer full): a `Stmt`
  *
- * Defined at parser.tlw:2455.
+ * Defined at parser.tlw:2456.
  *
  * Returns: (transfer full): a `Block`
  */
@@ -65681,7 +65972,7 @@ tc_parse_one_stmt_block(
  * @p: (transfer none): a `Parser`
  * @name: (transfer none): a `str`
  *
- * Defined at parser.tlw:2462.
+ * Defined at parser.tlw:2463.
  *
  * Returns: a `bool`
  */
@@ -65698,7 +65989,7 @@ tc_parse_at_clause_of(
  * @p: (transfer none): a `Parser`
  * @m: (transfer none): a `Module`
  *
- * Defined at parser.tlw:2482.
+ * Defined at parser.tlw:2483.
  */
 void
 tc_parse_parse_definition(
@@ -66289,7 +66580,7 @@ tc_parse_parse_definition(
  * tc_parse_parse_fields:
  * @p: (transfer none): a `Parser`
  *
- * Defined at parser.tlw:2787.
+ * Defined at parser.tlw:2788.
  *
  * Returns: (transfer full): a `[Field]`
  */
@@ -66370,7 +66661,7 @@ tc_parse_parse_fields(
  * tc_parse_parse_sum:
  * @p: (transfer none): a `Parser`
  *
- * Defined at parser.tlw:2837.
+ * Defined at parser.tlw:2838.
  *
  * Returns: (transfer full): a `Item`
  */
@@ -66465,7 +66756,7 @@ tc_parse_parse_sum(
  * tc_parse_parse_extern:
  * @p: (transfer none): a `Parser`
  *
- * Defined at parser.tlw:2895.
+ * Defined at parser.tlw:2896.
  *
  * Returns: (transfer full): a `Item`
  */
@@ -66589,7 +66880,7 @@ tc_parse_parse_extern(
  * tc_parse_parse_const:
  * @p: (transfer none): a `Parser`
  *
- * Defined at parser.tlw:2960.
+ * Defined at parser.tlw:2961.
  *
  * Returns: (transfer full): a `Item`
  */
@@ -66634,7 +66925,7 @@ tc_parse_parse_const(
  * @col: a `i64`
  * @lambda_base: a `i64`
  *
- * Defined at parser.tlw:2987.
+ * Defined at parser.tlw:2988.
  *
  * Returns: (transfer full): a `Module`
  */
@@ -66664,7 +66955,7 @@ tc_parse_parse_fragment(
  * @p: (transfer none): a `Parser`
  * @m: (transfer none): a `Module`
  *
- * Defined at parser.tlw:3002.
+ * Defined at parser.tlw:3003.
  */
 void
 tc_parse_parse_items(
@@ -67177,7 +67468,7 @@ tc_parse_parse_items(
  * @kw: (transfer none): a `{str: TokKind}`
  * @src: a `i64`
  *
- * Defined at parser.tlw:3305.
+ * Defined at parser.tlw:3306.
  *
  * Returns: (transfer full): a `Module`
  */
@@ -67255,7 +67546,7 @@ tc_parse_parse_module(
  * tc_parse_parser_member_name:
  * @p: (transfer none): a `Parser`
  *
- * Defined at parser.tlw:3344.
+ * Defined at parser.tlw:3345.
  *
  * Returns: (transfer full): a `str`
  */
@@ -67397,7 +67688,7 @@ tc_gir_run_listing(
 	const gchar *dir,
 	const gchar *ns
 ){
-	return tlw_inline_c30(dir, ns);
+	return tlw_inline_c31(dir, ns);
 }
 
 /*
@@ -70796,7 +71087,7 @@ tc_bc_mk_node(
  * tc_bc_strs_copy:
  * @xs: (transfer none): a `[str]`
  *
- * Defined at borrow.tlw:118.
+ * Defined at borrow.tlw:124.
  *
  * Returns: (transfer full): a `[str]`
  */
@@ -70822,7 +71113,7 @@ tc_bc_strs_copy(
  * @xs: (transfer none): a `[str]`
  * @seg: (transfer none): a `str`
  *
- * Defined at borrow.tlw:127.
+ * Defined at borrow.tlw:133.
  *
  * Returns: (transfer full): a `[str]`
  */
@@ -70849,7 +71140,7 @@ tc_bc_strs_seg(
  * @a: (transfer none): a `[str]`
  * @b: (transfer none): a `[str]`
  *
- * Defined at borrow.tlw:135.
+ * Defined at borrow.tlw:141.
  *
  * Returns: (transfer full): a `[str]`
  */
@@ -70900,7 +71191,7 @@ tc_bc_strs_union(
  * @b0: (transfer full): a `BB`
  * @n: (transfer full): a `BNode`
  *
- * Defined at borrow.tlw:154.
+ * Defined at borrow.tlw:160.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -70942,7 +71233,7 @@ tc_bc_b_emit(
  * @b0: (transfer full): a `BB`
  * @l: (transfer none): a `Loc`
  *
- * Defined at borrow.tlw:169.
+ * Defined at borrow.tlw:175.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -70968,7 +71259,7 @@ tc_bc_b_detached(
  * @from: a `i64`
  * @to: a `i64`
  *
- * Defined at borrow.tlw:176.
+ * Defined at borrow.tlw:182.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -71001,7 +71292,7 @@ tc_bc_b_link(
  * @b0: (transfer full): a `BB`
  * @to: a `i64`
  *
- * Defined at borrow.tlw:185.
+ * Defined at borrow.tlw:191.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -71041,7 +71332,7 @@ tc_bc_b_link_cur(
  * @b0: (transfer full): a `BB`
  * @seg: (transfer none): a `str`
  *
- * Defined at borrow.tlw:200.
+ * Defined at borrow.tlw:206.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -71071,7 +71362,7 @@ tc_bc_b_seg(
  * @c: (transfer none): a `Compiler`
  * @l: (transfer none): a `Loc`
  *
- * Defined at borrow.tlw:207.
+ * Defined at borrow.tlw:213.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -71094,7 +71385,7 @@ tc_bc_b_free_loop(
  * tc_bc_b_none:
  * @b0: (transfer full): a `BB`
  *
- * Defined at borrow.tlw:212.
+ * Defined at borrow.tlw:218.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -71124,7 +71415,7 @@ tc_bc_b_none(
  * @vals: (transfer full): a `[str]`
  * @place: a `bool`
  *
- * Defined at borrow.tlw:219.
+ * Defined at borrow.tlw:225.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -71158,7 +71449,7 @@ tc_bc_b_set(
  * @sym: a `i64`
  * @l: (transfer none): a `Loc`
  *
- * Defined at borrow.tlw:226.
+ * Defined at borrow.tlw:232.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -71183,7 +71474,7 @@ tc_bc_b_use(
  * @l: (transfer none): a `Loc`
  * @what: (transfer none): a `str`
  *
- * Defined at borrow.tlw:230.
+ * Defined at borrow.tlw:236.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -71227,7 +71518,7 @@ tc_bc_b_inval(
  * @places: (transfer full): a `[str]`
  * @l: (transfer none): a `Loc`
  *
- * Defined at borrow.tlw:238.
+ * Defined at borrow.tlw:244.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -71254,7 +71545,7 @@ tc_bc_b_def(
  * @places: (transfer full): a `[str]`
  * @l: (transfer none): a `Loc`
  *
- * Defined at borrow.tlw:242.
+ * Defined at borrow.tlw:248.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -71289,7 +71580,7 @@ tc_bc_b_store(
  * tc_bc_b_pseudo:
  * @b0: (transfer full): a `BB`
  *
- * Defined at borrow.tlw:252.
+ * Defined at borrow.tlw:258.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -71313,7 +71604,7 @@ tc_bc_b_pseudo(
  * @b0: (transfer full): a `BB`
  * @l: (transfer none): a `Loc`
  *
- * Defined at borrow.tlw:264.
+ * Defined at borrow.tlw:270.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -71356,7 +71647,7 @@ tc_bc_b_pin(
  * tc_bc_b_open:
  * @b0: (transfer full): a `BB`
  *
- * Defined at borrow.tlw:280.
+ * Defined at borrow.tlw:286.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -71385,7 +71676,7 @@ tc_bc_b_open(
  * @mark: a `i64`
  * @l: (transfer none): a `Loc`
  *
- * Defined at borrow.tlw:287.
+ * Defined at borrow.tlw:293.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -71427,7 +71718,7 @@ tc_bc_b_free_to(
  * @c: (transfer none): a `Compiler`
  * @l: (transfer none): a `Loc`
  *
- * Defined at borrow.tlw:298.
+ * Defined at borrow.tlw:304.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -71473,7 +71764,7 @@ tc_bc_b_close(
  * @c: (transfer none): a `Compiler`
  * @s: a `i64`
  *
- * Defined at borrow.tlw:309.
+ * Defined at borrow.tlw:315.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -71504,7 +71795,7 @@ tc_bc_b_owned(
  * @c: (transfer none): a `Compiler`
  * @item: a `i64`
  *
- * Defined at borrow.tlw:320.
+ * Defined at borrow.tlw:326.
  *
  * Returns: a `bool`
  */
@@ -71521,7 +71812,7 @@ tc_bc_gir_item(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at borrow.tlw:329.
+ * Defined at borrow.tlw:335.
  *
  * Returns: a `bool`
  */
@@ -71573,7 +71864,7 @@ tc_bc_tracked(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at borrow.tlw:348.
+ * Defined at borrow.tlw:354.
  *
  * Returns: a `bool`
  */
@@ -71590,7 +71881,7 @@ tc_bc_carries(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at borrow.tlw:353.
+ * Defined at borrow.tlw:359.
  *
  * Returns: a `bool`
  */
@@ -71609,7 +71900,7 @@ tc_bc_elem_borrows(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at borrow.tlw:362.
+ * Defined at borrow.tlw:368.
  *
  * Returns: a `bool`
  */
@@ -71663,7 +71954,7 @@ tc_bc_holds_borrows(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at borrow.tlw:389.
+ * Defined at borrow.tlw:395.
  *
  * Returns: (transfer full): a `str`
  */
@@ -71689,7 +71980,7 @@ tc_bc_elem_seg(
  * @t: a `i64`
  * @name: (transfer none): a `str`
  *
- * Defined at borrow.tlw:401.
+ * Defined at borrow.tlw:407.
  *
  * Returns: (transfer full): a `str`
  */
@@ -71721,7 +72012,7 @@ tc_bc_field_seg(
  * @t: a `i64`
  * @i: a `i64`
  *
- * Defined at borrow.tlw:417.
+ * Defined at borrow.tlw:423.
  *
  * Returns: (transfer full): a `str`
  */
@@ -71744,7 +72035,7 @@ tc_bc_tuple_seg(
  * @c: (transfer none): a `Compiler`
  * @s: a `i64`
  *
- * Defined at borrow.tlw:428.
+ * Defined at borrow.tlw:434.
  *
  * Returns: a `bool`
  */
@@ -71766,7 +72057,7 @@ tc_bc_expandable(
  * @c: (transfer none): a `Compiler`
  * @s: a `i64`
  *
- * Defined at borrow.tlw:437.
+ * Defined at borrow.tlw:443.
  *
  * Returns: a `bool`
  */
@@ -71783,7 +72074,7 @@ tc_bc_borrowed_param(
  * @c: (transfer none): a `Compiler`
  * @s: a `i64`
  *
- * Defined at borrow.tlw:442.
+ * Defined at borrow.tlw:448.
  *
  * Returns: a `bool`
  */
@@ -71801,7 +72092,7 @@ tc_bc_outer_root(
  * @c: (transfer none): a `Compiler`
  * @es: (transfer none): a `[Expr]`
  *
- * Defined at borrow.tlw:448.
+ * Defined at borrow.tlw:454.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -71838,7 +72129,7 @@ tc_bc_b_exprs(
  * @b: (transfer none): a `BB`
  * @borrow_slot: a `bool`
  *
- * Defined at borrow.tlw:458.
+ * Defined at borrow.tlw:464.
  *
  * Returns: (transfer full): a `[str]`
  */
@@ -71859,7 +72150,7 @@ tc_bc_slot_vals(
  * @c: (transfer none): a `Compiler`
  * @e: (transfer none): a `Expr`
  *
- * Defined at borrow.tlw:469.
+ * Defined at borrow.tlw:475.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -72726,7 +73017,7 @@ tc_bc_b_expr(
  * @e: (transfer none): a `Expr`
  * @name: (transfer none): a `str`
  *
- * Defined at borrow.tlw:743.
+ * Defined at borrow.tlw:749.
  *
  * Returns: a `bool`
  */
@@ -72766,7 +73057,7 @@ tc_bc_construct_slot_borrows(
  * @fid: a `i64`
  * @args: (transfer full): a `[str]`
  *
- * Defined at borrow.tlw:765.
+ * Defined at borrow.tlw:771.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -72835,7 +73126,7 @@ tc_bc_b_call_node(
  * @i: a `i64`
  * @flags: (transfer none): a `str`
  *
- * Defined at borrow.tlw:787.
+ * Defined at borrow.tlw:793.
  *
  * Returns: (transfer full): a `[str]`
  */
@@ -72862,13 +73153,57 @@ tc_bc_arg_entries(
 }
 
 /*
+ * tc_bc_own_arg_entries:
+ * @b: (transfer none): a `BB`
+ * @i: a `i64`
+ * @source: a `bool`
+ *
+ * Defined at borrow.tlw:810.
+ *
+ * Returns: (transfer full): a `[str]`
+ */
+GPtrArray *
+tc_bc_own_arg_entries(
+	TcBcBB *b,
+	gint64 i,
+	gboolean source
+){
+	g_autoptr(GPtrArray) out = NULL;
+	g_autofree gchar *f = NULL;
+	out = g_ptr_array_new_with_free_func(g_free);
+	f = g_strdup("o");
+	if (source) {
+		{
+			gchar *tlw_n0 = NULL;
+			tlw_n0 = g_strdup("os");
+			g_clear_pointer(&f, g_free);
+			f = tlw_n0;
+		}
+	}
+	{
+		guint tlw_i1 = 0;
+		const gchar *p = NULL;
+		for (tlw_i1 = 0; tlw_i1 < (b)->vals->len; tlw_i1++) {
+			p = (const gchar *)g_ptr_array_index((b)->vals, tlw_i1);
+			if ((b)->vals_place) {
+				g_ptr_array_add(out, g_strdup_printf("%" G_GINT64_FORMAT "|%s|%s/&*", (gint64)(i), f, p));
+			}
+			else {
+				g_ptr_array_add(out, g_strdup_printf("%" G_GINT64_FORMAT "|%s|%s", (gint64)(i), f, p));
+			}
+		}
+	}
+	return g_steal_pointer(&out);
+}
+
+/*
  * tc_bc_unknown_flags:
  * @c: (transfer none): a `Compiler`
  * @impure: a `bool`
  * @ty: a `i64`
  * @source: a `bool`
  *
- * Defined at borrow.tlw:799.
+ * Defined at borrow.tlw:827.
  *
  * Returns: (transfer full): a `str`
  */
@@ -72908,7 +73243,7 @@ tc_bc_unknown_flags(
  * @callee: (transfer none): a `Expr`
  * @args: (transfer none): a `[Expr]`
  *
- * Defined at borrow.tlw:810.
+ * Defined at borrow.tlw:838.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -73122,22 +73457,30 @@ tc_bc_b_call(
 					g_clear_pointer(&b, tc_bc_bb_free);
 					b = tlw_n15;
 				}
-				if ((!gir)) {
+				if (((((!gir) && (((gint64)(params)->len) > 0)) && (((TcAstParam *)g_ptr_array_index(params, tlw_index(0, params->len))))->ownp) && tc_bc_holds_borrows(c, (((TcAstParam *)g_ptr_array_index(params, tlw_index(0, params->len))))->ty))) {
+					{
+						GPtrArray *tlw_n16 = NULL;
+						tlw_n16 = tc_bc_own_arg_entries(b, 0, (ext && tc_bc_has_i64(srcs, 0)));
+						g_clear_pointer(&entries_2, g_ptr_array_unref);
+						entries_2 = tlw_n16;
+					}
+				}
+				else if ((!gir)) {
 					g_autofree gchar *f = NULL;
 					f = g_strdup("");
 					if (ext) {
 						{
-							gchar *tlw_n16 = NULL;
-							tlw_n16 = tc_bc_unknown_flags(c, (!(it)->is_pure), (r_4)->ty, tc_bc_has_i64(srcs, 0));
+							gchar *tlw_n17 = NULL;
+							tlw_n17 = tc_bc_unknown_flags(c, (!(it)->is_pure), (r_4)->ty, tc_bc_has_i64(srcs, 0));
 							g_clear_pointer(&f, g_free);
-							f = tlw_n16;
+							f = tlw_n17;
 						}
 					}
 					{
-						GPtrArray *tlw_n17 = NULL;
-						tlw_n17 = tc_bc_arg_entries(b, 0, f);
+						GPtrArray *tlw_n18 = NULL;
+						tlw_n18 = tc_bc_arg_entries(b, 0, f);
 						g_clear_pointer(&entries_2, g_ptr_array_unref);
-						entries_2 = tlw_n17;
+						entries_2 = tlw_n18;
 					}
 				}
 				k_2 = 1;
@@ -73146,19 +73489,19 @@ tc_bc_b_call(
 			}
 		}
 		{
-			guint tlw_i18 = 0;
+			guint tlw_i19 = 0;
 			gint64 i_2 = 0;
 			TcAstExpr *a_2 = NULL;
-			for (tlw_i18 = 0; tlw_i18 < args->len; tlw_i18++) {
+			for (tlw_i19 = 0; tlw_i19 < args->len; tlw_i19++) {
 				gboolean own_param = 0;
 				g_autofree gchar *f_2 = NULL;
-				i_2 = (gint64)tlw_i18;
-				a_2 = (TcAstExpr *)g_ptr_array_index(args, tlw_i18);
+				i_2 = (gint64)tlw_i19;
+				a_2 = (TcAstExpr *)g_ptr_array_index(args, tlw_i19);
 				{
-					TcBcBB *tlw_n19 = NULL;
-					tlw_n19 = tc_bc_b_expr(g_steal_pointer(&b), c, a_2);
+					TcBcBB *tlw_n20 = NULL;
+					tlw_n20 = tc_bc_b_expr(g_steal_pointer(&b), c, a_2);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n19;
+					b = tlw_n20;
 				}
 				if (gir) {
 					continue;
@@ -73168,23 +73511,32 @@ tc_bc_b_call(
 					own_param = (((TcAstParam *)g_ptr_array_index(params, tlw_index((i_2 + k_2), params->len))))->ownp;
 				}
 				if (own_param) {
+					if (tc_bc_holds_borrows(c, (((TcAstParam *)g_ptr_array_index(params, tlw_index((i_2 + k_2), params->len))))->ty)) {
+						{
+							g_autoptr(GPtrArray) tlw_t21 = NULL;
+							GPtrArray *tlw_n22 = NULL;
+							tlw_n22 = tc_bc_strs_union(entries_2, (tlw_t21 = tc_bc_own_arg_entries(b, (i_2 + k_2), (ext && tc_bc_has_i64(srcs, (i_2 + k_2))))));
+							g_clear_pointer(&entries_2, g_ptr_array_unref);
+							entries_2 = tlw_n22;
+						}
+					}
 					continue;
 				}
 				f_2 = g_strdup("");
 				if (ext) {
 					{
-						gchar *tlw_n20 = NULL;
-						tlw_n20 = tc_bc_unknown_flags(c, (!(it)->is_pure), (a_2)->ty, tc_bc_has_i64(srcs, (i_2 + k_2)));
+						gchar *tlw_n23 = NULL;
+						tlw_n23 = tc_bc_unknown_flags(c, (!(it)->is_pure), (a_2)->ty, tc_bc_has_i64(srcs, (i_2 + k_2)));
 						g_clear_pointer(&f_2, g_free);
-						f_2 = tlw_n20;
+						f_2 = tlw_n23;
 					}
 				}
 				{
-					g_autoptr(GPtrArray) tlw_t21 = NULL;
-					GPtrArray *tlw_n22 = NULL;
-					tlw_n22 = tc_bc_strs_union(entries_2, (tlw_t21 = tc_bc_arg_entries(b, (i_2 + k_2), f_2)));
+					g_autoptr(GPtrArray) tlw_t24 = NULL;
+					GPtrArray *tlw_n25 = NULL;
+					tlw_n25 = tc_bc_strs_union(entries_2, (tlw_t24 = tc_bc_arg_entries(b, (i_2 + k_2), f_2)));
 					g_clear_pointer(&entries_2, g_ptr_array_unref);
-					entries_2 = tlw_n22;
+					entries_2 = tlw_n25;
 				}
 			}
 		}
@@ -73202,7 +73554,7 @@ tc_bc_b_call(
  * tc_bc_bools_copy:
  * @xs: (transfer none): a `[bool]`
  *
- * Defined at borrow.tlw:944.
+ * Defined at borrow.tlw:977.
  *
  * Returns: (transfer full): a `[bool]`
  */
@@ -73231,7 +73583,7 @@ tc_bc_bools_copy(
  * tc_bc_i64s_copy:
  * @xs: (transfer none): a `[i64]`
  *
- * Defined at borrow.tlw:952.
+ * Defined at borrow.tlw:985.
  *
  * Returns: (transfer full): a `[i64]`
  */
@@ -73261,7 +73613,7 @@ tc_bc_i64s_copy(
  * @xs: (transfer none): a `[i64]`
  * @v: a `i64`
  *
- * Defined at borrow.tlw:960.
+ * Defined at borrow.tlw:993.
  *
  * Returns: a `bool`
  */
@@ -73291,7 +73643,7 @@ tc_bc_has_i64(
  * @r: (transfer none): a `Expr`
  * @args: (transfer none): a `[Expr]`
  *
- * Defined at borrow.tlw:970.
+ * Defined at borrow.tlw:1003.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -73453,7 +73805,7 @@ tc_bc_b_builtin_method(
  * tc_bc_method_what:
  * @bi: a `Builtin`
  *
- * Defined at borrow.tlw:1042.
+ * Defined at borrow.tlw:1075.
  *
  * Returns: (transfer none): a `str`
  */
@@ -73500,7 +73852,7 @@ tc_bc_method_what(
  * @place: a `bool`
  * @ty: a `i64`
  *
- * Defined at borrow.tlw:1058.
+ * Defined at borrow.tlw:1091.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -73700,7 +74052,7 @@ tc_bc_b_pat(
  * @scrut: (transfer none): a `Expr`
  * @arms: (transfer none): a `[Arm]`
  *
- * Defined at borrow.tlw:1125.
+ * Defined at borrow.tlw:1158.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -73911,7 +74263,7 @@ tc_bc_b_match(
  * @c: (transfer none): a `Compiler`
  * @ss: (transfer none): a `[Stmt]`
  *
- * Defined at borrow.tlw:1204.
+ * Defined at borrow.tlw:1237.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -73949,7 +74301,7 @@ tc_bc_b_stmts(
  * @c: (transfer none): a `Compiler`
  * @blk: (transfer none): a `Block`
  *
- * Defined at borrow.tlw:1212.
+ * Defined at borrow.tlw:1245.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -73980,7 +74332,7 @@ tc_bc_b_block(
  * @c: (transfer none): a `Compiler`
  * @s: (transfer none): a `Stmt`
  *
- * Defined at borrow.tlw:1218.
+ * Defined at borrow.tlw:1251.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -74398,7 +74750,7 @@ tc_bc_b_stmt(
  * @range: a `bool`
  * @body: (transfer none): a `Block`
  *
- * Defined at borrow.tlw:1350.
+ * Defined at borrow.tlw:1383.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -74630,7 +74982,7 @@ tc_bc_b_for(
  * @value: (transfer none): a `Expr`
  * @compound: a `bool`
  *
- * Defined at borrow.tlw:1423.
+ * Defined at borrow.tlw:1456.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -74859,7 +75211,7 @@ tc_bc_b_assign(
  * @c: (transfer none): a `Compiler`
  * @fid: a `i64`
  *
- * Defined at borrow.tlw:1516.
+ * Defined at borrow.tlw:1549.
  *
  * Returns: (transfer full): a `BFlow`
  */
@@ -74871,6 +75223,7 @@ tc_bc_build_flow(
 	TcAstItem *it = NULL;
 	g_autoptr(TcBcBB) b = NULL;
 	g_autoptr(GArray) params = NULL;
+	g_autoptr(GArray) held = NULL;
 	it = tc_ty_item_of(c, fid);
 	b = tc_bc_bb_new(g_ptr_array_new_with_free_func((GDestroyNotify)tc_bc_b_node_free), 0, g_ptr_array_new_with_free_func(g_free), FALSE, g_array_new(FALSE, TRUE, sizeof(gint64)), g_array_new(FALSE, TRUE, sizeof(gint64)), g_array_new(FALSE, TRUE, sizeof(gint64)), g_array_new(FALSE, TRUE, sizeof(gint64)), g_array_new(FALSE, TRUE, sizeof(gint64)), 0, ((gint64)((c)->syms)->len), (-1));
 	if ((it)->is_unsafe) {
@@ -74906,7 +75259,35 @@ tc_bc_build_flow(
 		else {
 		}
 	}
-	return tc_bc_b_flow_new(fid, g_steal_pointer(&b), g_steal_pointer(&params), ((gint64)((c)->syms)->len));
+	held = g_array_new(FALSE, TRUE, sizeof(gint64));
+	{
+		guint tlw_i3 = 0;
+		gint64 p_2 = 0;
+		for (tlw_i3 = 0; tlw_i3 < params->len; tlw_i3++) {
+			p_2 = g_array_index(params, gint64, tlw_i3);
+			if ((((p_2 >= 0) && (((TcTySym *)g_ptr_array_index((c)->syms, tlw_index(p_2, (c)->syms->len))))->ownp) && tc_bc_holds_borrows(c, (((TcTySym *)g_ptr_array_index((c)->syms, tlw_index(p_2, (c)->syms->len))))->ty))) {
+				{
+					TcBcBB *tlw_n4 = NULL;
+					tlw_n4 = tc_bc_b_pseudo(g_steal_pointer(&b));
+					g_clear_pointer(&b, tc_bc_bb_free);
+					b = tlw_n4;
+				}
+				{
+					gint64 tlw_e5 = 0;
+					tlw_e5 = (b)->made;
+					g_array_append_vals(held, &tlw_e5, 1);
+				}
+			}
+			else {
+				{
+					gint64 tlw_e6 = 0;
+					tlw_e6 = (-1);
+					g_array_append_vals(held, &tlw_e6, 1);
+				}
+			}
+		}
+	}
+	return tc_bc_b_flow_new(fid, g_steal_pointer(&b), g_steal_pointer(&params), ((gint64)((c)->syms)->len), g_steal_pointer(&held));
 }
 
 /*
@@ -74914,7 +75295,7 @@ tc_bc_build_flow(
  * @c: (transfer none): a `Compiler`
  * @it: (transfer none): a `Item`
  *
- * Defined at borrow.tlw:1540.
+ * Defined at borrow.tlw:1583.
  *
  * Returns: a `bool`
  */
@@ -74940,7 +75321,7 @@ tc_bc_result_borrows(
  * @a: a `i64`
  * @b: a `i64`
  *
- * Defined at borrow.tlw:1552.
+ * Defined at borrow.tlw:1595.
  *
  * Returns: a `bool`
  */
@@ -74992,9 +75373,8 @@ tc_bc_same_shape(
  * @c: (transfer none): a `Compiler`
  * @from: a `i64`
  * @to: a `i64`
- * @depth: a `i64`
  *
- * Defined at borrow.tlw:1577.
+ * Defined at borrow.tlw:1622.
  *
  * Returns: a `bool`
  */
@@ -75002,108 +75382,267 @@ gboolean
 tc_bc_can_reach(
 	TcTyCompiler *c,
 	gint64 from,
-	gint64 to,
-	gint64 depth
+	gint64 to
 ){
-	tlw_tail:
+	g_autoptr(GArray) work = NULL;
+	g_autoptr(GHashTable) seen = NULL;
+	if (((from < 0) || (to < 0))) {
+		return FALSE;
+	}
 	{
+		g_autoptr(GArray) tlw_a0 = NULL;
+		gint64 tlw_e1 = 0;
+		tlw_a0 = g_array_new(FALSE, TRUE, sizeof(gint64));
+		tlw_e1 = from;
+		g_array_append_vals(tlw_a0, &tlw_e1, 1);
+		work = g_steal_pointer(&tlw_a0);
+	}
+	seen = tlw_i64_map_new(g_free);
+	while ((((gint64)(work)->len) > 0)) {
+		gint64 t = 0;
+		TcTyType *x = NULL;
 		{
-			TcTyType *x = NULL;
-			if ((((from < 0) || (to < 0)) || (depth > 6))) {
-				return (depth > 6);
+			gint64 tlw_e2 = 0;
+			tlw_e2 = g_array_index(work, gint64, tlw_array_pop_check(work->len));
+			g_array_set_size(work, work->len - 1);
+			t = tlw_e2;
+		}
+		{
+			gint64 tlw_k3 = 0;
+			gboolean tlw_b4 = FALSE;
+			tlw_b4 = (t < 0);
+			if (!tlw_b4) {
+				tlw_k3 = t;
+				tlw_b4 = g_hash_table_contains(seen, &tlw_k3);
 			}
-			if (tc_bc_same_shape(c, from, to)) {
-				return TRUE;
+			if (tlw_b4) {
+				continue;
 			}
-			x = ((TcTyType *)g_ptr_array_index((c)->types, tlw_index(from, (c)->types->len)));
-			if ((((x)->kind == TC_TY_T_KIND_K_ARRAY) || ((x)->kind == TC_TY_T_KIND_K_MAP))) {
-				{
-					TcTyCompiler * tlw_tc0 = c;
-					gint64 tlw_tc1 = (x)->elem;
-					gint64 tlw_tc2 = to;
-					gint64 tlw_tc3 = (depth + 1);
-					c = tlw_tc0;
-					from = tlw_tc1;
-					to = tlw_tc2;
-					depth = tlw_tc3;
-				}
-				goto tlw_tail;
+		}
+		{
+			gboolean tlw_e5 = 0;
+			tlw_e5 = TRUE;
+			g_hash_table_replace(seen, tlw_box_i64(t), g_memdup2(&tlw_e5, sizeof(tlw_e5)));
+		}
+		if (tc_bc_same_shape(c, t, to)) {
+			return TRUE;
+		}
+		x = ((TcTyType *)g_ptr_array_index((c)->types, tlw_index(t, (c)->types->len)));
+		if ((((x)->kind == TC_TY_T_KIND_K_ARRAY) || ((x)->kind == TC_TY_T_KIND_K_MAP))) {
+			{
+				gint64 tlw_e6 = 0;
+				tlw_e6 = (x)->elem;
+				g_array_append_vals(work, &tlw_e6, 1);
 			}
-			if (((x)->kind == TC_TY_T_KIND_K_TUPLE)) {
-				{
-					guint tlw_i4 = 0;
-					gint64 e = 0;
-					for (tlw_i4 = 0; tlw_i4 < (x)->elems->len; tlw_i4++) {
-						e = g_array_index((x)->elems, gint64, tlw_i4);
-						if (tc_bc_can_reach(c, e, to, (depth + 1))) {
-							return TRUE;
-						}
+		}
+		else if (((x)->kind == TC_TY_T_KIND_K_TUPLE)) {
+			{
+				guint tlw_i7 = 0;
+				gint64 e = 0;
+				for (tlw_i7 = 0; tlw_i7 < (x)->elems->len; tlw_i7++) {
+					e = g_array_index((x)->elems, gint64, tlw_i7);
+					{
+						gint64 tlw_e8 = 0;
+						tlw_e8 = e;
+						g_array_append_vals(work, &tlw_e8, 1);
 					}
 				}
-				return FALSE;
 			}
-			if (((x)->kind == TC_TY_T_KIND_K_STRUCT)) {
-				{
-					GPtrArray *tlw_v5 = NULL;
-					guint tlw_i6 = 0;
-					TcAstField *fl = NULL;
-					tlw_v5 = tc_ty_item_fields(c, tc_ty_item_of(c, (x)->item));
-					for (tlw_i6 = 0; tlw_i6 < tlw_v5->len; tlw_i6++) {
-						fl = (TcAstField *)g_ptr_array_index(tlw_v5, tlw_i6);
-						if (tc_bc_can_reach(c, (fl)->ty, to, (depth + 1))) {
-							return TRUE;
-						}
+		}
+		else if (((x)->kind == TC_TY_T_KIND_K_STRUCT)) {
+			{
+				GPtrArray *tlw_v9 = NULL;
+				guint tlw_i10 = 0;
+				TcAstField *fl = NULL;
+				tlw_v9 = tc_ty_item_fields(c, tc_ty_item_of(c, (x)->item));
+				for (tlw_i10 = 0; tlw_i10 < tlw_v9->len; tlw_i10++) {
+					fl = (TcAstField *)g_ptr_array_index(tlw_v9, tlw_i10);
+					{
+						gint64 tlw_e11 = 0;
+						tlw_e11 = (fl)->ty;
+						g_array_append_vals(work, &tlw_e11, 1);
 					}
 				}
-				return FALSE;
 			}
-			if (((x)->kind == TC_TY_T_KIND_K_SUM)) {
-				{
-					GPtrArray *tlw_v7 = NULL;
-					guint tlw_i8 = 0;
-					TcAstVariant *v = NULL;
-					tlw_v7 = tc_ty_item_variants(c, tc_ty_item_of(c, (x)->item));
-					for (tlw_i8 = 0; tlw_i8 < tlw_v7->len; tlw_i8++) {
-						v = (TcAstVariant *)g_ptr_array_index(tlw_v7, tlw_i8);
-						{
-							guint tlw_i9 = 0;
-							TcAstField *fl_2 = NULL;
-							for (tlw_i9 = 0; tlw_i9 < (v)->fields->len; tlw_i9++) {
-								fl_2 = (TcAstField *)g_ptr_array_index((v)->fields, tlw_i9);
-								if (tc_bc_can_reach(c, (fl_2)->ty, to, (depth + 1))) {
-									return TRUE;
-								}
+		}
+		else if (((x)->kind == TC_TY_T_KIND_K_SUM)) {
+			{
+				GPtrArray *tlw_v12 = NULL;
+				guint tlw_i13 = 0;
+				TcAstVariant *v = NULL;
+				tlw_v12 = tc_ty_item_variants(c, tc_ty_item_of(c, (x)->item));
+				for (tlw_i13 = 0; tlw_i13 < tlw_v12->len; tlw_i13++) {
+					v = (TcAstVariant *)g_ptr_array_index(tlw_v12, tlw_i13);
+					{
+						guint tlw_i14 = 0;
+						TcAstField *fl_2 = NULL;
+						for (tlw_i14 = 0; tlw_i14 < (v)->fields->len; tlw_i14++) {
+							fl_2 = (TcAstField *)g_ptr_array_index((v)->fields, tlw_i14);
+							{
+								gint64 tlw_e15 = 0;
+								tlw_e15 = (fl_2)->ty;
+								g_array_append_vals(work, &tlw_e15, 1);
 							}
 						}
 					}
 				}
-				return FALSE;
 			}
-			return ((x)->kind == TC_TY_T_KIND_K_EXTERN);
+		}
+		else if (((x)->kind == TC_TY_T_KIND_K_EXTERN)) {
+			return TRUE;
 		}
 	}
+	return FALSE;
 }
 
 /*
- * tc_bc_result_target:
+ * tc_bc_held_types:
  * @c: (transfer none): a `Compiler`
- * @it: (transfer none): a `Item`
+ * @t: a `i64`
  *
- * Defined at borrow.tlw:1620.
+ * Defined at borrow.tlw:1667.
  *
- * Returns: a `i64`
+ * Returns: (transfer full): a `[i64]`
  */
-gint64
-tc_bc_result_target(
+GArray *
+tc_bc_held_types(
 	TcTyCompiler *c,
-	TcAstItem *it
+	gint64 t
 ){
-	gint64 rt = 0;
-	rt = (it)->ret_ty;
-	if (((it)->ret_own && (((((TcTyType *)g_ptr_array_index((c)->types, tlw_index(rt, (c)->types->len))))->kind == TC_TY_T_KIND_K_ARRAY) || ((((TcTyType *)g_ptr_array_index((c)->types, tlw_index(rt, (c)->types->len))))->kind == TC_TY_T_KIND_K_MAP)))) {
-		return (((TcTyType *)g_ptr_array_index((c)->types, tlw_index(rt, (c)->types->len))))->elem;
+	g_autoptr(GArray) out = NULL;
+	TcTyType *x = NULL;
+	out = g_array_new(FALSE, TRUE, sizeof(gint64));
+	if (((t < 0) || tc_ty_is_error(c, t))) {
+		return g_steal_pointer(&out);
 	}
-	return rt;
+	x = ((TcTyType *)g_ptr_array_index((c)->types, tlw_index(t, (c)->types->len)));
+	if ((((x)->kind == TC_TY_T_KIND_K_ARRAY) || ((x)->kind == TC_TY_T_KIND_K_MAP))) {
+		if (tc_bc_elem_borrows(c, t)) {
+			{
+				gint64 tlw_e0 = 0;
+				tlw_e0 = (x)->elem;
+				g_array_append_vals(out, &tlw_e0, 1);
+			}
+		}
+		{
+			g_autoptr(GArray) tlw_t1 = NULL;
+			GArray *tlw_v2 = NULL;
+			guint tlw_i3 = 0;
+			gint64 h = 0;
+			tlw_v2 = (tlw_t1 = tc_bc_held_types(c, (x)->elem));
+			for (tlw_i3 = 0; tlw_i3 < tlw_v2->len; tlw_i3++) {
+				h = g_array_index(tlw_v2, gint64, tlw_i3);
+				{
+					gint64 tlw_e4 = 0;
+					tlw_e4 = h;
+					g_array_append_vals(out, &tlw_e4, 1);
+				}
+			}
+		}
+		return g_steal_pointer(&out);
+	}
+	if (((x)->kind == TC_TY_T_KIND_K_TUPLE)) {
+		{
+			guint tlw_i5 = 0;
+			gint64 i = 0;
+			gint64 e = 0;
+			for (tlw_i5 = 0; tlw_i5 < (x)->elems->len; tlw_i5++) {
+				i = (gint64)tlw_i5;
+				e = g_array_index((x)->elems, gint64, tlw_i5);
+				if (((!g_array_index((x)->elems_own, gboolean, tlw_index(i, (x)->elems_own->len))) && tc_ty_is_owner_type(c, e))) {
+					{
+						gint64 tlw_e6 = 0;
+						tlw_e6 = e;
+						g_array_append_vals(out, &tlw_e6, 1);
+					}
+				}
+			}
+		}
+		return g_steal_pointer(&out);
+	}
+	if ((((x)->kind == TC_TY_T_KIND_K_STRUCT) && tc_bc_tracked(c, t))) {
+		{
+			GPtrArray *tlw_v7 = NULL;
+			guint tlw_i8 = 0;
+			TcAstField *f = NULL;
+			tlw_v7 = tc_ty_item_fields(c, tc_ty_item_of(c, (x)->item));
+			for (tlw_i8 = 0; tlw_i8 < tlw_v7->len; tlw_i8++) {
+				f = (TcAstField *)g_ptr_array_index(tlw_v7, tlw_i8);
+				if (((((!(f)->ownp) && ((f)->ty >= 0)) && tc_ty_is_owner_type(c, (f)->ty)) && tc_bc_tracked(c, (f)->ty))) {
+					{
+						gint64 tlw_e9 = 0;
+						tlw_e9 = (f)->ty;
+						g_array_append_vals(out, &tlw_e9, 1);
+					}
+				}
+			}
+		}
+	}
+	return g_steal_pointer(&out);
+}
+
+/*
+ * tc_bc_can_reach_any:
+ * @c: (transfer none): a `Compiler`
+ * @from: a `i64`
+ * @tos: (transfer none): a `[i64]`
+ *
+ * Defined at borrow.tlw:1701.
+ *
+ * Returns: a `bool`
+ */
+gboolean
+tc_bc_can_reach_any(
+	TcTyCompiler *c,
+	gint64 from,
+	GArray *tos
+){
+	{
+		guint tlw_i0 = 0;
+		gint64 t = 0;
+		for (tlw_i0 = 0; tlw_i0 < tos->len; tlw_i0++) {
+			t = g_array_index(tos, gint64, tlw_i0);
+			if (((t < 0) || tc_bc_can_reach(c, from, t))) {
+				return TRUE;
+			}
+		}
+	}
+	return FALSE;
+}
+
+/*
+ * tc_bc_held_can_reach:
+ * @c: (transfer none): a `Compiler`
+ * @t: a `i64`
+ * @tos: (transfer none): a `[i64]`
+ *
+ * Defined at borrow.tlw:1711.
+ *
+ * Returns: a `bool`
+ */
+gboolean
+tc_bc_held_can_reach(
+	TcTyCompiler *c,
+	gint64 t,
+	GArray *tos
+){
+	if ((!tc_bc_holds_borrows(c, t))) {
+		return FALSE;
+	}
+	{
+		g_autoptr(GArray) tlw_t0 = NULL;
+		GArray *tlw_v1 = NULL;
+		guint tlw_i2 = 0;
+		gint64 h = 0;
+		tlw_v1 = (tlw_t0 = tc_bc_held_types(c, t));
+		for (tlw_i2 = 0; tlw_i2 < tlw_v1->len; tlw_i2++) {
+			h = g_array_index(tlw_v1, gint64, tlw_i2);
+			if (tc_bc_can_reach_any(c, h, tos)) {
+				return TRUE;
+			}
+		}
+	}
+	return FALSE;
 }
 
 /*
@@ -75111,7 +75650,7 @@ tc_bc_result_target(
  * @c: (transfer none): a `Compiler`
  * @it: (transfer none): a `Item`
  *
- * Defined at borrow.tlw:1633.
+ * Defined at borrow.tlw:1733.
  *
  * Returns: (transfer full): a `[i64]`
  */
@@ -75121,23 +75660,45 @@ tc_bc_borrow_candidates(
 	TcAstItem *it
 ){
 	g_autoptr(GArray) out = NULL;
-	gint64 target = 0;
+	g_autoptr(GArray) targets = NULL;
 	out = g_array_new(FALSE, TRUE, sizeof(gint64));
-	target = tc_bc_result_target(c, it);
+	targets = g_array_new(FALSE, TRUE, sizeof(gint64));
+	if ((it)->ret_own) {
+		{
+			GArray *tlw_n0 = NULL;
+			tlw_n0 = tc_bc_held_types(c, (it)->ret_ty);
+			g_clear_pointer(&targets, g_array_unref);
+			targets = tlw_n0;
+		}
+	}
+	else {
+		{
+			gint64 tlw_e1 = 0;
+			tlw_e1 = (it)->ret_ty;
+			g_array_append_vals(targets, &tlw_e1, 1);
+		}
+	}
 	{
-		GPtrArray *tlw_v0 = NULL;
-		guint tlw_i1 = 0;
+		GPtrArray *tlw_v2 = NULL;
+		guint tlw_i3 = 0;
 		gint64 i = 0;
 		TcAstParam *p = NULL;
-		tlw_v0 = tc_ty_item_params(c, it);
-		for (tlw_i1 = 0; tlw_i1 < tlw_v0->len; tlw_i1++) {
-			i = (gint64)tlw_i1;
-			p = (TcAstParam *)g_ptr_array_index(tlw_v0, tlw_i1);
-			if ((((!(p)->ownp) && tc_bc_carries(c, (p)->ty)) && (((target < 0) || (((it)->ret_own && tc_bc_holds_borrows(c, (it)->ret_ty)) && (!(((((TcTyType *)g_ptr_array_index((c)->types, tlw_index((it)->ret_ty, (c)->types->len))))->kind == TC_TY_T_KIND_K_ARRAY) || ((((TcTyType *)g_ptr_array_index((c)->types, tlw_index((it)->ret_ty, (c)->types->len))))->kind == TC_TY_T_KIND_K_MAP))))) || tc_bc_can_reach(c, (p)->ty, target, 0)))) {
+		tlw_v2 = tc_ty_item_params(c, it);
+		for (tlw_i3 = 0; tlw_i3 < tlw_v2->len; tlw_i3++) {
+			i = (gint64)tlw_i3;
+			p = (TcAstParam *)g_ptr_array_index(tlw_v2, tlw_i3);
+			if ((((!(p)->ownp) && tc_bc_carries(c, (p)->ty)) && tc_bc_can_reach_any(c, (p)->ty, targets))) {
 				{
-					gint64 tlw_e2 = 0;
-					tlw_e2 = i;
-					g_array_append_vals(out, &tlw_e2, 1);
+					gint64 tlw_e4 = 0;
+					tlw_e4 = i;
+					g_array_append_vals(out, &tlw_e4, 1);
+				}
+			}
+			else if (((p)->ownp && tc_bc_held_can_reach(c, (p)->ty, targets))) {
+				{
+					gint64 tlw_e5 = 0;
+					tlw_e5 = i;
+					g_array_append_vals(out, &tlw_e5, 1);
 				}
 			}
 		}
@@ -75150,7 +75711,7 @@ tc_bc_borrow_candidates(
  * @c: (transfer none): a `Compiler`
  * @it: (transfer none): a `Item`
  *
- * Defined at borrow.tlw:1651.
+ * Defined at borrow.tlw:1758.
  *
  * Returns: (transfer full): a `[i64]`
  */
@@ -75210,7 +75771,7 @@ tc_bc_sig_sources(
  * @c: (transfer none): a `Compiler`
  * @it: (transfer none): a `Item`
  *
- * Defined at borrow.tlw:1675.
+ * Defined at borrow.tlw:1782.
  *
  * Returns: a `bool`
  */
@@ -75230,7 +75791,7 @@ tc_bc_is_method_item(
  * @l: (transfer none): a `Loc`
  * @msg: (transfer none): a `str`
  *
- * Defined at borrow.tlw:1690.
+ * Defined at borrow.tlw:1797.
  *
  * Returns: (transfer full): a `BErr`
  */
@@ -75246,7 +75807,7 @@ tc_bc_mk_err(
 /*
  * tc_bc_sum_new:
  *
- * Defined at borrow.tlw:1711.
+ * Defined at borrow.tlw:1818.
  *
  * Returns: (transfer full): a `BSum`
  */
@@ -75261,7 +75822,7 @@ tc_bc_sum_new(
  * tc_bc_segs_of:
  * @p: (transfer none): a `str`
  *
- * Defined at borrow.tlw:1718.
+ * Defined at borrow.tlw:1825.
  *
  * Returns: (transfer full): a `[str]`
  */
@@ -75277,7 +75838,7 @@ tc_bc_segs_of(
  * @segs: (transfer none): a `[str]`
  * @from: a `i64`
  *
- * Defined at borrow.tlw:1722.
+ * Defined at borrow.tlw:1829.
  *
  * Returns: (transfer full): a `str`
  */
@@ -75306,7 +75867,7 @@ tc_bc_join_from(
  * tc_bc_cap_path:
  * @p: (transfer none): a `str`
  *
- * Defined at borrow.tlw:1733.
+ * Defined at borrow.tlw:1840.
  *
  * Returns: (transfer full): a `str`
  */
@@ -75322,7 +75883,7 @@ tc_bc_cap_path(
  * @p: (transfer none): a `str`
  * @max_: a `i64`
  *
- * Defined at borrow.tlw:1745.
+ * Defined at borrow.tlw:1852.
  *
  * Returns: (transfer full): a `str`
  */
@@ -75368,7 +75929,7 @@ tc_bc_compress(
  * tc_bc_place_root_sym:
  * @p: (transfer none): a `str`
  *
- * Defined at borrow.tlw:1766.
+ * Defined at borrow.tlw:1873.
  *
  * Returns: a `i64`
  */
@@ -75396,7 +75957,7 @@ tc_bc_place_root_sym(
  * @s: a `i64`
  * @p: (transfer none): a `str`
  *
- * Defined at borrow.tlw:1781.
+ * Defined at borrow.tlw:1888.
  *
  * Returns: (transfer full): a `BLoans`
  */
@@ -75442,7 +76003,7 @@ tc_bc_loans_add(
  * tc_bc_loans_count:
  * @l: (transfer none): a `BLoans`
  *
- * Defined at borrow.tlw:1793.
+ * Defined at borrow.tlw:1900.
  *
  * Returns: a `i64`
  */
@@ -75464,6 +76025,76 @@ tc_bc_loans_count(
 }
 
 /*
+ * tc_bc_norm_wide:
+ * @c: (transfer none): a `Compiler`
+ * @f: (transfer none): a `BFlow`
+ *
+ * Defined at borrow.tlw:1920.
+ *
+ * Returns: (transfer full): a `[str]`
+ */
+GPtrArray *
+tc_bc_norm_wide(
+	TcTyCompiler *c,
+	TcBcBFlow *f
+){
+	g_autoptr(GPtrArray) out = NULL;
+	g_autoptr(GHashTable) seen = NULL;
+	out = g_ptr_array_new_with_free_func(g_free);
+	seen = tlw_i64_map_new(g_free);
+	{
+		guint tlw_i0 = 0;
+		gint64 i = 0;
+		gint64 p = 0;
+		for (tlw_i0 = 0; tlw_i0 < (f)->params->len; tlw_i0++) {
+			i = (gint64)tlw_i0;
+			p = g_array_index((f)->params, gint64, tlw_i0);
+			if ((tc_bc_borrowed_param(c, p) && tc_bc_carries(c, (((TcTySym *)g_ptr_array_index((c)->syms, tlw_index(p, (c)->syms->len))))->ty))) {
+				{
+					gboolean tlw_e1 = 0;
+					tlw_e1 = TRUE;
+					g_hash_table_replace(seen, tlw_box_i64(p), g_memdup2(&tlw_e1, sizeof(tlw_e1)));
+				}
+				g_ptr_array_add(out, g_strdup_printf("%" G_GINT64_FORMAT "/*", (gint64)(p)));
+			}
+			else if (((i < ((gint64)((f)->held)->len)) && (g_array_index((f)->held, gint64, tlw_index(i, (f)->held->len)) >= 0))) {
+				{
+					gboolean tlw_e2 = 0;
+					tlw_e2 = TRUE;
+					g_hash_table_replace(seen, tlw_box_i64(g_array_index((f)->held, gint64, tlw_index(i, (f)->held->len))), g_memdup2(&tlw_e2, sizeof(tlw_e2)));
+				}
+				g_ptr_array_add(out, g_strdup_printf("%" G_GINT64_FORMAT "/*", (gint64)(g_array_index((f)->held, gint64, tlw_index(i, (f)->held->len)))));
+			}
+		}
+	}
+	{
+		guint tlw_i3 = 0;
+		TcBcBNode *n = NULL;
+		for (tlw_i3 = 0; tlw_i3 < ((f)->bb)->nodes->len; tlw_i3++) {
+			n = (TcBcBNode *)g_ptr_array_index(((f)->bb)->nodes, tlw_i3);
+			{
+				gint64 tlw_k4 = 0;
+				gboolean tlw_b5 = FALSE;
+				tlw_b5 = ((((n)->op == tc_bc_OP_DEF) || ((n)->op == tc_bc_OP_ITER)) && ((n)->sym >= 0));
+				if (tlw_b5) {
+					tlw_k4 = (n)->sym;
+					tlw_b5 = (!g_hash_table_contains(seen, &tlw_k4));
+				}
+				if ((tlw_b5 && (!tc_bc_expandable(c, (n)->sym)))) {
+					{
+						gboolean tlw_e6 = 0;
+						tlw_e6 = TRUE;
+						g_hash_table_replace(seen, tlw_box_i64((n)->sym), g_memdup2(&tlw_e6, sizeof(tlw_e6)));
+					}
+					g_ptr_array_add(out, g_strdup_printf("%" G_GINT64_FORMAT "/*", (gint64)((n)->sym)));
+				}
+			}
+		}
+	}
+	return g_steal_pointer(&out);
+}
+
+/*
  * tc_bc_norm:
  * @c: (transfer none): a `Compiler`
  * @f: (transfer none): a `BFlow`
@@ -75472,7 +76103,7 @@ tc_bc_loans_count(
  * @p: (transfer none): a `str`
  * @depth: a `i64`
  *
- * Defined at borrow.tlw:1807.
+ * Defined at borrow.tlw:1947.
  *
  * Returns: (transfer full): a `[str]`
  */
@@ -75490,8 +76121,8 @@ tc_bc_norm(
 	const gchar *r = NULL;
 	gint64 s = 0;
 	out = g_ptr_array_new_with_free_func(g_free);
-	if ((depth > 6)) {
-		return g_steal_pointer(&out);
+	if ((depth > tc_bc_NORM_DEPTH)) {
+		return tc_bc_norm_wide(c, f);
 	}
 	if (((((!tlw_str_starts_with(p, "@")) && (!tlw_str_contains(p, "&"))) && (!tlw_str_contains(p, "*/"))) && (tlw_str_len(p) < 48))) {
 		g_autofree gchar *rs = NULL;
@@ -75690,41 +76321,49 @@ tc_bc_norm(
 				return g_steal_pointer(&out);
 			}
 			if ((tlw_str_starts_with(sg, "&") && (!tc_bc_outer_root(c, s)))) {
-				gint64 k_2 = 0;
 				g_autofree gchar *rest_3 = NULL;
+				gint64 hr = 0;
+				gint64 k_2 = 0;
+				rest_3 = tc_bc_join_from(segs, (i_2 + 1));
+				hr = tc_bc_held_root(f, s);
+				if ((hr >= 0)) {
+					{
+						g_autofree gchar *tlw_t34 = NULL;
+						g_ptr_array_add(out, tc_bc_cap_path((tlw_t34 = g_strdup_printf("%" G_GINT64_FORMAT "%s", (gint64)(hr), rest_3))));
+					}
+				}
 				{
-					TlwOptI64 tlw_c34 = tlw_opt_i64_none();
-					gint64 tlw_k35 = 0;
-					gpointer tlw_p36 = NULL;
-					tlw_k35 = s;
-					tlw_c34 = ((tlw_p36 = g_hash_table_lookup((ls)->idx, &tlw_k35)) != NULL ? tlw_opt_i64_some(*(gint64 *)tlw_p36) : tlw_opt_i64_none());
-					k_2 = (tlw_c34.has ? tlw_c34.val : (-1));
+					TlwOptI64 tlw_c35 = tlw_opt_i64_none();
+					gint64 tlw_k36 = 0;
+					gpointer tlw_p37 = NULL;
+					tlw_k36 = s;
+					tlw_c35 = ((tlw_p37 = g_hash_table_lookup((ls)->idx, &tlw_k36)) != NULL ? tlw_opt_i64_some(*(gint64 *)tlw_p37) : tlw_opt_i64_none());
+					k_2 = (tlw_c35.has ? tlw_c35.val : (-1));
 				}
 				if ((k_2 < 0)) {
 					return g_steal_pointer(&out);
 				}
-				rest_3 = tc_bc_join_from(segs, (i_2 + 1));
 				{
-					g_autoptr(GPtrArray) tlw_t37 = NULL;
-					GPtrArray *tlw_v38 = NULL;
-					guint tlw_i39 = 0;
+					g_autoptr(GPtrArray) tlw_t38 = NULL;
+					GPtrArray *tlw_v39 = NULL;
+					guint tlw_i40 = 0;
 					const gchar *q_4 = NULL;
-					tlw_v38 = (tlw_t37 = tlw_map_keys_sorted(((GHashTable *)g_ptr_array_index((ls)->sets, tlw_index(k_2, (ls)->sets->len)))));
-					for (tlw_i39 = 0; tlw_i39 < tlw_v38->len; tlw_i39++) {
-						q_4 = (const gchar *)g_ptr_array_index(tlw_v38, tlw_i39);
+					tlw_v39 = (tlw_t38 = tlw_map_keys_sorted(((GHashTable *)g_ptr_array_index((ls)->sets, tlw_index(k_2, (ls)->sets->len)))));
+					for (tlw_i40 = 0; tlw_i40 < tlw_v39->len; tlw_i40++) {
+						q_4 = (const gchar *)g_ptr_array_index(tlw_v39, tlw_i40);
 						if (tlw_str_ends_with(q_4, "/*")) {
 							g_ptr_array_add(out, g_strdup(q_4));
 						}
 						else {
 							{
-								g_autofree gchar *tlw_t40 = NULL;
-								g_autoptr(GPtrArray) tlw_t41 = NULL;
-								GPtrArray *tlw_v42 = NULL;
-								guint tlw_i43 = 0;
+								g_autofree gchar *tlw_t41 = NULL;
+								g_autoptr(GPtrArray) tlw_t42 = NULL;
+								GPtrArray *tlw_v43 = NULL;
+								guint tlw_i44 = 0;
 								const gchar *z_2 = NULL;
-								tlw_v42 = (tlw_t41 = tc_bc_norm(c, f, sums, ls, (tlw_t40 = g_strdup_printf("%s%s", q_4, rest_3)), (depth + 1)));
-								for (tlw_i43 = 0; tlw_i43 < tlw_v42->len; tlw_i43++) {
-									z_2 = (const gchar *)g_ptr_array_index(tlw_v42, tlw_i43);
+								tlw_v43 = (tlw_t42 = tc_bc_norm(c, f, sums, ls, (tlw_t41 = g_strdup_printf("%s%s", q_4, rest_3)), (depth + 1)));
+								for (tlw_i44 = 0; tlw_i44 < tlw_v43->len; tlw_i44++) {
+									z_2 = (const gchar *)g_ptr_array_index(tlw_v43, tlw_i44);
 									g_ptr_array_add(out, g_strdup(z_2));
 								}
 							}
@@ -75745,7 +76384,7 @@ tc_bc_norm(
  * @from: a `i64`
  * @to: a `i64`
  *
- * Defined at borrow.tlw:1917.
+ * Defined at borrow.tlw:2064.
  *
  * Returns: (transfer full): a `str`
  */
@@ -75779,7 +76418,7 @@ tc_bc_join_from_to(
  * @ls: (transfer none): a `BLoans`
  * @ps: (transfer none): a `[str]`
  *
- * Defined at borrow.tlw:1927.
+ * Defined at borrow.tlw:2074.
  *
  * Returns: (transfer full): a `[str]`
  */
@@ -75828,7 +76467,7 @@ tc_bc_norm_all(
  * @c: (transfer none): a `Compiler`
  * @ps: (transfer none): a `[str]`
  *
- * Defined at borrow.tlw:1942.
+ * Defined at borrow.tlw:2089.
  *
  * Returns: (transfer full): a `[i64]`
  */
@@ -75864,7 +76503,7 @@ tc_bc_holder_roots(
  * @f: (transfer none): a `BFlow`
  * @sums: (transfer none): a `{i64: BSum}`
  *
- * Defined at borrow.tlw:1954.
+ * Defined at borrow.tlw:2101.
  *
  * Returns: (transfer full): a `BLoans`
  */
@@ -75952,7 +76591,7 @@ tc_bc_compute_loans(
  * @a: (transfer none): a `str`
  * @b: (transfer none): a `str`
  *
- * Defined at borrow.tlw:1987.
+ * Defined at borrow.tlw:2134.
  *
  * Returns: a `bool`
  */
@@ -75991,7 +76630,7 @@ tc_bc_under(
  * @c: (transfer none): a `Compiler`
  * @segs: (transfer none): a `[str]`
  *
- * Defined at borrow.tlw:2000.
+ * Defined at borrow.tlw:2147.
  *
  * Returns: (transfer full): a `[i64]`
  */
@@ -76045,7 +76684,7 @@ tc_bc_path_types(
  * @j: a `i64`
  * @tys: (transfer none): a `[i64]`
  *
- * Defined at borrow.tlw:2023.
+ * Defined at borrow.tlw:2170.
  *
  * Returns: a `bool`
  */
@@ -76132,7 +76771,7 @@ tc_bc_glob_prefix(
  * tc_bc_strip_deep:
  * @p: (transfer none): a `str`
  *
- * Defined at borrow.tlw:2059.
+ * Defined at borrow.tlw:2206.
  *
  * Returns: (transfer full): a `str`
  */
@@ -76154,7 +76793,7 @@ tc_bc_strip_deep(
  * @k: a `i64`
  * @q: (transfer none): a `str`
  *
- * Defined at borrow.tlw:2070.
+ * Defined at borrow.tlw:2217.
  *
  * Returns: a `bool`
  */
@@ -76201,7 +76840,7 @@ tc_bc_conflicts(
  * @f: (transfer none): a `BFlow`
  * @p: (transfer none): a `str`
  *
- * Defined at borrow.tlw:2094.
+ * Defined at borrow.tlw:2241.
  *
  * Returns: (transfer full): a `str`
  */
@@ -76345,7 +76984,7 @@ tc_bc_place_text(
  * tc_bc_rel_of:
  * @p: (transfer none): a `str`
  *
- * Defined at borrow.tlw:2143.
+ * Defined at borrow.tlw:2290.
  *
  * Returns: (transfer full): a `str`
  */
@@ -76364,7 +77003,7 @@ tc_bc_rel_of(
  * @c: (transfer none): a `Compiler`
  * @p: (transfer none): a `str`
  *
- * Defined at borrow.tlw:2155.
+ * Defined at borrow.tlw:2302.
  *
  * Returns: (transfer full): a `str`
  */
@@ -76515,7 +77154,7 @@ tc_bc_rel_typed(
  * @t: a `i64`
  * @sg: (transfer none): a `str`
  *
- * Defined at borrow.tlw:2232.
+ * Defined at borrow.tlw:2379.
  *
  * Returns: a `i64`
  */
@@ -76605,11 +77244,65 @@ tc_bc_seg_type(
 }
 
 /*
+ * tc_bc_held_root:
+ * @f: (transfer none): a `BFlow`
+ * @s: a `i64`
+ *
+ * Defined at borrow.tlw:2432.
+ *
+ * Returns: a `i64`
+ */
+gint64
+tc_bc_held_root(
+	TcBcBFlow *f,
+	gint64 s
+){
+	gint64 pi = 0;
+	pi = tc_bc_param_index(f, s);
+	if (((pi < 0) || (pi >= ((gint64)((f)->held)->len)))) {
+		return (-1);
+	}
+	return g_array_index((f)->held, gint64, tlw_index(pi, (f)->held->len));
+}
+
+/*
+ * tc_bc_held_param:
+ * @f: (transfer none): a `BFlow`
+ * @s: a `i64`
+ *
+ * Defined at borrow.tlw:2441.
+ *
+ * Returns: a `i64`
+ */
+gint64
+tc_bc_held_param(
+	TcBcBFlow *f,
+	gint64 s
+){
+	if ((s < 0)) {
+		return (-1);
+	}
+	{
+		guint tlw_i0 = 0;
+		gint64 i = 0;
+		gint64 h = 0;
+		for (tlw_i0 = 0; tlw_i0 < (f)->held->len; tlw_i0++) {
+			i = (gint64)tlw_i0;
+			h = g_array_index((f)->held, gint64, tlw_i0);
+			if ((h == s)) {
+				return i;
+			}
+		}
+	}
+	return (-1);
+}
+
+/*
  * tc_bc_param_index:
  * @f: (transfer none): a `BFlow`
  * @s: a `i64`
  *
- * Defined at borrow.tlw:2285.
+ * Defined at borrow.tlw:2454.
  *
  * Returns: a `i64`
  */
@@ -76639,7 +77332,7 @@ tc_bc_param_index(
  * @f: (transfer none): a `BFlow`
  * @s: a `i64`
  *
- * Defined at borrow.tlw:2295.
+ * Defined at borrow.tlw:2464.
  *
  * Returns: (transfer full): a `str`
  */
@@ -76662,7 +77355,7 @@ tc_bc_holder_text(
  * @sums: (transfer none): a `{i64: BSum}`
  * @ls: (transfer none): a `BLoans`
  *
- * Defined at borrow.tlw:2326.
+ * Defined at borrow.tlw:2495.
  *
  * Returns: (transfer full): a `BEvs`
  */
@@ -76858,7 +77551,7 @@ tc_bc_build_events(
  * @m: a `i64`
  * @root: a `i64`
  *
- * Defined at borrow.tlw:2400.
+ * Defined at borrow.tlw:2569.
  *
  * Returns: (transfer full): a `[i64]`
  */
@@ -76946,7 +77639,7 @@ tc_bc_events_at(
  * @sums: (transfer none): a `{i64: BSum}`
  * @ls: (transfer none): a `BLoans`
  *
- * Defined at borrow.tlw:2438.
+ * Defined at borrow.tlw:2607.
  *
  * Returns: (transfer full): a `[BLoan]`
  */
@@ -77022,7 +77715,7 @@ tc_bc_collect_loans(
  * tc_bc_preds_of:
  * @f: (transfer none): a `BFlow`
  *
- * Defined at borrow.tlw:2465.
+ * Defined at borrow.tlw:2634.
  *
  * Returns: (transfer full): a `[[i64]]`
  */
@@ -77069,7 +77762,7 @@ tc_bc_preds_of(
  * @n: (transfer none): a `BNode`
  * @s: a `i64`
  *
- * Defined at borrow.tlw:2479.
+ * Defined at borrow.tlw:2648.
  *
  * Returns: a `bool`
  */
@@ -77087,7 +77780,7 @@ tc_bc_defines(
  * @preds: (transfer none): a `[[i64]]`
  * @s: a `i64`
  *
- * Defined at borrow.tlw:2484.
+ * Defined at borrow.tlw:2653.
  *
  * Returns: (transfer full): a `[bool]`
  */
@@ -77159,7 +77852,7 @@ tc_bc_live_in(
  * @live: (transfer none): a `[bool]`
  * @n: a `i64`
  *
- * Defined at borrow.tlw:2506.
+ * Defined at borrow.tlw:2675.
  *
  * Returns: a `bool`
  */
@@ -77190,7 +77883,7 @@ tc_bc_live_out(
  * @n: a `i64`
  * @s: a `i64`
  *
- * Defined at borrow.tlw:2516.
+ * Defined at borrow.tlw:2685.
  *
  * Returns: a `i64`
  */
@@ -77264,7 +77957,7 @@ tc_bc_next_use(
  * tc_bc_rel_cap:
  * @rel: (transfer none): a `str`
  *
- * Defined at borrow.tlw:2551.
+ * Defined at borrow.tlw:2720.
  *
  * Returns: (transfer full): a `str`
  */
@@ -77282,7 +77975,7 @@ tc_bc_rel_cap(
  * @key0: (transfer none): a `str`
  * @l: (transfer none): a `Loc`
  *
- * Defined at borrow.tlw:2556.
+ * Defined at borrow.tlw:2725.
  *
  * Returns: (transfer full): a `BSum`
  */
@@ -77340,7 +78033,7 @@ tc_bc_sum_add(
  * @kind: a `i64`
  * @iter: a `bool`
  *
- * Defined at borrow.tlw:2582.
+ * Defined at borrow.tlw:2751.
  *
  * Returns: (transfer none): a `str`
  */
@@ -77368,7 +78061,7 @@ tc_bc_conflict_code(
  * @sums: (transfer none): a `{i64: BSum}`
  * @mode: a `i64`
  *
- * Defined at borrow.tlw:2599.
+ * Defined at borrow.tlw:2768.
  *
  * Returns: (transfer full): a `BRes`
  */
@@ -77441,10 +78134,15 @@ tc_bc_analyse(
 					for (tlw_i8 = 0; tlw_i8 < tlw_v7->len; tlw_i8++) {
 						gint64 r = 0;
 						gint64 pi_2 = 0;
+						gint64 hp = 0;
 						q = (const gchar *)g_ptr_array_index(tlw_v7, tlw_i8);
 						r = tc_bc_place_root_sym(q);
 						pi_2 = tc_bc_param_index(f, r);
-						if ((((r >= 0) && (pi_2 >= 0)) && tc_bc_borrowed_param(c, r))) {
+						hp = tc_bc_held_param(f, r);
+						if ((hp >= 0)) {
+							pi_2 = hp;
+						}
+						if ((((r >= 0) && (pi_2 >= 0)) && (tc_bc_borrowed_param(c, r) || (hp >= 0)))) {
 							{
 								g_autofree gchar *tlw_t9 = NULL;
 								g_autofree gchar *tlw_t10 = NULL;
@@ -77772,13 +78470,18 @@ tc_bc_analyse(
 					for (tlw_i62 = 0; tlw_i62 < tlw_v61->len; tlw_i62++) {
 						gint64 r_2 = 0;
 						gint64 pi_4 = 0;
+						gint64 hp_2 = 0;
 						q_2 = (const gchar *)g_ptr_array_index(tlw_v61, tlw_i62);
 						r_2 = tc_bc_place_root_sym(q_2);
 						if ((r_2 < 0)) {
 							continue;
 						}
 						pi_4 = tc_bc_param_index(f, r_2);
-						if ((tc_bc_borrowed_param(c, r_2) && (pi_4 >= 0))) {
+						hp_2 = tc_bc_held_param(f, r_2);
+						if ((hp_2 >= 0)) {
+							pi_4 = hp_2;
+						}
+						if (((tc_bc_borrowed_param(c, r_2) && (pi_4 >= 0)) || (hp_2 >= 0))) {
 							{
 								g_autofree gchar *tlw_t63 = NULL;
 								g_autofree gchar *tlw_t64 = NULL;
@@ -77791,23 +78494,25 @@ tc_bc_analyse(
 								g_autofree gchar *key_3 = NULL;
 								key_3 = g_strdup_printf("%" G_GINT64_FORMAT "|ret|%" G_GINT64_FORMAT, (gint64)(ni_2), (gint64)(pi_4));
 								if ((!g_hash_table_contains(reported, key_3))) {
+									const gchar *pname = NULL;
 									{
 										gboolean tlw_e66 = 0;
 										tlw_e66 = TRUE;
 										g_hash_table_replace(reported, g_strdup(key_3), g_memdup2(&tlw_e66, sizeof(tlw_e66)));
 									}
+									pname = (((TcTySym *)g_ptr_array_index((c)->syms, tlw_index(g_array_index((f)->params, gint64, tlw_index(pi_4, (f)->params->len)), (c)->syms->len))))->name;
 									{
 										g_autofree gchar *tlw_t67 = NULL;
 										g_autofree gchar *tlw_t68 = NULL;
 										g_autofree gchar *tlw_t69 = NULL;
 										g_autofree gchar *tlw_t70 = NULL;
 										g_autofree gchar *tlw_t71 = NULL;
-										g_ptr_array_add(errs, tc_bc_mk_err("E0619", (n_3)->loc, (tlw_t71 = g_strdup_printf("`%s` returns a borrow of its parameter `%s`, but its result %s; name it: `-> borrow(%s) %s`", (tlw_t67 = tc_bc_fn_name(it)), (((TcTySym *)g_ptr_array_index((c)->syms, tlw_index(r_2, (c)->syms->len))))->name, (tlw_t68 = tc_bc_sources_text(c, it, srcs)), (tlw_t69 = tc_bc_sources_names(c, it, srcs, (((TcTySym *)g_ptr_array_index((c)->syms, tlw_index(r_2, (c)->syms->len))))->name)), (tlw_t70 = tc_bc_ret_text(c, it))))));
+										g_ptr_array_add(errs, tc_bc_mk_err("E0619", (n_3)->loc, (tlw_t71 = g_strdup_printf("`%s` returns a borrow of its parameter `%s`, but its result %s; name it: `-> borrow(%s) %s`", (tlw_t67 = tc_bc_fn_name(it)), pname, (tlw_t68 = tc_bc_sources_text(c, it, srcs)), (tlw_t69 = tc_bc_sources_names(c, it, srcs, pname)), (tlw_t70 = tc_bc_ret_text(c, it))))));
 									}
 								}
 							}
 						}
-						else if (((report && (!(n_3)->in_unsafe)) && (!(((TcTySym *)g_ptr_array_index((c)->syms, tlw_index(r_2, (c)->syms->len))))->is_capture))) {
+						else if (((report && (!(n_3)->in_unsafe)) && ((r_2 >= ((gint64)((c)->syms)->len)) || (!(((TcTySym *)g_ptr_array_index((c)->syms, tlw_index(r_2, (c)->syms->len))))->is_capture)))) {
 							g_autofree gchar *key_4 = NULL;
 							key_4 = g_strdup_printf("%" G_GINT64_FORMAT "|ret|local", (gint64)(ni_2));
 							if ((!g_hash_table_contains(reported, key_4))) {
@@ -77900,7 +78605,7 @@ tc_bc_analyse(
  * @it: (transfer none): a `Item`
  * @srcs: (transfer none): a `[i64]`
  *
- * Defined at borrow.tlw:2812.
+ * Defined at borrow.tlw:2991.
  *
  * Returns: (transfer full): a `str`
  */
@@ -77950,7 +78655,7 @@ tc_bc_sources_text(
  * @srcs: (transfer none): a `[i64]`
  * @extra: (transfer none): a `str`
  *
- * Defined at borrow.tlw:2827.
+ * Defined at borrow.tlw:3006.
  *
  * Returns: (transfer full): a `str`
  */
@@ -77985,7 +78690,7 @@ tc_bc_sources_names(
  * tc_bc_te_text:
  * @t: (transfer none): a `TypeExpr`
  *
- * Defined at borrow.tlw:2837.
+ * Defined at borrow.tlw:3016.
  *
  * Returns: (transfer full): a `str`
  */
@@ -78077,7 +78782,7 @@ tc_bc_te_text(
  * @c: (transfer none): a `Compiler`
  * @it: (transfer none): a `Item`
  *
- * Defined at borrow.tlw:2876.
+ * Defined at borrow.tlw:3055.
  *
  * Returns: (transfer full): a `str`
  */
@@ -78088,6 +78793,16 @@ tc_bc_ret_text(
 ){
 	(void)c;
 	{
+		g_autofree gchar *q = NULL;
+		q = g_strdup("");
+		if ((it)->ret_own) {
+			{
+				gchar *tlw_n0 = NULL;
+				tlw_n0 = g_strdup("own ");
+				g_clear_pointer(&q, g_free);
+				q = tlw_n0;
+			}
+		}
 		{
 			TcAstTypeExpr *ret = NULL;
 			TcAstTypeExpr *ret_2 = NULL;
@@ -78097,7 +78812,10 @@ tc_bc_ret_text(
 					TcAstTypeExpr *t = NULL;
 					if ((ret != NULL)) {
 						t = ret;
-						return tc_bc_te_text(t);
+						{
+							g_autofree gchar *tlw_t1 = NULL;
+							return g_strdup_printf("%s%s", q, (tlw_t1 = tc_bc_te_text(t)));
+						}
 					}
 					else {
 					}
@@ -78109,7 +78827,10 @@ tc_bc_ret_text(
 					TcAstTypeExpr *t_2 = NULL;
 					if ((ret_2 != NULL)) {
 						t_2 = ret_2;
-						return tc_bc_te_text(t_2);
+						{
+							g_autofree gchar *tlw_t2 = NULL;
+							return g_strdup_printf("%s%s", q, (tlw_t2 = tc_bc_te_text(t_2)));
+						}
 					}
 					else {
 					}
@@ -78130,7 +78851,7 @@ tc_bc_ret_text(
  * @ev: (transfer none): a `BEv`
  * @m: a `i64`
  *
- * Defined at borrow.tlw:2900.
+ * Defined at borrow.tlw:3083.
  *
  * Returns: (transfer full): a `BErr`
  */
@@ -78277,7 +78998,7 @@ tc_bc_conflict_err(
  * tc_bc_call_name:
  * @n: (transfer none): a `BNode`
  *
- * Defined at borrow.tlw:2968.
+ * Defined at borrow.tlw:3151.
  *
  * Returns: (transfer none): a `str`
  */
@@ -78300,7 +79021,7 @@ tc_bc_call_name(
  * @n: (transfer none): a `BNode`
  * @i: a `i64`
  *
- * Defined at borrow.tlw:2976.
+ * Defined at borrow.tlw:3159.
  *
  * Returns: (transfer full): a `[str]`
  */
@@ -78346,7 +79067,7 @@ tc_bc_arg_places(
  * @a: (transfer none): a `str`
  * @b: (transfer none): a `str`
  *
- * Defined at borrow.tlw:2988.
+ * Defined at borrow.tlw:3171.
  *
  * Returns: a `bool`
  */
@@ -78371,7 +79092,7 @@ tc_bc_related(
  * @ls: (transfer none): a `BLoans`
  * @ni: a `i64`
  *
- * Defined at borrow.tlw:3000.
+ * Defined at borrow.tlw:3183.
  *
  * Returns: (transfer full): a `[BHaz]`
  */
@@ -78627,7 +79348,7 @@ tc_bc_call_hazards(
  * tc_bc_fn_name:
  * @it: (transfer none): a `Item`
  *
- * Defined at borrow.tlw:3098.
+ * Defined at borrow.tlw:3281.
  *
  * Returns: (transfer full): a `str`
  */
@@ -78655,7 +79376,7 @@ tc_bc_fn_name(
  * tc_bc_checked_fns:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at borrow.tlw:3113.
+ * Defined at borrow.tlw:3296.
  *
  * Returns: (transfer full): a `[i64]`
  */
@@ -78700,7 +79421,7 @@ tc_bc_checked_fns(
  * tc_bc_signature_errs:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at borrow.tlw:3133.
+ * Defined at borrow.tlw:3316.
  *
  * Returns: (transfer full): a `[BErr]`
  */
@@ -78771,10 +79492,10 @@ tc_bc_signature_errs(
 									g_ptr_array_add(out, tc_bc_mk_err("E0301", (it)->ret_from_loc, (tlw_t6 = g_strdup_printf("`borrow(%s)`: `%s` has no parameter `%s`", n, (tlw_t5 = tc_bc_fn_name(it)), n))));
 								}
 							}
-							else if (((((TcAstParam *)g_ptr_array_index(ps, tlw_index(found, ps->len))))->ownp || (!tc_bc_carries(c, (((TcAstParam *)g_ptr_array_index(ps, tlw_index(found, ps->len))))->ty)))) {
+							else if ((((((TcAstParam *)g_ptr_array_index(ps, tlw_index(found, ps->len))))->ownp && (!tc_bc_holds_borrows(c, (((TcAstParam *)g_ptr_array_index(ps, tlw_index(found, ps->len))))->ty))) || ((!(((TcAstParam *)g_ptr_array_index(ps, tlw_index(found, ps->len))))->ownp) && (!tc_bc_carries(c, (((TcAstParam *)g_ptr_array_index(ps, tlw_index(found, ps->len))))->ty))))) {
 								{
 									g_autofree gchar *tlw_t7 = NULL;
-									g_ptr_array_add(out, tc_bc_mk_err("E0618", (it)->ret_from_loc, (tlw_t7 = g_strdup_printf("`borrow(%s)`: the result cannot point into `%s`, which is not a borrowed Tallow value (it is `own`, a scalar or a GObject)", n, n))));
+									g_ptr_array_add(out, tc_bc_mk_err("E0618", (it)->ret_from_loc, (tlw_t7 = g_strdup_printf("`borrow(%s)`: the result cannot point into `%s`, which is not a borrowed Tallow value nor an owned value holding borrows (it is `own`, a scalar or a GObject)", n, n))));
 								}
 							}
 						}
@@ -78814,7 +79535,7 @@ tc_bc_signature_errs(
 						g_autofree gchar *tlw_t11 = NULL;
 						g_autofree gchar *tlw_t12 = NULL;
 						g_autofree gchar *tlw_t13 = NULL;
-						g_ptr_array_add(out, tc_bc_mk_err("E0618", (it)->loc, (tlw_t13 = g_strdup_printf("`%s` returns a borrow and takes several borrowed parameters (%s); say which ones the result points into: `-> borrow(%s) %s` (or fewer)", (tlw_t11 = tc_bc_fn_name(it)), names, names, (tlw_t12 = tc_bc_ret_text(c, it))))));
+						g_ptr_array_add(out, tc_bc_mk_err("E0618", (it)->loc, (tlw_t13 = g_strdup_printf("`%s` returns a borrow and takes several parameters it may borrow from (%s); say which ones the result points into: `-> borrow(%s) %s` (or fewer)", (tlw_t11 = tc_bc_fn_name(it)), names, names, (tlw_t12 = tc_bc_ret_text(c, it))))));
 					}
 				}
 			}
@@ -78827,7 +79548,7 @@ tc_bc_signature_errs(
  * tc_bc_callers_of:
  * @flows: (transfer none): a `[BFlow]`
  *
- * Defined at borrow.tlw:3187.
+ * Defined at borrow.tlw:3370.
  *
  * Returns: (transfer full): a `{i64: [i64]}`
  */
@@ -78890,7 +79611,7 @@ tc_bc_callers_of(
  * @max_steps: a `i64`
  * @dump: (transfer none): a `str`
  *
- * Defined at borrow.tlw:3222.
+ * Defined at borrow.tlw:3405.
  *
  * Returns: (transfer full): a `BOut`
  */
@@ -79188,7 +79909,7 @@ tc_bc_borrow_check(
  * tc_bc_sum_prune:
  * @s: (transfer none): a `BSum`
  *
- * Defined at borrow.tlw:3328.
+ * Defined at borrow.tlw:3511.
  *
  * Returns: (transfer full): a `BSum`
  */
@@ -79334,7 +80055,7 @@ tc_bc_sum_prune(
  * @a: (transfer none): a `BSum`
  * @b: (transfer none): a `BSum`
  *
- * Defined at borrow.tlw:3376.
+ * Defined at borrow.tlw:3559.
  *
  * Returns: (transfer full): a `BSum`
  */
@@ -79397,7 +80118,7 @@ tc_bc_sum_union(
  * @a: (transfer none): a `BSum`
  * @b: (transfer none): a `BSum`
  *
- * Defined at borrow.tlw:3391.
+ * Defined at borrow.tlw:3574.
  *
  * Returns: a `bool`
  */
@@ -79429,7 +80150,7 @@ tc_bc_sum_same(
  * tc_bc_sum_copy:
  * @s: (transfer none): a `BSum`
  *
- * Defined at borrow.tlw:3403.
+ * Defined at borrow.tlw:3586.
  *
  * Returns: (transfer full): a `BSum`
  */
@@ -79490,7 +80211,7 @@ tc_bc_sum_copy(
  * tc_bc_err_copy:
  * @e: (transfer none): a `BErr`
  *
- * Defined at borrow.tlw:3417.
+ * Defined at borrow.tlw:3600.
  *
  * Returns: (transfer full): a `BErr`
  */

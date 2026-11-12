@@ -1,0 +1,4 @@
+--allow
+fs.read:/
+--allow
+env:HOME

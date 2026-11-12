@@ -267,7 +267,7 @@ Calls are =f(a, b)=. =x.m(a)= is sugar for =t_m(x, a)= where =t= is the snake_ca
 :END:
 Pointer parameters borrow unless marked =own= (the callee takes ownership and frees it). Pointer results borrow unless marked =own=; returning a temporary or a local from a borrowing function is E0602.
 
-A borrowed result points into the function's borrowed parameters (tallow 0.17). When only one of them can hold a value of the result's type it is that one; a method's receiver wins; otherwise name them on the result type, =fn longer(a: str, b: str) -> borrow(a, b) str= (in a signature: =longer :: str -> str -> borrow(a, b) str=, with the clauses' parameter names). Callers then keep those arguments borrowed while they use the result. See [[file:ownership.org::#lifetimes][lifetimes]].
+A borrowed result points into the function's borrowed parameters (tallow 0.17), and an owned result holding borrows also into the borrows of =own= parameters it hands on (0.22). When only one of them can hold a value of the result's type it is that one; a method's receiver wins; otherwise name them on the result type, =fn longer(a: str, b: str) -> borrow(a, b) str= (in a signature: =longer :: str -> str -> borrow(a, b) str=, with the clauses' parameter names). Callers then keep those arguments borrowed while they use the result. See [[file:ownership.org::#lifetimes][lifetimes]].
 
 * Unsafe functions (tallow 0.17)
 :PROPERTIES:
