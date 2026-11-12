@@ -180,7 +180,7 @@ CAT
 :PROPERTIES:
 :CUSTOM_ID: coverage
 :END:
-=make tests= runs =tests/support/check-suet.sh=: every program of =tests/corpus/run/=, the GIR corpus cases that run without extra packages and the headless examples run once with =tallow run= (C) and once with =tallow run --backend=suet=, and stdout, stderr (not for examples, whose libraries print their own) and the exit status must be identical. =tests/corpus/suet/= adds suet-only goldens (limits, the sandbox, the GIR allowlist, a REPL transcript). At 0.22.0 the coverage is 45 of 57 programs (=tests/corpus/run/=: 34 of 35); the skip list (=tests/corpus/suet-skip.txt=, printed by the test) is:
+=make tests= runs =tests/support/check-suet.sh=: every program of =tests/corpus/run/=, the GIR corpus cases that run without extra packages and the headless examples run once with =tallow run= (C) and once with =tallow run --backend=suet=, and stdout, stderr (not for examples, whose libraries print their own) and the exit status must be identical. =tests/corpus/suet/= adds suet-only goldens (limits, the sandbox, the GIR allowlist, a REPL transcript). At 0.22.0 the coverage is 46 of 58 programs (=tests/corpus/run/= 35 of 36, the headless GIR corpus 6 of 11, the headless examples 5 of 11), printed per group by the test; the skip list (=tests/corpus/suet-skip.txt=, printed by the test) is:
 
 | Not yet | Programs | Why |
 |---------+----------+-----|

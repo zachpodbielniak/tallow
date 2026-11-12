@@ -207,6 +207,9 @@ check_suet () {
 	local ran=0
 	local failed=0
 	local -a skipped=()
+	local -A cat_total=()
+	local -A cat_ran=()
+	local cat
 
 	STD_DIR="$(realpath std)"
 	WORK="$(realpath "${outdir}")/suet-diff"
@@ -257,6 +260,10 @@ check_suet () {
 				;;
 		esac
 		total=$((total + 1))
+		cat="${rel%/*}"
+		cat="${cat%/*}"
+		[[ "${rel}" == tests/corpus/* ]] && cat="${rel%/*}"
+		cat_total[${cat}]=$(( ${cat_total[${cat}]:-0} + 1 ))
 		reason="$(skip_reason "${rel}")"
 		if [[ -n "${reason}" ]]
 		then
@@ -264,6 +271,7 @@ check_suet () {
 			continue
 		fi
 		ran=$((ran + 1))
+		cat_ran[${cat}]=$(( ${cat_ran[${cat}]:-0} + 1 ))
 		if ! compare_case "${rel}" "$(realpath "${dir}")" "$(basename "${f}")" "${args_file}" "${stdin_file}"
 		then
 			failed=$((failed + 1))
@@ -295,6 +303,10 @@ check_suet () {
 		echo "            ${reason}"
 	done
 	echo "  SUET    coverage: ${ran} of ${total} programs diffed between the C and suet backends ($((ran * 100 / total))%)"
+	for cat in tests/corpus/run tests/corpus/gir examples
+	do
+		echo "            ${cat}: ${cat_ran[${cat}]:-0} of ${cat_total[${cat}]:-0}"
+	done
 	if [[ "${failed}" -gt 0 ]]
 	then
 		echo "  SUET    ${failed} program(s) differ"
