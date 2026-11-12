@@ -127,7 +127,7 @@ bytes_of__fiber(
 			GBytes *tlw_cr2 = NULL;
 			GBytes *tlw_r3 __attribute__((cleanup(tlw_cleanup_GBytes))) = NULL;
 			tlw_a1 = (tlw_t0 = tlw_str_bytes(tlw_env->s));
-			tlw_cr2 = g_bytes_new((tlw_a1 != NULL ? (gpointer)tlw_a1->data : NULL), (tlw_a1 != NULL ? tlw_a1->len : 0));
+			tlw_cr2 = g_bytes_new((tlw_a1 != NULL ? tlw_carray_data((gpointer)tlw_a1->data) : NULL), (tlw_a1 != NULL ? tlw_a1->len : 0));
 			tlw_r3 = ((GBytes *)tlw_cr2);
 			return dex_future_new_take_boxed(g_bytes_get_type(), g_steal_pointer(&tlw_r3));
 		}
