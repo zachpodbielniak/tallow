@@ -293,12 +293,31 @@ fn conv_callable_as(c: Compiler, g: GirConv, f: XNode, name: str, self_type: str
 		}
 		none => {}
 	}
+	/*
+	 * text with a length that the GIR no longer annotates as an array:
+	 * GLib 2.90 dropped `(array length=string_len)` from g_regex_*'s
+	 * `string` (and the like), leaving a plain utf8 followed by a gssize
+	 * `<name>_len`/`<name>_length` that takes -1 for nul-terminated text.
+	 * Such a pair is the same text-with-length as the annotated form: one
+	 * str parameter, its length passed from it.
+	 */
+	var text_len: {i64: bool} = {};
 	match first_kid(f, "parameters") {
 		some ps => {
 			var i = 0;
+			var prev_text = "".dup();
 			for p in ps.kids {
 				if p.name != "parameter" {
 					continue;
+				}
+				let pdir = xattr(p, "direction");
+				let pin = pdir.len() == 0 || pdir == "in";
+				var ptn = "".dup();
+				match first_kid(p, "type") {
+					some t => {
+						ptn = xattr(t, "name").dup();
+					}
+					none => {}
 				}
 				match first_kid(p, "array") {
 					some a => {
@@ -308,6 +327,17 @@ fn conv_callable_as(c: Compiler, g: GirConv, f: XNode, name: str, self_type: str
 						}
 					}
 					none => {}
+				}
+				let pn = xattr(p, "name");
+				let names_prev = pn == "${prev_text}_len" || pn == "${prev_text}_length";
+				if prev_text.len() > 0 && pin && ptn == "gssize" && !len_of.has(i) && names_prev {
+					len_of[i] = i - 1;
+					text_len[i - 1] = true;
+				}
+				prev_text = "".dup();
+				let ptr = xattr(p, "transfer-ownership");
+				if pin && ptn == "utf8" && (ptr.len() == 0 || ptr == "none") {
+					prev_text = pn.dup();
 				}
 				i += 1;
 			}
@@ -655,6 +685,17 @@ fn conv_callable_as(c: Compiler, g: GirConv, f: XNode, name: str, self_type: str
 					te.nullable = optional;
 					params.push(Param { name = pname, texpr = te, loc = loc_new(g.src, 1, 1, 0), ty = -1, ownp = false,
 						sym = -1 });
+					continue;
+				}
+				if text_len.has(pi) {
+					/* unannotated text with a length (see pass A): a str */
+					tidx[pi] = params.len();
+					layout.push("sarr".dup());
+					plain = false;
+					let l = loc_new(g.src, 1, 1, 0);
+					params.push(Param { name = pname, texpr = TypeExpr { kind = TENamed, loc = loc_copy(l), q = QBorrow,
+						nullable = optional, name = "str", elem = none, key = none, elems = [] }, loc = loc_new(g.src, 1, 1, 0), ty = -1,
+						ownp = false, sym = -1 });
 					continue;
 				}
 				match first_kid(p, "array") {
