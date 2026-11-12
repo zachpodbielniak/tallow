@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs compiler
 #+created: 2026-11-09T12:00:00-0500
-#+updated: 2026-11-09T12:00:00-0500
-#+version: 0.12.0
+#+updated: 2026-11-12T12:00:00-0500
+#+version: 0.21.0
 
 * What it is for
 :PROPERTIES:
@@ -43,6 +43,37 @@ libgccjit builds code from its own IR, not from C source. libtallow uses it as a
 ** Why =-Bsymbolic= and =BIND_LOCAL=
 Every Tallow program defines =main= and =tlw_user_main=, and top-level functions keep their names. Without =-Bsymbolic= a module's internal calls to those symbols bind to whatever the global scope offers first; a host that is itself a Tallow program exports =tlw_user_main=, so the module's =main= would call the host's. =G_MODULE_BIND_LOCAL= keeps one module's symbols out of the next module's lookups. =test-libtallow= proves both (its binary exports an =answer= of its own).
 
+* Hot reload
+:PROPERTIES:
+:CUSTOM_ID: reload
+:END:
+Since 0.21. Three parts: a build mode in the emitter, two runtime helpers, and the swap in =TallowModule=. The decision record is [[file:../decisions.org::#hot-reload][hot reload through a function table]].
+
+** The reloadable form
+=c.reloadable= (=tallow render --reloadable=, =TallowCompiler:reloadable=) changes three things in =emit_program=; without it the C is byte-identical to earlier releases (the lowering goldens pin that).
+
+1. *A function table.* Every program function (not lambdas, not generic templates, not tests) is emitted as a static implementation =name__rl= and a public thunk =name= with the original signature and gtk-doc that calls =tlw_reload_fns.name(...)=. =tlw_reload_fns= is a static struct of typed function pointers, initialised to the implementations. Every call, function value, class method, interface thunk, signal trampoline and =@lua= export already names the public symbol, so all of them go through the table without further changes. A self-recursive call inside an implementation calls =name__rl= directly (the body is emitted with the renamed item, as =ensures= wrappers do).
+2. *GType adoption.* =G_DEFINE_*_TYPE=, =G_DEFINE_INTERFACE= and =G_DEFINE_BOXED_TYPE= are spelled out as a =get_type= that first calls =tlw_reload_adopt_type(name, layout)=. A type an earlier build registered with the same layout is adopted: the class is referenced (running the earlier build's =class_init= if no instance existed yet) and this build's statics — =parent_class=, the =GParamSpec= array, the signal ids — are filled from it with =g_type_class_peek_parent=, =g_object_class_find_property= and =g_signal_lookup=. Otherwise the type is registered as before and marked with =tlw_reload_mark_type()=.
+3. *=tlw_reload_info()=*, exported: =TLW_RELOAD_ABI=, one =TlwReloadFn= row per table slot (name, C signature without names, the slot's address, the implementation) and one =TlwReloadType= row per GType (name, layout fingerprint, =get_type=).
+
+The layout fingerprint is a readable string: the kind (=final=, =derivable=, =boxed=, =interface=), the parent, each field as =name: C type= with =own= and =prop=, each signal with its parameter and result GTypes, the implemented interfaces, and the fields of every plain struct or sum type reachable from the fields (their layout is the instances' layout too). An interface's fingerprint is its methods' C signatures.
+
+** The swap
+=tallow_module_reload()= builds through the same =tallow_compiler_build()= as a load (forcing the reloadable form), opens the result as a new /generation/ (=G_MODULE_BIND_LOCAL=), checks the ABI, and checks every type row with =tlw_reload_type_compatible()=: a type registered with another layout refuses the reload. Accepted, the generation becomes /pending/ and an idle source on the module's main context (the thread default at load) is queued; a newer reload replaces a pending one.
+
+The idle is the safe point: it runs between dispatches, so no callback of the program is in progress on that thread (frames below the loop, like =main= itself, stay in the code they were running). It calls the new build's =get_type= for each already-registered type (adoption first, so no new code runs with empty statics), then, for every row of every loaded generation, writes the new implementation into the slot when the new build has a function of that name with the same signature. Slots of removed or re-typed functions keep their old code. The new generation's own slots are reset to its implementations, which also covers a build that reopened an earlier generation's shared object (the source went back to an earlier text: same cache key, same =GModule=). Then =generation= increments and =::reloaded= is emitted.
+
+Every generation stays open until the module is finalized: old frames, closures created by old code (a lambda body is not in the table) and class methods installed by the first build's =class_init= may point into any of them, and the cost is a few pages per reload.
+
+** Watching
+=tallow_module_watch()= creates one =GFileMonitor= per source of the current build (=Outcome.sources=, every file the compile read) on the module's context. Events are debounced (150 ms) into one =reload(NULL)=; the monitors are re-armed on the new build's sources so an added import is watched too. =tallow-watch= (=src/watch/tallow-watch.c=, the host behind =tallow run --watch=) is a small C program over that API: it links libtallow, so the program, libtallow and the runtime share one =libtallow-rt= (the =tallow= binary links the runtime statically and therefore execs the watcher instead of loading programs itself).
+
+** Limits
+- One thread: the swap runs on the module's context; code of the program running on other threads is not paused.
+- A lambda created before the swap keeps its old body; =async= fibers already spawned finish in old code.
+- Program statics outside the GTypes (an =inline lua= state cache, =tlw_lua_calling=) start fresh in each generation.
+- A registered GType's layout is fixed for the life of the process.
+
 * Caveats
 :PROPERTIES:
 :CUSTOM_ID: caveats
@@ -56,4 +87,4 @@ Every Tallow program defines =main= and =tlw_user_main=, and top-level functions
 :PROPERTIES:
 :CUSTOM_ID: tests
 :END:
-=tests/libtallow/test-libtallow.c=: check and render (structured and formatted diagnostics, header, =#line= on/off), properties, loading with both backends (lookup, cache hit, =run_main= output and status in a trapped subprocess), a program without =main=, C the toolchain rejects (both backends), a file load, and =embed.tlw= — a Tallow program that drives libtallow through =Tallow-1.0.gir= (run when =make GIR=1 gir= has produced it; =make tests= builds the GIRs whenever GObject Introspection is installed, except under =SANITIZE=1=, where g-ir-scanner cannot run ASan-built libraries and the case skips).
+=tests/libtallow/test-libtallow.c=: hot reload (a v1 instance keeps its state under v2, pointers looked up from v1 run v2, back to v1 reuses its shared object; refusals for a changed layout, errors and a non-reloadable module; =watch= over the root file and an import), check and render (structured and formatted diagnostics, header, =#line= on/off), properties, loading with both backends (lookup, cache hit, =run_main= output and status in a trapped subprocess), a program without =main=, C the toolchain rejects (both backends), a file load, and =embed.tlw= — a Tallow program that drives libtallow through =Tallow-1.0.gir= (run when =make GIR=1 gir= has produced it; =make tests= builds the GIRs whenever GObject Introspection is installed, except under =SANITIZE=1=, where g-ir-scanner cannot run ASan-built libraries and the case skips).

@@ -39,6 +39,9 @@ struct Outcome {
 	diagnostics: own [Diagnostic],
 	/* pkg-config packages the C needs beyond tallow-rt-1.0 */
 	packages: own [str],
+	/* every source file the compile read (the root and its imports, in
+	 * load order): what a hot-reloading host watches */
+	sources: own [str],
 }
 
 /*
@@ -46,15 +49,17 @@ struct Outcome {
  * contents (an unsaved buffer, or text that never had a file). @std is the
  * standard library directory and @includes the extra module search path.
  * @render also emits C (and the header); otherwise this only checks.
+ * @reloadable renders the --reloadable form a host can hot-reload.
  */
 fn compile(path: str, source: str, use_source: bool, std: str, includes: [str], no_line: bool,
-		no_prelude: bool, render: bool) -> own Outcome {
+		no_prelude: bool, render: bool, reloadable: bool) -> own Outcome {
 	var c = compiler_new();
 	for dir in includes {
 		c.search.push(dir.dup());
 	}
 	c.search.push(std.dup());
 	c.line_directives = !no_line;
+	c.reloadable = reloadable;
 	if use_source {
 		c.overrides[path] = source.dup();
 	}
@@ -92,8 +97,12 @@ fn compile(path: str, source: str, use_source: bool, std: str, includes: [str], 
 	if c.uses_lua {
 		pkgs.push(lua_pkg());
 	}
+	var srcs: [str] = [];
+	for s in c.d.sources {
+		srcs.push(s.path.dup());
+	}
 	return Outcome { ok = ok, c_text = c_text, header = c.header_text.dup(), report = c.d.out.str().dup(),
-		diagnostics = diags, packages = pkgs };
+		diagnostics = diags, packages = pkgs, sources = srcs };
 }
 
 /* the Lua pkg-config package the build was configured with */

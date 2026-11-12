@@ -125,6 +125,26 @@ tlw_test_render(
 );
 
 /**
+ * tlw_test_render_flags:
+ * @c: compiler
+ * @tlw: source path
+ * @cwd: directory to run in
+ * @out_c: (nullable): output C path, or NULL for --check
+ * @flags: (nullable): extra render options, one per line (a case's
+ *   NAME.flags, e.g. `--reloadable`)
+ * @r: (out caller-allocates): result of the compiler run
+ */
+void
+tlw_test_render_flags(
+	const TlwCompiler  *c,
+	const gchar        *tlw,
+	const gchar        *cwd,
+	const gchar        *out_c,
+	const gchar        *flags,
+	TlwRun             *r
+);
+
+/**
  * tlw_test_build_c:
  * @c_file: generated C
  * @exe: output executable

@@ -1,0 +1,51 @@
+/* --reloadable (0.21): each program function is a thunk through tlw_reload_fns, the GTypes are adopted from an earlier build with the same layout, and tlw_reload_info() lists both for the host */
+@gtype iface Speaker {
+	fn speak(self) -> own str;
+}
+
+@gtype(derivable)
+struct Animal {
+	@prop name: own str,
+	@signal fed(grams: i64);
+}
+
+@gtype(final)
+struct Dog : Animal {
+	@prop good: bool,
+}
+
+@gtype(boxed)
+struct Point {
+	x: i64,
+	y: i64,
+}
+
+impl Speaker for Dog {
+	fn speak(self) -> own str {
+		return "${self.name}: woof";
+	}
+}
+
+fn feed(a: Animal, grams: i64) {
+	a.fed.emit(grams);
+}
+
+fn half(n: i64) -> i64 ! GError {
+	if n % 2 != 0 {
+		fail("odd: ${n}");
+	}
+	return n / 2;
+}
+
+fn main() -> int ! GError {
+	let d = Dog { good = true };
+	d.name = "rex";
+	d.fed.connect(\(a, g) {
+		print("fed ${g}");
+	});
+	feed(d, half(10)?);
+	print(d.speak());
+	let p = Point { x = 1, y = 2 };
+	print("${p.x + p.y}");
+	return 0;
+}

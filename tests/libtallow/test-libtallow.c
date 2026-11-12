@@ -364,6 +364,349 @@ test_load_file(
 	g_test_trap_assert_stdout("hello, world\n");
 }
 
+/* ---- hot reload (0.21) ---- */
+
+/*
+ * A reloadable program in two versions: v2 changes what label() returns
+ * and how step() counts, but not the layout of Tally, so a Tally made by
+ * v1 keeps its count under v2.
+ */
+static const gchar *reload_v1 =
+	"@gtype(final)\n"
+	"struct Tally {\n"
+	"\t@prop n: i64,\n"
+	"}\n"
+	"\n"
+	"fn make() -> own Tally {\n"
+	"\treturn Tally { n = 0 };\n"
+	"}\n"
+	"\n"
+	"fn step(t: Tally) -> i64 {\n"
+	"\tt.n = t.n + 1;\n"
+	"\treturn t.n;\n"
+	"}\n"
+	"\n"
+	"fn label() -> own str {\n"
+	"\treturn \"v1\";\n"
+	"}\n";
+
+static const gchar *reload_v2 =
+	"@gtype(final)\n"
+	"struct Tally {\n"
+	"\t@prop n: i64,\n"
+	"}\n"
+	"\n"
+	"fn make() -> own Tally {\n"
+	"\treturn Tally { n = 100 };\n"
+	"}\n"
+	"\n"
+	"fn step(t: Tally) -> i64 {\n"
+	"\tt.n = t.n + 10;\n"
+	"\treturn t.n;\n"
+	"}\n"
+	"\n"
+	"fn label() -> own str {\n"
+	"\treturn \"v2 ${step_twice()}\";\n"
+	"}\n"
+	"\n"
+	"fn step_twice() -> i64 {\n"
+	"\treturn 2;\n"
+	"}\n";
+
+typedef GObject *(*MakeFn)(void);
+typedef gint64 (*StepFn)(GObject *t);
+typedef gchar *(*LabelFn)(void);
+
+/* what the reload signals saw */
+typedef struct
+{
+	guint       reloaded;
+	guint       generation;
+	guint       failed;
+	gint        code;
+} ReloadSeen;
+
+static void
+seen_reloaded(
+	TallowModule   *m,
+	guint           generation,
+	gpointer        data
+){
+	ReloadSeen *s;
+
+	(void)m;
+	s = data;
+	s->reloaded++;
+	s->generation = generation;
+}
+
+static void
+seen_failed(
+	TallowModule   *m,
+	GError         *error,
+	gpointer        data
+){
+	ReloadSeen *s;
+
+	(void)m;
+	s = data;
+	s->failed++;
+	s->code = error->code;
+}
+
+static gboolean
+flag_timeout(
+	gpointer    data
+){
+	*(gboolean *)data = TRUE;
+	return G_SOURCE_REMOVE;
+}
+
+/* iterate the default context until @s saw @want reloads (or 30 s pass) */
+static void
+wait_reloaded(
+	ReloadSeen *s,
+	guint       want
+){
+	gboolean expired;
+	guint id;
+
+	expired = FALSE;
+	id = g_timeout_add_seconds(30, flag_timeout, &expired);
+	while (s->reloaded < want && !expired)
+		g_main_context_iteration(NULL, TRUE);
+	if (!expired)
+		g_source_remove(id);
+	g_assert_cmpuint(s->reloaded, ==, want);
+}
+
+static gchar *
+call_label(
+	LabelFn     fn
+){
+	return fn();
+}
+
+/*
+ * Load v1, make an instance, reload with v2: the pointers looked up from
+ * v1 now run v2's code, the instance keeps its state, and v2 adopts the
+ * GType v1 registered.
+ */
+static void
+test_reload(
+	void
+){
+	g_autoptr(TallowCompiler) c = NULL;
+	g_autoptr(TallowModule) m = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autoptr(GObject) t = NULL;
+	g_autoptr(GObject) t2 = NULL;
+	g_autofree gchar *l1 = NULL;
+	g_autofree gchar *l2 = NULL;
+	g_autofree gchar *l3 = NULL;
+	MakeFn make;
+	StepFn step;
+	LabelFn label;
+	ReloadSeen seen = { 0, 0, 0, 0 };
+	gboolean reloadable;
+
+	c = new_compiler("lib-reload");
+	tallow_compiler_set_reloadable(c, TRUE);
+	m = tallow_compiler_load_source(c, "tally.tlw", reload_v1, &error);
+	g_assert_no_error(error);
+	g_object_get(m, "reloadable", &reloadable, NULL);
+	g_assert_true(reloadable);
+	g_assert_cmpuint(tallow_module_get_generation(m), ==, 0);
+	g_assert_nonnull(tallow_module_lookup(m, "tlw_reload_info"));
+	g_signal_connect(m, "reloaded", G_CALLBACK(seen_reloaded), &seen);
+	g_signal_connect(m, "reload-failed", G_CALLBACK(seen_failed), &seen);
+
+	/* v1: an instance with some state */
+	make = (MakeFn)tallow_module_lookup(m, "make");
+	step = (StepFn)tallow_module_lookup(m, "step");
+	label = (LabelFn)tallow_module_lookup(m, "label");
+	g_assert_nonnull(make);
+	g_assert_nonnull(step);
+	g_assert_nonnull(label);
+	t = make();
+	g_assert_cmpint(step(t), ==, 1);
+	g_assert_cmpint(step(t), ==, 2);
+	l1 = call_label(label);
+	g_assert_cmpstr(l1, ==, "v1");
+
+	/* accepted, but swapped only at the next main-loop iteration */
+	g_assert_true(tallow_module_reload(m, reload_v2, &error));
+	g_assert_no_error(error);
+	g_assert_cmpint(step(t), ==, 3);
+	wait_reloaded(&seen, 1);
+	g_assert_cmpuint(seen.generation, ==, 1);
+	g_assert_cmpuint(tallow_module_get_generation(m), ==, 1);
+	g_assert_cmpuint(seen.failed, ==, 0);
+
+	/* v1's pointers run v2's code; the instance kept its count */
+	l2 = call_label(label);
+	g_assert_cmpstr(l2, ==, "v2 2");
+	g_assert_cmpint(step(t), ==, 13);
+	/* v2 made its instances with the type v1 registered */
+	t2 = ((MakeFn)tallow_module_lookup(m, "make"))();
+	g_assert_cmpuint(G_OBJECT_TYPE(t2), ==, G_OBJECT_TYPE(t));
+	g_assert_cmpint(((StepFn)tallow_module_lookup(m, "step"))(t2), ==, 110);
+
+	/* back to v1: the same shared object again, its own code again */
+	g_assert_true(tallow_module_reload(m, reload_v1, &error));
+	g_assert_no_error(error);
+	wait_reloaded(&seen, 2);
+	l3 = call_label(label);
+	g_assert_cmpstr(l3, ==, "v1");
+	g_assert_cmpint(step(t), ==, 14);
+}
+
+/*
+ * Refusals keep the running code: a changed @gtype layout, a program with
+ * errors, and a module that was not built reloadable.
+ */
+static void
+test_reload_refused(
+	void
+){
+	g_autoptr(TallowCompiler) c = NULL;
+	g_autoptr(TallowModule) m = NULL;
+	g_autoptr(TallowModule) plain = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autoptr(GObject) g = NULL;
+	g_autofree gchar *grown = NULL;
+	g_autofree gchar *l = NULL;
+	ReloadSeen seen = { 0, 0, 0, 0 };
+	const gchar *gauge =
+		"@gtype(final)\n"
+		"struct Gauge {\n"
+		"\t@prop level: i64,\n"
+		"}\n"
+		"\n"
+		"fn make() -> own Gauge {\n"
+		"\treturn Gauge { level = 7 };\n"
+		"}\n"
+		"\n"
+		"fn label() -> own str {\n"
+		"\treturn \"old\";\n"
+		"}\n";
+	GString *s;
+
+	c = new_compiler("lib-reload-refused");
+	tallow_compiler_set_reloadable(c, TRUE);
+	m = tallow_compiler_load_source(c, "gauge.tlw", gauge, &error);
+	g_assert_no_error(error);
+	g_signal_connect(m, "reloaded", G_CALLBACK(seen_reloaded), &seen);
+	g_signal_connect(m, "reload-failed", G_CALLBACK(seen_failed), &seen);
+	g = ((MakeFn)tallow_module_lookup(m, "make"))();
+
+	/* a field more: the registered Gauge cannot change, nothing swaps */
+	s = g_string_new(gauge);
+	g_string_replace(s, "\t@prop level: i64,\n", "\t@prop level: i64,\n\tmax: i64,\n", 1);
+	g_string_replace(s, "Gauge { level = 7 }", "Gauge { level = 7, max = 9 }", 1);
+	g_string_replace(s, "\"old\"", "\"new\"", 1);
+	grown = g_string_free(s, FALSE);
+	g_assert_false(tallow_module_reload(m, grown, &error));
+	g_assert_error(error, TALLOW_COMPILER_ERROR, TALLOW_COMPILER_ERROR_RELOAD);
+	g_assert_nonnull(strstr(error->message, "Gauge"));
+	g_assert_nonnull(strstr(error->message, "max: gint64"));
+	g_clear_error(&error);
+	g_assert_cmpuint(seen.failed, ==, 1);
+	g_assert_cmpint(seen.code, ==, TALLOW_COMPILER_ERROR_RELOAD);
+	while (g_main_context_iteration(NULL, FALSE))
+		;
+	g_assert_cmpuint(seen.reloaded, ==, 0);
+	g_assert_cmpuint(tallow_module_get_generation(m), ==, 0);
+	l = ((LabelFn)tallow_module_lookup(m, "label"))();
+	g_assert_cmpstr(l, ==, "old");
+
+	/* a program with errors: the diagnostics, and the old code */
+	g_assert_false(tallow_module_reload(m, broken_src, &error));
+	g_assert_error(error, TALLOW_COMPILER_ERROR, TALLOW_COMPILER_ERROR_FAILED);
+	g_assert_nonnull(strstr(error->message, "E0"));
+	g_clear_error(&error);
+	g_assert_cmpuint(seen.failed, ==, 2);
+
+	/* a module built without the reloadable form */
+	tallow_compiler_set_reloadable(c, FALSE);
+	plain = tallow_compiler_load_source(c, "plain.tlw", "fn one() -> i64 {\n\treturn 1;\n}\n", &error);
+	g_assert_no_error(error);
+	g_assert_false(tallow_module_get_reloadable(plain));
+	g_assert_null(tallow_module_lookup(plain, "tlw_reload_info"));
+	g_assert_false(tallow_module_reload(plain, NULL, &error));
+	g_assert_error(error, TALLOW_COMPILER_ERROR, TALLOW_COMPILER_ERROR_RELOAD);
+	g_clear_error(&error);
+	g_assert_false(tallow_module_watch(plain, &error));
+	g_assert_error(error, TALLOW_COMPILER_ERROR, TALLOW_COMPILER_ERROR_RELOAD);
+}
+
+/*
+ * tallow_module_watch(): editing the file (and an import) on disk reloads
+ * the module on the main loop.
+ */
+static void
+test_reload_watch(
+	void
+){
+	g_autoptr(TallowCompiler) c = NULL;
+	g_autoptr(TallowModule) m = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *dir = NULL;
+	g_autofree gchar *main_path = NULL;
+	g_autofree gchar *lib_path = NULL;
+	g_autofree gchar *l1 = NULL;
+	g_autofree gchar *l2 = NULL;
+	g_autofree gchar *l3 = NULL;
+	LabelFn label;
+	ReloadSeen seen = { 0, 0, 0, 0 };
+	GPtrArray *sources;
+	guint i;
+	gboolean has_lib;
+
+	dir = tlw_test_tmpdir("lib-reload-watch-src");
+	remove_tree(dir);
+	g_mkdir_with_parents(dir, 0755);
+	main_path = g_build_filename(dir, "app.tlw", NULL);
+	lib_path = g_build_filename(dir, "words.tlw", NULL);
+	g_assert_true(g_file_set_contents(lib_path, "module words;\n\nfn word() -> own str {\n\treturn \"one\";\n}\n", -1, NULL));
+	g_assert_true(g_file_set_contents(main_path,
+		"import words;\n\nfn label() -> own str {\n\treturn \"a ${words.word()}\";\n}\n", -1, NULL));
+
+	c = new_compiler("lib-reload-watch");
+	tallow_compiler_set_reloadable(c, TRUE);
+	tallow_compiler_add_include_dir(c, dir);
+	m = tallow_compiler_load_file(c, main_path, &error);
+	g_assert_no_error(error);
+	sources = tallow_module_get_sources(m);
+	has_lib = FALSE;
+	for (i = 0; i < sources->len; i++)
+		if (g_str_has_suffix((const gchar *)g_ptr_array_index(sources, i), "words.tlw"))
+			has_lib = TRUE;
+	g_assert_true(has_lib);
+	g_signal_connect(m, "reloaded", G_CALLBACK(seen_reloaded), &seen);
+	g_signal_connect(m, "reload-failed", G_CALLBACK(seen_failed), &seen);
+	g_assert_true(tallow_module_watch(m, &error));
+	g_assert_no_error(error);
+	label = (LabelFn)tallow_module_lookup(m, "label");
+	l1 = call_label(label);
+	g_assert_cmpstr(l1, ==, "a one");
+
+	/* the root file */
+	g_assert_true(g_file_set_contents(main_path,
+		"import words;\n\nfn label() -> own str {\n\treturn \"b ${words.word()}\";\n}\n", -1, NULL));
+	wait_reloaded(&seen, 1);
+	l2 = call_label(label);
+	g_assert_cmpstr(l2, ==, "b one");
+
+	/* an import */
+	g_assert_true(g_file_set_contents(lib_path, "module words;\n\nfn word() -> own str {\n\treturn \"two\";\n}\n", -1, NULL));
+	wait_reloaded(&seen, 2);
+	l3 = call_label(label);
+	g_assert_cmpstr(l3, ==, "b two");
+	g_assert_cmpuint(seen.failed, ==, 0);
+	tallow_module_unwatch(m);
+}
+
 /*
  * regression (0.18): a program that declares capabilities, run in process,
  * does not sandbox its host: the host still reads /etc/passwd after it
@@ -497,6 +840,9 @@ main(
 	g_test_add_func("/libtallow/toolchain-error", test_toolchain_error);
 	g_test_add_func("/libtallow/load-file", test_load_file);
 	g_test_add_func("/libtallow/run-main-caps", test_run_main_caps);
+	g_test_add_func("/libtallow/reload", test_reload);
+	g_test_add_func("/libtallow/reload-refused", test_reload_refused);
+	g_test_add_func("/libtallow/reload-watch", test_reload_watch);
 	g_test_add_func("/libtallow/gir-embed", test_gir_embed);
 	return g_test_run();
 }

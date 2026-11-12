@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs reference
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-12T21:00:00-0500
-#+version: 0.20.0
+#+updated: 2026-11-12T22:00:00-0500
+#+version: 0.21.0
 
 * tallow
 :PROPERTIES:
@@ -23,6 +23,7 @@ Exit status: 0 success, 1 compile errors (diagnostics on stderr), 2 usage error;
 | =tallow explain [-l LINE] [--c-only] FILE= | each item (or the item at a line) beside the C it lowers to; see [[file:../compiler/explain.org][explain]] | 0.3.0 |
 | =tallow explain CODE= | what diagnostic =CODE= (=E0613=) means and how to fix it, with an example (long texts for the borrow checker's codes; the title for the rest); exit 1 for an unknown code | 0.17.0 |
 | =tallow run [OPTIONS] FILE [ARGS]= | build into =$XDG_CACHE_HOME/tallow/run= (keyed by the sources' SHA-256, the compiler's version and commit, and since 0.14 the compiler binary's size and modification time, so a rebuilt compiler does not reuse stale programs) and run with =ARGS=; its status; =--rebuild= ignores the cache | 0.8.0 |
+| =tallow run --watch [-I DIR] [--std DIR] [-v] FILE [ARGS]= | run FILE in process through libtallow and hot-reload it whenever FILE or an import changes; see [[#watch][watch]] | 0.21.0 |
 | =tallow test [PATHS] [-p PATH] [--tap]= | build and run the =test= blocks of each file (directories searched for =.tlw=); nonzero status when a test failed | 0.8.0 |
 | =tallow fmt [-w] [--check] FILES= | layout formatting: print, rewrite (=-w=) or list unformatted files and exit 1 (=--check=); see [[file:../compiler/fmt.org][fmt]] | 0.9.0 |
 | =tallow verify [--no-overflow] [--timeout SECS] [--no-counterexample] [-o DIR] FILE= | prove the contracts of the root module with z3 or cvc5 (=TALLOW_SMT= names another); status 0 when every obligation is proved, 1 otherwise; =-o DIR= keeps the SMT-LIB scripts; see [[file:../language/contracts.org::#verify][verify]] | 0.15.0 |
@@ -37,8 +38,36 @@ Exit status: 0 success, 1 compile errors (diagnostics on stderr), 2 usage error;
 | =tallow dap [-I DIR] [--std DIR]= | Debug Adapter Protocol server on stdio over =gdb --interpreter=mi3= (also installed as =tallow-dap=): launch a =.tlw= built with =-g=, breakpoints by =.tlw= line, stepping, frames and locals by Tallow name; see [[file:../compiler/debugging.org::#dap][debugging]] | 0.19.0 |
 | =tallow version= / =--version=, =--license=, =--help= | | 0.2.0 |
 
-Common options: =-I DIR=, =--std DIR=, =-g= / =--debug= (render, build: a =#line= before every C line of every function so gdb steps the =.tlw= source; build compiles at =-O0 -g3=; 0.19, see [[file:../compiler/debugging.org::#lines][debugging]]), =--no-line=, =--no-prelude=, =-v= (show the gcc command), =-o FILE=, =-H FILE=, =--gir FILE=, =-l LINE= and =--c-only= (explain), =--test= (render/build the test runner), =--rebuild= (run/test), =-t NAME= / =--target NAME= (project build, run, check, list-packages: one target), =--lib= (new).
+Common options: =-I DIR=, =--std DIR=, =-g= / =--debug= (render, build: a =#line= before every C line of every function so gdb steps the =.tlw= source; build compiles at =-O0 -g3=; 0.19, see [[file:../compiler/debugging.org::#lines][debugging]]), =--no-line=, =--no-prelude=, =-v= (show the gcc command), =-o FILE=, =-H FILE=, =--gir FILE=, =-l LINE= and =--c-only= (explain), =--test= (render/build the test runner), =--rebuild= (run/test), =--reloadable= (render/build/explain: the reloadable form, 0.21), =--watch= (run, before FILE, 0.21), =-t NAME= / =--target NAME= (project build, run, check, list-packages: one target), =--lib= (new).
 
 Projects (0.20): =build=, =run= and =check= without a =FILE=, =test=, =list-packages= and =manifest= look for =tallow.yaml= in the current directory and its parents. Without one, =build=, =run=, =check=, =list-packages= and =manifest= fail with E0905 (status 2); a manifest error is a diagnostic with code E0901 to E0904 (status 1). With a =FILE= the commands behave as without a manifest.
 
 Environment: =TALLOW_GIR_PATH= adds directories searched for =.gir= files before =XDG_DATA_DIRS= (see [[file:gir.org][GIR]]); =TALLOW_SMT= is the solver =tallow verify= runs (default =z3=, then =cvc5=).
+
+* Watch
+:PROPERTIES:
+:CUSTOM_ID: watch
+:END:
+Since 0.21. =tallow run --watch FILE [ARGS]= replaces itself with =tallow-watch= (found beside the =tallow= binary, else on =PATH=; it is built and installed with libtallow, and can be run directly with the same options). =tallow-watch=:
+
+1. loads FILE with a reloadable =TallowCompiler= (as =tallow render --reloadable=; cached under =$XDG_CACHE_HOME/tallow/jit=) and watches FILE and every module it reads (=TallowModule:watch=);
+2. calls the program's =main= in its own process with =ARGS=;
+3. on every change, after a 150 ms quiet period, rebuilds. An accepted build is swapped in on the program's main loop (the default =GMainContext=; a program must run a loop or iterate the default context for the swap to happen) and =tallow: reloaded FILE= is printed on stderr. A rejected build prints its diagnostics, or the GTypes whose layout changed, as =tallow: FILE not reloaded:= followed by the reason; the old code keeps running;
+4. when =main= returns, prints =tallow: FILE exited with status N; waiting for changes= and runs =main= again from the next accepted build;
+5. when the first build fails, prints its diagnostics and retries when FILE changes.
+
+Stop it with Ctrl-C (status 130). Options must come before FILE; everything after it goes to the program. =-v= also reports the generation and whether the build came from the cache. =--license= and =--help= (with examples) are available on =tallow-watch= itself.
+
+The program runs in the watcher's process, so a crash or =exit= ends the watch. GTypes cannot be unregistered: once a =@gtype= class is registered, a change to its layout is refused until the process restarts. Details: [[file:libtallow.org::#reload][libtallow hot reload]] and [[file:../compiler/embedding.org::#reload][embedding]].
+
+#+begin_example
+$ tallow run --watch app.tlw
+...                                  (edit app.tlw)
+tallow: reloaded app.tlw
+...                                  (add a field to a @gtype class)
+tallow: app.tlw not reloaded:
+cannot reload app.tlw: the layout of a registered GType changed (...); the running code is kept:
+  Box
+    running: final; n: gint64 prop
+    new:     final; n: gint64 prop; m: gint64
+#+end_example

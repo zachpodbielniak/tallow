@@ -2,11 +2,14 @@
 /*
  * test-cli.c - command-line behaviour of tallow (and tallowc, tallow-lsp): help with
  * examples, version, license, usage errors and exit codes,
- * `tallow build` producing a runnable program, and tallow.yaml projects.
+ * `tallow build` producing a runnable program, `tallow run` (and --watch)
+ * and tallow.yaml projects.
  */
 
 #include "tlw-test.h"
 
+#include <gio/gio.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <string.h>
 
@@ -753,6 +756,148 @@ test_check_caps(
 	}
 }
 
+/* polls @path until it contains @needle; FALSE after @timeout_s seconds */
+static gboolean
+wait_for_text(
+	const gchar    *path,
+	const gchar    *needle,
+	guint           timeout_s
+){
+	gint64 until;
+
+	until = g_get_monotonic_time() + (gint64)timeout_s * G_USEC_PER_SEC;
+	while (g_get_monotonic_time() < until) {
+		g_autofree gchar *text = NULL;
+
+		if (g_file_get_contents(path, &text, NULL, NULL) && strstr(text, needle) != NULL)
+			return TRUE;
+		g_usleep(50 * 1000);
+	}
+	return FALSE;
+}
+
+/* the --watch program: reports label() on stderr whenever it changes */
+static const gchar *watch_src =
+	"import GLib from gir;\n"
+	"\n"
+	"fn label() -> own str {\n"
+	"\treturn \"@LABEL@\";\n"
+	"}\n"
+	"\n"
+	"fn main() {\n"
+	"\tlet ctx = GLib.MainContext.default();\n"
+	"\tvar last = \"\".dup();\n"
+	"\tvar i = 0;\n"
+	"\twhile i < 1200 {\n"
+	"\t\twhile ctx.iteration(false) {\n"
+	"\t\t}\n"
+	"\t\tlet l = label();\n"
+	"\t\tif l != last {\n"
+	"\t\t\tprinterr(\"label ${l}\");\n"
+	"\t\t\tlast = l.dup();\n"
+	"\t\t}\n"
+	"\t\tif l == \"v2\" {\n"
+	"\t\t\treturn;\n"
+	"\t\t}\n"
+	"\t\tGLib.usleep(50000);\n"
+	"\t\ti += 1;\n"
+	"\t}\n"
+	"}\n";
+
+/* the program with label() returning @label */
+static gchar *
+watch_version(
+	const gchar    *label
+){
+	GString *s;
+
+	s = g_string_new(watch_src);
+	g_string_replace(s, "@LABEL@", label, 0);
+	return g_string_free(s, FALSE);
+}
+
+/*
+ * test_run_watch:
+ *
+ * `tallow run --watch FILE` keeps the program running across edits: a
+ * broken edit prints its diagnostics and keeps v1, a good one is swapped
+ * in on the program's main loop (it then returns), and tallow-watch waits
+ * for the next change until it is terminated. Bounded: every wait has a
+ * timeout and the program gives up after a minute.
+ */
+static void
+test_run_watch(
+	void
+){
+	const TlwCompiler *list;
+	guint n;
+	guint i;
+
+	list = tlw_test_compilers(&n);
+	for (i = 0; i < n; i++) {
+		g_autoptr(GSubprocessLauncher) launcher = NULL;
+		g_autoptr(GSubprocess) proc = NULL;
+		g_autoptr(GError) error = NULL;
+		g_autofree gchar *dir = NULL;
+		g_autofree gchar *src = NULL;
+		g_autofree gchar *cache = NULL;
+		g_autofree gchar *err_path = NULL;
+		g_autofree gchar *out_path = NULL;
+		g_autofree gchar *std = NULL;
+		g_autofree gchar *v1 = NULL;
+		g_autofree gchar *v2 = NULL;
+		g_autofree gchar *err_text = NULL;
+		gboolean ok;
+
+		if (!list[i].render_sub)
+			continue;
+		dir = tlw_test_tmpdir("cli-run-watch");
+		src = g_build_filename(dir, "app.tlw", NULL);
+		cache = g_build_filename(dir, "cache", NULL);
+		err_path = g_build_filename(dir, "stderr.txt", NULL);
+		out_path = g_build_filename(dir, "stdout.txt", NULL);
+		std = g_build_filename(TLW_TEST_SRCDIR, "std", NULL);
+		v1 = watch_version("v1");
+		v2 = watch_version("v2");
+		g_assert_true(g_file_set_contents(src, v1, -1, NULL));
+		g_assert_true(g_file_set_contents(err_path, "", -1, NULL));
+
+		launcher = g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_NONE);
+		g_subprocess_launcher_setenv(launcher, "XDG_CACHE_HOME", cache, TRUE);
+		/* the watcher is ended by SIGTERM; its exit is not a leak report */
+		g_subprocess_launcher_setenv(launcher, "ASAN_OPTIONS", "detect_leaks=0", TRUE);
+		g_subprocess_launcher_set_stdout_file_path(launcher, out_path);
+		g_subprocess_launcher_set_stderr_file_path(launcher, err_path);
+		proc = g_subprocess_launcher_spawn(launcher, &error, "timeout", "120", list[i].path, "run", "--watch",
+			"--std", std, src, NULL);
+		g_assert_no_error(error);
+
+		/* v1 runs */
+		ok = wait_for_text(err_path, "label v1", 90);
+		/* a broken edit: diagnostics, v1 keeps running */
+		if (ok) {
+			g_assert_true(g_file_set_contents(src, "fn main() {\n\tprint(nope);\n}\n", -1, NULL));
+			ok = wait_for_text(err_path, "not reloaded", 60);
+		}
+		/* v2 is swapped in; the program sees it and returns */
+		if (ok) {
+			g_assert_true(g_file_set_contents(src, v2, -1, NULL));
+			ok = wait_for_text(err_path, "exited with status 0", 60);
+		}
+		g_subprocess_send_signal(proc, SIGTERM);
+		g_subprocess_wait(proc, NULL, NULL);
+		g_assert_true(g_file_get_contents(err_path, &err_text, NULL, NULL));
+		if (!ok)
+			g_error("tallow run --watch did not get through its edits; stderr:\n%s", err_text);
+		g_assert_nonnull(strstr(err_text, "label v1\n"));
+		g_assert_nonnull(strstr(err_text, "error[E0"));
+		g_assert_nonnull(strstr(err_text, "tallow: reloaded "));
+		g_assert_nonnull(strstr(err_text, "label v2\n"));
+		g_assert_true(strstr(err_text, "label v1\n") < strstr(err_text, "label v2\n"));
+		g_assert_true(strstr(err_text, "not reloaded") < strstr(err_text, "label v2\n"));
+	}
+}
+
 int
 main(
 	int     argc,
@@ -775,6 +920,7 @@ main(
 	g_test_add_func("/cli/tallow/build", test_build);
 	g_test_add_func("/cli/tallow/build-gir", test_build_gir);
 	g_test_add_func("/cli/tallow/run", test_run);
+	g_test_add_func("/cli/tallow/run-watch", test_run_watch);
 	g_test_add_func("/cli/tallow/test", test_test);
 	g_test_add_func("/cli/tallow/lsp", test_lsp);
 	g_test_add_func("/cli/tallow/check-caps", test_check_caps);

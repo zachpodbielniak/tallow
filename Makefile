@@ -47,6 +47,11 @@ LIB_OBJS    := $(patsubst %.c,$(OBJDIR)/%.o,$(LIB_SRCS)) $(OBJDIR)/libtallow/tlw
 LIB_SHARED  := $(OUTDIR)/lib$(LIB_NAME).so
 LIB_PC      := $(OUTDIR)/$(LIB_NAME).pc
 
+# tallow-watch: the host behind `tallow run --watch` (links libtallow)
+WATCH_SRCS  := src/watch/tallow-watch.c
+WATCH_OBJS  := $(patsubst %.c,$(OBJDIR)/%.o,$(WATCH_SRCS))
+WATCH       := $(OUTDIR)/tallow-watch
+
 # the self-hosted compiler: Tallow sources under src/compiler/
 TALLOWC_SRCS := $(sort $(wildcard src/compiler/tallowc/*.tlw src/compiler/tallowc/*/*.tlw))
 TALLOWC_MAIN := src/compiler/tallowc/main.tlw
@@ -77,12 +82,12 @@ all: runtime compiler libtallow
 
 runtime: $(RT_STATIC) $(RT_SHARED) $(RT_PC)
 
-libtallow: $(LIB_SHARED) $(LIB_PC)
+libtallow: $(LIB_SHARED) $(LIB_PC) $(WATCH)
 
 include rules.mk
 
 # keep intermediate objects
 .SECONDARY:
 
--include $(RT_OBJS:.o=.d) $(LIB_OBJS:.o=.d) $(TEST_SUPPORT_OBJS:.o=.d) \
+-include $(RT_OBJS:.o=.d) $(LIB_OBJS:.o=.d) $(WATCH_OBJS:.o=.d) $(TEST_SUPPORT_OBJS:.o=.d) \
          $(patsubst $(OUTDIR)/tests/%,$(OBJDIR)/tests/%.d,$(TEST_BINS))

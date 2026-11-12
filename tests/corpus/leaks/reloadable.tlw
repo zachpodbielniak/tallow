@@ -1,0 +1,56 @@
+/* --reloadable (0.21): the same program through the function table and adopted-type get_type: @gtype final/derivable/boxed, @prop (setters notify), @signal (emit + connect), GInterface, .ref() */
+@gtype iface Named {
+	fn name(self) -> own str;
+}
+
+@gtype(derivable)
+struct Animal {
+	@prop legs: i64,
+	@prop label: own str,
+	@signal moved(steps: i64, dir: str);
+}
+
+@gtype(final)
+struct Dog : Animal {
+	@prop good: bool,
+	tricks: own [str],
+}
+
+impl Named for Dog {
+	fn name(self) -> own str {
+		return "dog ${self.label} (${self.legs} legs)";
+	}
+}
+
+@gtype(boxed)
+struct Point {
+	x: f64,
+	y: f64,
+	tag: own str,
+}
+
+fn walk(a: Animal, steps: i64) {
+	a.moved.emit(steps, "north");
+}
+
+fn greet(n: Named) {
+	print(n.name());
+}
+
+fn main() {
+	let d = Dog { good = true, tricks = ["sit"] };
+	d.label = "rex";
+	d.legs = 4;
+	d.moved.connect(\[var total = 0](a, steps, dir) {
+		total += steps;
+		print("moved ${steps} ${dir}, total ${total}");
+	});
+	walk(d, 3);
+	walk(d, 2);
+	greet(d);
+	print("${d.good} ${d.tricks.len()} ${d.legs}");
+	let d2 = d.ref();
+	print(d2.label);
+	let p = Point { x = 1.0, y = 2.0, tag = "p" };
+	print("${p.x} ${p.tag}");
+}

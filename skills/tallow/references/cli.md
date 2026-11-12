@@ -13,6 +13,7 @@ Exit 0 ok, 1 compile errors (stderr), 2 usage; `run`/`test` return the program's
 | `tallow explain [-l LINE] [--c-only] FILE` (item source, then its C) | 0.3 |
 | `tallow explain E0613` (what a diagnostic means, how to fix it) | 0.17 |
 | `tallow run [--rebuild] FILE [ARGS...]` (cache: `$XDG_CACHE_HOME/tallow/run/HASH`) | 0.8 |
+| `tallow run --watch [-I DIR] [--std DIR] [-v] FILE [ARGS...]`: execs `tallow-watch` (beside `tallow`, else PATH): runs main in process via libtallow (reloadable), rebuilds on change of FILE or an import, swaps on the program's main loop; prints `tallow: reloaded FILE` or `tallow: FILE not reloaded:` + diagnostics/layout diff (old code keeps running); reruns main after it returns; Ctrl-C = 130 | 0.21 |
 | `tallow test [PATHS] [-p PATH] [--tap]` (dirs searched; keep-going) | 0.8 |
 | `tallow fmt [-w] [--check] FILES` (indentation/blank lines only; tokens never change) | 0.9 |
 | `tallow verify [--no-overflow] [--timeout S] [--no-counterexample] [-o DIR] FILE` (prove contracts with z3/cvc5; exit 1 on a failed/unknown obligation) | 0.15 |
@@ -24,7 +25,7 @@ Exit 0 ok, 1 compile errors (stderr), 2 usage; `run`/`test` return the program's
 | `tallow dap` (also `tallow-dap`): Debug Adapter Protocol over gdb; see [debugging.md](debugging.md) | 0.19 |
 | `tallow version`, `--version`, `--license`, `--help` | 0.2 |
 
-Shared options: `-I DIR` (module search path, repeatable), `--std DIR`, `-g`/`--debug` (render/build: `#line` per C line; build at `-O0 -g3`; 0.19), `--no-line`, `--no-prelude`. `--test` renders/builds the test runner. Env: `TALLOW_GIR_PATH` (extra `.gir` dirs), `XDG_CACHE_HOME` (run/test cache), `TALLOW_SMT` (verify's solver). `-DTLW_CONTRACTS=0` on the C drops contract checks. `TLW_CAPS_DEBUG=1` makes a sandboxed program print its Landlock rules (0.18).
+Shared options: `-I DIR` (module search path, repeatable), `--std DIR`, `-g`/`--debug` (render/build: `#line` per C line; build at `-O0 -g3`; 0.19), `--no-line`, `--no-prelude`. `--test` renders/builds the test runner. `--reloadable` (render/build/explain, 0.21) emits the hot-reloadable form (function table + `tlw_reload_info()`). Env: `TALLOW_GIR_PATH` (extra `.gir` dirs), `XDG_CACHE_HOME` (run/test cache), `TALLOW_SMT` (verify's solver). `-DTLW_CONTRACTS=0` on the C drops contract checks. `TLW_CAPS_DEBUG=1` makes a sandboxed program print its Landlock rules (0.18).
 
 ## Projects: tallow.yaml (0.20)
 

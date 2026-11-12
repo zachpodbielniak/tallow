@@ -37,6 +37,7 @@ struct _TallowCompiler
 	gchar          *std_dir;
 	GPtrArray      *includes;
 	gboolean        line_directives;
+	gboolean        reloadable;
 	TallowBackend   backend;
 	gchar          *cache_dir;
 	/* the last compile */
@@ -54,6 +55,7 @@ enum
 	PROP_0,
 	PROP_STD_DIR,
 	PROP_LINE_DIRECTIVES,
+	PROP_RELOADABLE,
 	PROP_BACKEND,
 	PROP_CACHE_DIR,
 	N_PROPS
@@ -164,6 +166,9 @@ tallow_compiler_get_property(
 	case PROP_LINE_DIRECTIVES:
 		g_value_set_boolean(value, self->line_directives);
 		break;
+	case PROP_RELOADABLE:
+		g_value_set_boolean(value, self->reloadable);
+		break;
 	case PROP_BACKEND:
 		g_value_set_enum(value, (gint)self->backend);
 		break;
@@ -192,6 +197,9 @@ tallow_compiler_set_property(
 		break;
 	case PROP_LINE_DIRECTIVES:
 		tallow_compiler_set_line_directives(self, g_value_get_boolean(value));
+		break;
+	case PROP_RELOADABLE:
+		tallow_compiler_set_reloadable(self, g_value_get_boolean(value));
 		break;
 	case PROP_BACKEND:
 		tallow_compiler_set_backend(self, (TallowBackend)g_value_get_enum(value));
@@ -230,6 +238,15 @@ tallow_compiler_class_init(
 	 * Whether rendered C carries `#line` directives back to the source.
 	 */
 	props[PROP_LINE_DIRECTIVES] = g_param_spec_boolean("line-directives", NULL, NULL, TRUE,
+		(GParamFlags)(G_PARAM_READWRITE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS));
+
+	/**
+	 * TallowCompiler:reloadable:
+	 *
+	 * Whether renders and loads use the reloadable form, so loaded
+	 * modules can be hot-reloaded (since 0.21).
+	 */
+	props[PROP_RELOADABLE] = g_param_spec_boolean("reloadable", NULL, NULL, FALSE,
 		(GParamFlags)(G_PARAM_READWRITE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS));
 
 	/**
@@ -324,6 +341,27 @@ tallow_compiler_set_line_directives(
 	g_object_notify_by_pspec(G_OBJECT(self), props[PROP_LINE_DIRECTIVES]);
 }
 
+gboolean
+tallow_compiler_get_reloadable(
+	TallowCompiler *self
+){
+	g_return_val_if_fail(TALLOW_IS_COMPILER(self), FALSE);
+	return self->reloadable;
+}
+
+void
+tallow_compiler_set_reloadable(
+	TallowCompiler *self,
+	gboolean        reloadable
+){
+	g_return_if_fail(TALLOW_IS_COMPILER(self));
+	reloadable = !!reloadable;
+	if (self->reloadable == reloadable)
+		return;
+	self->reloadable = reloadable;
+	g_object_notify_by_pspec(G_OBJECT(self), props[PROP_RELOADABLE]);
+}
+
 TallowBackend
 tallow_compiler_get_backend(
 	TallowCompiler *self
@@ -412,13 +450,14 @@ run_compile(
 	const gchar    *path,
 	const gchar    *source,
 	gboolean        render,
+	gboolean        reloadable,
 	GError        **error
 ){
 	g_autoptr(TlwlibOutcome_) outcome = NULL;
 	guint i;
 
 	outcome = tlwlib_compile(path, source != NULL ? source : "", source != NULL, self->std_dir,
-		self->includes, !self->line_directives, FALSE, render);
+		self->includes, !self->line_directives, FALSE, render, reloadable);
 
 	/* keep the diagnostics of this compile, structured and formatted */
 	g_ptr_array_set_size(self->diagnostics, 0);
@@ -460,7 +499,7 @@ tallow_compiler_check_file(
 
 	g_return_val_if_fail(TALLOW_IS_COMPILER(self), FALSE);
 	g_return_val_if_fail(path != NULL, FALSE);
-	outcome = run_compile(self, path, NULL, FALSE, error);
+	outcome = run_compile(self, path, NULL, FALSE, FALSE, error);
 	return outcome != NULL;
 }
 
@@ -475,7 +514,7 @@ tallow_compiler_check_source(
 
 	g_return_val_if_fail(TALLOW_IS_COMPILER(self), FALSE);
 	g_return_val_if_fail(path != NULL && source != NULL, FALSE);
-	outcome = run_compile(self, path, source, FALSE, error);
+	outcome = run_compile(self, path, source, FALSE, FALSE, error);
 	return outcome != NULL;
 }
 
@@ -489,7 +528,7 @@ tallow_compiler_render_file(
 
 	g_return_val_if_fail(TALLOW_IS_COMPILER(self), NULL);
 	g_return_val_if_fail(path != NULL, NULL);
-	outcome = run_compile(self, path, NULL, TRUE, error);
+	outcome = run_compile(self, path, NULL, TRUE, self->reloadable, error);
 	if (outcome == NULL)
 		return NULL;
 	return (gchar *)g_steal_pointer(&outcome->c_text);
@@ -506,7 +545,7 @@ tallow_compiler_render_source(
 
 	g_return_val_if_fail(TALLOW_IS_COMPILER(self), NULL);
 	g_return_val_if_fail(path != NULL && source != NULL, NULL);
-	outcome = run_compile(self, path, source, TRUE, error);
+	outcome = run_compile(self, path, source, TRUE, self->reloadable, error);
 	if (outcome == NULL)
 		return NULL;
 	return (gchar *)g_steal_pointer(&outcome->c_text);
@@ -707,11 +746,29 @@ cache_key(
 	return key;
 }
 
-static TallowModule *
-load(
+/* the .tlw paths an outcome read, as a GPtrArray of strings */
+static GPtrArray *
+outcome_sources(
+	TlwlibOutcome_ *outcome
+){
+	GPtrArray *out;
+	guint i;
+
+	out = g_ptr_array_new_with_free_func(g_free);
+	for (i = 0; i < outcome->sources->len; i++)
+		g_ptr_array_add(out, g_strdup((const gchar *)g_ptr_array_index(outcome->sources, i)));
+	return out;
+}
+
+gboolean
+tallow_compiler_build(
 	TallowCompiler *self,
 	const gchar    *path,
 	const gchar    *source,
+	gboolean        reloadable,
+	gchar         **out_so,
+	gboolean       *out_from_cache,
+	GPtrArray     **out_sources,
 	GError        **error
 ){
 	g_autoptr(TlwlibOutcome_) outcome = NULL;
@@ -725,29 +782,33 @@ load(
 	gboolean ok;
 
 	/* render, then work out how the C must be compiled */
-	outcome = run_compile(self, path, source, TRUE, error);
+	outcome = run_compile(self, path, source, TRUE, reloadable, error);
 	if (outcome == NULL)
-		return NULL;
+		return FALSE;
 	flags = build_flags(outcome->packages, error);
 	if (flags == NULL)
-		return NULL;
+		return FALSE;
 	backend = effective_backend(self);
 
 	/* a cached shared object of the same C, flags and backend is reused */
 	key = cache_key(outcome->c_text, flags, backend);
 	dir = g_build_filename(self->cache_dir, key, NULL);
 	so_file = g_build_filename(dir, "module.so", NULL);
-	if (g_file_test(so_file, G_FILE_TEST_EXISTS))
-		return tallow_module_open(so_file, TRUE, error);
+	if (g_file_test(so_file, G_FILE_TEST_EXISTS)) {
+		*out_from_cache = TRUE;
+		*out_sources = outcome_sources(outcome);
+		*out_so = (gchar *)g_steal_pointer(&so_file);
+		return TRUE;
+	}
 
 	if (g_mkdir_with_parents(dir, 0755) != 0) {
 		g_set_error(error, TALLOW_COMPILER_ERROR, TALLOW_COMPILER_ERROR_IO,
 			"cannot create %s: %s", dir, g_strerror(errno));
-		return NULL;
+		return FALSE;
 	}
 	c_file = g_build_filename(dir, "module.c", NULL);
 	if (!g_file_set_contents(c_file, outcome->c_text, -1, error))
-		return NULL;
+		return FALSE;
 
 	/* compile beside the final name, then rename, so readers never see half a file */
 	tmp_file = g_strdup_printf("%s.%d.tmp", so_file, (gint)getpid());
@@ -757,15 +818,36 @@ load(
 		ok = compile_gcc(c_file, tmp_file, flags, error);
 	if (!ok) {
 		g_unlink(tmp_file);
-		return NULL;
+		return FALSE;
 	}
 	if (g_rename(tmp_file, so_file) != 0) {
 		g_set_error(error, TALLOW_COMPILER_ERROR, TALLOW_COMPILER_ERROR_IO,
 			"cannot rename %s: %s", tmp_file, g_strerror(errno));
 		g_unlink(tmp_file);
-		return NULL;
+		return FALSE;
 	}
-	return tallow_module_open(so_file, FALSE, error);
+	*out_from_cache = FALSE;
+	*out_sources = outcome_sources(outcome);
+	*out_so = (gchar *)g_steal_pointer(&so_file);
+	return TRUE;
+}
+
+static TallowModule *
+load(
+	TallowCompiler *self,
+	const gchar    *path,
+	const gchar    *source,
+	GError        **error
+){
+	g_autofree gchar *so_file = NULL;
+	GPtrArray *sources;
+	gboolean from_cache;
+
+	sources = NULL;
+	from_cache = FALSE;
+	if (!tallow_compiler_build(self, path, source, self->reloadable, &so_file, &from_cache, &sources, error))
+		return NULL;
+	return tallow_module_open(self, path, source, so_file, from_cache, self->reloadable, sources, error);
 }
 
 TallowModule *
