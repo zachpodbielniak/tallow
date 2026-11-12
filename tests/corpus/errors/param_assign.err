@@ -1,0 +1,7 @@
+param_assign.tlw:3:2: error[E0407]: `s` is a borrowed parameter, so it cannot be assigned; take it `own` (an `own` parameter is the function's own value) or copy it into a `var`
+     3 | 	s = "other";
+       | 	^
+param_assign.tlw:8:2: error[E0407]: `n` is a parameter, so it cannot be assigned; copy it into a `var`
+     8 | 	n = 2;
+       | 	^
+tallow: 2 errors

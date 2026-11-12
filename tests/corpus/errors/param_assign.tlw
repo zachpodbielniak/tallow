@@ -1,0 +1,19 @@
+/* a borrowed or scalar parameter cannot be assigned; an `own` one can */
+fn borrowed(s: str) -> i64 {
+	s = "other";
+	return s.len();
+}
+
+fn scalar(n: i64) -> i64 {
+	n = 2;
+	return n;
+}
+
+fn owned(s: own str) -> own str {
+	s = "${s}!";
+	return s;
+}
+
+fn main() {
+	print("${borrowed("a")} ${scalar(1)} ${owned("b")}");
+}

@@ -128,6 +128,8 @@ The operator does not apply to those types (strings join with interpolation, not
 ** E0407 assignment to an immutable binding
 =let= bindings, parameters and constants cannot be assigned; use =var=.
 
+(0.22.1) An =own= parameter is the function's own value and may be assigned like a =var=; a borrowed or scalar parameter cannot (the message says to take it =own= or copy it into a =var=).
+
 ** E0408 nullable value used where a value is required
 A =?T= used as a =T=: handle =none= first with =??=, =match=, =.unwrap()= or a === none= test.
 

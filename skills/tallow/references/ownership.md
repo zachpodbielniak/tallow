@@ -4,7 +4,7 @@ Every pointer slot owns or borrows.
 
 | Slot | Default |
 |------|---------|
-| parameter | borrow (`own T` to take ownership) |
+| parameter | borrow (`own T` to take ownership; an `own` param is assignable like a `var`, 0.22.1) |
 | result | borrow (`-> own T` to return a fresh value) |
 | struct / variant field | own (`borrow T` to hold a reference) |
 | array element / map value | own (`[borrow T]`) |

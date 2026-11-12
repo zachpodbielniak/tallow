@@ -1,0 +1,38 @@
+/* an `own` parameter is the function's own value: it may be assigned, also in pure code, after a move and in a loop */
+struct Acc {
+	n: i64,
+	log: own [str],
+}
+
+pure fn step(a: own Acc, x: i64) -> own Acc {
+	let log = a.log.join(",");
+	a = Acc { n = a.n + x, log = [] };
+	if log.len() > 0 {
+		a.log.push(log);
+	}
+	a.log.push("${x}");
+	return a;
+}
+
+fn grow(s: own str, n: i64) -> own str {
+	for i in 0..n {
+		s = "${s}${i}";
+	}
+	return s;
+}
+
+fn swap_out(s: own str) -> own str {
+	let kept = s;
+	s = "fresh";
+	return "${kept}/${s}";
+}
+
+fn main() {
+	var a = Acc { n = 0, log = [] };
+	for x in 1..4 {
+		a = step(a, x);
+	}
+	print("${a.n} ${a.log.join(",")}");
+	print(grow("g", 3));
+	print(swap_out("old"));
+}

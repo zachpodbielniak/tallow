@@ -114,7 +114,7 @@ fn main() {
 :PROPERTIES:
 :CUSTOM_ID: pure-own
 :END:
-A pure function may change a parameter it takes =own=: assign to it, its fields and elements, and call =push=, =pop=, =insert=, =remove=, =clear=, =sort= and map =remove= on it. The caller moved the value in, so no caller can observe the change, and the function is still a function of its arguments. State threads through a pure step with no copies: the C takes the pointer, changes it in place and returns it.
+A pure function may change a parameter it takes =own=: assign to it, its fields and elements, and call =push=, =pop=, =insert=, =remove=, =clear=, =sort= and map =remove= on it. The caller moved the value in, so no caller can observe the change, and the function is still a function of its arguments. Since tallow 0.22.1 the parameter itself may also be assigned (=c = Counter { .. };=), in pure code and out of it. State threads through a pure step with no copies: the C takes the pointer, changes it in place and returns it.
 
 #+begin_src tallow :tangle tallow
 struct Counter {

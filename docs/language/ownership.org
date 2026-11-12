@@ -16,6 +16,8 @@ Every pointer slot either *owns* its value or *borrows* it.
 
 Defaults when unwritten: parameters and results borrow; struct and variant fields own; container elements own; a =let= owns when its initializer is fresh.
 
+An =own= parameter is the function's own value, like a =var= local: it may be assigned (=s = "${s}!";=, the old value is freed), moved out and filled again (tallow 0.22.1). Borrowed and scalar parameters cannot be assigned (E0407); copy one into a =var=.
+
 * Moves and copies
 :PROPERTIES:
 :CUSTOM_ID: moves
