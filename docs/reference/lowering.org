@@ -141,6 +141,7 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 | =unsafe { s }= (tallow 0.17) | the same C block as ={ s }=; the borrow checker reports nothing for an operation inside it | unsafe |
 | =unsafe fn f(..)= / =pure unsafe fn f(..)= (tallow 0.17) | the same C function as =fn f(..)=; its body is not borrow-checked, calls of it need an unsafe context (E0620) | unsafe |
 | =-> borrow(a, b) T= (tallow 0.17) | the same C as =-> T= (a borrowed result: =const gchar *=, a plain pointer); the parameters it names are checked only | run/borrowck_ok |
+| borrows, lifetimes, exclusivity (tallow 0.17) | nothing: the borrow checker only rejects programs (E0613–E0619), it never changes the C | errors/borrow_change |
 | =obj.clicked.connect(f)= (tallow 0.5) | =g_signal_connect_data(obj, "clicked", G_CALLBACK(tlw_signal_tramp0), closure, tlw_signal_closure_notify, (GConnectFlags)0)=; the trampoline has the signal's C signature and calls the closure | signals |
 | =\[weak x](..)=, =x.upgrade()= | env field =GWeakRef x= (=g_weak_ref_init= / =g_weak_ref_clear=); =((T *)g_weak_ref_get(&tlw_env->x))= | signals |
 | =app.run(args)= | =tlw_application_run(app, args)= | gir/gtk_counter |

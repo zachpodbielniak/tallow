@@ -1,0 +1,22 @@
+/* E0613: a value changed while a borrow of it is still in use */
+struct User {
+	name: own str,
+	tags: own [str],
+}
+
+fn rename(u: User) {
+	u.name = "renamed";
+}
+
+fn main() {
+	var u = User { name = "zach", tags = ["a", "b"] };
+	let n = u.name;
+	u.name = "other";
+	print(n);
+	let first = u.tags[0];
+	u.tags.clear();
+	print(first);
+	let m = u.name;
+	rename(u);
+	print(m);
+}

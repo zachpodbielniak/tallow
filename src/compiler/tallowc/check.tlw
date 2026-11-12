@@ -14,6 +14,7 @@ import tallowc.diag;
 import tallowc.ast;
 import tallowc.types;
 import tallowc.parser;
+import tallowc.borrow;
 
 /* ---- naming ---- */
 
@@ -1760,6 +1761,11 @@ fn check_script_inline(c: Compiler, e: Expr, lang: str, binds: [Expr], result: ?
 
 /* the Lua pkg-config package this tallow was built with ("" for none) */
 
+/* TLW_BC_STATS=1: print the borrow checker's work (for tuning it) */
+fn bc_stats_wanted() -> bool {
+	return (getenv("TLW_BC_STATS") ?? "").len() > 0;
+}
+
 fn cfg_lua_pkg() -> own str = inline c () -> own str {
 	return g_strdup(TLW_LUA_PKG);
 }
@@ -2296,7 +2302,7 @@ fn resolve_bound(c: Compiler, te: TypeExpr, tps: [str], binds: {str: i64}, gm: i
 }
 
 /* argument k of a call whose receiver (if any) is argument 0 */
-pure fn call_arg(args: [Expr], recv: ?Expr, k: i64) -> Expr {
+pure fn call_arg(args: [Expr], recv: ?Expr, k: i64) -> borrow(args, recv) Expr {
 	match recv {
 		some r => {
 			if k == 0 {
@@ -6270,6 +6276,19 @@ fn compiler_check(c: Compiler) -> bool {
 	}
 	if c.main_item >= 0 {
 		check_main(c, c.main_item);
+	}
+	/* the borrow checker (tallow 0.17): pure passes, reported here */
+	if c.d.errors == 0 {
+		let bo = borrow_check(c, 10000000, getenv("TLW_BC_DUMP") ?? "");
+		if bc_stats_wanted() {
+			printerr(bo.stats);
+		}
+		for be in bo.errs {
+			c.d.error(be.loc, be.code, be.msg);
+			for i, nl in be.note_locs {
+				c.d.note_at(nl, be.notes[i]);
+			}
+		}
 	}
 	if c.d.errors == 0 {
 		fold_consts(c);

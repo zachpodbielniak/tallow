@@ -3,7 +3,7 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs compiler
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-12T20:00:00-0500
 #+version: 0.0.1
 
 * Pipeline
@@ -11,7 +11,7 @@
 :CUSTOM_ID: pipeline
 :END:
 #+begin_example
-.tlw ─ lex ─ parse ─ resolve + check (types, exhaustiveness, ownership) ─ emit ─┬─ .c / .h / .gir ─ gcc ─ binary
+.tlw ─ lex ─ parse ─ resolve + check (types, exhaustiveness, ownership, borrows) ─ emit ─┬─ .c / .h / .gir ─ gcc ─ binary
                                                                                 └─ (0.12, libtallow) libgccjit or gcc -shared ─ GModule in-process
 #+end_example
 
@@ -36,6 +36,7 @@ The whole program is compiled at once: the root file, every module it imports (t
 | =tallowc.parser= | =parser.tlw= | items, statements, Pratt expressions, interpolation |
 | =tallowc.types= | =types.tlw= | the =Compiler= state, type table, symbols, lookup, module loading |
 | =tallowc.check= | =check.tlw= | declarations, types, modes, exhaustiveness, divergence |
+| =tallowc.borrow= | =borrow.tlw= | the borrow checker (0.17): flow graphs, places, loans, summaries, conflicts; all =pure= |
 | =tallowc.emit= | =emit.tlw= | C emission and re-indentation, the header (=-H=) and the GIR (=--gir=) |
 | =tallowc.xml= | =xml.tlw= | a small XML reader for =.gir= files |
 | =tallowc.gir= | =gir.tlw= | GIR import: repositories become modules of extern types and functions |

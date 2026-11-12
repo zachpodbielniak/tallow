@@ -254,6 +254,6 @@ fn xml_parse(text: str) -> own XNode ! GError {
 }
 
 /* attribute value or "" */
-pure fn xattr(n: XNode, name: str) -> str {
+pure fn xattr(n: XNode, name: str) -> borrow(n) str {
 	return n.attrs[name] ?? "";
 }

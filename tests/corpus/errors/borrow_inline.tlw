@@ -1,0 +1,19 @@
+/* inline blocks are implicitly unsafe: nothing is reported inside them, but
+ * what `inline c` may change under a bound value goes into the function's
+ * summary, so a caller holding a borrow across the call is rejected (E0613) */
+fn wipe(xs: [str]) {
+	let first = xs[0];
+	inline c (xs) {
+		g_ptr_array_set_size(xs, 0);
+	};
+	/* not reported, though the C above freed what `first` points at: the
+	 * inline block is unsafe, and that is its author's to prove */
+	print("${first.len() >= 0}");
+}
+
+fn main() {
+	var xs: [str] = ["a", "b"];
+	let f = xs[1];
+	wipe(xs);
+	print(f);
+}

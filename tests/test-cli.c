@@ -75,6 +75,37 @@ test_usage_errors(
 	tlw_run_clear(&r);
 }
 
+/* `tallow explain E0613` explains a diagnostic code; unknown codes fail */
+static void
+test_explain_code(
+	void
+){
+	const TlwCompiler *list;
+	guint n;
+	guint i;
+
+	list = tlw_test_compilers(&n);
+	for (i = 0; i < n; i++) {
+		TlwRun r;
+
+		if (!list[i].render_sub)
+			continue;
+		run_args(list[i].path, "explain", "E0613", &r);
+		g_assert_cmpint(r.status, ==, 0);
+		g_assert_true(g_str_has_prefix(r.out, "E0613: value changed while it is borrowed"));
+		g_assert_nonnull(strstr(r.out, "Fix:"));
+		tlw_run_clear(&r);
+		/* a code with no long text still has its title */
+		run_args(list[i].path, "explain", "E0101", &r);
+		g_assert_cmpint(r.status, ==, 0);
+		g_assert_nonnull(strstr(r.out, "unexpected character"));
+		tlw_run_clear(&r);
+		run_args(list[i].path, "explain", "E9999", &r);
+		g_assert_cmpint(r.status, ==, 1);
+		tlw_run_clear(&r);
+	}
+}
+
 static void
 test_build(
 	void
@@ -455,6 +486,7 @@ main(
 		g_test_add_data_func(p1, &list[i], test_info_flags);
 		g_test_add_data_func(p2, &list[i], test_usage_errors);
 	}
+	g_test_add_func("/cli/tallow/explain-code", test_explain_code);
 	g_test_add_func("/cli/tallow/build", test_build);
 	g_test_add_func("/cli/tallow/build-gir", test_build_gir);
 	g_test_add_func("/cli/tallow/run", test_run);

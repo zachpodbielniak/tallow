@@ -1,0 +1,26 @@
+/* E0615: a borrow that outlives its owner */
+struct Index {
+	names: own [borrow str],
+}
+
+fn remember(ix: Index, s: str) {
+	let local = "${s}!";
+	ix.names.push(local);
+}
+
+fn main(args: [str]) {
+	var b = "";
+	{
+		let s = "x".dup();
+		b = s;
+	}
+	print(b);
+	var keep = "";
+	for a in args {
+		let up = a.upper();
+		keep = up;
+	}
+	print(keep);
+	var ix = Index { names = [] };
+	remember(ix, "y");
+}

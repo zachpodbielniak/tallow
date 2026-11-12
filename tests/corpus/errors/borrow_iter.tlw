@@ -1,0 +1,17 @@
+/* E0616: a collection changed while a loop iterates it */
+fn main() {
+	var xs: [str] = ["a", "b"];
+	for x in xs {
+		if x == "a" {
+			xs.push("c");
+		}
+	}
+	var m: {str: i64} = {};
+	m["one"] = 1;
+	for k in m.keys() {
+		m.remove(k);
+	}
+	for k, v in m {
+		m["${k}2"] = v;
+	}
+}

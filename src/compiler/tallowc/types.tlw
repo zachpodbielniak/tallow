@@ -438,7 +438,7 @@ pure fn item_of(c: Compiler, id: i64) -> Item {
 	return c.modules[id / ITEM_SHIFT].items[id % ITEM_SHIFT];
 }
 
-pure fn item_params(c: Compiler, it: Item) -> [Param] {
+pure fn item_params(c: Compiler, it: Item) -> borrow(c, it) [Param] {
 	return match it.k {
 		IFn { params, .. } => params,
 		IExternFn { params, .. } => params,
@@ -446,14 +446,14 @@ pure fn item_params(c: Compiler, it: Item) -> [Param] {
 	};
 }
 
-pure fn item_fields(c: Compiler, it: Item) -> [Field] {
+pure fn item_fields(c: Compiler, it: Item) -> borrow(c, it) [Field] {
 	return match it.k {
 		IStruct { fields } => fields,
 		_ => c.empty_fields,
 	};
 }
 
-pure fn item_variants(c: Compiler, it: Item) -> [Variant] {
+pure fn item_variants(c: Compiler, it: Item) -> borrow(c, it) [Variant] {
 	return match it.k {
 		ISum { variants, .. } => variants,
 		_ => c.empty_variants,

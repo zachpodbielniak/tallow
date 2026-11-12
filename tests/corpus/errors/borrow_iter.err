@@ -1,0 +1,19 @@
+borrow_iter.tlw:6:7: error[E0616]: cannot change `xs` while it is being iterated
+     6 | 			xs.push("c");
+       | 			   ^
+borrow_iter.tlw:4:11: note: the loop over `xs` starts here
+     4 | 	for x in xs {
+       | 	         ^
+borrow_iter.tlw:12:5: error[E0616]: cannot change `m` while it is being iterated
+    12 | 		m.remove(k);
+       | 		  ^
+borrow_iter.tlw:11:13: note: the loop over the keys of `m` starts here
+    11 | 	for k in m.keys() {
+       | 	           ^
+borrow_iter.tlw:15:4: error[E0616]: cannot change `m` while it is being iterated
+    15 | 		m["${k}2"] = v;
+       | 		 ^
+borrow_iter.tlw:14:14: note: the loop over `m` starts here
+    14 | 	for k, v in m {
+       | 	            ^
+tallow: 3 errors

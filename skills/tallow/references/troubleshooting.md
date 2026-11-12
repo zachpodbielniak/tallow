@@ -21,10 +21,18 @@ All codes: `docs/reference/diagnostics.org`. Format `file:line:col: error[CODE]:
 | E0501 | non-exhaustive match | add the listed arms or `_` |
 | E0505 | block arm without value | end the block with an expression (no `;`) or `return` |
 | E0601 | borrowed into owned slot | `.dup()` |
-| E0602 | returning a temporary from a borrow-returning fn | `-> own T` |
+| E0602 | returning a temporary (or, 0.17, a borrow of a local / `own` param, e.g. `names[i]` of a local array) from a borrow-returning fn | `-> own T` and `.dup()` |
 | E0603 | borrowing var given a temporary | `var s: own str = ...` |
 | E0608 | effect in a `pure fn` (impure call, plain `fn` value call, change to a borrowed param or a pure lambda's capture) | drop the effect, take the param `own` (0.17), give the value a `pure fn` type, or drop `pure` |
 | E0612 | plain `fn` where `pure fn` is expected, or passed from pure code to a pure fn's `fn` param | pass a pure named fn or a lambda; mark the function `pure` |
+| E0613 | value changed (assign, `remove`, `clear`, a call that may) while a borrow of it is still used | use the borrow first, `.dup()` it, or move the change after the last use |
+| E0614 | value moved while borrowed | use or copy what you need before the move |
+| E0615 | owner freed at block end while borrowed; borrow of a local stored into a param's `borrow` slot | declare the owner where it lives long enough; store an owned copy |
+| E0616 | collection changed inside a `for` over it (also via a call) | apply changes after the loop, or loop by index (`while i < xs.len()`) |
+| E0617 | same value passed to a param the callee changes and one it reads | pass `.dup()` of one argument |
+| E0618 | borrowed result, several possible source params | `-> borrow(a, b) T` (or `name :: .. -> borrow(a) R`) |
+| E0619 | returns a borrow of a param not named by `borrow(...)` | add it, or return an owned copy |
+| E0620 | `unsafe fn` used outside `unsafe { }` / `unsafe fn` | wrap the call in `unsafe { }` |
 | E0801 | bad `main` | `fn main()` / `fn main(args: [str]) -> int` (+ optional `! GError`) |
 
 ## Generated C problems

@@ -1,0 +1,7 @@
+borrow_source.tlw:9:11: error[E0619]: `left` returns a borrow of its parameter `q`, but its result borrows only from `p`; name it: `-> borrow(p, q) str`
+     9 | 	return q.a;
+       | 	         ^
+borrow_source.tlw:13:11: error[E0602]: this returns a borrow of `p.a`, which `name_of` owns and frees when it returns; return an owned copy (`.dup()`) and declare `-> own ...`
+    13 | 	return p.a;
+       | 	         ^
+tallow: 2 errors

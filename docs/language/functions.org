@@ -3,7 +3,7 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs language
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-12T13:00:00-0500
+#+updated: 2026-11-12T20:00:00-0500
 #+version: 0.17.0
 
 * Two ways to define a function
@@ -236,7 +236,7 @@ map(xs, f) {
 	return out;
 }
 
-fn first<T>(xs: [T], dflt: T) -> T {
+fn first<T>(xs: [T], dflt: T) -> borrow(xs, dflt) T {
 	if xs.len() == 0 {
 		return dflt;
 	}
@@ -252,6 +252,7 @@ fn main() {
 - At each call the type variables are bound from the arguments (lambdas last, so =\n -> ...= gets =n: i64= from the bound =a=); one that cannot be inferred is E0406.
 - Each distinct binding gets one C function in the generic's module, named after the types: =map__i64__str=, =first__i64=. Its body is the generic's, checked with the types filled in, so a body that only works for some types (=out.push(x)= needs an owned =x= for strings) reports its error at the generic's source line.
 - A function-typed parameter's result is owned by default (=fn(a) -> b= returns an owned =b=; write =-> borrow b= to return a borrow).
+- A generic returning a borrow of one of several parameters names them like any function: =fn first<T>(xs: [T], dflt: T) -> borrow(xs, dflt) T=.
 - Generic functions are not function values themselves (pass a lambda), and they do not appear in =--gir= output; their instances appear in the =-H= header.
 
 * Calls and methods
@@ -265,6 +266,14 @@ Calls are =f(a, b)=. =x.m(a)= is sugar for =t_m(x, a)= where =t= is the snake_ca
 :CUSTOM_ID: params
 :END:
 Pointer parameters borrow unless marked =own= (the callee takes ownership and frees it). Pointer results borrow unless marked =own=; returning a temporary or a local from a borrowing function is E0602.
+
+A borrowed result points into the function's borrowed parameters (tallow 0.17). When only one of them can hold a value of the result's type it is that one; a method's receiver wins; otherwise name them on the result type, =fn longer(a: str, b: str) -> borrow(a, b) str= (in a signature: =longer :: str -> str -> borrow(a, b) str=, with the clauses' parameter names). Callers then keep those arguments borrowed while they use the result. See [[file:ownership.org::#lifetimes][lifetimes]].
+
+* Unsafe functions (tallow 0.17)
+:PROPERTIES:
+:CUSTOM_ID: unsafe
+:END:
+=unsafe fn f(..)= (and =pure unsafe fn=) is a function whose body the borrow checker does not reject; it compiles to the same C as =fn=. Calling it, or taking it as a function value, is allowed only inside =unsafe { }= or another =unsafe fn= (E0620). See [[file:ownership.org::#unsafe][unsafe]].
 
 * main
 :PROPERTIES:

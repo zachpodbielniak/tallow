@@ -39,7 +39,7 @@ Which features work depends on the version (see the roadmap table in [references
 | Task | Read |
 |------|------|
 | Syntax, types, bindings, functions, modules, strings, collections | [references/language.md](references/language.md) |
-| `own`/`borrow`, moves, `.dup()`, temporaries, E06xx | [references/ownership.md](references/ownership.md) |
+| `own`/`borrow`, moves, `.dup()`, temporaries, borrows and lifetimes, `unsafe`, E06xx | [references/ownership.md](references/ownership.md) |
 | `! GError`, `?`, `fail`, `ok`/`err` | [references/errors.md](references/errors.md) |
 | Sum types, `match`, patterns, exhaustiveness | [references/language.md](references/language.md#sum-types-and-match) |
 | What C a construct becomes | [references/lowering.md](references/lowering.md) |
@@ -77,7 +77,7 @@ Use `-I DIR` for module directories. Full options: [references/cli.md](reference
 
 ### 4. Fix diagnostics
 
-Diagnostics look like `file:line:col: error[E0501]: message` with a caret. Look the code up in [references/troubleshooting.md](references/troubleshooting.md) (common codes with fixes) or `docs/reference/diagnostics.org` (all codes). Fix the first error first; the parser suppresses cascades.
+Diagnostics look like `file:line:col: error[E0501]: message` with a caret. Look the code up in [references/troubleshooting.md](references/troubleshooting.md) (common codes with fixes) or `docs/reference/diagnostics.org` (all codes). Fix the first error first; the parser suppresses cascades. `tallow explain E0613` (0.17) prints a code's explanation. Borrow-checker errors (E0613–E0620, 0.17) come with notes at the borrow and at the later use; see [references/ownership.md](references/ownership.md#borrow-checker-tallow-017).
 
 ### 5. Work on the tallow source tree
 

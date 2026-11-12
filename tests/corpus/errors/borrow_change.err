@@ -1,0 +1,31 @@
+borrow_change.tlw:14:4: error[E0613]: cannot assign to `u.name` while `n` borrows `u.name`
+    14 | 	u.name = "other";
+       | 	  ^
+borrow_change.tlw:13:12: note: `n` borrows `u.name` here
+    13 | 	let n = u.name;
+       | 	          ^
+borrow_change.tlw:15:8: note: the borrow is used here, after the change
+    15 | 	print(n);
+       | 	      ^
+borrow_change.tlw:17:9: error[E0613]: cannot clear `u.tags` while `first` borrows `u.tags[..]`
+    17 | 	u.tags.clear();
+       | 	       ^
+borrow_change.tlw:16:20: note: `first` borrows `u.tags[..]` here
+    16 | 	let first = u.tags[0];
+       | 	                  ^
+borrow_change.tlw:18:8: note: the borrow is used here, after the change
+    18 | 	print(first);
+       | 	      ^
+borrow_change.tlw:20:2: error[E0613]: `rename` may change `u.name` while `m` borrows `u.name`
+    20 | 	rename(u);
+       | 	^
+borrow_change.tlw:8:4: note: `rename` changes it here
+     8 | 	u.name = "renamed";
+       | 	  ^
+borrow_change.tlw:19:12: note: `m` borrows `u.name` here
+    19 | 	let m = u.name;
+       | 	          ^
+borrow_change.tlw:21:8: note: the borrow is used here, after the change
+    21 | 	print(m);
+       | 	      ^
+tallow: 3 errors

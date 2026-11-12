@@ -10,6 +10,7 @@ Exit 0 ok, 1 compile errors (stderr), 2 usage; `run`/`test` return the program's
 | `tallow check FILE` | 0.2 |
 | `tallow build FILE [-o prog] [-v]` (links GIR pkg-config packages) | 0.2 |
 | `tallow explain [-l LINE] [--c-only] FILE` (item source, then its C) | 0.3 |
+| `tallow explain E0613` (what a diagnostic means, how to fix it) | 0.17 |
 | `tallow run [--rebuild] FILE [ARGS...]` (cache: `$XDG_CACHE_HOME/tallow/run/HASH`) | 0.8 |
 | `tallow test [PATHS] [-p PATH] [--tap]` (dirs searched; keep-going) | 0.8 |
 | `tallow fmt [-w] [--check] FILES` (indentation/blank lines only; tokens never change) | 0.9 |

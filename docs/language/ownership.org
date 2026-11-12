@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs language
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-11T18:00:00-0500
-#+version: 0.14.0
+#+updated: 2026-11-12T20:00:00-0500
+#+version: 0.17.0
 
 * The model
 :PROPERTIES:
@@ -79,10 +79,141 @@ Paths that end (=return=, =break=, =continue=, a =fail=, a diverging arm) do not
 :END:
 A fresh owned value used where a borrow is enough (=print("${x}")=) is held in a temporary declared =g_autofree= / =g_autoptr= in a block wrapping just that statement, so it is freed when the statement ends — including inside loops. A borrowing slot that would outlive the statement cannot hold such a temporary (E0603). That includes what a =match= on a temporary binds: in =let info = match it.next_file(none)? { some i => i, none => break };= the =FileInfo= dies with the statement, so the binding is rejected; name the scrutinee first (=let next = it.next_file(none)?;= then =match next=) and the binding borrows from =next=.
 
+* Borrows and lifetimes (tallow 0.17)
+:PROPERTIES:
+:CUSTOM_ID: borrows
+:END:
+A borrow points into the value it was taken from, its /owner/: an owning local, an =own= parameter, or — through a borrowed parameter — something its caller owns. The borrow checker follows each borrow to its owner, through fields (=u.name=), elements (=xs[i]=, =m[k]=, =xs.last()=), match bindings, loop variables, borrowing struct fields and =[borrow T]= elements, and the borrowed results of calls, and rejects a program where a borrow is used after its owner may have freed what it points at:
+
+#+begin_src tallow
+struct User {
+	name: own str,
+	tags: own [str],
+}
+
+fn rename(u: User) {
+	u.name = "renamed";
+}
+
+fn main() {
+	var u = User { name = "zach", tags = ["a"] };
+	let n = u.name;      /* n borrows u.name */
+	u.name = "other";    /* E0613: frees the string n points at */
+	print(n);            /* ... which is used here */
+	let m = u.name;
+	rename(u);           /* E0613: rename may change u.name */
+	print(m);
+}
+#+end_src
+
+| A borrow is held across | Result |
+|-------------------------+--------|
+| an assignment to the place it points at, or a place above it (=u.name = v=, =u = v=, =xs[i] = v=, =m[k] = v=) | E0613 |
+| =remove=, =pop=, =clear= of the collection it points into; =push=, =insert=, =sort= when the elements are stored inline (=[(i64, str)]=) | E0613 |
+| a call of a function that may do one of those to an argument (its summary, see below) | E0613, with a note where the callee does it |
+| a =move= of the owner (=keep(move u)=, an implicit move into an =own= slot) | E0614 |
+| the end of the owner's block or loop iteration (=break= and =continue= included) | E0615 |
+| an iteration: the collection a =for= loop walks gains or loses elements (=push=, =insert=, =remove=, =pop=, =clear=, =sort=, a new map key, a map =remove=) | E0616 |
+
+A borrow is /live/ from where it is taken to its last use on any path (liveness, like Rust's non-lexical lifetimes): a borrow that is not used again is not in the way, and assigning the borrowing variable something else ends the old borrow. So these are fine:
+
+#+begin_src tallow
+let t = d.title;
+print(t);
+d.title = "changed";             /* t is not used after this */
+let f = first_line(d);
+d.lines.push("${f}!");           /* f is read before the push happens */
+var cur = d.lines[0];
+cur = d.title;                   /* cur no longer points into d.lines */
+d.lines.clear();
+print(cur);
+#+end_src
+
+Elements of arrays of pointers (=[str]=, =[User]=) and every map value are separate allocations: a =push= or =insert= does not move them, so a borrow of one survives growing the collection (it does not survive =remove=, =pop=, =clear=, or assigning that element). Elements stored inline — tuples in arrays — move when the array grows, so =push=, =insert= and =sort= end borrows of them too. This is a guarantee of the language, not only of the C backend.
+
+A borrow cannot escape its owner either: returning a borrow of something the function owns is E0602, and storing a borrow of a local into a parameter's borrowing slot (=ix.names.push(local)= where =names: [borrow str]=) is E0615.
+
+** Lifetimes in signatures
+:PROPERTIES:
+:CUSTOM_ID: lifetimes
+:END:
+Inside a function every lifetime is inferred. At a signature it is elided: a borrowed result points into its borrowed parameters, and the rules pick which ones:
+
+1. =-> borrow(a, b) T= names them explicitly.
+2. Otherwise the parameters it can point into are the borrowed parameters of a Tallow-owned type (not scalars, =own= parameters or GObjects) whose type can hold a value of the result's type: =fn get(o: Json, key: str) -> ?Json= can only point into =o=, since a =str= holds no =Json=.
+3. One such parameter: the result borrows from it. A method (an =impl= method, or a first parameter named =self=) whose receiver is one: the receiver.
+4. Several: ambiguous, E0618. Name them: =fn longer(a: str, b: str) -> borrow(a, b) str=.
+
+The body is checked against the signature (E0619 for a borrow of a parameter the signature leaves out), and callers rely on it. The checker also infers, from the body, /where/ inside the argument the result points (=item_of(c, id)= points into =c.modules[..].items[..]=, not all of =c=), so changing an unrelated field of the argument does not end the borrow. =borrow(...)= goes only on a =fn='s result type; a =name :: sig= signature or a function type (=fn(str, str) -> str=) cannot carry it: a closure call's borrowed result is taken to point into all its borrowed arguments.
+
+** Function summaries
+:PROPERTIES:
+:CUSTOM_ID: summaries
+:END:
+A call is checked without inlining the callee: each function has a summary, computed from its body, of what it may change under its borrowed parameters (=rename= frees =u.name=), where its borrowed result points, and which parameters it changes while it still uses another one (see exclusivity). Summaries are computed for the whole program to a fixpoint, so recursion is handled. A function with no body the checker can see — an =extern fn=, a function value, an interface method — may change anything under each borrowed argument it gets, unless it is =pure=; a =str= argument is never changed (strings are immutable). A call to a =pure= function borrows its arguments read-only: it changes nothing a caller can see.
+
+* Exclusivity: one writer or many readers (tallow 0.17)
+:PROPERTIES:
+:CUSTOM_ID: exclusivity
+:END:
+Tallow-owned values (strings, arrays, maps, structs, sums, tuples and the runtime's opaque types such as =Buf=) have one writer or many readers at a time. Within a function this is the rule above: a change that may free or move what a live borrow points at is rejected. Across a call it is E0617: a function is checked assuming its borrowed parameters do not overlap, so a call that passes the same value — or a value and something inside it — to a parameter the callee changes and to another it still reads at the time is rejected:
+
+#+begin_src tallow
+fn reset(xs: [str], x: str) {
+	xs.clear();          /* x is still used below */
+	xs.push(x.dup());
+}
+
+reset(d.lines, d.lines[0]);    /* E0617: x would die in the clear */
+reset(d.lines, d.lines[0].dup());  /* fine: a copy */
+#+end_src
+
+Reading the same value through several parameters is fine, and any number of borrows may read a value at once. Only changes that free, move or rearrange memory count as writes: assigning a scalar field (=it.count = 3=) or pushing onto an array of pointers never ends a borrow.
+
+GObjects and GIR values are shared and reference-counted: signals, callbacks and references held by GTK all change them, so they have no exclusivity rule and carry no borrows; no =unsafe= is ever needed around GTK or GIR calls. The same goes for closures (reference-counted, immutable), =GError= and futures. A borrow taken from a GObject (=w.get_name()=) is not tracked. Effects on shared objects are made visible by the absence of =pure= instead.
+
+Closures hold no borrows: every capture copies, moves, owns state or holds a weak reference ([[file:closures.org][closures]]), so a closure cannot outlive a borrow. A =move= capture moves its value like any move (E0614 if it is borrowed), and a lambda's body is checked as a function of its own.
+
+* Unsafe (tallow 0.17)
+:PROPERTIES:
+:CUSTOM_ID: unsafe
+:END:
+=unsafe { ... }= and =unsafe fn= are the only way past a borrow-checker rejection on Tallow-owned memory: the author vouches for what the checker cannot see.
+
+#+begin_src tallow
+/* elements are boxed and the loop rereads the length: growing while
+ * walking is safe here, though E0616 rejects it */
+unsafe fn double_once(xs: [str]) {
+	let n = xs.len();
+	var seen = 0;
+	for x in xs {
+		if seen < n {
+			xs.push("${x}${x}");
+		}
+		seen += 1;
+	}
+}
+
+fn main() {
+	var xs: [str] = ["a"];
+	unsafe {
+		double_once(xs);
+	}
+}
+#+end_src
+
+- Inside =unsafe { }= no borrow error (E0613–E0617, E0619, and E0602/E0615 from the borrow checker) is reported for an operation in the block. Borrows taken there are still followed afterwards, and what the block changes still goes into the function's summary, so callers stay checked.
+- An =unsafe fn='s whole body is unchecked in the same way. Calling one, or taking it as a function value, needs an unsafe context: an =unsafe { }= block or another =unsafe fn= (E0620). A lambda written inside an unsafe block is not itself unsafe (it runs later). =pure unsafe fn= is both.
+- =unsafe= changes nothing in the C: the block is the same C block as ={ }=, the function the same C function ([[file:../reference/lowering.org][lowering]]).
+- The ownership rules (E0601–E0605), types and purity are not relaxed by =unsafe=.
+
+=inline c=, =inline lua= and =inline bash= blocks are implicitly unsafe and allowed anywhere as before. For the checker an inline block reads its bindings and nothing else it can see; it reports no borrow error itself; a borrowed result it returns is untracked (unknown where it points, so you vouch for it); and =inline c= code, which gets the C variables themselves, may change anything under a bound pointer value other than a =str= — that goes into the function's summary as such a change, so its callers are checked against it. =inline lua= and =inline bash= get copies (marshalled values), so they change nothing.
+
 * What the checker does when
 :PROPERTIES:
 :CUSTOM_ID: phases
 :END:
 - *0.1.0 (tallow0):* ownership is part of each slot's type; the checker rejects moving a borrow into an owner, borrowing a temporary past its statement, and returning borrows of locals.
 - *0.14:* a floating GIR result (a constructor's object, a =GVariant=) is ref_sunk and owned; a borrowed call result whose receiver or argument is a temporary, or an element borrowed out of a temporary collection, cannot outlive its statement (E0603).
+- *0.17.0:* the borrow checker (=src/compiler/tallowc/borrow.tlw=), written as =pure= passes over the checked tree: per function a flow graph, the places each borrow points into, liveness, conflicts, and a summary per function computed to a fixpoint over the program; =compiler_check= reports what they return. It runs after the other checks pass. =TLW_BC_STATS=1= prints how much work it did.
 - *0.4.0 (tallow):* flow-sensitive checking: use after move (E0604), moving out of a borrow (E0605), =move x= in expressions, =.ref()= for GObjects. GIR transfer annotations (read since 0.3.0): =full= and a returned =container= are =own=, =none= is =borrow=, =floating= is borrowed and sunk by its container.

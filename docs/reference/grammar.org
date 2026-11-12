@@ -3,7 +3,7 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs reference
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-11T18:00:00-0500
+#+updated: 2026-11-12T20:00:00-0500
 #+version: 0.14.0
 
 * Notation
@@ -26,7 +26,8 @@ import      = 'import' path ( 'as' IDENT )? ';'
 item        = fn | signature | definition | struct | sum | extern | const
             | attribute item | iface | impl | test                             [0.5+]
             ;
-fn          = ( 'pure' | 'async' )? 'fn' IDENT tparams? '(' params? ')' ret? body ;    [pure, tparams 0.5; async 0.7]
+fn          = ( 'pure' | 'async' )? 'unsafe'? 'fn' IDENT tparams? '(' params? ')' ret? body ;    [pure, tparams 0.5; async 0.7; unsafe 0.17]
+            (* `unsafe fn`, `pure unsafe fn`; `unsafe` is a keyword from 0.17 *)
 params      = param ( ',' param )* ','? ;
 param       = IDENT ':' type | 'self' ;          (* bare `self` (iface, impl) is a borrowed Self *)
 ret         = '->' type ( '!' 'GError' )? | '!' 'GError' ;
@@ -61,7 +62,8 @@ test        = 'test' STRING block ;                       (* run by `tallow test
 :CUSTOM_ID: types
 :END:
 #+begin_example
-type        = ( 'own' | 'borrow' | '?' )* base ;
+type        = ( 'own' | 'borrow' sources? | '?' )* base ;
+sources     = '(' IDENT ( ',' IDENT )* ')' ;          (* only on a result type, before a type: `-> borrow(a, b) str`; 0.17 *)
 base        = path                                   (* i64, str, Token, ast.Expr *)
             | '[' type ']'
             | '{' type ':' type '}'
@@ -86,6 +88,7 @@ stmt        = ( 'let' | 'var' ) IDENT ( ':' type )? '=' expr ';'
             | 'for' IDENT ( ',' IDENT )? 'in' expr ( '..' expr )? block
             | 'return' expr? ';' | 'break' ';' | 'continue' ';'
             | block
+            | 'unsafe' block                         [0.17]
             | expr ';'?                              (* ';' optional after match / inline *)
             ;
 target      = IDENT | expr '.' IDENT | expr '[' expr ']' ;   (* `t.0 = v` on a `var` tuple, 0.14 *)

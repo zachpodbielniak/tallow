@@ -1,0 +1,20 @@
+/* E0618: a borrowed result with several possible sources must name them */
+fn longer(a: str, b: str) -> str {
+	if a.len() >= b.len() {
+		return a;
+	}
+	return b;
+}
+
+fn pick(a: str, n: i64) -> borrow(n) str {
+	return a;
+}
+
+fn nth(xs: [str], i: i64) -> borrow(ys) str {
+	return xs[i];
+}
+
+fn main() {
+	print(longer("a", "bb"));
+	print(pick("a", 1));
+}

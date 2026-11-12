@@ -261,7 +261,7 @@ pure fn json_get(o: Json, key: str) -> ?Json {
 }
 
 /* a string member, or "" */
-pure fn json_str(o: Json, key: str) -> str {
+pure fn json_str(o: Json, key: str) -> borrow(o) str {
 	match json_get(o, key) {
 		some v => {
 			match v {
@@ -296,7 +296,7 @@ pure fn jo_get(o: ?Json, key: str) -> ?Json {
 	}
 }
 
-pure fn jo_str(o: ?Json, key: str) -> str {
+pure fn jo_str(o: ?Json, key: str) -> borrow(o) str {
 	match o {
 		some v => return json_str(v, key),
 		none => return "",

@@ -3,7 +3,7 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs reference
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-11T18:00:00-0500
+#+updated: 2026-11-12T20:00:00-0500
 #+version: 0.14.0
 
 * tallow
@@ -20,6 +20,7 @@ Exit status: 0 success, 1 compile errors (diagnostics on stderr), 2 usage error;
 | =tallow check FILE= | type-check only | 0.2.0 |
 | =tallow build FILE -o prog= | render, then =gcc= with the runtime flags and the pkg-config packages of imported GIR repositories | 0.2.0 |
 | =tallow explain [-l LINE] [--c-only] FILE= | each item (or the item at a line) beside the C it lowers to; see [[file:../compiler/explain.org][explain]] | 0.3.0 |
+| =tallow explain CODE= | what diagnostic =CODE= (=E0613=) means and how to fix it, with an example (long texts for the borrow checker's codes; the title for the rest); exit 1 for an unknown code | 0.17.0 |
 | =tallow run [OPTIONS] FILE [ARGS]= | build into =$XDG_CACHE_HOME/tallow/run= (keyed by the sources' SHA-256, the compiler's version and commit, and since 0.14 the compiler binary's size and modification time, so a rebuilt compiler does not reuse stale programs) and run with =ARGS=; its status; =--rebuild= ignores the cache | 0.8.0 |
 | =tallow test [PATHS] [-p PATH] [--tap]= | build and run the =test= blocks of each file (directories searched for =.tlw=); nonzero status when a test failed | 0.8.0 |
 | =tallow fmt [-w] [--check] FILES= | layout formatting: print, rewrite (=-w=) or list unformatted files and exit 1 (=--check=); see [[file:../compiler/fmt.org][fmt]] | 0.9.0 |

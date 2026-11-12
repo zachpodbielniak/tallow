@@ -1,0 +1,10 @@
+borrow_move.tlw:13:20: error[E0614]: cannot move `u` while `n` borrows `u.name`
+    13 | 	let k = keep(move u);
+       | 	                  ^
+borrow_move.tlw:12:12: note: `n` borrows `u.name` here
+    12 | 	let n = u.name;
+       | 	          ^
+borrow_move.tlw:14:16: note: the borrow is used here, after the move
+    14 | 	print("${k} ${n}");
+       | 	              ^
+tallow: 1 error
