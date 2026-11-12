@@ -954,6 +954,16 @@ fn req_launch(sv: Dap, seq: i64, args: ?Json) {
 	line.push(" < /dev/null");
 	line.push(redirect);
 	gdb_console(sv, line.str());
+	/* LeakSanitizer cannot run under ptrace: a program built with
+	 * -fsanitize (a sanitizer build of tallow passes it on) runs without it */
+	var asan = "detect_leaks=0".dup();
+	match getenv("ASAN_OPTIONS") {
+		some prev => {
+			asan = "${prev}:detect_leaks=0";
+		}
+		none => {}
+	}
+	gdb_console(sv, "set environment ASAN_OPTIONS ${asan}");
 	gdb_cmd(sv, "-environment-cd ${mi_quote(cwd)}");
 	sv.quiet = false;
 	dap_respond(sv, seq, "launch", "{}");

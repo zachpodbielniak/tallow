@@ -105,7 +105,8 @@ The adapter
 1. checks and renders the program in process, for the map from C names to Tallow names and types (a program that does not compile fails the launch with the diagnostics);
 2. builds it with =tallow build -g= (the same compiler, with the adapter's =-I= and =--std=) into a private directory under =$TMPDIR=, removed at the end;
 3. starts gdb with =confirm=, =pagination= and =print address= off, sources the pretty-printers (the source tree's, else the installed copy, else lets the runtime's section auto-load), and tells stepping to skip the runtime, GLib, inline functions in =/usr/include= and the generated C file;
-4. gives the program a pseudo-terminal of its own (raw mode, so its output arrives unchanged and line-buffered) and =/dev/null= as stdin; what it writes becomes =output= events with category =stdout=.
+4. sets =ASAN_OPTIONS=…:detect_leaks=0= for the program (LeakSanitizer cannot run under ptrace, and a program built by a sanitizer build of tallow links the sanitizers);
+5. gives the program a pseudo-terminal of its own (raw mode, so its output arrives unchanged and line-buffered) and =/dev/null= as stdin; what it writes becomes =output= events with category =stdout=.
 
 The response is followed by =initialized=; =configurationDone= runs the program.
 
