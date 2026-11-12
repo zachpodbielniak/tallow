@@ -1905,6 +1905,39 @@ pure fn loans_count(l: BLoans) -> i64 {
 	return n;
 }
 
+/* how many resolutions (a call's result, a borrowing local, a held
+ * borrow) one place is followed through before norm gives up */
+let NORM_DEPTH = 12;
+
+/*
+ * norm_wide: every root of the function, anywhere under it: what a place
+ * norm cannot follow to the end may stand for. Borrowed parameters,
+ * owned parameters' held roots and every owning local or pseudo value
+ * (each def's symbol that is not a borrowing local). It only widens:
+ * loans on it conflict with any change, and a result through it is
+ * summarised against every parameter it may come from.
+ */
+pure fn norm_wide(c: Compiler, f: BFlow) -> own [str] {
+	var out: [str] = [];
+	var seen: {i64: bool} = {};
+	for i, p in f.params {
+		if borrowed_param(c, p) && carries(c, c.syms[p].ty) {
+			seen[p] = true;
+			out.push("${p}/*");
+		} else if i < f.held.len() && f.held[i] >= 0 {
+			seen[f.held[i]] = true;
+			out.push("${f.held[i]}/*");
+		}
+	}
+	for n in f.bb.nodes {
+		if (n.op == OP_DEF || n.op == OP_ITER) && n.sym >= 0 && !seen.has(n.sym) && !expandable(c, n.sym) {
+			seen[n.sym] = true;
+			out.push("${n.sym}/*");
+		}
+	}
+	return out;
+}
+
 /*
  * norm: the places p stands for, each rooted at a parameter, an owning
  * local or a capture: a borrowing local is replaced by what it borrows,
@@ -1913,8 +1946,10 @@ pure fn loans_count(l: BLoans) -> i64 {
  */
 pure fn norm(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans, p: str, depth: i64) -> own [str] {
 	var out: [str] = [];
-	if depth > 6 {
-		return out;
+	if depth > NORM_DEPTH {
+		/* too deep to follow (nested calls, or an owning local's borrows
+		 * through its own fields): fail closed, the place may be anywhere */
+		return norm_wide(c, f);
 	}
 	/* the common case: a short path from a root, nothing to resolve */
 	if !p.starts_with("@") && !p.contains("&") && !p.contains("*/") && p.len() < 48 {
@@ -2913,7 +2948,7 @@ pure fn analyse(c: Compiler, f: BFlow, sums: {i64: BSum}, mode: i64) -> own BRes
 							errs.push(mk_err("E0619", n.loc, "`${fn_name(it)}` returns a borrow of its parameter `${pname}`, but its result ${sources_text(c, it, srcs)}; name it: `-> borrow(${sources_names(c, it, srcs, pname)}) ${ret_text(c, it)}`"));
 						}
 					}
-				} else if report && !n.in_unsafe && !c.syms[r].is_capture {
+				} else if report && !n.in_unsafe && (r >= c.syms.len() || !c.syms[r].is_capture) {
 					let key = "${ni}|ret|local";
 					if !reported.has(key) {
 						reported[key] = true;

@@ -1,0 +1,10 @@
+borrow_deep_calls.tlw:11:2: error[E0613]: cannot assign to `s` while `r` borrows `s`
+    11 | 	s = "two".dup();
+       | 	^
+borrow_deep_calls.tlw:9:10: note: `r` borrows `s` here
+     9 | 	let r = id(id(id(id(id(id(id(id(id(id(id(id(id(id(id(id(s))))))))))))))));
+       | 	        ^
+borrow_deep_calls.tlw:12:8: note: the borrow is used here, after the change
+    12 | 	print(r);
+       | 	      ^
+tallow: 1 error

@@ -1,0 +1,13 @@
+/* regression: past six nested borrowed-result calls the checker stopped following the borrow and kept nothing, so `r` did not borrow `s`; it now follows twelve and beyond that fails closed (the borrow may be anywhere in the function) */
+pure fn id(s: str) -> str {
+	return s;
+}
+
+fn main() {
+	var s = "one".dup();
+	let t = "keep".dup();
+	let r = id(id(id(id(id(id(id(id(id(id(id(id(id(id(id(id(s))))))))))))))));
+	print(t);
+	s = "two".dup();
+	print(r);
+}
