@@ -400,6 +400,55 @@ test_gir_allowlist(
 	g_assert_cmpint(status, ==, 7);
 }
 
+/* restrict-gir: an empty allowlist then allows nothing (0.25.1) */
+static void
+test_restrict_gir(
+	void
+){
+	g_autoptr(TallowSuet) s = host();
+	GError *error = NULL;
+	gint status;
+	gboolean restricted;
+	const gchar *prog;
+
+	if (g_getenv("TLW_HAVE_GIREPO") != NULL && g_strcmp0(g_getenv("TLW_HAVE_GIREPO"), "1") != 0) {
+		g_test_skip("suet was built without libgirepository");
+		return;
+	}
+	prog = "import GLib from gir;\nfn main() -> int {\n\treturn GLib.ascii_digit_value(55) as int;\n}\n";
+	g_assert_false(tallow_suet_get_restrict_gir(s));
+	g_object_set(s, "restrict-gir", TRUE, NULL);
+	g_object_get(s, "restrict-gir", &restricted, NULL);
+	g_assert_true(restricted);
+	g_assert_true(tallow_suet_get_restrict_gir(s));
+	g_assert_false(tallow_suet_run_source(s, "t.tlw", prog, NULL, NULL, &error));
+	g_assert_error(error, TALLOW_SUET_ERROR, TALLOW_SUET_ERROR_DENIED);
+	g_assert_nonnull(strstr(error->message, "GIR allowlist"));
+	g_clear_error(&error);
+	/* the REPL and a loaded program's calls see it too */
+	g_assert_true(tallow_suet_eval(s, "import GLib from gir;", &error));
+	g_assert_no_error(error);
+	g_assert_false(tallow_suet_eval(s, "let d = GLib.ascii_digit_value(55);", &error));
+	g_assert_nonnull(strstr(error->message, "GIR allowlist"));
+	g_clear_error(&error);
+	g_assert_true(tallow_suet_load_source(s, "p.tlw",
+		"import GLib from gir;\nfn digit() -> i64 {\n\treturn GLib.ascii_digit_value(55) as i64;\n}\n", &error));
+	g_assert_no_error(error);
+	g_assert_false(tallow_suet_call(s, "digit", NULL, 0, NULL, &error));
+	g_assert_error(error, TALLOW_SUET_ERROR, TALLOW_SUET_ERROR_DENIED);
+	g_clear_error(&error);
+	/* a listed pattern opens what it names */
+	tallow_suet_allow_gir(s, "GLib");
+	status = -1;
+	g_assert_true(tallow_suet_run_source(s, "t.tlw", prog, NULL, &status, &error));
+	g_assert_no_error(error);
+	g_assert_cmpint(status, ==, 7);
+	/* off again: the list alone decides, as before 0.25.1 */
+	tallow_suet_set_restrict_gir(s, FALSE);
+	g_assert_true(tallow_suet_run_source(s, "t.tlw", prog, NULL, &status, &error));
+	g_assert_no_error(error);
+}
+
 static void
 test_eval(
 	void
@@ -457,6 +506,7 @@ main(
 	g_test_add_func("/suet/object/sandbox", test_sandbox);
 	g_test_add_func("/suet/object/program-caps", test_program_caps);
 	g_test_add_func("/suet/object/gir-allowlist", test_gir_allowlist);
+	g_test_add_func("/suet/object/restrict-gir", test_restrict_gir);
 	g_test_add_func("/suet/object/eval", test_eval);
 	g_test_add_func("/suet/object/disassemble", test_disassemble);
 	return g_test_run();

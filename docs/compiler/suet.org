@@ -149,7 +149,7 @@ Symbols resolve through the generated dispatch table, then the namespace's typel
 A =Policy= (=suet.driver=) is the sandbox, checked for every request in =policy_check=:
 
 - *Limits*: instructions (=--max-steps=), heap memory (=--max-mem=, bytes as the VM estimates them: strings by length, arrays and maps by slot; re-measured by every collection) and call depth (=--max-depth=, default 100000). The driver sets them; the step enforces each where it is spent. Reaching one ends the run: =tallow: suet: limit reached: instructions (5000 steps)=, status 1.
-- *GIR allowlist*: =--gir PATTERN= (=Ns=, =Ns.*= or =Ns.function_name=, the function as Tallow names it, or its C symbol). With no pattern every namespace is allowed. Property reads and writes count as GIR calls (=Ns.Type:prop=).
+- *GIR allowlist*: =--gir PATTERN= (=Ns=, =Ns.*= or =Ns.function_name=, the function as Tallow names it, or its C symbol). With no pattern every namespace is allowed, unless =--no-gir= (0.25.1; =TallowSuet:restrict-gir=) says only the listed ones are: then no pattern allows none. Property reads and writes count as GIR calls (=Ns.Type:prop=).
 - *Foreign C*: =--no-c= (and =--sandbox=) refuse C functions outside the standard library (a user =extern fn=); =--allow ffi= turns them back on.
 - *Capabilities*: two sets of the shape of 0.18's =uses= list ([[file:../language/capabilities.org][capabilities]]), =prog= (the program's own) and =caps= (the host's: the command line or libtallow-suet). A request must be allowed by both.
 

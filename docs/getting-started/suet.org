@@ -39,6 +39,9 @@ tallow run --backend=suet --max-steps 1000000 --max-mem 67108864 --sandbox --all
 
 # GIR: only these functions
 tallow run --backend=suet --gir GLib.get_tmp_dir --gir Gio.File.* tool.tlw
+
+# no GIR at all (0.25.1; without --no-gir an empty list allows every namespace)
+tallow run --backend=suet --sandbox --no-gir plugin.tlw
 #+end_src
 
 =--allow= takes a capability as the runtime spells a =uses= entry: =fs:DIR= (read and write under DIR), =fs.read:DIR=, =fs.write:DIR=, =net=, =net.connect:PORT=, =exec= (commands), =env= or =env:NAME=, =ffi=, =gui=. A program that declares its own =uses= is held to it on suet too (the process is confined exactly as the C program confines itself), and the command line can only narrow that. A refused call that can fail (=read_file=) returns an error your program handles; one that cannot (=getenv=) stops the program:

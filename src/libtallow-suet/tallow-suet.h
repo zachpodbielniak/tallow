@@ -115,6 +115,8 @@ gboolean     tallow_suet_get_sandbox(TallowSuet *self);
 void         tallow_suet_set_sandbox(TallowSuet *self, gboolean sandbox);
 void         tallow_suet_allow_capability(TallowSuet *self, const gchar *capability);
 void         tallow_suet_allow_gir(TallowSuet *self, const gchar *pattern);
+gboolean     tallow_suet_get_restrict_gir(TallowSuet *self);
+void         tallow_suet_set_restrict_gir(TallowSuet *self, gboolean restrict_gir);
 
 gboolean     tallow_suet_run_file(TallowSuet *self, const gchar *path, const gchar * const *argv,
                                   gint *exit_status, GError **error);

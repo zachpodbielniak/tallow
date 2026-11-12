@@ -40,7 +40,7 @@ From Tallow (GIR): `import Tallow from gir "Tallow-1.0";` with `TALLOW_GIR_PATH`
 |------|------|
 | `tallow_suet_new()` | no limits, all capabilities (like native) |
 | props `std-dir`, `max-steps`, `max-memory`, `max-depth` (100000), `sandbox` | limits; sandbox = only what is allowed |
-| `allow_capability(s, "fs:DIR"/"fs.read:DIR"/"fs.write:DIR"/"net[.connect|.bind][:PORT]"/"exec[:PATH]"/"env[:NAME]"/"ffi"/"gui")` (intersected with the program's `uses`; host never kernel-confined), `allow_gir(s, "Ns"/"Ns.*"/"Ns.fn")`, `add_include_dir` | policy (capability turns sandbox on) |
+| `allow_capability(s, "fs:DIR"/"fs.read:DIR"/"fs.write:DIR"/"net[.connect|.bind][:PORT]"/"exec[:PATH]"/"env[:NAME]"/"ffi"/"gui")` (intersected with the program's `uses`; host never kernel-confined), `allow_gir(s, "Ns"/"Ns.*"/"Ns.fn")` (empty list = every namespace unless `restrict-gir`/`set_restrict_gir(s, TRUE)`, 0.25.1: then none), `add_include_dir` | policy (capability turns sandbox on) |
 | `run_file(s, path, argv, &status, &err)` / `run_source(s, name, text, argv, &status, &err)` | whole program; TRUE + exit status when it ran to an end |
 | `eval(s, input, &err)` / `reset(s)` | REPL session (items + bindings kept); a failed input changes nothing |
 | `disassemble(s, path, source, &err)` | bytecode listing |

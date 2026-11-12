@@ -38,6 +38,8 @@ struct _TallowSuet
 	gboolean         sandbox;
 	GPtrArray       *caps;
 	GPtrArray       *gir_allow;
+	/* an empty allowlist allows no GIR call (0.25.1) */
+	gboolean         restrict_gir;
 	/* the REPL session of tallow_suet_eval(), made on first use */
 	SuetReplSession *session;
 	SuetVmVm        *machine;
@@ -99,6 +101,7 @@ enum
 	PROP_MAX_MEMORY,
 	PROP_MAX_DEPTH,
 	PROP_SANDBOX,
+	PROP_RESTRICT_GIR,
 	N_PROPS
 };
 
@@ -171,6 +174,9 @@ tallow_suet_get_property(
 	case PROP_SANDBOX:
 		g_value_set_boolean(value, self->sandbox);
 		break;
+	case PROP_RESTRICT_GIR:
+		g_value_set_boolean(value, self->restrict_gir);
+		break;
 	default:
 		G_OBJECT_WARN_INVALID_PROPERTY_ID(object, prop_id, pspec);
 	}
@@ -201,6 +207,9 @@ tallow_suet_set_property(
 		break;
 	case PROP_SANDBOX:
 		tallow_suet_set_sandbox(self, g_value_get_boolean(value));
+		break;
+	case PROP_RESTRICT_GIR:
+		tallow_suet_set_restrict_gir(self, g_value_get_boolean(value));
 		break;
 	default:
 		G_OBJECT_WARN_INVALID_PROPERTY_ID(object, prop_id, pspec);
@@ -254,6 +263,18 @@ tallow_suet_class_init(
 	 * the standard library, except what tallow_suet_allow_capability() adds.
 	 */
 	props[PROP_SANDBOX] = g_param_spec_boolean("sandbox", NULL, NULL, FALSE,
+		G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS | G_PARAM_EXPLICIT_NOTIFY);
+	/**
+	 * TallowSuet:restrict-gir:
+	 *
+	 * Allow only the GIR calls tallow_suet_allow_gir() lists: with an empty
+	 * allowlist, none. When %FALSE (the default) an empty allowlist allows
+	 * every namespace. Independent of #TallowSuet:sandbox, which is about
+	 * capabilities.
+	 *
+	 * Since: 0.25.1
+	 */
+	props[PROP_RESTRICT_GIR] = g_param_spec_boolean("restrict-gir", NULL, NULL, FALSE,
 		G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS | G_PARAM_EXPLICIT_NOTIFY);
 	g_object_class_install_properties(object_class, N_PROPS, props);
 
@@ -627,7 +648,8 @@ tallow_suet_allow_capability(
  * @pattern: "Ns", "Ns.*" or "Ns.function_name"
  *
  * Adds to the GIR allowlist. With an empty list every namespace is
- * allowed; once anything is listed, GIR calls outside the list are refused.
+ * allowed (none with #TallowSuet:restrict-gir); once anything is listed,
+ * GIR calls outside the list are refused.
  */
 void
 tallow_suet_allow_gir(
@@ -638,6 +660,48 @@ tallow_suet_allow_gir(
 	g_return_if_fail(pattern != NULL);
 	g_ptr_array_add(self->gir_allow, g_strdup(pattern));
 	drop_session(self);
+}
+
+/**
+ * tallow_suet_get_restrict_gir:
+ * @self: a #TallowSuet
+ *
+ * Returns: whether only the GIR calls on the allowlist are allowed (an
+ *   empty list allowing none)
+ *
+ * Since: 0.25.1
+ */
+gboolean
+tallow_suet_get_restrict_gir(
+	TallowSuet *self
+){
+	g_return_val_if_fail(TALLOW_IS_SUET(self), FALSE);
+	return self->restrict_gir;
+}
+
+/**
+ * tallow_suet_set_restrict_gir:
+ * @self: a #TallowSuet
+ * @restrict_gir: allow only the GIR calls tallow_suet_allow_gir() lists
+ *
+ * With %TRUE and no tallow_suet_allow_gir() a program can call no GIR
+ * function at all; each allowed pattern opens what it names. Takes effect
+ * for the next run, call or REPL session.
+ *
+ * Since: 0.25.1
+ */
+void
+tallow_suet_set_restrict_gir(
+	TallowSuet *self,
+	gboolean    restrict_gir
+){
+	g_return_if_fail(TALLOW_IS_SUET(self));
+	restrict_gir = restrict_gir != FALSE;
+	if (self->restrict_gir == restrict_gir)
+		return;
+	self->restrict_gir = restrict_gir;
+	drop_session(self);
+	g_object_notify_by_pspec(G_OBJECT(self), props[PROP_RESTRICT_GIR]);
 }
 
 /* a run's outcome as the return value and error of the public API */
@@ -742,8 +806,8 @@ run(
 	args = args_array(path, argv);
 	self->busy = TRUE;
 	r = tlwsuet_run(path, source != NULL ? source : "", source != NULL, self->std_dir, self->includes, args,
-		self->max_steps, self->max_memory, self->max_depth, self->gir_allow, self->sandbox, self->caps,
-		!self->sandbox, self->mod_names, self->mod_sources, self->host);
+		self->max_steps, self->max_memory, self->max_depth, self->gir_allow, self->restrict_gir, self->sandbox,
+		self->caps, !self->sandbox, self->mod_names, self->mod_sources, self->host);
 	self->busy = FALSE;
 	return take_result(self, r, exit_status, error);
 }
@@ -867,7 +931,7 @@ tallow_suet_eval(
 		return FALSE;
 	if (self->session == NULL) {
 		self->session = tlwsuet_session_new(self->std_dir, self->includes, self->max_steps, self->max_memory,
-			self->max_depth, self->gir_allow, self->sandbox, self->caps, !self->sandbox, self->mod_names,
+			self->max_depth, self->gir_allow, self->restrict_gir, self->sandbox, self->caps, !self->sandbox, self->mod_names,
 			self->mod_sources, self->host);
 		self->session->quiet = TRUE;
 		self->machine = tlwsuet_machine_new();
@@ -1282,8 +1346,8 @@ tallow_suet_call(
 	suet_host_set_want(self->host, want);
 
 	/* the call, under the settings of now */
-	pol = tlwsuet_make_policy(self->max_steps, self->max_memory, self->max_depth, self->gir_allow, self->sandbox,
-		self->caps, !self->sandbox);
+	pol = tlwsuet_make_policy(self->max_steps, self->max_memory, self->max_depth, self->gir_allow, self->restrict_gir,
+		self->sandbox, self->caps, !self->sandbox);
 	self->busy = TRUE;
 	self->pmachine = suet_plg_plugin_call(self->plugin, g_steal_pointer(&self->pmachine), name, pol);
 	self->busy = FALSE;

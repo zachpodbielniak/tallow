@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs reference embedding suet
 #+created: 2026-11-12T13:30:00-0500
-#+updated: 2026-11-12T18:00:00-0500
-#+version: 0.23.0
+#+updated: 2026-11-12T22:00:00-0500
+#+version: 0.25.1
 
 * Overview
 :PROPERTIES:
@@ -30,6 +30,7 @@ A final GObject. A new one has no limits and grants every capability, like the C
 | =max-memory= | int64 | 0 | stop when the heap grows past this many bytes, as the VM estimates them |
 | =max-depth= | int64 | 100000 | stop past this many nested calls |
 | =sandbox= | boolean | =FALSE= | grant only what =allow_capability= adds, and no C functions outside the standard library |
+| =restrict-gir= (0.25.1) | boolean | =FALSE= | allow only the GIR calls =allow_gir= lists: with an empty allowlist, none ([[#gir-policy][GIR policy]]) |
 
 ** Methods
 | Function | Does |
@@ -37,7 +38,8 @@ A final GObject. A new one has no limits and grants every capability, like the C
 | =tallow_suet_new()= | a new host |
 | =tallow_suet_add_include_dir(self, dir)= | add to the module search path |
 | =tallow_suet_allow_capability(self, cap)= | grant a capability as the runtime spells a =uses= entry: ="fs:DIR"= (read and write), ="fs.read:DIR"=, ="fs.write:DIR"=, ="net"=, ="net.connect:PORT"=, ="net.bind:PORT"=, ="exec"=, ="env"= or ="env:NAME"=, ="ffi"=, ="gui"=; turns the sandbox on. A program that declares its own =uses= is checked against both sets (the host narrows it) |
-| =tallow_suet_allow_gir(self, pattern)= | add ="Ns"=, ="Ns.*"= or ="Ns.function"= to the GIR allowlist (empty: every namespace) |
+| =tallow_suet_allow_gir(self, pattern)= | add ="Ns"=, ="Ns.*"= or ="Ns.function"= to the GIR allowlist (empty: every namespace, or none with =restrict-gir=) |
+| =tallow_suet_get_restrict_gir(self)= / =tallow_suet_set_restrict_gir(self, restrict)= | (0.25.1) the =restrict-gir= property |
 | =tallow_suet_run_file(self, path, argv, &status, &error)= | check, compile and run a program; =argv= (=NULL=-terminated, the program's name first; =NULL= for just =path=) is its =args=; =TRUE= with the exit status when it ran to an end |
 | =tallow_suet_run_source(self, name, source, argv, &status, &error)= | the same for text that never had a file |
 | =tallow_suet_disassemble(self, path, source, &error)= | the bytecode listing (=source= may be =NULL=) |
@@ -75,6 +77,21 @@ A final GObject. A new one has no limits and grants every capability, like the C
 A host function that fails in a call the program cannot handle (its extern is not =! GError=) ends the run with the host function's own =GError=, domain and code as it set them. A call whose function returns an error value fails with =FAILED=, or with the error's own domain and code when the program got it from a host function or a GIR call.
 
 A denied request to a fallible function (=read_file=, =write_file=, a throwing GIR function) is not an error of the host: the program gets an error value (=sandbox: denied ...=) it may handle.
+
+** GIR policy
+:PROPERTIES:
+:CUSTOM_ID: gir-policy
+:END:
+Which GIR functions a program may call is decided by the allowlist (=tallow_suet_allow_gir=) and =restrict-gir= (0.25.1), independently of =sandbox= (which is about capabilities):
+
+| =restrict-gir= | allowlist empty | allowlist not empty |
+|----------------+-----------------+---------------------|
+| =FALSE= (default) | every namespace | only what it lists |
+| =TRUE= | none | only what it lists |
+
+The default keeps the behaviour of 0.22 to 0.25.0, where an empty list meant every namespace and a host could not say "no GIR at all". A host that wants a sandboxed plugin with no GIR access sets =restrict-gir= and lists nothing; each =allow_gir= pattern then opens what it names. Property reads and writes are GIR calls (=Ns.Type:prop=). The command line spells it =--no-gir= ([[file:cli.org::#tallow-suet][tallow-suet]]).
+
+/Migrating/: a host that worked around the old rule with a pattern that matches nothing (szzl listed ="szzl.no-gir"=) sets =restrict-gir= to =TRUE= instead and drops the sentinel; the refusal reads the same (=sandbox: denied calling Ns.fn (not in the GIR allowlist)=).
 
 * Example (C)
 :PROPERTIES:
