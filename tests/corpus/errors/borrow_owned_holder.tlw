@@ -1,0 +1,49 @@
+/*
+ * An owned parameter that holds borrows hands them on to the result
+ * (tallow 0.22): the caller's borrows survive the call, and elision counts
+ * the parameter as a source.
+ */
+struct Ctx {
+	name: own str,
+}
+
+struct Acc {
+	c: borrow Ctx,
+	n: i64,
+}
+
+struct Pair {
+	s: borrow str,
+	n: i64,
+}
+
+pure fn step(a_in: own Acc) -> own Acc {
+	var a = a_in;
+	a.n += 1;
+	return a;
+}
+
+/* E0618: the result's borrow may come from `p_in` or from `s` */
+pure fn swap_in(p_in: own Pair, s: str) -> own Pair {
+	var p = p_in;
+	if s.len() > 3 {
+		p.s = s;
+	}
+	return p;
+}
+
+/* E0619: the result also hands on what `p_in` holds */
+pure fn only_s(p_in: own Pair, s: str) -> borrow(s) own Pair {
+	var p = p_in;
+	p.n = s.len();
+	return p;
+}
+
+fn main() -> int {
+	var c = Ctx { name = "one".dup() };
+	let a = step(Acc { c = c, n = 0 });
+	/* E0613: `a` still borrows `c` through `step` */
+	c = Ctx { name = "two".dup() };
+	print("${a.c.name} ${a.n}");
+	return 0;
+}

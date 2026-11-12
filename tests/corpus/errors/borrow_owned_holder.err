@@ -1,0 +1,16 @@
+borrow_owned_holder.tlw:27:9: error[E0618]: `swap_in` returns a borrow and takes several parameters it may borrow from (p_in, s); say which ones the result points into: `-> borrow(p_in, s) own Pair` (or fewer)
+    27 | pure fn swap_in(p_in: own Pair, s: str) -> own Pair {
+       |         ^
+borrow_owned_holder.tlw:39:9: error[E0619]: `only_s` returns a borrow of its parameter `p_in`, but its result borrows only from `s`; name it: `-> borrow(s, p_in) own Pair`
+    39 | 	return p;
+       | 	       ^
+borrow_owned_holder.tlw:46:2: error[E0613]: cannot assign to `c` while `a` borrows `c`
+    46 | 	c = Ctx { name = "two".dup() };
+       | 	^
+borrow_owned_holder.tlw:44:10: note: `a` borrows `c` here
+    44 | 	let a = step(Acc { c = c, n = 0 });
+       | 	        ^
+borrow_owned_holder.tlw:47:11: note: the borrow is used here, after the change
+    47 | 	print("${a.c.name} ${a.n}");
+       | 	         ^
+tallow: 3 errors

@@ -99,6 +99,8 @@ Places are paths from a root symbol (=c/modules/[]/items/[]=). Recursive data (a
 
 Elision follows Rust (one candidate, a method's receiver) plus a type rule Rust does not need: a parameter whose type cannot hold the result's type is not a candidate (=fn get(o: Json, key: str) -> ?Json= points into =o=). Where it is still ambiguous, =-> borrow(a, b) T= names the parameters; there are no lifetime variables, since a set of source parameters is all a caller needs.
 
+Owned values holding borrows (0.22, found integrating suet). suet's compiler threads =own Bc= (with =c: borrow Compiler=) through =pure fn cargs(b_in: own Bc, e: Expr, ...) -> own Bc=; 0.17 counted every borrowed parameter as a candidate for an owned result, so each such function was E0618, and it lost the borrows an owned argument held across the call (=let a = step(Acc { c = c })= did not keep =c= borrowed) — unsound. The rule now: an owned result points at the types of its borrowing slots, and only parameters that can hold those are candidates; an =own= parameter holding borrows is one, its borrows flow into the result. In the flow graph each such parameter has a /held root/, a pseudo symbol standing for what its argument's slots point into (the caller's memory, which nothing in the callee changes, so it makes no conflicts); a return through it is summarised against the parameter, and at a call the argument's held places are matched to that summary the way a borrowed argument's place is. =can_reach= visits each type once instead of stopping at a depth (it answered "yes" past six levels, so a recursive =Expr= could hold anything).
+
 ** Hot reload through a function table
 :PROPERTIES:
 :CUSTOM_ID: hot-reload

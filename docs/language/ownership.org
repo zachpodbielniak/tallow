@@ -137,12 +137,14 @@ A borrow cannot escape its owner either: returning a borrow of something the fun
 :PROPERTIES:
 :CUSTOM_ID: lifetimes
 :END:
-Inside a function every lifetime is inferred. At a signature it is elided: a borrowed result points into its borrowed parameters, and the rules pick which ones:
+Inside a function every lifetime is inferred. At a signature it is elided: a borrowed result — or an owned result holding borrows, such as a struct with a =borrow= field or an =own [borrow T]= — points into its parameters, and the rules pick which ones:
 
-1. =-> borrow(a, b) T= names them explicitly.
-2. Otherwise the parameters it can point into are the borrowed parameters of a Tallow-owned type (not scalars, =own= parameters or GObjects) whose type can hold a value of the result's type: =fn get(o: Json, key: str) -> ?Json= can only point into =o=, since a =str= holds no =Json=.
-3. One such parameter: the result borrows from it. A method (an =impl= method, or a first parameter named =self=) whose receiver is one: the receiver.
+1. =-> borrow(a, b) T= names them explicitly (=-> borrow(a, b) own T= for an owned result holding borrows).
+2. Otherwise the candidates are found by type. The result points at values of its /target types/: its own type when it is a borrow, the types of its borrowing slots when it is owned (=Acc= with =c: borrow Ctx= points at a =Ctx=). A borrowed parameter of a Tallow-owned type (not a scalar or a GObject) is a candidate when its type can hold a value of a target type: =fn get(o: Json, key: str) -> ?Json= can only point into =o=, since a =str= holds no =Json=. An =own= parameter whose type holds borrows is a candidate when what its slots point at can hold a target type (tallow 0.22): its borrows are its caller's, and the function may hand them on into the result.
+3. One candidate: the result borrows from it. A method (an =impl= method, or a first parameter named =self=) whose receiver is one: the receiver.
 4. Several: ambiguous, E0618. Name them: =fn longer(a: str, b: str) -> borrow(a, b) str=.
+
+State threaded through =pure= code is the common case for rule 2's owned candidates: =pure fn cargs(b_in: own Bc, e: Expr, args: [Expr]) -> own Bc=, where =Bc= has a field =c: borrow Compiler=, needs no annotation, because no =Expr= can hold a =Compiler= and =b_in= is the only candidate. A caller's value keeps its borrows across such a call: in =let a = step(Acc { c = c, n = 0 });= the result =a= still borrows =c=, so reassigning =c= while =a= is in use is E0613.
 
 The body is checked against the signature (E0619 for a borrow of a parameter the signature leaves out), and callers rely on it. The checker also infers, from the body, /where/ inside the argument the result points (=item_of(c, id)= points into =c.modules[..].items[..]=, not all of =c=), so changing an unrelated field of the argument does not end the borrow. =borrow(...)= goes only on a =fn='s result type; a =name :: sig= signature or a function type (=fn(str, str) -> str=) cannot carry it: a closure call's borrowed result is taken to point into all its borrowed arguments.
 

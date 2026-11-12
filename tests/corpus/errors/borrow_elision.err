@@ -1,7 +1,7 @@
-borrow_elision.tlw:2:4: error[E0618]: `longer` returns a borrow and takes several borrowed parameters (a, b); say which ones the result points into: `-> borrow(a, b) str` (or fewer)
+borrow_elision.tlw:2:4: error[E0618]: `longer` returns a borrow and takes several parameters it may borrow from (a, b); say which ones the result points into: `-> borrow(a, b) str` (or fewer)
      2 | fn longer(a: str, b: str) -> str {
        |    ^
-borrow_elision.tlw:9:34: error[E0618]: `borrow(n)`: the result cannot point into `n`, which is not a borrowed Tallow value (it is `own`, a scalar or a GObject)
+borrow_elision.tlw:9:34: error[E0618]: `borrow(n)`: the result cannot point into `n`, which is not a borrowed Tallow value nor an owned value holding borrows (it is `own`, a scalar or a GObject)
      9 | fn pick(a: str, n: i64) -> borrow(n) str {
        |                                  ^
 borrow_elision.tlw:13:36: error[E0301]: `borrow(ys)`: `nth` has no parameter `ys`

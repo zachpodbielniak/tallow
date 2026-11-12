@@ -1,0 +1,60 @@
+/*
+ * Owned values holding borrows threaded through pure functions (tallow
+ * 0.22): the result's borrow can only come from the owned parameter, so
+ * elision needs no annotation even beside other borrowed parameters whose
+ * types cannot hold a `Ctx` (suet's compiler passes `own Bc` this way).
+ */
+struct Ctx {
+	name: own str,
+}
+
+struct Acc {
+	c: borrow Ctx,
+	n: i64,
+}
+
+struct Node {
+	text: own str,
+	kids: own [Node],
+}
+
+struct Pair {
+	s: borrow str,
+	n: i64,
+}
+
+pure fn walk(a_in: own Acc, nd: Node, extra: [Node]) -> own Acc {
+	var a = a_in;
+	a.n += nd.text.len() + extra.len();
+	for k in nd.kids {
+		a = walk(a, k, []);
+	}
+	return a;
+}
+
+/* a borrowed result through an owned holder */
+pure fn name_of(a: Acc) -> str {
+	return a.c.name;
+}
+
+/* both sources named */
+pure fn swap_in(p_in: own Pair, s: str) -> borrow(p_in, s) own Pair {
+	var p = p_in;
+	if s.len() > 3 {
+		p.s = s;
+	}
+	return p;
+}
+
+fn main() -> int {
+	let c = Ctx { name = "ctx".dup() };
+	let root = Node { text = "ab".dup(), kids = [Node { text = "c".dup(), kids = [] }] };
+	var a = walk(Acc { c = c, n = 0 }, root, []);
+	a = walk(a, root, root.kids);
+	print("${name_of(a)} ${a.n}");
+	let long = "longer".dup();
+	let p = swap_in(Pair { s = "x", n = 0 }, long);
+	let q = swap_in(Pair { s = "y", n = 1 }, "z");
+	print("${p.s} ${q.s} ${q.n}");
+	return 0;
+}
