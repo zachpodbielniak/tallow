@@ -24,7 +24,7 @@ tallow fmt --check src/*.tlw    # list files that are not formatted; exit 1 if a
 :END:
 The formatter changes only whitespace between tokens; it never reorders, joins or splits code, so a formatted program renders to the same C.
 
-- Indentation is one tab per enclosing level. A line that leaves brackets (={=, =(=, =[=) open opens one level, however many it opened; a line that starts by closing a level is outdented.
+- Indentation is one tab per enclosing level. A line that leaves brackets (={=, =(=, =[=) open opens one level, however many it opened; a line that starts by closing a level is outdented. A line that starts by closing only part of a level is outdented as well when it ends that level or opens brackets again (0.25.1): =}, \(b) {= between two lambda arguments of one call sits with the line that opened the call, like =} else {=, and its new brackets join the level, so the second lambda's body is one level in, as the first's (=tests/corpus/fmt/lambda_args.tlw=); =}, 4);= closing the call likewise.
 - On a continuation line — the previous code line did not end with ={=, =}= or =;=, or the line starts with =|=, =&=, =.= or =?= — any indentation beyond the level (aligned operands, sum-type variants, clause guards, =where=) is kept as written after the tabs. Elsewhere extra indentation is removed.
 - Trailing whitespace is removed, runs of blank lines become one, blank lines at the start and end of the file go, the file ends with exactly one newline, CRLF becomes LF.
 - Lines that begin inside a string, a heredoc or a block comment are copied unchanged (heredoc text is significant); trailing whitespace after a closing quote or =*/= still goes.

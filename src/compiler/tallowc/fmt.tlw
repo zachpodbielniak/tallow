@@ -9,7 +9,9 @@
  *   - each line is indented with one tab per enclosing level, where a
  *     line that leaves brackets ({, (, [) open opens one level however
  *     many it opened, and a line starting with closers that end a level
- *     is outdented;
+ *     is outdented; a line whose leading closers close only part of a
+ *     level and then open brackets again (`}, \(x) {` between two lambda
+ *     arguments) is outdented too, and its brackets join that level;
  *   - on a continuation line (the previous line did not end with `{`,
  *     `}` or `;`, or the line starts with `|`, `&`, `.` or `?`),
  *     indentation beyond that (aligned operands, variants, clause guards,
@@ -250,6 +252,33 @@ pure fn closed_levels(st: FmtState, closers: i64) -> i64 {
 	return ended;
 }
 
+/* do a line's leading closers, past the levels they end, also close some
+ * (not all) of the brackets of the level below: `}, \(x) {` between two
+ * lambda arguments of one call */
+pure fn closes_part(st: FmtState, closers: i64) -> bool {
+	var left = closers;
+	var k = st.levels.len() - 1;
+	while left > 0 && k >= 0 {
+		let open = st.levels[k];
+		if left >= open {
+			left -= open;
+			k -= 1;
+		} else {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* the line closed part of the level now on top and opened brackets: they
+ * join that level (one level however many are open, as on the line that
+ * opened it) instead of opening another */
+fn rejoin_level(st: FmtState) {
+	let k = st.levels.len() - 1;
+	st.levels[k] = st.levels[k] + st.pending;
+	st.pending = 0;
+}
+
 /*
  * format_source :: borrow str -> own str
  * The canonical layout of a Tallow source text.
@@ -308,7 +337,28 @@ fn format_source(text: str) -> own str {
 			out.push("\n");
 			pending_blank = false;
 		}
-		let d = st.levels.len() - closed_levels(st, leading_closers(body));
+		let closers = leading_closers(body);
+		let ended = closed_levels(st, closers);
+		var d = st.levels.len() - ended;
+		/* `}, \(y) {`: the line closes part of a level and reopens it, so
+		 * it sits with the line that opened the level, like `} else {` */
+		let part = closes_part(st, closers);
+		let before = st.levels.len();
+		let top = st.levels.len() - 1 - ended;
+		var rest = 0;
+		if part && top >= 0 {
+			rest = st.levels[top];
+		}
+		scan_line(st, body);
+		let rejoin = part && st.mode == FCode && st.pending > 0 && st.levels.len() == before - ended && top >= 0 &&
+		             st.levels[top] < rest;
+		if rejoin {
+			d -= 1;
+			rejoin_level(st);
+		} else if part && top >= 0 && st.levels.len() < before - ended {
+			/* `}, 4);`: it ends that level later on the line */
+			d -= 1;
+		}
 		for k in 0..d {
 			out.push("\t");
 		}
@@ -323,7 +373,6 @@ fn format_source(text: str) -> own str {
 		out.push("\n");
 		last_end = body[body.len() - 1];
 		started = true;
-		scan_line(st, body);
 		if st.mode == FCode {
 			end_line(st);
 		}
