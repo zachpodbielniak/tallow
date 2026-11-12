@@ -1231,7 +1231,7 @@ fn check_args(c: Compiler, call: Expr, args: [Expr], fn_id: i64, recv: ?Expr) {
 
 /* is the function being checked `pure`? */
 fn in_pure(c: Compiler) -> bool {
-	return c.cur_fn >= 0 && item_of(c, c.cur_fn).is_pure;
+	return c.in_contract || (c.cur_fn >= 0 && item_of(c, c.cur_fn).is_pure);
 }
 
 /* does a place (x.f[i]...) start at a parameter of the current function? */
@@ -1245,6 +1245,10 @@ fn rooted_in_param(c: Compiler, e: Expr) -> bool {
 }
 
 fn pure_error(c: Compiler, l: Loc, what: str) {
+	if c.in_contract {
+		c.d.error(l, "E0608", "a contract condition is checked like a `pure` function, so it cannot ${what}");
+		return;
+	}
 	let f = item_of(c, c.cur_fn);
 	c.d.error(l, "E0608", "`${f.name}` is `pure`, so it cannot ${what}");
 }
@@ -5434,6 +5438,119 @@ fn check_for(c: Compiler, s: Stmt, name: str, name2: ?str, iter: Expr, hi: ?Expr
 }
 
 /*
+ * contracts (tallow 0.15): each condition is checked like the body of a
+ * `pure` function (only pure calls, E0608). `requires` sees the
+ * parameters; `ensures` also sees `result`, the return value, and runs
+ * after the body, so it cannot read an owned parameter (the body took it,
+ * E0610); `decreases` is an integer measure.
+ */
+fn check_contracts(c: Compiler, it: Item) {
+	if it.contracts.len() == 0 {
+		return;
+	}
+	if it.is_async {
+		c.d.error(it.loc, "E0209", "contracts on an `async` function are not implemented in this tallow yet");
+		return;
+	}
+	var has_post = false;
+	c.in_contract = true;
+	for k in it.contracts {
+		if k.kind == "requires" {
+			coerce(c, k.cond, TY_BOOL, false, "the `requires` condition");
+		} else if k.kind == "decreases" {
+			check_expr(c, k.cond, TY_I64, true);
+			if !is_error(c, k.cond.ty) && (!is_int(c, k.cond.ty) || c.types[k.cond.ty].nullable) {
+				c.d.error(k.cond.loc, "E0401", "a `decreases` measure is an integer, not `${tname(c, k.cond.ty)}`");
+			}
+		} else {
+			has_post = true;
+			push_scope(c);
+			if c.types[it.ret_ty].kind != KUnit {
+				k.sym = declare_local(c, "result", it.ret_ty, false, false, YLocal);
+				c.syms[k.sym].used = true;
+			}
+			coerce(c, k.cond, TY_BOOL, false, "the `ensures` condition");
+			for prm in item_params(c, it) {
+				if prm.ownp && prm.sym >= 0 && expr_mentions(k.cond, prm.sym) {
+					c.d.error(k.cond.loc, "E0610", "`ensures` runs after the body, which takes the owned parameter `${prm.name}`; declare it `borrow` or leave it out of the condition");
+				}
+			}
+			pop_scope(c);
+		}
+	}
+	c.in_contract = false;
+	if has_post && item_fallible(it) {
+		c.d.error(it.loc, "E0209", "`ensures` on a fallible function is not implemented in this tallow yet (use `requires`)");
+	}
+}
+
+/* `invariant` (bool) and `decreases` (integer) on a while loop */
+fn check_loop_contracts(c: Compiler, ks: [Contract]) {
+	c.in_contract = true;
+	for k in ks {
+		if k.kind == "invariant" {
+			coerce(c, k.cond, TY_BOOL, false, "the loop `invariant`");
+		} else {
+			check_expr(c, k.cond, TY_I64, true);
+			if !is_error(c, k.cond.ty) && (!is_int(c, k.cond.ty) || c.types[k.cond.ty].nullable) {
+				c.d.error(k.cond.loc, "E0401", "a `decreases` measure is an integer, not `${tname(c, k.cond.ty)}`");
+			}
+		}
+	}
+	c.in_contract = false;
+}
+
+/* does e read symbol `sym` anywhere? */
+fn expr_mentions(e: Expr, sym: i64) -> bool {
+	match e.k {
+		EIdent { .. } => return e.sym == sym,
+		EField { obj, .. } => return expr_mentions(obj, sym),
+		EIndex { obj, index } => return expr_mentions(obj, sym) || expr_mentions(index, sym),
+		ECall { callee, args } => {
+			if expr_mentions(callee, sym) {
+				return true;
+			}
+			for a in args {
+				if expr_mentions(a, sym) {
+					return true;
+				}
+			}
+			return false;
+		}
+		EUnary { operand, .. } => return expr_mentions(operand, sym),
+		EBinary { lhs, rhs, .. } => return expr_mentions(lhs, sym) || expr_mentions(rhs, sym),
+		ECast { operand, .. } => return expr_mentions(operand, sym),
+		ECoalesce { lhs, rhs } => return expr_mentions(lhs, sym) || expr_mentions(rhs, sym),
+		EIs { operand, .. } => return expr_mentions(operand, sym),
+		EMatch { scrut, arms } => {
+			if expr_mentions(scrut, sym) {
+				return true;
+			}
+			for a in arms {
+				if expr_mentions(a.body, sym) {
+					return true;
+				}
+			}
+			return false;
+		}
+		EStr { parts } => {
+			for pt in parts {
+				match pt.expr {
+					some x => {
+						if expr_mentions(x, sym) {
+							return true;
+						}
+					}
+					none => {}
+				}
+			}
+			return false;
+		}
+		_ => return false,
+	}
+}
+
+/*
  * tail calls (tallow 0.15): `return f(args)` inside `f` itself is lowered
  * to a jump back to the top of `f` with the parameters reassigned, so
  * recursion in tail position runs in constant stack. The jump leaves the
@@ -5626,6 +5743,7 @@ fn check_stmt(c: Compiler, s: Stmt) {
 		}
 		SWhile { cond, body } => {
 			coerce(c, cond, TY_BOOL, false, "the loop condition");
+			check_loop_contracts(c, s.contracts);
 			let entry = moves_copy(c.moved);
 			loop_enter(c);
 			push_scope(c);
@@ -5696,6 +5814,7 @@ fn check_fn(c: Compiler, id: i64) {
 					it.cap_weak.push(false);
 				}
 			}
+			check_contracts(c, it);
 			check_block(c, body);
 			let rt = it.ret_ty;
 			if c.types[rt].kind != KUnit && !is_error(c, rt) && !block_diverges_c(c, body) {

@@ -86,6 +86,7 @@ MKDIR_P      := mkdir -p
 # Fedora packages (features): gobject-introspection-devel libdex-devel
 #   lua-devel lua-lgi luajit-devel libffi-devel gtk4-devel gmp-devel mpfr-devel
 # Fedora packages (opt-in tooling): lcov american-fuzzy-lop valgrind
+# Fedora packages (tallow verify, and the verify/ corpus): z3 (or cvc5)
 # `make list-packages` prints the full list.
 # ---------------------------------------------------------------------------
 
@@ -213,3 +214,4 @@ PKGS_NUM     := gmp-devel mpfr-devel
 PKGS_LUA     := lua-devel lua-lgi luajit-devel
 PKGS_EXTRA   := libffi-devel gtk4-devel
 PKGS_TOOLING := lcov american-fuzzy-lop valgrind
+PKGS_VERIFY  := z3

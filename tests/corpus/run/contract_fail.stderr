@@ -1,0 +1,2 @@
+tallow: contract violated: ensures result > n (contract_fail.tlw:3)
+timeout: the monitored command dumped core

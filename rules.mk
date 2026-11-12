@@ -350,6 +350,7 @@ list-packages:
 	@echo "embed:     $(PKGS_EMBED) (libtallow's in-process backend; gcc is the fallback)"
 	@echo "num:       $(PKGS_NUM) (tallow.num: BigInt, Rational, BigFloat)"
 	@echo "extra:     $(PKGS_EXTRA)"
+	@echo "verify:    $(PKGS_VERIFY) (or cvc5: tallow verify and the verify/ corpus, skipped without one)"
 	@echo "tooling:   $(PKGS_TOOLING)"
 
 show-config:

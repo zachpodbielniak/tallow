@@ -102,6 +102,10 @@ Adjacent clauses → one fn whose body is a match on the params (tuple of them i
 
 `return f(..)` inside `f` (also a clause/guard value) → jump to the top with params reassigned: constant stack. Borrowed pointer params must get a borrowed param / its field or element / a literal (locals are freed by the jump); scalars and `own` params take anything. Not in lambdas, async, fallible or dict fns; no mutual recursion. `@tailrec` before the fn → every self call must be such a tail call (E0421).
 
+## Contracts (tallow 0.15)
+
+`fn f(n: i64) -> i64 requires n >= 0 ensures result >= n decreases n { .. }` (clauses between signature and body; after a `::` signature use the first clause's param names); `while c invariant e decreases m { .. }`. Conditions are pure (E0608); `ensures` sees `result`, not `own` params (E0610). Runtime: `tlw_contract_failed` abort, `-DTLW_CONTRACTS=0` drops checks; `ensures` → wrapper around static `f__body`. `tallow verify FILE` (z3/cvc5, `TALLOW_SMT`): proves ensures/requires-at-calls/asserts/invariants/decreases/no div-by-zero/no overflow (`--no-overflow`) for int/bool functions; modular calls; pure uncontracted calls are uninterpreted; loops cut by invariant; other functions "skipped". `-o DIR` keeps .smt2, `--timeout`, `--no-counterexample`. Not on async (E0209), no `ensures` on fallible.
+
 ## Generic sums (tallow 0.15)
 
 `type Tree<a> = Leaf | Node { left: own Tree<a>, value: a, right: own Tree<a> };` used as `Tree<i64>` (`Result<t, e>`, nested `Box<Box<i64>>` ok). Each argument list is its own C sum (`Tree__i64`, `tree__i64_new_node`). Construction takes args from the expected type, else infers from field values; `Leaf`/`Err {..}` alone need an expected type (E0406). Generic fns: `size :: Tree<a> -> i64`. Wrong arg count E0406. Not over dict-constrained tvars (E0209, use @specialize); not in `--gir`.

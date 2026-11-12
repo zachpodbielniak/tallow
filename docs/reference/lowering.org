@@ -131,6 +131,9 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 | =a < b= with =impl Ord=; ~a != b~ with =impl Eq= | =(t_cmp(a, b) < 0)=; =(!t_eq(a, b))=; ~==~ without =Eq= is =(t_cmp(a, b) == 0)= | operators |
 | =uses pkg "gmp";= (0.15) | nothing in the C; =tallow build= adds =$(pkg-config --cflags --libs gmp)= | leaks/num |
 | =type Tree<a> = ..= used as =Tree<i64>= (tallow 0.15) | nothing for the generic; per instance an ordinary sum named from its arguments: =typedef struct _Tree__i64 Tree__i64;=, =TREE__I64_NODE=, =tree__i64_new_node(..)=, =tree__i64_free= | generic_sums |
+| =requires e= / =decreases m= without =ensures= (tallow 0.15) | in the prologue: =if (TLW_CONTRACTS && !(e)) { tlw_contract_failed("requires", "f.tlw:3", "e"); }= (=(m) >= 0= for the measure) | contracts |
+| =ensures e= | the body becomes =static R f__body(..)=; =f= checks =requires=, does =tlw_result = f__body(..);=, checks each =ensures= with =result= read as =tlw_result=, returns it | contracts |
+| =while c invariant i { .. }= | =for (;;) { if (TLW_CONTRACTS && !(i)) { tlw_contract_failed("invariant", ..); } if (!(c)) break; .. }= | contracts |
 | =pure fn f(..)= / =pure f :: ..= (tallow 0.5) | the same C as =fn=; purity is checked only (E0608) | run/pure |
 | =obj.clicked.connect(f)= (tallow 0.5) | =g_signal_connect_data(obj, "clicked", G_CALLBACK(tlw_signal_tramp0), closure, tlw_signal_closure_notify, (GConnectFlags)0)=; the trampoline has the signal's C signature and calls the closure | signals |
 | =\[weak x](..)=, =x.upgrade()= | env field =GWeakRef x= (=g_weak_ref_init= / =g_weak_ref_clear=); =((T *)g_weak_ref_get(&tlw_env->x))= | signals |

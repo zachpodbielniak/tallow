@@ -210,6 +210,9 @@ Reserved. Tallow has no capture by reference (every capture copies, moves, owns 
 ** E0607 weak capture of a non-GObject value
 (0.5.0) =weak x= needs a GObject (an imported class or interface, or a =@gtype= object); and a weak capture is read with =x.upgrade()= (=?T=), not directly.
 
+** E0610 ensures reads an owned parameter
+(0.15.0) An =ensures= clause is checked after the body returns, and the body has taken (and freed or moved) its =own= parameters by then. Declare the parameter =borrow= (the default), or state the property without it. See [[file:../language/contracts.org][contracts]].
+
 ** E0609 lambda uses a local it did not capture
 (0.5.0) A lambda sees only its parameters, its captures and module-level names. List the local in the capture brackets: =\[base](x) -> x + base= (a copy), =\[move xs]= (ownership), =\[var n = 0]= (state).
 

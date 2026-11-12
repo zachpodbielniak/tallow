@@ -60,6 +60,34 @@ tlw_unreachable(
 );
 
 /**
+ * TLW_CONTRACTS:
+ *
+ * Whether `requires`, `ensures` and loop `invariant` clauses are checked
+ * at run time (tallow 0.15). On by default; compile the generated C with
+ * `-DTLW_CONTRACTS=0` to drop the checks (gcc then removes them as dead
+ * code).
+ */
+#ifndef TLW_CONTRACTS
+#define TLW_CONTRACTS 1
+#endif
+
+/**
+ * tlw_contract_failed:
+ * @kind: "requires", "ensures", "invariant" or "decreases"
+ * @where: "file.tlw:line", the clause's position
+ * @text: the condition's source text
+ *
+ * Prints "tallow: contract violated: @kind @text (@where)" to stderr and
+ * aborts.
+ */
+G_GNUC_NORETURN void
+tlw_contract_failed(
+	const gchar    *kind,
+	const gchar    *where,
+	const gchar    *text
+);
+
+/**
  * tlw_panic:
  * @message: what went wrong
  *

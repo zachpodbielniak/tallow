@@ -1,0 +1,50 @@
+/* refuted obligations: each kind of failure tallow verify reports */
+fn off_by_one(n: i64) -> i64
+	ensures result > n
+{
+	return n;
+}
+
+fn weak_invariant(n: i64) -> i64
+	requires n >= 0 && n <= 1000
+{
+	var r = 0;
+	while (r + 1) * (r + 1) <= n
+		invariant r <= 1000
+		invariant r * r <= n
+		decreases n - r * r
+	{
+		r += 1;
+	}
+	return r;
+}
+
+fn half(n: i64) -> i64
+	requires n % 2 == 0
+{
+	return n / 2;
+}
+
+fn caller(n: i64, d: i64) -> i64
+	requires n >= 0 && n <= 100
+{
+	let h = half(n);
+	return h / d + n * n;
+}
+
+fn overflowing(a: i64, b: i64) -> i64
+	requires a <= 100
+{
+	assert(a >= 0);
+	return a + b;
+}
+
+fn not_verified(s: str) -> i64
+	requires s.len() > 0
+{
+	return s.len();
+}
+
+fn main() {
+	print("${off_by_one(1)} ${weak_invariant(9)} ${caller(4, 2)} ${overflowing(1, 2)} ${not_verified("x")}");
+}

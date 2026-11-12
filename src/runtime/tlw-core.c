@@ -181,3 +181,16 @@ tlw_report_error(
 	fflush(stdout);
 	fprintf(stderr, "%s: error: %s\n", base, error != NULL ? error->message : "unknown error");
 }
+
+void
+tlw_contract_failed(
+	const gchar    *kind,
+	const gchar    *where,
+	const gchar    *text
+){
+	/* like tlw_panic: flush what the program printed, then abort */
+	fflush(stdout);
+	fprintf(stderr, "tallow: contract violated: %s %s (%s)\n", kind, text, where);
+	fflush(stderr);
+	abort();
+}

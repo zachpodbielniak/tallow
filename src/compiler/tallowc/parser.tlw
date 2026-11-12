@@ -24,6 +24,8 @@ struct Sig {
 	cons_tvar: own [str],
 	specialize: bool,
 	tailrec: bool,
+	/* contract clauses after the signature, for its definition (0.15) */
+	contracts: own [Contract],
 }
 
 struct Parser {
@@ -1901,7 +1903,11 @@ fn parse_stmt(p: Parser, arm_mode: bool) -> own Stmt {
 			p.no_struct = true;
 			let cond = parse_expr(p);
 			p.no_struct = saved;
-			return mk_stmt(SWhile { cond = cond, body = parse_block(p) }, l);
+			var contracts: [Contract] = [];
+			parse_contracts(p, contracts, true);
+			var ws = mk_stmt(SWhile { cond = cond, body = parse_block(p) }, l);
+			ws.contracts = contracts;
+			return ws;
 		}
 		KwFor => {
 			p.advance();
@@ -2068,6 +2074,43 @@ fn parse_params(p: Parser) -> own [Param] {
 }
 
 /* body := block | '=' expr ';'? ; an expression body becomes `{ return e; }` */
+/*
+ * contract clauses (tallow 0.15): `requires e`, `ensures e`, `decreases e`
+ * after a function's signature; `invariant e`, `decreases e` after a
+ * loop's condition. The words are not keywords: they count only here.
+ */
+fn parse_contracts(p: Parser, out: [Contract], is_loop: bool) {
+	while p.at(TIdent) {
+		let t = p.tok();
+		let w = t.text;
+		var ok = w == "decreases";
+		if is_loop {
+			ok = ok || w == "invariant";
+		} else {
+			ok = ok || w == "requires" || w == "ensures";
+		}
+		if !ok {
+			return;
+		}
+		let kind = w.dup();
+		let kl = loc_copy(t.loc);
+		p.advance();
+		let start = p.tok().loc.off;
+		let saved = p.no_struct;
+		p.no_struct = true;
+		let cond = parse_expr(p);
+		p.no_struct = saved;
+		let src = p.d.sources[p.src].text;
+		var stop = p.tok().loc.off;
+		if stop < start || stop > src.len() {
+			stop = start;
+		}
+		let text = src[start..stop].trim();
+		p.accept(Comma);
+		out.push(Contract { kind = kind, cond = cond, text = text, loc = kl, sym = -1 });
+	}
+}
+
 fn parse_fn_body(p: Parser) -> own Block {
 	if p.at(LBrace) {
 		return parse_block(p);
@@ -2129,8 +2172,11 @@ fn parse_fn(p: Parser) -> own Item {
 		ret = some parse_type(p);
 	}
 	let fallible = parse_fallible(p);
+	var contracts: [Contract] = [];
+	parse_contracts(p, contracts, false);
 	let body = parse_fn_body(p);
 	var it = mk_item(IFn { params = params, ret = ret, fallible = fallible, body = body, from_sig = false }, l, name);
+	it.contracts = contracts;
 	it.tparams = tparams;
 	it.cons_iface = cons_iface;
 	it.cons_tvar = cons_tvar;
@@ -2199,10 +2245,15 @@ fn parse_signature(p: Parser) {
 	}
 	p.sigs[t.text] = Sig { name = t.text.dup(), loc = loc_copy(t.loc), types = ptypes, ret = ret,
 		fallible = fallible, used = false, is_pure = false,
-		cons_iface = cons_iface, cons_tvar = cons_tvar, specialize = p.attr_specialize, tailrec = p.attr_tailrec };
+		cons_iface = cons_iface, cons_tvar = cons_tvar, specialize = p.attr_specialize, tailrec = p.attr_tailrec,
+		contracts = [] };
 	p.attr_specialize = false;
 	p.attr_tailrec = false;
 	p.accept(Semi);
+	match p.sigs[t.text] {
+		some sg => parse_contracts(p, sg.contracts, false),
+		none => {}
+	}
 }
 
 /* a deep copy of a pattern (one clause with several guards repeats it) */
@@ -2497,6 +2548,7 @@ fn parse_definition(p: Parser, m: Module) {
 	var def_ct: [str] = [];
 	var def_spec = false;
 	var def_tailrec = false;
+	var def_contracts: [Contract] = [];
 	var item_loc = loc_copy(t.loc);
 	match p.sigs[fname] {
 		some sig => {
@@ -2522,6 +2574,9 @@ fn parse_definition(p: Parser, m: Module) {
 			}
 			def_spec = sig.specialize;
 			def_tailrec = sig.tailrec;
+			while sig.contracts.len() > 0 {
+				def_contracts.insert(0, sig.contracts.pop());
+			}
 			/* the item starts at its signature (explain shows both lines) */
 			item_loc = loc_copy(sig.loc);
 		}
@@ -2558,6 +2613,7 @@ fn parse_definition(p: Parser, m: Module) {
 	def.cons_tvar = def_ct;
 	def.specialize = def_spec;
 	def.tailrec = def_tailrec;
+	def.contracts = def_contracts;
 	m.items.push(def);
 }
 

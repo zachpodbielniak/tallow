@@ -212,9 +212,26 @@ type StmtK =
 	| SContinue
 	| SBlock { body: own Block };
 
+/*
+ * a contract clause (tallow 0.15): `requires e`, `ensures e` (where
+ * `result` is the return value) and `decreases e` on a function;
+ * `invariant e` and `decreases e` on a `while` loop. `text` is the source
+ * of the condition, for messages.
+ */
+struct Contract {
+	kind: own str,
+	cond: own Expr,
+	text: own str,
+	loc: own Loc,
+	/* checker: the `result` symbol of an `ensures` */
+	sym: i64,
+}
+
 struct Stmt {
 	k: own StmtK,
 	loc: own Loc,
+	/* `while c invariant e decreases m { }` (tallow 0.15) */
+	contracts: own [Contract],
 	sym: i64,
 	sym2: i64,
 	iter_ty: i64,
@@ -223,7 +240,7 @@ struct Stmt {
 }
 
 fn mk_stmt(k: own StmtK, l: own Loc) -> own Stmt {
-	return Stmt { k = k, loc = l, sym = -1, sym2 = -1, iter_ty = -1, syms = [] };
+	return Stmt { k = k, loc = l, contracts = [], sym = -1, sym2 = -1, iter_ty = -1, syms = [] };
 }
 
 /* ---- items ---- */
@@ -372,6 +389,8 @@ struct Item {
 	 * names come from; the item's name is the display `Tree<i64>` */
 	generic_of: i64,
 	inst_base: own str,
+	/* requires / ensures / decreases (tallow 0.15) */
+	contracts: own [Contract],
 }
 
 fn mk_item(k: own ItemK, l: own Loc, name: str) -> own Item {
@@ -382,7 +401,7 @@ fn mk_item(k: own ItemK, l: own Loc, name: str) -> own Item {
 		is_instance = false, inst_tys = [], fn_checked = false, is_pure = false, is_signal = false, is_notify = false,
 		cap_weak = [], cons_iface = [], cons_tvar = [], specialize = false, is_dict = false, dict_tys = [], impl_self = "",
 		gtype = "", gtype_parent = "", signals = [], is_async = false, async_finish = "", gir_args = [], gir_outs = [], gir_ret = "", gir_sink = "", gir_prop = "",
-		async_args = [], test_title = "", tailrec = false, has_tail = false, generic_of = -1, inst_base = "" };
+		async_args = [], test_title = "", tailrec = false, has_tail = false, generic_of = -1, inst_base = "", contracts = [] };
 }
 
 struct Import {

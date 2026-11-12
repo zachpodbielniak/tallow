@@ -102,6 +102,8 @@ struct Compiler {
 	/* the scrutinee of the arm patterns being bound is rooted at a borrowed
 	 * parameter */
 	bind_rooted: bool,
+	/* checking a contract clause: only pure calls (tallow 0.15) */
+	in_contract: bool,
 	scopes: own [{str: i64}],
 	loop_depth: i64,
 	cnames: own {str: bool},
@@ -167,7 +169,7 @@ fn compiler_new() -> own Compiler {
 	var c = Compiler { d = diag_new(), kw = keywords(), search = [], modules = [], by_name = {},
 		root = -1, prelude = -1, main_item = -1, c_globals = {}, reserved = reserved_names(),
 		opt_enums = [], types = [], syms = [], empty_params = [], empty_fields = [], empty_variants = [], empty_inits = [],
-		cur_mod = 0, cur_fn = -1, self_calls = [], tail_keys = {}, bind_rooted = false, scopes = [], loop_depth = 0, cnames = {}, line_directives = true,
+		cur_mod = 0, cur_fn = -1, self_calls = [], tail_keys = {}, bind_rooted = false, in_contract = false, scopes = [], loop_depth = 0, cnames = {}, line_directives = true,
 		out_name = "<stdout>", header_text = "", chunks = {}, moved = {}, move_locs = [], loop_brk = [], loop_cont = [],
 		loop_first_sym = [], arg_reads = [], arg_moves = [], tuples = [], scope_floor = 0, tvars = {}, instances = {}, impls = {}, uses_async = false, test_mode = false, overrides = {},
 		uses_lua = false, gir_alias = {}, gir_copy = {}, gir_gtype = {}, gir_callbacks = {} };

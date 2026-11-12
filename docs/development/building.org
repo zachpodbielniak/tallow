@@ -32,7 +32,7 @@ Clean and build in sequence (=make clean && make -j8=), never =make -j clean all
 :PROPERTIES:
 :CUSTOM_ID: packages
 :END:
-=make list-packages= prints the Fedora packages by feature: core (=gcc make pkgconf-pkg-config glib2-devel ShellCheck=), GIR (=gobject-introspection-devel=), async (=libdex-devel=), Lua (=lua-devel lua-lgi luajit-devel=), embedding (=libgccjit-devel=, libtallow's in-process backend), numbers (=gmp-devel mpfr-devel=, =tallow.num='s =BigInt=, =Rational= and =BigFloat=, 0.15), extras (=libffi-devel gtk4-devel=), tooling (=lcov american-fuzzy-lop valgrind=). Optional features switch off when their package is missing; =make check-deps= reports which.
+=make list-packages= prints the Fedora packages by feature: core (=gcc make pkgconf-pkg-config glib2-devel ShellCheck=), GIR (=gobject-introspection-devel=), async (=libdex-devel=), Lua (=lua-devel lua-lgi luajit-devel=), embedding (=libgccjit-devel=, libtallow's in-process backend), numbers (=gmp-devel mpfr-devel=, =tallow.num='s =BigInt=, =Rational= and =BigFloat=, 0.15), extras (=libffi-devel gtk4-devel=), verification (=z3=, or =cvc5=: =tallow verify= and the =tests/corpus/verify/= cases, which are skipped without a solver; 0.15), tooling (=lcov american-fuzzy-lop valgrind=). Optional features switch off when their package is missing; =make check-deps= reports which.
 
 * Layout
 :PROPERTIES:

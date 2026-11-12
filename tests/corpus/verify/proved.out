@@ -1,0 +1,28 @@
+gcd:
+  proved   line 8: `ensures result >= 0` (line 5) at this return
+  proved   line 9: no division by zero
+  proved   line 9: `requires a >= 0 && b >= 0` of `gcd` holds at this call
+  proved   line 9: `decreases b` goes down at this call
+  proved   line 9: `ensures result >= 0` (line 5) at this return
+clamp:
+  proved   line 19: `ensures result >= lo && result <= hi` (line 17) at this return
+  proved   line 20: `ensures result >= lo && result <= hi` (line 17) at this return
+  proved   line 21: `ensures result >= lo && result <= hi` (line 17) at this return
+sign:
+  proved   line 27: `ensures result == -1 || result == 0 || result == 1` (line 24) at this return
+  proved   line 27: `ensures (n > 0) == (result == 1)` (line 25) at this return
+sum_to:
+  proved   line 43: `invariant 0 <= i && i <= n` holds on entry
+  proved   line 44: `invariant s == i * (i + 1) / 2` holds on entry
+  proved   line 47: no overflow in `+=` (`i64`)
+  proved   line 48: no overflow in `+=` (`i64`)
+  proved   line 43: `invariant 0 <= i && i <= n` is kept by the body
+  proved   line 44: `invariant s == i * (i + 1) / 2` is kept by the body
+  proved   line 45: `decreases n - i` goes down in the body and stays at least 0
+  proved   line 50: `ensures result == n * (n + 1) / 2` (line 38) at this return
+uses_helpers:
+  proved   line 57: `requires a >= 0 && b >= 0` of `gcd` holds at this call
+  proved   line 59: assert
+  proved   line 60: `requires lo <= hi` of `clamp` holds at this call
+  proved   line 60: `ensures result >= 0 && result <= 100` (line 55) at this return
+verify: 5 functions, 22 proved, 0 failed, 0 unknown, 0 skipped

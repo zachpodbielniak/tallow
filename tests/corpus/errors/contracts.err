@@ -1,0 +1,22 @@
+contracts.tlw:7:17: error[E0610]: `ensures` runs after the body, which takes the owned parameter `s`; declare it `borrow` or leave it out of the condition
+     7 | 	ensures result == s.len()
+       | 	               ^
+contracts.tlw:13:11: error[E0608]: a contract condition is checked like a `pure` function, so it cannot call `noisy`, which is not pure (mark it `pure fn` if it has no effects)
+    13 | 	requires noisy(n)
+       | 	         ^
+contracts.tlw:14:11: error[E0401]: the `requires` condition: expected `bool`, found `i64`
+    14 | 	requires n
+       | 	         ^
+contracts.tlw:15:12: error[E0401]: a `decreases` measure is an integer, not `str`
+    15 | 	decreases "far"
+       | 	          ^
+contracts.tlw:20:10: error[E0209]: contracts on an `async` function are not implemented in this tallow yet
+    20 | async fn later(n: i64) -> i64
+       |          ^
+contracts.tlw:26:4: error[E0209]: `ensures` on a fallible function is not implemented in this tallow yet (use `requires`)
+    26 | fn fallible(n: i64) -> i64 ! GError
+       |    ^
+contracts.tlw:35:13: error[E0401]: the loop `invariant`: expected `bool`, found `i64`
+    35 | 		invariant i
+       | 		          ^
+tallow: 7 errors

@@ -1,0 +1,120 @@
+#+title: Contracts and verification
+#+description: requires, ensures, decreases and loop invariants, checked at run time and proved by tallow verify with an SMT solver
+#+authors: Zach Podbielniak
+#+categories: tallow docs language verification
+#+created: 2026-11-11T22:00:00-0500
+#+updated: 2026-11-11T22:00:00-0500
+#+version: 0.15.0
+
+Everything on this page is new in tallow 0.15.
+
+* Clauses
+:PROPERTIES:
+:CUSTOM_ID: clauses
+:END:
+A function lists its contract between its signature and its body; a =while= loop lists its own between its condition and its body:
+
+#+begin_src tallow :tangle tallow
+fn isqrt(n: i64) -> i64
+	requires n >= 0 && n <= 1_000_000_000_000
+	ensures result * result <= n
+	ensures (result + 1) * (result + 1) > n
+{
+	var r = 0;
+	while (r + 1) * (r + 1) <= n
+		invariant r >= 0 && r <= 1_000_000
+		invariant r * r <= n
+		decreases n - r * r
+	{
+		r += 1;
+	}
+	return r;
+}
+
+gcd :: i64 -> i64 -> i64
+	requires a >= 0 && b >= 0
+	ensures result >= 0
+	decreases b
+gcd(a, b)
+	| b == 0 = a
+	| otherwise = gcd(b, a % b)
+
+fn main() {
+	print("${isqrt(99)} ${gcd(12, 18)}");
+}
+#+end_src
+
+| Clause | Where | Means |
+|--------+-------+-------|
+| =requires e= | function | the caller must make =e= true; the body may assume it |
+| =ensures e= | function | the body makes =e= true on every return; =result= is the returned value |
+| =decreases e= | function | an integer measure, at least 0, that every recursive call lowers (termination) |
+| =invariant e= | =while= | true before the loop and kept by every round of the body |
+| =decreases e= | =while= | an integer measure, at least 0, that every round of the body lowers |
+
+- The words are not keywords: they count only in these positions. Any number of clauses may follow, in any order; several clauses of one kind all hold.
+- A condition is checked like the body of a =pure= function: it may call only =pure= functions (E0608). =requires=, =ensures= and =invariant= are =bool= (E0401); a =decreases= measure is an integer.
+- =ensures= runs after the body, so it cannot read an =own= parameter, which the body has taken (E0610); declare that parameter =borrow= or leave it out.
+- With a =::= signature, the clauses follow the signature and use the parameter names of the first clause (a clause that matches a pattern in a position names it =argN=, so name every parameter in the first clause, as =gcd(a, b)= above).
+- Not yet implemented (E0209): contracts on =async= functions, =ensures= on fallible (=! GError=) functions (=requires= is fine).
+
+* At run time
+:PROPERTIES:
+:CUSTOM_ID: runtime
+:END:
+Every clause is compiled into a check that aborts the program when it fails:
+
+#+begin_example
+tallow: contract violated: ensures result > n (next.tlw:3)
+#+end_example
+
+- =requires= and a function's =decreases= (at least 0) are checked on entry. Without =ensures= they sit in the function's prologue, so a self tail call (which jumps back to the top) checks them again.
+- A function with =ensures= becomes a wrapper: it checks =requires=, calls the body (=f__body=, a static function), keeps the value in =tlw_result=, checks each =ensures= and returns it.
+- =invariant= is checked at the head of every round, before the condition, and once more when the condition fails; =break= leaves without the check. A loop's =decreases= is only proved, not checked at run time.
+- The checks are guarded by =TLW_CONTRACTS= (=tallow-rt.h= defines it as 1): compile the generated C with =-DTLW_CONTRACTS=0= and gcc removes them.
+
+* tallow verify
+:PROPERTIES:
+:CUSTOM_ID: verify
+:END:
+=tallow verify FILE= proves the contracts of the root module with an SMT solver instead of running them: z3 by default, cvc5 if z3 is missing, or the command named by =TALLOW_SMT=.
+
+#+begin_example
+$ tallow verify isqrt.tlw
+isqrt:
+  proved   line 9: `invariant r >= 0 && r <= 1_000_000` holds on entry
+  proved   line 8: no overflow in `*` (`i64`)
+  proved   line 11: `decreases n - r * r` goes down in the body and stays at least 0
+  proved   line 15: `ensures result * result <= n` (line 4) at this return
+  ...
+verify: 1 functions, 11 proved, 0 failed, 0 unknown, 0 skipped
+#+end_example
+
+** What it proves
+Each function with a contract, or with a loop that has one, is executed symbolically. At each point the program must establish something, it emits an obligation:
+
+- each =ensures= at each =return= (and at the end of a function returning =()=);
+- the =requires= of every function it calls, at the call;
+- every =assert(e)=, which is then assumed;
+- each loop =invariant= on entry and after one round of the body from any state where it and the condition hold;
+- each =decreases= measure: at least 0 and lower after a round of the loop, or at a recursive call;
+- no division or remainder by zero;
+- no arithmetic result outside its integer type (=i64=, =u8=, ...): signed overflow is undefined in C. =--no-overflow= skips these.
+
+A failed obligation shows a counterexample, the values of the parameters (and of the loop's variables) that break it:
+
+#+begin_example
+  FAILED   line 37: `ensures result > n` (line 35) at this return (counterexample: n = -9223372036854775808)
+#+end_example
+
+The exit status is 0 when every obligation is proved, 1 when one failed or the solver answered =unknown= (each obligation gets =--timeout SECS=, default 10). =-o DIR= keeps the SMT-LIB scripts in =DIR= (one per obligation); =--no-counterexample= leaves the solver's values out of the report.
+
+** How
+- Integers are SMT =Int= and booleans =Bool=; =/= and =%= truncate as in C (=tdiv=, =tmod= in the script's prelude). Parameters, loop variables and call results are kept inside their types' ranges.
+- Branches (=if=, =match=, clauses and their guards) are merged with =ite=; returns are tracked, so code after a return in one branch only runs on the others.
+- Calls are modular. A call of a function with a contract checks its =requires= and assumes its =ensures= for a fresh result. A call of a =pure= function without a contract is an uninterpreted function: equal arguments give equal results, nothing more.
+- A loop is cut at its invariants (=true= when there are none): the variables the body assigns get fresh values that satisfy them, and after the loop the invariants hold and the condition does not. A weak invariant is therefore the usual reason a true property fails to prove.
+- Arithmetic in contract clauses is exact (no overflow obligations); at run time the same clause is evaluated in the C types, so keep contract arithmetic small.
+
+** What it skips
+A function using anything outside this fragment is reported =skipped= with the reason, and its runtime checks still apply: values other than integers and =bool= (strings, structs, sums, arrays, optionals, floats), =for= loops (write a =while= with an invariant), =break=, =continue=, method calls, calls of functions that are neither =pure= nor contracted, fallible calls, tuples, bitwise operators and powers other than a literal exponent from 0 to 16. Skipped functions do not change the exit status.
