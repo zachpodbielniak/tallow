@@ -1,0 +1,7 @@
+caps_deferred_missing.tlw:16:3: error[E1005]: `main` returns here without calling `sandbox_apply()` or `sandbox_decline(...)` (it declares `uses sandbox(deferred)`)
+    16 | 		return work(2);
+       | 		^
+caps_deferred_missing.tlw:24:2: error[E1005]: `main` returns here without calling `sandbox_apply()` or `sandbox_decline(...)` (it declares `uses sandbox(deferred)`)
+    24 | 	return work(0);
+       | 	^
+tallow: 2 errors

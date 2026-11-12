@@ -247,6 +247,8 @@ Capabilities (tallow 0.18) are checked by the compiler (=tallowc.caps=) and chan
 | Tallow | C | Golden |
 |--------+---+--------|
 | =uses fs.read("/etc"), fs("/tmp"), net.connect(443), exec, env;= in the module of =main= (or a =uses= clause on =main=) | before =main=: =static const gchar *const tlw_caps[] = { "fs.read:/etc", "fs:/tmp", "net.connect:443", "exec", "env", NULL };= and, first in =main=, =tlw_caps_apply(tlw_caps);=; =uses none;= gives an empty list | caps_main |
+| =uses ..., sandbox(deferred);= in the module of =main= (or in =main='s clause) (0.24) | the same =tlw_caps= array (the mode is not in it), and first in =main= =tlw_caps_defer(tlw_caps);= instead of =tlw_caps_apply= | caps_deferred |
+| =sandbox_apply()=, =sandbox_decline(r)=, =sandbox_active()= (prelude, 0.24) | =tlw_caps_sandbox_apply()=, =tlw_caps_sandbox_decline(r)=, =tlw_caps_active()= | caps_deferred |
 | =fn f() uses exec, fs("/tmp") { .. }= (a function's grant) | nothing: checked by the compiler only | caps_main |
 | =extern fn f(..) = "c_f" uses fs.read;= | the extern as before; the clause is what callers need | caps_main |
 | a program without capabilities | no =tlw_caps= and no call: unchanged C | clauses |

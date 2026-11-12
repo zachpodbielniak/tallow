@@ -1,0 +1,10 @@
+/* E1004 / E1006: `sandbox(deferred)` is the only mode, and only main's module or main states it (0.24) */
+uses fs.read("/tmp"), sandbox(eager);
+
+fn helper() uses sandbox(deferred) {
+	print("helper");
+}
+
+fn main() {
+	helper();
+}

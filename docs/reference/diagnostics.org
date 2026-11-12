@@ -312,4 +312,10 @@ The root file or an imported file could not be read.
 (0.18.0) A function's =uses= clause may narrow its module's grant, never widen it: add the capability to the module's =uses= list first.
 
 ** E1004 invalid capability argument
-(0.18.0) =fs=, =fs.read=, =fs.write= and =exec= take a path string (=fs("/tmp")=), =net=, =net.connect= and =net.bind= a TCP port number (=net.connect(443)=); =env=, =ffi=, =gui= and =none= take no argument.
+(0.18.0) =fs=, =fs.read=, =fs.write= and =exec= take a path string (=fs("/tmp")=), =net=, =net.connect= and =net.bind= a TCP port number (=net.connect(443)=); =env=, =ffi=, =gui= and =none= take no argument =sandbox= takes the mode =deferred= (0.24): =uses sandbox(deferred);=.
+
+** E1005 deferred sandbox never applied or declined
+(0.24.0) =main='s module (or =main=) declares =uses sandbox(deferred);=, so =main= must decide about the sandbox itself: every path through =main= that reaches its end or a =return= must first call =sandbox_apply()= or =sandbox_decline(reason)=, directly in =main='s body. Early exits are exempt: a =return= of a constant (or of nothing) nested in an =if=, =match= or loop, and leaving through =?=. A call inside a loop body, a lambda, another function or the right side of =&&=, =||= or =??= does not count, because it may not run. Reported at each =return= that ends =main= undecided, and at =main= when its body can run to the end. Call =sandbox_apply()= right after reading the configuration, or =sandbox_decline("why")= on the paths that opt out; see [[file:../language/capabilities.org::#deferred][the deferred sandbox]].
+
+** E1006 sandbox mode outside the program's main
+(0.24.0) =sandbox(deferred)= sets how the program's =main= applies its sandbox, so only the module that defines =main= (in its =uses= list) or =main='s own =uses= clause may state it. Remove it from libraries and other functions.

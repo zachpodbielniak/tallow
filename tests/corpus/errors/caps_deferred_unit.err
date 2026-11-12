@@ -1,0 +1,4 @@
+caps_deferred_unit.tlw:4:4: error[E1005]: `main` declares `uses sandbox(deferred)` but can finish without calling `sandbox_apply()` or `sandbox_decline(...)`
+     4 | fn main() {
+       |    ^
+tallow: 1 error

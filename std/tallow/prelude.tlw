@@ -29,6 +29,14 @@ extern fn mkdir_p(path: str) ! GError = "tlw_mkdir_p" uses fs.write;
 extern fn getenv(name: str) -> ?str = "tlw_getenv" uses env;
 extern fn run_command(argv: [str]) -> i64 ! GError = "tlw_run_command" uses exec;
 
+/* ---- the deferred sandbox (`uses sandbox(deferred);`) ----
+ * main applies the program's set when it decides to, or declines it;
+ * docs/language/capabilities.org#deferred */
+
+extern fn sandbox_apply() -> bool = "tlw_caps_sandbox_apply";
+extern fn sandbox_decline(reason: str) = "tlw_caps_sandbox_decline";
+extern fn sandbox_active() -> bool = "tlw_caps_active";
+
 /* ---- str methods ---- */
 
 pure extern fn str_len(s: str) -> i64 = "tlw_str_len";

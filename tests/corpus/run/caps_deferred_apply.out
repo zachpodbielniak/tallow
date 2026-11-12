@@ -1,0 +1,7 @@
+active: false
+/etc/passwd before: read
+active: true
+/etc/passwd after: Failed to open file “/etc/passwd”: Permission denied
+idempotent: true
+/tmp: kept
+still active: true

@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs language capabilities security
 #+created: 2026-11-12T18:00:00-0500
-#+updated: 2026-11-12T19:00:00-0500
-#+version: 0.18.0
+#+updated: 2026-11-12T23:00:00-0500
+#+version: 0.24.0
 
 * Overview
 :PROPERTIES:
@@ -28,7 +28,7 @@ fn main() -> int ! GError {
 Two things follow from it:
 
 1. *The compiler checks it through calls.* Each function needs what it does directly (a file read, a =$(...)=, a GIR call into the network) and everything the functions it calls need. A function that needs a capability its grant does not include is rejected (E1002) with the chain of calls that reaches it, so a function cannot reach a capability its callers did not grant.
-2. *=main= enforces it.* The generated =main= calls =tlw_caps_apply= with the program's set before any code runs. The runtime confines the process with Landlock (filesystem paths, TCP ports) and a seccomp filter (no process execution without =exec=, no internet sockets without =net=). The sandbox holds for the C the program renders to, =inline c= included, for every thread and for every child process.
+2. *=main= enforces it.* The generated =main= calls =tlw_caps_apply= with the program's set before any code runs (or, with =uses sandbox(deferred);=, when =main= calls =sandbox_apply()=: see [[#deferred][the deferred sandbox]]). The runtime confines the process with Landlock (filesystem paths, TCP ports) and a seccomp filter (no process execution without =exec=, no internet sockets without =net=). The sandbox holds for the C the program renders to, =inline c= included, for every thread and for every child process.
 
 Capabilities are opt-in. A program in which no module and no function declares capabilities compiles and runs exactly as before: nothing is checked and nothing is sandboxed. =uses none;= declares that a module needs nothing, which turns checking (and, for the root module, the sandbox) on.
 
@@ -165,6 +165,62 @@ The program runs with whatever the kernel can enforce and prints one warning per
 
 =TLW_CAPS_DEBUG=1= prints every rule as it is added. =tlw_caps_landlock_abi()= and =tlw_caps_active()= report what the process got.
 
+* The deferred sandbox
+:PROPERTIES:
+:CUSTOM_ID: deferred
+:END:
+Some programs want the sandbox on by default but let the user turn it off in a configuration file, which the program must read before it knows. =sandbox(deferred)= in the =uses= list of =main='s module (or in =main='s own =uses= clause) says so (tallow 0.24):
+
+#+begin_src tallow :tangle check
+uses fs.read("~/.config/player"), fs.read("~/Music"), env, sandbox(deferred);
+
+fn sandbox_wanted() -> bool {
+	let home = getenv("HOME") ?? "/";
+	return match read_file("${home}/.config/player/config") {
+		ok text => !text.contains("sandbox: false"),
+		err _ => true,
+	};
+}
+
+fn main() -> int {
+	if sandbox_wanted() {
+		if !sandbox_apply() {
+			printerr("player: the sandbox is only partly enforced on this kernel");
+		}
+	} else {
+		sandbox_decline("sandbox: false in the configuration");
+	}
+	print("sandboxed: ${sandbox_active()}");
+	return 0;
+}
+#+end_src
+
+- *The prologue records instead of applying.* =main= starts with =tlw_caps_defer(tlw_caps);=: the same set, kept for later. Nothing is confined until the program decides.
+- *=sandbox_apply() -> bool=* applies the recorded set exactly as the prologue would have (=tlw_caps_apply=: Landlock, seccomp, the same baseline and the same =tallow: sandbox: ...= warnings on a kernel that lacks a piece) and returns =true= when the whole set was applied. It is idempotent: later calls return what the first one did. After =sandbox_decline= it is refused: a warning, and =false=.
+- *=sandbox_decline(reason: str)=* records that the program deliberately runs without its sandbox and prints one notice on stderr, =tallow: sandbox: declined (REASON); running without the sandbox=, unless =TLW_CAPS_QUIET=1= is set. A later =sandbox_apply()= is refused. After the sandbox was applied it changes nothing (a sandbox cannot be lifted) and warns.
+- *=sandbox_active() -> bool=* says whether the process is confined (=tlw_caps_active=), in either mode, for a program that reports its status.
+- *Checking is unchanged.* Only the run-time enforcement waits. Every function, =main= included and the code that runs before =sandbox_apply()= (reading the configuration), is still checked against the declared set at compile time (E1002): a deferred program cannot reach anything its =uses= list does not grant, sandboxed or not. Declining loses the kernel's enforcement of paths and ports, not the static check of kinds.
+- *Without a deferred set* (no =sandbox(deferred)=) =sandbox_apply()= does nothing and returns =sandbox_active()=, and =sandbox_decline= does nothing visible; both are harmless in an ordinary program.
+- *Embedding hosts.* libtallow's =tallow_module_run_main= calls =tlw_caps_inhibit()= first, and =sandbox_apply()= honours it: it returns =false= without confining the host, and =sandbox_decline= prints no notice.
+
+The mode is not a capability: it grants nothing, does not appear in the =tlw_caps= array, and =uses sandbox(deferred);= alone grants nothing (like =uses none;=). Its only argument is =deferred= (E1004), and only the module of =main= or =main= itself may state it (E1006).
+
+** The rule main must follow
+:PROPERTIES:
+:CUSTOM_ID: deferred-rule
+:END:
+A program that forgets to decide would run unsandboxed silently, so the compiler requires the decision (E1005). Every path through =main='s body that reaches the end of =main= or a =return= must first call =sandbox_apply()= or =sandbox_decline(...)=, directly in =main='s body. Precisely:
+
+- a call counts when it is evaluated unconditionally on the path: a statement, a =let= initialiser, an argument, the condition of an =if=, the scrutinee of a =match=;
+- an =if= counts when both branches call (an =if= without =else= does not), a =match= when every arm does;
+- a call in a loop body, a lambda, another function (a helper that calls =sandbox_apply()=), or the right side of =&&=, =||= or =??= does not count, because it may not run;
+- *early exits are exempt*: a =return= of a constant (an integer, a boolean, =none=) or of nothing, nested inside an =if=, =match= or loop, ends =main= before any of its work (=--help=, a usage error), and so does leaving through =?= or a panic;
+- the =return= in =main='s own block, a =return= of a computed value, and running off the end of =main= are main work: they need the decision before them.
+
+E1005 is reported at each =return= that ends =main= undecided, and at =main= when its body can run to its end undecided. The rule is about mistakes, not adversaries: a program can still do work inside an early-exit branch, and it is the compile-time check that keeps that work within the declared set.
+
+=tallow check --caps= reports =sandbox: deferred= for such a program.
+
 * On suet
 :PROPERTIES:
 :CUSTOM_ID: suet
@@ -174,6 +230,7 @@ A program run on suet, the bytecode VM (=tallow run --backend=suet=, [[file:../c
 - The checker is the same, so E1001 to E1004 are reported before anything runs.
 - =tallow-suet run= confines its own process with the program's set before the machine starts, through the same =tlw_caps_apply= and so the same Landlock ruleset, seccomp filter, baseline and warnings. A read outside the grant fails with the same =EACCES= error, a command's redirection and its children are confined the same way, a refused =execve= or socket is refused alike.
 - The driver also checks every request it performs against the set: the kind of each prelude call, command and GIR function (by the same GIR table as the checker), =env= and =ffi= included. With Landlock active it leaves paths and ports to the kernel, so a program sees the error a C program would. Where the process is not confined (no Landlock, the REPL, a host embedding libtallow-suet) the driver checks the paths it can see and refuses a request whose path or port it cannot see unless the grant covers every one; that is stricter than C, which runs unconfined without Landlock.
+- With =uses sandbox(deferred);= =tallow-suet run= records the set instead of applying it (=tlw_caps_defer=, like the C prologue), and the driver does not hold the program to its set until =sandbox_apply()= runs: from then on it checks every request as above (with Landlock active, leaving paths to the kernel). After =sandbox_decline= the driver never enforces the program's set for that run. The command line's =--sandbox= / =--allow= set holds from the start in both modes. In the REPL and in hosts embedding libtallow-suet nothing is recorded, so =sandbox_apply()= confines nothing in the kernel and the driver alone enforces the set from that call on.
 - The command line narrows the set: =--sandbox= and =--allow CAP= (=CAP= written as the runtime strings above: =fs:/tmp=, =fs.read=, =net.connect:443=, =exec=, =env=, =ffi=, =gui=) form a second set, and a request runs only when both allow it. The command line never grants a program more than its =uses= list does.
 
 =inline c= does not run on suet (it needs a C compiler), so the sandbox cases that observe the kernel from C (=tests/corpus/run/caps_sandbox_fs.tlw=, =caps_sandbox_exec_net.tlw=) are C-only; =caps_sandbox_prelude.tlw= and =caps_sandbox_io.tlw= run on both backends with identical output.
@@ -182,7 +239,7 @@ A program run on suet, the bytecode VM (=tallow run --backend=suet=, [[file:../c
 :PROPERTIES:
 :CUSTOM_ID: report
 :END:
-=tallow check --caps FILE= prints YAML: whether =main= is sandboxed, its grant, what the program needs (what =main= reaches, or everything for a library) and each function's needs and grant. It works without any =uses=, which is how to find out what to declare:
+=tallow check --caps FILE= prints YAML: whether =main= is sandboxed (=true=, =false=, or =deferred= for =uses sandbox(deferred);=), its grant, what the program needs (what =main= reaches, or everything for a library) and each function's needs and grant. It works without any =uses=, which is how to find out what to declare:
 
 #+begin_src yaml
 program: 'tool.tlw'
@@ -212,6 +269,8 @@ functions:
 | E1001 | an unknown capability name in a =uses= list |
 | E1002 | a function needs a capability it is not granted; notes follow the call chain to the code that needs it |
 | E1003 | a function's =uses= clause grants more than its module does |
-| E1004 | a capability argument of the wrong kind (a path for =net=, an argument for =env=) |
+| E1004 | a capability argument of the wrong kind (a path for =net=, an argument for =env=, a mode other than =deferred= for =sandbox=) |
+| E1005 | =main= declares =sandbox(deferred)= but can return or finish without calling =sandbox_apply()= or =sandbox_decline(...)= |
+| E1006 | =sandbox(deferred)= outside the module of =main= and =main='s own clause |
 
 E1002 is reported where the missing capability starts: when a granted callee already lacks it, its callers are not reported again.

@@ -1,0 +1,10 @@
+/* E1005: main can finish without applying or declining its deferred sandbox (0.24) */
+uses fs.read("/tmp"), sandbox(deferred);
+
+fn main() {
+	let n = 3;
+	if n > 2 {
+		sandbox_apply();
+	}
+	print("work ${n}");
+}

@@ -181,12 +181,15 @@ struct Compiler {
 	/*
 	 * capabilities (tallow 0.18, tallowc.caps): caps_report asks for the
 	 * `tallow check --caps` YAML (caps_yaml); caps_sandbox makes `main`
-	 * apply caps_runtime ("fs:/tmp", "net", ...) through tlw_caps_apply
+	 * apply caps_runtime ("fs:/tmp", "net", ...) through tlw_caps_apply;
+	 * caps_deferred (`uses sandbox(deferred);`) makes it record the set
+	 * with tlw_caps_defer for main's sandbox_apply() instead
 	 */
 	caps_report: bool,
 	caps_yaml: own str,
 	caps_sandbox: bool,
 	caps_runtime: own [str],
+	caps_deferred: bool,
 }
 
 fn compiler_new() -> own Compiler {
@@ -197,7 +200,7 @@ fn compiler_new() -> own Compiler {
 		out_name = "<stdout>", header_text = "", chunks = {}, moved = {}, move_locs = [], loop_brk = [], loop_cont = [],
 		loop_first_sym = [], arg_reads = [], arg_moves = [], tuples = [], scope_floor = 0, tvars = {}, instances = {}, impls = {}, uses_async = false, test_mode = false, reloadable = false, overrides = {},
 		uses_lua = false, lua_exports = [], lua_export_names = {}, gir_alias = {}, gir_copy = {}, gir_gtype = {}, gir_callbacks = {}, unsafe_depth = 0,
-		caps_report = false, caps_yaml = "", caps_sandbox = false, caps_runtime = [] };
+		caps_report = false, caps_yaml = "", caps_sandbox = false, caps_runtime = [], caps_deferred = false };
 	/* the prebuilt types, in TY_* order */
 	mk_type(c, KError);
 	mk_type(c, KUnit);

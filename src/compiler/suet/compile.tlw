@@ -2131,7 +2131,7 @@ pure fn compile_program_host(c: Compiler, repl: bool, host: [str], entries: bool
 		main_fn = main_fn, main_args = main_args, main_int = main_int, main_fallible = main_fallible,
 		unsupported = strs_copy(b.unsupported), stmt_pcs = ints_copy(b.stmt_pcs), bind_names = strs_copy(b.bind_names),
 		bind_slots = ints_copy(b.bind_slots), caps_sandbox = c.caps_sandbox, caps = strs_copy(c.caps_runtime),
-		tys = tys_copy(b.tys), entries = ents };
+		tys = tys_copy(b.tys), entries = ents, caps_deferred = c.caps_deferred };
 }
 
 pure fn tys_copy(xs: [TyDesc]) -> own [TyDesc] {

@@ -1,0 +1,25 @@
+/* E1005: a deferred sandbox is applied or declined on every path of main (0.24) */
+uses fs.read("/tmp"), env, sandbox(deferred);
+
+fn work(n: i64) -> int {
+	return n as int;
+}
+
+fn main() -> int {
+	let mode = getenv("MODE") ?? "";
+	if mode == "help" {
+		/* an early exit of a constant needs neither */
+		return 0;
+	}
+	if mode == "fast" {
+		/* main's work, unsandboxed */
+		return work(2);
+	}
+	if mode == "safe" {
+		sandbox_apply();
+	}
+	for i in 0..2 {
+		sandbox_decline("in a loop: may run no times");
+	}
+	return work(0);
+}

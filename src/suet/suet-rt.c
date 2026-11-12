@@ -595,6 +595,44 @@ suet_caps_apply(
 	return tlw_caps_active() && tlw_caps_landlock_abi() >= 1;
 }
 
+/**
+ * suet_caps_defer:
+ * @caps: (element-type utf8): the program's capabilities as the runtime
+ *   strings
+ *
+ * For a program that declares `uses sandbox(deferred);`: records @caps
+ * with tlw_caps_defer(), as its rendered C main does, so the program's
+ * sandbox_apply() confines this process with them. Only `tallow-suet run`
+ * calls this.
+ */
+void
+suet_caps_defer(
+	GPtrArray      *caps
+){
+	g_autoptr(GPtrArray) v = NULL;
+	guint i;
+
+	v = g_ptr_array_new();
+	for (i = 0; caps != NULL && i < caps->len; i++)
+		g_ptr_array_add(v, g_ptr_array_index(caps, i));
+	g_ptr_array_add(v, NULL);
+	tlw_caps_defer((const gchar *const *)v->pdata);
+}
+
+/**
+ * suet_caps_kernel:
+ *
+ * Returns: whether the kernel enforces filesystem paths for this process
+ *   (a capability sandbox with Landlock is active), as suet_caps_apply()
+ *   reports it
+ */
+gboolean
+suet_caps_kernel(
+	void
+){
+	return tlw_caps_active() && tlw_caps_landlock_abi() >= 1;
+}
+
 /* ---- foreign calls ---- */
 
 /* one argument's storage */
