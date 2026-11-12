@@ -23,6 +23,7 @@ Hermetic (no network, no host changes), zero warnings, and required before any t
 | Robustness | =tests/test-robustness.c= | seeded mutants of every corpus file through =tallow check= subprocesses: exit 0 or 1 only (no crash, no hang), never a rejection without a diagnostic |
 | Fixpoint | =make bootstrap-check= (from 0.2.0) | stage 2 and stage 3 C identical |
 | Formatter | =tests/support/check-fmt.sh= | =tallow fmt= is idempotent over every source, keeps corpus programs' C identical, and =src/compiler/=, =std/= and =examples/= are formatted |
+| Build | =tests/support/check-build.sh= (0.25.1) | a missing generated header (=tlwlib.h=, =tlwsuet.h=) is made again with its C |
 | Contract | =tests/support/check-lowering.sh= | every lowering-table row names an existing golden, every golden is named |
 | Diagnostics | =tests/support/check-diagnostics.sh= | code table ⇔ =diagnostics.org=; every emitted code tested |
 | Examples | =tests/support/check-examples.sh= (also =make examples=) | every program under =examples/= builds; the headless ones run against =expected.out=; GUI ones (=test.display=) only build; missing libraries (=test.needs=) skip; =geometry-lib= also checks =-H=, =--gir= and a C consumer. See [[file:../../examples/README.org::#tests][the examples index]] |

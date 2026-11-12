@@ -40,12 +40,13 @@ $(RT_SHARED): $(RT_OBJS)
 # libtallow: the compiler as a GObject library
 # ---------------------------------------------------------------------------
 
-$(LIB_GEN_C): $(TALLOW) $(LIB_TLW) $(TALLOWC_SRCS) $(STD_SRCS)
-	@$(MKDIR_P) $(dir $@)
+# one render writes both files: a grouped target, so a missing header
+# re-renders instead of being taken as made (-j builds compiled the tests
+# against a header that was not there)
+$(LIB_GEN_C) $(LIB_GEN_H) &: $(TALLOW) $(LIB_TLW) $(TALLOWC_SRCS) $(STD_SRCS)
+	@$(MKDIR_P) $(dir $(LIB_GEN_C))
 	@echo "  TALLOW  src/compiler/libtallow/lib.tlw"
-	$(Q)$(TALLOW) render $(TALLOWC_FLAGS) --no-line src/compiler/libtallow/lib.tlw -o $@ -H $(LIB_GEN_H)
-
-$(LIB_GEN_H): $(LIB_GEN_C)
+	$(Q)$(TALLOW) render $(TALLOWC_FLAGS) --no-line src/compiler/libtallow/lib.tlw -o $(LIB_GEN_C) -H $(LIB_GEN_H)
 
 $(OBJDIR)/libtallow/tlwlib.o: $(LIB_GEN_C)
 	@$(MKDIR_P) $(dir $@)
@@ -146,12 +147,11 @@ $(SUET): $(SUET_OBJS) $(RT_STATIC)
 	$(Q)$(CC) $(LDFLAGS) -rdynamic -o $@ $(SUET_OBJS) -Wl,--whole-archive $(RT_STATIC) -Wl,--no-whole-archive \
 		$(LDFLAGS_DEPS) $(SUET_LDFLAGS)
 
-$(SUETLIB_GEN_C): $(TALLOW) $(SUET_TLW) $(TALLOWC_SRCS) $(STD_SRCS)
-	@$(MKDIR_P) $(dir $@)
+# grouped like libtallow's: tlwsuet.c and tlwsuet.h come from one render
+$(SUETLIB_GEN_C) $(SUETLIB_GEN_H) &: $(TALLOW) $(SUET_TLW) $(TALLOWC_SRCS) $(STD_SRCS)
+	@$(MKDIR_P) $(dir $(SUETLIB_GEN_C))
 	@echo "  TALLOW  src/compiler/suet/lib.tlw"
-	$(Q)$(TALLOW) render $(TALLOWC_FLAGS) --no-line src/compiler/suet/lib.tlw -o $@ -H $(SUETLIB_GEN_H)
-
-$(SUETLIB_GEN_H): $(SUETLIB_GEN_C)
+	$(Q)$(TALLOW) render $(TALLOWC_FLAGS) --no-line src/compiler/suet/lib.tlw -o $(SUETLIB_GEN_C) -H $(SUETLIB_GEN_H)
 
 $(OBJDIR)/libtallow-suet/tlwsuet.o: $(SUETLIB_GEN_C)
 	@$(MKDIR_P) $(dir $@)
@@ -306,6 +306,7 @@ tests: all $(TEST_BINS) $(TESTS_GIR)
 		echo "  TEST    $$t"; \
 		$(TEST_ENV) $$t; \
 	done
+	$(Q)bash tests/support/check-build.sh $(OUTDIR) $(DEBUG) $(SANITIZE)
 	$(Q)bash tests/support/check-diagnostics.sh
 	$(Q)bash tests/support/check-lowering.sh
 	$(Q)bash tests/support/org-snippets.sh $(TALLOW)

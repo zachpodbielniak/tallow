@@ -29,6 +29,8 @@
 
 Clean and build in sequence (=make clean && make -j8=), never =make -j clean all=.
 
+A render that writes a C file and its header (=-H=: libtallow's =tlwlib.c= / =tlwlib.h=, libtallow-suet's =tlwsuet.c= / =tlwsuet.h=) is one grouped make target (=C H &: ...=, GNU make 4.3), so a missing header is rendered again instead of being taken as made; before 0.25.1 a parallel sanitizer build could compile =tests/libtallow-suet/test-suet.c= without =tlwsuet.h=. =tests/support/check-build.sh= (part of =make tests=) checks it.
+
 * Packages
 :PROPERTIES:
 :CUSTOM_ID: packages
