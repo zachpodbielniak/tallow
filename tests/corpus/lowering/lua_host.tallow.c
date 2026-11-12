@@ -413,7 +413,7 @@ tlw_inline_c6(
 	}
 }
 
-/* inline c block from tallow/lua.tlw:46 */
+/* inline c block from tallow/lua.tlw:47 */
 static inline gchar *
 tlw_inline_c7(
 	TlwLua *st,
@@ -442,7 +442,7 @@ tlw_inline_c7(
 	}
 }
 
-/* inline c block from tallow/lua.tlw:70 */
+/* inline c block from tallow/lua.tlw:72 */
 static inline gchar *
 tlw_inline_c8(
 	TlwLua *st,
@@ -467,7 +467,7 @@ tlw_inline_c8(
 	}
 }
 
-/* inline c block from tallow/lua.tlw:91 */
+/* inline c block from tallow/lua.tlw:93 */
 static inline gboolean
 tlw_inline_c9(
 	TlwLua *st,
@@ -493,7 +493,7 @@ tlw_inline_c9(
 	}
 }
 
-/* inline c block from tallow/lua.tlw:110 */
+/* inline c block from tallow/lua.tlw:112 */
 static inline void
 tlw_inline_c10(
 	TlwLua *st,
@@ -512,7 +512,7 @@ tlw_inline_c10(
 	}
 }
 
-/* inline c block from tallow/lua.tlw:121 */
+/* inline c block from tallow/lua.tlw:123 */
 static inline gchar *
 tlw_inline_c11(
 	void
@@ -831,7 +831,7 @@ tlw_lua_std_lua_state_dostring_(
  * @path: (transfer none): a `str`
  * @error: return location for a #GError
  *
- * Defined at tallow/lua.tlw:68.
+ * Defined at tallow/lua.tlw:69.
  *
  * Returns: %TRUE on success, %FALSE with @error set
  */
@@ -861,7 +861,7 @@ tlw_lua_std_lua_state_dofile_(
  * @st: (transfer none): a `LuaState`
  * @name: (transfer none): a `str`
  *
- * Defined at tallow/lua.tlw:90.
+ * Defined at tallow/lua.tlw:92.
  *
  * Returns: a `bool`
  */
@@ -878,7 +878,7 @@ tlw_lua_std_lua_state_has_function_(
  * @st: (transfer none): a `LuaState`
  * @names: (transfer none): a `[str]`
  *
- * Defined at tallow/lua.tlw:109.
+ * Defined at tallow/lua.tlw:111.
  */
 void
 tlw_lua_std_lua_state_remove_(
@@ -891,7 +891,7 @@ tlw_lua_std_lua_state_remove_(
 /*
  * tlw_lua_std_current_name_:
  *
- * Defined at tallow/lua.tlw:120.
+ * Defined at tallow/lua.tlw:122.
  *
  * Returns: (transfer full): a `str`
  */

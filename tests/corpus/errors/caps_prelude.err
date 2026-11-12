@@ -1,0 +1,13 @@
+caps_prelude.tlw:4:4: error[E1002]: `save` needs `fs.write`, which it is not granted (it is granted fs.read)
+     4 | fn save(path: str) ! GError {
+       |    ^
+caps_prelude.tlw:5:2: note: `write_file` needs fs.write
+caps_prelude.tlw:8:4: error[E1002]: `home` needs `env`, which it is not granted (it is granted fs.read)
+     8 | fn home() -> own str = (getenv("HOME") ?? "/").dup();
+       |    ^
+caps_prelude.tlw:8:25: note: `getenv` needs env
+caps_prelude.tlw:10:4: error[E1002]: `run` needs `exec`, which it is not granted (it is granted fs.read)
+    10 | fn run() -> i64 ! GError = run_command(["true"])?;
+       |    ^
+caps_prelude.tlw:10:28: note: `run_command` needs exec
+tallow: 3 errors

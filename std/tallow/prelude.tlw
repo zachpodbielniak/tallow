@@ -16,16 +16,18 @@ extern fn printerr(s: str) = "tlw_printerr";
 extern fn write(s: str) = "tlw_write";
 extern fn write_err(s: str) = "tlw_write_err";
 
-/* ---- files and environment ---- */
+/* ---- files and environment ----
+ * `uses` says which capability a call needs (tallow 0.18,
+ * docs/language/capabilities.org); stdin, stdout and stderr need none */
 
-extern fn read_file(path: str) -> own str ! GError = "tlw_file_read";
-extern fn write_file(path: str, contents: str) ! GError = "tlw_file_write";
+extern fn read_file(path: str) -> own str ! GError = "tlw_file_read" uses fs.read;
+extern fn write_file(path: str, contents: str) ! GError = "tlw_file_write" uses fs.write;
 extern fn read_stdin() -> own str ! GError = "tlw_read_stdin";
-extern fn file_exists(path: str) -> bool = "tlw_file_exists";
-extern fn dir_exists(path: str) -> bool = "tlw_dir_exists";
-extern fn mkdir_p(path: str) ! GError = "tlw_mkdir_p";
-extern fn getenv(name: str) -> ?str = "tlw_getenv";
-extern fn run_command(argv: [str]) -> i64 ! GError = "tlw_run_command";
+extern fn file_exists(path: str) -> bool = "tlw_file_exists" uses fs.read;
+extern fn dir_exists(path: str) -> bool = "tlw_dir_exists" uses fs.read;
+extern fn mkdir_p(path: str) ! GError = "tlw_mkdir_p" uses fs.write;
+extern fn getenv(name: str) -> ?str = "tlw_getenv" uses env;
+extern fn run_command(argv: [str]) -> i64 ! GError = "tlw_run_command" uses exec;
 
 /* ---- str methods ---- */
 

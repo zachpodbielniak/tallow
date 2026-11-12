@@ -145,6 +145,8 @@ main(
 
 Every program keeps a baseline so GLib and the C library work: read access to =/usr=, =/lib=, =/lib64=, =/etc/ld.so.cache=, =/etc/localtime=, =/etc/locale.conf=, =/proc/self=, =/sys/devices/system/cpu=, =/dev/zero=, =/dev/urandom=, =/dev/random=, and read-write =/dev/null= and =/dev/full=. Standard input, output and error, and every file opened before =main=, stay usable. =net= adds the resolver and certificate files (=/etc/hosts=, =/etc/resolv.conf=, =/etc/nsswitch.conf=, =/etc/ssl=, =/etc/pki=, ...). =exec= adds execute rights on =/usr=, =/bin=, =/sbin= and the library directories, or only on the program given to =exec("/path")=. =gui= adds read access to the whole filesystem (themes, fonts, icons, settings) and write access to =/dev= and the user's runtime, cache, config and data directories; it is deliberately coarse.
 
+Landlock restricts opening, creating, removing and executing, not looking: =file_exists= and =dir_exists= (=stat=) still answer for paths outside the grant, while reading them fails.
+
 Children inherit the sandbox: a =$(...)= command started by a program granted =exec, fs("/tmp")= can read only what the program could. =PR_SET_NO_NEW_PRIVS= also means set-uid programs (=sudo=) do not gain privileges.
 
 =env= and =ffi= are checked by the compiler only: the environment is already in the process, and =inline c= runs inside the same sandbox as everything else.

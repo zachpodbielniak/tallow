@@ -1,0 +1,3 @@
+/etc/passwd: Failed to open file “/etc/passwd”: Permission denied
+/tmp: kept
+/etc exists: true
