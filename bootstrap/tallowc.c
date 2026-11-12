@@ -1719,7 +1719,7 @@ struct _TcCapsCapWalk
 	GPtrArray *edge_locs;
 };
 
-/* CapNode (caps.tlw:546) */
+/* CapNode (caps.tlw:553) */
 struct _TcCapsCapNode
 {
 	gint64 id;
@@ -1731,7 +1731,7 @@ struct _TcCapsCapNode
 	gboolean checked;
 };
 
-/* CapGraph (caps.tlw:559) */
+/* CapGraph (caps.tlw:566) */
 struct _TcCapsCapGraph
 {
 	GPtrArray *nodes;
@@ -8855,6 +8855,11 @@ tc_caps_cw_edge(
 );
 gboolean
 tc_caps_is_std_module(
+	TcAstModule *md
+);
+gboolean
+tc_caps_is_host_module(
+	TcTyCompiler *c,
 	TcAstModule *md
 );
 TcCapsCapWalk *
@@ -20794,7 +20799,7 @@ tc_ty_find_module_file(
 			g_autofree gchar *cand = NULL;
 			dir = (const gchar *)g_ptr_array_index((c)->search, tlw_i1);
 			cand = tlw_str_path_join(dir, rel);
-			if ((tlw_file_exists(cand) && (!tlw_dir_exists(cand)))) {
+			if ((g_hash_table_contains((c)->overrides, cand) || (tlw_file_exists(cand) && (!tlw_dir_exists(cand))))) {
 				return g_strdup(cand);
 			}
 		}
@@ -20807,7 +20812,7 @@ tc_ty_find_module_file(
  * @c: (transfer none): a `Compiler`
  * @m: a `i64`
  *
- * Defined at types.tlw:787.
+ * Defined at types.tlw:789.
  */
 void
 tc_ty_register_module(
@@ -20837,7 +20842,7 @@ tc_ty_register_module(
  * @dotted: (transfer none): a `str`
  * @l: (transfer none): a `Loc`
  *
- * Defined at types.tlw:796.
+ * Defined at types.tlw:798.
  *
  * Returns: a `i64`
  */
@@ -20916,7 +20921,7 @@ tc_ty_import_module(
  * @path: (transfer none): a `str`
  * @use_prelude: a `bool`
  *
- * Defined at types.tlw:833.
+ * Defined at types.tlw:835.
  *
  * Returns: a `bool`
  */
@@ -21011,7 +21016,7 @@ tc_ty_compiler_load(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at types.tlw:874.
+ * Defined at types.tlw:876.
  *
  * Returns: (transfer full): a `str`
  */
@@ -21072,7 +21077,7 @@ tc_ty_gvalue_kind(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at types.tlw:923.
+ * Defined at types.tlw:925.
  *
  * Returns: (transfer full): a `str`
  */
@@ -21128,7 +21133,7 @@ tc_ty_future_kind(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at types.tlw:965.
+ * Defined at types.tlw:967.
  *
  * Returns: (transfer full): a `str`
  */
@@ -21168,7 +21173,7 @@ tc_ty_boxed_get_type(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at types.tlw:984.
+ * Defined at types.tlw:986.
  *
  * Returns: a `i64`
  */
@@ -21192,7 +21197,7 @@ tc_ty_future_type(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at types.tlw:995.
+ * Defined at types.tlw:997.
  *
  * Returns: (transfer full): a `str`
  */
@@ -80875,13 +80880,30 @@ tc_caps_is_std_module(
 }
 
 /*
+ * tc_caps_is_host_module:
+ * @c: (transfer none): a `Compiler`
+ * @md: (transfer none): a `Module`
+ *
+ * Defined at caps.tlw:269.
+ *
+ * Returns: a `bool`
+ */
+gboolean
+tc_caps_is_host_module(
+	TcTyCompiler *c,
+	TcAstModule *md
+){
+	return ((((md)->src >= 0) && ((md)->src < ((gint64)(((c)->d)->sources)->len))) && tlw_str_starts_with((((TcDiagSource *)g_ptr_array_index(((c)->d)->sources, tlw_index((md)->src, ((c)->d)->sources->len))))->path, "<host>/"));
+}
+
+/*
  * tc_caps_cw_dispatch:
  * @c: (transfer none): a `Compiler`
  * @w: (transfer full): a `CapWalk`
  * @name: (transfer none): a `str`
  * @l: (transfer none): a `Loc`
  *
- * Defined at caps.tlw:267.
+ * Defined at caps.tlw:274.
  *
  * Returns: (transfer full): a `CapWalk`
  */
@@ -80938,7 +80960,7 @@ tc_caps_cw_dispatch(
  * @l: (transfer none): a `Loc`
  * @method: (transfer none): a `str`
  *
- * Defined at caps.tlw:281.
+ * Defined at caps.tlw:288.
  *
  * Returns: (transfer full): a `CapWalk`
  */
@@ -81031,7 +81053,7 @@ tc_caps_cw_call(
 							}
 						}
 					}
-					if ((!tc_caps_is_std_module(md))) {
+					if (((!tc_caps_is_std_module(md)) && (!tc_caps_is_host_module(c, md)))) {
 						{
 							g_autofree gchar *tlw_t13 = NULL;
 							TcCapsCapWalk *tlw_n14 = NULL;
@@ -81055,7 +81077,7 @@ tc_caps_cw_call(
  * @w: (transfer full): a `CapWalk`
  * @b: (transfer none): a `Block`
  *
- * Defined at caps.tlw:321.
+ * Defined at caps.tlw:328.
  *
  * Returns: (transfer full): a `CapWalk`
  */
@@ -81093,7 +81115,7 @@ tc_caps_cw_block(
  * @w: (transfer full): a `CapWalk`
  * @e: (transfer none) (nullable): a `?Expr`
  *
- * Defined at caps.tlw:329.
+ * Defined at caps.tlw:336.
  *
  * Returns: (transfer full): a `CapWalk`
  */
@@ -81132,7 +81154,7 @@ tc_caps_cw_opt(
  * @w: (transfer full): a `CapWalk`
  * @s: (transfer none): a `Stmt`
  *
- * Defined at caps.tlw:340.
+ * Defined at caps.tlw:347.
  *
  * Returns: (transfer full): a `CapWalk`
  */
@@ -81307,7 +81329,7 @@ tc_caps_cw_stmt(
  * @w: (transfer full): a `CapWalk`
  * @es: (transfer none): a `[Expr]`
  *
- * Defined at caps.tlw:386.
+ * Defined at caps.tlw:393.
  *
  * Returns: (transfer full): a `CapWalk`
  */
@@ -81345,7 +81367,7 @@ tc_caps_cw_exprs(
  * @w: (transfer full): a `CapWalk`
  * @e: (transfer none): a `Expr`
  *
- * Defined at caps.tlw:394.
+ * Defined at caps.tlw:401.
  *
  * Returns: (transfer full): a `CapWalk`
  */
@@ -81869,7 +81891,7 @@ tc_caps_cw_expr(
  * @c: (transfer none): a `Compiler`
  * @id: a `i64`
  *
- * Defined at caps.tlw:566.
+ * Defined at caps.tlw:573.
  *
  * Returns: (transfer full): a `CapNode`
  */
@@ -81971,7 +81993,7 @@ tc_caps_cap_node(
  * tc_caps_cap_walkable:
  * @it: (transfer none): a `Item`
  *
- * Defined at caps.tlw:602.
+ * Defined at caps.tlw:609.
  *
  * Returns: a `bool`
  */
@@ -81986,7 +82008,7 @@ tc_caps_cap_walkable(
  * tc_caps_cap_graph:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at caps.tlw:606.
+ * Defined at caps.tlw:613.
  *
  * Returns: (transfer full): a `CapGraph`
  */
@@ -82034,7 +82056,7 @@ tc_caps_cap_graph(
  * tc_caps_cap_propagate:
  * @gr: (transfer full): a `CapGraph`
  *
- * Defined at caps.tlw:624.
+ * Defined at caps.tlw:631.
  *
  * Returns: (transfer full): a `CapGraph`
  */
@@ -82152,7 +82174,7 @@ tc_caps_cap_propagate(
  * @xs: (transfer none): a `[i64]`
  * @v: a `i64`
  *
- * Defined at caps.tlw:656.
+ * Defined at caps.tlw:663.
  *
  * Returns: a `bool`
  */
@@ -82179,7 +82201,7 @@ tc_caps_has_i64(
  * @c: (transfer none): a `Compiler`
  * @id: a `i64`
  *
- * Defined at caps.tlw:666.
+ * Defined at caps.tlw:673.
  *
  * Returns: (transfer full): a `str`
  */
@@ -82205,7 +82227,7 @@ tc_caps_cap_fn_name(
  * @caps: (transfer none): a `[CapUse]`
  * @where: (transfer none): a `str`
  *
- * Defined at caps.tlw:680.
+ * Defined at caps.tlw:687.
  */
 void
 tc_caps_cap_validate(
@@ -82253,7 +82275,7 @@ tc_caps_cap_validate(
  * tc_caps_caps_wanted:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at caps.tlw:699.
+ * Defined at caps.tlw:706.
  *
  * Returns: a `bool`
  */
@@ -82295,7 +82317,7 @@ tc_caps_caps_wanted(
  * @c: (transfer none): a `Compiler`
  * @g: (transfer none): a `CapGraph`
  *
- * Defined at caps.tlw:720.
+ * Defined at caps.tlw:727.
  */
 void
 tc_caps_cap_grants(
@@ -82402,7 +82424,7 @@ tc_caps_cap_grants(
  * @c: (transfer none): a `Compiler`
  * @g: (transfer none): a `CapGraph`
  *
- * Defined at caps.tlw:759.
+ * Defined at caps.tlw:766.
  */
 void
 tc_caps_cap_check_nodes(
@@ -82473,7 +82495,7 @@ tc_caps_cap_check_nodes(
  * @id: a `i64`
  * @k: a `i64`
  *
- * Defined at caps.tlw:785.
+ * Defined at caps.tlw:792.
  */
 void
 tc_caps_cap_chain_notes(
@@ -82533,7 +82555,7 @@ tc_caps_cap_chain_notes(
  * tc_caps_cap_need_list:
  * @n: (transfer none): a `CapNode`
  *
- * Defined at caps.tlw:810.
+ * Defined at caps.tlw:817.
  *
  * Returns: (transfer full): a `[str]`
  */
@@ -82560,7 +82582,7 @@ tc_caps_cap_need_list(
  * tc_caps_yaml_quote:
  * @s: (transfer none): a `str`
  *
- * Defined at caps.tlw:822.
+ * Defined at caps.tlw:829.
  *
  * Returns: (transfer full): a `str`
  */
@@ -82582,7 +82604,7 @@ tc_caps_yaml_quote(
  * @indent: (transfer none): a `str`
  * @xs: (transfer none): a `[str]`
  *
- * Defined at caps.tlw:827.
+ * Defined at caps.tlw:834.
  *
  * Returns: (transfer full): a `str`
  */
@@ -82617,7 +82639,7 @@ tc_caps_yaml_list(
  * tc_caps_cap_use_texts:
  * @caps: (transfer none): a `[CapUse]`
  *
- * Defined at caps.tlw:838.
+ * Defined at caps.tlw:845.
  *
  * Returns: (transfer full): a `[str]`
  */
@@ -82645,7 +82667,7 @@ tc_caps_cap_use_texts(
  * @c: (transfer none): a `Compiler`
  * @g: (transfer none): a `CapGraph`
  *
- * Defined at caps.tlw:849.
+ * Defined at caps.tlw:856.
  *
  * Returns: (transfer full): a `str`
  */
@@ -82815,7 +82837,7 @@ tc_caps_cap_report(
  * tc_caps_cap_runtime:
  * @caps: (transfer none): a `[CapUse]`
  *
- * Defined at caps.tlw:919.
+ * Defined at caps.tlw:926.
  *
  * Returns: (transfer full): a `[str]`
  */
@@ -82848,7 +82870,7 @@ tc_caps_cap_runtime(
  * tc_caps_caps_check:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at caps.tlw:941.
+ * Defined at caps.tlw:948.
  */
 void
 tc_caps_caps_check(
