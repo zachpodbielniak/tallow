@@ -1,0 +1,13 @@
+lua_host_errors.tlw:9:4: error[E0808]: `@lua("bad name")`: the Lua name is identifiers joined by dots, like "app.notify"
+     9 | fn a() {
+       |    ^
+lua_host_errors.tlw:13:6: error[E0808]: `@lua` function `b` cannot take a `P` from Lua (bool, integers, f64, str, [str], [i64], [f64], {str: str}, {str: i64})
+    13 | fn b(p: P) -> i64 {
+       |      ^
+lua_host_errors.tlw:22:4: error[E0808]: two `@lua` functions are named "app.same"
+    22 | fn c2() {
+       |    ^
+lua_host_errors.tlw:27:24: error[E0809]: `inline lua in` runs in a `LuaState` (import tallow.lua), not a `i64`
+    27 | 	let v = inline lua in n () -> i64 { return 1 }?;
+       | 	                      ^
+tallow: 4 errors

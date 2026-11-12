@@ -60,3 +60,46 @@ fn main() -> int ! GError {
 - Lua: PUC Lua 5.4 or LuaJIT 2.1, chosen when tallow is built (=LUA=auto\vert{}puc\vert{}jit\vert{}none=; =auto= prefers PUC). The program has one Lua state, created on first use; each block's chunk is loaded once. A module that uses Lua declares =uses lua;= (E0806); a tallow built without Lua reports E0807. =tallow build= links the Lua package.
 - The generated C: a =static= function =tlw_inline_lua0(bindings..., GError **error)= that pushes the bindings, =lua_pcall=s the chunk (=local text = ...= prepended) and converts the result with type checks; =tlw_inline_bash0= runs =bash -c BLOCK tallow-inline ARGS= through the runtime's =TlwCmd= and parses stdout.
 - =inline <lang>= is the plugin point: =c= is built in, =lua= and =bash= are the two script backends.
+
+* Lua states and functions Lua calls back (tallow.lua, @lua)
+:PROPERTIES:
+:CUSTOM_ID: lua-host
+:END:
+Since tallow 0.16. A program that hosts Lua plugins needs two things the shared state of =inline lua= does not give: a separate state per plugin, so plugins cannot see each other's globals, and functions of the program that Lua can call. =tallow.lua= gives the first, =@lua= the second.
+
+#+begin_src tallow :tangle tallow
+uses lua;
+import tallow.lua as Lua;
+
+/* callable from every Lua state of the program as app.notify(msg) */
+@lua("app.notify")
+fn notify(msg: str) {
+	print("[${Lua.current_name()}] ${msg}");
+}
+
+@lua("app.add")
+fn add(a: i64, b: i64) -> i64 = a + b;
+
+fn main() -> int ! GError {
+	let plugin = Lua.new("greeter");
+	plugin.dostring("function on_track(t) app.notify('now playing ' .. t) end", "greeter.lua")?;
+	let title = "Song";
+	inline lua in plugin (title) -> () { on_track(title) }?;
+	let n = inline lua in plugin () -> i64 { return app.add(2, 3) }?;
+	print("${n}");
+	return 0;
+}
+#+end_src
+
+** LuaState
+- =Lua.new(name)= makes a state with the standard libraries open and every =@lua= function installed; it is freed (=lua_close=) like any owned value. =st.name()= gives the name back.
+- =st.dostring(code, chunk)= and =st.dofile(path)= run code in it (=! GError=: a syntax or runtime error is the error's message). =st.has_function("a.b")= says whether a (dotted) global is a function; =st.remove(["os.execute", "io"])= removes globals, the start of a sandbox.
+- =inline lua in st (bindings) -> T { .. }= runs the block in =st= instead of the shared state. The state is a plain name of type =LuaState= (E0809); it is not passed to the chunk. The chunk is compiled once per state and kept in that state's registry.
+- The shared state of plain =inline lua= gets the =@lua= functions too, and is named ="main"=.
+
+** @lua functions
+- =@lua("a.b")= before a function (or its signature) installs it in every state as the global =a.b=, making the tables on the way. The name is identifiers joined by dots and unique in the program (E0808).
+- Parameters and the result cross like =inline lua= values: =bool=, integers, =f64=, =str=, =[str]= / =[i64]= / =[f64]=, ={str: str}= / ={str: i64}=, and =()= as the result (E0808 otherwise). The function is a plain one: not async, generic or a lambda.
+- A Lua argument of the wrong type, or a =GError= from a =! GError= function, becomes a Lua error (catchable with =pcall=, and the error of =dostring= / =inline lua= when not caught); nothing leaks and nothing crashes.
+- =Lua.current_name()= inside an =@lua= function is the name of the state that called it (="main"= for the shared state, =""= outside a call), so one function can serve many plugins.
+- The generated C: =static int tlw_lua_exportN(lua_State *L)= per function and =tlw_lua_install_exports(L)=; the =TlwLua= type and its helpers come after the includes. See [[file:../reference/lowering.org][the lowering table]].

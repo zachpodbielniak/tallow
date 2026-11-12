@@ -1,0 +1,29 @@
+/* @needs tallow: @lua functions must cross to Lua, have a dotted name, be unique; inline lua in needs a LuaState */
+uses lua;
+
+struct P {
+	x: i64,
+}
+
+@lua("bad name")
+fn a() {
+}
+
+@lua("app.p")
+fn b(p: P) -> i64 {
+	return p.x;
+}
+
+@lua("app.same")
+fn c1() {
+}
+
+@lua("app.same")
+fn c2() {
+}
+
+fn main() -> int ! GError {
+	let n = 3;
+	let v = inline lua in n () -> i64 { return 1 }?;
+	return 0;
+}

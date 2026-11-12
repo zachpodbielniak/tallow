@@ -50,6 +50,8 @@ struct Em {
 	/* the C parameter names of the function being emitted (tail calls
 	 * assign them before jumping back to `tlw_tail`) */
 	tail_params: own [str],
+	/* the program hosts Lua states (tallow.lua, @lua; 0.16) */
+	lua_host: bool,
 }
 
 fn cv(code: own str, owner: bool) -> own CVal {
@@ -2784,7 +2786,12 @@ fn lua_support(em: Em) {
 		return;
 	}
 	em.trampolines["tlw_lua_state"] = true;
-	em.inline_fns.push("/* the one Lua state of the program, created on first use */\nstatic lua_State *\ntlw_lua_state(\nvoid\n){\nstatic lua_State *L = NULL;\n\nif (L == NULL) {\nL = luaL_newstate();\nluaL_openlibs(L);\n}\nreturn L;\n}\n\n#if LUA_VERSION_NUM < 502\n#define tlw_lua_len(L, i) lua_objlen((L), (i))\n#else\n#define tlw_lua_len(L, i) lua_rawlen((L), (i))\n#endif\n\n");
+	var host = "".dup();
+	if em.lua_host {
+		/* the shared state gets the @lua exports too, and is named "main" */
+		host = "lua_pushstring(L, \"main\");\nlua_setfield(L, LUA_REGISTRYINDEX, \"tallow.name\");\ntlw_lua_install_exports(L);\n";
+	}
+	em.inline_fns.push("/* the one Lua state of the program, created on first use */\nstatic lua_State *\ntlw_lua_state(\nvoid\n){\nstatic lua_State *L = NULL;\n\nif (L == NULL) {\nL = luaL_newstate();\nluaL_openlibs(L);\n${host}}\nreturn L;\n}\n\n#if LUA_VERSION_NUM < 502\n#define tlw_lua_len(L, i) lua_objlen((L), (i))\n#else\n#define tlw_lua_len(L, i) lua_rawlen((L), (i))\n#endif\n\n");
 }
 
 /* C that pushes binding `name` of type t onto the Lua stack */
@@ -2921,11 +2928,13 @@ fn emit_script_inline(em: Em, call: Expr) -> own CVal {
 	var params = buf_new();
 	var names: [str] = [];
 	var tys: [i64] = [];
+	var in_st = false;
 	match call.k {
-		EInline { lang = l, binds, raw = r, raw_loc, .. } => {
+		EInline { lang = l, binds, raw = r, raw_loc, in_state, .. } => {
 			lang = l.dup();
 			raw = r.dup();
 			line = raw_loc.line;
+			in_st = in_state;
 			for i, b in binds {
 				var bn = "".dup();
 				match b.k {
@@ -2964,18 +2973,37 @@ fn emit_script_inline(em: Em, call: Expr) -> own CVal {
 	var f = buf_new();
 	f.push("/* inline ${lang} block from ${path}:${line} */\nstatic ${rt}\n${fname}(\n${params.str()}GError **error\n){\n${rt}${sp}result = ${zero};\n");
 	if lang == "lua" {
-		lua_support(em);
+		if !in_st {
+			lua_support(em);
+		}
 		var chunk = buf_new();
-		if names.len() > 0 {
-			chunk.push("local ${names.join(", ")} = ...;");
+		var lnames: [str] = [];
+		for i, nm in names {
+			if !(in_st && i == 0) {
+				lnames.push(nm.dup());
+			}
+		}
+		if lnames.len() > 0 {
+			chunk.push("local ${lnames.join(", ")} = ...;");
 		}
 		chunk.push(raw);
-		f.push("static int ref = LUA_NOREF;\nlua_State *L = tlw_lua_state();\nint top = lua_gettop(L);\nconst gchar *code = ${c_string(chunk.str())};\n\n");
-		f.push("if (ref == LUA_NOREF) {\nif (luaL_loadbuffer(L, code, strlen(code), ${c_string("=${where}")}) != 0) {\ng_set_error(error, TLW_ERROR, TLW_ERROR_INLINE, \"lua block at %s: %s\", ${c_string(where)}, lua_tostring(L, -1));\nlua_settop(L, top);\nreturn result;\n}\nref = luaL_ref(L, LUA_REGISTRYINDEX);\n}\nlua_rawgeti(L, LUA_REGISTRYINDEX, ref);\n");
-		for i, ty in tys {
-			f.push(lua_push(em, ty, "a${i}"));
+		var nargs = tys.len();
+		if in_st {
+			/* `inline lua in st`: the chunk is cached per state, in its
+			 * registry under this block's own address (tallow 0.16) */
+			nargs -= 1;
+			f.push("static const char key = 0;\nlua_State *L = a0->L;\nint top = lua_gettop(L);\nconst gchar *code = ${c_string(chunk.str())};\n\n");
+			f.push("lua_pushlightuserdata(L, (void *)&key);\nlua_rawget(L, LUA_REGISTRYINDEX);\nif (lua_isnil(L, -1)) {\nlua_pop(L, 1);\nif (luaL_loadbuffer(L, code, strlen(code), ${c_string("=${where}")}) != 0) {\ng_set_error(error, TLW_ERROR, TLW_ERROR_INLINE, \"lua block at %s: %s\", ${c_string(where)}, lua_tostring(L, -1));\nlua_settop(L, top);\nreturn result;\n}\nlua_pushlightuserdata(L, (void *)&key);\nlua_pushvalue(L, -2);\nlua_rawset(L, LUA_REGISTRYINDEX);\n}\n");
+		} else {
+			f.push("static int ref = LUA_NOREF;\nlua_State *L = tlw_lua_state();\nint top = lua_gettop(L);\nconst gchar *code = ${c_string(chunk.str())};\n\n");
+			f.push("if (ref == LUA_NOREF) {\nif (luaL_loadbuffer(L, code, strlen(code), ${c_string("=${where}")}) != 0) {\ng_set_error(error, TLW_ERROR, TLW_ERROR_INLINE, \"lua block at %s: %s\", ${c_string(where)}, lua_tostring(L, -1));\nlua_settop(L, top);\nreturn result;\n}\nref = luaL_ref(L, LUA_REGISTRYINDEX);\n}\nlua_rawgeti(L, LUA_REGISTRYINDEX, ref);\n");
 		}
-		f.push("if (lua_pcall(L, ${tys.len()}, 1, 0) != 0) {\ng_set_error(error, TLW_ERROR, TLW_ERROR_INLINE, \"lua block at %s: %s\", ${c_string(where)}, lua_tostring(L, -1));\nlua_settop(L, top);\nreturn result;\n}\n");
+		for i, ty in tys {
+			if !(in_st && i == 0) {
+				f.push(lua_push(em, ty, "a${i}"));
+			}
+		}
+		f.push("if (lua_pcall(L, ${nargs}, 1, 0) != 0) {\ng_set_error(error, TLW_ERROR, TLW_ERROR_INLINE, \"lua block at %s: %s\", ${c_string(where)}, lua_tostring(L, -1));\nlua_settop(L, top);\nreturn result;\n}\n");
 		f.push(lua_take(em, t, where));
 		f.push("lua_settop(L, top);\n");
 		if unit {
@@ -4788,10 +4816,204 @@ fn emit_main_wrapper(em: Em, out: Buf) {
  * emit_program :: borrow Compiler -> own str
  * Render the whole checked program as one C translation unit.
  */
+/* ---- Lua host: tallow.lua states and @lua exports (tallow 0.16) ---- */
+
+/* does the program need the Lua host: tallow.lua imported or an @lua function */
+fn lua_host_used(c: Compiler) -> bool {
+	var used = c.lua_exports.len() > 0;
+	for md in c.modules {
+		if (md.name ?? "") == "tallow.lua" {
+			used = true;
+		}
+	}
+	if used {
+		/* link the Lua tallow was built with */
+		c.uses_lua = true;
+	}
+	return used;
+}
+
+/*
+ * The C every Lua-hosting program carries, after the Lua headers: the
+ * TlwLua state behind tallow.lua's LuaState, the helper that installs a
+ * value at a dotted global path, and the prototype of the generated
+ * function that installs every @lua export into a state.
+ */
+fn lua_host_support() -> own str {
+	var s = buf_new();
+	s.push("/* ---- Lua host (tallow.lua, @lua) ---- */\n\n");
+	s.push("/* a Lua state of tallow.lua (LuaState): its own globals, with the @lua exports */\ntypedef struct {\nlua_State *L;\ngchar *name;\n} TlwLua;\n\n");
+	s.push("/* the Lua state whose @lua function is running (NULL outside one) */\nstatic lua_State *tlw_lua_calling G_GNUC_UNUSED = NULL;\n\n");
+	s.push("static void tlw_lua_install_exports(lua_State *L);\n\n");
+	s.push("/* pop the value on top of the stack into the global at `path` (\"a.b.c\"), making the tables on the way */\nG_GNUC_UNUSED static void\ntlw_lua_set_path(\nlua_State *L,\nconst gchar *path\n){\ngchar **parts = g_strsplit(path, \".\", -1);\nguint n = g_strv_length(parts);\nguint i;\n\nif (n <= 1) {\nlua_setglobal(L, path);\ng_strfreev(parts);\nreturn;\n}\nlua_getglobal(L, parts[0]);\nif (!lua_istable(L, -1)) {\nlua_pop(L, 1);\nlua_newtable(L);\nlua_pushvalue(L, -1);\nlua_setglobal(L, parts[0]);\n}\nfor (i = 1; i + 1 < n; i++) {\nlua_getfield(L, -1, parts[i]);\nif (!lua_istable(L, -1)) {\nlua_pop(L, 1);\nlua_newtable(L);\nlua_pushvalue(L, -1);\nlua_setfield(L, -3, parts[i]);\n}\nlua_remove(L, -2);\n}\nlua_pushvalue(L, -2);\nlua_setfield(L, -2, parts[n - 1]);\nlua_pop(L, 2);\ng_strfreev(parts);\n}\n\n");
+	s.push("/* a new state named `name`: standard libraries open, @lua exports installed */\nG_GNUC_UNUSED static TlwLua *\ntlw_lua_new(\nconst gchar *name\n){\nTlwLua *s = g_new0(TlwLua, 1);\n\ns->L = luaL_newstate();\ns->name = g_strdup(name);\nluaL_openlibs(s->L);\nlua_pushstring(s->L, name);\nlua_setfield(s->L, LUA_REGISTRYINDEX, \"tallow.name\");\ntlw_lua_install_exports(s->L);\nreturn s;\n}\n\n");
+	s.push("G_GNUC_UNUSED static void\ntlw_lua_free(\nTlwLua *s\n){\nif (s == NULL)\nreturn;\nif (s->L != NULL)\nlua_close(s->L);\ng_free(s->name);\ng_free(s);\n}\n\n");
+	s.push("#ifndef tlw_lua_len\n#if LUA_VERSION_NUM < 502\n#define tlw_lua_len(L, i) lua_objlen((L), (i))\n#else\n#define tlw_lua_len(L, i) lua_rawlen((L), (i))\n#endif\n#endif\n\n");
+	return s.take();
+}
+
+/*
+ * C that converts Lua argument `idx` (1-based, absolute) into `var`, of
+ * type t. A value of the wrong shape sets `tlw_bad` and jumps to `out`,
+ * where the wrapper frees what it built and raises the Lua error.
+ */
+fn lua_arg(em: Em, t: i64, ownp: bool, idx: i64, dst: str, lname: str) -> own str {
+	let c = em.c;
+	let x = c.types[t];
+	let k = x.kind;
+	let tn = tname(c, t).c_escape();
+	let bad = "tlw_bad = g_strdup_printf(\"${lname.c_escape()}: argument ${idx} must be ${tn}, not %s\", luaL_typename(L, ${idx}));\ngoto out;\n";
+	if k == KBool {
+		return "${dst} = lua_toboolean(L, ${idx}) ? TRUE : FALSE;\n";
+	}
+	if k == KF64 {
+		return "if (!lua_isnumber(L, ${idx})) {\n${bad}}\n${dst} = (gdouble)lua_tonumber(L, ${idx});\n";
+	}
+	if k == KStr {
+		var get = "lua_tostring(L, ${idx})".dup();
+		if ownp {
+			get = "g_strdup(lua_tostring(L, ${idx}))";
+		}
+		return "if (lua_type(L, ${idx}) != LUA_TSTRING && lua_type(L, ${idx}) != LUA_TNUMBER) {\n${bad}}\n${dst} = ${get};\n";
+	}
+	if k == KArray {
+		let ek = c.types[x.elem].kind;
+		var make = "g_array_new(FALSE, FALSE, sizeof(gdouble))";
+		var add = "{\ngdouble d = (gdouble)lua_tonumber(L, -1);\n\ng_array_append_val(${dst}, d);\n}";
+		var check = "lua_isnumber(L, -1)";
+		if ek == KStr {
+			make = "g_ptr_array_new_with_free_func(g_free)";
+			add = "g_ptr_array_add(${dst}, g_strdup(lua_tostring(L, -1)));";
+			check = "lua_type(L, -1) == LUA_TSTRING";
+		} else if ek == KI64 {
+			make = "g_array_new(FALSE, FALSE, sizeof(gint64))";
+			add = "{\ngint64 d = (gint64)lua_tointeger(L, -1);\n\ng_array_append_val(${dst}, d);\n}";
+		}
+		return "if (!lua_istable(L, ${idx})) {\n${bad}}\n{\nsize_t n = tlw_lua_len(L, ${idx});\nsize_t i;\n\n${dst} = ${make};\nfor (i = 1; i <= n; i++) {\nlua_rawgeti(L, ${idx}, (int)i);\nif (!(${check})) {\ntlw_bad = g_strdup_printf(\"${lname.c_escape()}: argument ${idx}, element %u is a %s\", (guint)i, luaL_typename(L, -1));\nlua_pop(L, 1);\ngoto out;\n}\n${add}\nlua_pop(L, 1);\n}\n}\n";
+	}
+	if k == KMap {
+		var add = "g_hash_table_replace(${dst}, g_strdup(lua_tostring(L, -2)), g_strdup(lua_tostring(L, -1)));";
+		var check = "lua_type(L, -1) == LUA_TSTRING";
+		if c.types[x.elem].kind == KI64 {
+			add = "{\ngint64 *d = g_new(gint64, 1);\n\n*d = (gint64)lua_tointeger(L, -1);\ng_hash_table_replace(${dst}, g_strdup(lua_tostring(L, -2)), d);\n}";
+			check = "lua_isnumber(L, -1)";
+		}
+		return "if (!lua_istable(L, ${idx})) {\n${bad}}\n${dst} = tlw_str_map_new(g_free);\nlua_pushnil(L);\nwhile (lua_next(L, ${idx}) != 0) {\nif (lua_type(L, -2) != LUA_TSTRING || !(${check})) {\ntlw_bad = g_strdup_printf(\"${lname.c_escape()}: argument ${idx} has an entry that is not a string key with ${tn.c_escape()} value\");\nlua_pop(L, 2);\ngoto out;\n}\n${add}\nlua_pop(L, 1);\n}\n";
+	}
+	return "if (!lua_isnumber(L, ${idx})) {\n${bad}}\n${dst} = (${ctype(em, t, false)})lua_tointeger(L, ${idx});\n";
+}
+
+/*
+ * emit_lua_exports: one lua_CFunction per @lua function, converting the
+ * Lua arguments, calling the function and pushing its result; a failure
+ * (a wrong argument or the function's GError) becomes a Lua error after
+ * everything built here is freed. tlw_lua_install_exports puts them at
+ * their dotted names in a state.
+ */
+fn emit_lua_exports(em: Em, out: Buf) {
+	let c = em.c;
+	var install = buf_new();
+	out.push("/* ---- @lua exports ---- */\n\n");
+	for n, id in c.lua_exports {
+		let f = item_of(c, id);
+		let lname = f.lua_export;
+		let wname = "tlw_lua_export${n}";
+		let params = item_params(c, f);
+		let fallible = item_fallible(f);
+		let rt = f.ret_ty;
+		let unit = c.types[rt].kind == KUnit;
+		let ptr_ret = is_pointer(c, rt);
+		var d = buf_new();
+		var body = buf_new();
+		var frees = buf_new();
+		var args = buf_new();
+		d.push("lua_State *tlw_prev = tlw_lua_calling;\ngchar *tlw_bad = NULL;\n");
+		if fallible {
+			d.push("GError *tlw_err = NULL;\n");
+		}
+		for i, prm in params {
+			let v = "a${i}";
+			let pt = prm.ty;
+			let built = c.types[pt].kind == KArray || c.types[pt].kind == KMap;
+			/* containers are always built fresh; a borrowed one is freed after the call */
+			let own_decl = prm.ownp || built;
+			d.push("${cdecl_var(em, pt, own_decl, v)} = ${zero_of(em, pt)};\n");
+			body.push(lua_arg(em, pt, prm.ownp, i + 1, v, lname));
+			if i > 0 {
+				args.push(", ");
+			}
+			args.push(v);
+			let ff = free_fn(em, pt);
+			if ff.len() > 0 && own_decl {
+				if prm.ownp {
+					frees.push("if (!tlw_called && ${v} != NULL)\n${ff}(${v});\n");
+				} else {
+					frees.push("if (${v} != NULL)\n${ff}(${v});\n");
+				}
+			}
+		}
+		if !unit {
+			d.push("${cdecl_var(em, rt, f.ret_own, "result")} = ${zero_of(em, rt)};\n");
+		}
+		var call = "${f.c_name}(${args.str()}".dup();
+		var sep = "";
+		if params.len() > 0 {
+			sep = ", ";
+		}
+		if fallible && !ptr_ret && !unit {
+			call = "${call}${sep}&result, &tlw_err)";
+		} else if fallible {
+			call = "${call}${sep}&tlw_err)";
+		} else {
+			call = "${call})";
+		}
+		body.push("tlw_lua_calling = L;\n");
+		if unit || (fallible && !ptr_ret) {
+			body.push("(void)${call};\n");
+		} else {
+			body.push("result = ${call};\n");
+		}
+		body.push("tlw_lua_calling = tlw_prev;\n");
+		body.push("tlw_called = TRUE;\n");
+		if fallible {
+			body.push("if (tlw_err != NULL) {\ntlw_bad = g_strdup(tlw_err->message);\ng_error_free(tlw_err);\ngoto out;\n}\n");
+		}
+		var nret = 0;
+		if !unit {
+			body.push(lua_push(em, rt, "result"));
+			nret = 1;
+		}
+		if ptr_ret && f.ret_own {
+			let rf = free_fn(em, rt);
+			if rf.len() > 0 {
+				frees.push("if (tlw_called && result != NULL)\n${rf}(result);\n");
+			}
+		}
+		/* only what is used is declared: the C is built with -Wall -Wextra */
+		if frees.str().contains("tlw_called") {
+			d.push("gboolean tlw_called = FALSE;\n");
+		}
+		var label = "".dup();
+		if body.str().contains("goto out") {
+			label = "out:\n";
+		}
+		var bodys = body.str().dup();
+		if !frees.str().contains("tlw_called") {
+			bodys = bodys.replace("tlw_called = TRUE;\n", "");
+		}
+		out.push("/* `${f.name}` as the Lua function ${lname} */\nstatic int\n${wname}(\nlua_State *L\n){\n${d.str()}\n${bodys}${label}${frees.str()}if (tlw_bad != NULL) {\nlua_pushstring(L, tlw_bad);\ng_free(tlw_bad);\nreturn lua_error(L);\n}\nreturn ${nret};\n}\n\n");
+		install.push("lua_pushcfunction(L, ${wname});\ntlw_lua_set_path(L, ${c_string(lname)});\n");
+	}
+	if c.lua_exports.len() == 0 {
+		install.push("(void)L;\n");
+	}
+	out.push("/* every @lua function, at its Lua name, in the state L */\nstatic void\ntlw_lua_install_exports(\nlua_State *L\n){\n${install.str()}}\n\n");
+}
+
 fn emit_program(c: Compiler) -> own str {
 	var em = Em { c = c, fn_id = -1, tail_params = [], tmp = 0, pres = [buf_new()], decls = [buf_new()], block_decls = [buf_new()],
 		uses_err = false, inline_fns = buf_new(), inline_count = 0, cleanups = {}, cleanup_defs = buf_new(),
-		trampolines = {}, late_defs = buf_new(), sig_tramps = {}, used_tuples = {} };
+		trampolines = {}, late_defs = buf_new(), sig_tramps = {}, used_tuples = {}, lua_host = lua_host_used(c) };
 	var enums = buf_new();
 	var types = buf_new();
 	var protos = buf_new();
@@ -4801,6 +5023,11 @@ fn emit_program(c: Compiler) -> own str {
 	var includes: {str: bool} = {};
 	var inc_list: [str] = [];
 	emit_types(em, enums, types);
+	/* @lua wrappers, before emit_fn renames a contract-wrapped function's body */
+	var lua_exports = buf_new();
+	if em.lua_host {
+		emit_lua_exports(em, lua_exports);
+	}
 	/* the tuple structs go here once the code that uses them is written */
 	let tup_pos = types.len();
 	for m, md in c.modules {
@@ -4921,7 +5148,7 @@ fn emit_program(c: Compiler) -> own str {
 	let root_path = c.d.sources[c.modules[c.root].src].path;
 	out.push("/* Generated by tallow from ${root_path}. Do not edit. */\n/* TALLOW: Tallow Ain't Like Lame Obsolete Wrappers. */\n\n");
 	out.push("#include <tallow-rt.h>\n");
-	if c.uses_lua {
+	if c.uses_lua || em.lua_host {
 		out.push("#include <lua.h>\n#include <lauxlib.h>\n#include <lualib.h>\n");
 	}
 	if c.uses_async {
@@ -4945,6 +5172,9 @@ fn emit_program(c: Compiler) -> own str {
 		}
 	}
 	out.push("\n");
+	if em.lua_host {
+		out.push(lua_host_support());
+	}
 	enums.push(em.cleanup_defs.str());
 	if enums.len() > 0 {
 		out.push("/* ---- enums, tags and forward declarations ---- */\n\n${enums.str()}\n");
@@ -4970,6 +5200,7 @@ fn emit_program(c: Compiler) -> own str {
 	if fns.len() > 0 {
 		out.push("/* ---- functions ---- */\n\n${fns.str()}");
 	}
+	out.push(lua_exports.str());
 	if c.test_mode {
 		emit_test_main(em, out);
 	} else if c.main_item >= 0 {
@@ -5345,7 +5576,7 @@ fn gir_iface_xml(em: Em, it: Item) -> own str {
 fn emit_gir(c: Compiler, ns: str, version: str, header: str) -> own str {
 	var em = Em { c = c, fn_id = -1, tail_params = [], tmp = 0, pres = [buf_new()], decls = [buf_new()], block_decls = [buf_new()],
 		uses_err = false, inline_fns = buf_new(), inline_count = 0, cleanups = {}, cleanup_defs = buf_new(),
-		trampolines = {}, late_defs = buf_new(), sig_tramps = {}, used_tuples = {} };
+		trampolines = {}, late_defs = buf_new(), sig_tramps = {}, used_tuples = {}, lua_host = false };
 	let md = c.modules[c.root];
 	var pfx = snake_case(md.name ?? ns);
 	match md.prefix {

@@ -1558,13 +1558,25 @@ fn bash_marshals(c: Compiler, t: i64, result: bool) -> bool {
 	return result && k == KArray && c.types[x.elem].kind == KStr;
 }
 
+/* the extern type `LuaState` of tallow.lua (C `TlwLua`) */
+fn is_lua_state(c: Compiler, t: i64) -> bool {
+	let x = c.types[t];
+	if x.kind != KExtern || x.item < 0 {
+		return false;
+	}
+	return match item_of(c, x.item).k {
+		IExternType { cname, .. } => cname == "TlwLua",
+		_ => false,
+	};
+}
+
 /*
  * check_script_inline: `inline lua (a) -> T { .. }` / `inline bash`. The
  * block runs in another language, so it can fail like a call (a Lua error,
  * a value of the wrong shape, a nonzero bash exit: TLW_ERROR_INLINE). Its
  * values cross the boundary by copy; the result is always fresh.
  */
-fn check_script_inline(c: Compiler, e: Expr, lang: str, binds: [Expr], result: ?TypeExpr) {
+fn check_script_inline(c: Compiler, e: Expr, lang: str, binds: [Expr], result: ?TypeExpr, in_state: bool) {
 	if lang == "lua" {
 		if !c.modules[c.cur_mod].uses_lua {
 			c.d.error(e.loc, "E0806", "a module with `inline lua` declares it: add `uses lua;` at the top");
@@ -1574,8 +1586,15 @@ fn check_script_inline(c: Compiler, e: Expr, lang: str, binds: [Expr], result: ?
 		}
 		c.uses_lua = true;
 	}
-	for b in binds {
+	for bi, b in binds {
 		check_expr(c, b, -1, true);
+		if in_state && bi == 0 {
+			/* `inline lua in st`: st is a tallow.lua LuaState (0.16) */
+			if !is_error(c, b.ty) && !is_lua_state(c, b.ty) {
+				c.d.error(b.loc, "E0809", "`inline lua in` runs in a `LuaState` (import tallow.lua), not a `${tname(c, b.ty)}`");
+			}
+			continue;
+		}
 		var ok = true;
 		if lang == "lua" {
 			ok = lua_marshals(c, b.ty, false);
@@ -4057,12 +4076,12 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 				}
 			}
 		}
-		EInline { lang, binds, result, .. } => {
+		EInline { lang, binds, result, in_state, .. } => {
 			if in_pure(c) {
 				pure_error(c, e.loc, "contain an `inline` block");
 			}
 			if lang == "lua" || lang == "bash" {
-				check_script_inline(c, e, lang, binds, result);
+				check_script_inline(c, e, lang, binds, result, in_state);
 				return;
 			}
 			if lang != "c" {
@@ -5830,12 +5849,80 @@ fn check_fn(c: Compiler, id: i64) {
 				c.d.error(body.end_loc, "E0413", "`${it.name}` must return a `${tname(c, rt)}` on every path");
 			}
 			check_tailrec(c, it);
+			check_lua_export(c, id, it);
 		}
 		_ => {}
 	}
 	pop_scope(c);
 	c.cur_fn = -1;
 	c.tvars = {};
+}
+
+/* a Lua name for @lua: identifiers joined by dots (`app.notify`) */
+fn lua_name_ok(n: str) -> bool {
+	if n.len() == 0 {
+		return false;
+	}
+	for part in n.split(".") {
+		if part.len() == 0 {
+			return false;
+		}
+		for i in 0..part.len() {
+			let ch = part[i];
+			let alpha = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_';
+			if !alpha && !(i > 0 && ch >= '0' && ch <= '9') {
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+/*
+ * check_lua_export: `@lua("a.b") fn f(..)` (tallow 0.16). The emitter
+ * wraps f in a lua_CFunction installed as the global `a.b` in every Lua
+ * state of the program, so its parameters and result must cross the
+ * boundary like inline lua bindings, and the module must declare
+ * `uses lua;`.
+ */
+fn check_lua_export(c: Compiler, id: i64, it: Item) {
+	if it.lua_export.len() == 0 {
+		return;
+	}
+	for done in c.lua_exports {
+		if done == id {
+			return;
+		}
+	}
+	if !c.modules[c.cur_mod].uses_lua {
+		c.d.error(it.loc, "E0806", "a module with `@lua` functions declares it: add `uses lua;` at the top");
+	}
+	if cfg_lua_pkg().len() == 0 {
+		c.d.error(it.loc, "E0807", "this tallow was built without Lua (LUA=none); install lua-devel or luajit-devel and rebuild it");
+	}
+	c.uses_lua = true;
+	if !lua_name_ok(it.lua_export) {
+		c.d.error(it.loc, "E0808", "`@lua(\"${it.lua_export.c_escape()}\")`: the Lua name is identifiers joined by dots, like \"app.notify\"");
+		return;
+	}
+	if it.is_async || it.is_lambda || it.tparams.len() > 0 || it.is_dict {
+		c.d.error(it.loc, "E0808", "`@lua` needs a plain function: `${it.name}` is async, generic or a lambda");
+		return;
+	}
+	for prm in item_params(c, it) {
+		if !lua_marshals(c, prm.ty, false) {
+			c.d.error(prm.loc, "E0808", "`@lua` function `${it.name}` cannot take a `${tname(c, prm.ty)}` from Lua (bool, integers, f64, str, [str], [i64], [f64], {str: str}, {str: i64})");
+		}
+	}
+	if !lua_marshals(c, it.ret_ty, true) {
+		c.d.error(it.loc, "E0808", "`@lua` function `${it.name}` cannot return a `${tname(c, it.ret_ty)}` to Lua");
+	}
+	if c.lua_export_names.has(it.lua_export) {
+		c.d.error(it.loc, "E0808", "two `@lua` functions are named \"${it.lua_export.c_escape()}\"");
+		return;
+	}
+	c.lua_export_names[it.lua_export] = true;
+	c.lua_exports.push(id);
 }
 
 fn check_main(c: Compiler, id: i64) {

@@ -1,0 +1,89 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * lua-host - a tiny plugin host: every plugins/*.lua gets its own Lua
+ * state, calls back into the program through @lua functions, and hears
+ * about events the host dispatches to it.
+ *
+ *   tallow run lua-host.tlw [PLUGIN_DIR]
+ *
+ * Shows: tallow.lua (one LuaState per plugin, dofile, a small sandbox
+ * with remove), @lua functions Lua calls (app.log, app.track, app.queue),
+ * Lua.current_name() to tell plugins apart, `inline lua in st` to call a
+ * plugin's handler with typed values, and Lua errors as GErrors.
+ */
+uses lua;
+import tallow.lua as Lua;
+
+struct Plugin {
+	name: own str,
+	st: own Lua.LuaState,
+}
+
+/* the host's log, as plugins see it */
+@lua("app.log")
+fn log(msg: str) {
+	print("${Lua.current_name():>8} | ${msg}");
+}
+
+/* the track playing now, as a table */
+@lua("app.track")
+fn track() -> own {str: str} {
+	return { "title": "Blue in Green".dup(), "artist": "Miles Davis".dup() };
+}
+
+/* plugins can queue more music; a negative count is refused */
+@lua("app.queue")
+fn queue(title: str, times: i64) -> i64 ! GError {
+	if times < 0 {
+		fail("cannot queue ${title} ${times} times");
+	}
+	return times;
+}
+
+/* load every *.lua in dir into its own sandboxed state */
+fn load_plugins(dir: str) -> own [Plugin] ! GError {
+	var out: [Plugin] = [];
+	var names = $(ls -1 ${dir})?.lines();
+	names.sort();
+	for f in names {
+		if !f.ends_with(".lua") {
+			continue;
+		}
+		let name = f.strip_suffix(".lua");
+		let st = Lua.new(name);
+		st.remove(["os.execute", "os.remove", "io", "dofile", "loadfile"]);
+		match st.dofile(dir.path_join(f)) {
+			ok _ => out.push(Plugin { name = name.dup(), st = st }),
+			err e => print("skipping ${f}: ${e.message}"),
+		}
+	}
+	return out;
+}
+
+/* call `on_<event>(arg)` in every plugin that defines it */
+fn dispatch(plugins: [Plugin], event: str, arg: str) {
+	let fname = "on_${event}";
+	for p in plugins {
+		if !p.st.has_function(fname) {
+			continue;
+		}
+		let st = p.st;
+		match inline lua in st (fname, arg) -> () { _G[fname](arg) } {
+			ok _ => {}
+			err e => print("${p.name:>8} | error: ${e.message}"),
+		}
+	}
+}
+
+fn main(args: [str]) -> int ! GError {
+	var dir = "plugins".dup();
+	if args.len() > 1 {
+		dir = args[1].dup();
+	}
+	let plugins = load_plugins(dir)?;
+	print("loaded ${plugins.len()} plugins");
+	dispatch(plugins, "start", "");
+	dispatch(plugins, "track", "Blue in Green");
+	dispatch(plugins, "stop", "");
+	return 0;
+}

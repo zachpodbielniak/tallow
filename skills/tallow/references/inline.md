@@ -32,3 +32,24 @@ let n = inline bash (dir) -> i64 { ls -1 "$1" | wc -l }?;
 - Errors (Lua error, wrong shape, bad parse, nonzero exit) are TLW_ERROR_INLINE/COMMAND, never crashes.
 - Lua flavour fixed at tallow build: `LUA=auto|puc|jit|none` (E0807 when none); one lua_State per program; `tallow build` links it.
 - bash args are `$1..` (separate argv entries, never spliced).
+
+## Lua host: tallow.lua and @lua (0.16.0)
+
+```tallow
+uses lua;
+import tallow.lua as Lua;
+
+@lua("app.notify")                          /* Lua calls app.notify(msg) in every state */
+fn notify(msg: str) { print("[${Lua.current_name()}] ${msg}"); }
+
+let st = Lua.new("plugin-a");               /* own LuaState: separate globals, libs open, exports installed */
+st.dofile(path)?;                           /* also st.dostring(code, chunkname)? */
+st.remove(["os.execute", "io"]);            /* sandbox: drop globals (dotted ok) */
+if st.has_function("on_track") {
+	inline lua in st (title) -> () { on_track(title) }?;   /* run in that state */
+}
+```
+- `@lua` params/result: same types as inline lua (E0808 otherwise; also bad/duplicate name, async/generic/lambda). A wrong Lua argument or the fn's GError → Lua error, no leak.
+- `inline lua in X`: X must be a `LuaState` name (E0809); not passed to the chunk; chunk cached per state.
+- Shared `inline lua` state also has the exports and is named "main". `Lua.current_name()` = calling state's name.
+- C: `TlwLua { lua_State *L; gchar *name; }`, `tlw_lua_exportN(lua_State *)`, `tlw_lua_install_exports(L)`.

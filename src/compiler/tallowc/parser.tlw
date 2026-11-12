@@ -24,6 +24,8 @@ struct Sig {
 	cons_tvar: own [str],
 	specialize: bool,
 	tailrec: bool,
+	/* `@lua("name")` before the signature (0.16) */
+	lua_export: own str,
 	/* contract clauses after the signature, for its definition (0.15) */
 	contracts: own [Contract],
 }
@@ -49,6 +51,8 @@ struct Parser {
 	attr_specialize: bool,
 	/* `@tailrec` seen, for the next function */
 	attr_tailrec: bool,
+	/* `@lua("name")` seen, for the next function (0.16) */
+	attr_lua: own str,
 	/* `@gtype(kind)` seen, for the next struct or iface; @signals of the
 	 * struct being parsed */
 	attr_gtype: own str,
@@ -599,7 +603,7 @@ fn parse_sub_expr(p: Parser, start: i64, end: i64, l: Loc) -> own Expr {
 	var sub = Parser { d = p.d, kw = p.kw, src = p.src,
 		toks = lex_range(p.d, p.kw, l.src, start, end, l.line, l.col), pos = 0, no_struct = false,
 		err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false, no_pipe = false, lambdas = [],
-		lambda_count = 0, attr_specialize = false, attr_tailrec = false, attr_gtype = "",
+		lambda_count = 0, attr_specialize = false, attr_tailrec = false, attr_lua = "", attr_gtype = "",
 		pending_signals = [] };
 	if sub.toks.len() == 1 {
 		p.d.error(l, "E0108", "empty interpolation `\${}`");
@@ -1210,6 +1214,19 @@ fn parse_inline(p: Parser) -> own Expr {
 	let l = loc_copy(it.loc);
 	let lang = p.expect_ident("an inline language (c, lua, bash)");
 	var binds: [Expr] = [];
+	/* `inline lua in st (..)`: run in the LuaState `st` (tallow 0.16); the
+	 * state is kept as the first binding */
+	var in_state = false;
+	if lang == "lua" && p.accept(KwIn) {
+		let st = p.tok();
+		if st.kind != TIdent {
+			p.d.error(st.loc, "E0701", "`inline lua in` takes a LuaState as a plain name, found ${describe(st)}");
+		} else {
+			p.advance();
+			binds.push(mk_expr(EIdent { name = st.text.dup() }, loc_copy(st.loc)));
+			in_state = true;
+		}
+	}
 	p.expect(LParen, "for the inline bindings");
 	while !p.at(RParen) && !p.at(TEof) {
 		let bt = p.tok();
@@ -1232,10 +1249,10 @@ fn parse_inline(p: Parser) -> own Expr {
 	let raw = p.tok();
 	if raw.kind != TRawBlock {
 		p.d.error(raw.loc, "E0107", "expected the inline block body `{ ... }`");
-		return mk_expr(EInline { lang = lang, binds = binds, result = result, raw = "".dup(), raw_loc = loc_copy(raw.loc) }, l);
+		return mk_expr(EInline { lang = lang, binds = binds, result = result, raw = "".dup(), raw_loc = loc_copy(raw.loc), in_state = in_state }, l);
 	}
 	p.advance();
-	return mk_expr(EInline { lang = lang, binds = binds, result = result, raw = raw.text.dup(), raw_loc = loc_copy(raw.loc) }, l);
+	return mk_expr(EInline { lang = lang, binds = binds, result = result, raw = raw.text.dup(), raw_loc = loc_copy(raw.loc), in_state = in_state }, l);
 }
 
 fn placeholder(l: Loc) -> own Expr {
@@ -2184,6 +2201,8 @@ fn parse_fn(p: Parser) -> own Item {
 	p.attr_specialize = false;
 	it.tailrec = p.attr_tailrec;
 	p.attr_tailrec = false;
+	it.lua_export = p.attr_lua.dup();
+	p.attr_lua = "".dup();
 	return it;
 }
 
@@ -2246,9 +2265,10 @@ fn parse_signature(p: Parser) {
 	p.sigs[t.text] = Sig { name = t.text.dup(), loc = loc_copy(t.loc), types = ptypes, ret = ret,
 		fallible = fallible, used = false, is_pure = false,
 		cons_iface = cons_iface, cons_tvar = cons_tvar, specialize = p.attr_specialize, tailrec = p.attr_tailrec,
-		contracts = [] };
+		lua_export = p.attr_lua.dup(), contracts = [] };
 	p.attr_specialize = false;
 	p.attr_tailrec = false;
+	p.attr_lua = "".dup();
 	p.accept(Semi);
 	match p.sigs[t.text] {
 		some sg => parse_contracts(p, sg.contracts, false),
@@ -2548,6 +2568,7 @@ fn parse_definition(p: Parser, m: Module) {
 	var def_ct: [str] = [];
 	var def_spec = false;
 	var def_tailrec = false;
+	var def_lua = "".dup();
 	var def_contracts: [Contract] = [];
 	var item_loc = loc_copy(t.loc);
 	match p.sigs[fname] {
@@ -2574,6 +2595,7 @@ fn parse_definition(p: Parser, m: Module) {
 			}
 			def_spec = sig.specialize;
 			def_tailrec = sig.tailrec;
+			def_lua = sig.lua_export.dup();
 			while sig.contracts.len() > 0 {
 				def_contracts.insert(0, sig.contracts.pop());
 			}
@@ -2613,6 +2635,7 @@ fn parse_definition(p: Parser, m: Module) {
 	def.cons_tvar = def_ct;
 	def.specialize = def_spec;
 	def.tailrec = def_tailrec;
+	def.lua_export = def_lua;
 	def.contracts = def_contracts;
 	m.items.push(def);
 }
@@ -2809,7 +2832,7 @@ fn parse_fragment(d: Diag, kw: {str: TokKind}, src: i64, start: i64, end: i64, l
 		lambda_base: i64) -> own Module {
 	var p = Parser { d = d, kw = kw, src = src, toks = lex_range(d, kw, src, start, end, line, col), pos = 0,
 		no_struct = false, err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false, no_pipe = false, lambdas = [],
-		lambda_count = lambda_base, attr_specialize = false, attr_tailrec = false, attr_gtype = "",
+		lambda_count = lambda_base, attr_specialize = false, attr_tailrec = false, attr_lua = "", attr_gtype = "",
 		pending_signals = [] };
 	var m = Module { name = none, prefix = none, type_prefix = "", src = src, imports = [], items = [],
 		names = {}, loc = p.here(), is_prelude = false, is_gir = false, c_includes = [], packages = [], lambda_next = 0, uses_lua = false };
@@ -2989,6 +3012,18 @@ fn parse_items(p: Parser, m: Module) {
 					/* @tailrec: every self call is a tail call (tallow 0.15) */
 					p.advance();
 					p.attr_tailrec = true;
+				} else if an.kind == TIdent && an.text == "lua" {
+					/* @lua("a.b"): the next function is callable from Lua as a.b (tallow 0.16) */
+					p.advance();
+					p.expect(LParen, "after @lua");
+					let nt = p.tok();
+					if nt.kind == TString {
+						p.advance();
+						p.attr_lua = nt.text.dup();
+					} else {
+						p.d.error(nt.loc, "E0201", "@lua takes the Lua name as a string: @lua(\"app.notify\")");
+					}
+					p.expect(RParen, "to close @lua");
 				} else if an.kind == TIdent && an.text == "gtype" {
 					/* @gtype, @gtype(final|derivable|boxed) */
 					p.advance();
@@ -3003,7 +3038,7 @@ fn parse_items(p: Parser, m: Module) {
 					}
 					p.attr_gtype = kind;
 				} else {
-					p.d.error(an.loc, "E0201", "unknown attribute `@${an.text}` (@gtype, @specialize, @tailrec, and @prop / @signal inside a struct)");
+					p.d.error(an.loc, "E0201", "unknown attribute `@${an.text}` (@gtype, @lua, @specialize, @tailrec, and @prop / @signal inside a struct)");
 					p.advance();
 				}
 			}
@@ -3094,7 +3129,7 @@ fn parse_module(d: Diag, kw: {str: TokKind}, src: i64) -> own Module {
 	let n = d.sources[src].bytes.len();
 	var p = Parser { d = d, kw = kw, src = src, toks = lex_range(d, kw, src, 0, n, 1, 1), pos = 0,
 		no_struct = false, err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false, no_pipe = false, lambdas = [],
-		lambda_count = 0, attr_specialize = false, attr_tailrec = false, attr_gtype = "",
+		lambda_count = 0, attr_specialize = false, attr_tailrec = false, attr_lua = "", attr_gtype = "",
 		pending_signals = [] };
 	var m = Module { name = none, prefix = none, type_prefix = "", src = src, imports = [], items = [],
 		names = {}, loc = p.here(), is_prelude = false, is_gir = false, c_includes = [], packages = [], lambda_next = 0, uses_lua = false };

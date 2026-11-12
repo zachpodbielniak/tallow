@@ -249,6 +249,12 @@ The root file or an imported file could not be read.
 ** E0807 tallow built without Lua
 (0.10.0) This compiler was built with =LUA=none= (no =lua-devel= or =luajit-devel= found); install one and rebuild tallow, or use =inline bash= / =inline c=.
 
+** E0808 @lua function cannot cross to Lua
+(0.16.0) A function marked =@lua("name")= is exported to every Lua state, so it must be a plain (not async, generic or lambda) function whose parameters and result cross the Lua boundary like =inline lua= bindings: =bool=, integers, =f64=, =str=, =[str]= / =[i64]= / =[f64]=, ={str: str}= / ={str: i64}= (and =()= as the result). The name is identifiers joined by dots (="app.notify"=) and is unique in the program.
+
+** E0809 inline lua in a non-LuaState
+(0.16.0) =inline lua in st (..)= runs the block in the Lua state =st=, which must be a =LuaState= from =tallow.lua= (=import tallow.lua as Lua; let st = Lua.new("name");=).
+
 ** E0805 block() inside an async function
 (0.7.0) =block= iterates the main loop and would stall every fiber; use =await= inside an =async fn=.
 
