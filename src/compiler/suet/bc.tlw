@@ -1,0 +1,293 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * suet.bc - the suet bytecode: opcodes, value tags and the program a
+ * compile produces.
+ *
+ * TALLOW: Tallow Ain't Like Lame Obsolete Wrappers.
+ *
+ * A program is one flat array of i64 words: every instruction is an
+ * opcode followed by its operands (0, 1 or 2 words, see op_arity).
+ * Functions are entry points into that array. Values are (tag, value)
+ * pairs of i64 (see the T_* tags); everything bigger than a word lives in
+ * the VM's heap and is referred to by index. docs/compiler/suet.org
+ * describes the format; it is not part of the C lowering contract.
+ */
+module suet.bc prefix "suet_bc";
+
+/* ---- value tags ---- */
+
+let T_UNIT = 0;
+let T_BOOL = 1;
+let T_INT = 2;
+/* a double, its bits in the value word */
+let T_FLOAT = 3;
+/* a heap object (string, array, map, record, closure) */
+let T_REF = 4;
+/* `none` of any optional type */
+let T_NONE = 5;
+/* a function without captures: the value is its function index */
+let T_FN = 6;
+/* a C pointer the driver holds (GObject, Buf, ...): the handle number */
+let T_HANDLE = 7;
+/* a failed `! GError` result: the value is the error record */
+let T_ERR = 8;
+
+/* ---- record kinds (ORec.kind; >= 0 is the struct/sum item id) ---- */
+
+let K_TUPLE = -1;
+let K_ERROR = -2;
+let K_CLOSURE = -3;
+
+/* ---- opcodes ---- */
+
+let OP_NOP = 0;
+let OP_PUSH_UNIT = 1;
+let OP_PUSH_INT = 2;
+let OP_PUSH_BOOL = 3;
+let OP_PUSH_FLOAT = 4;
+let OP_PUSH_STR = 5;
+let OP_PUSH_NONE = 6;
+let OP_PUSH_FN = 7;
+let OP_LOAD = 8;
+let OP_STORE = 9;
+let OP_LOAD_CAP = 10;
+let OP_STORE_CAP = 11;
+let OP_POP = 12;
+let OP_DUP = 13;
+let OP_ADD = 14;
+let OP_SUB = 15;
+let OP_MUL = 16;
+let OP_DIV = 17;
+let OP_MOD = 18;
+let OP_DIVU = 19;
+let OP_MODU = 20;
+let OP_FADD = 21;
+let OP_FSUB = 22;
+let OP_FMUL = 23;
+let OP_FDIV = 24;
+let OP_POWI = 25;
+let OP_POWU = 26;
+let OP_POWF = 27;
+let OP_NEG = 28;
+let OP_FNEG = 29;
+let OP_NOT = 30;
+let OP_BNOT = 31;
+let OP_BAND = 32;
+let OP_BOR = 33;
+let OP_BXOR = 34;
+let OP_SHL = 35;
+let OP_SHR = 36;
+let OP_SHRU = 37;
+let OP_TRUNC = 38;
+let OP_EQ = 39;
+let OP_NE = 40;
+let OP_LT = 41;
+let OP_LE = 42;
+let OP_GT = 43;
+let OP_GE = 44;
+let OP_LTU = 45;
+let OP_LEU = 46;
+let OP_GTU = 47;
+let OP_GEU = 48;
+let OP_FEQ = 49;
+let OP_FNE = 50;
+let OP_FLT = 51;
+let OP_FLE = 52;
+let OP_FGT = 53;
+let OP_FGE = 54;
+let OP_SCMP = 55;
+let OP_I2F = 56;
+let OP_U2F = 57;
+let OP_F2I = 58;
+let OP_F2U = 59;
+let OP_JMP = 60;
+let OP_JF = 61;
+let OP_JT = 62;
+let OP_CALL = 63;
+let OP_TAIL = 64;
+let OP_CALLV = 65;
+let OP_RET = 66;
+let OP_CALLX = 67;
+let OP_IS_NONE = 68;
+let OP_UNWRAP = 69;
+let OP_CAT = 70;
+let OP_FMT = 71;
+let OP_STR_AT = 72;
+let OP_STR_SLICE = 73;
+let OP_STR_LEN = 74;
+let OP_NEW_ARR = 75;
+let OP_AGET = 76;
+let OP_ASET = 77;
+let OP_ALEN = 78;
+let OP_APUSH = 79;
+let OP_APOP = 80;
+let OP_ALAST = 81;
+let OP_AINSERT = 82;
+let OP_AREMOVE = 83;
+let OP_ACLEAR = 84;
+let OP_ASORT = 85;
+let OP_AJOIN = 86;
+let OP_NEW_MAP = 87;
+let OP_MGET = 88;
+let OP_MSET = 89;
+let OP_MHAS = 90;
+let OP_MREMOVE = 91;
+let OP_MLEN = 92;
+let OP_MKEYS = 93;
+let OP_NEW_REC = 94;
+let OP_GETF = 95;
+let OP_SETF = 96;
+let OP_VTAG = 97;
+let OP_MK_ERR = 98;
+let OP_IS_ERR = 99;
+let OP_TRY = 100;
+let OP_ERR_VAL = 101;
+let OP_PANIC = 102;
+let OP_EXIT = 103;
+let OP_MK_CLOSURE = 104;
+let OP_TO_ERR = 105;
+let OP_SWAP = 106;
+let OP_KEEP = 107;
+let OP_PUSH_ENUM = 108;
+let OP_MVALS = 109;
+let OP_LAST = 110;
+
+/* the number of operand words after each opcode */
+pure fn op_arity(op: i64) -> i64 {
+	if op == OP_PUSH_INT || op == OP_PUSH_BOOL || op == OP_PUSH_FLOAT || op == OP_PUSH_STR || op == OP_PUSH_FN ||
+	   op == OP_LOAD || op == OP_STORE || op == OP_LOAD_CAP || op == OP_STORE_CAP || op == OP_JMP || op == OP_JF ||
+	   op == OP_JT || op == OP_CALLV || op == OP_CAT || op == OP_STR_SLICE || op == OP_NEW_ARR || op == OP_GETF ||
+	   op == OP_SETF || op == OP_SCMP || op == OP_PUSH_ENUM {
+		return 1;
+	}
+	if op == OP_TRUNC || op == OP_CALL || op == OP_TAIL || op == OP_CALLX || op == OP_FMT || op == OP_NEW_MAP ||
+	   op == OP_MK_CLOSURE {
+		return 2;
+	}
+	if op == OP_NEW_REC {
+		return 3;
+	}
+	return 0;
+}
+
+/* the mnemonic of an opcode, for `tallow-suet --disasm` and traps */
+pure fn op_name(op: i64) -> own str {
+	let names = ["nop", "push_unit", "push_int", "push_bool", "push_float", "push_str", "push_none", "push_fn",
+		"load", "store", "load_cap", "store_cap", "pop", "dup", "add", "sub", "mul", "div", "mod", "divu", "modu",
+		"fadd", "fsub", "fmul", "fdiv", "powi", "powu", "powf", "neg", "fneg", "not", "bnot", "band", "bor", "bxor",
+		"shl", "shr", "shru", "trunc", "eq", "ne", "lt", "le", "gt", "ge", "ltu", "leu", "gtu", "geu", "feq", "fne",
+		"flt", "fle", "fgt", "fge", "scmp", "i2f", "u2f", "f2i", "f2u", "jmp", "jf", "jt", "call", "tail", "callv",
+		"ret", "callx", "is_none", "unwrap", "cat", "fmt", "str_at", "str_slice", "str_len", "new_arr", "aget",
+		"aset", "alen", "apush", "apop", "alast", "ainsert", "aremove", "aclear", "asort", "ajoin", "new_map", "mget",
+		"mset", "mhas", "mremove", "mlen", "mkeys", "new_rec", "getf", "setf", "vtag", "mk_err", "is_err", "try",
+		"err_val", "panic", "exit", "mk_closure", "to_err", "swap", "keep", "push_enum", "mvals"];
+	if op < 0 || op >= names.len() {
+		return "?".dup();
+	}
+	return names[op].dup();
+}
+
+/* ---- the program ---- */
+
+/* one function: where its code starts and how big its frame is */
+struct FnInfo {
+	name: own str,
+	item: i64,
+	entry: i64,
+	nparams: i64,
+	nlocals: i64,
+}
+
+/*
+ * one external function the program calls (prelude and runtime C, user
+ * `extern fn`, GIR): the driver performs the call. `params` and `ret` are
+ * marshalling kinds (docs/compiler/suet.org#marshalling): "i64", "int",
+ * "u8", "bool", "f64", "str", "ostr", "?str", "strv", "bytes", "h", "H",
+ * "?h", "unit", "?i64", ...; "x:<why>" marks a type suet cannot pass.
+ * `ns`/`version` name the GIR repository that holds the symbol ("" for
+ * plain C), `free_fn` releases a handle result.
+ */
+struct ExtInfo {
+	name: own str,
+	cname: own str,
+	ns: own str,
+	version: own str,
+	params: own [str],
+	ret: own str,
+	fallible: bool,
+	free_fn: own str,
+	sink: bool,
+	/* GIR property helpers: the property's GObject name */
+	cap: own str,
+	/* a GIR call whose C arguments differ from its Tallow ones: one entry
+	 * per C argument ("p" the next Tallow argument, "sarr" a counted
+	 * string, "strv" a NULL-terminated string vector, "len:N" the length
+	 * of Tallow argument N, "null"); empty when they map one to one */
+	layout: own [str],
+}
+
+/* a GIR enum member whose C value the driver looks up before running */
+struct EnumRef {
+	ns: own str,
+	version: own str,
+	type_name: own str,
+	member: own str,
+}
+
+struct Program {
+	code: own [i64],
+	/* the source line of every code word */
+	lines: own [i64],
+	fns: own [FnInfo],
+	strs: own [str],
+	exts: own [ExtInfo],
+	enums: own [EnumRef],
+	/* the function `main` is, and its shape */
+	main_fn: i64,
+	main_args: bool,
+	main_int: bool,
+	main_fallible: bool,
+	/* constructs suet cannot run, one "file:line: what" each */
+	unsupported: own [str],
+	/* REPL: the pc of each top-level statement of main, and the slots of
+	 * main's top-level bindings by name */
+	stmt_pcs: own [i64],
+	bind_names: own [str],
+	bind_slots: own [i64],
+}
+
+/* a listing of the code, one instruction per line */
+pure fn disasm(p: Program) -> own str {
+	var out: [str] = [];
+	var starts: {i64: str} = {};
+	for f in p.fns {
+		starts[f.entry] = f.name.dup();
+	}
+	var pc = 0;
+	while pc < p.code.len() {
+		match starts[pc] {
+			some n => out.push("${n}:\n"),
+			none => {}
+		}
+		let op = p.code[pc];
+		let n = op_arity(op);
+		out.push("${pc:>6}  ${op_name(op)}");
+		for k in 1..n + 1 {
+			if pc + k < p.code.len() {
+				out.push(" ${p.code[pc + k]}");
+			}
+		}
+		if op == OP_PUSH_STR && pc + 1 < p.code.len() && p.code[pc + 1] < p.strs.len() {
+			out.push("    \"${p.strs[p.code[pc + 1]].c_escape()}\"");
+		}
+		if op == OP_CALLX && pc + 1 < p.code.len() && p.code[pc + 1] < p.exts.len() {
+			out.push("    ${p.exts[p.code[pc + 1]].name}");
+		}
+		if (op == OP_CALL || op == OP_TAIL || op == OP_MK_CLOSURE) && pc + 1 < p.code.len() && p.code[pc + 1] < p.fns.len() {
+			out.push("    ${p.fns[p.code[pc + 1]].name}");
+		}
+		out.push("\n");
+		pc += 1 + n;
+	}
+	return out.join("");
+}

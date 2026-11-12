@@ -1,0 +1,147 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * suet.lib - libtallow-suet's entry points: the functions behind the
+ * TallowSuet GObject (src/libtallow-suet/tallow-suet.c).
+ *
+ * TALLOW: Tallow Ain't Like Lame Obsolete Wrappers.
+ *
+ * Rendered with -H, so its types and functions become the private C API
+ * the hand-written GObject layer calls. Nothing here aborts the host: a
+ * panic, a limit or a denied request is an outcome, not an exit.
+ */
+module suet.lib prefix "tlwsuet";
+
+import tallowc.util;
+import tallowc.diag;
+import tallowc.types;
+import tallowc.check;
+import suet.bc;
+import suet.compile;
+import suet.vm;
+import suet.driver;
+import suet.repl;
+
+/* how a run went: `how` is "exit", "panic", "limit", "denied", "error",
+ * "failed" (main returned an error), "compile" (diagnostics in report) or
+ * "unsupported" (what suet cannot run, in report) */
+struct RunResult {
+	how: own str,
+	code: i64,
+	msg: own str,
+	report: own str,
+}
+
+/* the policy a host configured, from plain values */
+fn make_policy(max_steps: i64, max_mem: i64, max_depth: i64, gir_allow: [str], sandbox: bool, caps: [str],
+		c_allow: bool) -> own Policy {
+	var p = policy_open();
+	p.max_steps = max_steps;
+	p.max_mem = max_mem;
+	p.max_depth = max_depth;
+	p.c_allow = c_allow;
+	for g in gir_allow {
+		p.gir_allow.push(g.dup());
+	}
+	if sandbox || caps.len() > 0 {
+		p.caps = caps_none();
+		if !sandbox {
+			p.c_allow = c_allow;
+		}
+	}
+	for cap in caps {
+		if cap.starts_with("fs:") {
+			p.caps.fs_read.push(cap[3..]);
+		} else if cap.starts_with("fs-write:") {
+			p.caps.fs_write.push(cap[9..]);
+		} else if cap == "net" {
+			p.caps.net = true;
+		} else if cap == "exec" {
+			p.caps.exec = true;
+		} else if cap.starts_with("env:") {
+			p.caps.env.push(cap[4..]);
+		}
+	}
+	return p;
+}
+
+/*
+ * compile and run a program (the file at `path`, or `source` standing in
+ * for it when use_source), with `args` as its arguments (args[0] is the
+ * program's name)
+ */
+fn run(path: str, source: str, use_source: bool, std: str, includes: [str], args: [str], max_steps: i64,
+		max_mem: i64, max_depth: i64, gir_allow: [str], sandbox: bool, caps: [str], c_allow: bool) -> own RunResult {
+	var c = compiler_new();
+	for dir in includes {
+		c.search.push(dir.dup());
+	}
+	c.search.push(std.dup());
+	if use_source {
+		c.overrides[path] = source.dup();
+	}
+	if !compiler_load(c, path, true) || !compiler_check(c) {
+		return RunResult { how = "compile", code = 1, msg = "the program has errors", report = c.d.out.str().dup() };
+	}
+	if c.main_item < 0 {
+		return RunResult { how = "compile", code = 1, msg = "the program has no `fn main()`", report = "" };
+	}
+	let p = compile_program(c, false);
+	if p.unsupported.len() > 0 {
+		return RunResult { how = "unsupported", code = 2, msg = "suet cannot run this program yet",
+			report = "${p.unsupported.join("\n")}\n" };
+	}
+	let pol = make_policy(max_steps, max_mem, max_depth, gir_allow, sandbox, caps, c_allow);
+	var d = driver_new(pol, false);
+	var m = machine(d, p);
+	m = vm_start(m, p.main_fn, p.main_args, args);
+	m = drive(d, m, p);
+	let o = outcome(d, m, p);
+	suet_flush();
+	return RunResult { how = o.how.dup(), code = o.code, msg = o.msg.dup(), report = "" };
+}
+
+/* the bytecode listing of a program, or its diagnostics */
+fn disassemble(path: str, source: str, use_source: bool, std: str, includes: [str]) -> own RunResult {
+	var c = compiler_new();
+	for dir in includes {
+		c.search.push(dir.dup());
+	}
+	c.search.push(std.dup());
+	if use_source {
+		c.overrides[path] = source.dup();
+	}
+	if !compiler_load(c, path, true) || !compiler_check(c) {
+		return RunResult { how = "compile", code = 1, msg = "the program has errors", report = c.d.out.str().dup() };
+	}
+	let p = compile_program(c, false);
+	return RunResult { how = "exit", code = 0, msg = disasm(p), report = p.unsupported.join("\n") };
+}
+
+/* ---- REPL sessions: the host holds the session and its machine ---- */
+
+fn session_new(std: str, includes: [str], max_steps: i64, max_mem: i64, max_depth: i64, gir_allow: [str],
+		sandbox: bool, caps: [str], c_allow: bool) -> own Session {
+	let pol = make_policy(max_steps, max_mem, max_depth, gir_allow, sandbox, caps, c_allow);
+	return session_make(std, includes, pol);
+}
+
+fn machine_new() -> own Vm {
+	return vm_empty();
+}
+
+/* evaluate one input; the session's `ok` and `error` say how it went */
+fn session_eval(s: Session, m: own Vm, text: str) -> own Vm {
+	return eval_input(s, m, text);
+}
+
+/* ---- for tests: the program of a source text, quietly ---- */
+
+fn compile_text(path: str, source: str, std: str) -> own ?Program {
+	var c = compiler_new();
+	c.search.push(std.dup());
+	c.overrides[path] = source.dup();
+	if !compiler_load(c, path, true) || !compiler_check(c) || c.main_item < 0 {
+		return none;
+	}
+	return some compile_program(c, false);
+}

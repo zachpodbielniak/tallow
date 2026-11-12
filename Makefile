@@ -51,6 +51,27 @@ LIB_PC      := $(OUTDIR)/$(LIB_NAME).pc
 WATCH_SRCS  := src/watch/tallow-watch.c
 WATCH_OBJS  := $(patsubst %.c,$(OBJDIR)/%.o,$(WATCH_SRCS))
 WATCH       := $(OUTDIR)/tallow-watch
+# suet, the bytecode VM (tallow 0.22): tallow-suet (the program `tallow
+# run --backend=suet` and `tallow repl` hand over to) and libtallow-suet,
+# both from the Tallow sources under src/compiler/suet/ (rendered by the
+# stage-2 tallow) and the C under src/suet/ and src/libtallow-suet/
+SUET_TLW      := $(sort $(wildcard src/compiler/suet/*.tlw))
+SUET_DISPATCH := $(OUTDIR)/suet/suet-dispatch.c
+SUET_GEN_C    := $(OUTDIR)/suet/tallow-suet.c
+SUET_OBJS     := $(OBJDIR)/suet/tallow-suet.o $(OBJDIR)/src/suet/suet-rt.o $(OBJDIR)/suet/suet-dispatch.o
+SUET          := $(OUTDIR)/tallow-suet
+SUETLIB_NAME  := tallow-suet-$(API_VERSION)
+SUETLIB_GEN_C := $(OUTDIR)/libtallow-suet/tlwsuet.c
+SUETLIB_GEN_H := $(OUTDIR)/libtallow-suet/tlwsuet.h
+SUETLIB_SRCS  := $(sort $(wildcard src/libtallow-suet/*.c))
+SUETLIB_HDRS  := src/libtallow-suet/tallow-suet.h
+SUETLIB_OBJS  := $(patsubst %.c,$(OBJDIR)/%.o,$(SUETLIB_SRCS)) $(OBJDIR)/libtallow-suet/tlwsuet.o \
+                 $(OBJDIR)/src/suet/suet-rt.o $(OBJDIR)/suet/suet-dispatch.o
+SUETLIB_SHARED := $(OUTDIR)/lib$(SUETLIB_NAME).so
+SUETLIB_PC    := $(OUTDIR)/$(SUETLIB_NAME).pc
+ifeq ($(HAVE_FFI),1)
+SUET_TARGETS  := $(SUET) $(SUETLIB_SHARED) $(SUETLIB_PC)
+endif
 
 # the self-hosted compiler: Tallow sources under src/compiler/
 TALLOWC_SRCS := $(sort $(wildcard src/compiler/tallowc/*.tlw src/compiler/tallowc/*/*.tlw))
@@ -67,6 +88,9 @@ TALLOW       := $(OUTDIR)/tallow
 BOOTSTRAP_C  := bootstrap/tallowc.c
 
 TEST_SRCS := $(sort $(wildcard tests/runtime/test-*.c tests/libtallow/test-*.c tests/test-*.c))
+ifeq ($(HAVE_FFI),1)
+TEST_SRCS += $(sort $(wildcard tests/libtallow-suet/test-*.c))
+endif
 TEST_BINS := $(patsubst tests/%.c,$(OUTDIR)/tests/%,$(TEST_SRCS))
 TEST_SUPPORT_SRCS := $(sort $(wildcard tests/support/*.c))
 TEST_SUPPORT_OBJS := $(patsubst %.c,$(OBJDIR)/%.o,$(TEST_SUPPORT_SRCS))
@@ -76,18 +100,20 @@ VERSION_H := $(OUTDIR)/include/tlw-version.h
 .PHONY: all runtime libtallow stage1 stage2 compiler tests test tests-unit tests-corpus \
         bootstrap-check regen-bootstrap gir install uninstall install-skills uninstall-skills \
         clean distclean help list-packages show-config check-deps fuzz coverage test-gtk \
-        test-valgrind tests-sanitize examples
+        test-valgrind tests-sanitize examples suet
 
-all: runtime compiler libtallow
+all: runtime compiler libtallow suet
 
 runtime: $(RT_STATIC) $(RT_SHARED) $(RT_PC)
 
 libtallow: $(LIB_SHARED) $(LIB_PC) $(WATCH)
+
+suet: $(SUET_TARGETS)
 
 include rules.mk
 
 # keep intermediate objects
 .SECONDARY:
 
--include $(RT_OBJS:.o=.d) $(LIB_OBJS:.o=.d) $(WATCH_OBJS:.o=.d) $(TEST_SUPPORT_OBJS:.o=.d) \
+-include $(RT_OBJS:.o=.d) $(LIB_OBJS:.o=.d) $(WATCH_OBJS:.o=.d) $(SUET_OBJS:.o=.d) $(SUETLIB_OBJS:.o=.d) $(TEST_SUPPORT_OBJS:.o=.d) \
          $(patsubst $(OUTDIR)/tests/%,$(OBJDIR)/tests/%.d,$(TEST_BINS))

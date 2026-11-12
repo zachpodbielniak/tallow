@@ -1,0 +1,4 @@
+repl.tlw:20:1: error[E0301]: unknown name `missing_name`
+    20 | missing_name + 1;
+       | ^
+tallow: panic: assertion failed at repl.tlw:21

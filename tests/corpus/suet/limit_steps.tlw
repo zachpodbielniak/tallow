@@ -1,0 +1,8 @@
+/* suet: --max-steps stops a program that never ends */
+fn main() {
+	print("spinning");
+	var i = 0;
+	while true {
+		i += 1;
+	}
+}

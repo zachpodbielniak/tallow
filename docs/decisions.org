@@ -60,6 +60,12 @@ Zero conversion at every GLib/GIR boundary. Copies are explicit, so no row of th
 ** suet as a functional core
 An interpreter that is =pure fn step(vm: own Vm) -> own Vm= cannot do anything but compute the next state; every effect comes back as a request the driver performs. That puts the whole sandbox in the driver: one function decides which GIR calls, files and sockets a program reaches, and the interpreter cannot bypass it because the checker forbids it from calling anything impure. The same shape makes the step testable in isolation (feed a state, compare the next one) and the corpus diff between the C and suet backends deterministic. It needs two extensions to =pure= (0.17): pure function types, and changing an =own= parameter the caller moved in, which no caller can observe.
 
+Built in 0.22.0 ([[file:compiler/suet.org][suet]]), with these choices:
+- *Its own program.* The VM is =tallow-suet= (and =libtallow-suet=), which =tallow run --backend=suet= and =tallow repl= hand over to, not code inside =tallow=: the compiler's bootstrap (=bootstrap/tallowc.c=, built with nothing but GLib) stays free of libffi and libgirepository, and the VM's sources (=src/compiler/suet/=) do not take part in the fixpoint.
+- *Every external call is a request*, even a pure prelude function: one path through the driver, one place the policy looks, and C functions are reached through one generated dispatch table (=src/suet/gen-dispatch.sh=) rather than hand-written wrappers.
+- *Two-word values, a mark-and-sweep heap.* A value is a tag and a payload in two parallel =[i64]= stacks, so arithmetic and locals never allocate; strings, collections and records live in a heap of =Obj= that the collector sweeps between instructions (the only moment every live value is on the stack). Reference semantics match the C's pointers; tuples (C values) are the exception.
+- *Refuse, do not half-run.* A program that uses a construct suet cannot run is refused with the full list before anything runs; the differential test keeps an explicit skip list, printed with the coverage.
+
 ** Pure reach: function types and higher-order pure code
 :PROPERTIES:
 :CUSTOM_ID: pure-reach

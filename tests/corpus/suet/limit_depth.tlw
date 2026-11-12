@@ -1,0 +1,8 @@
+/* suet: --max-depth stops runaway recursion before the host's stack does */
+fn down(n: i64) -> i64 {
+	return down(n + 1) + 1;
+}
+
+fn main() {
+	print("${down(0)}");
+}

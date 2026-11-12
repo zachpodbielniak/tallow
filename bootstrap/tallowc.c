@@ -469,7 +469,7 @@ tlw_cleanup_TlwProc(
 
 /* ---- types ---- */
 
-/* Opts (main.tlw:62) */
+/* Opts (main.tlw:63) */
 struct _TcMainOpts
 {
 	gchar *command;
@@ -7344,6 +7344,18 @@ gchar *
 tc_man_new_makefile(
 	const gchar *name
 );
+gboolean
+tc_backend_suet_requested(
+	GPtrArray *args
+);
+gchar *
+tc_backend_self_dir(
+	void
+);
+gint
+tc_backend_suet_handover(
+	GPtrArray *args
+);
 GHashTable *
 tc_lex_keywords(
 	void
@@ -9203,7 +9215,7 @@ const gint64 tc_caps_CAP_KINDS = 8;
 
 /* ---- inline blocks ---- */
 
-/* inline c block from main.tlw:36 */
+/* inline c block from main.tlw:37 */
 static inline gchar *
 tlw_inline_c0(
 	const gchar *name
@@ -9229,7 +9241,7 @@ tlw_inline_c0(
 	}
 }
 
-/* inline c block from main.tlw:377 */
+/* inline c block from main.tlw:378 */
 static inline gchar *
 tlw_inline_c1(
 	const gchar *text
@@ -9241,7 +9253,7 @@ tlw_inline_c1(
 	}
 }
 
-/* inline c block from main.tlw:382 */
+/* inline c block from main.tlw:383 */
 static inline gchar *
 tlw_inline_c2(
 	void
@@ -9252,7 +9264,7 @@ tlw_inline_c2(
 	}
 }
 
-/* inline c block from main.tlw:402 */
+/* inline c block from main.tlw:403 */
 static inline gchar *
 tlw_inline_c3(
 	void
@@ -9274,7 +9286,7 @@ tlw_inline_c3(
 	}
 }
 
-/* inline c block from main.tlw:519 */
+/* inline c block from main.tlw:520 */
 static inline gint
 tlw_inline_c4(
 	const gchar *name,
@@ -9312,7 +9324,7 @@ tlw_inline_c4(
 	}
 }
 
-/* inline c block from main.tlw:569 */
+/* inline c block from main.tlw:570 */
 static inline void
 tlw_inline_c5(
 	void
@@ -9323,7 +9335,7 @@ tlw_inline_c5(
 	}
 }
 
-/* inline c block from main.tlw:574 */
+/* inline c block from main.tlw:575 */
 static inline gchar *
 tlw_inline_c6(
 	const gchar *dir
@@ -9374,7 +9386,7 @@ tlw_inline_c6(
 	}
 }
 
-/* inline c block from main.tlw:779 */
+/* inline c block from main.tlw:780 */
 static inline gchar *
 tlw_inline_c7(
 	void
@@ -9385,7 +9397,7 @@ tlw_inline_c7(
 	}
 }
 
-/* inline c block from main.tlw:784 */
+/* inline c block from main.tlw:785 */
 static inline gboolean
 tlw_inline_c8(
 	const gchar *name
@@ -9880,9 +9892,24 @@ tlw_inline_c29(
 	}
 }
 
-/* inline c block from gir.tlw:80 */
+/* inline c block from backend.tlw:39 */
 static inline gchar *
 tlw_inline_c30(
+	void
+){
+	{
+
+		g_autofree gchar *exe = g_file_read_link("/proc/self/exe", NULL);
+
+		if (exe == NULL)
+			return g_strdup("");
+		return g_path_get_dirname(exe);
+	}
+}
+
+/* inline c block from gir.tlw:80 */
+static inline gchar *
+tlw_inline_c31(
 	const gchar *dir,
 	const gchar *ns
 ){
@@ -15445,7 +15472,7 @@ tc_xml_x_reader_free(
  * tc_main_cfg:
  * @name: (transfer none): a `str`
  *
- * Defined at main.tlw:36.
+ * Defined at main.tlw:37.
  *
  * Returns: (transfer full): a `str`
  */
@@ -15459,7 +15486,7 @@ tc_main_cfg(
 /*
  * tc_main_license_text:
  *
- * Defined at main.tlw:54.
+ * Defined at main.tlw:55.
  *
  * Returns: (transfer none): a `str`
  */
@@ -15473,7 +15500,7 @@ tc_main_license_text(
 /*
  * tc_main_usage:
  *
- * Defined at main.tlw:58.
+ * Defined at main.tlw:59.
  *
  * Returns: (transfer none): a `str`
  */
@@ -15481,14 +15508,14 @@ const gchar *
 tc_main_usage(
 	void
 ){
-	return "Usage:\n  tallow COMMAND [OPTION...] FILE.tlw\n  tallow build|run|test|check [OPTION...]   (the project of the nearest tallow.yaml)\n\nCommands:\n  render     render FILE.tlw (and its imports) to C (tallowc is tallow render)\n  check      type-check only\n  build      render, then compile with gcc against libtallow-rt\n  explain    show each item (or the one at -l LINE) beside the C it becomes;\n             `explain E0613` explains a diagnostic code\n  run        build into a cache and run FILE with the remaining arguments\n  test       build and run the `test` blocks of PATHS (files or directories)\n  fmt        print FILES formatted (-w: rewrite them, --check: list unformatted)\n  verify     prove the contracts of FILE with an SMT solver (z3 or cvc5)\n  lsp        a language server on stdin/stdout (also installed as tallow-lsp)\n  dap        a debug adapter (DAP) over gdb on stdin/stdout (also installed as tallow-dap)\n  new        scaffold the project NAME: tallow.yaml, src/, tests/, Makefile (--lib: a library)\n  list-packages  the Fedora packages the project of tallow.yaml needs, one per line\n  manifest   print tallow.yaml (or FILE) with every default filled in\n  version    print the version\n\nOptions:\n  -o FILE          output file (render: C, default stdout; build: executable)\n  -H FILE          also write a C header for the program's types and functions\n  --gir FILE       also write a GIR description (FILE is Namespace-Version.gir)\n  -l LINE          explain: only the item containing LINE\n  --c-only         explain: print only the C\n  --rebuild        run, test: ignore the cache\n  --test           render, build: the test blocks and a GTest main\n  -p PATH, --tap   test: run one test path / TAP output\n  --no-overflow    verify: do not prove the absence of integer overflow\n  --timeout SECS   verify: solver time per obligation (default 10)\n  --no-counterexample  verify: do not print the solver's counterexamples\n  --caps           check: print the capabilities the program needs (YAML)\n  --watch          run: hot-reload FILE when it or an import changes (tallow-watch)\n  --reloadable     render, build, explain: calls through a table a host can repoint\n  -t TARGET        build, run, check, list-packages: only this tallow.yaml target\n  --lib            new: scaffold a library instead of a program\n  -I DIR           add DIR to the module search path (repeatable)\n  --std DIR        standard library directory\n  -g, --debug      render, build: a #line per statement; build at -O0 -g3 for gdb and tallow dap\n  --no-line        no #line directives\n  --no-prelude     do not load tallow.prelude\n  -v               show the gcc command (build)\n  -V, --version    print the version\n  --license        print the license (AGPLv3)\n  -h, --help       this help\n\nExamples:\n  tallow render hello.tlw -o hello.c\n  tallow build hello.tlw -o hello && ./hello\n  tallow build -g hello.tlw -o hello && gdb ./hello\n  tallow check -I src src/main.tlw\n  tallow check --caps tool.tlw\n  tallow explain shapes.tlw -l 12\n  tallow explain E0613\n  tallow run script.tlw --verbose input.txt\n  tallow run --watch app.tlw\n  tallow test src/ --tap\n  tallow test lib.tlw -p '/lib/split keeps empty fields'\n  tallow fmt -w src/*.tlw\n  tallow verify isqrt.tlw\n  tallow verify -o smt/ --timeout 30 proofs.tlw\n  tallow render lib.tlw -o lib.c -H lib.h --gir Lib-1.0.gir\n  tallowc hello.tlw > hello.c\n  tallow new greeter && cd greeter && tallow build && tallow test\n  tallow run -- --verbose input.txt\n  tallow list-packages\n\nTALLOW: Tallow Ain't Like Lame Obsolete Wrappers.";
+	return "Usage:\n  tallow COMMAND [OPTION...] FILE.tlw\n  tallow build|run|test|check [OPTION...]   (the project of the nearest tallow.yaml)\n\nCommands:\n  render     render FILE.tlw (and its imports) to C (tallowc is tallow render)\n  check      type-check only\n  build      render, then compile with gcc against libtallow-rt\n  explain    show each item (or the one at -l LINE) beside the C it becomes;\n             `explain E0613` explains a diagnostic code\n  run        build into a cache and run FILE with the remaining arguments\n             (--backend=suet: on the bytecode VM instead, see tallow-suet --help)\n  repl       a read-eval-print loop on suet, the bytecode VM\n  test       build and run the `test` blocks of PATHS (files or directories)\n  fmt        print FILES formatted (-w: rewrite them, --check: list unformatted)\n  verify     prove the contracts of FILE with an SMT solver (z3 or cvc5)\n  lsp        a language server on stdin/stdout (also installed as tallow-lsp)\n  dap        a debug adapter (DAP) over gdb on stdin/stdout (also installed as tallow-dap)\n  new        scaffold the project NAME: tallow.yaml, src/, tests/, Makefile (--lib: a library)\n  list-packages  the Fedora packages the project of tallow.yaml needs, one per line\n  manifest   print tallow.yaml (or FILE) with every default filled in\n  version    print the version\n\nOptions:\n  -o FILE          output file (render: C, default stdout; build: executable)\n  -H FILE          also write a C header for the program's types and functions\n  --gir FILE       also write a GIR description (FILE is Namespace-Version.gir)\n  -l LINE          explain: only the item containing LINE\n  --c-only         explain: print only the C\n  --rebuild        run, test: ignore the cache\n  --test           render, build: the test blocks and a GTest main\n  -p PATH, --tap   test: run one test path / TAP output\n  --no-overflow    verify: do not prove the absence of integer overflow\n  --timeout SECS   verify: solver time per obligation (default 10)\n  --no-counterexample  verify: do not print the solver's counterexamples\n  --caps           check: print the capabilities the program needs (YAML)\n  --watch          run: hot-reload FILE when it or an import changes (tallow-watch)\n  --reloadable     render, build, explain: calls through a table a host can repoint\n  -t TARGET        build, run, check, list-packages: only this tallow.yaml target\n  --lib            new: scaffold a library instead of a program\n  -I DIR           add DIR to the module search path (repeatable)\n  --std DIR        standard library directory\n  -g, --debug      render, build: a #line per statement; build at -O0 -g3 for gdb and tallow dap\n  --no-line        no #line directives\n  --no-prelude     do not load tallow.prelude\n  -v               show the gcc command (build)\n  -V, --version    print the version\n  --license        print the license (AGPLv3)\n  -h, --help       this help\n\nExamples:\n  tallow render hello.tlw -o hello.c\n  tallow build hello.tlw -o hello && ./hello\n  tallow build -g hello.tlw -o hello && gdb ./hello\n  tallow check -I src src/main.tlw\n  tallow check --caps tool.tlw\n  tallow explain shapes.tlw -l 12\n  tallow explain E0613\n  tallow run script.tlw --verbose input.txt\n  tallow run --watch app.tlw\n  tallow run --backend=suet --max-steps 1000000 script.tlw\n  tallow repl\n  tallow test src/ --tap\n  tallow test lib.tlw -p '/lib/split keeps empty fields'\n  tallow fmt -w src/*.tlw\n  tallow verify isqrt.tlw\n  tallow verify -o smt/ --timeout 30 proofs.tlw\n  tallow render lib.tlw -o lib.c -H lib.h --gir Lib-1.0.gir\n  tallowc hello.tlw > hello.c\n  tallow new greeter && cd greeter && tallow build && tallow test\n  tallow run -- --verbose input.txt\n  tallow list-packages\n\nTALLOW: Tallow Ain't Like Lame Obsolete Wrappers.";
 }
 
 /*
  * tc_main_report:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at main.tlw:103.
+ * Defined at main.tlw:104.
  */
 void
 tc_main_report(
@@ -15517,7 +15544,7 @@ tc_main_report(
  * @c: (transfer none): a `Compiler`
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:116.
+ * Defined at main.tlw:117.
  *
  * Returns: a `bool`
  */
@@ -15573,7 +15600,7 @@ tc_main_front(
  * @c: (transfer none): a `Compiler`
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:143.
+ * Defined at main.tlw:144.
  *
  * Returns: a `bool`
  */
@@ -15669,7 +15696,7 @@ tc_main_write_extras(
  * @from: a `i64`
  * @to: a `i64`
  *
- * Defined at main.tlw:181.
+ * Defined at main.tlw:182.
  *
  * Returns: (transfer full): a `str`
  */
@@ -15698,7 +15725,7 @@ tc_main_source_lines(
  * tc_main_cmd_explain:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:197.
+ * Defined at main.tlw:198.
  *
  * Returns: a `int`
  */
@@ -15817,7 +15844,7 @@ tc_main_cmd_explain(
  * tc_main_cmd_render:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:257.
+ * Defined at main.tlw:258.
  *
  * Returns: a `int`
  */
@@ -15861,7 +15888,7 @@ tc_main_cmd_render(
  * tc_main_cmd_verify:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:285.
+ * Defined at main.tlw:286.
  *
  * Returns: a `int`
  */
@@ -15948,7 +15975,7 @@ tc_main_cmd_verify(
  * tc_main_cmd_check:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:322.
+ * Defined at main.tlw:323.
  *
  * Returns: a `int`
  */
@@ -15971,7 +15998,7 @@ tc_main_cmd_check(
  * tc_main_cmd_fmt:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:338.
+ * Defined at main.tlw:339.
  *
  * Returns: a `int`
  */
@@ -16044,7 +16071,7 @@ tc_main_cmd_fmt(
  * tc_main_sha256:
  * @text: (transfer none): a `str`
  *
- * Defined at main.tlw:377.
+ * Defined at main.tlw:378.
  *
  * Returns: (transfer full): a `str`
  */
@@ -16058,7 +16085,7 @@ tc_main_sha256(
 /*
  * tc_main_user_cache_dir:
  *
- * Defined at main.tlw:382.
+ * Defined at main.tlw:383.
  *
  * Returns: (transfer full): a `str`
  */
@@ -16074,7 +16101,7 @@ tc_main_user_cache_dir(
  * @c: (transfer none): a `Compiler`
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:387.
+ * Defined at main.tlw:388.
  */
 void
 tc_main_set_search(
@@ -16108,7 +16135,7 @@ tc_main_set_search(
 /*
  * tc_main_self_stamp:
  *
- * Defined at main.tlw:402.
+ * Defined at main.tlw:403.
  *
  * Returns: (transfer full): a `str`
  */
@@ -16125,7 +16152,7 @@ tc_main_self_stamp(
  * @o: (transfer none): a `Opts`
  * @mode: (transfer none): a `str`
  *
- * Defined at main.tlw:423.
+ * Defined at main.tlw:424.
  *
  * Returns: (transfer full): a `str`
  */
@@ -16251,7 +16278,7 @@ tc_main_build_cached(
  * @args: (transfer none): a `[str]`
  * @what: (transfer none): a `str`
  *
- * Defined at main.tlw:478.
+ * Defined at main.tlw:479.
  *
  * Returns: a `int`
  */
@@ -16303,7 +16330,7 @@ tc_main_run_exe(
  * tc_main_exec_watch:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:497.
+ * Defined at main.tlw:498.
  *
  * Returns: a `int`
  */
@@ -16352,7 +16379,7 @@ tc_main_exec_watch(
  * @name: (transfer none): a `str`
  * @argv: (transfer none): a `[str]`
  *
- * Defined at main.tlw:519.
+ * Defined at main.tlw:520.
  *
  * Returns: a `int`
  */
@@ -16368,7 +16395,7 @@ tc_main_exec_helper(
  * tc_main_cmd_run:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:552.
+ * Defined at main.tlw:553.
  *
  * Returns: a `int`
  */
@@ -16397,7 +16424,7 @@ tc_main_cmd_run(
 /*
  * tc_main_flush_stdout:
  *
- * Defined at main.tlw:569.
+ * Defined at main.tlw:570.
  */
 void
 tc_main_flush_stdout(
@@ -16411,7 +16438,7 @@ tc_main_flush_stdout(
  * tc_main_tlw_files_under:
  * @dir: (transfer none): a `str`
  *
- * Defined at main.tlw:574.
+ * Defined at main.tlw:575.
  *
  * Returns: (transfer full): a `str`
  */
@@ -16426,7 +16453,7 @@ tc_main_tlw_files_under(
  * tc_main_has_tests:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at main.tlw:618.
+ * Defined at main.tlw:619.
  *
  * Returns: a `bool`
  */
@@ -16453,7 +16480,7 @@ tc_main_has_tests(
  * tc_main_cmd_test:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:632.
+ * Defined at main.tlw:633.
  *
  * Returns: a `int`
  */
@@ -16565,7 +16592,7 @@ tc_main_cmd_test(
  * tc_main_gcc_flags:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at main.tlw:690.
+ * Defined at main.tlw:691.
  *
  * Returns: (transfer full): a `str`
  */
@@ -16663,7 +16690,7 @@ tc_main_gcc_flags(
  * @c: (transfer none): a `Compiler`
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:723.
+ * Defined at main.tlw:724.
  *
  * Returns: a `bool`
  */
@@ -16686,7 +16713,7 @@ tc_main_has_main(
  * tc_main_cmd_build:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:731.
+ * Defined at main.tlw:732.
  *
  * Returns: a `int`
  */
@@ -16785,7 +16812,7 @@ tc_main_cmd_build(
 /*
  * tc_main_current_dir:
  *
- * Defined at main.tlw:779.
+ * Defined at main.tlw:780.
  *
  * Returns: (transfer full): a `str`
  */
@@ -16800,7 +16827,7 @@ tc_main_current_dir(
  * tc_main_have_program:
  * @name: (transfer none): a `str`
  *
- * Defined at main.tlw:784.
+ * Defined at main.tlw:785.
  *
  * Returns: a `bool`
  */
@@ -16815,7 +16842,7 @@ tc_main_have_program(
  * tc_main_find_manifest:
  * @dir: (transfer none): a `str`
  *
- * Defined at main.tlw:791.
+ * Defined at main.tlw:792.
  *
  * Returns: (transfer full): a `str`
  */
@@ -16856,7 +16883,7 @@ tc_main_find_manifest(
  * @root: (transfer none): a `str`
  * @p: (transfer none): a `str`
  *
- * Defined at main.tlw:808.
+ * Defined at main.tlw:809.
  *
  * Returns: (transfer full): a `str`
  */
@@ -16876,7 +16903,7 @@ tc_main_under(
  * @root: (transfer none): a `str`
  * @p: (transfer none): a `str`
  *
- * Defined at main.tlw:816.
+ * Defined at main.tlw:817.
  *
  * Returns: (transfer full): a `str`
  */
@@ -16900,7 +16927,7 @@ tc_main_shown(
  * @line: a `i64`
  * @col: a `i64`
  *
- * Defined at main.tlw:824.
+ * Defined at main.tlw:825.
  *
  * Returns: a `i64`
  */
@@ -16927,7 +16954,7 @@ tc_main_offset_of(
  * tc_main_load_manifest:
  * @path: (transfer none): a `str`
  *
- * Defined at main.tlw:840.
+ * Defined at main.tlw:841.
  *
  * Returns: (transfer full): a `Manifest`
  */
@@ -16997,7 +17024,7 @@ tc_main_load_manifest(
  * tc_main_is_project_call:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:869.
+ * Defined at main.tlw:870.
  *
  * Returns: a `bool`
  */
@@ -17034,7 +17061,7 @@ tc_main_is_project_call(
  * @m: (transfer none): a `Manifest`
  * @root: (transfer none): a `str`
  *
- * Defined at main.tlw:892.
+ * Defined at main.tlw:893.
  *
  * Returns: a `bool`
  */
@@ -17165,7 +17192,7 @@ tc_main_project_opts(
  * @o: (transfer none): a `Opts`
  * @m: (transfer none): a `Manifest`
  *
- * Defined at main.tlw:937.
+ * Defined at main.tlw:938.
  *
  * Returns: (transfer full): a `[i64]`
  */
@@ -17219,7 +17246,7 @@ tc_main_chosen_targets(
  * @root: (transfer none): a `str`
  * @build: (transfer none): a `str`
  *
- * Defined at main.tlw:959.
+ * Defined at main.tlw:960.
  *
  * Returns: a `int`
  */
@@ -17397,7 +17424,7 @@ tc_main_project_library(
  * @m: (transfer none): a `Manifest`
  * @root: (transfer none): a `str`
  *
- * Defined at main.tlw:1030.
+ * Defined at main.tlw:1031.
  *
  * Returns: a `int`
  */
@@ -17484,7 +17511,7 @@ tc_main_project_build(
  * @m: (transfer none): a `Manifest`
  * @root: (transfer none): a `str`
  *
- * Defined at main.tlw:1064.
+ * Defined at main.tlw:1065.
  *
  * Returns: a `int`
  */
@@ -17560,7 +17587,7 @@ tc_main_project_run(
  * @m: (transfer none): a `Manifest`
  * @root: (transfer none): a `str`
  *
- * Defined at main.tlw:1085.
+ * Defined at main.tlw:1086.
  *
  * Returns: a `int`
  */
@@ -17672,7 +17699,7 @@ tc_main_project_packages(
  * tc_main_project_new:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:1131.
+ * Defined at main.tlw:1132.
  *
  * Returns: a `int`
  */
@@ -17795,7 +17822,7 @@ tc_main_project_new(
  * tc_main_cmd_project:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:1186.
+ * Defined at main.tlw:1187.
  *
  * Returns: a `int`
  */
@@ -17933,7 +17960,7 @@ tc_main_cmd_project(
  * tlw_user_main:
  * @args: (transfer none): a `[str]`
  *
- * Defined at main.tlw:1260.
+ * Defined at main.tlw:1261.
  *
  * Returns: a `int`
  */
@@ -17946,6 +17973,9 @@ tlw_user_main(
 	g_autofree gchar *invoked = NULL;
 	gboolean have_command = 0;
 	o = tc_main_opts_new(g_strdup("render"), g_strdup(""), g_strdup(""), g_ptr_array_new_with_free_func(g_free), g_strdup(""), FALSE, FALSE, FALSE, g_strdup(""), g_strdup(""), 0, FALSE, g_ptr_array_new_with_free_func(g_free), FALSE, g_ptr_array_new_with_free_func(g_free), FALSE, FALSE, FALSE, FALSE, 10, FALSE, FALSE, FALSE, g_strdup(""), g_strdup(""), FALSE, FALSE, FALSE);
+	if (tc_backend_suet_requested(args)) {
+		return tc_backend_suet_handover(args);
+	}
 	i = 1;
 	invoked = tlw_str_basename(((gchar *)g_ptr_array_index(args, tlw_index(0, args->len))));
 	have_command = tlw_str_eq(invoked, "tallowc");
@@ -18142,6 +18172,8 @@ tlw_user_main(
 		}
 		else if ((tlw_str_eq((o)->command, "run") && tlw_str_eq(a, "--watch"))) {
 			(o)->watch = TRUE;
+		}
+		else if (tlw_str_eq(a, "--backend=c")) {
 		}
 		else if (((!have_command) && ((((((((((((tlw_str_eq(a, "render") || tlw_str_eq(a, "check")) || tlw_str_eq(a, "build")) || tlw_str_eq(a, "explain")) || tlw_str_eq(a, "run")) || tlw_str_eq(a, "test")) || tlw_str_eq(a, "fmt")) || tlw_str_eq(a, "lsp")) || tlw_str_eq(a, "dap")) || tlw_str_eq(a, "verify")) || tlw_str_eq(a, "new")) || tlw_str_eq(a, "list-packages")) || tlw_str_eq(a, "manifest")))) {
 			{
@@ -59711,6 +59743,122 @@ tc_man_new_makefile(
 }
 
 /*
+ * tc_backend_suet_requested:
+ * @args: (transfer none): a `[str]`
+ *
+ * Defined at backend.tlw:16.
+ *
+ * Returns: a `bool`
+ */
+gboolean
+tc_backend_suet_requested(
+	GPtrArray *args
+){
+	if ((((gint64)(args)->len) < 2)) {
+		return FALSE;
+	}
+	if (tlw_str_eq(((gchar *)g_ptr_array_index(args, tlw_index(1, args->len))), "repl")) {
+		return TRUE;
+	}
+	if ((!tlw_str_eq(((gchar *)g_ptr_array_index(args, tlw_index(1, args->len))), "run"))) {
+		return FALSE;
+	}
+	{
+		gint64 i = 0;
+		gint64 tlw_end0 = 0;
+		tlw_end0 = ((gint64)(args)->len);
+		for (i = 2; i < tlw_end0; i++) {
+			const gchar *a = NULL;
+			a = ((gchar *)g_ptr_array_index(args, tlw_index(i, args->len)));
+			if (tlw_str_eq(a, "--backend=suet")) {
+				return TRUE;
+			}
+			if ((!tlw_str_starts_with(a, "-"))) {
+				return FALSE;
+			}
+		}
+	}
+	return FALSE;
+}
+
+/*
+ * tc_backend_self_dir:
+ *
+ * Defined at backend.tlw:39.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tc_backend_self_dir(
+	void
+){
+	return tlw_inline_c30();
+}
+
+/*
+ * tc_backend_suet_handover:
+ * @args: (transfer none): a `[str]`
+ *
+ * Defined at backend.tlw:48.
+ *
+ * Returns: a `int`
+ */
+gint
+tc_backend_suet_handover(
+	GPtrArray *args
+){
+	GError *tlw_err = NULL;
+	{
+		g_autofree gchar *exe = NULL;
+		g_autoptr(GPtrArray) argv = NULL;
+		{
+			g_autofree gchar *tlw_t0 = NULL;
+			exe = g_strdup_printf("%s/tallow-suet", (tlw_t0 = tc_backend_self_dir()));
+		}
+		if ((!tlw_file_exists(exe))) {
+			{
+				gchar *tlw_n1 = NULL;
+				tlw_n1 = g_strdup("tallow-suet");
+				g_clear_pointer(&exe, g_free);
+				exe = tlw_n1;
+			}
+		}
+		{
+			g_autoptr(GPtrArray) tlw_a2 = NULL;
+			tlw_a2 = g_ptr_array_new_with_free_func(g_free);
+			g_ptr_array_add(tlw_a2, g_strdup(exe));
+			argv = g_steal_pointer(&tlw_a2);
+		}
+		{
+			gint64 i = 0;
+			gint64 tlw_end3 = 0;
+			tlw_end3 = ((gint64)(args)->len);
+			for (i = 1; i < tlw_end3; i++) {
+				g_ptr_array_add(argv, g_strdup(((gchar *)g_ptr_array_index(args, tlw_index(i, args->len)))));
+			}
+		}
+		{
+			gint64 tlw_r4 = 0;
+			tlw_run_command(argv, &tlw_r4, &tlw_err);
+			if ((tlw_err == NULL)) {
+				gint64 status = 0;
+				status = tlw_r4;
+				return ((gint)(status));
+			}
+			else {
+				g_autoptr(GError) e = g_steal_pointer(&tlw_err);
+				{
+					g_autofree gchar *tlw_t5 = NULL;
+					tlw_printerr((tlw_t5 = g_strdup_printf("tallow: cannot run tallow-suet (the suet backend; build it with libffi-devel): %s", (e)->message)));
+				}
+				return 1;
+			}
+		}
+	}
+	tlw_unreachable();
+}
+
+/*
  * tc_lex_keywords:
  *
  * Defined at lexer.tlw:36.
@@ -67397,7 +67545,7 @@ tc_gir_run_listing(
 	const gchar *dir,
 	const gchar *ns
 ){
-	return tlw_inline_c30(dir, ns);
+	return tlw_inline_c31(dir, ns);
 }
 
 /*

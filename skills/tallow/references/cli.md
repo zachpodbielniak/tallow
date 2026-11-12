@@ -21,6 +21,8 @@ Exit 0 ok, 1 compile errors (stderr), 2 usage; `run`/`test` return the program's
 | `tallow test [PATHS]` in a project: manifest `sources` on the search path; no PATHS = manifest `tests` | 0.20 |
 | `tallow new NAME [--lib]` (tallow.yaml, src/, tests/, .gitignore, three-file Makefile calling tallow) | 0.20 |
 | `tallow list-packages [-t NAME]` (Fedora packages, sorted, one per line) / `tallow manifest [FILE]` (resolved manifest) | 0.20 |
+| `tallow run --backend=suet [SANDBOX OPTS] FILE [ARGS...]` (bytecode VM, no gcc; see suet.md) | 0.22 |
+| `tallow repl [SANDBOX OPTS]` (statements, expressions printed, items kept) | 0.22 |
 | `tallow lsp` (also `tallow-lsp`): diagnostics, hover (decl + C), definition, formatting | 0.9 |
 | `tallow dap` (also `tallow-dap`): Debug Adapter Protocol over gdb; see [debugging.md](debugging.md) | 0.19 |
 | `tallow version`, `--version`, `--license`, `--help` | 0.2 |
@@ -53,6 +55,10 @@ targets:                        # default: one program named `name`, entry src/m
 - YAML subset (reader in `tallowc.yaml`): block maps/lists, `- key: v` items, flow lists of scalars, `{}`, plain/'single'/"double" one-line scalars, `#` comments, leading `---`, `...`. Anchors, tags, `|`/`>`, flow maps, nested flow, `? ` keys, second document: E0902. Malformed (dup key, tabs, bad indentation, unterminated quote): E0901. Unknown key: E0903. Wrong value: E0904.
 - `uses` packages are checked with `pkg-config --exists` (a missing one prints its Fedora package); `list-packages` maps pkg-config names to Fedora `-devel` packages (unknown: `pkgconfig(NAME)`).
 - Reference: `docs/reference/manifest.org`; example: `examples/tally/`.
+
+## tallow-suet (0.22)
+
+What `tallow run --backend=suet` and `tallow repl` hand over to (installed beside `tallow`). `tallow-suet run|repl|disasm [OPTS] [FILE [ARGS]]`. Sandbox options: `--max-steps N`, `--max-mem BYTES`, `--max-depth N` (default 100000), `--sandbox` (no capabilities, no foreign C), `--allow fs:DIR|fs-write:DIR|net|exec|env:NAME|env:*` (repeatable, implies `--sandbox`), `--gir Ns|Ns.*|Ns.fn` (repeatable allowlist), `--no-c`. Exit: the program's status; 1 for `tallow: suet: limit reached: ...` / `sandbox: denied ...`; 2 for `tallow: suet cannot run FILE yet:` (list follows). Panics abort exactly like native (134).
 
 ## Building rendered C by hand
 
