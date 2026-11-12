@@ -88,7 +88,7 @@ A value is two words, a tag and a payload, kept in two parallel stacks (=tg=, =s
 
 Heap objects (=Obj=): =OStr=, =OArr= (tags and values), =ORec= (kind, variant, fields: kind is the struct or sum item, =-1= a tuple, =-2= an error with message, code and domain, =-3= a closure whose variant is the function and whose fields are the captures), =OMapS= and =OMapI= (maps with =str= and =i64= keys), =OFree=.
 
-Strings are immutable, so =.dup()= is free and constants are shared. Structs, arrays and maps are references, as their C is pointers: a struct passed to a function and changed there is changed for the caller. Tuples are values in C but references here: aliasing a =var= tuple and then assigning one element (=t.0 = v=) is the one place the backends could disagree; the checker's ownership rules make it rare.
+Strings are immutable, so =.dup()= is free and constants are shared. Structs, arrays and maps are references, as their C is pointers: a struct passed to a function and changed there is changed for the caller. Tuples are values in C but references here: aliasing a =var= tuple and then assigning one element (=t.0 = v=) could make the backends disagree; the checker's ownership rules make it rare. =for k, v in m= over a map visits the keys sorted on suet and in hash-table order (unspecified) in C; =.keys()= is sorted on both, which is why the corpus iterates over it.
 
 ** Instructions
 Grouped as the step dispatches them (=OP_*= in =suet.bc=; =tallow-suet disasm= prints the mnemonics):
