@@ -15,7 +15,7 @@ import tallowc.diag;
 /* ---- operators, modes, builtins ---- */
 
 type Op =
-	| OpAdd | OpSub | OpMul | OpDiv | OpMod
+	| OpAdd | OpSub | OpMul | OpDiv | OpMod | OpPow
 	| OpEq | OpNe | OpLt | OpLe | OpGt | OpGe
 	| OpAnd | OpOr
 	| OpBitAnd | OpBitOr | OpBitXor | OpShl | OpShr
@@ -142,13 +142,18 @@ struct Expr {
 	dicts: own [str],
 	/* a self call in tail position lowered to a jump (tallow 0.15) */
 	tail: bool,
+	/* an operator on a type implementing a tallow.ops interface (0.15):
+	 * the impl method, and how its result is used: 0 the value itself,
+	 * 1 `cmp(a, b) <op> 0`, 2 `!eq(a, b)` */
+	op_fn: i64,
+	op_kind: i64,
 }
 
 /* every expression is built through here so annotations start unset */
 fn mk_expr(k: own ExprK, l: own Loc) -> own Expr {
 	return Expr { k = k, loc = l, ty = -1, mode = MValue, sym = -1, item = -1, is_method = false,
 		builtin = BNone, vitem = -1, vidx = -1, is_ctor = false, ctor_name = "", try_target = false,
-		fallible = false, dicts = [], tail = false };
+		fallible = false, dicts = [], tail = false, op_fn = -1, op_kind = 0 };
 }
 
 /* ---- patterns ---- */

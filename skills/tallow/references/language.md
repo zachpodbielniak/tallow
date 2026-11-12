@@ -102,6 +102,10 @@ Adjacent clauses → one fn whose body is a match on the params (tuple of them i
 
 `return f(..)` inside `f` (also a clause/guard value) → jump to the top with params reassigned: constant stack. Borrowed pointer params must get a borrowed param / its field or element / a literal (locals are freed by the jump); scalars and `own` params take anything. Not in lambdas, async, fallible or dict fns; no mutual recursion. `@tailrec` before the fn → every self call must be such a tail call (E0421).
 
+## Math (tallow 0.15)
+
+`a ** b`: tighter than `*` and prefix `-` (`-x ** 2` = `-(x ** 2)`), right-assoc, rhs may be negated; f64 → `pow`, ints → `tlw_pow_i64` (wraps, negative exp panics). Operators on structs/sums/externs via `import tallow.ops;` impls: Add Sub Mul Div Rem Pow(`exp: i64`) Neg (`-> own Self`), Eq (`eq -> bool`), Ord (`cmp -> i64`; `<` = `cmp(a,b) < 0`; `==` falls back to Ord). Static direct calls; missing impl E0405. `own Self` iface returns allowed; calling one through a dict is E0209. `import tallow.math as M`: libm (`sqrt sin ln ...`), `PI E I64_MAX`, `checked_add/sub/mul/div/pow -> ?i64`, `wrapping_*`, `saturating_*`, `div_floor mod_floor gcd lcm isqrt is_prime factorial choose`. `import tallow.num as N` (GMP/MPFR): `N.big(5)`, `N.big_parse(s, 10)`, `N.big_factorial(n)`, `N.rational(1, 3)`, `N.big_float(2.0, 256)`, `N.big_pi(prec)`; operators work; `x.to_str()` (`BigFloat.to_str(digits)`). `uses pkg "name";` links a pkg-config package.
+
 ## Interfaces (tallow 0.6)
 
 ```tallow

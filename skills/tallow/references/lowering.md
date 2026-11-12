@@ -34,6 +34,8 @@ Authoritative table: `docs/reference/lowering.org`; every row is pinned by a gol
 | `where s = e` | arm-local `s`, assigned before the value |
 | `match (a, b)` | elements evaluated once; conjunction of column tests |
 | `x \|> f(a)` | `f(x, a)` |
+| `a ** b` (0.15) | `pow(a, b)` / `tlw_pow_i64(a, b)` |
+| `a + b` with `impl Add for T` (0.15) | `t_add(a, b)`; `a < b` → `(t_cmp(a, b) < 0)` |
 | `return f(a)` inside `f` (0.15) | body `tlw_tail: { .. }`; `{ T tlw_tc0 = a; p = tlw_tc0; } goto tlw_tail;` |
 | `Gio.File.new_for_path(p)` (GIR, tallow) | `g_file_new_for_path(p)`; parent-typed ctors cast: `(GtkWindow *)gtk_window_new()` |
 | `let f = <GIR own>` | `GFile *f __attribute__((cleanup(tlw_cleanup_GFile))) = NULL;` + one static cleanup helper |

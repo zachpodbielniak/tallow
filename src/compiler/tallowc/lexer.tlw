@@ -23,7 +23,7 @@ type TokKind =
 	| ColonColon | Dot | DotDot | Arrow | FatArrow | Question | QQ | Bang | Assign
 	| PlusEq | MinusEq | StarEq | SlashEq | PercentEq | EqEq | NotEq | Lt | Le | Gt | Ge
 	| Plus | Minus | Star | Slash | Percent | AmpAmp | PipePipe | Amp | Pipe | Caret
-	| Tilde | Shl | Shr | PipeGt | Backslash | At | DollarParen | Underscore | TCommand;
+	| Tilde | Shl | Shr | StarStar | PipeGt | Backslash | At | DollarParen | Underscore | TCommand;
 
 struct Token {
 	kind: TokKind,
@@ -97,7 +97,7 @@ tok_name(k) = match k {
 	StarEq => "`*=`", SlashEq => "`/=`", PercentEq => "`%=`", EqEq => "`==`", NotEq => "`!=`",
 	Lt => "`<`", Le => "`<=`", Gt => "`>`", Ge => "`>=`", Plus => "`+`", Minus => "`-`",
 	Star => "`*`", Slash => "`/`", Percent => "`%`", AmpAmp => "`&&`", PipePipe => "`||`",
-	Amp => "`&`", Pipe => "`|`", Caret => "`^`", Tilde => "`~`", Shl => "`<<`", Shr => "`>>`",
+	Amp => "`&`", Pipe => "`|`", Caret => "`^`", Tilde => "`~`", Shl => "`<<`", Shr => "`>>`", StarStar => "`**`",
 	PipeGt => "`|>`", Backslash => "`\\`", At => "`@`", DollarParen => "`$(`", TCommand => "command `$(...)`",
 	Underscore => "`_`",
 }
@@ -472,6 +472,7 @@ fn lexer_punct(lx: Lexer) -> bool {
 	else if c == '+' && n == '=' { kind = PlusEq; }
 	else if c == '-' && n == '=' { kind = MinusEq; }
 	else if c == '*' && n == '=' { kind = StarEq; }
+	else if c == '*' && n == '*' { kind = StarStar; }
 	else if c == '/' && n == '=' { kind = SlashEq; }
 	else if c == '%' && n == '=' { kind = PercentEq; }
 	else if c == '=' && n == '=' { kind = EqEq; }

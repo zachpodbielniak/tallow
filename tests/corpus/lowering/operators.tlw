@@ -1,0 +1,40 @@
+/* `**` and operators on types with tallow.ops impls (tallow 0.15) */
+import tallow.ops;
+
+struct V2 {
+	x: f64,
+	y: f64,
+}
+
+impl Add for V2 {
+	fn add(self, other: V2) -> own V2 = V2 { x = self.x + other.x, y = self.y + other.y };
+}
+
+impl Neg for V2 {
+	fn neg(self) -> own V2 = V2 { x = -self.x, y = -self.y };
+}
+
+impl Eq for V2 {
+	fn eq(self, other: V2) -> bool = self.x == other.x && self.y == other.y;
+}
+
+type Money = Cents { n: i64 };
+
+impl Ord for Money {
+	fn cmp(self, other: Money) -> i64 = match (self, other) {
+		(Cents { n = a }, Cents { n = b }) => a - b,
+	};
+}
+
+fn main() {
+	let b: u8 = 3;
+	let x = 1.5;
+	print("${2 ** 10} ${-2 ** 2} ${2 ** 3 ** 2} ${b ** 5} ${x ** 2.0}");
+	let a = V2 { x = 1.0, y = 2.0 };
+	let s = a + V2 { x = 3.0, y = 4.0 } + a;
+	let n = -s;
+	print("${s.x} ${s.y} ${n.x} ${a == a} ${a != s}");
+	let m = Cents { n = 5 };
+	let k = Cents { n = 7 };
+	print("${m < k} ${m >= k} ${m == m}");
+}

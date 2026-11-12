@@ -1,0 +1,10 @@
+import tallow.ops;
+
+/* a dictionary-passing function cannot own an erased `Self` */
+sum_pair :: Add a => a -> a -> ()
+sum_pair(x, y) {
+	let s = x.add(y);
+}
+
+fn main() {
+}

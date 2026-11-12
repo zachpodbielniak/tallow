@@ -175,7 +175,7 @@ $(OBJDIR)/tests/support/%.o: tests/support/%.c
 		-c $< -o $@
 
 GEN_CFLAGS_CORE := $(shell $(PKG_CONFIG) --cflags $(DEPS_CORE) 2>/dev/null)
-TEST_ENV := TLW_TALLOW=$(CURDIR)/$(TALLOW) TLW_LUA_PKG='$(LUA_PKG)' \
+TEST_ENV := TLW_TALLOW=$(CURDIR)/$(TALLOW) TLW_LUA_PKG='$(LUA_PKG)' TLW_HAVE_GMP=$(HAVE_GMP) \
             TLW_GEN_CFLAGS='$(GEN_WARNINGS) $(CFLAGS_BUILD) -Werror -I$(CURDIR)/src/runtime $(GEN_CFLAGS_CORE)' \
             TLW_GEN_LIBS='$(CURDIR)/$(RT_STATIC) $(LDFLAGS) $(LDFLAGS_DEPS)' \
             TALLOW_GIR_PATH=../../fixtures/gir G_DEBUG=gc-friendly ASAN_OPTIONS=detect_leaks=1 \
@@ -348,6 +348,7 @@ list-packages:
 	@echo "lsp:       (none: the JSON reader is part of tallow)"
 	@echo "lua:       $(PKGS_LUA)"
 	@echo "embed:     $(PKGS_EMBED) (libtallow's in-process backend; gcc is the fallback)"
+	@echo "num:       $(PKGS_NUM) (tallow.num: BigInt, Rational, BigFloat)"
 	@echo "extra:     $(PKGS_EXTRA)"
 	@echo "tooling:   $(PKGS_TOOLING)"
 
@@ -355,7 +356,7 @@ show-config:
 	@echo "tallow $(VERSION) ($(GIT_SHA))"
 	@echo "build:     $(BUILD_TYPE)  out: $(OUTDIR)"
 	@echo "prefix:    $(PREFIX)"
-	@echo "lua:       $(LUA_FLAVOUR)  dex: $(HAVE_DEX)  gccjit: $(HAVE_GCCJIT)"
+	@echo "lua:       $(LUA_FLAVOUR)  dex: $(HAVE_DEX)  gccjit: $(HAVE_GCCJIT)  gmp: $(HAVE_GMP)"
 	@echo "CFLAGS:    $(CFLAGS)"
 
 help:

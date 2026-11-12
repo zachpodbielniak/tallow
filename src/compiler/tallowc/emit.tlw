@@ -1666,7 +1666,7 @@ fn emit_index(em: Em, e: Expr, obj: Expr, index: Expr) -> own CVal {
 
 fn op_text(op: Op) -> str {
 	return match op {
-		OpAdd => "+", OpSub => "-", OpMul => "*", OpDiv => "/", OpMod => "%", OpEq => "==", OpNe => "!=",
+		OpAdd => "+", OpSub => "-", OpMul => "*", OpDiv => "/", OpMod => "%", OpPow => "**", OpEq => "==", OpNe => "!=",
 		OpLt => "<", OpLe => "<=", OpGt => ">", OpGe => ">=", OpAnd => "&&", OpOr => "||", OpBitAnd => "&",
 		OpBitOr => "|", OpBitXor => "^", OpShl => "<<", OpShr => ">>", OpNeg => "-", OpNot => "!",
 		OpBitNot => "~",
@@ -1675,6 +1675,58 @@ fn op_text(op: Op) -> str {
 
 fn is_narrow(k: TKind) -> bool {
 	return k == KI8 || k == KI16 || k == KU8 || k == KU16;
+}
+
+/*
+ * `a ** b` (tallow 0.15): libm pow/powf for floats; for integers the
+ * runtime's exponentiation by squaring (wrapping on overflow, a negative
+ * exponent panics), in 64 bits and cast back for narrower types
+ */
+fn emit_pow(em: Em, t: i64, lc: str, rc: str) -> own CVal {
+	let c = em.c;
+	let k = c.types[t].kind;
+	if k == KF64 {
+		return cv("pow(${lc}, ${rc})", false);
+	}
+	if is_float(c, t) {
+		return cv("powf(${lc}, ${rc})", false);
+	}
+	let unsigned = k == KU8 || k == KU16 || k == KU32 || k == KU64;
+	if unsigned {
+		if k == KU64 {
+			return cv("tlw_pow_u64(${lc}, ${rc})", false);
+		}
+		return cv("((${ctype(em, t, false)})tlw_pow_u64((guint64)(${lc}), (guint64)(${rc})))", false);
+	}
+	if k == KI64 {
+		return cv("tlw_pow_i64(${lc}, ${rc})", false);
+	}
+	return cv("((${ctype(em, t, false)})tlw_pow_i64((gint64)(${lc}), (gint64)(${rc})))", false);
+}
+
+/*
+ * an operator on a type with a tallow.ops impl (tallow 0.15): a call of
+ * the impl method, `type_add(a, b)`; comparisons through Ord become
+ * `(type_cmp(a, b) < 0)` and `!=` through Eq `(!type_eq(a, b))`
+ */
+fn emit_op_call(em: Em, e: Expr, op: Op, l: Expr, r: ?Expr) -> own CVal {
+	let c = em.c;
+	let f = item_of(c, e.op_fn);
+	let ps = item_params(c, f);
+	var args: [str] = [];
+	args.push(upcast(em, l, ps[0].ty, emit_val(em, l, want_for(ps[0].ownp))));
+	match r {
+		some rr => args.push(upcast(em, rr, ps[1].ty, emit_val(em, rr, want_for(ps[1].ownp)))),
+		none => {}
+	}
+	let call = "${f.c_name}(${args.join(", ")})";
+	if e.op_kind == 1 {
+		return cv("(${call} ${op_text(op)} 0)", false);
+	}
+	if e.op_kind == 2 {
+		return cv("(!${call})", false);
+	}
+	return cv(call, false);
 }
 
 /* binary operators; && and || with statement-needing operands short-circuit by hand */
@@ -1721,6 +1773,9 @@ fn emit_binary(em: Em, op: Op, l: Expr, r: Expr) -> own CVal {
 			return cv("(!tlw_str_eq(${lc}, ${rc}))", false);
 		}
 		return cv("(tlw_str_cmp(${lc}, ${rc}) ${op_text(op)} 0)", false);
+	}
+	if op == OpPow {
+		return emit_pow(em, lt, lc, rc);
 	}
 	/* narrow integer arithmetic is truncated back to its type */
 	let arith = op == OpAdd || op == OpSub || op == OpMul || op == OpDiv || op == OpMod ||
@@ -1993,8 +2048,18 @@ fn emit_raw(em: Em, e: Expr) -> own CVal {
 				none => return cv("tlw_str_slice_from(${emit_val(em, obj, WBorrow)}, ${emit_val(em, lo, WBorrow)})", false),
 			}
 		}
-		EUnary { op, operand } => return cv("(${op_text(op)}${emit_val(em, operand, WBorrow)})", false),
-		EBinary { op, lhs, rhs } => return emit_binary(em, op, lhs, rhs),
+		EUnary { op, operand } => {
+			if e.op_fn >= 0 {
+				return emit_op_call(em, e, op, operand, none);
+			}
+			return cv("(${op_text(op)}${emit_val(em, operand, WBorrow)})", false);
+		}
+		EBinary { op, lhs, rhs } => {
+			if e.op_fn >= 0 {
+				return emit_op_call(em, e, op, lhs, some rhs);
+			}
+			return emit_binary(em, op, lhs, rhs);
+		}
 		ECast { operand, .. } => return cv("((${ctype(em, e.ty, false)})(${emit_val(em, operand, WBorrow)}))", false),
 		ETry { call } => {
 			let v = emit_fallible_call(em, call);

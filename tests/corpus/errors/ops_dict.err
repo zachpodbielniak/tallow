@@ -1,0 +1,4 @@
+ops_dict.tlw:6:12: error[E0209]: `add` returns an owned `Self`, which a dictionary-passing function cannot hold; add `@specialize`
+     6 | 	let s = x.add(y);
+       | 	          ^
+tallow: 1 error

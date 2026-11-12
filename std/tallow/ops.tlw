@@ -1,0 +1,57 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallow.ops - the interfaces behind operators on your own types
+ * (tallow 0.15).
+ *
+ *   import tallow.ops;
+ *   struct V2 { x: f64, y: f64 }
+ *   impl Add for V2 {
+ *       fn add(self, other: V2) -> own V2 = V2 { x = self.x + other.x, y = self.y + other.y };
+ *   }
+ *   let w = a + b;      // v2_add(a, b)
+ *
+ * On a struct, sum or extern type, `a + b` calls its impl of Add, `-` Sub,
+ * `*` Mul, `/` Div, `%` Rem, `**` Pow (an i64 exponent) and prefix `-` Neg.
+ * `< <= > >=` call Ord's `cmp` (negative, zero or positive) and compare
+ * the result with 0; `==` and `!=` call Eq's `eq`, or Ord's `cmp` when the
+ * type has no Eq. Operands are borrowed; results are new owned values.
+ * Operators are resolved statically: the C is a direct call of the impl
+ * method, with no vtable.
+ */
+module tallow.ops prefix "tlw_ops";
+
+iface Add {
+	fn add(self, other: Self) -> own Self;
+}
+
+iface Sub {
+	fn sub(self, other: Self) -> own Self;
+}
+
+iface Mul {
+	fn mul(self, other: Self) -> own Self;
+}
+
+iface Div {
+	fn div(self, other: Self) -> own Self;
+}
+
+iface Rem {
+	fn rem(self, other: Self) -> own Self;
+}
+
+iface Pow {
+	fn pow(self, exp: i64) -> own Self;
+}
+
+iface Neg {
+	fn neg(self) -> own Self;
+}
+
+iface Eq {
+	fn eq(self, other: Self) -> bool;
+}
+
+iface Ord {
+	fn cmp(self, other: Self) -> i64;
+}

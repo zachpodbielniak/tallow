@@ -1500,6 +1500,10 @@ fn parse_unary(p: Parser) -> own Expr {
 		/* fold `-5` into a literal so i64::MIN is expressible */
 		if t.kind == Minus && p.at(TInt) {
 			let e = parse_postfix(p);
+			if p.at(StarStar) {
+				/* `-2 ** 2` is `-(2 ** 2)` */
+				return mk_expr(EUnary { op = OpNeg, operand = parse_power(p, e) }, l);
+			}
 			match e.k {
 				EInt { uval, .. } => return mk_expr(EInt { ival = 0 - (uval as i64), uval = uval, uns = false }, l),
 				_ => {}
@@ -1508,6 +1512,9 @@ fn parse_unary(p: Parser) -> own Expr {
 		}
 		if t.kind == Minus && p.at(TFloat) {
 			let e = parse_postfix(p);
+			if p.at(StarStar) {
+				return mk_expr(EUnary { op = OpNeg, operand = parse_power(p, e) }, l);
+			}
 			match e.k {
 				EFloat { value } => return mk_expr(EFloat { value = 0.0 - value }, l),
 				_ => {}
@@ -1535,11 +1542,24 @@ fn parse_unary(p: Parser) -> own Expr {
 			p.advance();
 			let name = parser_path(p);
 			e = mk_expr(EIs { operand = e, name = name }, loc_copy(k.loc));
+		} else if k.kind == StarStar {
+			return parse_power(p, e);
 		} else {
 			return e;
 		}
 	}
 	return e;
+}
+
+/*
+ * `a ** b` (tallow 0.15): tighter than `*` and prefix `-` (`-x ** 2` is
+ * `-(x ** 2)`), right-associative (`2 ** 3 ** 2` is `2 ** 9`); the
+ * exponent may itself be negated (`2.0 ** -1.0`)
+ */
+fn parse_power(p: Parser, base: own Expr) -> own Expr {
+	let t = p.advance();
+	let rhs = parse_unary(p);
+	return mk_expr(EBinary { op = OpPow, lhs = base, rhs = rhs }, loc_copy(t.loc));
 }
 
 /* binding power of a binary operator token (0: not binary) */
@@ -2908,6 +2928,13 @@ fn parse_items(p: Parser, m: Module) {
 					} else {
 						p.d.error(what.loc, "E0702", "unknown inline language `${what.text}` in `uses`");
 					}
+				} else if t.text == "uses" && nk == TIdent && p.tok_at(1).text == "pkg" && p.tok_at(2).kind == TString {
+					/* uses pkg "gmp"; links a pkg-config package (tallow 0.15) */
+					p.advance();
+					p.advance();
+					let pk = p.advance();
+					p.expect(Semi, "after `uses pkg \"...\"`");
+					m.packages.push(pk.text.dup());
 				} else if t.text == "test" && nk == TString {
 					/* test "title" { body }: a hidden fallible function */
 					p.advance();

@@ -84,7 +84,7 @@ MKDIR_P      := mkdir -p
 #
 # Fedora packages (always): gcc make pkgconf-pkg-config glib2-devel ShellCheck
 # Fedora packages (features): gobject-introspection-devel libdex-devel
-#   lua-devel lua-lgi luajit-devel libffi-devel gtk4-devel
+#   lua-devel lua-lgi luajit-devel libffi-devel gtk4-devel gmp-devel mpfr-devel
 # Fedora packages (opt-in tooling): lcov american-fuzzy-lop valgrind
 # `make list-packages` prints the full list.
 # ---------------------------------------------------------------------------
@@ -104,6 +104,10 @@ endif
 
 HAVE_DEX  := $(shell $(PKG_CONFIG) --exists $(DEPS_DEX) && echo 1 || echo 0)
 HAVE_GIR  := $(shell $(PKG_CONFIG) --exists gobject-introspection-1.0 && echo 1 || echo 0)
+# tallow.num (BigInt, Rational, BigFloat): the runtime carries them when
+# both GMP and MPFR are found (tallow 0.15)
+DEPS_NUM  := gmp mpfr
+HAVE_GMP  := $(shell $(PKG_CONFIG) --exists $(DEPS_NUM) && echo 1 || echo 0)
 
 ifeq ($(LUA),auto)
     LUA_FLAVOUR := $(shell if $(PKG_CONFIG) --exists lua5.4 || $(PKG_CONFIG) --exists lua; then echo puc; elif $(PKG_CONFIG) --exists luajit; then echo jit; else echo none; fi)
@@ -136,6 +140,10 @@ LDFLAGS_DEPS := $(shell $(PKG_CONFIG) --libs $(DEPS_CORE) 2>/dev/null) -lm
 ifeq ($(HAVE_DEX),1)
     CFLAGS_DEPS  += $(shell $(PKG_CONFIG) --cflags $(DEPS_DEX)) -DTLW_HAVE_DEX=1
     LDFLAGS_DEPS += $(shell $(PKG_CONFIG) --libs $(DEPS_DEX))
+endif
+ifeq ($(HAVE_GMP),1)
+    CFLAGS_DEPS  += $(shell $(PKG_CONFIG) --cflags $(DEPS_NUM)) -DTLW_HAVE_GMP=1
+    LDFLAGS_DEPS += $(shell $(PKG_CONFIG) --libs $(DEPS_NUM))
 endif
 ifneq ($(LUA_PKG),)
     CFLAGS_LUA  := $(shell $(PKG_CONFIG) --cflags $(LUA_PKG)) -DTLW_HAVE_LUA=1 -DTLW_LUA_FLAVOUR=\"$(LUA_FLAVOUR)\"
@@ -201,6 +209,7 @@ PKGS_GIR     := gobject-introspection-devel
 PKGS_ASYNC   := libdex-devel
 PKGS_LSP     :=
 PKGS_EMBED   := libgccjit-devel
+PKGS_NUM     := gmp-devel mpfr-devel
 PKGS_LUA     := lua-devel lua-lgi luajit-devel
 PKGS_EXTRA   := libffi-devel gtk4-devel
 PKGS_TOOLING := lcov american-fuzzy-lop valgrind

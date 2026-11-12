@@ -2149,9 +2149,6 @@ fn declare_ifaces(c: Compiler, m: i64) {
 							im.ret_ty = TY_UNIT;
 						}
 					}
-					if c.types[im.ret_ty].kind == KParam && im.ret_own {
-						c.d.error(im.loc, "E0209", "an interface method cannot return an owned `Self` yet");
-					}
 				}
 				c.tvars = {};
 			}
@@ -2455,6 +2452,10 @@ fn check_dict_method(c: Compiler, e: Expr, obj: Expr, name: str, args: [Expr]) {
 			var rt = im.ret_ty;
 			if c.types[rt].kind == KParam {
 				rt = obj.ty;
+			}
+			if c.types[im.ret_ty].kind == KParam && im.ret_own {
+				/* an erased value has no free function to own it with */
+				c.d.error(e.loc, "E0209", "`${name}` returns an owned `Self`, which a dictionary-passing function cannot hold; add `@specialize`");
 			}
 			e.builtin = BDictCall;
 			e.vidx = idx;
@@ -3199,6 +3200,167 @@ fn is_cmp(op: Op) -> bool {
 	return op == OpEq || op == OpNe || op == OpLt || op == OpLe || op == OpGt || op == OpGe;
 }
 
+/*
+ * operators on other types (tallow 0.15): `a + b` on a struct, sum or
+ * extern type is a call of its impl of an interface in tallow.ops (Add,
+ * Sub, Mul, Div, Rem, Pow, Neg, Eq, Ord). Comparisons use Ord's
+ * `cmp(a, b) <op> 0`; `==` and `!=` use Eq (or Ord when there is no Eq).
+ */
+fn is_op_type(c: Compiler, t: i64) -> bool {
+	let k = c.types[t].kind;
+	return (k == KStruct || k == KSum || k == KExtern) && !c.types[t].nullable;
+}
+
+/* the tallow.ops interface `name`, or -1 when no module imports tallow.ops */
+fn ops_iface(c: Compiler, name: str) -> i64 {
+	for mi, md in c.modules {
+		match md.name {
+			some n => {
+				if n == "tallow.ops" {
+					match md.names[name] {
+						some idx => return mi * ITEM_SHIFT + idx,
+						none => return -1,
+					}
+				}
+			}
+			none => {}
+		}
+	}
+	return -1;
+}
+
+/* the method `mname` of type t's impl of tallow.ops.`iname`, or -1 */
+fn op_impl(c: Compiler, iname: str, mname: str, t: i64) -> i64 {
+	let iid = ops_iface(c, iname);
+	if iid < 0 {
+		return -1;
+	}
+	match c.impls["${iid}:${c.types[t].item}"] {
+		some impl_id => {
+			let im = item_of(c, impl_id);
+			match im.k {
+				IImpl { target, .. } => return impl_method(c, impl_id / ITEM_SHIFT, target, mname),
+				_ => return -1,
+			}
+		}
+		none => return -1,
+	}
+}
+
+fn op_iface_name(op: Op) -> str {
+	return match op {
+		OpAdd => "Add", OpSub => "Sub", OpMul => "Mul", OpDiv => "Div", OpMod => "Rem", OpPow => "Pow",
+		OpEq => "Eq", OpNe => "Eq", _ => "Ord",
+	};
+}
+
+fn op_method_name(op: Op) -> str {
+	return match op {
+		OpAdd => "add", OpSub => "sub", OpMul => "mul", OpDiv => "div", OpMod => "rem", OpPow => "pow",
+		OpEq => "eq", OpNe => "eq", _ => "cmp",
+	};
+}
+
+/* an impl method whose signature failed to resolve (already reported) */
+fn op_fn_broken(c: Compiler, fid: i64) -> bool {
+	let f = item_of(c, fid);
+	if f.ret_ty < 0 || is_error(c, f.ret_ty) {
+		return true;
+	}
+	for prm in item_params(c, f) {
+		if prm.ty < 0 || is_error(c, prm.ty) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* annotate an operator expression with its impl method */
+fn op_finish(c: Compiler, e: Expr, fid: i64, kind: i64) {
+	let f = item_of(c, fid);
+	if in_pure(c) && !f.is_pure {
+		pure_error(c, e.loc, "use an operator whose impl method `${f.name}` is not pure");
+	}
+	e.op_fn = fid;
+	e.op_kind = kind;
+	if kind != 0 {
+		set(c, e, TY_BOOL, MValue);
+	} else if f.ret_own {
+		set(c, e, f.ret_ty, MOwned);
+	} else {
+		set(c, e, f.ret_ty, MBorrowed);
+	}
+}
+
+fn check_op_call(c: Compiler, e: Expr, op: Op, l: Expr, r: Expr) {
+	let lt = l.ty;
+	let rt = r.ty;
+	if op == OpBitAnd || op == OpBitOr || op == OpBitXor || op == OpShl || op == OpShr {
+		c.d.error(e.loc, "E0405", "bitwise operators need two integers of one type");
+		set(c, e, TY_ERROR, MValue);
+		return;
+	}
+	let iname = op_iface_name(op);
+	let mname = op_method_name(op);
+	var fid = op_impl(c, iname, mname, lt);
+	var kind = 0;
+	if is_cmp(op) {
+		kind = 1;
+		if op == OpEq || op == OpNe {
+			if fid < 0 {
+				fid = op_impl(c, "Ord", "cmp", lt);
+			} else if op == OpNe {
+				kind = 2;
+			} else {
+				kind = 0;
+			}
+		}
+	}
+	if fid < 0 {
+		var how = "`impl ${iname} for ${tname(c, lt)}`";
+		if is_cmp(op) && op != OpEq && op != OpNe {
+			how = "`impl Ord for ${tname(c, lt)}`";
+		} else if op == OpEq || op == OpNe {
+			how = "`impl Eq for ${tname(c, lt)}` or `impl Ord for ${tname(c, lt)}`";
+		}
+		c.d.error(e.loc, "E0405", "invalid operands `${tname(c, lt)}` and `${tname(c, rt)}`: operators on this type need ${how} (interfaces in tallow.ops)");
+		set(c, e, TY_ERROR, MValue);
+		return;
+	}
+	if op_fn_broken(c, fid) {
+		set(c, e, TY_ERROR, MValue);
+		return;
+	}
+	/* the right operand must fit the method's second parameter */
+	let ps = item_params(c, item_of(c, fid));
+	if ps.len() == 2 && !ty_equal(c, rt, ps[1].ty) {
+		c.d.error(r.loc, "E0405", "invalid operands `${tname(c, lt)}` and `${tname(c, rt)}`: `${mname}` takes a `${tname(c, ps[1].ty)}`");
+		set(c, e, TY_ERROR, MValue);
+		return;
+	}
+	if kind == 0 && op == OpEq {
+		/* Eq.eq gives the bool itself */
+		op_finish(c, e, fid, 0);
+		set(c, e, TY_BOOL, MValue);
+		return;
+	}
+	op_finish(c, e, fid, kind);
+}
+
+fn check_op_neg(c: Compiler, e: Expr, operand: Expr) {
+	let fid = op_impl(c, "Neg", "neg", operand.ty);
+	if fid < 0 {
+		c.d.error(e.loc, "E0405", "invalid operand `${tname(c, operand.ty)}`: `-` on this type needs `impl Neg for ${tname(c, operand.ty)}` (tallow.ops)");
+		set(c, e, TY_ERROR, MValue);
+		return;
+	}
+	if op_fn_broken(c, fid) {
+		set(c, e, TY_ERROR, MValue);
+		return;
+	}
+	op_finish(c, e, fid, 0);
+}
+
 fn check_binary(c: Compiler, e: Expr, op: Op, l: Expr, r: Expr, expect: i64) {
 	if op == OpAnd || op == OpOr {
 		coerce(c, l, TY_BOOL, false, "the left operand");
@@ -3231,6 +3393,10 @@ fn check_binary(c: Compiler, e: Expr, op: Op, l: Expr, r: Expr, expect: i64) {
 	}
 	let lt = l.ty;
 	let rt = r.ty;
+	if is_op_type(c, lt) && !(l.k is ENone) && !(r.k is ENone) {
+		check_op_call(c, e, op, l, r);
+		return;
+	}
 	if op == OpEq || op == OpNe {
 		/* x == none / x != none on optionals */
 		if (l.k is ENone && c.types[rt].nullable) || (r.k is ENone && c.types[lt].nullable) {
@@ -3251,7 +3417,7 @@ fn check_binary(c: Compiler, e: Expr, op: Op, l: Expr, r: Expr, expect: i64) {
 		set(c, e, TY_BOOL, MValue);
 		return;
 	}
-	let arith = op == OpAdd || op == OpSub || op == OpMul || op == OpDiv || op == OpMod;
+	let arith = op == OpAdd || op == OpSub || op == OpMul || op == OpDiv || op == OpMod || op == OpPow;
 	if arith {
 		if !ty_equal(c, lt, rt) || c.types[lt].nullable || !(is_int(c, lt) || (is_float(c, lt) && op != OpMod)) {
 			var hint = "";
@@ -3513,6 +3679,10 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 			} else {
 				check_expr(c, operand, expect, true);
 				let t = operand.ty;
+				if op == OpNeg && is_op_type(c, t) {
+					check_op_neg(c, e, operand);
+					return;
+				}
 				if !is_error(c, t) && (c.types[t].nullable || !(is_int(c, t) || (op == OpNeg && is_float(c, t)))) {
 					c.d.error(e.loc, "E0405", "invalid operand `${tname(c, t)}`");
 				}

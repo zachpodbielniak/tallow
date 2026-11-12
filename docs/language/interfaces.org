@@ -61,6 +61,7 @@ fn main() {
 
 - An =iface= lists methods; =self= (bare) is a borrowed =Self=, the implementing type. Methods take more parameters as usual.
 - =impl I for T { ... }= defines each method as an ordinary function =t_m=, so =x.m()= on a =T= is a direct call. The impl must match the interface exactly, with =Self= read as =T= (E0311).
+- A method may return an owned =Self= (=fn add(self, other: Self) -> own Self=, since 0.15; the operator interfaces of =tallow.ops= do). Calling one through a dictionary is E0209, since the erased value has no free function; =@specialize= instances and direct calls are fine.
 - A constraint (=Describe a => ...= in a signature, =fn f<T: Describe>= in a =fn=) lets the body call the interface's methods on values of that type variable. Binding it to a type without an impl is E0310.
 
 * Dispatch

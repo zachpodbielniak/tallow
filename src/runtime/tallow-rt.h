@@ -31,6 +31,8 @@
 #include "tlw-io.h"
 #include "tlw-closure.h"
 #include "tlw-sh.h"
+#include "tlw-math.h"
+#include "tlw-num.h"
 
 #undef TALLOW_RT_INSIDE
 

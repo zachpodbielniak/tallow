@@ -20,7 +20,8 @@
  *                      lists extra pkg-config packages); runs against NAME.out
  *                      when present
  *
- * A first-line comment `@needs gtk` skips a case unless TLW_TEST_GTK=1.
+ * A first-line comment `@needs gtk` skips a case unless TLW_TEST_GTK=1;
+ * `@needs gmp` skips it unless the runtime has tallow.num (TLW_HAVE_GMP=1).
  * `@needs tallow` is a leftover marker from the stage-0 days (the case used
  * features outside the tallow0 subset) and no longer changes anything.
  */
@@ -191,6 +192,11 @@ test_case(
 	g_assert_nonnull(src);
 	if (needs(src, "gtk") && g_strcmp0(g_getenv("TLW_TEST_GTK"), "1") != 0) {
 		g_test_skip("GTK case (make test-gtk)");
+		return;
+	}
+	/* tallow.num needs a runtime built with GMP and MPFR */
+	if (needs(src, "gmp") && g_strcmp0(g_getenv("TLW_HAVE_GMP"), "1") != 0) {
+		g_test_skip("needs a runtime built with GMP and MPFR");
 		return;
 	}
 	tag = g_strdup_printf("%s-%s-%s", c->compiler->name, c->kind, c->name);
