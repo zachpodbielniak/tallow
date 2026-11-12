@@ -1,0 +1,36 @@
+/* regression (0.20): a tuple owning a struct or sum value; its _clear helper
+ * called the free function before it was declared (an implicit declaration
+ * that -Werror rejects) */
+type Shape =
+	| Circle { r: i64 }
+	| Label { text: own str };
+
+struct Box {
+	name: own str,
+}
+
+pure fn pick(n: i64) -> (own Shape, i64) {
+	if n > 0 {
+		return (Circle { r = n }, n * 2);
+	}
+	return (Label { text = "none".dup() }, 0);
+}
+
+pure fn boxed(n: i64) -> (own Box, own str) {
+	return (Box { name = "box ${n}" }, "#${n}");
+}
+
+fn main() {
+	let (s, twice) = pick(3);
+	match s {
+		Circle { r } => print("circle ${r} ${twice}"),
+		Label { text } => print("label ${text} ${twice}"),
+	}
+	let (l, z) = pick(0);
+	match l {
+		Circle { r } => print("circle ${r} ${z}"),
+		Label { text } => print("label ${text} ${z}"),
+	}
+	let (b, tag) = boxed(7);
+	print("${b.name} ${tag}");
+}
