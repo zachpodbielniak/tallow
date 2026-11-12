@@ -48,6 +48,7 @@ Which features work depends on the version (see the roadmap table in [references
 | `async`/`await` (0.7), `$(...)`, globs, heredocs, scripts, `test` blocks (0.8) | [references/async-bash-scripts.md](references/async-bash-scripts.md) |
 | `inline c` / `lua` / `bash` | [references/inline.md](references/inline.md) |
 | Embedding the compiler in a host (libtallow, `TallowCompiler`, load + run in process) | [references/embedding.md](references/embedding.md) |
+| Running without gcc: the suet bytecode VM, `--backend=suet`, `tallow repl`, the sandbox, libtallow-suet | [references/suet.md](references/suet.md) |
 | What tallow0 accepted (historical) | [references/subset.md](references/subset.md) |
 
 For complete, tested programs against real libraries (GTK 4, libadwaita, GIO, libsoup, json-glib, GStreamer, GObject classes, Lua, scripts) read `examples/` in the tallow tree; `examples/README.org` lists them and the GIR gaps they work around.
@@ -72,6 +73,8 @@ gcc -std=gnu89 prog.c $(pkg-config --cflags --libs tallow-rt-1.0) -o prog   # by
 tallow explain -l 12 prog.tlw                # the C for the item at line 12
 tallow run script.tlw args...                # (0.8) cached build + run
 tallow test src/                             # (0.8) test blocks
+tallow run --backend=suet --sandbox script.tlw  # (0.22) on the bytecode VM, sandboxed
+tallow repl                                  # (0.22) read-eval-print loop
 ```
 Use `-I DIR` for module directories. Full options: [references/cli.md](references/cli.md).
 

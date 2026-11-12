@@ -18,6 +18,7 @@ Source of truth: `docs/language/*.org` in the tallow tree. Versions: features ma
 | 0.12.0 | libtallow-1.0 (embedding, see embedding.md); GIR `GLib.PtrArray` of utf8 ↔ `[str]`, throwing GIR scalar results |
 | 0.15.0 | tail calls + `@tailrec`, generic sums `type T<a>`, `**`, operator ifaces (`tallow.ops`), `tallow.math`, `tallow.num` (GMP/MPFR), `uses pkg`, contracts + `tallow verify`, `prop` tests |
 | 0.16.0 | `tallow.lua` (`LuaState` per plugin), `inline lua in st`, `@lua("a.b")` functions Lua calls back |
+| 0.22.0 | suet: the bytecode VM (`tallow run --backend=suet`, `tallow repl`, `libtallow-suet`; see suet.md) — no language change |
 
 ## Lexical
 

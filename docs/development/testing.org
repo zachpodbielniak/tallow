@@ -26,6 +26,7 @@ Hermetic (no network, no host changes), zero warnings, and required before any t
 | Diagnostics | =tests/support/check-diagnostics.sh= | code table ⇔ =diagnostics.org=; every emitted code tested |
 | Examples | =tests/support/check-examples.sh= (also =make examples=) | every program under =examples/= builds; the headless ones run against =expected.out=; GUI ones (=test.display=) only build; missing libraries (=test.needs=) skip; =geometry-lib= also checks =-H=, =--gir= and a C consumer. See [[file:../../examples/README.org::#tests][the examples index]] |
 | Docs | =tests/support/org-snippets.sh= | every =:tangle check= / =:tangle run= example in =docs/= (and =:tangle tallow=) checks with =tallow check= |
+| suet | =tests/support/check-suet.sh= (0.22.0, built with libffi) | the run corpus, the headless GIR corpus and the headless examples through both backends (=tallow run= and =tallow run --backend=suet=) with stdout, stderr and status diffed; =tests/corpus/suet-skip.txt= (what suet cannot run yet, printed with the coverage); =tests/corpus/suet/= goldens for limits, the sandbox and a REPL transcript (=NAME.flags=, =NAME.repl=); =tests/libtallow-suet/test-suet.c= tests the pure step state by state and the =TallowSuet= API |
 | Skill | =tests/support/check-skill.sh= | frontmatter, links, sizes, install round trip into a temp =HOME= |
 | Shell | =shellcheck tests/support/*.sh= | |
 

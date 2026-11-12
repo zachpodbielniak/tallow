@@ -327,7 +327,7 @@ test-gtk: all $(OUTDIR)/tests/test-corpus
 # GIR for the runtime and libtallow (make GIR=1 gir)
 # ---------------------------------------------------------------------------
 
-gir: $(RT_SHARED) $(LIB_SHARED)
+gir: $(RT_SHARED) $(LIB_SHARED) $(if $(SUET_TARGETS),$(SUETLIB_SHARED))
 	@echo "  GIR     TallowRt-$(API_VERSION).gir"
 	$(Q)LD_LIBRARY_PATH=$(CURDIR)/$(OUTDIR) $(GIR_SCANNER) --warn-all --warn-error --namespace=TallowRt --nsversion=$(API_VERSION) \
 		--identifier-prefix=Tlw --symbol-prefix=tlw --include=GLib-2.0 --include=GObject-2.0 \
@@ -342,6 +342,15 @@ gir: $(RT_SHARED) $(LIB_SHARED)
 		-DTALLOW_COMPILATION -Isrc/libtallow -I$(OUTDIR)/libtallow -Isrc/runtime $(CFLAGS_DEPS) \
 		--output=$(OUTDIR)/Tallow-$(API_VERSION).gir $(LIB_HDRS) src/libtallow/tallow-compiler.c src/libtallow/tallow-module.c >/dev/null
 	$(Q)$(GIR_COMPILER) --output=$(OUTDIR)/Tallow-$(API_VERSION).typelib $(OUTDIR)/Tallow-$(API_VERSION).gir
+ifneq ($(SUET_TARGETS),)
+	@echo "  GIR     TallowSuet-$(API_VERSION).gir"
+	$(Q)LD_LIBRARY_PATH=$(CURDIR)/$(OUTDIR) $(GIR_SCANNER) --warn-all --warn-error --namespace=TallowSuet --nsversion=$(API_VERSION) \
+		--identifier-prefix=Tallow --symbol-prefix=tallow --include=GObject-2.0 \
+		--library=$(SUETLIB_NAME) --library-path=$(OUTDIR) --c-include=tallow-suet.h \
+		-Isrc/libtallow-suet $(CFLAGS_DEPS) \
+		--output=$(OUTDIR)/TallowSuet-$(API_VERSION).gir $(SUETLIB_HDRS) src/libtallow-suet/tallow-suet.c >/dev/null
+	$(Q)$(GIR_COMPILER) --output=$(OUTDIR)/TallowSuet-$(API_VERSION).typelib $(OUTDIR)/TallowSuet-$(API_VERSION).gir
+endif
 
 # ---------------------------------------------------------------------------
 # Install
@@ -364,12 +373,18 @@ install: all
 	ln -sf lib$(LIB_NAME).so.0 $(DESTDIR)$(LIBDIR)/lib$(LIB_NAME).so
 	$(INSTALL) -m 644 $(LIB_PC) $(DESTDIR)$(PKGCONFIGDIR)/
 	$(INSTALL) -m 644 $(LIB_HDRS) $(DESTDIR)$(LIBINCLUDEDIR)/
+	if [ -f $(SUET) ]; then $(INSTALL) -m 755 $(SUET) $(DESTDIR)$(BINDIR)/tallow-suet; \
+		$(INSTALL) -m 755 $(SUETLIB_SHARED) $(DESTDIR)$(LIBDIR)/lib$(SUETLIB_NAME).so.0; \
+		ln -sf lib$(SUETLIB_NAME).so.0 $(DESTDIR)$(LIBDIR)/lib$(SUETLIB_NAME).so; \
+		$(INSTALL) -m 644 $(SUETLIB_PC) $(DESTDIR)$(PKGCONFIGDIR)/; \
+		$(INSTALL) -m 644 $(SUETLIB_HDRS) $(DESTDIR)$(LIBINCLUDEDIR)/; fi
 
 uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/tallow0 $(DESTDIR)$(BINDIR)/tallow $(DESTDIR)$(BINDIR)/tallowc $(DESTDIR)$(BINDIR)/tallow-lsp
 	rm -f $(DESTDIR)$(LIBDIR)/lib$(RT_NAME).* $(DESTDIR)$(PKGCONFIGDIR)/$(RT_NAME).pc
 	rm -rf $(DESTDIR)$(RTINCLUDEDIR) $(DESTDIR)$(STDDIR)
 	rm -f $(DESTDIR)$(LIBDIR)/lib$(LIB_NAME).* $(DESTDIR)$(PKGCONFIGDIR)/$(LIB_NAME).pc
+	rm -f $(DESTDIR)$(BINDIR)/tallow-suet $(DESTDIR)$(LIBDIR)/lib$(SUETLIB_NAME).* $(DESTDIR)$(PKGCONFIGDIR)/$(SUETLIB_NAME).pc
 	rm -rf $(DESTDIR)$(LIBINCLUDEDIR)
 
 # ---------------------------------------------------------------------------
@@ -441,6 +456,7 @@ list-packages:
 	@echo "lua:       $(PKGS_LUA)"
 	@echo "embed:     $(PKGS_EMBED) (libtallow's in-process backend; gcc is the fallback)"
 	@echo "num:       $(PKGS_NUM) (tallow.num: BigInt, Rational, BigFloat)"
+	@echo "suet:      $(PKGS_SUET) (tallow-suet, libtallow-suet; GIR calls need the second)"
 	@echo "extra:     $(PKGS_EXTRA)"
 	@echo "verify:    $(PKGS_VERIFY) (or cvc5: tallow verify and the verify/ corpus, skipped without one)"
 	@echo "tooling:   $(PKGS_TOOLING)"
@@ -450,6 +466,7 @@ show-config:
 	@echo "build:     $(BUILD_TYPE)  out: $(OUTDIR)"
 	@echo "prefix:    $(PREFIX)"
 	@echo "lua:       $(LUA_FLAVOUR)  dex: $(HAVE_DEX)  gccjit: $(HAVE_GCCJIT)  gmp: $(HAVE_GMP)"
+	@echo "suet:      ffi: $(HAVE_FFI)  girepository: $(HAVE_GIREPO)"
 	@echo "CFLAGS:    $(CFLAGS)"
 
 help:
@@ -458,12 +475,13 @@ help:
 	@echo "  all              runtime and tallow, bootstrapped from bootstrap/tallowc.c (default)"
 	@echo "  runtime          libtallow-rt (static, shared, pkg-config)"
 	@echo "  libtallow        the compiler as a GObject library (libtallow-1.0, GCCJIT=auto|1|0)"
+	@echo "  suet             the bytecode VM: tallow-suet and libtallow-suet-1.0 (needs libffi)"
 	@echo "  stage1 stage2    individual bootstrap stages"
 	@echo "  tests            hermetic test suite (unit, corpus, diagnostics, skill)"
 	@echo "  tests-sanitize   tests under ASan/UBSan (DEBUG=1 SANITIZE=1)"
 	@echo "  bootstrap-check  stage2 and stage3 C must be byte-identical"
 	@echo "  regen-bootstrap  write bootstrap/tallowc.c from a verified stage3"
-	@echo "  gir              TallowRt and Tallow GIR + typelibs (GIR=1)"
+	@echo "  gir              TallowRt, Tallow and TallowSuet GIR + typelibs (GIR=1)"
 	@echo "  fuzz             long AFL++ run against tallow (opt-in)"
 	@echo "  coverage         gcov/lcov line coverage report (opt-in)"
 	@echo "  test-valgrind    tests under valgrind (opt-in)"

@@ -25,3 +25,19 @@ Rules that bite:
 - One `TallowCompiler` per thread at a time.
 
 From Tallow (GIR): `import Tallow from gir "Tallow-1.0";` with `TALLOW_GIR_PATH` at the `.gir`; `let m = c.load_source("y.tlw", src)?; let st = m.run_main(["arg"])?;` — see `tests/libtallow/embed.tlw`. Link `-ltallow-1.0 -ltallow-rt-1.0`.
+
+## libtallow-suet-1.0 (0.22): the VM in process, sandboxed
+
+`#include <tallow-suet.h>`, `pkg-config tallow-suet-1.0`, GIR `TallowSuet-1.0`. No C compiler; nothing the program does aborts the host. Full API: `docs/reference/libtallow-suet.org`.
+
+| Call | Does |
+|------|------|
+| `tallow_suet_new()` | no limits, all capabilities (like native) |
+| props `std-dir`, `max-steps`, `max-memory`, `max-depth` (100000), `sandbox` | limits; sandbox = only what is allowed |
+| `allow_capability(s, "fs:DIR"/"fs-write:DIR"/"net"/"exec"/"env:NAME")`, `allow_gir(s, "Ns"/"Ns.*"/"Ns.fn")`, `add_include_dir` | policy (capability turns sandbox on) |
+| `run_file(s, path, argv, &status, &err)` / `run_source(s, name, text, argv, &status, &err)` | whole program; TRUE + exit status when it ran to an end |
+| `eval(s, input, &err)` / `reset(s)` | REPL session (items + bindings kept); a failed input changes nothing |
+| `disassemble(s, path, source, &err)` | bytecode listing |
+
+Errors (`TALLOW_SUET_ERROR`): `COMPILE` (report), `UNSUPPORTED` (list), `PANIC` (incl. contracts), `LIMIT`, `DENIED`, `FAILED` (main's error; any failed `eval`), `CALL` (symbol/typelib missing). A denied *fallible* call is an error value the program handles, not a host error. Output goes to the process stdout.
+

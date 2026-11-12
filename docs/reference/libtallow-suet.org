@@ -1,0 +1,113 @@
+#+title: libtallow-suet
+#+description: The suet bytecode VM as a GObject library: TallowSuet runs Tallow programs and REPL inputs in process, under limits and a sandbox, without a C compiler
+#+authors: Zach Podbielniak
+#+categories: tallow docs reference embedding suet
+#+created: 2026-11-12T13:30:00-0500
+#+updated: 2026-11-12T13:30:00-0500
+#+version: 0.22.0
+
+* Overview
+:PROPERTIES:
+:CUSTOM_ID: overview
+:END:
+=libtallow-suet-1.0= (pkg-config =tallow-suet-1.0=, header =tallow-suet.h=, GIR =TallowSuet-1.0=, since 0.22.0) runs Tallow on [[file:../compiler/suet.org][suet]], the bytecode VM, inside a host process. Where libtallow ([[file:libtallow.org][reference]]) renders a program to C and loads the compiled shared object, libtallow-suet needs no C compiler at all and confines the program: instruction, memory and call-depth limits, a GIR allowlist and a capability set (file paths, network, commands, environment). Nothing the program does aborts the host: a panic, a violated contract, a limit or a denied request comes back as a =GError=.
+
+It is built by =make= when libffi is installed (=libffi-devel=; GIR calls also need =gobject-introspection-devel= for libgirepository), and =make GIR=1 gir= writes =TallowSuet-1.0.gir= and its typelib.
+
+* TallowSuet
+:PROPERTIES:
+:CUSTOM_ID: tallowsuet
+:END:
+A final GObject. A new one has no limits and grants every capability, like the C backend.
+
+** Properties
+| Property | Type | Default | Meaning |
+|----------+------+---------+---------|
+| =std-dir= | string | the source tree's =std/= when present, else the installed one | the standard library |
+| =max-steps= | int64 | 0 | stop after this many instructions (0: no limit) |
+| =max-memory= | int64 | 0 | stop when the heap grows past this many bytes, as the VM estimates them |
+| =max-depth= | int64 | 100000 | stop past this many nested calls |
+| =sandbox= | boolean | =FALSE= | grant only what =allow_capability= adds, and no C functions outside the standard library |
+
+** Methods
+| Function | Does |
+|----------+------|
+| =tallow_suet_new()= | a new host |
+| =tallow_suet_add_include_dir(self, dir)= | add to the module search path |
+| =tallow_suet_allow_capability(self, cap)= | grant ="fs:DIR"=, ="fs-write:DIR"=, ="net"=, ="exec"=, ="env:NAME"= or ="env:*"=; turns the sandbox on |
+| =tallow_suet_allow_gir(self, pattern)= | add ="Ns"=, ="Ns.*"= or ="Ns.function"= to the GIR allowlist (empty: every namespace) |
+| =tallow_suet_run_file(self, path, argv, &status, &error)= | check, compile and run a program; =argv= (=NULL=-terminated, the program's name first; =NULL= for just =path=) is its =args=; =TRUE= with the exit status when it ran to an end |
+| =tallow_suet_run_source(self, name, source, argv, &status, &error)= | the same for text that never had a file |
+| =tallow_suet_disassemble(self, path, source, &error)= | the bytecode listing (=source= may be =NULL=) |
+| =tallow_suet_eval(self, input, &error)= | the REPL: one input (statement, expression, items) in this host's session, which keeps the items and bindings of every earlier input that succeeded |
+| =tallow_suet_reset(self)= | forget the session; changing any setting does too |
+
+The program's output goes to the process's stdout and stderr (=print= is =tlw_print=).
+
+** Errors
+=TALLOW_SUET_ERROR=, codes =TallowSuetError=:
+
+| Code | When | Message |
+|------+------+---------|
+| =COMPILE= | the program has errors | the diagnostic report, as =tallow check= prints it |
+| =UNSUPPORTED= | it uses something suet cannot run yet ([[file:../compiler/suet.org::#coverage][coverage]]) | each construct with its position |
+| =PANIC= | =panic()=, a failed =assert=, an index out of range, =unwrap= of =none=, a violated contract | =panic: ...= |
+| =LIMIT= | a limit was reached | =limit reached: instructions (N steps)= |
+| =DENIED= | the sandbox refused a request the program could not handle | =sandbox: denied reading the environment variable HOME (capability env)= |
+| =FAILED= | a fallible =main= returned an error; for =eval=, any failed input | the error's message |
+| =CALL= | an external function could not be called (a missing symbol or typelib) | why |
+
+A denied request to a fallible function (=read_file=, =write_file=, a throwing GIR function) is not an error of the host: the program gets an error value (=sandbox: denied ...=) it may handle.
+
+* Example (C)
+:PROPERTIES:
+:CUSTOM_ID: example-c
+:END:
+#+begin_src c
+#include <tallow-suet.h>
+
+int
+main(
+	void
+){
+	g_autoptr(TallowSuet) vm = tallow_suet_new();
+	g_autoptr(GError) error = NULL;
+	gint status;
+
+	/* a plugin may read its own directory and nothing else */
+	tallow_suet_allow_capability(vm, "fs:/usr/share/myapp/plugins");
+	tallow_suet_set_max_steps(vm, 10000000);
+	tallow_suet_allow_gir(vm, "GLib.*");
+	if (!tallow_suet_run_file(vm, "/usr/share/myapp/plugins/report.tlw", NULL, &status, &error)) {
+		g_printerr("plugin failed: %s\n", error->message);
+		return 1;
+	}
+	return status;
+}
+#+end_src
+
+Build with =gcc -std=gnu89 host.c $(pkg-config --cflags --libs tallow-suet-1.0)=.
+
+* Example (REPL in a host)
+:PROPERTIES:
+:CUSTOM_ID: example-eval
+:END:
+#+begin_src c
+g_autoptr(TallowSuet) vm = tallow_suet_new();
+g_autoptr(GError) error = NULL;
+
+tallow_suet_eval(vm, "var total = 40", NULL);
+tallow_suet_eval(vm, "fn add(a: i64, b: i64) -> i64 {\n\treturn a + b;\n}", NULL);
+tallow_suet_eval(vm, "total = add(total, 2);", NULL);
+if (!tallow_suet_eval(vm, "total", &error))     /* prints 42 */
+	g_printerr("%s\n", error->message);
+#+end_src
+
+* Not in the API (yet)
+:PROPERTIES:
+:CUSTOM_ID: not-yet
+:END:
+- Calling a single Tallow function with arguments from the host (only whole programs and REPL inputs run); use libtallow for that.
+- Capturing the program's output in a string (it goes to the process's stdout).
+- Stepping the machine from the host: =step= is internal (tested in =tests/libtallow-suet/test-suet.c=).
+- Wiring a program's own 0.18 =uses= declarations into the capability set.

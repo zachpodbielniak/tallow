@@ -24,9 +24,38 @@ Exit status: 0 success, 1 compile errors (diagnostics on stderr), 2 usage error;
 | =tallow test [PATHS] [-p PATH] [--tap]= | build and run the =test= blocks of each file (directories searched for =.tlw=); nonzero status when a test failed | 0.8.0 |
 | =tallow fmt [-w] [--check] FILES= | layout formatting: print, rewrite (=-w=) or list unformatted files and exit 1 (=--check=); see [[file:../compiler/fmt.org][fmt]] | 0.9.0 |
 | =tallow verify [--no-overflow] [--timeout SECS] [--no-counterexample] [-o DIR] FILE= | prove the contracts of the root module with z3 or cvc5 (=TALLOW_SMT= names another); status 0 when every obligation is proved, 1 otherwise; =-o DIR= keeps the SMT-LIB scripts; see [[file:../language/contracts.org::#verify][verify]] | 0.15.0 |
+| =tallow run --backend=suet [OPTIONS] FILE [ARGS]= | run on suet, the bytecode VM, instead of rendering to C: no gcc, no cache; the sandbox options below; status as the program's, 1 for a limit or a denied request, 2 when the program uses something suet cannot run yet; =--backend=c= is the default | 0.22.0 |
+| =tallow repl [OPTIONS]= | a read-eval-print loop on suet: statements, expressions (printed) and items; see [[file:../compiler/suet.org::#repl][the REPL]] | 0.22.0 |
 | =tallow lsp= | language server on stdio (also installed as =tallow-lsp=): diagnostics, hover, definition, formatting; see [[file:../compiler/lsp.org][lsp]] | 0.9.0 |
 | =tallow version= / =--version=, =--license=, =--help= | | 0.2.0 |
 
 Common options: =-I DIR=, =--std DIR=, =--no-line=, =--no-prelude=, =-v= (show the gcc command), =-o FILE=, =-H FILE=, =--gir FILE=, =-l LINE= and =--c-only= (explain), =--test= (render/build the test runner), =--rebuild= (run/test).
 
 Environment: =TALLOW_GIR_PATH= adds directories searched for =.gir= files before =XDG_DATA_DIRS= (see [[file:gir.org][GIR]]); =TALLOW_SMT= is the solver =tallow verify= runs (default =z3=, then =cvc5=).
+
+* tallow-suet
+:PROPERTIES:
+:CUSTOM_ID: tallow-suet
+:END:
+The program behind =tallow run --backend=suet= and =tallow repl= (0.22.0), installed beside =tallow=, which hands those commands to it with their arguments ([[file:../compiler/suet.org][suet]]). It can be run directly:
+
+| Command | Does |
+|---------+------|
+| =tallow-suet run [OPTIONS] FILE [ARGS]= | check, compile to bytecode and run FILE (=run= may be left out) |
+| =tallow-suet repl [OPTIONS]= | the REPL |
+| =tallow-suet disasm FILE= | the bytecode listing (one instruction per line, function entries labelled) and what suet cannot run |
+
+| Option | Does |
+|--------+------|
+| =-I DIR=, =--std DIR= | module search path, standard library |
+| =--max-steps N= | stop after N instructions |
+| =--max-mem BYTES= | stop when the heap grows past BYTES (estimated) |
+| =--max-depth N= | stop past N nested calls (default 100000) |
+| =--sandbox= | grant no capabilities and no C functions outside the standard library |
+| =--allow CAP= | grant =fs:DIR= (read under DIR), =fs-write:DIR=, =net=, =exec=, =env:NAME= or =env:*= (repeatable; implies =--sandbox=) |
+| =--gir PATTERN= | allow GIR calls matching =Ns=, =Ns.*= or =Ns.function= (repeatable; without any, every namespace is allowed) |
+| =--no-c= | refuse C functions outside the standard library |
+| =-h=, =--help=, =--license= | |
+
+Messages: =tallow: suet: limit reached: WHAT=, =tallow: suet: sandbox: denied WHAT=, =tallow: suet cannot run FILE yet:= followed by each construct and its position. Panics and contract failures print and abort exactly as the rendered program does.
+

@@ -20,6 +20,7 @@ Tallow — *Tallow Ain't Like Lame Obsolete Wrappers* — is a procedural langua
 6. [[file:first-gtk-app.org][Your first GTK app]] — closures, signals and GIR imports (0.5.0).
 7. [[file:../../examples/README.org][Examples]] — thirteen complete programs across GTK 4, libadwaita, GIO, libsoup, json-glib, GStreamer, GObject classes, Lua and shell scripting, each built (and most run) by the test suite.
 8. [[file:embedding.org][Embedding Tallow]] — load and call Tallow code from your own C program with libtallow (0.12.0).
+9. [[file:suet.org][Running on suet]] — no C compiler: the bytecode VM, its sandbox and =tallow repl= (0.22.0).
 
 There is one compiler, =tallow=, written in Tallow; it builds from its own checked-in C, so all you need is =gcc= and GLib.
 

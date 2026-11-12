@@ -1,0 +1,199 @@
+#+title: suet: the bytecode VM
+#+description: suet runs Tallow without rendering it to C: the bytecode format, the pure step and the impure driver, the sandbox, limits, the REPL and what it cannot run yet
+#+authors: Zach Podbielniak
+#+categories: tallow docs compiler suet
+#+created: 2026-11-12T13:30:00-0500
+#+updated: 2026-11-12T13:30:00-0500
+#+version: 0.22.0
+
+* Overview
+:PROPERTIES:
+:CUSTOM_ID: overview
+:END:
+*suet* is the raw fat before it is rendered: a second backend that runs a checked Tallow program on a bytecode VM instead of rendering it to C and building it with gcc. No C compiler is needed; every foreign call (the prelude and runtime, a user =extern fn=, a GIR function) goes through libffi, with GIR symbols resolved by libgirepository.
+
+#+begin_src sh
+tallow run --backend=suet hello.tlw            # the program on the VM
+tallow run --backend=suet --sandbox --allow fs:/tmp --max-steps 1000000 script.tlw
+tallow repl                                     # a read-eval-print loop
+tallow-suet disasm hello.tlw                    # the bytecode
+#+end_src
+
+It is built as a functional core and an imperative shell ([[file:../decisions.org::#suet-functional-core][decision]]):
+
+| Piece | Module | Purity | Does |
+|-------+--------+--------+------|
+| bytecode compiler | =src/compiler/suet/compile.tlw= (=suet.compile=) | =pure= | checked AST (the checker's annotations: types, symbols, resolved items, builtins) to a =Program= |
+| format | =src/compiler/suet/bc.tlw= (=suet.bc=) | =pure= | opcodes, value tags, =Program=, the disassembler |
+| interpreter | =src/compiler/suet/vm.tlw= (=suet.vm=) | =pure= | =pure fn step(vm: own Vm) -> own Vm=, the heap and its collector, the replies to requests |
+| driver | =src/compiler/suet/driver.tlw= (=suet.driver=) | impure | runs =step= in slices, performs every request, holds the sandbox |
+| REPL | =src/compiler/suet/repl.tlw= (=suet.repl=) | impure | =tallow repl= |
+| foreign calls | =src/suet/suet-rt.c= | C | =SuetFfi=: libffi calls, the handle table, GIR symbols and enums, GObject properties |
+| dispatch table | =src/suet/gen-dispatch.sh= | generated C | every =extern fn= of =tallow.prelude= and =tallow.math= (and the runtime functions the compiler emits calls to) by name |
+| program | =src/compiler/suet/main.tlw= | | =tallow-suet= (=run=, =repl=, =disasm=) |
+| library | =src/compiler/suet/lib.tlw=, =src/libtallow-suet/= | | =libtallow-suet-1.0=, the =TallowSuet= GObject ([[file:../reference/libtallow-suet.org][reference]]) |
+
+=tallow run --backend=suet= and =tallow repl= hand the command to =tallow-suet=, installed beside =tallow= (=src/compiler/tallowc/backend.tlw=). Keeping the VM in its own program keeps the compiler's bootstrap (=bootstrap/tallowc.c=, built with nothing but GLib) free of libffi and libgirepository.
+
+* The step and the driver
+:PROPERTIES:
+:CUSTOM_ID: step
+:END:
+=step= is =pure fn step(vm: own Vm) -> own Vm=. It runs one instruction and returns the next state; the caller moved the machine in, so it changes it in place with no copy ([[file:../decisions.org::#pure-reach][pure reach]]). It cannot do anything else, because the checker forbids a =pure= function to call anything impure. An instruction that needs the world leaves a request in =vm.eff=, a sum:
+
+#+begin_src tallow
+type Effect =
+	| Running                            /* keep stepping */
+	| Extern { ext: i64, nargs: i64 }    /* call external function `ext` with the top `nargs` values */
+	| Halt                               /* main returned (its value is on the stack) */
+	| Exit { code: i64 }                 /* exit(code) */
+	| Panic { msg: own str }             /* panic(), a failed assert, an index out of range, ... */
+	| Limit { what: own str }            /* a limit was reached */
+	| Kept;                              /* REPL: the input's statements ran, the frame is kept */
+#+end_src
+
+The driver (=drive=) calls the pure =run(vm, 65536)= (=step= until a request or the slice ends), then performs what was asked: for =Extern= it classifies the call (=classify=), asks the policy (=policy_check=), marshals the arguments for libffi, calls, and hands the result back with a pure =reply=, =reply_str=, =reply_strs=, =reply_ints= or =reply_err=. That is the only place effects happen, so it is the only place the sandbox has to look. A pure prelude function is still a request: the step does not call C.
+
+Because the step is a function of the state, it is tested state by state (=tests/libtallow-suet/test-suet.c=: feed a state, compare the next one; two machines fed the same program stay identical step for step), and the corpus diff between the backends is deterministic.
+
+* Bytecode format
+:PROPERTIES:
+:CUSTOM_ID: format
+:END:
+The format is internal to one build: it is not part of the [[file:../reference/lowering.org][lowering contract]], is never written to disk and may change in any release.
+
+** Program
+A =Program= (=suet.bc=) holds:
+- =code=: one flat =[i64]=, every instruction an opcode followed by 0 to 3 operand words (=op_arity=), and =lines=, the source line of every word.
+- =fns=: per function its name, item id, entry pc, parameter count and frame size (=nlocals=). The parameters are slots 0 to n-1; every other local, temporary and pattern binding has its own slot (no reuse).
+- =strs=: constant strings, allocated as heap objects when the program is loaded.
+- =exts=: the external functions called (=ExtInfo=: display name, C symbol, GIR namespace and version, a marshalling kind per parameter and for the result, fallible, the free function of a handle result, floating).
+- =enums=: GIR enum members whose C values the driver looks up (by name, in the typelib) before running.
+- =main_fn= and its shape (takes =args=, returns =int=, fallible), =unsupported= (see [[#coverage][coverage]]), and for the REPL the pc of each top-level statement of =main= and the slots of its =let= bindings.
+
+** Values
+A value is two words, a tag and a payload, kept in two parallel stacks (=tg=, =st=):
+
+| Tag | Payload |
+|-----+---------|
+| =T_UNIT= 0 | 0 |
+| =T_BOOL= 1 | 0 or 1 |
+| =T_INT= 2 | every integer type, enums (Tallow enums by variant index, GIR enums by C value), =u8= bytes; narrow types are kept wrapped to their width |
+| =T_FLOAT= 3 | the bits of a double |
+| =T_REF= 4 | a heap index: a string, array, map, struct, sum variant, tuple, error or closure |
+| =T_NONE= 5 | =none= of any optional (=some x= is just =x=) |
+| =T_FN= 6 | a named function as a value: program generation × 2³² + function index |
+| =T_HANDLE= 7 | a C pointer the driver holds (a GObject, a =Buf=, a command), by number |
+| =T_ERR= 8 | a failed =! GError= result: the heap index of the error record |
+
+Heap objects (=Obj=): =OStr=, =OArr= (tags and values), =ORec= (kind, variant, fields: kind is the struct or sum item, =-1= a tuple, =-2= an error with message, code and domain, =-3= a closure whose variant is the function and whose fields are the captures), =OMapS= and =OMapI= (maps with =str= and =i64= keys), =OFree=.
+
+Strings are immutable, so =.dup()= is free and constants are shared. Structs, arrays and maps are references, as their C is pointers: a struct passed to a function and changed there is changed for the caller. Tuples are values in C but references here: aliasing a =var= tuple and then assigning one element (=t.0 = v=) is the one place the backends could disagree; the checker's ownership rules make it rare.
+
+** Instructions
+Grouped as the step dispatches them (=OP_*= in =suet.bc=; =tallow-suet disasm= prints the mnemonics):
+
+| Group | Opcodes |
+|-------+---------|
+| constants | =push_unit=, =push_int v=, =push_bool v=, =push_float bits=, =push_str k=, =push_none=, =push_fn f=, =push_enum k= |
+| slots | =load s=, =store s=, =load_cap i=, =store_cap i= (a closure's captures), =pop=, =dup=, =swap= |
+| integers | =add sub mul div mod divu modu powi powu neg band bor bxor shl shr shru bnot=, =trunc bits signed= (wrap to a narrow type) |
+| floats | =fadd fsub fmul fdiv powf fneg= |
+| compare | =eq ne lt le gt ge=, unsigned =ltu leu gtu geu=, =feq= ... =fge=, =scmp op= (strings), =not= |
+| convert | =i2f u2f f2i f2u= |
+| control | =jmp a=, =jf a=, =jt a=, =call f n=, =tail f n= (a self tail call reuses the frame), =callv n= (a function value or closure), =ret=, =keep= (REPL) |
+| effects | =callx x n= (request =Extern=), =panic=, =exit= |
+| optionals, errors | =is_none=, =unwrap=, =mk_err= (=fail("...")=), =to_err= (=fail(e)=), =is_err=, =try= (=?=: return an error), =err_val= |
+| strings | =cat n= (interpolation), =fmt kind spec= (=${x:spec}=, printf's rules), =str_at=, =str_slice has_hi=, =str_len= |
+| arrays | =new_arr n=, =aget=, =aset=, =alen=, =apush=, =apop=, =alast=, =ainsert=, =aremove=, =aclear=, =asort=, =ajoin= |
+| maps | =new_map kstr n=, =mget= (a value or =none=), =mset=, =mhas=, =mremove=, =mlen=, =mkeys= (sorted, as =.keys()=) |
+| records | =new_rec kind variant n=, =getf i=, =setf i=, =vtag= (a variant's index), =mk_closure f n= |
+
+Integer arithmetic is done on unsigned words in C helpers (=suet_arith=) so it wraps like the rendered C instead of being undefined; division by zero panics (the native program dies of =SIGFPE=). Panic messages are the runtime's (=index 3 out of range (length 2)=, =unwrap of none=, =pop/last on an empty array=, contract failures), so a panicking program prints the same on both backends.
+
+** How constructs compile
+- =match=: the scrutinee (or each column of a tuple scrutinee) goes to a temporary; each arm tests its pattern and guard, jumping to the next arm on failure; a missing arm panics like the C's =tlw_unreachable=.
+- =for=: index loops over an array, the sorted keys of a map, the bytes of a string or a range, kept in slots.
+- Contracts: =requires= and =decreases= at entry (again on each tail-call round), =ensures= around every =return=, loop invariants at the head of every round; a failure calls =tlw_contract_failed= (aborting like native) or, embedded, is a panic.
+- =$(...)=: =tlw_cmd_new=, =tlw_cmd_word=, =tlw_cmd_pipe=, =tlw_cmd_redirect= and the run function (status, output, check, =.proc()=) as =callx= requests, so commands are subject to the =exec= capability.
+- GIR properties: =obj.prop= and =obj.prop = v= call =suet_prop_get_*= / =suet_prop_set_*= (=g_object_get_property= / =g_object_set_property= through a =GValue=).
+
+* Marshalling
+:PROPERTIES:
+:CUSTOM_ID: marshalling
+:END:
+Each parameter and result of an external function has a kind, from its Tallow type:
+
+| Kind | Tallow | C |
+|------+--------+---|
+| =i8= ... =i64=, =u8= ... =u64=, =int=, =bool= | integers, =bool=, enums (=int=) | the C integer (=gboolean=, =gint=) |
+| =f32=, =f64= | floats | =float=, =double= |
+| =str= / =ostr= (=?= nullable) | =str=, =own str= | =const gchar *= (a copy the call keeps or the callee takes); a result is copied or taken |
+| =strv= / =ostrv= | =[str]= | a =GPtrArray= of strings (=NULL=-terminated past its length) |
+| =bytes=, =i64v= | =[u8]=, =[i64]= | a =GArray= |
+| =h= / =H= (=?= nullable) | an extern type, a GIR class or interface | a pointer from the handle table; =H= moves it (the callee takes it) or is an owned result registered with its free function (=g_object_unref= for GObjects; a borrowed GObject is referenced, a floating one sunk) |
+| =?i64=, =?f64=, ... | =?i64= results | the runtime's =TlwOpt*= structs (a libffi struct type) |
+| =unit= | =()= | =void=, or the =gboolean= of a fallible function |
+
+A fallible function gets a trailing =GError **=; a reported error becomes an error value (the program's =err e= sees its message and code). A function whose GIR call layout is not one to one (out parameters, C arrays, counted strings, =GList= / =GHashTable= containers, callbacks) is reported as unsupported when the program is compiled.
+
+Symbols resolve through the generated dispatch table, then the namespace's typelib (=gi_repository_require= + =gi_typelib_symbol=), then the process (=dlsym=; =tallow-suet= links the runtime whole and exports it). Handles are released when the collector finds no value referring to them, and all at exit.
+
+* The sandbox
+:PROPERTIES:
+:CUSTOM_ID: sandbox
+:END:
+A =Policy= (=suet.driver=) is the sandbox, checked for every request in =policy_check=:
+
+- *Limits*: instructions (=--max-steps=), heap memory (=--max-mem=, bytes as the VM estimates them: strings by length, arrays and maps by slot; re-measured by every collection) and call depth (=--max-depth=, default 100000). The driver sets them; the step enforces each where it is spent. Reaching one ends the run: =tallow: suet: limit reached: instructions (5000 steps)=, status 1.
+- *GIR allowlist*: =--gir PATTERN= (=Ns=, =Ns.*= or =Ns.function_name=, the function as Tallow names it, or its C symbol). With no pattern every namespace is allowed. Property reads and writes count as GIR calls (=Ns.Type:prop=).
+- *Capabilities*: the request classified from the call (=classify=): =fs= (read a path: =read_file=, =file_exists=, =dir_exists=, =glob=; write: =write_file=, =mkdir_p=), =exec= (=run_command=, =$(...)=, =.proc()=), =env= (=getenv=), =net= (GIR namespaces that reach the network: Soup, NM, GSSDP, Rest), and foreign C (a user =extern fn= outside the standard library). =--sandbox= grants nothing; =--allow fs:DIR=, =fs-write:DIR=, =net=, =exec=, =env:NAME= (or =env:*=) grant one each and imply =--sandbox=. A path is allowed when it is the directory or under it (compared textually).
+- *Denied*: a denied fallible call returns an error the program can handle (=sandbox: denied reading /etc/hostname (capability fs)=); a denied call that cannot fail ends the run (=tallow: suet: sandbox: denied ...=, status 1).
+
+The capability set has the shape of 0.18's =uses fs(...)/net/exec/env= declarations (=Caps=: =fs_read=, =fs_write=, =net=, =exec=, =env=). Until capabilities land the command line and hosts fill it; wiring a program's own =uses= declarations into it is the one open TODO (in =suet.driver=).
+
+* The REPL
+:PROPERTIES:
+:CUSTOM_ID: repl
+:END:
+=tallow repl= reads an input (more lines while a brace, bracket or parenthesis is open) and:
+- an item (=fn=, =pure=, =struct=, =type=, =import=, =extern=, =iface=, =impl=, =@...=, a =name ::= signature) is added to the session when the whole program still checks;
+- anything else is tried as =print("${INPUT}")= (an expression: its value is printed), then as =INPUT;= (a statement missing its semicolon), then as written (a block statement such as =for=).
+
+The session is one program that grows: imports, items, then =fn main()= with every statement that ran. Each input is checked as part of it, so names, types and ownership are the compiler's; only the new statements run. The program is compiled with =main= ending in =keep= instead of =ret=, loaded into the same machine (=vm_load= keeps the heap), main's slots are preloaded with the bindings the earlier inputs left (matched by name), and execution starts at the first new statement. A failed input (diagnostics, a panic, a limit) changes nothing.
+
+Commands: =:help=, =:items=, =:reset=, =:quit= (also end of input or =exit(n)=, which leaves with status n). A function value bound at top level is not kept between inputs (function indices change with the program; a stale one is refused, not misread): name a =fn= instead.
+
+#+begin_example
+$ tallow repl
+suet> let words = "the cat and the hat".split(" ")
+suet> words.len()
+5
+suet> fn shout(s: str) -> own str {
+....>     return s.upper();
+....> }
+suet> shout(words[1])
+CAT
+#+end_example
+
+* Coverage
+:PROPERTIES:
+:CUSTOM_ID: coverage
+:END:
+=make tests= runs =tests/support/check-suet.sh=: every program of =tests/corpus/run/=, the GIR corpus cases that run without extra packages and the headless examples run once with =tallow run= (C) and once with =tallow run --backend=suet=, and stdout, stderr (not for examples, whose libraries print their own) and the exit status must be identical. =tests/corpus/suet/= adds suet-only goldens (limits, the sandbox, the GIR allowlist, a REPL transcript). At 0.22.0 the coverage is 45 of 57 programs (=tests/corpus/run/=: 34 of 35); the skip list (=tests/corpus/suet-skip.txt=, printed by the test) is:
+
+| Not yet | Programs | Why |
+|---------+----------+-----|
+| =@gtype= classes | =run/gtype_signals=, =examples/zoo= | registering a GType whose instances are VM values |
+| C calling back into the VM | =gir/callbacks=, =gir/signals=, =examples/http-hello= | a GIR callback or signal handler needs a nested run of the machine from inside a foreign call |
+| GIR call layouts | =gir/out_params=, =gir/containers=, =gir/counted_text= | out parameters, C arrays, counted strings, =GList= / =GHashTable= marshalling |
+| =inline c=, =inline lua=, =inline bash= | =examples/gst-tone=, =examples/calc=, =examples/lua-host= | inline C needs a C compiler, which suet exists to avoid; Lua and bash blocks are not wired to the driver yet |
+| =async fn=, =await=, =block()= | =examples/catalog=, =examples/http-hello= | futures need the libdex main loop driven from the VM |
+
+Also not supported, with no corpus case: interface dictionaries (constrained generics without =@specialize=; =@specialize= works), weak captures, =GApplication.run=. A program using any of these is refused before it runs with the list of what and where (status 2), never run halfway.
+
+* Performance
+:PROPERTIES:
+:CUSTOM_ID: performance
+:END:
+A step costs 10 to 20 ns on the corpus' loops (the dispatch is an =if= chain over dense opcodes that gcc turns into a jump table; values are two words with no allocation; the heap is touched only for strings, collections and records). =tests/corpus/run/tailrec.tlw= (twenty million tail calls, about two hundred million instructions) runs in about four seconds against well under a second rendered to C. Every external call is a round trip through the driver and libffi, so string-heavy code is slower than arithmetic.

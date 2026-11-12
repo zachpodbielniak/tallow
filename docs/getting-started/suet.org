@@ -1,0 +1,69 @@
+#+title: Running on suet
+#+description: Run Tallow without a C compiler on suet, the bytecode VM: tallow run --backend=suet, the sandbox, and tallow repl
+#+authors: Zach Podbielniak
+#+categories: tallow docs getting-started suet
+#+created: 2026-11-12T13:30:00-0500
+#+updated: 2026-11-12T13:30:00-0500
+#+version: 0.22.0
+
+* No C compiler needed
+:PROPERTIES:
+:CUSTOM_ID: run
+:END:
+Tallow normally renders to C and builds with gcc. Since 0.22.0 the same program also runs on *suet*, a bytecode VM (suet is the raw fat, before it is rendered):
+
+#+begin_src tallow :tangle check
+/* hello.tlw */
+fn main(args: [str]) -> int {
+	print("hello from ${args.len()} argument(s)");
+	return 0;
+}
+#+end_src
+
+#+begin_src sh
+tallow run hello.tlw a b                    # rendered to C, built, run
+tallow run --backend=suet hello.tlw a b     # the same program on the VM
+#+end_src
+
+Both print the same and exit the same: =make tests= runs the whole run corpus through both and compares them. suet starts at once (no gcc, no cache), but runs loops several times slower than the compiled program. It runs everything except =@gtype= classes, C calling back into Tallow (GIR callbacks and signal handlers), GIR calls with out parameters or C arrays, =inline= blocks and =async= ([[file:../compiler/suet.org::#coverage][coverage]]); a program using one of those is refused before it starts.
+
+* The sandbox
+:PROPERTIES:
+:CUSTOM_ID: sandbox
+:END:
+Everything a program does to the world goes through one place in suet, so it can be confined:
+
+#+begin_src sh
+# at most a million instructions and 64 MB, files only under /tmp
+tallow run --backend=suet --max-steps 1000000 --max-mem 67108864 --sandbox --allow fs:/tmp script.tlw
+
+# GIR: only these functions
+tallow run --backend=suet --gir GLib.get_tmp_dir --gir Gio.File.* tool.tlw
+#+end_src
+
+=--allow= takes =fs:DIR=, =fs-write:DIR=, =net=, =exec= (commands) and =env:NAME=. A refused call that can fail (=read_file=) returns an error your program handles; one that cannot (=getenv=) stops the program:
+
+#+begin_example
+$ tallow run --backend=suet --sandbox sandbox.tlw
+refused: sandbox: denied reading /etc/hostname (capability fs)
+tallow: suet: sandbox: denied reading the environment variable HOME (capability env)
+#+end_example
+
+* The REPL
+:PROPERTIES:
+:CUSTOM_ID: repl
+:END:
+=tallow repl= reads statements, expressions and definitions, one at a time, and keeps what you defined:
+
+#+begin_example
+$ tallow repl
+tallow repl (suet) - :help for help, :quit to leave
+suet> let price = 1999
+suet> struct Item { name: own str, cents: i64 }
+suet> let it = Item { name = "tallow", cents = price }
+suet> "${it.name}: ${it.cents / 100}.${it.cents % 100:02}"
+tallow: 19.99
+suet> :quit
+#+end_example
+
+Every input is checked with the whole session, so the errors are the compiler's. The same session is available to programs embedding Tallow through =tallow_suet_eval()= ([[file:../reference/libtallow-suet.org][libtallow-suet]]).

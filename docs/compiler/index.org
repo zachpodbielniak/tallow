@@ -17,3 +17,4 @@
 - [[file:adding-a-construct.org][Adding a construct]] — the checklist.
 - [[file:explain.org][tallow explain]], [[file:fmt.org][tallow fmt]], [[file:lsp.org][tallow-lsp]].
 - [[file:embedding.org][Embedding]] — libtallow: the compiler in a host process, loading through libgccjit or gcc.
+- [[file:suet.org][suet]] — the bytecode VM (0.22.0): the format, the pure step and the sandboxed driver, the REPL, coverage.
