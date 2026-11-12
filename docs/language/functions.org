@@ -139,6 +139,14 @@ fn main() {
 
 A borrowed parameter (the default) stays read-only: =c.n += 1= on =c: Counter= is E0608, which suggests taking it =own=.
 
+** What points into a parameter (tallow 0.22.1)
+:PROPERTIES:
+:CUSTOM_ID: pure-alias
+:END:
+A borrowed parameter stays read-only through every name that points into it. A =match= binding (=some p= of =u.pos["a"]=, a tuple column), a =for= loop variable over =u.xs=, a =let= or =var= bound to a borrowed place (=let q = u.xs[0];=), a value picked by =match= or =??= from such places, and a borrowed call result (it may point into any argument) all carry the parameter they came from; =p.c = 1= or =q.push(x)= through them is E0608 and the message names both (=its borrowed parameter `u` (through `p`, which points into it)=). The same holds for a pure lambda's captures and, in a contract condition, for every parameter (=own= ones included) and =result=. Rebinding the local itself (=q = u.xs[1];=) changes nothing and is allowed; bindings into an =own= parameter or a local may change.
+
+GObjects are shared and reference-counted, so a pure function may change a GObject (a field, a property, an element under one) only when it made it itself with a struct literal bound by =let= (=let d = Dog { n = 1 }; d.n = 2;=). Changing one reached any other way, even through an =own= parameter, is E0608: whoever else holds it sees the change.
+
 ** Pure function types (tallow 0.17)
 :PROPERTIES:
 :CUSTOM_ID: pure-fn-types

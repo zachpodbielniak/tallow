@@ -675,8 +675,9 @@ pure fn item_derives(c: Compiler, a: i64, b: i64, depth: i64) -> bool {
 	return item_derives(c, it.parent_id, b, depth + 1);
 }
 
-/* resolve `Ns.Type` parent / interface names of GIR classes to item ids */
-pure fn resolve_gir_hierarchy(c: Compiler) {
+/* resolve `Ns.Type` parent / interface names of GIR classes to item ids
+ * (it fills in the items of c, so it is not pure) */
+fn resolve_gir_hierarchy(c: Compiler) {
 	for md in c.modules {
 		if !md.is_gir {
 			continue;
@@ -1323,7 +1324,7 @@ pure fn place_root(e: Expr) -> i64 {
 	}
 }
 
-/* what a pure function may not change at `sid`: "" when it may */
+/* what a pure function may not change at `sid` itself: "" when it may */
 pure fn pure_guard(c: Compiler, sid: i64) -> own str {
 	if sid < 0 {
 		return "".dup();
@@ -1335,18 +1336,189 @@ pure fn pure_guard(c: Compiler, sid: i64) -> own str {
 	if y.kind == YParam && !y.ownp {
 		return "its borrowed parameter `${y.name}`";
 	}
+	/* a contract sees the function's values; it changes none of them,
+	 * `own` parameters and an `ensures`' `result` included */
+	if c.in_contract && (y.kind == YParam || y.name == "result") {
+		return "`${y.name}`";
+	}
+	return "".dup();
+}
+
+/*
+ * the root whose memory the symbol `sid` may point into: itself for a
+ * parameter, a capture or an owning local, else the root its borrowing
+ * value came from (Sym.origin), or -1 for a borrowing local of nothing
+ * outside (a literal, a temporary)
+ */
+pure fn sym_origin(c: Compiler, sid: i64) -> i64 {
+	if sid < 0 {
+		return -1;
+	}
+	let y = c.syms[sid];
+	if y.kind == YParam || y.is_capture || y.origin < 0 {
+		return sid;
+	}
+	return y.origin;
+}
+
+/* of two roots, the one a pure function may not change (else the first set) */
+pure fn worse_origin(c: Compiler, a: i64, b: i64) -> i64 {
+	if a >= 0 && pure_guard(c, a).len() > 0 {
+		return a;
+	}
+	if b >= 0 && pure_guard(c, b).len() > 0 {
+		return b;
+	}
+	if a >= 0 {
+		return a;
+	}
+	return b;
+}
+
+/*
+ * alias_origin: the root (see sym_origin) a borrowed value may point into,
+ * or -1 when it is a fresh value, a copy or a literal. Every form that can
+ * hand back a borrow is followed: places (x.f[i], slices), `??`, casts,
+ * `some`, tuples, match and block values, and a borrowed call result (it
+ * may point into any argument or the receiver). Tallow 0.22.1: a pure
+ * function changing a match binding, a loop variable or a `let` of a
+ * borrowed place changes what it points into.
+ */
+pure fn alias_origin(c: Compiler, e: Expr) -> i64 {
+	if e.mode == MOwned || e.mode == MLiteral {
+		return -1;
+	}
+	match e.k {
+		EIdent { .. } => return sym_origin(c, e.sym),
+		EField { obj, .. } => return alias_origin(c, obj),
+		EIndex { obj, .. } => return alias_origin(c, obj),
+		ESlice { obj, .. } => return alias_origin(c, obj),
+		ECast { operand, .. } => return alias_origin(c, operand),
+		ESome { inner } => return alias_origin(c, inner),
+		ETry { call } => return alias_origin(c, call),
+		EAwait { operand } => return alias_origin(c, operand),
+		ECoalesce { lhs, rhs } => return worse_origin(c, alias_origin(c, lhs), alias_origin(c, rhs)),
+		ETuple { elems } => {
+			var r = -1;
+			for x in elems {
+				r = worse_origin(c, r, alias_origin(c, x));
+			}
+			return r;
+		}
+		EMatch { scrut, arms } => {
+			var r = alias_origin(c, scrut);
+			for a in arms {
+				r = worse_origin(c, r, alias_origin(c, a.body));
+			}
+			return r;
+		}
+		EBlock { value, .. } => {
+			match value {
+				some v => return alias_origin(c, v),
+				none => return -1,
+			}
+		}
+		ECall { callee, args } => {
+			var r = -1;
+			match callee.k {
+				EField { obj, .. } => {
+					if e.is_method {
+						r = alias_origin(c, obj);
+					}
+				}
+				_ => {}
+			}
+			for a in args {
+				r = worse_origin(c, r, alias_origin(c, a));
+			}
+			return r;
+		}
+		_ => return -1,
+	}
+}
+
+/* the type of `t` is a GObject class or interface (shared, refcounted) */
+pure fn is_gobject_ty(c: Compiler, t: i64) -> bool {
+	if t < 0 {
+		return false;
+	}
+	let x = c.types[t];
+	return (x.kind == KExtern || x.kind == KStruct) && x.item >= 0 && is_gobject_item(item_of(c, x.item));
+}
+
+/*
+ * a GObject on the way to the place `e` that a pure function did not make
+ * itself: GObjects are shared, so changing one (a field, a property, an
+ * element under it) is seen by everyone holding it, even through an `own`
+ * parameter. The name of the first such object's expression, or "".
+ */
+pure fn shared_gobject_on(c: Compiler, e: Expr) -> own str {
+	match e.k {
+		EField { obj, .. } => {
+			let inner = shared_gobject_on(c, obj);
+			if inner.len() > 0 {
+				return inner;
+			}
+			if !is_gobject_ty(c, obj.ty) {
+				return "".dup();
+			}
+			match obj.k {
+				EIdent { name } => {
+					if obj.sym >= 0 && c.syms[obj.sym].fresh {
+						return "".dup();
+					}
+					return "`${name}`";
+				}
+				_ => return "this object".dup(),
+			}
+		}
+		EIndex { obj, .. } => return shared_gobject_on(c, obj),
+		_ => return "".dup(),
+	}
+}
+
+/*
+ * pure_write: what a pure function may not change by writing the place
+ * `e` (an assignment target, or the receiver of a changing method): ""
+ * when it may. `rebind`: `e` is assigned as a whole, so a bare local name
+ * is a new binding, not a change of what it pointed into.
+ */
+pure fn pure_write(c: Compiler, e: Expr, rebind: bool) -> own str {
+	let root = place_root(e);
+	if root < 0 {
+		return "".dup();
+	}
+	let bare = e.k is EIdent;
+	let y = c.syms[root];
+	if bare && rebind && !y.is_capture {
+		/* a parameter itself is immutable (E0407); a local may be rebound */
+		return "".dup();
+	}
+	let o = sym_origin(c, root);
+	let g = pure_guard(c, o);
+	if g.len() > 0 {
+		if o != root {
+			return "${g} (through `${y.name}`, which points into it)";
+		}
+		return g;
+	}
+	let sh = shared_gobject_on(c, e);
+	if sh.len() > 0 {
+		return "the GObject ${sh}, which it did not create (GObjects are shared: the change is seen outside)";
+	}
+	return "".dup();
+}
+
+/* advice after a pure_write message */
+pure fn pure_write_hint(c: Compiler, e: Expr) -> own str {
+	let o = sym_origin(c, place_root(e));
+	if !c.in_contract && o >= 0 && c.syms[o].kind == YParam && !c.syms[o].ownp && !is_gobject_ty(c, c.syms[o].ty) {
+		return " (take it `own` to change it)".dup();
+	}
 	return "".dup();
 }
 
 /* a plain (not `pure`), non-optional function type */
-/* advice after a pure_guard message */
-pure fn pure_guard_hint(c: Compiler, sid: i64) -> str {
-	if sid >= 0 && c.syms[sid].kind == YParam {
-		return " (take it `own` to change it)";
-	}
-	return "";
-}
-
 pure fn is_plain_fn(c: Compiler, t: i64) -> bool {
 	return t >= 0 && c.types[t].kind == KFn && !c.types[t].is_pure && !c.types[t].nullable;
 }
@@ -2082,12 +2254,13 @@ fn check_call(c: Compiler, e: Expr, callee: Expr, args: [Expr]) {
 			}
 			if check_builtin_method(c, e, args, obj, name) {
 				let b = e.builtin;
-				let root = place_root(obj);
-				let guard = pure_guard(c, root);
-				if in_pure(c) && guard.len() > 0 &&
+				if in_pure(c) &&
 				   (b == BArrayPush || b == BArrayPop || b == BArrayInsert || b == BArrayRemove || b == BArrayClear ||
 					b == BArraySort || b == BMapRemove) {
-					pure_error(c, e.loc, "change ${guard} with `.${name}()`${pure_guard_hint(c, root)}");
+					let guard = pure_write(c, obj, false);
+					if guard.len() > 0 {
+						pure_error(c, e.loc, "change ${guard} with `.${name}()`${pure_write_hint(c, obj)}");
+					}
 				}
 				return;
 			}
@@ -4014,7 +4187,11 @@ fn check_let_tuple(c: Compiler, s: Stmt, names: [str], mutable: bool, init: Expr
 		}
 		let x = c.types[init.ty];
 		let ety = x.elems[i];
-		s.syms.push(declare_local(c, n, ety, owned && x.elems_own[i] && is_pointer(c, ety), mutable, YLocal));
+		let sid = declare_local(c, n, ety, owned && x.elems_own[i] && is_pointer(c, ety), mutable, YLocal);
+		if !c.syms[sid].ownp {
+			c.syms[sid].origin = alias_origin(c, init);
+		}
+		s.syms.push(sid);
 	}
 }
 
@@ -4493,6 +4670,9 @@ fn bind_pattern(c: Compiler, p: Pattern, name: str, ty: i64, ownp: bool) {
 	p.sym = declare_local(c, name, ty, ownp, false, YLocal);
 	c.syms[p.sym].is_binding = true;
 	c.syms[p.sym].param_root = c.bind_rooted && !ownp;
+	if !c.syms[p.sym].ownp {
+		c.syms[p.sym].origin = c.bind_origin;
+	}
 }
 
 /* is a match scrutinee rooted at a borrowed parameter (pointer columns of
@@ -5108,12 +5288,16 @@ fn check_match(c: Compiler, e: Expr, scrut: Expr, arms: [Arm], expect: i64, want
 			}
 		} else if tuple {
 			c.bind_rooted = scrut_rooted(c, scrut);
+			c.bind_origin = alias_origin(c, scrut);
 			check_tuple_pattern(c, arm.pat, ttys);
 			c.bind_rooted = false;
+			c.bind_origin = -1;
 		} else {
 			c.bind_rooted = scrut_rooted(c, scrut);
+			c.bind_origin = alias_origin(c, scrut);
 			check_pattern(c, arm.pat, sty);
 			c.bind_rooted = false;
+			c.bind_origin = -1;
 		}
 		match arm.guard {
 			some g => {
@@ -5352,11 +5536,9 @@ pure fn find_struct_field(c: Compiler, t: i64, name: str) -> i64 {
 fn check_assign(c: Compiler, s: Stmt, target: Expr, value: Expr, compound: bool, op: Op) {
 	check_assign_k(c, s, target, value, compound, op);
 	if in_pure(c) {
-		let root = place_root(target);
-		let guard = pure_guard(c, root);
-		/* a parameter itself is immutable (E0407); a capture is not */
-		if guard.len() > 0 && (!(target.k is EIdent) || c.syms[root].is_capture) {
-			pure_error(c, target.loc, "assign into ${guard}${pure_guard_hint(c, root)}");
+		let guard = pure_write(c, target, true);
+		if guard.len() > 0 {
+			pure_error(c, target.loc, "assign into ${guard}${pure_write_hint(c, target)}");
 		}
 	}
 }
@@ -5522,6 +5704,10 @@ fn check_let(c: Compiler, s: Stmt, name: str, mutable: bool, texpr: ?TypeExpr, i
 		ty = TY_ERROR;
 	}
 	s.sym = declare_local(c, name, ty, ownp, mutable, YLocal);
+	if !c.syms[s.sym].ownp {
+		c.syms[s.sym].origin = alias_origin(c, init);
+	}
+	c.syms[s.sym].fresh = !mutable && init.k is EConstruct;
 }
 
 /*
@@ -5647,6 +5833,10 @@ fn check_for(c: Compiler, s: Stmt, name: str, name2: ?str, iter: Expr, hi: ?Expr
 		}
 		if s.sym >= 0 {
 			c.syms[s.sym].is_loop = true;
+			c.syms[s.sym].origin = alias_origin(c, iter);
+		}
+		if s.sym2 >= 0 {
+			c.syms[s.sym2].origin = alias_origin(c, iter);
 		}
 		if s.sym2 >= 0 {
 			c.syms[s.sym2].is_loop = true;
