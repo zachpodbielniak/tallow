@@ -31,6 +31,20 @@ Clean and build in sequence (=make clean && make -j8=), never =make -j clean all
 
 A render that writes a C file and its header (=-H=: libtallow's =tlwlib.c= / =tlwlib.h=, libtallow-suet's =tlwsuet.c= / =tlwsuet.h=) is one grouped make target (=C H &: ...=, GNU make 4.3), so a missing header is rendered again instead of being taken as made; before 0.25.1 a parallel sanitizer build could compile =tests/libtallow-suet/test-suet.c= without =tlwsuet.h=. =tests/support/check-build.sh= (part of =make tests=) checks it.
 
+* Building against the tree
+:PROPERTIES:
+:CUSTOM_ID: uninstalled
+:END:
+=tallow-rt-1.0.pc=, =tallow-1.0.pc= and =tallow-suet-1.0.pc= in =build/<type>/= name the install prefix, for =make install=. Beside each, =make= writes =NAME-uninstalled.pc= (0.25.1), which points at the tree: the headers under =src/runtime/=, =src/libtallow/=, =src/libtallow-suet/=, the libraries in =build/<type>/= and an rpath to them. pkg-config prefers =NAME-uninstalled.pc= to =NAME.pc= whenever it finds one on =PKG_CONFIG_PATH= (unless =PKG_CONFIG_DISABLE_UNINSTALLED= is set), so a host (szzl, a test program) builds and runs against a tree that was never installed:
+
+#+begin_src sh
+export PKG_CONFIG_PATH=$HOME/src/tallow/build/release
+gcc -std=gnu89 host.c $(pkg-config --cflags --libs tallow-suet-1.0) -o host
+./host   # finds libtallow-suet through the rpath, libtallow-rt beside it ($ORIGIN)
+#+end_src
+
+=libtallow-1.0.so= and =libtallow-suet-1.0.so= carry an =$ORIGIN= runpath, so the runtime they need is found next to them in the tree and in the libdir alike; a host's own runpath covers only the libraries it links directly. =tests/support/check-build.sh= (part of =make tests=) builds and runs a tiny C host against =tallow-rt-1.0= and =tallow-suet-1.0= this way.
+
 * Packages
 :PROPERTIES:
 :CUSTOM_ID: packages

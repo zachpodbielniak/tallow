@@ -34,7 +34,7 @@ From Tallow (GIR): `import Tallow from gir "Tallow-1.0";` with `TALLOW_GIR_PATH`
 
 ## libtallow-suet-1.0 (0.22): the VM in process, sandboxed
 
-`#include <tallow-suet.h>`, `pkg-config tallow-suet-1.0`, GIR `TallowSuet-1.0`. No C compiler; nothing the program does aborts the host. Full API: `docs/reference/libtallow-suet.org`.
+`#include <tallow-suet.h>`, `pkg-config tallow-suet-1.0`, GIR `TallowSuet-1.0`. No C compiler; nothing the program does aborts the host. Full API: `docs/reference/libtallow-suet.org`. Uninstalled tree (0.25.1): `PKG_CONFIG_PATH=TREE/build/release` picks `NAME-uninstalled.pc` (src/ headers, build libs, rpath); libtallow/libtallow-suet find libtallow-rt via `$ORIGIN`.
 
 | Call | Does |
 |------|------|

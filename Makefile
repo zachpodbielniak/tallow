@@ -34,6 +34,9 @@ endif
 RT_STATIC := $(OUTDIR)/lib$(RT_NAME).a
 RT_SHARED := $(OUTDIR)/lib$(RT_NAME).so
 RT_PC     := $(OUTDIR)/$(RT_NAME).pc
+# NAME-uninstalled.pc: pkg-config prefers them when PKG_CONFIG_PATH names
+# the build directory, so a host builds against this tree without installing
+RT_PC_UNINST := $(OUTDIR)/$(RT_NAME)-uninstalled.pc
 
 # libtallow: the compiler as a GObject library. src/compiler/libtallow/lib.tlw
 # is rendered (with -H) into tlwlib.c/.h; src/libtallow/*.c wrap it.
@@ -46,6 +49,7 @@ LIB_GEN_H   := $(OUTDIR)/libtallow/tlwlib.h
 LIB_OBJS    := $(patsubst %.c,$(OBJDIR)/%.o,$(LIB_SRCS)) $(OBJDIR)/libtallow/tlwlib.o
 LIB_SHARED  := $(OUTDIR)/lib$(LIB_NAME).so
 LIB_PC      := $(OUTDIR)/$(LIB_NAME).pc
+LIB_PC_UNINST := $(OUTDIR)/$(LIB_NAME)-uninstalled.pc
 
 # tallow-watch: the host behind `tallow run --watch` (links libtallow)
 WATCH_SRCS  := src/watch/tallow-watch.c
@@ -70,8 +74,9 @@ SUETLIB_OBJS  := $(patsubst %.c,$(OBJDIR)/%.o,$(SUETLIB_SRCS)) $(OBJDIR)/libtall
                  $(OBJDIR)/src/suet/suet-rt.o $(OBJDIR)/src/suet/suet-host.o $(OBJDIR)/suet/suet-dispatch.o
 SUETLIB_SHARED := $(OUTDIR)/lib$(SUETLIB_NAME).so
 SUETLIB_PC    := $(OUTDIR)/$(SUETLIB_NAME).pc
+SUETLIB_PC_UNINST := $(OUTDIR)/$(SUETLIB_NAME)-uninstalled.pc
 ifeq ($(HAVE_FFI),1)
-SUET_TARGETS  := $(SUET) $(SUETLIB_SHARED) $(SUETLIB_PC)
+SUET_TARGETS  := $(SUET) $(SUETLIB_SHARED) $(SUETLIB_PC) $(SUETLIB_PC_UNINST)
 endif
 
 # the self-hosted compiler: Tallow sources under src/compiler/
@@ -105,9 +110,9 @@ VERSION_H := $(OUTDIR)/include/tlw-version.h
 
 all: runtime compiler libtallow suet
 
-runtime: $(RT_STATIC) $(RT_SHARED) $(RT_PC)
+runtime: $(RT_STATIC) $(RT_SHARED) $(RT_PC) $(RT_PC_UNINST)
 
-libtallow: $(LIB_SHARED) $(LIB_PC) $(WATCH)
+libtallow: $(LIB_SHARED) $(LIB_PC) $(LIB_PC_UNINST) $(WATCH)
 
 suet: $(SUET_TARGETS)
 
