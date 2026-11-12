@@ -495,7 +495,14 @@ fn compile_file(path: str, source: ?str, std: str, includes: [str], repl: bool) 
 	}
 	if !compiler_load(c, path, true) || !compiler_check(c) {
 		write_err(c.d.out.str());
-		printerr("tallow: ${c.d.errors} error(s)");
+		if c.d.errors > c.d.limit {
+			printerr("tallow: ${c.d.errors - c.d.limit} more errors not shown");
+		}
+		var pl = "s";
+		if c.d.errors == 1 {
+			pl = "";
+		}
+		printerr("tallow: ${c.d.errors} error${pl}");
 		return none;
 	}
 	if c.main_item < 0 {

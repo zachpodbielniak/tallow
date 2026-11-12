@@ -237,6 +237,16 @@ regen-bootstrap: $(STAGE3_C) bootstrap-check
 # Tests
 # ---------------------------------------------------------------------------
 
+# suet's tests reach into the VM itself, so they link its objects statically
+$(OBJDIR)/tests/libtallow-suet/%.o: CFLAGS += $(SUET_CFLAGS) -Isrc/libtallow-suet -I$(OUTDIR)/libtallow-suet
+$(OBJDIR)/tests/libtallow-suet/%.o: $(SUETLIB_GEN_H)
+
+$(OUTDIR)/tests/libtallow-suet/%: $(OBJDIR)/tests/libtallow-suet/%.o $(SUETLIB_OBJS) $(RT_STATIC) $(TEST_SUPPORT_OBJS)
+	@$(MKDIR_P) $(dir $@)
+	@echo "  LD      $@"
+	$(Q)$(CC) $(LDFLAGS) -rdynamic -o $@ $< $(TEST_SUPPORT_OBJS) $(SUETLIB_OBJS) -Wl,--whole-archive $(RT_STATIC) \
+		-Wl,--no-whole-archive $(LDFLAGS_DEPS) $(SUET_LDFLAGS)
+
 $(OUTDIR)/tests/libtallow/%: $(OBJDIR)/tests/libtallow/%.o $(LIB_SHARED) $(TEST_SUPPORT_OBJS)
 	@$(MKDIR_P) $(dir $@)
 	@echo "  LD      $@"
@@ -256,7 +266,7 @@ $(OBJDIR)/tests/support/%.o: tests/support/%.c
 		-c $< -o $@
 
 GEN_CFLAGS_CORE := $(shell $(PKG_CONFIG) --cflags $(DEPS_CORE) 2>/dev/null)
-TEST_ENV := TLW_TALLOW=$(CURDIR)/$(TALLOW) TLW_LUA_PKG='$(LUA_PKG)' TLW_HAVE_GMP=$(HAVE_GMP) \
+TEST_ENV := TLW_TALLOW=$(CURDIR)/$(TALLOW) TLW_HAVE_GIREPO=$(HAVE_GIREPO) TLW_LUA_PKG='$(LUA_PKG)' TLW_HAVE_GMP=$(HAVE_GMP) \
             TLW_GEN_CFLAGS='$(GEN_WARNINGS) $(CFLAGS_BUILD) -Werror -I$(CURDIR)/src/runtime $(GEN_CFLAGS_CORE)' \
             TLW_GEN_LIBS='$(CURDIR)/$(RT_STATIC) $(LDFLAGS) $(LDFLAGS_DEPS)' \
             TALLOW_GIR_PATH=../../fixtures/gir G_DEBUG=gc-friendly ASAN_OPTIONS=detect_leaks=1 \
@@ -282,6 +292,7 @@ tests: all $(TEST_BINS) $(TESTS_GIR)
 	$(Q)bash tests/support/org-snippets.sh $(TALLOW)
 	$(Q)if [ -x $(TALLOW) ]; then bash tests/support/check-fmt.sh $(TALLOW); fi
 	$(Q)bash tests/support/check-examples.sh $(TALLOW) $(OUTDIR) '$(LUA_PKG)' '$(filter -fsanitize%,$(CFLAGS_BUILD))'
+	$(Q)if [ "$(HAVE_FFI)" = "1" ]; then bash tests/support/check-suet.sh $(TALLOW) $(OUTDIR); fi
 	$(Q)bash tests/support/check-skill.sh
 	$(Q)if [ -n "$(TALLOWC_SRCS)" ]; then $(MAKE) --no-print-directory bootstrap-check; fi
 	@echo "  all tests passed"

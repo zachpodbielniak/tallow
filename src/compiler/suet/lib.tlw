@@ -133,3 +133,15 @@ fn machine_new() -> own Vm {
 fn session_eval(s: Session, m: own Vm, text: str) -> own Vm {
 	return eval_input(s, m, text);
 }
+
+/* ---- for tests: the program of a source text, quietly ---- */
+
+fn compile_text(path: str, source: str, std: str) -> own ?Program {
+	var c = compiler_new();
+	c.search.push(std.dup());
+	c.overrides[path] = source.dup();
+	if !compiler_load(c, path, true) || !compiler_check(c) || c.main_item < 0 {
+		return none;
+	}
+	return some compile_program(c, false);
+}

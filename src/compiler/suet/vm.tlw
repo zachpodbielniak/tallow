@@ -305,6 +305,16 @@ pure fn alloc(vm_in: own Vm, o: own Obj, size: i64) -> own Vm {
 	return vm;
 }
 
+/* an object grew by about `size` bytes */
+pure fn grow(vm_in: own Vm, size: i64) -> own Vm {
+	var vm = vm_in;
+	vm.mem += size;
+	if vm.max_mem > 0 && vm.mem > vm.max_mem {
+		vm.gc_due = true;
+	}
+	return vm;
+}
+
 pure fn new_str(vm_in: own Vm, s: own str) -> own Vm {
 	var vm = vm_in;
 	let n = s.len();
@@ -1137,7 +1147,7 @@ pure fn step_arr(vm_in: own Vm, op: i64) -> own Vm {
 			if i < 0 || i > len {
 				return panic_(vm, "insert index out of range");
 			}
-			vm.mem += 16;
+			vm = grow(vm, 16);
 			return push(vm, T_UNIT, 0);
 		}
 		if i < 0 || i >= len {
@@ -1158,7 +1168,7 @@ pure fn step_arr(vm_in: own Vm, op: i64) -> own Vm {
 			}
 			_ => {}
 		}
-		vm.mem += 16;
+		vm = grow(vm, 16);
 		return push(vm, T_UNIT, 0);
 	}
 	vm.tg.pop();
@@ -1305,7 +1315,7 @@ pure fn step_map(vm_in: own Vm, op: i64) -> own Vm {
 			}
 			_ => {}
 		}
-		vm.mem += 48;
+		vm = grow(vm, 48);
 		return vm;
 	}
 	if op == OP_MGET || op == OP_MHAS || op == OP_MREMOVE {

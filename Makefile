@@ -84,6 +84,9 @@ TALLOW       := $(OUTDIR)/tallow
 BOOTSTRAP_C  := bootstrap/tallowc.c
 
 TEST_SRCS := $(sort $(wildcard tests/runtime/test-*.c tests/libtallow/test-*.c tests/test-*.c))
+ifeq ($(HAVE_FFI),1)
+TEST_SRCS += $(sort $(wildcard tests/libtallow-suet/test-*.c))
+endif
 TEST_BINS := $(patsubst tests/%.c,$(OUTDIR)/tests/%,$(TEST_SRCS))
 TEST_SUPPORT_SRCS := $(sort $(wildcard tests/support/*.c))
 TEST_SUPPORT_OBJS := $(patsubst %.c,$(OBJDIR)/%.o,$(TEST_SUPPORT_SRCS))

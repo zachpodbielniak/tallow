@@ -132,6 +132,60 @@ compare_case () {
 	return 0
 }
 
+# golden_case NAME KIND: a suet-only case of tests/corpus/suet/ (KIND "tlw":
+# run NAME.tlw with the options in NAME.flags; "repl": feed NAME.repl to
+# `tallow repl`), compared with NAME.out, NAME.exit (default 0) and
+# NAME.stderr when present; TLW_UPDATE_GOLDEN=1 writes them instead
+golden_case () {
+	if [[ $# -ne 2 ]]
+	then
+		echo 'golden_case() requires 2 positional arguments'
+		echo 'golden_case <name> <tlw|repl>'
+		exit 1
+	fi
+
+	local name="${1}"
+	local kind="${2}"
+	local dir="tests/corpus/suet"
+	local out="${WORK}/g"
+	local -a flags=()
+	local rc=0
+	local want_rc=0
+	local ok=1
+
+	[[ -f "${dir}/${name}.flags" ]] && mapfile -t flags < "${dir}/${name}.flags"
+	if [[ "${kind}" == "repl" ]]
+	then
+		(cd "${dir}" && timeout 120 "${TALLOW}" repl --std "${STD_DIR}" "${flags[@]}" \
+			< "${name}.repl" > "${out}.out" 2> "${out}.err") || rc=$?
+	else
+		(cd "${dir}" && timeout 120 "${TALLOW}" run --backend=suet --std "${STD_DIR}" "${flags[@]}" "${name}.tlw" \
+			< /dev/null > "${out}.out" 2> "${out}.err") || rc=$?
+	fi
+	if [[ "${TLW_UPDATE_GOLDEN:-0}" == "1" ]]
+	then
+		cp "${out}.out" "${dir}/${name}.out"
+		cp "${out}.err" "${dir}/${name}.stderr"
+		echo "${rc}" > "${dir}/${name}.exit"
+		return 0
+	fi
+	[[ -f "${dir}/${name}.exit" ]] && want_rc="$(cat "${dir}/${name}.exit")"
+	cmp -s "${out}.out" "${dir}/${name}.out" || ok=0
+	if [[ -f "${dir}/${name}.stderr" ]]
+	then
+		cmp -s "${out}.err" "${dir}/${name}.stderr" || ok=0
+	fi
+	[[ "${rc}" == "${want_rc}" ]] || ok=0
+	if [[ "${ok}" == "0" ]]
+	then
+		echo "  FAIL    tests/corpus/suet/${name}: exit ${rc} (want ${want_rc})"
+		diff -u "${dir}/${name}.out" "${out}.out" | head -20 || true
+		[[ -f "${dir}/${name}.stderr" ]] && { diff -u "${dir}/${name}.stderr" "${out}.err" | head -20 || true; }
+		return 1
+	fi
+	return 0
+}
+
 check_suet () {
 	if [[ $# -ne 2 ]]
 	then
@@ -215,6 +269,25 @@ check_suet () {
 			failed=$((failed + 1))
 		fi
 	done
+
+	# suet's own cases: limits, the sandbox, the REPL
+	local own=0
+	for f in tests/corpus/suet/*.tlw tests/corpus/suet/*.repl
+	do
+		[[ -f "${f}" ]] || continue
+		base="$(basename "${f}")"
+		# GIR calls need suet built with libgirepository
+		if [[ "${base}" == gir_* ]] && ! pkg-config --exists girepository-2.0
+		then
+			continue
+		fi
+		own=$((own + 1))
+		if ! golden_case "${base%.*}" "${base##*.}"
+		then
+			failed=$((failed + 1))
+		fi
+	done
+	echo "  SUET    ${own} suet-only cases (limits, sandbox, REPL) checked"
 
 	echo "  SUET    skipped (suet cannot run these yet):"
 	for reason in "${skipped[@]}"
