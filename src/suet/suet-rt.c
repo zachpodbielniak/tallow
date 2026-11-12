@@ -817,6 +817,52 @@ scalar_type(
 	return &ffi_type_sint64;
 }
 
+/* whether a result kind is passed as a pointer (strings, arrays, handles) */
+static gboolean
+pointer_kind(
+	const gchar    *kind
+){
+	static const gchar *const kinds[] = {
+		"str", "ostr", "strv", "ostrv", "bytes", "obytes", "i64v", "oi64v", "h", "H", NULL
+	};
+	guint i;
+
+	for (i = 0; kinds[i] != NULL; i++)
+		if (strcmp(kind, kinds[i]) == 0)
+			return TRUE;
+	return FALSE;
+}
+
+/* a scalar a C function wrote through a pointer, as f->ret holds it:
+ * integers widened to 64 bits, floats as the bits of a double */
+static guint64
+out_value(
+	ffi_type          *t,
+	const SuetSlot    *o
+){
+	guint64 v;
+	gdouble d;
+
+	if (t == &ffi_type_sint8)
+		return (guint64)(gint64)o->i8;
+	if (t == &ffi_type_sint16)
+		return (guint64)(gint64)o->i16;
+	if (t == &ffi_type_sint32)
+		return (guint64)(gint64)o->i32;
+	if (t == &ffi_type_uint8)
+		return (guint64)o->u8;
+	if (t == &ffi_type_uint16)
+		return (guint64)o->u16;
+	if (t == &ffi_type_uint32)
+		return (guint64)o->u32;
+	if (t == &ffi_type_float || t == &ffi_type_double) {
+		d = t == &ffi_type_float ? (gdouble)o->f32 : o->f64;
+		memcpy(&v, &d, sizeof v);
+		return v;
+	}
+	return o->u64;
+}
+
 /**
  * suet_ffi_arg_int:
  * @f: an engine
@@ -1163,6 +1209,8 @@ suet_ffi_call(
 	gboolean nullable;
 	gboolean is_opt_scalar;
 	SuetSlot *eslot;
+	SuetSlot out;
+	ffi_type *otype;
 	SuetRet result;
 
 	g_free(f->ret_kind);
@@ -1175,21 +1223,37 @@ suet_ffi_call(
 	fn = lookup_symbol(f, cname, ns, version);
 	if (fn == NULL)
 		return FALSE;
+	nullable = ret[0] == '?';
+	base = nullable ? ret + 1 : ret;
+	/*
+	 * a fallible C function (not GIR) with a scalar result returns a
+	 * gboolean and writes the value through a pointer before the
+	 * `GError **`, as the rendered C calls it: `f(args, &r, &error)`
+	 */
+	otype = NULL;
+	memset(&out, 0, sizeof out);
+	if (fallible && (ns == NULL || ns[0] == '\0') && !nullable && strcmp(base, "unit") != 0 &&
+	    !pointer_kind(base)) {
+		SuetSlot *oslot;
+
+		otype = scalar_type(base);
+		oslot = next_slot(f, &ffi_type_pointer);
+		if (oslot == NULL)
+			return FALSE;
+		oslot->p = &out;
+	}
 	if (fallible) {
 		eslot = next_slot(f, &ffi_type_pointer);
 		if (eslot == NULL)
 			return FALSE;
 		eslot->p = &f->call_error;
 	}
-	nullable = ret[0] == '?';
-	base = nullable ? ret + 1 : ret;
 	is_opt_scalar = FALSE;
-	if (strcmp(base, "unit") == 0) {
+	if (otype != NULL) {
+		rtype = &ffi_type_sint32;
+	} else if (strcmp(base, "unit") == 0) {
 		rtype = fallible ? &ffi_type_sint32 : &ffi_type_void;
-	} else if (strcmp(base, "str") == 0 || strcmp(base, "ostr") == 0 || strcmp(base, "strv") == 0 ||
-	           strcmp(base, "ostrv") == 0 || strcmp(base, "bytes") == 0 || strcmp(base, "obytes") == 0 ||
-	           strcmp(base, "i64v") == 0 || strcmp(base, "oi64v") == 0 || strcmp(base, "h") == 0 ||
-	           strcmp(base, "H") == 0) {
+	} else if (pointer_kind(base)) {
 		rtype = &ffi_type_pointer;
 	} else if (nullable) {
 		rtype = opt_type(f, base);
@@ -1212,7 +1276,10 @@ suet_ffi_call(
 
 	/* normalise the result into f->ret: integers widened, floats as doubles */
 	memset(&f->ret, 0, sizeof f->ret);
-	if (is_opt_scalar) {
+	if (otype != NULL) {
+		f->ret.val = out_value(otype, &out);
+		f->ret.has = TRUE;
+	} else if (is_opt_scalar) {
 		gpointer valp;
 		gsize off;
 

@@ -1,0 +1,9 @@
+/* run_command: the exit status of a command, or an error when it cannot start (a fallible C function returning a scalar) */
+fn main() -> int ! GError {
+	print("status: ${run_command(["sh", "-c", "echo from the child; exit 3"])?}");
+	match run_command(["/nonexistent/tallow-run-command"]) {
+		ok n => print("ran: ${n}"),
+		err e => print("error: ${e.message}"),
+	}
+	return 0;
+}
