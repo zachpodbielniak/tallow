@@ -110,6 +110,7 @@ fn main() {
 - The place is an owning slot: an owning =var= local or =own= parameter, an owning struct field (plain fields of a =@gtype= class too), an owning element of a tuple in a =var= local, or an owning array element. A scalar, a borrowing slot, a =let= local, a map lookup or a GObject property is E0622.
 - It is a write of the place: a borrow taken from it before is invalid afterwards (E0613), and pure code takes only from what it may change (E0608).
 - =v= is evaluated before the place is read, so =replace(x.f, make(x.f.len()))= sees the old value.
+- Why =take= stops at =?T=, =str=, arrays and maps (E0623 for a struct, decided in 0.25.1): their empty value is the one a reader expects to find in a slot that was emptied. A struct has no such value; "every field empty" would be a value of the type nobody wrote, and most structs hold a scalar (=count: i64=), whose zero is a real value, not an absence, so the rule would cover few structs and silently mean different things for different ones. Write the placeholder once and say what it is: =pure fn idle() -> own State= and =app.state = step(replace(app.state, idle()), ev);=, or make the field =?State= and =take= it (=none= is the honest empty value).
 - A tuple local holding owned values moves whole: =let (a, b) = move t;= takes its parts over (a tuple of scalars is copied; =move= of it is E0605). A =match= on a tuple binds by borrow; destructure it with =let= first to own the parts.
 
 * Temporaries
