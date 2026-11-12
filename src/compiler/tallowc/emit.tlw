@@ -52,6 +52,11 @@ struct Em {
 	tail_params: own [str],
 	/* the program hosts Lua states (tallow.lua, @lua; 0.16) */
 	lua_host: bool,
+	/* --reloadable (0.21): emitting a function's implementation behind its
+	 * table slot (no gtk-doc: the thunk carries it), and the GTypes'
+	 * `{ name, layout }` rows of tlw_reload_info() */
+	rl_impl: bool,
+	rl_types: own Buf,
 }
 
 pure fn cv(code: own str, owner: bool) -> own CVal {
@@ -2433,7 +2438,9 @@ fn emit_gtype_helpers(em: Em, it: Item, protos: Buf, defs: Buf) {
 	if it.gtype == "derivable" {
 		dt = "G_DEFINE_TYPE";
 	}
-	if code.len() > 0 {
+	if c.reloadable {
+		defs.push(rl_gtype_register(em, it, ptype));
+	} else if code.len() > 0 {
 		defs.push("\n${dt}_WITH_CODE(${n}, ${s}, ${ptype},${code.str()})\n\n");
 	} else {
 		defs.push("${dt}(${n}, ${s}, ${ptype})\n\n");
@@ -2556,6 +2563,191 @@ fn emit_gtype_helpers(em: Em, it: Item, protos: Buf, defs: Buf) {
 	}
 }
 
+/* ---- --reloadable GTypes (0.21) ---- */
+
+/*
+ * rl_layout: the layout fingerprint of a @gtype struct or interface: its
+ * kind, parent, fields (name, C type, ownership, property) in order,
+ * signals and interfaces; or an interface's methods. A reload that changes
+ * it for a registered type is refused (tlw_reload_type_compatible).
+ */
+fn rl_layout(em: Em, it: Item) -> own str {
+	let c = em.c;
+	var b = buf_new();
+	match it.k {
+		IIface { methods } => {
+			b.push("interface");
+			for im in methods {
+				b.push("; method ${im.name}(");
+				for k, prm in im.params {
+					if k > 0 {
+						b.push("${ctype(em, prm.ty, prm.ownp)},");
+					}
+				}
+				b.push(")->${ctype(em, im.ret_ty, im.ret_own)}");
+			}
+			return b.take();
+		}
+		_ => {}
+	}
+	b.push(it.gtype);
+	if it.parent_id >= 0 {
+		b.push(" : ${item_of(c, it.parent_id).c_name}");
+	}
+	for f in item_fields(c, it) {
+		b.push("; ${f.name}: ${ctype(em, f.ty, f.ownp)}");
+		if f.ownp {
+			b.push(" own");
+		}
+		if f.is_prop {
+			b.push(" prop");
+		}
+	}
+	for sg in it.signals {
+		b.push("; signal ${sg.name}(");
+		let hid = signal_item_id(c, it, sg.name);
+		if hid >= 0 {
+			let hi = item_of(c, hid);
+			for k, prm in item_params(c, hi) {
+				if k > 0 {
+					b.push("${gtype_of(em, prm.ty)},");
+				}
+			}
+			if c.types[hi.ret_ty].kind == KUnit {
+				b.push(")->G_TYPE_NONE");
+			} else {
+				b.push(")->${gtype_of(em, hi.ret_ty)}");
+			}
+		} else {
+			b.push(")");
+		}
+	}
+	for iid in it.iface_ids {
+		b.push("; implements ${item_of(c, iid).c_name}");
+	}
+	/* the plain structs and sums the fields hold: their layout is the
+	 * instances' layout too */
+	var seen: {i64: bool} = {};
+	for f in item_fields(c, it) {
+		rl_deps(em, f.ty, seen, b);
+	}
+	return b.take();
+}
+
+/* appends the layout of every program struct or sum type t reaches */
+fn rl_deps(em: Em, t: i64, seen: {i64: bool}, b: Buf) {
+	let c = em.c;
+	if t < 0 {
+		return;
+	}
+	let ty = c.types[t];
+	if ty.kind == KArray || ty.kind == KMap || ty.kind == KFuture {
+		rl_deps(em, ty.elem, seen, b);
+		if ty.kind == KMap {
+			rl_deps(em, ty.key, seen, b);
+		}
+		return;
+	}
+	if ty.kind == KTuple {
+		for e in ty.elems {
+			rl_deps(em, e, seen, b);
+		}
+		return;
+	}
+	if (ty.kind != KStruct && ty.kind != KSum) || ty.item < 0 || seen.has(ty.item) {
+		return;
+	}
+	seen[ty.item] = true;
+	let di = item_of(c, ty.item);
+	if c.modules[di.mod_id].is_gir || di.gtype == "final" || di.gtype == "derivable" {
+		return;
+	}
+	b.push("; ${di.c_name} {");
+	if ty.kind == KStruct {
+		for f in item_fields(c, di) {
+			b.push(" ${f.name}: ${ctype(em, f.ty, f.ownp)};");
+		}
+	} else {
+		for v in item_variants(c, di) {
+			b.push(" ${v.name}(");
+			for f in v.fields {
+				b.push("${f.name}: ${ctype(em, f.ty, f.ownp)},");
+			}
+			b.push(");");
+		}
+	}
+	b.push(" }");
+	if ty.kind == KStruct {
+		for f in item_fields(c, di) {
+			rl_deps(em, f.ty, seen, b);
+		}
+	} else {
+		for v in item_variants(c, di) {
+			for f in v.fields {
+				rl_deps(em, f.ty, seen, b);
+			}
+		}
+	}
+}
+
+/*
+ * rl_get_type: `GType s_get_type(void)` of a reloadable program: adopt the
+ * type an earlier build registered with the same layout, else run @reg
+ * (which sets tlw_t) and mark the new type; @adopt runs after an adoption.
+ * Also records the `{ name, layout }` row of tlw_reload_info().
+ */
+fn rl_get_type(em: Em, n: str, s: str, lay: str, reg: str, adopt: str) -> own str {
+	let ls = c_string(lay);
+	em.rl_types.push("{ \"${n}\", ${ls}, ${s}_get_type },\n");
+	var b = buf_new();
+	b.push("GType\n${s}_get_type(\nvoid\n){\nstatic gsize tlw_type_id = 0;\n\n");
+	b.push("if (g_once_init_enter(&tlw_type_id)) {\nGType tlw_t = tlw_reload_adopt_type(\"${n}\", ${ls});\n\n");
+	b.push("if (tlw_t == 0) {\n${reg}tlw_reload_mark_type(tlw_t, ${ls});\n}");
+	if adopt.len() > 0 {
+		b.push(" else {\n${adopt}}");
+	}
+	b.push("\ng_once_init_leave(&tlw_type_id, tlw_t);\n}\nreturn tlw_type_id;\n}\n\n");
+	return b.take();
+}
+
+/*
+ * rl_gtype_register: what G_DEFINE_TYPE gives a @gtype class, spelled out
+ * so an adopted type fills this build's statics (parent class, property
+ * specs, signal ids) from the class an earlier build initialised.
+ */
+fn rl_gtype_register(em: Em, it: Item, ptype: str) -> own str {
+	let c = em.c;
+	let n = it.c_name;
+	let s = it.c_snake;
+	let u = it.c_upper;
+	var b = buf_new();
+	b.push("static void\n${s}_init(\n${n} *self\n);\nstatic void\n${s}_class_init(\n${n}Class *klass\n);\nstatic gpointer ${s}_parent_class = NULL;\n\n");
+	b.push("static void\n${s}_class_intern_init(\ngpointer klass\n){\n${s}_parent_class = g_type_class_peek_parent(klass);\n${s}_class_init((${n}Class *)klass);\n}\n\n");
+	var flags = "(GTypeFlags)0";
+	if it.gtype == "final" {
+		flags = "G_TYPE_FLAG_FINAL";
+	}
+	var reg = buf_new();
+	reg.push("tlw_t = g_type_register_static_simple(${ptype}, g_intern_static_string(\"${n}\"), sizeof(${n}Class), (GClassInitFunc)(void (*)(void))${s}_class_intern_init, sizeof(${n}), (GInstanceInitFunc)(void (*)(void))${s}_init, ${flags});\n");
+	for iid in it.iface_ids {
+		let ii = item_of(c, iid);
+		reg.push("{\nconst GInterfaceInfo tlw_info = { (GInterfaceInitFunc)(void (*)(void))${s}_${ii.c_snake}_init, NULL, NULL };\n\ng_type_add_interface_static(tlw_t, TLW_TYPE_${ii.c_upper}, &tlw_info);\n}\n");
+	}
+	var adopt = buf_new();
+	adopt.push("GObjectClass *tlw_klass = (GObjectClass *)g_type_class_ref(tlw_t);\n\n${s}_parent_class = g_type_class_peek_parent(tlw_klass);\n");
+	for f in item_fields(c, it) {
+		if f.is_prop {
+			adopt.push("${s}_props[${u}_PROP_${upper_ascii(f.name)}] = g_object_class_find_property(tlw_klass, \"${f.name.replace("_", "-")}\");\n");
+		}
+	}
+	for sg in it.signals {
+		adopt.push("${s}_signals[${u}_SIG_${upper_ascii(sg.name)}] = g_signal_lookup(\"${sg.name.replace("_", "-")}\", tlw_t);\n");
+	}
+	adopt.push("g_type_class_unref(tlw_klass);\n");
+	b.push(rl_get_type(em, n, s, rl_layout(em, it), reg.str(), adopt.str()));
+	return b.take();
+}
+
 /* the hidden item of a struct's @signal */
 fn signal_item_id(c: Compiler, it: Item, name: str) -> i64 {
 	let tm = it.mod_id;
@@ -2580,7 +2772,14 @@ fn emit_boxed_helpers(em: Em, it: Item, protos: Buf, defs: Buf) {
 			defs.push("copy->${mn} = self->${mn};\n");
 		}
 	}
-	defs.push("return copy;\n}\n\nG_DEFINE_BOXED_TYPE(${n}, ${s}, ${s}_copy, ${s}_free)\n\n");
+	defs.push("return copy;\n}\n\n");
+	if c.reloadable {
+		let lay = rl_layout(em, it);
+		let reg = "g_boxed_type_register_static(g_intern_static_string(\"${n}\"), (GBoxedCopyFunc)(void (*)(void))${s}_copy, (GBoxedFreeFunc)(void (*)(void))${s}_free)";
+		defs.push(rl_get_type(em, n, s, lay, "tlw_t = ${reg};\n", ""));
+	} else {
+		defs.push("G_DEFINE_BOXED_TYPE(${n}, ${s}, ${s}_copy, ${s}_free)\n\n");
+	}
 }
 
 /* the prototypes of a GInterface's dispatchers */
@@ -2615,7 +2814,16 @@ fn ginterface_protos(em: Em, it: Item) -> own str {
 fn emit_ginterface(em: Em, it: Item) -> own str {
 	let c = em.c;
 	var b = buf_new();
-	b.push("G_DEFINE_INTERFACE(${it.c_name}, ${it.c_snake}, G_TYPE_OBJECT)\n\nstatic void\n${it.c_snake}_default_init(\n${it.c_name}Interface *iface\n){\n(void)iface;\n}\n\n");
+	if c.reloadable {
+		let n = it.c_name;
+		let sn = it.c_snake;
+		b.push("static void\n${sn}_default_init(\n${n}Interface *iface\n);\n\n");
+		let reg = "tlw_t = g_type_register_static_simple(G_TYPE_INTERFACE, g_intern_static_string(\"${n}\"), sizeof(${n}Interface), (GClassInitFunc)(void (*)(void))${sn}_default_init, 0, NULL, (GTypeFlags)0);\ng_type_interface_add_prerequisite(tlw_t, G_TYPE_OBJECT);\n";
+		b.push(rl_get_type(em, n, sn, rl_layout(em, it), reg, ""));
+		b.push("static void\n${sn}_default_init(\n${n}Interface *iface\n){\n(void)iface;\n}\n\n");
+	} else {
+		b.push("G_DEFINE_INTERFACE(${it.c_name}, ${it.c_snake}, G_TYPE_OBJECT)\n\nstatic void\n${it.c_snake}_default_init(\n${it.c_name}Interface *iface\n){\n(void)iface;\n}\n\n");
+	}
 	match it.k {
 		IIface { methods } => {
 			for im in methods {
@@ -4144,6 +4352,9 @@ fn fn_signature(em: Em, f: Item, proto: bool) -> own str {
 /* gtk-doc comment from the signature: the public API documentation */
 fn fn_doc(em: Em, f: Item) -> own str {
 	let c = em.c;
+	if em.rl_impl {
+		return "".dup();
+	}
 	var s = buf_new();
 	s.push("/*\n * ${f.c_name}:\n");
 	for prm in item_params(c, f) {
@@ -4812,6 +5023,115 @@ fn emit_main_wrapper(em: Em, out: Buf) {
 	out.push("}\n");
 }
 
+/* ---- --reloadable function table (0.21) ---- */
+
+/* the C types of a function's parameters, hidden ones included */
+fn rl_param_types(em: Em, f: Item) -> own [str] {
+	let c = em.c;
+	var out: [str] = [];
+	for prm in item_params(c, f) {
+		out.push(cdecl_var(em, prm.ty, prm.ownp, "").trim());
+	}
+	for dt in f.dict_tys {
+		out.push("const ${item_of(c, c.types[dt].item).c_name}Vtable *");
+	}
+	if has_out_result(c, f) {
+		out.push(cdecl_var(em, f.ret_ty, false, "*").trim());
+	}
+	if item_fallible(f) {
+		out.push("GError **".dup());
+	}
+	return out;
+}
+
+/* the C arguments a thunk forwards: its parameters, hidden ones included */
+fn rl_args(em: Em, f: Item) -> own str {
+	let c = em.c;
+	var out: [str] = [];
+	for prm in item_params(c, f) {
+		out.push(param_cname(c, prm));
+	}
+	for dt in f.dict_tys {
+		out.push("tlw_dict_${c.types[dt].pname}");
+	}
+	if has_out_result(c, f) {
+		out.push("out_result".dup());
+	}
+	if item_fallible(f) {
+		out.push("error".dup());
+	}
+	return out.join(", ");
+}
+
+/* `R(A,B)`: the signature a host compares before repointing a slot */
+fn rl_signature(em: Em, f: Item) -> own str {
+	let ps = rl_param_types(em, f);
+	var p = ps.join(",");
+	if ps.len() == 0 {
+		p = "void".dup();
+	}
+	return "${fn_ret_ctype(em, f).trim()}(${p})";
+}
+
+/* the table member: `R (*name)(A, B)` */
+fn rl_member(em: Em, f: Item) -> own str {
+	let ps = rl_param_types(em, f);
+	var p = ps.join(", ");
+	if ps.len() == 0 {
+		p = "void".dup();
+	}
+	let r = fn_ret_ctype(em, f);
+	if r.ends_with("*") {
+		return "${r}(*${f.c_name})(${p})";
+	}
+	return "${r} (*${f.c_name})(${p})";
+}
+
+/* the public function: forwards to whatever its table slot points at */
+fn rl_thunk(em: Em, f: Item) -> own str {
+	var b = buf_new();
+	b.push(fn_doc(em, f));
+	b.push(fn_signature(em, f, false));
+	if fn_ret_ctype(em, f) == "void" {
+		b.push("tlw_reload_fns.${f.c_name}(${rl_args(em, f)});\n}\n\n");
+	} else {
+		b.push("return tlw_reload_fns.${f.c_name}(${rl_args(em, f)});\n}\n\n");
+	}
+	return b.take();
+}
+
+/* the implementations' prototypes and the table, initialised to them */
+pure fn rl_table(protos: str, members: str, inits: [str]) -> own str {
+	let head = "/* ---- reload table (--reloadable) ---- */\n\n${protos}\nstatic struct\n{\n";
+	if inits.len() == 0 {
+		return "${head}gchar tlw_empty;\n} tlw_reload_fns = { 0 };\n\n";
+	}
+	var vals = "".dup();
+	for x in inits {
+		vals = "${vals}${x},\n";
+	}
+	return "${head}${members}} tlw_reload_fns = {\n${vals}};\n\n";
+}
+
+/* tlw_reload_info(): the table's rows and the GTypes, for the host */
+pure fn rl_info(rows: str, n_fns: i64, types: str) -> own str {
+	var out = "/* ---- reload info (--reloadable) ---- */\n\n".dup();
+	var fr = "NULL";
+	if n_fns > 0 {
+		out = "${out}static const TlwReloadFn tlw_reload_fn_rows[] = {\n${rows}};\n\n";
+		fr = "tlw_reload_fn_rows";
+	}
+	var tr = "NULL";
+	var n_types = 0;
+	if types.len() > 0 {
+		out = "${out}static const TlwReloadType tlw_reload_type_rows[] = {\n${types}};\n\n";
+		tr = "tlw_reload_type_rows";
+		n_types = types.split("\n").len() - 1;
+	}
+	let doc = "/*\n * tlw_reload_info:\n *\n * Returns: (transfer none): this build's function table and GTypes, for a\n *   host that hot-reloads it\n */\n";
+	return "${out}const TlwReloadInfo *\ntlw_reload_info(\nvoid\n);\n\n${doc}const TlwReloadInfo *\ntlw_reload_info(\nvoid\n){\nstatic const TlwReloadInfo info = { TLW_RELOAD_ABI, ${n_fns}, ${fr}, ${n_types}, ${tr} };\n\nreturn &info;\n}\n\n";
+}
+
 /*
  * emit_program :: borrow Compiler -> own str
  * Render the whole checked program as one C translation unit.
@@ -5013,7 +5333,8 @@ fn emit_lua_exports(em: Em, out: Buf) {
 fn emit_program(c: Compiler) -> own str {
 	var em = Em { c = c, fn_id = -1, tail_params = [], tmp = 0, pres = [buf_new()], decls = [buf_new()], block_decls = [buf_new()],
 		uses_err = false, inline_fns = buf_new(), inline_count = 0, cleanups = {}, cleanup_defs = buf_new(),
-		trampolines = {}, late_defs = buf_new(), sig_tramps = {}, used_tuples = {}, lua_host = lua_host_used(c) };
+		trampolines = {}, late_defs = buf_new(), sig_tramps = {}, used_tuples = {}, lua_host = lua_host_used(c),
+		rl_impl = false, rl_types = buf_new() };
 	var enums = buf_new();
 	var types = buf_new();
 	var protos = buf_new();
@@ -5124,6 +5445,12 @@ fn emit_program(c: Compiler) -> own str {
 		}
 	}
 	let fn_protos_end = protos.len();
+	/* --reloadable (0.21): the function table, its rows and the GTypes' */
+	let rl = c.reloadable && !c.test_mode;
+	var rl_protos = buf_new();
+	var rl_members = buf_new();
+	var rl_inits: [str] = [];
+	var rl_rows = buf_new();
 	for m, md in c.modules {
 		for i, it in md.items {
 			if it.k is IFn && it.is_lambda && !it.lambda_checked {
@@ -5134,7 +5461,23 @@ fn emit_program(c: Compiler) -> own str {
 			}
 			if it.k is IFn && !it.is_generic {
 				var one = buf_new();
-				emit_fn(em, m * ITEM_SHIFT + i, one);
+				if rl && !it.is_lambda {
+					/* --reloadable: the public name is a thunk through the table */
+					let f = item_of(c, m * ITEM_SHIFT + i);
+					let name = f.c_name.dup();
+					one.push(rl_thunk(em, f));
+					rl_members.push("${rl_member(em, f)};\n");
+					rl_inits.push("${name}__rl");
+					rl_rows.push("{ \"${name}\", ${c_string(rl_signature(em, f))}, (GCallback *)&tlw_reload_fns.${name}, (GCallback)${name}__rl },\n");
+					f.c_name = "${name}__rl";
+					rl_protos.push("static ${fn_signature(em, f, true)}");
+					em.rl_impl = true;
+					emit_fn(em, m * ITEM_SHIFT + i, one);
+					em.rl_impl = false;
+					f.c_name = name.dup();
+				} else {
+					emit_fn(em, m * ITEM_SHIFT + i, one);
+				}
 				c.chunks[m * ITEM_SHIFT + i] = reindent(one.str(), c.out_name);
 				fns.push(one.str());
 			}
@@ -5197,8 +5540,14 @@ fn emit_program(c: Compiler) -> own str {
 	if lprotos.len() > 0 || em.late_defs.len() > 0 {
 		out.push("/* ---- lambdas and function values ---- */\n\n${lprotos.str()}\n${lhelpers.str()}${em.late_defs.str()}");
 	}
+	if rl {
+		out.push(rl_table(rl_protos.str(), rl_members.str(), rl_inits));
+	}
 	if fns.len() > 0 {
 		out.push("/* ---- functions ---- */\n\n${fns.str()}");
+	}
+	if rl {
+		out.push(rl_info(rl_rows.str(), rl_inits.len(), em.rl_types.str()));
 	}
 	out.push(lua_exports.str());
 	if c.test_mode {
@@ -5576,7 +5925,8 @@ fn gir_iface_xml(em: Em, it: Item) -> own str {
 fn emit_gir(c: Compiler, ns: str, version: str, header: str) -> own str {
 	var em = Em { c = c, fn_id = -1, tail_params = [], tmp = 0, pres = [buf_new()], decls = [buf_new()], block_decls = [buf_new()],
 		uses_err = false, inline_fns = buf_new(), inline_count = 0, cleanups = {}, cleanup_defs = buf_new(),
-		trampolines = {}, late_defs = buf_new(), sig_tramps = {}, used_tuples = {}, lua_host = false };
+		trampolines = {}, late_defs = buf_new(), sig_tramps = {}, used_tuples = {}, lua_host = false,
+		rl_impl = false, rl_types = buf_new() };
 	let md = c.modules[c.root];
 	var pfx = snake_case(md.name ?? ns);
 	match md.prefix {

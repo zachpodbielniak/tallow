@@ -59,6 +59,17 @@ $(LIB_SHARED): $(LIB_OBJS) $(RT_SHARED) src/libtallow/libtallow.map
 		$(LDFLAGS) -o $@ $(LIB_OBJS) -L$(OUTDIR) -l$(RT_NAME) $(LDFLAGS_DEPS) $(LDFLAGS_GCCJIT)
 	$(Q)ln -sf lib$(LIB_NAME).so $(OUTDIR)/lib$(LIB_NAME).so.0
 
+# tallow-watch: in the tree it finds libtallow through an rpath; `make
+# install` links it again without one
+$(OBJDIR)/src/watch/%.o: src/watch/%.c $(LIB_HDRS)
+	@$(MKDIR_P) $(dir $@)
+	@echo "  CC      $<"
+	$(Q)$(CC) $(CFLAGS) -Isrc/libtallow -c $< -o $@
+
+$(WATCH): $(WATCH_OBJS) $(LIB_SHARED)
+	@echo "  LD      $@"
+	$(Q)$(CC) $(LDFLAGS) -o $@ $(WATCH_OBJS) -L$(OUTDIR) -l$(LIB_NAME) -l$(RT_NAME) -Wl,-rpath,$(CURDIR)/$(OUTDIR) $(LDFLAGS_DEPS)
+
 $(LIB_PC): Makefile config.mk
 	@$(MKDIR_P) $(dir $@)
 	@echo "  GEN     $@"
@@ -272,9 +283,11 @@ install: all
 	ln -sf lib$(LIB_NAME).so.0 $(DESTDIR)$(LIBDIR)/lib$(LIB_NAME).so
 	$(INSTALL) -m 644 $(LIB_PC) $(DESTDIR)$(PKGCONFIGDIR)/
 	$(INSTALL) -m 644 $(LIB_HDRS) $(DESTDIR)$(LIBINCLUDEDIR)/
+	$(CC) $(LDFLAGS) -o $(DESTDIR)$(BINDIR)/tallow-watch $(WATCH_OBJS) -L$(OUTDIR) -l$(LIB_NAME) $(LDFLAGS_DEPS)
 
 uninstall:
-	rm -f $(DESTDIR)$(BINDIR)/tallow0 $(DESTDIR)$(BINDIR)/tallow $(DESTDIR)$(BINDIR)/tallowc $(DESTDIR)$(BINDIR)/tallow-lsp
+	rm -f $(DESTDIR)$(BINDIR)/tallow0 $(DESTDIR)$(BINDIR)/tallow $(DESTDIR)$(BINDIR)/tallowc $(DESTDIR)$(BINDIR)/tallow-lsp \
+		$(DESTDIR)$(BINDIR)/tallow-watch
 	rm -f $(DESTDIR)$(LIBDIR)/lib$(RT_NAME).* $(DESTDIR)$(PKGCONFIGDIR)/$(RT_NAME).pc
 	rm -rf $(DESTDIR)$(RTINCLUDEDIR) $(DESTDIR)$(STDDIR)
 	rm -f $(DESTDIR)$(LIBDIR)/lib$(LIB_NAME).* $(DESTDIR)$(PKGCONFIGDIR)/$(LIB_NAME).pc
@@ -365,7 +378,7 @@ help:
 	@echo ""
 	@echo "  all              runtime and tallow, bootstrapped from bootstrap/tallowc.c (default)"
 	@echo "  runtime          libtallow-rt (static, shared, pkg-config)"
-	@echo "  libtallow        the compiler as a GObject library (libtallow-1.0, GCCJIT=auto|1|0)"
+	@echo "  libtallow        the compiler as a GObject library (libtallow-1.0, GCCJIT=auto|1|0) and tallow-watch"
 	@echo "  stage1 stage2    individual bootstrap stages"
 	@echo "  tests            hermetic test suite (unit, corpus, diagnostics, skill)"
 	@echo "  tests-sanitize   tests under ASan/UBSan (DEBUG=1 SANITIZE=1)"

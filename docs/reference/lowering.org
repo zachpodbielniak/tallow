@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs reference lowering contract
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-11T18:00:00-0500
-#+version: 0.14.0
+#+updated: 2026-11-12T12:00:00-0500
+#+version: 0.21.0
 
 * The contract
 :PROPERTIES:
@@ -153,6 +153,7 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 | =@gtype(derivable) struct A=, =struct D : A= | =G_DEFINE_TYPE= with a =struct _AClass { GObjectClass parent_class; gpointer padding[8]; }=; =D= embeds =A parent_instance=; inherited fields read as =((A *)(d))->f=, inherited methods get the upcast | leaks/gobject |
 | =@gtype(boxed) struct P= | the plain struct plus =p_copy= and =G_DEFINE_BOXED_TYPE(P, p, p_copy, p_free)= | leaks/gobject |
 | =@gtype iface Named= + =impl Named for Dog= | =G_DECLARE_INTERFACE=, =struct _NamedInterface=, dispatchers =named_name(Named *self)=, and =G_IMPLEMENT_INTERFACE(TLW_TYPE_NAMED, dog_named_init)= in Dog's =G_DEFINE_*_TYPE_WITH_CODE= | leaks/gobject |
+| any program with =tallow render --reloadable= (=TallowCompiler:reloadable=; 0.21) | each function =f= becomes =static R f__rl(..)= (the body, gtk-doc dropped) and a public thunk =R f(..) { return tlw_reload_fns.f(..); }=; =static struct { R (*f)(A); .. } tlw_reload_fns = { f__rl, .. };= after the prototypes; each =@gtype= class, interface and boxed type gets a hand-written =x_get_type()= that adopts a type an earlier build registered with the same layout (=tlw_reload_adopt_type("X", "final; n: gint64 prop; ..")=, then =parent_class=, =x_props[]= and =x_signals[]= from the class) or registers it with =g_type_register_static_simple= / =g_boxed_type_register_static= and =tlw_reload_mark_type=; at the end =const TlwReloadInfo *tlw_reload_info(void)= over =TlwReloadFn= rows ={ "f", "R(A)", (GCallback *)&tlw_reload_fns.f, (GCallback)f__rl }= and =TlwReloadType= rows ={ "X", layout, x_get_type }=. Without the flag nothing changes | reloadable |
 | =async fn f(n: i64) -> i64= (tallow 0.7) | =DexFuture *f(gint64 n)=: env + =dex_scheduler_spawn(NULL, 0, f__fiber, env, f__env_free)=; the body in =static DexFuture *f__fiber(gpointer)= | async |
 | =return v= in an async fn | =return dex_future_new_for_int64(v);= (=_take_string=, =_take_object=, =dex_future_new_true()=) | async |
 | =return v= / =await f= / =block(f)= with a boxed =v= (=GLib.Bytes=, 0.13.4) | =dex_future_new_take_boxed(g_bytes_get_type(), v)=; =(GBytes *)dex_await_boxed(f, &tlw_err)=; =tlw_block_boxed= returns =g_value_dup_boxed(v)=; a GIO pair resolves with =dex_promise_resolve_boxed= | async_boxed |

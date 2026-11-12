@@ -3,7 +3,7 @@
 #+authors: Zach Podbielniak
 #+categories: tallow design decisions
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-12T14:00:00-0500
+#+updated: 2026-11-12T15:00:00-0500
 #+version: 0.0.1
 
 * Locked decisions
@@ -56,6 +56,16 @@ An interpreter that is =pure fn step(vm: own Vm) -> own Vm= cannot do anything b
 
 ** No exclusivity for GObjects
 Rust-style exclusive mutable borrows do not fit GObject: signals, callbacks and reference counting all mean several holders that may each change the object. Enforcing exclusivity there would put =unsafe= around every GTK call, which is noise rather than safety. Tallow-owned memory (strings, arrays, maps, structs, sums) gets the full check; effects on shared objects are made visible by the lack of =pure= instead.
+
+** Hot reload through a function table
+:PROPERTIES:
+:CUSTOM_ID: hot-reload
+:END:
+Reloading must not change what non-reloading builds produce, must work with the C toolchain we already have, and must never corrupt a running program. Patching machine code in place or relinking with =LD_PRELOAD= tricks fails the last two; re-running a program from scratch loses its state. So reload is an opt-in render mode (=--reloadable=): each function's public symbol becomes a thunk through a static struct of typed function pointers, and a new build is a new shared object whose implementations a host writes into the slots of every earlier build. Everything that already holds a function's address (GObject class methods, signal handlers, GIR callbacks, pointers a host looked up) keeps holding the thunk, so it reaches new code with no bookkeeping. The plain form is untouched; the lowering goldens prove it byte for byte.
+
+The swap happens on an idle of the module's main context because that is the one moment no callback of the program is running on its thread; GLib programs are loop-driven, so that is also when every handler returns. Old shared objects are never closed while the module lives: closures, fibers and stack frames may point into them, and leaking a few pages per reload is cheaper than proving nothing does.
+
+State lives in GObjects. A GType cannot be unregistered or changed, so a new build adopts the registered type when a layout fingerprint (fields, their C types and order, parent, properties, signals, interfaces, and the plain structs the fields hold) is identical, and the reload is refused, keeping the old code running, when it is not. Refusing is the only safe answer: migrating live instances to a new layout would need user-written conversions and is out of scope. Signatures are compared per function, so a function whose parameters changed keeps its old body in old slots instead of being called with the wrong arguments.
 
 ** Build-time Lua choice
 Aarch64 hosts (Asahi) may lack LuaJIT; PUC Lua has current semantics. =auto= keeps one build command working everywhere.

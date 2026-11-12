@@ -145,6 +145,9 @@ struct Compiler {
 	uses_async: bool,
 	/* `tallow test`: emit the root module's tests and a GTest main */
 	test_mode: bool,
+	/* --reloadable (0.21): calls go through a function table a host can
+	 * repoint, GTypes are adopted from an earlier build (docs/compiler/embedding.org) */
+	reloadable: bool,
 	/* source texts that replace files (the language server's buffers) */
 	overrides: own {str: str},
 	/* the program has inline lua blocks: link the Lua tallow was built with */
@@ -174,7 +177,7 @@ fn compiler_new() -> own Compiler {
 		opt_enums = [], types = [], syms = [], empty_params = [], empty_fields = [], empty_variants = [], empty_inits = [],
 		cur_mod = 0, cur_fn = -1, self_calls = [], tail_keys = {}, bind_rooted = false, in_contract = false, scopes = [], loop_depth = 0, cnames = {}, line_directives = true,
 		out_name = "<stdout>", header_text = "", chunks = {}, moved = {}, move_locs = [], loop_brk = [], loop_cont = [],
-		loop_first_sym = [], arg_reads = [], arg_moves = [], tuples = [], scope_floor = 0, tvars = {}, instances = {}, impls = {}, uses_async = false, test_mode = false, overrides = {},
+		loop_first_sym = [], arg_reads = [], arg_moves = [], tuples = [], scope_floor = 0, tvars = {}, instances = {}, impls = {}, uses_async = false, test_mode = false, reloadable = false, overrides = {},
 		uses_lua = false, lua_exports = [], lua_export_names = {}, gir_alias = {}, gir_copy = {}, gir_gtype = {}, gir_callbacks = {} };
 	/* the prebuilt types, in TY_* order */
 	mk_type(c, KError);

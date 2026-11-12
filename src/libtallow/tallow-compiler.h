@@ -32,6 +32,9 @@ G_BEGIN_DECLS
  *   rejected the rendered C or could not run
  * @TALLOW_COMPILER_ERROR_LOAD: the shared object could not be loaded
  * @TALLOW_COMPILER_ERROR_IO: a cache file could not be written
+ * @TALLOW_COMPILER_ERROR_RELOAD: a hot reload was refused: the module was
+ *   not built reloadable, or a GType's layout changed (the running code is
+ *   kept; since 0.21)
  *
  * Errors of #TallowCompiler.
  */
@@ -40,7 +43,8 @@ typedef enum
 	TALLOW_COMPILER_ERROR_FAILED,
 	TALLOW_COMPILER_ERROR_TOOLCHAIN,
 	TALLOW_COMPILER_ERROR_LOAD,
-	TALLOW_COMPILER_ERROR_IO
+	TALLOW_COMPILER_ERROR_IO,
+	TALLOW_COMPILER_ERROR_RELOAD
 } TallowCompilerError;
 
 /**
@@ -186,6 +190,35 @@ void
 tallow_compiler_set_line_directives(
 	TallowCompiler *self,
 	gboolean        line_directives
+);
+
+/**
+ * tallow_compiler_get_reloadable:
+ * @self: a compiler
+ *
+ * Returns: whether renders and loads use the reloadable form (calls
+ *   through a function table, see tallow_module_reload())
+ */
+gboolean
+tallow_compiler_get_reloadable(
+	TallowCompiler *self
+);
+
+/**
+ * tallow_compiler_set_reloadable:
+ * @self: a compiler
+ * @reloadable: whether renders and loads use the reloadable form
+ *
+ * The reloadable form is what `tallow render --reloadable` writes: every
+ * program function is called through a table a later build can repoint,
+ * and the program's GTypes are adopted by a later build whose layout is
+ * unchanged. Modules loaded while this is set can be hot-reloaded with
+ * tallow_module_reload(). Off by default; the plain form is unchanged.
+ */
+void
+tallow_compiler_set_reloadable(
+	TallowCompiler *self,
+	gboolean        reloadable
 );
 
 /**

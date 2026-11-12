@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs getting-started
 #+created: 2026-11-09T14:00:00-0500
-#+updated: 2026-11-09T14:00:00-0500
-#+version: 0.12.1
+#+updated: 2026-11-12T12:00:00-0500
+#+version: 0.21.0
 
 * What you get
 :PROPERTIES:
@@ -61,6 +61,29 @@ gcc -std=gnu89 host.c $(pkg-config --cflags --libs tallow-1.0 tallow-rt-1.0) -o 
 :CUSTOM_ID: check
 :END:
 =tallow_compiler_check_source(compiler, path, buffer_text, &error)= type-checks unsaved text as if it were the file at =path= (its imports still come from disk). It does not compile any C, so it is cheap enough to run on every pause in typing.
+
+* Edit while it runs
+:PROPERTIES:
+:CUSTOM_ID: hot-reload
+:END:
+Since 0.21 a loaded program can be changed without restarting it. The quickest way is the command line:
+
+#+begin_src sh
+tallow run --watch app.tlw
+#+end_src
+
+Edit =app.tlw= (or a module it imports) and save: the program is rebuilt and its new functions take over at the next turn of its main loop, while its objects keep their state. A mistake prints the diagnostics and the old code keeps running; so does a change to the fields of a =@gtype= class, which needs a restart.
+
+In your own host, ask for the reloadable form and watch the module:
+
+#+begin_src c
+tallow_compiler_set_reloadable(compiler, TRUE);
+module = tallow_compiler_load_file(compiler, "plugin.tlw", &error);
+g_signal_connect(module, "reload-failed", G_CALLBACK(show_error), NULL);
+tallow_module_watch(module, &error);
+#+end_src
+
+Pointers you got from =tallow_module_lookup()= keep working and run the new code. The details, and what is not swapped, are in [[file:../reference/libtallow.org::#reload][the libtallow reference]].
 
 * From Tallow itself
 :PROPERTIES:

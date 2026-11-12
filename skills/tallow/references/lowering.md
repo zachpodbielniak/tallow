@@ -45,5 +45,6 @@ Authoritative table: `docs/reference/lowering.org`; every row is pinned by a gol
 | `let f = <GIR own>` | `GFile *f __attribute__((cleanup(tlw_cleanup_GFile))) = NULL;` + one static cleanup helper |
 | `f.method()` inherited / iface | `g_file_..(f)` with the receiver cast to the declaring type |
 | `.directory` / flags `.a \| .b` | `G_FILE_TYPE_DIRECTORY` / `A \| B` |
+| any program with `--reloadable` (0.21) | `static R f__rl(..)` + thunk `R f(..) { return tlw_reload_fns.f(..); }`; `static struct { R (*f)(A); } tlw_reload_fns`; `x_get_type` spelled out with `tlw_reload_adopt_type("X", layout)` / `tlw_reload_mark_type`; exported `tlw_reload_info()` (`TlwReloadFn` / `TlwReloadType` rows). Without the flag: unchanged |
 
 Generated code: gnu89, decls hoisted, tabs, zero warnings under `-Wall -Wextra -Wshadow -Wcast-function-type -Wdeclaration-after-statement`. Names: module prefix (`module a.b` → `a_b_fn`, `AB` type prefix); reserved C names get `_` (`index` → `index_`); shadowed locals get `_2`.

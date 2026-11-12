@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs reference
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-11T18:00:00-0500
-#+version: 0.14.0
+#+updated: 2026-11-12T12:00:00-0500
+#+version: 0.21.0
 
 * Linking
 :PROPERTIES:
@@ -25,6 +25,7 @@ Generated C includes =<tallow-rt.h>= and links =libtallow-rt-1.0= (=pkg-config t
 | =tlw-collections.h= | =tlw_ptr_array_set=, =_pop=, =_last=, =_insert=, =_remove=, =tlw_array_pop_check=, =tlw_str_map_new=, =tlw_i64_map_new=, =tlw_map_keys_sorted=, =tlw_map_i64_keys_sorted=; GIR conversions (0.13.4 / 0.14): =tlw_carray_to_garray=, =tlw_strv_to_array=, =tlw_strv_borrow=, =tlw_list_to_array=, =tlw_array_to_list=, =tlw_ptr_array_adopt=, =tlw_hash_to_map= (with =TlwElemKind= and =TlwTransfer=); =tlw_array_new_clear= (arrays of owning tuples) |
 | =tlw-closure.h= | =TlwClosure= (boxed GType =tlw_closure_get_type=), =tlw_closure_new=, =tlw_closure_ref=, =tlw_closure_unref= — the value of a =fn(...)= type |
 | =tlw-sh.h= | =TlwCmd=: =tlw_cmd_new=, =_word=, =_pipe=, =_redirect=, =_output=, =_status=, =_check=, =_run=; =TlwProc=: =tlw_proc_status=, =_stdout=, =_stderr=, =_free=; =tlw_glob=, =tlw_glob_match= |
+| =tlw-reload.h= (0.21) | =TLW_RELOAD_ABI=, =TlwReloadFn=, =TlwReloadType=, =TlwReloadInfo=, =TlwReloadInfoFunc=; =tlw_reload_adopt_type=, =tlw_reload_mark_type=, =tlw_reload_type_compatible=, =tlw_reload_type_layout= — what a =--reloadable= program exports and the GType layout fingerprints hot reload compares ([[file:../compiler/embedding.org::#reload][embedding]]) |
 | =tlw-io.h= | =tlw_print=, =tlw_printerr=, =tlw_write=, =tlw_write_err=, =tlw_file_read=, =tlw_file_write=, =tlw_file_exists=, =tlw_dir_exists=, =tlw_mkdir_p=, =tlw_getenv=, =tlw_read_stdin=, =tlw_run_command=, =tlw_application_run= |
 
 Every function is documented with GTK-Doc / GIR annotations in its header.

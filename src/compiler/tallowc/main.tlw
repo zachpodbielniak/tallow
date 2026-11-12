@@ -24,6 +24,8 @@ import tallowc.lsp;
 import tallowc.verify;
 
 extern include "stdio.h";
+extern include "errno.h";
+extern include "unistd.h";
 
 /* build-time configuration, baked in by the Makefile as -D macros */
 fn cfg(name: str) -> own str = inline c (name) -> own str {
@@ -49,7 +51,7 @@ pure fn license_text() -> str {
 }
 
 pure fn usage() -> str {
-	return "Usage:\n  tallow COMMAND [OPTION...] FILE.tlw\n\nCommands:\n  render     render FILE.tlw (and its imports) to C (tallowc is tallow render)\n  check      type-check only\n  build      render, then compile with gcc against libtallow-rt\n  explain    show each item (or the one at -l LINE) beside the C it becomes\n  run        build into a cache and run FILE with the remaining arguments\n  test       build and run the `test` blocks of PATHS (files or directories)\n  fmt        print FILES formatted (-w: rewrite them, --check: list unformatted)\n  verify     prove the contracts of FILE with an SMT solver (z3 or cvc5)\n  lsp        a language server on stdin/stdout (also installed as tallow-lsp)\n  version    print the version\n\nOptions:\n  -o FILE          output file (render: C, default stdout; build: executable)\n  -H FILE          also write a C header for the program's types and functions\n  --gir FILE       also write a GIR description (FILE is Namespace-Version.gir)\n  -l LINE          explain: only the item containing LINE\n  --c-only         explain: print only the C\n  --rebuild        run, test: ignore the cache\n  --test           render, build: the test blocks and a GTest main\n  -p PATH, --tap   test: run one test path / TAP output\n  --no-overflow    verify: do not prove the absence of integer overflow\n  --timeout SECS   verify: solver time per obligation (default 10)\n  --no-counterexample  verify: do not print the solver's counterexamples\n  -I DIR           add DIR to the module search path (repeatable)\n  --std DIR        standard library directory\n  --no-line        no #line directives\n  --no-prelude     do not load tallow.prelude\n  -v               show the gcc command (build)\n  -V, --version    print the version\n  --license        print the license (AGPLv3)\n  -h, --help       this help\n\nExamples:\n  tallow render hello.tlw -o hello.c\n  tallow build hello.tlw -o hello && ./hello\n  tallow check -I src src/main.tlw\n  tallow explain shapes.tlw -l 12\n  tallow run script.tlw --verbose input.txt\n  tallow test src/ --tap\n  tallow test lib.tlw -p '/lib/split keeps empty fields'\n  tallow fmt -w src/*.tlw\n  tallow verify isqrt.tlw\n  tallow verify -o smt/ --timeout 30 proofs.tlw\n  tallow render lib.tlw -o lib.c -H lib.h --gir Lib-1.0.gir\n  tallowc hello.tlw > hello.c\n\nTALLOW: Tallow Ain't Like Lame Obsolete Wrappers.";
+	return "Usage:\n  tallow COMMAND [OPTION...] FILE.tlw\n\nCommands:\n  render     render FILE.tlw (and its imports) to C (tallowc is tallow render)\n  check      type-check only\n  build      render, then compile with gcc against libtallow-rt\n  explain    show each item (or the one at -l LINE) beside the C it becomes\n  run        build into a cache and run FILE with the remaining arguments\n  test       build and run the `test` blocks of PATHS (files or directories)\n  fmt        print FILES formatted (-w: rewrite them, --check: list unformatted)\n  verify     prove the contracts of FILE with an SMT solver (z3 or cvc5)\n  lsp        a language server on stdin/stdout (also installed as tallow-lsp)\n  version    print the version\n\nOptions:\n  -o FILE          output file (render: C, default stdout; build: executable)\n  -H FILE          also write a C header for the program's types and functions\n  --gir FILE       also write a GIR description (FILE is Namespace-Version.gir)\n  -l LINE          explain: only the item containing LINE\n  --c-only         explain: print only the C\n  --rebuild        run, test: ignore the cache\n  --watch          run: hot-reload FILE when it or an import changes (tallow-watch)\n  --reloadable     render, build, explain: calls through a table a host can repoint\n  --test           render, build: the test blocks and a GTest main\n  -p PATH, --tap   test: run one test path / TAP output\n  --no-overflow    verify: do not prove the absence of integer overflow\n  --timeout SECS   verify: solver time per obligation (default 10)\n  --no-counterexample  verify: do not print the solver's counterexamples\n  -I DIR           add DIR to the module search path (repeatable)\n  --std DIR        standard library directory\n  --no-line        no #line directives\n  --no-prelude     do not load tallow.prelude\n  -v               show the gcc command (build)\n  -V, --version    print the version\n  --license        print the license (AGPLv3)\n  -h, --help       this help\n\nExamples:\n  tallow render hello.tlw -o hello.c\n  tallow build hello.tlw -o hello && ./hello\n  tallow check -I src src/main.tlw\n  tallow explain shapes.tlw -l 12\n  tallow run script.tlw --verbose input.txt\n  tallow run --watch app.tlw\n  tallow test src/ --tap\n  tallow test lib.tlw -p '/lib/split keeps empty fields'\n  tallow fmt -w src/*.tlw\n  tallow verify isqrt.tlw\n  tallow verify -o smt/ --timeout 30 proofs.tlw\n  tallow render lib.tlw -o lib.c -H lib.h --gir Lib-1.0.gir\n  tallowc hello.tlw > hello.c\n\nTALLOW: Tallow Ain't Like Lame Obsolete Wrappers.";
 }
 
 struct Opts {
@@ -79,6 +81,9 @@ struct Opts {
 	no_overflow: bool,
 	timeout: i64,
 	no_cex: bool,
+	/* render, build, explain: --reloadable; run: --watch (0.21) */
+	reloadable: bool,
+	watch: bool,
 }
 
 fn report(c: Compiler) {
@@ -107,6 +112,7 @@ fn front(c: Compiler, o: Opts) -> bool {
 	}
 	c.line_directives = !o.no_line;
 	c.test_mode = o.test;
+	c.reloadable = o.reloadable;
 	if o.output.len() > 0 {
 		c.out_name = o.output.dup();
 	}
@@ -455,11 +461,69 @@ fn run_exe(exe: str, args: [str], what: str) -> int {
 }
 
 /*
+ * tallow run --watch FILE [ARGS] (0.21): hand the process over to
+ * tallow-watch, which loads FILE reloadable through libtallow, watches its
+ * sources and hot-reloads it (docs/reference/cli.org#watch)
+ */
+fn exec_watch(o: Opts) -> int {
+	var argv: [str] = ["tallow-watch".dup()];
+	for dir in o.includes {
+		argv.push("-I".dup());
+		argv.push(dir.dup());
+	}
+	if o.std.len() > 0 {
+		argv.push("--std".dup());
+		argv.push(o.std.dup());
+	}
+	if o.verbose {
+		argv.push("-v".dup());
+	}
+	argv.push("--".dup());
+	argv.push(o.file.dup());
+	for a in o.prog_args {
+		argv.push(a.dup());
+	}
+	return exec_helper("tallow-watch", argv);
+}
+
+/* exec NAME (beside this executable, else on PATH) with ARGV; 1 when it cannot */
+fn exec_helper(name: str, argv: [str]) -> int = inline c (name, argv) -> int {
+	g_autofree gchar *self_exe = g_file_read_link("/proc/self/exe", NULL);
+	g_autofree gchar *path = NULL;
+	g_autoptr(GPtrArray) words = g_ptr_array_new();
+	guint i;
+
+	if (self_exe != NULL) {
+		g_autofree gchar *dir = g_path_get_dirname(self_exe);
+
+		path = g_build_filename(dir, name, NULL);
+		if (!g_file_test(path, G_FILE_TEST_IS_EXECUTABLE))
+			g_clear_pointer(&path, g_free);
+	}
+	if (path == NULL)
+		path = g_find_program_in_path(name);
+	if (path == NULL) {
+		g_printerr("tallow: %s not found (it is built and installed with libtallow)\n", name);
+		return 1;
+	}
+	for (i = 0; i < argv->len; i++)
+		g_ptr_array_add(words, g_ptr_array_index(argv, i));
+	g_ptr_array_add(words, NULL);
+	fflush(stdout);
+	execv(path, (char **)words->pdata);
+	g_printerr("tallow: cannot run %s: %s\n", path, g_strerror(errno));
+	return 1;
+}
+
+/*
  * tallow run FILE [ARGS]: load the program, hash every source it reads
  * with the compiler version; build into the cache on a miss, then run it
  * with ARGS and return its status.
  */
 fn cmd_run(o: Opts) -> int {
+	if o.watch {
+		return exec_watch(o);
+	}
 	var c = compiler_new();
 	set_search(c, o);
 	if !compiler_load(c, o.file, !o.no_prelude) {
@@ -679,7 +743,7 @@ fn main(args: [str]) -> int {
 	var o = Opts { command = "render", file = "", output = "", includes = [], std = "", no_line = false,
 		no_prelude = false, verbose = false, header = "", gir = "", line = 0, c_only = false, prog_args = [],
 		rebuild = false, test_args = [], test = false, fmt_write = false, fmt_check = false, no_overflow = false,
-		timeout = 10, no_cex = false };
+		timeout = 10, no_cex = false, reloadable = false, watch = false };
 	var i = 1;
 	/* `tallowc FILE` behaves as `tallow render FILE` */
 	let invoked = args[0].basename();
@@ -772,6 +836,10 @@ fn main(args: [str]) -> int {
 			}
 		} else if a == "--rebuild" {
 			o.rebuild = true;
+		} else if a == "--reloadable" {
+			o.reloadable = true;
+		} else if o.command == "run" && a == "--watch" {
+			o.watch = true;
 		} else if !have_command && (a == "render" || a == "check" || a == "build" || a == "explain" || a == "run" || a == "test" || a == "fmt" ||
 			       a == "lsp" || a == "verify") {
 			o.command = a.dup();

@@ -6,5 +6,6 @@
 		tallow_*;
 	local:
 		tallow_module_open;
+		tallow_compiler_build;
 		*;
 };

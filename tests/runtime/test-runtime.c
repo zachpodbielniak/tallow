@@ -398,6 +398,31 @@ test_closure(
 	g_assert_true(G_TYPE_IS_BOXED(tlw_closure_get_type()));
 }
 
+/* reload fingerprints: a marked type is adopted only under its own layout */
+static void
+test_reload_types(
+	void
+){
+	GType t;
+
+	g_assert_true(tlw_reload_type_compatible("TlwReloadTestType", "object a:gint64"));
+	g_assert_cmpuint(tlw_reload_adopt_type("TlwReloadTestType", "object a:gint64"), ==, 0);
+	t = g_type_register_static_simple(G_TYPE_OBJECT, "TlwReloadTestType", sizeof(GObjectClass), NULL,
+		sizeof(GObject), NULL, (GTypeFlags)0);
+	/* registered, but not by a reloadable program: nothing to adopt */
+	g_assert_cmpuint(tlw_reload_adopt_type("TlwReloadTestType", "object a:gint64"), ==, 0);
+	g_assert_false(tlw_reload_type_compatible("TlwReloadTestType", "object a:gint64"));
+	g_assert_null(tlw_reload_type_layout("TlwReloadTestType"));
+	tlw_reload_mark_type(t, "object a:gint64");
+	g_assert_cmpuint(tlw_reload_adopt_type("TlwReloadTestType", "object a:gint64"), ==, t);
+	g_assert_true(tlw_reload_type_compatible("TlwReloadTestType", "object a:gint64"));
+	g_assert_cmpstr(tlw_reload_type_layout("TlwReloadTestType"), ==, "object a:gint64");
+	/* a changed layout is neither adopted nor compatible */
+	g_assert_cmpuint(tlw_reload_adopt_type("TlwReloadTestType", "object a:gint64 b:gint64"), ==, 0);
+	g_assert_false(tlw_reload_type_compatible("TlwReloadTestType", "object a:gint64 b:gint64"));
+	g_assert_null(tlw_reload_type_layout("NoSuchType"));
+}
+
 /* $(...) without a shell: output, status, pipelines, redirections, proc */
 static void
 test_sh(
@@ -576,6 +601,7 @@ main(
 	g_test_add_func("/runtime/panics", test_panics);
 	g_test_add_func("/runtime/report-error", test_report_error);
 	g_test_add_func("/runtime/closure", test_closure);
+	g_test_add_func("/runtime/reload-types", test_reload_types);
 	g_test_add_func("/runtime/sh", test_sh);
 	g_test_add_func("/runtime/glob", test_glob);
 	return g_test_run();

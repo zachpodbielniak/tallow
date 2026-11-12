@@ -43,6 +43,8 @@ Hermetic (no network, no host changes), zero warnings, and required before any t
 | =explain/= | =NAME.tlw=, =NAME.args= (one per line), =NAME.out= golden | =tallow explain ARGS NAME.tlw= prints the golden |
 | =fmt/= | =NAME.tlw=, =NAME.out= golden | =tallow fmt NAME.tlw= prints the golden |
 
+A =run/=, =leaks/=, =lowering/= or =gir/= case may have =NAME.flags=: extra render options, one per line (=lowering/reloadable.flags= is =--reloadable=, 0.21).
+
 Any case may have =NAME.pkgs=: extra pkg-config packages (one line, space separated) its generated C is compiled and linked with; =@lua= stands for the configured Lua package (=lowering/async.pkgs=, =lowering/inline_scripts.pkgs=, most =gir/= cases).
 
 A first-line comment containing =@needs gtk= skips a case unless =TLW_TEST_GTK=1= (for a future case that must open a window; none does today, since the GTK cases only render and compile). =@needs tallow= on older cases is a no-op left from the tallow0 days. =test-cli= also builds a GTK program with =tallow build= when =gtk4-devel= is installed. The suite sets =TALLOW_GIR_PATH= to =tests/fixtures/gir= (relative to the case directory), which holds deliberately broken repositories such as =Broken-1.0.gir=.

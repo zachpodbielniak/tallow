@@ -186,28 +186,50 @@ tlw_test_render(
 	const gchar        *out_c,
 	TlwRun             *r
 ){
-	const gchar *argv[12];
-	guint i;
+	tlw_test_render_flags(c, tlw, cwd, out_c, NULL, r);
+}
+
+void
+tlw_test_render_flags(
+	const TlwCompiler  *c,
+	const gchar        *tlw,
+	const gchar        *cwd,
+	const gchar        *out_c,
+	const gchar        *flags,
+	TlwRun             *r
+){
+	g_autoptr(GPtrArray) argv = NULL;
+	g_auto(GStrv) extra = NULL;
 	g_autofree gchar *std = NULL;
+	guint i;
 
 	std = g_build_filename(TLW_TEST_SRCDIR, "std", NULL);
-	i = 0;
-	argv[i++] = c->path;
+	argv = g_ptr_array_new();
+	g_ptr_array_add(argv, (gpointer)c->path);
 	if (c->render_sub)
-		argv[i++] = out_c != NULL ? "render" : "check";
-	argv[i++] = "--std";
-	argv[i++] = std;
-	argv[i++] = "--no-line";
+		g_ptr_array_add(argv, (gpointer)(out_c != NULL ? "render" : "check"));
+	g_ptr_array_add(argv, (gpointer)"--std");
+	g_ptr_array_add(argv, std);
+	g_ptr_array_add(argv, (gpointer)"--no-line");
+	/* the case's own options, one per line */
+	if (flags != NULL) {
+		extra = g_strsplit(flags, "\n", -1);
+		for (i = 0; extra[i] != NULL; i++) {
+			g_strstrip(extra[i]);
+			if (extra[i][0] != '\0')
+				g_ptr_array_add(argv, extra[i]);
+		}
+	}
 	if (out_c == NULL) {
 		if (!c->render_sub)
-			argv[i++] = "--check";
+			g_ptr_array_add(argv, (gpointer)"--check");
 	} else {
-		argv[i++] = "-o";
-		argv[i++] = out_c;
+		g_ptr_array_add(argv, (gpointer)"-o");
+		g_ptr_array_add(argv, (gpointer)out_c);
 	}
-	argv[i++] = tlw;
-	argv[i] = NULL;
-	tlw_test_run(argv, cwd, NULL, 60, r);
+	g_ptr_array_add(argv, (gpointer)tlw);
+	g_ptr_array_add(argv, NULL);
+	tlw_test_run((const gchar * const *)argv->pdata, cwd, NULL, 60, r);
 }
 
 void

@@ -13,7 +13,9 @@
  *   errors/NAME.tlw    must be rejected; stderr equals NAME.err (or the
  *                      per-compiler NAME.COMPILER.err when diagnostics differ)
  *   lowering/NAME.tlw  rendered C equals the golden NAME.COMPILER.c, compiles
- *                      with -Werror, and runs against NAME.out when present
+ *                      with -Werror, and runs against NAME.out when present;
+ *                      NAME.flags adds render options (one per line, e.g.
+ *                      --reloadable), here and in run/ and leaks/
  *   explain/NAME.tlw   `tallow explain NAME.args... NAME.tlw` prints NAME.out
  *   fmt/NAME.tlw       `tallow fmt NAME.tlw` prints NAME.out
  *   verify/NAME.tlw    `tallow verify NAME.args... NAME.tlw` prints NAME.out
@@ -337,7 +339,12 @@ test_case(
 	}
 	c_file = g_build_filename(tmp, "out.c", NULL);
 	exe = g_build_filename(tmp, "prog", NULL);
-	tlw_test_render(c->compiler, tlw, c->dir, c_file, &r);
+	{
+		g_autofree gchar *flags_path = side(c, "flags");
+		g_autofree gchar *flags = tlw_test_read(flags_path);
+
+		tlw_test_render_flags(c->compiler, tlw, c->dir, c_file, flags, &r);
+	}
 	if (r.status != 0) {
 		g_test_message("%s: %s failed to render:\n%s", c->name, c->compiler->name, r.err);
 		g_test_fail();

@@ -13,10 +13,16 @@ The compiler as a GObject library (0.12). `#include <tallow.h>`, `pkg-config --c
 | `tallow_module_lookup(m, "fn")` | C address of a program function (top-level fns keep their names) |
 | `tallow_module_run_main(m, args, &err)` | runs `main` in process (`args`: `GPtrArray` of utf8, nullable); returns its status |
 | `tallow_module_get_from_cache` / `has_main` / `get_path` | |
+| `set_reloadable(c, TRUE)` (0.21) | loads (and renders) use the reloadable form → modules accept `tallow_module_reload` |
+| `tallow_module_reload(m, text_or_NULL, &err)` (0.21) | rebuild; on success the swap is queued on the load's main context; signal `reloaded(guint generation)`; refused → `FALSE` + `reload-failed(GError)`, old code keeps running |
+| `tallow_module_watch(m, &err)` / `unwatch` (0.21) | GFileMonitor on `get_sources()` (root + imports), 150 ms debounce → `reload(NULL)`; file loads only |
+| `get_generation` / `get_reloadable` / `get_sources` (0.21) | properties `generation`, `reloadable` |
 
-Errors (`TALLOW_COMPILER_ERROR`): `FAILED` (diagnostics; message = report), `TOOLCHAIN` (C did not compile / gcc or pkg-config missing), `LOAD` (dlopen failed, no main), `IO` (cache).
+Errors (`TALLOW_COMPILER_ERROR`): `FAILED` (diagnostics; message = report), `TOOLCHAIN` (C did not compile / gcc or pkg-config missing), `LOAD` (dlopen failed, no main), `IO` (cache), `RELOAD` (0.21: not reloadable, or a registered GType's layout changed; the message names each type with running/new layout).
 
 Backends: `GCCJIT` = libgccjit as an in-process driver (empty context + `gcc_jit_context_add_driver_option(module.c)`, output DYNAMIC_LIBRARY; gcc's messages go to stderr); `GCC` = `gcc -shared -fPIC` subprocess (stderr in the error). `AUTO` picks GCCJIT when built with it (`GCCJIT=auto|1|0`, package `libgccjit-devel`).
+
+Hot reload (0.21, `docs/compiler/embedding.org#reload`): `--reloadable` C makes each function a thunk `f` → `tlw_reload_fns.f` → `static f__rl`; GTypes are adopted from an earlier build when the layout fingerprint (kind, parent, fields + C types + own/prop, signals, interfaces, plain structs/sums held) matches. The swap (idle on the context that was thread-default at load) repoints every slot of every generation whose name + C signature match; lookup() pointers, vfuncs, signal handlers, GIR callbacks reach new code; lambdas made by old code keep old bodies; old .so's stay loaded until the module is finalized. A program must iterate its main context for the swap to happen. A registered GType's layout cannot change in-process (refused).
 
 Rules that bite:
 - Modules link `-Bsymbolic` and open `BIND_LOCAL`: program symbols never bind to the host's (a Tallow host exports `tlw_user_main` too).
