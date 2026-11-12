@@ -11,7 +11,7 @@ total(t) = match t {
 	Node { left, value, right } => total(left) + value + total(right),
 }
 
-first_or :: Opt<a> -> a -> a
+first_or :: Opt<a> -> a -> borrow(o, d) a
 first_or(o, d) = match o {
 	Has { value } => value,
 	Empty => d,

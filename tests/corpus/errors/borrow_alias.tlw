@@ -1,0 +1,23 @@
+/* E0617: one call gets a value to change and a borrow of the same value */
+struct Doc {
+	title: own str,
+	lines: own [str],
+}
+
+fn retitle(d: Doc, from: Doc) {
+	let t = from.title;
+	d.title = "new";
+	print(t);
+}
+
+fn reset(xs: [str], x: str) {
+	xs.clear();
+	xs.push(x.dup());
+}
+
+fn main() {
+	var d = Doc { title = "t", lines = ["a"] };
+	retitle(d, d);
+	reset(d.lines, d.lines[0]);
+	print(d.title);
+}

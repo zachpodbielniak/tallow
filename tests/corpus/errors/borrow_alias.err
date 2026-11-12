@@ -1,0 +1,13 @@
+borrow_alias.tlw:20:2: error[E0617]: `retitle` may change `d.title` while another of its arguments borrows `d.title`; pass a copy of one of them, or split the call
+    20 | 	retitle(d, d);
+       | 	^
+borrow_alias.tlw:9:4: note: `retitle` changes one while it still uses the other here
+     9 | 	d.title = "new";
+       | 	  ^
+borrow_alias.tlw:21:2: error[E0617]: `reset` may change `d.lines[..]` while another of its arguments borrows `d.lines[..]`; pass a copy of one of them, or split the call
+    21 | 	reset(d.lines, d.lines[0]);
+       | 	^
+borrow_alias.tlw:14:5: note: `reset` changes one while it still uses the other here
+    14 | 	xs.clear();
+       | 	   ^
+tallow: 2 errors

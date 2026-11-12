@@ -14,6 +14,7 @@ import tallowc.diag;
 import tallowc.ast;
 import tallowc.types;
 import tallowc.parser;
+import tallowc.borrow;
 
 /* ---- naming ---- */
 
@@ -376,7 +377,13 @@ pure fn te_q(te: ?TypeExpr) -> OwnQ {
 /* second pass: field, parameter and result types */
 fn declare_signatures(c: Compiler, m: i64) {
 	c.cur_mod = m;
-	for it in c.modules[m].items {
+	/* by index: resolving a type may add instances of generic sums to the
+	 * items (they are declared here too); a `for` loop would borrow the
+	 * array across that growth (E0616) */
+	var idx = 0;
+	while idx < c.modules[m].items.len() {
+		let it = c.modules[m].items[idx];
+		idx += 1;
 		match it.k {
 			IStruct { fields } => {
 				for j, f in fields {
@@ -587,7 +594,13 @@ fn declare_ret(c: Compiler, it: Item, ret: ?TypeExpr) {
 
 /* ---- expression helpers ---- */
 
-fn set(c: Compiler, e: Expr, ty: i64, mode: Mode) {
+fn set(c: Compiler, e: Expr, ty0: i64, mode: Mode) {
+	/* an unresolved type (an element of a broken generic instance) is an
+	 * error already reported, not a crash */
+	var ty = ty0;
+	if ty < 0 {
+		ty = TY_ERROR;
+	}
 	e.ty = ty;
 	if is_owner_type(c, ty) || c.types[ty].kind == KError {
 		e.mode = mode;
@@ -731,6 +744,7 @@ fn note_move(c: Compiler, e: Expr) {
 				return;
 			}
 			if e.sym >= 0 && e.mode == MLocalOwn {
+				e.moved = true;
 				c.move_locs.push(loc_copy(e.loc));
 				c.moved[e.sym] = c.move_locs.len() - 1;
 				if c.arg_moves.len() > 0 {
@@ -1365,11 +1379,19 @@ fn pure_error(c: Compiler, l: Loc, what: str) {
 	c.d.error(l, "E0608", "`${f.name}` is `pure`, so it cannot ${what}");
 }
 
+/* an `unsafe fn` is called (or taken as a value) only in an unsafe context (E0620) */
+fn check_unsafe_use(c: Compiler, l: Loc, it: Item, how: str) {
+	if it.is_unsafe && c.unsafe_depth == 0 {
+		c.d.error(l, "E0620", "`${it.name}` is an `unsafe fn`: ${how} it only inside `unsafe { }` or another `unsafe fn`");
+	}
+}
+
 fn finish_call(c: Compiler, e: Expr, fn_id: i64) {
 	let it = item_of(c, fn_id);
 	if in_pure(c) && !it.is_pure {
 		pure_error(c, e.loc, "call `${it.name}`, which is not pure (mark it `pure fn` if it has no effects)");
 	}
+	check_unsafe_use(c, e.loc, it, "call");
 	e.item = fn_id;
 	e.fallible = item_fallible(it);
 	if it.is_async {
@@ -1738,6 +1760,12 @@ fn check_script_inline(c: Compiler, e: Expr, lang: str, binds: [Expr], result: ?
 }
 
 /* the Lua pkg-config package this tallow was built with ("" for none) */
+
+/* TLW_BC_STATS=1: print the borrow checker's work (for tuning it) */
+fn bc_stats_wanted() -> bool {
+	return (getenv("TLW_BC_STATS") ?? "").len() > 0;
+}
+
 fn cfg_lua_pkg() -> own str = inline c () -> own str {
 	return g_strdup(TLW_LUA_PKG);
 }
@@ -2274,7 +2302,7 @@ fn resolve_bound(c: Compiler, te: TypeExpr, tps: [str], binds: {str: i64}, gm: i
 }
 
 /* argument k of a call whose receiver (if any) is argument 0 */
-pure fn call_arg(args: [Expr], recv: ?Expr, k: i64) -> Expr {
+pure fn call_arg(args: [Expr], recv: ?Expr, k: i64) -> borrow(args, recv) Expr {
 	match recv {
 		some r => {
 			if k == 0 {
@@ -2530,10 +2558,14 @@ fn param_type(c: Compiler, iid: i64, name: str) -> i64 {
 /* resolve every interface method with Self erased (the vtable's types) */
 fn declare_ifaces(c: Compiler, m: i64) {
 	c.cur_mod = m;
-	for i, it in c.modules[m].items {
+	/* by index: resolve_type may add generic sum instances to the items */
+	var i = 0;
+	while i < c.modules[m].items.len() {
+		let it = c.modules[m].items[i];
+		i += 1;
 		match it.k {
 			IIface { methods } => {
-				let self_t = param_type(c, m * ITEM_SHIFT + i, "Self");
+				let self_t = param_type(c, m * ITEM_SHIFT + i - 1, "Self");
 				c.tvars = {};
 				c.tvars["Self"] = self_t;
 				for im in methods {
@@ -2738,6 +2770,7 @@ pure fn view_fits_param(c: Compiler, g: Item, p: Param, ownp: bool, at: i64, pt:
 fn check_dict_call(c: Compiler, e: Expr, args: [Expr], recv: ?Expr, gid: i64) {
 	let g = item_of(c, gid);
 	let params = item_params(c, g);
+	check_unsafe_use(c, e.loc, g, "call");
 	var n = args.len();
 	if recv != none {
 		n += 1;
@@ -3332,6 +3365,9 @@ fn check_lambda_body(c: Compiler, id: i64, caps: [Cap]) {
 	let saved_moved = moves_copy(c.moved);
 	let saved_depth = c.loop_depth;
 	let saved_floor = c.scope_floor;
+	let saved_unsafe = c.unsafe_depth;
+	/* a lambda runs later, outside any unsafe block around it */
+	c.unsafe_depth = 0;
 	c.cur_fn = id;
 	c.cnames = {};
 	c.cnames["error"] = true;
@@ -3381,6 +3417,7 @@ fn check_lambda_body(c: Compiler, id: i64, caps: [Cap]) {
 	c.cnames = saved_names;
 	c.moved = saved_moved;
 	c.loop_depth = saved_depth;
+	c.unsafe_depth = saved_unsafe;
 }
 
 /* result mode when two branch values merge (match arms, ??) */
@@ -3454,6 +3491,7 @@ fn check_ident(c: Compiler, e: Expr, name: str, expect: i64) {
 			ptys.push(prm.ty);
 			pown.push(prm.ownp);
 		}
+		check_unsafe_use(c, e.loc, fit, "take");
 		e.item = id;
 		e.builtin = BFnValue;
 		/* a pure function's value has a `pure fn` type (tallow 0.17) */
@@ -5930,9 +5968,15 @@ fn check_stmt(c: Compiler, s: Stmt) {
 			}
 		}
 		SBlock { body } => {
+			if s.is_unsafe {
+				c.unsafe_depth += 1;
+			}
 			push_scope(c);
 			check_block(c, body);
 			pop_scope(c);
+			if s.is_unsafe {
+				c.unsafe_depth -= 1;
+			}
 		}
 	}
 }
@@ -5961,6 +6005,10 @@ fn check_fn(c: Compiler, id: i64) {
 	c.cnames["error"] = true;
 	c.cnames["out_result"] = true;
 	c.moved = {};
+	c.unsafe_depth = 0;
+	if it.is_unsafe {
+		c.unsafe_depth = 1;
+	}
 	push_scope(c);
 	match it.k {
 		IFn { params, body, .. } => {
@@ -5990,6 +6038,7 @@ fn check_fn(c: Compiler, id: i64) {
 	pop_scope(c);
 	c.cur_fn = -1;
 	c.tvars = {};
+	c.unsafe_depth = 0;
 }
 
 /* a Lua name for @lua: identifiers joined by dots (`app.notify`) */
@@ -6195,7 +6244,11 @@ fn compiler_check(c: Compiler) -> bool {
 	}
 	for m in 0..c.modules.len() {
 		c.cur_mod = m;
-		for it in c.modules[m].items {
+		/* by index: checking a constant may instantiate generics into the items */
+		var ci = 0;
+		while ci < c.modules[m].items.len() {
+			let it = c.modules[m].items[ci];
+			ci += 1;
 			match it.k {
 				IConst { texpr, value } => check_const(c, it, texpr, value),
 				_ => {}
@@ -6223,6 +6276,19 @@ fn compiler_check(c: Compiler) -> bool {
 	}
 	if c.main_item >= 0 {
 		check_main(c, c.main_item);
+	}
+	/* the borrow checker (tallow 0.17): pure passes, reported here */
+	if c.d.errors == 0 {
+		let bo = borrow_check(c, 10000000, getenv("TLW_BC_DUMP") ?? "");
+		if bc_stats_wanted() {
+			printerr(bo.stats);
+		}
+		for be in bo.errs {
+			c.d.error(be.loc, be.code, be.msg);
+			for i, nl in be.note_locs {
+				c.d.note_at(nl, be.notes[i]);
+			}
+		}
 	}
 	if c.d.errors == 0 {
 		fold_consts(c);

@@ -55,3 +55,37 @@ fn make(n: str) -> own User { return User { name = n.dup() }; }
 fn rename(u: User, n: str) { u.name = n.dup(); }          /* old name freed */
 fn take(u: own User) -> i64 { return u.name.len(); }    /* u freed on return */
 ```
+
+## Borrow checker (tallow 0.17)
+
+Every borrow is followed to its owner (through fields, elements, match bindings, loop variables, `[borrow T]` slots and borrowed call results) and must not be used after its owner may have freed it. Liveness is per path (non-lexical): a borrow not used again is no obstacle.
+
+| Situation | Code | Fix |
+|-----------|------|-----|
+| assign / `remove` / `pop` / `clear` the place a live borrow points at (or above it); a call whose summary may do that | E0613 | use the borrow first, `.dup()` it, or change after the last use |
+| `push` / `insert` / `sort` an array of **tuples** (inline storage) while an element is borrowed | E0613 | same |
+| move (`move x`, into an `own` slot) while borrowed | E0614 | use or copy first |
+| owner freed at block / iteration end (incl. `break` / `continue`) while borrowed; a borrow of a local stored into a parameter's `borrow` slot | E0615 | declare the owner outside, or store an owned copy |
+| change a collection a `for` loop walks (incl. `for k in m.keys()`) | E0616 | collect changes and apply after the loop, or walk by index |
+| one call gets a value to change and a borrow of it (`reset(d.lines, d.lines[0])`) | E0617 | pass a copy |
+| borrowed result, several candidate params | E0618 | `-> borrow(a, b) T` |
+| returns a borrow of a param the signature does not list | E0619 | add it to `borrow(...)` |
+| calls / takes an `unsafe fn` outside `unsafe { }` / `unsafe fn` | E0620 | wrap in `unsafe { }` |
+
+- Not a write (never ends a borrow): scalar stores (`it.count = 3`), `push` / `insert` / `sort` on arrays of pointers (`[str]`, `[Item]`) and any map insert, which do not move existing elements (iterations still conflict).
+- Elision: one borrowed Tallow-owned param whose type can hold the result's type → that one; a method (`impl` / first param `self`) → the receiver; else write `-> borrow(a, b) T` (also on `name :: A -> B -> borrow(x) R`).
+- Calls use the callee's summary (computed from its body, to a fixpoint): what it frees under each borrowed param, where its result points (`item_of(c, id)` → `c.modules[..].items[..]`), which params must not alias. `pure` callees change nothing; `extern` / closure / interface calls may change anything under a non-`str` borrowed arg unless `pure`.
+- One writer or many readers applies to Tallow-owned values only. GObjects, GIR values, closures, `GError`, futures: shared, untracked, never need `unsafe`.
+- Closures hold no borrows (captures copy/move); `move` capture of a borrowed value is E0614.
+- `unsafe { }` / `unsafe fn`: no borrow error for operations inside; same C; summaries still include their changes. `inline c` / `lua` / `bash` are implicitly unsafe; `inline c` may change anything under a bound non-`str` pointer (in the summary), a borrowed inline result is untracked.
+- `tallow explain E0613` prints the long explanation. `TLW_BC_STATS=1` prints the checker's work.
+
+```tallow
+let n = u.name;
+u.name = "other";       /* E0613 */
+print(n);
+
+fn longer(a: str, b: str) -> borrow(a, b) str { ... }
+unsafe { grow_while_walking(xs); }
+```
+

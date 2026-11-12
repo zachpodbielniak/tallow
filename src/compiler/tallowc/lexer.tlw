@@ -18,7 +18,7 @@ type TokKind =
 	| KwModule | KwImport | KwAs | KwExtern | KwFn | KwType | KwStruct | KwLet | KwVar
 	| KwReturn | KwIf | KwElse | KwMatch | KwWhile | KwFor | KwIn | KwBreak | KwContinue
 	| KwTrue | KwFalse | KwNone | KwSome | KwOwn | KwBorrow | KwMove | KwInline | KwIs
-	| KwPure | KwAsync | KwAwait | KwIface | KwImpl
+	| KwPure | KwAsync | KwAwait | KwIface | KwImpl | KwUnsafe
 	| LParen | RParen | LBrace | RBrace | LBracket | RBracket | Comma | Semi | Colon
 	| ColonColon | Dot | DotDot | Arrow | FatArrow | Question | QQ | Bang | Assign
 	| PlusEq | MinusEq | StarEq | SlashEq | PercentEq | EqEq | NotEq | Lt | Le | Gt | Ge
@@ -68,13 +68,14 @@ keywords() {
 	m["await"] = KwAwait;
 	m["iface"] = KwIface;
 	m["impl"] = KwImpl;
+	m["unsafe"] = KwUnsafe;
 	return m;
 }
 
 /* is `k` a keyword token (used when keywords may act as path parts) */
 pure fn is_keyword(k: TokKind) -> bool {
 	let n = k as i64;
-	return n >= KwModule as i64 && n <= KwImpl as i64;
+	return n >= KwModule as i64 && n <= KwUnsafe as i64;
 }
 
 /* human-readable spelling for diagnostics (identical to tallow0's) */
@@ -89,7 +90,7 @@ tok_name(k) = match k {
 	KwContinue => "`continue`", KwTrue => "`true`", KwFalse => "`false`", KwNone => "`none`",
 	KwSome => "`some`", KwOwn => "`own`", KwBorrow => "`borrow`", KwMove => "`move`",
 	KwInline => "`inline`", KwIs => "`is`", KwPure => "`pure`", KwAsync => "`async`",
-	KwAwait => "`await`", KwIface => "`iface`", KwImpl => "`impl`",
+	KwAwait => "`await`", KwIface => "`iface`", KwImpl => "`impl`", KwUnsafe => "`unsafe`",
 	LParen => "`(`", RParen => "`)`", LBrace => "`{`", RBrace => "`}`", LBracket => "`[`",
 	RBracket => "`]`", Comma => "`,`", Semi => "`;`", Colon => "`:`", ColonColon => "`::`",
 	Dot => "`.`", DotDot => "`..`", Arrow => "`->`", FatArrow => "`=>`", Question => "`?`",

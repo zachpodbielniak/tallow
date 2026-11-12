@@ -4,7 +4,7 @@
 #+categories: tallow design decisions
 #+created: 2026-11-08T21:00:00-0500
 #+updated: 2026-11-12T14:00:00-0500
-#+version: 0.0.1
+#+version: 0.17.0
 
 * Locked decisions
 :PROPERTIES:
@@ -31,6 +31,9 @@
 | Functional core | =pure= wherever it fits: new compiler passes (the borrow checker first), suet's compiler and interpreter step, and the standard library; effects at one impure edge (decided 2026-11-12) |
 | Pure reach | =pure fn(..)= types coerce to =fn(..)= only; a lambda where one is expected is checked as pure, captures read-only; a pure function may call its own plain =fn= parameters, and pure callers must pass pure functions there (one implicit effect variable), so =tallow.list= is =pure= without pure copies; a pure function may change an =own= parameter (decided 2026-11-12 with 0.17; see [[#pure-reach][why]]) |
 | Exclusivity | one writer or many readers applies to Tallow-owned values only; GObjects and GIR values stay shared and reference-counted, with no =unsafe= around GTK; the absence of =pure= is what marks effectful code (decided 2026-11-12) |
+| Borrow checker | invalidation-based: a write is what may free, move or rearrange memory (assign, =remove= / =pop= / =clear=, a move, the end of a scope, growing inline storage, an iteration's collection gaining or losing elements); per-function summaries inferred from bodies to a fixpoint; exclusivity across calls as aliasing hazards (E0617); written as =pure= passes, reported by =compiler_check= (decided 2026-11-12 with 0.17; see [[#borrowck][why]]) |
+| Lifetime syntax | elided by default (one candidate parameter, a method's receiver, or the only parameter whose type can hold the result's type); =-> borrow(a, b) T= where ambiguous; no lifetime variables (decided 2026-11-12 with 0.17) |
+| =unsafe= | =unsafe { }= and =unsafe fn= silence the borrow checker for the operations inside and change no C; calling an =unsafe fn= needs an unsafe context; inline blocks are implicitly unsafe (decided 2026-11-12 with 0.17) |
 | C prefixes | types =Tlw*=, functions =tlw_*=, macros =TLW_*=; libtallow =Tallow*= / =tallow_*= |
 
 * Why these
@@ -71,6 +74,22 @@ Changing an =own= parameter is allowed because it is unobservable: the caller ga
 
 ** No exclusivity for GObjects
 Rust-style exclusive mutable borrows do not fit GObject: signals, callbacks and reference counting all mean several holders that may each change the object. Enforcing exclusivity there would put =unsafe= around every GTK call, which is noise rather than safety. Tallow-owned memory (strings, arrays, maps, structs, sums) gets the full check; effects on shared objects are made visible by the lack of =pure= instead.
+
+** The borrow checker: invalidation, summaries, hazards
+:PROPERTIES:
+:CUSTOM_ID: borrowck
+:END:
+The compiler itself is the hardest test of a borrow checker for Tallow: every pass takes =c: Compiler=, holds borrows of items and syntax trees inside it, and calls other passes that add items, symbols and types to it. Rust's rule — no shared borrow alive across any =&mut= use of an overlapping path — would reject nearly every function there, and Rust programs are written around it with arenas and indices from the start. Three designs were weighed:
+
+- Rust's aliasing rule on paths. Simple to state, but =let it = item_of(c, id); check_block(c, body);= is rejected whatever =check_block= does, so the compiler (and most programs that keep a context struct) would need =unsafe= everywhere or a rewrite.
+- Only what is visible in the function, calls ignored. Cheap, but unsound: =rename(u)= frees =u.name= behind the caller's back.
+- Invalidation with summaries, the one chosen. A write is an operation that may free, move or rearrange memory; each function's summary says which places under its borrowed parameters it may write that way (=c.moved=, =c.scopes[..]=), inferred from its body and its callees' summaries to a fixpoint, so =check_block(c, body)= keeps =it= alive because nothing below it frees =c.modules[..].items[..]=. Scalar stores never end a borrow, nor does pushing onto an array whose elements are separate allocations.
+
+Exclusivity across a call cannot be decided inside the callee, which assumes its parameters are distinct. So a summary also records, per pair of parameters, the borrows of one that are live while the function writes through the other; a call that passes overlapping values to such a pair is E0617. Reading through several parameters, or calling a =pure= function with the same value twice, is never a problem. The result: the compiler checks clean with a handful of annotations and no =unsafe=, while every rejection is a real way for memory to be freed under a borrow.
+
+Places are paths from a root symbol (=c/modules/[]/items/[]=). Recursive data (an expression inside an expression) would make summaries grow without end, so a path longer than eight segments keeps its root, first three and last segments with =~= (any segments) between — it only ever widens what a summary covers. Elements of arrays of pointers and map values are boxed: =push= does not move them, which is why the roadmap's "=push= on the array it points into" ends only borrows of inline elements (tuples in arrays) and iterations. Making that a language guarantee rather than a C detail keeps suet free to box the same way.
+
+Elision follows Rust (one candidate, a method's receiver) plus a type rule Rust does not need: a parameter whose type cannot hold the result's type is not a candidate (=fn get(o: Json, key: str) -> ?Json= points into =o=). Where it is still ambiguous, =-> borrow(a, b) T= names the parameters; there are no lifetime variables, since a set of source parameters is all a caller needs.
 
 ** Build-time Lua choice
 Aarch64 hosts (Asahi) may lack LuaJIT; PUC Lua has current semantics. =auto= keeps one build command working everywhere.

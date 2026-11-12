@@ -1,0 +1,4 @@
+borrow_param_sources.tlw:2:33: error[E0201]: `borrow(...)` names the parameters a result points into; it goes on the result type, not on a parameter
+     2 | fn first(xs: [str], name: borrow(xs) str) -> str {
+       |                                 ^
+tallow: 1 error

@@ -1,0 +1,10 @@
+/* E0602: a borrow of an element of a local array is freed when the
+ * function returns (the array literal is owned by `names`) */
+pure fn op_name(i: i64) -> str {
+	let names = ["add", "sub"];
+	return names[i];
+}
+
+fn main() {
+	print(op_name(0));
+}

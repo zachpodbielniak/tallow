@@ -132,6 +132,20 @@ fn diag_note(d: Diag, l: Loc, msg: str) {
 	}
 }
 
+/* attach a note with its source line to the previous error (tallow 0.17) */
+fn diag_note_at(d: Diag, l: Loc, msg: str) {
+	if d.errors > d.limit {
+		return;
+	}
+	if l.src >= 0 && l.src < d.sources.len() {
+		let path = d.sources[l.src].path;
+		d.out.push("${path}:${l.line}:${l.col}: note: ${msg}\n");
+		diag_source_line(d, l);
+	} else {
+		d.out.push("  note: ${msg}\n");
+	}
+}
+
 /*
  * diag_codes :: () -> own [str]
  * The code table as "CODE title" lines; must match stage0/tlw0-common.c
@@ -206,6 +220,14 @@ diag_codes() = [
 	"E0610 ensures reads an owned parameter",
 	"E0611 constant cannot be computed at compile time",
 	"E0612 impure function where a pure fn is expected",
+	"E0613 value changed while it is borrowed",
+	"E0614 value moved while it is borrowed",
+	"E0615 borrow outlives its owner",
+	"E0616 collection changed while it is iterated",
+	"E0617 one call may change a value another argument borrows",
+	"E0618 borrowed result needs its source parameters named",
+	"E0619 returned borrow does not come from the named parameters",
+	"E0620 unsafe fn used outside an unsafe context",
 	"E0701 inline block binding is not a simple name",
 	"E0702 unknown inline language",
 	"E0703 value cannot cross an inline boundary",
@@ -219,3 +241,71 @@ diag_codes() = [
 	"E0808 @lua function cannot cross to Lua",
 	"E0809 inline lua in a non-LuaState",
 ]
+
+/* is `s` a diagnostic code like E0613? */
+pure fn is_diag_code(s: str) -> bool {
+	if s.len() != 5 || !s.starts_with("E") {
+		return false;
+	}
+	for i in 1..5 {
+		if !is_digit(s[i]) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/*
+ * diag_explain: `tallow explain CODE` (tallow 0.17): the code's title and,
+ * for the borrow checker's codes, what it means and how to fix it, with an
+ * example. "" for an unknown code.
+ */
+pure fn diag_explain(code: str) -> own str {
+	var title = "".dup();
+	for line in diag_codes() {
+		if line.starts_with("${code} ") {
+			title = line[6..];
+		}
+	}
+	if title.len() == 0 {
+		return "".dup();
+	}
+	let body = diag_explain_body(code);
+	if body.len() == 0 {
+		return "${code}: ${title}\n\nSee docs/reference/diagnostics.org for this code.\n";
+	}
+	return "${code}: ${title}\n\n${body}";
+}
+
+pure fn diag_explain_body(code: str) -> str {
+	/* by number: the check that every emitted code is tested greps for quoted codes */
+	let n = code[1..];
+	if n == "0613" {
+		return "A borrow points into a value, and the value is changed while the borrow is\nstill used: a field or element it points at is assigned, removed or\ncleared, or a function that may change it is called. The change frees what\nthe borrow points at.\n\n    let n = u.name;      /* n borrows u.name */\n    u.name = \"other\";  /* E0613: frees the string n points at */\n    print(n);\n\nFix: use the borrow before the change, copy it (`let n = u.name.dup();`),\nor change the value after the last use. A pure function never changes its\nborrowed arguments, so calling one is always fine. `unsafe { }` gets past\nthe check when you know better.\n";
+	}
+	if n == "0614" {
+		return "A value is moved (`move x`, or handed to an `own` slot) while a borrow of\nit, or of something inside it, is still used. The new owner may free it.\n\n    let n = u.name;\n    keep(move u);        /* E0614 */\n    print(n);\n\nFix: use the borrow first, copy what you need (`.dup()`), or move later.\n";
+	}
+	if n == "0615" {
+		return "A borrow outlives the value it points into: the owning local is freed at\nthe end of its block (or loop iteration) while the borrow is still used, or\na borrow of something the function owns is stored where its caller can see\nit (a field or element of a parameter).\n\n    var b = \"\";\n    { let s = \"x\".dup(); b = s; }   /* E0615: s is freed here */\n    print(b);\n\nFix: declare the owner where it lives long enough, or store an owned copy\n(`var b: own str = ...; b = s.dup();`).\n";
+	}
+	if n == "0616" {
+		return "A collection is changed while a `for` loop walks it: a push, insert,\nremove, pop, clear or sort on the array, a new key or a removal on the map,\nor a call that may do one. The loop (and its element variable) borrow it\nfor the whole loop.\n\n    for x in xs {\n        xs.push(\"y\");    /* E0616 */\n    }\n\nFix: collect the changes and apply them after the loop, or walk it by\nindex (`while i < xs.len()`), which borrows nothing across iterations.\n";
+	}
+	if n == "0617" {
+		return "One call is given the same value twice (or a value and something inside\nit), and the callee changes it through one parameter while it still uses\nthe other: one writer and a reader at once. The callee was checked\nassuming its parameters do not overlap; this call makes them overlap.\n\n    fn reset(xs: [str], x: str) { xs.clear(); xs.push(x.dup()); }\n    reset(d.lines, d.lines[0]);    /* E0617: x dies in the clear */\n\nFix: pass a copy (`d.lines[0].dup()`), or split the call. GObjects are\nshared and reference-counted: this rule does not apply to them.\n";
+	}
+	if n == "0618" {
+		return "A function returns a borrow and takes several borrowed parameters the\nresult could point into, so elision cannot tell which. Name them on the\nresult: the result borrows only from those.\n\n    fn longer(a: str, b: str) -> borrow(a, b) str { ... }\n    fn get(m: Map, key: str) -> borrow(m) str { ... }\n\nElision needs no annotation when there is one borrowed parameter, when a\nmethod's receiver (`self`) is one, or when only one parameter's type can\nhold the result's type (a `?Json` cannot live in a `str`). Also reported\nwhen `borrow(x)` names a parameter that is not a borrowed Tallow value.\n";
+	}
+	if n == "0619" {
+		return "A function returns a borrow of a parameter its signature does not list as\na source (`-> borrow(a) T` names `a`; elision names the only candidate).\nCallers rely on the signature to know what the result keeps borrowed.\n\n    fn left(p: Pair, q: Pair) -> borrow(p) str { return q.a; }  /* E0619 */\n\nFix: add the parameter to `borrow(...)`, or return a borrow of a listed\none (or an owned copy, `-> own str` and `.dup()`).\n";
+	}
+	if n == "0620" {
+		return "An `unsafe fn` is called, or taken as a function value, outside an unsafe\ncontext. Its body is not borrow-checked, so its caller takes on the\nproof: write the call in `unsafe { }` or in another `unsafe fn`.\n\n    unsafe fn poke(xs: [str]) { ... }\n    unsafe { poke(xs); }\n";
+	}
+	if n == "0602" {
+		return "A function returns a borrow of something it owns (an owning local, an\n`own` parameter, a temporary): it is freed when the function returns.\nDeclare the result `own` and return an owned value (`.dup()`).\n";
+	}
+	return "";
+}

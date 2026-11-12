@@ -1,0 +1,16 @@
+unknown_param_type.tlw:36:24: error[E0406]: cannot infer the type of lambda parameter `tlw_h0`; annotate it (`\(tlw_h0: T) -> ...`) or pass the lambda where a `fn(...)` is expected
+    36 | 	let triple = scale(3, _);
+       | 	                      ^
+unknown_param_type.tlw:36:15: error[E0402]: `scale` takes 1 argument, 2 given
+    36 | 	let triple = scale(3, _);
+       | 	             ^
+unknown_param_type.tlw:37:17: error[E0401]: argument `f` of `apply`: expected `fn(i64) -> i64`, found `fn(<error>) -> <error>`
+    37 | 	print("${apply(triple, 5)}");
+       | 	               ^
+unknown_param_type.tlw:38:31: error[E0402]: `scale` takes 1 argument, 2 given
+    38 | 	let ys = map_ints([1, 2, 3], scale(10, _));
+       | 	                             ^
+unknown_param_type.tlw:49:16: error[E0402]: `scale` takes 1 argument, 2 given
+    49 | 	print("${4 |> scale(_, 5)}");
+       | 	              ^
+tallow: 5 errors

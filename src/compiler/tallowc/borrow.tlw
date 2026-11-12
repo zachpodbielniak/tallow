@@ -1,0 +1,3424 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallowc.borrow - the borrow checker (tallow 0.17).
+ *
+ * It runs after the type and ownership checker, on a program that checked
+ * without errors, and it is a functional core: every pass here is `pure`
+ * and returns data; compiler_check (the impure edge) reports the errors.
+ *
+ *   flow     each function body becomes a flow graph of small steps: a
+ *            local read (use), bound (def, with the places its new borrows
+ *            point into), a place changed (inval), a call, a return, a
+ *            borrow stored into a slot
+ *   places   "17/name/[]" is a path from a root symbol (a parameter or an
+ *            owning local): field names, `[]` an element held by pointer,
+ *            `[i]` an element stored inline (growing the array moves it),
+ *            `&f` the value the borrowing slot `f` holds, a last `*` any
+ *            place under the rest; "@9" is the result of the call at node 9
+ *   loans    each def of a local is a loan on the places its value points
+ *            into, live while the local may still be read
+ *   conflict a place changed, moved or freed while a live loan points at or
+ *            under it; an iterated collection that grows or shrinks
+ *   summary  per function: what it may change under its borrowed
+ *            parameters, where a borrowed result points, and which of its
+ *            parameters must not alias; each call applies its callee's
+ *            (iterated over the program until nothing changes)
+ *
+ * Tallow-owned values (strings, arrays, maps, structs, sums, tuples, and
+ * opaque runtime types like Buf) are checked; GObjects, GIR values and
+ * closures are shared and reference-counted, so they carry no loans.
+ * docs/language/ownership.org#borrows has the rules; docs/decisions.org
+ * records the choices.
+ */
+module tallowc.borrow prefix "tc_bc";
+
+import tallowc.util;
+import tallowc.diag;
+import tallowc.ast;
+import tallowc.types;
+
+/* ---- flow graph ---- */
+
+/* node operations */
+let OP_NOP = 0;
+let OP_USE = 1;
+let OP_DEF = 2;
+let OP_ITER = 3;
+let OP_INVAL = 4;
+let OP_CALL = 5;
+let OP_RET = 6;
+let OP_STORE = 7;
+
+/* what an inval does to a place */
+let IK_FREE = 1;
+let IK_GROW = 2;
+let IK_MOVE = 3;
+let IK_SCOPE = 4;
+
+/* fn_id of a call whose callee is not a Tallow function with a body */
+let CALL_UNKNOWN = -1;
+let CALL_NONE = -2;
+
+/*
+ * one step of a function. `places`: the loans of a def / iter / store, the
+ * place an inval changes, the places a return gives back. `target`: where
+ * a store puts a borrow. `args` of a call: "index|flags|place" per argument
+ * place, flags `w` (an unknown callee may change what is under it) and `s`
+ * (an unknown callee's result may point into it).
+ */
+struct BNode {
+	op: i64,
+	sym: i64,
+	kind: i64,
+	places: own [str],
+	target: own [str],
+	fn_id: i64,
+	args: own [str],
+	loc: own Loc,
+	what: own str,
+	succ: own [i64],
+	in_unsafe: bool,
+}
+
+pure fn mk_node(op: i64, sym: i64, kind: i64, places: own [str], l: Loc, what: str) -> own BNode {
+	return BNode { op = op, sym = sym, kind = kind, places = places, target = [], fn_id = CALL_NONE, args = [],
+		loc = loc_copy(l), what = what.dup(), succ = [], in_unsafe = false };
+}
+
+/* the flow graph of one function */
+struct BFlow {
+	fid: i64,
+	bb: own BB,
+	params: own [i64],
+	/* the first pseudo symbol (loop iterations, pinned values) */
+	pseudo_base: i64,
+}
+
+/* the builder threaded through the passes that make a flow graph */
+struct BB {
+	nodes: own [BNode],
+	/* the node control reaches now; -1 after return / break */
+	cur: i64,
+	/* the places the last expression's value points into, and whether they
+	 * are the places it denotes (a borrow) or what it holds (a fresh value) */
+	vals: own [str],
+	vals_place: bool,
+	/* the exit join and the head of each enclosing loop */
+	brk: own [i64],
+	cont: own [i64],
+	loop_scope: own [i64],
+	/* owning locals of the open blocks, innermost last, and block starts */
+	scope_syms: own [i64],
+	scope_marks: own [i64],
+	unsafe_depth: i64,
+	pseudo: i64,
+	made: i64,
+}
+
+pure fn strs_copy(xs: [str]) -> own [str] {
+	var out: [str] = [];
+	for x in xs {
+		out.push(x.dup());
+	}
+	return out;
+}
+
+/* xs with every element suffixed by `seg` */
+pure fn strs_seg(xs: [str], seg: str) -> own [str] {
+	var out: [str] = [];
+	for x in xs {
+		out.push("${x}/${seg}");
+	}
+	return out;
+}
+
+pure fn strs_union(a: [str], b: [str]) -> own [str] {
+	var seen: {str: bool} = {};
+	var out: [str] = [];
+	for x in a {
+		if !seen.has(x) {
+			seen[x] = true;
+			out.push(x.dup());
+		}
+	}
+	for x in b {
+		if !seen.has(x) {
+			seen[x] = true;
+			out.push(x.dup());
+		}
+	}
+	return out;
+}
+
+/* append a node after the current one; nothing in unreachable code */
+pure fn b_emit(b0: own BB, n: own BNode) -> own BB {
+	var b = b0;
+	if b.cur < 0 {
+		return b;
+	}
+	var nn = n;
+	nn.in_unsafe = b.unsafe_depth > 0;
+	b.nodes.push(nn);
+	let id = b.nodes.len() - 1;
+	b.nodes[b.cur].succ.push(id);
+	b.cur = id;
+	return b;
+}
+
+/* a node nothing reaches yet (a join); its id is b.made */
+pure fn b_detached(b0: own BB, l: Loc) -> own BB {
+	var b = b0;
+	b.nodes.push(mk_node(OP_NOP, -1, 0, [], l, ""));
+	b.made = b.nodes.len() - 1;
+	return b;
+}
+
+pure fn b_link(b0: own BB, from: i64, to: i64) -> own BB {
+	var b = b0;
+	if from >= 0 && to >= 0 {
+		b.nodes[from].succ.push(to);
+	}
+	return b;
+}
+
+/* link the current node to `to` (-2: the loop exit, -3: the loop head) */
+pure fn b_link_cur(b0: own BB, to: i64) -> own BB {
+	var b = b0;
+	var t = to;
+	if t == -2 {
+		t = b.brk.last();
+	} else if t == -3 {
+		t = b.cont.last();
+	}
+	if b.cur >= 0 && t >= 0 {
+		b.nodes[b.cur].succ.push(t);
+	}
+	return b;
+}
+
+/* the current value's places, one segment further down */
+pure fn b_seg(b0: own BB, seg: str) -> own BB {
+	var b = b0;
+	b.vals = strs_seg(b.vals, seg);
+	return b;
+}
+
+/* free the owning locals of the innermost loop's blocks (break, continue) */
+pure fn b_free_loop(b0: own BB, c: Compiler, l: Loc) -> own BB {
+	let mark = b0.loop_scope.last();
+	return b_free_to(b0, c, mark, l);
+}
+
+pure fn b_none(b0: own BB) -> own BB {
+	var b = b0;
+	b.vals = [];
+	b.vals_place = false;
+	return b;
+}
+
+pure fn b_set(b0: own BB, vals: own [str], place: bool) -> own BB {
+	var b = b0;
+	b.vals = vals;
+	b.vals_place = place;
+	return b;
+}
+
+pure fn b_use(b0: own BB, sym: i64, l: Loc) -> own BB {
+	return b_emit(b0, mk_node(OP_USE, sym, 0, [], l, ""));
+}
+
+pure fn b_inval(b0: own BB, kind: i64, places: [str], l: Loc, what: str) -> own BB {
+	var b = b0;
+	for p in places {
+		b = b_emit(b, mk_node(OP_INVAL, -1, kind, [p.dup()], l, what));
+	}
+	return b;
+}
+
+pure fn b_def(b0: own BB, sym: i64, places: own [str], l: Loc) -> own BB {
+	return b_emit(b0, mk_node(OP_DEF, sym, 0, places, l, ""));
+}
+
+pure fn b_store(b0: own BB, target: [str], places: own [str], l: Loc) -> own BB {
+	if target.len() == 0 || places.len() == 0 {
+		return b0;
+	}
+	var n = mk_node(OP_STORE, -1, 0, places, l, "");
+	n.target = strs_copy(target);
+	return b_emit(b0, n);
+}
+
+/* a fresh pseudo symbol: b.made */
+pure fn b_pseudo(b0: own BB) -> own BB {
+	var b = b0;
+	b.made = b.pseudo;
+	b.pseudo += 1;
+	return b;
+}
+
+/*
+ * pin the current value across the end of a block: a pseudo local holds
+ * its loans, so a local the block frees is caught (E0615) while the value
+ * is still in use after it
+ */
+pure fn b_pin(b0: own BB, l: Loc) -> own BB {
+	var b = b0;
+	if b.vals.len() == 0 {
+		b.made = -1;
+		return b;
+	}
+	b = b_pseudo(b);
+	let p = b.made;
+	let v = strs_copy(b.vals);
+	b = b_def(b, p, v, l);
+	b.made = p;
+	return b;
+}
+
+/* ---- scopes ---- */
+
+pure fn b_open(b0: own BB) -> own BB {
+	var b = b0;
+	b.scope_marks.push(b.scope_syms.len());
+	return b;
+}
+
+/* free the owning locals declared since scope mark `mark`, innermost first */
+pure fn b_free_to(b0: own BB, c: Compiler, mark: i64, l: Loc) -> own BB {
+	var b = b0;
+	var i = b.scope_syms.len() - 1;
+	while i >= mark {
+		let s = b.scope_syms[i];
+		b = b_inval(b, IK_SCOPE, ["${s}"], l, c.syms[s].name);
+		i -= 1;
+	}
+	return b;
+}
+
+pure fn b_close(b0: own BB, c: Compiler, l: Loc) -> own BB {
+	var b = b0;
+	let mark = b.scope_marks.pop();
+	b = b_free_to(b, c, mark, l);
+	while b.scope_syms.len() > mark {
+		b.scope_syms.pop();
+	}
+	return b;
+}
+
+/* an owning local that is freed at the end of its block */
+pure fn b_owned(b0: own BB, c: Compiler, s: i64) -> own BB {
+	var b = b0;
+	if s >= 0 && c.syms[s].ownp {
+		b.scope_syms.push(s);
+	}
+	return b;
+}
+
+/* ---- types ---- */
+
+/* a module made from a GIR repository */
+pure fn gir_item(c: Compiler, item: i64) -> bool {
+	return item >= 0 && c.modules[item / ITEM_SHIFT].is_gir;
+}
+
+/*
+ * tracked: a Tallow-owned type, whose borrows the checker follows. GObjects
+ * (GIR classes and interfaces, @gtype objects), GIR records, closures,
+ * GErrors and futures are shared and reference-counted: no loans.
+ */
+pure fn tracked(c: Compiler, t: i64) -> bool {
+	if t < 0 || is_error(c, t) {
+		return false;
+	}
+	let x = c.types[t];
+	return match x.kind {
+		KStr => true,
+		KArray => true,
+		KMap => true,
+		KTuple => true,
+		KParam => true,
+		KStruct => !gir_item(c, x.item) && !item_is_gobject_type(item_of(c, x.item)),
+		KSum => !gir_item(c, x.item),
+		KExtern => !gir_item(c, x.item) && item_free_fn(item_of(c, x.item)) != "g_object_unref",
+		_ => false,
+	};
+}
+
+/* a value of type t can point into Tallow-owned memory */
+pure fn carries(c: Compiler, t: i64) -> bool {
+	return t >= 0 && is_owner_type(c, t) && tracked(c, t);
+}
+
+/* is the element slot of array / map type t a borrow (`[borrow T]`)? */
+pure fn elem_borrows(c: Compiler, t: i64) -> bool {
+	let x = c.types[t];
+	return !x.elem_own && x.elem >= 0 && is_owner_type(c, x.elem);
+}
+
+/*
+ * an owned value of type t that holds borrows: `[borrow T]`, a struct with
+ * a borrowing field, a tuple with a borrowed element
+ */
+pure fn holds_borrows(c: Compiler, t: i64) -> bool {
+	if t < 0 || is_error(c, t) {
+		return false;
+	}
+	let x = c.types[t];
+	if x.kind == KArray || x.kind == KMap {
+		return elem_borrows(c, t) || holds_borrows(c, x.elem);
+	}
+	if x.kind == KTuple {
+		for i, e in x.elems {
+			if !x.elems_own[i] && is_owner_type(c, e) {
+				return true;
+			}
+		}
+		return false;
+	}
+	if x.kind == KStruct && tracked(c, t) {
+		for f in item_fields(c, item_of(c, x.item)) {
+			if !f.ownp && f.ty >= 0 && is_owner_type(c, f.ty) && tracked(c, f.ty) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+/* the segment of an element of collection type t */
+pure fn elem_seg(c: Compiler, t: i64) -> own str {
+	let x = c.types[t];
+	if elem_borrows(c, t) {
+		return "&[]".dup();
+	}
+	if x.kind == KArray && is_tuple(c, x.elem) {
+		return "[i]".dup();
+	}
+	return "[]".dup();
+}
+
+/* the segment of field `name` of a struct of type t ("" untracked) */
+pure fn field_seg(c: Compiler, t: i64, name: str) -> own str {
+	if !tracked(c, t) || c.types[t].kind != KStruct {
+		return "".dup();
+	}
+	let fields = item_fields(c, item_of(c, c.types[t].item));
+	let fi = find_field(fields, name);
+	if fi < 0 {
+		return "".dup();
+	}
+	if !fields[fi].ownp && fields[fi].ty >= 0 && is_owner_type(c, fields[fi].ty) {
+		return "&${name}";
+	}
+	return name.dup();
+}
+
+/* the segment of tuple element i of type t */
+pure fn tuple_seg(c: Compiler, t: i64, i: i64) -> own str {
+	let x = c.types[t];
+	if i >= 0 && i < x.elems.len() && !x.elems_own[i] && is_owner_type(c, x.elems[i]) {
+		return "&${i}";
+	}
+	return "${i}";
+}
+
+/* ---- symbols ---- */
+
+/* a local whose places are the places it borrows (not a root) */
+pure fn expandable(c: Compiler, s: i64) -> bool {
+	if s < 0 || s >= c.syms.len() {
+		return false;
+	}
+	let y = c.syms[s];
+	return y.kind == YLocal && !y.ownp && !y.is_capture;
+}
+
+/* a borrowed parameter: its places belong to the caller */
+pure fn borrowed_param(c: Compiler, s: i64) -> bool {
+	return s >= 0 && s < c.syms.len() && c.syms[s].kind == YParam && !c.syms[s].ownp;
+}
+
+/* a root that outlives the function: a borrowed parameter or a capture */
+pure fn outer_root(c: Compiler, s: i64) -> bool {
+	return borrowed_param(c, s) || (s >= 0 && s < c.syms.len() && c.syms[s].is_capture);
+}
+
+/* ---- building the flow graph ---- */
+
+pure fn b_exprs(b0: own BB, c: Compiler, es: [Expr]) -> own BB {
+	var b = b0;
+	for x in es {
+		b = b_expr(b, c, x);
+	}
+	return b;
+}
+
+/* the places a value given to a slot hands on: a borrow slot keeps what
+ * the value points into; an owning slot keeps what a fresh value holds */
+pure fn slot_vals(b: BB, borrow_slot: bool) -> own [str] {
+	if borrow_slot || !b.vals_place {
+		return strs_copy(b.vals);
+	}
+	return [];
+}
+
+/*
+ * b_expr: the steps of evaluating e; afterwards b.vals are the places its
+ * value points into (b.vals_place) or the borrows a fresh value holds.
+ */
+pure fn b_expr(b0: own BB, c: Compiler, e: Expr) -> own BB {
+	var b = b0;
+	match e.k {
+		EStr { parts } => {
+			for pt in parts {
+				match pt.expr {
+					some x => {
+						b = b_expr(b, c, x);
+					}
+					none => {}
+				}
+			}
+			b = b_none(b);
+		}
+		ESome { inner } => {
+			b = b_expr(b, c, inner);
+		}
+		EIdent { .. } => {
+			if e.sym < 0 || e.sym >= c.syms.len() || c.syms[e.sym].kind == YItem {
+				return b_none(b);
+			}
+			b = b_use(b, e.sym, e.loc);
+			if !carries(c, e.ty) {
+				return b_none(b);
+			}
+			if e.moved {
+				/* the value leaves the local: its own borrows go with it */
+				b = b_inval(b, IK_MOVE, ["${e.sym}"], e.loc, c.syms[e.sym].name);
+				return b_set(b, ["${e.sym}/&*"], false);
+			}
+			b = b_set(b, ["${e.sym}"], true);
+		}
+		EField { obj, name } => {
+			b = b_expr(b, c, obj);
+			if e.builtin == BProp || !carries(c, e.ty) {
+				return b_none(b);
+			}
+			var seg = "".dup();
+			if is_tuple(c, obj.ty) {
+				seg = tuple_seg(c, obj.ty, e.vidx);
+			} else {
+				seg = field_seg(c, obj.ty, name);
+			}
+			if seg.len() == 0 {
+				return b_none(b);
+			}
+			if b.vals_place {
+				b = b_seg(b, seg);
+			} else if !seg.starts_with("&") {
+				/* a field of a fresh value: E0603 keeps it in its statement */
+				b = b_none(b);
+			}
+		}
+		EIndex { obj, index } => {
+			b = b_expr(b, c, obj);
+			let ov = strs_copy(b.vals);
+			let op = b.vals_place;
+			b = b_expr(b, c, index);
+			let k = c.types[obj.ty].kind;
+			if (k != KArray && k != KMap) || !carries(c, e.ty) {
+				return b_none(b);
+			}
+			let seg = elem_seg(c, obj.ty);
+			if op {
+				b = b_set(b, strs_seg(ov, seg), true);
+			} else if seg.starts_with("&") {
+				b = b_set(b, ov, false);
+			} else {
+				b = b_none(b);
+			}
+		}
+		ESlice { obj, lo, hi } => {
+			b = b_expr(b, c, obj);
+			b = b_expr(b, c, lo);
+			match hi {
+				some h => {
+					b = b_expr(b, c, h);
+				}
+				none => {}
+			}
+			b = b_none(b);
+		}
+		EUnary { operand, .. } => {
+			b = b_expr(b, c, operand);
+			if e.op_fn >= 0 {
+				var args: [str] = [];
+				if b.vals_place {
+					for p in b.vals {
+						args.push("0||${p}");
+					}
+				}
+				b = b_call_node(b, c, e, e.op_fn, args);
+			}
+			b = b_none(b);
+		}
+		EBinary { op, lhs, rhs } => {
+			b = b_expr(b, c, lhs);
+			var args: [str] = [];
+			if b.vals_place {
+				for p in b.vals {
+					args.push("0||${p}");
+				}
+			}
+			if op == OpAnd || op == OpOr {
+				/* the right operand may not run */
+				let skip = b.cur;
+				b = b_expr(b, c, rhs);
+				b = b_detached(b, e.loc);
+				let j = b.made;
+				b = b_link(b, skip, j);
+				b = b_link_cur(b, j);
+				if skip >= 0 || b.cur >= 0 {
+					b.cur = j;
+				}
+				return b_none(b);
+			}
+			b = b_expr(b, c, rhs);
+			if b.vals_place {
+				for p in b.vals {
+					args.push("1||${p}");
+				}
+			}
+			if e.op_fn >= 0 {
+				b = b_call_node(b, c, e, e.op_fn, args);
+			}
+			b = b_none(b);
+		}
+		ECast { operand, .. } => {
+			b = b_expr(b, c, operand);
+			b = b_none(b);
+		}
+		ETry { call } => {
+			b = b_expr(b, c, call);
+		}
+		ECoalesce { lhs, rhs } => {
+			b = b_expr(b, c, lhs);
+			let lv = strs_copy(b.vals);
+			let lp = b.vals_place;
+			let skip = b.cur;
+			b = b_expr(b, c, rhs);
+			let rv = strs_copy(b.vals);
+			let rp = b.vals_place;
+			b = b_detached(b, e.loc);
+			let j = b.made;
+			b = b_link(b, skip, j);
+			b = b_link_cur(b, j);
+			if skip >= 0 || b.cur >= 0 {
+				b.cur = j;
+			}
+			b = b_set(b, strs_union(lv, rv), lp && rp);
+		}
+		EConstruct { fields, .. } => {
+			var held: [str] = [];
+			for fi in fields {
+				b = b_expr(b, c, fi.value);
+				held = strs_union(held, slot_vals(b, construct_slot_borrows(c, e, fi.name)));
+			}
+			b = b_set(b, held, false);
+		}
+		EArray { elems } => {
+			var held: [str] = [];
+			let bs = c.types[e.ty].kind == KArray && elem_borrows(c, e.ty);
+			for x in elems {
+				b = b_expr(b, c, x);
+				held = strs_union(held, slot_vals(b, bs));
+			}
+			b = b_set(b, held, false);
+		}
+		EMap { keys, vals } => {
+			var held: [str] = [];
+			let bs = c.types[e.ty].kind == KMap && elem_borrows(c, e.ty);
+			for i, k in keys {
+				b = b_expr(b, c, k);
+				b = b_expr(b, c, vals[i]);
+				held = strs_union(held, slot_vals(b, bs));
+			}
+			b = b_set(b, held, false);
+		}
+		ETuple { elems } => {
+			var held: [str] = [];
+			for i, x in elems {
+				b = b_expr(b, c, x);
+				var bs = false;
+				if is_tuple(c, e.ty) && i < c.types[e.ty].elems_own.len() {
+					bs = !c.types[e.ty].elems_own[i];
+				}
+				held = strs_union(held, slot_vals(b, bs));
+			}
+			b = b_set(b, held, false);
+		}
+		EMatch { scrut, arms } => {
+			b = b_match(b, c, e, scrut, arms);
+		}
+		EIs { operand, .. } => {
+			b = b_expr(b, c, operand);
+			b = b_none(b);
+		}
+		EInline { lang, binds, .. } => {
+			/*
+			 * implicitly unsafe: it reads its bindings and may change or keep
+			 * them where the checker cannot see. `inline c` code may change
+			 * what is under a bound value: that goes into the summary, so
+			 * callers are checked, but nothing here is reported; a borrowed
+			 * result carries no loan (unknown provenance).
+			 */
+			var touched: [str] = [];
+			for x in binds {
+				b = b_expr(b, c, x);
+				if lang == "c" && b.vals_place && x.ty >= 0 && c.types[x.ty].kind != KStr {
+					for p in b.vals {
+						touched.push("${p}/*");
+					}
+				}
+			}
+			b.unsafe_depth += 1;
+			b = b_inval(b, IK_FREE, touched, e.loc, "inline");
+			b.unsafe_depth -= 1;
+			b = b_none(b);
+		}
+		EBlock { block, value } => {
+			b = b_open(b);
+			b = b_stmts(b, c, block.stmts);
+			match value {
+				some v => {
+					b = b_expr(b, c, v);
+				}
+				none => {
+					b = b_none(b);
+				}
+			}
+			let vals = strs_copy(b.vals);
+			let vp = b.vals_place;
+			b = b_pin(b, e.loc);
+			let pin = b.made;
+			b = b_close(b, c, block.end_loc);
+			if pin >= 0 {
+				b = b_use(b, pin, e.loc);
+			}
+			b = b_set(b, vals, vp);
+		}
+		EMove { operand } => {
+			b = b_expr(b, c, operand);
+		}
+		ELambda { caps, .. } => {
+			/* captures copy or move at creation; the closure holds no borrow */
+			for cap in caps {
+				b = b_expr(b, c, cap.value);
+			}
+			b = b_none(b);
+		}
+		EAwait { operand } => {
+			b = b_expr(b, c, operand);
+			b = b_none(b);
+		}
+		ECommand { words, redir_targets, .. } => {
+			b = b_exprs(b, c, words);
+			b = b_exprs(b, c, redir_targets);
+			b = b_none(b);
+		}
+		EGlob { pattern } => {
+			b = b_expr(b, c, pattern);
+			b = b_none(b);
+		}
+		ECall { callee, args } => {
+			b = b_call(b, c, e, callee, args);
+		}
+		_ => {
+			b = b_none(b);
+		}
+	}
+	return b;
+}
+
+/* is field `name` of the constructed struct or variant a borrowing slot? */
+pure fn construct_slot_borrows(c: Compiler, e: Expr, name: str) -> bool {
+	if e.ty < 0 || is_error(c, e.ty) {
+		return false;
+	}
+	let x = c.types[e.ty];
+	if x.kind == KStruct {
+		let fields = item_fields(c, item_of(c, x.item));
+		let fi = find_field(fields, name);
+		return fi >= 0 && !fields[fi].ownp && fields[fi].ty >= 0 && is_owner_type(c, fields[fi].ty);
+	}
+	if x.kind == KSum && e.vitem >= 0 && e.vidx >= 0 {
+		let fields = variant_of(c, e.vitem, e.vidx).fields;
+		let fi = find_field(fields, name);
+		return fi >= 0 && !fields[fi].ownp && fields[fi].ty >= 0 && is_owner_type(c, fields[fi].ty);
+	}
+	return false;
+}
+
+/*
+ * b_call_node: the call step itself, after its arguments. Its value is
+ * "@node" when the result can point into Tallow-owned memory.
+ */
+pure fn b_call_node(b0: own BB, c: Compiler, e: Expr, fid: i64, args: own [str]) -> own BB {
+	var b = b0;
+	var n = mk_node(OP_CALL, -1, 0, [], e.loc, "");
+	n.fn_id = fid;
+	n.args = args;
+	if fid >= 0 {
+		n.what = item_of(c, fid).name.dup();
+	}
+	let before = b.cur;
+	b = b_emit(b, n);
+	if b.cur == before || b.cur < 0 {
+		return b_none(b);
+	}
+	let carry = (e.mode == MBorrowed && carries(c, e.ty)) || (e.mode == MOwned && holds_borrows(c, e.ty));
+	if !carry {
+		return b_none(b);
+	}
+	let cur = b.cur;
+	return b_set(b, ["@${cur}"], e.mode == MBorrowed);
+}
+
+/* the argument entries "index|flags|place" of one argument */
+pure fn arg_entries(b: BB, i: i64, flags: str) -> own [str] {
+	var out: [str] = [];
+	if !b.vals_place {
+		return out;
+	}
+	for p in b.vals {
+		out.push("${i}|${flags}|${p}");
+	}
+	return out;
+}
+
+/* flags for argument `i` of an extern (or other unknown) callee */
+pure fn unknown_flags(c: Compiler, impure: bool, ty: i64, source: bool) -> own str {
+	var f = "".dup();
+	if impure && ty >= 0 && c.types[ty].kind != KStr {
+		f = "w".dup();
+	}
+	if source {
+		f = "${f}s";
+	}
+	return f;
+}
+
+pure fn b_call(b0: own BB, c: Compiler, e: Expr, callee: Expr, args: [Expr]) -> own BB {
+	var b = b0;
+	let bi = e.builtin;
+	var recv: borrow ?Expr = none;
+	match callee.k {
+		EField { obj, .. } => {
+			if e.is_method {
+				recv = some obj;
+			}
+		}
+		_ => {}
+	}
+	/* builtin methods of arrays, maps and optionals */
+	match recv {
+		some r => {
+			if bi != BNone && bi != BDictCall && bi != BCallClosure && bi != BSignalEmit {
+				return b_builtin_method(b, c, e, r, args);
+			}
+		}
+		none => {}
+	}
+	if bi == BPanic || bi == BExit || bi == BFail || bi == BAssert || bi == BBlock {
+		b = b_exprs(b, c, args);
+		if bi != BAssert && bi != BBlock {
+			b.cur = -1;
+		}
+		return b_none(b);
+	}
+	if bi == BSignalConnect || bi == BProc || bi == BAppRun || bi == BWeakUpgrade {
+		match callee.k {
+			EField { obj, .. } => {
+				b = b_expr(b, c, obj);
+			}
+			_ => {}
+		}
+		b = b_exprs(b, c, args);
+		return b_none(b);
+	}
+	if bi == BCallClosure || bi == BDictCall || bi == BSignalEmit {
+		/* a function value, an interface method, signal handlers: unknown */
+		var pure_ = false;
+		var entries: [str] = [];
+		var k = 0;
+		match recv {
+			some r => {
+				b = b_expr(b, c, r);
+				entries = arg_entries(b, 0, unknown_flags(c, true, r.ty, true));
+				k = 1;
+			}
+			none => {
+				if bi == BCallClosure {
+					b = b_expr(b, c, callee);
+					pure_ = callee.ty >= 0 && c.types[callee.ty].kind == KFn && c.types[callee.ty].is_pure;
+				} else {
+					match callee.k {
+						EField { obj, .. } => {
+							match obj.k {
+								EField { obj = inner, .. } => {
+									b = b_expr(b, c, inner);
+								}
+								_ => {}
+							}
+						}
+						_ => {}
+					}
+				}
+			}
+		}
+		for i, a in args {
+			b = b_expr(b, c, a);
+			entries = strs_union(entries, arg_entries(b, i + k, unknown_flags(c, !pure_, a.ty, true)));
+		}
+		return b_call_node(b, c, e, CALL_UNKNOWN, entries);
+	}
+	/* a call of a named function or method */
+	let fid = e.item;
+	var k = 0;
+	var entries: [str] = [];
+	if fid < 0 || !item_is_fn(item_of(c, fid)) {
+		match recv {
+			some r => {
+				b = b_expr(b, c, r);
+			}
+			none => {}
+		}
+		b = b_exprs(b, c, args);
+		return b_none(b);
+	}
+	let it = item_of(c, fid);
+	let params = item_params(c, it);
+	let gir = gir_item(c, fid);
+	let ext = it.k is IExternFn;
+	let srcs = sig_sources(c, it);
+	match recv {
+		some r => {
+			b = b_expr(b, c, r);
+			if !gir {
+				var f = "".dup();
+				if ext {
+					f = unknown_flags(c, !it.is_pure, r.ty, has_i64(srcs, 0));
+				}
+				entries = arg_entries(b, 0, f);
+			}
+			k = 1;
+		}
+		none => {}
+	}
+	for i, a in args {
+		b = b_expr(b, c, a);
+		if gir {
+			continue;
+		}
+		var own_param = false;
+		if i + k < params.len() {
+			own_param = params[i + k].ownp;
+		}
+		if own_param {
+			continue;
+		}
+		var f = "".dup();
+		if ext {
+			f = unknown_flags(c, !it.is_pure, a.ty, has_i64(srcs, i + k));
+		}
+		entries = strs_union(entries, arg_entries(b, i + k, f));
+	}
+	if gir {
+		return b_call_node(b, c, e, CALL_NONE, entries);
+	}
+	if ext {
+		return b_call_node(b, c, e, CALL_UNKNOWN, entries);
+	}
+	return b_call_node(b, c, e, fid, entries);
+}
+
+pure fn bools_copy(xs: [bool]) -> own [bool] {
+	var out: [bool] = [];
+	for x in xs {
+		out.push(x);
+	}
+	return out;
+}
+
+pure fn i64s_copy(xs: [i64]) -> own [i64] {
+	var out: [i64] = [];
+	for x in xs {
+		out.push(x);
+	}
+	return out;
+}
+
+pure fn has_i64(xs: [i64], v: i64) -> bool {
+	for x in xs {
+		if x == v {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* builtin methods: what they change in their receiver, what they return */
+pure fn b_builtin_method(b0: own BB, c: Compiler, e: Expr, r: Expr, args: [Expr]) -> own BB {
+	var b = b0;
+	b = b_expr(b, c, r);
+	let rv = strs_copy(b.vals);
+	let rp = b.vals_place;
+	let bi = e.builtin;
+	var av: [str] = [];
+	var ap = false;
+	for a in args {
+		b = b_expr(b, c, a);
+		av = strs_copy(b.vals);
+		ap = b.vals_place;
+	}
+	let rt = r.ty;
+	if rt < 0 || is_error(c, rt) {
+		return b_none(b);
+	}
+	let k = c.types[rt].kind;
+	if k != KArray && k != KMap {
+		if bi == BOptUnwrap {
+			return b_set(b, rv, rp);
+		}
+		return b_none(b);
+	}
+	if !rp || !tracked(c, rt) {
+		/* a fresh collection: nothing outside it changes */
+		if bi == BMapKeys || bi == BArrayLast {
+			return b_none(b);
+		}
+		return b_none(b);
+	}
+	let seg = elem_seg(c, rt);
+	let elems = strs_seg(rv, seg);
+	let bs = elem_borrows(c, rt);
+	if bi == BArrayPush || bi == BArrayInsert {
+		b = b_inval(b, IK_GROW, rv, e.loc, method_what(bi));
+		if bs {
+			var keep: [str] = [];
+			if ap {
+				keep = strs_copy(av);
+			} else {
+				keep = strs_copy(av);
+			}
+			b = b_store(b, rv, keep, e.loc);
+		} else if !ap && av.len() > 0 {
+			/* an owned element that itself holds borrows */
+			b = b_store(b, rv, strs_copy(av), e.loc);
+		}
+		return b_none(b);
+	}
+	if bi == BArrayPop || bi == BArrayRemove || bi == BArrayClear || bi == BMapRemove {
+		b = b_inval(b, IK_FREE, elems, e.loc, method_what(bi));
+		b = b_inval(b, IK_GROW, rv, e.loc, method_what(bi));
+		if bi == BArrayPop && bs {
+			return b_set(b, elems, true);
+		}
+		return b_none(b);
+	}
+	if bi == BArraySort {
+		b = b_inval(b, IK_GROW, rv, e.loc, method_what(bi));
+		return b_none(b);
+	}
+	if bi == BArrayLast {
+		return b_set(b, elems, true);
+	}
+	if bi == BMapKeys {
+		/* `[borrow K]`: the keys stay in the map */
+		return b_set(b, strs_seg(rv, "[]"), false);
+	}
+	return b_none(b);
+}
+
+pure fn method_what(bi: Builtin) -> str {
+	return match bi {
+		BArrayPush => "push onto",
+		BArrayInsert => "insert into",
+		BArrayPop => "pop from",
+		BArrayRemove => "remove from",
+		BArrayClear => "clear",
+		BArraySort => "sort",
+		BMapRemove => "remove from",
+		_ => "change",
+	};
+}
+
+/* ---- patterns and match ---- */
+
+/* bind the names of pattern p, whose value is at (or holds) `base` */
+pure fn b_pat(b0: own BB, c: Compiler, p: Pattern, base: [str], place: bool, ty: i64) -> own BB {
+	var b = b0;
+	match p.k {
+		PBind { .. } => {
+			if p.sym >= 0 {
+				var v: [str] = [];
+				if carries(c, c.syms[p.sym].ty) && !(c.syms[p.sym].ownp && place) {
+					v = strs_copy(base);
+				}
+				b = b_def(b, p.sym, v, p.loc);
+				b = b_owned(b, c, p.sym);
+			}
+		}
+		PSome { sub } => {
+			b = b_pat(b, c, sub, base, place, ty);
+		}
+		POk { sub } => {
+			b = b_pat(b, c, sub, base, place, ty);
+		}
+		PErr { sub } => {
+			b = b_pat(b, c, sub, [], false, -1);
+		}
+		PVariant { fields, .. } => {
+			if p.vitem < 0 || p.vidx < 0 {
+				return b;
+			}
+			let vr = variant_of(c, p.vitem, p.vidx);
+			let vfields = vr.fields;
+			for fp in fields {
+				let fi = find_field(vfields, fp.name);
+				match fp.pat {
+					some sub => {
+						/* a payload field names its variant: `EBinary.lhs` */
+						var seg = "${vr.name}.${fp.name}".dup();
+						if fi >= 0 && !vfields[fi].ownp && vfields[fi].ty >= 0 && is_owner_type(c, vfields[fi].ty) {
+							seg = "&${vr.name}.${fp.name}";
+						}
+						if place {
+							b = b_pat(b, c, sub, strs_seg(base, seg), true, -1);
+						} else if seg.starts_with("&") {
+							b = b_pat(b, c, sub, base, false, -1);
+						} else {
+							b = b_pat(b, c, sub, base, false, -1);
+						}
+					}
+					none => {}
+				}
+			}
+		}
+		PTuple { elems } => {
+			for i, sp in elems {
+				if place {
+					var seg = "${i}".dup();
+					if ty >= 0 && is_tuple(c, ty) {
+						seg = tuple_seg(c, ty, i);
+					}
+					b = b_pat(b, c, sp, strs_seg(base, seg), true, -1);
+				} else {
+					b = b_pat(b, c, sp, base, false, -1);
+				}
+			}
+		}
+		_ => {}
+	}
+	return b;
+}
+
+pure fn b_match(b0: own BB, c: Compiler, e: Expr, scrut: Expr, arms: [Arm]) -> own BB {
+	var b = b0;
+	/* a tuple scrutinee `match (a, b)`: one value per column */
+	var cols: [[str]] = [];
+	var cols_place: [bool] = [];
+	var tuple_scrut = false;
+	match scrut.k {
+		ETuple { elems } => {
+			tuple_scrut = true;
+			for x in elems {
+				b = b_expr(b, c, x);
+				cols.push(strs_copy(b.vals));
+				cols_place.push(b.vals_place);
+			}
+		}
+		_ => {
+			b = b_expr(b, c, scrut);
+		}
+	}
+	let sv = strs_copy(b.vals);
+	let sp = b.vals_place;
+	let pre = b.cur;
+	b = b_detached(b, e.loc);
+	let j = b.made;
+	var vals: [str] = [];
+	var all_place = true;
+	var reached = false;
+	for arm in arms {
+		b.cur = pre;
+		b = b_open(b);
+		if tuple_scrut {
+			match arm.pat.k {
+				PTuple { elems } => {
+					for i, sub in elems {
+						if i < cols.len() {
+							b = b_pat(b, c, sub, cols[i], cols_place[i], -1);
+						}
+					}
+				}
+				_ => {
+					b = b_pat(b, c, arm.pat, [], false, -1);
+				}
+			}
+		} else {
+			b = b_pat(b, c, arm.pat, sv, sp, scrut.ty);
+		}
+		match arm.guard {
+			some g => {
+				b = b_expr(b, c, g);
+			}
+			none => {}
+		}
+		b = b_expr(b, c, arm.body);
+		if b.cur >= 0 {
+			vals = strs_union(vals, b.vals);
+			all_place = all_place && b.vals_place;
+		}
+		b = b_pin(b, arm.loc);
+		let pin = b.made;
+		b = b_close(b, c, arm.loc);
+		if pin >= 0 {
+			b = b_use(b, pin, arm.loc);
+		}
+		if b.cur >= 0 {
+			b = b_link_cur(b, j);
+			reached = true;
+		}
+	}
+	if reached {
+		b.cur = j;
+	} else {
+		b.cur = -1;
+	}
+	let ap = all_place && vals.len() > 0;
+	return b_set(b, vals, ap);
+}
+
+/* ---- statements ---- */
+
+pure fn b_stmts(b0: own BB, c: Compiler, ss: [Stmt]) -> own BB {
+	var b = b0;
+	for s in ss {
+		b = b_stmt(b, c, s);
+	}
+	return b;
+}
+
+pure fn b_block(b0: own BB, c: Compiler, blk: Block) -> own BB {
+	var b = b_open(b0);
+	b = b_stmts(b, c, blk.stmts);
+	return b_close(b, c, blk.end_loc);
+}
+
+pure fn b_stmt(b0: own BB, c: Compiler, s: Stmt) -> own BB {
+	var b = b0;
+	match s.k {
+		SLet { init, .. } => {
+			b = b_expr(b, c, init);
+			if s.sym >= 0 {
+				var v: [str] = [];
+				if carries(c, c.syms[s.sym].ty) {
+					v = strs_copy(b.vals);
+				}
+				b = b_def(b, s.sym, v, init.loc);
+				b = b_owned(b, c, s.sym);
+			}
+		}
+		SLetTuple { init, .. } => {
+			b = b_expr(b, c, init);
+			let iv = strs_copy(b.vals);
+			let ip = b.vals_place;
+			for i, sid in s.syms {
+				if sid < 0 {
+					continue;
+				}
+				var v: [str] = [];
+				if carries(c, c.syms[sid].ty) {
+					if ip && !c.syms[sid].ownp {
+						v = strs_seg(iv, tuple_seg(c, init.ty, i));
+					} else if !ip {
+						v = strs_copy(iv);
+					}
+				}
+				b = b_def(b, sid, v, init.loc);
+				b = b_owned(b, c, sid);
+			}
+		}
+		SAssign { target, value, compound, .. } => {
+			b = b_assign(b, c, s, target, value, compound);
+		}
+		SExpr { e } => {
+			b = b_expr(b, c, e);
+		}
+		SIf { cond, then_b, else_s } => {
+			b = b_expr(b, c, cond);
+			let pre = b.cur;
+			b = b_detached(b, s.loc);
+			let j = b.made;
+			b = b_block(b, c, then_b);
+			b = b_link_cur(b, j);
+			var any = b.cur >= 0;
+			b.cur = pre;
+			match else_s {
+				some es => {
+					b = b_open(b);
+					b = b_stmt(b, c, es);
+					b = b_close(b, c, es.loc);
+				}
+				none => {}
+			}
+			b = b_link_cur(b, j);
+			any = any || b.cur >= 0;
+			if any {
+				b.cur = j;
+			} else {
+				b.cur = -1;
+			}
+		}
+		SWhile { cond, body } => {
+			b = b_detached(b, s.loc);
+			let h = b.made;
+			b = b_link_cur(b, h);
+			if b.cur >= 0 {
+				b.cur = h;
+			}
+			b = b_expr(b, c, cond);
+			let after_cond = b.cur;
+			b = b_detached(b, s.loc);
+			let x = b.made;
+			b = b_link(b, after_cond, x);
+			b.brk.push(x);
+			b.cont.push(h);
+			b.loop_scope.push(b.scope_syms.len());
+			b = b_block(b, c, body);
+			b = b_link_cur(b, h);
+			b.brk.pop();
+			b.cont.pop();
+			b.loop_scope.pop();
+			b.cur = x;
+		}
+		SFor { iter, hi, range, body, .. } => {
+			b = b_for(b, c, s, iter, hi, range, body);
+		}
+		SReturn { value } => {
+			match value {
+				some v => {
+					b = b_expr(b, c, v);
+					var vals: [str] = [];
+					if carries(c, v.ty) || holds_borrows(c, v.ty) {
+						vals = strs_copy(b.vals);
+					}
+					b = b_emit(b, mk_node(OP_RET, -1, 0, vals, v.loc, ""));
+				}
+				none => {}
+			}
+			b.cur = -1;
+		}
+		SBreak => {
+			if b.brk.len() > 0 {
+				b = b_free_loop(b, c, s.loc);
+				b = b_link_cur(b, -2);
+			}
+			b.cur = -1;
+		}
+		SContinue => {
+			if b.cont.len() > 0 {
+				b = b_free_loop(b, c, s.loc);
+				b = b_link_cur(b, -3);
+			}
+			b.cur = -1;
+		}
+		SBlock { body } => {
+			if s.is_unsafe {
+				b.unsafe_depth += 1;
+			}
+			b = b_block(b, c, body);
+			if s.is_unsafe {
+				b.unsafe_depth -= 1;
+			}
+		}
+	}
+	return b;
+}
+
+/* a for loop: the iteration borrows the collection for the whole loop */
+pure fn b_for(b0: own BB, c: Compiler, s: Stmt, iter: Expr, hi: ?Expr, range: bool, body: Block) -> own BB {
+	var b = b0;
+	b = b_expr(b, c, iter);
+	match hi {
+		some h => {
+			b = b_expr(b, c, h);
+		}
+		none => {}
+	}
+	let iv = strs_copy(b.vals);
+	let ip = b.vals_place;
+	let it = iter.ty;
+	var pseudo = -1;
+	if !range && iv.len() > 0 {
+		b = b_pseudo(b);
+		pseudo = b.made;
+		/* a fresh collection (`m.keys()`) holds borrows for the whole loop too */
+		b = b_emit(b, mk_node(OP_ITER, pseudo, 0, strs_copy(iv), iter.loc, ""));
+	}
+	b = b_detached(b, s.loc);
+	let h = b.made;
+	b = b_link_cur(b, h);
+	if b.cur >= 0 {
+		b.cur = h;
+	}
+	if pseudo >= 0 {
+		b = b_use(b, pseudo, s.loc);
+	}
+	let after_head = b.cur;
+	b = b_detached(b, s.loc);
+	let x = b.made;
+	b = b_link(b, after_head, x);
+	/* the loop variables: an element (or key) of the collection */
+	var ev: [str] = [];
+	if !range && it >= 0 && !is_error(c, it) && (c.types[it].kind == KArray || c.types[it].kind == KMap) {
+		let seg = elem_seg(c, it);
+		if ip {
+			ev = strs_seg(iv, seg);
+		} else if seg.starts_with("&") {
+			ev = strs_copy(iv);
+		}
+	}
+	let k = c.types[it].kind;
+	if s.sym >= 0 {
+		var v: [str] = [];
+		if !range && carries(c, c.syms[s.sym].ty) {
+			if k == KMap && ip {
+				v = strs_seg(iv, "[]");
+			} else {
+				v = strs_copy(ev);
+			}
+		}
+		b = b_def(b, s.sym, v, s.loc);
+	}
+	if s.sym2 >= 0 {
+		var v2: [str] = [];
+		if carries(c, c.syms[s.sym2].ty) {
+			v2 = strs_copy(ev);
+		}
+		b = b_def(b, s.sym2, v2, s.loc);
+	}
+	b.brk.push(x);
+	b.cont.push(h);
+	b.loop_scope.push(b.scope_syms.len());
+	b = b_block(b, c, body);
+	b = b_link_cur(b, h);
+	b.brk.pop();
+	b.cont.pop();
+	b.loop_scope.pop();
+	b.cur = x;
+	return b;
+}
+
+pure fn b_assign(b0: own BB, c: Compiler, s: Stmt, target: Expr, value: Expr, compound: bool) -> own BB {
+	var b = b0;
+	if compound {
+		b = b_expr(b, c, target);
+		b = b_expr(b, c, value);
+		return b_none(b);
+	}
+	b = b_expr(b, c, value);
+	let vv = strs_copy(b.vals);
+	let vp = b.vals_place;
+	match target.k {
+		EIdent { .. } => {
+			let sid = target.sym;
+			if sid < 0 || sid >= c.syms.len() || c.syms[sid].kind == YItem {
+				return b_none(b);
+			}
+			let ty = c.syms[sid].ty;
+			if !carries(c, ty) {
+				return b_def(b_none(b), sid, [], s.loc);
+			}
+			if c.syms[sid].ownp {
+				/* the old value is freed */
+				b = b_inval(b, IK_FREE, ["${sid}"], target.loc, "assign to");
+				var v: [str] = [];
+				if !vp {
+					v = strs_copy(vv);
+				}
+				return b_def(b_none(b), sid, v, value.loc);
+			}
+			return b_def(b_none(b), sid, strs_copy(vv), value.loc);
+		}
+		EField { obj, name } => {
+			b = b_expr(b, c, obj);
+			let ov = strs_copy(b.vals);
+			let op = b.vals_place;
+			if target.builtin == BProp || !op || !tracked(c, obj.ty) {
+				return b_none(b);
+			}
+			var seg = "".dup();
+			if is_tuple(c, obj.ty) {
+				seg = tuple_seg(c, obj.ty, target.vidx);
+			} else {
+				seg = field_seg(c, obj.ty, name);
+			}
+			if seg.len() == 0 {
+				return b_none(b);
+			}
+			if seg.starts_with("&") {
+				/* a borrowing field takes a new borrow; nothing is freed */
+				b = b_store(b, ov, strs_copy(vv), s.loc);
+				return b_none(b);
+			}
+			if carries(c, target.ty) {
+				b = b_inval(b, IK_FREE, strs_seg(ov, seg), target.loc, "assign to");
+				if !vp && vv.len() > 0 {
+					b = b_store(b, ov, strs_copy(vv), s.loc);
+				}
+			}
+			return b_none(b);
+		}
+		EIndex { obj, index } => {
+			b = b_expr(b, c, obj);
+			let ov = strs_copy(b.vals);
+			let op = b.vals_place;
+			b = b_expr(b, c, index);
+			let ct = obj.ty;
+			if !op || ct < 0 || !tracked(c, ct) {
+				return b_none(b);
+			}
+			let k = c.types[ct].kind;
+			let seg = elem_seg(c, ct);
+			if carries(c, target.ty) && !seg.starts_with("&") {
+				b = b_inval(b, IK_FREE, strs_seg(ov, seg), target.loc, "assign to");
+			}
+			if k == KMap {
+				/* a new key grows the map */
+				b = b_inval(b, IK_GROW, ov, target.loc, "insert into");
+			}
+			if seg.starts_with("&") {
+				b = b_store(b, ov, strs_copy(vv), s.loc);
+			} else if !vp && vv.len() > 0 {
+				b = b_store(b, ov, strs_copy(vv), s.loc);
+			}
+			return b_none(b);
+		}
+		_ => {
+			b = b_expr(b, c, target);
+		}
+	}
+	return b_none(b);
+}
+
+/* the flow graph of function `fid` */
+pure fn build_flow(c: Compiler, fid: i64) -> own BFlow {
+	let it = item_of(c, fid);
+	var b = BB { nodes = [], cur = 0, vals = [], vals_place = false, brk = [], cont = [], loop_scope = [],
+		scope_syms = [], scope_marks = [], unsafe_depth = 0, pseudo = c.syms.len(), made = -1 };
+	if it.is_unsafe {
+		b.unsafe_depth = 1;
+	}
+	b.nodes.push(mk_node(OP_NOP, -1, 0, [], it.loc, ""));
+	var params: [i64] = [];
+	match it.k {
+		IFn { params = ps, body, .. } => {
+			for p in ps {
+				params.push(p.sym);
+			}
+			b = b_block(b, c, body);
+		}
+		_ => {}
+	}
+	return BFlow { fid = fid, bb = b, params = params, pseudo_base = c.syms.len() };
+}
+
+/* ---- signatures: where a borrowed result may point ---- */
+
+/* does the result of `it` point into its arguments? */
+pure fn result_borrows(c: Compiler, it: Item) -> bool {
+	let rt = it.ret_ty;
+	if rt < 0 || is_error(c, rt) {
+		return false;
+	}
+	if it.ret_own {
+		return holds_borrows(c, rt);
+	}
+	return carries(c, rt);
+}
+
+/* the same type, nullability aside (a type variable is any type) */
+pure fn same_shape(c: Compiler, a: i64, b: i64) -> bool {
+	let x = c.types[a];
+	let y = c.types[b];
+	if x.kind == KParam || y.kind == KParam {
+		return true;
+	}
+	if x.kind != y.kind {
+		return false;
+	}
+	return match x.kind {
+		KStruct => x.item == y.item,
+		KSum => x.item == y.item,
+		KExtern => x.item == y.item,
+		KArray => same_shape(c, x.elem, y.elem),
+		KMap => same_shape(c, x.elem, y.elem),
+		KTuple => ty_equal(c, a, b),
+		_ => true,
+	};
+}
+
+/*
+ * can_reach: can a value of type `from` hold (in itself, a field, an
+ * element, a variant payload) a value of type `to`? A result of type `to`
+ * can only point into a parameter for which this holds.
+ */
+pure fn can_reach(c: Compiler, from: i64, to: i64, depth: i64) -> bool {
+	if from < 0 || to < 0 || depth > 6 {
+		return depth > 6;
+	}
+	if same_shape(c, from, to) {
+		return true;
+	}
+	let x = c.types[from];
+	if x.kind == KArray || x.kind == KMap {
+		return can_reach(c, x.elem, to, depth + 1);
+	}
+	if x.kind == KTuple {
+		for e in x.elems {
+			if can_reach(c, e, to, depth + 1) {
+				return true;
+			}
+		}
+		return false;
+	}
+	if x.kind == KStruct {
+		for fl in item_fields(c, item_of(c, x.item)) {
+			if can_reach(c, fl.ty, to, depth + 1) {
+				return true;
+			}
+		}
+		return false;
+	}
+	if x.kind == KSum {
+		for v in item_variants(c, item_of(c, x.item)) {
+			for fl in v.fields {
+				if can_reach(c, fl.ty, to, depth + 1) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+	/* opaque runtime types may hold anything */
+	return x.kind == KExtern;
+}
+
+/* the type a borrowed result points at: an element for an owned
+ * `[borrow T]`, the value itself otherwise */
+pure fn result_target(c: Compiler, it: Item) -> i64 {
+	let rt = it.ret_ty;
+	if it.ret_own && (c.types[rt].kind == KArray || c.types[rt].kind == KMap) {
+		return c.types[rt].elem;
+	}
+	return rt;
+}
+
+/*
+ * parameters a result can point into: borrowed, of a Tallow-owned type
+ * that can hold a value of the result's type (a `?Json` result cannot
+ * point into a `str` key)
+ */
+pure fn borrow_candidates(c: Compiler, it: Item) -> own [i64] {
+	var out: [i64] = [];
+	let target = result_target(c, it);
+	for i, p in item_params(c, it) {
+		if !p.ownp && carries(c, p.ty) && (target < 0 || it.ret_own && holds_borrows(c, it.ret_ty) && !(c.types[it.ret_ty].kind == KArray || c.types[it.ret_ty].kind == KMap) || can_reach(c, p.ty, target, 0)) {
+			out.push(i);
+		}
+	}
+	return out;
+}
+
+/*
+ * sig_sources: the parameters (indices) a borrowed result may point into:
+ * the ones `-> borrow(a, b) T` names; else, by elision, the only borrowed
+ * parameter, or a method's receiver (an `impl` method or a first parameter
+ * named `self`); else every borrowed parameter (ambiguous: E0618 at the
+ * definition).
+ */
+pure fn sig_sources(c: Compiler, it: Item) -> own [i64] {
+	var out: [i64] = [];
+	if !result_borrows(c, it) {
+		return out;
+	}
+	let ps = item_params(c, it);
+	if it.ret_from.len() > 0 {
+		for n in it.ret_from {
+			for i, p in ps {
+				if p.name == n {
+					out.push(i);
+				}
+			}
+		}
+		return out;
+	}
+	let cand = borrow_candidates(c, it);
+	if cand.len() > 1 && is_method_item(c, it) && cand[0] == 0 {
+		out.push(0);
+		return out;
+	}
+	return cand;
+}
+
+pure fn is_method_item(c: Compiler, it: Item) -> bool {
+	let ps = item_params(c, it);
+	return it.impl_self.len() > 0 || (ps.len() > 0 && ps[0].name == "self");
+}
+
+/* ---- errors and summaries ---- */
+
+struct BErr {
+	code: own str,
+	loc: own Loc,
+	msg: own str,
+	note_locs: own [Loc],
+	notes: own [str],
+}
+
+pure fn mk_err(code: str, l: Loc, msg: str) -> own BErr {
+	return BErr { code = code.dup(), loc = loc_copy(l), msg = msg.dup(), note_locs = [], notes = [] };
+}
+
+/*
+ * a function's summary, every entry relative to a parameter (by index):
+ * inv "i|kind|path" it may change; ret "i|path" its result may point into;
+ * haz "i|kind|path|j|iter|path": it changes the first while it holds a
+ * borrow of the second, so callers must not pass the same value to both.
+ */
+struct BSum {
+	inv: own [str],
+	inv_locs: own [Loc],
+	haz: own [str],
+	haz_locs: own [Loc],
+	ret: own [str],
+	keys: own {str: bool},
+	/* the keys as given, before capping (to skip repeats fast) */
+	raw: own {str: bool},
+}
+
+pure fn sum_new() -> own BSum {
+	return BSum { inv = [], inv_locs = [], haz = [], haz_locs = [], ret = [], keys = {}, raw = {} };
+}
+
+/* ---- places ---- */
+
+/* split "a/b/*" into its segments */
+pure fn segs_of(p: str) -> own [str] {
+	return p.split("/");
+}
+
+pure fn join_from(segs: [str], from: i64) -> own str {
+	var out = "".dup();
+	var i = from;
+	while i < segs.len() {
+		out = "${out}/${segs[i]}";
+		i += 1;
+	}
+	return out;
+}
+
+/* at most 8 segments after the root; a longer path is cut and marked deep */
+pure fn cap_path(p: str) -> own str {
+	return compress(p, 24);
+}
+
+/*
+ * compress: a path of more than `max` segments after its root keeps its
+ * root, its first segment and its last one (two when the last is `*`, an
+ * element or a borrowing slot), with `~` (any segments) between:
+ * `e/k/~/dicts`. Recursive data (an expression inside an expression) would
+ * otherwise make summaries without end; the pattern stands for every place
+ * it can match, so it only widens.
+ */
+pure fn compress(p: str, max: i64) -> own str {
+	let segs = segs_of(p);
+	if segs.len() <= max + 1 {
+		return p.dup();
+	}
+	let n = segs.len();
+	let last = segs[n - 1];
+	var tail = last.dup();
+	if last == "*" || last.starts_with("~") || last.starts_with("[") || last.starts_with("&") {
+		tail = "${segs[n - 2]}/${last}";
+		if segs[n - 2].starts_with("~") {
+			tail = last.dup();
+		}
+	}
+	if segs[1].starts_with("~") {
+		return "${segs[0]}/~/${tail}";
+	}
+	return "${segs[0]}/${segs[1]}/~/${tail}";
+}
+
+/* the root token of a place: a symbol id, or -1 for a call result */
+pure fn place_root_sym(p: str) -> i64 {
+	let segs = segs_of(p);
+	let r = segs[0];
+	if r.starts_with("@") {
+		return -1;
+	}
+	return r.parse_i64() ?? -1;
+}
+
+/* the loans of every local, dense by symbol */
+struct BLoans {
+	idx: own {i64: i64},
+	sets: own [{str: bool}],
+}
+
+pure fn loans_add(l0: own BLoans, s: i64, p: str) -> own BLoans {
+	var l = l0;
+	var k = l.idx[s] ?? -1;
+	if k < 0 {
+		l.sets.push({});
+		k = l.sets.len() - 1;
+		l.idx[s] = k;
+	}
+	l.sets[k][p] = true;
+	return l;
+}
+
+pure fn loans_count(l: BLoans) -> i64 {
+	var n = 0;
+	for m in l.sets {
+		n += m.len();
+	}
+	return n;
+}
+
+/*
+ * norm: the places p stands for, each rooted at a parameter, an owning
+ * local or a capture: a borrowing local is replaced by what it borrows,
+ * `&f` under an owning local by what that local holds, "@n" by where the
+ * callee's result points into its arguments.
+ */
+pure fn norm(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans, p: str, depth: i64) -> own [str] {
+	var out: [str] = [];
+	if depth > 6 {
+		return out;
+	}
+	/* the common case: a short path from a root, nothing to resolve */
+	if !p.starts_with("@") && !p.contains("&") && !p.contains("*/") && p.len() < 48 {
+		var rs = p.dup();
+		match p.find("/") {
+			some i => {
+				rs = p[0..i];
+			}
+			none => {}
+		}
+		let s0 = rs.parse_i64() ?? -1;
+		if s0 >= 0 && !expandable(c, s0) {
+			out.push(p.dup());
+			return out;
+		}
+	}
+	let segs = segs_of(p);
+	let r = segs[0];
+	if r.starts_with("@") {
+		let n = r[1..].parse_i64() ?? -1;
+		if n < 0 || n >= f.bb.nodes.len() {
+			return out;
+		}
+		let node = f.bb.nodes[n];
+		let rest = join_from(segs, 1);
+		match sums[node.fn_id] {
+			some sm => {
+				for ent in sm.ret {
+					let parts = ent.split("|");
+					let pi = parts[0].parse_i64() ?? -1;
+					for a in node.args {
+						let ap = a.split("|");
+						if (ap[0].parse_i64() ?? -2) == pi {
+							for q in norm(c, f, sums, ls, "${ap[2]}${parts[1]}${rest}", depth + 1) {
+								out.push(q.dup());
+							}
+						}
+					}
+				}
+			}
+			none => {
+				/* no body to look into: anywhere under a source argument */
+				for a in node.args {
+					let ap = a.split("|");
+					if ap[1].contains("s") {
+						for q in norm(c, f, sums, ls, "${ap[2]}/*", depth + 1) {
+							out.push(q.dup());
+						}
+					}
+				}
+			}
+		}
+		return out;
+	}
+	let s = r.parse_i64() ?? -1;
+	if s < 0 {
+		return out;
+	}
+	if expandable(c, s) {
+		let k = ls.idx[s] ?? -1;
+		if k < 0 {
+			return out;
+		}
+		let rest = join_from(segs, 1);
+		for q in ls.sets[k].keys() {
+			if q.ends_with("/*") {
+				out.push(q.dup());
+			} else {
+				for z in norm(c, f, sums, ls, "${q}${rest}", depth + 1) {
+					out.push(z.dup());
+				}
+			}
+		}
+		return out;
+	}
+	/* a root: follow `&` through an owning local's held borrows */
+	for i, sg in segs {
+		if i == 0 {
+			continue;
+		}
+		if sg == "*" {
+			out.push(cap_path("${r}${join_from_to(segs, 1, i + 1)}"));
+			return out;
+		}
+		if sg.starts_with("&") && !outer_root(c, s) {
+			let k = ls.idx[s] ?? -1;
+			if k < 0 {
+				return out;
+			}
+			let rest = join_from(segs, i + 1);
+			for q in ls.sets[k].keys() {
+				if q.ends_with("/*") {
+					out.push(q.dup());
+				} else {
+					for z in norm(c, f, sums, ls, "${q}${rest}", depth + 1) {
+						out.push(z.dup());
+					}
+				}
+			}
+			return out;
+		}
+	}
+	out.push(cap_path(p));
+	return out;
+}
+
+pure fn join_from_to(segs: [str], from: i64, to: i64) -> own str {
+	var out = "".dup();
+	var i = from;
+	while i < to && i < segs.len() {
+		out = "${out}/${segs[i]}";
+		i += 1;
+	}
+	return out;
+}
+
+pure fn norm_all(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans, ps: [str]) -> own [str] {
+	var seen: {str: bool} = {};
+	var out: [str] = [];
+	for p in ps {
+		for q in norm(c, f, sums, ls, p, 0) {
+			if !seen.has(q) {
+				seen[q] = true;
+				out.push(q.dup());
+			}
+		}
+	}
+	return out;
+}
+
+/* the owning local roots (not outer roots) a normalized place set has */
+pure fn holder_roots(c: Compiler, ps: [str]) -> own [i64] {
+	var out: [i64] = [];
+	for p in ps {
+		let s = place_root_sym(p);
+		if s >= 0 && !outer_root(c, s) && !has_i64(out, s) {
+			out.push(s);
+		}
+	}
+	return out;
+}
+
+/* the loans of every local: a fixpoint over defs and stores */
+pure fn compute_loans(c: Compiler, f: BFlow, sums: {i64: BSum}) -> own BLoans {
+	var ls = BLoans { idx = {}, sets = [] };
+	var rounds = 0;
+	var before = -1;
+	while rounds < 30 {
+		rounds += 1;
+		for n in f.bb.nodes {
+			if n.op == OP_DEF || n.op == OP_ITER {
+				for q in norm_all(c, f, sums, ls, n.places) {
+					ls = loans_add(ls, n.sym, q);
+				}
+			} else if n.op == OP_STORE {
+				let tg = norm_all(c, f, sums, ls, n.target);
+				let vals = norm_all(c, f, sums, ls, n.places);
+				for r in holder_roots(c, tg) {
+					for q in vals {
+						ls = loans_add(ls, r, q);
+					}
+				}
+			}
+		}
+		let now = loans_count(ls);
+		if now == before {
+			break;
+		}
+		before = now;
+	}
+	return ls;
+}
+
+/* ---- conflicts ---- */
+
+/* b is a or under a */
+pure fn under(c: Compiler, a: str, b: str) -> bool {
+	if !a.contains("~") && !b.contains("~") {
+		return b == a || b.starts_with("${a}/");
+	}
+	let bs = segs_of(b);
+	var tys: [i64] = [];
+	if !b.contains("~") {
+		tys = path_types(c, bs);
+	}
+	return glob_prefix(segs_of(a), 0, bs, 0, tys);
+}
+
+/* the type after each segment of a place (-1 where unknown) */
+pure fn path_types(c: Compiler, segs: [str]) -> own [i64] {
+	var out: [i64] = [];
+	let root = place_root_sym(segs.join("/"));
+	var t = -1;
+	if root >= 0 && root < c.syms.len() {
+		t = c.syms[root].ty;
+	}
+	out.push(t);
+	for i, sg in segs {
+		if i > 0 {
+			t = seg_type(c, t, sg);
+			out.push(t);
+		}
+	}
+	return out;
+}
+
+/*
+ * glob_prefix: can some place pattern a stands for be at or above some
+ * place pattern b stands for? `~` matches any number of segments; `~N`
+ * one or more that end at a value of item N (a loop through recursive
+ * data), checked against the types of b when b has none (`tys`).
+ */
+pure fn glob_prefix(a: [str], i: i64, b: [str], j: i64, tys: [i64]) -> bool {
+	if i == a.len() {
+		return true;
+	}
+	if a[i].starts_with("~") {
+		let item = a[i][1..].parse_i64() ?? -1;
+		if item < 0 || tys.len() == 0 {
+			if glob_prefix(a, i + 1, b, j, tys) {
+				return true;
+			}
+			return j < b.len() && glob_prefix(a, i, b, j + 1, tys);
+		}
+		var k = j + 1;
+		while k <= b.len() - 1 {
+			if (tys[k] < 0 || tys[k] == item) && glob_prefix(a, i + 1, b, k + 1, tys) {
+				return true;
+			}
+			k += 1;
+		}
+		return false;
+	}
+	if j == b.len() {
+		return false;
+	}
+	if b[j].starts_with("~") {
+		if glob_prefix(a, i, b, j + 1, tys) {
+			return true;
+		}
+		return glob_prefix(a, i + 1, b, j, tys);
+	}
+	if a[i] != b[j] {
+		return false;
+	}
+	return glob_prefix(a, i + 1, b, j + 1, tys);
+}
+
+pure fn strip_deep(p: str) -> own str {
+	if p.ends_with("/*") {
+		return p[0..p.len() - 2];
+	}
+	return p.dup();
+}
+
+/*
+ * conflicts: does changing place q (kind k) break a loan on place l
+ * (an iteration when `iter`)? A trailing `*` means "some place under".
+ */
+pure fn conflicts(c: Compiler, l: str, iter: bool, k: i64, q: str) -> bool {
+	let ld = l.ends_with("/*");
+	let qd = q.ends_with("/*");
+	let lb = strip_deep(l);
+	let qb = strip_deep(q);
+	if k == IK_GROW {
+		if iter {
+			return (under(c, lb, qb) && under(c, qb, lb)) || (qd && under(c, qb, lb)) || (ld && under(c, lb, qb));
+		}
+		return under(c, "${qb}/[i]", lb) || (ld && under(c, lb, qb));
+	}
+	if qd {
+		if iter {
+			return under(c, qb, lb);
+		}
+		return (lb != qb && under(c, qb, lb)) || (ld && (under(c, lb, qb) || under(c, qb, lb)));
+	}
+	if iter {
+		return under(c, qb, lb);
+	}
+	return under(c, qb, lb) || (ld && under(c, lb, qb));
+}
+
+/* the display of a place: `c.modules[..].items[..]` */
+pure fn place_text(c: Compiler, f: BFlow, p: str) -> own str {
+	let segs = segs_of(p);
+	var out = "".dup();
+	let r = segs[0];
+	if r.starts_with("@") {
+		let n = r[1..].parse_i64() ?? -1;
+		if n >= 0 && n < f.bb.nodes.len() && f.bb.nodes[n].what.len() > 0 {
+			out = "${f.bb.nodes[n].what}(..)";
+		} else {
+			out = "(a call)".dup();
+		}
+	} else {
+		let s = r.parse_i64() ?? -1;
+		if s >= 0 && s < c.syms.len() {
+			out = c.syms[s].name.dup();
+		} else {
+			out = "?".dup();
+		}
+	}
+	for i, sg in segs {
+		if i == 0 {
+			continue;
+		}
+		if sg == "[]" || sg == "[i]" || sg == "&[]" {
+			out = "${out}[..]";
+		} else if sg == "*" {
+			out = "${out}..";
+		} else {
+			var name = sg.dup();
+			if name.starts_with("&") {
+				name = name[1..];
+			}
+			match name.find(".") {
+				some dot => {
+					name = name[dot + 1..];
+				}
+				none => {}
+			}
+			if name.starts_with("~") {
+				out = "${out}..";
+			} else {
+				out = "${out}.${name}";
+			}
+		}
+	}
+	return out;
+}
+
+/* a place relative to its root: "/name/[]" */
+pure fn rel_of(p: str) -> own str {
+	return join_from(segs_of(p), 1);
+}
+
+/*
+ * rel_typed: a place relative to its root for a summary, with every loop
+ * through recursive data collapsed to `~`: the type is followed segment
+ * by segment, and where a struct or sum type comes back (an expression
+ * inside an expression) the segments since its first visit become `~`.
+ * `e/k/lhs/k/rhs/dicts` is `/~/dicts`; summaries stay finite and precise
+ * where the data is not recursive.
+ */
+pure fn rel_typed(c: Compiler, p: str) -> own str {
+	let segs = segs_of(p);
+	if segs.len() <= 3 && !p.contains("~") {
+		/* too short to hold a loop */
+		return join_from(segs, 1);
+	}
+	let root = place_root_sym(p);
+	var t = -1;
+	if root >= 0 && root < c.syms.len() {
+		t = c.syms[root].ty;
+	}
+	var out: [str] = [""];
+	var tys: [i64] = [t];
+	/* the type after each segment of the input path */
+	var raw: [i64] = [t];
+	for i, sg in segs {
+		if i == 0 {
+			continue;
+		}
+		if i > 1 {
+			raw.push(t);
+		}
+		if sg == "*" {
+			out.push(sg.dup());
+			tys.push(-1);
+			t = -1;
+			continue;
+		}
+		if sg.starts_with("~") {
+			/* a loop collapsed already (in a callee's summary): it leaves a
+			 * value by the segment before it and ends at that value's type */
+			if raw.len() >= 2 {
+				t = raw[raw.len() - 2];
+			}
+		} else {
+			t = seg_type(c, t, sg);
+		}
+		/* the same named type earlier on the path: collapse the loop */
+		var j = -1;
+		if t >= 0 && (c.types[t].kind == KStruct || c.types[t].kind == KSum) {
+			for k, u in tys {
+				if j < 0 && u >= 0 && c.types[u].kind == c.types[t].kind && c.types[u].item == c.types[t].item {
+					j = k;
+				}
+			}
+		}
+		if j >= 0 {
+			/* keep the segment that leaves the first visit, so the pattern
+			 * stays strictly under it: `p/k/~`, not `p/~` */
+			if out.len() == j + 1 {
+				out.push(sg.dup());
+				tys.push(t);
+			}
+			while out.len() > j + 2 {
+				out.pop();
+				tys.pop();
+			}
+			if !out[out.len() - 1].starts_with("~") {
+				/* `~N`: any path that comes back to a value of item N */
+				out.push("~${c.types[t].item}");
+				tys.push(t);
+			}
+			continue;
+		}
+		if sg.starts_with("~") && out[out.len() - 1].starts_with("~") {
+			continue;
+		}
+		out.push(sg.dup());
+		tys.push(t);
+	}
+	if out.len() > 25 {
+		return rel_cap(out.join("/"));
+	}
+	return out.join("/");
+}
+
+/* the type one segment below a value of type t (-1 unknown) */
+pure fn seg_type(c: Compiler, t: i64, sg: str) -> i64 {
+	if t < 0 || is_error(c, t) {
+		return -1;
+	}
+	let x = c.types[t];
+	if sg == "[]" || sg == "[i]" || sg == "&[]" {
+		if x.kind == KArray || x.kind == KMap {
+			return x.elem;
+		}
+		return -1;
+	}
+	var name = sg.dup();
+	if sg.starts_with("&") {
+		name = sg[1..];
+	}
+	if x.kind == KTuple {
+		let i = name.parse_i64() ?? -1;
+		if i >= 0 && i < x.elems.len() {
+			return x.elems[i];
+		}
+		return -1;
+	}
+	if x.kind == KStruct {
+		let fields = item_fields(c, item_of(c, x.item));
+		let fi = find_field(fields, name);
+		if fi >= 0 {
+			return fields[fi].ty;
+		}
+		return -1;
+	}
+	if x.kind == KSum {
+		/* a payload field: `Variant.field` */
+		match name.find(".") {
+			some dot => {
+				let vn = name[0..dot];
+				let fname = name[dot + 1..];
+				for v in item_variants(c, item_of(c, x.item)) {
+					if v.name == vn {
+						let fi = find_field(v.fields, fname);
+						if fi >= 0 {
+							return v.fields[fi].ty;
+						}
+					}
+				}
+			}
+			none => {}
+		}
+		return -1;
+	}
+	return -1;
+}
+
+/* the parameter index of a root symbol, or -1 */
+pure fn param_index(f: BFlow, s: i64) -> i64 {
+	for i, p in f.params {
+		if p == s {
+			return i;
+		}
+	}
+	return -1;
+}
+
+/* the name a loan's holder goes by in messages */
+pure fn holder_text(c: Compiler, f: BFlow, s: i64) -> own str {
+	if s >= f.pseudo_base || s < 0 || s >= c.syms.len() {
+		return "a value still in use".dup();
+	}
+	return "`${c.syms[s].name}`";
+}
+
+/* one change of a place: direct (at `node`), or by a callee (node -1) */
+struct BEv {
+	node: i64,
+	kind: i64,
+	place: own str,
+	root: i64,
+	/* the callee and where it makes the change ("" for a direct change,
+	 * "?" for a callee the checker cannot see into) */
+	via: own str,
+	via_loc: own Loc,
+}
+
+/*
+ * the changes of a function: direct ones indexed by "node|root"; a call's
+ * are shared by every call of the same callee on the same argument place
+ * (memo key "callee|index|place"), so each is normalized once
+ */
+struct BEvs {
+	evs: own [BEv],
+	direct_at: own {str: [i64]},
+	call_keys: own {i64: [str]},
+	memo: own {str: [i64]},
+}
+
+pure fn build_events(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans) -> own BEvs {
+	var r = BEvs { evs = [], direct_at = {}, call_keys = {}, memo = {} };
+	for ni, n in f.bb.nodes {
+		if n.op == OP_INVAL {
+			for q in norm_all(c, f, sums, ls, n.places) {
+				let root = place_root_sym(q);
+				r.evs.push(BEv { node = ni, kind = n.kind, place = q.dup(), root = root, via = "", via_loc = loc_none() });
+				let k = r.evs.len() - 1;
+				let dk = "${ni}|${root}";
+				if !r.direct_at.has(dk) {
+					r.direct_at[dk] = [];
+				}
+				match r.direct_at[dk] {
+					some xs => xs.push(k),
+					none => {}
+				}
+			}
+			continue;
+		}
+		if n.op != OP_CALL {
+			continue;
+		}
+		var keys: [str] = [];
+		for a in n.args {
+			let ap = a.split("|");
+			let known = sums.has(n.fn_id);
+			if !known && !ap[1].contains("w") {
+				continue;
+			}
+			let key = "${n.fn_id}|${ap[0]}|${ap[2]}|${ap[1]}";
+			keys.push(key.dup());
+			if r.memo.has(key) {
+				continue;
+			}
+			r.memo[key] = [];
+			match sums[n.fn_id] {
+				some sm => {
+					let pi = ap[0].parse_i64() ?? -2;
+					for k, ent in sm.inv {
+						let parts = ent.split("|");
+						if (parts[0].parse_i64() ?? -1) != pi {
+							continue;
+						}
+						let kind = parts[1].parse_i64() ?? IK_FREE;
+						for q in norm(c, f, sums, ls, "${ap[2]}${parts[2]}", 0) {
+							r.evs.push(BEv { node = -1, kind = kind, place = q.dup(), root = place_root_sym(q), via = n.what.dup(), via_loc = loc_copy(sm.inv_locs[k]) });
+							let e = r.evs.len() - 1;
+							match r.memo[key] {
+								some xs => xs.push(e),
+								none => {}
+							}
+						}
+					}
+				}
+				none => {
+					for q in norm(c, f, sums, ls, "${ap[2]}/*", 0) {
+						r.evs.push(BEv { node = -1, kind = IK_FREE, place = q.dup(), root = place_root_sym(q), via = "?".dup(), via_loc = loc_none() });
+						let e = r.evs.len() - 1;
+						match r.memo[key] {
+							some xs => xs.push(e),
+							none => {}
+						}
+					}
+				}
+			}
+		}
+		if keys.len() > 0 {
+			r.call_keys[ni] = keys;
+		}
+	}
+	return r;
+}
+
+/* the changes node m makes to places rooted at `root` */
+pure fn events_at(ev: BEvs, m: i64, root: i64) -> own [i64] {
+	var out: [i64] = [];
+	match ev.direct_at["${m}|${root}"] {
+		some xs => {
+			for x in xs {
+				out.push(x);
+			}
+		}
+		none => {}
+	}
+	match ev.call_keys[m] {
+		some keys => {
+			for key in keys {
+				match ev.memo[key] {
+					some xs => {
+						for x in xs {
+							if ev.evs[x].root == root {
+								out.push(x);
+							}
+						}
+					}
+					none => {}
+				}
+			}
+		}
+		none => {}
+	}
+	return out;
+}
+
+/* one loan */
+struct BLoan {
+	sym: i64,
+	place: own str,
+	node: i64,
+	iter: bool,
+}
+
+pure fn collect_loans(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans) -> own [BLoan] {
+	var out: [BLoan] = [];
+	/* a borrowed parameter borrows its argument while the body uses it */
+	for p in f.params {
+		if borrowed_param(c, p) && carries(c, c.syms[p].ty) {
+			out.push(BLoan { sym = p, place = "${p}", node = 0, iter = false });
+		}
+	}
+	for ni, n in f.bb.nodes {
+		if n.op == OP_DEF || n.op == OP_ITER {
+			for q in norm_all(c, f, sums, ls, n.places) {
+				out.push(BLoan { sym = n.sym, place = q.dup(), node = ni, iter = n.op == OP_ITER });
+			}
+		} else if n.op == OP_STORE {
+			let tg = norm_all(c, f, sums, ls, n.target);
+			let vals = norm_all(c, f, sums, ls, n.places);
+			for r in holder_roots(c, tg) {
+				for q in vals {
+					out.push(BLoan { sym = r, place = q.dup(), node = ni, iter = false });
+				}
+			}
+		}
+	}
+	return out;
+}
+
+/* the predecessors of every node */
+pure fn preds_of(f: BFlow) -> own [[i64]] {
+	var out: [[i64]] = [];
+	for _ in f.bb.nodes {
+		out.push([]);
+	}
+	for i, n in f.bb.nodes {
+		for s in n.succ {
+			out[s].push(i);
+		}
+	}
+	return out;
+}
+
+/* is node n a (re)definition of local s? */
+pure fn defines(n: BNode, s: i64) -> bool {
+	return (n.op == OP_DEF || n.op == OP_ITER) && n.sym == s;
+}
+
+/* live_in[n]: some path from n reads s before s is bound again */
+pure fn live_in(f: BFlow, preds: [[i64]], s: i64) -> own [bool] {
+	var live: [bool] = [];
+	var work: [i64] = [];
+	for i, n in f.bb.nodes {
+		let u = n.op == OP_USE && n.sym == s;
+		live.push(u);
+		if u {
+			work.push(i);
+		}
+	}
+	while work.len() > 0 {
+		let m = work.pop();
+		for q in preds[m] {
+			if !live[q] && !defines(f.bb.nodes[q], s) {
+				live[q] = true;
+				work.push(q);
+			}
+		}
+	}
+	return live;
+}
+
+pure fn live_out(f: BFlow, live: [bool], n: i64) -> bool {
+	for s in f.bb.nodes[n].succ {
+		if live[s] {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* the first read of s reachable after node n (for the "used here" note) */
+pure fn next_use(f: BFlow, n: i64, s: i64) -> i64 {
+	var seen: {i64: bool} = {};
+	var work: [i64] = [];
+	var head = 0;
+	for x in f.bb.nodes[n].succ {
+		work.push(x);
+	}
+	while head < work.len() {
+		let m = work[head];
+		head += 1;
+		if seen.has(m) {
+			continue;
+		}
+		seen[m] = true;
+		let node = f.bb.nodes[m];
+		if node.op == OP_USE && node.sym == s {
+			return m;
+		}
+		if defines(node, s) {
+			continue;
+		}
+		for x in node.succ {
+			work.push(x);
+		}
+	}
+	return -1;
+}
+
+/* the result of analysing one function */
+struct BRes {
+	sum: own BSum,
+	errs: own [BErr],
+}
+
+/* a relative path of at most 6 segments; a longer one is cut and marked deep */
+pure fn rel_cap(rel: str) -> own str {
+	/* rel starts with "/": the empty first segment stands for the root */
+	return compress(rel, 24);
+}
+
+pure fn sum_add(s0: own BSum, which: i64, key0: str, l: Loc) -> own BSum {
+	var s = s0;
+	let raw = "${which}#${key0}";
+	if s.raw.has(raw) {
+		return s;
+	}
+	s.raw[raw] = true;
+	let key = key0;
+	let full = "${which}#${key}";
+	if s.keys.has(full) {
+		return s;
+	}
+	s.keys[full] = true;
+	if which == 0 {
+		s.inv.push(key.dup());
+		s.inv_locs.push(loc_copy(l));
+	} else if which == 1 {
+		s.haz.push(key.dup());
+		s.haz_locs.push(loc_copy(l));
+	} else {
+		s.ret.push(key.dup());
+	}
+	return s;
+}
+
+/* the error code and wording for a change of `kind` breaking a loan */
+pure fn conflict_code(kind: i64, iter: bool) -> str {
+	if iter {
+		return "E0616";
+	}
+	if kind == IK_MOVE {
+		return "E0614";
+	}
+	if kind == IK_SCOPE {
+		return "E0615";
+	}
+	return "E0613";
+}
+
+/*
+ * analyse: the conflicts, escapes and summary of one function, given the
+ * summaries of its callees. `report` collects errors (the last round).
+ */
+pure fn analyse(c: Compiler, f: BFlow, sums: {i64: BSum}, mode: i64) -> own BRes {
+	let report = mode == 2;
+	let it = item_of(c, f.fid);
+	var sum = sum_new();
+	var errs: [BErr] = [];
+	let ls = compute_loans(c, f, sums);
+	let ev = build_events(c, f, sums, ls);
+	/* the summary: changes under a borrowed parameter (each event once) */
+	for e in ev.evs {
+		let pi = param_index(f, e.root);
+		if pi >= 0 && borrowed_param(c, e.root) && (e.kind == IK_FREE || e.kind == IK_GROW) {
+			var l = loc_copy(e.via_loc);
+			if e.node >= 0 {
+				l = loc_copy(f.bb.nodes[e.node].loc);
+			}
+			sum = sum_add(sum, 0, "${pi}|${e.kind}|${rel_typed(c, e.place)}", l);
+		}
+	}
+	/* where a borrowed result points */
+	for n in f.bb.nodes {
+		if n.op == OP_RET {
+			for q in norm_all(c, f, sums, ls, n.places) {
+				let r = place_root_sym(q);
+				let pi = param_index(f, r);
+				if r >= 0 && pi >= 0 && borrowed_param(c, r) {
+					sum = sum_add(sum, 2, "${pi}|${rel_typed(c, q)}", n.loc);
+				}
+			}
+		}
+	}
+	if mode == 0 {
+		/* the first fixpoint: what functions change and return */
+		return BRes { sum = sum_prune(sum), errs = errs };
+	}
+	let loans = collect_loans(c, f, sums, ls);
+	let preds = preds_of(f);
+	/* the loans of each holder; while computing summaries only the loans
+	 * on borrowed parameters matter (they make the aliasing hazards) */
+	var by_sym: {i64: [i64]} = {};
+	var syms: [i64] = [];
+	for k, ln in loans {
+		if !report && !borrowed_param(c, place_root_sym(ln.place)) {
+			continue;
+		}
+		if !by_sym.has(ln.sym) {
+			by_sym[ln.sym] = [];
+			syms.push(ln.sym);
+		}
+		match by_sym[ln.sym] {
+			some xs => xs.push(k),
+			none => {}
+		}
+	}
+	var reported: {str: bool} = {};
+	for s in syms {
+		let live = live_in(f, preds, s);
+		var mine: [i64] = [];
+		match by_sym[s] {
+			some xs => {
+				mine = i64s_copy(xs);
+			}
+			none => {}
+		}
+		for li in mine {
+			let ln = loans[li];
+			let lroot = place_root_sym(ln.place);
+			var seen: [bool] = [];
+			for _ in f.bb.nodes {
+				seen.push(false);
+			}
+			var hz: {i64: bool} = {};
+			var work: [i64] = [];
+			for x in f.bb.nodes[ln.node].succ {
+				work.push(x);
+			}
+			while work.len() > 0 {
+				let m = work.pop();
+				if seen[m] {
+					continue;
+				}
+				seen[m] = true;
+				let node = f.bb.nodes[m];
+				if defines(node, s) || !live_out(f, live, m) {
+					continue;
+				}
+				for x in node.succ {
+					work.push(x);
+				}
+				for k in events_at(ev, m, lroot) {
+					let e = ev.evs[k];
+					if !conflicts(c, ln.place, ln.iter, e.kind, e.place) {
+						continue;
+					}
+					if !report || node.in_unsafe {
+						continue;
+					}
+					let key = "${m}|${s}";
+					if reported.has(key) {
+						continue;
+					}
+					reported[key] = true;
+					errs.push(conflict_err(c, f, ln, e, m));
+				}
+				/* a change through another parameter: a hazard when the caller
+				 * passes the same value to both */
+				if borrowed_param(c, lroot) {
+					for p2 in f.params {
+						if p2 != lroot && borrowed_param(c, p2) && !hz.has(p2) && events_at(ev, m, p2).len() > 0 {
+							hz[p2] = true;
+						}
+					}
+				}
+			}
+			for p2 in hz.keys() {
+				var it_flag = "0";
+				if ln.iter {
+					it_flag = "1";
+				}
+				sum = sum_add(sum, 1, "${param_index(f, p2)}|${param_index(f, lroot)}|L|${it_flag}|${rel_typed(c, ln.place)}", f.bb.nodes[ln.node].loc);
+			}
+		}
+	}
+	/* calls whose arguments overlap where the callee must not alias */
+	for ni, n in f.bb.nodes {
+		if n.op != OP_CALL {
+			continue;
+		}
+		for h in call_hazards(c, f, sums, ls, ni) {
+			let qroot = place_root_sym(h.q);
+			let lroot = place_root_sym(h.l);
+			if borrowed_param(c, qroot) && borrowed_param(c, lroot) && qroot != lroot {
+				let pi = param_index(f, qroot);
+				let pj = param_index(f, lroot);
+				if pi >= 0 && pj >= 0 {
+					sum = sum_add(sum, 1, "${pi}|${pj}|L|${h.iter}|${rel_typed(c, h.l)}", n.loc);
+				}
+				continue;
+			}
+			if !report || n.in_unsafe {
+				continue;
+			}
+			let key = "${ni}|alias";
+			if reported.has(key) {
+				continue;
+			}
+			reported[key] = true;
+			var e = mk_err("E0617", n.loc, "`${call_name(n)}` may change `${place_text(c, f, strip_deep(h.q))}` while another of its arguments borrows `${place_text(c, f, strip_deep(h.l))}`; pass a copy of one of them, or split the call");
+			if h.where_.src >= 0 {
+				e.note_locs.push(loc_copy(h.where_));
+				e.notes.push("`${call_name(n)}` changes one while it still uses the other here");
+			}
+			errs.push(e);
+		}
+	}
+	/* returns and stores: borrows that would outlive their owner */
+	let srcs = sig_sources(c, it);
+	for ni, n in f.bb.nodes {
+		if n.op == OP_RET {
+			for q in norm_all(c, f, sums, ls, n.places) {
+				let r = place_root_sym(q);
+				if r < 0 {
+					continue;
+				}
+				let pi = param_index(f, r);
+				if borrowed_param(c, r) && pi >= 0 {
+					sum = sum_add(sum, 2, "${pi}|${rel_typed(c, q)}", n.loc);
+					if report && !n.in_unsafe && !it.is_lambda && !has_i64(srcs, pi) && result_borrows(c, it) {
+						let key = "${ni}|ret|${pi}";
+						if !reported.has(key) {
+							reported[key] = true;
+							errs.push(mk_err("E0619", n.loc, "`${fn_name(it)}` returns a borrow of its parameter `${c.syms[r].name}`, but its result ${sources_text(c, it, srcs)}; name it: `-> borrow(${sources_names(c, it, srcs, c.syms[r].name)}) ${ret_text(c, it)}`"));
+						}
+					}
+				} else if report && !n.in_unsafe && !c.syms[r].is_capture {
+					let key = "${ni}|ret|local";
+					if !reported.has(key) {
+						reported[key] = true;
+						var e = mk_err("E0602", n.loc, "this returns a borrow of `${place_text(c, f, q)}`, which `${it.name}` owns and frees when it returns; return an owned copy (`.dup()`) and declare `-> own ...`");
+						errs.push(e);
+					}
+				}
+			}
+		} else if n.op == OP_STORE && report && !n.in_unsafe {
+			let tg = norm_all(c, f, sums, ls, n.target);
+			let vals = norm_all(c, f, sums, ls, n.places);
+			for t in tg {
+				let tr = place_root_sym(t);
+				if !outer_root(c, tr) {
+					continue;
+				}
+				for q in vals {
+					let r = place_root_sym(q);
+					if r < 0 || r == tr {
+						continue;
+					}
+					let key = "${ni}|store";
+					if reported.has(key) {
+						continue;
+					}
+					reported[key] = true;
+					var why = "which `${it.name}` owns and frees before its caller is done with `${place_text(c, f, t)}`".dup();
+					if outer_root(c, r) {
+						why = "which may not live as long as `${c.syms[tr].name}` (they are separate parameters)".dup();
+					}
+					errs.push(mk_err("E0615", n.loc, "`${place_text(c, f, t)}` would keep a borrow of `${place_text(c, f, q)}`, ${why}; store an owned copy"));
+				}
+			}
+		}
+	}
+	return BRes { sum = sum_prune(sum), errs = errs };
+}
+
+/* "only borrows from `a`" / "borrows from nothing it was given" */
+pure fn sources_text(c: Compiler, it: Item, srcs: [i64]) -> own str {
+	let ps = item_params(c, it);
+	if srcs.len() == 0 {
+		return "borrows from none of its parameters".dup();
+	}
+	var names = "".dup();
+	for i, k in srcs {
+		if i > 0 {
+			names = "${names}, ";
+		}
+		names = "${names}`${ps[k].name}`";
+	}
+	return "borrows only from ${names}";
+}
+
+pure fn sources_names(c: Compiler, it: Item, srcs: [i64], extra: str) -> own str {
+	let ps = item_params(c, it);
+	var names = "".dup();
+	for i, k in srcs {
+		names = "${names}${ps[k].name}, ";
+	}
+	return "${names}${extra}";
+}
+
+/* the Tallow spelling of a type expression, for advice in messages */
+pure fn te_text(t: TypeExpr) -> own str {
+	var q = "".dup();
+	if t.nullable {
+		q = "?".dup();
+	}
+	if t.kind == TEArray {
+		match t.elem {
+			some e => {
+				return "${q}[${te_text(e)}]";
+			}
+			none => {}
+		}
+	}
+	if t.kind == TEMap {
+		match t.key {
+			some k => {
+				match t.elem {
+					some e => {
+						return "${q}{${te_text(k)}: ${te_text(e)}}";
+					}
+					none => {}
+				}
+			}
+			none => {}
+		}
+	}
+	if t.kind == TETuple {
+		var parts = "".dup();
+		for i, e in t.elems {
+			if i > 0 {
+				parts = "${parts}, ";
+			}
+			parts = "${parts}${te_text(e)}";
+		}
+		return "${q}(${parts})";
+	}
+	return "${q}${t.name}";
+}
+
+pure fn ret_text(c: Compiler, it: Item) -> own str {
+	match it.k {
+		IFn { ret, .. } => {
+			match ret {
+				some t => {
+					return te_text(t);
+				}
+				none => {}
+			}
+		}
+		IExternFn { ret, .. } => {
+			match ret {
+				some t => {
+					return te_text(t);
+				}
+				none => {}
+			}
+		}
+		_ => {}
+	}
+	return "T".dup();
+}
+
+/* the error for a change at node m that breaks loan ln */
+pure fn conflict_err(c: Compiler, f: BFlow, ln: BLoan, ev: BEv, m: i64) -> own BErr {
+	let node = f.bb.nodes[m];
+	let code = conflict_code(ev.kind, ln.iter);
+	var what = place_text(c, f, strip_deep(ev.place));
+	if ev.via.len() == 0 && node.what != "assign to" && what.ends_with("[..]") {
+		/* `xs.clear()` changes the elements of xs: name the collection */
+		what = what[0..what.len() - 4];
+	}
+	let held = place_text(c, f, strip_deep(ln.place));
+	let holder = holder_text(c, f, ln.sym);
+	var msg = "".dup();
+	if ev.via.len() > 0 && ev.via != "?" {
+		msg = "`${ev.via}` may change `${what}` while ${holder} borrows `${held}`";
+	} else if ev.via == "?" {
+		msg = "this call may change what is under `${what}` while ${holder} borrows `${held}`; the callee is not a Tallow function the checker can see into";
+	} else if ln.iter {
+		msg = "cannot change `${what}` while it is being iterated";
+	} else if ev.kind == IK_MOVE {
+		msg = "cannot move `${what}` while ${holder} borrows `${held}`";
+	} else if ev.kind == IK_SCOPE {
+		msg = "`${what}` is freed here, at the end of its block, while ${holder} still borrows `${held}`";
+	} else if ev.kind == IK_GROW {
+		msg = "cannot ${node.what} `${what}` while ${holder} borrows `${held}` (its elements are stored inline and move when it grows)";
+	} else {
+		msg = "cannot ${node.what} `${what}` while ${holder} borrows `${held}`";
+	}
+	if ln.iter && ev.via.len() > 0 {
+		msg = "`${ev.via}` may change `${what}` while it is being iterated";
+	}
+	var e = mk_err(code, node.loc, msg);
+	if ev.via.len() > 0 && ev.via != "?" && ev.via_loc.src >= 0 {
+		e.note_locs.push(loc_copy(ev.via_loc));
+		e.notes.push("`${ev.via}` changes it here");
+	}
+	let bn = f.bb.nodes[ln.node];
+	e.note_locs.push(loc_copy(bn.loc));
+	if ln.iter && held.ends_with("[..]") {
+		e.notes.push("the loop over the keys of `${held[0..held.len() - 4]}` starts here");
+	} else if ln.iter {
+		e.notes.push("the loop over `${held}` starts here");
+	} else if ln.sym >= f.pseudo_base {
+		e.notes.push("the borrow of `${held}` is taken here");
+	} else {
+		e.notes.push("${holder} borrows `${held}` here");
+	}
+	let u = next_use(f, m, ln.sym);
+	if u >= 0 && !ln.iter {
+		e.note_locs.push(loc_copy(f.bb.nodes[u].loc));
+		if ev.kind == IK_SCOPE {
+			e.notes.push("the borrow is used here, after `${what}` is gone");
+		} else if ev.kind == IK_MOVE {
+			e.notes.push("the borrow is used here, after the move");
+		} else {
+			e.notes.push("the borrow is used here, after the change");
+		}
+	}
+	return e;
+}
+
+/* one aliasing problem at a call: the callee changes q while it uses l */
+struct BHaz {
+	q: own str,
+	kind: i64,
+	l: own str,
+	iter: own str,
+	where_: own Loc,
+}
+
+pure fn call_name(n: BNode) -> str {
+	if n.what.len() > 0 {
+		return n.what;
+	}
+	return "this call";
+}
+
+/* the normalized places of the arguments of call n at index i */
+pure fn arg_places(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans, n: BNode, i: i64) -> own [str] {
+	var out: [str] = [];
+	for a in n.args {
+		let ap = a.split("|");
+		if (ap[0].parse_i64() ?? -2) == i {
+			out = strs_union(out, norm(c, f, sums, ls, ap[2], 0));
+		}
+	}
+	return out;
+}
+
+/* two places one of which is at or under the other */
+pure fn related(c: Compiler, a: str, b: str) -> bool {
+	let x = strip_deep(a);
+	let y = strip_deep(b);
+	return under(c, x, y) || under(c, y, x);
+}
+
+/*
+ * call_hazards: at call node ni, a callee that changes what is under one
+ * parameter while it still uses a borrow of another must not get the same
+ * value through both (one writer or many readers). Unknown callees that
+ * may change an argument must not get it twice either.
+ */
+pure fn call_hazards(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans, ni: i64) -> own [BHaz] {
+	var out: [BHaz] = [];
+	let n = f.bb.nodes[ni];
+	match sums[n.fn_id] {
+		some sm => {
+			/* the parameter pairs the callee has hazards for */
+			var pairs: [str] = [];
+			var seen: {str: bool} = {};
+			for h in sm.haz {
+				let p = h.split("|");
+				let key = "${p[0]}|${p[1]}";
+				if !seen.has(key) {
+					seen[key] = true;
+					pairs.push(key);
+				}
+			}
+			for pr in pairs {
+				let pp = pr.split("|");
+				let pi = pp[0].parse_i64() ?? -1;
+				let pj = pp[1].parse_i64() ?? -1;
+				let ai = arg_places(c, f, sums, ls, n, pi);
+				let aj = arg_places(c, f, sums, ls, n, pj);
+				var near = false;
+				for x in ai {
+					for y in aj {
+						near = near || related(c, x, y);
+					}
+				}
+				if !near {
+					continue;
+				}
+				/* what the callee changes through pi, against what it keeps
+				 * borrowed through pj meanwhile */
+				var ls_j: [str] = [];
+				var it_j: [bool] = [];
+				var at_j: [i64] = [];
+				for hk, h2 in sm.haz {
+					let p2 = h2.split("|");
+					if p2[0] != pp[0] || p2[1] != pp[1] {
+						continue;
+					}
+					for y in aj {
+						for l in norm(c, f, sums, ls, "${y}${p2[4]}", 0) {
+							ls_j.push(l.dup());
+							it_j.push(p2[3] == "1");
+							at_j.push(hk);
+						}
+					}
+				}
+				for ik, iv in sm.inv {
+					let p = iv.split("|");
+					if p[0] != pp[0] {
+						continue;
+					}
+					let kind = p[1].parse_i64() ?? IK_FREE;
+					for x in ai {
+						for q in norm(c, f, sums, ls, "${x}${p[2]}", 0) {
+							for li, l in ls_j {
+								if conflicts(c, l, it_j[li], kind, q) {
+									var it_s = "0";
+									if it_j[li] {
+										it_s = "1";
+									}
+									out.push(BHaz { q = q.dup(), kind = kind, l = l.dup(), iter = it_s.dup(), where_ = loc_copy(sm.inv_locs[ik]) });
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+		none => {
+			/* an unknown callee changing one argument may hold any other */
+			for a in n.args {
+				let ap = a.split("|");
+				if !ap[1].contains("w") {
+					continue;
+				}
+				for b in n.args {
+					let bp = b.split("|");
+					if bp[0] == ap[0] {
+						continue;
+					}
+					for q in norm(c, f, sums, ls, "${ap[2]}/*", 0) {
+						for l in norm(c, f, sums, ls, "${bp[2]}/*", 0) {
+							if conflicts(c, l, false, IK_FREE, q) {
+								out.push(BHaz { q = q.dup(), kind = IK_FREE, l = l.dup(), iter = "0", where_ = loc_none() });
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	return out;
+}
+
+/* a function's name as written (an instance `first__str` is `first`) */
+pure fn fn_name(it: Item) -> own str {
+	if it.is_instance {
+		match it.name.find("__") {
+			some i => {
+				return it.name[0..i];
+			}
+			none => {}
+		}
+	}
+	return it.name.dup();
+}
+
+/* ---- the program ---- */
+
+/* the functions the checker looks into: bodies of Tallow functions */
+pure fn checked_fns(c: Compiler) -> own [i64] {
+	var out: [i64] = [];
+	for m, md in c.modules {
+		if md.is_gir {
+			continue;
+		}
+		for i, it in md.items {
+			if it.k is IFn && !it.is_generic && (it.fn_checked || it.lambda_checked) {
+				out.push(m * ITEM_SHIFT + i);
+			}
+		}
+	}
+	return out;
+}
+
+/*
+ * signature_errs: a function returning a borrow with several borrowed
+ * parameters must say which ones it points into (E0618); `borrow(x)` must
+ * name borrowed parameters.
+ */
+pure fn signature_errs(c: Compiler) -> own [BErr] {
+	var out: [BErr] = [];
+	var seen: {str: bool} = {};
+	for m, md in c.modules {
+		if md.is_gir {
+			continue;
+		}
+		for it in md.items {
+			if !(it.k is IFn || it.k is IExternFn) || it.is_generic || it.is_lambda {
+				continue;
+			}
+			if it.k is IFn && !it.fn_checked {
+				continue;
+			}
+			let key = "${it.loc.src}:${it.loc.line}:${it.loc.col}";
+			if seen.has(key) {
+				continue;
+			}
+			seen[key] = true;
+			let ps = item_params(c, it);
+			for n in it.ret_from {
+				var found = -1;
+				for i, p in ps {
+					if p.name == n {
+						found = i;
+					}
+				}
+				if found < 0 {
+					out.push(mk_err("E0301", it.ret_from_loc, "`borrow(${n})`: `${fn_name(it)}` has no parameter `${n}`"));
+				} else if ps[found].ownp || !carries(c, ps[found].ty) {
+					out.push(mk_err("E0618", it.ret_from_loc, "`borrow(${n})`: the result cannot point into `${n}`, which is not a borrowed Tallow value (it is `own`, a scalar or a GObject)"));
+				}
+			}
+			if it.ret_from.len() > 0 || !result_borrows(c, it) {
+				continue;
+			}
+			let cand = borrow_candidates(c, it);
+			if cand.len() < 2 || (is_method_item(c, it) && cand[0] == 0) {
+				continue;
+			}
+			var names = "".dup();
+			for i, k in cand {
+				if i > 0 {
+					names = "${names}, ";
+				}
+				names = "${names}${ps[k].name}";
+			}
+			out.push(mk_err("E0618", it.loc, "`${fn_name(it)}` returns a borrow and takes several borrowed parameters (${names}); say which ones the result points into: `-> borrow(${names}) ${ret_text(c, it)}` (or fewer)"));
+		}
+	}
+	return out;
+}
+
+/* the callers of every function, for the fixpoint's worklist */
+pure fn callers_of(flows: [BFlow]) -> own {i64: [i64]} {
+	var out: {i64: [i64]} = {};
+	for k, f in flows {
+		for n in f.bb.nodes {
+			if n.op == OP_CALL && n.fn_id >= 0 {
+				if !out.has(n.fn_id) {
+					out[n.fn_id] = [];
+				}
+				match out[n.fn_id] {
+					some xs => {
+						if !has_i64(xs, k) {
+							xs.push(k);
+						}
+					}
+					none => {}
+				}
+			}
+		}
+	}
+	return out;
+}
+
+/*
+ * borrow_check: every error the borrow checker finds in the program.
+ * Summaries are computed to a fixpoint first (a function is analysed
+ * again whenever a callee's summary grows), then every function once more
+ * with reporting on.
+ */
+/* what the checker found, and how much work it took (TLW_BC_STATS=1; the
+ * summaries of the function named by TLW_BC_DUMP, or of all with `*`) */
+struct BOut {
+	errs: own [BErr],
+	stats: own str,
+}
+
+pure fn borrow_check(c: Compiler, max_steps: i64, dump: str) -> own BOut {
+	var errs = signature_errs(c);
+	var flows: [BFlow] = [];
+	var by_fid: {i64: i64} = {};
+	for fid in checked_fns(c) {
+		flows.push(build_flow(c, fid));
+		by_fid[fid] = flows.len() - 1;
+	}
+	let callers = callers_of(flows);
+	var sums: {i64: BSum} = {};
+	var steps = 0;
+	var counts: {i64: i64} = {};
+	/* first what each function changes and returns, then (with those fixed)
+	 * which of its parameters must not alias */
+	for mode in 0..2 {
+		var work: [i64] = [];
+		var queued: {i64: bool} = {};
+		var i = flows.len() - 1;
+		while i >= 0 {
+			if mode == 0 || flows[i].params.len() > 1 {
+				work.push(i);
+				queued[i] = true;
+			}
+			i -= 1;
+		}
+		while work.len() > 0 && steps < max_steps {
+			steps += 1;
+			let k = work.pop();
+			counts[k] = (counts[k] ?? 0) + 1;
+			queued.remove(k);
+			let f = flows[k];
+			let r = analyse(c, f, sums, mode);
+			/* summaries only grow (the union with the last one), so the
+			 * fixpoint ends: paths are bounded, so the entries are too */
+			var merged = sum_copy(r.sum);
+			var grew = merged.keys.len() > 0;
+			match sums[f.fid] {
+				some old => {
+					merged = sum_prune(sum_union(old, r.sum));
+					grew = !sum_same(merged, old);
+				}
+				none => {}
+			}
+			if grew {
+				sums[f.fid] = merged;
+				var cls: [i64] = [];
+				match callers[f.fid] {
+					some xs => {
+						cls = i64s_copy(xs);
+					}
+					none => {}
+				}
+				for cl in cls {
+					if !queued.has(cl) && (mode == 0 || flows[cl].params.len() > 1) {
+						queued[cl] = true;
+						work.push(cl);
+					}
+				}
+			}
+		}
+	}
+	for f in flows {
+		let r = analyse(c, f, sums, 2);
+		for e in r.errs {
+			errs.push(err_copy(e));
+		}
+	}
+	var total = 0;
+	var big = 0;
+	var big_name = "".dup();
+	for fid, sm in sums {
+		let n = sm.keys.len();
+		total += n;
+		if n > big {
+			big = n;
+			big_name = item_of(c, fid).name.dup();
+		}
+	}
+	var top = "".dup();
+	for fid, sm in sums {
+		if item_of(c, fid).name == dump || dump == "*" {
+			let fname = item_of(c, fid).name;
+			for k in sm.inv {
+				top = "${top}inv ${fname} ${k}\n";
+			}
+			for k in sm.haz {
+				top = "${top}haz ${k}\n";
+			}
+			for k in sm.ret {
+				top = "${top}ret ${k}\n";
+			}
+		}
+	}
+	for k, n in counts {
+		if n > 20 {
+			top = "${top} ${item_of(c, flows[k].fid).name}:${n}";
+		}
+	}
+	return BOut { errs = errs, stats = "${top}\nborrow: ${flows.len()} functions, ${steps} analyses, ${total} summary entries, largest ${big} (${big_name})" };
+}
+
+/*
+ * sum_prune: drop the changes another entry of the same parameter already
+ * covers (a free of `/a` covers everything under `/a`, a free of `/a/*`
+ * everything strictly under it), so summaries stay small.
+ */
+pure fn sum_prune(s: BSum) -> own BSum {
+	/* the frees, by parameter and path */
+	var frees: {str: bool} = {};
+	for k in s.inv {
+		let p = k.split("|");
+		if (p[1].parse_i64() ?? 0) == IK_FREE {
+			frees["${p[0]}|${p[2]}"] = true;
+		}
+	}
+	var out = sum_new();
+	for i, k in s.inv {
+		let p = k.split("|");
+		let base = strip_deep(p[2]);
+		let segs = base.split("/");
+		var covered = false;
+		var prefix = "".dup();
+		/* each strict ancestor (and the path itself, for another kind or a
+		 * deep entry) */
+		for si, sg in segs {
+			if si == 0 {
+				continue;
+			}
+			prefix = "${prefix}/${sg}";
+			let last = si == segs.len() - 1;
+			if !last && (frees.has("${p[0]}|${prefix}") || frees.has("${p[0]}|${prefix}/*")) {
+				covered = true;
+			}
+			if last && frees.has("${p[0]}|${prefix}") && "${p[0]}|${p[2]}" != "${p[0]}|${prefix}" {
+				covered = true;
+			}
+			if last && (frees.has("${p[0]}|${prefix}") || frees.has("${p[0]}|${prefix}/*")) && (p[1].parse_i64() ?? 0) != IK_FREE {
+				covered = true;
+			}
+		}
+		if !covered {
+			out = sum_add(out, 0, k, s.inv_locs[i]);
+		}
+	}
+	for i, k in s.haz {
+		out = sum_add(out, 1, k, s.haz_locs[i]);
+	}
+	for k in s.ret {
+		out = sum_add(out, 2, k, loc_none());
+	}
+	return out;
+}
+
+/* every entry of a and of b */
+pure fn sum_union(a: BSum, b: BSum) -> own BSum {
+	var out = sum_copy(a);
+	for i, k in b.inv {
+		out = sum_add(out, 0, k, b.inv_locs[i]);
+	}
+	for i, k in b.haz {
+		out = sum_add(out, 1, k, b.haz_locs[i]);
+	}
+	for k in b.ret {
+		out = sum_add(out, 2, k, loc_none());
+	}
+	return out;
+}
+
+/* two summaries with the same entries */
+pure fn sum_same(a: BSum, b: BSum) -> bool {
+	if a.keys.len() != b.keys.len() {
+		return false;
+	}
+	for k in a.keys.keys() {
+		if !b.keys.has(k) {
+			return false;
+		}
+	}
+	return true;
+}
+
+pure fn sum_copy(s: BSum) -> own BSum {
+	var out = sum_new();
+	for i, k in s.inv {
+		out = sum_add(out, 0, k, s.inv_locs[i]);
+	}
+	for i, k in s.haz {
+		out = sum_add(out, 1, k, s.haz_locs[i]);
+	}
+	for k in s.ret {
+		out = sum_add(out, 2, k, loc_none());
+	}
+	return out;
+}
+
+pure fn err_copy(e: BErr) -> own BErr {
+	var out = mk_err(e.code, e.loc, e.msg);
+	for i, l in e.note_locs {
+		out.note_locs.push(loc_copy(l));
+		out.notes.push(e.notes[i].dup());
+	}
+	return out;
+}

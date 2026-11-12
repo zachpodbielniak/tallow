@@ -1,0 +1,22 @@
+/* `unsafe { }` and `unsafe fn` (tallow 0.17) change nothing in the C: the
+ * block is a plain C block, the function a plain C function */
+unsafe fn grow_while_walking(xs: [str]) {
+	let n = xs.len();
+	var i = 0;
+	for x in xs {
+		if i < n {
+			xs.push("${x}.");
+		}
+		i += 1;
+	}
+}
+
+fn main() {
+	var xs: [str] = ["a", "b"];
+	unsafe {
+		grow_while_walking(xs);
+	}
+	{
+		print(xs.join(" "));
+	}
+}

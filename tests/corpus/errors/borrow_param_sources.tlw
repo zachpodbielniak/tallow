@@ -1,0 +1,8 @@
+/* `borrow(...)` names a result's sources: it belongs on the result type */
+fn first(xs: [str], name: borrow(xs) str) -> str {
+	return xs[0];
+}
+
+fn main() {
+	print(first(["a"], "b"));
+}

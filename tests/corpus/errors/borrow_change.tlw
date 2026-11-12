@@ -1,0 +1,42 @@
+/* E0613: a value changed while a borrow of it is still in use */
+struct User {
+	name: own str,
+	tags: own [str],
+}
+
+type Shape = | Circle { label: own str } | Square { side: i64 };
+
+/* a match binding borrows the scrutinee; tuples in an array are stored
+ * inline, so growing the array moves them */
+fn shapes() {
+	var s = Circle { label = "c".dup() };
+	let lab = match s {
+		Circle { label } => label,
+		Square { .. } => "sq",
+	};
+	s = Square { side = 2 };
+	print(lab);
+	var ts: [(i64, str)] = [];
+	ts.push((1, "a"));
+	let t = ts[0];
+	ts.push((2, "b"));
+	print(t.1);
+}
+
+fn rename(u: User) {
+	u.name = "renamed";
+}
+
+fn main() {
+	var u = User { name = "zach", tags = ["a", "b"] };
+	let n = u.name;
+	u.name = "other";
+	print(n);
+	let first = u.tags[0];
+	u.tags.clear();
+	print(first);
+	let m = u.name;
+	rename(u);
+	print(m);
+	shapes();
+}

@@ -1,0 +1,21 @@
+/* E0619 and E0602: a returned borrow must come from the parameters the
+ * signature names, never from something the function owns */
+struct Pair {
+	a: own str,
+	b: own str,
+}
+
+fn left(p: Pair, q: Pair) -> borrow(p) str {
+	return q.a;
+}
+
+fn name_of(p: own Pair) -> str {
+	return p.a;
+}
+
+fn main() {
+	let p = Pair { a = "x".dup(), b = "y".dup() };
+	let q = Pair { a = "z".dup(), b = "w".dup() };
+	print(left(p, q));
+	print(name_of(Pair { a = "x".dup(), b = "y".dup() }));
+}

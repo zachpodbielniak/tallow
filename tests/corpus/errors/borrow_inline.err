@@ -1,0 +1,13 @@
+borrow_inline.tlw:17:2: error[E0613]: `wipe` may change `xs` while `f` borrows `xs[..]`
+    17 | 	wipe(xs);
+       | 	^
+borrow_inline.tlw:6:2: note: `wipe` changes it here
+     6 | 	inline c (xs) {
+       | 	^
+borrow_inline.tlw:16:12: note: `f` borrows `xs[..]` here
+    16 | 	let f = xs[1];
+       | 	          ^
+borrow_inline.tlw:18:8: note: the borrow is used here, after the change
+    18 | 	print(f);
+       | 	      ^
+tallow: 1 error

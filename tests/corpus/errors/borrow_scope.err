@@ -1,0 +1,22 @@
+borrow_scope.tlw:8:11: error[E0615]: `ix.names` would keep a borrow of `local`, which `remember` owns and frees before its caller is done with `ix.names`; store an owned copy
+     8 | 	ix.names.push(local);
+       | 	         ^
+borrow_scope.tlw:16:2: error[E0615]: `s` is freed here, at the end of its block, while `b` still borrows `s`
+    16 | 	}
+       | 	^
+borrow_scope.tlw:15:7: note: `b` borrows `s` here
+    15 | 		b = s;
+       | 		    ^
+borrow_scope.tlw:17:8: note: the borrow is used here, after `s` is gone
+    17 | 	print(b);
+       | 	      ^
+borrow_scope.tlw:22:2: error[E0615]: `up` is freed here, at the end of its block, while `keep` still borrows `up`
+    22 | 	}
+       | 	^
+borrow_scope.tlw:21:10: note: `keep` borrows `up` here
+    21 | 		keep = up;
+       | 		       ^
+borrow_scope.tlw:23:8: note: the borrow is used here, after `up` is gone
+    23 | 	print(keep);
+       | 	      ^
+tallow: 3 errors

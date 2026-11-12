@@ -1,0 +1,50 @@
+/* regression: a parameter of an unknown type (`i4`) left a generic call's element type unresolved, and checking it crashed (found by the robustness test) */
+fn apply(f: fn(i64) -> i64, x: i64) -> i64 {
+	return f(x);
+}
+
+fn map_ints(xs: [i64], f: fn(i64) -> i64) -> own [i64] {
+	var out: [i64] = [];
+	for x in xs {
+		out.push(f(x));
+	}
+	return out;
+}
+
+fn scale(k: i4) -> i64 {
+	return k * x;
+}
+
+fn double(x: i64) -> i64 {
+	return x * 2;
+}
+
+fn make_greeter(greeting: str) -> own fn(str) -> own str {
+	return \[greeting](name) -> "${greeting}, ${name}!";
+}
+
+fn counter() -> own fn() -> i64 {
+	return \[var n = 0]() {
+		n += 1;
+		return n;
+	};
+}
+
+fn main() {
+	print("${apply(\x -> x + 1, 41)}");
+	print("${apply(double, 21)}");
+	let triple = scale(3, _);
+	print("${apply(triple, 5)}");
+	let ys = map_ints([1, 2, 3], scale(10, _));
+	print("${ys[2]}");
+	let hi = make_greeter("hello");
+	print(hi("zach"));
+	let next = counter();
+	next();
+	next();
+	print("${next()}");
+	let label = "n".dup();
+	let show = \[label](x: i64) -> "${label}=${x}";
+	print(show(7));
+	print("${4 |> scale(_, 5)}");
+}

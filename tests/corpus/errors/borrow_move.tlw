@@ -1,0 +1,15 @@
+/* E0614: a value moved while a borrow of it is still in use */
+struct User {
+	name: own str,
+}
+
+fn keep(u: own User) -> i64 {
+	return u.name.len();
+}
+
+fn main() {
+	let u = User { name = "zach".dup() };
+	let n = u.name;
+	let k = keep(move u);
+	print("${k} ${n}");
+}

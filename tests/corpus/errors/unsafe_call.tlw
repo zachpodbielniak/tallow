@@ -1,0 +1,17 @@
+/* E0620: an unsafe fn is called (or taken as a value) only in an unsafe context */
+unsafe fn poke(xs: [str]) -> i64 {
+	return xs.len();
+}
+
+fn apply(f: fn([str]) -> i64, xs: [str]) -> i64 {
+	return f(xs);
+}
+
+fn main() {
+	let xs: [str] = ["a"];
+	print("${poke(xs)}");
+	print("${apply(poke, xs)}");
+	unsafe {
+		print("${poke(xs)}");
+	}
+}
