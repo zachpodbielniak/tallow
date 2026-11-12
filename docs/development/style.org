@@ -23,6 +23,7 @@
 - Tabs; =/* */= comments; =snake_case= functions and bindings, =PascalCase= types and variants.
 - Prefer =::= signatures for public functions (they document the API); =fn= for local helpers.
 - Write ownership in signatures explicitly (=own=, =borrow=) whenever a pointer crosses a function boundary.
+- Mark a function =pure= whenever the checker accepts it (no impure calls, no function values, no =inline= block, no change to a parameter): new functions in =src/compiler/= and =std/= start =pure= and drop it only when E0608 says they must. Keep effects (diagnostics, I/O, changing the =Compiler=) in as few functions as possible, at the edges of a pass. The C is the same either way; =pure= documents and enforces the absence of effects.
 - =match= over chains of =is= tests; exhaustive matches over =_= where the variants are known.
 
 * Shell (tests/support)

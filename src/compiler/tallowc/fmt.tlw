@@ -38,12 +38,12 @@ struct FmtState {
 	pending: i64,
 }
 
-fn is_space(c: u8) -> bool {
+pure fn is_space(c: u8) -> bool {
 	return c == ' ' || c == '\t';
 }
 
 /* the columns of leading whitespace (a tab is four) */
-fn lead_cols(line: str) -> i64 {
+pure fn lead_cols(line: str) -> i64 {
 	var cols = 0;
 	for i in 0..line.len() {
 		let c = line[i];
@@ -59,7 +59,7 @@ fn lead_cols(line: str) -> i64 {
 }
 
 /* the leading whitespace past `want` columns (alignment to keep) */
-fn lead_extra(line: str, want: i64) -> own str {
+pure fn lead_extra(line: str, want: i64) -> own str {
 	var cols = 0;
 	var i = 0;
 	while i < line.len() && is_space(line[i]) && cols < want {
@@ -78,7 +78,7 @@ fn lead_extra(line: str, want: i64) -> own str {
 }
 
 /* text without leading and trailing spaces and tabs */
-fn strip_ws(line: str) -> own str {
+pure fn strip_ws(line: str) -> own str {
 	var a = 0;
 	var b = line.len();
 	while a < b && is_space(line[a]) {
@@ -91,7 +91,7 @@ fn strip_ws(line: str) -> own str {
 }
 
 /* how many closing brackets the stripped line starts with */
-fn leading_closers(s: str) -> i64 {
+pure fn leading_closers(s: str) -> i64 {
 	var n = 0;
 	for i in 0..s.len() {
 		let c = s[i];
@@ -196,7 +196,7 @@ fn end_line(st: FmtState) {
 }
 
 /* the levels a line's leading closers end */
-fn closed_levels(st: FmtState, closers: i64) -> i64 {
+pure fn closed_levels(st: FmtState, closers: i64) -> i64 {
 	var left = closers;
 	var ended = 0;
 	var k = st.levels.len() - 1;

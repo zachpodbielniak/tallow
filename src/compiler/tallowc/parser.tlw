@@ -61,11 +61,11 @@ struct Parser {
 
 /* ---- token helpers ---- */
 
-fn parser_tok(p: Parser) -> Token {
+pure fn parser_tok(p: Parser) -> Token {
 	return p.toks[p.pos];
 }
 
-fn parser_tok_at(p: Parser, ahead: i64) -> Token {
+pure fn parser_tok_at(p: Parser, ahead: i64) -> Token {
 	var i = p.pos + ahead;
 	if i >= p.toks.len() {
 		i = p.toks.len() - 1;
@@ -73,7 +73,7 @@ fn parser_tok_at(p: Parser, ahead: i64) -> Token {
 	return p.toks[i];
 }
 
-fn parser_at(p: Parser, k: TokKind) -> bool {
+pure fn parser_at(p: Parser, k: TokKind) -> bool {
 	return p.toks[p.pos].kind == k;
 }
 
@@ -93,18 +93,18 @@ fn parser_accept(p: Parser, k: TokKind) -> bool {
 	return false;
 }
 
-fn parser_at_ident(p: Parser, word: str) -> bool {
+pure fn parser_at_ident(p: Parser, word: str) -> bool {
 	return p.at(TIdent) && p.tok().text == word;
 }
 
-fn describe(t: Token) -> str {
+pure fn describe(t: Token) -> str {
 	if t.kind == TIdent {
 		return t.text;
 	}
 	return tok_name(t.kind);
 }
 
-fn parser_here(p: Parser) -> own Loc {
+pure fn parser_here(p: Parser) -> own Loc {
 	return loc_copy(p.tok().loc);
 }
 
@@ -219,7 +219,7 @@ fn decode_escapes(d: Diag, b: [u8], from: i64, to: i64, l: Loc) -> own str {
 }
 
 /* the location of byte `off`, scanning forward from `from` */
-fn loc_at_offset(d: Diag, from: Loc, off: i64) -> own Loc {
+pure fn loc_at_offset(d: Diag, from: Loc, off: i64) -> own Loc {
 	let b = d.sources[from.src].bytes;
 	var line = from.line;
 	var col = from.col;
@@ -237,7 +237,7 @@ fn loc_at_offset(d: Diag, from: Loc, off: i64) -> own Loc {
 }
 
 /* is `s` a valid interpolation format spec: [<>]?digits(.digits)?conv? */
-fn valid_spec(s: str) -> bool {
+pure fn valid_spec(s: str) -> bool {
 	let b = s.bytes();
 	var i = 0;
 	let n = b.len();
@@ -623,7 +623,7 @@ fn parse_sub_expr(p: Parser, start: i64, end: i64, l: Loc) -> own Expr {
 /* ---- interfaces ---- */
 
 /* a parameter list with `self` typed as `tname` and the rest copied */
-fn self_params(tname: str, params: [Param], l: Loc) -> own [Param] {
+pure fn self_params(tname: str, params: [Param], l: Loc) -> own [Param] {
 	var out: [Param] = [];
 	var st = te_new(TENamed, loc_copy(l));
 	st.name = tname.dup();
@@ -783,7 +783,7 @@ fn new_lambda(p: Parser, l: Loc, params: own [Param], body: own Block) -> own st
 }
 
 /* a parameter whose type comes from the expected function type */
-fn infer_param(name: str, l: Loc) -> own Param {
+pure fn infer_param(name: str, l: Loc) -> own Param {
 	return Param { name = name.dup(), texpr = te_new(TEUnit, loc_copy(l)), loc = loc_copy(l), ty = -1, ownp = false,
 		sym = -1 };
 }
@@ -932,12 +932,12 @@ fn parser_path(p: Parser) -> own str {
 	return s.take();
 }
 
-fn te_new(kind: TEKind, l: own Loc) -> own TypeExpr {
+pure fn te_new(kind: TEKind, l: own Loc) -> own TypeExpr {
 	return TypeExpr { kind = kind, loc = l, q = QDefault, nullable = false, name = "", elem = none, key = none, elems = [] };
 }
 
 /* deep copy (a signature's types are shared by name with its definition) */
-fn te_copy(t: TypeExpr) -> own TypeExpr {
+pure fn te_copy(t: TypeExpr) -> own TypeExpr {
 	var c = te_new(t.kind, loc_copy(t.loc));
 	c.q = t.q;
 	c.nullable = t.nullable;
@@ -1255,7 +1255,7 @@ fn parse_inline(p: Parser) -> own Expr {
 	return mk_expr(EInline { lang = lang, binds = binds, result = result, raw = raw.text.dup(), raw_loc = loc_copy(raw.loc), in_state = in_state }, l);
 }
 
-fn placeholder(l: Loc) -> own Expr {
+pure fn placeholder(l: Loc) -> own Expr {
 	return mk_expr(EBool { value = false }, loc_copy(l));
 }
 
@@ -1603,7 +1603,7 @@ fn parse_power(p: Parser, base: own Expr) -> own Expr {
 }
 
 /* binding power of a binary operator token (0: not binary) */
-fn binop_prec(k: TokKind) -> i64 {
+pure fn binop_prec(k: TokKind) -> i64 {
 	return match k {
 		PipePipe => 2,
 		AmpAmp => 3,
@@ -1618,7 +1618,7 @@ fn binop_prec(k: TokKind) -> i64 {
 	};
 }
 
-fn binop_op(k: TokKind) -> Op {
+pure fn binop_op(k: TokKind) -> Op {
 	return match k {
 		PipePipe => OpOr, AmpAmp => OpAnd, EqEq => OpEq, NotEq => OpNe, Lt => OpLt, Le => OpLe,
 		Gt => OpGt, Ge => OpGe, Pipe => OpBitOr, Caret => OpBitXor, Amp => OpBitAnd, Shl => OpShl,
@@ -1849,7 +1849,7 @@ fn parse_int_pattern(p: Parser, neg: bool) -> own Pattern {
 
 /* ---- statements ---- */
 
-fn is_block_like(e: Expr) -> bool {
+pure fn is_block_like(e: Expr) -> bool {
 	return match e.k {
 		EMatch { .. } => true,
 		EInline { .. } => true,
@@ -2277,7 +2277,7 @@ fn parse_signature(p: Parser) {
 }
 
 /* a deep copy of a pattern (one clause with several guards repeats it) */
-fn pat_copy(p: Pattern) -> own Pattern {
+pure fn pat_copy(p: Pattern) -> own Pattern {
 	let l = loc_copy(p.loc);
 	match p.k {
 		PWild => return mk_pat(PWild, l),
@@ -2316,7 +2316,7 @@ fn pat_copy(p: Pattern) -> own Pattern {
 }
 
 /* the statement a clause value becomes: `return v;`, or `v;` in a unit fn */
-fn clause_result(v: own Expr, unit: bool) -> own Stmt {
+pure fn clause_result(v: own Expr, unit: bool) -> own Stmt {
 	let l = loc_copy(v.loc);
 	if unit {
 		return mk_stmt(SExpr { e = v }, l);
@@ -2324,14 +2324,14 @@ fn clause_result(v: own Expr, unit: bool) -> own Stmt {
 	return mk_stmt(SReturn { value = some v }, l);
 }
 
-fn one_stmt_block(s: own Stmt) -> own Block {
+pure fn one_stmt_block(s: own Stmt) -> own Block {
 	let l = loc_copy(s.loc);
 	var stmts: [Stmt] = [s];
 	return Block { stmts = stmts, loc = loc_copy(l), end_loc = loc_copy(l) };
 }
 
 /* does a clause of `name` start here? */
-fn at_clause_of(p: Parser, name: str) -> bool {
+pure fn at_clause_of(p: Parser, name: str) -> bool {
 	return p.at(TIdent) && p.tok().text == name && p.tok_at(1).kind == LParen;
 }
 

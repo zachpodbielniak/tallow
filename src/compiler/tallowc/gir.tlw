@@ -106,7 +106,7 @@ fn run_listing(dir: str, ns: str) -> own ?str = inline c (dir, ns) -> own ?str {
 }
 
 /* map a GIR type name to a Tallow type name ("" when unsupported) */
-fn map_type_name(name: str) -> own str {
+pure fn map_type_name(name: str) -> own str {
 	let prim = match name {
 		"utf8" => "str", "filename" => "str", "gboolean" => "bool", "gint" => "int", "guint" => "u32",
 		"gint8" => "i8", "guint8" => "u8", "gint16" => "i16", "guint16" => "u16", "gint32" => "i32",
@@ -129,7 +129,7 @@ struct GirConv {
 }
 
 /* qualify and check a type reference; "" when it cannot be used */
-fn conv_type_name(c: Compiler, g: GirConv, name: str) -> own str {
+pure fn conv_type_name(c: Compiler, g: GirConv, name: str) -> own str {
 	let prim = map_type_name(name);
 	if prim.len() > 0 {
 		return prim;
@@ -169,7 +169,7 @@ fn conv_alias(c: Compiler, g: GirConv, n: XNode) {
 	}
 }
 
-fn first_kid(n: XNode, name: str) -> ?XNode {
+pure fn first_kid(n: XNode, name: str) -> ?XNode {
 	for k in n.kids {
 		if k.name == name {
 			return some k;
@@ -182,7 +182,7 @@ fn first_kid(n: XNode, name: str) -> ?XNode {
  * a TypeExpr for a <parameter> / <return-value> node, or none when the
  * value cannot be expressed (C arrays, callbacks, varargs, gpointer)
  */
-fn conv_value_type(c: Compiler, g: GirConv, v: XNode, is_return: bool) -> own ?TypeExpr {
+pure fn conv_value_type(c: Compiler, g: GirConv, v: XNode, is_return: bool) -> own ?TypeExpr {
 	var tn = "".dup();
 	var found = false;
 	for k in v.kids {
@@ -217,7 +217,7 @@ fn conv_value_type(c: Compiler, g: GirConv, v: XNode, is_return: bool) -> own ?T
  * result. Other arrays (C arrays, GArray, element types other than utf8,
  * transfer container) cannot be expressed yet.
  */
-fn conv_str_array(g: GirConv, v: XNode, arr: XNode, is_return: bool) -> own ?TypeExpr {
+pure fn conv_str_array(g: GirConv, v: XNode, arr: XNode, is_return: bool) -> own ?TypeExpr {
 	if xattr(arr, "name") != "GLib.PtrArray" {
 		return none;
 	}
@@ -819,7 +819,7 @@ fn conv_callable_as(c: Compiler, g: GirConv, f: XNode, name: str, self_type: str
 }
 
 /* a Tallow scalar type name (as map_type_name returns them) */
-fn is_scalar_name(n: str) -> bool {
+pure fn is_scalar_name(n: str) -> bool {
 	return match n {
 		"bool" => true, "int" => true, "i8" => true, "u8" => true, "i16" => true, "u16" => true, "i32" => true,
 		"u32" => true, "i64" => true, "u64" => true, "f32" => true, "f64" => true,
@@ -833,7 +833,7 @@ fn is_scalar_name(n: str) -> bool {
  * ref_sink of a value that is not floating just adds a reference, so
  * owning the result is balanced either way.
  */
-fn sink_fn(g: GirConv, f: XNode, tname: str) -> own str {
+pure fn sink_fn(g: GirConv, f: XNode, tname: str) -> own str {
 	if tname == "GLib.Variant" || (g.ns == "GLib" && tname == "Variant") {
 		return "g_variant_ref_sink".dup();
 	}
@@ -945,7 +945,7 @@ fn conv_callback(c: Compiler, g: GirConv, n: XNode) {
  * namespace `g` (types local to the callback's namespace are qualified
  * when used from another one)
  */
-fn callback_te(g: GirConv, spec: str) -> own TypeExpr {
+pure fn callback_te(g: GirConv, spec: str) -> own TypeExpr {
 	let parts = spec.split(";");
 	let ns = parts[0];
 	let l = loc_new(g.src, 1, 1, 0);
@@ -980,7 +980,7 @@ fn callback_te(g: GirConv, spec: str) -> own TypeExpr {
 
 /* the name bindings use: a function that `shadows` another takes its name
  * (g_idle_add_full is GLib.idle_add) */
-fn gir_name(k: XNode) -> str {
+pure fn gir_name(k: XNode) -> str {
 	let sh = xattr(k, "shadows");
 	if sh.len() > 0 {
 		return sh;
@@ -997,7 +997,7 @@ fn gir_name(k: XNode) -> str {
  * for one Tallow cannot express (other elements, non-string keys, a
  * GArray result that is not transfer full).
  */
-fn gir_container(c: Compiler, g: GirConv, v: XNode) -> own str {
+pure fn gir_container(c: Compiler, g: GirConv, v: XNode) -> own str {
 	var kind = "".dup();
 	var ct = "".dup();
 	var elems: [str] = [];
@@ -1068,7 +1068,7 @@ fn gir_container(c: Compiler, g: GirConv, v: XNode) -> own str {
 }
 
 /* 0 for a string element, 1 for a GObject class or interface, -1 otherwise */
-fn elem_kind(c: Compiler, g: GirConv, gname: str) -> i64 {
+pure fn elem_kind(c: Compiler, g: GirConv, gname: str) -> i64 {
 	if gname == "utf8" || gname == "filename" {
 		return 0;
 	}
@@ -1110,7 +1110,7 @@ fn elem_kind(c: Compiler, g: GirConv, gname: str) -> i64 {
 }
 
 /* the Tallow type of a container value: [T] or {str: V}, owned as a result */
-fn container_te(c: Compiler, g: GirConv, v: XNode, is_ret: bool) -> own TypeExpr {
+pure fn container_te(c: Compiler, g: GirConv, v: XNode, is_ret: bool) -> own TypeExpr {
 	let l = loc_new(g.src, 1, 1, 0);
 	var names: [str] = [];
 	var hash = false;
@@ -1194,7 +1194,7 @@ fn conv_property(c: Compiler, g: GirConv, k: XNode, prefix: str, type_name: str)
 }
 
 /* is `n` an enum or flags type of this namespace (passed by value)? */
-fn local_enum(g: GirConv, n: str) -> bool {
+pure fn local_enum(g: GirConv, n: str) -> bool {
 	for it in g.items {
 		if it.name == n {
 			return it.k is ISum;
@@ -1204,7 +1204,7 @@ fn local_enum(g: GirConv, n: str) -> bool {
 }
 
 /* "Ns.Type" for a type named in this namespace or another */
-fn qualified(g: GirConv, name: str) -> own str {
+pure fn qualified(g: GirConv, name: str) -> own str {
 	if name.contains(".") {
 		return name.dup();
 	}
@@ -1212,7 +1212,7 @@ fn qualified(g: GirConv, name: str) -> own str {
 }
 
 /* the C type an out parameter points at: its c:type less one `*` */
-fn out_ctype(p: XNode) -> own str {
+pure fn out_ctype(p: XNode) -> own str {
 	var ct = "".dup();
 	for k in p.kids {
 		if k.name == "type" || k.name == "array" {
@@ -1226,7 +1226,7 @@ fn out_ctype(p: XNode) -> own str {
 }
 
 /* the Tallow element type of a C array: "str" or a scalar ("" if neither) */
-fn carray_elem(c: Compiler, g: GirConv, a: XNode) -> own str {
+pure fn carray_elem(c: Compiler, g: GirConv, a: XNode) -> own str {
 	if xattr(a, "fixed-size").len() > 0 {
 		return "".dup();
 	}
@@ -1247,7 +1247,7 @@ fn carray_elem(c: Compiler, g: GirConv, a: XNode) -> own str {
 }
 
 /* `own [T]` for a C array (results are always copied into a Tallow array) */
-fn carray_te(c: Compiler, g: GirConv, a: XNode) -> own TypeExpr {
+pure fn carray_te(c: Compiler, g: GirConv, a: XNode) -> own TypeExpr {
 	let l = loc_new(g.src, 1, 1, 0);
 	let elem = TypeExpr { kind = TENamed, loc = loc_copy(l), q = QDefault, nullable = false, name = carray_elem(c, g, a),
 		elem = none, key = none, elems = [] };
@@ -1261,7 +1261,7 @@ fn carray_te(c: Compiler, g: GirConv, a: XNode) -> own TypeExpr {
  * "arr|<ctype>|<length slot>|<steal>" for scalars (which need a length).
  * `lslot` is -1 without a length and -2 when the length is not an out.
  */
-fn carray_spec(c: Compiler, g: GirConv, v: XNode, a: XNode, lslot: i64) -> own str {
+pure fn carray_spec(c: Compiler, g: GirConv, v: XNode, a: XNode, lslot: i64) -> own str {
 	let et = carray_elem(c, g, a);
 	if et.len() == 0 || lslot < -1 {
 		return "".dup();
@@ -1289,7 +1289,7 @@ fn carray_spec(c: Compiler, g: GirConv, v: XNode, a: XNode, lslot: i64) -> own s
 }
 
 /* deep copy: an imported [str] keeps its element type */
-fn te_clone(t: TypeExpr) -> own TypeExpr {
+pure fn te_clone(t: TypeExpr) -> own TypeExpr {
 	var elem: ?TypeExpr = none;
 	match t.elem {
 		some e => {
@@ -1302,7 +1302,7 @@ fn te_clone(t: TypeExpr) -> own TypeExpr {
 }
 
 /* the function freeing a value of a record / boxed type ("" if none) */
-fn record_free(n: XNode) -> own str {
+pure fn record_free(n: XNode) -> own str {
 	let unref = xattr(n, "glib:unref-function");
 	if unref.len() > 0 {
 		return unref.dup();

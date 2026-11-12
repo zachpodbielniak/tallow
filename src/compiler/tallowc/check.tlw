@@ -201,7 +201,7 @@ fn declare_item_types(c: Compiler, m: i64, i: i64, it: Item, tp: str) {
 
 /* ---- syntactic types ---- */
 
-fn prim_kind(name: str) -> ?TKind {
+pure fn prim_kind(name: str) -> ?TKind {
 	return match name {
 		"bool" => some KBool, "i8" => some KI8, "i16" => some KI16, "i32" => some KI32, "i64" => some KI64,
 		"u8" => some KU8, "u16" => some KU16, "u32" => some KU32, "u64" => some KU64, "int" => some KInt,
@@ -354,7 +354,7 @@ fn resolve_type(c: Compiler, te: TypeExpr) -> i64 {
 }
 
 /* ownership of a slot: explicit own/borrow, else the default */
-fn slot_own(c: Compiler, q: OwnQ, t: i64, dflt: bool) -> bool {
+pure fn slot_own(c: Compiler, q: OwnQ, t: i64, dflt: bool) -> bool {
 	if !is_owner_type(c, t) {
 		return false;
 	}
@@ -365,7 +365,7 @@ fn slot_own(c: Compiler, q: OwnQ, t: i64, dflt: bool) -> bool {
 	};
 }
 
-fn te_q(te: ?TypeExpr) -> OwnQ {
+pure fn te_q(te: ?TypeExpr) -> OwnQ {
 	return match te {
 		some t => t.q,
 		none => QDefault,
@@ -613,7 +613,7 @@ fn assignable(c: Compiler, from: i64, to: i64) -> bool {
 }
 
 /* a GObject class value where an ancestor class or an implemented interface is expected */
-fn is_upcast(c: Compiler, from: i64, to: i64) -> bool {
+pure fn is_upcast(c: Compiler, from: i64, to: i64) -> bool {
 	let f = c.types[from];
 	let t = c.types[to];
 	if (f.kind != KExtern && f.kind != KStruct) || (t.kind != KExtern && t.kind != KStruct) || (f.nullable && !t.nullable) {
@@ -626,7 +626,7 @@ fn is_upcast(c: Compiler, from: i64, to: i64) -> bool {
 }
 
 /* does item `a` derive from (or implement) item `b` */
-fn item_derives(c: Compiler, a: i64, b: i64, depth: i64) -> bool {
+pure fn item_derives(c: Compiler, a: i64, b: i64, depth: i64) -> bool {
 	if a == b {
 		return true;
 	}
@@ -643,7 +643,7 @@ fn item_derives(c: Compiler, a: i64, b: i64, depth: i64) -> bool {
 }
 
 /* resolve `Ns.Type` parent / interface names of GIR classes to item ids */
-fn resolve_gir_hierarchy(c: Compiler) {
+pure fn resolve_gir_hierarchy(c: Compiler) {
 	for md in c.modules {
 		if !md.is_gir {
 			continue;
@@ -662,7 +662,7 @@ fn resolve_gir_hierarchy(c: Compiler) {
 	}
 }
 
-fn qualified_item(c: Compiler, q: str) -> i64 {
+pure fn qualified_item(c: Compiler, q: str) -> i64 {
 	match q.find(".") {
 		some dot => {
 			let m = c.by_name[q[0..dot]] ?? -1;
@@ -682,7 +682,7 @@ fn qualified_item(c: Compiler, q: str) -> i64 {
 /* ---- flow-sensitive ownership (moves) ---- */
 
 /* a copy of a moved-set */
-fn moves_copy(m: {i64: i64}) -> own {i64: i64} {
+pure fn moves_copy(m: {i64: i64}) -> own {i64: i64} {
 	var out: {i64: i64} = {};
 	for k, v in m {
 		out[k] = v;
@@ -799,7 +799,7 @@ fn coerce_after(c: Compiler, e: Expr, ty: i64, ownp: bool, what: str) {
 }
 
 /* the variant index of `name` in sum item `id`, or -1 */
-fn variant_index(c: Compiler, id: i64, name: str) -> i64 {
+pure fn variant_index(c: Compiler, id: i64, name: str) -> i64 {
 	for i, v in item_variants(c, item_of(c, id)) {
 		if v.name == name {
 			return i;
@@ -882,7 +882,7 @@ fn find_variant(c: Compiler, name: str, hint: i64, l: Loc) -> i64 {
 	return found * 4096 + found_idx;
 }
 
-fn find_init(fields: [FieldInit], name: str) -> i64 {
+pure fn find_init(fields: [FieldInit], name: str) -> i64 {
 	for i, fi in fields {
 		if fi.name == name {
 			return i;
@@ -892,7 +892,7 @@ fn find_init(fields: [FieldInit], name: str) -> i64 {
 }
 
 /* an expression whose type comes from where it goes */
-fn needs_expected(e: Expr) -> bool {
+pure fn needs_expected(e: Expr) -> bool {
 	return match e.k {
 		EIdent { name } => starts_upper(name),
 		EConstruct { .. } => true,
@@ -1065,7 +1065,7 @@ fn enum_short_index(c: Compiler, item: i64, name: str) -> i64 {
 	return -1;
 }
 
-fn interpolable(c: Compiler, t: i64) -> bool {
+pure fn interpolable(c: Compiler, t: i64) -> bool {
 	if c.types[t].nullable {
 		return false;
 	}
@@ -1103,7 +1103,7 @@ fn check_string(c: Compiler, e: Expr, parts: [StrPart]) {
 
 /* the snake prefix and module for `x.m()` on a value of type `t` */
 /* methods of a generic sum's instance are the generic's: `tree_size` */
-fn method_type_name(c: Compiler, id: i64) -> str {
+pure fn method_type_name(c: Compiler, id: i64) -> str {
 	let it = item_of(c, id);
 	if it.generic_of >= 0 {
 		return item_of(c, it.generic_of).name;
@@ -1126,7 +1126,7 @@ fn method_prefix(c: Compiler, t: i64) -> own str {
 	};
 }
 
-fn method_module(c: Compiler, t: i64) -> i64 {
+pure fn method_module(c: Compiler, t: i64) -> i64 {
 	let x = c.types[t];
 	return match x.kind {
 		KStruct => x.item / ITEM_SHIFT,
@@ -1237,12 +1237,12 @@ fn check_args(c: Compiler, call: Expr, args: [Expr], fn_id: i64, recv: ?Expr) {
 /* ---- purity ---- */
 
 /* is the function being checked `pure`? */
-fn in_pure(c: Compiler) -> bool {
+pure fn in_pure(c: Compiler) -> bool {
 	return c.in_contract || (c.cur_fn >= 0 && item_of(c, c.cur_fn).is_pure);
 }
 
 /* does a place (x.f[i]...) start at a parameter of the current function? */
-fn rooted_in_param(c: Compiler, e: Expr) -> bool {
+pure fn rooted_in_param(c: Compiler, e: Expr) -> bool {
 	match e.k {
 		EIdent { .. } => return e.sym >= 0 && c.syms[e.sym].kind == YParam,
 		EField { obj, .. } => return rooted_in_param(c, obj),
@@ -1297,7 +1297,7 @@ fn expect_args(c: Compiler, e: Expr, args: [Expr], n: i64, name: str) {
 
 /* builtin methods on arrays, maps, optionals and `.dup()` */
 /* an extern type released with g_object_unref (a GObject class or interface) */
-fn is_gobject_item(it: Item) -> bool {
+pure fn is_gobject_item(it: Item) -> bool {
 	if item_is_gobject_type(it) {
 		return true;
 	}
@@ -1446,7 +1446,7 @@ fn check_builtin_method(c: Compiler, e: Expr, args: [Expr], recv: Expr, m: str) 
 	return false;
 }
 
-fn is_builtin_fn(n: str) -> bool {
+pure fn is_builtin_fn(n: str) -> bool {
 	return n == "panic" || n == "exit" || n == "assert" || n == "fail" || n == "block";
 }
 
@@ -1513,7 +1513,7 @@ fn check_command(c: Compiler, e: Expr, words: [Expr], targets: [Expr], expect: i
 }
 
 /* a value Lua can take or give back: scalars, str, [str], [i64], [f64], {str: str}, {str: i64} */
-fn lua_marshals(c: Compiler, t: i64, result: bool) -> bool {
+pure fn lua_marshals(c: Compiler, t: i64, result: bool) -> bool {
 	if is_error(c, t) {
 		return true;
 	}
@@ -1540,7 +1540,7 @@ fn lua_marshals(c: Compiler, t: i64, result: bool) -> bool {
 }
 
 /* a value bash takes as an argument, or prints back */
-fn bash_marshals(c: Compiler, t: i64, result: bool) -> bool {
+pure fn bash_marshals(c: Compiler, t: i64, result: bool) -> bool {
 	if is_error(c, t) {
 		return true;
 	}
@@ -1559,7 +1559,7 @@ fn bash_marshals(c: Compiler, t: i64, result: bool) -> bool {
 }
 
 /* the extern type `LuaState` of tallow.lua (C `TlwLua`) */
-fn is_lua_state(c: Compiler, t: i64) -> bool {
+pure fn is_lua_state(c: Compiler, t: i64) -> bool {
 	let x = c.types[t];
 	if x.kind != KExtern || x.item < 0 {
 		return false;
@@ -1638,7 +1638,7 @@ fn cfg_lua_pkg() -> own str = inline c () -> own str {
 }
 
 /* errors can leave the current function: `! GError`, or an async fn (its future rejects) */
-fn can_fail(c: Compiler) -> bool {
+pure fn can_fail(c: Compiler) -> bool {
 	if c.cur_fn < 0 {
 		return false;
 	}
@@ -1646,7 +1646,7 @@ fn can_fail(c: Compiler) -> bool {
 	return item_fallible(f) || f.is_async;
 }
 
-fn in_async(c: Compiler) -> bool {
+pure fn in_async(c: Compiler) -> bool {
 	return c.cur_fn >= 0 && item_of(c, c.cur_fn).is_async;
 }
 
@@ -2002,7 +2002,7 @@ fn collect_tvars(c: Compiler, te: TypeExpr, out: [str]) {
 	}
 }
 
-fn has_name(xs: [str], n: str) -> bool {
+pure fn has_name(xs: [str], n: str) -> bool {
 	for x in xs {
 		if x == n {
 			return true;
@@ -2091,7 +2091,7 @@ fn unify(c: Compiler, te: TypeExpr, t: i64, tps: [str], binds: {str: i64}) {
 }
 
 /* every type variable of te is bound */
-fn te_bound(te: TypeExpr, tps: [str], binds: {str: i64}) -> bool {
+pure fn te_bound(te: TypeExpr, tps: [str], binds: {str: i64}) -> bool {
 	if te.kind == TENamed && has_name(tps, te.name) && !binds.has(te.name) {
 		return false;
 	}
@@ -2119,7 +2119,7 @@ fn te_bound(te: TypeExpr, tps: [str], binds: {str: i64}) -> bool {
 	return true;
 }
 
-fn tvars_copy(m: {str: i64}) -> own {str: i64} {
+pure fn tvars_copy(m: {str: i64}) -> own {str: i64} {
 	var out: {str: i64} = {};
 	for k, v in m {
 		out[k] = v;
@@ -2165,7 +2165,7 @@ fn resolve_bound(c: Compiler, te: TypeExpr, tps: [str], binds: {str: i64}, gm: i
 }
 
 /* argument k of a call whose receiver (if any) is argument 0 */
-fn call_arg(args: [Expr], recv: ?Expr, k: i64) -> Expr {
+pure fn call_arg(args: [Expr], recv: ?Expr, k: i64) -> Expr {
 	match recv {
 		some r => {
 			if k == 0 {
@@ -2340,7 +2340,7 @@ fn instantiate(c: Compiler, gid: i64, binds: {str: i64}) -> i64 {
 }
 
 /* a sum's name for C spellings: an instance's base (`Tree__i64`) */
-fn sum_base_name(c: Compiler, id: i64) -> str {
+pure fn sum_base_name(c: Compiler, id: i64) -> str {
 	let it = item_of(c, id);
 	if it.inst_base.len() > 0 {
 		return it.inst_base;
@@ -2603,7 +2603,7 @@ fn impl_vtable(c: Compiler, iname: str, t: i64, l: Loc, gm: i64) -> own str {
  * function: a pure function cannot change its parameter, so it never
  * frees, replaces or adds an element of the view
  */
-fn view_fits_param(c: Compiler, g: Item, p: Param, ownp: bool, at: i64, pt: i64) -> bool {
+pure fn view_fits_param(c: Compiler, g: Item, p: Param, ownp: bool, at: i64, pt: i64) -> bool {
 	if !g.is_pure || ownp || p.texpr.kind != TEArray || at < 0 || is_error(c, at) {
 		return false;
 	}
@@ -2766,7 +2766,7 @@ fn check_dict_method(c: Compiler, e: Expr, obj: Expr, name: str, args: [Expr]) {
 /* ---- signals ---- */
 
 /* a receiver worth checking for a signal: not a module or type qualifier */
-fn signal_receiver_ok(c: Compiler, recv: Expr) -> bool {
+pure fn signal_receiver_ok(c: Compiler, recv: Expr) -> bool {
 	match recv.k {
 		EIdent { name } => return lookup_local(c, name) >= 0 || !starts_upper(name) && lookup_module(c, c.cur_mod, name) < 0,
 		_ => return true,
@@ -2881,7 +2881,7 @@ fn try_signal_emit(c: Compiler, e: Expr, recv: Expr, member: str, args: [Expr]) 
 }
 
 /* does an extern type derive from GApplication? */
-fn is_application(c: Compiler, t: i64) -> bool {
+pure fn is_application(c: Compiler, t: i64) -> bool {
 	if c.types[t].kind != KExtern {
 		return false;
 	}
@@ -2908,7 +2908,7 @@ fn is_application(c: Compiler, t: i64) -> bool {
  * `fn(Animal, str)` serves `Dog`'s signal. The other parameters and the
  * result must match exactly.
  */
-fn base_handler_fits(c: Compiler, ht: i64, fty: i64) -> bool {
+pure fn base_handler_fits(c: Compiler, ht: i64, fty: i64) -> bool {
 	if ht < 0 || is_error(c, ht) || c.types[ht].kind != KFn || c.types[ht].nullable {
 		return false;
 	}
@@ -3043,7 +3043,7 @@ fn check_closure_call(c: Compiler, e: Expr, callee: Expr, args: [Expr]) {
 }
 
 /* a copy of a {str: bool} set */
-fn names_copy(m: {str: bool}) -> own {str: bool} {
+pure fn names_copy(m: {str: bool}) -> own {str: bool} {
 	var out: {str: bool} = {};
 	for k, v in m {
 		out[k] = v;
@@ -3258,7 +3258,7 @@ fn check_lambda_body(c: Compiler, id: i64, caps: [Cap]) {
 }
 
 /* result mode when two branch values merge (match arms, ??) */
-fn merge_mode(a: Mode, b: Mode) -> Mode {
+pure fn merge_mode(a: Mode, b: Mode) -> Mode {
 	if a == MValue {
 		return b;
 	}
@@ -3482,11 +3482,11 @@ fn check_field(c: Compiler, e: Expr, obj: Expr, name: str, expect: i64) {
 	set(c, e, TY_ERROR, MValue);
 }
 
-fn is_numeric_literal(e: Expr) -> bool {
+pure fn is_numeric_literal(e: Expr) -> bool {
 	return e.k is EInt || e.k is EFloat;
 }
 
-fn is_cmp(op: Op) -> bool {
+pure fn is_cmp(op: Op) -> bool {
 	return op == OpEq || op == OpNe || op == OpLt || op == OpLe || op == OpGt || op == OpGe;
 }
 
@@ -3496,13 +3496,13 @@ fn is_cmp(op: Op) -> bool {
  * Sub, Mul, Div, Rem, Pow, Neg, Eq, Ord). Comparisons use Ord's
  * `cmp(a, b) <op> 0`; `==` and `!=` use Eq (or Ord when there is no Eq).
  */
-fn is_op_type(c: Compiler, t: i64) -> bool {
+pure fn is_op_type(c: Compiler, t: i64) -> bool {
 	let k = c.types[t].kind;
 	return (k == KStruct || k == KSum || k == KExtern) && !c.types[t].nullable;
 }
 
 /* the tallow.ops interface `name`, or -1 when no module imports tallow.ops */
-fn ops_iface(c: Compiler, name: str) -> i64 {
+pure fn ops_iface(c: Compiler, name: str) -> i64 {
 	for mi, md in c.modules {
 		match md.name {
 			some n => {
@@ -3537,14 +3537,14 @@ fn op_impl(c: Compiler, iname: str, mname: str, t: i64) -> i64 {
 	}
 }
 
-fn op_iface_name(op: Op) -> str {
+pure fn op_iface_name(op: Op) -> str {
 	return match op {
 		OpAdd => "Add", OpSub => "Sub", OpMul => "Mul", OpDiv => "Div", OpMod => "Rem", OpPow => "Pow",
 		OpEq => "Eq", OpNe => "Eq", _ => "Ord",
 	};
 }
 
-fn op_method_name(op: Op) -> str {
+pure fn op_method_name(op: Op) -> str {
 	return match op {
 		OpAdd => "add", OpSub => "sub", OpMul => "mul", OpDiv => "div", OpMod => "rem", OpPow => "pow",
 		OpEq => "eq", OpNe => "eq", _ => "cmp",
@@ -3552,7 +3552,7 @@ fn op_method_name(op: Op) -> str {
 }
 
 /* an impl method whose signature failed to resolve (already reported) */
-fn op_fn_broken(c: Compiler, fid: i64) -> bool {
+pure fn op_fn_broken(c: Compiler, fid: i64) -> bool {
 	let f = item_of(c, fid);
 	if f.ret_ty < 0 || is_error(c, f.ret_ty) {
 		return true;
@@ -3826,7 +3826,7 @@ fn check_let_tuple(c: Compiler, s: Stmt, names: [str], mutable: bool, init: Expr
 }
 
 /* the frame of an expression whose operands C evaluates in no fixed order */
-fn opens_arg_frame(e: Expr) -> bool {
+pure fn opens_arg_frame(e: Expr) -> bool {
 	return e.k is ECall || e.k is EConstruct || e.k is EArray || e.k is EMap;
 }
 
@@ -4267,7 +4267,7 @@ fn check_coalesce(c: Compiler, e: Expr, lhs: Expr, rhs: Expr, expect: i64) {
 
 /* ---- patterns and match ---- */
 
-fn pat_irrefutable(p: Pattern) -> bool {
+pure fn pat_irrefutable(p: Pattern) -> bool {
 	match p.k {
 		PTuple { elems } => {
 			for e in elems {
@@ -4282,7 +4282,7 @@ fn pat_irrefutable(p: Pattern) -> bool {
 }
 
 /* every field sub-pattern binds or ignores: the arm covers its variant */
-fn variant_pat_total(fields: [FieldPat]) -> bool {
+pure fn variant_pat_total(fields: [FieldPat]) -> bool {
 	for fp in fields {
 		match fp.pat {
 			some sub => {
@@ -4304,7 +4304,7 @@ fn bind_pattern(c: Compiler, p: Pattern, name: str, ty: i64, ownp: bool) {
 
 /* is a match scrutinee rooted at a borrowed parameter (pointer columns of
  * a tuple scrutinee all are)? */
-fn scrut_rooted(c: Compiler, scrut: Expr) -> bool {
+pure fn scrut_rooted(c: Compiler, scrut: Expr) -> bool {
 	match scrut.k {
 		ETuple { elems } => {
 			for el in elems {
@@ -4412,7 +4412,7 @@ fn check_pattern(c: Compiler, p: Pattern, ty: i64) {
 }
 
 /* is this match an ok/err match over a fallible call */
-fn is_result_match(arms: [Arm]) -> bool {
+pure fn is_result_match(arms: [Arm]) -> bool {
 	for arm in arms {
 		if arm.pat.k is POk || arm.pat.k is PErr {
 			return true;
@@ -4422,7 +4422,7 @@ fn is_result_match(arms: [Arm]) -> bool {
 }
 
 /* the element types of a tuple scrutinee: `(a, b)` or a tuple value */
-fn scrut_tys(c: Compiler, scrut: Expr) -> own [i64] {
+pure fn scrut_tys(c: Compiler, scrut: Expr) -> own [i64] {
 	var tys: [i64] = [];
 	match scrut.k {
 		ETuple { elems } => {
@@ -4460,7 +4460,7 @@ fn check_tuple_pattern(c: Compiler, p: Pattern, tys: [i64]) {
 }
 
 /* the number of top-level shapes a value of type ty can take (0: unbounded) */
-fn shape_count(c: Compiler, ty: i64) -> i64 {
+pure fn shape_count(c: Compiler, ty: i64) -> i64 {
 	let k = c.types[ty].kind;
 	if c.types[ty].nullable || k == KBool {
 		return 2;
@@ -4472,7 +4472,7 @@ fn shape_count(c: Compiler, ty: i64) -> i64 {
 }
 
 /* which shape a pattern covers completely, or -1 */
-fn shape_slot(c: Compiler, p: Pattern, ty: i64) -> i64 {
+pure fn shape_slot(c: Compiler, p: Pattern, ty: i64) -> i64 {
 	if c.types[ty].nullable {
 		match p.k {
 			PSome { sub } => {
@@ -4508,7 +4508,7 @@ fn shape_slot(c: Compiler, p: Pattern, ty: i64) -> i64 {
 }
 
 /* how shape i of type ty is written in a "missing" message */
-fn shape_name(c: Compiler, ty: i64, i: i64) -> own str {
+pure fn shape_name(c: Compiler, ty: i64, i: i64) -> own str {
 	if c.types[ty].nullable {
 		return match i == 0 { true => "some _", false => "none" }.dup();
 	}
@@ -4519,7 +4519,7 @@ fn shape_name(c: Compiler, ty: i64, i: i64) -> own str {
 }
 
 /* the pattern an arm puts in column `col` of a tuple match */
-fn col_pat(p: Pattern, col: i64) -> Pattern {
+pure fn col_pat(p: Pattern, col: i64) -> Pattern {
 	match p.k {
 		PTuple { elems } => {
 			if col < elems.len() {
@@ -4777,7 +4777,7 @@ fn check_exhaustive(c: Compiler, e: Expr, arms: [Arm], ty: i64, result: bool) {
 }
 
 /* does evaluating `e` need statements before it (match, ?, block, literals) */
-fn expr_has_pre(e: Expr) -> bool {
+pure fn expr_has_pre(e: Expr) -> bool {
 	return match e.k {
 		EMatch { .. } => true,
 		ETry { .. } => true,
@@ -4801,14 +4801,14 @@ fn expr_has_pre(e: Expr) -> bool {
 	};
 }
 
-fn opt_has_pre(e: ?Expr) -> bool {
+pure fn opt_has_pre(e: ?Expr) -> bool {
 	return match e {
 		some x => expr_has_pre(x),
 		none => false,
 	};
 }
 
-fn any_has_pre(es: [Expr]) -> bool {
+pure fn any_has_pre(es: [Expr]) -> bool {
 	for x in es {
 		if expr_has_pre(x) {
 			return true;
@@ -4817,7 +4817,7 @@ fn any_has_pre(es: [Expr]) -> bool {
 	return false;
 }
 
-fn parts_have_pre(parts: [StrPart]) -> bool {
+pure fn parts_have_pre(parts: [StrPart]) -> bool {
 	for part in parts {
 		if opt_has_pre(part.expr) {
 			return true;
@@ -4826,7 +4826,7 @@ fn parts_have_pre(parts: [StrPart]) -> bool {
 	return false;
 }
 
-fn inits_have_pre(fields: [FieldInit]) -> bool {
+pure fn inits_have_pre(fields: [FieldInit]) -> bool {
 	for f in fields {
 		if expr_has_pre(f.value) {
 			return true;
@@ -5021,7 +5021,7 @@ fn check_match(c: Compiler, e: Expr, scrut: Expr, arms: [Arm], expect: i64, want
 
 /* ---- divergence ---- */
 
-fn expr_diverges(c: Compiler, e: Expr) -> bool {
+pure fn expr_diverges(c: Compiler, e: Expr) -> bool {
 	if e.ty < 0 {
 		return false;
 	}
@@ -5053,7 +5053,7 @@ fn expr_diverges(c: Compiler, e: Expr) -> bool {
 	}
 }
 
-fn contains_break(b: Block) -> bool {
+pure fn contains_break(b: Block) -> bool {
 	for s in b.stmts {
 		match s.k {
 			SBreak => return true,
@@ -5098,7 +5098,7 @@ fn contains_break(b: Block) -> bool {
 	return false;
 }
 
-fn stmt_contains_break(s: Stmt) -> bool {
+pure fn stmt_contains_break(s: Stmt) -> bool {
 	return match s.k {
 		SIf { then_b, else_s, .. } => contains_break(then_b) || opt_stmt_contains_break(else_s),
 		SBlock { body } => contains_break(body),
@@ -5106,14 +5106,14 @@ fn stmt_contains_break(s: Stmt) -> bool {
 	};
 }
 
-fn opt_stmt_contains_break(s: ?Stmt) -> bool {
+pure fn opt_stmt_contains_break(s: ?Stmt) -> bool {
 	return match s {
 		some x => stmt_contains_break(x),
 		none => false,
 	};
 }
 
-fn stmt_diverges_c(c: Compiler, s: Stmt) -> bool {
+pure fn stmt_diverges_c(c: Compiler, s: Stmt) -> bool {
 	return match s.k {
 		SReturn { .. } => true,
 		SBreak => true,
@@ -5132,7 +5132,7 @@ fn stmt_diverges_c(c: Compiler, s: Stmt) -> bool {
 	};
 }
 
-fn block_diverges_c(c: Compiler, b: Block) -> bool {
+pure fn block_diverges_c(c: Compiler, b: Block) -> bool {
 	for s in b.stmts {
 		if stmt_diverges_c(c, s) {
 			return true;
@@ -5149,7 +5149,7 @@ fn check_block(c: Compiler, b: Block) {
 	}
 }
 
-fn find_struct_field(c: Compiler, t: i64, name: str) -> i64 {
+pure fn find_struct_field(c: Compiler, t: i64, name: str) -> i64 {
 	if c.types[t].kind != KStruct {
 		return -1;
 	}
@@ -5379,7 +5379,7 @@ fn check_match_temp(c: Compiler, v: Expr, what: str) {
 }
 
 /* an owned value that nothing holds after the statement (not a moved local) */
-fn is_owned_temp(c: Compiler, a: Expr) -> bool {
+pure fn is_owned_temp(c: Compiler, a: Expr) -> bool {
 	return a.ty >= 0 && !is_error(c, a.ty) && a.mode == MOwned && is_pointer(c, a.ty) && !(a.k is EMove);
 }
 
@@ -5529,7 +5529,7 @@ fn check_loop_contracts(c: Compiler, ks: [Contract]) {
 }
 
 /* does e read symbol `sym` anywhere? */
-fn expr_mentions(e: Expr, sym: i64) -> bool {
+pure fn expr_mentions(e: Expr, sym: i64) -> bool {
 	match e.k {
 		EIdent { .. } => return e.sym == sym,
 		EField { obj, .. } => return expr_mentions(obj, sym),
@@ -5588,7 +5588,7 @@ fn expr_mentions(e: Expr, sym: i64) -> bool {
  * lambdas, async, fallible, test and dictionary-passing functions, the
  * call stays an ordinary call (and `@tailrec` reports it, E0421).
  */
-fn tail_fn_ok(f: Item) -> bool {
+pure fn tail_fn_ok(f: Item) -> bool {
 	if f.is_lambda || f.is_async || f.is_dict || item_fallible(f) || f.test_title.len() > 0 {
 		return false;
 	}
@@ -5596,7 +5596,7 @@ fn tail_fn_ok(f: Item) -> bool {
 }
 
 /* an argument that stays valid after the body's locals are freed */
-fn tail_arg_ok(c: Compiler, a: Expr) -> bool {
+pure fn tail_arg_ok(c: Compiler, a: Expr) -> bool {
 	if a.mode == MOwned || a.mode == MLocalOwn {
 		return false;
 	}
@@ -5614,7 +5614,7 @@ fn tail_arg_ok(c: Compiler, a: Expr) -> bool {
 	}
 }
 
-fn tail_param_ok(c: Compiler, prm: Param, a: Expr) -> bool {
+pure fn tail_param_ok(c: Compiler, prm: Param, a: Expr) -> bool {
 	if !is_pointer(c, prm.ty) || prm.ownp {
 		return true;
 	}
@@ -5859,7 +5859,7 @@ fn check_fn(c: Compiler, id: i64) {
 }
 
 /* a Lua name for @lua: identifiers joined by dots (`app.notify`) */
-fn lua_name_ok(n: str) -> bool {
+pure fn lua_name_ok(n: str) -> bool {
 	if n.len() == 0 {
 		return false;
 	}
@@ -6128,19 +6128,19 @@ fn ce_fail(ev: CEv, l: Loc, why: str) {
 	}
 }
 
-fn ce_stop(ev: CEv) -> bool {
+pure fn ce_stop(ev: CEv) -> bool {
 	return ev.err.len() > 0 || ev.returned || ev.brk || ev.cont;
 }
 
 /* the range of an integer type (u64 only as far as i64 reaches) */
-fn ce_lo(k: TKind) -> i64 {
+pure fn ce_lo(k: TKind) -> i64 {
 	return match k {
 		KI8 => -128, KI16 => -32768, KI32 => -2147483648, KInt => -2147483648, KI64 => CE_I64_MIN,
 		KBool => 0, _ => 0,
 	};
 }
 
-fn ce_hi(k: TKind) -> i64 {
+pure fn ce_hi(k: TKind) -> i64 {
 	return match k {
 		KI8 => 127, KI16 => 32767, KI32 => 2147483647, KInt => 2147483647, KU8 => 255, KU16 => 65535,
 		KU32 => 4294967295, KBool => 1, _ => CE_I64_MAX,
@@ -6263,7 +6263,7 @@ fn ce_arith(ev: CEv, l: Loc, op: Op, a: i64, b: i64) -> i64 {
 	return 0;
 }
 
-fn ce_bool(b: bool) -> i64 {
+pure fn ce_bool(b: bool) -> i64 {
 	if b {
 		return 1;
 	}

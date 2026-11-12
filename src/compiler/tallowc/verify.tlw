@@ -83,7 +83,7 @@ struct VReport {
 	functions: i64,
 }
 
-fn env_copy(m: {i64: str}) -> own {i64: str} {
+pure fn env_copy(m: {i64: str}) -> own {i64: str} {
 	var out: {i64: str} = {};
 	for k, v in m {
 		out[k] = v.dup();
@@ -91,12 +91,12 @@ fn env_copy(m: {i64: str}) -> own {i64: str} {
 	return out;
 }
 
-fn vstate_copy(st: VState) -> own VState {
+pure fn vstate_copy(st: VState) -> own VState {
 	return VState { env = env_copy(st.env), pc = st.pc.dup(), done = st.done.dup() };
 }
 
 /* the formula that holds where the path is still running */
-fn live(st: VState) -> own str {
+pure fn live(st: VState) -> own str {
 	return "(and ${st.pc} (not ${st.done}))";
 }
 
@@ -134,7 +134,7 @@ fn fresh_name(v: VCtx, stem: str) -> own str {
 /* ---- types ---- */
 
 /* the SMT sort of a Tallow type: "Int", "Bool" or "" (outside the fragment) */
-fn sort_of(c: Compiler, t: i64) -> str {
+pure fn sort_of(c: Compiler, t: i64) -> str {
 	if t < 0 || c.types[t].nullable {
 		return "";
 	}
@@ -148,21 +148,21 @@ fn sort_of(c: Compiler, t: i64) -> str {
 }
 
 /* the bounds of an integer type, as SMT terms */
-fn int_lo(k: TKind) -> str {
+pure fn int_lo(k: TKind) -> str {
 	return match k {
 		KI8 => "(- 128)", KI16 => "(- 32768)", KI32 => "(- 2147483648)", KInt => "(- 2147483648)",
 		KI64 => "(- 9223372036854775808)", _ => "0",
 	};
 }
 
-fn int_hi(k: TKind) -> str {
+pure fn int_hi(k: TKind) -> str {
 	return match k {
 		KI8 => "127", KI16 => "32767", KI32 => "2147483647", KInt => "2147483647", KI64 => "9223372036854775807",
 		KU8 => "255", KU16 => "65535", KU32 => "4294967295", _ => "18446744073709551615",
 	};
 }
 
-fn in_range(c: Compiler, t: i64, x: str) -> own str {
+pure fn in_range(c: Compiler, t: i64, x: str) -> own str {
 	let k = c.types[t].kind;
 	return "(and (<= ${int_lo(k)} ${x}) (<= ${x} ${int_hi(k)}))";
 }
@@ -181,7 +181,7 @@ fn fresh_of(v: VCtx, t: i64, stem: str) -> own str {
 /* ---- expressions ---- */
 
 /* an integer or bool constant's value (a literal, or folded), or "" */
-fn const_term(c: Compiler, sym: i64) -> own str {
+pure fn const_term(c: Compiler, sym: i64) -> own str {
 	if c.syms[sym].kind != YItem || !item_is_const(item_of(c, c.syms[sym].item)) {
 		return "".dup();
 	}
@@ -221,7 +221,7 @@ fn const_term(c: Compiler, sym: i64) -> own str {
 	return "${v}";
 }
 
-fn int_term(e: Expr, ival: i64, uval: u64, uns: bool) -> own str {
+pure fn int_term(e: Expr, ival: i64, uval: u64, uns: bool) -> own str {
 	if uns || ival >= 0 {
 		return "${uval}";
 	}
@@ -237,14 +237,14 @@ fn checked_arith(v: VCtx, st: VState, e: Expr, term: own str, what: str) -> own 
 	return term;
 }
 
-fn op_smt(op: Op) -> str {
+pure fn op_smt(op: Op) -> str {
 	return match op {
 		OpAdd => "+", OpSub => "-", OpMul => "*", OpLt => "<", OpLe => "<=", OpGt => ">", OpGe => ">=",
 		_ => "",
 	};
 }
 
-fn op_shown(op: Op) -> str {
+pure fn op_shown(op: Op) -> str {
 	return match op {
 		OpAdd => "+", OpSub => "-", OpMul => "*", OpDiv => "/", OpMod => "%", OpPow => "**", _ => "?",
 	};
@@ -1006,7 +1006,7 @@ fn run_solver(slv: str, path: str, timeout: i64) -> own str {
 }
 
 /* the value the model gives constant `name`, or "" */
-fn model_value(out: str, name: str) -> own str {
+pure fn model_value(out: str, name: str) -> own str {
 	let at = out.find("(define-fun ${name} () ") ?? -1;
 	if at < 0 {
 		return "".dup();
@@ -1140,7 +1140,7 @@ fn verify_fn(c: Compiler, id: i64, slv: str, dir: str, overflow: bool, timeout: 
 }
 
 /* does a block contain a loop with an invariant? */
-fn has_invariant(b: Block) -> bool {
+pure fn has_invariant(b: Block) -> bool {
 	for s in b.stmts {
 		if s.contracts.len() > 0 {
 			return true;

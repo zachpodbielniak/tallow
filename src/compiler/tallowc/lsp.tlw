@@ -90,7 +90,7 @@ fn compile_doc(sv: Server, uri: str) -> own Compiler {
 	return c;
 }
 
-fn range_json(line: i64, col: i64, end_col: i64) -> own str {
+pure fn range_json(line: i64, col: i64, end_col: i64) -> own str {
 	var l = line - 1;
 	if l < 0 {
 		l = 0;
@@ -120,7 +120,7 @@ fn publish(sv: Server, uri: str) {
 }
 
 /* the identifier around a 0-based line / column */
-fn word_at(text: str, line: i64, col: i64) -> own str {
+pure fn word_at(text: str, line: i64, col: i64) -> own str {
 	let lines = text.split("\n");
 	if line < 0 || line >= lines.len() {
 		return "".dup();
@@ -147,7 +147,7 @@ fn word_at(text: str, line: i64, col: i64) -> own str {
 }
 
 /* an item named `name`: the root module first, then every other module */
-fn find_named_item(c: Compiler, name: str) -> i64 {
+pure fn find_named_item(c: Compiler, name: str) -> i64 {
 	if c.root >= 0 {
 		match c.modules[c.root].names[name] {
 			some idx => return c.root * ITEM_SHIFT + idx,

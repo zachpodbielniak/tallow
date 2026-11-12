@@ -22,6 +22,7 @@ make install-skills            # install /tallow (SKILLS_LINK=1 to symlink)
 - Comments `/* */` only. TAB indentation (4-column width). `snake_case` functions/variables, `PascalCase` types, `UPPER_CASE` macros. Tallow sources follow the same naming.
 - `g_autoptr()` / `g_autofree` / `g_steal_pointer()`; GTK-Doc/GIR annotations on public API; SPDX `AGPL-3.0-or-later` headers on every file.
 - Runtime: include only `<tallow-rt.h>`; individual headers have `TALLOW_RT_INSIDE` guards.
+- Tallow code (`src/compiler/`, `std/`) is `pure` wherever the checker accepts it: new functions start `pure fn` and drop it only on E0608; keep effects at the edges of a pass.
 
 ## Key Files
 
