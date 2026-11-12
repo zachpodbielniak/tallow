@@ -37,7 +37,7 @@ fn cfg(name: str) -> own str = inline c (name) -> own str {
 }
 
 pure fn usage() -> str {
-	return "Usage:\n  tallow run --backend=suet [OPTION...] FILE.tlw [ARG...]\n  tallow repl [OPTION...]\n  tallow-suet run|repl|disasm [OPTION...] [FILE.tlw [ARG...]]\n\nRun Tallow on suet, the bytecode VM: no C compiler, every effect through one\nsandboxed driver.\n\nOptions:\n  -I DIR               add DIR to the module search path (repeatable)\n  --std DIR            standard library directory\n  --max-steps N        stop after N instructions\n  --max-mem BYTES      stop when the heap grows past BYTES (estimated)\n  --max-depth N        stop past N nested calls (default 100000)\n  --sandbox            grant no capabilities and no foreign C calls\n  --allow CAP          grant a capability: fs:DIR, fs-write:DIR, net, exec,\n                       env:NAME, env:* (repeatable; implies --sandbox)\n  --gir PATTERN        allow GIR calls matching Ns, Ns.* or Ns.function\n                       (repeatable; without any every namespace is allowed)\n  --no-c               refuse C functions outside the standard library\n  -h, --help           this help\n  --license            print the license (AGPLv3)\n\nExamples:\n  tallow run --backend=suet hello.tlw\n  tallow run --backend=suet --max-steps 1000000 --sandbox --allow fs:/tmp script.tlw\n  tallow run --backend=suet --gir GLib --gir Gio.File.* app.tlw\n  tallow repl\n  tallow-suet disasm hello.tlw";
+	return "Usage:\n  tallow run --backend=suet [OPTION...] FILE.tlw [ARG...]\n  tallow repl [OPTION...]\n  tallow-suet run|repl|disasm [OPTION...] [FILE.tlw [ARG...]]\n\nRun Tallow on suet, the bytecode VM: no C compiler, every effect through one\nsandboxed driver.\n\nOptions:\n  -I DIR               add DIR to the module search path (repeatable)\n  --std DIR            standard library directory\n  --max-steps N        stop after N instructions\n  --max-mem BYTES      stop when the heap grows past BYTES (estimated)\n  --max-depth N        stop past N nested calls (default 100000)\n  --sandbox            grant no capabilities and no foreign C calls\n  --allow CAP          grant a capability, as `uses` writes it: fs[:DIR],\n                       fs.read[:DIR], fs.write[:DIR], net[:PORT],\n                       net.connect[:PORT], net.bind[:PORT], exec[:PATH],\n                       env[:NAME], ffi, gui (repeatable; implies --sandbox;\n                       narrows a program's own `uses`, never widens it)\n  --gir PATTERN        allow GIR calls matching Ns, Ns.* or Ns.function\n                       (repeatable; without any every namespace is allowed)\n  --no-c               refuse C functions outside the standard library\n  -h, --help           this help\n  --license            print the license (AGPLv3)\n\nExamples:\n  tallow run --backend=suet hello.tlw\n  tallow run --backend=suet --max-steps 1000000 --sandbox --allow fs.read:/tmp script.tlw\n  tallow run --backend=suet --gir GLib --gir Gio.File.* app.tlw\n  tallow repl\n  tallow-suet disasm hello.tlw";
 }
 
 pure fn license_text() -> str {
@@ -77,15 +77,18 @@ fn cmd_run(o: Opts) -> int {
 			for a in o.args {
 				args.push(a.dup());
 			}
-			var pol = policy_open();
-			pol.max_steps = o.pol.max_steps;
-			pol.max_mem = o.pol.max_mem;
-			pol.max_depth = o.pol.max_depth;
-			pol.c_allow = o.pol.c_allow;
-			pol.caps = caps_copy(o.pol.caps);
-			for g in o.pol.gir_allow {
-				pol.gir_allow.push(g.dup());
+			/*
+			 * a program that declares capabilities confines this process
+			 * with them first, exactly as its rendered C main would, so
+			 * what reaches the kernel fails the same way on both
+			 * backends; the driver checks every request as well, against
+			 * that set and the command line's
+			 */
+			var kernel = false;
+			if p.caps_sandbox {
+				kernel = suet_caps_apply(p.caps);
 			}
+			let pol = policy_for(o.pol, p, kernel);
 			let out = run_program(p, args, pol, o.file.basename().strip_suffix(".tlw"), true);
 			return out.code as int;
 		}
@@ -106,38 +109,20 @@ fn cmd_disasm(o: Opts) -> int {
 	}
 }
 
-pure fn caps_copy(k: Caps) -> own Caps {
-	var c = Caps { all = k.all, fs_read = [], fs_write = [], net = k.net, exec = k.exec, env = [] };
-	for x in k.fs_read {
-		c.fs_read.push(x.dup());
-	}
-	for x in k.fs_write {
-		c.fs_write.push(x.dup());
-	}
-	for x in k.env {
-		c.env.push(x.dup());
-	}
-	return c;
-}
-
-/* --allow CAP: fs:DIR, fs-write:DIR, net, exec, env:NAME */
+/* --allow CAP: a capability string (`uses`' runtime form) */
 fn grant(o: Opts, cap: str) -> bool {
-	o.pol.caps.all = false;
-	o.pol.c_allow = false;
-	if cap.starts_with("fs:") {
-		o.pol.caps.fs_read.push(cap[3..]);
-	} else if cap.starts_with("fs-write:") {
-		o.pol.caps.fs_write.push(cap[9..]);
-	} else if cap == "net" {
-		o.pol.caps.net = true;
-	} else if cap == "exec" {
-		o.pol.caps.exec = true;
-	} else if cap.starts_with("env:") {
-		o.pol.caps.env.push(cap[4..]);
-	} else {
-		printerr("tallow-suet: unknown capability `${cap}` (fs:DIR, fs-write:DIR, net, exec, env:NAME)");
+	if !cap_known(cap) {
+		printerr("tallow-suet: unknown capability `${cap}` (fs[:DIR], fs.read[:DIR], fs.write[:DIR], net[:PORT], net.connect[:PORT], net.bind[:PORT], exec[:PATH], env[:NAME], ffi, gui)");
 		return false;
 	}
+	if o.pol.caps.all {
+		o.pol.caps = caps_none();
+		o.pol.c_allow = false;
+	}
+	if cap == "ffi" {
+		o.pol.c_allow = true;
+	}
+	o.pol.caps = caps_add(caps_copy(o.pol.caps), cap);
 	return true;
 }
 
@@ -180,8 +165,10 @@ fn main(argv: [str]) -> int {
 				return 2;
 			}
 		} else if a == "--sandbox" {
-			o.pol.caps = caps_none();
-			o.pol.c_allow = false;
+			if o.pol.caps.all {
+				o.pol.caps = caps_none();
+				o.pol.c_allow = false;
+			}
 		} else if a == "--no-c" {
 			o.pol.c_allow = false;
 		} else if o.command.len() == 0 && (a == "run" || a == "repl" || a == "disasm") {
@@ -197,6 +184,7 @@ fn main(argv: [str]) -> int {
 		}
 		i += 1;
 	}
+	o.pol.caps = caps_resolve(caps_copy(o.pol.caps));
 	if o.command == "repl" {
 		return repl_main(std_dir(o), o.includes, o.pol) as int;
 	}

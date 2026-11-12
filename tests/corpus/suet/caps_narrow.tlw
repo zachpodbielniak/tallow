@@ -1,0 +1,17 @@
+/* @needs landlock: suet: the command line narrows a program's own `uses`; a request needs both grants (the program's set also confines the process, as its C main would) */
+uses fs("/tmp"), env;
+
+fn main() -> int ! GError {
+	match write_file("/tmp/tallow-suet-caps-narrow.txt", "x") {
+		ok _ => print("wrote /tmp"),
+		err e => print("refused: ${e.message}"),
+	}
+	print("/tmp exists: ${dir_exists("/tmp")}");
+	match getenv("HOME") {
+		some _ => print("HOME is set"),
+		none => print("HOME is not set"),
+	}
+	print(getenv("PATH") ?? "no PATH");
+	print("never printed");
+	return 0;
+}

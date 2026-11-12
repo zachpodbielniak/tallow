@@ -1,0 +1,18 @@
+/* @needs landlock: under `uses fs("/tmp"), exec` the prelude, a command's redirection and the command itself reach /tmp only; both backends confine the process the same way (0.18, suet 0.22) */
+uses fs("/tmp"), exec;
+
+fn main() -> int ! GError {
+	match mkdir_p("/var/tmp/tallow-caps-sandbox-io/a") {
+		ok _ => print("mkdir /var/tmp: made"),
+		err e => print("mkdir /var/tmp: ${e.message}"),
+	}
+	mkdir_p("/tmp/tallow-caps-sandbox-io")?;
+	write_file("/tmp/tallow-caps-sandbox-io/note.txt", "kept\n")?;
+	print("cat /tmp: ${$(cat /tmp/tallow-caps-sandbox-io/note.txt)?.trim()}");
+	let redirected = $(cat < /etc/passwd).proc();
+	print("cat < /etc/passwd: ${proc_status(redirected)} ${proc_stderr(redirected).trim()}");
+	let child = $(cat /etc/passwd).proc();
+	print("cat /etc/passwd: ${proc_status(child)}");
+	print("run_command: ${run_command(["true"])?}");
+	return 0;
+}

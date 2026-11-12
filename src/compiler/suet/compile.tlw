@@ -2063,7 +2063,7 @@ pure fn compile_program(c: Compiler, repl: bool) -> own Program {
 	return Program { code = code, lines = lines, fns = fns, strs = strs_copy(b.strs), exts = exts, enums = enums,
 		main_fn = main_fn, main_args = main_args, main_int = main_int, main_fallible = main_fallible,
 		unsupported = strs_copy(b.unsupported), stmt_pcs = ints_copy(b.stmt_pcs), bind_names = strs_copy(b.bind_names),
-		bind_slots = ints_copy(b.bind_slots) };
+		bind_slots = ints_copy(b.bind_slots), caps_sandbox = c.caps_sandbox, caps = strs_copy(c.caps_runtime) };
 }
 
 pure fn strs_copy(xs: [str]) -> own [str] {

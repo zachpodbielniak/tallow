@@ -9,8 +9,10 @@
  * asks for: an external call (prelude and runtime C, user `extern fn`,
  * GIR) through SuetFfi (libffi, libgirepository), after the policy allows
  * it. A `Policy` is the sandbox: limits on instructions, memory and call
- * depth; an allowlist of GIR namespaces and functions; and a capability
- * set (fs paths, net, exec, env) every request is checked against.
+ * depth; an allowlist of GIR namespaces and functions; and two capability
+ * sets every request is checked against, both of which must allow it:
+ * the program's own (its `uses` declarations, tallow 0.18) and the host's
+ * (the command line's --sandbox / --allow, or libtallow-suet's).
  */
 module suet.driver prefix "suet_drv";
 
@@ -18,6 +20,7 @@ import tallowc.util;
 import tallowc.diag;
 import tallowc.types;
 import tallowc.check;
+import tallowc.caps;
 import suet.bc;
 import suet.compile;
 import suet.vm;
@@ -25,22 +28,38 @@ import suet.vm;
 extern include "suet-rt.h";
 
 /*
- * the capabilities a program may use (the shape of 0.18's `uses` set):
- * file paths it may read and write (a path is allowed under a listed
- * directory), the network, running commands, environment variables
- * ("*" for all)
+ * a capability set, the shape of 0.18's `uses` list and of the runtime
+ * strings the C backend's main hands tlw_caps_apply: the directories
+ * files may be read and written under ("/" for every path), outgoing and
+ * listening TCP with their ports (empty: any port), running programs (with
+ * the programs or directories they may come from; empty: any), the
+ * environment variable names ("*" for all), foreign code (ffi) and a
+ * display (gui). `all` grants everything.
  *
- * TODO(0.18): build this from the program's `uses fs(...)/net/exec/env`
- * declarations once capabilities land; until then hosts and the command
- * line fill it (all granted by default).
+ * `kernel` says the process is confined by the same set in the kernel
+ * (tallow-suet run applies it with tlw_caps_apply, like the rendered C):
+ * paths and ports are then the kernel's to enforce, so a request outside
+ * them fails with the very EACCES the C program sees, and the driver only
+ * checks that the capability kind is granted. Without it (an embedding
+ * host, the REPL, a kernel without Landlock, the command line's set) the
+ * driver checks the paths it can see itself, and a request whose path or
+ * port it cannot see (a GIR call into GIO, a socket) needs a grant that
+ * covers every path or port.
  */
 struct Caps {
 	all: bool,
 	fs_read: own [str],
 	fs_write: own [str],
-	net: bool,
+	net_connect: bool,
+	connect_ports: own [i64],
+	net_bind: bool,
+	bind_ports: own [i64],
 	exec: bool,
+	exec_paths: own [str],
 	env: own [str],
+	ffi: bool,
+	gui: bool,
+	kernel: bool,
 }
 
 /* the sandbox: limits, the GIR allowlist and the capabilities */
@@ -53,36 +72,217 @@ struct Policy {
 	gir_allow: own [str],
 	/* C functions outside the standard library (a user `extern fn`) */
 	c_allow: bool,
+	/* the host's set: --sandbox / --allow, TallowSuet:sandbox */
 	caps: own Caps,
+	/* the program's set: its `uses` grant (everything when it declares none) */
+	prog: own Caps,
 }
 
-/* one capability request, classified from an external call */
+/* one capability request, classified from an external call; an empty
+ * path or program is one the driver cannot see */
 type CapReq =
 	| CNone
 	| CFsRead { path: own str }
 	| CFsWrite { path: own str }
-	| CExec { what: own str }
+	| CFsStat { path: own str }
+	| CExec { what: own str, program: own str }
 	| CEnv { name: own str }
-	| CNet { what: own str }
-	| CGir { name: own str, cname: own str }
+	| CGir { name: own str, cname: own str, kinds: own [i64] }
 	| CForeign { name: own str };
 
 pure fn caps_all() -> own Caps {
-	return Caps { all = true, fs_read = [], fs_write = [], net = true, exec = true, env = [] };
+	return Caps { all = true, fs_read = [], fs_write = [], net_connect = true, connect_ports = [], net_bind = true,
+		bind_ports = [], exec = true, exec_paths = [], env = [], ffi = true, gui = true, kernel = false };
 }
 
 pure fn caps_none() -> own Caps {
-	return Caps { all = false, fs_read = [], fs_write = [], net = false, exec = false, env = [] };
+	return Caps { all = false, fs_read = [], fs_write = [], net_connect = false, connect_ports = [], net_bind = false,
+		bind_ports = [], exec = false, exec_paths = [], env = [], ffi = false, gui = false, kernel = false };
+}
+
+pure fn caps_copy(k: Caps) -> own Caps {
+	var c = caps_none();
+	c.all = k.all;
+	c.fs_read = strs_copy(k.fs_read);
+	c.fs_write = strs_copy(k.fs_write);
+	c.net_connect = k.net_connect;
+	c.connect_ports = ints_copy(k.connect_ports);
+	c.net_bind = k.net_bind;
+	c.bind_ports = ints_copy(k.bind_ports);
+	c.exec = k.exec;
+	c.exec_paths = strs_copy(k.exec_paths);
+	c.env = strs_copy(k.env);
+	c.ffi = k.ffi;
+	c.gui = k.gui;
+	c.kernel = k.kernel;
+	return c;
 }
 
 /* the default: nothing limited, everything granted (like the C backend) */
 pure fn policy_open() -> own Policy {
-	return Policy { max_steps = 0, max_mem = 0, max_depth = 100000, gir_allow = [], c_allow = true, caps = caps_all() };
+	return Policy { max_steps = 0, max_mem = 0, max_depth = 100000, gir_allow = [], c_allow = true, caps = caps_all(),
+		prog = caps_all() };
 }
 
-/* is `path` (made absolute against nothing: compared textually) under `dir` */
+pure fn policy_copy(p: Policy) -> own Policy {
+	return Policy { max_steps = p.max_steps, max_mem = p.max_mem, max_depth = p.max_depth, gir_allow = strs_copy(p.gir_allow),
+		c_allow = p.c_allow, caps = caps_copy(p.caps), prog = caps_copy(p.prog) };
+}
+
+/*
+ * cap_known :: str -> bool
+ * Whether `cap` is a capability string caps_add understands: the runtime
+ * strings of 0.18 (`fs`, `fs.read`, `fs.write` with an optional `:DIR`;
+ * `net`, `net.connect`, `net.bind` with an optional `:PORT`; `exec` with
+ * an optional `:PATH`; `env`, `ffi`, `gui`), `env:NAME` (one variable)
+ * and the older spelling `fs-write:DIR`.
+ */
+pure fn cap_known(cap: str) -> bool {
+	var name = cap.dup();
+	var arg = "".dup();
+	match cap.find(":") {
+		some i => {
+			name = cap[0..i];
+			arg = cap[i + 1..];
+		}
+		none => {}
+	}
+	if name == "fs" || name == "fs.read" || name == "fs.write" || name == "exec" {
+		return true;
+	}
+	if name == "fs-write" {
+		return arg.len() > 0;
+	}
+	if name == "net" || name == "net.connect" || name == "net.bind" {
+		return arg.len() == 0 || (arg.parse_i64() ?? -1) >= 0;
+	}
+	if name == "env" {
+		return true;
+	}
+	return (name == "ffi" || name == "gui") && arg.len() == 0;
+}
+
+/*
+ * caps_add :: own Caps -> str -> own Caps
+ * `k` with one more capability, a string cap_known accepts (others are
+ * ignored). Paths are kept as written; caps_resolve makes them absolute.
+ */
+pure fn caps_add(k: own Caps, cap: str) -> own Caps {
+	var c = k;
+	var name = cap.dup();
+	var arg = "".dup();
+	match cap.find(":") {
+		some i => {
+			name = cap[0..i];
+			arg = cap[i + 1..];
+		}
+		none => {}
+	}
+	var dir = arg.dup();
+	if dir.len() == 0 {
+		dir = "/".dup();
+	}
+	if name == "fs" {
+		c.fs_read.push(dir.dup());
+		c.fs_write.push(dir.dup());
+	} else if name == "fs.read" {
+		c.fs_read.push(dir.dup());
+	} else if name == "fs.write" || name == "fs-write" {
+		c.fs_write.push(dir.dup());
+	} else if name == "net" || name == "net.connect" || name == "net.bind" {
+		if name != "net.bind" {
+			c.net_connect = true;
+			if arg.len() > 0 {
+				c.connect_ports.push(arg.parse_i64() ?? 0);
+			}
+		}
+		if name != "net.connect" {
+			c.net_bind = true;
+			if arg.len() > 0 {
+				c.bind_ports.push(arg.parse_i64() ?? 0);
+			}
+		}
+	} else if name == "exec" {
+		c.exec = true;
+		if arg.len() > 0 {
+			c.exec_paths.push(arg.dup());
+		}
+	} else if name == "env" {
+		if arg.len() > 0 {
+			c.env.push(arg.dup());
+		} else {
+			c.env.push("*");
+		}
+	} else if name == "ffi" {
+		c.ffi = true;
+	} else if name == "gui" {
+		c.gui = true;
+	}
+	return c;
+}
+
+/* the set of a list of capability strings */
+pure fn caps_of(caps: [str]) -> own Caps {
+	var k = caps_none();
+	for cap in caps {
+		k = caps_add(k, cap);
+	}
+	return k;
+}
+
+fn strs_resolved(xs: [str]) -> own [str] {
+	var out: [str] = [];
+	for x in xs {
+		if x == "*" {
+			out.push("*");
+		} else {
+			out.push(suet_abs_path(x));
+		}
+	}
+	return out;
+}
+
+/* `k` with every path absolute ("~" the home directory, relative ones
+ * from the working directory), as the sandbox compares them */
+fn caps_resolve(k: own Caps) -> own Caps {
+	var c = k;
+	c.fs_read = strs_resolved(c.fs_read);
+	c.fs_write = strs_resolved(c.fs_write);
+	c.exec_paths = strs_resolved(c.exec_paths);
+	return c;
+}
+
+/*
+ * policy_for :: borrow Policy -> borrow Program -> own Policy
+ * The policy a program runs under: `base` (the host's limits and set)
+ * with the program's own set when it declares capabilities (the same
+ * condition under which the C backend's main sandboxes itself), its paths
+ * made absolute. `kernel` says the process was confined with that set
+ * (suet_caps_apply).
+ */
+fn policy_for(base: Policy, p: Program, kernel: bool) -> own Policy {
+	var pol = policy_copy(base);
+	if p.caps_sandbox {
+		pol.prog = caps_resolve(caps_of(p.caps));
+		pol.prog.kernel = kernel;
+	} else {
+		pol.prog = caps_all();
+	}
+	return pol;
+}
+
+pure fn has_str(xs: [str], s: str) -> bool {
+	for x in xs {
+		if x == s {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* is `path` (both absolute) the directory `dir` or beneath it */
 pure fn path_under(path: str, dir: str) -> bool {
-	if dir == "*" || path == dir {
+	if dir == "*" || dir == "/" || path == dir {
 		return true;
 	}
 	var d = dir.dup();
@@ -121,66 +321,166 @@ pure fn gir_allowed(allow: [str], name: str, cname: str) -> bool {
 }
 
 /*
- * the policy hook: none when `req` is allowed, else why not. Every
- * external call goes through here before the driver makes it.
+ * caps_kind :: borrow Caps -> i64 -> bool -> bool
+ * Whether `k` grants capability kind `kind` (tallowc.caps' numbering:
+ * fs.read, fs.write, net.connect, net.bind, exec, env, ffi, gui); with
+ * `whole`, a grant that covers every path, port or program (for a request
+ * whose path the driver cannot see and the kernel does not check).
  */
-pure fn policy_check(p: Policy, req: CapReq) -> own ?str {
-	let k = p.caps;
+pure fn caps_kind(k: Caps, kind: i64, whole: bool) -> bool {
+	if k.all {
+		return true;
+	}
+	return match kind {
+		0 => k.fs_read.len() > 0 && (!whole || any_under("/", k.fs_read)),
+		1 => k.fs_write.len() > 0 && (!whole || any_under("/", k.fs_write)),
+		2 => k.net_connect && (!whole || k.connect_ports.len() == 0),
+		3 => k.net_bind && (!whole || k.bind_ports.len() == 0),
+		4 => k.exec && (!whole || k.exec_paths.len() == 0),
+		5 => k.env.len() > 0 && (!whole || has_str(k.env, "*")),
+		6 => k.ffi,
+		_ => k.gui,
+	};
+}
+
+/* a filesystem request against one set: the path when the driver checks
+ * paths, else the kind */
+pure fn fs_allows(k: Caps, kind: i64, path: str, dirs: [str]) -> bool {
+	if k.all {
+		return true;
+	}
+	if k.kernel || path.len() == 0 {
+		return caps_kind(k, kind, !k.kernel);
+	}
+	return any_under(path, dirs);
+}
+
+/* what a request is, for a denial: "reading /etc/hostname" */
+pure fn req_text(req: CapReq) -> own str {
+	match req {
+		CNone => return "nothing".dup(),
+		CFsRead { path } => {
+			if path.len() == 0 {
+				return "reading files".dup();
+			}
+			return "reading ${path}";
+		}
+		CFsWrite { path } => {
+			if path.len() == 0 {
+				return "writing files".dup();
+			}
+			return "writing ${path}";
+		}
+		CFsStat { path } => return "looking up ${path}",
+		CExec { what, program } => {
+			if program.len() > 0 {
+				return "running ${program} with ${what}";
+			}
+			return "running a command with ${what}";
+		}
+		CEnv { name } => return "reading the environment variable ${name}",
+		CGir { name, .. } => return "calling ${name}",
+		CForeign { name } => return "calling the C function ${name}",
+	}
+}
+
+/*
+ * set_denies :: borrow Caps -> borrow CapReq -> own ?str
+ * none when the set `k` allows `req`, else the capability it lacks
+ * ("fs.read", "exec", ...).
+ */
+pure fn set_denies(k: Caps, req: CapReq) -> own ?str {
+	if k.all {
+		return none;
+	}
 	match req {
 		CNone => return none,
 		CFsRead { path } => {
-			if k.all || any_under(path, k.fs_read) || any_under(path, k.fs_write) {
+			if fs_allows(k, 0, path, k.fs_read) {
 				return none;
 			}
-			return some "reading ${path} (capability fs)";
+			return some "fs.read".dup();
 		}
 		CFsWrite { path } => {
-			if k.all || any_under(path, k.fs_write) {
+			if fs_allows(k, 1, path, k.fs_write) {
 				return none;
 			}
-			return some "writing ${path} (capability fs)";
+			return some "fs.write".dup();
 		}
-		CExec { what } => {
-			if k.all || k.exec {
+		CFsStat { .. } => {
+			/* like Landlock: looking is not opening, so any fs.read will do */
+			if caps_kind(k, 0, false) {
 				return none;
 			}
-			return some "running a command with ${what} (capability exec)";
+			return some "fs.read".dup();
+		}
+		CExec { program, .. } => {
+			if !k.exec {
+				return some "exec".dup();
+			}
+			if k.kernel || k.exec_paths.len() == 0 {
+				return none;
+			}
+			if program.starts_with("/") && any_under(program, k.exec_paths) {
+				return none;
+			}
+			return some "exec".dup();
 		}
 		CEnv { name } => {
-			if k.all {
-				return none;
-			}
 			for e in k.env {
 				if e == name || e == "*" {
 					return none;
 				}
 			}
-			return some "reading the environment variable ${name} (capability env)";
+			return some "env".dup();
 		}
-		CNet { what } => {
-			if k.all || k.net {
+		CGir { kinds, .. } => {
+			for kind in kinds {
+				if !caps_kind(k, kind, !k.kernel) {
+					return some cap_kind_name(kind).dup();
+				}
+			}
+			return none;
+		}
+		CForeign { .. } => {
+			if k.ffi {
 				return none;
 			}
-			return some "using the network through ${what} (capability net)";
-		}
-		CGir { name, cname } => {
-			if gir_allowed(p.gir_allow, name, cname) {
-				return none;
-			}
-			return some "calling ${name} (not in the GIR allowlist)";
-		}
-		CForeign { name } => {
-			if p.c_allow {
-				return none;
-			}
-			return some "calling the C function ${name} (foreign C calls are off)";
+			return some "ffi".dup();
 		}
 	}
 }
 
-/* GIR namespaces whose functions reach the network */
-pure fn is_net_ns(ns: str) -> bool {
-	return ns == "Soup" || ns == "NM" || ns == "GSSDP" || ns == "Rest";
+/*
+ * the policy hook: none when `req` is allowed, else why not. Every
+ * external call goes through here before the driver makes it. A request
+ * must pass the GIR allowlist and foreign-call switch, the host's set and
+ * the program's set: the command line narrows what the program declared,
+ * it never widens it.
+ */
+pure fn policy_check(p: Policy, req: CapReq) -> own ?str {
+	match req {
+		CGir { name, cname, .. } => {
+			if !gir_allowed(p.gir_allow, name, cname) {
+				return some "calling ${name} (not in the GIR allowlist)";
+			}
+		}
+		CForeign { name } => {
+			if !p.c_allow {
+				return some "calling the C function ${name} (foreign C calls are off)";
+			}
+		}
+		_ => {}
+	}
+	match set_denies(p.caps, req) {
+		some cap => return some "${req_text(req)} (capability ${cap})",
+		none => {}
+	}
+	match set_denies(p.prog, req) {
+		some cap => return some "${req_text(req)} (capability ${cap}, not in the program's `uses`)",
+		none => {}
+	}
+	return none;
 }
 
 /* the string argument `i` of an external call with `nargs` arguments */
@@ -192,11 +492,18 @@ pure fn sarg(vm: Vm, nargs: i64, i: i64) -> own str {
 	return hs(vm, arg_v(vm, k)).dup();
 }
 
-/* the capability an external call needs */
-pure fn classify(vm: Vm, x: ExtInfo, nargs: i64, known: bool) -> own CapReq {
+/*
+ * the capability an external call needs; `gir_kinds` is what the
+ * capability table (tallowc.caps) says a GIR function needs. Paths are as
+ * the program wrote them; req_resolve makes them absolute.
+ */
+pure fn classify(vm: Vm, x: ExtInfo, nargs: i64, known: bool, gir_kinds: [i64]) -> own CapReq {
 	let n = x.cname;
-	if n == "tlw_file_read" || n == "tlw_file_exists" || n == "tlw_dir_exists" {
+	if n == "tlw_file_read" {
 		return CFsRead { path = sarg(vm, nargs, 0) };
+	}
+	if n == "tlw_file_exists" || n == "tlw_dir_exists" {
+		return CFsStat { path = sarg(vm, nargs, 0) };
 	}
 	if n == "tlw_glob" {
 		return CFsRead { path = sarg(vm, nargs, 0).dirname() };
@@ -204,23 +511,56 @@ pure fn classify(vm: Vm, x: ExtInfo, nargs: i64, known: bool) -> own CapReq {
 	if n == "tlw_file_write" || n == "tlw_mkdir_p" {
 		return CFsWrite { path = sarg(vm, nargs, 0) };
 	}
+	if n == "tlw_cmd_redirect" {
+		/* (cmd, op, target): `<` reads the target, `>`, `>>`, `2>` write it */
+		let op = sarg(vm, nargs, 1);
+		if op == "<" {
+			return CFsRead { path = sarg(vm, nargs, 2) };
+		}
+		if op.ends_with(">") {
+			return CFsWrite { path = sarg(vm, nargs, 2) };
+		}
+		return CNone;
+	}
 	if n == "tlw_getenv" {
 		return CEnv { name = sarg(vm, nargs, 0) };
 	}
-	if n == "tlw_run_command" || n == "tlw_cmd_status" || n == "tlw_cmd_check" || n == "tlw_cmd_output" ||
-	   n == "tlw_cmd_run" {
-		return CExec { what = n.dup() };
+	if n == "tlw_run_command" {
+		var prog = "".dup();
+		if nargs > 0 && arg_t(vm, nargs - 1) == T_REF {
+			let argv = arg_strs(vm, nargs - 1);
+			if argv.len() > 0 {
+				prog = argv[0].dup();
+			}
+		}
+		return CExec { what = n.dup(), program = prog };
+	}
+	if n == "tlw_cmd_status" || n == "tlw_cmd_check" || n == "tlw_cmd_output" || n == "tlw_cmd_run" {
+		return CExec { what = n.dup(), program = "" };
 	}
 	if x.ns.len() > 0 {
-		if is_net_ns(x.ns) {
-			return CNet { what = x.name.dup() };
-		}
-		return CGir { name = x.name.dup(), cname = n.dup() };
+		return CGir { name = x.name.dup(), cname = n.dup(), kinds = ints_copy(gir_kinds) };
 	}
 	if !known {
 		return CForeign { name = n.dup() };
 	}
 	return CNone;
+}
+
+/* `req` with its path absolute, as the sets hold theirs */
+fn req_resolve(req: own CapReq) -> own CapReq {
+	match req {
+		CFsRead { path } => return CFsRead { path = suet_abs_path(path) },
+		CFsWrite { path } => return CFsWrite { path = suet_abs_path(path) },
+		CFsStat { path } => return CFsStat { path = suet_abs_path(path) },
+		CExec { what, program } => {
+			if program.contains("/") {
+				return CExec { what = what.dup(), program = suet_abs_path(program) };
+			}
+		}
+		_ => {}
+	}
+	return req;
 }
 
 /* how a run ended */
@@ -241,10 +581,41 @@ struct Driver {
 	/* set when a request ends the run */
 	stop: own str,
 	stop_msg: own str,
+	/* what each GIR function needs, by C symbol (tallowc.caps' table),
+	 * as space-separated kind numbers */
+	gir_kinds: own {str: str},
 }
 
 fn driver_new(pol: own Policy, abort_on_panic: bool) -> own Driver {
-	return Driver { ffi = suet_ffi_new(), pol = pol, abort_on_panic = abort_on_panic, stop = "", stop_msg = "" };
+	return Driver { ffi = suet_ffi_new(), pol = pol, abort_on_panic = abort_on_panic, stop = "", stop_msg = "",
+		gir_kinds = {} };
+}
+
+/* what the GIR function `x` needs: the capability table's kinds (a
+ * property read or write needs nothing beyond making the object) */
+fn gir_needs(d: Driver, x: ExtInfo) -> own [i64] {
+	var out: [i64] = [];
+	if x.ns.len() == 0 || x.cap.len() > 0 {
+		return out;
+	}
+	match d.gir_kinds[x.cname] {
+		some ks => {
+			for w in ks.split(" ") {
+				if w.len() > 0 {
+					out.push(w.parse_i64() ?? 6);
+				}
+			}
+			return out;
+		}
+		none => {}
+	}
+	out = gir_cap_kinds(x.ns, x.cname);
+	var words: [str] = [];
+	for k in out {
+		words.push("${k}");
+	}
+	d.gir_kinds[x.cname] = words.join(" ");
+	return out;
 }
 
 /* look up the C values of the program's GIR enum members */
@@ -352,7 +723,8 @@ fn perform(d: Driver, vm: own Vm, p: Program, ext: i64, nargs: i64) -> own Vm {
 	var m = vm;
 	let x = p.exts[ext];
 	let known = suet_ffi_known(d.ffi, x.cname);
-	match policy_check(d.pol, classify(m, x, nargs, known)) {
+	let req = req_resolve(classify(m, x, nargs, known, gir_needs(d, x)));
+	match policy_check(d.pol, req) {
 		some why => {
 			if x.fallible {
 				return reply_err(m, nargs, "sandbox: denied ${why}", 1, 0);
@@ -578,3 +950,5 @@ extern fn suet_ffi_release_unmarked(f: SuetFfi, live: [i64]) = "suet_ffi_release
 extern fn suet_ffi_enum_lookup(f: SuetFfi, ns: str, version: str, type_name: str, member: str) -> i64 = "suet_ffi_enum_lookup";
 extern fn suet_flush() = "suet_flush";
 extern fn suet_abort_panic(msg: str) = "suet_abort_panic";
+extern fn suet_abs_path(path: str) -> own str = "suet_abs_path";
+extern fn suet_caps_apply(caps: [str]) -> bool = "suet_caps_apply";

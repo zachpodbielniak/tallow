@@ -7,7 +7,9 @@
 # suet (`tallow run --backend=suet`); stdout, stderr and the exit status
 # must be the same.
 #
-# Programs suet cannot run yet are listed in tests/corpus/suet-skip.txt
+# Programs whose first line says `@needs landlock` (the capability sandbox
+# cases) are left out on kernels without Landlock, as tests/test-corpus.c
+# does. Programs suet cannot run yet are listed in tests/corpus/suet-skip.txt
 # ("path: reason" per line); they are printed, not run, and the coverage
 # (programs diffed / programs found) is reported at the end. A program in
 # the skip list that suet now runs identically is reported too, so the list
@@ -212,6 +214,13 @@ check_suet () {
 	local cat
 
 	STD_DIR="$(realpath std)"
+	# the kernel enforces capabilities with Landlock only when it is an
+	# active LSM (an unreadable list counts as missing)
+	local have_landlock=0
+	if grep -qw landlock /sys/kernel/security/lsm 2> /dev/null
+	then
+		have_landlock=1
+	fi
 	WORK="$(realpath "${outdir}")/suet-diff"
 	mkdir -p "${WORK}"
 	# the C backend's cache stays inside the build tree
@@ -232,6 +241,11 @@ check_suet () {
 		stdin_file="/dev/null"
 		case "${f}" in
 			tests/corpus/run/*)
+				# `@needs landlock`: the sandbox cases, like test-corpus
+				if head -n 1 -- "${f}" | grep -q '@needs landlock' && [[ "${have_landlock}" == "0" ]]
+				then
+					continue
+				fi
 				[[ -f "${dir}/${base}.args" ]] && args_file="$(realpath "${dir}/${base}.args")"
 				[[ -f "${dir}/${base}.stdin" ]] && stdin_file="$(realpath "${dir}/${base}.stdin")"
 				;;
@@ -286,6 +300,10 @@ check_suet () {
 		base="$(basename "${f}")"
 		# GIR calls need suet built with libgirepository
 		if [[ "${base}" == gir_* ]] && ! pkg-config --exists girepository-2.0
+		then
+			continue
+		fi
+		if head -n 1 -- "${f}" | grep -q '@needs landlock' && [[ "${have_landlock}" == "0" ]]
 		then
 			continue
 		fi

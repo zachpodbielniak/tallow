@@ -538,6 +538,63 @@ suet_self_dir(
 	return g_path_get_dirname(exe);
 }
 
+/* ---- capabilities ---- */
+
+/**
+ * suet_abs_path:
+ * @path: a path as a program or a `uses` list wrote it
+ *
+ * The path the sandbox compares: "~" and "~/x" are the home directory, a
+ * relative path is taken from the working directory, and "." and ".."
+ * components are removed (textually: symbolic links are not followed). An
+ * empty path stays empty (a request whose path the driver cannot see).
+ *
+ * Returns: (transfer full): the absolute path
+ */
+gchar *
+suet_abs_path(
+	const gchar    *path
+){
+	g_autofree gchar *home = NULL;
+
+	if (path == NULL || path[0] == '\0')
+		return g_strdup("");
+	if (path[0] == '~' && (path[1] == '\0' || path[1] == '/')) {
+		home = g_build_filename(g_get_home_dir(), path + 1, NULL);
+		return g_canonicalize_filename(home, NULL);
+	}
+	return g_canonicalize_filename(path, NULL);
+}
+
+/**
+ * suet_caps_apply:
+ * @caps: (element-type utf8): the program's capabilities as the runtime
+ *   strings ("fs:/tmp", "net.connect:443", "exec", ...)
+ *
+ * Confines this process exactly as a program rendered to C confines
+ * itself at the start of `main`: tlw_caps_apply() with the same set
+ * (Landlock, seccomp, and its warnings on stderr when the kernel cannot
+ * enforce a part). Only `tallow-suet run` calls this; a host embedding
+ * libtallow-suet is never confined.
+ *
+ * Returns: whether the kernel enforces the filesystem paths (Landlock is
+ *   active), so the driver may leave paths and ports to it
+ */
+gboolean
+suet_caps_apply(
+	GPtrArray      *caps
+){
+	g_autoptr(GPtrArray) v = NULL;
+	guint i;
+
+	v = g_ptr_array_new();
+	for (i = 0; caps != NULL && i < caps->len; i++)
+		g_ptr_array_add(v, g_ptr_array_index(caps, i));
+	g_ptr_array_add(v, NULL);
+	tlw_caps_apply((const gchar *const *)v->pdata);
+	return tlw_caps_active() && tlw_caps_landlock_abi() >= 1;
+}
+
 /* ---- foreign calls ---- */
 
 /* one argument's storage */

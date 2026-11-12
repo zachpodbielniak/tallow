@@ -3,6 +3,8 @@
 # this list and the coverage; docs/compiler/suet.org#coverage explains each
 # reason. Remove a line as soon as suet runs the program.
 tests/corpus/run/gtype_signals.tlw: @gtype classes (GObject subclasses defined in Tallow) and their signals
+tests/corpus/run/caps_sandbox_exec_net.tlw: inline c blocks (the case observes the kernel sandbox from C; suet applies the same sandbox, and caps_sandbox_io runs on both)
+tests/corpus/run/caps_sandbox_fs.tlw: inline c blocks (the case observes the kernel sandbox from C; suet applies the same sandbox, and caps_sandbox_prelude runs on both)
 tests/corpus/gir/callbacks.tlw: GIR callbacks (C calling a Tallow function value back)
 tests/corpus/gir/signals.tlw: GObject signal handlers (C calling a Tallow function value back)
 tests/corpus/gir/out_params.tlw: GIR calls with out parameters, C arrays and counted strings

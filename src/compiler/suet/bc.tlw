@@ -254,6 +254,11 @@ struct Program {
 	stmt_pcs: own [i64],
 	bind_names: own [str],
 	bind_slots: own [i64],
+	/* capabilities (0.18): whether main's module (or main) declares a
+	 * grant, and that grant as the runtime strings the C backend's main
+	 * hands tlw_caps_apply ("fs:/tmp", "net.connect:443", "env") */
+	caps_sandbox: bool,
+	caps: own [str],
 }
 
 /* a listing of the code, one instruction per line */

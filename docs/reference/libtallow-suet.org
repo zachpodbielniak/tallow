@@ -34,7 +34,7 @@ A final GObject. A new one has no limits and grants every capability, like the C
 |----------+------|
 | =tallow_suet_new()= | a new host |
 | =tallow_suet_add_include_dir(self, dir)= | add to the module search path |
-| =tallow_suet_allow_capability(self, cap)= | grant ="fs:DIR"=, ="fs-write:DIR"=, ="net"=, ="exec"=, ="env:NAME"= or ="env:*"=; turns the sandbox on |
+| =tallow_suet_allow_capability(self, cap)= | grant a capability as the runtime spells a =uses= entry: ="fs:DIR"= (read and write), ="fs.read:DIR"=, ="fs.write:DIR"=, ="net"=, ="net.connect:PORT"=, ="net.bind:PORT"=, ="exec"=, ="env"= or ="env:NAME"=, ="ffi"=, ="gui"=; turns the sandbox on. A program that declares its own =uses= is checked against both sets (the host narrows it) |
 | =tallow_suet_allow_gir(self, pattern)= | add ="Ns"=, ="Ns.*"= or ="Ns.function"= to the GIR allowlist (empty: every namespace) |
 | =tallow_suet_run_file(self, path, argv, &status, &error)= | check, compile and run a program; =argv= (=NULL=-terminated, the program's name first; =NULL= for just =path=) is its =args=; =TRUE= with the exit status when it ran to an end |
 | =tallow_suet_run_source(self, name, source, argv, &status, &error)= | the same for text that never had a file |
@@ -75,7 +75,7 @@ main(
 	gint status;
 
 	/* a plugin may read its own directory and nothing else */
-	tallow_suet_allow_capability(vm, "fs:/usr/share/myapp/plugins");
+	tallow_suet_allow_capability(vm, "fs.read:/usr/share/myapp/plugins");
 	tallow_suet_set_max_steps(vm, 10000000);
 	tallow_suet_allow_gir(vm, "GLib.*");
 	if (!tallow_suet_run_file(vm, "/usr/share/myapp/plugins/report.tlw", NULL, &status, &error)) {
@@ -110,4 +110,4 @@ if (!tallow_suet_eval(vm, "total", &error))     /* prints 42 */
 - Calling a single Tallow function with arguments from the host (only whole programs and REPL inputs run); use libtallow for that.
 - Capturing the program's output in a string (it goes to the process's stdout).
 - Stepping the machine from the host: =step= is internal (tested in =tests/libtallow-suet/test-suet.c=).
-- Wiring a program's own 0.18 =uses= declarations into the capability set.
+- Confining the host process with a program's =uses= set: a host is never confined (a sandbox cannot be lifted), so the driver checks the program's paths itself instead ([[file:../compiler/suet.org::#sandbox][suet's sandbox]]).

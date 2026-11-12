@@ -48,6 +48,11 @@ G_GNUC_NORETURN void suet_abort_panic(const gchar *message);
 G_GNUC_NORETURN void suet_exit(gint64 code);
 gchar    *suet_self_dir(void);
 
+/* ---- capabilities ---- */
+
+gchar    *suet_abs_path(const gchar *path);
+gboolean  suet_caps_apply(GPtrArray *caps);
+
 /* ---- foreign calls ---- */
 
 typedef struct _SuetFfi SuetFfi;

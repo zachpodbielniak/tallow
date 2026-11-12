@@ -1,2 +1,2 @@
-refused: sandbox: denied reading /etc/hostname (capability fs)
+refused: sandbox: denied reading /etc/hostname (capability fs.read)
 /tmp exists: true

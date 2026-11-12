@@ -92,7 +92,7 @@ The program behind =tallow run --backend=suet= and =tallow repl= (0.22.0), insta
 | =--max-mem BYTES= | stop when the heap grows past BYTES (estimated) |
 | =--max-depth N= | stop past N nested calls (default 100000) |
 | =--sandbox= | grant no capabilities and no C functions outside the standard library |
-| =--allow CAP= | grant =fs:DIR= (read under DIR), =fs-write:DIR=, =net=, =exec=, =env:NAME= or =env:*= (repeatable; implies =--sandbox=) |
+| =--allow CAP= | grant a capability as the runtime spells a =uses= entry: =fs[:DIR]= (read and write), =fs.read[:DIR]=, =fs.write[:DIR]=, =net[:PORT]=, =net.connect[:PORT]=, =net.bind[:PORT]=, =exec[:PATH]=, =env= or =env:NAME=, =ffi=, =gui= (repeatable; implies =--sandbox=; narrows a program's own =uses=, never widens it) |
 | =--gir PATTERN= | allow GIR calls matching =Ns=, =Ns.*= or =Ns.function= (repeatable; without any, every namespace is allowed) |
 | =--no-c= | refuse C functions outside the standard library |
 | =-h=, =--help=, =--license= | |

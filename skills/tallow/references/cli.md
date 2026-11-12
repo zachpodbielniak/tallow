@@ -58,7 +58,7 @@ targets:                        # default: one program named `name`, entry src/m
 
 ## tallow-suet (0.22)
 
-What `tallow run --backend=suet` and `tallow repl` hand over to (installed beside `tallow`). `tallow-suet run|repl|disasm [OPTS] [FILE [ARGS]]`. Sandbox options: `--max-steps N`, `--max-mem BYTES`, `--max-depth N` (default 100000), `--sandbox` (no capabilities, no foreign C), `--allow fs:DIR|fs-write:DIR|net|exec|env:NAME|env:*` (repeatable, implies `--sandbox`), `--gir Ns|Ns.*|Ns.fn` (repeatable allowlist), `--no-c`. Exit: the program's status; 1 for `tallow: suet: limit reached: ...` / `sandbox: denied ...`; 2 for `tallow: suet cannot run FILE yet:` (list follows). Panics abort exactly like native (134).
+What `tallow run --backend=suet` and `tallow repl` hand over to (installed beside `tallow`). `tallow-suet run|repl|disasm [OPTS] [FILE [ARGS]]`. Sandbox options: `--max-steps N`, `--max-mem BYTES`, `--max-depth N` (default 100000), `--sandbox` (no capabilities, no foreign C), `--allow CAP` with `uses`' runtime strings: `fs[:DIR]` (rw), `fs.read[:DIR]`, `fs.write[:DIR]`, `net[:PORT]`, `net.connect[:PORT]`, `net.bind[:PORT]`, `exec[:PATH]`, `env`/`env:NAME`, `ffi`, `gui` (repeatable, implies `--sandbox`; intersected with the program's own `uses`, never widens it), `--gir Ns|Ns.*|Ns.fn` (repeatable allowlist), `--no-c`. Exit: the program's status; 1 for `tallow: suet: limit reached: ...` / `sandbox: denied ...`; 2 for `tallow: suet cannot run FILE yet:` (list follows). Panics abort exactly like native (134).
 
 ## Building rendered C by hand
 

@@ -12,6 +12,7 @@
 #include "tlw-test.h"
 
 #include <string.h>
+#include <glib/gstdio.h>
 
 /* the standard library of this source tree */
 static const gchar *
@@ -316,6 +317,59 @@ test_sandbox(
 	g_clear_error(&error);
 }
 
+/*
+ * a program's own `uses` (0.18): a host is never confined by the kernel,
+ * so the driver checks the program's paths itself, and the host's set
+ * narrows it further
+ */
+static void
+test_program_caps(
+	void
+){
+	g_autoptr(TallowSuet) s = host();
+	GError *error = NULL;
+	gint status;
+
+	/* reading outside fs("/tmp") is an error the program handles */
+	status = -1;
+	g_assert_true(tallow_suet_run_source(s, "t.tlw",
+		"uses fs(\"/tmp\");\n\nfn main() -> int {\n\tmatch read_file(\"/etc/hostname\") {\n\t\tok _ => return 0,\n"
+		"\t\terr e => {\n\t\t\tif e.message.contains(\"not in the program's `uses`\") {\n\t\t\t\treturn 7;\n\t\t\t}\n"
+		"\t\t\treturn 1;\n\t\t}\n\t}\n}\n",
+		NULL, &status, &error));
+	g_assert_no_error(error);
+	g_assert_cmpint(status, ==, 7);
+	/* `..` does not lead out of the grant */
+	status = -1;
+	g_assert_true(tallow_suet_run_source(s, "t.tlw",
+		"uses fs(\"/tmp\");\n\nfn main() -> int {\n\tmatch read_file(\"/tmp/../etc/passwd\") {\n\t\tok _ => return 0,\n"
+		"\t\terr e => {\n\t\t\tif e.message.contains(\"denied reading /etc/passwd\") {\n\t\t\t\treturn 8;\n\t\t\t}\n"
+		"\t\t\treturn 1;\n\t\t}\n\t}\n}\n",
+		NULL, &status, &error));
+	g_assert_no_error(error);
+	g_assert_cmpint(status, ==, 8);
+	/* looking needs only the kind, like Landlock; writing under /tmp is granted */
+	status = -1;
+	g_assert_true(tallow_suet_run_source(s, "t.tlw",
+		"uses fs(\"/tmp\");\n\nfn main() -> int ! GError {\n\twrite_file(\"/tmp/tallow-test-suet-caps.txt\", \"x\")?;\n"
+		"\tif dir_exists(\"/etc\") && read_file(\"/tmp/tallow-test-suet-caps.txt\")? == \"x\" {\n\t\treturn 3;\n\t}\n"
+		"\treturn 4;\n}\n",
+		NULL, &status, &error));
+	g_assert_no_error(error);
+	g_assert_cmpint(status, ==, 3);
+	/* the host's set narrows the program's: no fs.write from the host */
+	tallow_suet_allow_capability(s, "fs.read:/tmp");
+	status = -1;
+	g_assert_true(tallow_suet_run_source(s, "t.tlw",
+		"uses fs(\"/tmp\");\n\nfn main() -> int {\n\tmatch write_file(\"/tmp/tallow-test-suet-caps.txt\", \"y\") {\n"
+		"\t\tok _ => return 0,\n\t\terr e => {\n\t\t\tif e.message.contains(\"(capability fs.write)\") {\n"
+		"\t\t\t\treturn 9;\n\t\t\t}\n\t\t\treturn 1;\n\t\t}\n\t}\n}\n",
+		NULL, &status, &error));
+	g_assert_no_error(error);
+	g_assert_cmpint(status, ==, 9);
+	g_remove("/tmp/tallow-test-suet-caps.txt");
+}
+
 static void
 test_gir_allowlist(
 	void
@@ -401,6 +455,7 @@ main(
 	g_test_add_func("/suet/object/errors", test_errors);
 	g_test_add_func("/suet/object/limits", test_limits);
 	g_test_add_func("/suet/object/sandbox", test_sandbox);
+	g_test_add_func("/suet/object/program-caps", test_program_caps);
 	g_test_add_func("/suet/object/gir-allowlist", test_gir_allowlist);
 	g_test_add_func("/suet/object/eval", test_eval);
 	g_test_add_func("/suet/object/disassemble", test_disassemble);

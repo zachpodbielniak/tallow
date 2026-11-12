@@ -49,18 +49,12 @@ fn make_policy(max_steps: i64, max_mem: i64, max_depth: i64, gir_allow: [str], s
 		}
 	}
 	for cap in caps {
-		if cap.starts_with("fs:") {
-			p.caps.fs_read.push(cap[3..]);
-		} else if cap.starts_with("fs-write:") {
-			p.caps.fs_write.push(cap[9..]);
-		} else if cap == "net" {
-			p.caps.net = true;
-		} else if cap == "exec" {
-			p.caps.exec = true;
-		} else if cap.starts_with("env:") {
-			p.caps.env.push(cap[4..]);
+		if cap == "ffi" {
+			p.c_allow = true;
 		}
+		p.caps = caps_add(caps_copy(p.caps), cap);
 	}
+	p.caps = caps_resolve(caps_copy(p.caps));
 	return p;
 }
 
@@ -90,7 +84,8 @@ fn run(path: str, source: str, use_source: bool, std: str, includes: [str], args
 		return RunResult { how = "unsupported", code = 2, msg = "suet cannot run this program yet",
 			report = "${p.unsupported.join("\n")}\n" };
 	}
-	let pol = make_policy(max_steps, max_mem, max_depth, gir_allow, sandbox, caps, c_allow);
+	/* a host is never confined: the driver checks the program's `uses` */
+	let pol = policy_for(make_policy(max_steps, max_mem, max_depth, gir_allow, sandbox, caps, c_allow), p, false);
 	var d = driver_new(pol, false);
 	var m = machine(d, p);
 	m = vm_start(m, p.main_fn, p.main_args, args);

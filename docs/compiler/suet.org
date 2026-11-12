@@ -3,7 +3,7 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs compiler suet
 #+created: 2026-11-12T13:30:00-0500
-#+updated: 2026-11-12T13:30:00-0500
+#+updated: 2026-11-12T14:30:00-0500
 #+version: 0.22.0
 
 * Overview
@@ -147,10 +147,39 @@ A =Policy= (=suet.driver=) is the sandbox, checked for every request in =policy_
 
 - *Limits*: instructions (=--max-steps=), heap memory (=--max-mem=, bytes as the VM estimates them: strings by length, arrays and maps by slot; re-measured by every collection) and call depth (=--max-depth=, default 100000). The driver sets them; the step enforces each where it is spent. Reaching one ends the run: =tallow: suet: limit reached: instructions (5000 steps)=, status 1.
 - *GIR allowlist*: =--gir PATTERN= (=Ns=, =Ns.*= or =Ns.function_name=, the function as Tallow names it, or its C symbol). With no pattern every namespace is allowed. Property reads and writes count as GIR calls (=Ns.Type:prop=).
-- *Capabilities*: the request classified from the call (=classify=): =fs= (read a path: =read_file=, =file_exists=, =dir_exists=, =glob=; write: =write_file=, =mkdir_p=), =exec= (=run_command=, =$(...)=, =.proc()=), =env= (=getenv=), =net= (GIR namespaces that reach the network: Soup, NM, GSSDP, Rest), and foreign C (a user =extern fn= outside the standard library). =--sandbox= grants nothing; =--allow fs:DIR=, =fs-write:DIR=, =net=, =exec=, =env:NAME= (or =env:*=) grant one each and imply =--sandbox=. A path is allowed when it is the directory or under it (compared textually).
-- *Denied*: a denied fallible call returns an error the program can handle (=sandbox: denied reading /etc/hostname (capability fs)=); a denied call that cannot fail ends the run (=tallow: suet: sandbox: denied ...=, status 1).
+- *Foreign C*: =--no-c= (and =--sandbox=) refuse C functions outside the standard library (a user =extern fn=); =--allow ffi= turns them back on.
+- *Capabilities*: two sets of the shape of 0.18's =uses= list ([[file:../language/capabilities.org][capabilities]]), =prog= (the program's own) and =caps= (the host's: the command line or libtallow-suet). A request must be allowed by both.
 
-The capability set has the shape of 0.18's =uses fs(...)/net/exec/env= declarations (=Caps=: =fs_read=, =fs_write=, =net=, =exec=, =env=). Until capabilities land the command line and hosts fill it; wiring a program's own =uses= declarations into it is the one open TODO (in =suet.driver=).
+** Requests
+=classify= turns an external call into the capability it needs, with the same kinds as the compiler's capability pass (=tallowc.caps=):
+
+| Request | Calls | Kind |
+|---------+-------+------|
+| =CFsRead= (a path) | =read_file=, =glob= (its directory), a command's =<= redirection | =fs.read= |
+| =CFsWrite= (a path) | =write_file=, =mkdir_p=, a command's =>=, =>>=, =2>= redirection | =fs.write= |
+| =CFsStat= (a path) | =file_exists=, =dir_exists= | =fs.read=, any path (like Landlock, looking is not opening) |
+| =CExec= (the program when visible) | =run_command= (its =argv[0]=), =$(...)=, pipelines, =.proc()= | =exec= |
+| =CEnv= (a name) | =getenv= | =env= |
+| =CGir= (kinds) | a GIR function: what =gir_cap_table= says (=Gio= file I/O =fs=, sockets and D-Bus =net.connect=, listeners =net.bind=, =GSubprocess= =exec=, =Gtk= and friends =gui=, an unknown namespace =ffi=); property reads and writes need nothing | the table's kinds |
+| =CForeign= | a user =extern fn= | =ffi= |
+
+Paths are made absolute before they are compared (=suet_abs_path=: =~= is the home directory, a relative path is taken from the working directory, =.= and =..= are removed textually; symbolic links are not followed). A path is allowed when it is the granted directory or beneath it.
+
+** The program's capabilities
+When the program declares capabilities (main's module has a =uses= list, or =main= a =uses= clause: the condition under which the rendered C's =main= calls =tlw_caps_apply=), =Program.caps= holds the same runtime strings (="fs:/tmp"=, ="net.connect:443"=, ="exec"=, ="env"=) and they become =Policy.prog=; a program that declares none gets every capability, as it does in C. =tallow-suet run= then confines its own process with that set before the machine starts (=suet_caps_apply= calls =tlw_caps_apply=): the same Landlock ruleset and seccomp filter as the C program, with the same =tallow: sandbox: ...= warnings when the kernel lacks a piece. So:
+
+- what reaches the kernel fails exactly as it does natively: =read_file("/etc/passwd")= under =fs("/tmp")= is =Failed to open file “/etc/passwd”: Permission denied=, a command's =< /etc/passwd= and a child's =cat /etc/passwd= fail the same way, a refused =execve= or =socket()= is refused alike;
+- the driver checks every request against the kinds as well (=env= and =ffi=, which no kernel enforces, included). With Landlock active it leaves paths and ports to the kernel (=Caps.kernel=), so the program sees the genuine error rather than a driver message.
+
+Where the process is not confined (Landlock missing, an embedding host, the REPL), the driver checks the paths it can see itself and refuses a request whose path or port it cannot see (a GIO call, a socket) unless the grant covers every path or port; a denied fallible call returns =sandbox: denied reading /etc/passwd (capability fs.read, not in the program's `uses`)=. This is stricter than C without Landlock, which warns and runs unconfined.
+
+** The command line narrows
+=--sandbox= grants nothing; =--allow CAP= grants one capability and implies =--sandbox=. =CAP= is a capability as the runtime spells a =uses= entry: =fs[:DIR]= (read and write), =fs.read[:DIR]=, =fs.write[:DIR]=, =net[:PORT]=, =net.connect[:PORT]=, =net.bind[:PORT]=, =exec[:PATH]=, =env= (or =env:NAME=, one variable), =ffi=, =gui= (=fs-write:DIR= is the older spelling of =fs.write:DIR=). libtallow-suet's =allow_capability= takes the same strings.
+
+*The rule: a request runs only when the program's set and the command line's set both allow it.* The command line can take capabilities away from a program, never add any: =--allow exec= does not let a program that declares =uses fs("/tmp");= run commands (the checker already refused them, E1002), and =--sandbox --allow fs.read:/= on that program still keeps its reads under =/tmp=. The command line's set is enforced by the driver only, never by the kernel, so its paths are always checked by the driver.
+
+** Denied
+A denied fallible call returns an error the program can handle (=sandbox: denied reading /etc/hostname (capability fs.read)=); a denied call that cannot fail ends the run (=tallow: suet: sandbox: denied ...=, status 1).
 
 * The REPL
 :PROPERTIES:
@@ -180,14 +209,14 @@ CAT
 :PROPERTIES:
 :CUSTOM_ID: coverage
 :END:
-=make tests= runs =tests/support/check-suet.sh=: every program of =tests/corpus/run/=, the GIR corpus cases that run without extra packages and the headless examples run once with =tallow run= (C) and once with =tallow run --backend=suet=, and stdout, stderr (not for examples, whose libraries print their own) and the exit status must be identical. =tests/corpus/suet/= adds suet-only goldens (limits, the sandbox, the GIR allowlist, a REPL transcript). At 0.22.0 the coverage is 47 of 58 programs (=tests/corpus/run/= 35 of 36, the headless GIR corpus 7 of 11, the headless examples 5 of 11), printed per group by the test; the skip list (=tests/corpus/suet-skip.txt=, printed by the test) is:
+=make tests= runs =tests/support/check-suet.sh=: every program of =tests/corpus/run/=, the GIR corpus cases that run without extra packages and the headless examples run once with =tallow run= (C) and once with =tallow run --backend=suet=, and stdout, stderr (not for examples, whose libraries print their own) and the exit status must be identical. =tests/corpus/suet/= adds suet-only goldens (limits, the sandbox, the command line narrowing a program's =uses=, the GIR allowlist, a REPL transcript). Cases whose first line says =@needs landlock= (=run/caps_sandbox_*=, =suet/caps_narrow=) are left out on kernels without Landlock, as =tests/test-corpus.c= does. With capabilities wired in the coverage is 51 of 64 programs (=tests/corpus/run/= 39 of 42, the headless GIR corpus 7 of 11, the headless examples 5 of 11), printed per group by the test; the skip list (=tests/corpus/suet-skip.txt=, printed by the test) is:
 
 | Not yet | Programs | Why |
 |---------+----------+-----|
 | =@gtype= classes | =run/gtype_signals=, =examples/zoo= | registering a GType whose instances are VM values |
 | C calling back into the VM | =gir/callbacks=, =gir/signals=, =examples/http-hello= | a GIR callback or signal handler needs a nested run of the machine from inside a foreign call |
 | GIR call layouts | =gir/out_params=, =gir/containers= | out parameters, C arrays, =GList= / =GHashTable= marshalling |
-| =inline c=, =inline lua=, =inline bash= | =examples/gst-tone=, =examples/calc=, =examples/lua-host= | inline C needs a C compiler, which suet exists to avoid; Lua and bash blocks are not wired to the driver yet |
+| =inline c=, =inline lua=, =inline bash= | =run/caps_sandbox_exec_net=, =run/caps_sandbox_fs=, =examples/gst-tone=, =examples/calc=, =examples/lua-host= | inline C needs a C compiler, which suet exists to avoid; Lua and bash blocks are not wired to the driver yet. The two capability cases observe the kernel sandbox from C; suet applies the same sandbox, and =run/caps_sandbox_prelude= and =run/caps_sandbox_io= show it on both backends |
 | =async fn=, =await=, =block()= | =examples/catalog=, =examples/http-hello= | futures need the libdex main loop driven from the VM |
 
 Also not supported, with no corpus case: interface dictionaries (constrained generics without =@specialize=; =@specialize= works), weak captures, =GApplication.run=. A program using any of these is refused before it runs with the list of what and where (status 2), never run halfway.

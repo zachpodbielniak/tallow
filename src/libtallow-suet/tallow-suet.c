@@ -396,11 +396,15 @@ tallow_suet_set_sandbox(
 /**
  * tallow_suet_allow_capability:
  * @self: a #TallowSuet
- * @capability: "fs:DIR" (read under DIR), "fs-write:DIR", "net", "exec",
- *   "env:NAME" or "env:*"
+ * @capability: a capability as the runtime spells a `uses` entry:
+ *   "fs[:DIR]" (read and write under DIR), "fs.read[:DIR]",
+ *   "fs.write[:DIR]", "net[:PORT]", "net.connect[:PORT]",
+ *   "net.bind[:PORT]", "exec[:PATH]", "env" or "env:NAME", "ffi", "gui"
  *
  * Grants a capability. Granting any turns the sandbox on: everything not
- * granted is refused.
+ * granted is refused. A program that declares its own capabilities
+ * (`uses ...;`) is checked against both sets: the host's narrows the
+ * program's, it never widens it.
  */
 void
 tallow_suet_allow_capability(

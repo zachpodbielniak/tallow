@@ -182,6 +182,13 @@ fn run_input(s: Session, vm: own Vm, p: Program, stmt: str) -> own Vm {
 	m.enum_vals = resolve_enums(s.drv, p);
 	m = vm_start_at(m, p.main_fn, pc, slots, tags, vals);
 	s.drv.stop = "".dup();
+	/* the session's own `uses` grant, checked by the driver (a REPL is
+	 * never confined by the kernel: later inputs may need more) */
+	if p.caps_sandbox {
+		s.drv.pol.prog = caps_resolve(caps_of(p.caps));
+	} else {
+		s.drv.pol.prog = caps_all();
+	}
 	m = drive(s.drv, m, p);
 	let o = outcome(s.drv, m, p);
 	suet_flush();
@@ -330,26 +337,7 @@ pure fn repl_help() -> str {
  * repeat until end of input, `:quit` or `exit(n)`
  */
 fn repl_main(std: str, includes: [str], pol: Policy) -> i64 {
-	var p = policy_open();
-	p.max_steps = pol.max_steps;
-	p.max_mem = pol.max_mem;
-	p.max_depth = pol.max_depth;
-	p.c_allow = pol.c_allow;
-	p.caps.all = pol.caps.all;
-	p.caps.net = pol.caps.net;
-	p.caps.exec = pol.caps.exec;
-	for x in pol.caps.fs_read {
-		p.caps.fs_read.push(x.dup());
-	}
-	for x in pol.caps.fs_write {
-		p.caps.fs_write.push(x.dup());
-	}
-	for x in pol.caps.env {
-		p.caps.env.push(x.dup());
-	}
-	for g in pol.gir_allow {
-		p.gir_allow.push(g.dup());
-	}
+	let p = policy_copy(pol);
 	var s = session_make(std, includes, p);
 	var vm = vm_empty();
 	if suet_stdin_is_tty() {

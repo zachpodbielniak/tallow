@@ -1,0 +1,5 @@
+mkdir /var/tmp: cannot create directory /var/tmp/tallow-caps-sandbox-io/a: Permission denied
+cat /tmp: kept
+cat < /etc/passwd: 1 Failed to open file “/etc/passwd”: Permission denied
+cat /etc/passwd: 1
+run_command: 0
