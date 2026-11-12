@@ -875,8 +875,10 @@ pure fn step_b(vm_in: own Vm, op: i64) -> own Vm {
 		vm.tg.pop();
 		let r = vm.st.pop();
 		let s = hs(vm, r);
-		if i < 0 || i >= s.len() {
-			return index_panic(vm, i, s.len());
+		let n = s.len();
+		if i < 0 || i >= n {
+			/* the length is taken before vm moves into index_panic */
+			return index_panic(vm, i, n);
 		}
 		let byte = s[i] as i64;
 		return push(vm, T_INT, byte);
