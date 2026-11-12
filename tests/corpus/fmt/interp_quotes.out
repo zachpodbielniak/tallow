@@ -1,0 +1,14 @@
+/* regression (0.20): quotes inside an interpolation are code, not the end
+ * of the string: the `'` in `"${p.replace("'", "")}"` once read as a
+ * character literal running to the end of the line, so every later line
+ * was indented one level too deep */
+fn main() {
+	let p = "it's";
+	print("${p.replace("'", "")} ${"{"}");
+	let h = """
+	${p.replace("'", "x")} and {
+	""";
+	if p.len() > 0 {
+		print(h);
+	}
+}
