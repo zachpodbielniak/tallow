@@ -443,6 +443,13 @@ fn declare_signatures(c: Compiler, m: i64) {
 				declare_params(c, params);
 				declare_ret(c, it, ret);
 				c.tvars = {};
+				if it.is_prop {
+					for prm in params {
+						if !is_error(c, prm.ty) && prop_spec(c, prm.ty).len() == 0 {
+							c.d.error(prm.loc, "E0209", "a `prop` parameter of type `${tname(c, prm.ty)}` is not generated in this tallow yet (integers, `bool`, `f64`, `str`, `[i64]`, `[str]`)");
+						}
+					}
+				}
 				if it.is_async {
 					check_async_sig(c, it, params);
 				}

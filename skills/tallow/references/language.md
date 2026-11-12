@@ -16,6 +16,7 @@ Source of truth: `docs/language/*.org` in the tallow tree. Versions: features ma
 | 0.10.0 | `inline lua`, `inline bash` |
 | 0.11.0 | builds from checked-in `bootstrap/tallowc.c`; tallow0 gone (no language change) |
 | 0.12.0 | libtallow-1.0 (embedding, see embedding.md); GIR `GLib.PtrArray` of utf8 ↔ `[str]`, throwing GIR scalar results |
+| 0.15.0 | tail calls + `@tailrec`, generic sums `type T<a>`, `**`, operator ifaces (`tallow.ops`), `tallow.math`, `tallow.num` (GMP/MPFR), `uses pkg`, contracts + `tallow verify`, `prop` tests |
 
 ## Lexical
 

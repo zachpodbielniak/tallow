@@ -165,6 +165,7 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 | =glob"${d}/**/*.org"= | =tlw_glob(pattern)= (=GPtrArray *= of paths) | leaks/commands |
 | ="""= heredoc | a string literal with the margin removed at compile time | leaks/commands |
 | =test "t" { .. }= (tallow 0.8) | with =--test= / =tallow test=: =gboolean tlw_test0(GError **error)= (an =assert= sets =TLW_ERROR_TEST= and returns), a case =tlw_testcase0= calling it and =g_test_fail()= on error, and =main= registering =/module/t=; otherwise nothing | run/test_blocks |
+| =prop "t" (a: i64, xs: [i64]) { .. }= (tallow 0.15) | with =--test=: =gboolean tlw_test0(gint64 a, GArray *xs, GError **error)=, a =static const TlwPropSpec tlw_testcase0_specs[]= (={ TLW_PROP_INT, G_MININT64, G_MAXINT64, "a" }, ..=), a thunk =tlw_testcase0_thunk(const TlwPropVal *a, GError **error)= calling =tlw_test0((gint64)a[0].i, (GArray *)a[1].a, error)=, and a case calling =tlw_prop_run("t", specs, 2, thunk, &error)=; otherwise nothing | run/props |
 | =#!= first line | skipped by the lexer | leaks/commands |
 | =double= used as a value | =tlw_closure_new((GCallback)tlw_fnval_double_, NULL, NULL)= with a generated trampoline (=tlw_fnval_= + the function's C name) | leaks/closures |
 | =fn main(args: [str]) -> int= | =gint tlw_user_main(GPtrArray *args)= + a C =main= building =args= | values |

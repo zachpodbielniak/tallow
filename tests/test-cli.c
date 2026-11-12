@@ -322,6 +322,33 @@ test_test(
 		g_assert_nonnull(strstr(r.out, "ok 2 /bad/passes"));
 		g_assert_nonnull(strstr(r.out, "ok 1 /good/twice"));
 		tlw_run_clear(&r);
+
+		/* property tests (0.15): a passing property, and a failing one shrunk
+		 * to its smallest counterexample whatever the seed */
+		{
+			g_autofree gchar *props = g_build_filename(dir, "props", "props.tlw", NULL);
+			g_autofree gchar *pdir = g_path_get_dirname(props);
+			const gchar *pargv[7];
+
+			g_mkdir_with_parents(pdir, 0700);
+			g_assert_true(g_file_set_contents(props,
+				"prop \"double is even\" (n: i32, xs: [i64], s: str, b: bool) {\n\tassert((n as i64) * 2 % 2 == 0);\n\tassert(xs.len() >= 0 && s.len() >= 0 && (b || !b));\n}\n\n"
+				"prop \"small\" (n: i64) {\n\tassert(n < 17);\n}\n", -1, NULL));
+			pargv[0] = "env";
+			pargv[1] = cache_env;
+			pargv[2] = "TLW_PROP_SEED=7";
+			pargv[3] = list[i].path;
+			pargv[4] = "test";
+			pargv[5] = props;
+			pargv[6] = NULL;
+			tlw_test_run(pargv, NULL, NULL, 300, &r);
+			g_assert_cmpint(r.status, !=, 0);
+			g_assert_nonnull(strstr(r.out, "ok 1 /props/double is even"));
+			g_assert_nonnull(strstr(r.out, "not ok 2 /props/small"));
+			g_assert_nonnull(strstr(r.out, "property \"small\" falsified after"));
+			g_assert_nonnull(strstr(r.out, "(TLW_PROP_SEED=7): n = 17"));
+			tlw_run_clear(&r);
+		}
 	}
 }
 

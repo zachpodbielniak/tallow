@@ -1,0 +1,12 @@
+/* prop blocks are checked but, like test blocks, built only by `tallow test` (tallow 0.15) */
+fn area(w: i64, h: i64) -> i64 {
+	return w * h;
+}
+
+prop "area is symmetric" (w: i32, h: i32) {
+	assert(area(w as i64, h as i64) == area(h as i64, w as i64));
+}
+
+fn main() {
+	print("${area(2, 5)}");
+}

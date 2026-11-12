@@ -922,3 +922,38 @@ fn future_type(c: Compiler, t: i64) -> i64 {
 	c.types[f].elem = t;
 	return f;
 }
+
+/*
+ * prop_spec (tallow 0.15): how `tallow test` generates a value of type t
+ * for a property parameter, as the C fields of a TlwPropSpec before the
+ * name ("TLW_PROP_INT, G_MININT8, G_MAXINT8"); "" when it cannot
+ */
+fn prop_spec(c: Compiler, t: i64) -> own str {
+	let x = c.types[t];
+	if x.nullable {
+		return "".dup();
+	}
+	return match x.kind {
+		KI8 => "TLW_PROP_INT, G_MININT8, G_MAXINT8".dup(),
+		KI16 => "TLW_PROP_INT, G_MININT16, G_MAXINT16".dup(),
+		KI32 => "TLW_PROP_INT, G_MININT32, G_MAXINT32".dup(),
+		KInt => "TLW_PROP_INT, G_MININT, G_MAXINT".dup(),
+		KI64 => "TLW_PROP_INT, G_MININT64, G_MAXINT64".dup(),
+		KU8 => "TLW_PROP_INT, 0, G_MAXUINT8".dup(),
+		KU16 => "TLW_PROP_INT, 0, G_MAXUINT16".dup(),
+		KU32 => "TLW_PROP_INT, 0, G_MAXUINT32".dup(),
+		KU64 => "TLW_PROP_U64, 0, 0".dup(),
+		KBool => "TLW_PROP_BOOL, 0, 1".dup(),
+		KF32 => "TLW_PROP_F64, 0, 0".dup(),
+		KF64 => "TLW_PROP_F64, 0, 0".dup(),
+		KStr => "TLW_PROP_STR, 0, 0".dup(),
+		KArray => match c.types[x.elem].kind == KI64 && !c.types[x.elem].nullable {
+			true => "TLW_PROP_ARR_INT, 0, 0".dup(),
+			false => match c.types[x.elem].kind == KStr && !c.types[x.elem].nullable {
+				true => "TLW_PROP_ARR_STR, 0, 0".dup(),
+				false => "".dup(),
+			},
+		},
+		_ => "".dup(),
+	};
+}

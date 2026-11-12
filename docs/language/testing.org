@@ -32,3 +32,41 @@ tallow test lib.tlw -p '/lib/split keeps empty fields'   # one test: its full pa
 tallow test --tap lib.tlw        # TAP output for CI
 tallow render --test lib.tlw     # the C of the test runner
 #+end_src
+
+* Property tests (tallow 0.15)
+:PROPERTIES:
+:CUSTOM_ID: props
+:END:
+A =prop= block is a test over generated values: its parameters are drawn at random, many times, and its body asserts what must hold for all of them.
+
+#+begin_src tallow :tangle tallow
+import tallow.list as L;
+
+prop "reverse twice is the identity" (xs: [i64]) {
+	let back = L.reverse(L.reverse(xs));
+	assert(back.len() == xs.len());
+	for i, x in xs {
+		assert(back[i] == x);
+	}
+}
+
+prop "abs is never negative" (n: i32) {
+	assert(n == -2147483648 || (match n < 0 { true => -n, false => n }) >= 0);
+}
+
+fn main() {
+}
+#+end_src
+
+- Parameters: integers (=i8= .. =u64=, =int=, each within its range), =bool=, =f64= / =f32=, =str= (printable ASCII), =[i64]= and =[str]=; another type is E0209. The values are borrowed by the body.
+- =tallow test= runs each property 100 times (=TLW_PROP_RUNS=). Run /k/ draws values of size /k/: integers in [-k, k], strings and arrays up to /k/ long, with an occasional edge value (the type's bounds, 0, 1, -1).
+- When an =assert= fails (or the body =fail=s), the values are shrunk: each parameter is replaced by a smaller candidate (closer to 0, shorter, fewer elements, characters turned into =a=) for as long as the property still fails. The report names the smallest failing values and the seed that reproduces the run:
+
+  #+begin_example
+  # property "small" falsified after 25 runs (TLW_PROP_SEED=42): n = 17
+  # assertion failed at props.tlw:13
+  not ok 3 /props/small
+  #+end_example
+
+- =TLW_PROP_SEED=42 tallow test FILE= replays a run. Like =test= blocks, =prop= blocks are checked in every build and built only by =tallow test= / =--test=.
+- A property's C is a function of its parameters; the test case hands =tlw_prop_run= a =TlwPropSpec= per parameter and a thunk that converts generated values into the call (see =tlw-prop.h=).

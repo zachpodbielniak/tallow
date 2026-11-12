@@ -3026,6 +3026,19 @@ fn parse_items(p: Parser, m: Module) {
 					let pk = p.advance();
 					p.expect(Semi, "after `uses pkg \"...\"`");
 					m.packages.push(pk.text.dup());
+				} else if t.text == "prop" && nk == TString {
+					/* prop "title" (a: i64, xs: [i64]) { body }: a property test,
+					 * a fallible function of generated values (tallow 0.15) */
+					p.advance();
+					let tt = p.advance();
+					let params = parse_params(p);
+					let body = parse_block(p);
+					var tf = mk_item(IFn { params = params, ret = none, fallible = true, body = body, from_sig = false },
+						loc_copy(t.loc), "tlw_test${p.lambda_count}");
+					p.lambda_count += 1;
+					tf.test_title = tt.text.dup();
+					tf.is_prop = true;
+					m.items.push(tf);
 				} else if t.text == "test" && nk == TString {
 					/* test "title" { body }: a hidden fallible function */
 					p.advance();

@@ -2696,6 +2696,24 @@ fn emit_ginterface_impl(em: Em, m: i64, it: Item, iface_name: str, target: str) 
  * emit_test_main: one GTest case per `test` block of the root module
  * (/module/title); a case fails with the error its body returned.
  */
+/* a generated property value as the C argument of parameter type t */
+fn prop_arg(em: Em, t: i64, k: i64) -> own str {
+	let c = em.c;
+	let x = c.types[t];
+	return match x.kind {
+		KU64 => "a[${k}].u".dup(),
+		KBool => "(a[${k}].i != 0)".dup(),
+		KF32 => "(gfloat)a[${k}].f".dup(),
+		KF64 => "a[${k}].f".dup(),
+		KStr => "a[${k}].s".dup(),
+		KArray => match c.types[x.elem].kind == KStr {
+			true => "(GPtrArray *)a[${k}].a".dup(),
+			false => "(GArray *)a[${k}].a".dup(),
+		},
+		_ => "(${ctype(em, t, false)})a[${k}].i".dup(),
+	};
+}
+
 fn emit_test_main(em: Em, out: Buf) {
 	let c = em.c;
 	let md = c.modules[c.root];
@@ -2709,7 +2727,27 @@ fn emit_test_main(em: Em, out: Buf) {
 			continue;
 		}
 		let case = "tlw_testcase${i}";
-		out.push("static void\n${case}(\nvoid\n){\nGError *error = NULL;\n\nif (!${it.c_name}(&error)) {\ng_test_message(\"%s\", error->message);\ng_test_fail();\ng_error_free(error);\n}\n}\n\n");
+		var call = "${it.c_name}(&error)".dup();
+		if it.is_prop {
+			/* a property: a spec per parameter and a thunk unpacking generated
+			 * values into a call; tlw_prop_run draws, runs and shrinks */
+			let params = item_params(c, it);
+			var specs = buf_new();
+			var args: [str] = [];
+			for k, prm in params {
+				specs.push("{ ${prop_spec(c, prm.ty)}, ${c_string(prm.name)} },\n");
+				args.push(prop_arg(em, prm.ty, k));
+			}
+			args.push("error");
+			out.push("static const TlwPropSpec ${case}_specs[] = {\n${specs.str()}{ TLW_PROP_INT, 0, 0, NULL }\n};\n\n");
+			out.push("static gboolean\n${case}_thunk(\nconst TlwPropVal *a,\nGError **error\n){\n");
+			if params.len() == 0 {
+				out.push("(void)a;\n");
+			}
+			out.push("return ${it.c_name}(${args.join(", ")});\n}\n\n");
+			call = "tlw_prop_run(${c_string(it.test_title)}, ${case}_specs, ${params.len()}, ${case}_thunk, &error)";
+		}
+		out.push("static void\n${case}(\nvoid\n){\nGError *error = NULL;\n\nif (!${call}) {\ng_test_message(\"%s\", error->message);\ng_test_fail();\ng_error_free(error);\n}\n}\n\n");
 		adds.push("g_test_add_func(${c_string("/${stem}/${it.test_title}")}, ${case});\n");
 	}
 	out.push("int\nmain(\nint argc,\nchar **argv\n){\ng_test_init(&argc, &argv, NULL);\n");
