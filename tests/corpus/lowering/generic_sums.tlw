@@ -1,0 +1,26 @@
+/* generic sums (tallow 0.15): one C sum per list of type arguments, named after them */
+type Opt<a> = Has { value: a } | Empty;
+
+type Tree<a> =
+	| Leaf
+	| Node { left: own Tree<a>, value: a, right: own Tree<a> };
+
+total :: Tree<i64> -> i64
+total(t) = match t {
+	Leaf => 0,
+	Node { left, value, right } => total(left) + value + total(right),
+}
+
+first_or :: Opt<a> -> a -> a
+first_or(o, d) = match o {
+	Has { value } => value,
+	Empty => d,
+}
+
+fn main() {
+	let t = Node { left = Node { left = Leaf, value = 1, right = Leaf }, value = 2, right = Leaf };
+	let o: Opt<str> = Has { value = "x" };
+	let e: Opt<i64> = Empty;
+	let nested: Opt<Opt<i64>> = Has { value = Has { value = 3 } };
+	print("${total(t)} ${first_or(o, "d")} ${first_or(e, 9)} ${nested is Has}");
+}

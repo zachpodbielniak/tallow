@@ -367,6 +367,11 @@ struct Item {
 	 * is a self tail call, so the body is wrapped in a jump target */
 	tailrec: bool,
 	has_tail: bool,
+	/* an instance of a generic sum `type Tree<a>` (tallow 0.15): the
+	 * generic's item id, and the C-safe base name (`Tree__i64`) its C
+	 * names come from; the item's name is the display `Tree<i64>` */
+	generic_of: i64,
+	inst_base: own str,
 }
 
 fn mk_item(k: own ItemK, l: own Loc, name: str) -> own Item {
@@ -377,7 +382,7 @@ fn mk_item(k: own ItemK, l: own Loc, name: str) -> own Item {
 		is_instance = false, inst_tys = [], fn_checked = false, is_pure = false, is_signal = false, is_notify = false,
 		cap_weak = [], cons_iface = [], cons_tvar = [], specialize = false, is_dict = false, dict_tys = [], impl_self = "",
 		gtype = "", gtype_parent = "", signals = [], is_async = false, async_finish = "", gir_args = [], gir_outs = [], gir_ret = "", gir_sink = "", gir_prop = "",
-		async_args = [], test_title = "", tailrec = false, has_tail = false };
+		async_args = [], test_title = "", tailrec = false, has_tail = false, generic_of = -1, inst_base = "" };
 }
 
 struct Import {

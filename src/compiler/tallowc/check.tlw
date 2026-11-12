@@ -151,6 +151,13 @@ fn declare_item_types(c: Compiler, m: i64, i: i64, it: Item, tp: str) {
 				}
 			}
 			ISum { is_enum, variants } => {
+				if it.tparams.len() > 0 && !it.is_instance {
+					/* a generic sum: only its instances have C (instantiate_sum) */
+					it.is_generic = true;
+					it.ty = mk_type(c, KSum);
+					c.types[it.ty].item = id;
+					return;
+				}
 				if is_enum {
 					it.ty = mk_type(c, KEnum);
 				} else {
@@ -308,7 +315,29 @@ fn resolve_type(c: Compiler, te: TypeExpr) -> i64 {
 						c.d.error(te.loc, "E0302", "unknown type `${te.name}`");
 						return TY_ERROR;
 					}
-					t = ty_copy(c, item_of(c, id).ty);
+					let ti = item_of(c, id);
+					if ti.is_generic || te.elems.len() > 0 {
+						/* `Tree<i64>`: an instance of a generic sum */
+						if ti.tparams.len() != te.elems.len() || !ti.is_generic {
+							c.d.error(te.loc, "E0406", "`${te.name}` takes ${ti.tparams.len()} type argument${match ti.tparams.len() == 1 { true => "", false => "s" }}, ${te.elems.len()} given");
+							return TY_ERROR;
+						}
+						var args: [i64] = [];
+						for a in te.elems {
+							let at = resolve_type(c, a);
+							if is_error(c, at) {
+								return TY_ERROR;
+							}
+							args.push(at);
+						}
+						let inst = instantiate_sum(c, id, args, te.loc);
+						if inst < 0 {
+							return TY_ERROR;
+						}
+						t = ty_copy(c, item_of(c, inst).ty);
+					} else {
+						t = ty_copy(c, ti.ty);
+					}
 				}
 			}
 		}
@@ -367,20 +396,28 @@ fn declare_signatures(c: Compiler, m: i64) {
 				}
 			}
 			ISum { variants, .. } => {
+				if it.is_generic {
+					/* reported once here; the instances repeat no errors */
+					for j, v in variants {
+						for k in 0..j {
+							if variants[k].name == v.name {
+								c.d.error(v.loc, "E0304", "duplicate variant `${v.name}`");
+							}
+						}
+					}
+					continue;
+				}
+				if it.is_instance {
+					continue;
+				}
 				for j, v in variants {
 					for k in 0..j {
 						if variants[k].name == v.name {
 							c.d.error(v.loc, "E0304", "duplicate variant `${v.name}`");
 						}
 					}
-					for f in v.fields {
-						f.ty = resolve_type(c, f.texpr);
-						f.ownp = slot_own(c, f.texpr.q, f.ty, true);
-						if is_tuple(c, f.ty) {
-							c.d.error(f.loc, "E0209", "a tuple as a field is not implemented in this tallow yet; use a struct");
-						}
-					}
 				}
+				declare_sum_fields(c, variants);
 			}
 			IFn { params, ret, .. } => {
 				if it.is_lambda {
@@ -417,6 +454,103 @@ fn declare_signatures(c: Compiler, m: i64) {
 			_ => {}
 		}
 	}
+}
+
+/* the field types of a sum's variants */
+fn declare_sum_fields(c: Compiler, variants: [Variant]) {
+	for v in variants {
+		for f in v.fields {
+			f.ty = resolve_type(c, f.texpr);
+			f.ownp = slot_own(c, f.texpr.q, f.ty, true);
+			if is_tuple(c, f.ty) {
+				c.d.error(f.loc, "E0209", "a tuple as a field is not implemented in this tallow yet; use a struct");
+			}
+		}
+	}
+}
+
+/*
+ * instantiate_sum (tallow 0.15): the instance of generic sum `gid` for the
+ * type arguments `tys`, made on first use by re-parsing the generic's
+ * declaration. The instance is an ordinary sum named `Tree<i64>` (C base
+ * name `Tree__i64`) in the generic's module. It is cached before its fields
+ * are resolved, so a recursive field (`own Tree<a>`) finds it.
+ */
+fn instantiate_sum(c: Compiler, gid: i64, tys: [i64], l: Loc) -> i64 {
+	let g = item_of(c, gid);
+	var key = buf_new();
+	var base = buf_new();
+	var shown = buf_new();
+	key.push("sum:${gid}:");
+	base.push(g.name);
+	shown.push("${g.name}<");
+	for i, t in tys {
+		if c.types[t].kind == KParam {
+			c.d.error(l, "E0209", "`${g.name}<${tname(c, t)}>` over a constrained type variable needs `@specialize` on the function");
+			return -1;
+		}
+		key.push("${tname(c, t)},");
+		base.push("__${mangle_type(c, t)}");
+		if i > 0 {
+			shown.push(", ");
+		}
+		shown.push(tname(c, t));
+	}
+	shown.push(">");
+	match c.instances[key.str()] {
+		some id => return id,
+		none => {}
+	}
+	let m = gid / ITEM_SHIFT;
+	let md = c.modules[m];
+	let frag = parse_fragment(c.d, c.kw, md.src, g.src_off, g.src_end, g.src_line, g.src_col, md.lambda_next);
+	md.lambda_next = frag.lambda_next;
+	var inst = -1;
+	var rev: [Item] = [];
+	while frag.items.len() > 0 {
+		rev.push(frag.items.pop());
+	}
+	while rev.len() > 0 {
+		var it = rev.pop();
+		if inst >= 0 || it.name != g.name || !(it.k is ISum) {
+			continue;
+		}
+		let idx = md.items.len();
+		it.is_instance = true;
+		it.generic_of = gid;
+		it.inst_base = base.str().dup();
+		for t in tys {
+			it.inst_tys.push(t);
+		}
+		/* C names come from the base name, messages show `Tree<i64>` */
+		it.name = base.str().dup();
+		it.mod_id = m;
+		md.names[it.name] = idx;
+		md.items.push(it);
+		inst = m * ITEM_SHIFT + idx;
+	}
+	if inst < 0 {
+		return -1;
+	}
+	c.instances[key.str()] = inst;
+	let ii = item_of(c, inst);
+	declare_item_types(c, m, inst % ITEM_SHIFT, ii, md.type_prefix);
+	ii.name = shown.str().dup();
+	/* the fields, with the type parameters bound, in the generic's module */
+	let saved = tvars_copy(c.tvars);
+	let saved_mod = c.cur_mod;
+	c.tvars = {};
+	for i, tp in g.tparams {
+		c.tvars[tp] = tys[i];
+	}
+	c.cur_mod = m;
+	match ii.k {
+		ISum { variants, .. } => declare_sum_fields(c, variants),
+		_ => {}
+	}
+	c.tvars = saved;
+	c.cur_mod = saved_mod;
+	return inst;
 }
 
 fn declare_params(c: Compiler, params: [Param]) {
@@ -675,9 +809,13 @@ fn variant_index(c: Compiler, id: i64, name: str) -> i64 {
 fn find_variant(c: Compiler, name: str, hint: i64, l: Loc) -> i64 {
 	match name.rfind(".") {
 		some dot => {
-			let id = lookup_path(c, name[0..dot], some loc_copy(l));
+			var id = lookup_path(c, name[0..dot], some loc_copy(l));
 			if id < 0 || !(item_of(c, id).k is ISum) {
 				return -1;
+			}
+			/* `Tree.Leaf` against a `Tree<i64>`: the instance's variant */
+			if hint >= 0 && c.types[hint].kind == KSum && item_of(c, c.types[hint].item).generic_of == id {
+				id = c.types[hint].item;
 			}
 			let idx = variant_index(c, id, name[dot + 1..]);
 			if idx < 0 {
@@ -707,6 +845,10 @@ fn find_variant(c: Compiler, name: str, hint: i64, l: Loc) -> i64 {
 	var found_idx = -1;
 	for m in mods {
 		for j, it in c.modules[m].items {
+			if it.is_instance {
+				/* instances are reached through their generic */
+				continue;
+			}
 			match it.k {
 				ISum { variants, .. } => {
 					for k, v in variants {
@@ -742,6 +884,78 @@ fn find_init(fields: [FieldInit], name: str) -> i64 {
 	return -1;
 }
 
+/* an expression whose type comes from where it goes */
+fn needs_expected(e: Expr) -> bool {
+	return match e.k {
+		EIdent { name } => starts_upper(name),
+		EConstruct { .. } => true,
+		ENone => true,
+		EArray { elems } => elems.len() == 0,
+		EMap { keys, .. } => keys.len() == 0,
+		_ => false,
+	};
+}
+
+/*
+ * the instance of generic sum `gid` a construction of its variant `vidx`
+ * builds: the expected type's when it is one, else bound from the field
+ * values (checked here, without an expected type) by unifying them with
+ * the variant's field types. -1 after E0406.
+ */
+fn construct_instance(c: Compiler, e: Expr, gid: i64, vidx: i64, inits: [FieldInit], hint: i64, checked: [bool]) -> i64 {
+	for _ in inits {
+		checked.push(false);
+	}
+	if hint >= 0 && c.types[hint].kind == KSum && item_of(c, c.types[hint].item).generic_of == gid {
+		return c.types[hint].item;
+	}
+	let g = item_of(c, gid);
+	let v = variant_of(c, gid, vidx);
+	var binds: {str: i64} = {};
+	/* values that need an expected type (`Leaf`, `none`, `[]`) wait until the
+	 * others have bound the parameters, then get their field's type */
+	for round in 0..2 {
+		var all = true;
+		for tp in g.tparams {
+			if !binds.has(tp) {
+				all = false;
+			}
+		}
+		if round == 1 && all {
+			break;
+		}
+		for i, fi in inits {
+			if checked[i] || (round == 0 && needs_expected(fi.value)) {
+				continue;
+			}
+			let fidx = find_field(v.fields, fi.name);
+			check_expr(c, fi.value, -1, true);
+			checked[i] = true;
+			if fidx >= 0 {
+				unify(c, v.fields[fidx].texpr, fi.value.ty, g.tparams, binds);
+			}
+		}
+	}
+	var missing = buf_new();
+	var tys: [i64] = [];
+	for tp in g.tparams {
+		match binds[tp] {
+			some t => tys.push(t),
+			none => {
+				if missing.len() > 0 {
+					missing.push(", ");
+				}
+				missing.push("`${tp}`");
+			}
+		}
+	}
+	if missing.len() > 0 {
+		c.d.error(e.loc, "E0406", "cannot infer ${missing.str()} of `${g.name}` from `${v.name}`; give the type, as in `let x: ${g.name}<...> = ${v.name} ...`");
+		return -1;
+	}
+	return instantiate_sum(c, gid, tys, e.loc);
+}
+
 /* constructor: struct literal, variant with fields, or bare variant */
 fn check_construct(c: Compiler, e: Expr, name: str, inits: [FieldInit], hint: i64) {
 	var struct_id = -1;
@@ -751,6 +965,8 @@ fn check_construct(c: Compiler, e: Expr, name: str, inits: [FieldInit], hint: i6
 	}
 	var fields_item = -1;
 	var vidx = -1;
+	/* field values already checked (inferring a generic sum's arguments) */
+	var prechecked: [bool] = [];
 	if struct_id >= 0 {
 		e.vitem = -1;
 		fields_item = struct_id;
@@ -768,6 +984,15 @@ fn check_construct(c: Compiler, e: Expr, name: str, inits: [FieldInit], hint: i6
 		}
 		fields_item = r / 4096;
 		vidx = r % 4096;
+		if item_of(c, fields_item).is_generic {
+			/* a generic sum's variant: the instance from the expected type,
+			 * else from the field values */
+			fields_item = construct_instance(c, e, fields_item, vidx, inits, h, prechecked);
+			if fields_item < 0 {
+				set(c, e, TY_ERROR, MOwned);
+				return;
+			}
+		}
 		e.vitem = fields_item;
 		e.vidx = vidx;
 		set(c, e, item_of(c, fields_item).ty, MOwned);
@@ -797,7 +1022,11 @@ fn check_construct(c: Compiler, e: Expr, name: str, inits: [FieldInit], hint: i6
 		}
 		if vidx >= 0 {
 			let f = variant_of(c, fields_item, vidx).fields[fidx];
-			coerce(c, fi.value, f.ty, f.ownp, "field `${f.name}`");
+			if i < prechecked.len() && prechecked[i] {
+				coerce_after(c, fi.value, f.ty, f.ownp, "field `${f.name}`");
+			} else {
+				coerce(c, fi.value, f.ty, f.ownp, "field `${f.name}`");
+			}
 		} else {
 			let f = item_fields(c, it)[fidx];
 			coerce(c, fi.value, f.ty, f.ownp, "field `${f.name}`");
@@ -866,12 +1095,21 @@ fn check_string(c: Compiler, e: Expr, parts: [StrPart]) {
 }
 
 /* the snake prefix and module for `x.m()` on a value of type `t` */
+/* methods of a generic sum's instance are the generic's: `tree_size` */
+fn method_type_name(c: Compiler, id: i64) -> str {
+	let it = item_of(c, id);
+	if it.generic_of >= 0 {
+		return item_of(c, it.generic_of).name;
+	}
+	return it.name;
+}
+
 fn method_prefix(c: Compiler, t: i64) -> own str {
 	let x = c.types[t];
 	return match x.kind {
 		KStr => "str".dup(),
 		KStruct => snake_case(item_of(c, x.item).name),
-		KSum => snake_case(item_of(c, x.item).name),
+		KSum => snake_case(method_type_name(c, x.item)),
 		KEnum => snake_case(item_of(c, x.item).name),
 		KExtern => snake_case(item_of(c, x.item).name),
 		_ => match is_int(c, t) || is_float(c, t) || x.kind == KBool {
@@ -1763,6 +2001,17 @@ fn unify(c: Compiler, te: TypeExpr, t: i64, tps: [str], binds: {str: i64}) {
 					binds[te.name] = b;
 				}
 			}
+			/* `Tree<a>` against a `Tree<i64>`: the arguments pairwise */
+			if te.elems.len() > 0 && x.kind == KSum {
+				let xi = item_of(c, x.item);
+				if xi.generic_of >= 0 && lookup_path(c, te.name, none) == xi.generic_of {
+					for i, a in te.elems {
+						if i < xi.inst_tys.len() {
+							unify(c, a, xi.inst_tys[i], tps, binds);
+						}
+					}
+				}
+			}
 			return;
 		}
 		TEArray => {
@@ -2060,6 +2309,15 @@ fn instantiate(c: Compiler, gid: i64, binds: {str: i64}) -> i64 {
 	return inst;
 }
 
+/* a sum's name for C spellings: an instance's base (`Tree__i64`) */
+fn sum_base_name(c: Compiler, id: i64) -> str {
+	let it = item_of(c, id);
+	if it.inst_base.len() > 0 {
+		return it.inst_base;
+	}
+	return it.name;
+}
+
 /* a C-safe spelling of a type for instance names: [i64] -> arr_i64 */
 fn mangle_type(c: Compiler, t: i64) -> own str {
 	let x = c.types[t];
@@ -2084,7 +2342,7 @@ fn mangle_type(c: Compiler, t: i64) -> own str {
 			s.push("_to_${mangle_type(c, x.elem)}");
 		}
 		KStruct => s.push(snake_case(item_of(c, x.item).name)),
-		KSum => s.push(snake_case(item_of(c, x.item).name)),
+		KSum => s.push(snake_case(sum_base_name(c, x.item))),
 		KEnum => s.push(snake_case(item_of(c, x.item).name)),
 		KExtern => s.push(snake_case(item_of(c, x.item).name)),
 		_ => s.push(prim_name(x.kind)),

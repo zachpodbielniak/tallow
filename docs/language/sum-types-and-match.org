@@ -23,6 +23,46 @@ type Color = Red | Green | Blue;
 - Without payloads: a C =enum= passed by value; ~==~ works on it and =as i64= gives the tag number.
 - Variant names are unqualified when unique; write =Entry.File= when two sums in scope share a variant name.
 
+* Generic sums (tallow 0.15)
+:PROPERTIES:
+:CUSTOM_ID: generic
+:END:
+A sum may take type parameters; each use names its arguments in angle brackets:
+
+#+begin_src tallow :tangle tallow
+type Tree<a> =
+	| Leaf
+	| Node { left: own Tree<a>, value: a, right: own Tree<a> };
+
+type Result<t, e> = Ok { value: t } | Err { error: e };
+
+size :: Tree<a> -> i64
+size(t) = match t {
+	Leaf => 0,
+	Node { left, right, .. } => size(left) + 1 + size(right),
+}
+
+fn parse(s: str) -> own Result<i64, str> {
+	return match s.parse_i64() {
+		some n => Ok { value = n },
+		none => Err { error = "not a number: ${s}" },
+	};
+}
+
+fn main() {
+	let t = Node { left = Leaf, value = "root", right = Node { left = Leaf, value = "leaf", right = Leaf } };
+	let r = parse("42");
+	print("${size(t)} ${r is Ok}");
+}
+#+end_src
+
+- Each distinct list of type arguments is its own sum: =Tree<i64>= and =Tree<str>= are different types, with their own C (=Tree__i64=, =tree__i64_new_node=, =tree__i64_free=). The generic declaration itself produces no C.
+- Constructing a variant takes the arguments from the expected type (=let r: Result<i64, str> = Ok { value = 1 }=, a parameter, a return type, a field) or, when there is none, from the field values (=Node { .., value = "root", .. }= is a =Tree<str>=). A variant whose fields do not mention every parameter (=Leaf=, =Err { .. }=) needs an expected type: E0406.
+- Generic functions take generic sums (=size :: Tree<a> -> i64=); the type variables bind from the instance (=Tree<str>= binds =a= to =str=).
+- Methods of an instance are the generic's: =t.size()= looks up =tree_size=.
+- A sum over a constrained type variable (=Show a => Tree<a> -> ..=) needs =@specialize= (E0209). Generic sums stay out of =--gir= output.
+- The lexer reads =>>= as one token; a nested =Box<Box<i64>>= still closes correctly.
+
 * Constructing
 :PROPERTIES:
 :CUSTOM_ID: constructing

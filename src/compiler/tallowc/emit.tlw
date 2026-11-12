@@ -4288,6 +4288,10 @@ fn emit_types(em: Em, enums: Buf, types: Buf) {
 			let path = c.d.sources[it.loc.src].path;
 			match it.k {
 				ISum { variants, is_enum } => {
+					if it.is_generic {
+						/* only a generic sum's instances have C */
+						continue;
+					}
 					var tags = buf_new();
 					for k, v in variants {
 						var comma = "";
@@ -4650,14 +4654,14 @@ fn emit_program(c: Compiler) -> own str {
 					helpers.push(hd.str());
 				}
 				ISum { is_enum, .. } => {
-					if !is_enum {
+					if !is_enum && !it.is_generic {
 						var hp = buf_new();
 						var hd = buf_new();
 						emit_sum_helpers(em, it, hp, hd);
 						c.chunks[m * ITEM_SHIFT + i] = "${type_chunk(em, it)}${reindent(hd.str(), "")}";
 						protos.push(hp.str());
 						helpers.push(hd.str());
-					} else if !md.is_gir {
+					} else if !md.is_gir && !it.is_generic {
 						c.chunks[m * ITEM_SHIFT + i] = type_chunk(em, it);
 					}
 				}
@@ -5202,6 +5206,10 @@ fn emit_gir(c: Compiler, ns: str, version: str, header: str) -> own str {
 				}
 			}
 			ISum { variants, is_enum } => {
+				if it.is_generic || it.is_instance {
+					/* generic sums and their instances stay out of the GIR */
+					continue;
+				}
 				if is_enum {
 					o.push("    <enumeration name=\"${it.name}\" c:type=\"${it.c_name}\">\n");
 					for k, v in variants {

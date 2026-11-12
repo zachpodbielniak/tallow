@@ -1,0 +1,79 @@
+/* generic sums (tallow 0.15): recursive instances, inference from fields, generic functions over them, all freed */
+type Tree<a> =
+	| Leaf
+	| Node { left: own Tree<a>, value: a, right: own Tree<a> };
+
+type Pair<a, b> = Pair { first: a, second: b };
+
+type Result<t, e> = Ok { value: t } | Err { error: e };
+
+@tailrec
+fn depth_acc(t: Tree<i64>, acc: i64) -> i64 {
+	return match t {
+		Leaf => acc,
+		Node { left, .. } => {
+			return depth_acc(left, acc + 1);
+		}
+	};
+}
+
+size :: Tree<a> -> i64
+size(t) = match t {
+	Leaf => 0,
+	Node { left, right, .. } => size(left) + 1 + size(right),
+}
+
+insert :: Tree<i64> -> i64 -> own Tree<i64>
+insert(t, v) = match t {
+	Leaf => Node { left = Leaf, value = v, right = Leaf },
+	Node { left, value, right } => match v < value {
+		true => Node { left = insert(left, v), value = value, right = copy(right) },
+		false => Node { left = copy(left), value = value, right = insert(right, v) },
+	},
+}
+
+copy :: Tree<i64> -> own Tree<i64>
+copy(t) = match t {
+	Leaf => Leaf,
+	Node { left, value, right } => Node { left = copy(left), value = value, right = copy(right) },
+}
+
+fn to_list(t: Tree<i64>, out: [i64]) {
+	match t {
+		Leaf => {}
+		Node { left, value, right } => {
+			to_list(left, out);
+			out.push(value);
+			to_list(right, out);
+		}
+	}
+}
+
+fn safe_div(a: i64, b: i64) -> own Result<i64, str> {
+	if b == 0 {
+		return Err { error = "division by zero" };
+	}
+	return Ok { value = a / b };
+}
+
+fn main() {
+	var t: Tree<i64> = Leaf;
+	for v in [5, 3, 8, 1, 4] {
+		t = insert(t, v);
+	}
+	var xs: [i64] = [];
+	to_list(t, xs);
+	print("${size(t)} ${depth_acc(t, 0)} ${xs.len()} ${xs[0]} ${xs[4]}");
+	let names = Node { left = Leaf, value = "root", right = Leaf };
+	print("${size(names)}");
+	let p = Pair { first = "x", second = 2.5 };
+	match p {
+		Pair { first, second } => print("${first} ${second}"),
+	}
+	match safe_div(7, 0) {
+		Ok { value } => print("${value}"),
+		Err { error } => print(error),
+	}
+	let r: Result<i64, str> = safe_div(9, 3);
+	print("${r is Ok}");
+}

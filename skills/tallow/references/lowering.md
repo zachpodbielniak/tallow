@@ -34,6 +34,7 @@ Authoritative table: `docs/reference/lowering.org`; every row is pinned by a gol
 | `where s = e` | arm-local `s`, assigned before the value |
 | `match (a, b)` | elements evaluated once; conjunction of column tests |
 | `x \|> f(a)` | `f(x, a)` |
+| `Tree<i64>` of `type Tree<a>` (0.15) | an ordinary sum `Tree__i64` (`tree__i64_new_node`, `tree__i64_free`); the generic emits nothing |
 | `a ** b` (0.15) | `pow(a, b)` / `tlw_pow_i64(a, b)` |
 | `a + b` with `impl Add for T` (0.15) | `t_add(a, b)`; `a < b` → `(t_cmp(a, b) < 0)` |
 | `return f(a)` inside `f` (0.15) | body `tlw_tail: { .. }`; `{ T tlw_tc0 = a; p = tlw_tc0; } goto tlw_tail;` |
