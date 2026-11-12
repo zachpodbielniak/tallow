@@ -50,6 +50,7 @@ A final GObject. A new one has no limits and grants every capability, like the C
 | =tallow_suet_load_file(self, path, &error)= / =tallow_suet_load_source(self, name, source, &error)= | (0.23) check and compile a program and keep it, with its heap, for calls; runs nothing ([[#load-call][loading and calling]]) |
 | =tallow_suet_is_loaded(self)= / =tallow_suet_unload(self)= | (0.23) whether a program is loaded; forget it |
 | =tallow_suet_has_function(self, name)= / =tallow_suet_list_functions(self)= | (0.23) the functions a host can call |
+| =tallow_suet_get_function_signature(self, name, &param_names, &param_types, &result_type, &fallible, &error)= | (0.25.1) a callable function's parameter names, their Tallow types, its result type and whether it is =! GError= ([[#signatures][signatures]]) |
 | =tallow_suet_call(self, name, args, n_args, &result, &error)= | (0.23) call one function with arguments |
 
 ** Signals
@@ -200,6 +201,28 @@ When a program calls an extern whose symbol is bound, the driver calls =func= in
 - =result= decides the result's form: unset (=G_VALUE_INIT=) gets the plain =GValue= of the table for scalars, strings, enums and =[str]=, and a =TallowSuetValue= for anything else; initialised to =G_TYPE_VARIANT= it gets the GVariant form; to =TALLOW_TYPE_SUET_VALUE= a =TallowSuetValue= (any type); to another =GType=, the plain value transformed to it (=g_value_transform=, =ARGS= when it cannot be). A =()= or =none= result leaves =result= unset. =result= may be =NULL=.
 - Each call runs under the settings of the moment: =max-steps= counts from zero for every call, =max-memory= measures the whole heap (what earlier calls keep included), =max-depth= the call's frames; the sandbox, the GIR allowlist and the program's own =uses= are checked as for =run_*=.
 - A call that fails (=PANIC=, =LIMIT=, =DENIED=, =CALL=, =FAILED=, a host function's error) leaves the heap and every =TallowSuetValue= as they were; the next call starts on an empty stack.
+
+*** Signatures
+:PROPERTIES:
+:CUSTOM_ID: signatures
+:END:
+=tallow_suet_get_function_signature(self, name, &param_names, &param_types, &result_type, &fallible, &error)= (0.25.1) describes a function =call= can call, so a host validates a plugin's entry points right after loading it instead of at the first call. Every out argument is optional (=NULL=):
+
+- =param_names=, =param_types=: =NULL=-terminated string arrays (free with =g_strfreev=), the parameter names as declared and their Tallow types as =tallow_suet_value_get_type_name= spells them (="i64"=, ="State"=, ="[str]"=, ="?str"=, ="(State, str)"=, ={str: i64}=; =own= is not part of a type name);
+- =result_type=: the result's Tallow type (="()"= when there is none; for a =! GError= function the type of its success value), free with =g_free=;
+- =fallible=: whether the function is =! GError=.
+
+It fails with =NOT_LOADED= when no program is loaded and =NOT_FOUND= when the program has no such callable function (the same rule as =has_function=).
+
+#+begin_src c
+g_auto(GStrv) names = NULL;
+g_auto(GStrv) types = NULL;
+g_autofree gchar *result = NULL;
+
+if (!tallow_suet_get_function_signature(vm, "on_event", &names, &types, &result, NULL, &error)
+    || g_strv_length(types) != 2 || g_strcmp0(types[1], "str") != 0 || g_strcmp0(result, types[0]) != 0)
+	g_warning("plugin: on_event must be fn on_event(state: own S, ev: str) -> own S");
+#+end_src
 
 ** Values
 :PROPERTIES:

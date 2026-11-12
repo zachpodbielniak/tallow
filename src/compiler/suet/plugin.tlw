@@ -104,6 +104,52 @@ pure fn plugin_names(pl: Plugin) -> own [str] {
 	return out;
 }
 
+/* ---- signatures of the entry functions (0.25.1) ---- */
+
+/* the index of entry `name` in p.fns, or -1 */
+pure fn entry_fn(pl: Plugin, name: str) -> i64 {
+	return pl.p.entries[name] ?? -1;
+}
+
+/* the parameter names of entry `name` (empty when there is none) */
+pure fn plugin_param_names(pl: Plugin, name: str) -> own [str] {
+	var out: [str] = [];
+	let f = entry_fn(pl, name);
+	if f >= 0 {
+		for n in pl.p.fns[f].pnames {
+			out.push(n.dup());
+		}
+	}
+	return out;
+}
+
+/* the Tallow type names of the parameters of entry `name` */
+pure fn plugin_param_types(pl: Plugin, name: str) -> own [str] {
+	var out: [str] = [];
+	let f = entry_fn(pl, name);
+	if f >= 0 {
+		for t in pl.p.fns[f].ptys {
+			out.push(pl.p.tys[t].name.dup());
+		}
+	}
+	return out;
+}
+
+/* the Tallow type name of the result of entry `name` ("()" for none) */
+pure fn plugin_result_type(pl: Plugin, name: str) -> own str {
+	let f = entry_fn(pl, name);
+	if f < 0 || pl.p.fns[f].rty < 0 {
+		return "".dup();
+	}
+	return pl.p.tys[pl.p.fns[f].rty].name.dup();
+}
+
+/* is entry `name` fallible (`! GError`) */
+pure fn plugin_fallible(pl: Plugin, name: str) -> bool {
+	let f = entry_fn(pl, name);
+	return f >= 0 && pl.p.fns[f].fallible;
+}
+
 /* a failed call: how and why, the machine idle again */
 fn call_failed(pl: Plugin, m: own Vm, how: str, msg: str) -> own Vm {
 	pl.how = how.dup();

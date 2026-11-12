@@ -1239,6 +1239,82 @@ tallow_suet_list_functions(
 	return out;
 }
 
+/* a [str] of the generated code as a new strv (the array is released) */
+static gchar **
+strv_take(
+	GPtrArray  *xs
+){
+	GStrvBuilder *b;
+	gchar **out;
+	guint i;
+
+	b = g_strv_builder_new();
+	for (i = 0; i < xs->len; i++)
+		g_strv_builder_add(b, g_ptr_array_index(xs, i));
+	out = g_strv_builder_end(b);
+	g_strv_builder_unref(b);
+	g_ptr_array_unref(xs);
+	return out;
+}
+
+/**
+ * tallow_suet_get_function_signature:
+ * @self: a #TallowSuet
+ * @name: a function of the loaded program
+ * @param_names: (out) (optional) (array zero-terminated=1) (transfer full):
+ *   its parameter names, in order
+ * @param_types: (out) (optional) (array zero-terminated=1) (transfer full):
+ *   their Tallow types ("i64", "State", "[str]", "?str", "(State, str)")
+ * @result_type: (out) (optional) (transfer full): the Tallow type of its
+ *   result ("()" when it returns nothing; for a `! GError` function the
+ *   type of its success value)
+ * @fallible: (out) (optional): whether it is `! GError`
+ * @error: return location for a #TallowSuetError
+ *
+ * The signature of a function tallow_suet_call() can call, so a host can
+ * check a plugin's entry points when it loads it rather than at the first
+ * call. The type names are those of tallow_suet_value_get_type_name() and
+ * of the marshalling table. Fails with %TALLOW_SUET_ERROR_NOT_LOADED when
+ * no program is loaded and %TALLOW_SUET_ERROR_NOT_FOUND when it has no
+ * such function.
+ *
+ * Returns: %TRUE when the function exists (the out arguments set)
+ *
+ * Since: 0.25.1
+ */
+gboolean
+tallow_suet_get_function_signature(
+	TallowSuet     *self,
+	const gchar    *name,
+	gchar        ***param_names,
+	gchar        ***param_types,
+	gchar         **result_type,
+	gboolean       *fallible,
+	GError        **error
+){
+	g_return_val_if_fail(TALLOW_IS_SUET(self), FALSE);
+	g_return_val_if_fail(name != NULL, FALSE);
+	g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
+	if (self->plugin == NULL) {
+		g_set_error_literal(error, TALLOW_SUET_ERROR, TALLOW_SUET_ERROR_NOT_LOADED,
+			"no program is loaded (tallow_suet_load_file)");
+		return FALSE;
+	}
+	if (!suet_plg_plugin_has(self->plugin, name)) {
+		g_set_error(error, TALLOW_SUET_ERROR, TALLOW_SUET_ERROR_NOT_FOUND, "the program has no function `%s`", name);
+		return FALSE;
+	}
+	if (param_names != NULL)
+		*param_names = strv_take(suet_plg_plugin_param_names(self->plugin, name));
+	if (param_types != NULL)
+		*param_types = strv_take(suet_plg_plugin_param_types(self->plugin, name));
+	if (result_type != NULL)
+		*result_type = suet_plg_plugin_result_type(self->plugin, name);
+	if (fallible != NULL)
+		*fallible = suet_plg_plugin_fallible(self->plugin, name);
+	return TRUE;
+}
+
 /* the call's outcome (pl->how, pl->msg) as a GError */
 static void
 call_error(

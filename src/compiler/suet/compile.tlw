@@ -262,7 +262,7 @@ pure fn fn_ref(b_in: own Bc, id: i64) -> own Bc {
 	}
 	let it = item_of(b.c, id);
 	b.fns.push(FnInfo { name = it.name.dup(), item = id, entry = -1, nparams = item_params(b.c, it).len(), nlocals = 0,
-		ptys = [], rty = -1, fallible = false });
+		ptys = [], rty = -1, fallible = false, pnames = [] });
 	b.r = b.fns.len() - 1;
 	b.fn_of[id] = b.r;
 	b.queue.push(id);
@@ -2137,12 +2137,15 @@ pure fn compile_program_host(c: Compiler, repl: bool, host: [str], entries: bool
 				let f = b.r;
 				ents[it.name] = f;
 				var ptys: [i64] = [];
+				var pnames: [str] = [];
 				for prm in item_params(c, it) {
 					b = tydesc(b, prm.ty);
 					ptys.push(b.r);
+					pnames.push(prm.name.dup());
 				}
 				b = tydesc(b, it.ret_ty);
 				b.fns[f].ptys = ptys;
+				b.fns[f].pnames = pnames;
 				b.fns[f].rty = b.r;
 				b.fns[f].fallible = item_fallible(it);
 			}
@@ -2176,7 +2179,7 @@ pure fn compile_program_host(c: Compiler, repl: bool, host: [str], entries: bool
 	var fns: [FnInfo] = [];
 	for f in b.fns {
 		fns.push(FnInfo { name = f.name.dup(), item = f.item, entry = f.entry, nparams = f.nparams, nlocals = f.nlocals,
-			ptys = ints_copy(f.ptys), rty = f.rty, fallible = f.fallible });
+			ptys = ints_copy(f.ptys), rty = f.rty, fallible = f.fallible, pnames = strs_copy(f.pnames) });
 	}
 	var exts: [ExtInfo] = [];
 	for x in b.exts {

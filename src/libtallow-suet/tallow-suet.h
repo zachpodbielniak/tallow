@@ -138,6 +138,9 @@ gboolean     tallow_suet_is_loaded(TallowSuet *self);
 void         tallow_suet_unload(TallowSuet *self);
 gboolean     tallow_suet_has_function(TallowSuet *self, const gchar *name);
 gchar      **tallow_suet_list_functions(TallowSuet *self);
+gboolean     tallow_suet_get_function_signature(TallowSuet *self, const gchar *name, gchar ***param_names,
+                                                gchar ***param_types, gchar **result_type, gboolean *fallible,
+                                                GError **error);
 gboolean     tallow_suet_call(TallowSuet *self, const gchar *name, const GValue *args, guint n_args, GValue *result,
                               GError **error);
 

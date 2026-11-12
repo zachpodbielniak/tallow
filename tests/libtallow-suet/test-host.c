@@ -679,6 +679,58 @@ test_state(
 	g_assert_cmpint(live_after, ==, live_before);
 }
 
+/* the signatures of the entry functions (0.25.1) */
+static void
+test_signature(
+	void
+){
+	g_autoptr(TallowSuet) vm = make_host();
+	g_autoptr(TallowSuet) none = tallow_suet_new();
+	g_autoptr(GError) error = NULL;
+	g_auto(GStrv) names = NULL;
+	g_auto(GStrv) types = NULL;
+	g_autofree gchar *result = NULL;
+	gboolean fallible;
+
+	g_assert_true(tallow_suet_get_function_signature(vm, "on_event", &names, &types, &result, &fallible, &error));
+	g_assert_no_error(error);
+	g_assert_cmpuint(g_strv_length(names), ==, 2);
+	g_assert_cmpstr(names[0], ==, "s");
+	g_assert_cmpstr(names[1], ==, "ev");
+	g_assert_cmpstr(types[0], ==, "State");
+	g_assert_cmpstr(types[1], ==, "str");
+	g_assert_cmpstr(result, ==, "State");
+	g_assert_false(fallible);
+	g_clear_pointer(&names, g_strfreev);
+	g_clear_pointer(&types, g_strfreev);
+	g_clear_pointer(&result, g_free);
+
+	/* `! GError`: the success type, and fallible */
+	g_assert_true(tallow_suet_get_function_signature(vm, "fetch_or_fail", &names, &types, &result, &fallible, &error));
+	g_assert_cmpstr(types[0], ==, "i64");
+	g_assert_cmpstr(result, ==, "i64");
+	g_assert_true(fallible);
+	g_clear_pointer(&names, g_strfreev);
+	g_clear_pointer(&types, g_strfreev);
+	g_clear_pointer(&result, g_free);
+
+	/* no parameters, no result; every out argument is optional */
+	g_assert_true(tallow_suet_get_function_signature(vm, "noted", &names, NULL, &result, NULL, &error));
+	g_assert_cmpuint(g_strv_length(names), ==, 0);
+	g_assert_cmpstr(result, ==, "()");
+	g_assert_true(tallow_suet_get_function_signature(vm, "maybe", NULL, NULL, NULL, NULL, &error));
+	g_clear_pointer(&result, g_free);
+	g_assert_true(tallow_suet_get_function_signature(vm, "maybe", NULL, &types, &result, NULL, &error));
+	g_assert_cmpstr(result, ==, "?i64");
+	g_assert_cmpstr(types[0], ==, "i64");
+
+	g_assert_false(tallow_suet_get_function_signature(vm, "add", NULL, NULL, NULL, NULL, &error));
+	g_assert_error(error, TALLOW_SUET_ERROR, TALLOW_SUET_ERROR_NOT_FOUND);
+	g_clear_error(&error);
+	g_assert_false(tallow_suet_get_function_signature(none, "init", NULL, NULL, NULL, NULL, &error));
+	g_assert_error(error, TALLOW_SUET_ERROR, TALLOW_SUET_ERROR_NOT_LOADED);
+}
+
 /* a value of an earlier program or another host is refused */
 static void
 test_value_ownership(
@@ -863,6 +915,7 @@ main(
 	g_test_add_func("/suet/host/errors", test_host_errors);
 	g_test_add_func("/suet/host/call-args", test_call_args);
 	g_test_add_func("/suet/host/state", test_state);
+	g_test_add_func("/suet/host/signature", test_signature);
 	g_test_add_func("/suet/host/value-ownership", test_value_ownership);
 	g_test_add_func("/suet/host/limits", test_limits);
 	g_test_add_func("/suet/host/sandbox", test_sandbox);

@@ -55,6 +55,7 @@ Errors (`TALLOW_SUET_ERROR`): `COMPILE` (report), `UNSUPPORTED` (list), `PANIC` 
 | `add_host_function(s, "szzl_now", func, data, destroy)` | `extern fn ... = "szzl_now"` calls `gboolean func(TallowSuet*, const GValue *args, guint n, GValue *result, gpointer data, GError **err)`; bound = granted (sandbox lets it through) |
 | `load_file(s, path, &err)` / `load_source(s, name, text, &err)` | check + compile, keep program + heap; runs nothing (no `main` needed; no module initialisers exist) |
 | `has_function` / `list_functions` / `is_loaded` / `unload` | root-module non-generic fns are callable |
+| `get_function_signature(s, name, &param_names, &param_types, &result_type, &fallible, &error)` | 0.25.1: strv names, strv Tallow type names (`get_type_name` spelling), result type (`"()"`; success type if `! GError`), fallible; all outs optional; `NOT_LOADED` / `NOT_FOUND` |
 | `call(s, "on_event", args, n, &result, &err)` | per-call limits (steps restart), sandbox; failure leaves heap + values intact |
 | `TallowSuetValue` (boxed): `ref/unref`, `get_suet`, `get_type_name`, `to_variant` | a GC root while referenced; belongs to its `TallowSuet` and load generation |
 | signal `output(text, is_error)` | routes print/printerr/write/write_err while connected |
