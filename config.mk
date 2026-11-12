@@ -35,6 +35,8 @@ PKGCONFIGDIR  ?= $(LIBDIR)/pkgconfig
 GIRDIR        ?= $(DATADIR)/gir-1.0
 TYPELIBDIR    ?= $(LIBDIR)/girepository-1.0
 STDDIR        ?= $(DATADIR)/tallow/std
+# the gdb pretty-printers (0.19), for `source` and tallow dap
+GDBDIR        ?= $(DATADIR)/tallow/gdb
 RTINCLUDEDIR  ?= $(INCLUDEDIR)/tallow-rt-$(API_VERSION)
 LIBINCLUDEDIR ?= $(INCLUDEDIR)/tallow-$(API_VERSION)
 
@@ -215,3 +217,4 @@ PKGS_LUA     := lua-devel lua-lgi luajit-devel
 PKGS_EXTRA   := libffi-devel gtk4-devel
 PKGS_TOOLING := lcov american-fuzzy-lop valgrind
 PKGS_VERIFY  := z3
+PKGS_DEBUG   := gdb

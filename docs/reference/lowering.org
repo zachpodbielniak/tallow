@@ -12,6 +12,8 @@
 :END:
 If a row cannot be filled in with C you would have written by hand, the construct does not ship. Every row names the golden case in =tests/corpus/lowering/= that pins it (=NAME.tlw= → =NAME.tallow.c=; until 0.11.0 also =NAME.tallow0.c=); =tests/support/check-lowering.sh= fails the build if a row names a missing case or a case is not named by any row.
 
+With =-g= (0.19) the same C gets a =#line N "file.tlw"= before every line of every function (each statement's lines carry that statement's location; a function's head and entry code its first statement's) and a =#line= back to the C file after it; the goldens are rendered with =--no-line= and are the same with or without =-g=. See [[file:../compiler/debugging.org::#lines][debugging]].
+
 Generated code is gnu89: declarations at the top of each block, =/* */= comments only, no designated initializers, tab indentation. Naming: types =PascalCase= with the module's Pascal prefix, functions =snake_case= with the module prefix, tags =UPPER_CASE=. A root module without =module= has no prefix; examples here drop prefixes.
 
 * Types

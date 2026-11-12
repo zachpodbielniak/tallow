@@ -1,0 +1,196 @@
+#+title: Debugging
+#+description: gdb on Tallow programs: -g line directives, the pretty-printers and tallow-dap
+#+authors: Zach Podbielniak
+#+categories: tallow docs compiler debugging gdb dap
+#+created: 2026-11-12T12:00:00-0500
+#+updated: 2026-11-12T12:00:00-0500
+#+version: 0.19.0
+
+Tallow programs are C programs, so gdb debugs them. Since tallow 0.19 it does so in Tallow terms: breakpoints and stepping by =.tlw= line, values printed as Tallow values, and a Debug Adapter Protocol server, =tallow dap= (installed also as =tallow-dap=), that gives an editor breakpoints, stepping and locals by Tallow name. gdb is the one dependency (Fedora package =gdb=); everything else is part of tallow.
+
+* Overview
+:PROPERTIES:
+:CUSTOM_ID: overview
+:END:
+Three pieces, each usable alone:
+
+| Piece | Where | What it does |
+|-------+-------+--------------|
+| =-g= | =tallow render -g=, =tallow build -g= | a =#line= before every C line of every function, so gdb's line table is the =.tlw= source; =build -g= compiles at =-O0 -g3= |
+| pretty-printers | =src/gdb/tallow_gdb.py=, embedded in libtallow-rt, installed as =$(DATADIR)/tallow/gdb/tallow_gdb.py= | sums, tuples, options, closures, =BigInt=, =Rational= and =BigFloat= shown as Tallow values |
+| =tallow dap= | =src/compiler/tallowc/dap.tlw= | DAP on stdio over =gdb --interpreter=mi3=: the names and types the compiler knows, mapped onto what gdb sees |
+
+* Line directives: -g
+:PROPERTIES:
+:CUSTOM_ID: lines
+:END:
+Without =-g= the emitter writes =#line= only around =inline c= blocks (so GCC errors in them point at the =.tlw=). With =-g= it also marks every function, statement and block value with the location it came from, and =reindent= turns each mark into a =#line N "file.tlw"= before *every* C line up to the next mark: a Tallow statement often becomes several C lines (temporaries, a nested block, cleanups) and all of them belong to that statement, where a single =#line= would let the following C lines count on into the wrong Tallow lines. After a function a =#line= returns to the C file, so the generated helpers (constructors, tuple helpers, the C =main=) stay in the C.
+
+#+begin_src c
+#line 47 "values.tlw"
+	{
+#line 47 "values.tlw"
+		g_autofree gchar *tlw_t8 = NULL;
+#line 47 "values.tlw"
+		tlw_print((tlw_t8 = g_strdup_printf("%g ...", (gdouble)(total), ...)));
+#line 47 "values.tlw"
+	}
+#+end_src
+
+- The function head and its entry code (locals, =own= parameters moved into =NAME_owned=, contract checks) carry the line of the function's first statement, so =break f= and stepping into =f= stop there.
+- =--no-line= turns all =#line= off, =-g= included; the lowering goldens are rendered with =--no-line= and do not change.
+- =tallow build -g= writes the C beside the executable (=prog.c=) and compiles it with =-O0 -g3=; =build= without =-g= keeps =-O2 -g=, where locals may be optimized out.
+
+#+begin_src sh
+tallow build -g prog.tlw -o prog
+gdb ./prog
+(gdb) break prog.tlw:12
+(gdb) run
+(gdb) next
+(gdb) info locals
+#+end_src
+
+* Pretty-printers
+:PROPERTIES:
+:CUSTOM_ID: printers
+:END:
+=src/gdb/tallow_gdb.py= is the one Python file in tallow, because gdb's extension language is Python. It uses gdb's API and the standard library only, is typed, and never calls into the inferior: every printer reads memory, so it works on core files and on stopped threads.
+
+| Value | C layout | Printed |
+|-------+----------+---------|
+| sum type (pointer or struct) | ={ XTag tag; union { struct {..} variant; .. } u; }= | =Rect = {w = 2, h = 3}=, =Empty= |
+| tuple | =TlwTupleN { f0; f1; .. }= | =(7, "seven")= with children =0=, =1=, .. |
+| scalar option | =TlwOptI64= / generated =ColorOpt= ={ has; val }= | =some(4)=, =none= |
+| function value | =TlwClosure *= | =<lambda at prog.tlw:36> = {k = 5}= (captures as children), =<fn name at file:line>= |
+| =BigInt= | =TlwBigInt *= (GMP =mpz_t=) | its decimal value |
+| =Rational= | =TlwRational *= (=mpq_t=) | =n/d= (=n= when =d= is 1) |
+| =BigFloat= | =TlwBigFloat *= (MPFR) | its value to its precision, =nan=, =inf=, =-0= |
+
+A variant is recognized structurally: the tag's enumerator (=SHAPE_RECT=) is matched against the union's members (=rect=), and the variant name is the member in PascalCase. A =NULL= pointer prints as gdb prints it (=0x0=); whether that is =none= or an emptied =own= slot depends on the Tallow type, which only the compiler knows, so =tallow dap= makes that call (below). Structs are plain C structs and gdb prints them as such.
+
+** Loading them
+:PROPERTIES:
+:CUSTOM_ID: loading
+:END:
+libtallow-rt carries the script in its =.debug_gdb_scripts= section (=src/runtime/tlw-gdb.c=: an inline-script entry whose text the assembler takes from =tallow_gdb.py= with =.incbin= at build time). =<tallow-rt.h>= refers to =tlw_gdb_script_anchor= in every file that includes it, so the object holding the section is linked into every program, static runtime or shared. gdb runs the script for each object that has it, once the object is on the *auto-load safe path*:
+
+#+begin_src sh
+# once, in ~/.config/gdb/gdbinit (or per directory)
+add-auto-load-safe-path ~/src
+#+end_src
+
+Or source the installed copy by hand: =source /usr/local/share/tallow/gdb/tallow_gdb.py= (=$(GDBDIR)=, =$(DATADIR)/tallow/gdb= by default). =info pretty-printer= lists =tallow=; =disable pretty-printer global tallow= turns it off.
+
+* tallow-dap
+:PROPERTIES:
+:CUSTOM_ID: dap
+:END:
+=tallow dap= speaks the Debug Adapter Protocol on stdin/stdout, framed with =Content-Length= headers like the language server (and written the same way, in Tallow, reusing =json.tlw=). It drives one =gdb --interpreter=mi3 -nx= per session.
+
+** Launch
+:PROPERTIES:
+:CUSTOM_ID: launch
+:END:
+=launch= takes:
+
+| Argument | Meaning |
+|----------+---------|
+| =program= | the =.tlw= file (required; relative to =cwd=) |
+| =args= | the program's arguments (array of strings) |
+| =cwd= | the directory to build and run in (default: the adapter's) |
+| =stopOnEntry= | stop at the first line of =main= |
+| =gdb= | the gdb to run (default =gdb=) |
+
+The adapter
+1. checks and renders the program in process, for the map from C names to Tallow names and types (a program that does not compile fails the launch with the diagnostics);
+2. builds it with =tallow build -g= (the same compiler, with the adapter's =-I= and =--std=) into a private directory under =$TMPDIR=, removed at the end;
+3. starts gdb with =confirm=, =pagination= and =print address= off, sources the pretty-printers (the source tree's, else the installed copy, else lets the runtime's section auto-load), and tells stepping to skip the runtime, GLib, inline functions in =/usr/include= and the generated C file;
+4. gives the program a pseudo-terminal of its own (raw mode, so its output arrives unchanged and line-buffered) and =/dev/null= as stdin; what it writes becomes =output= events with category =stdout=.
+
+The response is followed by =initialized=; =configurationDone= runs the program.
+
+** Requests
+:PROPERTIES:
+:CUSTOM_ID: requests
+:END:
+| Request | Does |
+|---------+------|
+| =initialize= | capabilities: =configurationDone=, function and conditional breakpoints, evaluate for hovers, =terminate= |
+| =launch= | as above |
+| =setBreakpoints= | =-break-insert= at =file.tlw:LINE= (previous ones for the file deleted first); a line with no code is =verified: false= with gdb's message; =condition= is passed to gdb as C |
+| =setFunctionBreakpoints= | by Tallow name (=main=, =area=, =mod.f=), mapped to the C function |
+| =setExceptionBreakpoints= | accepted, none |
+| =configurationDone= | =-exec-run= (with =stopOnEntry=, a temporary breakpoint at =main= first) |
+| =threads= | gdb's threads |
+| =stackTrace= | frames down to the C =main= (excluded); names are Tallow names (=main=, =take=, =<lambda>=, =module.f=); frames outside =.tlw= files (runtime, GLib) have =presentationHint: subtle= |
+| =scopes= | one =Locals= scope per frame |
+| =variables= | a frame's locals, or a value's children (see below) |
+| =continue=, =next=, =stepIn=, =stepOut= | =-exec-continue=, =-exec-next=, =-exec-step=, =-exec-finish= |
+| =pause= | =-exec-interrupt=; the stop is reported as =pause= |
+| =evaluate= | a Tallow local (with =.field= / =[i]= after it) in the frame, else the text as a C expression; =-exec CMD= runs a gdb console command |
+| =terminate=, =disconnect= | end gdb (and the program), remove the build |
+
+Events: =initialized=, =output= (program output; gdb's console messages as =console=), =stopped= (=breakpoint=, =entry=, =step=, =pause=, =exception= for a signal with its name), =exited= with the status, =terminated=.
+
+Frame ids are =thread × 1000 + level + 1=; =variablesReference= below 1000000 is a frame's locals, from 1000000 a gdb variable object (deleted whenever the program moves on).
+
+** Locals by Tallow name
+:PROPERTIES:
+:CUSTOM_ID: locals
+:END:
+The checker gives every local a C name: its Tallow name, =name_= for a C keyword, =name_2=, =name_3= .. for a second binding of the same name in a function, =NAME_owned= for an =own= parameter moved into a self-freeing local at entry; compiler temporaries are =tlw_*=. After the in-process compile the adapter has, for every C name, the Tallow name and type (=own T= for owners), and from it:
+
+- temporaries (=tlw_*=) are hidden;
+- =x_2= shows as =x=, and the older =x= it shadows as =x (shadowed)=;
+- an =own= parameter shows once, as its =NAME_owned= local under the Tallow name;
+- inside a lambda, the captures (fields of =tlw_env=) show as locals;
+- each local's =type= is its Tallow type (=own Shape=, =?i64=, =own [str]=, =fn(i64) -> i64=), children's types are translated from C (=gint64= → =i64=, =gchar *= → =str=);
+- values: the printers' text; =bool= as =true= / =false=; a =NULL= pointer as =none= for =?T=, else =(empty)= (an =own= slot that was moved out, or not yet assigned); a struct pointer as its type name with the fields as children; a string as its text (no children);
+- arrays (=[T]=, a =GPtrArray= or =GArray=) show =N items= and expand to =[0]=, =[1]=, .. typed by the element type (scalars, strings, structs, sums, enums).
+
+If two functions use the same C name for different Tallow names, the C name is shown for both.
+
+** Emacs (dape)
+:PROPERTIES:
+:CUSTOM_ID: emacs
+:END:
+[[https://github.com/svaante/dape][dape]] talks DAP to adapters on stdio. Add the adapter once:
+
+#+begin_src emacs-lisp
+(with-eval-after-load 'dape
+  (add-to-list 'dape-configs
+               `(tallow
+                 modes (tallow-mode tallow-ts-mode)
+                 command "tallow"
+                 command-args ("dap")
+                 :type "tallow"
+                 :request "launch"
+                 :cwd dape-cwd
+                 :program dape-buffer-default
+                 :args []
+                 :stopOnEntry nil)))
+#+end_src
+
+Then =M-x dape RET tallow RET= in a =.tlw= buffer: =dape-breakpoint-toggle= on a line, =dape-continue=, =dape-next=, =dape-step-in=, =dape-step-out=, the locals in =dape-info=, =dape-repl= for =evaluate=. Program arguments go in =:args ["--verbose" "input.txt"]= (editable in the =M-x dape= prompt). The same adapter works from any DAP client (Neovim's nvim-dap: =type = 'executable', command = 'tallow', args = { 'dap' }=).
+
+* Tests
+:PROPERTIES:
+:CUSTOM_ID: tests
+:END:
+=tests/test-debug.c= (=make tests=), on the programs in =tests/debug/=; every case but =/debug/lines= and =/debug/dap-errors= is skipped when gdb is not installed:
+
+- =/debug/lines=: =render -g= puts the statement at its =#line=; =--no-line= wins.
+- =/debug/printers=: a gdb batch run (=tests/debug/printers.gdb=) at a =.tlw= breakpoint, compared with =tests/debug/printers.out= (=TLW_UPDATE_GOLDEN=1= rewrites it).
+- =/debug/numbers=: =BigInt=, =Rational=, =BigFloat= (skipped without GMP / MPFR).
+- =/debug/autoload=: the printers load from the program's =.debug_gdb_scripts= on the safe path.
+- =/debug/dap=: a scripted session through every request above but =pause=, checking names, types, values, frames and events.
+- =/debug/dap-errors=: launch without a program, of a program that does not compile, an unsupported request.
+
+* Limits
+:PROPERTIES:
+:CUSTOM_ID: limits
+:END:
+- Expressions in conditions and =evaluate= are C after the leading local is mapped; Tallow operators (=??=, string interpolation, method calls) are not translated.
+- Maps (=GHashTable=) show their type, not their entries.
+- One program per session; =attach= is not supported.
+- =tallow dap= builds with gcc; programs run by libtallow through libgccjit have no =-g= line table.

@@ -47,6 +47,7 @@ Which features work depends on the version (see the roadmap table in [references
 | Lambdas, captures, pipelines (0.5) | [references/closures.md](references/closures.md) |
 | `async`/`await` (0.7), `$(...)`, globs, heredocs, scripts, `test` blocks (0.8) | [references/async-bash-scripts.md](references/async-bash-scripts.md) |
 | `inline c` / `lua` / `bash` | [references/inline.md](references/inline.md) |
+| Debugging: `build -g`, gdb pretty-printers, `tallow dap` / Emacs dape (0.19) | [references/debugging.md](references/debugging.md) |
 | Embedding the compiler in a host (libtallow, `TallowCompiler`, load + run in process) | [references/embedding.md](references/embedding.md) |
 | What tallow0 accepted (historical) | [references/subset.md](references/subset.md) |
 

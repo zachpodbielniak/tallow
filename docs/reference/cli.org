@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs reference
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-11T18:00:00-0500
-#+version: 0.14.0
+#+updated: 2026-11-12T12:00:00-0500
+#+version: 0.19.0
 
 * tallow
 :PROPERTIES:
@@ -25,8 +25,9 @@ Exit status: 0 success, 1 compile errors (diagnostics on stderr), 2 usage error;
 | =tallow fmt [-w] [--check] FILES= | layout formatting: print, rewrite (=-w=) or list unformatted files and exit 1 (=--check=); see [[file:../compiler/fmt.org][fmt]] | 0.9.0 |
 | =tallow verify [--no-overflow] [--timeout SECS] [--no-counterexample] [-o DIR] FILE= | prove the contracts of the root module with z3 or cvc5 (=TALLOW_SMT= names another); status 0 when every obligation is proved, 1 otherwise; =-o DIR= keeps the SMT-LIB scripts; see [[file:../language/contracts.org::#verify][verify]] | 0.15.0 |
 | =tallow lsp= | language server on stdio (also installed as =tallow-lsp=): diagnostics, hover, definition, formatting; see [[file:../compiler/lsp.org][lsp]] | 0.9.0 |
+| =tallow dap [-I DIR] [--std DIR]= | Debug Adapter Protocol server on stdio over =gdb --interpreter=mi3= (also installed as =tallow-dap=): launch a =.tlw= built with =-g=, breakpoints by =.tlw= line, stepping, frames and locals by Tallow name; see [[file:../compiler/debugging.org::#dap][debugging]] | 0.19.0 |
 | =tallow version= / =--version=, =--license=, =--help= | | 0.2.0 |
 
-Common options: =-I DIR=, =--std DIR=, =--no-line=, =--no-prelude=, =-v= (show the gcc command), =-o FILE=, =-H FILE=, =--gir FILE=, =-l LINE= and =--c-only= (explain), =--test= (render/build the test runner), =--rebuild= (run/test).
+Common options: =-I DIR=, =--std DIR=, =-g= / =--debug= (render, build: a =#line= before every C line of every function so gdb steps the =.tlw= source; build compiles at =-O0 -g3=; 0.19, see [[file:../compiler/debugging.org::#lines][debugging]]), =--no-line=, =--no-prelude=, =-v= (show the gcc command), =-o FILE=, =-H FILE=, =--gir FILE=, =-l LINE= and =--c-only= (explain), =--test= (render/build the test runner), =--rebuild= (run/test).
 
 Environment: =TALLOW_GIR_PATH= adds directories searched for =.gir= files before =XDG_DATA_DIRS= (see [[file:gir.org][GIR]]); =TALLOW_SMT= is the solver =tallow verify= runs (default =z3=, then =cvc5=).

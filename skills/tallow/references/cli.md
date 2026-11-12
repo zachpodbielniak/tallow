@@ -15,9 +15,10 @@ Exit 0 ok, 1 compile errors (stderr), 2 usage; `run`/`test` return the program's
 | `tallow fmt [-w] [--check] FILES` (indentation/blank lines only; tokens never change) | 0.9 |
 | `tallow verify [--no-overflow] [--timeout S] [--no-counterexample] [-o DIR] FILE` (prove contracts with z3/cvc5; exit 1 on a failed/unknown obligation) | 0.15 |
 | `tallow lsp` (also `tallow-lsp`): diagnostics, hover (decl + C), definition, formatting | 0.9 |
+| `tallow dap` (also `tallow-dap`): Debug Adapter Protocol over gdb; see [debugging.md](debugging.md) | 0.19 |
 | `tallow version`, `--version`, `--license`, `--help` | 0.2 |
 
-Shared options: `-I DIR` (module search path, repeatable), `--std DIR`, `--no-line`, `--no-prelude`. `--test` renders/builds the test runner. Env: `TALLOW_GIR_PATH` (extra `.gir` dirs), `XDG_CACHE_HOME` (run/test cache), `TALLOW_SMT` (verify's solver). `-DTLW_CONTRACTS=0` on the C drops contract checks.
+Shared options: `-I DIR` (module search path, repeatable), `--std DIR`, `-g`/`--debug` (render/build: `#line` per C line; build at `-O0 -g3`; 0.19), `--no-line`, `--no-prelude`. `--test` renders/builds the test runner. Env: `TALLOW_GIR_PATH` (extra `.gir` dirs), `XDG_CACHE_HOME` (run/test cache), `TALLOW_SMT` (verify's solver). `-DTLW_CONTRACTS=0` on the C drops contract checks.
 
 ## Building rendered C by hand
 

@@ -11,6 +11,10 @@ $(OBJDIR)/src/runtime/%.o: src/runtime/%.c
 	@echo "  CC      $<"
 	$(Q)$(CC) $(CFLAGS) -DTALLOW_RT_COMPILATION -c $< -o $@
 
+# the gdb pretty-printers ride in the runtime's .debug_gdb_scripts section
+$(OBJDIR)/src/runtime/tlw-gdb.o: src/gdb/tallow_gdb.py
+$(OBJDIR)/src/runtime/tlw-gdb.o: CFLAGS += -DTLW_GDB_SCRIPT_FILE=\"$(CURDIR)/src/gdb/tallow_gdb.py\"
+
 $(OBJDIR)/tests/%.o: tests/%.c
 	@$(MKDIR_P) $(dir $@)
 	@echo "  CC      $<"
@@ -102,7 +106,8 @@ GEN_CC = $(CC) $(GEN_WARNINGS) $(CFLAGS_BUILD) -Isrc/runtime $(CFLAGS_DEPS)
 TALLOWC_DEFS = -DTLW_VERSION_STRING=\"$(VERSION)\" -DTLW_GIT_SHA=\"$(GIT_SHA)\" \
                -DTLW_STD_DIR=\"$(STDDIR)\" -DTLW_DEV_STD_DIR=\"$(CURDIR)/std\" \
                -DTLW_DEV_RT_DIR=\"$(CURDIR)/src/runtime\" -DTLW_DEV_OUT_DIR=\"$(CURDIR)/$(OUTDIR)\" \
-               -DTLW_DEV_EXTRA=\"$(filter -fsanitize%,$(CFLAGS_BUILD))\" -DTLW_LUA_PKG=\"$(LUA_PKG)\"
+               -DTLW_DEV_EXTRA=\"$(filter -fsanitize%,$(CFLAGS_BUILD))\" -DTLW_LUA_PKG=\"$(LUA_PKG)\" \
+               -DTLW_GDB_DIR=\"$(GDBDIR)\" -DTLW_DEV_GDB_DIR=\"$(CURDIR)/src/gdb\"
 GEN_LD = $(RT_STATIC) $(LDFLAGS) $(LDFLAGS_DEPS)
 TALLOWC_FLAGS := -I src/compiler --std std
 
@@ -260,7 +265,10 @@ install: all
 		$(DESTDIR)$(RTINCLUDEDIR) $(DESTDIR)$(STDDIR)/tallow
 	if [ -f $(TALLOW) ]; then $(INSTALL) -m 755 $(TALLOW) $(DESTDIR)$(BINDIR)/tallow; \
 		ln -sf tallow $(DESTDIR)$(BINDIR)/tallowc; \
-		ln -sf tallow $(DESTDIR)$(BINDIR)/tallow-lsp; fi
+		ln -sf tallow $(DESTDIR)$(BINDIR)/tallow-lsp; \
+		ln -sf tallow $(DESTDIR)$(BINDIR)/tallow-dap; fi
+	$(INSTALL) -d $(DESTDIR)$(GDBDIR)
+	$(INSTALL) -m 644 src/gdb/tallow_gdb.py $(DESTDIR)$(GDBDIR)/
 	$(INSTALL) -m 644 $(RT_STATIC) $(DESTDIR)$(LIBDIR)/
 	$(INSTALL) -m 755 $(RT_SHARED) $(DESTDIR)$(LIBDIR)/lib$(RT_NAME).so.0
 	ln -sf lib$(RT_NAME).so.0 $(DESTDIR)$(LIBDIR)/lib$(RT_NAME).so
@@ -274,7 +282,9 @@ install: all
 	$(INSTALL) -m 644 $(LIB_HDRS) $(DESTDIR)$(LIBINCLUDEDIR)/
 
 uninstall:
-	rm -f $(DESTDIR)$(BINDIR)/tallow0 $(DESTDIR)$(BINDIR)/tallow $(DESTDIR)$(BINDIR)/tallowc $(DESTDIR)$(BINDIR)/tallow-lsp
+	rm -f $(DESTDIR)$(BINDIR)/tallow0 $(DESTDIR)$(BINDIR)/tallow $(DESTDIR)$(BINDIR)/tallowc $(DESTDIR)$(BINDIR)/tallow-lsp \
+		$(DESTDIR)$(BINDIR)/tallow-dap
+	rm -rf $(DESTDIR)$(GDBDIR)
 	rm -f $(DESTDIR)$(LIBDIR)/lib$(RT_NAME).* $(DESTDIR)$(PKGCONFIGDIR)/$(RT_NAME).pc
 	rm -rf $(DESTDIR)$(RTINCLUDEDIR) $(DESTDIR)$(STDDIR)
 	rm -f $(DESTDIR)$(LIBDIR)/lib$(LIB_NAME).* $(DESTDIR)$(PKGCONFIGDIR)/$(LIB_NAME).pc
@@ -351,6 +361,7 @@ list-packages:
 	@echo "num:       $(PKGS_NUM) (tallow.num: BigInt, Rational, BigFloat)"
 	@echo "extra:     $(PKGS_EXTRA)"
 	@echo "verify:    $(PKGS_VERIFY) (or cvc5: tallow verify and the verify/ corpus, skipped without one)"
+	@echo "debug:     $(PKGS_DEBUG) (tallow dap, the pretty-printers and their tests, skipped without it)"
 	@echo "tooling:   $(PKGS_TOOLING)"
 
 show-config:
