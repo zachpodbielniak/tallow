@@ -1060,7 +1060,7 @@ pure fn cmd_build(b_in: own Bc, e: Expr) -> own Bc {
 	var b = b_in;
 	match e.k {
 		ECommand { words, stage_ends, redir_ops, redir_targets } => {
-			b = ext_rt(b, "tlw_cmd_new", [], "H", false, "");
+			b = ext_rt(b, "tlw_cmd_new", [], "H", false, "tlw_cmd_free");
 			b = callxr(b, 0);
 			var stage = 0;
 			for i, w in words {
@@ -1702,6 +1702,8 @@ pure fn cfor(b_in: own Bc, s: Stmt, iter: Expr, hi: ?Expr, range: bool, body: Bl
 	let ti = b.r;
 	b = tmp(b);
 	let tn = b.r;
+	b = tmp(b);
+	let tm = b.r;
 	var unsigned = false;
 	if range {
 		b = cx(b, iter);
@@ -1720,6 +1722,9 @@ pure fn cfor(b_in: own Bc, s: Stmt, iter: Expr, hi: ?Expr, range: bool, body: Bl
 		let k = kind(b, iter.ty);
 		b = cx(b, iter);
 		if k == KMap {
+			/* the map itself, for the values, and its sorted keys */
+			b = op0(b, OP_DUP);
+			b = op1(b, OP_STORE, tm);
 			b = op0(b, OP_MKEYS);
 		}
 		b = op0(b, OP_DUP);
@@ -1760,7 +1765,11 @@ pure fn cfor(b_in: own Bc, s: Stmt, iter: Expr, hi: ?Expr, range: bool, body: Bl
 			b = op0(b, OP_AGET);
 			b = store_sym(b, s.sym);
 			if s.sym2 >= 0 {
-				b = cx_map_value(b, iter, ta, ti);
+				b = op1(b, OP_LOAD, tm);
+				b = op1(b, OP_LOAD, ta);
+				b = op1(b, OP_LOAD, ti);
+				b = op0(b, OP_AGET);
+				b = op0(b, OP_MGET);
 				b = store_sym(b, s.sym2);
 			}
 		} else if s.sym2 >= 0 {
@@ -1786,16 +1795,6 @@ pure fn cfor(b_in: own Bc, s: Stmt, iter: Expr, hi: ?Expr, range: bool, body: Bl
 	b = op1(b, OP_JMP, top);
 	b = loop_leave(b, cont);
 	return patch(b, jend);
-}
-
-/* m[keys[i]] while iterating a map: the map is evaluated again */
-pure fn cx_map_value(b_in: own Bc, iter: Expr, ta: i64, ti: i64) -> own Bc {
-	var b = b_in;
-	b = cx(b, iter);
-	b = op1(b, OP_LOAD, ta);
-	b = op1(b, OP_LOAD, ti);
-	b = op0(b, OP_AGET);
-	return op0(b, OP_MGET);
 }
 
 pure fn cs(b_in: own Bc, s: Stmt) -> own Bc {

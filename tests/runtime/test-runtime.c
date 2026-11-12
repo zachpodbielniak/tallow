@@ -411,6 +411,12 @@ test_sh(
 	g_autofree gchar *contents = NULL;
 	g_autoptr(TlwProc) proc = NULL;
 
+	/* a command never run is freed (leak-checked under SANITIZE=1) */
+	cmd = tlw_cmd_new();
+	tlw_cmd_word(cmd, "true");
+	tlw_cmd_free(cmd);
+	tlw_cmd_free(NULL);
+
 	/* words are arguments: a space stays inside one */
 	cmd = tlw_cmd_new();
 	tlw_cmd_word(cmd, "printf");

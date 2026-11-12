@@ -1,0 +1,14 @@
+/* `for k, v in f()` evaluates f once */
+fn make(calls: [i64]) -> own {str: i64} {
+	calls.push(1);
+	return {"x": 1, "y": 2};
+}
+
+fn main() {
+	var calls: [i64] = [];
+	var total = 0;
+	for k, v in make(calls) {
+		total += v;
+	}
+	print("${total} ${calls.len()}");
+}
