@@ -4832,7 +4832,11 @@ fn emit_program(c: Compiler) -> own str {
 					}
 				}
 				IConst { value, .. } => {
-					let v = emit_raw(em, value);
+					var v = emit_raw(em, value);
+					if it.const_val.len() > 0 {
+						/* folded at compile time (tallow 0.15) */
+						v = cv(it.const_val.dup(), false);
+					}
 					if c.types[it.ty].kind == KStr {
 						consts.push("const gchar *const ${it.c_name} = ${v.code};\n");
 					} else {

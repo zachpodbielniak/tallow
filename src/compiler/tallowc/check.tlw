@@ -3285,6 +3285,7 @@ fn check_ident(c: Compiler, e: Expr, name: str, expect: i64) {
 	}
 	let id = lookup_item(c, c.cur_mod, name, some loc_copy(e.loc));
 	if id >= 0 && item_is_const(item_of(c, id)) {
+		const_ready(c, id, e.loc);
 		e.sym = item_symbol(c, id);
 		let ity = item_of(c, id).ty;
 		if ity < 0 {
@@ -3349,6 +3350,7 @@ fn check_field(c: Compiler, e: Expr, obj: Expr, name: str, expect: i64) {
 						none => {}
 					}
 					if id >= 0 && item_is_const(item_of(c, id)) {
+						const_ready(c, id, e.loc);
 						e.sym = item_symbol(c, id);
 						let ity = item_of(c, id).ty;
 						if ity < 0 {
@@ -5868,7 +5870,34 @@ fn check_main(c: Compiler, id: i64) {
 	}
 }
 
+/*
+ * a constant used before its turn is checked on the spot (so `let A = B + 1;
+ * let B = 2;` works); one that depends on itself is E0611
+ */
+fn const_ready(c: Compiler, id: i64, l: Loc) {
+	let it = item_of(c, id);
+	if it.const_check == 2 {
+		return;
+	}
+	if it.const_check == 1 {
+		c.d.error(l, "E0611", "`${it.name}` depends on itself");
+		it.ty = TY_ERROR;
+		return;
+	}
+	let saved = c.cur_mod;
+	c.cur_mod = id / ITEM_SHIFT;
+	match it.k {
+		IConst { texpr, value } => check_const(c, it, texpr, value),
+		_ => {}
+	}
+	c.cur_mod = saved;
+}
+
 fn check_const(c: Compiler, it: Item, texpr: ?TypeExpr, value: Expr) {
+	if it.const_check != 0 {
+		return;
+	}
+	it.const_check = 1;
 	var ty = -1;
 	match texpr {
 		some te => {
@@ -5896,13 +5925,25 @@ fn check_const(c: Compiler, it: Item, texpr: ?TypeExpr, value: Expr) {
 		lit = true;
 	}
 	if !lit {
-		c.d.error(value.loc, "E0401", "a constant must be a literal (number, bool, character or plain string)");
+		/* integers and bools may be computed at compile time (0.15) */
+		let vt = match ty >= 0 {
+			true => ty,
+			false => value.ty,
+		};
+		if !is_error(c, vt) && !c.types[vt].nullable && (is_int(c, vt) || c.types[vt].kind == KBool) {
+			it.const_eval = true;
+		} else if !is_error(c, vt) {
+			c.d.error(value.loc, "E0401", "a constant must be a literal (number, bool, character or plain string), or an integer or bool computed from pure functions");
+		}
 	}
-	if ty >= 0 {
-		it.ty = ty;
-	} else {
-		it.ty = value.ty;
+	if it.const_check == 1 {
+		if ty >= 0 {
+			it.ty = ty;
+		} else {
+			it.ty = value.ty;
+		}
 	}
+	it.const_check = 2;
 }
 
 /*
@@ -5962,5 +6003,556 @@ fn compiler_check(c: Compiler) -> bool {
 	if c.main_item >= 0 {
 		check_main(c, c.main_item);
 	}
+	if c.d.errors == 0 {
+		fold_consts(c);
+	}
 	return c.d.errors == 0;
+}
+
+/* ---- constants computed at compile time (tallow 0.15) ---- */
+
+/*
+ * The evaluator runs the checked tree of integer and bool code: constants,
+ * arithmetic (overflow is an error, like division by zero), `let`, `var`,
+ * assignment, `if`, `while`, `for i in a..b`, `match` on integers and bools
+ * (tuples of them for clauses), `return`, and calls of `pure` functions,
+ * recursive ones included. It stops after 10,000,000 steps or 10,000 nested
+ * calls.
+ */
+struct CEv {
+	c: borrow Compiler,
+	steps: i64,
+	depth: i64,
+	err: own str,
+	err_line: i64,
+	ret: i64,
+	returned: bool,
+	brk: bool,
+	cont: bool,
+}
+
+let CE_I64_MAX = 9223372036854775807;
+let CE_I64_MIN = -9223372036854775808;
+
+fn ce_fail(ev: CEv, l: Loc, why: str) {
+	if ev.err.len() == 0 {
+		ev.err = why.dup();
+		ev.err_line = l.line;
+	}
+}
+
+fn ce_stop(ev: CEv) -> bool {
+	return ev.err.len() > 0 || ev.returned || ev.brk || ev.cont;
+}
+
+/* the range of an integer type (u64 only as far as i64 reaches) */
+fn ce_lo(k: TKind) -> i64 {
+	return match k {
+		KI8 => -128, KI16 => -32768, KI32 => -2147483648, KInt => -2147483648, KI64 => CE_I64_MIN,
+		KBool => 0, _ => 0,
+	};
+}
+
+fn ce_hi(k: TKind) -> i64 {
+	return match k {
+		KI8 => 127, KI16 => 32767, KI32 => 2147483647, KInt => 2147483647, KU8 => 255, KU16 => 65535,
+		KU32 => 4294967295, KBool => 1, _ => CE_I64_MAX,
+	};
+}
+
+fn ce_fit(ev: CEv, e: Expr, v: i64) -> i64 {
+	let c = ev.c;
+	if !is_int(c, e.ty) {
+		return v;
+	}
+	let k = c.types[e.ty].kind;
+	if v < ce_lo(k) || v > ce_hi(k) {
+		ce_fail(ev, e.loc, "${v} does not fit `${tname(c, e.ty)}`");
+	}
+	return v;
+}
+
+/* checked i64 arithmetic: the range tests run before the operation */
+fn ce_arith(ev: CEv, l: Loc, op: Op, a: i64, b: i64) -> i64 {
+	if op == OpAdd {
+		if (b > 0 && a > CE_I64_MAX - b) || (b < 0 && a < CE_I64_MIN - b) {
+			ce_fail(ev, l, "`+` overflows");
+			return 0;
+		}
+		return a + b;
+	}
+	if op == OpSub {
+		if (b < 0 && a > CE_I64_MAX + b) || (b > 0 && a < CE_I64_MIN + b) {
+			ce_fail(ev, l, "`-` overflows");
+			return 0;
+		}
+		return a - b;
+	}
+	if op == OpMul {
+		var over = false;
+		if a > 0 {
+			if b > 0 {
+				over = a > CE_I64_MAX / b;
+			} else if b < 0 {
+				over = b < CE_I64_MIN / a;
+			}
+		} else if a < 0 {
+			if b > 0 {
+				over = a < CE_I64_MIN / b;
+			} else if b < 0 {
+				over = b < CE_I64_MAX / a;
+			}
+		}
+		if over {
+			ce_fail(ev, l, "`*` overflows");
+			return 0;
+		}
+		return a * b;
+	}
+	if op == OpDiv || op == OpMod {
+		if b == 0 {
+			ce_fail(ev, l, "division by zero");
+			return 0;
+		}
+		if a == CE_I64_MIN && b == -1 {
+			if op == OpMod {
+				return 0;
+			}
+			ce_fail(ev, l, "`/` overflows");
+			return 0;
+		}
+		if op == OpDiv {
+			return a / b;
+		}
+		return a % b;
+	}
+	if op == OpPow {
+		if b < 0 {
+			ce_fail(ev, l, "negative exponent");
+			return 0;
+		}
+		var r = 1;
+		var i = 0;
+		while i < b && ev.err.len() == 0 {
+			r = ce_arith(ev, l, OpMul, r, a);
+			i += 1;
+			if r == 0 || r == 1 {
+				break;
+			}
+		}
+		if r == 1 && a == -1 && b % 2 == 1 {
+			return -1;
+		}
+		return r;
+	}
+	if op == OpBitAnd {
+		return a & b;
+	}
+	if op == OpBitOr {
+		return a | b;
+	}
+	if op == OpBitXor {
+		return a ^ b;
+	}
+	if op == OpShl {
+		if b < 0 || b > 62 {
+			ce_fail(ev, l, "shift by ${b}");
+			return 0;
+		}
+		var r = a;
+		for _ in 0..b {
+			r = ce_arith(ev, l, OpMul, r, 2);
+		}
+		return r;
+	}
+	if op == OpShr {
+		if b < 0 || b > 63 {
+			ce_fail(ev, l, "shift by ${b}");
+			return 0;
+		}
+		return a >> b;
+	}
+	ce_fail(ev, l, "an operator outside compile-time evaluation");
+	return 0;
+}
+
+fn ce_bool(b: bool) -> i64 {
+	if b {
+		return 1;
+	}
+	return 0;
+}
+
+fn ce_const(ev: CEv, id: i64, l: Loc) -> i64 {
+	let c = ev.c;
+	let it = item_of(c, id);
+	if it.const_state == 2 {
+		return it.const_i;
+	}
+	if it.const_state == 1 {
+		ce_fail(ev, l, "`${it.name}` depends on itself");
+		return 0;
+	}
+	match it.k {
+		IConst { value, .. } => {
+			it.const_state = 1;
+			var env: {i64: i64} = {};
+			let v = ce_expr(ev, env, value);
+			it.const_i = v;
+			it.const_state = 2;
+			return v;
+		}
+		_ => {}
+	}
+	ce_fail(ev, l, "`${it.name}` is not a constant");
+	return 0;
+}
+
+fn ce_expr(ev: CEv, env: {i64: i64}, e: Expr) -> i64 {
+	let c = ev.c;
+	if ev.err.len() > 0 {
+		return 0;
+	}
+	ev.steps += 1;
+	if ev.steps > 10000000 {
+		ce_fail(ev, e.loc, "it did not finish within 10,000,000 steps");
+		return 0;
+	}
+	match e.k {
+		EInt { ival, uval, uns } => {
+			if uns && uval > (CE_I64_MAX as u64) {
+				ce_fail(ev, e.loc, "${uval} is beyond i64");
+			}
+			return ival;
+		}
+		EBool { value } => return ce_bool(value),
+		EChar { value } => return value,
+		EIdent { name } => {
+			if e.sym >= 0 {
+				match env[e.sym] {
+					some v => return v,
+					none => {}
+				}
+				if c.syms[e.sym].kind == YItem && item_is_const(item_of(c, c.syms[e.sym].item)) {
+					return ce_const(ev, c.syms[e.sym].item, e.loc);
+				}
+			}
+			ce_fail(ev, e.loc, "`${name}` is not known at compile time");
+			return 0;
+		}
+		EField { name, .. } => {
+			if e.sym >= 0 && c.syms[e.sym].kind == YItem && item_is_const(item_of(c, c.syms[e.sym].item)) {
+				return ce_const(ev, c.syms[e.sym].item, e.loc);
+			}
+			ce_fail(ev, e.loc, "`.${name}` is not known at compile time");
+			return 0;
+		}
+		EUnary { op, operand } => {
+			let v = ce_expr(ev, env, operand);
+			if op == OpNot {
+				return ce_bool(v == 0);
+			}
+			if op == OpNeg {
+				return ce_fit(ev, e, ce_arith(ev, e.loc, OpSub, 0, v));
+			}
+			if v == CE_I64_MIN {
+				return CE_I64_MAX;
+			}
+			return ce_fit(ev, e, 0 - v - 1);
+		}
+		EBinary { op, lhs, rhs } => {
+			if e.op_fn >= 0 {
+				ce_fail(ev, e.loc, "an operator on `${tname(c, lhs.ty)}`");
+				return 0;
+			}
+			let a = ce_expr(ev, env, lhs);
+			if op == OpAnd {
+				if a == 0 {
+					return 0;
+				}
+				return ce_bool(ce_expr(ev, env, rhs) != 0);
+			}
+			if op == OpOr {
+				if a != 0 {
+					return 1;
+				}
+				return ce_bool(ce_expr(ev, env, rhs) != 0);
+			}
+			let b = ce_expr(ev, env, rhs);
+			return match op {
+				OpEq => ce_bool(a == b),
+				OpNe => ce_bool(a != b),
+				OpLt => ce_bool(a < b),
+				OpLe => ce_bool(a <= b),
+				OpGt => ce_bool(a > b),
+				OpGe => ce_bool(a >= b),
+				_ => ce_fit(ev, e, ce_arith(ev, e.loc, op, a, b)),
+			};
+		}
+		ECast { operand, .. } => {
+			if !is_int(c, operand.ty) && c.types[operand.ty].kind != KBool && c.types[operand.ty].kind != KU8 {
+				ce_fail(ev, e.loc, "a cast from `${tname(c, operand.ty)}`");
+				return 0;
+			}
+			return ce_fit(ev, e, ce_expr(ev, env, operand));
+		}
+		ECall { args, .. } => {
+			if e.builtin != BNone || e.is_method || e.item < 0 || e.fallible {
+				ce_fail(ev, e.loc, "a call outside compile-time evaluation");
+				return 0;
+			}
+			let f = item_of(c, e.item);
+			if !f.is_pure || !(f.k is IFn) {
+				ce_fail(ev, e.loc, "it calls `${f.name}`, which is not a `pure` Tallow function");
+				return 0;
+			}
+			var vals: [i64] = [];
+			for a in args {
+				vals.push(ce_expr(ev, env, a));
+			}
+			return ce_fit(ev, e, ce_call(ev, e.item, vals, e.loc));
+		}
+		EMatch { scrut, arms } => return ce_match(ev, env, scrut, arms, e.loc),
+		EBlock { block, value } => {
+			ce_block(ev, env, block);
+			if ce_stop(ev) {
+				return 0;
+			}
+			match value {
+				some x => return ce_expr(ev, env, x),
+				none => return 0,
+			}
+		}
+		_ => {
+			ce_fail(ev, e.loc, "an expression outside compile-time evaluation (integers and bools)");
+			return 0;
+		}
+	}
+}
+
+fn ce_call(ev: CEv, id: i64, args: [i64], l: Loc) -> i64 {
+	let c = ev.c;
+	let f = item_of(c, id);
+	ev.depth += 1;
+	if ev.depth > 10000 {
+		ce_fail(ev, l, "calls nest deeper than 10,000");
+		ev.depth -= 1;
+		return 0;
+	}
+	var env: {i64: i64} = {};
+	for i, prm in item_params(c, f) {
+		if !is_int(c, prm.ty) && c.types[prm.ty].kind != KBool {
+			ce_fail(ev, l, "`${f.name}` takes a `${tname(c, prm.ty)}`");
+			ev.depth -= 1;
+			return 0;
+		}
+		if prm.sym >= 0 && i < args.len() {
+			env[prm.sym] = args[i];
+		}
+	}
+	match f.k {
+		IFn { body, .. } => ce_block(ev, env, body),
+		_ => {}
+	}
+	let r = ev.ret;
+	ev.returned = false;
+	ev.ret = 0;
+	ev.depth -= 1;
+	return r;
+}
+
+fn ce_pat(ev: CEv, env: {i64: i64}, p: Pattern, vals: [i64], col: i64) -> bool {
+	match p.k {
+		PWild => return true,
+		PBind { .. } => {
+			if p.sym >= 0 {
+				env[p.sym] = vals[col];
+			}
+			return true;
+		}
+		PInt { value } => return vals[col] == value,
+		PChar { value } => return vals[col] == value,
+		PBool { value } => return (vals[col] != 0) == value,
+		PTuple { elems } => {
+			for i, el in elems {
+				if i >= vals.len() || !ce_pat(ev, env, el, vals, i) {
+					return false;
+				}
+			}
+			return true;
+		}
+		_ => {
+			ce_fail(ev, p.loc, "a pattern outside compile-time evaluation");
+			return false;
+		}
+	}
+}
+
+fn ce_match(ev: CEv, env: {i64: i64}, scrut: Expr, arms: [Arm], l: Loc) -> i64 {
+	var vals: [i64] = [];
+	match scrut.k {
+		ETuple { elems } => {
+			for el in elems {
+				vals.push(ce_expr(ev, env, el));
+			}
+		}
+		_ => vals.push(ce_expr(ev, env, scrut)),
+	}
+	for a in arms {
+		if ev.err.len() > 0 {
+			return 0;
+		}
+		if !ce_pat(ev, env, a.pat, vals, 0) {
+			continue;
+		}
+		match a.guard {
+			some g => {
+				if ce_expr(ev, env, g) == 0 {
+					continue;
+				}
+			}
+			none => {}
+		}
+		return ce_expr(ev, env, a.body);
+	}
+	ce_fail(ev, l, "no arm matched");
+	return 0;
+}
+
+fn ce_block(ev: CEv, env: {i64: i64}, b: Block) {
+	for s in b.stmts {
+		ce_stmt(ev, env, s);
+		if ce_stop(ev) {
+			return;
+		}
+	}
+}
+
+fn ce_stmt(ev: CEv, env: {i64: i64}, s: Stmt) {
+	match s.k {
+		SLet { init, .. } => {
+			let v = ce_expr(ev, env, init);
+			if s.sym >= 0 {
+				env[s.sym] = v;
+			}
+		}
+		SAssign { target, value, compound, op } => {
+			if target.sym < 0 || !(target.k is EIdent) {
+				ce_fail(ev, s.loc, "an assignment to something other than a local");
+				return;
+			}
+			var v = ce_expr(ev, env, value);
+			if compound {
+				v = ce_fit(ev, target, ce_arith(ev, s.loc, op, env[target.sym] ?? 0, v));
+			}
+			env[target.sym] = v;
+		}
+		SExpr { e } => {
+			ce_expr(ev, env, e);
+		}
+		SIf { cond, then_b, else_s } => {
+			if ce_expr(ev, env, cond) != 0 {
+				ce_block(ev, env, then_b);
+			} else {
+				match else_s {
+					some x => ce_stmt(ev, env, x),
+					none => {}
+				}
+			}
+		}
+		SWhile { cond, body } => {
+			while ev.err.len() == 0 && ce_expr(ev, env, cond) != 0 {
+				ce_block(ev, env, body);
+				ev.cont = false;
+				if ev.brk {
+					ev.brk = false;
+					return;
+				}
+				if ev.returned || ev.err.len() > 0 {
+					return;
+				}
+			}
+		}
+		SFor { iter, hi, range, body, .. } => {
+			if !range || s.sym < 0 {
+				ce_fail(ev, s.loc, "a `for` loop over a collection");
+				return;
+			}
+			var i = ce_expr(ev, env, iter);
+			var end = 0;
+			match hi {
+				some h => {
+					end = ce_expr(ev, env, h);
+				}
+				none => {}
+			}
+			while i < end && ev.err.len() == 0 {
+				env[s.sym] = i;
+				ce_block(ev, env, body);
+				ev.cont = false;
+				if ev.brk {
+					ev.brk = false;
+					return;
+				}
+				if ev.returned {
+					return;
+				}
+				i += 1;
+			}
+		}
+		SReturn { value } => {
+			match value {
+				some x => {
+					ev.ret = ce_expr(ev, env, x);
+				}
+				none => {
+					ev.ret = 0;
+				}
+			}
+			ev.returned = ev.err.len() == 0;
+		}
+		SBreak => {
+			ev.brk = true;
+		}
+		SContinue => {
+			ev.cont = true;
+		}
+		SBlock { body } => ce_block(ev, env, body),
+		SLetTuple { .. } => ce_fail(ev, s.loc, "a tuple"),
+	}
+}
+
+/* compute every constant that is not a literal; its C value is the result */
+fn fold_consts(c: Compiler) {
+	for m in 0..c.modules.len() {
+		for i, it in c.modules[m].items {
+			if !it.const_eval || it.const_state == 2 {
+				continue;
+			}
+			var ev = CEv { c = c, steps = 0, depth = 0, err = "", err_line = 0, ret = 0, returned = false,
+				brk = false, cont = false };
+			let v = ce_const(ev, m * ITEM_SHIFT + i, it.loc);
+			if ev.err.len() > 0 {
+				match it.k {
+					IConst { value, .. } => c.d.error(value.loc, "E0611", "`${it.name}` cannot be computed at compile time: ${ev.err} (line ${ev.err_line})"),
+					_ => {}
+				}
+				it.const_state = 0;
+				continue;
+			}
+			let k = c.types[it.ty].kind;
+			if k == KBool {
+				it.const_val = match v != 0 {
+					true => "TRUE".dup(),
+					false => "FALSE".dup(),
+				};
+			} else if v == CE_I64_MIN {
+				it.const_val = "(-G_GINT64_CONSTANT(9223372036854775807) - 1)".dup();
+			} else if k == KI64 || k == KU64 {
+				it.const_val = "G_GINT64_CONSTANT(${v})";
+			} else {
+				it.const_val = "${v}";
+			}
+		}
+	}
 }

@@ -103,6 +103,10 @@ Adjacent clauses → one fn whose body is a match on the params (tuple of them i
 
 `return f(..)` inside `f` (also a clause/guard value) → jump to the top with params reassigned: constant stack. Borrowed pointer params must get a borrowed param / its field or element / a literal (locals are freed by the jump); scalars and `own` params take anything. Not in lambdas, async, fallible or dict fns; no mutual recursion. `@tailrec` before the fn → every self call must be such a tail call (E0421).
 
+## Computed constants (tallow 0.15)
+
+Top-level `let X = fib(50);` / `let N = 1 << 7;` / `let OK = A > B;`: integer/bool constants may call `pure` Tallow fns (loops, match, recursion; not `extern` C) and refer to other constants in any order; folded to a C literal (`G_GINT64_CONSTANT(...)`). Overflow, /0, out of type range, cycles, >10M steps, >10k nested calls, impure/extern calls → E0611.
+
 ## Contracts (tallow 0.15)
 
 `fn f(n: i64) -> i64 requires n >= 0 ensures result >= n decreases n { .. }` (clauses between signature and body; after a `::` signature use the first clause's param names); `while c invariant e decreases m { .. }`. Conditions are pure (E0608); `ensures` sees `result`, not `own` params (E0610). Runtime: `tlw_contract_failed` abort, `-DTLW_CONTRACTS=0` drops checks; `ensures` → wrapper around static `f__body`. `tallow verify FILE` (z3/cvc5, `TALLOW_SMT`): proves ensures/requires-at-calls/asserts/invariants/decreases/no div-by-zero/no overflow (`--no-overflow`) for int/bool functions; modular calls; pure uncontracted calls are uninterpreted; loops cut by invariant; other functions "skipped". `-o DIR` keeps .smt2, `--timeout`, `--no-counterexample`. Not on async (E0209), no `ensures` on fallible.

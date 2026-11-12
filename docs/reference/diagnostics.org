@@ -213,6 +213,9 @@ Reserved. Tallow has no capture by reference (every capture copies, moves, owns 
 ** E0610 ensures reads an owned parameter
 (0.15.0) An =ensures= clause is checked after the body returns, and the body has taken (and freed or moved) its =own= parameters by then. Declare the parameter =borrow= (the default), or state the property without it. See [[file:../language/contracts.org][contracts]].
 
+** E0611 constant cannot be computed at compile time
+(0.15.0) A constant that is not a literal is computed by the compiler; this one cannot be: it calls something other than a =pure= Tallow function (an =extern= C function cannot run in the compiler), overflows, divides by zero, does not fit its type, depends on itself, or runs past 10,000,000 steps or 10,000 nested calls. The message names the line where evaluation stopped. See [[file:../language/bindings.org::#constants][constants]].
+
 ** E0609 lambda uses a local it did not capture
 (0.5.0) A lambda sees only its parameters, its captures and module-level names. List the local in the capture brackets: =\[base](x) -> x + base= (a copy), =\[move xs]= (ownership), =\[var n = 0]= (state).
 

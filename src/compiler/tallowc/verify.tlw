@@ -180,6 +180,47 @@ fn fresh_of(v: VCtx, t: i64, stem: str) -> own str {
 
 /* ---- expressions ---- */
 
+/* an integer or bool constant's value (a literal, or folded), or "" */
+fn const_term(c: Compiler, sym: i64) -> own str {
+	if c.syms[sym].kind != YItem || !item_is_const(item_of(c, c.syms[sym].item)) {
+		return "".dup();
+	}
+	let it = item_of(c, c.syms[sym].item);
+	var v = 0;
+	if it.const_state == 2 {
+		v = it.const_i;
+	} else {
+		match it.k {
+			IConst { value, .. } => {
+				match value.k {
+					EInt { ival, uval, uns } => return int_term(value, ival, uval, uns),
+					EBool { value = b } => {
+						if b {
+							return "true".dup();
+						}
+						return "false".dup();
+					}
+					_ => return "".dup(),
+				}
+			}
+			_ => return "".dup(),
+		}
+	}
+	if c.types[it.ty].kind == KBool {
+		if v != 0 {
+			return "true".dup();
+		}
+		return "false".dup();
+	}
+	if v < 0 {
+		if v == -9223372036854775807 - 1 {
+			return "(- 9223372036854775808)".dup();
+		}
+		return "(- ${0 - v})";
+	}
+	return "${v}";
+}
+
 fn int_term(e: Expr, ival: i64, uval: u64, uns: bool) -> own str {
 	if uns || ival >= 0 {
 		return "${uval}";
@@ -236,6 +277,10 @@ fn eval(v: VCtx, st: VState, e: Expr) -> own str {
 				match st.env[e.sym] {
 					some t => return t.dup(),
 					none => {}
+				}
+				let cv = const_term(c, e.sym);
+				if cv.len() > 0 {
+					return cv;
 				}
 			}
 			vfail(v, "reads `${name}`, which is not a parameter or local (line ${e.loc.line})");

@@ -42,3 +42,32 @@ A new =let= of the same name shadows the old one from that point on; the generat
 :CUSTOM_ID: constants
 :END:
 Top-level =let NAME = literal;= declares a constant: a number, bool, character or plain string. It lowers to a =const= global with the module prefix.
+
+** Computed at compile time (tallow 0.15)
+An integer or =bool= constant may also be an expression: arithmetic on other constants and calls of =pure= Tallow functions. The compiler runs it and writes the value into the C:
+
+#+begin_src tallow :tangle tallow
+pure fn fib(n: i64) -> i64 {
+	var a = 0;
+	var b = 1;
+	for _ in 0..n {
+		let t = a + b;
+		a = b;
+		b = t;
+	}
+	return a;
+}
+
+let FIB_50: i64 = fib(50);
+let WORDS = 1 << 7;
+let READY = FIB_50 > 1000 && WORDS == 128;
+
+fn main() {
+	print("${FIB_50} ${WORDS} ${READY}");
+}
+#+end_src
+
+- The value is =const gint64 FIB_50 = G_GINT64_CONSTANT(12586269025);= in the C; nothing runs at startup.
+- The evaluator runs integer and =bool= code: constants (in any order; one that depends on itself is E0611), arithmetic, comparisons, =let=, =var=, assignment, =if=, =while=, =for i in a..b=, =break=, =continue=, =match= on integers, characters and bools (tuples of them, so clauses with guards work), =return=, and calls of =pure= functions written in Tallow, recursion included.
+- It cannot run C: an =extern= function (=tallow.math='s =isqrt= is =tlw_isqrt_i64=) or anything that is not a =pure= Tallow function is E0611, as is a value of another type.
+- Overflow, division by zero, a value outside the constant's type, more than 10,000,000 steps or 10,000 nested calls are E0611, naming the line where evaluation stopped. =tallow verify= reads computed constants as their values.

@@ -1,0 +1,29 @@
+pure fn forever(n: i64) -> i64 {
+	var i = n;
+	while true {
+		i += 0;
+	}
+	return i;
+}
+
+fn impure(n: i64) -> i64 {
+	print("x");
+	return n;
+}
+
+pure fn grow(n: i64) -> i64 {
+	return n * 1000000;
+}
+
+let A = grow(grow(grow(grow(10))));
+let B = impure(1);
+let C = D + 1;
+let D = C + 1;
+let E = forever(1);
+let F: u8 = 200 + 100;
+let G = 10 / (5 - 5);
+let H = "s".len();
+
+fn main() {
+	print("${A} ${B} ${C} ${E} ${F} ${G} ${H}");
+}
