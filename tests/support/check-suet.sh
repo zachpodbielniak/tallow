@@ -156,10 +156,10 @@ golden_case () {
 	[[ -f "${dir}/${name}.flags" ]] && mapfile -t flags < "${dir}/${name}.flags"
 	if [[ "${kind}" == "repl" ]]
 	then
-		(cd "${dir}" && timeout 120 "${TALLOW}" repl --std "${STD_DIR}" "${flags[@]}" \
+		(cd -- "${dir}" > /dev/null && timeout 120 "${TALLOW}" repl --std "${STD_DIR}" "${flags[@]}" \
 			< "${name}.repl" > "${out}.out" 2> "${out}.err") || rc=$?
 	else
-		(cd "${dir}" && timeout 120 "${TALLOW}" run --backend=suet --std "${STD_DIR}" "${flags[@]}" "${name}.tlw" \
+		(cd -- "${dir}" > /dev/null && timeout 120 "${TALLOW}" run --backend=suet --std "${STD_DIR}" "${flags[@]}" "${name}.tlw" \
 			< /dev/null > "${out}.out" 2> "${out}.err") || rc=$?
 	fi
 	if [[ "${TLW_UPDATE_GOLDEN:-0}" == "1" ]]
