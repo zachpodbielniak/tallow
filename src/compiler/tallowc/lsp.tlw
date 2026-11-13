@@ -2,47 +2,95 @@
 /*
  * tallowc.lsp - `tallow lsp` / `tallow-lsp`: a language server on stdio.
  *
- * JSON-RPC 2.0 framed with Content-Length headers. The server keeps the
- * open documents' text and recompiles a document (with the edited text in
- * place of the file) whenever it changes:
+ * JSON-RPC 2.0 framed with Content-Length headers. This module is the
+ * imperative shell: it reads messages, keeps the open documents, compiles
+ * them and writes replies. The analysis itself is pure (tallowc.ide).
  *
- *   textDocument/publishDiagnostics  every compiler error in the document
- *   textDocument/hover               an item's declaration and the C
- *                                    prototype (or type) it lowers to
- *   textDocument/definition          where the item under the cursor is
- *   textDocument/formatting          `tallow fmt` as one edit
+ * Two kinds of compile:
+ *   - the analysis compile (Compiler.analysis): load, parse and check
+ *     names and types, even when the text does not parse (the parser
+ *     recovers), without the borrow checker; cached per document and per
+ *     text, it answers completion, hover, navigation and the rest;
+ *   - the full compile for diagnostics, borrow checker included, run in a
+ *     forked child process after the document has been quiet for a
+ *     moment (DEBOUNCE_MS), so a slow check never blocks a request; a
+ *     newer edit kills a stale check.
  *
- * Positions are 0-based lines and byte columns (ASCII-exact).
+ * Positions are UTF-8 bytes when the client offers `positionEncoding`
+ * "utf-8", else UTF-16 code units (converted here). docs/compiler/lsp.org
+ * lists every method.
  */
 module tallowc.lsp prefix "tc_lsp";
 
 import tallowc.util;
 import tallowc.diag;
+import tallowc.lexer;
 import tallowc.ast;
 import tallowc.types;
 import tallowc.check;
 import tallowc.emit;
 import tallowc.fmt;
 import tallowc.json;
+import tallowc.yaml;
+import tallowc.manifest;
+import tallowc.ide;
 
-/* one framed message from stdin, or none at end of input */
-fn lsp_read() -> own ?str = inline c () -> own ?str {
-	gchar line[512];
-	glong length = -1;
-	gchar *body;
-	gsize got;
+extern include "unistd.h";
+extern include "signal.h";
+extern include "sys/wait.h";
+extern include "sys/stat.h";
+extern include "errno.h";
 
-	while (fgets(line, sizeof line, stdin) != NULL) {
-		if (line[0] == '\r' || line[0] == '\n')
-			break;
-		if (g_ascii_strncasecmp(line, "Content-Length:", 15) == 0)
-			length = strtol(line + 15, NULL, 10);
+/* quiet time after an edit before the full check starts */
+let DEBOUNCE_MS = 250;
+/* a check running this long reports progress */
+let PROGRESS_MS = 400;
+/* bounds on workspace scans */
+let MAX_FILES = 2000;
+
+/* ---- file descriptors, processes, time (the imperative edge) ---- */
+
+/* append what fd has to b; false at end of input */
+fn io_fill(fd: i64, b: Buf) -> bool = inline c (fd, b) -> bool {
+	gchar chunk[65536];
+	gssize n;
+
+	do {
+		n = read((gint)fd, chunk, sizeof chunk);
+	} while (n < 0 && errno == EINTR);
+	if (n > 0) {
+		g_string_append_len(b, chunk, n);
+		return TRUE;
 	}
-	if (length < 0)
+	if (n < 0 && errno == EAGAIN)
+		return TRUE;
+	return FALSE;
+}
+
+/* one Content-Length framed message from the front of b */
+fn io_take_frame(b: Buf) -> own ?str = inline c (b) -> own ?str {
+	gchar *end;
+	gchar *h;
+	glong length = -1;
+	gsize head;
+	gchar *body;
+
+	end = g_strstr_len(b->str, (gssize)b->len, "\r\n\r\n");
+	if (end == NULL)
 		return NULL;
-	body = g_malloc((gsize)length + 1);
-	got = fread(body, 1, (gsize)length, stdin);
-	body[got] = '\0';
+	head = (gsize)(end - b->str) + 4;
+	for (h = b->str; h < end; h++) {
+		if ((h == b->str || h[-1] == '\n') && g_ascii_strncasecmp(h, "Content-Length:", 15) == 0)
+			length = strtol(h + 15, NULL, 10);
+	}
+	if (length < 0) {
+		g_string_erase(b, 0, (gssize)head);
+		return g_strdup("");
+	}
+	if (b->len < head + (gsize)length)
+		return NULL;
+	body = g_strndup(b->str + head, (gsize)length);
+	g_string_erase(b, 0, (gssize)(head + (gsize)length));
 	return body;
 }
 
@@ -50,6 +98,177 @@ fn lsp_read() -> own ?str = inline c () -> own ?str {
 fn lsp_write(body: str) = inline c (body) {
 	printf("Content-Length: %zu\r\n\r\n%s", strlen(body), body);
 	fflush(stdout);
+}
+
+/* write raw bytes (already framed messages) */
+fn lsp_write_raw(s: str) = inline c (s) {
+	fputs(s, stdout);
+	fflush(stdout);
+}
+
+/* wait up to ms (-1: forever) for input on fds; bit i set when fds[i] is ready */
+fn io_poll(fds: [i64], ms: i64) -> i64 = inline c (fds, ms) -> i64 {
+	GPollFD p[64];
+	gint64 ready = 0;
+	guint i;
+	guint n = fds->len < 64 ? fds->len : 64;
+
+	for (i = 0; i < n; i++) {
+		gint64 fd = g_array_index(fds, gint64, i);
+
+		p[i].fd = (gint)fd;
+		p[i].events = fd >= 0 ? (G_IO_IN | G_IO_HUP | G_IO_ERR) : 0;
+		p[i].revents = 0;
+	}
+	if (g_poll(p, n, (gint)ms) <= 0)
+		return 0;
+	for (i = 0; i < n; i++) {
+		if (p[i].revents != 0)
+			ready |= ((gint64)1 << i);
+	}
+	return ready;
+}
+
+fn now_ms() -> i64 = inline c () -> i64 {
+	return g_get_monotonic_time() / 1000;
+}
+
+/*
+ * fork a job: in the parent pid * 65536 + the read end of its pipe; in
+ * the child -(the write end) - 1; 0 when it could not start
+ */
+fn job_fork() -> i64 = inline c () -> i64 {
+	int fds[2];
+	pid_t pid;
+
+	if (pipe(fds) != 0)
+		return 0;
+	fflush(stdout);
+	fflush(stderr);
+	pid = fork();
+	if (pid < 0) {
+		close(fds[0]);
+		close(fds[1]);
+		return 0;
+	}
+	if (pid == 0) {
+		close(fds[0]);
+		return -(gint64)fds[1] - 1;
+	}
+	close(fds[1]);
+	return (gint64)pid * 65536 + fds[0];
+}
+
+/* the child's last act: hand its result to the parent and exit */
+fn job_child_exit(fd: i64, body: str) = inline c (fd, body) {
+	gsize left = strlen(body);
+	const gchar *p = body;
+
+	while (left > 0) {
+		gssize n = write((gint)fd, p, left);
+
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n <= 0)
+			break;
+		p += n;
+		left -= (gsize)n;
+	}
+	_exit(0);
+}
+
+/* stop a job and reap it */
+fn job_kill(pid: i64, fd: i64) = inline c (pid, fd) {
+	int st;
+
+	if (pid > 0) {
+		(void)kill((pid_t)pid, SIGKILL);
+		(void)waitpid((pid_t)pid, &st, 0);
+	}
+	if (fd >= 0)
+		(void)close((gint)fd);
+}
+
+/* reap a job that has finished writing */
+fn job_reap(pid: i64, fd: i64) = inline c (pid, fd) {
+	int st;
+
+	if (pid > 0)
+		(void)waitpid((pid_t)pid, &st, 0);
+	if (fd >= 0)
+		(void)close((gint)fd);
+}
+
+/* the running tallow */
+fn self_exe() -> own str = inline c () -> own str {
+	gchar *exe = g_file_read_link("/proc/self/exe", NULL);
+
+	return exe != NULL ? exe : g_strdup("tallow");
+}
+
+/* run argv, capturing output: "STATUS\n" then stdout and stderr */
+fn run_capture(argv: [str], cwd: str) -> own str = inline c (argv, cwd) -> own str {
+	gchar **av = g_new0(gchar *, argv->len + 1);
+	gchar *out = NULL;
+	gchar *err = NULL;
+	gint status = -1;
+	GError *error = NULL;
+	gchar *res;
+	guint i;
+
+	for (i = 0; i < argv->len; i++)
+		av[i] = g_ptr_array_index(argv, i);
+	if (!g_spawn_sync(cwd[0] != '\0' ? cwd : NULL, av, NULL, G_SPAWN_DEFAULT, NULL, NULL, &out, &err, &status, &error)) {
+		res = g_strdup_printf("127\n%s\n", error->message);
+		g_error_free(error);
+	} else {
+		gint code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + (WIFSIGNALED(status) ? WTERMSIG(status) : 0);
+
+		res = g_strdup_printf("%d\n%s%s", code, out != NULL ? out : "", err != NULL ? err : "");
+	}
+	g_free(out);
+	g_free(err);
+	g_free(av);
+	return res;
+}
+
+/* the .tlw files under dir (hidden, build and trees directories skipped), one per line */
+fn tlw_files(dir: str, max: i64) -> own str = inline c (dir, max) -> own str {
+	GString *out = g_string_new(NULL);
+	GPtrArray *todo = g_ptr_array_new_with_free_func(g_free);
+	gint64 n = 0;
+
+	g_ptr_array_add(todo, g_strdup(dir));
+	while (todo->len > 0 && n < max) {
+		gchar *d = g_ptr_array_steal_index(todo, todo->len - 1);
+		GDir *gd = g_dir_open(d, 0, NULL);
+		const gchar *name;
+
+		if (gd != NULL) {
+			while ((name = g_dir_read_name(gd)) != NULL && n < max) {
+				gchar *p;
+
+				if (name[0] == '.' || g_strcmp0(name, "build") == 0 || g_strcmp0(name, "trees") == 0 ||
+				    g_strcmp0(name, "node_modules") == 0)
+					continue;
+				p = g_build_filename(d, name, NULL);
+				if (g_file_test(p, G_FILE_TEST_IS_DIR) && !g_file_test(p, G_FILE_TEST_IS_SYMLINK)) {
+					g_ptr_array_add(todo, p);
+				} else {
+					if (g_str_has_suffix(name, ".tlw")) {
+						g_string_append(out, p);
+						g_string_append_c(out, '\n');
+						n++;
+					}
+					g_free(p);
+				}
+			}
+			g_dir_close(gd);
+		}
+		g_free(d);
+	}
+	g_ptr_array_unref(todo);
+	return g_string_free(out, FALSE);
 }
 
 /* file:///a%20b -> /a b */
@@ -67,128 +286,914 @@ fn path_uri(path: str) -> own str = inline c (path) -> own str {
 	return uri != NULL ? uri : g_strdup(path);
 }
 
-/* the server's state: open documents by URI */
-struct Server {
-	docs: own {str: str},
-	search: own [str],
-	shutdown: bool,
+fn abs_path(p: str, base: str) -> own str = inline c (p, base) -> own str {
+	return g_canonicalize_filename(p, base[0] != '\0' ? base : NULL);
 }
 
-/* compile a document with its open text standing in for the file */
-fn compile_doc(sv: Server, uri: str) -> own Compiler {
+/* a duration from the environment, or the default */
+fn env_ms(name: str, dflt: i64) -> i64 {
+	return (getenv(name) ?? "").parse_i64() ?? dflt;
+}
+
+/* ---- the server's state ---- */
+
+/* a background job: a full check (kind "diag") or a command (kind "cmd") */
+struct Job {
+	pid: i64,
+	fd: i64,
+	out: own Buf,
+	kind: own str,
+	uri: own str,
+	version: i64,
+	started: i64,
+	/* the progress token once progress began ("" before) */
+	token: own str,
+}
+
+struct Server {
+	docs: own {str: str},
+	versions: own {str: i64},
+	/* -I from the command line, from initializationOptions / settings */
+	includes: own [str],
+	opt_includes: own [str],
+	std: own str,
+	opt_std: own str,
+	root: own str,
+	docs_dir: own str,
+	exe: own str,
+	/* client capabilities */
+	utf8: bool,
+	snippets: bool,
+	progress: bool,
+	dyn_watch: bool,
+	hint_types: bool,
+	hint_names: bool,
+	shutdown: bool,
+	/* documents waiting for a full check: uri -> time of the last edit */
+	dirty: own {str: i64},
+	jobs: own [Job],
+	seq: i64,
+	/* analysis compiles: key uri + "\n" + variant -> compile, and its text */
+	ana: own {str: Compiler},
+	ana_text: own {str: str},
+	good_text: own {str: str},
+	/* the last full diagnostics per document: JSON array, and its version */
+	diag_json: own {str: str},
+	diag_ver: own {str: i64},
+	/* semantic tokens last sent per document, for deltas */
+	sem_data: own {str: str},
+	sem_id: own {str: str},
+	/* the last completion list, for completionItem/resolve */
+	cands: own [Cand],
+	cand_key: own str,
+	/* the workspace's items, built on demand: "name\tkind\tpath\tline\tcol\tcontainer" */
+	ws_index: own [str],
+	ws_built: bool,
+	/* DEBOUNCE_MS and PROGRESS_MS, or TALLOW_LSP_DEBOUNCE_MS / TALLOW_LSP_PROGRESS_MS */
+	debounce_ms: i64,
+	progress_ms: i64,
+}
+
+/* ---- JSON helpers ---- */
+
+pure fn jo_bool(o: ?Json, key: str) -> bool {
+	match jo_get(o, key) {
+		some v => {
+			match v {
+				JBool { b } => return b,
+				_ => return false,
+			}
+		}
+		none => return false,
+	}
+}
+
+pure fn jo_has(o: ?Json, key: str) -> bool {
+	return jo_get(o, key) != none;
+}
+
+/* the strings of an array member */
+pure fn jo_strs(o: ?Json, key: str) -> own [str] {
+	var out: [str] = [];
+	match jo_get(o, key) {
+		some v => {
+			match v {
+				JArr { items } => {
+					for x in items {
+						match x {
+							JStr { s } => out.push(s.dup()),
+							_ => {}
+						}
+					}
+				}
+				_ => {}
+			}
+		}
+		none => {}
+	}
+	return out;
+}
+
+pure fn reply(id: str, result: str) -> own str = "{\"jsonrpc\":\"2.0\",\"id\":${id},\"result\":${result}}";
+
+pure fn notification(method: str, params: str) -> own str = "{\"jsonrpc\":\"2.0\",\"method\":\"${method}\",\"params\":${params}}";
+
+pure fn jlist(xs: [str]) -> own str = "[${xs.join(",")}]";
+
+/* ---- positions ---- */
+
+pure fn pos_json(b: [u8], ls: [i64], off: i64, utf8: bool) -> own str {
+	var o = off;
+	if o < 0 {
+		o = 0;
+	}
+	if o > b.len() {
+		o = b.len();
+	}
+	return "{\"line\":${line_of(ls, o)},\"character\":${col_of(b, ls, o, utf8)}}";
+}
+
+pure fn range_json(b: [u8], ls: [i64], from: i64, to: i64, utf8: bool) -> own str {
+	return "{\"start\":${pos_json(b, ls, from, utf8)},\"end\":${pos_json(b, ls, to, utf8)}}";
+}
+
+/* a position object of the request -> an offset into b */
+pure fn req_offset(b: [u8], ls: [i64], pos: ?Json, utf8: bool) -> i64 {
+	return pos_offset(b, ls, jo_int(pos, "line"), jo_int(pos, "character"), utf8);
+}
+
+/* ---- search paths ---- */
+
+/* tallow.yaml in `dir` or the nearest parent, or "" */
+fn find_manifest_from(dir: str) -> own str {
+	var d = dir.dup();
+	for _ in 0..64 {
+		let p = d.path_join("tallow.yaml");
+		if file_exists(p) {
+			return p;
+		}
+		let up = d.dirname();
+		if up == d {
+			break;
+		}
+		d = up;
+	}
+	return "".dup();
+}
+
+/* the module search path for a document: settings, its project's sources, -I, std */
+fn search_for(sv: Server, path: str) -> own [str] {
+	var out: [str] = [];
+	for d in sv.opt_includes {
+		out.push(abs_path(d, sv.root));
+	}
+	let man = find_manifest_from(path.dirname());
+	if man.len() > 0 {
+		match read_file(man) {
+			ok text => {
+				let m = manifest_from_yaml(yaml_parse(text));
+				for s in m.sources {
+					out.push(abs_path(s, man.dirname()));
+				}
+			}
+			err e => {}
+		}
+	}
+	for d in sv.includes {
+		out.push(d.dup());
+	}
+	if sv.opt_std.len() > 0 {
+		out.push(abs_path(sv.opt_std, sv.root));
+	} else {
+		out.push(sv.std.dup());
+	}
+	return out;
+}
+
+/*
+ * compile a document's text (the open documents stand in for their files);
+ * full: the diagnostics compile (checked only when it loads, borrow
+ * checker included); else the analysis compile
+ */
+fn compile_text(sv: Server, uri: str, text: str, full: bool) -> own Compiler {
 	var c = compiler_new();
-	for d in sv.search {
+	c.analysis = !full;
+	let path = uri_path(uri);
+	for d in search_for(sv, path) {
 		c.search.push(d.dup());
 	}
-	for u, text in sv.docs {
-		c.overrides[uri_path(u)] = text.dup();
+	for u, t in sv.docs {
+		c.overrides[uri_path(u)] = t.dup();
 	}
-	let path = uri_path(uri);
-	if compiler_load(c, path, true) {
+	c.overrides[path] = text.dup();
+	let loaded = compiler_load(c, path, true);
+	c.load_errs = c.d.errors;
+	if c.root >= 0 && (loaded || !full) {
 		compiler_check(c);
 	}
 	return c;
 }
 
-pure fn range_json(line: i64, col: i64, end_col: i64) -> own str {
-	var l = line - 1;
-	if l < 0 {
-		l = 0;
+pure fn ana_key(uri: str, variant: str) -> own str = "${uri}\n${variant}";
+
+/* make sure the analysis compile `variant` of uri is of `text` */
+fn ensure(sv: Server, uri: str, variant: str, text: str) {
+	let key = ana_key(uri, variant);
+	match sv.ana_text[key] {
+		some t => {
+			if t == text {
+				return;
+			}
+		}
+		none => {}
 	}
-	var ch = col - 1;
-	if ch < 0 {
-		ch = 0;
-	}
-	return "{\"start\":{\"line\":${l},\"character\":${ch}},\"end\":{\"line\":${l},\"character\":${end_col}}}";
+	var c = compile_text(sv, uri, text, false);
+	sv.ana[key] = c;
+	sv.ana_text[key] = text.dup();
 }
 
-/* publish the document's diagnostics */
-fn publish(sv: Server, uri: str) {
-	let c = compile_doc(sv, uri);
-	let path = uri_path(uri);
-	var items = buf_new();
-	for r in c.d.recs {
-		if r.src < 0 || r.src >= c.d.sources.len() || c.d.sources[r.src].path != path {
-			continue;
-		}
-		if items.len() > 0 {
-			items.push(",");
-		}
-		items.push("{\"range\":${range_json(r.line, r.col, r.col)},\"severity\":1,\"code\":${json_quote(r.code)},\"source\":\"tallow\",\"message\":${json_quote(r.msg)}}");
+pure fn load_errs_of(c: ?Compiler) -> i64 {
+	match c {
+		some x => return x.load_errs,
+		none => return 1,
 	}
-	lsp_write("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":${json_quote(uri)},\"diagnostics\":[${items.str()}]}}");
 }
 
-/* the identifier around a 0-based line / column */
-pure fn word_at(text: str, line: i64, col: i64) -> own str {
+/* the text with line `line` blanked: the usual broken line while typing */
+pure fn blank_line(text: str, line: i64) -> own str {
 	let lines = text.split("\n");
-	if line < 0 || line >= lines.len() {
-		return "".dup();
-	}
-	let l = lines[line];
-	var a = col;
-	if a > l.len() {
-		a = l.len();
-	}
-	while a > 0 && (is_alnum(l[a - 1]) || l[a - 1] == '_') {
-		a -= 1;
-	}
-	var b = col;
-	if b < 0 {
-		b = 0;
-	}
-	while b < l.len() && (is_alnum(l[b]) || l[b] == '_') {
-		b += 1;
-	}
-	if b <= a {
-		return "".dup();
-	}
-	return l[a..b];
-}
-
-/* an item named `name`: the root module first, then every other module */
-pure fn find_named_item(c: Compiler, name: str) -> i64 {
-	if c.root >= 0 {
-		match c.modules[c.root].names[name] {
-			some idx => return c.root * ITEM_SHIFT + idx,
-			none => {}
-		}
-	}
-	for m, md in c.modules {
-		match md.names[name] {
-			some idx => return m * ITEM_SHIFT + idx,
-			none => {}
-		}
-	}
-	return -1;
-}
-
-/* the source lines of an item's head: from its location to `{` or `=` */
-fn item_head(c: Compiler, it: Item) -> own str {
-	if it.loc.src < 0 || it.loc.src >= c.d.sources.len() {
-		return it.name.dup();
-	}
-	let lines = c.d.sources[it.loc.src].text.split("\n");
 	var out = buf_new();
-	var i = it.loc.line - 1;
-	var n = 0;
-	while i >= 0 && i < lines.len() && n < 6 {
-		let l = lines[i].trim();
-		if out.len() > 0 {
+	for i, l in lines {
+		if i > 0 {
 			out.push("\n");
 		}
-		out.push(l);
-		n += 1;
-		if l.contains("{") || l.ends_with(";") || (l.contains(" = ") && !l.contains("::")) {
-			break;
+		if i != line {
+			out.push(l);
 		}
-		i += 1;
 	}
 	return out.take();
 }
 
+/*
+ * the analysis compile to answer from: the current text; when it does not
+ * parse and the request is about the cursor, the text with the cursor's
+ * line blanked, else the last text that parsed
+ */
+fn pick(sv: Server, uri: str, line: i64, at_cursor: bool) -> own str {
+	let text = (sv.docs[uri] ?? "").dup();
+	ensure(sv, uri, "cur", text);
+	let cur = ana_key(uri, "cur");
+	if load_errs_of(sv.ana[cur]) == 0 {
+		sv.good_text[uri] = text.dup();
+		return cur;
+	}
+	if !at_cursor {
+		return cur;
+	}
+	let fixed = blank_line(text, line);
+	ensure(sv, uri, "fix", fixed);
+	let fk = ana_key(uri, "fix");
+	if load_errs_of(sv.ana[fk]) == 0 {
+		return fk;
+	}
+	let good = (sv.good_text[uri] ?? "").dup();
+	if good.len() > 0 {
+		ensure(sv, uri, "good", good);
+		return ana_key(uri, "good");
+	}
+	return cur;
+}
+
+/* the uri a source path has: the open document's when it is open */
+fn uri_for_path(sv: Server, path: str) -> own str {
+	for u, _ in sv.docs {
+		if uri_path(u) == path {
+			return u.dup();
+		}
+	}
+	return path_uri(path);
+}
+
+/* the root module's source bytes of a compile */
+pure fn root_bytes(c: Compiler) -> borrow(c) [u8] {
+	return c.d.sources[c.modules[c.root].src].bytes;
+}
+
+/* is module m one the user may edit (not the prelude, std, or a GIR namespace)? */
+pure fn user_module(c: Compiler, m: i64, std: str) -> bool {
+	if m < 0 || m >= c.modules.len() {
+		return false;
+	}
+	let md = c.modules[m];
+	if md.is_gir || md.is_prelude || md.src < 0 {
+		return false;
+	}
+	return std.len() == 0 || !c.d.sources[md.src].path.starts_with(std);
+}
+
+/* the std directory in effect */
+fn std_dir(sv: Server) -> own str {
+	if sv.opt_std.len() > 0 {
+		return abs_path(sv.opt_std, sv.root);
+	}
+	return sv.std.dup();
+}
+
+/* a location JSON for an offset range in source `src` of a compile */
+fn loc_json(sv: Server, c: Compiler, src: i64, from: i64, to: i64) -> own str {
+	let s = c.d.sources[src];
+	let ls = line_starts(s.bytes);
+	return "{\"uri\":${json_quote(uri_for_path(sv, s.path))},\"range\":${range_json(s.bytes, ls, from, to, sv.utf8)}}";
+}
+
+/* the declaration of a key: source index and offset; (-1, -1) when unknown */
+pure fn key_decl(c: Compiler, key: str, std: str) -> (i64, i64) {
+	let id = key_item(key);
+	if id >= 0 {
+		let it = item_of(c, id);
+		if c.modules[id / ITEM_SHIFT].is_gir || it.loc.src < 0 {
+			return (-1, -1);
+		}
+		var off = it.loc.off;
+		if it.impl_self.len() > 0 && it.k is IExternFn {
+			let pfx = "${snake_case(it.impl_self)}_";
+			if it.name.starts_with(pfx) {
+				off = find_word(c.d.sources[it.loc.src].bytes, it.loc.off, it.name[pfx.len()..], 128);
+			}
+		}
+		return (it.loc.src, off);
+	}
+	let mid = key_module(key);
+	if mid >= 0 && mid < c.modules.len() {
+		return (c.modules[mid].src, 0);
+	}
+	/* a local, field or variant: its declaring occurrence */
+	for m in 0..c.modules.len() {
+		if !user_module(c, m, "") {
+			continue;
+		}
+		let o = module_occs(c, m);
+		for x in o.list {
+			if x.decl && x.key.len() > 0 && canon_key(o.als, x.key) == key {
+				return (c.modules[m].src, x.off);
+			}
+		}
+	}
+	return (-1, -1);
+}
+
+/* ---- diagnostics ---- */
+
+/* the diagnostics of a full compile for the document at `path`, as a JSON array */
+fn diag_array(sv: Server, c: Compiler, path: str) -> own str {
+	var items: [str] = [];
+	var src = -1;
+	for i, s in c.d.sources {
+		if s.path == path {
+			src = i;
+		}
+	}
+	if src < 0 {
+		return "[]".dup();
+	}
+	let b = c.d.sources[src].bytes;
+	let ls = line_starts(b);
+	var href = "".dup();
+	if sv.docs_dir.len() > 0 {
+		let f = sv.docs_dir.path_join("reference/diagnostics.org");
+		if file_exists(f) {
+			href = path_uri(f);
+		}
+	}
+	for r in c.d.recs {
+		if r.src != src {
+			continue;
+		}
+		let off = offset_at(b, ls, r.line - 1, r.col - 1);
+		var n = ident_len(b, off);
+		if n == 0 {
+			n = 1;
+		}
+		var related: [str] = [];
+		for nt in r.notes {
+			if nt.src >= 0 && nt.src < c.d.sources.len() {
+				let ns = c.d.sources[nt.src];
+				let nls = line_starts(ns.bytes);
+				let no = offset_at(ns.bytes, nls, nt.line - 1, nt.col - 1);
+				var nl = ident_len(ns.bytes, no);
+				if nl == 0 {
+					nl = 1;
+				}
+				related.push("{\"location\":{\"uri\":${json_quote(uri_for_path(sv, ns.path))},\"range\":${range_json(ns.bytes, nls, no, no + nl, sv.utf8)}},\"message\":${json_quote(nt.msg)}}");
+			}
+		}
+		var extra = "".dup();
+		if related.len() > 0 {
+			extra = ",\"relatedInformation\":${jlist(related)}";
+		}
+		if href.len() > 0 {
+			extra = "${extra},\"codeDescription\":{\"href\":${json_quote("${href}#codes")}}";
+		}
+		items.push("{\"range\":${range_json(b, ls, off, off + n, sv.utf8)},\"severity\":1,\"code\":${json_quote(r.code)},\"source\":\"tallow\",\"message\":${json_quote(r.msg)}${extra}}");
+	}
+	/* unused locals, as hints, when the program checks */
+	if c.d.errors == 0 && c.root >= 0 && c.modules[c.root].src == src {
+		let o = module_occs(c, c.root);
+		for x in o.list {
+			let sid = key_sym(x.key);
+			if !x.decl || sid < 0 || sid >= c.syms.len() {
+				continue;
+			}
+			let s = c.syms[sid];
+			if s.kind != YLocal || s.used || s.is_binding || s.is_loop || s.is_capture || s.name.starts_with("_") {
+				continue;
+			}
+			items.push("{\"range\":${range_json(b, ls, x.off, x.off + x.len, sv.utf8)},\"severity\":4,\"tags\":[1],\"source\":\"tallow\",\"message\":${json_quote("`${s.name}` is never used")}}");
+		}
+	}
+	return jlist(items);
+}
+
+fn publish_json(uri: str, version: i64, arr: str) {
+	lsp_write(notification("textDocument/publishDiagnostics", "{\"uri\":${json_quote(uri)},\"version\":${version},\"diagnostics\":${arr}}"));
+}
+
+/* the full diagnostics of a document now, in this process */
+fn diagnostics_now(sv: Server, uri: str) -> own str {
+	let text = (sv.docs[uri] ?? "").dup();
+	let c = compile_text(sv, uri, text, true);
+	return diag_array(sv, c, uri_path(uri));
+}
+
+/* start the full check of a document in a child process (a stale one is killed) */
+fn start_check(sv: Server, uri: str) {
+	var i = 0;
+	while i < sv.jobs.len() {
+		if sv.jobs[i].kind == "diag" && sv.jobs[i].uri == uri {
+			job_kill(sv.jobs[i].pid, sv.jobs[i].fd);
+			end_progress(sv.jobs[i].token);
+			sv.jobs.remove(i);
+		} else {
+			i += 1;
+		}
+	}
+	let r = job_fork();
+	if r == 0 {
+		/* no fork: check here */
+		let arr = diagnostics_now(sv, uri);
+		let v = sv.versions[uri] ?? 0;
+		sv.diag_json[uri] = arr.dup();
+		sv.diag_ver[uri] = v;
+		publish_json(uri, v, arr);
+		return;
+	}
+	if r < 0 {
+		/* the child: check, hand the JSON back, exit */
+		let arr = diagnostics_now(sv, uri);
+		job_child_exit(-r - 1, arr);
+		return;
+	}
+	sv.jobs.push(Job { pid = r / 65536, fd = r % 65536, out = buf_new(), kind = "diag", uri = uri.dup(),
+		version = sv.versions[uri] ?? 0, started = now_ms(), token = "" });
+}
+
+fn end_progress(token: str) {
+	if token.len() > 0 {
+		lsp_write(notification("$/progress", "{\"token\":${json_quote(token)},\"value\":{\"kind\":\"end\"}}"));
+	}
+}
+
+/* a job's output is complete: publish it (or forward it) */
+fn job_done(sv: Server, j: Job) {
+	job_reap(j.pid, j.fd);
+	end_progress(j.token);
+	if j.kind == "diag" {
+		let cur = sv.versions[j.uri] ?? 0;
+		if sv.docs.has(j.uri) && cur == j.version {
+			let arr = j.out.str().dup();
+			sv.diag_json[j.uri] = arr.dup();
+			sv.diag_ver[j.uri] = cur;
+			publish_json(j.uri, cur, arr);
+		}
+	} else {
+		lsp_write_raw(j.out.str());
+	}
+}
+
+/* is more input already waiting? */
+fn input_waiting(inbuf: Buf) -> bool {
+	if inbuf.len() > 0 {
+		return true;
+	}
+	let fds: [i64] = [0];
+	return io_poll(fds, 0) != 0;
+}
+
+/* start checks of quiet documents, and progress for slow ones */
+fn tick(sv: Server, inbuf: Buf) {
+	let now = now_ms();
+	if !input_waiting(inbuf) {
+		var due: [str] = [];
+		for u, t in sv.dirty {
+			if now - t >= sv.debounce_ms {
+				due.push(u.dup());
+			}
+		}
+		for u in due {
+			sv.dirty.remove(u);
+			if sv.docs.has(u) {
+				start_check(sv, u);
+			}
+		}
+	}
+	begin_progress(sv);
+}
+
+/* report progress for checks that have run for a while */
+fn begin_progress(sv: Server) {
+	if !sv.progress {
+		return;
+	}
+	let now = now_ms();
+	for j in sv.jobs {
+		if j.kind == "diag" && j.token.len() == 0 && now - j.started >= sv.progress_ms {
+			sv.seq += 1;
+			let tok = "tallow-check-${sv.seq}";
+			lsp_write("{\"jsonrpc\":\"2.0\",\"id\":${json_quote(tok)},\"method\":\"window/workDoneProgress/create\",\"params\":{\"token\":${json_quote(tok)}}}");
+			lsp_write(notification("$/progress", "{\"token\":${json_quote(tok)},\"value\":{\"kind\":\"begin\",\"title\":\"tallow check\",\"message\":${json_quote(uri_path(j.uri).basename())},\"cancellable\":false}}"));
+			j.token = tok.dup();
+		}
+	}
+}
+
+/* how long to wait for input before the next tick (-1: until input) */
+fn wait_ms(sv: Server) -> i64 {
+	let now = now_ms();
+	var ms = -1;
+	for _, t in sv.dirty {
+		var left = t + sv.debounce_ms - now;
+		if left < 0 {
+			left = 0;
+		}
+		if ms < 0 || left < ms {
+			ms = left;
+		}
+	}
+	if sv.progress {
+		for j in sv.jobs {
+			if j.kind == "diag" && j.token.len() == 0 {
+				var left = j.started + sv.progress_ms - now;
+				if left < 0 {
+					left = 0;
+				}
+				if ms < 0 || left < ms {
+					ms = left;
+				}
+			}
+		}
+	}
+	return ms;
+}
+
+/* read finished jobs' output (waiting up to ms); returns whether stdin is ready */
+fn pump(sv: Server, ms: i64, with_stdin: bool) -> bool {
+	var fds: [i64] = [];
+	if with_stdin {
+		fds.push(0);
+	} else {
+		fds.push(-1);
+	}
+	for j in sv.jobs {
+		fds.push(j.fd);
+	}
+	let ready = io_poll(fds, ms);
+	var done: [i64] = [];
+	for i, j in sv.jobs {
+		if (ready >> (i + 1)) & 1 == 1 {
+			if !io_fill(j.fd, j.out) {
+				done.push(i);
+			}
+		}
+	}
+	var k = done.len() - 1;
+	while k >= 0 {
+		let idx = done[k];
+		job_done(sv, sv.jobs[idx]);
+		sv.jobs.remove(idx);
+		k -= 1;
+	}
+	return with_stdin && (ready & 1) == 1;
+}
+
+/* finish every pending check now (shutdown, or a test asking for them) */
+fn flush_checks(sv: Server) {
+	var due: [str] = [];
+	for u, _ in sv.dirty {
+		due.push(u.dup());
+	}
+	for u in due {
+		sv.dirty.remove(u);
+		if sv.docs.has(u) {
+			start_check(sv, u);
+		}
+	}
+	/* checks run to the end; commands get a few seconds */
+	let deadline = now_ms() + 5000;
+	var guard = 0;
+	while guard < 100000 {
+		guard += 1;
+		var any = false;
+		for j in sv.jobs {
+			if j.kind == "diag" || now_ms() < deadline {
+				any = true;
+			}
+		}
+		if !any {
+			break;
+		}
+		begin_progress(sv);
+		pump(sv, 100, false);
+	}
+}
+
+/* ---- documents ---- */
+
+/* a document changed: forget its analyses and schedule its check */
+fn touched(sv: Server, uri: str, delay: bool) {
+	for v in ["cur", "fix"] {
+		let k = ana_key(uri, v);
+		sv.ana.remove(k);
+		sv.ana_text.remove(k);
+	}
+	var t = now_ms();
+	if !delay {
+		t = t - sv.debounce_ms;
+	}
+	sv.dirty[uri] = t;
+	/* importers of this document see the new text too */
+	for u, _ in sv.docs {
+		if u != uri && !sv.dirty.has(u) {
+			sv.dirty[u] = now_ms();
+		}
+	}
+	sv.ws_built = false;
+}
+
+/* everything outside the editor may have changed: drop every cache */
+fn invalidate_all(sv: Server) {
+	sv.ana = {};
+	sv.ana_text = {};
+	sv.ws_built = false;
+	for u, _ in sv.docs {
+		sv.dirty[u] = now_ms() - sv.debounce_ms;
+	}
+}
+
+/* apply one contentChanges entry: a range edit, or the whole text */
+fn apply_change(sv: Server, text: str, ch: Json) -> own str {
+	match json_get(ch, "range") {
+		some r => {
+			let b = text.bytes();
+			let ls = line_starts(b);
+			let a = req_offset(b, ls, json_get(r, "start"), sv.utf8);
+			var z = req_offset(b, ls, json_get(r, "end"), sv.utf8);
+			if z < a {
+				z = a;
+			}
+			return "${bytes_slice(b, 0, a)}${json_str(ch, "text")}${bytes_slice(b, z, b.len())}";
+		}
+		none => return json_str(ch, "text").dup(),
+	}
+}
+
+/* ---- requests ---- */
+
+pure fn kind_name(k: i64) -> str {
+	return match k {
+		0 => "namespace", 1 => "type", 2 => "struct", 3 => "enum", 4 => "interface", 5 => "enumMember",
+		6 => "function", 7 => "method", 8 => "parameter", 9 => "variable", 10 => "property", 11 => "keyword",
+		12 => "string", 13 => "number", 14 => "comment", 15 => "typeParameter", _ => "event",
+	};
+}
+
+fn capabilities(sv: Server) -> own str {
+	var types: [str] = [];
+	for k in 0..17 {
+		types.push(json_quote(kind_name(k)));
+	}
+	var enc = "utf-16";
+	if sv.utf8 {
+		enc = "utf-8";
+	}
+	var out = buf_new();
+	out.push("{\"positionEncoding\":\"${enc}\",\"textDocumentSync\":{\"openClose\":true,\"change\":2,\"save\":{\"includeText\":false}},");
+	out.push("\"hoverProvider\":true,\"definitionProvider\":true,\"declarationProvider\":true,\"typeDefinitionProvider\":true,\"implementationProvider\":true,");
+	out.push("\"referencesProvider\":true,\"documentHighlightProvider\":true,\"documentSymbolProvider\":true,\"workspaceSymbolProvider\":true,");
+	out.push("\"completionProvider\":{\"triggerCharacters\":[\".\",\":\"],\"resolveProvider\":true},");
+	out.push("\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"],\"retriggerCharacters\":[\",\"]},");
+	out.push("\"documentFormattingProvider\":true,\"documentRangeFormattingProvider\":true,");
+	out.push("\"documentOnTypeFormattingProvider\":{\"firstTriggerCharacter\":\"}\"},");
+	out.push("\"renameProvider\":{\"prepareProvider\":true},");
+	out.push("\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\",\"source.organizeImports\"]},");
+	out.push("\"codeLensProvider\":{\"resolveProvider\":false},");
+	out.push("\"executeCommandProvider\":{\"commands\":[\"tallow.run\",\"tallow.runTest\"]},");
+	out.push("\"inlayHintProvider\":true,\"foldingRangeProvider\":true,\"selectionRangeProvider\":true,");
+	out.push("\"callHierarchyProvider\":true,\"typeHierarchyProvider\":true,\"documentLinkProvider\":{\"resolveProvider\":false},");
+	out.push("\"diagnosticProvider\":{\"interFileDependencies\":true,\"workspaceDiagnostics\":false},");
+	out.push("\"semanticTokensProvider\":{\"legend\":{\"tokenTypes\":${jlist(types)},\"tokenModifiers\":[\"declaration\",\"readonly\",\"defaultLibrary\"]},\"full\":{\"delta\":true},\"range\":true}}");
+	return out.take();
+}
+
+/* settings: initializationOptions or workspace/didChangeConfiguration's `tallow` */
+fn apply_settings(sv: Server, o: ?Json) {
+	if jo_has(o, "includeDirs") {
+		sv.opt_includes = jo_strs(o, "includeDirs");
+	}
+	if jo_has(o, "std") {
+		sv.opt_std = jo_str(o, "std").dup();
+	}
+	let ih = jo_get(o, "inlayHints");
+	if jo_has(ih, "types") {
+		sv.hint_types = jo_bool(ih, "types");
+	}
+	if jo_has(ih, "parameterNames") {
+		sv.hint_names = jo_bool(ih, "parameterNames");
+	}
+}
+
+fn initialize(sv: Server, id: str, params: ?Json) {
+	let caps = jo_get(params, "capabilities");
+	for e in jo_strs(jo_get(caps, "general"), "positionEncodings") {
+		if e == "utf-8" {
+			sv.utf8 = true;
+		}
+	}
+	sv.snippets = jo_bool(jo_get(jo_get(jo_get(caps, "textDocument"), "completion"), "completionItem"), "snippetSupport");
+	sv.progress = jo_bool(jo_get(caps, "window"), "workDoneProgress");
+	sv.dyn_watch = jo_bool(jo_get(jo_get(caps, "workspace"), "didChangeWatchedFiles"), "dynamicRegistration");
+	let ru = jo_str(params, "rootUri");
+	if ru.len() > 0 {
+		sv.root = uri_path(ru);
+	} else if jo_str(params, "rootPath").len() > 0 {
+		sv.root = jo_str(params, "rootPath").dup();
+	}
+	apply_settings(sv, jo_get(params, "initializationOptions"));
+	lsp_write(reply(id, "{\"capabilities\":${capabilities(sv)},\"serverInfo\":{\"name\":\"tallow-lsp\"}}"));
+}
+
+/* the uri and the analysis key for a request about a position */
+fn req_uri(params: ?Json) -> own str = jo_str(jo_get(params, "textDocument"), "uri").dup();
+
+/* ---- completion ---- */
+
+pure fn cand_json(cd: Cand, i: i64, snippets: bool) -> own str {
+	var extra = "".dup();
+	if cd.insert.len() > 0 && snippets {
+		extra = ",\"insertText\":${json_quote(cd.insert)},\"insertTextFormat\":2";
+	}
+	return "{\"label\":${json_quote(cd.label)},\"kind\":${cd.kind},\"detail\":${json_quote(cd.detail)},\"sortText\":${json_quote(cd.sort)},\"data\":${i}${extra}}";
+}
+
+fn completion(sv: Server, id: str, params: ?Json) {
+	let uri = req_uri(params);
+	let text = (sv.docs[uri] ?? "").dup();
+	let tb = text.bytes();
+	let tls = line_starts(tb);
+	let pos = jo_get(params, "position");
+	let line = jo_int(pos, "line");
+	let off = req_offset(tb, tls, pos, sv.utf8);
+	let key = pick(sv, uri, line, true);
+	/* what is being completed: the word before the cursor, after `.`? */
+	let ws = ident_start(tb, off);
+	let prefix = bytes_slice(tb, ws, off);
+	var cands: [Cand] = [];
+	match sv.ana[key] {
+		some c => {
+			if c.root >= 0 {
+				let cb = root_bytes(c);
+				let cls = line_starts(cb);
+				let coff = offset_at(cb, cls, line, off - tls[line_of(tls, off)]);
+				let binds = scope_at(c, c.root, coff);
+				if ws > 0 && tb[ws - 1] == '.' && !(ws > 1 && tb[ws - 2] == '.') {
+					let segs = chain_before(tb, ws - 1);
+					cands = member_cands(c, c.root, resolve_chain(c, c.root, binds, segs));
+				} else if ws > 1 && tb[ws - 1] == ':' && tb[ws - 2] == ':' {
+					/* `name ::` signatures: types */
+					cands = general_cands(c, c.root, binds, false);
+				} else {
+					cands = general_cands(c, c.root, binds, sv.snippets);
+				}
+			}
+		}
+		none => {}
+	}
+	/* very long lists are cut to what matches what was typed */
+	var incomplete = false;
+	var items: [str] = [];
+	var kept: [Cand] = [];
+	for cd in cands {
+		if cands.len() > 2000 && prefix.len() > 0 && !fuzzy_match(cd.label, prefix) {
+			incomplete = true;
+			continue;
+		}
+		items.push(cand_json(cd, kept.len(), sv.snippets));
+		kept.push(Cand { label = cd.label.dup(), kind = cd.kind, detail = cd.detail.dup(), sort = cd.sort.dup(), item = cd.item, insert = cd.insert.dup() });
+	}
+	sv.cands = kept;
+	sv.cand_key = key.dup();
+	lsp_write(reply(id, "{\"isIncomplete\":${incomplete},\"items\":${jlist(items)}}"));
+}
+
+fn completion_resolve(sv: Server, id: str, params: ?Json) {
+	var out = "null".dup();
+	match params {
+		some p => {
+			out = json_text(p);
+			let i = json_int(p, "data");
+			if i >= 0 && i < sv.cands.len() && sv.cands[i].item >= 0 {
+				let item = sv.cands[i].item;
+				var doc = "".dup();
+				match sv.ana[sv.cand_key] {
+					some c => {
+						if item < c.modules.len() * ITEM_SHIFT {
+							let it = item_of(c, item);
+							if it.loc.src >= 0 && !c.modules[item / ITEM_SHIFT].is_gir {
+								doc = doc_comment(c.d.sources[it.loc.src].bytes, line_start_of(c.d.sources[it.loc.src].bytes, it.loc.off));
+							}
+						}
+					}
+					none => {}
+				}
+				if doc.len() > 0 {
+					let body = out[0..out.len() - 1];
+					out = "${body},\"documentation\":{\"kind\":\"markdown\",\"value\":${json_quote(doc)}}}";
+				}
+			}
+		}
+		none => {}
+	}
+	lsp_write(reply(id, out));
+}
+
+/* ---- signature help ---- */
+
+fn signature_help(sv: Server, id: str, params: ?Json) {
+	let uri = req_uri(params);
+	let text = (sv.docs[uri] ?? "").dup();
+	let tb = text.bytes();
+	let tls = line_starts(tb);
+	let pos = jo_get(params, "position");
+	let line = jo_int(pos, "line");
+	let off = req_offset(tb, tls, pos, sv.utf8);
+	let cc = call_context(tb, off);
+	if cc.open < 0 {
+		lsp_write(reply(id, "null"));
+		return;
+	}
+	let segs = chain_before(tb, cc.open);
+	let key = pick(sv, uri, line, true);
+	var out = "null".dup();
+	match sv.ana[key] {
+		some c => {
+			if c.root >= 0 {
+				let cb = root_bytes(c);
+				let cls = line_starts(cb);
+				let coff = offset_at(cb, cls, line, off - tls[line_of(tls, off)]);
+				let binds = scope_at(c, c.root, coff);
+				let si = signature_of(c, c.root, binds, segs);
+				if si.label.len() > 0 {
+					var ps: [str] = [];
+					for p in si.params {
+						ps.push("{\"label\":${json_quote(p)}}");
+					}
+					var doc = "".dup();
+					if si.item >= 0 {
+						let it = item_of(c, si.item);
+						if it.loc.src >= 0 && !c.modules[si.item / ITEM_SHIFT].is_gir {
+							let sb = c.d.sources[it.loc.src].bytes;
+							let d = doc_comment(sb, line_start_of(sb, it.loc.off));
+							if d.len() > 0 {
+								doc = ",\"documentation\":{\"kind\":\"markdown\",\"value\":${json_quote(d)}}";
+							}
+						}
+					}
+					var active = cc.active;
+					if active >= si.params.len() && si.params.len() > 0 {
+						active = si.params.len() - 1;
+					}
+					out = "{\"signatures\":[{\"label\":${json_quote(si.label)},\"parameters\":${jlist(ps)}${doc},\"activeParameter\":${active}}],\"activeSignature\":0,\"activeParameter\":${active}}";
+				}
+			}
+		}
+		none => {}
+	}
+	lsp_write(reply(id, out));
+}
+
+/* ---- hover, definition, references ---- */
+
 /* the C an item becomes, up to its body */
-fn item_c(c: Compiler, id: i64) -> own str {
+pure fn item_c(c: Compiler, id: i64) -> own str {
 	let chunk = c.chunks[id] ?? "";
 	var out = buf_new();
 	for l in chunk.split("\n") {
@@ -210,82 +1215,1669 @@ fn item_c(c: Compiler, id: i64) -> own str {
 	return out.take();
 }
 
-fn hover(sv: Server, id_text: str, params: ?Json) {
-	let uri = jo_str(jo_get(params, "textDocument"), "uri");
-	let pos = jo_get(params, "position");
-	let text = sv.docs[uri] ?? "";
-	let word = word_at(text, jo_int(pos, "line"), jo_int(pos, "character"));
-	var c = compile_doc(sv, uri);
-	let id = find_named_item(c, word);
-	if word.len() == 0 || id < 0 {
-		lsp_write("{\"jsonrpc\":\"2.0\",\"id\":${id_text},\"result\":null}");
-		return;
+/* the source lines of an item's head: from its location to `{` or `=` */
+pure fn item_head(c: Compiler, it: Item) -> own str {
+	if it.loc.src < 0 || it.loc.src >= c.d.sources.len() || c.modules[it.mod_id].is_gir {
+		return "".dup();
 	}
-	var value = "```tallow\n${item_head(c, item_of(c, id))}\n```";
-	if c.d.errors == 0 {
-		emit_program(c);
-		let cc = item_c(c, id);
-		if cc.len() > 0 {
-			value = "${value}\n```c\n${cc}\n```";
+	let b = c.d.sources[it.loc.src].bytes;
+	var i = line_start_of(b, it.loc.off);
+	var out = buf_new();
+	var n = 0;
+	while i < b.len() && n < 6 {
+		var e = i;
+		while e < b.len() && b[e] != '\n' {
+			e += 1;
+		}
+		let l = bytes_slice(b, i, e).trim();
+		if out.len() > 0 {
+			out.push("\n");
+		}
+		out.push(l);
+		n += 1;
+		if l.contains("{") || l.ends_with(";") || (l.contains(" = ") && !l.contains("::")) {
+			break;
+		}
+		i = e + 1;
+	}
+	return out.take();
+}
+
+/* hover text of what `key` names */
+pure fn key_hover(c: Compiler, key: str) -> own str {
+	let sid = key_sym(key);
+	if sid >= 0 && sid < c.syms.len() {
+		let s = c.syms[sid];
+		var what = "let";
+		if s.kind == YParam {
+			what = "param";
+		} else if s.is_capture {
+			what = "capture";
+		} else if s.mutable {
+			what = "var";
+		}
+		return "```tallow\n(${what}) ${s.name}: ${slot_text(c, s.ty, s.ownp)}\n```";
+	}
+	if key.starts_with("f") || key.starts_with("g") {
+		match key.find(".") {
+			some dot => {
+				let owner = key[1..dot].parse_i64() ?? -1;
+				if owner < 0 {
+					return "".dup();
+				}
+				let it = item_of(c, owner);
+				var fname = key[dot + 1..];
+				var fields = item_fields(c, it);
+				var label = it.name.dup();
+				if key.starts_with("g") {
+					match fname.find(".") {
+						some d2 => {
+							let vi = fname[0..d2].parse_i64() ?? -1;
+							let vs = item_variants(c, it);
+							if vi >= 0 && vi < vs.len() {
+								fields = vs[vi].fields;
+								label = "${it.name}.${vs[vi].name}";
+							}
+							fname = fname[d2 + 1..];
+						}
+						none => {}
+					}
+				}
+				let fi = find_field(fields, fname);
+				if fi < 0 {
+					return "".dup();
+				}
+				let f = fields[fi];
+				var doc = "".dup();
+				if f.loc.src >= 0 {
+					let sb = c.d.sources[f.loc.src].bytes;
+					doc = doc_comment(sb, line_start_of(sb, f.loc.off));
+				}
+				var text = "```tallow\n(field) ${label}.${fname}: ${slot_text(c, f.ty, f.ownp)}\n```";
+				if doc.len() > 0 {
+					text = "${text}\n\n${doc}";
+				}
+				return text;
+			}
+			none => return "".dup(),
 		}
 	}
-	lsp_write("{\"jsonrpc\":\"2.0\",\"id\":${id_text},\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":${json_quote(value)}}}}");
+	if key.starts_with("v") {
+		match key.find(".") {
+			some dot => {
+				let owner = key[1..dot].parse_i64() ?? -1;
+				let vi = key[dot + 1..].parse_i64() ?? -1;
+				if owner < 0 || vi < 0 {
+					return "".dup();
+				}
+				let it = item_of(c, owner);
+				let vs = item_variants(c, it);
+				if vi >= vs.len() {
+					return "".dup();
+				}
+				var fs: [str] = [];
+				for f in vs[vi].fields {
+					fs.push("${f.name}: ${slot_text(c, f.ty, f.ownp)}");
+				}
+				var body = "".dup();
+				if fs.len() > 0 {
+					body = " { ${fs.join(", ")} }";
+				}
+				return "```tallow\n(variant) ${it.name}.${vs[vi].name}${body}\n```";
+			}
+			none => return "".dup(),
+		}
+	}
+	let mid = key_module(key);
+	if mid >= 0 && mid < c.modules.len() {
+		let md = c.modules[mid];
+		var kind = "module";
+		if md.is_gir {
+			kind = "GIR namespace";
+		}
+		var path = "".dup();
+		if md.src >= 0 {
+			path = c.d.sources[md.src].path.dup();
+		}
+		return "```tallow\n(${kind}) ${md.name ?? ""}\n```\n${path}";
+	}
+	return "".dup();
 }
 
-fn definition(sv: Server, id_text: str, params: ?Json) {
-	let uri = jo_str(jo_get(params, "textDocument"), "uri");
+fn hover(sv: Server, id: str, params: ?Json) {
+	let uri = req_uri(params);
 	let pos = jo_get(params, "position");
-	let text = sv.docs[uri] ?? "";
-	let word = word_at(text, jo_int(pos, "line"), jo_int(pos, "character"));
-	let c = compile_doc(sv, uri);
-	let id = find_named_item(c, word);
-	if word.len() == 0 || id < 0 || item_of(c, id).loc.src < 0 {
-		lsp_write("{\"jsonrpc\":\"2.0\",\"id\":${id_text},\"result\":null}");
+	let key = pick(sv, uri, jo_int(pos, "line"), false);
+	var value = "".dup();
+	var item = -1;
+	match sv.ana[key] {
+		some c => {
+			if c.root >= 0 {
+				let cb = root_bytes(c);
+				let cls = line_starts(cb);
+				let off = req_offset(cb, cls, pos, sv.utf8);
+				let o = module_occs(c, c.root);
+				let k = key_at(o, off);
+				item = key_item(k);
+				if k.len() > 0 && item < 0 {
+					value = key_hover(c, k);
+				} else if item < 0 {
+					/* not an occurrence: an item named by the word */
+					let w = ident_at(cb, ident_start(cb, off));
+					if w.len() > 0 {
+						item = lookup_name(c, c.root, w);
+					}
+				}
+				if item >= 0 {
+					let it = item_of(c, item);
+					var head = item_head(c, it);
+					if head.len() == 0 {
+						head = item_detail(c, item);
+					}
+					value = "```tallow\n${head}\n```";
+					if it.loc.src >= 0 && !c.modules[item / ITEM_SHIFT].is_gir {
+						let sb = c.d.sources[it.loc.src].bytes;
+						let d = doc_comment(sb, line_start_of(sb, it.loc.off));
+						if d.len() > 0 {
+							value = "${value}\n\n${d}";
+						}
+					}
+				}
+			}
+		}
+		none => {}
+	}
+	/* the C it lowers to, from a compile without errors */
+	if item >= 0 {
+		var cc = "".dup();
+		match sv.ana[key] {
+			some c => {
+				if c.d.errors == 0 {
+					cc = "?".dup();
+				}
+			}
+			none => {}
+		}
+		if cc.len() > 0 {
+			/* a compile kept for its C: emitted once per text */
+			let text = (sv.ana_text[key] ?? "").dup();
+			ensure(sv, uri, "emit", text);
+			match sv.ana[ana_key(uri, "emit")] {
+				some full => {
+					if full.d.errors == 0 && item < full.modules.len() * ITEM_SHIFT {
+						if full.chunks.len() == 0 {
+							emit_program(full);
+						}
+						let ctext = item_c(full, item);
+						if ctext.len() > 0 {
+							value = "${value}\n```c\n${ctext}\n```";
+						}
+					}
+				}
+				none => {}
+			}
+		}
+	}
+	if value.len() == 0 {
+		lsp_write(reply(id, "null"));
 		return;
 	}
-	let it = item_of(c, id);
-	let target = path_uri(c.d.sources[it.loc.src].path);
-	lsp_write("{\"jsonrpc\":\"2.0\",\"id\":${id_text},\"result\":{\"uri\":${json_quote(target)},\"range\":${range_json(it.loc.line, it.loc.col, it.loc.col)}}}");
+	lsp_write(reply(id, "{\"contents\":{\"kind\":\"markdown\",\"value\":${json_quote(value)}}}"));
 }
 
-fn formatting(sv: Server, id_text: str, params: ?Json) {
-	let uri = jo_str(jo_get(params, "textDocument"), "uri");
-	let text = sv.docs[uri] ?? "";
+/* the key at a request's position, and the compile key it was found in */
+fn key_at_request(sv: Server, params: ?Json) -> (own str, own str) {
+	let uri = req_uri(params);
+	let pos = jo_get(params, "position");
+	let ak = pick(sv, uri, jo_int(pos, "line"), false);
+	var k = "".dup();
+	match sv.ana[ak] {
+		some c => {
+			if c.root >= 0 {
+				let cb = root_bytes(c);
+				let off = req_offset(cb, line_starts(cb), pos, sv.utf8);
+				k = key_at(module_occs(c, c.root), off);
+				if k.len() == 0 {
+					/* the declaration of an iface method without dispatcher */
+					let w = ident_at(cb, ident_start(cb, off));
+					let id = lookup_name(c, c.root, w);
+					if id >= 0 {
+						k = "i${id}";
+					}
+				}
+			}
+		}
+		none => {}
+	}
+	return (k, ak);
+}
+
+fn definition(sv: Server, id: str, params: ?Json, type_def: bool) {
+	let (k, ak) = key_at_request(sv, params);
+	let std = std_dir(sv);
+	var out = "null".dup();
+	match sv.ana[ak] {
+		some c => {
+			var key = k.dup();
+			if type_def {
+				let t = key_type(c, k);
+				var tid = -1;
+				if t >= 0 {
+					tid = type_decl_item(c, t);
+				} else {
+					let ik = key_item(k);
+					if ik >= 0 && item_kind_type(item_of(c, ik)) {
+						tid = ik;
+					}
+				}
+				if tid >= 0 {
+					key = "i${tid}";
+				} else {
+					key = "".dup();
+				}
+			}
+			if key.len() > 0 {
+				let (src, off) = key_decl(c, key, std);
+				if src >= 0 {
+					let n = ident_len(c.d.sources[src].bytes, off);
+					out = loc_json(sv, c, src, off, off + n);
+				}
+			}
+		}
+		none => {}
+	}
+	lsp_write(reply(id, out));
+}
+
+/* every occurrence of key in the user's modules: "src off len decl" */
+pure fn all_occs(c: Compiler, key: str, std: str, local_only: bool) -> own [i64] {
+	var out: [i64] = [];
+	for m in 0..c.modules.len() {
+		if !user_module(c, m, std) || (local_only && m != c.root) {
+			continue;
+		}
+		let o = module_occs(c, m);
+		for i in occs_of(o, key) {
+			let x = o.list[i];
+			out.push(c.modules[m].src);
+			out.push(x.off);
+			out.push(x.len);
+			if x.decl {
+				out.push(1);
+			} else {
+				out.push(0);
+			}
+		}
+	}
+	return out;
+}
+
+fn references(sv: Server, id: str, params: ?Json) {
+	let (k, ak) = key_at_request(sv, params);
+	let with_decl = jo_bool(jo_get(params, "context"), "includeDeclaration");
+	var locs: [str] = [];
+	match sv.ana[ak] {
+		some c => {
+			let local = key_sym(k) >= 0;
+			let xs = all_occs(c, k, std_dir(sv), local);
+			var i = 0;
+			while i + 3 < xs.len() {
+				if with_decl || xs[i + 3] == 0 {
+					locs.push(loc_json(sv, c, xs[i], xs[i + 1], xs[i + 1] + xs[i + 2]));
+				}
+				i += 4;
+			}
+		}
+		none => {}
+	}
+	lsp_write(reply(id, jlist(locs)));
+}
+
+fn highlight(sv: Server, id: str, params: ?Json) {
+	let (k, ak) = key_at_request(sv, params);
+	var hs: [str] = [];
+	match sv.ana[ak] {
+		some c => {
+			if c.root >= 0 && k.len() > 0 {
+				let cb = root_bytes(c);
+				let cls = line_starts(cb);
+				let o = module_occs(c, c.root);
+				for i in occs_of(o, k) {
+					let x = o.list[i];
+					var kind = 2;
+					if x.decl {
+						kind = 3;
+					}
+					hs.push("{\"range\":${range_json(cb, cls, x.off, x.off + x.len, sv.utf8)},\"kind\":${kind}}");
+				}
+			}
+		}
+		none => {}
+	}
+	lsp_write(reply(id, jlist(hs)));
+}
+
+/* can a key be renamed: a user declaration whose occurrences we can all see */
+pure fn renamable(c: Compiler, key: str, std: str) -> bool {
+	if key.len() == 0 || key.starts_with("m") {
+		return false;
+	}
+	let id = key_item(key);
+	if id >= 0 {
+		let it = item_of(c, id);
+		return user_module(c, id / ITEM_SHIFT, std) && it.name.len() > 0 && !it.name.contains(":") && it.test_title.len() == 0 && !it.is_lambda;
+	}
+	let (src, _) = key_decl(c, key, std);
+	if src < 0 {
+		return false;
+	}
+	for m in 0..c.modules.len() {
+		if c.modules[m].src == src {
+			return user_module(c, m, std);
+		}
+	}
+	return false;
+}
+
+fn prepare_rename(sv: Server, id: str, params: ?Json) {
+	let (k, ak) = key_at_request(sv, params);
+	var out = "null".dup();
+	match sv.ana[ak] {
+		some c => {
+			if c.root >= 0 && renamable(c, k, std_dir(sv)) {
+				let cb = root_bytes(c);
+				let cls = line_starts(cb);
+				let off = req_offset(cb, cls, jo_get(params, "position"), sv.utf8);
+				let o = module_occs(c, c.root);
+				let i = occ_index_at(o, off);
+				if i >= 0 {
+					let x = o.list[i];
+					out = "{\"range\":${range_json(cb, cls, x.off, x.off + x.len, sv.utf8)},\"placeholder\":${json_quote(bytes_slice(cb, x.off, x.off + x.len))}}";
+				}
+			}
+		}
+		none => {}
+	}
+	lsp_write(reply(id, out));
+}
+
+fn rename(sv: Server, id: str, params: ?Json) {
+	let (k, ak) = key_at_request(sv, params);
+	let new_name = jo_str(params, "newName").dup();
+	if !is_identifier(new_name) {
+		lsp_write("{\"jsonrpc\":\"2.0\",\"id\":${id},\"error\":{\"code\":-32602,\"message\":${json_quote("`${new_name}` is not an identifier")}}}");
+		return;
+	}
+	let std = std_dir(sv);
+	var out = "null".dup();
+	match sv.ana[ak] {
+		some c => {
+			if renamable(c, k, std) {
+				let (dsrc, doff) = key_decl(c, k, std);
+				var old = "".dup();
+				if dsrc >= 0 {
+					old = ident_at(c.d.sources[dsrc].bytes, doff);
+				}
+				let xs = all_occs(c, k, std, key_sym(k) >= 0);
+				var per: {str: str} = {};
+				var order: [str] = [];
+				var i = 0;
+				while i + 3 < xs.len() {
+					let src = xs[i];
+					let s = c.d.sources[src];
+					let txt = bytes_slice(s.bytes, xs[i + 1], xs[i + 1] + xs[i + 2]);
+					if old.len() == 0 || txt == old {
+						let u = uri_for_path(sv, s.path);
+						let e = "{\"range\":${range_json(s.bytes, line_starts(s.bytes), xs[i + 1], xs[i + 1] + xs[i + 2], sv.utf8)},\"newText\":${json_quote(new_name)}}";
+						match per[u] {
+							some prev => {
+								per[u] = "${prev},${e}";
+							}
+							none => {
+								per[u] = e;
+								order.push(u.dup());
+							}
+						}
+					}
+					i += 4;
+				}
+				var parts: [str] = [];
+				for u in order {
+					parts.push("${json_quote(u)}:[${per[u] ?? ""}]");
+				}
+				out = "{\"changes\":{${parts.join(",")}}}";
+			}
+		}
+		none => {}
+	}
+	lsp_write(reply(id, out));
+}
+
+/* ---- implementation, hierarchies ---- */
+
+fn implementation(sv: Server, id: str, params: ?Json) {
+	let (k, ak) = key_at_request(sv, params);
+	var locs: [str] = [];
+	match sv.ana[ak] {
+		some c => {
+			var targets: [i64] = [];
+			let iid = key_item(k);
+			if iid >= 0 {
+				let it = item_of(c, iid);
+				if it.k is IIface {
+					for im in impls_of(c, iid, -1) {
+						targets.push(im);
+					}
+					for st in subtypes(c, iid) {
+						targets.push(st);
+					}
+				} else if item_kind_type(it) {
+					for im in impls_of(c, -1, iid) {
+						targets.push(im);
+					}
+					for st in subtypes(c, iid) {
+						targets.push(st);
+					}
+				} else if it.impl_self.len() > 0 && it.k is IFn {
+					/* an impl's method is its own implementation */
+					targets.push(iid);
+				} else if it.impl_self.len() > 0 && it.k is IExternFn {
+					/* a GInterface method: the methods of its implementors */
+					let ifc = lookup_type_name(c, iid / ITEM_SHIFT, it.impl_self);
+					let mn = it.name[snake_case(it.impl_self).len() + 1..];
+					for st in subtypes(c, ifc) {
+						let f = method_in_class(c, st, mn, 0);
+						if f >= 0 && f != iid {
+							targets.push(f);
+						}
+					}
+				}
+			} else if k.starts_with("q") {
+				/* an iface method: the impls' methods */
+				match k.find(".") {
+					some dot => {
+						let ifc = k[1..dot].parse_i64() ?? -1;
+						let mn = k[dot + 1..];
+						if ifc >= 0 {
+							for im in impls_of(c, ifc, -1) {
+								let f = impl_method_item(c, im, mn);
+								if f >= 0 {
+									targets.push(f);
+								}
+							}
+						}
+					}
+					none => {}
+				}
+			}
+			for t in targets {
+				let it = item_of(c, t);
+				if it.loc.src >= 0 && !c.modules[t / ITEM_SHIFT].is_gir {
+					let n = ident_len(c.d.sources[it.loc.src].bytes, it.loc.off);
+					locs.push(loc_json(sv, c, it.loc.src, it.loc.off, it.loc.off + n));
+				}
+			}
+		}
+		none => {}
+	}
+	lsp_write(reply(id, jlist(locs)));
+}
+
+/* a CallHierarchyItem / TypeHierarchyItem for an item */
+fn hier_item(sv: Server, c: Compiler, item: i64, uri: str) -> own str {
+	let it = item_of(c, item);
+	let md = c.modules[item / ITEM_SHIFT];
+	var kind = SK_FUNCTION;
+	if it.k is IIface {
+		kind = SK_INTERFACE;
+	} else if it.k is IStruct {
+		kind = SK_STRUCT;
+	} else if it.k is IExternType {
+		kind = SK_CLASS;
+	} else if it.k is ISum {
+		kind = SK_ENUM;
+	}
+	var loc = "".dup();
+	if it.loc.src >= 0 {
+		let s = c.d.sources[it.loc.src];
+		let ls = line_starts(s.bytes);
+		var from = it.loc.off;
+		var to = construct_end(s.bytes, it.loc.off);
+		var sel_to = it.loc.off + ident_len(s.bytes, it.loc.off);
+		if md.is_gir {
+			from = 0;
+			to = 0;
+			sel_to = 0;
+		} else {
+			from = line_start_of(s.bytes, it.loc.off);
+		}
+		loc = "\"uri\":${json_quote(uri_for_path(sv, s.path))},\"range\":${range_json(s.bytes, ls, from, to, sv.utf8)},\"selectionRange\":${range_json(s.bytes, ls, it.loc.off, sel_to, sv.utf8)}";
+	} else {
+		loc = "\"uri\":${json_quote(uri)},\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":0}},\"selectionRange\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":0}}";
+	}
+	var mname = (md.name ?? "").dup();
+	if item / ITEM_SHIFT == c.root {
+		mname = "".dup();
+	}
+	return "{\"name\":${json_quote(it.name)},\"kind\":${kind},\"detail\":${json_quote(item_detail(c, item))},${loc},\"data\":{\"uri\":${json_quote(uri)},\"module\":${json_quote(mname)},\"name\":${json_quote(it.name)}}}";
+}
+
+/* the item a hierarchy item's data names, in the analysis compile of its document */
+fn hier_target(sv: Server, params: ?Json) -> (own str, i64) {
+	let data = jo_get(jo_get(params, "item"), "data");
+	let uri = jo_str(data, "uri").dup();
+	let ak = pick(sv, uri, 0, false);
+	var id = -1;
+	match sv.ana[ak] {
+		some c => {
+			var m = c.root;
+			let mn = jo_str(data, "module");
+			if mn.len() > 0 {
+				m = c.by_name[mn] ?? -1;
+			}
+			if m >= 0 {
+				match c.modules[m].names[jo_str(data, "name")] {
+					some idx => {
+						id = m * ITEM_SHIFT + idx;
+					}
+					none => {}
+				}
+			}
+		}
+		none => {}
+	}
+	return (ak, id);
+}
+
+fn prepare_hierarchy(sv: Server, id: str, params: ?Json, types: bool) {
+	let (k, ak) = key_at_request(sv, params);
+	let uri = req_uri(params);
+	var out = "null".dup();
+	match sv.ana[ak] {
+		some c => {
+			let item = key_item(k);
+			if item >= 0 {
+				let it = item_of(c, item);
+				if (types && item_kind_type(it)) || (!types && item_kind_fn(it)) {
+					out = "[${hier_item(sv, c, item, uri)}]";
+				}
+			}
+		}
+		none => {}
+	}
+	lsp_write(reply(id, out));
+}
+
+fn calls(sv: Server, id: str, params: ?Json, incoming: bool) {
+	let (ak, target) = hier_target(sv, params);
+	let uri = jo_str(jo_get(jo_get(params, "item"), "data"), "uri").dup();
+	let std = std_dir(sv);
+	var out: [str] = [];
+	match sv.ana[ak] {
+		some c => {
+			if target >= 0 {
+				/* group occurrence ranges by the other function */
+				var groups: {i64: str} = {};
+				var order: [i64] = [];
+				let key = "i${target}";
+				for m in 0..c.modules.len() {
+					if !user_module(c, m, std) {
+						continue;
+					}
+					let md = c.modules[m];
+					let b = c.d.sources[md.src].bytes;
+					let ls = line_starts(b);
+					let o = module_occs(c, m);
+					for x in o.list {
+						if x.decl {
+							continue;
+						}
+						var other = -1;
+						if incoming {
+							if x.key == key {
+								other = named_fn_at(c, m, x.off);
+							}
+						} else {
+							let callee = key_item(x.key);
+							if callee >= 0 && callee != target && item_kind_fn(item_of(c, callee)) && named_fn_at(c, m, x.off) == target {
+								other = callee;
+							}
+						}
+						if other < 0 {
+							continue;
+						}
+						let r = range_json(b, ls, x.off, x.off + x.len, sv.utf8);
+						match groups[other] {
+							some prev => {
+								groups[other] = "${prev},${r}";
+							}
+							none => {
+								groups[other] = r;
+								order.push(other);
+							}
+						}
+					}
+				}
+				for g in order {
+					var field = "to";
+					if incoming {
+						field = "from";
+					}
+					out.push("{\"${field}\":${hier_item(sv, c, g, uri)},\"fromRanges\":[${groups[g] ?? ""}]}");
+				}
+			}
+		}
+		none => {}
+	}
+	lsp_write(reply(id, jlist(out)));
+}
+
+fn type_relatives(sv: Server, id: str, params: ?Json, supers: bool) {
+	let (ak, target) = hier_target(sv, params);
+	let uri = jo_str(jo_get(jo_get(params, "item"), "data"), "uri").dup();
+	var out: [str] = [];
+	match sv.ana[ak] {
+		some c => {
+			if target >= 0 {
+				var ids: [i64] = [];
+				if supers {
+					ids = supertypes(c, target);
+				} else {
+					ids = subtypes(c, target);
+				}
+				var seen: {i64: bool} = {};
+				for t in ids {
+					if !seen.has(t) {
+						seen[t] = true;
+						out.push(hier_item(sv, c, t, uri));
+					}
+				}
+			}
+		}
+		none => {}
+	}
+	lsp_write(reply(id, jlist(out)));
+}
+
+/* ---- symbols ---- */
+
+fn sym_json(b: [u8], ls: [i64], s: DocSym, utf8: bool) -> own str {
+	var kids: [str] = [];
+	for k in s.children {
+		kids.push(sym_json(b, ls, k, utf8));
+	}
+	return "{\"name\":${json_quote(s.name)},\"detail\":${json_quote(s.detail)},\"kind\":${s.kind},\"range\":${range_json(b, ls, s.off, s.end, utf8)},\"selectionRange\":${range_json(b, ls, s.sel, s.sel + s.sel_len, utf8)},\"children\":${jlist(kids)}}";
+}
+
+fn document_symbols(sv: Server, id: str, params: ?Json) {
+	let uri = req_uri(params);
+	let ak = pick(sv, uri, 0, false);
+	var out: [str] = [];
+	match sv.ana[ak] {
+		some c => {
+			if c.root >= 0 {
+				let b = root_bytes(c);
+				let ls = line_starts(b);
+				for s in doc_symbols(c, c.root) {
+					out.push(sym_json(b, ls, s, sv.utf8));
+				}
+			}
+		}
+		none => {}
+	}
+	lsp_write(reply(id, jlist(out)));
+}
+
+/* (re)build the workspace's item index: every .tlw under the root, parsed */
+fn build_ws_index(sv: Server) {
+	if sv.ws_built {
+		return;
+	}
+	sv.ws_index = [];
+	var dirs: [str] = [];
+	if sv.root.len() > 0 {
+		dirs.push(sv.root.dup());
+	}
+	for d in sv.opt_includes {
+		dirs.push(abs_path(d, sv.root));
+	}
+	var seen: {str: bool} = {};
+	var n = 0;
+	for d in dirs {
+		for f in tlw_files(d, MAX_FILES).lines() {
+			if f.len() == 0 || seen.has(f) || n >= MAX_FILES {
+				continue;
+			}
+			seen[f] = true;
+			n += 1;
+			var c = compiler_new();
+			let u = uri_for_path(sv, f);
+			match sv.docs[u] {
+				some t => {
+					c.overrides[f] = t.dup();
+				}
+				none => {}
+			}
+			let m = load_file(c, f, loc_none());
+			if m < 0 {
+				continue;
+			}
+			let b = c.d.sources[c.modules[m].src].bytes;
+			let ls = line_starts(b);
+			for s in doc_symbols(c, m) {
+				sv.ws_index.push("${s.name}\t${s.kind}\t${f}\t${line_of(ls, s.sel)}\t${col_of(b, ls, s.sel, sv.utf8)}\t${col_of(b, ls, s.sel + s.sel_len, sv.utf8)}\t${c.modules[m].name ?? ""}");
+				for k in s.children {
+					sv.ws_index.push("${k.name}\t${k.kind}\t${f}\t${line_of(ls, k.sel)}\t${col_of(b, ls, k.sel, sv.utf8)}\t${col_of(b, ls, k.sel + k.sel_len, sv.utf8)}\t${s.name}");
+				}
+			}
+		}
+	}
+	sv.ws_built = true;
+}
+
+fn workspace_symbols(sv: Server, id: str, params: ?Json) {
+	build_ws_index(sv);
+	let q = jo_str(params, "query").dup();
+	var out: [str] = [];
+	for e in sv.ws_index {
+		let f = e.split("\t");
+		if f.len() < 7 || (q.len() > 0 && !fuzzy_match(f[0], q)) {
+			continue;
+		}
+		if out.len() >= 1000 {
+			break;
+		}
+		out.push("{\"name\":${json_quote(f[0])},\"kind\":${f[1]},\"containerName\":${json_quote(f[6])},\"location\":{\"uri\":${json_quote(uri_for_path(sv, f[2]))},\"range\":{\"start\":{\"line\":${f[3]},\"character\":${f[4]}},\"end\":{\"line\":${f[3]},\"character\":${f[5]}}}}}");
+	}
+	lsp_write(reply(id, jlist(out)));
+}
+
+/* ---- semantic tokens ---- */
+
+/* the token array of a document's range (whole document when to < 0) */
+fn sem_data(sv: Server, uri: str, from_pos: ?Json, to_pos: ?Json) -> own [i64] {
+	let ak = pick(sv, uri, 0, false);
+	var data: [i64] = [];
+	match sv.ana[ak] {
+		some c => {
+			if c.root >= 0 {
+				let b = root_bytes(c);
+				let ls = line_starts(b);
+				var d = diag_new();
+				let s = d.add_source(c.d.sources[c.modules[c.root].src].path, c.d.sources[c.modules[c.root].src].text);
+				let kw = keywords();
+				let toks = lex_range(d, kw, s, 0, b.len(), 1, 1);
+				let code = paint_tokens(b, toks, module_occs(c, c.root));
+				var a = 0;
+				var z = b.len();
+				if from_pos != none {
+					a = req_offset(b, ls, from_pos, sv.utf8);
+					z = req_offset(b, ls, to_pos, sv.utf8);
+				}
+				data = encode_tokens(b, ls, code, a, z, sv.utf8);
+			}
+		}
+		none => {}
+	}
+	return data;
+}
+
+pure fn ints_text(xs: [i64]) -> own str {
+	var out = buf_new();
+	for i, x in xs {
+		if i > 0 {
+			out.push(",");
+		}
+		out.push_i64(x);
+	}
+	return out.take();
+}
+
+fn semantic_full(sv: Server, id: str, params: ?Json) {
+	let uri = req_uri(params);
+	let data = sem_data(sv, uri, none, none);
+	let text = ints_text(data);
+	sv.seq += 1;
+	let rid = "${sv.seq}";
+	sv.sem_data[uri] = text.dup();
+	sv.sem_id[uri] = rid.dup();
+	lsp_write(reply(id, "{\"resultId\":${json_quote(rid)},\"data\":[${text}]}"));
+}
+
+fn semantic_delta(sv: Server, id: str, params: ?Json) {
+	let uri = req_uri(params);
+	let prev_id = jo_str(params, "previousResultId").dup();
+	let data = sem_data(sv, uri, none, none);
+	let text = ints_text(data);
+	sv.seq += 1;
+	let rid = "${sv.seq}";
+	let prev_text = (sv.sem_data[uri] ?? "").dup();
+	let known = (sv.sem_id[uri] ?? "") == prev_id && prev_id.len() > 0;
+	sv.sem_data[uri] = text.dup();
+	sv.sem_id[uri] = rid.dup();
+	if !known {
+		lsp_write(reply(id, "{\"resultId\":${json_quote(rid)},\"data\":[${text}]}"));
+		return;
+	}
+	/* one edit: the differing middle of the two arrays */
+	var old: [i64] = [];
+	if prev_text.len() > 0 {
+		for x in prev_text.split(",") {
+			old.push(x.parse_i64() ?? 0);
+		}
+	}
+	var p = 0;
+	while p < old.len() && p < data.len() && old[p] == data[p] {
+		p += 1;
+	}
+	var so = old.len();
+	var sn = data.len();
+	while so > p && sn > p && old[so - 1] == data[sn - 1] {
+		so -= 1;
+		sn -= 1;
+	}
+	var edits = "".dup();
+	if so > p || sn > p {
+		var mid: [i64] = [];
+		for k in p..sn {
+			mid.push(data[k]);
+		}
+		edits = "{\"start\":${p},\"deleteCount\":${so - p},\"data\":[${ints_text(mid)}]}";
+	}
+	lsp_write(reply(id, "{\"resultId\":${json_quote(rid)},\"edits\":[${edits}]}"));
+}
+
+fn semantic_range(sv: Server, id: str, params: ?Json) {
+	let uri = req_uri(params);
+	let r = jo_get(params, "range");
+	let data = sem_data(sv, uri, jo_get(r, "start"), jo_get(r, "end"));
+	lsp_write(reply(id, "{\"data\":[${ints_text(data)}]}"));
+}
+
+/* ---- inlay hints, folding, selection, links, lenses ---- */
+
+fn inlay(sv: Server, id: str, params: ?Json) {
+	let uri = req_uri(params);
+	let ak = pick(sv, uri, 0, false);
+	var out: [str] = [];
+	match sv.ana[ak] {
+		some c => {
+			if c.root >= 0 {
+				let b = root_bytes(c);
+				let ls = line_starts(b);
+				let r = jo_get(params, "range");
+				var a = 0;
+				var z = b.len();
+				if r != none {
+					a = req_offset(b, ls, jo_get(r, "start"), sv.utf8);
+					z = req_offset(b, ls, jo_get(r, "end"), sv.utf8);
+				}
+				for h in inlay_hints(c, c.root, a, z, sv.hint_types, sv.hint_names) {
+					var pad = "\"paddingRight\":true";
+					if h.kind == 1 {
+						pad = "\"paddingLeft\":false";
+					}
+					out.push("{\"position\":${pos_json(b, ls, h.off, sv.utf8)},\"label\":${json_quote(h.label)},\"kind\":${h.kind},${pad}}");
+				}
+			}
+		}
+		none => {}
+	}
+	lsp_write(reply(id, jlist(out)));
+}
+
+fn folding(sv: Server, id: str, params: ?Json) {
+	let uri = req_uri(params);
+	let ak = pick(sv, uri, 0, false);
+	var out: [str] = [];
+	match sv.ana[ak] {
+		some c => {
+			if c.root >= 0 {
+				let b = root_bytes(c);
+				let ls = line_starts(b);
+				var seen: {str: bool} = {};
+				for f in folds(c, c.root) {
+					let a = line_of(ls, f.from);
+					let z = line_of(ls, f.to);
+					if z <= a {
+						continue;
+					}
+					let k = "${a}:${z}";
+					if seen.has(k) {
+						continue;
+					}
+					seen[k] = true;
+					var kind = "".dup();
+					if f.kind.len() > 0 {
+						kind = ",\"kind\":${json_quote(f.kind)}";
+					}
+					out.push("{\"startLine\":${a},\"endLine\":${z}${kind}}");
+				}
+			}
+		}
+		none => {}
+	}
+	lsp_write(reply(id, jlist(out)));
+}
+
+pure fn sel_json(b: [u8], ls: [i64], chain: [i64], k: i64, utf8: bool) -> own str {
+	if k * 2 >= chain.len() {
+		return "".dup();
+	}
+	let parent = sel_json(b, ls, chain, k + 1, utf8);
+	var p = "".dup();
+	if parent.len() > 0 {
+		p = ",\"parent\":${parent}";
+	}
+	return "{\"range\":${range_json(b, ls, chain[k * 2], chain[k * 2 + 1], utf8)}${p}}";
+}
+
+fn selection(sv: Server, id: str, params: ?Json) {
+	let uri = req_uri(params);
+	let ak = pick(sv, uri, 0, false);
+	var out: [str] = [];
+	match sv.ana[ak] {
+		some c => {
+			if c.root >= 0 {
+				let b = root_bytes(c);
+				let ls = line_starts(b);
+				let syms = doc_symbols(c, c.root);
+				match jo_get(params, "positions") {
+					some ps => {
+						match ps {
+							JArr { items } => {
+								for p in items {
+									let off = req_offset(b, ls, some p, sv.utf8);
+									var oa = -1;
+									var oz = -1;
+									for s in syms {
+										if s.off <= off && off <= s.end {
+											oa = s.off;
+											oz = s.end;
+										}
+									}
+									let chain = selection_chain(b, off, oa, oz);
+									var j = sel_json(b, ls, chain, 0, sv.utf8);
+									if j.len() == 0 {
+										j = "{\"range\":${range_json(b, ls, off, off, sv.utf8)}}";
+									}
+									out.push(j);
+								}
+							}
+							_ => {}
+						}
+					}
+					none => {}
+				}
+			}
+		}
+		none => {}
+	}
+	lsp_write(reply(id, jlist(out)));
+}
+
+fn links(sv: Server, id: str, params: ?Json) {
+	let uri = req_uri(params);
+	let ak = pick(sv, uri, 0, false);
+	var out: [str] = [];
+	match sv.ana[ak] {
+		some c => {
+			if c.root >= 0 {
+				let b = root_bytes(c);
+				let ls = line_starts(b);
+				for imp in c.modules[c.root].imports {
+					if imp.mod_id < 0 || c.modules[imp.mod_id].src < 0 {
+						continue;
+					}
+					var at = imp.loc.off;
+					var len = imp.path.len();
+					if imp.gir {
+						len = ident_len(b, at);
+					}
+					let target = path_uri(c.d.sources[c.modules[imp.mod_id].src].path);
+					out.push("{\"range\":${range_json(b, ls, at, at + len, sv.utf8)},\"target\":${json_quote(target)},\"tooltip\":${json_quote(c.d.sources[c.modules[imp.mod_id].src].path)}}");
+				}
+			}
+		}
+		none => {}
+	}
+	lsp_write(reply(id, jlist(out)));
+}
+
+/* the GTest path of a test block: /module/title (dots as slashes) or /file/title */
+pure fn test_path(c: Compiler, title: str) -> own str {
+	let md = c.modules[c.root];
+	var stem = (md.name ?? "").replace(".", "/");
+	if stem.len() == 0 {
+		stem = c.d.sources[md.src].path.basename().strip_suffix(".tlw");
+	}
+	return "/${stem}/${title}";
+}
+
+fn code_lens(sv: Server, id: str, params: ?Json) {
+	let uri = req_uri(params);
+	let ak = pick(sv, uri, 0, false);
+	var out: [str] = [];
+	match sv.ana[ak] {
+		some c => {
+			if c.root >= 0 {
+				let b = root_bytes(c);
+				let ls = line_starts(b);
+				for it in c.modules[c.root].items {
+					if it.loc.src != c.modules[c.root].src || it.is_instance {
+						continue;
+					}
+					let r = range_json(b, ls, it.loc.off, it.loc.off + ident_len(b, it.loc.off), sv.utf8);
+					if it.test_title.len() > 0 {
+						let p = test_path(c, it.test_title);
+						out.push("{\"range\":${r},\"command\":{\"title\":\"Run test\",\"command\":\"tallow.runTest\",\"arguments\":[${json_quote(uri)},${json_quote(p)}]}}");
+					} else if it.name == "main" && it.k is IFn {
+						out.push("{\"range\":${r},\"command\":{\"title\":\"Run\",\"command\":\"tallow.run\",\"arguments\":[${json_quote(uri)}]}}");
+					}
+				}
+			}
+		}
+		none => {}
+	}
+	lsp_write(reply(id, jlist(out)));
+}
+
+/* run a command in a job; its output arrives as window messages */
+fn execute_command(sv: Server, id: str, params: ?Json) {
+	let cmd = jo_str(params, "command").dup();
+	let args = jo_strs(params, "arguments");
+	if (cmd != "tallow.run" && cmd != "tallow.runTest") || args.len() < 1 {
+		lsp_write("{\"jsonrpc\":\"2.0\",\"id\":${id},\"error\":{\"code\":-32602,\"message\":${json_quote("unknown command ${cmd}")}}}");
+		return;
+	}
+	let path = uri_path(args[0]);
+	var argv: [str] = [sv.exe.dup()];
+	if cmd == "tallow.runTest" {
+		argv.push("test".dup());
+	} else {
+		argv.push("run".dup());
+	}
+	for d in search_for(sv, path) {
+		argv.push("-I".dup());
+		argv.push(d.dup());
+	}
+	argv.push(path.dup());
+	if cmd == "tallow.runTest" && args.len() > 1 {
+		argv.push("-p".dup());
+		argv.push(args[1].dup());
+	}
+	lsp_write(reply(id, "null"));
+	let r = job_fork();
+	if r < 0 {
+		let res = run_capture(argv, path.dirname());
+		var status = res.dup();
+		var output = "".dup();
+		match res.find("\n") {
+			some nl => {
+				status = res[0..nl];
+				output = res[nl + 1..];
+			}
+			none => {}
+		}
+		var ty = 3;
+		var what: own str = "passed".dup();
+		if cmd == "tallow.run" {
+			what = "finished".dup();
+		}
+		if status != "0" {
+			ty = 1;
+			what = "failed (status ${status})";
+		}
+		var title = path.basename();
+		if args.len() > 1 {
+			title = args[1].dup();
+		}
+		let m1 = notification("window/logMessage", "{\"type\":3,\"message\":${json_quote(output)}}");
+		let m2 = notification("window/showMessage", "{\"type\":${ty},\"message\":${json_quote("tallow ${argv[1]} ${title}: ${what}")}}");
+		job_child_exit(-r - 1, "Content-Length: ${m1.bytes().len()}\r\n\r\n${m1}Content-Length: ${m2.bytes().len()}\r\n\r\n${m2}");
+		return;
+	}
+	if r > 0 {
+		sv.jobs.push(Job { pid = r / 65536, fd = r % 65536, out = buf_new(), kind = "cmd", uri = args[0].dup(), version = 0,
+			started = now_ms(), token = "" });
+	}
+}
+
+/* ---- formatting ---- */
+
+/* edits turning `text` into its formatted form, limited to lines [la, lz] (all when la < 0) */
+fn format_edits(sv: Server, text: str, la: i64, lz: i64) -> own str {
 	let formatted = format_source(text);
 	if formatted == text {
-		lsp_write("{\"jsonrpc\":\"2.0\",\"id\":${id_text},\"result\":[]}");
+		return "[]".dup();
+	}
+	let b = text.bytes();
+	let ls = line_starts(b);
+	if la < 0 {
+		return "[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":${pos_json(b, ls, b.len(), sv.utf8)}},\"newText\":${json_quote(formatted)}}]";
+	}
+	let a = text.split("\n");
+	let z = formatted.split("\n");
+	let hs = line_hunks(a, z);
+	var out: [str] = [];
+	var i = 0;
+	while i + 3 < hs.len() {
+		let oa = hs[i];
+		let oz = hs[i + 1];
+		if oz >= la && oa <= lz {
+			var nt = buf_new();
+			for k in hs[i + 2]..hs[i + 3] {
+				nt.push(z[k]);
+				nt.push("\n");
+			}
+			var from = b.len();
+			if oa < ls.len() {
+				from = ls[oa];
+			}
+			var to = b.len();
+			if oz < ls.len() {
+				to = ls[oz];
+			}
+			var newt = nt.take();
+			if to == b.len() && from <= to && !text.ends_with("\n") && newt.ends_with("\n") {
+				newt = newt[0..newt.len() - 1];
+			}
+			out.push("{\"range\":${range_json(b, ls, from, to, sv.utf8)},\"newText\":${json_quote(newt)}}");
+		}
+		i += 4;
+	}
+	return jlist(out);
+}
+
+fn formatting(sv: Server, id: str, params: ?Json, method: str) {
+	let uri = req_uri(params);
+	let text = (sv.docs[uri] ?? "").dup();
+	if method == "textDocument/formatting" {
+		lsp_write(reply(id, format_edits(sv, text, -1, -1)));
 		return;
 	}
-	let nlines = text.split("\n").len();
-	lsp_write("{\"jsonrpc\":\"2.0\",\"id\":${id_text},\"result\":[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":${nlines},\"character\":0}},\"newText\":${json_quote(formatted)}}]}");
+	let b = text.bytes();
+	let ls = line_starts(b);
+	var la = 0;
+	var lz = 0;
+	if method == "textDocument/rangeFormatting" {
+		let r = jo_get(params, "range");
+		la = jo_int(jo_get(r, "start"), "line");
+		lz = jo_int(jo_get(r, "end"), "line");
+	} else {
+		/* on `}`: the block it closes */
+		let off = req_offset(b, ls, jo_get(params, "position"), sv.utf8);
+		lz = line_of(ls, off);
+		var close = off - 1;
+		while close >= 0 && b[close] != '}' {
+			close -= 1;
+		}
+		la = lz;
+		if close >= 0 {
+			let o = open_of(b, close);
+			if o >= 0 {
+				la = line_of(ls, o);
+			}
+		}
+	}
+	lsp_write(reply(id, format_edits(sv, text, la, lz)));
+}
+
+/* ---- code actions ---- */
+
+pure fn edit_json(b: [u8], ls: [i64], from: i64, to: i64, text: str, utf8: bool) -> own str {
+	return "{\"range\":${range_json(b, ls, from, to, utf8)},\"newText\":${json_quote(text)}}";
+}
+
+pure fn action_json(title: str, uri: str, edits: str, diag: str, preferred: bool) -> own str {
+	var d = "".dup();
+	if diag.len() > 0 {
+		d = ",\"diagnostics\":[${diag}]";
+	}
+	var p = "".dup();
+	if preferred {
+		p = ",\"isPreferred\":true";
+	}
+	return "{\"title\":${json_quote(title)},\"kind\":\"quickfix\"${d}${p},\"edit\":{\"changes\":{${json_quote(uri)}:[${edits}]}}}";
+}
+
+/* modules (name -> items) found under the std directory and the search path, for missing imports */
+fn module_names_with(sv: Server, path: str, name: str) -> own [str] {
+	var out: [str] = [];
+	var seen: {str: bool} = {};
+	for dir in search_for(sv, path) {
+		for f in tlw_files(dir, 500).lines() {
+			if f.len() == 0 || f == path {
+				continue;
+			}
+			var c = compiler_new();
+			let m = load_file(c, f, loc_none());
+			if m < 0 {
+				continue;
+			}
+			let md = c.modules[m];
+			let mn = (md.name ?? "").dup();
+			if mn.len() == 0 || seen.has(mn) || mn == "tallow.prelude" {
+				continue;
+			}
+			for it in md.items {
+				if it.name == name && item_visible(it) {
+					seen[mn] = true;
+					out.push(mn.dup());
+					break;
+				}
+			}
+		}
+	}
+	return out;
+}
+
+/* the quick fixes for one diagnostic */
+fn fixes_for(sv: Server, uri: str, c: Compiler, d: Json, out: [str]) {
+	let code = json_str(d, "code").dup();
+	let msg = json_str(d, "message").dup();
+	let dj = json_text(d);
+	let b = root_bytes(c);
+	let ls = line_starts(b);
+	let off = req_offset(b, ls, jo_get(json_get(d, "range"), "start"), sv.utf8);
+	let u8 = sv.utf8;
+	if code == "E0601" || code == "E0605" {
+		if msg.contains("capture `move ") {
+			let n = ident_at(b, off);
+			out.push(action_json("Capture `move ${n}`", uri, edit_json(b, ls, off, off, "move ", u8), dj, true));
+			return;
+		}
+		if code == "E0605" && msg.contains(".dup()") {
+			/* `move x` -> `x.dup()` */
+			var at = off;
+			if ident_at(b, off) == "move" {
+				at = off + 4;
+				while at < b.len() && b[at] == ' ' {
+					at += 1;
+				}
+			}
+			let n = ident_at(b, at);
+			if n.len() > 0 {
+				out.push(action_json("Move a copy: `${n}.dup()`", uri, edit_json(b, ls, off, at + n.len(), "${n}.dup()", u8), dj, true));
+			}
+			return;
+		}
+		if code == "E0601" {
+			let end = chain_end(b, off);
+			if end > off {
+				out.push(action_json("Copy it: add `.dup()`", uri, edit_json(b, ls, end, end, ".dup()", u8), dj, true));
+			}
+			/* a parameter: take it `own` */
+			let n = ident_at(b, off);
+			let binds = scope_at(c, c.root, off);
+			let bi = bind_named(binds, n);
+			if bi >= 0 && binds[bi].kind == 0 && chain_end(b, off) == off + n.len() {
+				let fid = fn_at(c, c.root, off);
+				if fid >= 0 {
+					for p in item_params(c, item_of(c, fid)) {
+						if p.name == n && p.texpr.q != QOwn && p.texpr.loc.off > 0 {
+							out.push(action_json("Take `${n}` as `own`", uri, edit_json(b, ls, p.texpr.loc.off, p.texpr.loc.off, "own ", u8), dj, false));
+						}
+					}
+				}
+			}
+		}
+		return;
+	}
+	if code == "E0416" {
+		let end = chain_end(b, off);
+		let fid = named_fn_at(c, c.root, off);
+		if end > off && fid >= 0 && item_fallible(item_of(c, fid)) {
+			out.push(action_json("Propagate the error with `?`", uri, edit_json(b, ls, end, end, "?", u8), dj, true));
+		}
+		return;
+	}
+	if code == "E0407" {
+		let n = first_quoted(msg);
+		let o = module_occs(c, c.root);
+		let k = key_at(o, off);
+		if k.len() > 0 {
+			for i in occs_of(o, k) {
+				let x = o.list[i];
+				if x.decl {
+					let lt = word_before_on_line(b, x.off, "let");
+					if lt >= 0 {
+						out.push(action_json("Declare `${n}` with `var`", uri, edit_json(b, ls, lt, lt + 3, "var", u8), dj, true));
+					}
+				}
+			}
+		}
+		return;
+	}
+	if code == "E0613" || code == "E0614" || code == "E0615" || code == "E0616" || code == "E0617" || code == "E0620" {
+		/* wrap the statement's line in unsafe { } */
+		let lsx = line_start_of(b, off);
+		var le = lsx;
+		while le < b.len() && b[le] != '\n' {
+			le += 1;
+		}
+		var a = lsx;
+		while a < le && (b[a] == ' ' || b[a] == '\t') {
+			a += 1;
+		}
+		let stmt = bytes_slice(b, a, le).trim();
+		if stmt.ends_with(";") || stmt.ends_with("}") {
+			out.push(action_json("Wrap the statement in `unsafe { }`", uri, edit_json(b, ls, a, le, "unsafe { ${stmt} }", u8), dj, false));
+		}
+		return;
+	}
+	if code == "E1002" || code == "E1003" {
+		var cap = quoted_after(msg, "needs");
+		if cap.len() == 0 {
+			cap = quoted_after(msg, "uses");
+		}
+		if cap.len() == 0 {
+			return;
+		}
+		/* the module's `uses ...;`: a function without its own clause has its grants */
+		for l in 0..ls.len() {
+			var e = b.len();
+			if l + 1 < ls.len() {
+				e = ls[l + 1] - 1;
+			}
+			let t = bytes_slice(b, ls[l], e);
+			if t.starts_with("uses ") && t.trim().ends_with(";") {
+				let semi = ls[l] + t.rfind(";").unwrap();
+				out.push(action_json("Grant `${cap}` to the module", uri, edit_json(b, ls, semi, semi, ", ${cap}", u8), dj, true));
+				return;
+			}
+		}
+		if code == "E1003" {
+			return;
+		}
+		/* E1002: the function at the diagnostic */
+		let open = body_open(b, off);
+		if open < 0 {
+			return;
+		}
+		let header = bytes_slice(b, off, open);
+		match header.find(" uses ") {
+			some u => {
+				var end = open;
+				while end > off && (b[end - 1] == ' ' || b[end - 1] == '\n' || b[end - 1] == '\t') {
+					end -= 1;
+				}
+				out.push(action_json("Grant `${cap}` to the function", uri, edit_json(b, ls, end, end, ", ${cap}", u8), dj, true));
+			}
+			none => {
+				var end = open;
+				while end > off && (b[end - 1] == ' ' || b[end - 1] == '\t') {
+					end -= 1;
+				}
+				out.push(action_json("Grant `${cap}` to the function", uri, edit_json(b, ls, end, end, " uses ${cap}", u8), dj, true));
+			}
+		}
+		return;
+	}
+	if code == "E0608" || code == "E0612" {
+		/* drop `pure` from the function around */
+		let fid = named_fn_at(c, c.root, off);
+		if fid >= 0 && code == "E0608" {
+			let it = item_of(c, fid);
+			let p = word_before_on_line(b, it.loc.off, "pure");
+			if p >= 0 {
+				out.push(action_json("Drop `pure` from `${it.name}`", uri, edit_json(b, ls, p, p + 5, "", u8), dj, false));
+			}
+		}
+		/* or mark the callee pure */
+		var callee = first_quoted(msg);
+		if code == "E0612" {
+			callee = ident_at(b, off);
+		}
+		let cid = lookup_name(c, c.root, callee);
+		if cid >= 0 && user_module(c, cid / ITEM_SHIFT, std_dir(sv)) && !item_of(c, cid).is_pure {
+			let it = item_of(c, cid);
+			let sb = c.d.sources[it.loc.src].bytes;
+			let fk = word_before_on_line(sb, it.loc.off, "fn");
+			if fk >= 0 {
+				let su = uri_for_path(sv, c.d.sources[it.loc.src].path);
+				out.push(action_json("Mark `${callee}` pure", su, edit_json(sb, line_starts(sb), fk, fk, "pure ", u8), dj, true));
+			}
+		}
+		return;
+	}
+	if code == "E0301" || code == "E0302" {
+		let n = first_quoted(msg);
+		if n.len() == 0 || msg.contains("module") {
+			return;
+		}
+		let path = uri_path(uri);
+		let (ia, iz) = import_run(b, ls);
+		var at = 0;
+		if iz >= 0 {
+			at = ls[iz - 1];
+			while at < b.len() && b[at] != '\n' {
+				at += 1;
+			}
+			at += 1;
+		} else {
+			/* after the module declaration */
+			match c.modules[c.root].name {
+				some _ => {
+					var e = c.modules[c.root].loc.off;
+					while e < b.len() && b[e] != '\n' {
+						e += 1;
+					}
+					at = e + 1;
+				}
+				none => {}
+			}
+		}
+		if at > b.len() {
+			at = b.len();
+		}
+		for mn in module_names_with(sv, path, n) {
+			out.push(action_json("Import `${mn}`", uri, edit_json(b, ls, at, at, "import ${mn};\n", u8), dj, false));
+		}
+	}
+}
+
+/* source.organizeImports: sort, drop duplicates and imports nothing refers to */
+fn organize_imports(sv: Server, uri: str, c: Compiler) -> own str {
+	let b = root_bytes(c);
+	let ls = line_starts(b);
+	let (ia, iz) = import_run(b, ls);
+	if ia < 0 {
+		return "".dup();
+	}
+	let o = module_occs(c, c.root);
+	/* modules referred to (by name, or by an item or impl of theirs) */
+	var used: {i64: bool} = {};
+	for x in o.list {
+		if x.decl {
+			continue;
+		}
+		let mid = key_module(x.key);
+		if mid >= 0 {
+			used[mid] = true;
+		}
+		let id = key_item(x.key);
+		if id >= 0 {
+			used[id / ITEM_SHIFT] = true;
+		}
+	}
+	var keep: [str] = [];
+	var seen: {str: bool} = {};
+	for l in ia..iz {
+		var e = b.len();
+		if l + 1 < ls.len() {
+			e = ls[l + 1] - 1;
+		}
+		let t = bytes_slice(b, ls[l], e).trim();
+		if t.len() == 0 || seen.has(t) {
+			continue;
+		}
+		var drop = false;
+		for imp in c.modules[c.root].imports {
+			if imp.loc.off >= ls[l] && imp.loc.off < e && imp.mod_id >= 0 && !imp.gir && c.load_errs == 0 && c.d.errors == 0 {
+				var has_impls = false;
+				for it in c.modules[imp.mod_id].items {
+					if it.k is IImpl || it.k is IIface {
+						has_impls = true;
+					}
+				}
+				if !used.has(imp.mod_id) && !has_impls {
+					drop = true;
+				}
+			}
+		}
+		seen[t] = true;
+		if !drop {
+			keep.push(t.dup());
+		}
+	}
+	keep.sort();
+	var nt = buf_new();
+	for k in keep {
+		nt.push(k);
+		nt.push("\n");
+	}
+	var to = b.len();
+	if iz < ls.len() {
+		to = ls[iz];
+	}
+	let newt = nt.take();
+	if newt == bytes_slice(b, ls[ia], to) {
+		return "".dup();
+	}
+	return "{\"title\":\"Organize imports\",\"kind\":\"source.organizeImports\",\"edit\":{\"changes\":{${json_quote(uri)}:[${edit_json(b, ls, ls[ia], to, newt, sv.utf8)}]}}}";
+}
+
+fn code_actions(sv: Server, id: str, params: ?Json) {
+	let uri = req_uri(params);
+	let r = jo_get(params, "range");
+	let ak = pick(sv, uri, jo_int(jo_get(r, "start"), "line"), false);
+	let only = jo_strs(jo_get(params, "context"), "only");
+	var want_fix = only.len() == 0;
+	var want_org = only.len() == 0;
+	for k in only {
+		if k == "quickfix" {
+			want_fix = true;
+		}
+		if k == "source" || k == "source.organizeImports" {
+			want_org = true;
+		}
+	}
+	var out: [str] = [];
+	match sv.ana[ak] {
+		some c => {
+			if c.root >= 0 {
+				if want_fix {
+					match jo_get(jo_get(params, "context"), "diagnostics") {
+						some ds => {
+							match ds {
+								JArr { items } => {
+									for d in items {
+										fixes_for(sv, uri, c, d, out);
+									}
+								}
+								_ => {}
+							}
+						}
+						none => {}
+					}
+				}
+				if want_org {
+					let oi = organize_imports(sv, uri, c);
+					if oi.len() > 0 {
+						out.push(oi);
+					}
+				}
+			}
+		}
+		none => {}
+	}
+	lsp_write(reply(id, jlist(out)));
+}
+
+/* ---- pull diagnostics ---- */
+
+fn pull_diagnostics(sv: Server, id: str, params: ?Json) {
+	let uri = req_uri(params);
+	let v = sv.versions[uri] ?? 0;
+	let rid = "v${v}";
+	let prev = jo_str(params, "previousResultId").dup();
+	if (sv.diag_ver[uri] ?? -1) != v || !sv.diag_json.has(uri) {
+		/* a running or pending check of this version: do it here, now */
+		var i = 0;
+		while i < sv.jobs.len() {
+			if sv.jobs[i].kind == "diag" && sv.jobs[i].uri == uri {
+				job_kill(sv.jobs[i].pid, sv.jobs[i].fd);
+				end_progress(sv.jobs[i].token);
+				sv.jobs.remove(i);
+			} else {
+				i += 1;
+			}
+		}
+		sv.dirty.remove(uri);
+		let arr = diagnostics_now(sv, uri);
+		sv.diag_json[uri] = arr.dup();
+		sv.diag_ver[uri] = v;
+		if prev != rid {
+			lsp_write(reply(id, "{\"kind\":\"full\",\"resultId\":${json_quote(rid)},\"items\":${arr}}"));
+			return;
+		}
+	}
+	if prev == rid {
+		lsp_write(reply(id, "{\"kind\":\"unchanged\",\"resultId\":${json_quote(rid)}}"));
+		return;
+	}
+	lsp_write(reply(id, "{\"kind\":\"full\",\"resultId\":${json_quote(rid)},\"items\":${sv.diag_json[uri] ?? "[]"}}"));
+}
+
+/* ---- dispatch ---- */
+
+fn error_reply(id: str, code: i64, msg: str) {
+	lsp_write("{\"jsonrpc\":\"2.0\",\"id\":${id},\"error\":{\"code\":${code},\"message\":${json_quote(msg)}}}");
 }
 
 /* one message; false once the client asked the server to exit */
 fn handle(sv: Server, msg: Json) -> bool {
-	let method = json_str(msg, "method");
-	var id_text = "".dup();
+	let method = json_str(msg, "method").dup();
+	var id = "".dup();
 	match json_get(msg, "id") {
 		some idv => {
-			id_text = json_text(idv);
+			id = json_text(idv);
 		}
 		none => {}
 	}
 	let params = json_get(msg, "params");
+	if method.len() == 0 {
+		/* a response to one of our requests (progress creation): nothing to do */
+		return true;
+	}
+	if sv.shutdown && method != "exit" {
+		if id.len() > 0 {
+			error_reply(id, -32600, "the server is shutting down");
+		}
+		return true;
+	}
 	if method == "initialize" {
-		lsp_write("{\"jsonrpc\":\"2.0\",\"id\":${id_text},\"result\":{\"capabilities\":{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"documentFormattingProvider\":true},\"serverInfo\":{\"name\":\"tallow-lsp\"}}}");
+		initialize(sv, id, params);
+	} else if method == "initialized" {
+		if sv.dyn_watch {
+			lsp_write("{\"jsonrpc\":\"2.0\",\"id\":\"tallow-watch\",\"method\":\"client/registerCapability\",\"params\":{\"registrations\":[{\"id\":\"tallow-watch\",\"method\":\"workspace/didChangeWatchedFiles\",\"registerOptions\":{\"watchers\":[{\"globPattern\":\"**/*.tlw\"},{\"globPattern\":\"**/tallow.yaml\"}]}}]}}");
+		}
 	} else if method == "textDocument/didOpen" {
 		let td = jo_get(params, "textDocument");
-		let uri = jo_str(td, "uri");
+		let uri = jo_str(td, "uri").dup();
 		sv.docs[uri] = jo_str(td, "text").dup();
-		publish(sv, uri);
+		sv.versions[uri] = jo_int(td, "version");
+		touched(sv, uri, false);
 	} else if method == "textDocument/didChange" {
-		let uri = jo_str(jo_get(params, "textDocument"), "uri");
+		let uri = jo_str(jo_get(params, "textDocument"), "uri").dup();
+		var text = (sv.docs[uri] ?? "").dup();
 		match jo_get(params, "contentChanges") {
 			some changes => {
 				match changes {
 					JArr { items } => {
-						if items.len() > 0 {
-							sv.docs[uri] = json_str(items[items.len() - 1], "text").dup();
+						for ch in items {
+							text = apply_change(sv, text, ch);
 						}
 					}
 					_ => {}
@@ -293,59 +2885,198 @@ fn handle(sv: Server, msg: Json) -> bool {
 			}
 			none => {}
 		}
-		publish(sv, uri);
+		sv.docs[uri] = text;
+		sv.versions[uri] = jo_int(jo_get(params, "textDocument"), "version");
+		touched(sv, uri, true);
+	} else if method == "textDocument/didSave" {
+		invalidate_all(sv);
 	} else if method == "textDocument/didClose" {
-		let uri = jo_str(jo_get(params, "textDocument"), "uri");
+		let uri = jo_str(jo_get(params, "textDocument"), "uri").dup();
 		sv.docs.remove(uri);
-		lsp_write("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":${json_quote(uri)},\"diagnostics\":[]}}");
+		sv.dirty.remove(uri);
+		for v in ["cur", "fix", "good"] {
+			sv.ana.remove(ana_key(uri, v));
+			sv.ana_text.remove(ana_key(uri, v));
+		}
+		lsp_write(notification("textDocument/publishDiagnostics", "{\"uri\":${json_quote(uri)},\"diagnostics\":[]}"));
+	} else if method == "workspace/didChangeWatchedFiles" {
+		invalidate_all(sv);
+	} else if method == "workspace/didChangeConfiguration" {
+		let settings = jo_get(params, "settings");
+		var t = jo_get(settings, "tallow");
+		if t == none {
+			t = settings;
+		}
+		apply_settings(sv, t);
+		invalidate_all(sv);
+	} else if method == "textDocument/completion" {
+		completion(sv, id, params);
+	} else if method == "completionItem/resolve" {
+		completion_resolve(sv, id, params);
+	} else if method == "textDocument/signatureHelp" {
+		signature_help(sv, id, params);
 	} else if method == "textDocument/hover" {
-		hover(sv, id_text, params);
-	} else if method == "textDocument/definition" {
-		definition(sv, id_text, params);
-	} else if method == "textDocument/formatting" {
-		formatting(sv, id_text, params);
+		hover(sv, id, params);
+	} else if method == "textDocument/definition" || method == "textDocument/declaration" {
+		definition(sv, id, params, false);
+	} else if method == "textDocument/typeDefinition" {
+		definition(sv, id, params, true);
+	} else if method == "textDocument/implementation" {
+		implementation(sv, id, params);
+	} else if method == "textDocument/references" {
+		references(sv, id, params);
+	} else if method == "textDocument/documentHighlight" {
+		highlight(sv, id, params);
+	} else if method == "textDocument/documentSymbol" {
+		document_symbols(sv, id, params);
+	} else if method == "workspace/symbol" {
+		workspace_symbols(sv, id, params);
+	} else if method == "textDocument/prepareRename" {
+		prepare_rename(sv, id, params);
+	} else if method == "textDocument/rename" {
+		rename(sv, id, params);
+	} else if method == "textDocument/semanticTokens/full" {
+		semantic_full(sv, id, params);
+	} else if method == "textDocument/semanticTokens/full/delta" {
+		semantic_delta(sv, id, params);
+	} else if method == "textDocument/semanticTokens/range" {
+		semantic_range(sv, id, params);
+	} else if method == "textDocument/inlayHint" {
+		inlay(sv, id, params);
+	} else if method == "textDocument/foldingRange" {
+		folding(sv, id, params);
+	} else if method == "textDocument/selectionRange" {
+		selection(sv, id, params);
+	} else if method == "textDocument/documentLink" {
+		links(sv, id, params);
+	} else if method == "textDocument/codeLens" {
+		code_lens(sv, id, params);
+	} else if method == "workspace/executeCommand" {
+		execute_command(sv, id, params);
+	} else if method == "textDocument/codeAction" {
+		code_actions(sv, id, params);
+	} else if method == "textDocument/formatting" || method == "textDocument/rangeFormatting" || method == "textDocument/onTypeFormatting" {
+		formatting(sv, id, params, method);
+	} else if method == "textDocument/prepareCallHierarchy" {
+		prepare_hierarchy(sv, id, params, false);
+	} else if method == "callHierarchy/incomingCalls" {
+		calls(sv, id, params, true);
+	} else if method == "callHierarchy/outgoingCalls" {
+		calls(sv, id, params, false);
+	} else if method == "textDocument/prepareTypeHierarchy" {
+		prepare_hierarchy(sv, id, params, true);
+	} else if method == "typeHierarchy/supertypes" {
+		type_relatives(sv, id, params, true);
+	} else if method == "typeHierarchy/subtypes" {
+		type_relatives(sv, id, params, false);
+	} else if method == "textDocument/diagnostic" {
+		pull_diagnostics(sv, id, params);
+	} else if method == "$/cancelRequest" || method == "$/setTrace" {
+		/* a cancel reaching here is for a request already answered */
 	} else if method == "shutdown" {
+		flush_checks(sv);
+		for j in sv.jobs {
+			job_kill(j.pid, j.fd);
+			end_progress(j.token);
+		}
+		sv.jobs = [];
 		sv.shutdown = true;
-		lsp_write("{\"jsonrpc\":\"2.0\",\"id\":${id_text},\"result\":null}");
+		lsp_write(reply(id, "null"));
 	} else if method == "exit" {
 		return false;
-	} else if id_text.len() > 0 {
-		lsp_write("{\"jsonrpc\":\"2.0\",\"id\":${id_text},\"error\":{\"code\":-32601,\"message\":${json_quote("method not found: ${method}")}}}");
+	} else if id.len() > 0 {
+		error_reply(id, -32601, "method not found: ${method}");
 	}
 	return true;
 }
 
 /*
- * lsp_serve :: borrow [str] -> int
+ * lsp_serve :: borrow [str] -> borrow str -> borrow str -> int
  * Serve until `exit` or the end of input; 0 after a shutdown request.
+ * includes: -I directories; std: the standard library; docs_dir: the
+ * docs/ of a source tree ("" when installed), for diagnostic links.
  */
-fn lsp_serve(search: [str]) -> int {
-	var sv = Server { docs = {}, search = [], shutdown = false };
-	for s in search {
-		sv.search.push(s.dup());
+fn lsp_serve(includes: [str], std: str, docs_dir: str) -> int {
+	var sv = Server { docs = {}, versions = {}, includes = [], opt_includes = [], std = std.dup(), opt_std = "", root = "",
+		docs_dir = docs_dir.dup(), exe = self_exe(), utf8 = false, snippets = false, progress = false, dyn_watch = false,
+		hint_types = true, hint_names = true, shutdown = false, dirty = {}, jobs = [], seq = 0, ana = {}, ana_text = {},
+		good_text = {}, diag_json = {}, diag_ver = {}, sem_data = {}, sem_id = {}, cands = [], cand_key = "", ws_index = [],
+		ws_built = false, debounce_ms = env_ms("TALLOW_LSP_DEBOUNCE_MS", DEBOUNCE_MS),
+		progress_ms = env_ms("TALLOW_LSP_PROGRESS_MS", PROGRESS_MS) };
+	for s in includes {
+		sv.includes.push(s.dup());
 	}
+	var inbuf = buf_new();
+	var eof = false;
 	while true {
-		var body = "".dup();
-		var done = false;
-		match lsp_read() {
-			some b => {
-				body = b.dup();
-			}
-			none => {
-				done = true;
+		/* every complete message already here, so cancellations are seen first */
+		var queue: [str] = [];
+		var g = 0;
+		while g < 100000 {
+			g += 1;
+			match io_take_frame(inbuf) {
+				some f => queue.push(f.dup()),
+				none => break,
 			}
 		}
-		if done {
-			break;
-		}
-		match json_parse(body) {
-			ok msg => {
-				if !handle(sv, msg) {
-					break;
+		if queue.len() == 0 {
+			if eof {
+				break;
+			}
+			if pump(sv, wait_ms(sv), true) {
+				if !io_fill(0, inbuf) {
+					eof = true;
 				}
 			}
-			err e => lsp_write("{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":${json_quote(e.message)}}}"),
+			tick(sv, inbuf);
+			continue;
 		}
+		var msgs: [Json] = [];
+		var cancelled: {str: bool} = {};
+		for body in queue {
+			match json_parse(body) {
+				ok msg => {
+					if json_str(msg, "method") == "$/cancelRequest" {
+						match jo_get(json_get(msg, "params"), "id") {
+							some cid => {
+								cancelled[json_text(cid)] = true;
+							}
+							none => {}
+						}
+					}
+					msgs.push(msg);
+				}
+				err e => lsp_write("{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":${json_quote(e.message)}}}"),
+			}
+		}
+		for msg in msgs {
+			var mid = "".dup();
+			match json_get(msg, "id") {
+				some idv => {
+					mid = json_text(idv);
+				}
+				none => {}
+			}
+			if mid.len() > 0 && cancelled.has(mid) && json_str(msg, "method").len() > 0 {
+				error_reply(mid, -32800, "request cancelled");
+				continue;
+			}
+			if !handle(sv, msg) {
+				for j in sv.jobs {
+					job_kill(j.pid, j.fd);
+				}
+				if sv.shutdown {
+					return 0;
+				}
+				return 1;
+			}
+		}
+		/* finished jobs, then checks of documents gone quiet */
+		pump(sv, 0, false);
+		tick(sv, inbuf);
+	}
+	for j in sv.jobs {
+		job_kill(j.pid, j.fd);
 	}
 	if sv.shutdown {
 		return 0;

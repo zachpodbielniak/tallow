@@ -31,5 +31,5 @@ There is one compiler, =tallow=, written in Tallow; it builds from its own check
 :END:
 - =tallow explain FILE= (or =-l LINE=) shows each item beside the C it becomes — the fastest way to learn the lowering ([[file:../compiler/explain.org][explain]]).
 - =tallow fmt -w FILES= re-indents source with tabs and collapses runs of blank lines; it never changes tokens ([[file:../compiler/fmt.org][fmt]]).
-- =tallow lsp= (also =tallow-lsp=) is a language server: diagnostics as you type, hover with the type and C prototype, go to definition, formatting. Point your editor's LSP client at it for =.tlw= files ([[file:../compiler/lsp.org][lsp]]).
+- =tallow lsp= (also =tallow-lsp=) is a language server: diagnostics as you type, completion (also on code that does not compile yet), hover with the type and C prototype, navigation, references, rename, semantic highlighting, inlay hints, quick fixes and formatting. Point your editor's LSP client at it for =.tlw= files; [[file:../compiler/lsp.org::#editors][lsp]] has the eglot and Neovim setup.
 - =tallow render FILE -o lib.c -H lib.h --gir Ns-1.0.gir= turns a module into a C library with a header and a GIR ([[file:../language/gobject.org::#gir-export][exporting]]).
