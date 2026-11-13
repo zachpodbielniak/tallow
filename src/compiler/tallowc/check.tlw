@@ -2492,6 +2492,12 @@ fn check_call(c: Compiler, e: Expr, callee: Expr, args: [Expr]) {
 				set(c, e, TY_ERROR, MValue);
 				return;
 			}
+			if callee.paren && !c.types[obj.ty].nullable && field_call(c, callee, obj, name) {
+				/* `(s.f)(x)`: the function in the field, even when S has a
+				 * method `f` */
+				check_value_call(c, e, callee, args);
+				return;
+			}
 			e.is_method = true;
 			if c.types[obj.ty].kind == KParam {
 				check_dict_method(c, e, obj, name, args);
@@ -2521,6 +2527,12 @@ fn check_call(c: Compiler, e: Expr, callee: Expr, args: [Expr]) {
 					pure_error(c, e.loc, "run an application");
 				}
 				set(c, e, TY_INT, MValue);
+				return;
+			}
+			if id < 0 && !c.types[obj.ty].nullable && field_call(c, callee, obj, name) {
+				/* `s.f(x)` with no method `f`: call the function in the field */
+				e.is_method = false;
+				check_value_call(c, e, callee, args);
 				return;
 			}
 			if id < 0 || c.types[obj.ty].nullable {
@@ -3591,6 +3603,11 @@ fn fn_type(c: Compiler, ptys: [i64], pown: [bool], ret: i64, ret_own: bool) -> i
 /* calling a closure value: its arguments follow its type */
 fn check_closure_call(c: Compiler, e: Expr, callee: Expr, args: [Expr]) {
 	check_expr(c, callee, -1, true);
+	check_value_call(c, e, callee, args);
+}
+
+/* the call of a callee already checked to a function value */
+fn check_value_call(c: Compiler, e: Expr, callee: Expr, args: [Expr]) {
 	let ft = callee.ty;
 	if is_error(c, ft) {
 		set(c, e, TY_ERROR, MValue);
@@ -5773,6 +5790,37 @@ fn check_block(c: Compiler, b: Block) {
 	for s in b.stmts {
 		check_stmt(c, s);
 	}
+}
+
+/*
+ * `obj.name(...)` where obj (checked) is a struct (or a @gtype subclass of
+ * one) with a field `name` of a function type: type the callee as that
+ * field read, as check_field would, and say so. A method of the same name
+ * is looked up first and wins.
+ */
+fn field_call(c: Compiler, callee: Expr, obj: Expr, name: str) -> bool {
+	let t = obj.ty;
+	if c.types[t].kind != KStruct {
+		return false;
+	}
+	var owner = c.types[t].item;
+	var depth = 0;
+	while owner >= 0 && depth < 64 {
+		let fields = item_fields(c, item_of(c, owner));
+		let fi = find_field(fields, name);
+		if fi >= 0 {
+			let fty = fields[fi].ty;
+			if fty < 0 || c.types[fty].kind != KFn {
+				return false;
+			}
+			callee.vitem = owner;
+			set(c, callee, fty, MBorrowed);
+			return true;
+		}
+		owner = item_of(c, owner).parent_id;
+		depth += 1;
+	}
+	return false;
 }
 
 pure fn find_struct_field(c: Compiler, t: i64, name: str) -> i64 {

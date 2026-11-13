@@ -162,6 +162,7 @@ Dictionary passing: one C fn with `const DescribeVtable *tlw_dict_a`; `x.describ
 ## Functions and methods
 
 `x.m(a)` → `typename_m(x, a)` looked up in the type's module, current scope, prelude (`s.trim()` → `str_trim(s)`). Builtins: `panic(msg)`, `exit(code)`, `assert(cond)`, `fail(msg|err)`, `take(place)` / `replace(place, v)` (0.25.0, ownership.md).
+A function in a struct field (0.25.2): `(s.f)(x)` calls the field's `fn` value; `s.f(x)` calls it when there is no method `s_f` (a method of the same name wins; parentheses pick the field). C: `((R (*)(gpointer, A))((s)->f)->fn)(((s)->f)->env, x)`.
 Borrowed results: `fn get(m: Map, key: str) -> borrow(m) str` names the params the result points into when elision cannot tell (0.17, E0618); `name :: Map -> str -> borrow(m) str` too. `unsafe fn` / `pure unsafe fn` and `unsafe { }` (0.17) switch off borrow errors and change no C; calls of an `unsafe fn` need `unsafe { }` (E0620). See ownership.md.
 `main`: `fn main()`, `fn main(args: [str]) -> int`, optional `! GError` (failure prints `prog: error: msg`, exit 1).
 

@@ -153,13 +153,15 @@ struct Expr {
 	/* an owning local handed to an owning slot here: it is empty after
 	 * this read (the borrow checker's move, tallow 0.17) */
 	moved: bool,
+	/* written in parentheses: `(s.f)(x)` calls the field, never a method */
+	paren: bool,
 }
 
 /* every expression is built through here so annotations start unset */
 pure fn mk_expr(k: own ExprK, l: own Loc) -> own Expr {
 	return Expr { k = k, loc = l, ty = -1, mode = MValue, sym = -1, item = -1, is_method = false,
 		builtin = BNone, vitem = -1, vidx = -1, is_ctor = false, ctor_name = "", try_target = false,
-		fallible = false, dicts = [], tail = false, op_fn = -1, op_kind = 0, moved = false };
+		fallible = false, dicts = [], tail = false, op_fn = -1, op_kind = 0, moved = false, paren = false };
 }
 
 /* ---- patterns ---- */

@@ -1,0 +1,11 @@
+/* field_calls: a function stored in a struct field is called with
+ * `(s.f)(x)` or `s.f(x)` (0.25.2) */
+struct S {
+	f: fn(i64) -> i64,
+}
+
+fn main() {
+	let s = S { f = \(x) { return x + 1; } };
+	print("${(s.f)(1)}");
+	print("${s.f(2)}");
+}

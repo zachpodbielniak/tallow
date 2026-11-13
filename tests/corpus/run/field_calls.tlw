@@ -1,0 +1,33 @@
+/* field_calls: calling the function in a struct field (0.25.2): `(s.f)(x)`
+ * and `s.f(x)`; a method of the same name wins over the field */
+struct Ops {
+	add: fn(i64, i64) -> i64,
+	name: fn() -> own str,
+	twice: fn(i64) -> i64,
+}
+
+/* a method named like a field: `o.twice(x)` calls this, not the field */
+fn ops_twice(o: Ops, x: i64) -> i64 {
+	return x * 100;
+}
+
+struct Holder {
+	ops: own Ops,
+}
+
+fn main() {
+	let k = 10;
+	let o = Ops {
+		add = \(a, b) { return a + b; },
+		name = \[k = k]() { return "ops${k}"; },
+		twice = \(x) { return x * 2; },
+	};
+	print("${(o.add)(2, 3)}");
+	print("${o.add(4, 5)}");
+	print(o.name());
+	print("${o.twice(3)}");
+	print("${(o.twice)(3)}");
+	let h = Holder { ops = o };
+	print("${h.ops.add(1, 1)}");
+	print("${(h.ops.add)(2, 2)}");
+}
