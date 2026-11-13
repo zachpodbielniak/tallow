@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs compiler
 #+created: 2026-11-09T12:00:00-0500
-#+updated: 2026-11-12T12:00:00-0500
-#+version: 0.21.0
+#+updated: 2026-11-13T12:00:00-0500
+#+version: 0.27.0
 
 * What it is for
 :PROPERTIES:
@@ -16,14 +16,20 @@ cmacs (and any other GLib host) wants to treat Tallow the way crispy treats C: h
 :PROPERTIES:
 :CUSTOM_ID: layers
 :END:
+Since 0.27 the whole library is Tallow; the GObject classes are =@gtype= classes written with the [[file:../language/gobject.org::#library-api][library-API constructs]].
+
 | Layer | File | Language |
 |-------+------+----------|
-| entry point | =src/compiler/libtallow/lib.tlw= (=module libtallow.lib prefix "tlwlib"=) | Tallow |
-| its C | =build/*/libtallow/tlwlib.c= + =tlwlib.h=, rendered with =-H= | generated |
-| the GObject API | =src/libtallow/tallow-compiler.c=, =tallow-module.c= | C |
-| exports | =src/libtallow/libtallow.map=: only =tallow_*= | linker version script |
+| the GObject API | =src/compiler/libtallow/lib.tlw= (=module libtallow.lib prefix "tallow"=): =TallowCompiler=, =TallowModule=, =TallowDiagnostic=, =TallowBackend=, the error domain, load, cache, reload, watch | Tallow |
+| one compile | =src/compiler/libtallow/compile.tlw= (=libtallow.compile=, =tlwlib_compile()=) | Tallow |
+| loading decided as data | =src/compiler/libtallow/load.tlw=: compiler words, cache key, the swap plan of a reload (=pure= where the checker accepts it) | Tallow |
+| the C edge | =src/compiler/libtallow/native.tlw=: build constants, libgccjit, GModule symbols, calling =main=, the reload table (=inline c= / =extern fn=, every piece small) | Tallow with inline C |
+| its C | =build/*/libtallow/tlwlib.c=, rendered from =lib.tlw= | generated |
+| the API header | =src/libtallow/tallow-api.h=, written by =--public-header= (tracked: hosts and tests build with =-Isrc/libtallow=; the build refreshes it); =tallow.h=, =tallow-compiler.h=, =tallow-module.h= include it | generated |
+| the GIR | =Tallow-1.0.gir= (=make GIR=1 gir=, =g-ir-scanner= over =tallow-api.h=); the build also writes tallow's own =build/*/libtallow/Tallow-1.0.gir=, which =tallow-watch= imports | generated |
+| exports | =src/libtallow/libtallow.map=: exactly the public functions | linker version script |
 
-=tlwlib_compile()= is the whole compiler behind one call: a fresh =Compiler=, the search path, an override for unsaved source text (the same mechanism the language server uses), load, check, optionally emit, then everything a host needs in a plain =Outcome= struct — =ok=, the C, the header, the formatted report, a =[Diagnostic]= and the pkg-config packages the C needs. The C side copies that into GObject properties and boxed =TallowDiagnostic=s. The generated compiler code (=tc_*=, =tlwlib_*=) stays internal to the shared library; libtallow links =libtallow-rt-1.0.so= dynamically so a loaded program and the library share one runtime (one set of registered GTypes).
+=compile()= is the whole compiler behind one call: a fresh =Compiler=, the search path, an override for unsaved source text (the same mechanism the language server uses), load, check, optionally emit, then everything a host needs in a plain =Outcome= struct — =ok=, the C, the header, the formatted report, a list of records and the pkg-config packages the C needs. =lib.tlw= copies that into the compiler's properties and boxed =TallowDiagnostic=s. The generated compiler code (=tc_*=, =tlwlib_*=) stays internal to the shared library; libtallow links =libtallow-rt-1.0.so= dynamically so a loaded program and the library share one runtime (one set of registered GTypes).
 
 * Loading
 :PROPERTIES:
@@ -66,7 +72,7 @@ The idle is the safe point: it runs between dispatches, so no callback of the pr
 Every generation stays open until the module is finalized: old frames, closures created by old code (a lambda body is not in the table) and class methods installed by the first build's =class_init= may point into any of them, and the cost is a few pages per reload.
 
 ** Watching
-=tallow_module_watch()= creates one =GFileMonitor= per source of the current build (=Outcome.sources=, every file the compile read) on the module's context. Events are debounced (150 ms) into one =reload(NULL)=; the monitors are re-armed on the new build's sources so an added import is watched too. =tallow-watch= (=src/watch/tallow-watch.c=, the host behind =tallow run --watch=) is a small C program over that API: it links libtallow, so the program, libtallow and the runtime share one =libtallow-rt= (the =tallow= binary links the runtime statically and therefore execs the watcher instead of loading programs itself).
+=tallow_module_watch()= creates one =GFileMonitor= per source of the current build (=Outcome.sources=, every file the compile read) on the module's context. Events are debounced (150 ms) into one =reload(NULL)=; the monitors are re-armed on the new build's sources so an added import is watched too. =tallow-watch= (=src/watch/tallow-watch.tlw=, the host behind =tallow run --watch=) is a small Tallow program over that API, importing =Tallow-1.0= through the GIR tallow writes for =lib.tlw=: it links libtallow, so the program, libtallow and the runtime share one =libtallow-rt= (the =tallow= binary links the runtime statically and therefore execs the watcher instead of loading programs itself).
 
 ** Limits
 - One thread: the swap runs on the module's context; code of the program running on other threads is not paused.

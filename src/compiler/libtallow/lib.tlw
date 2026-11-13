@@ -1,111 +1,891 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /*
- * libtallow.lib - the compiler as a library: the entry points behind
- * libtallow's TallowCompiler (src/libtallow/tallow-compiler.c).
+ * libtallow.lib - libtallow-1.0: the Tallow compiler as a GObject library.
  *
  * TALLOW: Tallow Ain't Like Lame Obsolete Wrappers.
  *
- * Rendered with -H, so its types and functions become the private C API
- * the hand-written GObject layer calls: tlwlib_compile() runs one whole
- * compile (load, check, optionally emit) of a file or of source text and
- * returns everything a host needs in one plain struct.
+ * TallowCompiler checks and renders Tallow programs (libtallow.compile runs
+ * the same front end and emitter as the `tallow` command) and loads them:
+ *
+ *   render -> pkg-config flags -> cache key (SHA-256 of C + flags + backend)
+ *          -> CACHE/KEY/module.so exists? open it
+ *          -> else compile module.c to a shared object with libgccjit (an
+ *             empty JIT context whose driver also compiles module.c) or a
+ *             gcc subprocess, rename into place, open it
+ *
+ * TallowModule is a loaded program: a GModule opened with local binding
+ * (every program keeps its own symbols), closed when the last reference
+ * goes. Hot reload (0.21): a module built reloadable calls its functions
+ * through a table and exports tlw_reload_info(). A reload builds the
+ * program again into a new shared object (a new generation), checks that
+ * every GType it defines is compatible with the registered one, and queues
+ * the swap as an idle callback on the module's main context. The swap
+ * repoints every table slot of every earlier generation to the new
+ * implementation of the same name and signature. Earlier generations stay
+ * loaded (frames, closures and class methods may still point into them)
+ * until the module is finalized.
+ *
+ *   reload() -> build -> open -> layouts ok? -> pending generation + idle
+ *            -> swap -> ::reloaded   (any failure: ::reload-failed)
+ *
+ * Rendered with --public-header into src/libtallow/tallow-api.h (the
+ * installed API; tallow.h includes it); the C edge is libtallow.native.
  */
-module libtallow.lib prefix "tlwlib";
+module libtallow.lib prefix "tallow";
 
-import tallowc.util;
-import tallowc.diag;
-import tallowc.types;
-import tallowc.check;
-import tallowc.emit;
+import GLib, Gio from gir;
+import libtallow.compile;
+import libtallow.load;
+import libtallow.native;
 
-/* one diagnostic of a compile */
+/* how long a watch waits for a burst of file events to settle */
+let WATCH_DEBOUNCE_MS = 150;
+
+/**
+ * How tallow_compiler_load_file() turns rendered C into a shared object.
+ */
+@gtype
+type Backend =
+	/** libgccjit when libtallow was built with it, else gcc */
+	| Auto
+	/** in-process libgccjit */
+	| Gccjit
+	/** a `gcc` subprocess */
+	| Gcc;
+
+/**
+ * Errors of #TallowCompiler.
+ */
+@gerror
+type CompilerError =
+	/** the program has errors; the message is the diagnostic report and
+	 * tallow_compiler_get_diagnostics() lists them */
+	| Failed
+	/** the C compiler (libgccjit or gcc) rejected the rendered C or could
+	 * not run */
+	| Toolchain
+	/** the shared object could not be loaded */
+	| Load
+	/** a cache file could not be written */
+	| Io
+	/** a hot reload was refused: the module was not built reloadable, or a
+	 * GType's layout changed (the running code is kept; since 0.21) */
+	| Reload;
+
+/**
+ * One diagnostic of a compile.
+ */
+@gtype(boxed, private_new)
 struct Diagnostic {
+	/** source path */
 	file: own str,
-	line: i64,
-	col: i64,
+	/** 1-based line */
+	line: int,
+	/** 1-based column */
+	col: int,
+	/** stable code, e.g. "E0301" */
 	code: own str,
+	/** the message */
 	message: own str,
 }
 
-/* everything one compile produced */
-struct Outcome {
-	/* TRUE when the program loaded and checked (and rendered, if asked) */
-	ok: bool,
-	/* the rendered C and header; empty unless ok and render was asked */
-	c_text: own str,
-	header: own str,
-	/* the diagnostics as the command line prints them, and one by one */
-	report: own str,
-	diagnostics: own [Diagnostic],
-	/* pkg-config packages the C needs beyond tallow-rt-1.0 */
-	packages: own [str],
-	/* every source file the compile read (the root and its imports, in
-	 * load order): what a hot-reloading host watches */
+@gtype(final, opaque)
+struct Compiler {
+	/** The standard library directory (%NULL restores the default). */
+	@prop std_dir: own str = default_std_dir(),
+	includes: own [str] = [],
+	/** Whether rendered C carries `#line` directives back to the source. */
+	@prop line_directives: bool = true,
+	/** Whether renders and loads use the reloadable form, so loaded
+	 * modules can be hot-reloaded (since 0.21). */
+	@prop reloadable: bool = false,
+	/** How loading compiles C to a shared object. */
+	@prop backend: Backend = .auto,
+	/** Where loaded modules are cached (%NULL restores
+	 * `$XDG_CACHE_HOME/tallow/jit`). */
+	@prop cache_dir: own str = default_cache_dir(),
+	/* the last compile */
+	header: own str = "",
+	report: own str = "",
+	diagnostics: own [Diagnostic] = [],
+}
+
+@gtype(final, opaque)
+struct Module {
+	/** The current build's shared object. */
+	@prop(readonly) path: own str,
+	/** Whether the current build's shared object came from the cache. */
+	@prop(readonly) from_cache: bool,
+	/** Whether the module was built reloadable (since 0.21). */
+	@prop(readonly) reloadable: bool,
+	/** How many reloads have been applied (since 0.21). */
+	@prop(readonly) generation: u32,
+	/* every build loaded, oldest first; the last one is current */
+	gens: own [Generation],
+	/* what a reload rebuilds */
+	compiler: own Compiler,
+	source_path: own str,
+	source_text: ?str,
 	sources: own [str],
+	/* where swaps and watch events run */
+	context: own GLib.MainContext,
+	pending: ?Generation,
+	pending_sources: ?[str],
+	swap_source: ?GLib.Source,
+	/* tallow_module_watch() */
+	watching: bool,
+	monitors: own [Gio.FileMonitor],
+	debounce: ?GLib.Source,
+	/**
+	 * @self: the module
+	 * @generation: the new generation (#TallowModule:generation)
+	 *
+	 * A new build was swapped in: calls through the program's functions
+	 * now run its code. Emitted from the module's main context.
+	 */
+	@signal reloaded(generation: u32);
+	/**
+	 * @self: the module
+	 * @error: why: #TALLOW_COMPILER_ERROR_FAILED (the program has errors;
+	 *   the message is the diagnostic report), _TOOLCHAIN, _LOAD, or
+	 *   _RELOAD (not reloadable, or a GType's layout changed)
+	 *
+	 * A reload was refused; the running code is kept.
+	 */
+	@signal reload_failed(error: GError);
+}
+
+/* ---- default locations ---- */
+
+/* the source tree's std when libtallow runs from it, else the installed one */
+@internal
+fn default_std_dir() -> own str {
+	let dev = dev_std_dir();
+	if file_exists("${dev}/tallow/prelude.tlw") {
+		return dev;
+	}
+	return std_dir();
+}
+
+@internal
+fn default_cache_dir() -> own str {
+	return GLib.get_user_cache_dir().path_join("tallow").path_join("jit");
+}
+
+/* ---- TallowCompiler ---- */
+
+/**
+ * A compiler with the default standard library (the source tree's when
+ * libtallow runs from it, else the installed one).
+ *
+ * Returns: (transfer full): a new compiler
+ */
+fn compiler_new() -> own Compiler {
+	return Compiler {};
+}
+
+/**
+ * @self: a compiler
+ * @dir: (nullable): the standard library directory, or %NULL for the default
+ */
+fn compiler_set_std_dir(self: Compiler, dir: ?str) {
+	self.std_dir = match dir {
+		some d => d.dup(),
+		none => default_std_dir(),
+	};
+	self.notify.emit("std-dir");
+}
+
+/**
+ * @self: a compiler
+ * @dir: (nullable): the cache directory, or %NULL for
+ *   `$XDG_CACHE_HOME/tallow/jit`
+ */
+fn compiler_set_cache_dir(self: Compiler, dir: ?str) {
+	self.cache_dir = match dir {
+		some d => d.dup(),
+		none => default_cache_dir(),
+	};
+	self.notify.emit("cache-dir");
+}
+
+/**
+ * @self: a compiler
+ * @dir: a directory searched for imported modules
+ */
+fn compiler_add_include_dir(self: Compiler, dir: str) {
+	self.includes.push(dir.dup());
+}
+
+/**
+ * Returns: whether libtallow was built with libgccjit
+ */
+fn compiler_have_gccjit() -> bool {
+	return have_gccjit();
+}
+
+/**
+ * @self: a compiler
+ *
+ * Returns: (transfer none): the header of the last successful render
+ *   (empty before one)
+ */
+fn compiler_get_header(self: Compiler) -> str {
+	return self.header;
+}
+
+/**
+ * @self: a compiler
+ *
+ * Returns: (transfer none): the last compile's diagnostics formatted as
+ *   the command line prints them (empty when there were none)
+ */
+fn compiler_get_report(self: Compiler) -> str {
+	return self.report;
+}
+
+/**
+ * @self: a compiler
+ *
+ * Returns: (transfer none) (element-type TallowDiagnostic): the last
+ *   compile's diagnostics
+ */
+fn compiler_get_diagnostics(self: Compiler) -> [Diagnostic] {
+	return self.diagnostics;
 }
 
 /*
- * Compile @path. When @source is non-empty it stands in for the file's
- * contents (an unsaved buffer, or text that never had a file). @std is the
- * standard library directory and @includes the extra module search path.
- * @render also emits C (and the header); otherwise this only checks.
- * @reloadable renders the --reloadable form a host can hot-reload.
+ * One compile through libtallow.compile. Records the header, the report
+ * and the diagnostics on @self; on errors fails with
+ * TALLOW_COMPILER_ERROR_FAILED and the report as the message. The
+ * outcome's C is empty unless @render.
  */
-fn compile(path: str, source: str, use_source: bool, std: str, includes: [str], no_line: bool,
-		no_prelude: bool, render: bool, reloadable: bool) -> own Outcome {
-	var c = compiler_new();
-	for dir in includes {
-		c.search.push(dir.dup());
+@internal
+fn run_compile(self: Compiler, path: str, source: ?str, render: bool, reloadable: bool) -> own Outcome ! GError {
+	let o = compile(path, source ?? "", source != none, self.std_dir, self.includes, !self.line_directives, false, render,
+		reloadable);
+	/* keep the diagnostics of this compile, structured and formatted */
+	self.diagnostics.clear();
+	for r in o.diagnostics {
+		self.diagnostics.push(Diagnostic { file = r.file.dup(), line = r.line as int, col = r.col as int, code = r.code.dup(),
+			message = r.message.dup() });
 	}
-	c.search.push(std.dup());
-	c.line_directives = !no_line;
-	c.reloadable = reloadable;
-	if use_source {
-		c.overrides[path] = source.dup();
+	self.report = o.report.dup();
+	if render && o.ok {
+		self.header = o.header.dup();
 	}
-	var ok = compiler_load(c, path, !no_prelude) && compiler_check(c);
-	var c_text = "".dup();
-	if ok && render {
-		c_text = emit_program(c);
-		ok = c.d.errors == 0;
-	}
-
-	/* the diagnostics, formatted and structured */
-	var diags: [Diagnostic] = [];
-	for r in c.d.recs {
-		var file = "".dup();
-		if r.src >= 0 && r.src < c.d.sources.len() {
-			file = c.d.sources[r.src].path.dup();
+	if !o.ok {
+		if o.report.len() > 0 {
+			fail(CompilerError.Failed.error(o.report));
 		}
-		diags.push(Diagnostic { file = file, line = r.line, col = r.col, code = r.code.dup(), message = r.msg.dup() });
+		fail(CompilerError.Failed.error("the program has errors"));
 	}
-
-	/* every package an imported GIR repository (or async, or Lua) needs */
-	var seen: {str: bool} = {};
-	var pkgs: [str] = [];
-	for m in c.modules {
-		for p in m.packages {
-			if !seen.has(p) {
-				seen[p] = true;
-				pkgs.push(p.dup());
-			}
-		}
-	}
-	if c.uses_async && !seen.has("libdex-1") {
-		pkgs.push("libdex-1".dup());
-	}
-	if c.uses_lua {
-		pkgs.push(lua_pkg());
-	}
-	var srcs: [str] = [];
-	for s in c.d.sources {
-		srcs.push(s.path.dup());
-	}
-	return Outcome { ok = ok, c_text = c_text, header = c.header_text.dup(), report = c.d.out.str().dup(),
-		diagnostics = diags, packages = pkgs, sources = srcs };
+	return o;
 }
 
-/* the Lua pkg-config package the build was configured with */
-fn lua_pkg() -> own str = inline c () -> own str {
-	return g_strdup(TLW_LUA_PKG);
+/**
+ * @self: a compiler
+ * @path: a `.tlw` file
+ * @error: return location for a #TALLOW_COMPILER_ERROR
+ *
+ * Loads and type-checks @path and its imports.
+ *
+ * Returns: %TRUE when the program has no errors
+ */
+fn compiler_check_file(self: Compiler, path: str) ! GError {
+	run_compile(self, path, none, false, false)?;
+}
+
+/**
+ * @self: a compiler
+ * @path: the name the source is known by (diagnostics, relative imports)
+ * @source: the program text, standing in for the file at @path
+ * @error: return location for a #TALLOW_COMPILER_ERROR
+ *
+ * Returns: %TRUE when the program has no errors
+ */
+fn compiler_check_source(self: Compiler, path: str, source: str) ! GError {
+	run_compile(self, path, some source, false, false)?;
+}
+
+/**
+ * @self: a compiler
+ * @path: a `.tlw` file
+ * @error: return location for a #TALLOW_COMPILER_ERROR
+ *
+ * Renders @path to C; the header is then available from
+ * tallow_compiler_get_header().
+ *
+ * Returns: (transfer full): the C, or %NULL with @error set
+ */
+fn compiler_render_file(self: Compiler, path: str) -> own str ! GError {
+	let o = run_compile(self, path, none, true, self.reloadable)?;
+	return o.c_text.dup();
+}
+
+/**
+ * @self: a compiler
+ * @path: the name the source is known by
+ * @source: the program text
+ * @error: return location for a #TALLOW_COMPILER_ERROR
+ *
+ * Returns: (transfer full): the C, or %NULL with @error set
+ */
+fn compiler_render_source(self: Compiler, path: str, source: str) -> own str ! GError {
+	let o = run_compile(self, path, some source, true, self.reloadable)?;
+	return o.c_text.dup();
+}
+
+/* ---- loading ---- */
+
+/* runs @argv; its stdout, or a TOOLCHAIN error naming @what with stderr */
+@internal
+fn run_tool(argv: [str], what: str, quiet: bool) -> own str ! GError {
+	var launcher = Gio.SubprocessLauncher.new(.stdout_pipe | .stderr_pipe);
+	if quiet {
+		launcher = Gio.SubprocessLauncher.new(.stdout_silence | .stderr_pipe);
+	}
+	let p = launcher.spawnv(argv)?;
+	let (out, err) = p.communicate_utf8(none, none)?;
+	if !p.get_successful() {
+		let text = match err {
+			some e => e.trim(),
+			none => "".dup(),
+		};
+		fail(CompilerError.Toolchain.error("${what}${text}"));
+	}
+	return match out {
+		some o => o.dup(),
+		none => "".dup(),
+	};
+}
+
+/*
+ * The compiler and linker words a program's shared object needs:
+ * -Bsymbolic; the source tree's runtime (shared, with an rpath) when
+ * libtallow runs from the tree, else tallow-rt-1.0 from pkg-config; then
+ * gio and every package the program's GIR imports, async or Lua need.
+ */
+@internal
+fn build_flags(packages: [str]) -> own [str] ! GError {
+	let rt = dev_rt_dir();
+	let out_dir = dev_out_dir();
+	let dev = file_exists("${rt}/tallow-rt.h") && file_exists("${out_dir}/libtallow-rt-1.0.so");
+	var flags = base_flags(dev, rt, out_dir);
+	var argv: [str] = ["pkg-config".dup(), "--cflags".dup(), "--libs".dup()];
+	for p in pkg_list(dev, packages) {
+		argv.push(p.dup());
+	}
+	let words = run_tool(argv, "pkg-config failed: ", false)?.trim();
+	if words.len() > 0 {
+		for w in GLib.shell_parse_argv(words)? {
+			flags.push(w.dup());
+		}
+	}
+	flags.push("-lm".dup());
+	return flags;
+}
+
+@internal
+fn effective_backend(self: Compiler) -> Backend {
+	if self.backend != Backend.Auto {
+		return self.backend;
+	}
+	if have_gccjit() {
+		return Backend.Gccjit;
+	}
+	return Backend.Gcc;
+}
+
+/* C file -> shared object, with the backend */
+@internal
+fn compile_c(backend: Backend, c_file: str, so_file: str, flags: [str]) ! GError {
+	if backend == Backend.Gccjit {
+		let err = gccjit_compile(c_file, so_file, flags);
+		if err.len() > 0 {
+			if !have_gccjit() {
+				fail(CompilerError.Toolchain.error(err));
+			}
+			fail(CompilerError.Toolchain.error("libgccjit could not compile ${c_file}: ${err}"));
+		}
+		if !file_exists(so_file) {
+			fail(CompilerError.Toolchain.error("libgccjit wrote no ${so_file}"));
+		}
+		return;
+	}
+	run_tool(gcc_argv(c_file, so_file, flags), "gcc could not compile ${c_file}:\n", true)?;
+}
+
+/* @path removed if it is there (a failed compile's leftover) */
+@internal
+fn remove_file(path: str) {
+	match Gio.File.new_for_path(path).delete(none) {
+		ok _ => {},
+		err _ => {},
+	}
+}
+
+/*
+ * One build of a program to a shared object: render (the reloadable form
+ * when @reloadable), compile or reuse the cache. @source may be none (read
+ * @path).
+ */
+@internal
+fn compiler_build(self: Compiler, path: str, source: ?str, reloadable: bool) -> own Built ! GError {
+	/* render, then work out how the C must be compiled */
+	let o = run_compile(self, path, source, true, reloadable)?;
+	let flags = build_flags(o.packages)?;
+	let backend = effective_backend(self);
+
+	/* a cached shared object of the same C, flags and backend is reused */
+	let dir = self.cache_dir.path_join(cache_key(o.c_text, flags, backend == Backend.Gccjit));
+	let so_file = dir.path_join("module.so");
+	var sources: [str] = [];
+	for s in o.sources {
+		sources.push(s.dup());
+	}
+	if file_exists(so_file) {
+		return Built { so = so_file, from_cache = true, sources = sources };
+	}
+	match mkdir_p(dir) {
+		ok _ => {},
+		err e => fail(CompilerError.Io.error("cannot create ${dir}: ${e.message}")),
+	}
+	let c_file = dir.path_join("module.c");
+	write_file(c_file, o.c_text)?;
+
+	/* compile beside the final name, then rename, so readers never see half a file */
+	let tmp_file = "${so_file}.${process_id()}.tmp";
+	match compile_c(backend, c_file, tmp_file, flags) {
+		ok _ => {},
+		err e => {
+			remove_file(tmp_file);
+			fail(e);
+		}
+	}
+	let why = rename_file(tmp_file, so_file);
+	if why.len() > 0 {
+		remove_file(tmp_file);
+		fail(CompilerError.Io.error("cannot rename ${tmp_file}: ${why}"));
+	}
+	return Built { so = so_file, from_cache = false, sources = sources };
+}
+
+@internal
+fn compiler_load(self: Compiler, path: str, source: ?str) -> own Module ! GError {
+	let b = compiler_build(self, path, source, self.reloadable)?;
+	return module_open(self, path, source, b)?;
+}
+
+/**
+ * @self: a compiler
+ * @path: a `.tlw` file
+ * @error: return location for a #TALLOW_COMPILER_ERROR
+ *
+ * Renders @path, compiles the C to a shared object with the backend
+ * (cached by content under the cache directory) and loads it.
+ *
+ * Returns: (transfer full): the loaded module, or %NULL with @error set
+ */
+fn compiler_load_file(self: Compiler, path: str) -> own Module ! GError {
+	return compiler_load(self, path, none)?;
+}
+
+/**
+ * @self: a compiler
+ * @path: the name the source is known by
+ * @source: the program text
+ * @error: return location for a #TALLOW_COMPILER_ERROR
+ *
+ * Returns: (transfer full): the loaded module, or %NULL with @error set
+ */
+fn compiler_load_source(self: Compiler, path: str, source: str) -> own Module ! GError {
+	return compiler_load(self, path, some source)?;
+}
+
+/* ---- TallowModule ---- */
+
+/*
+ * Opens @so_path as a generation; for a reloadable build also finds its
+ * tlw_reload_info() and checks the ABI. Errors are LOAD.
+ */
+@internal
+fn generation_open(so_path: str, from_cache: bool, reloadable: bool) -> own Generation ! GError {
+	let lib = library_open(so_path) ?? fail(CompilerError.Load.error("cannot load ${so_path}: ${library_error()}"));
+	if !reloadable {
+		return Generation { lib = lib, path = so_path.dup(), from_cache = from_cache, info = none };
+	}
+	let info = reload_info(lib) ?? fail(CompilerError.Load.error("${so_path} is not a reloadable build (no tlw_reload_info)"));
+	if info_abi(info) != reload_abi() {
+		fail(CompilerError.Load.error("${so_path} was rendered for another reload ABI (${info_abi(info)}, this libtallow has ${reload_abi()})"));
+	}
+	return Generation { lib = lib, path = so_path.dup(), from_cache = from_cache, info = some info };
+}
+
+/* the first generation of a module: what a reload rebuilds, and the build */
+@internal
+fn module_open(compiler: Compiler, path: str, source: ?str, b: Built) -> own Module ! GError {
+	let g = generation_open(b.so, b.from_cache, compiler.reloadable)?;
+	var sources: [str] = [];
+	for s in b.sources {
+		sources.push(s.dup());
+	}
+	var text: ?str = none;
+	match source {
+		some s => {
+			text = some s.dup();
+		}
+		none => {}
+	}
+	let gens: [Generation] = [g];
+	return Module { path = b.so.dup(), from_cache = b.from_cache, reloadable = compiler.reloadable, generation = 0, gens = gens,
+		compiler = compiler.ref(), source_path = path.dup(), source_text = text, sources = sources,
+		context = GLib.MainContext.ref_thread_default(), pending = none, pending_sources = none, swap_source = none,
+		watching = false, monitors = [], debounce = none };
+}
+
+/**
+ * tallow_module_lookup: (skip)
+ * @self: a module
+ * @symbol: a C symbol, e.g. a function the program defines
+ *
+ * Returns: (nullable): the symbol's address, or %NULL
+ */
+fn module_lookup(self: Module, symbol: str) -> ?Address {
+	return library_symbol(self.gens[self.gens.len() - 1].lib, symbol);
+}
+
+/**
+ * @self: a module
+ *
+ * Returns: whether the program defines `main`
+ */
+fn module_has_main(self: Module) -> bool {
+	return module_lookup(self, "main") != none;
+}
+
+/**
+ * @self: a module
+ * @args: (element-type utf8) (nullable): the program's arguments (without
+ *   the program name)
+ * @error: return location for a #TALLOW_COMPILER_ERROR
+ *
+ * Calls the program's `main` in this process and thread. A program that
+ * calls `exit` (or panics) ends the host process too. A program that
+ * declares capabilities (`uses ...`, tallow 0.18) is not sandboxed here:
+ * the sandbox could never be lifted from the host, so run_main calls
+ * tlw_caps_inhibit() first; run the program as its own process (`tallow
+ * build`) to have `main` apply it.
+ *
+ * Returns: the program's exit status, or -1 with @error set when it has
+ *   no `main`
+ */
+@error_result(-1)
+fn module_run_main(self: Module, args: ?[str]) -> int ! GError {
+	let main = module_lookup(self, "main") ?? fail(CompilerError.Load.error("${self.path} has no main"));
+	/* argv[0] is the module's name */
+	var argv: [str] = [self.path.basename()];
+	match args {
+		some a => {
+			for s in a {
+				argv.push(s.dup());
+			}
+		}
+		none => {}
+	}
+	/* a program's capability sandbox (0.18) would confine this host for
+	 * good: in process, its capabilities are checked but not applied */
+	caps_inhibit();
+	return call_main(main, argv);
+}
+
+/**
+ * @self: a module
+ *
+ * Returns: (transfer none) (element-type utf8): the Tallow source files the
+ *   current build read: the root and every import, standard library
+ *   included
+ */
+fn module_get_sources(self: Module) -> [str] {
+	return self.sources;
+}
+
+/* ---- reload ---- */
+
+/* the function names and C signatures of a build's reload table */
+@internal
+fn info_fns(i: ReloadInfo) -> own ([str], [str]) {
+	var names: [str] = [];
+	var sigs: [str] = [];
+	for k in 0..info_n_fns(i) {
+		names.push(info_fn_name(i, k).dup());
+		sigs.push(info_fn_signature(i, k).dup());
+	}
+	return (names, sigs);
+}
+
+/*
+ * The swap, at a safe point (an idle on the module's context): every slot
+ * of every generation whose function the new build has with the same
+ * signature now points at the new implementation. A slot whose function
+ * was removed or changed its signature keeps its old code.
+ */
+@internal
+fn apply_pending(self: Module) {
+	self.swap_source = none;
+	if self.pending == none {
+		return;
+	}
+	let next = take(self.pending).unwrap();
+	let now = match next.info {
+		some i => i,
+		none => return,
+	};
+	/* the new build adopts the GTypes earlier builds registered first */
+	for k in 0..info_n_types(now) {
+		if gtype_registered(info_type_name(now, k)) {
+			info_type_register(now, k);
+		}
+	}
+	let (new_names, new_sigs) = info_fns(now);
+	for g in self.gens {
+		match g.info {
+			some old => {
+				let (old_names, old_sigs) = info_fns(old);
+				for k, j in match_slots(new_names, new_sigs, old_names, old_sigs) {
+					if j >= 0 {
+						info_fn_repoint(old, k, now, j);
+					}
+				}
+			}
+			none => {}
+		}
+	}
+	/* a build that reopened an earlier shared object (the source went
+	 * back) gets its own slots back */
+	for k in 0..info_n_fns(now) {
+		info_fn_repoint(now, k, now, k);
+	}
+	self.path = next.path.dup();
+	self.from_cache = next.from_cache;
+	self.gens.push(next);
+	if self.pending_sources != none {
+		self.sources = take(self.pending_sources).unwrap();
+	}
+	self.generation = self.generation + 1;
+	self.reloaded.emit(self.generation);
+}
+
+/* reports a refused reload: ::reload-failed, then the error for the caller */
+@internal
+fn refuse(self: Module, why: own GError) ! GError {
+	self.reload_failed.emit(why);
+	fail(why);
+}
+
+/*
+ * Every GType the new build defines must be unregistered or registered
+ * with the same layout; the message names each one that changed.
+ */
+@internal
+fn layouts_compatible(self: Module, next: Generation) ! GError {
+	let i = match next.info {
+		some x => x,
+		none => return,
+	};
+	var changed = buf_new();
+	for k in 0..info_n_types(i) {
+		let name = info_type_name(i, k);
+		let lay = info_type_layout(i, k);
+		if reload_type_compatible(name, lay) {
+			continue;
+		}
+		let have = reload_type_layout(name) ?? "(registered outside a reloadable build)";
+		changed.push("\n  ${name}\n    running: ${have}\n    new:     ${lay}");
+	}
+	if changed.len() > 0 {
+		fail(CompilerError.Reload.error("cannot reload ${self.source_path}: the layout of a registered GType changed (fields, their types or order, parent, properties, signals or interfaces); the running code is kept:${changed.str()}"));
+	}
+}
+
+/* the next build, checked: a generation ready to swap in, and its sources */
+@internal
+fn rebuild(self: Module, source: ?str) -> own (Generation, [str]) ! GError {
+	if !self.reloadable {
+		fail(CompilerError.Reload.error("${self.source_path} was not built reloadable (TallowCompiler:reloadable)"));
+	}
+	/* the new build: the given text, else the files on disk */
+	let b = compiler_build(self.compiler, self.source_path, source, true)?;
+	let next = generation_open(b.so, b.from_cache, true)?;
+	layouts_compatible(self, next)?;
+	var sources: [str] = [];
+	for s in b.sources {
+		sources.push(s.dup());
+	}
+	return (next, sources);
+}
+
+/**
+ * @self: a reloadable module
+ * @source: (nullable): new source text for the root file, or %NULL to read
+ *   it (and its imports) from disk again
+ * @error: return location for a #TALLOW_COMPILER_ERROR
+ *
+ * Rebuilds the program with the compiler that loaded it and, when the
+ * build is acceptable, swaps it in at a safe point: an idle callback on the
+ * main context that was the thread default when the module was loaded, so
+ * the swap never happens while a callback of the program runs. The swap
+ * repoints every function slot of every earlier build whose name and C
+ * signature the new build still has, so stored callbacks, signal handlers
+ * and class methods reach the new code; frames already running finish in
+ * the old code. Instances of `@gtype` classes keep their state when the
+ * class's layout is unchanged. #TallowModule::reloaded is emitted after
+ * the swap.
+ *
+ * Nothing is swapped, #TallowModule::reload-failed is emitted and %FALSE
+ * returned when the module is not reloadable, the program has errors (the
+ * compiler's report and diagnostics describe them), the toolchain fails,
+ * or a registered GType's layout (fields, their types and order, parent,
+ * properties, signals, interfaces) changed: the old code keeps running.
+ * Earlier builds stay loaded until the module is finalized.
+ *
+ * Returns: %TRUE when the new build was accepted and its swap queued
+ */
+fn module_reload(self: Module, source: ?str) ! GError {
+	let (next, sources) = match rebuild(self, source) {
+		ok r => r,
+		err e => {
+			refuse(self, e)?;
+			return;
+		}
+	};
+	/* queue the swap; a newer build replaces one still waiting */
+	self.pending = some next;
+	self.pending_sources = some sources;
+	match source {
+		some s => {
+			self.source_text = some s.dup();
+		}
+		none => {}
+	}
+	if self.swap_source == none {
+		let src = GLib.idle_source_new();
+		src.set_priority(0);
+		src.set_name("[tallow] module reload");
+		let me = self.ref();
+		src.set_callback(\[move me]() {
+			apply_pending(me);
+			return false;
+		});
+		src.attach(self.context);
+		self.swap_source = some src;
+	}
+}
+
+/* ---- watch ---- */
+
+@internal
+fn clear_debounce(self: Module) {
+	match self.debounce {
+		some d => d.destroy(),
+		none => {}
+	}
+	self.debounce = none;
+}
+
+/* the debounce elapsed: rebuild; the signals carry the outcome */
+@internal
+fn watch_fire(self: Module) {
+	self.debounce = none;
+	if !self.watching {
+		return;
+	}
+	/* a rejected build is reported through ::reload-failed */
+	match module_reload(self, none) {
+		ok _ => {
+			/* follow the new import set now (the swap adopts it later) */
+			match self.pending_sources {
+				some s => arm_monitors(self, s),
+				none => {}
+			}
+		}
+		err _ => {}
+	}
+}
+
+@internal
+fn on_source_changed(self: Module, event: Gio.FileMonitorEvent) {
+	if event == .attribute_changed || !self.watching {
+		return;
+	}
+	/* a burst of events (write, rename, attributes) becomes one rebuild */
+	clear_debounce(self);
+	let src = GLib.timeout_source_new(WATCH_DEBOUNCE_MS as u32);
+	src.set_name("[tallow] watch debounce");
+	let me = self.ref();
+	src.set_callback(\[move me]() {
+		watch_fire(me);
+		return false;
+	});
+	src.attach(self.context);
+	self.debounce = some src;
+}
+
+/* one monitor per source file (each watches its directory for renames) */
+@internal
+fn arm_monitors(self: Module, sources: [str]) {
+	self.monitors.clear();
+	self.context.push_thread_default();
+	for path in sources {
+		match Gio.File.new_for_path(path).monitor_file(.none, none) {
+			ok mon => {
+				mon.changed.connect(\[weak self](m, f, o, event) {
+					match self.upgrade() {
+						some me => on_source_changed(me, event),
+						none => {}
+					}
+				});
+				self.monitors.push(mon);
+			}
+			err _ => {}
+		}
+	}
+	self.context.pop_thread_default();
+}
+
+/**
+ * @self: a reloadable module loaded from a file
+ * @error: return location for a #TALLOW_COMPILER_ERROR
+ *
+ * Monitors the module's sources (tallow_module_get_sources()) with
+ * #GFileMonitor and calls tallow_module_reload() shortly after one of them
+ * changes; the outcome arrives as #TallowModule::reloaded or
+ * #TallowModule::reload-failed. The monitors follow the import set of each
+ * accepted build. The main context of the load must be iterated.
+ *
+ * Returns: %TRUE when watching
+ */
+fn module_watch(self: Module) ! GError {
+	if !self.reloadable {
+		fail(CompilerError.Reload.error("${self.source_path} was not built reloadable (TallowCompiler:reloadable)"));
+	}
+	if self.source_text != none {
+		fail(CompilerError.Reload.error("${self.source_path} was loaded from source text; only a file load can be watched"));
+	}
+	if self.watching {
+		return;
+	}
+	self.watching = true;
+	arm_monitors(self, self.sources);
+}
+
+/**
+ * @self: a module
+ *
+ * Stops what tallow_module_watch() started.
+ */
+fn module_unwatch(self: Module) {
+	self.watching = false;
+	clear_debounce(self);
+	self.monitors.clear();
 }

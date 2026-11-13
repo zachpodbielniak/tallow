@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # check-build.sh - properties of the build itself:
-#   1. a generated header that is missing is made again (tlwlib.h,
+#   1. a generated header that is missing is made again (tallow-api.h,
 #      tlwsuet.h come from the same render as their .c: grouped targets,
 #      so `make -j` never compiles a test against a header that is not
 #      there);
@@ -43,7 +43,7 @@ header_remade () {
 	mv "${header}" "${header}.check-build"
 	plan="$(make --no-print-directory -n DEBUG="${debug}" SANITIZE="${sanitize}" "${header}" 2>&1)" || status=$?
 	mv "${header}.check-build" "${header}"
-	if [[ "${status}" -ne 0 || "${plan}" != *" render "*"-H ${header}"* ]]
+	if [[ "${status}" -ne 0 || "${plan}" != *" render "*" ${header}"* ]]
 	then
 		echo "check-build: a missing ${header} (in ${outdir}) is not made again:"
 		echo "${plan}"
@@ -199,7 +199,7 @@ check_build () {
 	local suet_host
 	local dup_host
 
-	header_remade "${outdir}" "${debug}" "${sanitize}" "${outdir}/libtallow/tlwlib.h" || failed=1
+	header_remade "${outdir}" "${debug}" "${sanitize}" "${outdir}/libtallow/tallow-api.h" || failed=1
 	header_remade "${outdir}" "${debug}" "${sanitize}" "${outdir}/libtallow-suet/tlwsuet.h" || failed=1
 
 	rt_host='#include <tallow-rt.h>

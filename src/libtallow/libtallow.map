@@ -1,11 +1,48 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
-/* libtallow exports only its public tallow_* API; the compiler's own
- * generated functions (tc_*, tlwlib_*) stay internal. */
+/* libtallow exports exactly its public API (src/libtallow/tallow-api.h);
+ * the compiler and the runtime it links stay internal. */
 {
 	global:
-		tallow_*;
+		tallow_backend_get_type;
+		tallow_compiler_add_include_dir;
+		tallow_compiler_check_file;
+		tallow_compiler_check_source;
+		tallow_compiler_error_quark;
+		tallow_compiler_get_backend;
+		tallow_compiler_get_cache_dir;
+		tallow_compiler_get_diagnostics;
+		tallow_compiler_get_header;
+		tallow_compiler_get_line_directives;
+		tallow_compiler_get_reloadable;
+		tallow_compiler_get_report;
+		tallow_compiler_get_std_dir;
+		tallow_compiler_get_type;
+		tallow_compiler_have_gccjit;
+		tallow_compiler_load_file;
+		tallow_compiler_load_source;
+		tallow_compiler_new;
+		tallow_compiler_render_file;
+		tallow_compiler_render_source;
+		tallow_compiler_set_backend;
+		tallow_compiler_set_cache_dir;
+		tallow_compiler_set_line_directives;
+		tallow_compiler_set_reloadable;
+		tallow_compiler_set_std_dir;
+		tallow_diagnostic_copy;
+		tallow_diagnostic_free;
+		tallow_diagnostic_get_type;
+		tallow_module_get_from_cache;
+		tallow_module_get_generation;
+		tallow_module_get_path;
+		tallow_module_get_reloadable;
+		tallow_module_get_sources;
+		tallow_module_get_type;
+		tallow_module_has_main;
+		tallow_module_lookup;
+		tallow_module_reload;
+		tallow_module_run_main;
+		tallow_module_unwatch;
+		tallow_module_watch;
 	local:
-		tallow_module_open;
-		tallow_compiler_build;
 		*;
 };

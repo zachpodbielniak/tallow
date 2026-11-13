@@ -1,0 +1,111 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * libtallow.load - what loading a program decides, as plain data: the
+ * compiler words a shared object needs, the cache key, and the record of
+ * one loaded build (a generation). The GObject layer (libtallow.lib)
+ * runs the processes and opens the files.
+ *
+ * TALLOW: Tallow Ain't Like Lame Obsolete Wrappers.
+ */
+module libtallow.load prefix "tlwlib_load";
+
+import GLib from gir;
+import libtallow.native;
+
+/* one build of a program, loaded */
+struct Generation {
+	lib: own Library,
+	path: own str,
+	from_cache: bool,
+	/* none unless the build is reloadable */
+	info: borrow ?ReloadInfo,
+}
+
+/* what one build produced: the shared object, and the sources it read */
+struct Built {
+	so: own str,
+	from_cache: bool,
+	sources: own [str],
+}
+
+/*
+ * The words before pkg-config's: -Bsymbolic (a host exporting a symbol of
+ * the same name, such as tlw_user_main when the host is itself a Tallow
+ * program, must not capture the program's calls), then the source tree's
+ * runtime when libtallow runs from the tree (@dev).
+ */
+pure fn base_flags(dev: bool, rt_dir: str, out_dir: str) -> own [str] {
+	var flags: [str] = ["-Wl,-Bsymbolic".dup()];
+	if dev {
+		flags.push("-I${rt_dir}");
+		flags.push("-L${out_dir}");
+		flags.push("-Wl,-rpath,${out_dir}");
+		flags.push("-ltallow-rt-1.0".dup());
+	}
+	return flags;
+}
+
+/* the pkg-config packages: the installed runtime unless @dev, gio, and
+ * every package the program's GIR imports, async or Lua need */
+pure fn pkg_list(dev: bool, packages: [str]) -> own [str] {
+	var pkgs: [str] = [];
+	if !dev {
+		pkgs.push("tallow-rt-1.0".dup());
+	}
+	pkgs.push("gio-2.0".dup());
+	for p in packages {
+		pkgs.push(p.dup());
+	}
+	return pkgs;
+}
+
+/* the C compiler command line (the gcc backend) */
+pure fn gcc_argv(c_file: str, so_file: str, flags: [str]) -> own [str] {
+	var argv: [str] = ["gcc".dup(), "-std=gnu89".dup(), "-O2".dup(), "-fPIC".dup(), "-shared".dup(), "-o".dup(), so_file.dup(),
+		c_file.dup()];
+	for f in flags {
+		argv.push(f.dup());
+	}
+	return argv;
+}
+
+/* the cache key: everything that decides the shared object's bytes (the C,
+ * the compiler words, the backend), a SHA-256 cut to 32 hex digits */
+fn cache_key(c_text: str, flags: [str], gccjit: bool) -> own str {
+	var b = buf_new();
+	b.push(c_text);
+	for f in flags {
+		b.push("\n");
+		b.push(f);
+	}
+	if gccjit {
+		b.push("\ngccjit");
+	} else {
+		b.push("\ngcc");
+	}
+	let sum = GLib.compute_checksum_for_string(.sha256, b.str(), -1) ?? "".dup();
+	return sum[0..32];
+}
+
+/*
+ * The swap plan of a reload: for each slot (generation index, slot index)
+ * of the running builds, the slot of the new build with the same name and
+ * C signature, or -1 when the function was removed or its signature
+ * changed (that slot keeps its old code).
+ */
+pure fn match_slots(new_names: [str], new_sigs: [str], old_names: [str], old_sigs: [str]) -> own [i64] {
+	var by_name: {str: i64} = {};
+	for j, n in new_names {
+		by_name[n] = j;
+	}
+	var out: [i64] = [];
+	for k, n in old_names {
+		let j = by_name[n] ?? -1;
+		if j >= 0 && new_sigs[j] == old_sigs[k] {
+			out.push(j);
+		} else {
+			out.push(-1);
+		}
+	}
+	return out;
+}

@@ -1,0 +1,265 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallow-watch - run a Tallow program and hot-reload it as its sources
+ * change (what `tallow run --watch` hands over to).
+ *
+ * TALLOW: Tallow Ain't Like Lame Obsolete Wrappers.
+ *
+ * Loads FILE through libtallow with TallowCompiler:reloadable set, watches
+ * FILE and every module it imports (tallow_module_watch()) and calls the
+ * program's main in this process. A program that runs a GLib main loop on
+ * the default context is reloaded in place: each accepted rebuild is
+ * swapped in at a safe point of its loop. Diagnostics of a rejected rebuild
+ * (errors, a changed GType layout) are printed and the old code keeps
+ * running. When main returns, tallow-watch waits for the next accepted
+ * rebuild and runs main again. A first build that fails is retried when
+ * FILE changes. Interrupt (Ctrl-C) to stop.
+ *
+ * libtallow comes in through its GIR (Tallow-1.0, which `tallow render
+ * --gir` writes from src/compiler/libtallow/lib.tlw when libtallow is
+ * built), so this program links libtallow-1.0 like any other host.
+ */
+import GLib, GLibUnix, Gio from gir;
+import Tallow from gir "Tallow-1.0";
+
+let HELP = "Usage:\n  tallow-watch [OPTION...] FILE.tlw [ARGS...] - run a Tallow program, hot-reloading it as its sources change\n\nOptions:\n  -I, --include=DIR    Add DIR to the module search path\n  --std=DIR            Standard library directory\n  -v, --verbose        Report every rebuild and swap\n  --license            Print the license (AGPLv3)\n  -h, --help           Show help options\n\n`tallow run --watch FILE` runs this. The program is built reloadable; an edit to FILE or\nan import rebuilds it and swaps the new functions in on the program's main loop. A\n@gtype class whose layout changed refuses the reload and the old code keeps running.\n\nExamples:\n  tallow-watch app.tlw\n  tallow-watch -I src src/main.tlw --port 8080\n  tallow run --watch app.tlw";
+
+let LICENSE = "tallow-watch - hot-reload a Tallow program\nCopyright (C) 2026  Zach Podbielniak\n\nThis program is free software: you can redistribute it and/or modify\nit under the terms of the GNU Affero General Public License as published by\nthe Free Software Foundation, either version 3 of the License, or\n(at your option) any later version.\n\nThis program is distributed in the hope that it will be useful,\nbut WITHOUT ANY WARRANTY; without even the implied warranty of\nMERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the\nGNU Affero General Public License for more details.\n\nYou should have received a copy of the GNU Affero General Public License\nalong with this program.  If not, see <https://www.gnu.org/licenses/>.";
+
+/* the command line */
+struct Opts {
+	includes: own [str],
+	std: own str,
+	verbose: bool,
+	license: bool,
+	help: bool,
+	/* FILE.tlw, then the program's arguments */
+	rest: own [str],
+	/* why the command line was refused ("" when it was not) */
+	error: own str,
+}
+
+/* the value of an option written `--name=V`, `-xV` or `-x V` (advancing i) */
+pure fn opt_value(args: [str], i: i64, inline_value: str) -> own (str, i64) {
+	if inline_value.len() > 0 {
+		return (inline_value.dup(), i);
+	}
+	if i + 1 < args.len() {
+		return (args[i + 1].dup(), i + 1);
+	}
+	return ("".dup(), -1);
+}
+
+/*
+ * The options before FILE (the first word that is not an option, or the
+ * word after `--`); everything from FILE on is the program's.
+ */
+pure fn parse_opts(args: [str]) -> own Opts {
+	var o = Opts { includes = [], std = "", verbose = false, license = false, help = false, rest = [], error = "" };
+	var i = 1;
+	var opts_done = false;
+	while i < args.len() {
+		let a = args[i];
+		if opts_done || !a.starts_with("-") || a == "-" {
+			o.rest.push(a.dup());
+			opts_done = true;
+			i += 1;
+			continue;
+		}
+		if a == "--" {
+			opts_done = true;
+		} else if a == "-v" || a == "--verbose" {
+			o.verbose = true;
+		} else if a == "--license" {
+			o.license = true;
+		} else if a == "-h" || a == "--help" || a == "-?" {
+			o.help = true;
+		} else if a == "-I" || a == "--include" || a.starts_with("--include=") || (a.starts_with("-I") && a.len() > 2) {
+			var inline_value = "".dup();
+			if a.starts_with("--include=") {
+				inline_value = a[10..];
+			} else if a.starts_with("-I") && a.len() > 2 {
+				inline_value = a[2..];
+			}
+			let (v, j) = opt_value(args, i, inline_value);
+			if j < 0 {
+				o.error = "Missing argument for ${a}";
+				return o;
+			}
+			o.includes.push(v);
+			i = j;
+		} else if a == "--std" || a.starts_with("--std=") {
+			var inline_value = "".dup();
+			if a.starts_with("--std=") {
+				inline_value = a[6..];
+			}
+			let (v, j) = opt_value(args, i, inline_value);
+			if j < 0 {
+				o.error = "Missing argument for ${a}";
+				return o;
+			}
+			o.std = v;
+			i = j;
+		} else {
+			o.error = "Unknown option ${a}";
+			return o;
+		}
+		i += 1;
+	}
+	return o;
+}
+
+/* what the module's signals and the wait for a rebuild share */
+@gtype(final)
+struct Watch {
+	file: own str,
+	verbose: bool,
+	wait: ?GLib.MainLoop,
+	reloaded: bool,
+}
+
+/* stdout reaches the terminal before tallow-watch reports on stderr */
+fn flush_stdout() = inline c () -> () {
+	fflush(stdout);
+}
+
+/* load FILE, waiting for an edit after every failed first build */
+fn first_load(compiler: Tallow.Compiler, file: str) -> ?own Tallow.Module {
+	let w = Watch { file = file.dup(), verbose = false, wait = some GLib.MainLoop.new(none, false), reloaded = false };
+	var monitor: ?Gio.FileMonitor = none;
+	while true {
+		match compiler.load_file(file) {
+			ok m => return m,
+			err e => printerr("tallow: ${e.message}\ntallow: waiting for ${file} to change"),
+		}
+		if monitor == none {
+			match Gio.File.new_for_path(file).monitor_file(.none, none) {
+				ok mon => {
+					/* any change to FILE ends the wait for a retry */
+					mon.changed.connect(\[w = w.ref()](m, f, other, event) {
+						if event == .changes_done_hint || event == .created || event == .changed {
+							match w.wait {
+								some l => l.quit(),
+								none => {}
+							}
+						}
+					});
+					monitor = some mon;
+				}
+				err e => {
+					printerr("tallow: cannot watch ${file}: ${e.message}");
+					return none;
+				}
+			}
+		}
+		match w.wait {
+			some l => l.run(),
+			none => {}
+		}
+		/* let the editor finish writing */
+		GLib.usleep(100000);
+	}
+	return none;
+}
+
+fn main(args: [str]) -> int {
+	let o = parse_opts(args);
+	if o.error.len() > 0 {
+		printerr("tallow-watch: ${o.error} (try --help)");
+		return 2;
+	}
+	if o.help {
+		print(HELP);
+		return 0;
+	}
+	if o.license {
+		write(LICENSE);
+		write("\n");
+		return 0;
+	}
+	if o.rest.len() == 0 {
+		printerr("tallow-watch: FILE.tlw is required (try --help)");
+		return 2;
+	}
+	let file = o.rest[0];
+
+	let compiler = Tallow.Compiler.new();
+	compiler.set_reloadable(true);
+	if o.std.len() > 0 {
+		compiler.set_std_dir(o.std);
+	}
+	for dir in o.includes {
+		compiler.add_include_dir(dir);
+	}
+	GLibUnix.signal_add(0, 2, \() {
+		exit(130);
+		return false;
+	});
+	GLibUnix.signal_add(0, 15, \() {
+		exit(130);
+		return false;
+	});
+
+	let loaded = first_load(compiler, file);
+	if loaded == none {
+		return 1;
+	}
+	let prog = loaded.unwrap();
+	let w = Watch { file = file.dup(), verbose = o.verbose, wait = none, reloaded = false };
+	prog.reloaded.connect(\[w = w.ref()](m, generation) {
+		if w.verbose {
+			var how = "rebuilt";
+			if m.get_from_cache() {
+				how = "cached";
+			}
+			printerr("tallow: reloaded ${w.file} (generation ${generation}, ${how})");
+		} else {
+			printerr("tallow: reloaded ${w.file}");
+		}
+		w.reloaded = true;
+		match w.wait {
+			some l => l.quit(),
+			none => {}
+		}
+	});
+	prog.reload_failed.connect(\[w = w.ref()](m, error) {
+		printerr("tallow: ${w.file} not reloaded:\n${error.message}");
+	});
+	match prog.watch() {
+		ok _ => {}
+		err e => {
+			printerr("tallow: ${e.message}");
+			return 1;
+		}
+	}
+	var prog_args: [str] = [];
+	for k in 1..o.rest.len() {
+		prog_args.push(o.rest[k].dup());
+	}
+
+	/* run main; when it returns, wait for the next accepted build */
+	while true {
+		var status: int = -1;
+		match prog.run_main(prog_args) {
+			ok s => {
+				status = s;
+			}
+			err e => {
+				flush_stdout();
+				printerr("tallow: ${e.message}");
+			}
+		}
+		flush_stdout();
+		printerr("tallow: ${file} exited with status ${status}; waiting for changes (Ctrl-C to stop)");
+		w.wait = some GLib.MainLoop.new(none, false);
+		w.reloaded = false;
+		while !w.reloaded {
+			match w.wait {
+				some l => l.run(),
+				none => {}
+			}
+		}
+		w.wait = none;
+	}
+	return 0;
+}

@@ -47,21 +47,22 @@ RPATH_ORIGIN := -Wl,-rpath,'$$ORIGIN'
 
 # one render writes both files: a grouped target, so a missing header
 # re-renders instead of being taken as made (-j builds compiled the tests
-# against a header that was not there)
-$(LIB_GEN_C) $(LIB_GEN_H) &: $(TALLOW) $(LIB_TLW) $(TALLOWC_SRCS) $(STD_SRCS)
+# against a header that was not there). The API header is copied into the
+# tree when it changed (hosts and the tests build with -Isrc/libtallow).
+$(LIB_GEN_C) $(LIB_GEN_H) $(LIB_GEN_GIR) &: $(TALLOW) $(LIB_TLW) $(TALLOWC_SRCS) $(STD_SRCS)
 	@$(MKDIR_P) $(dir $(LIB_GEN_C))
 	@echo "  TALLOW  src/compiler/libtallow/lib.tlw"
-	$(Q)$(TALLOW) render $(TALLOWC_FLAGS) --no-line src/compiler/libtallow/lib.tlw -o $(LIB_GEN_C) -H $(LIB_GEN_H)
+	$(Q)$(TALLOW) render $(TALLOWC_FLAGS) --no-line src/compiler/libtallow/lib.tlw -o $(LIB_GEN_C) --public-header $(LIB_GEN_H) \
+		--gir $(LIB_GEN_GIR)
+	$(Q)cmp -s $(LIB_GEN_H) $(LIB_API_H) || echo "  UPDATE  $(LIB_API_H)"
+	$(Q)cp $(LIB_GEN_H) $(LIB_API_H)
+
+$(LIB_API_H): $(LIB_GEN_H)
 
 $(OBJDIR)/libtallow/tlwlib.o: $(LIB_GEN_C)
 	@$(MKDIR_P) $(dir $@)
 	@echo "  CC      $<"
-	$(Q)$(GEN_CC) -fPIC $(TALLOWC_DEFS) -c $< -o $@
-
-$(OBJDIR)/src/libtallow/%.o: src/libtallow/%.c $(LIB_GEN_H)
-	@$(MKDIR_P) $(dir $@)
-	@echo "  CC      $<"
-	$(Q)$(CC) $(CFLAGS) $(CFLAGS_GCCJIT) -I$(OUTDIR)/libtallow -c $< -o $@
+	$(Q)$(GEN_CC) -fPIC $(TALLOWC_DEFS) $(CFLAGS_GCCJIT) -c $< -o $@
 
 $(LIB_SHARED): $(LIB_OBJS) $(RT_SHARED) src/libtallow/libtallow.map
 	@echo "  LD      $@"
@@ -69,12 +70,17 @@ $(LIB_SHARED): $(LIB_OBJS) $(RT_SHARED) src/libtallow/libtallow.map
 		$(LDFLAGS) -o $@ $(LIB_OBJS) -L$(OUTDIR) -l$(RT_NAME) $(RPATH_ORIGIN) $(LDFLAGS_DEPS) $(LDFLAGS_GCCJIT)
 	$(Q)ln -sf lib$(LIB_NAME).so $(OUTDIR)/lib$(LIB_NAME).so.0
 
-# tallow-watch: in the tree it finds libtallow through an rpath; `make
-# install` links it again without one
-$(OBJDIR)/src/watch/%.o: src/watch/%.c $(LIB_HDRS)
+# tallow-watch: a Tallow program on libtallow's GIR; in the tree it finds
+# libtallow through an rpath, `make install` links it again without one
+$(WATCH_GEN_C): $(TALLOW) $(WATCH_SRC) $(LIB_GEN_GIR) $(STD_SRCS)
+	@$(MKDIR_P) $(dir $@)
+	@echo "  TALLOW  $(WATCH_SRC)"
+	$(Q)TALLOW_GIR_PATH=$(CURDIR)/$(OUTDIR)/libtallow $(TALLOW) render --std std --no-line $(WATCH_SRC) -o $@
+
+$(WATCH_OBJS): $(WATCH_GEN_C) $(LIB_HDRS)
 	@$(MKDIR_P) $(dir $@)
 	@echo "  CC      $<"
-	$(Q)$(CC) $(CFLAGS) -Isrc/libtallow -c $< -o $@
+	$(Q)$(GEN_CC) -Isrc/libtallow -c $< -o $@
 
 $(WATCH): $(WATCH_OBJS) $(LIB_SHARED)
 	@echo "  LD      $@"
@@ -408,8 +414,8 @@ gir: $(RT_SHARED) $(LIB_SHARED) $(if $(SUET_TARGETS),$(SUETLIB_SHARED))
 	$(Q)LD_LIBRARY_PATH=$(CURDIR)/$(OUTDIR) $(GIR_SCANNER) --warn-all --warn-error --namespace=Tallow --nsversion=$(API_VERSION) \
 		--identifier-prefix=Tallow --symbol-prefix=tallow --include=GObject-2.0 \
 		--library=$(LIB_NAME) --library-path=$(OUTDIR) --c-include=tallow.h --pkg-export=$(LIB_NAME) \
-		-DTALLOW_COMPILATION -Isrc/libtallow -I$(OUTDIR)/libtallow -Isrc/runtime $(CFLAGS_DEPS) \
-		--output=$(OUTDIR)/Tallow-$(API_VERSION).gir $(LIB_HDRS) src/libtallow/tallow-compiler.c src/libtallow/tallow-module.c >/dev/null
+		-DTALLOW_COMPILATION -Isrc/libtallow -Isrc/runtime $(CFLAGS_DEPS) \
+		--output=$(OUTDIR)/Tallow-$(API_VERSION).gir src/libtallow/tallow.h $(LIB_API_H) >/dev/null
 	$(Q)$(GIR_COMPILER) --output=$(OUTDIR)/Tallow-$(API_VERSION).typelib $(OUTDIR)/Tallow-$(API_VERSION).gir
 ifneq ($(SUET_TARGETS),)
 	@echo "  GIR     TallowSuet-$(API_VERSION).gir"
@@ -445,7 +451,11 @@ install: all
 	ln -sf lib$(LIB_NAME).so.0 $(DESTDIR)$(LIBDIR)/lib$(LIB_NAME).so
 	$(INSTALL) -m 644 $(LIB_PC) $(DESTDIR)$(PKGCONFIGDIR)/
 	$(INSTALL) -m 644 $(LIB_HDRS) $(DESTDIR)$(LIBINCLUDEDIR)/
-	$(CC) $(LDFLAGS) -o $(DESTDIR)$(BINDIR)/tallow-watch $(WATCH_OBJS) -L$(OUTDIR) -l$(LIB_NAME) $(LDFLAGS_DEPS)
+	$(CC) $(LDFLAGS) -o $(DESTDIR)$(BINDIR)/tallow-watch $(WATCH_OBJS) -L$(OUTDIR) -l$(LIB_NAME) -l$(RT_NAME) $(LDFLAGS_DEPS)
+	# the GIRs and typelibs, when `make GIR=1 gir` built them
+	if [ -f $(OUTDIR)/Tallow-$(API_VERSION).typelib ]; then $(INSTALL) -d $(DESTDIR)$(GIRDIR) $(DESTDIR)$(TYPELIBDIR); \
+		$(INSTALL) -m 644 $(wildcard $(OUTDIR)/*-$(API_VERSION).gir) $(DESTDIR)$(GIRDIR)/; \
+		$(INSTALL) -m 644 $(wildcard $(OUTDIR)/*-$(API_VERSION).typelib) $(DESTDIR)$(TYPELIBDIR)/; fi
 	if [ -f $(SUET) ]; then $(INSTALL) -m 755 $(SUET) $(DESTDIR)$(BINDIR)/tallow-suet; \
 		$(INSTALL) -m 755 $(SUETLIB_SHARED) $(DESTDIR)$(LIBDIR)/lib$(SUETLIB_NAME).so.0; \
 		ln -sf lib$(SUETLIB_NAME).so.0 $(DESTDIR)$(LIBDIR)/lib$(SUETLIB_NAME).so; \
@@ -462,6 +472,9 @@ uninstall:
 	rm -f $(DESTDIR)$(LIBDIR)/lib$(LIB_NAME).* $(DESTDIR)$(PKGCONFIGDIR)/$(LIB_NAME).pc
 	rm -f $(DESTDIR)$(BINDIR)/tallow-suet $(DESTDIR)$(LIBDIR)/lib$(SUETLIB_NAME).* $(DESTDIR)$(PKGCONFIGDIR)/$(SUETLIB_NAME).pc
 	rm -rf $(DESTDIR)$(LIBINCLUDEDIR)
+	rm -f $(DESTDIR)$(GIRDIR)/TallowRt-$(API_VERSION).gir $(DESTDIR)$(GIRDIR)/Tallow-$(API_VERSION).gir \
+		$(DESTDIR)$(GIRDIR)/TallowSuet-$(API_VERSION).gir $(DESTDIR)$(TYPELIBDIR)/TallowRt-$(API_VERSION).typelib \
+		$(DESTDIR)$(TYPELIBDIR)/Tallow-$(API_VERSION).typelib $(DESTDIR)$(TYPELIBDIR)/TallowSuet-$(API_VERSION).typelib
 
 # ---------------------------------------------------------------------------
 # Agent skill

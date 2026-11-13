@@ -3,14 +3,14 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs reference
 #+created: 2026-11-09T12:00:00-0500
-#+updated: 2026-11-12T12:00:00-0500
-#+version: 0.21.0
+#+updated: 2026-11-13T12:00:00-0500
+#+version: 0.27.0
 
 * Overview
 :PROPERTIES:
 :CUSTOM_ID: overview
 :END:
-=libtallow-1.0= is the Tallow compiler as a GObject library. A host (cmacs, a plugin system, a test harness) checks, renders and loads Tallow programs in its own process. Include =<tallow.h>=, link =pkg-config --cflags --libs tallow-1.0=. GObject Introspection: namespace =Tallow=, version =1.0= (=Tallow-1.0.gir= / =.typelib=, built by =make GIR=1 gir=), so any GI language — Tallow included — can drive it. How it works, and when to use which backend: [[file:../compiler/embedding.org][embedding]].
+=libtallow-1.0= is the Tallow compiler as a GObject library. A host (cmacs, a plugin system, a test harness) checks, renders and loads Tallow programs in its own process. Include =<tallow.h>=, link =pkg-config --cflags --libs tallow-1.0=. GObject Introspection: namespace =Tallow=, version =1.0= (=Tallow-1.0.gir= / =.typelib=, built by =make GIR=1 gir=), so any GI language — Tallow included — can drive it. Since 0.27 the library is written in Tallow (=src/compiler/libtallow/lib.tlw=) and =<tallow.h>= includes its generated =tallow-api.h=; the API, the GType names, the exported symbols and the GIR are those of the C library it replaced. How it works, and when to use which backend: [[file:../compiler/embedding.org][embedding]].
 
 | Type | Kind | |
 |------+------+-|
