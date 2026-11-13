@@ -48,3 +48,17 @@ s.found.connect(\(sc, p) { print(p); });
 s.found.emit("x");                    /* g_signal_emit */
 ```
 `@gtype(final|derivable|boxed)`; `@prop` → GParamSpec + getter/setter + notify (types: str, i64, int, u32, u64, bool, f32, f64, enums, own [str], @gtype objects, boxed); `@signal` → `g_signal_new`. `iface` on `@gtype` types is a GInterface; on plain types a static dictionary. `@specialize` opts into per-type copies.
+
+## Library APIs (0.27) — a hand-written-GObject-library C API from Tallow
+
+- `@gtype type Mode = A | B;` → GEnum (`prefix_mode_get_type`, `PREFIX_TYPE_MODE`, nicks = kebab variant names); `@prop m: Mode` → `g_param_spec_enum`.
+- `@gerror type E = Failed | Io;` → `PREFIX_E` macro, `prefix_e_quark()` (`G_DEFINE_QUARK(prefix-e-quark, ..)`); `E.Io.error(msg)` → owned GError; `e.matches(E.Io)`.
+- `@gtype(final, opaque)` → `G_DECLARE_FINAL_TYPE(PrefixX, prefix_x, PREFIX, X, GObject)` + `PREFIX_TYPE_X`, fields only in the .c, ctor static `prefix_x__new` (write your own `x_new`). `@gtype(boxed, private_new)`: public fields, static ctor; `@gtype(boxed, opaque)` hides fields. `opaque` on derivable: E0209 (not yet).
+- Field defaults `f: T = expr` (final/derivable only): set in instance init (also for `g_object_new`), left out of the ctor and of struct literals (giving one: E0209); literal → pspec default.
+- `@prop(readonly) f: T`: G_PARAM_READABLE, static setter; assigning outside the module: E0207.
+- Accessor override: a module fn named `class_get_prop` / `class_set_prop` replaces the generated one (same C name; set_property calls it; inside, `self.prop = v` stores the field). `self.notify.emit("prop")` (literal naming a prop) → `g_object_notify`.
+- `@signal s(error: GError)` → `G_TYPE_ERROR`.
+- `@internal fn` → static, not in headers/GIR. `@error_result(-1) fn f() -> int ! GError` → `gint f(.., GError **)` returning -1 on failure.
+- Doc comments (slash + two stars) before fns/types/fields/variants/signals → GTK-Doc in `--public-header FILE` (root module only, opaque types declared, no internals); a block starting `c_name: (skip)` keeps its own name line. `-H` unchanged (everything).
+- tallow's `--gir` also writes enum GTypes, error domains, `<constructor>`s for `class_new..`, `[str]`/`[Rec]` as `GLib.PtrArray`, read-only props.
+- Example: `tests/corpus/gir/lib_api.tlw` (+ `.consumer.c`), `src/compiler/libtallow/lib.tlw` (libtallow itself).

@@ -1,8 +1,8 @@
 view_misuse.tlw:20:16: error[E0401]: argument `xs` of `grow`: expected `[str]`, found `[borrow str]`
     20 | 	print("${grow(v)}");
        | 	              ^
-view_misuse.tlw:22:11: error[E0209]: `notify` is emitted by GObject when a property changes; set the property instead
-    22 | 	b.notify.emit("size");
+view_misuse.tlw:22:11: error[E0209]: `notify` is emitted by GObject when a property changes; set the property, or name one of the class's properties as a string literal (`x.notify.emit("name")`)
+    22 | 	b.notify.emit("width");
        | 	         ^
 view_misuse.tlw:24:7: error[E0504]: an `ok` tuple pattern binds names or `_`
     24 | 		ok (1, s) => print(s),

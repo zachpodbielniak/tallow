@@ -69,6 +69,13 @@ struct Parser {
 	 * struct being parsed */
 	attr_gtype: own str,
 	pending_signals: own [IfaceMethod],
+	/* `@gtype(kind, opaque, ..)` options; the field defaults of the struct
+	 * being parsed; `@internal` and `@error_result(v)` for the next
+	 * function (0.27) */
+	attr_gtype_opts: own [str],
+	pending_defaults: own [FieldInit],
+	attr_internal: bool,
+	attr_error_result: own str,
 	/* `borrow(a, b) T`: the source parameters of the last such type (0.17) */
 	borrow_from: own [str],
 	borrow_from_loc: own Loc,
@@ -618,7 +625,7 @@ fn parse_sub_expr(p: Parser, start: i64, end: i64, l: Loc) -> own Expr {
 	var sub = Parser { d = p.d, kw = p.kw, src = p.src,
 		toks = lex_range(p.d, p.kw, l.src, start, end, l.line, l.col), pos = 0, no_struct = false,
 		err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false, no_pipe = false, lambdas = [],
-		lambda_count = 0, attr_specialize = false, attr_tailrec = false, attr_lua = "", attr_changes = [], attr_changes_loc = loc_none(), attr_gtype = "",
+		lambda_count = 0, attr_specialize = false, attr_tailrec = false, attr_lua = "", attr_changes = [], attr_changes_loc = loc_none(), attr_gtype = "", attr_gtype_opts = [], pending_defaults = [], attr_internal = false, attr_error_result = "",
 		pending_signals = [], borrow_from = [], borrow_from_loc = loc_none() };
 	if sub.toks.len() == 1 {
 		p.d.error(l, "E0108", "empty interpolation `\${}`");
@@ -2825,12 +2832,24 @@ fn parse_fields(p: Parser) -> own [Field] {
 	while !p.at(RBrace) && !p.at(TEof) {
 		let t = p.tok();
 		var prop = false;
+		var prop_ro = false;
 		if t.kind == At {
 			p.advance();
 			let an = p.tok();
 			if an.kind == TIdent && an.text == "prop" {
 				p.advance();
 				prop = true;
+				/* @prop(readonly) (0.27) */
+				if p.accept(LParen) {
+					let ot = p.tok();
+					let opt = p.expect_ident("readonly");
+					if opt == "readonly" {
+						prop_ro = true;
+					} else if opt.len() > 0 {
+						p.d.error(ot.loc, "E0201", "@prop takes `readonly`, not `${opt}`");
+					}
+					p.expect(RParen, "to close @prop");
+				}
 			} else if an.kind == TIdent && an.text == "signal" {
 				/* @signal name(params) [-> R]; */
 				p.advance();
@@ -2860,7 +2879,20 @@ fn parse_fields(p: Parser) -> own [Field] {
 		}
 		p.expect(Colon, "after the field name");
 		let te = parse_type(p);
-		fields.push(Field { name = name, texpr = te, loc = l, ty = -1, ownp = false, is_prop = prop });
+		/* `name: T = expr`: a default, set by the class's instance init (0.27) */
+		var has_def = false;
+		var def_text = "".dup();
+		if p.at(Assign) {
+			let dl = p.here();
+			p.advance();
+			let from = p.tok().loc.off;
+			let dv = parse_expr(p);
+			def_text = bytes_slice(p.d.sources[p.src].bytes, from, p.tok_at(-1).loc.off + p.tok_at(-1).len);
+			has_def = true;
+			p.pending_defaults.push(FieldInit { name = name.dup(), value = dv, loc = dl });
+		}
+		fields.push(Field { name = name, texpr = te, loc = l, ty = -1, ownp = false, is_prop = prop, prop_readonly = prop_ro,
+			has_default = has_def, default_text = def_text });
 		if !p.accept(Comma) && !p.accept(Semi) {
 			break;
 		}
@@ -3024,7 +3056,7 @@ fn parse_fragment(d: Diag, kw: {str: TokKind}, src: i64, start: i64, end: i64, l
 		lambda_base: i64) -> own Module {
 	var p = Parser { d = d, kw = kw, src = src, toks = lex_range(d, kw, src, start, end, line, col), pos = 0,
 		no_struct = false, err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false, no_pipe = false, lambdas = [],
-		lambda_count = lambda_base, attr_specialize = false, attr_tailrec = false, attr_lua = "", attr_changes = [], attr_changes_loc = loc_none(), attr_gtype = "",
+		lambda_count = lambda_base, attr_specialize = false, attr_tailrec = false, attr_lua = "", attr_changes = [], attr_changes_loc = loc_none(), attr_gtype = "", attr_gtype_opts = [], pending_defaults = [], attr_internal = false, attr_error_result = "",
 		pending_signals = [], borrow_from = [], borrow_from_loc = loc_none() };
 	var m = Module { name = none, prefix = none, type_prefix = "", src = src, imports = [], items = [],
 		names = {}, loc = p.here(), is_prelude = false, is_gir = false, c_includes = [], packages = [], lambda_next = 0, uses_lua = false, caps = [], has_caps = false };
@@ -3146,7 +3178,18 @@ fn parse_items(p: Parser, m: Module) {
 					p.d.error(p.tok().loc, "E0201", "expected `fn` after `async`");
 				}
 			}
-			KwType => m.items.push(parse_sum(p)),
+			KwType => {
+				/* @gtype on an enum registers a GEnum; @gerror makes an error domain (0.27) */
+				var sm = parse_sum(p);
+				if p.attr_gtype.len() > 0 {
+					sm.gtype = p.attr_gtype.dup();
+					if sm.gtype == "final" {
+						sm.gtype = "enum".dup();
+					}
+					p.attr_gtype = "".dup();
+				}
+				m.items.push(sm);
+			}
 			KwStruct => {
 				p.advance();
 				let l = p.here();
@@ -3157,10 +3200,16 @@ fn parse_items(p: Parser, m: Module) {
 					parent = parser_path(p);
 				}
 				p.pending_signals.clear();
+				p.pending_defaults.clear();
 				let fields = parse_fields(p);
 				p.accept(Semi);
 				var st = mk_item(IStruct { fields = fields }, l, name);
 				st.gtype = p.attr_gtype.dup();
+				st.gtype_opts = take(p.attr_gtype_opts);
+				if p.pending_defaults.len() > 0 {
+					/* the defaults become a hidden function the instance init calls */
+					m.items.push(defaults_fn(p, st));
+				}
 				st.gtype_parent = parent;
 				while p.pending_signals.len() > 0 {
 					st.signals.insert(0, p.pending_signals.pop());
@@ -3246,20 +3295,59 @@ fn parse_items(p: Parser, m: Module) {
 					}
 					p.expect(RParen, "to close @lua");
 				} else if an.kind == TIdent && an.text == "gtype" {
-					/* @gtype, @gtype(final|derivable|boxed) */
+					/* @gtype, @gtype(final|derivable|boxed[, opaque][, private_new]) */
 					p.advance();
 					var kind = "final".dup();
+					p.attr_gtype_opts = [];
 					if p.accept(LParen) {
 						let kt = p.tok();
 						kind = p.expect_ident("final, derivable or boxed");
 						if kind != "final" && kind != "derivable" && kind != "boxed" {
 							p.d.error(kt.loc, "E0201", "@gtype takes final, derivable or boxed, not `${kind}`");
 						}
+						while p.accept(Comma) {
+							let ot = p.tok();
+							let opt = p.expect_ident("opaque or private_new");
+							if opt != "opaque" && opt != "private_new" {
+								p.d.error(ot.loc, "E0201", "@gtype options are `opaque` and `private_new`, not `${opt}`");
+							} else {
+								p.attr_gtype_opts.push(opt);
+							}
+						}
 						p.expect(RParen, "to close @gtype");
 					}
 					p.attr_gtype = kind;
+				} else if an.kind == TIdent && an.text == "gerror" {
+					/* @gerror type E = A | B;: a GError domain (0.27) */
+					p.advance();
+					p.attr_gtype = "error".dup();
+				} else if an.kind == TIdent && an.text == "internal" {
+					/* @internal fn: static, not in the header or the GIR (0.27) */
+					p.advance();
+					p.attr_internal = true;
+				} else if an.kind == TIdent && an.text == "error_result" {
+					/* @error_result(v): a scalar `! GError` result returned directly (0.27) */
+					p.advance();
+					p.expect(LParen, "after @error_result");
+					var neg = "";
+					if p.accept(Minus) {
+						neg = "-";
+					}
+					let vt = p.tok();
+					if vt.kind == TInt || vt.kind == KwTrue || vt.kind == KwFalse {
+						p.advance();
+						p.attr_error_result = "${neg}${vt.text}";
+						if vt.kind == KwTrue {
+							p.attr_error_result = "TRUE".dup();
+						} else if vt.kind == KwFalse {
+							p.attr_error_result = "FALSE".dup();
+						}
+					} else {
+						p.d.error(vt.loc, "E0201", "@error_result takes an integer or bool literal: @error_result(-1)");
+					}
+					p.expect(RParen, "to close @error_result");
 				} else {
-					p.d.error(an.loc, "E0201", "unknown attribute `@${an.text}` (@changes, @gtype, @lua, @specialize, @tailrec, and @prop / @signal inside a struct)");
+					p.d.error(an.loc, "E0201", "unknown attribute `@${an.text}` (@changes, @error_result, @gerror, @gtype, @internal, @lua, @specialize, @tailrec, and @prop / @signal inside a struct)");
 					p.advance();
 				}
 			}
@@ -3329,8 +3417,17 @@ fn parse_items(p: Parser, m: Module) {
 			p.advance();
 		}
 		/* the source range of each new item (generics are re-parsed from it) */
+		let pushed = m.items.len() > first_item;
 		for k in first_item..m.items.len() {
 			let it = m.items[k];
+			if it.k is IFn && !it.is_lambda && it.test_title.len() == 0 {
+				if p.attr_internal {
+					it.is_internal = true;
+				}
+				if p.attr_error_result.len() > 0 {
+					it.error_result = p.attr_error_result.dup();
+				}
+			}
 			if it.src_end < 0 {
 				var from = loc_copy(item_loc);
 				match it.k {
@@ -3347,14 +3444,180 @@ fn parse_items(p: Parser, m: Module) {
 				it.src_end = p.tok().loc.off;
 			}
 		}
+		if pushed {
+			p.attr_internal = false;
+			p.attr_error_result = "".dup();
+		}
+		/* doc comments (0.27): the item's, its fields', signals' and variants' */
+		let bytes = p.d.sources[p.src].bytes;
+		for k in first_item..m.items.len() {
+			let it = m.items[k];
+			let dt = doc_before(bytes, it.src_off);
+			if dt.len() > 0 {
+				it.docs[""] = dt;
+			}
+			match it.k {
+				IStruct { fields } => {
+					for f in fields {
+						let fd = doc_before(bytes, f.loc.off);
+						if fd.len() > 0 {
+							it.docs["field:${f.name}"] = fd;
+						}
+					}
+				}
+				ISum { variants, .. } => {
+					for v in variants {
+						let vd = doc_before(bytes, v.loc.off);
+						if vd.len() > 0 {
+							it.docs["variant:${v.name}"] = vd;
+						}
+					}
+				}
+				_ => {}
+			}
+			for sg in it.signals {
+				let sd = doc_before(bytes, sg.loc.off);
+				if sd.len() > 0 {
+					it.docs["signal:${sg.name}"] = sd;
+				}
+			}
+		}
 	}
+}
+
+/*
+ * doc_before: the text of a doc comment (opened with a slash and two
+ * stars) that ends just before
+ * offset `off` (only whitespace, a `|`, or attribute lines and an
+ * attribute before the name on its own line between them), its lines
+ * stripped of the leading ` * `; "" when there is none (0.27).
+ */
+pure fn doc_before(b: [u8], off: i64) -> own str {
+	if off <= 0 || off > b.len() {
+		return "".dup();
+	}
+	var i = off;
+	var guard = 0;
+	while guard < 64 {
+		guard += 1;
+		/* whitespace and a variant's `|` */
+		while i > 0 && (b[i - 1] == ' ' || b[i - 1] == '\t' || b[i - 1] == '\n' || b[i - 1] == '\r' || b[i - 1] == '|') {
+			i -= 1;
+		}
+		/* a line that starts with an attribute up to here: skip it */
+		var ls = i;
+		while ls > 0 && b[ls - 1] != '\n' {
+			ls -= 1;
+		}
+		var fs = ls;
+		while fs < i && (b[fs] == ' ' || b[fs] == '\t') {
+			fs += 1;
+		}
+		if fs < i && attr_only(b, fs, i) {
+			i = ls;
+			continue;
+		}
+		break;
+	}
+	if i < 4 || b[i - 1] != '/' || b[i - 2] != '*' {
+		return "".dup();
+	}
+	/* find the comment's start */
+	var st = i - 2;
+	while st >= 1 && !(b[st - 1] == '/' && b[st] == '*') {
+		st -= 1;
+	}
+	if st < 1 || st + 1 >= i - 2 || b[st + 1] != '*' {
+		return "".dup();
+	}
+	let body = bytes_slice(b, st + 2, i - 2);
+	var out = buf_new();
+	for ln in body.lines() {
+		var t = ln.trim();
+		if t.starts_with("* ") {
+			t = t[2..];
+		} else if t == "*" {
+			t = "".dup();
+		}
+		if out.len() > 0 || t.len() > 0 {
+			if out.len() > 0 {
+				out.push("\n");
+			}
+			out.push(t);
+		}
+	}
+	return out.take().trim();
+}
+
+/* are bytes [i, end) only attributes (`@name`, `@name(..)`) and blanks? */
+pure fn attr_only(b: [u8], start: i64, end: i64) -> bool {
+	var i = start;
+	var seen = false;
+	while i < end {
+		let ch = b[i];
+		if ch == ' ' || ch == '\t' {
+			i += 1;
+			continue;
+		}
+		if ch != '@' {
+			return false;
+		}
+		i += 1;
+		while i < end && (is_alnum(b[i]) || b[i] == '_') {
+			i += 1;
+		}
+		if i < end && b[i] == '(' {
+			var depth = 0;
+			while i < end {
+				if b[i] == '(' {
+					depth += 1;
+				} else if b[i] == ')' {
+					depth -= 1;
+					if depth == 0 {
+						i += 1;
+						break;
+					}
+				}
+				i += 1;
+			}
+		}
+		seen = true;
+	}
+	return seen;
+}
+
+/*
+ * defaults_fn: `fn tlw_init_Name(self: Name) { self.f = default; .. }`,
+ * the hidden function a @gtype class's instance init calls for the fields
+ * given defaults (`f: T = expr`, 0.27); it writes the fields directly.
+ */
+fn defaults_fn(p: Parser, st: Item) -> own Item {
+	let l = loc_copy(st.loc);
+	let te = TypeExpr { kind = TENamed, loc = loc_copy(l), q = QDefault, nullable = false, name = st.name.dup(),
+		elem = none, key = none, elems = [], is_pure = false };
+	var params: [Param] = [];
+	params.push(Param { name = "self".dup(), texpr = te, loc = loc_copy(l), ty = -1, ownp = false, sym = -1 });
+	var stmts: [Stmt] = [];
+	while p.pending_defaults.len() > 0 {
+		var fi = p.pending_defaults.pop();
+		let target = mk_expr(EField { obj = mk_expr(EIdent { name = "self".dup() }, loc_copy(fi.loc)), name = fi.name.dup() }, loc_copy(fi.loc));
+		let value = replace(fi.value, mk_expr(EHole, loc_copy(fi.loc)));
+		stmts.insert(0, mk_stmt(SAssign { target = target, value = value, compound = false, op = OpAdd }, loc_copy(fi.loc)));
+	}
+	let body = Block { stmts = stmts, loc = loc_copy(l), end_loc = loc_copy(l) };
+	let name = "tlw_init_${st.name}";
+	var f = mk_item(IFn { params = params, ret = none, fallible = false, body = body, from_sig = false }, loc_copy(l), name);
+	f.is_internal = true;
+	f.raw_fields = true;
+	st.init_fn = name.dup();
+	return f;
 }
 
 fn parse_module(d: Diag, kw: {str: TokKind}, src: i64) -> own Module {
 	let n = d.sources[src].bytes.len();
 	var p = Parser { d = d, kw = kw, src = src, toks = lex_range(d, kw, src, 0, n, 1, 1), pos = 0,
 		no_struct = false, err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false, no_pipe = false, lambdas = [],
-		lambda_count = 0, attr_specialize = false, attr_tailrec = false, attr_lua = "", attr_changes = [], attr_changes_loc = loc_none(), attr_gtype = "",
+		lambda_count = 0, attr_specialize = false, attr_tailrec = false, attr_lua = "", attr_changes = [], attr_changes_loc = loc_none(), attr_gtype = "", attr_gtype_opts = [], pending_defaults = [], attr_internal = false, attr_error_result = "",
 		pending_signals = [], borrow_from = [], borrow_from_loc = loc_none() };
 	var m = Module { name = none, prefix = none, type_prefix = "", src = src, imports = [], items = [],
 		names = {}, loc = p.here(), is_prelude = false, is_gir = false, c_includes = [], packages = [], lambda_next = 0, uses_lua = false, caps = [], has_caps = false };

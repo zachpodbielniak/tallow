@@ -1,0 +1,8 @@
+corner true true
+big
+corner
+error true: nothing to sell
+sold 3
+got 3, sales 3
+refused: corner is closed
+error closed true

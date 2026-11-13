@@ -41,7 +41,7 @@ counter_get_count(
 void
 counter_set_count(
 	Counter *self,
-	gint64 value
+	gint64 count
 );
 void
 bump(
@@ -94,7 +94,7 @@ counter_get_property(
 
 	switch (prop_id) {
 	case COUNTER_PROP_COUNT:
-		g_value_set_int64(value, self->count);
+		g_value_set_int64(value, counter_get_count(self));
 		break;
 	default:
 		G_OBJECT_WARN_INVALID_PROPERTY_ID(object, prop_id, pspec);
@@ -170,11 +170,11 @@ counter_get_count(
 void
 counter_set_count(
 	Counter *self,
-	gint64 value
+	gint64 count
 ){
-	if (self->count == value)
+	if (self->count == count)
 		return;
-	self->count = value;
+	self->count = count;
 	g_object_notify_by_pspec(G_OBJECT(self), counter_props[COUNTER_PROP_COUNT]);
 }
 

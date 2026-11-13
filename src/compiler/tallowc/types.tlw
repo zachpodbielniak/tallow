@@ -126,6 +126,8 @@ struct Compiler {
 	out_name: own str,
 	/* outputs beside the C: the header (-H) and per-item C (explain) */
 	header_text: own str,
+	/* --public-header (0.27): the root module's API only, with GTK-Doc */
+	public_header_text: own str,
 	chunks: own {i64: str},
 	/*
 	 * flow-sensitive ownership: `moved` maps a local's symbol to the index
@@ -211,7 +213,7 @@ fn compiler_new() -> own Compiler {
 		root = -1, prelude = -1, main_item = -1, c_globals = {}, reserved = reserved_names(),
 		opt_enums = [], types = [], syms = [], empty_params = [], empty_fields = [], empty_variants = [], empty_inits = [],
 		cur_mod = 0, cur_fn = -1, self_calls = [], tail_keys = {}, bind_rooted = false, bind_origin = -1, in_contract = false, scopes = [], loop_depth = 0, cnames = {}, line_directives = true, debug_lines = false,
-		out_name = "<stdout>", header_text = "", chunks = {}, moved = {}, move_locs = [], loop_brk = [], loop_cont = [],
+		out_name = "<stdout>", header_text = "", public_header_text = "", chunks = {}, moved = {}, move_locs = [], loop_brk = [], loop_cont = [],
 		loop_first_sym = [], arg_reads = [], arg_moves = [], tuples = [], scope_floor = 0, tvars = {}, instances = {}, impls = {}, uses_async = false, test_mode = false, reloadable = false, overrides = {},
 		uses_lua = false, lua_exports = [], lua_export_names = {}, gir_alias = {}, gir_copy = {}, gir_gtype = {}, gir_callbacks = {}, unsafe_depth = 0,
 		caps_report = false, caps_yaml = "", caps_sandbox = false, caps_runtime = [], caps_deferred = false, analysis = false, load_errs = 0 };
@@ -529,6 +531,60 @@ pure fn item_is_enum(it: Item) -> bool {
 		ISum { is_enum, .. } => is_enum,
 		_ => false,
 	};
+}
+
+/* `@gtype(.., opaque)`: the C struct stays out of the -H header (0.27) */
+pure fn item_opaque(it: Item) -> bool {
+	for o in it.gtype_opts {
+		if o == "opaque" {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* the generated constructor is static (`opaque` or `private_new`, 0.27) */
+pure fn item_private_new(it: Item) -> bool {
+	for o in it.gtype_opts {
+		if o == "opaque" || o == "private_new" {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* the G_DECLARE-style names of a @gtype type of module `m`: the module
+ * part (`TALLOW`) and the object part (`COMPILER`) of TALLOW_TYPE_COMPILER (0.27) */
+fn gtype_macro_parts(c: Compiler, it: Item) -> own (str, str) {
+	let m = it.mod_id;
+	var pfx = "".dup();
+	if m >= 0 {
+		match c.modules[m].prefix {
+			some p => {
+				pfx = p.dup();
+			}
+			none => {
+				match c.modules[m].name {
+					some n => {
+						pfx = snake_case(n);
+					}
+					none => {}
+				}
+			}
+		}
+	}
+	if pfx.len() == 0 {
+		return ("TLW".dup(), upper_ascii(snake_case(it.name)));
+	}
+	return (upper_ascii(pfx), upper_ascii(snake_case(it.name)));
+}
+
+/* the C name of a struct's generated constructor */
+pure fn item_ctor(it: Item) -> own str {
+	if item_private_new(it) {
+		return "${it.c_snake}__new";
+	}
+	return "${it.c_snake}_new";
 }
 
 pure fn item_fallible(it: Item) -> bool {
@@ -920,7 +976,11 @@ pure fn gvalue_kind(c: Compiler, t: i64) -> own str {
 		return "uint".dup();
 	}
 	if k == KEnum {
-		/* stored as its int value (the enum has no GType of its own) */
+		/* a @gtype enum is a GEnum (0.27); others are stored as their int
+		 * value (the enum has no GType of its own) */
+		if item_of(c, c.types[t].item).gtype == "enum" {
+			return "genum".dup();
+		}
 		return "enum".dup();
 	}
 	if k == KStruct && item_is_gobject_type(item_of(c, c.types[t].item)) {

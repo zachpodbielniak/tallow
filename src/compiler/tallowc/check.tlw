@@ -99,6 +99,9 @@ fn declare_items(c: Compiler, m: i64) {
 					it.c_name = take_global(c, "tlw_user_main");
 					it.is_main = true;
 					c.main_item = m * ITEM_SHIFT + i;
+				} else if accessor_override(c, m, it) {
+					/* the class's own getter or setter (0.27): exactly the generated name */
+					it.c_name = prefixed(c, m, it.name);
 				} else {
 					it.c_name = take_global(c, prefixed(c, m, it.name));
 				}
@@ -128,7 +131,12 @@ fn declare_item_types(c: Compiler, m: i64, i: i64, it: Item, tp: str) {
 				it.c_name = take_global(c, "${tp}${it.name}");
 				it.c_snake = prefixed(c, m, snake_case(it.name));
 				it.c_upper = upper_ascii(it.c_snake);
-				reserve_helper(c, it.c_snake, "_new");
+				if item_private_new(it) {
+					/* a static constructor; `name_new` is the module's to write (0.27) */
+					reserve_helper(c, it.c_snake, "__new");
+				} else {
+					reserve_helper(c, it.c_snake, "_new");
+				}
 				reserve_helper(c, it.c_snake, "_free");
 				if it.gtype.len() > 0 {
 					reserve_helper(c, it.c_snake, "_get_type");
@@ -174,6 +182,11 @@ fn declare_item_types(c: Compiler, m: i64, i: i64, it: Item, tp: str) {
 				it.c_name = take_global(c, "${tp}${it.name}");
 				it.c_snake = prefixed(c, m, snake_case(it.name));
 				it.c_upper = upper_ascii(it.c_snake);
+				if it.gtype == "enum" {
+					reserve_helper(c, it.c_snake, "_get_type");
+				} else if it.gtype == "error" {
+					reserve_helper(c, it.c_snake, "_quark");
+				}
 				reserve_helper(c, it.c_snake, "_free");
 				reserve_helper(c, it.c_snake, "_opt_some");
 				reserve_helper(c, it.c_snake, "_opt_none");
@@ -387,6 +400,7 @@ fn declare_signatures(c: Compiler, m: i64) {
 		idx += 1;
 		match it.k {
 			IStruct { fields } => {
+				check_gtype_opts(c, it);
 				for j, f in fields {
 					f.ty = resolve_type(c, f.texpr);
 					f.ownp = slot_own(c, f.texpr.q, f.ty, true);
@@ -426,6 +440,9 @@ fn declare_signatures(c: Compiler, m: i64) {
 						}
 					}
 				}
+				if it.gtype.len() > 0 && !item_is_enum(it) {
+					c.d.error(it.loc, "E0209", "`@${match it.gtype == "error" { true => "gerror", false => "gtype" }}` needs an enum (variants without fields); `${it.name}` has payloads");
+				}
 				declare_sum_fields(c, variants);
 			}
 			IFn { params, ret, .. } => {
@@ -452,6 +469,7 @@ fn declare_signatures(c: Compiler, m: i64) {
 				declare_params(c, params);
 				declare_ret(c, it, ret);
 				check_changes_attr(c, it, params);
+				check_fn_attrs(c, it);
 				c.tvars = {};
 				if it.is_prop {
 					for prm in params {
@@ -1144,6 +1162,9 @@ fn check_construct(c: Compiler, e: Expr, name: str, inits: [FieldInit], hint: i6
 			}
 		} else {
 			let f = item_fields(c, it)[fidx];
+			if f.has_default {
+				c.d.error(fi.loc, "E0209", "`${f.name}` has a default the instance init sets; assign it after construction (`x.${f.name} = ..`)");
+			}
 			coerce(c, fi.value, f.ty, f.ownp, "field `${f.name}`");
 		}
 	}
@@ -1156,7 +1177,7 @@ fn check_construct(c: Compiler, e: Expr, name: str, inits: [FieldInit], hint: i6
 		}
 	} else {
 		for f in item_fields(c, it) {
-			if find_init(inits, f.name) < 0 && !c.types[f.ty].nullable {
+			if find_init(inits, f.name) < 0 && !c.types[f.ty].nullable && !f.has_default {
 				c.d.error(e.loc, "E0409", "missing field `${f.name}`");
 			}
 		}
@@ -1713,6 +1734,30 @@ fn check_builtin_method(c: Compiler, e: Expr, args: [Expr], recv: Expr, m: str) 
 		expect_args(c, e, args, 0, "ref");
 		e.builtin = BRef;
 		set(c, e, t, MOwned);
+		return true;
+	}
+	/* `Domain.Code.error(msg)`: a new GError of a @gerror domain (0.27) */
+	if m == "error" && x.kind == KEnum && !x.nullable && item_of(c, x.item).gtype == "error" {
+		expect_args(c, e, args, 1, "error");
+		if args.len() == 1 {
+			coerce(c, args[0], TY_STR, false, "the error message");
+		}
+		e.builtin = BErrorNew;
+		set(c, e, TY_GERROR, MOwned);
+		return true;
+	}
+	/* `e.matches(Domain.Code)`: g_error_matches (0.27) */
+	if m == "matches" && x.kind == KGError && !x.nullable {
+		expect_args(c, e, args, 1, "matches");
+		if args.len() == 1 {
+			check_expr(c, args[0], -1, true);
+			let at = args[0].ty;
+			if !is_error(c, at) && (c.types[at].kind != KEnum || item_of(c, c.types[at].item).gtype != "error") {
+				c.d.error(args[0].loc, "E0401", "`matches` takes a code of a @gerror domain, found `${tname(c, at)}`");
+			}
+		}
+		e.builtin = BErrorMatches;
+		set(c, e, TY_BOOL, MValue);
 		return true;
 	}
 	if x.nullable && (m == "unwrap" || m == "is_some" || m == "is_none") {
@@ -3392,7 +3437,99 @@ fn find_signal(c: Compiler, t: i64, member: str) -> i64 {
 }
 
 /* @prop needs a GObject struct and a property type; boxed fields copy */
+/*
+ * notify_target: the GObject name of the @prop of a @gtype class (or its
+ * @gtype parents) that a string literal names, in `snake_case` or
+ * `kebab-case`; "" when it names none (0.27)
+ */
+fn notify_target(c: Compiler, t: i64, a: Expr) -> own str {
+	var lit = "".dup();
+	match a.k {
+		EStr { parts } => {
+			if parts.len() == 1 {
+				match parts[0].text {
+					some tx => {
+						lit = tx.dup();
+					}
+					none => {}
+				}
+			}
+		}
+		_ => {}
+	}
+	if lit.len() == 0 || c.types[t].kind != KStruct {
+		return "".dup();
+	}
+	let want = lit.replace("-", "_");
+	var owner = c.types[t].item;
+	var depth = 0;
+	while owner >= 0 && depth < 64 {
+		for f in item_fields(c, item_of(c, owner)) {
+			if f.is_prop && f.name == want {
+				return want.replace("_", "-");
+			}
+		}
+		owner = item_of(c, owner).parent_id;
+		depth += 1;
+	}
+	return "".dup();
+}
+
+/* `@gtype(kind, opaque, private_new)` options (0.27) */
+fn check_gtype_opts(c: Compiler, it: Item) {
+	for o in it.gtype_opts {
+		if o == "opaque" && it.gtype != "final" && it.gtype != "boxed" {
+			c.d.error(it.loc, "E0209", "`opaque` is implemented for @gtype(final) and @gtype(boxed) only; `${it.name}` is @gtype(${it.gtype})");
+		}
+	}
+}
+
+/*
+ * accessor_override: a function `CLASS_get_PROP` / `CLASS_set_PROP` of the
+ * module that declares the @gtype class replaces the generated accessor
+ * (0.27): it keeps the generated C name, get_property / set_property call
+ * it, and it writes the class's property fields directly.
+ */
+fn accessor_override(c: Compiler, m: i64, f: Item) -> bool {
+	if f.is_lambda || f.is_generic || f.test_title.len() > 0 {
+		return false;
+	}
+	for it in c.modules[m].items {
+		if it.gtype != "final" && it.gtype != "derivable" {
+			continue;
+		}
+		let sn = snake_case(it.name);
+		if !f.name.starts_with("${sn}_get_") && !f.name.starts_with("${sn}_set_") {
+			continue;
+		}
+		let rest = f.name[sn.len() + 1..];
+		for fd in item_fields(c, it) {
+			if fd.is_prop && (rest == "get_${fd.name}" || rest == "set_${fd.name}") {
+				it.accessors[rest] = true;
+				f.raw_fields = true;
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+/* @internal and @error_result on a function (0.27) */
+fn check_fn_attrs(c: Compiler, it: Item) {
+	if it.error_result.len() > 0 {
+		if !item_fallible(it) || is_pointer(c, it.ret_ty) || c.types[it.ret_ty].kind == KUnit || c.types[it.ret_ty].nullable {
+			c.d.error(it.loc, "E0209", "`@error_result` is for a `! GError` function with a scalar result; `${it.name}` returns `${tname(c, it.ret_ty)}`");
+		}
+	}
+	if it.is_internal && it.is_main {
+		c.d.error(it.loc, "E0209", "`main` cannot be @internal");
+	}
+}
+
 fn check_gtype_field(c: Compiler, it: Item, f: Field) {
+	if f.has_default && it.gtype != "final" && it.gtype != "derivable" {
+		c.d.error(f.loc, "E0209", "a field default (`${f.name}: T = ..`) needs `@gtype(final)` or `@gtype(derivable)` on `${it.name}`: the class's instance init sets it");
+	}
 	if f.is_prop {
 		if it.gtype != "final" && it.gtype != "derivable" {
 			c.d.error(f.loc, "E0209", "`@prop ${f.name}` needs `@gtype(final)` or `@gtype(derivable)` on `${it.name}`");
@@ -3449,8 +3586,19 @@ fn try_signal_emit(c: Compiler, e: Expr, recv: Expr, member: str, args: [Expr]) 
 		return false;
 	}
 	let sit = item_of(c, sid);
+	if sit.is_notify && args.len() == 1 && notify_target(c, recv.ty, args[0]).len() > 0 {
+		/* `x.notify.emit("prop")` (0.27): an accessor that changed a field itself */
+		e.builtin = BNotify;
+		e.ctor_name = notify_target(c, recv.ty, args[0]);
+		check_expr(c, args[0], TY_STR, true);
+		if in_pure(c) {
+			pure_error(c, e.loc, "emit a signal");
+		}
+		set(c, e, TY_UNIT, MValue);
+		return true;
+	}
 	if sit.is_notify {
-		c.d.error(e.loc, "E0209", "`notify` is emitted by GObject when a property changes; set the property instead");
+		c.d.error(e.loc, "E0209", "`notify` is emitted by GObject when a property changes; set the property, or name one of the class's properties as a string literal (`x.notify.emit(\"name\")`)");
 		check_all(c, args);
 		set(c, e, TY_ERROR, MValue);
 		return true;
@@ -5944,7 +6092,11 @@ fn check_assign_k(c: Compiler, s: Stmt, target: Expr, value: Expr, compound: boo
 			let fi = find_struct_field(c, obj.ty, name);
 			var fown = false;
 			if fi >= 0 {
-				fown = item_fields(c, item_of(c, c.types[obj.ty].item))[fi].ownp;
+				let fd = item_fields(c, item_of(c, c.types[obj.ty].item))[fi];
+				fown = fd.ownp;
+				if fd.prop_readonly && c.types[obj.ty].item / ITEM_SHIFT != c.cur_mod {
+					c.d.error(target.loc, "E0207", "the property `${name}` is read-only outside the module that declares `${item_of(c, c.types[obj.ty].item).name}`");
+				}
 			}
 			coerce(c, value, tt, fi >= 0 && fown, "the field value");
 			if fi >= 0 && !fown && value.mode == MOwned {

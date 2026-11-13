@@ -1,0 +1,19 @@
+gtype_api.tlw:3:8: error[E0209]: `opaque` is implemented for @gtype(final) and @gtype(boxed) only; `Base` is @gtype(derivable)
+     3 | struct Base {
+       |        ^
+gtype_api.tlw:8:2: error[E0209]: a field default (`n: T = ..`) needs `@gtype(final)` or `@gtype(derivable)` on `Plain`: the class's instance init sets it
+     8 | 	n: i64 = 1,
+       | 	^
+gtype_api.tlw:12:6: error[E0209]: `@gerror` needs an enum (variants without fields); `Bad` has payloads
+    12 | type Bad = Oops { why: str } | Fine;
+       |      ^
+gtype_api.tlw:20:4: error[E0209]: `@error_result` is for a `! GError` function with a scalar result; `not_fallible` returns `int`
+    20 | fn not_fallible() -> int {
+       |    ^
+gtype_api.tlw:28:20: error[E0209]: `count` has a default the instance init sets; assign it after construction (`x.count = ..`)
+    28 | 	let c = Counter { count = 2 };
+       | 	                  ^
+gtype_api.tlw:30:27: error[E0401]: `matches` takes a code of a @gerror domain, found `i64`
+    30 | 		e => print("${e.matches(3)}"),
+       | 		                        ^
+tallow: 6 errors

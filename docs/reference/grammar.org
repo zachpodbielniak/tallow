@@ -42,14 +42,15 @@ tparams     = '<' IDENT ( ':' IDENT )? ( ',' IDENT ( ':' IDENT )? )* '>' ;   (* 
 iface       = 'iface' IDENT '{' ( 'fn' IDENT '(' params ')' ( '->' type )? ';' )* '}' ;   [0.6]
 impl        = 'impl' path 'for' path '{' fn* '}' ;                                     [0.6]
 attribute   = '@' 'specialize' ( '(' path ( ',' path )* ')' )?
-            | '@' 'gtype' ( '(' ( 'final' | 'derivable' | 'boxed' ) ')' )? ;         [0.6]
+            | '@' 'gtype' ( '(' ( 'final' | 'derivable' | 'boxed' ) ( ',' ( 'opaque' | 'private_new' ) )* ')' )?   [0.6; options 0.27]
+            | '@' 'gerror' | '@' 'internal' | '@' 'error_result' '(' '-'? ( INT | 'true' | 'false' ) ')' ;   [0.27; @gtype and @gerror also before an enum `type`]
 definition  = clause+ ;                     (* adjacent clauses of one name *)
 clause      = IDENT '(' ( pattern ( ',' pattern )* )? ')' ( block | ( guards | '=' expr ) ( 'where' binds )* ';'? ) ;
 guards      = ( '|' ( 'otherwise' | expr ) '=' expr )+ ;   (* a top-level `|` ends a guard expression *)
 binds       = IDENT '=' expr ( ',' IDENT '=' expr )* ;
 (* the retired tallow0 accepted only one clause whose patterns were plain names, without guards or where *)
 struct      = 'struct' IDENT ( ':' path )? '{' ( ( field | signal ) ( ( ',' | ';' ) ( field | signal ) )* ( ',' | ';' )? )? '}' ;   (* parent: 0.6; separator after the last member optional *)
-field       = '@prop'? IDENT ':' type ;
+field       = ( '@prop' ( '(' 'readonly' ')' )? )? IDENT ':' type ( '=' expr )? ;   (* readonly and the default: 0.27, @gtype(final|derivable) *)
 signal      = '@signal' IDENT '(' params? ')' ( '->' type )? ;                           [0.6]
 sum         = 'type' IDENT '=' '|'? variant ( '|' variant )* ';'? ;
 variant     = IDENT ( '{' ( field ( ( ',' | ';' ) field )* ( ',' | ';' )? )? '}' )? ;

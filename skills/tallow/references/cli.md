@@ -6,7 +6,7 @@ Exit 0 ok, 1 compile errors (stderr), 2 usage; `run`/`test` return the program's
 
 | Command | Since |
 |---------|-------|
-| `tallow render FILE [-o out.c] [-H out.h] [--gir Ns-1.0.gir]` | 0.2 (`-H`/`--gir` 0.3) |
+| `tallow render FILE [-o out.c] [-H out.h] [--public-header api.h] [--gir Ns-1.0.gir]` | 0.2 (`-H`/`--gir` 0.3; `--public-header` 0.27: the root module's API alone, GTK-Doc from doc comments) |
 | `tallow check FILE` | 0.2 |
 | `tallow check --caps FILE` (YAML: `program`, `sandbox` (`true`/`false`/`deferred` 0.24), `granted`, `needs`, per-function `needs`/`granted`) | 0.18 |
 | `tallow build FILE [-o prog] [-v]` (links GIR pkg-config packages) | 0.2 |

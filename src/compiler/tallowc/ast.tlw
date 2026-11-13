@@ -31,7 +31,8 @@ type Builtin =
 	| BMapLen | BMapHas | BMapRemove | BMapKeys
 	| BOptUnwrap | BOptIsSome | BOptIsNone | BDup | BRef
 	| BCallClosure | BFnValue | BSignalConnect | BWeakUpgrade | BAppRun | BDictCall | BSignalEmit | BBlock | BProc | BProp
-	| BTake | BReplace;
+	| BTake | BReplace
+	| BErrorNew | BErrorMatches | BNotify;
 
 /* ---- syntactic types ---- */
 
@@ -287,6 +288,13 @@ struct Field {
 	ownp: bool,
 	/* `@prop`: a GObject property of a @gtype struct */
 	is_prop: bool,
+	/* `@prop(readonly)` (0.27): G_PARAM_READABLE, the setter is static */
+	prop_readonly: bool,
+	/* `name: T = expr` (0.27): set in the class's instance init; the
+	 * constructor leaves it out. default_c is the C constant of a literal
+	 * default (the property's default value), "" otherwise */
+	has_default: bool,
+	default_text: own str,
 }
 
 struct Variant {
@@ -447,6 +455,26 @@ struct Item {
 	caps: own [CapUse],
 	has_caps: bool,
 	user_extern: bool,
+	/* `@gtype(kind, opaque, private_new)` options (0.27) */
+	gtype_opts: own [str],
+	/* `@internal fn` (0.27): static, left out of the -H header and the GIR */
+	is_internal: bool,
+	/* doc comments (`/` `**` .. 0.27): "" for the item itself, then
+	 * "field:NAME", "signal:NAME", "variant:NAME"; the -H header turns
+	 * them into GTK-Doc */
+	docs: own {str: str},
+	/* `@error_result(v)` (0.27): a scalar `! GError` function returns its
+	 * value directly and `v` on failure (no out parameter) */
+	error_result: own str,
+	/* a @gtype class whose fields have defaults: the hidden function its
+	 * instance init calls (0.27) */
+	init_fn: own str,
+	/* a function that writes its class's property fields directly (the
+	 * defaults initialiser and accessor overrides, 0.27) */
+	raw_fields: bool,
+	/* the accessors of a @gtype class the module writes itself
+	 * (`get_NAME` / `set_NAME`, 0.27) */
+	accessors: own {str: bool},
 }
 
 pure fn mk_item(k: own ItemK, l: own Loc, name: str) -> own Item {
@@ -458,7 +486,8 @@ pure fn mk_item(k: own ItemK, l: own Loc, name: str) -> own Item {
 		cap_weak = [], cons_iface = [], cons_tvar = [], specialize = false, is_dict = false, dict_tys = [], impl_self = "",
 		gtype = "", gtype_parent = "", signals = [], is_async = false, async_finish = "", gir_args = [], gir_outs = [], gir_ret = "", gir_sink = "", gir_prop = "",
 		async_args = [], test_title = "", tailrec = false, has_tail = false, changes = [], changes_loc = loc_none(), generic_of = -1, inst_base = "", contracts = [], is_prop = false, const_eval = false, const_check = 0, const_state = 0, const_i = 0,
-		const_val = "", lua_export = "", is_unsafe = false, ret_from = [], ret_from_loc = loc_none(), caps = [], has_caps = false, user_extern = false };
+		const_val = "", lua_export = "", is_unsafe = false, ret_from = [], ret_from_loc = loc_none(), caps = [], has_caps = false, user_extern = false,
+		gtype_opts = [], is_internal = false, docs = {}, error_result = "", init_fn = "", raw_fields = false, accessors = {} };
 }
 
 struct Import {
