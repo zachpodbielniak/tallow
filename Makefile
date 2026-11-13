@@ -38,22 +38,28 @@ RT_PC     := $(OUTDIR)/$(RT_NAME).pc
 # the build directory, so a host builds against this tree without installing
 RT_PC_UNINST := $(OUTDIR)/$(RT_NAME)-uninstalled.pc
 
-# libtallow: the compiler as a GObject library. src/compiler/libtallow/lib.tlw
-# is rendered (with -H) into tlwlib.c/.h; src/libtallow/*.c wrap it.
+# libtallow: the compiler as a GObject library, written in Tallow
+# (src/compiler/libtallow/). lib.tlw is rendered into tlwlib.c and, with
+# --public-header, into the installed API header src/libtallow/tallow-api.h
+# (tracked: hosts build with -Isrc/libtallow alone; the build refreshes it)
 LIB_NAME    := tallow-$(API_VERSION)
 LIB_TLW     := $(sort $(wildcard src/compiler/libtallow/*.tlw))
-LIB_SRCS    := $(sort $(wildcard src/libtallow/*.c))
-LIB_HDRS    := src/libtallow/tallow.h src/libtallow/tallow-compiler.h src/libtallow/tallow-module.h
+LIB_API_H   := src/libtallow/tallow-api.h
+LIB_HDRS    := src/libtallow/tallow.h src/libtallow/tallow-compiler.h src/libtallow/tallow-module.h $(LIB_API_H)
 LIB_GEN_C   := $(OUTDIR)/libtallow/tlwlib.c
-LIB_GEN_H   := $(OUTDIR)/libtallow/tlwlib.h
-LIB_OBJS    := $(patsubst %.c,$(OBJDIR)/%.o,$(LIB_SRCS)) $(OBJDIR)/libtallow/tlwlib.o
+LIB_GEN_H   := $(OUTDIR)/libtallow/tallow-api.h
+LIB_OBJS    := $(OBJDIR)/libtallow/tlwlib.o
 LIB_SHARED  := $(OUTDIR)/lib$(LIB_NAME).so
 LIB_PC      := $(OUTDIR)/$(LIB_NAME).pc
 LIB_PC_UNINST := $(OUTDIR)/$(LIB_NAME)-uninstalled.pc
 
 # tallow-watch: the host behind `tallow run --watch` (links libtallow)
-WATCH_SRCS  := src/watch/tallow-watch.c
-WATCH_OBJS  := $(patsubst %.c,$(OBJDIR)/%.o,$(WATCH_SRCS))
+# (Tallow: it imports libtallow through the Tallow-1.0 GIR that rendering
+# lib.tlw writes beside tlwlib.c)
+LIB_GEN_GIR := $(OUTDIR)/libtallow/Tallow-$(API_VERSION).gir
+WATCH_SRC   := src/watch/tallow-watch.tlw
+WATCH_GEN_C := $(OUTDIR)/watch/tallow-watch.c
+WATCH_OBJS  := $(OBJDIR)/watch/tallow-watch.o
 WATCH       := $(OUTDIR)/tallow-watch
 # suet, the bytecode VM (tallow 0.22): tallow-suet (the program `tallow
 # run --backend=suet` and `tallow repl` hand over to) and libtallow-suet,
@@ -121,5 +127,5 @@ include rules.mk
 # keep intermediate objects
 .SECONDARY:
 
--include $(RT_OBJS:.o=.d) $(LIB_OBJS:.o=.d) $(WATCH_OBJS:.o=.d) $(SUET_OBJS:.o=.d) $(SUETLIB_OBJS:.o=.d) $(TEST_SUPPORT_OBJS:.o=.d) \
+-include $(RT_OBJS:.o=.d) $(LIB_OBJS:.o=.d) $(SUET_OBJS:.o=.d) $(SUETLIB_OBJS:.o=.d) $(TEST_SUPPORT_OBJS:.o=.d) \
          $(patsubst $(OUTDIR)/tests/%,$(OBJDIR)/tests/%.d,$(TEST_BINS))

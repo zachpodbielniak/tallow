@@ -1,0 +1,33 @@
+/* misuse of the library-API @gtype features (0.27): options, defaults, @gerror, @error_result, matches */
+@gtype(derivable, opaque)
+struct Base {
+	n: i64,
+}
+
+struct Plain {
+	n: i64 = 1,
+}
+
+@gerror
+type Bad = Oops { why: str } | Fine;
+
+@gtype(final)
+struct Counter {
+	@prop count: i64 = 0,
+}
+
+@error_result(-1)
+fn not_fallible() -> int {
+	return 1;
+}
+
+@gerror
+type Err = One | Two;
+
+fn main() {
+	let c = Counter { count = 2 };
+	match Err.One.error("x") {
+		e => print("${e.matches(3)}"),
+	}
+	print("${c.count}");
+}

@@ -908,6 +908,9 @@ pure fn fail_value(em: Em) -> str {
 	if is_pointer(em.c, item_of(em.c, em.fn_id).ret_ty) {
 		return "NULL";
 	}
+	if item_of(em.c, em.fn_id).error_result.len() > 0 {
+		return item_of(em.c, em.fn_id).error_result;
+	}
 	return "FALSE";
 }
 
@@ -964,8 +967,9 @@ fn emit_fallible_call(em: Em, call: Expr) -> own CVal {
 	}
 	let t = fallible_scalar_tmp(em, f);
 	let town = f.ret_own && tuple_owns(c, f.ret_ty);
-	if c.modules[call.item / ITEM_SHIFT].is_gir {
-		/* a GIR function returns its scalar and reports through GError **;
+	if c.modules[call.item / ITEM_SHIFT].is_gir || f.error_result.len() > 0 {
+		/* a GIR function (or an @error_result one, 0.27) returns its scalar
+		 * and reports through GError **;
 		 * `ok _` may ignore it (a gboolean that only means success) */
 		em.pre().push("${t} = ${f.c_name}(${args}${sep}&tlw_err);\n(void)${t};\n");
 		return cv(t, false);
@@ -1005,6 +1009,20 @@ fn emit_builtin(em: Em, e: Expr, callee: Expr, args: [Expr]) -> own CVal {
 				}
 				b.push(")");
 				return cv(b.take(), false);
+			}
+			_ => {}
+		}
+	}
+	if e.builtin == BNotify {
+		/* x.notify.emit("prop") (0.27): the setter's notification, by hand */
+		match callee.k {
+			EField { obj, .. } => {
+				match obj.k {
+					EField { obj = recv, .. } => {
+						return cv("g_object_notify(G_OBJECT(${emit_val(em, recv, WBorrow)}), \"${e.ctor_name}\")", false);
+					}
+					_ => {}
+				}
 			}
 			_ => {}
 		}
@@ -1161,6 +1179,15 @@ fn emit_builtin_method(em: Em, e: Expr, recv: Expr, args: [Expr]) -> own CVal {
 	}
 	if b == BRef {
 		return cv("((${ctype(em, e.ty, true)})g_object_ref(${emit_val(em, recv, WBorrow)}))", false);
+	}
+	if b == BErrorNew {
+		/* Domain.Code.error(msg) (0.27) */
+		let d = item_of(c, x.item);
+		return cv("g_error_new_literal(${d.c_snake}_quark(), (gint)(${emit_val(em, recv, WBorrow)}), ${emit_val(em, args[0], WBorrow)})", false);
+	}
+	if b == BErrorMatches {
+		let d = item_of(c, c.types[args[0].ty].item);
+		return cv("g_error_matches(${emit_val(em, recv, WBorrow)}, ${d.c_snake}_quark(), (gint)(${emit_val(em, args[0], WBorrow)}))", false);
 	}
 	if b == BOptUnwrap {
 		if is_pointer(c, rt) {
@@ -1974,11 +2001,15 @@ fn emit_construct(em: Em, e: Expr, inits: [FieldInit]) -> own CVal {
 	} else {
 		let it = item_of(c, c.types[e.ty].item);
 		fields = item_fields(c, it);
-		fname = "${it.c_snake}_new";
+		fname = item_ctor(it);
 	}
 	var args = buf_new();
-	for i, f in fields {
-		if i > 0 {
+	for f in fields {
+		if f.has_default {
+			/* set by the instance init (0.27) */
+			continue;
+		}
+		if args.len() > 0 {
 			args.push(", ");
 		}
 		let gi = find_init(inits, f.name);
@@ -2419,6 +2450,12 @@ pure fn gtype_of(em: Em, t: i64) -> own str {
 	if k == "enum" {
 		return "G_TYPE_INT".dup();
 	}
+	if k == "genum" {
+		return "${item_of(c, c.types[t].item).c_snake}_get_type()";
+	}
+	if c.types[t].kind == KGError {
+		return "G_TYPE_ERROR".dup();
+	}
 	if k == "strv" {
 		return "G_TYPE_STRV".dup();
 	}
@@ -2428,39 +2465,118 @@ pure fn gtype_of(em: Em, t: i64) -> own str {
 	return "G_TYPE_POINTER".dup();
 }
 
+/* the C constant of a field default written as a literal, for the
+ * GParamSpec's default value ("" when it is not a constant) (0.27) */
+fn default_const(em: Em, f: Field) -> own str {
+	let c = em.c;
+	let t = f.default_text.trim();
+	if !f.has_default || t.len() == 0 {
+		return "".dup();
+	}
+	let k = c.types[f.ty].kind;
+	if k == KBool {
+		if t == "true" {
+			return "TRUE".dup();
+		}
+		if t == "false" {
+			return "FALSE".dup();
+		}
+		return "".dup();
+	}
+	if k == KEnum {
+		/* `.member`, `Member` or `Type.Member` */
+		var name = t.dup();
+		let dot = t.rfind(".") ?? -1;
+		if dot >= 0 {
+			name = t[dot + 1..];
+		}
+		let it = item_of(c, c.types[f.ty].item);
+		for v in item_variants(c, it) {
+			if v.name == name || snake_case(v.name) == name {
+				return "${it.c_upper}_${upper_ascii(snake_case(v.name))}";
+			}
+		}
+		return "".dup();
+	}
+	if k == KStr {
+		if t.starts_with("\"") && t.ends_with("\"") && !t.contains("\$\{") {
+			return t.dup();
+		}
+		return "".dup();
+	}
+	if is_scalar(c, f.ty) {
+		var body = t.dup();
+		if body.starts_with("-") {
+			body = body[1..];
+		}
+		for ch in body {
+			if !((ch >= '0' && ch <= '9') || ch == '.' || ch == '_') {
+				return "".dup();
+			}
+		}
+		return t.replace("_", "");
+	}
+	return "".dup();
+}
+
 /* the GParamSpec of a property */
-pure fn param_spec(em: Em, f: Field) -> own str {
+fn param_spec(em: Em, f: Field) -> own str {
 	let c = em.c;
 	let n = f.name.replace("_", "-");
 	let k = gvalue_kind(c, f.ty);
-	let flags = "G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS";
+	var flags = "G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS";
+	if f.prop_readonly {
+		flags = "G_PARAM_READABLE | G_PARAM_STATIC_STRINGS";
+	}
+	var d = default_const(em, f);
 	if k == "string" {
-		return "g_param_spec_string(\"${n}\", NULL, NULL, NULL, ${flags})";
-	}
-	if k == "int64" {
-		return "g_param_spec_int64(\"${n}\", NULL, NULL, G_MININT64, G_MAXINT64, 0, ${flags})";
-	}
-	if k == "int" {
-		return "g_param_spec_int(\"${n}\", NULL, NULL, G_MININT, G_MAXINT, 0, ${flags})";
-	}
-	if k == "uint64" {
-		return "g_param_spec_uint64(\"${n}\", NULL, NULL, 0, G_MAXUINT64, 0, ${flags})";
+		if d.len() == 0 {
+			d = "NULL".dup();
+		}
+		return "g_param_spec_string(\"${n}\", NULL, NULL, ${d}, ${flags})";
 	}
 	if k == "boolean" {
-		return "g_param_spec_boolean(\"${n}\", NULL, NULL, FALSE, ${flags})";
+		if d.len() == 0 {
+			d = "FALSE".dup();
+		}
+		return "g_param_spec_boolean(\"${n}\", NULL, NULL, ${d}, ${flags})";
+	}
+	if k == "genum" {
+		if d.len() == 0 {
+			d = "0".dup();
+		}
+		return "g_param_spec_enum(\"${n}\", NULL, NULL, ${gtype_of(em, f.ty)}, ${d}, ${flags})";
+	}
+	if d.len() == 0 {
+		d = "0".dup();
+	}
+	if k == "int64" {
+		return "g_param_spec_int64(\"${n}\", NULL, NULL, G_MININT64, G_MAXINT64, ${d}, ${flags})";
+	}
+	if k == "int" {
+		return "g_param_spec_int(\"${n}\", NULL, NULL, G_MININT, G_MAXINT, ${d}, ${flags})";
+	}
+	if k == "uint64" {
+		return "g_param_spec_uint64(\"${n}\", NULL, NULL, 0, G_MAXUINT64, ${d}, ${flags})";
 	}
 	if k == "double" {
-		return "g_param_spec_double(\"${n}\", NULL, NULL, -G_MAXDOUBLE, G_MAXDOUBLE, 0.0, ${flags})";
+		if d == "0" {
+			d = "0.0".dup();
+		}
+		return "g_param_spec_double(\"${n}\", NULL, NULL, -G_MAXDOUBLE, G_MAXDOUBLE, ${d}, ${flags})";
 	}
 	if k == "float" {
-		return "g_param_spec_float(\"${n}\", NULL, NULL, -G_MAXFLOAT, G_MAXFLOAT, 0.0f, ${flags})";
+		if d == "0" {
+			d = "0.0".dup();
+		}
+		return "g_param_spec_float(\"${n}\", NULL, NULL, -G_MAXFLOAT, G_MAXFLOAT, ${d}f, ${flags})";
 	}
 	if k == "uint" {
-		return "g_param_spec_uint(\"${n}\", NULL, NULL, 0, G_MAXUINT, 0, ${flags})";
+		return "g_param_spec_uint(\"${n}\", NULL, NULL, 0, G_MAXUINT, ${d}, ${flags})";
 	}
 	if k == "enum" {
 		let nv = item_variants(c, item_of(c, c.types[f.ty].item)).len();
-		return "g_param_spec_int(\"${n}\", NULL, NULL, 0, ${nv - 1}, 0, ${flags})";
+		return "g_param_spec_int(\"${n}\", NULL, NULL, 0, ${nv - 1}, ${d}, ${flags})";
 	}
 	if k == "strv" || k == "boxed" {
 		return "g_param_spec_boxed(\"${n}\", NULL, NULL, ${gtype_of(em, f.ty)}, ${flags})";
@@ -2468,13 +2584,49 @@ pure fn param_spec(em: Em, f: Field) -> own str {
 	return "g_param_spec_object(\"${n}\", NULL, NULL, ${gtype_of(em, f.ty)}, ${flags})";
 }
 
+/* a GTK-Doc block for the -H header: `name:` then the lines of `body` (0.27) */
+pure fn gtkdoc(name: str, body: str) -> own str {
+	var b = buf_new();
+	b.push("/**\n");
+	if !body.starts_with("${name}:") {
+		/* the doc may name itself, to carry annotations: `name: (skip)` */
+		b.push(" * ${name}:\n");
+		if body.len() > 0 && !body.starts_with("@") {
+			b.push(" *\n");
+		}
+	}
+	for ln in body.lines() {
+		if ln.len() == 0 {
+			b.push(" *\n");
+		} else {
+			b.push(" * ${ln}\n");
+		}
+	}
+	b.push(" */\n");
+	return b.take();
+}
+
+/* the annotations of an accessor's pointer value: (transfer none) and (nullable) */
+pure fn accessor_ann(c: Compiler, t: i64) -> own str {
+	if !is_pointer(c, t) {
+		return "".dup();
+	}
+	if c.types[t].nullable {
+		return "(transfer none) (nullable): ".dup();
+	}
+	return "(transfer none): ".dup();
+}
+
 /*
  * emit_gtype_helpers: everything a @gtype(final|derivable) struct needs:
  * G_DEFINE_*_TYPE (implementing its GInterfaces), finalize freeing owned
  * fields, properties (specs, get/set_property, getters, setters notifying),
- * signals (g_signal_new in class_init), init, and `_new(fields)`.
+ * signals (g_signal_new in class_init), init (field defaults, 0.27), and
+ * the constructor `_new(fields)`. `header` gets what the -H header
+ * declares: the public prototypes with GTK-Doc, and the property and
+ * signal documentation.
  */
-fn emit_gtype_helpers(em: Em, it: Item, protos: Buf, defs: Buf) {
+fn emit_gtype_helpers(em: Em, it: Item, protos: Buf, defs: Buf, header: Buf) {
 	let c = em.c;
 	let fields = item_fields(c, it);
 	let n = it.c_name;
@@ -2484,25 +2636,72 @@ fn emit_gtype_helpers(em: Em, it: Item, protos: Buf, defs: Buf) {
 	if it.parent_id >= 0 {
 		ptype = "TLW_TYPE_${item_of(c, it.parent_id).c_upper}";
 	}
-	/* _new and the property accessors */
+	let private_new = item_private_new(it);
+	let ctor = item_ctor(it);
+	/* the constructor: the fields without a default */
+	var nargs = 0;
+	for f in fields {
+		if !f.has_default {
+			nargs += 1;
+		}
+	}
 	var sig = buf_new();
-	sig.push("${n} *\n${s}_new(\n");
-	if fields.len() == 0 {
+	sig.push("${n} *\n${ctor}(\n");
+	if nargs == 0 {
 		sig.push("void\n");
 	}
-	for i, f in fields {
+	var k = 0;
+	for f in fields {
+		if f.has_default {
+			continue;
+		}
+		k += 1;
 		var comma = "";
-		if i + 1 < fields.len() {
+		if k < nargs {
 			comma = ",";
 		}
 		sig.push("${cdecl_var(em, f.ty, f.ownp, member(em, f.name))}${comma}\n");
 	}
-	protos.push("${sig.str()});\n");
+	if private_new {
+		protos.push("static G_GNUC_UNUSED ${sig.str()});\n");
+	} else {
+		protos.push("${sig.str()});\n");
+		header.push("${sig.str()});\n");
+	}
 	var nprops = 0;
+	var nwritable = 0;
 	for f in fields {
-		if f.is_prop {
-			nprops += 1;
-			protos.push("${ctype(em, f.ty, false)}\n${s}_get_${f.name}(\n${n} *self\n);\nvoid\n${s}_set_${f.name}(\n${n} *self,\n${cdecl_var(em, f.ty, false, "value")}\n);\n");
+		if !f.is_prop {
+			continue;
+		}
+		nprops += 1;
+		if !f.prop_readonly {
+			nwritable += 1;
+		}
+		let pn = f.name.replace("_", "-");
+		let getp = "${ctype(em, f.ty, false)}\n${s}_get_${f.name}(\n${n} *self\n);\n";
+		let setp = "void\n${s}_set_${f.name}(\n${n} *self,\n${cdecl_var(em, f.ty, false, member(em, f.name))}\n);\n";
+		if !it.accessors.has("get_${f.name}") {
+			protos.push(getp);
+			header.push(gtkdoc("${s}_get_${f.name}", "@self: a #${n}\n\nReturns: ${accessor_ann(c, f.ty)}the value of #${n}:${pn}"));
+			header.push(getp);
+		}
+		if !it.accessors.has("set_${f.name}") {
+			if f.prop_readonly {
+				/* a read-only property: the module sets it, nobody else */
+				protos.push("static G_GNUC_UNUSED ${setp}");
+			} else {
+				protos.push(setp);
+				header.push(gtkdoc("${s}_set_${f.name}", "@self: a #${n}\n@${member(em, f.name)}: ${accessor_ann(c, f.ty)}the new value of #${n}:${pn}"));
+				header.push(setp);
+			}
+		}
+		header.push(gtkdoc("${n}:${pn}", it.docs["field:${f.name}"] ?? ""));
+	}
+	for sg in it.signals {
+		match it.docs["signal:${sg.name}"] {
+			some sd => header.push(gtkdoc("${n}::${sg.name.replace("_", "-")}", sd)),
+			none => {}
 		}
 	}
 	/* ids */
@@ -2556,29 +2755,36 @@ fn emit_gtype_helpers(em: Em, it: Item, protos: Buf, defs: Buf) {
 		defs.push("static void\n${s}_get_property(\nGObject *object,\nguint prop_id,\nGValue *value,\nGParamSpec *pspec\n){\n${n} *self = (${n} *)object;\n\nswitch (prop_id) {\n");
 		for f in fields {
 			if f.is_prop {
-				let k = gvalue_kind(c, f.ty);
-				let mn = member(em, f.name);
-				if k == "enum" {
-					defs.push("case ${u}_PROP_${upper_ascii(f.name)}:\ng_value_set_int(value, (gint)self->${mn});\nbreak;\n");
-				} else if k == "strv" {
-					defs.push("case ${u}_PROP_${upper_ascii(f.name)}:\n{\ng_autofree gchar **v = tlw_strv_borrow(self->${mn});\ng_value_set_boxed(value, v);\n}\nbreak;\n");
+				let gk = gvalue_kind(c, f.ty);
+				/* through the getter, which a module may have written itself */
+				let gv = "${s}_get_${f.name}(self)";
+				if gk == "enum" {
+					defs.push("case ${u}_PROP_${upper_ascii(f.name)}:\ng_value_set_int(value, (gint)${gv});\nbreak;\n");
+				} else if gk == "genum" {
+					defs.push("case ${u}_PROP_${upper_ascii(f.name)}:\ng_value_set_enum(value, (gint)${gv});\nbreak;\n");
+				} else if gk == "strv" {
+					defs.push("case ${u}_PROP_${upper_ascii(f.name)}:\n{\ng_autofree gchar **v = tlw_strv_borrow(${gv});\ng_value_set_boxed(value, v);\n}\nbreak;\n");
 				} else {
-					defs.push("case ${u}_PROP_${upper_ascii(f.name)}:\ng_value_set_${k}(value, self->${mn});\nbreak;\n");
+					defs.push("case ${u}_PROP_${upper_ascii(f.name)}:\ng_value_set_${gk}(value, ${gv});\nbreak;\n");
 				}
 			}
 		}
 		defs.push("default:\nG_OBJECT_WARN_INVALID_PROPERTY_ID(object, prop_id, pspec);\nbreak;\n}\n}\n\n");
+	}
+	if nwritable > 0 {
 		defs.push("static void\n${s}_set_property(\nGObject *object,\nguint prop_id,\nconst GValue *value,\nGParamSpec *pspec\n){\n${n} *self = (${n} *)object;\n\nswitch (prop_id) {\n");
 		for f in fields {
-			if f.is_prop {
-				let k = gvalue_kind(c, f.ty);
-				var get = "g_value_get_${k}(value)";
-				if k == "object" || k == "boxed" {
-					get = "(${ctype(em, f.ty, false)})g_value_get_${k}(value)";
-				} else if k == "enum" {
+			if f.is_prop && !f.prop_readonly {
+				let gk = gvalue_kind(c, f.ty);
+				var get = "g_value_get_${gk}(value)";
+				if gk == "object" || gk == "boxed" {
+					get = "(${ctype(em, f.ty, false)})g_value_get_${gk}(value)";
+				} else if gk == "enum" {
 					get = "(${ctype(em, f.ty, false)})g_value_get_int(value)";
+				} else if gk == "genum" {
+					get = "(${ctype(em, f.ty, false)})g_value_get_enum(value)";
 				}
-				if k == "strv" {
+				if gk == "strv" {
 					defs.push("case ${u}_PROP_${upper_ascii(f.name)}:\n{\ng_autoptr(GPtrArray) a = tlw_strv_to_array((gchar **)g_value_get_boxed(value), -1, FALSE);\n${s}_set_${f.name}(self, a);\n}\nbreak;\n");
 				} else {
 					defs.push("case ${u}_PROP_${upper_ascii(f.name)}:\n${s}_set_${f.name}(self, ${get});\nbreak;\n");
@@ -2590,7 +2796,10 @@ fn emit_gtype_helpers(em: Em, it: Item, protos: Buf, defs: Buf) {
 	/* class_init */
 	defs.push("static void\n${s}_class_init(\n${n}Class *klass\n){\nGObjectClass *object_class = G_OBJECT_CLASS(klass);\n\nobject_class->finalize = ${s}_finalize;\n");
 	if nprops > 0 {
-		defs.push("object_class->get_property = ${s}_get_property;\nobject_class->set_property = ${s}_set_property;\n");
+		defs.push("object_class->get_property = ${s}_get_property;\n");
+		if nwritable > 0 {
+			defs.push("object_class->set_property = ${s}_set_property;\n");
+		}
 		for f in fields {
 			if f.is_prop {
 				defs.push("${s}_props[${u}_PROP_${upper_ascii(f.name)}] = ${param_spec(em, f)};\n");
@@ -2601,8 +2810,8 @@ fn emit_gtype_helpers(em: Em, it: Item, protos: Buf, defs: Buf) {
 	for sg in it.signals {
 		var types = buf_new();
 		var np = 0;
-		for k, prm in sg.params {
-			if k == 0 && prm.name == "self" {
+		for kk, prm in sg.params {
+			if kk == 0 && prm.name == "self" {
 				continue;
 			}
 			np += 1;
@@ -2612,8 +2821,8 @@ fn emit_gtype_helpers(em: Em, it: Item, protos: Buf, defs: Buf) {
 		var rt = "G_TYPE_NONE".dup();
 		if hid >= 0 {
 			let hi = item_of(c, hid);
-			for k, prm in item_params(c, hi) {
-				if k > 0 {
+			for kk, prm in item_params(c, hi) {
+				if kk > 0 {
 					types.push(", ${gtype_of(em, prm.ty)}");
 				}
 			}
@@ -2623,36 +2832,61 @@ fn emit_gtype_helpers(em: Em, it: Item, protos: Buf, defs: Buf) {
 		}
 		defs.push("${s}_signals[${u}_SIG_${upper_ascii(sg.name)}] = g_signal_new(\"${sg.name.replace("_", "-")}\", TLW_TYPE_${u}, G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL, ${rt}, ${np}${types.str()});\n");
 	}
-	defs.push("}\n\nstatic void\n${s}_init(\n${n} *self\n){\n(void)self;\n}\n\n");
-	/* _new */
-	defs.push("/*\n * ${s}_new:\n *\n * Generated constructor for the GObject `${it.name}`; owned fields are taken over.\n *\n * Returns: (transfer full): a new `${it.name}`\n */\n${sig.str()}){\n${n} *self;\n\nself = (${n} *)g_object_new(TLW_TYPE_${u}, NULL);\n");
+	/* init: the field defaults (0.27) */
+	defs.push("}\n\nstatic void\n${s}_init(\n${n} *self\n){\n");
+	if it.init_fn.len() > 0 {
+		match c.modules[it.mod_id].names[it.init_fn] {
+			some idx => defs.push("${item_of(c, it.mod_id * ITEM_SHIFT + idx).c_name}(self);\n"),
+			none => defs.push("(void)self;\n"),
+		}
+	} else {
+		defs.push("(void)self;\n");
+	}
+	defs.push("}\n\n");
+	/* the constructor */
+	var st = "";
+	if private_new {
+		st = "static ";
+	}
+	defs.push("/*\n * ${ctor}:\n *\n * Generated constructor for the GObject `${it.name}`; owned fields are taken over.\n *\n * Returns: (transfer full): a new `${it.name}`\n */\n${st}${sig.str()}){\n${n} *self;\n\nself = (${n} *)g_object_new(TLW_TYPE_${u}, NULL);\n");
 	for f in fields {
+		if f.has_default {
+			continue;
+		}
 		let mn = member(em, f.name);
 		defs.push("self->${mn} = ${mn};\n");
 	}
 	defs.push("return self;\n}\n\n");
-	/* accessors */
+	/* accessors the module did not write itself */
 	for f in fields {
 		if !f.is_prop {
 			continue;
 		}
 		let mn = member(em, f.name);
 		let pid = "${u}_PROP_${upper_ascii(f.name)}";
-		defs.push("${ctype(em, f.ty, false)}\n${s}_get_${f.name}(\n${n} *self\n){\nreturn self->${mn};\n}\n\n");
-		defs.push("void\n${s}_set_${f.name}(\n${n} *self,\n${cdecl_var(em, f.ty, false, "value")}\n){\n");
-		let k = gvalue_kind(c, f.ty);
-		if k == "string" {
-			defs.push("if (g_strcmp0(self->${mn}, value) == 0)\nreturn;\ng_free(self->${mn});\nself->${mn} = g_strdup(value);\n");
-		} else if k == "object" {
-			defs.push("if (!g_set_object(&self->${mn}, value))\nreturn;\n");
-		} else if k == "strv" {
+		if !it.accessors.has("get_${f.name}") {
+			defs.push("${ctype(em, f.ty, false)}\n${s}_get_${f.name}(\n${n} *self\n){\nreturn self->${mn};\n}\n\n");
+		}
+		if it.accessors.has("set_${f.name}") {
+			continue;
+		}
+		if f.prop_readonly {
+			defs.push("static ");
+		}
+		defs.push("void\n${s}_set_${f.name}(\n${n} *self,\n${cdecl_var(em, f.ty, false, member(em, f.name))}\n){\n");
+		let gk = gvalue_kind(c, f.ty);
+		if gk == "string" {
+			defs.push("if (g_strcmp0(self->${mn}, ${mn}) == 0)\nreturn;\ng_free(self->${mn});\nself->${mn} = g_strdup(${mn});\n");
+		} else if gk == "object" {
+			defs.push("if (!g_set_object(&self->${mn}, ${mn}))\nreturn;\n");
+		} else if gk == "strv" {
 			/* a copy of the strings */
-			defs.push("if (self->${mn} == value)\nreturn;\ng_clear_pointer(&self->${mn}, g_ptr_array_unref);\nself->${mn} = value != NULL ? tlw_strv_to_array((gchar **)value->pdata, (gssize)value->len, FALSE) : NULL;\n");
-		} else if k == "boxed" {
+			defs.push("if (self->${mn} == ${mn})\nreturn;\ng_clear_pointer(&self->${mn}, g_ptr_array_unref);\nself->${mn} = ${mn} != NULL ? tlw_strv_to_array((gchar **)${mn}->pdata, (gssize)${mn}->len, FALSE) : NULL;\n");
+		} else if gk == "boxed" {
 			let gt = "${boxed_get_type(c, f.ty)}()";
-			defs.push("if (self->${mn} == value)\nreturn;\nif (self->${mn} != NULL)\ng_boxed_free(${gt}, self->${mn});\nself->${mn} = value != NULL ? (${ctype(em, f.ty, true)})g_boxed_copy(${gt}, value) : NULL;\n");
+			defs.push("if (self->${mn} == ${mn})\nreturn;\nif (self->${mn} != NULL)\ng_boxed_free(${gt}, self->${mn});\nself->${mn} = ${mn} != NULL ? (${ctype(em, f.ty, true)})g_boxed_copy(${gt}, ${mn}) : NULL;\n");
 		} else {
-			defs.push("if (self->${mn} == value)\nreturn;\nself->${mn} = value;\n");
+			defs.push("if (self->${mn} == ${mn})\nreturn;\nself->${mn} = ${mn};\n");
 		}
 		defs.push("g_object_notify_by_pspec(G_OBJECT(self), ${s}_props[${pid}]);\n}\n\n");
 	}
@@ -2853,12 +3087,21 @@ fn signal_item_id(c: Compiler, it: Item, name: str) -> i64 {
 }
 
 /* a @gtype(boxed) struct: a copy function and G_DEFINE_BOXED_TYPE */
-fn emit_boxed_helpers(em: Em, it: Item, protos: Buf, defs: Buf) {
+fn emit_boxed_helpers(em: Em, it: Item, protos: Buf, defs: Buf, header: Buf) {
 	let c = em.c;
 	let n = it.c_name;
 	let s = it.c_snake;
 	protos.push("#define TLW_TYPE_${it.c_upper} (${s}_get_type())\nGType\n${s}_get_type(\nvoid\n);\n${n} *\n${s}_copy(\nconst ${n} *self\n);\n");
-	defs.push("/*\n * ${s}_copy:\n * @self: a `${it.name}`\n *\n * Returns: (transfer full): a copy of @self\n */\n${n} *\n${s}_copy(\nconst ${n} *self\n){\n${n} *copy;\n\ncopy = g_new0(${n}, 1);\n");
+	let (mp, op) = gtype_macro_parts(c, it);
+	var tm = "#define TLW_TYPE_${it.c_upper} (${s}_get_type())\n";
+	if item_opaque(it) || item_private_new(it) {
+		/* a library's boxed type (0.27): the G_DECLARE-style macro */
+		tm = "#define ${mp}_TYPE_${op} (${s}_get_type())\n";
+	}
+	header.push("${tm}GType\n${s}_get_type(\nvoid\n);\n");
+	header.push(gtkdoc("${s}_copy", "@self: a #${n}\n\nReturns: (transfer full): a copy of @self"));
+	header.push("${n} *\n${s}_copy(\nconst ${n} *self\n);\n");
+	defs.push("/*\n * ${s}_copy:\n * @self: a `${it.name}`\n *\n * Returns: (transfer full): a copy of @self\n */\n${n} *\n${s}_copy(\nconst ${n} *self\n){\n${n} *copy;\n\ng_return_val_if_fail(self != NULL, NULL);\ncopy = g_new0(${n}, 1);\n");
 	for f in item_fields(c, it) {
 		let mn = member(em, f.name);
 		if c.types[f.ty].kind == KStr && f.ownp {
@@ -3936,7 +4179,7 @@ fn emit_return_value(em: Em, value: ?Expr, core: Buf) {
 				}
 				return;
 			}
-			if item_fallible(f) && !is_pointer(c, f.ret_ty) {
+			if has_out_result(c, f) {
 				core.push("*out_result = ${emit_val(em, v, want_for(f.ret_own))};\nreturn TRUE;\n");
 				return;
 			}
@@ -4017,7 +4260,9 @@ fn emit_assign(em: Em, target: Expr, value: Expr, compound: bool, op: Op, core: 
 				let fi = find_field(fields, name);
 				if fi >= 0 {
 					fown = fields[fi].ownp;
-					prop = fields[fi].is_prop;
+					/* the class's defaults initialiser and accessor overrides
+					 * write the field itself (0.27) */
+					prop = fields[fi].is_prop && !(em.fn_id >= 0 && item_of(c, em.fn_id).raw_fields);
 				}
 			}
 			var o = emit_once(em, obj);
@@ -4362,7 +4607,7 @@ fn fn_ret_ctype(em: Em, f: Item) -> own str {
 	if f.is_async {
 		return "DexFuture *".dup();
 	}
-	if item_fallible(f) && !is_pointer(c, f.ret_ty) {
+	if item_fallible(f) && !is_pointer(c, f.ret_ty) && f.error_result.len() == 0 {
 		return "gboolean".dup();
 	}
 	if c.types[f.ret_ty].kind == KUnit {
@@ -4372,7 +4617,7 @@ fn fn_ret_ctype(em: Em, f: Item) -> own str {
 }
 
 pure fn has_out_result(c: Compiler, f: Item) -> bool {
-	return item_fallible(f) && !is_pointer(c, f.ret_ty) && c.types[f.ret_ty].kind != KUnit;
+	return item_fallible(f) && !is_pointer(c, f.ret_ty) && c.types[f.ret_ty].kind != KUnit && f.error_result.len() == 0;
 }
 
 pure fn param_cname(c: Compiler, prm: Param) -> own str {
@@ -4393,6 +4638,12 @@ fn fn_signature(em: Em, f: Item, proto: bool) -> own str {
 	var s = buf_new();
 	if f.is_lambda {
 		s.push("static ");
+	} else if f.is_internal && !c.reloadable {
+		/* @internal (0.27): the module's own; not exported */
+		s.push("static ");
+		if proto {
+			s.push("G_GNUC_UNUSED ");
+		}
 	}
 	s.push("${fn_ret_ctype(em, f)}\n${f.c_name}(\n");
 	var n = params.len();
@@ -4451,6 +4702,11 @@ fn fn_doc(em: Em, f: Item) -> own str {
 	let c = em.c;
 	if em.rl_impl {
 		return "".dup();
+	}
+	/* a doc comment written in the source is the GTK-Doc (0.27) */
+	match f.docs[""] {
+		some d => return gtkdoc(f.c_name, d),
+		none => {}
 	}
 	var s = buf_new();
 	s.push("/*\n * ${f.c_name}:\n");
@@ -4709,11 +4965,13 @@ fn emit_fn(em: Em, id: i64, out: Buf) {
 	}
 }
 
-fn emit_struct_helpers(em: Em, it: Item, protos: Buf, defs: Buf) {
+fn emit_struct_helpers(em: Em, it: Item, protos: Buf, defs: Buf, header: Buf) {
 	let c = em.c;
 	let fields = item_fields(c, it);
+	let ctor = item_ctor(it);
+	let private_new = item_private_new(it);
 	var sig = buf_new();
-	sig.push("${it.c_name} *\n${it.c_snake}_new(\n");
+	sig.push("${it.c_name} *\n${ctor}(\n");
 	if fields.len() == 0 {
 		sig.push("void\n");
 	}
@@ -4724,14 +4982,25 @@ fn emit_struct_helpers(em: Em, it: Item, protos: Buf, defs: Buf) {
 		}
 		sig.push("${cdecl_var(em, f.ty, f.ownp, member(em, f.name))}${comma}\n");
 	}
-	protos.push("${sig.str()});\n");
-	defs.push("/*\n * ${it.c_snake}_new:\n *\n * Generated constructor for `${it.name}`; owned fields are taken over.\n *\n * Returns: (transfer full): a new `${it.name}`\n */\n${sig.str()}){\n${it.c_name} *self;\n\nself = g_new0(${it.c_name}, 1);\n");
+	var st = "";
+	if private_new {
+		/* `@gtype(boxed, private_new)` (0.27): the module's own constructor */
+		protos.push("static G_GNUC_UNUSED ${sig.str()});\n");
+		st = "static ";
+	} else {
+		protos.push("${sig.str()});\n");
+		header.push("${sig.str()});\n");
+	}
+	defs.push("/*\n * ${ctor}:\n *\n * Generated constructor for `${it.name}`; owned fields are taken over.\n *\n * Returns: (transfer full): a new `${it.name}`\n */\n${st}${sig.str()}){\n${it.c_name} *self;\n\nself = g_new0(${it.c_name}, 1);\n");
 	for f in fields {
 		let m = member(em, f.name);
 		defs.push("self->${m} = ${m};\n");
 	}
 	defs.push("return self;\n}\n\n");
-	protos.push("void\n${it.c_snake}_free(\n${it.c_name} *self\n);\n");
+	let freep = "void\n${it.c_snake}_free(\n${it.c_name} *self\n);\n";
+	protos.push(freep);
+	header.push(gtkdoc("${it.c_snake}_free", "@self: (transfer full) (nullable): a #${it.c_name}\n\nFrees @self and the fields it owns."));
+	header.push(freep);
 	defs.push("/*\n * ${it.c_snake}_free:\n * @self: (transfer full) (nullable): a `${it.name}`\n *\n * Generated destructor: frees the owned fields, then @self.\n */\nvoid\n${it.c_snake}_free(\n${it.c_name} *self\n){\nif (self == NULL)\nreturn;\n");
 	for f in fields {
 		if !f.ownp {
@@ -4744,6 +5013,7 @@ fn emit_struct_helpers(em: Em, it: Item, protos: Buf, defs: Buf) {
 	}
 	defs.push("g_free(self);\n}\n\n");
 	protos.push("G_DEFINE_AUTOPTR_CLEANUP_FUNC(${it.c_name}, ${it.c_snake}_free)\n\n");
+	header.push("G_DEFINE_AUTOPTR_CLEANUP_FUNC(${it.c_name}, ${it.c_snake}_free)\n\n");
 }
 
 fn emit_sum_helpers(em: Em, it: Item, protos: Buf, defs: Buf) {
@@ -4793,14 +5063,59 @@ fn emit_sum_helpers(em: Em, it: Item, protos: Buf, defs: Buf) {
 	protos.push("G_DEFINE_AUTOPTR_CLEANUP_FUNC(${it.c_name}, ${it.c_snake}_free)\n\n");
 }
 
-fn emit_types(em: Em, enums: Buf, types: Buf) {
+/* the GTK-Doc of a type for the -H header: its doc, and one line per
+ * variant (`@TAG:`) or field (`@name:`) that has one (0.27) */
+fn type_doc(em: Em, it: Item) -> own str {
 	let c = em.c;
-	for md in c.modules {
+	var members = buf_new();
+	match it.k {
+		ISum { variants, .. } => {
+			for v in variants {
+				match it.docs["variant:${v.name}"] {
+					some d => members.push("@${it.c_upper}_${upper_ascii(snake_case(v.name))}: ${d.replace("\n", "\n  ")}\n"),
+					none => {}
+				}
+			}
+		}
+		IStruct { fields } => {
+			for f in fields {
+				match it.docs["field:${f.name}"] {
+					some d => {
+						if !f.is_prop {
+							members.push("@${member(em, f.name)}: ${d.replace("\n", "\n  ")}\n");
+						}
+					}
+					none => {}
+				}
+			}
+		}
+		_ => {}
+	}
+	let own_doc = it.docs[""] ?? "";
+	if members.len() == 0 && own_doc.len() == 0 {
+		return "".dup();
+	}
+	var body = members.str().dup();
+	if own_doc.len() > 0 {
+		body = "${body}\n${own_doc}";
+	}
+	return gtkdoc(it.c_name, body.trim());
+}
+
+/*
+ * emit_types: the C declarations of every type; for the root module also
+ * what the -H header declares (`henums`, `htypes`): the same, except that
+ * an opaque type's struct stays out (0.27).
+ */
+fn emit_types(em: Em, enums: Buf, types: Buf, henums: Buf, htypes: Buf) {
+	let c = em.c;
+	for m, md in c.modules {
 		if md.is_gir {
 			continue;
 		}
 		for it in md.items {
 			let path = src_shown(c, it.loc.src);
+			let root = m == c.root;
 			match it.k {
 				ISum { variants, is_enum } => {
 					if it.is_generic {
@@ -4816,86 +5131,142 @@ fn emit_types(em: Em, enums: Buf, types: Buf) {
 						tags.push("${it.c_upper}_${upper_ascii(snake_case(v.name))}${comma}\n");
 					}
 					if is_enum {
-						enums.push("/* ${it.name} (${path}:${it.loc.line}) */\ntypedef enum\n{\n${tags.str()}} ${it.c_name};\n\n");
+						var e = "/* ${it.name} (${path}:${it.loc.line}) */\ntypedef enum\n{\n${tags.str()}} ${it.c_name};\n\n";
+						if it.gtype == "enum" {
+							/* a GEnum (0.27) */
+							let (mp, op) = gtype_macro_parts(c, it);
+							e = "${e}GType\n${it.c_snake}_get_type(\nvoid\n);\n#define ${mp}_TYPE_${op} (${it.c_snake}_get_type())\n\n";
+						} else if it.gtype == "error" {
+							/* a GError domain (0.27) */
+							e = "${e}#define ${it.c_upper} (${it.c_snake}_quark())\nGQuark\n${it.c_snake}_quark(\nvoid\n);\n\n";
+						}
+						enums.push(e);
+						if root {
+							henums.push("${type_doc(em, it)}${e}");
+						}
 					} else {
-						enums.push("typedef enum\n{\n${tags.str()}} ${it.c_name}Tag;\n\n");
-						enums.push("typedef struct _${it.c_name} ${it.c_name};\n");
-						types.push("/* ${it.name} (${path}:${it.loc.line}) */\nstruct _${it.c_name}\n{\n${it.c_name}Tag tag;\nunion\n{\n");
+						let e1 = "typedef enum\n{\n${tags.str()}} ${it.c_name}Tag;\n\ntypedef struct _${it.c_name} ${it.c_name};\n";
+						var t1 = buf_new();
+						t1.push("/* ${it.name} (${path}:${it.loc.line}) */\nstruct _${it.c_name}\n{\n${it.c_name}Tag tag;\nunion\n{\n");
 						for v in variants {
 							if v.fields.len() == 0 {
 								continue;
 							}
-							types.push("struct\n{\n");
+							t1.push("struct\n{\n");
 							for fd in v.fields {
-								types.push("${cdecl_var(em, fd.ty, fd.ownp, member(em, fd.name))};\n");
+								t1.push("${cdecl_var(em, fd.ty, fd.ownp, member(em, fd.name))};\n");
 							}
-							types.push("} ${member(em, snake_case(v.name))};\n");
+							t1.push("} ${member(em, snake_case(v.name))};\n");
 						}
-						types.push("} u;\n};\n\n");
+						t1.push("} u;\n};\n\n");
+						enums.push(e1);
+						types.push(t1.str());
+						if root {
+							henums.push(e1);
+							htypes.push(t1.str());
+						}
 					}
 				}
 				IIface { methods } => {
+					var e = buf_new();
+					var t = buf_new();
 					if it.gtype.len() > 0 {
 						/* a GInterface: G_DECLARE_INTERFACE and its class struct */
-						enums.push("G_DECLARE_INTERFACE(${it.c_name}, ${it.c_snake}, TLW, ${it.c_upper}, GObject)\n#define TLW_TYPE_${it.c_upper} (${it.c_snake}_get_type())\n");
-						types.push("/* GInterface ${it.name} (${path}:${it.loc.line}) */\nstruct _${it.c_name}Interface\n{\nGTypeInterface parent_iface;\n");
+						e.push("G_DECLARE_INTERFACE(${it.c_name}, ${it.c_snake}, TLW, ${it.c_upper}, GObject)\n#define TLW_TYPE_${it.c_upper} (${it.c_snake}_get_type())\n");
+						t.push("/* GInterface ${it.name} (${path}:${it.loc.line}) */\nstruct _${it.c_name}Interface\n{\nGTypeInterface parent_iface;\n");
 						for im in methods {
-							types.push("${ctype(em, im.ret_ty, im.ret_own)} (*${member(em, im.name)})(${it.c_name} *self");
+							t.push("${ctype(em, im.ret_ty, im.ret_own)} (*${member(em, im.name)})(${it.c_name} *self");
 							for k, prm in im.params {
 								if k > 0 {
-									types.push(", ${gi_ctype(em, prm.ty, prm.ownp, it)}");
+									t.push(", ${gi_ctype(em, prm.ty, prm.ownp, it)}");
 								}
 							}
-							types.push(");\n");
+							t.push(");\n");
 						}
-						types.push("};\n\n");
+						t.push("};\n\n");
 					}
 					/* the vtable: one function pointer per method, Self erased */
-					enums.push("typedef struct _${it.c_name}Vtable ${it.c_name}Vtable;\n");
-					types.push("/* interface ${it.name} (${path}:${it.loc.line}) */\nstruct _${it.c_name}Vtable\n{\n");
+					e.push("typedef struct _${it.c_name}Vtable ${it.c_name}Vtable;\n");
+					t.push("/* interface ${it.name} (${path}:${it.loc.line}) */\nstruct _${it.c_name}Vtable\n{\n");
 					for im in methods {
-						types.push("${ctype(em, im.ret_ty, im.ret_own)} (*${member(em, im.name)})(gpointer self");
+						t.push("${ctype(em, im.ret_ty, im.ret_own)} (*${member(em, im.name)})(gpointer self");
 						for k, prm in im.params {
 							if k > 0 {
-								types.push(", ${ctype(em, prm.ty, prm.ownp)}");
+								t.push(", ${ctype(em, prm.ty, prm.ownp)}");
 							}
 						}
-						types.push(");\n");
+						t.push(");\n");
 					}
-					types.push("};\n\n");
+					t.push("};\n\n");
+					enums.push(e.str());
+					types.push(t.str());
+					if root {
+						henums.push(e.str());
+						htypes.push(t.str());
+					}
 				}
 				IStruct { fields } => {
+					let n = it.c_name;
 					if it.gtype == "final" || it.gtype == "derivable" {
 						/* a GObject type: G_DECLARE_*_TYPE, then the instance struct */
 						var pname = "GObject".dup();
 						if it.parent_id >= 0 {
 							pname = item_of(c, it.parent_id).c_name.dup();
 						}
+						var inst = buf_new();
+						inst.push("/* ${it.name} (${path}:${it.loc.line}) */\nstruct _${it.c_name}\n{\n${pname} parent_instance;\n");
+						for fd in fields {
+							inst.push("${cdecl_var(em, fd.ty, fd.ownp, member(em, fd.name))};\n");
+						}
+						inst.push("};\n\n");
+						if item_opaque(it) {
+							/* opaque (0.27): G_DECLARE_FINAL_TYPE; the header has no fields */
+							let (mp, op) = gtype_macro_parts(c, it);
+							let decl = "G_DECLARE_FINAL_TYPE(${n}, ${it.c_snake}, ${mp}, ${op}, ${pname})\n#define ${mp}_TYPE_${op} (${it.c_snake}_get_type())\n";
+							enums.push("${decl}#define TLW_TYPE_${it.c_upper} (${it.c_snake}_get_type())\n");
+							types.push(inst.str());
+							if root {
+								henums.push("${type_doc(em, it)}${decl}\n");
+							}
+							continue;
+						}
 						/* declared by hand: G_DECLARE_DERIVABLE_TYPE would own the
 						 * instance struct, and both macros need the parent class early */
-						let n = it.c_name;
-						enums.push("typedef struct _${n} ${n};\ntypedef struct _${n}Class ${n}Class;\nGType\n${it.c_snake}_get_type(\nvoid\n) G_GNUC_CONST;\n#define TLW_TYPE_${it.c_upper} (${it.c_snake}_get_type())\nG_DEFINE_AUTOPTR_CLEANUP_FUNC(${n}, g_object_unref)\n");
+						let e = "typedef struct _${n} ${n};\ntypedef struct _${n}Class ${n}Class;\nGType\n${it.c_snake}_get_type(\nvoid\n) G_GNUC_CONST;\n#define TLW_TYPE_${it.c_upper} (${it.c_snake}_get_type())\nG_DEFINE_AUTOPTR_CLEANUP_FUNC(${n}, g_object_unref)\n";
 						var pad = "";
 						if it.gtype == "derivable" {
 							pad = "gpointer padding[8];\n";
 						}
-						types.push("struct _${n}Class\n{\n${pname}Class parent_class;\n${pad}};\n\n");
-						types.push("/* ${it.name} (${path}:${it.loc.line}) */\nstruct _${it.c_name}\n{\n${pname} parent_instance;\n");
-						for fd in fields {
-							types.push("${cdecl_var(em, fd.ty, fd.ownp, member(em, fd.name))};\n");
+						let t = "struct _${n}Class\n{\n${pname}Class parent_class;\n${pad}};\n\n${inst.str()}";
+						enums.push(e);
+						types.push(t);
+						if root {
+							henums.push(e);
+							htypes.push("${type_doc(em, it)}${t}");
 						}
-						types.push("};\n\n");
 						continue;
 					}
-					enums.push("typedef struct _${it.c_name} ${it.c_name};\n");
-					types.push("/* ${it.name} (${path}:${it.loc.line}) */\nstruct _${it.c_name}\n{\n");
+					let e = "typedef struct _${it.c_name} ${it.c_name};\n";
+					var t = buf_new();
+					t.push("/* ${it.name} (${path}:${it.loc.line}) */\nstruct _${it.c_name}\n{\n");
 					if fields.len() == 0 {
-						types.push("gchar tlw_empty;\n");
+						t.push("gchar tlw_empty;\n");
 					}
 					for fd in fields {
-						types.push("${cdecl_var(em, fd.ty, fd.ownp, member(em, fd.name))};\n");
+						t.push("${cdecl_var(em, fd.ty, fd.ownp, member(em, fd.name))};\n");
 					}
-					types.push("};\n\n");
+					t.push("};\n\n");
+					enums.push(e);
+					types.push(t.str());
+					if root {
+						henums.push(e);
+						if item_opaque(it) {
+							/* an opaque boxed type (0.27): only its name */
+							henums.push(type_doc(em, it));
+						} else {
+							htypes.push("${type_doc(em, it)}${t.str()}");
+						}
+					}
 				}
 				_ => {}
 			}
@@ -4906,8 +5277,34 @@ fn emit_types(em: Em, enums: Buf, types: Buf) {
 		let it = item_of(c, id);
 		let n = it.c_name;
 		let sn = it.c_snake;
-		enums.push("typedef struct { gboolean has; ${n} val; } ${n}Opt;\nstatic inline ${n}Opt ${sn}_opt_some(${n} v) { ${n}Opt o; o.has = TRUE; o.val = v; return o; }\nstatic inline ${n}Opt ${sn}_opt_none(void) { ${n}Opt o; o.has = FALSE; o.val = (${n})0; return o; }\n\n");
+		let o = "typedef struct { gboolean has; ${n} val; } ${n}Opt;\nstatic inline ${n}Opt ${sn}_opt_some(${n} v) { ${n}Opt o; o.has = TRUE; o.val = v; return o; }\nstatic inline ${n}Opt ${sn}_opt_none(void) { ${n}Opt o; o.has = FALSE; o.val = (${n})0; return o; }\n\n";
+		enums.push(o);
+		if it.mod_id == c.root {
+			henums.push(o);
+		}
 	}
+}
+
+/* a @gtype enum's get_type and a @gerror domain's quark (0.27) */
+fn emit_enum_helpers(em: Em, it: Item) -> own str {
+	let c = em.c;
+	let s = it.c_snake;
+	if it.gtype == "error" {
+		return "G_DEFINE_QUARK(${s.replace("_", "-")}-quark, ${s})\n\n";
+	}
+	if it.gtype != "enum" {
+		return "".dup();
+	}
+	var b = buf_new();
+	b.push("GType\n${s}_get_type(\nvoid\n){\nstatic gsize tlw_type_id = 0;\nstatic const GEnumValue tlw_values[] = {\n");
+	for v in item_variants(c, it) {
+		let vs = snake_case(v.name);
+		b.push("{ ${it.c_upper}_${upper_ascii(vs)}, \"${it.c_upper}_${upper_ascii(vs)}\", \"${vs.replace("_", "-")}\" },\n");
+	}
+	b.push("{ 0, NULL, NULL }\n};\n\nif (g_once_init_enter(&tlw_type_id)) {\n");
+	/* a reloaded build (or a second copy of the module) adopts the registered type */
+	b.push("GType tlw_t = g_type_from_name(\"${it.c_name}\");\n\nif (tlw_t == 0)\ntlw_t = g_enum_register_static(g_intern_static_string(\"${it.c_name}\"), tlw_values);\ng_once_init_leave(&tlw_type_id, tlw_t);\n}\nreturn (GType)tlw_type_id;\n}\n\n");
+	return b.take();
 }
 
 /*
@@ -5479,7 +5876,11 @@ fn emit_program(c: Compiler) -> own str {
 	var fns = buf_new();
 	var includes: {str: bool} = {};
 	var inc_list: [str] = [];
-	emit_types(em, enums, types);
+	/* what the -H header declares: the root module only (0.27) */
+	var henums = buf_new();
+	var htypes = buf_new();
+	var hprotos = buf_new();
+	emit_types(em, enums, types, henums, htypes);
 	/* @lua wrappers, before emit_fn renames a contract-wrapped function's body */
 	var lua_exports = buf_new();
 	if em.lua_host {
@@ -5493,17 +5894,21 @@ fn emit_program(c: Compiler) -> own str {
 				IStruct { .. } => {
 					var hp = buf_new();
 					var hd = buf_new();
+					var hh = buf_new();
 					if it.gtype == "final" || it.gtype == "derivable" {
-						emit_gtype_helpers(em, it, hp, hd);
+						emit_gtype_helpers(em, it, hp, hd, hh);
 					} else {
-						emit_struct_helpers(em, it, hp, hd);
+						emit_struct_helpers(em, it, hp, hd, hh);
 						if it.gtype == "boxed" {
-							emit_boxed_helpers(em, it, hp, hd);
+							emit_boxed_helpers(em, it, hp, hd, hh);
 						}
 					}
 					c.chunks[m * ITEM_SHIFT + i] = "${type_chunk(em, it)}${reindent(hd.str(), "")}";
 					protos.push(hp.str());
 					helpers.push(hd.str());
+					if m == c.root {
+						hprotos.push(hh.str());
+					}
 				}
 				ISum { is_enum, .. } => {
 					if !is_enum && !it.is_generic {
@@ -5513,8 +5918,13 @@ fn emit_program(c: Compiler) -> own str {
 						c.chunks[m * ITEM_SHIFT + i] = "${type_chunk(em, it)}${reindent(hd.str(), "")}";
 						protos.push(hp.str());
 						helpers.push(hd.str());
+						if m == c.root {
+							hprotos.push(hp.str());
+						}
 					} else if !md.is_gir && !it.is_generic {
-						c.chunks[m * ITEM_SHIFT + i] = type_chunk(em, it);
+						let eh = emit_enum_helpers(em, it);
+						c.chunks[m * ITEM_SHIFT + i] = "${type_chunk(em, it)}${reindent(eh, "")}";
+						helpers.push(eh);
 					}
 				}
 				IImpl { iface_name, target, .. } => {
@@ -5525,7 +5935,11 @@ fn emit_program(c: Compiler) -> own str {
 					if it.gtype.len() > 0 {
 						helpers.push(emit_ginterface(em, it));
 						/* the dispatchers are public API (the header, the GIR) */
-						protos.push(ginterface_protos(em, it));
+						let gp = ginterface_protos(em, it);
+						protos.push(gp);
+						if m == c.root {
+							hprotos.push(gp);
+						}
 					}
 				}
 				IInclude { header } => {
@@ -5556,6 +5970,7 @@ fn emit_program(c: Compiler) -> own str {
 	 * comments (transfer, nullable) for the root module's functions */
 	let fn_protos_start = protos.len();
 	var hfns = buf_new();
+	var pfns = buf_new();
 	for m, md in c.modules {
 		for it in md.items {
 			if it.test_title.len() > 0 && !(c.test_mode && m == c.root) {
@@ -5577,6 +5992,11 @@ fn emit_program(c: Compiler) -> own str {
 					hfns.push(fn_doc(em, it));
 				}
 				hfns.push(fn_signature(em, it, true));
+				if m == c.root && !it.is_internal {
+					/* --public-header: the root module's API (0.27) */
+					pfns.push(fn_doc(em, it));
+					pfns.push(fn_signature(em, it, true));
+				}
 			}
 		}
 	}
@@ -5718,7 +6138,107 @@ fn emit_program(c: Compiler) -> own str {
 	h.push(all_protos[fn_protos_end..]);
 	h.push("\nG_END_DECLS\n\n#endif /* ${guard} */\n");
 	c.header_text = reindent(h.str(), "out.h");
+	/* --public-header (0.27): the root module's declarations only, with
+	 * GTK-Doc; types of other modules its API names are declared by name,
+	 * tuples when a signature uses one */
+	var ph = buf_new();
+	ph.push("/* Generated by tallow from ${root_path}. Do not edit. */\n\n#ifndef ${guard}\n#define ${guard}\n\n#include <tallow-rt.h>\n");
+	for hh in public_includes(c) {
+		if hh.starts_with("<") {
+			ph.push("#include ${hh}\n");
+		} else {
+			ph.push("#include <${hh}>\n");
+		}
+	}
+	ph.push("\nG_BEGIN_DECLS\n\n");
+	let hbody = "${henums.str()}\n${htypes.str()}${hprotos.str()}${pfns.str()}";
+	ph.push(header_foreign_types(em, hbody));
+	if hbody.contains("TlwTuple") {
+		ph.push(tuples.str());
+	}
+	ph.push(hbody);
+	ph.push("\nG_END_DECLS\n\n#endif /* ${guard} */\n");
+	c.public_header_text = reindent(ph.str(), "out.h");
 	return reindent(out.str(), c.out_name);
+}
+
+/* the headers the --public-header file includes: the root module's own
+ * `extern include`s and those of the GIR repositories it imports (0.27) */
+fn public_includes(c: Compiler) -> own [str] {
+	var out: [str] = [];
+	var seen: {str: bool} = {};
+	let root = c.modules[c.root];
+	for it in root.items {
+		match it.k {
+			IInclude { header } => {
+				if !seen.has(header) {
+					seen[header] = true;
+					out.push(header.dup());
+				}
+			}
+			_ => {}
+		}
+	}
+	for imp in root.imports {
+		if !imp.gir || imp.mod_id < 0 {
+			continue;
+		}
+		for h in c.modules[imp.mod_id].c_includes {
+			if !seen.has(h) {
+				seen[h] = true;
+				out.push(h.dup());
+			}
+		}
+	}
+	return out;
+}
+
+/*
+ * header_foreign_types: the forward declarations the -H header needs for
+ * the types of other (non-GIR) modules that the root module's API names
+ * (0.27): `typedef struct _X X;` for structs and sums, the whole
+ * `typedef enum` for enums (they travel by value).
+ */
+fn header_foreign_types(em: Em, hbody: str) -> own str {
+	let c = em.c;
+	var b = buf_new();
+	for m, md in c.modules {
+		if m == c.root || md.is_gir {
+			continue;
+		}
+		for it in md.items {
+			if it.c_name.len() == 0 || it.is_generic {
+				continue;
+			}
+			let used = hbody.contains("${it.c_name} ") || hbody.contains("${it.c_name}\n") || hbody.contains("${it.c_name})");
+			if !used {
+				continue;
+			}
+			match it.k {
+				IStruct { .. } => b.push("typedef struct _${it.c_name} ${it.c_name};\n"),
+				ISum { variants, is_enum } => {
+					if is_enum {
+						b.push("typedef enum\n{\n");
+						for k, v in variants {
+							var comma = "";
+							if k + 1 < variants.len() {
+								comma = ",";
+							}
+							b.push("${it.c_upper}_${upper_ascii(snake_case(v.name))}${comma}\n");
+						}
+						b.push("} ${it.c_name};\n");
+					} else {
+						b.push("typedef struct _${it.c_name} ${it.c_name};\n");
+					}
+				}
+				_ => {}
+			}
+		}
+	}
+	if b.len() > 0 {
+		b.push("\n");
+	}
+	return b.take();
 }
 
 /* is a GIR module imported by a non-GIR module (its headers are needed) */
@@ -5790,7 +6310,7 @@ pure fn gir_type_name(c: Compiler, t: i64) -> own str {
 		KBool => "gboolean".dup(), KI8 => "gint8".dup(), KI16 => "gint16".dup(), KI32 => "gint32".dup(),
 		KI64 => "gint64".dup(), KU8 => "guint8".dup(), KU16 => "guint16".dup(), KU32 => "guint32".dup(),
 		KU64 => "guint64".dup(), KInt => "gint".dup(), KF32 => "gfloat".dup(), KF64 => "gdouble".dup(),
-		KStr => "utf8".dup(), KUnit => "none".dup(),
+		KStr => "utf8".dup(), KUnit => "none".dup(), KGError => "GLib.Error".dup(),
 		KStruct => item_of(c, x.item).name.dup(),
 		KSum => item_of(c, x.item).name.dup(),
 		KEnum => item_of(c, x.item).name.dup(),
@@ -5806,12 +6326,30 @@ pure fn xml_escape(s: str) -> own str {
 	return o;
 }
 
+/* an array the GIR can describe: a GPtrArray of strings, records or
+ * objects of the module (0.27) */
+pure fn gir_array_elem(c: Compiler, t: i64) -> own str {
+	let x = c.types[t];
+	if x.kind != KArray || !is_pointer(c, x.elem) || c.types[x.elem].nullable {
+		return "".dup();
+	}
+	let ek = c.types[x.elem].kind;
+	if ek == KStr || ek == KStruct {
+		return gir_type_name(c, x.elem);
+	}
+	return "".dup();
+}
+
 /* one <type> element */
 fn gir_type_elem(em: Em, t: i64, ownp: bool) -> own str {
 	let c = em.c;
 	let tn = gir_type_name(c, t);
 	if c.types[t].kind == KUnit {
 		return "<type name=\"none\" c:type=\"void\"/>".dup();
+	}
+	let ae = gir_array_elem(c, t);
+	if ae.len() > 0 {
+		return "<array name=\"GLib.PtrArray\" c:type=\"GPtrArray*\"><type name=\"${ae}\"/></array>";
 	}
 	return "<type name=\"${tn}\" c:type=\"${xml_escape(ctype(em, strip_null(c, t), ownp).trim())}\"/>";
 }
@@ -5825,19 +6363,20 @@ pure fn gir_transfer(c: Compiler, t: i64, ownp: bool) -> str {
 
 /* can this function be described in GIR */
 pure fn gir_callable(c: Compiler, f: Item) -> bool {
-	/* generics have no C function of their own; lambdas are static */
-	if f.is_generic || f.is_lambda {
+	/* generics have no C function of their own; lambdas and @internal
+	 * functions are static */
+	if f.is_generic || f.is_lambda || f.is_internal {
 		return false;
 	}
 	for p in item_params(c, f) {
-		if gir_type_name(c, p.ty).len() == 0 {
+		if gir_type_name(c, p.ty).len() == 0 && gir_array_elem(c, p.ty).len() == 0 {
 			return false;
 		}
 		if !is_pointer(c, p.ty) && c.types[p.ty].nullable {
 			return false;
 		}
 	}
-	if gir_type_name(c, f.ret_ty).len() == 0 {
+	if gir_type_name(c, f.ret_ty).len() == 0 && gir_array_elem(c, f.ret_ty).len() == 0 {
 		return false;
 	}
 	return !(c.types[f.ret_ty].nullable && !is_pointer(c, f.ret_ty));
@@ -5856,8 +6395,8 @@ fn gir_callable_xml(em: Em, it: Item, tag: str, name: str, method: bool, ind: st
 	}
 	o.push("${ind}<${tag} name=\"${name}\" c:identifier=\"${it.c_name}\"${throws}>\n");
 	let rt = it.ret_ty;
-	let out_result = item_fallible(it) && !is_pointer(c, rt) && c.types[rt].kind != KUnit;
-	if item_fallible(it) && !is_pointer(c, rt) {
+	let out_result = has_out_result(c, it);
+	if item_fallible(it) && !is_pointer(c, rt) && it.error_result.len() == 0 {
 		o.push("${ind}  <return-value transfer-ownership=\"none\"><type name=\"gboolean\" c:type=\"gboolean\"/></return-value>\n");
 	} else {
 		var nl = "";
@@ -5901,6 +6440,21 @@ pure fn gir_method_owner(c: Compiler, it: Item) -> i64 {
 	}
 	let owner = item_of(c, c.types[t].item);
 	if (owner.gtype == "final" || owner.gtype == "derivable") && c.types[t].item / ITEM_SHIFT == c.root {
+		return c.types[t].item;
+	}
+	return -1;
+}
+
+/* the class a root function constructs: named CLASS_new.., no class
+ * first, returning an owned CLASS (-1: none) (0.27) */
+pure fn gir_ctor_of(c: Compiler, it: Item) -> i64 {
+	let t = it.ret_ty;
+	if t < 0 || !it.ret_own || item_fallible(it) || c.types[t].nullable || c.types[t].kind != KStruct || gir_method_owner(c, it) >= 0 {
+		return -1;
+	}
+	let owner = item_of(c, c.types[t].item);
+	if (owner.gtype == "final" || owner.gtype == "derivable") && c.types[t].item / ITEM_SHIFT == c.root &&
+	   it.c_name.starts_with("${owner.c_snake}_new") {
 		return c.types[t].item;
 	}
 	return -1;
@@ -5967,20 +6521,32 @@ fn gir_class_xml(em: Em, it: Item, id: i64, pfx: str) -> own str {
 			continue;
 		}
 		let gt = gir_type_elem(em, f.ty, false);
-		o.push("      <method name=\"get_${f.name}\" c:identifier=\"${it.c_snake}_get_${f.name}\">\n        <return-value transfer-ownership=\"none\">${gt}</return-value>\n        <parameters>\n          <instance-parameter name=\"self\" transfer-ownership=\"none\"><type name=\"${it.name}\" c:type=\"${it.c_name} *\"/></instance-parameter>\n        </parameters>\n      </method>\n");
-		o.push("      <method name=\"set_${f.name}\" c:identifier=\"${it.c_snake}_set_${f.name}\">\n        <return-value transfer-ownership=\"none\"><type name=\"none\" c:type=\"void\"/></return-value>\n        <parameters>\n          <instance-parameter name=\"self\" transfer-ownership=\"none\"><type name=\"${it.name}\" c:type=\"${it.c_name} *\"/></instance-parameter>\n          <parameter name=\"value\" transfer-ownership=\"none\">${gt}</parameter>\n        </parameters>\n      </method>\n");
-		/* an enum property is stored as a gint (the enum has no GType) */
-		if c.types[f.ty].kind == KEnum {
+		/* accessors the module wrote itself are among its functions below (0.27) */
+		if !it.accessors.has("get_${f.name}") {
+			o.push("      <method name=\"get_${f.name}\" c:identifier=\"${it.c_snake}_get_${f.name}\">\n        <return-value transfer-ownership=\"none\">${gt}</return-value>\n        <parameters>\n          <instance-parameter name=\"self\" transfer-ownership=\"none\"><type name=\"${it.name}\" c:type=\"${it.c_name} *\"/></instance-parameter>\n        </parameters>\n      </method>\n");
+		}
+		if !f.prop_readonly && !it.accessors.has("set_${f.name}") {
+			o.push("      <method name=\"set_${f.name}\" c:identifier=\"${it.c_snake}_set_${f.name}\">\n        <return-value transfer-ownership=\"none\"><type name=\"none\" c:type=\"void\"/></return-value>\n        <parameters>\n          <instance-parameter name=\"self\" transfer-ownership=\"none\"><type name=\"${it.name}\" c:type=\"${it.c_name} *\"/></instance-parameter>\n          <parameter name=\"${member(em, f.name)}\" transfer-ownership=\"none\">${gt}</parameter>\n        </parameters>\n      </method>\n");
+		}
+		/* an enum property is stored as a gint (the enum has no GType) unless
+		 * the enum is a @gtype one (0.27) */
+		if c.types[f.ty].kind == KEnum && item_of(c, c.types[f.ty].item).gtype != "enum" {
 			continue;
 		}
-		props.push("      <property name=\"${f.name.replace("_", "-")}\" writable=\"1\" transfer-ownership=\"none\" getter=\"get_${f.name}\" setter=\"set_${f.name}\">${gt}</property>\n");
+		if f.prop_readonly {
+			props.push("      <property name=\"${f.name.replace("_", "-")}\" transfer-ownership=\"none\" getter=\"get_${f.name}\">${gt}</property>\n");
+		} else {
+			props.push("      <property name=\"${f.name.replace("_", "-")}\" writable=\"1\" transfer-ownership=\"none\" getter=\"get_${f.name}\" setter=\"set_${f.name}\">${gt}</property>\n");
+		}
 	}
-	/* module functions taking the class first */
+	/* module functions taking the class first, and constructors (0.27) */
 	for fi, f in md.items {
 		match f.k {
 			IFn { .. } => {
 				if !f.is_main && gir_callable(c, f) && gir_method_owner(c, f) == id {
 					o.push(gir_callable_xml(em, f, "method", gir_method_name(f, it, pfx), true, "      "));
+				} else if !f.is_main && gir_callable(c, f) && gir_ctor_of(c, f) == id {
+					o.push(gir_callable_xml(em, f, "constructor", gir_method_name(f, it, pfx), false, "      "));
 				}
 			}
 			_ => {}
@@ -6104,9 +6670,20 @@ fn emit_gir(c: Compiler, ns: str, version: str, header: str) -> own str {
 					continue;
 				}
 				if is_enum {
-					o.push("    <enumeration name=\"${it.name}\" c:type=\"${it.c_name}\">\n");
+					/* a GEnum or an error domain (0.27) */
+					var extra = "".dup();
+					if it.gtype == "enum" {
+						extra = " glib:type-name=\"${it.c_name}\" glib:get-type=\"${it.c_snake}_get_type\"";
+					} else if it.gtype == "error" {
+						extra = " glib:error-domain=\"${it.c_snake.replace("_", "-")}-quark\"";
+					}
+					o.push("    <enumeration name=\"${it.name}\" c:type=\"${it.c_name}\"${extra}>\n");
 					for k, v in variants {
-						o.push("      <member name=\"${snake_case(v.name)}\" value=\"${k}\" c:identifier=\"${it.c_upper}_${upper_ascii(snake_case(v.name))}\"/>\n");
+						var nick = "".dup();
+						if it.gtype == "enum" {
+							nick = " glib:nick=\"${snake_case(v.name).replace("_", "-")}\"";
+						}
+						o.push("      <member name=\"${snake_case(v.name)}\" value=\"${k}\" c:identifier=\"${it.c_upper}_${upper_ascii(snake_case(v.name))}\"${nick}/>\n");
 					}
 					o.push("    </enumeration>\n");
 				} else {
@@ -6119,8 +6696,8 @@ fn emit_gir(c: Compiler, ns: str, version: str, header: str) -> own str {
 	for it in md.items {
 		match it.k {
 			IFn { .. } => {
-				/* methods of a class went into its <class> */
-				if it.is_main || !gir_callable(c, it) || gir_method_owner(c, it) >= 0 {
+				/* methods and constructors of a class went into its <class> */
+				if it.is_main || !gir_callable(c, it) || gir_method_owner(c, it) >= 0 || gir_ctor_of(c, it) >= 0 {
 					continue;
 				}
 				var gname = it.c_name.dup();

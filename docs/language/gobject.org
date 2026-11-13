@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs language
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-11T18:00:00-0500
-#+version: 0.14.0
+#+updated: 2026-11-13T12:00:00-0500
+#+version: 0.27.0
 
 #+begin_quote
 GIR imports work since 0.3.0, connecting to signals since 0.5.0 (see [[file:closures.org::#signals][signals]]) and =@gtype= types since 0.6.0. Writing a header and GIR for a Tallow library works since 0.3.0 ([[#gir-export][below]]).
@@ -128,3 +128,99 @@ fn main() {
 - GIR classes' properties are fields too (0.14): =action.enabled = false=, =app.application_id ?? ""=; see [[file:../reference/gir.org][GIR]].
 - =--gir= describes =@gtype= classes, interfaces and boxed structs as full GIR types (0.14), so Python, GJS and other GObject languages can use a Tallow library.
 - A handler typed for a parent class or an implemented interface (=fn(Animal, str)=) can be connected to a subclass's signal directly (0.13.4); its other parameters and its result must match the signal.
+
+* Library APIs (0.27)
+:PROPERTIES:
+:CUSTOM_ID: library-api
+:END:
+A library written in Tallow can present the API a hand-written GObject library would: the C names, macros, properties, signals, errors and GTK-Doc a C or GObject Introspection user expects. libtallow itself is written this way ([[file:../reference/libtallow.org][libtallow]]).
+
+#+begin_src tallow :tangle check
+module shop.lib prefix "shop";
+
+/** How a shop opens. */
+@gtype
+type Mode =
+	/** at nine */
+	| Early
+	/** at noon */
+	| Late;
+
+@gerror
+type ShopError = Closed | Empty;
+
+@gtype(final, opaque)
+struct Store {
+	/** The store's name (%NULL restores "corner"). */
+	@prop name: own str = default_name(),
+	@prop mode: Mode = .late,
+	@prop(readonly) sales: u32 = 0,
+	stock: i64 = 0,
+	/**
+	 * @self: the store
+	 * @count: how many
+	 *
+	 * Something was sold.
+	 */
+	@signal sold(count: u32);
+	@signal refused(error: GError);
+}
+
+@internal
+fn default_name() -> own str {
+	return "corner".dup();
+}
+
+/**
+ * Returns: (transfer full): a new store
+ */
+fn store_new() -> own Store {
+	return Store {};
+}
+
+/**
+ * @self: a store
+ * @name: (nullable): the new name, or %NULL for the default
+ */
+fn store_set_name(self: Store, name: ?str) {
+	self.name = (name ?? "corner").dup();
+	self.notify.emit("name");
+}
+
+/**
+ * @self: a store
+ * @error: return location for a #GError
+ *
+ * Returns: the number sold, or -1 with @error set
+ */
+@error_result(-1)
+fn store_sell(self: Store) -> int ! GError {
+	if self.stock == 0 {
+		let e = ShopError.Empty.error("nothing to sell");
+		self.refused.emit(e);
+		fail(e);
+	}
+	let n = self.stock;
+	self.stock = 0;
+	self.sales = self.sales + (n as u32);
+	self.sold.emit(n as u32);
+	return n as int;
+}
+#+end_src
+
+| Construct | What it gives |
+|-----------+---------------|
+| =@gtype type Mode = Early \vert Late;= | a registered GEnum: =shop_mode_get_type()=, =SHOP_TYPE_MODE=, nicks =early= / =late=; a =@prop= of it is an enum property |
+| =@gerror type ShopError = ..;= | a GError domain: =SHOP_SHOP_ERROR=, =shop_shop_error_quark()= (=shop-shop-error-quark=); =ShopError.Empty.error(msg)= makes an owned =GError=, =e.matches(ShopError.Empty)= tests one |
+| =@gtype(final, opaque)= | =G_DECLARE_FINAL_TYPE(ShopStore, shop_store, SHOP, STORE, GObject)= and =SHOP_TYPE_STORE=: the header has no fields, C gets =SHOP_STORE()= / =SHOP_IS_STORE()=; the field constructor is =static= (=shop_store__new=), so the module writes the public =store_new= |
+| =@gtype(boxed, private_new)= | a boxed struct with public fields whose constructor stays internal (=opaque= on a boxed struct hides the fields too) |
+| =name: T = expr= | a default the instance init sets (also for =g_object_new= from C or Python); the struct literal leaves it out (giving it is E0209); a literal is also the property's default |
+| =@prop(readonly) x: T= | a read-only property: the getter is public, the setter =static=; assigning it outside the declaring module is E0207 |
+| =fn store_set_name(self: Store, ..)= | a function named like an accessor (=CLASS_get_PROP= / =CLASS_set_PROP=) replaces the generated one; inside it =self.name = v= writes the field, and =self.notify.emit("name")= notifies |
+| =@signal refused(error: GError);= | a =G_TYPE_ERROR= signal argument |
+| =@internal fn= | =static=: not exported, not in the headers or the GIR |
+| =@error_result(-1)= | a scalar =! GError= function returns its value directly (=gint shop_store_sell(ShopStore *, GError **)=) and =-1= on failure, instead of =gboolean= plus an =out_result= |
+| doc comments | a comment opened with a slash and two stars before a function, type, field, variant or signal becomes its GTK-Doc in the =--public-header= header; annotations are written as in C. A block that starts with the C name (=shop_store_lookup: (skip)=) keeps it |
+
+- Render the installed header with =tallow render lib.tlw -o lib.c --public-header lib.h --gir Shop-1.0.gir=: it declares the root module's API and nothing else (no imported modules' types, no =@internal= functions). =g-ir-scanner= reads it like a hand-written one; tallow's own =--gir= describes the same API (enumerations with =glib:get-type=, the error domain, constructors, read-only properties, =[str]= and arrays of records as =GLib.PtrArray=).
+- Not yet: =opaque= on a derivable class (private instance data), construct-only properties, signal accumulators, class virtual methods, a refcounted boxed type; and Tallow has no =guint= (=u32= is =guint32=, the same type to C and GI).

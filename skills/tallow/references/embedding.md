@@ -1,6 +1,6 @@
 # Embedding: libtallow-1.0
 
-The compiler as a GObject library (0.12). `#include <tallow.h>`, `pkg-config --cflags --libs tallow-1.0 tallow-rt-1.0`; GIR namespace `Tallow-1.0` (`make GIR=1 gir`). Full API: `docs/reference/libtallow.org`; internals: `docs/compiler/embedding.org`.
+The compiler as a GObject library (0.12). `#include <tallow.h>`, `pkg-config --cflags --libs tallow-1.0 tallow-rt-1.0`; GIR namespace `Tallow-1.0` (`make GIR=1 gir`). Full API: `docs/reference/libtallow.org`; internals: `docs/compiler/embedding.org`. Since 0.27 the library is Tallow: `src/compiler/libtallow/lib.tlw` (classes, load, reload, watch), `compile.tlw` (one compile), `load.tlw` (flags, cache key, swap plan), `native.tlw` (the only C: build constants, libgccjit, GModule symbols, calling `main`, the reload table); `tallow.h` includes the generated, tracked `src/libtallow/tallow-api.h` (`--public-header`, refreshed by the build); exports are listed in `src/libtallow/libtallow.map`. `tallow-watch` is `src/watch/tallow-watch.tlw`, importing the `Tallow-1.0.gir` tallow writes for lib.tlw (`build/*/libtallow/`).
 
 | Call | Does |
 |------|------|

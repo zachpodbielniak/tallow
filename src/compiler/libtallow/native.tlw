@@ -1,0 +1,220 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * libtallow.native - the C edge of libtallow: everything the library
+ * cannot say in Tallow, each piece as small as it can be.
+ *
+ * TALLOW: Tallow Ain't Like Lame Obsolete Wrappers.
+ *
+ * - the build's configuration (where the source tree's std and runtime
+ *   are, whether libgccjit was found): preprocessor constants the build
+ *   passes with -D, read by one-line inline blocks;
+ * - libgccjit, which has no GIR and is optional at build time;
+ * - GModule symbol lookup and calling a looked-up `main` (a C function
+ *   pointer), which no Tallow type can hold;
+ * - the reload table a reloadable program exports (TlwReloadInfo, a C
+ *   struct of function-pointer slots): read and repointed field by field.
+ *
+ * Everything that decides something (cache keys, flags, which slot a
+ * reload repoints) is Tallow in libtallow.lib and libtallow.load.
+ */
+module libtallow.native prefix "tlwlib_native";
+
+extern include "gmodule.h";
+extern include "glib/gstdio.h";
+extern include "errno.h";
+extern include "unistd.h";
+
+/* a loaded shared object, closed when its owner lets it go */
+extern type Library = "GModule" free "g_module_close";
+
+/* an address inside a loaded shared object (a function or a variable) */
+extern type Address = "void";
+
+/* what a reloadable build's tlw_reload_info() returns (owned by the build) */
+extern type ReloadInfo = "TlwReloadInfo";
+
+/* the runtime: GType layouts of reloadable builds, and the in-process
+ * capability switch (a hosted program must not sandbox its host) */
+extern fn reload_type_compatible(name: str, layout: str) -> bool = "tlw_reload_type_compatible";
+extern fn reload_type_layout(name: str) -> ?str = "tlw_reload_type_layout";
+extern fn caps_inhibit() = "tlw_caps_inhibit";
+
+/* ---- the build's configuration ---- */
+
+/* the source tree's standard library (libtallow running from the tree) */
+fn dev_std_dir() -> own str = inline c () -> own str {
+	return g_strdup(TLW_DEV_STD_DIR);
+}
+
+/* the installed standard library */
+fn std_dir() -> own str = inline c () -> own str {
+	return g_strdup(TLW_STD_DIR);
+}
+
+/* the source tree's runtime headers and built libraries */
+fn dev_rt_dir() -> own str = inline c () -> own str {
+	return g_strdup(TLW_DEV_RT_DIR);
+}
+
+fn dev_out_dir() -> own str = inline c () -> own str {
+	return g_strdup(TLW_DEV_OUT_DIR);
+}
+
+/* the Lua pkg-config package the build was configured with */
+fn lua_pkg() -> own str = inline c () -> own str {
+	return g_strdup(TLW_LUA_PKG);
+}
+
+/* was libtallow built with libgccjit */
+fn have_gccjit() -> bool = inline c () -> bool {
+#ifdef TALLOW_HAVE_GCCJIT
+	return TRUE;
+#else
+	return FALSE;
+#endif
+}
+
+/* this process's id (a unique temporary file name) */
+fn process_id() -> i64 = inline c () -> i64 {
+	return (gint64)getpid();
+}
+
+/* ---- libgccjit ---- */
+
+/*
+ * The C file at @c_file compiled to the shared object @so_file by an
+ * in-process libgccjit driver: the context builds no code of its own; the
+ * driver that links its (empty) output also compiles the C file handed to
+ * it as a driver option. @flags are more driver options. Returns "" on
+ * success, else the first error (or why there is no libgccjit).
+ */
+fn gccjit_compile(c_file: str, so_file: str, flags: [str]) -> own str = inline c (c_file, so_file, flags) -> own str {
+#ifdef TALLOW_HAVE_GCCJIT
+#include <libgccjit.h>
+	gcc_jit_context *ctx;
+	const gchar *first;
+	gchar *out;
+	guint i;
+
+	ctx = gcc_jit_context_acquire();
+	gcc_jit_context_add_driver_option(ctx, c_file);
+	gcc_jit_context_add_driver_option(ctx, "-std=gnu89");
+	gcc_jit_context_add_driver_option(ctx, "-O2");
+	gcc_jit_context_add_driver_option(ctx, "-fPIC");
+	for (i = 0; i < flags->len; i++)
+		gcc_jit_context_add_driver_option(ctx, (const gchar *)g_ptr_array_index(flags, i));
+	gcc_jit_context_compile_to_file(ctx, GCC_JIT_OUTPUT_KIND_DYNAMIC_LIBRARY, so_file);
+	first = gcc_jit_context_get_first_error(ctx);
+	out = g_strdup(first != NULL ? first : "");
+	gcc_jit_context_release(ctx);
+	return out;
+#else
+	(void)c_file;
+	(void)so_file;
+	(void)flags;
+	return g_strdup("libtallow was built without libgccjit; use the gcc backend");
+#endif
+}
+
+/* renames @from to @to (atomically, on one file system); "" or why not */
+fn rename_file(from: str, to: str) -> own str = inline c (from, to) -> own str {
+	if (g_rename(from, to) != 0)
+		return g_strdup(g_strerror(errno));
+	return g_strdup("");
+}
+
+/* ---- shared objects ---- */
+
+/* opens @path with lazy, local binding: two programs never share symbols */
+fn library_open(path: str) -> ?own Library = inline c (path) -> ?own Library {
+	return g_module_open(path, (GModuleFlags)(G_MODULE_BIND_LAZY | G_MODULE_BIND_LOCAL));
+}
+
+/* why the last library_open failed */
+fn library_error() -> own str = inline c () -> own str {
+	return g_strdup(g_module_error() != NULL ? g_module_error() : "unknown error");
+}
+
+/* the address of @symbol in @lib, or none */
+fn library_symbol(lib: Library, symbol: str) -> ?Address = inline c (lib, symbol) -> ?Address {
+	gpointer address = NULL;
+
+	if (!g_module_symbol(lib, symbol, &address))
+		return NULL;
+	return address;
+}
+
+/* calls the program entry point at @main with @argv (argv[0] first) */
+fn call_main(main: Address, argv: [str]) -> int = inline c (main, argv) -> int {
+	gchar **v;
+	gint status;
+	guint i;
+
+	v = g_new0(gchar *, argv->len + 1);
+	for (i = 0; i < argv->len; i++)
+		v[i] = (gchar *)g_ptr_array_index(argv, i);
+	status = ((int (*)(int, char **))(void (*)(void))main)((int)argv->len, v);
+	g_free(v);
+	return status;
+}
+
+/* ---- the reload table of a reloadable build ---- */
+
+/* the table @lib exports, or none (not a reloadable build) */
+fn reload_info(lib: Library) -> ?ReloadInfo = inline c (lib) -> ?ReloadInfo {
+	gpointer sym = NULL;
+
+	if (!g_module_symbol(lib, "tlw_reload_info", &sym) || sym == NULL)
+		return NULL;
+	return (TlwReloadInfo *)((TlwReloadInfoFunc)(void (*)(void))sym)();
+}
+
+/* the reload ABI this libtallow speaks, and the one a table was built for */
+fn reload_abi() -> i64 = inline c () -> i64 {
+	return TLW_RELOAD_ABI;
+}
+
+fn info_abi(i: ReloadInfo) -> i64 = inline c (i) -> i64 {
+	return (gint64)i->abi;
+}
+
+/* the GTypes a build defines: name, layout fingerprint, and registering one */
+fn info_n_types(i: ReloadInfo) -> i64 = inline c (i) -> i64 {
+	return (gint64)i->n_types;
+}
+
+fn info_type_name(i: ReloadInfo, k: i64) -> str = inline c (i, k) -> str {
+	return i->types[k].name;
+}
+
+fn info_type_layout(i: ReloadInfo, k: i64) -> str = inline c (i, k) -> str {
+	return i->types[k].layout;
+}
+
+/* registers (or adopts) type @k by calling its get_type */
+fn info_type_register(i: ReloadInfo, k: i64) = inline c (i, k) -> () {
+	(void)i->types[k].get_type();
+}
+
+/* is a GType of this name registered */
+fn gtype_registered(name: str) -> bool = inline c (name) -> bool {
+	return g_type_from_name(name) != 0;
+}
+
+/* the function slots: name, C signature, and repointing one */
+fn info_n_fns(i: ReloadInfo) -> i64 = inline c (i) -> i64 {
+	return (gint64)i->n_fns;
+}
+
+fn info_fn_name(i: ReloadInfo, k: i64) -> str = inline c (i, k) -> str {
+	return i->fns[k].name;
+}
+
+fn info_fn_signature(i: ReloadInfo, k: i64) -> str = inline c (i, k) -> str {
+	return i->fns[k].signature;
+}
+
+/* slot @k of @old now calls implementation @j of @now */
+fn info_fn_repoint(old: ReloadInfo, k: i64, now: ReloadInfo, j: i64) = inline c (old, k, now, j) -> () {
+	*old->fns[k].slot = now->fns[j].impl;
+}

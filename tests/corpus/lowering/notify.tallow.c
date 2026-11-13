@@ -62,7 +62,7 @@ shape_get_sides(
 void
 shape_set_sides(
 	Shape *self,
-	gint64 value
+	gint64 sides
 );
 Square *
 square_new(
@@ -75,7 +75,7 @@ square_get_filled(
 void
 square_set_filled(
 	Square *self,
-	gboolean value
+	gboolean filled
 );
 void
 on_drawn(
@@ -129,7 +129,7 @@ shape_get_property(
 
 	switch (prop_id) {
 	case SHAPE_PROP_SIDES:
-		g_value_set_int64(value, self->sides);
+		g_value_set_int64(value, shape_get_sides(self));
 		break;
 	default:
 		G_OBJECT_WARN_INVALID_PROPERTY_ID(object, prop_id, pspec);
@@ -205,11 +205,11 @@ shape_get_sides(
 void
 shape_set_sides(
 	Shape *self,
-	gint64 value
+	gint64 sides
 ){
-	if (self->sides == value)
+	if (self->sides == sides)
 		return;
-	self->sides = value;
+	self->sides = sides;
 	g_object_notify_by_pspec(G_OBJECT(self), shape_props[SHAPE_PROP_SIDES]);
 }
 
@@ -245,7 +245,7 @@ square_get_property(
 
 	switch (prop_id) {
 	case SQUARE_PROP_FILLED:
-		g_value_set_boolean(value, self->filled);
+		g_value_set_boolean(value, square_get_filled(self));
 		break;
 	default:
 		G_OBJECT_WARN_INVALID_PROPERTY_ID(object, prop_id, pspec);
@@ -320,11 +320,11 @@ square_get_filled(
 void
 square_set_filled(
 	Square *self,
-	gboolean value
+	gboolean filled
 ){
-	if (self->filled == value)
+	if (self->filled == filled)
 		return;
-	self->filled = value;
+	self->filled = filled;
 	g_object_notify_by_pspec(G_OBJECT(self), square_props[SQUARE_PROP_FILLED]);
 }
 

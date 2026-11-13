@@ -1,4 +1,4 @@
-/* a borrowed-element view only goes to pure generic functions; notify is emitted by GObject; ok tuple patterns bind */
+/* a borrowed-element view only goes to pure generic functions; notify names a property of the class; ok tuple patterns bind */
 import tallow.list as L;
 
 @gtype(final)
@@ -19,7 +19,7 @@ fn main() {
 	let v = L.reverse(words);
 	print("${grow(v)}");
 	let b = Box { size = 1 };
-	b.notify.emit("size");
+	b.notify.emit("width");
 	match pair() {
 		ok (1, s) => print(s),
 		err e => print(e.message),

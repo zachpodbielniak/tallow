@@ -1,0 +1,107 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * libtallow.compile - one whole compile (load, check, optionally emit) of
+ * a file or of source text, returning everything libtallow needs in one
+ * plain struct. The GObject layer (libtallow.lib) calls compile().
+ *
+ * TALLOW: Tallow Ain't Like Lame Obsolete Wrappers.
+ */
+module libtallow.compile prefix "tlwlib";
+
+import tallowc.util;
+import tallowc.diag;
+import tallowc.types;
+import tallowc.check;
+import tallowc.emit;
+
+/* one diagnostic of a compile */
+struct Record {
+	file: own str,
+	line: i64,
+	col: i64,
+	code: own str,
+	message: own str,
+}
+
+/* everything one compile produced */
+struct Outcome {
+	/* TRUE when the program loaded and checked (and rendered, if asked) */
+	ok: bool,
+	/* the rendered C and header; empty unless ok and render was asked */
+	c_text: own str,
+	header: own str,
+	/* the diagnostics as the command line prints them, and one by one */
+	report: own str,
+	diagnostics: own [Record],
+	/* pkg-config packages the C needs beyond tallow-rt-1.0 */
+	packages: own [str],
+	/* every source file the compile read (the root and its imports, in
+	 * load order): what a hot-reloading host watches */
+	sources: own [str],
+}
+
+/*
+ * Compile @path. When @source is non-empty it stands in for the file's
+ * contents (an unsaved buffer, or text that never had a file). @std is the
+ * standard library directory and @includes the extra module search path.
+ * @render also emits C (and the header); otherwise this only checks.
+ * @reloadable renders the --reloadable form a host can hot-reload.
+ */
+fn compile(path: str, source: str, use_source: bool, std: str, includes: [str], no_line: bool,
+		no_prelude: bool, render: bool, reloadable: bool) -> own Outcome {
+	var c = compiler_new();
+	for dir in includes {
+		c.search.push(dir.dup());
+	}
+	c.search.push(std.dup());
+	c.line_directives = !no_line;
+	c.reloadable = reloadable;
+	if use_source {
+		c.overrides[path] = source.dup();
+	}
+	var ok = compiler_load(c, path, !no_prelude) && compiler_check(c);
+	var c_text = "".dup();
+	if ok && render {
+		c_text = emit_program(c);
+		ok = c.d.errors == 0;
+	}
+
+	/* the diagnostics, formatted and structured */
+	var diags: [Record] = [];
+	for r in c.d.recs {
+		var file = "".dup();
+		if r.src >= 0 && r.src < c.d.sources.len() {
+			file = c.d.sources[r.src].path.dup();
+		}
+		diags.push(Record { file = file, line = r.line, col = r.col, code = r.code.dup(), message = r.msg.dup() });
+	}
+
+	/* every package an imported GIR repository (or async, or Lua) needs */
+	var seen: {str: bool} = {};
+	var pkgs: [str] = [];
+	for m in c.modules {
+		for p in m.packages {
+			if !seen.has(p) {
+				seen[p] = true;
+				pkgs.push(p.dup());
+			}
+		}
+	}
+	if c.uses_async && !seen.has("libdex-1") {
+		pkgs.push("libdex-1".dup());
+	}
+	if c.uses_lua {
+		pkgs.push(lua_pkg());
+	}
+	var srcs: [str] = [];
+	for s in c.d.sources {
+		srcs.push(s.path.dup());
+	}
+	return Outcome { ok = ok, c_text = c_text, header = c.header_text.dup(), report = c.d.out.str().dup(),
+		diagnostics = diags, packages = pkgs, sources = srcs };
+}
+
+/* the Lua pkg-config package the build was configured with */
+fn lua_pkg() -> own str = inline c () -> own str {
+	return g_strdup(TLW_LUA_PKG);
+}

@@ -90,7 +90,7 @@ animal_get_name(
 void
 animal_set_name(
 	Animal *self,
-	const gchar *value
+	const gchar *name
 );
 Dog *
 dog_new(
@@ -103,7 +103,7 @@ dog_get_good(
 void
 dog_set_good(
 	Dog *self,
-	gboolean value
+	gboolean good
 );
 Point *
 point_new(
@@ -272,7 +272,7 @@ animal_get_property(
 
 	switch (prop_id) {
 	case ANIMAL_PROP_NAME:
-		g_value_set_string(value, self->name);
+		g_value_set_string(value, animal_get_name(self));
 		break;
 	default:
 		G_OBJECT_WARN_INVALID_PROPERTY_ID(object, prop_id, pspec);
@@ -348,12 +348,12 @@ animal_get_name(
 void
 animal_set_name(
 	Animal *self,
-	const gchar *value
+	const gchar *name
 ){
-	if (g_strcmp0(self->name, value) == 0)
+	if (g_strcmp0(self->name, name) == 0)
 		return;
 	g_free(self->name);
-	self->name = g_strdup(value);
+	self->name = g_strdup(name);
 	g_object_notify_by_pspec(G_OBJECT(self), animal_props[ANIMAL_PROP_NAME]);
 }
 
@@ -435,7 +435,7 @@ dog_get_property(
 
 	switch (prop_id) {
 	case DOG_PROP_GOOD:
-		g_value_set_boolean(value, self->good);
+		g_value_set_boolean(value, dog_get_good(self));
 		break;
 	default:
 		G_OBJECT_WARN_INVALID_PROPERTY_ID(object, prop_id, pspec);
@@ -510,11 +510,11 @@ dog_get_good(
 void
 dog_set_good(
 	Dog *self,
-	gboolean value
+	gboolean good
 ){
-	if (self->good == value)
+	if (self->good == good)
 		return;
-	self->good = value;
+	self->good = good;
 	g_object_notify_by_pspec(G_OBJECT(self), dog_props[DOG_PROP_GOOD]);
 }
 
@@ -565,6 +565,7 @@ point_copy(
 ){
 	Point *copy;
 
+	g_return_val_if_fail(self != NULL, NULL);
 	copy = g_new0(Point, 1);
 	copy->x = self->x;
 	copy->y = self->y;

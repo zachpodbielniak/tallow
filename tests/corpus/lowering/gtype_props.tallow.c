@@ -96,7 +96,7 @@ robot_get_speed(
 void
 robot_set_speed(
 	Robot *self,
-	gfloat value
+	gfloat speed
 );
 guint32
 robot_get_battery(
@@ -105,7 +105,7 @@ robot_get_battery(
 void
 robot_set_battery(
 	Robot *self,
-	guint32 value
+	guint32 battery
 );
 Mood
 robot_get_mood(
@@ -114,7 +114,7 @@ robot_get_mood(
 void
 robot_set_mood(
 	Robot *self,
-	Mood value
+	Mood mood
 );
 GPtrArray *
 robot_get_tags(
@@ -123,7 +123,7 @@ robot_get_tags(
 void
 robot_set_tags(
 	Robot *self,
-	GPtrArray *value
+	GPtrArray *tags
 );
 Spot *
 robot_get_home(
@@ -132,7 +132,7 @@ robot_get_home(
 void
 robot_set_home(
 	Robot *self,
-	Spot *value
+	Spot *home
 );
 GDateTime *
 robot_get_born(
@@ -141,7 +141,7 @@ robot_get_born(
 void
 robot_set_born(
 	Robot *self,
-	GDateTime *value
+	GDateTime *born
 );
 gboolean
 tlw_user_main(
@@ -198,6 +198,7 @@ spot_copy(
 ){
 	Spot *copy;
 
+	g_return_val_if_fail(self != NULL, NULL);
 	copy = g_new0(Spot, 1);
 	copy->x = self->x;
 	copy->y = self->y;
@@ -255,25 +256,25 @@ robot_get_property(
 
 	switch (prop_id) {
 	case ROBOT_PROP_SPEED:
-		g_value_set_float(value, self->speed);
+		g_value_set_float(value, robot_get_speed(self));
 		break;
 	case ROBOT_PROP_BATTERY:
-		g_value_set_uint(value, self->battery);
+		g_value_set_uint(value, robot_get_battery(self));
 		break;
 	case ROBOT_PROP_MOOD:
-		g_value_set_int(value, (gint)self->mood);
+		g_value_set_int(value, (gint)robot_get_mood(self));
 		break;
 	case ROBOT_PROP_TAGS:
 		{
-			g_autofree gchar **v = tlw_strv_borrow(self->tags);
+			g_autofree gchar **v = tlw_strv_borrow(robot_get_tags(self));
 			g_value_set_boxed(value, v);
 		}
 		break;
 	case ROBOT_PROP_HOME:
-		g_value_set_boxed(value, self->home);
+		g_value_set_boxed(value, robot_get_home(self));
 		break;
 	case ROBOT_PROP_BORN:
-		g_value_set_boxed(value, self->born);
+		g_value_set_boxed(value, robot_get_born(self));
 		break;
 	default:
 		G_OBJECT_WARN_INVALID_PROPERTY_ID(object, prop_id, pspec);
@@ -383,11 +384,11 @@ robot_get_speed(
 void
 robot_set_speed(
 	Robot *self,
-	gfloat value
+	gfloat speed
 ){
-	if (self->speed == value)
+	if (self->speed == speed)
 		return;
-	self->speed = value;
+	self->speed = speed;
 	g_object_notify_by_pspec(G_OBJECT(self), robot_props[ROBOT_PROP_SPEED]);
 }
 
@@ -401,11 +402,11 @@ robot_get_battery(
 void
 robot_set_battery(
 	Robot *self,
-	guint32 value
+	guint32 battery
 ){
-	if (self->battery == value)
+	if (self->battery == battery)
 		return;
-	self->battery = value;
+	self->battery = battery;
 	g_object_notify_by_pspec(G_OBJECT(self), robot_props[ROBOT_PROP_BATTERY]);
 }
 
@@ -419,11 +420,11 @@ robot_get_mood(
 void
 robot_set_mood(
 	Robot *self,
-	Mood value
+	Mood mood
 ){
-	if (self->mood == value)
+	if (self->mood == mood)
 		return;
-	self->mood = value;
+	self->mood = mood;
 	g_object_notify_by_pspec(G_OBJECT(self), robot_props[ROBOT_PROP_MOOD]);
 }
 
@@ -437,12 +438,12 @@ robot_get_tags(
 void
 robot_set_tags(
 	Robot *self,
-	GPtrArray *value
+	GPtrArray *tags
 ){
-	if (self->tags == value)
+	if (self->tags == tags)
 		return;
 	g_clear_pointer(&self->tags, g_ptr_array_unref);
-	self->tags = value != NULL ? tlw_strv_to_array((gchar **)value->pdata, (gssize)value->len, FALSE) : NULL;
+	self->tags = tags != NULL ? tlw_strv_to_array((gchar **)tags->pdata, (gssize)tags->len, FALSE) : NULL;
 	g_object_notify_by_pspec(G_OBJECT(self), robot_props[ROBOT_PROP_TAGS]);
 }
 
@@ -456,13 +457,13 @@ robot_get_home(
 void
 robot_set_home(
 	Robot *self,
-	Spot *value
+	Spot *home
 ){
-	if (self->home == value)
+	if (self->home == home)
 		return;
 	if (self->home != NULL)
 		g_boxed_free(spot_get_type(), self->home);
-	self->home = value != NULL ? (Spot *)g_boxed_copy(spot_get_type(), value) : NULL;
+	self->home = home != NULL ? (Spot *)g_boxed_copy(spot_get_type(), home) : NULL;
 	g_object_notify_by_pspec(G_OBJECT(self), robot_props[ROBOT_PROP_HOME]);
 }
 
@@ -476,13 +477,13 @@ robot_get_born(
 void
 robot_set_born(
 	Robot *self,
-	GDateTime *value
+	GDateTime *born
 ){
-	if (self->born == value)
+	if (self->born == born)
 		return;
 	if (self->born != NULL)
 		g_boxed_free(g_date_time_get_type(), self->born);
-	self->born = value != NULL ? (GDateTime *)g_boxed_copy(g_date_time_get_type(), value) : NULL;
+	self->born = born != NULL ? (GDateTime *)g_boxed_copy(g_date_time_get_type(), born) : NULL;
 	g_object_notify_by_pspec(G_OBJECT(self), robot_props[ROBOT_PROP_BORN]);
 }
 

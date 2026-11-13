@@ -1,0 +1,11 @@
+corner 1 is-store=1 mode=1
+nick early
+sales writable=0
+notify name
+notify name
+name corner, 2 notifications
+sell -1 nothing to sell
+notify sales
+sold signal 4
+sell 4, sales 4
+copy pear 2 ShopItem

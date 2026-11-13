@@ -153,9 +153,11 @@ test_library(
 	g_autofree gchar *gir = NULL;
 	g_autofree gchar *build = NULL;
 
-	render = g_strdup_printf("'%s' render --std '%s' --no-line '%s' -o '%s.c' -H '%s.h' --gir Lib-1.0.gir",
-		c->compiler->path, std, tlw, base, base);
-	if (!shell_ok(tmp, render, "render -H --gir"))
+	/* the full header (-H) and the API alone (--public-header, 0.27); a
+	 * consumer includes either */
+	render = g_strdup_printf("'%s' render --std '%s' --no-line '%s' -o '%s.c' -H '%s.h' --public-header '%s.api.h' --gir Lib-1.0.gir",
+		c->compiler->path, std, tlw, base, base, base);
+	if (!shell_ok(tmp, render, "render -H --public-header --gir"))
 		return;
 	/* the header documents ownership for C callers (regression: -H once
 	 * wrote bare prototypes; the annotations were only in the .c) */

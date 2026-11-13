@@ -1,0 +1,95 @@
+/* a library API in Tallow (0.27) built with --public-header and used from C: G_DECLARE macros, opaque classes, a GEnum, an error domain, read-only and overridden properties, @error_result */
+module api.lib prefix "shop";
+
+/**
+ * How a shop opens.
+ */
+@gtype
+type Mode =
+	/** opens at nine */
+	| Early
+	/** opens at noon */
+	| Late;
+
+@gerror
+type ShopError = Closed | Empty;
+
+@gtype(boxed, private_new)
+struct Item {
+	/** what it is */
+	name: own str,
+	/** how many */
+	count: int,
+}
+
+@gtype(final, opaque)
+struct Store {
+	/** The store's name (%NULL restores "corner"). */
+	@prop name: own str = default_name(),
+	@prop open: bool = true,
+	@prop mode: Mode = .late,
+	@prop(readonly) sales: u32 = 0,
+	items: own [Item] = [],
+	/**
+	 * @self: the store
+	 * @count: how many were sold
+	 *
+	 * Something was sold.
+	 */
+	@signal sold(count: u32);
+	@signal refused(error: GError);
+}
+
+@internal
+fn default_name() -> own str {
+	return "corner".dup();
+}
+
+/**
+ * @self: a store
+ * @name: (nullable): the new name, or %NULL for the default
+ */
+fn store_set_name(self: Store, name: ?str) {
+	self.name = (name ?? "corner").dup();
+	self.notify.emit("name");
+}
+
+/**
+ * Returns: (transfer full): a new store
+ */
+fn store_new() -> own Store {
+	return Store {};
+}
+
+/**
+ * @self: a store
+ * @name: what to stock
+ * @count: how many
+ */
+fn store_stock(self: Store, name: str, count: int) {
+	self.items.push(Item { name = name.dup(), count = count });
+}
+
+/**
+ * @self: a store
+ * @error: return location for a #GError
+ *
+ * Returns: the number sold, or -1 with @error set
+ */
+@error_result(-1)
+fn store_sell(self: Store) -> int ! GError {
+	if !self.open {
+		let e = ShopError.Closed.error("${self.name} is closed");
+		self.refused.emit(e);
+		fail(e);
+	}
+	if self.items.len() == 0 {
+		fail(ShopError.Empty.error("nothing to sell"));
+	}
+	let n = self.items[0].count;
+	self.items.clear();
+	self.sales = self.sales + (n as u32);
+	self.sold.emit(n as u32);
+	return n;
+}
+

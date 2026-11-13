@@ -27,7 +27,8 @@ make install-skills            # install /tallow (SKILLS_LINK=1 to symlink)
 ## Key Files
 
 - `src/compiler/tallowc/` — the compiler in Tallow: `util`, `diag` (the code table), `lexer`, `ast`, `parser`, `types`, `check`, `emit`, `xml`, `gir`, `fmt`, `json`, `lsp`, `dap` (debug adapter over gdb/MI, 0.19), `yaml` and `manifest` (tallow.yaml), `main`
-- `src/compiler/libtallow/lib.tlw` + `src/libtallow/` — libtallow-1.0, the compiler as a GObject library (`TallowCompiler`, `TallowModule`; GIR `Tallow-1.0`); loads programs via libgccjit or gcc
+- `src/compiler/libtallow/` — libtallow-1.0, the compiler as a GObject library, written in Tallow (0.27): `lib.tlw` (`TallowCompiler`, `TallowModule`, load/reload/watch; GIR `Tallow-1.0`), `compile.tlw`, `load.tlw`, `native.tlw` (the C edge); loads programs via libgccjit or gcc. `src/libtallow/`: the generated, tracked API header `tallow-api.h` (`--public-header`; the build refreshes it), the include-only `tallow.h` / `tallow-compiler.h` / `tallow-module.h`, the export map
+- `src/watch/tallow-watch.tlw` — the `tallow run --watch` host, a Tallow program on libtallow's GIR
 - `bootstrap/tallowc.c` — generated C of the compiler; stage 1 is built from it with gcc. Never hand-edit; `make regen-bootstrap`
 - `src/runtime/` — libtallow-rt (`tallow-rt.h` umbrella); `src/gdb/tallow_gdb.py` — the gdb pretty-printers (embedded in the runtime's `.debug_gdb_scripts`; the one Python file)
 - `std/tallow/` — prelude and standard modules
