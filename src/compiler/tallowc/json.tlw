@@ -310,29 +310,38 @@ pure fn jo_int(o: ?Json, key: str) -> i64 {
 	}
 }
 
-/* a string as a JSON literal */
-fn json_quote(s: str) -> own str {
+/* a string as a JSON literal (bytes indexed: linear in the length) */
+pure fn json_quote(s: str) -> own str {
+	let b = s.bytes();
 	var out = buf_new();
 	out.push("\"");
-	for i in 0..s.len() {
-		let c = s[i];
-		if c == '"' {
-			out.push("\\\"");
-		} else if c == '\\' {
-			out.push("\\\\");
-		} else if c == '\n' {
-			out.push("\\n");
-		} else if c == '\r' {
-			out.push("\\r");
-		} else if c == '\t' {
-			out.push("\\t");
-		} else if c < 0x20 {
-			out.push("\\u00");
-			out.push_byte("0123456789abcdef"[(c >> 4) as i64]);
-			out.push_byte("0123456789abcdef"[(c & 15) as i64]);
-		} else {
-			out.push_byte(c);
+	var run = 0;
+	for i in 0..b.len() {
+		let c = b[i];
+		if c == '"' || c == '\\' || c < 0x20 {
+			if i > run {
+				out.push(bytes_slice(b, run, i));
+			}
+			run = i + 1;
+			if c == '"' {
+				out.push("\\\"");
+			} else if c == '\\' {
+				out.push("\\\\");
+			} else if c == '\n' {
+				out.push("\\n");
+			} else if c == '\r' {
+				out.push("\\r");
+			} else if c == '\t' {
+				out.push("\\t");
+			} else {
+				out.push("\\u00");
+				out.push_byte("0123456789abcdef".bytes()[(c >> 4) as i64]);
+				out.push_byte("0123456789abcdef".bytes()[(c & 15) as i64]);
+			}
 		}
+	}
+	if b.len() > run {
+		out.push(bytes_slice(b, run, b.len()));
 	}
 	out.push("\"");
 	return out.take();

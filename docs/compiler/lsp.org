@@ -1,33 +1,176 @@
 #+title: tallow-lsp
-#+description: The language server
+#+description: The language server: every method, its limits, editor setup
 #+authors: Zach Podbielniak
 #+categories: tallow docs compiler
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-09T06:00:00-0500
-#+version: 0.9.0
+#+updated: 2026-11-12T12:00:00-0500
+#+version: 0.26.0
 
-=tallow lsp= (installed also as =tallow-lsp=) is a language server on stdin/stdout since tallow 0.9. It is written in Tallow (=src/compiler/tallowc/lsp.tlw=, with the JSON reader =src/compiler/tallowc/json.tlw=) and needs no library beyond the compiler's.
+=tallow lsp= (installed also as =tallow-lsp=) is a language server on stdin/stdout. It appeared in tallow 0.9 with diagnostics, hover, definition and formatting; tallow 0.26 ("Language server") made it complete: completion, signature help, symbols, references, rename, semantic tokens, inlay hints, code actions, hierarchies and the rest below. It is written in Tallow and needs no library beyond the compiler's.
 
-* Features
+* Design
 :PROPERTIES:
-:CUSTOM_ID: features
+:CUSTOM_ID: design
 :END:
-- *Diagnostics* (=textDocument/publishDiagnostics=) on open and on every change: the compiler's errors in that document, with their codes (=E0301=, ...) and messages. The open text replaces the file on disk for the compile, including when one open document imports another.
-- *Hover* on an item's name (functions, types, constants; in the document or any module it loads): the item's declaration and, when the program compiles, the C it lowers to up to the body (a function's prototype, a type's typedef).
-- *Go to definition* for items, across modules.
-- *Formatting* (=textDocument/formatting=): =tallow fmt= as one whole-document edit (none when already formatted).
-- =shutdown= / =exit=; unknown requests answer =-32601=; malformed JSON =-32700=.
+The analysis is a functional core, the protocol an imperative shell:
 
-Text sync is full-document. Positions are 0-based lines and byte columns, exact for ASCII text. Hover and definition work on item names; locals and fields are not resolved yet.
+- =src/compiler/tallowc/ide.tlw= (=tallowc.ide=) holds the analysis as =pure= functions over a checked program: the /occurrence index/ (every name in a module, what it refers to, its semantic token type, declaration or use), the locals and parameters in scope at an offset, member lookup for =x.=, =Mod.= and =Type.=, signatures, document symbols, folding and selection ranges, call and type hierarchies, inlay hints, UTF-16 conversion, semantic token painting, line diffs for range formatting.
+- =src/compiler/tallowc/lsp.tlw= (=tallowc.lsp=) reads JSON-RPC, keeps the open documents, compiles them, calls the core and writes replies.
+
+Occurrences name what they refer to by a /key/: =s<symbol>= a local or parameter, =i<item>= an item (a generic's instances map back to the generic), =f<struct>.<field>= a field, =g<sum>.<variant>.<field>= a variant's field, =v<sum>.<index>= a variant, =m<module>= a module, =q<iface>.<method>= an interface method. A lambda's capture is an alias of the captured local, so references and rename follow a variable into lambdas. Hover, definition, references, highlights, rename, call hierarchy and semantic tokens are all queries on the index.
+
+** Two compiles
+:PROPERTIES:
+:CUSTOM_ID: compiles
+:END:
+- The /analysis compile/ (=Compiler.analysis=) loads, parses and checks names and types without the borrow checker or the capability pass. It runs even when the text does not parse: the parser recovers per item and per statement, and the checker annotates what it can. It is cached per document and per text, so a burst of requests on one version compiles once.
+- The /full compile/ gives the diagnostics, borrow checker included. It runs in a forked child process once the document has been quiet for 250 ms; an edit kills a check of an older version, so a slow check (the borrow checker can take seconds on large files) never delays a request and a stale result is never published. A check still running after 400 ms reports =$/progress= when the client supports =window.workDoneProgress=. =TALLOW_LSP_DEBOUNCE_MS= and =TALLOW_LSP_PROGRESS_MS= change the two delays.
+
+** Code that does not compile
+:PROPERTIES:
+:CUSTOM_ID: broken-code
+:END:
+While typing the document rarely compiles. For requests about the cursor (completion, signature help) the server answers from, in order: the current text when it parses; the current text with the cursor's line blanked (the line being typed is the usual culprit); the last text of the document that parsed; the current text's partial parse. The chain before a =.= (=a.b(x)[i].=) is read from the current text and resolved against the chosen compile, so =p.= completes the fields of =p= on a line that does not parse yet. Every walk is bounded (scans stop after a fixed number of steps, workspace scans after 2000 files), and a robustness run feeds every corpus file, truncated and corrupted at random points, through every method.
+
+* Methods
+:PROPERTIES:
+:CUSTOM_ID: methods
+:END:
+=initialize= advertises exactly these.
+
+| Method | What it does |
+|--------+--------------|
+| =textDocument/didOpen=, =didChange=, =didSave=, =didClose= | full and incremental sync (=TextDocumentSyncKind= 2); an open document stands in for its file in every compile, also when another document imports it |
+| =textDocument/publishDiagnostics= | after the quiet period: the full compile's errors with their codes, =relatedInformation= (the borrow checker's notes: where the borrow was taken, where it is used), =codeDescription= linking =docs/reference/diagnostics.org= (from a source tree), and unused =let= / =var= bindings as hints tagged =Unnecessary= |
+| =textDocument/diagnostic= | pull diagnostics: the same report on request; =resultId= is the document version, an unchanged one answers =unchanged= |
+| =textDocument/completion= | after =x.=: fields (own and a =@gtype= parent's), methods (=impl=, =iface=, functions named for the type, a GIR class's methods and its ancestors' and interfaces'), GIR properties and signals, the builtin methods of =str=, arrays, maps and options; after =Mod.= or an import alias: the module's items (for a GIR namespace its types, functions and constants, not its types' methods); after =Type.=: variants and static functions (constructors); otherwise the locals, parameters and captures in scope, the module's items and its unqualified imports', module names, the prelude, builtins, primitive types and keywords (and snippets for =fn=, =match=, =if=, =for=, =while=, =test= when the client supports them). Each item has its kind, its signature or type as =detail=, and a =sortText= that puts locals first. Lists over 2000 items are cut to what matches the typed prefix (=isIncomplete=) |
+| =completionItem/resolve= | the item's doc comment as =documentation= |
+| =textDocument/signatureHelp= | on =(= and =,=: the callee's signature (a method hides its receiver), the active parameter, the doc comment |
+| =textDocument/hover= | a local or parameter: =(let) name: own T= (=var=, =param=, =capture=, with =own= / =borrow=); a field with its doc comment; a variant with its fields; a module; an item: its declaration, doc comment and, when the program compiles, the C it lowers to |
+| =textDocument/definition=, =declaration= | locals, parameters, fields, variants and items, across modules |
+| =textDocument/typeDefinition= | the declaration of the type of what is under the cursor (an array's element type) |
+| =textDocument/implementation= | on an =iface=: its =impl= blocks and implementing classes; on an interface method: the impls' methods; on a type: its impls; on a GInterface method: the implementing classes' methods |
+| =textDocument/references=, =documentHighlight= | every use of a local (in its document) or an item, field or variant (in every module of the program that is not the prelude, the standard library or a GIR namespace); highlights mark the declaration as a write |
+| =textDocument/prepareRename=, =rename= | locals, parameters, fields, variants and items declared in your own modules, across the files that use them; the new name must be an identifier |
+| =textDocument/documentSymbol= | hierarchical: functions with their signatures, structs with fields, sum types with variants (and their fields), interfaces with methods, impls with their methods, constants, externs, =test= blocks; eglot uses it for imenu |
+| =workspace/symbol= | the items of every =.tlw= under the workspace root and the include directories (fuzzy match on the query) |
+| =textDocument/semanticTokens/full=, =/full/delta=, =/range= | functions, methods, types, structs, enums, interfaces, variants, parameters, variables, properties, signals (=event=), modules, type parameters, keywords (contextual ones too), strings, numbers, comments; modifiers =declaration=, =readonly= (=let=, parameters, constants), =defaultLibrary= (prelude, GIR, builtins). A delta is one edit (the changed middle of the token array) |
+| =textDocument/inlayHint= | the inferred type after a =let= / =var= / =for= binding and an untyped lambda parameter, and parameter names before call arguments (not when the argument is a name equal to the parameter's, nor for one-parameter prelude functions) |
+| =textDocument/codeAction= | quick fixes, below; =source.organizeImports= |
+| =textDocument/codeLens= | =Run= on =main=, =Run test= on each =test= block, with the commands below |
+| =workspace/executeCommand= | =tallow.run= (=tallow run FILE=) and =tallow.runTest= (=tallow test FILE -p /module/title=) in a background job; the output arrives as =window/logMessage=, the outcome as =window/showMessage= |
+| =textDocument/formatting=, =rangeFormatting=, =onTypeFormatting= | =tallow fmt=: the whole document as one edit; for a range (or the block a typed =}= closes) only the changed lines inside it, from a line diff |
+| =textDocument/foldingRange= | bodies and blocks, type and interface declarations, impls, multi-line comments, the import run |
+| =textDocument/selectionRange= | word, the enclosing brackets (inside, then with them) outward, the line, the declaration, the file |
+| =textDocument/prepareCallHierarchy=, =callHierarchy/incomingCalls=, =outgoingCalls= | functions: who calls them, what they call (calls inside lambdas belong to the named function around them) |
+| =textDocument/prepareTypeHierarchy=, =typeHierarchy/supertypes=, =subtypes= | =@gtype= classes, GIR classes and interfaces, interfaces and the types that =impl= them |
+| =textDocument/documentLink= | each import links to the module's file (a GIR import to its =.gir=) |
+| =workspace/didChangeWatchedFiles= | registered dynamically for =**/*.tlw= and =**/tallow.yaml= when the client allows it; drops every cached compile and re-checks the open documents, so modules edited outside the editor are seen |
+| =workspace/didChangeConfiguration= | the =tallow= section of the settings, below |
+| =$/cancelRequest= | a request still queued when its cancel arrives is answered with =RequestCancelled= (-32800); messages are read in batches, so a cancel sent right after its request is seen first |
+| =shutdown=, =exit= | shutdown finishes pending checks (publishing their diagnostics) and gives running commands up to 5 s; later requests get -32600; =exit= without =shutdown= exits with status 1 |
+
+Unknown requests answer =-32601=; malformed JSON =-32700=; responses to the server's own requests (progress tokens, registrations) are ignored.
+
+** Quick fixes
+:PROPERTIES:
+:CUSTOM_ID: quick-fixes
+:END:
+Offered for the diagnostics the client sends in the code action context, where the fix is mechanical:
+
+| Code | Fixes |
+|------+-------|
+| E0601 | copy with =.dup()= after the expression; take the parameter as =own=; capture =move x= in a lambda |
+| E0605 | =move x= of a borrowed value becomes =x.dup()= |
+| E0416 | propagate with =?= (when the function around is fallible) |
+| E0407 | declare the binding with =var= |
+| E0613-E0617, E0620 | wrap the statement's line in =unsafe { }= |
+| E1002, E1003 | grant the capability: add it to the module's =uses= line, or to the function's =uses= clause (adding one when it has none) |
+| E0608 | drop =pure= from the function around; mark the called function =pure= (when it is one of yours) |
+| E0612 | mark the named function =pure= |
+| E0301, E0302 | =import= a module that has the name: the standard library and the search path are scanned |
+
+=source.organizeImports= sorts the import run, drops duplicate lines and, when the document checks without errors, imports nothing refers to (by module name, item, or an =impl= / =iface= it provides).
+
+* Positions
+:PROPERTIES:
+:CUSTOM_ID: positions
+:END:
+When the client lists ="utf-8"= in =general.positionEncodings= (eglot does), the server answers =positionEncoding: "utf-8"= and columns are bytes. Otherwise columns are UTF-16 code units, converted both ways on every request and reply (a character outside the BMP counts two). Lines are 0-based.
+
+* Settings
+:PROPERTIES:
+:CUSTOM_ID: settings
+:END:
+The same keys are read from =initializationOptions= and from the =tallow= section of =workspace/didChangeConfiguration=:
+
+| Key | Meaning |
+|-----+---------|
+| =includeDirs= | module directories, searched before the project's and the command line's (relative ones are under the workspace root) |
+| =std= | the standard library directory (default: the one =tallow= was built with) |
+| =inlayHints.types= | type hints (default true) |
+| =inlayHints.parameterNames= | parameter-name hints (default true) |
+
+The module search path of a document is: =includeDirs=, then the =sources= of the nearest =tallow.yaml= above the document (relative to that file), then =-I= given to =tallow lsp=, then the standard library. The document's own directory is searched first, as with the command line.
 
 * Editors
 :PROPERTIES:
 :CUSTOM_ID: editors
 :END:
-In Emacs / cmacs with eglot: =(add-to-list 'eglot-server-programs '(tallow-mode . ("tallow" "lsp")))=. Neovim: =vim.lsp.start({ name = "tallow", cmd = { "tallow", "lsp" } })=. Its debugging counterpart is =tallow dap= ([[file:debugging.org::#dap][debugging]]).
+** Emacs (eglot, Doom)
+:PROPERTIES:
+:CUSTOM_ID: eglot
+:END:
+#+begin_src emacs-lisp
+(with-eval-after-load 'eglot
+  (add-to-list 'eglot-server-programs
+               '(tallow-mode . ("tallow" "lsp"
+                                :initializationOptions (:includeDirs ["src" "lib"])))))
+#+end_src
+
+In Doom, put that in =config.el= inside =(after! eglot ...)=, or use =(set-eglot-client! 'tallow-mode '("tallow" "lsp"))= and give the options per project instead. Per project, a =.dir-locals.el= at the root sets =eglot-workspace-configuration=; eglot sends it as =workspace/didChangeConfiguration=:
+
+#+begin_src emacs-lisp
+((nil . ((eglot-workspace-configuration
+          . (:tallow (:includeDirs ["src" "vendor/lib"]
+                      :inlayHints (:types t :parameterNames :json-false)))))))
+#+end_src
+
+A project with a =tallow.yaml= needs neither: its =sources= are found from the document. Completion goes through =completion-at-point=, so corfu shows it as is; snippets need yasnippet (eglot advertises =snippetSupport= only then). =eglot-inlay-hints-mode= shows the hints; imenu uses the document symbols; =M-x eglot-code-actions= lists the quick fixes and =eglot-code-action-organize-imports= runs organize imports; code lenses and semantic tokens show where your Emacs's eglot supports them.
+
+** Neovim
+:PROPERTIES:
+:CUSTOM_ID: neovim
+:END:
+#+begin_src lua
+vim.lsp.config("tallow", {
+	cmd = { "tallow", "lsp" },
+	filetypes = { "tallow" },
+	root_markers = { "tallow.yaml", ".git" },
+	init_options = { includeDirs = { "src" } },
+	settings = { tallow = { inlayHints = { types = true, parameterNames = true } } },
+})
+vim.lsp.enable("tallow")
+#+end_src
+
+=vim.lsp.inlay_hint.enable(true)= turns the hints on; semantic tokens, code lenses (=vim.lsp.codelens.refresh()=) and pull diagnostics work without more setup.
+
+Its debugging counterpart is =tallow dap= ([[file:debugging.org::#dap][debugging]]).
+
+* Limits
+:PROPERTIES:
+:CUSTOM_ID: limits
+:END:
+- References, rename and call hierarchy see the modules of the program being edited (the document and what it imports, recursively), not every file of the workspace; =workspace/symbol= does scan the workspace. A module that is not imported from an open document is not renamed.
+- Locals inside generic functions have no types (a generic's body is checked per instance); they complete and highlight by name only.
+- Inside an =\x -> expr= lambda (no braces) the scope is the enclosing function's; with a =\x { ... }= body it is the lambda's parameters and captures, as the language says.
+- Hover shows the C only when the analysis compile has no errors.
+- Quick fixes edit text from the diagnostic's position; the =unsafe { }= wrap applies to one-line statements.
+- =tallow.run= of a program that does not exit runs until =shutdown= (then is killed after 5 s).
+- Positions in =.gir= files (type hierarchy items of GIR classes) are the file's first line.
 
 * Tests
 :PROPERTIES:
 :CUSTOM_ID: tests
 :END:
-=/cli/tallow/lsp= in =tests/test-cli.c= drives a scripted session (initialize, open with an error, a fixing change, hover, definition, formatting, an unknown method, shutdown, exit) and checks every reply.
+=tests/test-lsp.c= drives scripted, eglot-like sessions (each a workspace with a program and a module under =lib/=) and checks every reply by request id: =/lsp/lifecycle= (capabilities, encodings, errors), =/lsp/diagnostics= (pull, related information, code links, unused hints, a stale version never published, progress, didClose), =/lsp/sync= (incremental edits, UTF-16, cancellation), =/lsp/completion= (members on a document with a syntax error mid-edit, nested scopes, modules, resolve, signature help), =/lsp/navigation= (hover, definition, type definition, implementation, references, highlights, rename), =/lsp/symbols= (document and workspace symbols, folding, selection, links, lenses, semantic tokens full / delta / range), =/lsp/hierarchy= (calls and types), =/lsp/actions= (every quick fix, organize imports, inlay hints and their setting, the three formatting requests, =executeCommand=), =/lsp/watched= (a module changed on disk, then =didChangeWatchedFiles=).

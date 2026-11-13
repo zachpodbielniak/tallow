@@ -48,6 +48,29 @@ struct DiagRec {
 	col: i64,
 	code: own str,
 	msg: own str,
+	/* its notes (the language server's relatedInformation, tallow 0.26) */
+	notes: own [DiagNote],
+}
+
+/* a note attached to a recorded error */
+struct DiagNote {
+	src: i64,
+	line: i64,
+	col: i64,
+	msg: own str,
+}
+
+/* attach a note to the last recorded error */
+pure fn note_rec(recs: [DiagRec], l: Loc, msg: str) -> own [DiagNote] {
+	var out: [DiagNote] = [];
+	if recs.len() == 0 {
+		return out;
+	}
+	for n in recs[recs.len() - 1].notes {
+		out.push(DiagNote { src = n.src, line = n.line, col = n.col, msg = n.msg.dup() });
+	}
+	out.push(DiagNote { src = l.src, line = l.line, col = l.col, msg = msg.dup() });
+	return out;
 }
 
 /* the error collector; it also owns every loaded source */
@@ -109,7 +132,7 @@ fn diag_error(d: Diag, l: Loc, code: str, msg: str) {
 	if d.errors > d.limit {
 		return;
 	}
-	d.recs.push(DiagRec { src = l.src, line = l.line, col = l.col, code = code.dup(), msg = msg.dup() });
+	d.recs.push(DiagRec { src = l.src, line = l.line, col = l.col, code = code.dup(), msg = msg.dup(), notes = [] });
 	if l.src >= 0 && l.src < d.sources.len() {
 		let path = d.sources[l.src].path;
 		d.out.push("${path}:${l.line}:${l.col}: error[${code}]: ${msg}\n");
@@ -124,6 +147,10 @@ fn diag_note(d: Diag, l: Loc, msg: str) {
 	if d.errors > d.limit {
 		return;
 	}
+	if d.recs.len() > 0 {
+		let ns = note_rec(d.recs, l, msg);
+		d.recs.last().notes = ns;
+	}
 	if l.src >= 0 && l.src < d.sources.len() {
 		let path = d.sources[l.src].path;
 		d.out.push("${path}:${l.line}:${l.col}: note: ${msg}\n");
@@ -136,6 +163,10 @@ fn diag_note(d: Diag, l: Loc, msg: str) {
 fn diag_note_at(d: Diag, l: Loc, msg: str) {
 	if d.errors > d.limit {
 		return;
+	}
+	if d.recs.len() > 0 {
+		let ns = note_rec(d.recs, l, msg);
+		d.recs.last().notes = ns;
 	}
 	if l.src >= 0 && l.src < d.sources.len() {
 		let path = d.sources[l.src].path;

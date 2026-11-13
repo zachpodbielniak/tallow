@@ -1,0 +1,3940 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallowc.ide - the language server's analysis (tallow 0.26).
+ *
+ * Pure functions over a checked program (functional core); tallowc.lsp is
+ * the imperative shell that reads requests, compiles documents and writes
+ * replies. Everything here also works on a program that does not compile:
+ * the parser recovers per item and per statement, the checker annotates
+ * what it can, and every function reads annotations defensively (a type,
+ * symbol or item id of -1 means "unknown").
+ *
+ *   occurrences   every name in a module's source: what it refers to
+ *                 (a key), its semantic token type, declaration or use
+ *   scopes        the locals and parameters visible at an offset
+ *   members       what may follow `x.`, `Mod.` or `Type.`
+ *   hierarchy     items, symbols, callers and callees, super/subtypes
+ *
+ * Keys name what an occurrence refers to: `s<sym>` a local or parameter,
+ * `i<item>` an item, `f<struct item>.<field>` a field, `g<sum>.<variant
+ * index>.<field>` a variant's field, `v<sum>.<index>` a variant, `m<module>`
+ * a module. Offsets are byte offsets into the source.
+ */
+module tallowc.ide prefix "tc_ide";
+
+import tallowc.util;
+import tallowc.diag;
+import tallowc.lexer;
+import tallowc.ast;
+import tallowc.types;
+
+/* semantic token types, in the order of the legend tallowc.lsp sends */
+let TK_NAMESPACE = 0;
+let TK_TYPE = 1;
+let TK_STRUCT = 2;
+let TK_ENUM = 3;
+let TK_INTERFACE = 4;
+let TK_ENUMMEMBER = 5;
+let TK_FUNCTION = 6;
+let TK_METHOD = 7;
+let TK_PARAMETER = 8;
+let TK_VARIABLE = 9;
+let TK_PROPERTY = 10;
+let TK_KEYWORD = 11;
+let TK_STRING = 12;
+let TK_NUMBER = 13;
+let TK_COMMENT = 14;
+let TK_TYPEPARAM = 15;
+let TK_EVENT = 16;
+
+/* semantic token modifiers (bits) */
+let MOD_DECL = 1;
+let MOD_READONLY = 2;
+let MOD_DEFAULTLIB = 4;
+
+/* ---- text ---- */
+
+pure fn is_ident_byte(ch: u8) -> bool {
+	return is_alnum(ch) || ch == '_';
+}
+
+/* the offset each line starts at (line 0 at 0) */
+pure fn line_starts(b: [u8]) -> own [i64] {
+	var out: [i64] = [0];
+	for i in 0..b.len() {
+		if b[i] == '\n' {
+			out.push(i + 1);
+		}
+	}
+	return out;
+}
+
+/* the 0-based line of an offset */
+pure fn line_of(ls: [i64], off: i64) -> i64 {
+	var lo = 0;
+	var hi = ls.len() - 1;
+	while lo < hi {
+		let mid = (lo + hi + 1) / 2;
+		if ls[mid] <= off {
+			lo = mid;
+		} else {
+			hi = mid - 1;
+		}
+	}
+	return lo;
+}
+
+/* the offset of a 0-based line and byte column, clamped to the line */
+pure fn offset_at(b: [u8], ls: [i64], line: i64, col: i64) -> i64 {
+	if line < 0 {
+		return 0;
+	}
+	if line >= ls.len() {
+		return b.len();
+	}
+	var end = b.len();
+	if line + 1 < ls.len() {
+		end = ls[line + 1] - 1;
+	}
+	var o = ls[line] + col;
+	if col < 0 {
+		o = ls[line];
+	}
+	if o > end {
+		o = end;
+	}
+	return o;
+}
+
+/* the length of the identifier starting at `off` (0 if none) */
+pure fn ident_len(b: [u8], off: i64) -> i64 {
+	var i = off;
+	while i >= 0 && i < b.len() && is_ident_byte(b[i]) {
+		i += 1;
+	}
+	if i <= off {
+		return 0;
+	}
+	return i - off;
+}
+
+/* the identifier at `off` */
+pure fn ident_at(b: [u8], off: i64) -> own str {
+	let n = ident_len(b, off);
+	if n == 0 {
+		return "".dup();
+	}
+	return bytes_slice(b, off, off + n);
+}
+
+/* the start of the identifier around `off` (off itself when none) */
+pure fn ident_start(b: [u8], off: i64) -> i64 {
+	var a = off;
+	if a > b.len() {
+		a = b.len();
+	}
+	while a > 0 && is_ident_byte(b[a - 1]) {
+		a -= 1;
+	}
+	return a;
+}
+
+/* the first whole-word `name` at or after `from`, within `limit` bytes; -1 */
+pure fn find_word(b: [u8], from: i64, name: str, limit: i64) -> i64 {
+	let nb = name.bytes();
+	if nb.len() == 0 || from < 0 {
+		return -1;
+	}
+	var i = from;
+	let stop = from + limit;
+	while i + nb.len() <= b.len() && i < stop {
+		var hit = true;
+		for k in 0..nb.len() {
+			if b[i + k] != nb[k] {
+				hit = false;
+				break;
+			}
+		}
+		if hit && (i == 0 || !is_ident_byte(b[i - 1])) && (i + nb.len() >= b.len() || !is_ident_byte(b[i + nb.len()])) {
+			return i;
+		}
+		i += 1;
+	}
+	return -1;
+}
+
+/* does `s` (lower-cased) contain the letters of `q` in order? */
+pure fn fuzzy_match(s: str, q: str) -> bool {
+	let sb = s.lower().bytes();
+	let qb = q.lower().bytes();
+	var j = 0;
+	for i in 0..sb.len() {
+		if j < qb.len() && sb[i] == qb[j] {
+			j += 1;
+		}
+	}
+	return j == qb.len();
+}
+
+/* a valid Tallow identifier (for rename) */
+pure fn is_identifier(s: str) -> bool {
+	let b = s.bytes();
+	if b.len() == 0 || is_digit(b[0]) {
+		return false;
+	}
+	for i in 0..b.len() {
+		if !is_ident_byte(b[i]) {
+			return false;
+		}
+	}
+	return !keywords().has(s);
+}
+
+/*
+ * the end of the construct starting at `off`: the `}` matching the first
+ * `{`, or the first `;` before any `{` (strings and comments skipped)
+ */
+pure fn construct_end(b: [u8], off: i64) -> i64 {
+	var i = off;
+	var depth = 0;
+	var opened = false;
+	while i < b.len() {
+		let ch = b[i];
+		if ch == '/' && i + 1 < b.len() && b[i + 1] == '*' {
+			i += 2;
+			while i + 1 < b.len() && !(b[i] == '*' && b[i + 1] == '/') {
+				i += 1;
+			}
+			i += 2;
+			continue;
+		}
+		if ch == '"' {
+			i += 1;
+			while i < b.len() && b[i] != '"' {
+				if b[i] == '\\' {
+					i += 1;
+				}
+				i += 1;
+			}
+			i += 1;
+			continue;
+		}
+		if ch == '{' {
+			depth += 1;
+			opened = true;
+		} else if ch == '}' {
+			depth -= 1;
+			if opened && depth <= 0 {
+				return i + 1;
+			}
+		} else if ch == ';' && depth == 0 {
+			return i + 1;
+		}
+		i += 1;
+	}
+	return b.len();
+}
+
+/*
+ * the doc comment of a declaration at `off`: the block comment that ends on
+ * the line above it (attribute and `name :: Sig` lines in between are
+ * skipped); "" when there is none. Section rules (dashes)
+ * are not docs.
+ */
+pure fn doc_comment(b: [u8], off: i64) -> own str {
+	if off <= 0 || off > b.len() {
+		return "".dup();
+	}
+	/* the start of the declaration's line */
+	var ls = off;
+	while ls > 0 && b[ls - 1] != '\n' {
+		ls -= 1;
+	}
+	var end = ls - 1;
+	var guard = 0;
+	while end > 0 && guard < 8 {
+		guard += 1;
+		/* the previous line [s, end) */
+		var s = end;
+		while s > 0 && b[s - 1] != '\n' {
+			s -= 1;
+		}
+		let line = bytes_slice(b, s, end).trim();
+		if line.starts_with("@") || (line.contains("::") && !line.contains("*/")) {
+			end = s - 1;
+			continue;
+		}
+		if !line.ends_with("*/") {
+			return "".dup();
+		}
+		return comment_text(b, s, end + 1);
+	}
+	return "".dup();
+}
+
+/* the comment that ends just before `upto` (a line start): its text */
+pure fn comment_text(b: [u8], last_line: i64, upto: i64) -> own str {
+	/* walk back from the last line to the line holding the opening */
+	var s = last_line;
+	var n = 0;
+	while n < 200 {
+		var e = s;
+		while e < b.len() && b[e] != '\n' {
+			e += 1;
+		}
+		let l = bytes_slice(b, s, e);
+		if l.contains("/*") {
+			break;
+		}
+		if s == 0 {
+			return "".dup();
+		}
+		s -= 1;
+		while s > 0 && b[s - 1] != '\n' {
+			s -= 1;
+		}
+		n += 1;
+	}
+	var raw = bytes_slice(b, s, upto).trim();
+	if raw.starts_with("/* ----") || raw.starts_with("/* SPDX") {
+		return "".dup();
+	}
+	var out = buf_new();
+	for l in raw.split("\n") {
+		var t = l.trim();
+		if t.starts_with("/*") {
+			t = t[2..].trim();
+		}
+		if t.ends_with("*/") {
+			t = t[0..t.len() - 2].trim();
+		}
+		if t.starts_with("* ") {
+			t = t[2..];
+		} else if t == "*" {
+			t = "".dup();
+		}
+		if out.len() > 0 || t.len() > 0 {
+			if out.len() > 0 {
+				out.push("\n");
+			}
+			out.push(t);
+		}
+	}
+	return out.take().trim();
+}
+
+/* ---- items ---- */
+
+pure fn item_kind_fn(it: Item) -> bool {
+	return it.k is IFn || it.k is IExternFn;
+}
+
+pure fn item_kind_type(it: Item) -> bool {
+	return it.k is IStruct || it.k is ISum || it.k is IExternType || it.k is IIface;
+}
+
+/* an item a user sees by name (not a lambda, instance, signal, property, impl) */
+pure fn item_visible(it: Item) -> bool {
+	if it.is_lambda || it.is_instance || it.generic_of >= 0 || it.k is IImpl || it.k is IInclude {
+		return false;
+	}
+	if it.name.contains(":") || it.name.starts_with("tlw_") || it.test_title.len() > 0 || it.name.len() == 0 {
+		return false;
+	}
+	return true;
+}
+
+/* the generic an instance was made from (an instance shares its source) */
+pure fn canon_item(c: Compiler, id: i64) -> i64 {
+	if id < 0 {
+		return id;
+	}
+	let it = item_of(c, id);
+	if it.generic_of >= 0 {
+		return it.generic_of;
+	}
+	if !it.is_instance {
+		return id;
+	}
+	let m = id / ITEM_SHIFT;
+	for i, x in c.modules[m].items {
+		if x.is_generic && x.loc.off == it.loc.off && x.loc.src == it.loc.src {
+			return m * ITEM_SHIFT + i;
+		}
+	}
+	return id;
+}
+
+/* an item visible unqualified in module `m` (module, unqualified imports, prelude) */
+pure fn lookup_name(c: Compiler, m: i64, name: str) -> i64 {
+	if m < 0 || m >= c.modules.len() {
+		return -1;
+	}
+	let md = c.modules[m];
+	match md.names[name] {
+		some idx => return m * ITEM_SHIFT + idx,
+		none => {}
+	}
+	for imp in md.imports {
+		if imp.mod_id < 0 || imp.alias != none {
+			continue;
+		}
+		match c.modules[imp.mod_id].names[name] {
+			some idx => return imp.mod_id * ITEM_SHIFT + idx,
+			none => {}
+		}
+	}
+	if c.prelude >= 0 {
+		match c.modules[c.prelude].names[name] {
+			some idx => return c.prelude * ITEM_SHIFT + idx,
+			none => {}
+		}
+	}
+	return -1;
+}
+
+/* the item a type name (`Foo`, `ast.Expr`, `Gtk.Window`) refers to; -1 */
+pure fn lookup_type_name(c: Compiler, m: i64, name: str) -> i64 {
+	var base = name.dup();
+	match name.find("<") {
+		some lt => {
+			base = name[0..lt];
+		}
+		none => {}
+	}
+	match base.rfind(".") {
+		none => return lookup_name(c, m, base),
+		some dot => {
+			let mm = lookup_module(c, m, base[0..dot]);
+			if mm < 0 {
+				return -1;
+			}
+			match c.modules[mm].names[base[dot + 1..]] {
+				some idx => return mm * ITEM_SHIFT + idx,
+				none => return -1,
+			}
+		}
+	}
+}
+
+/* the semantic token type of an item */
+pure fn item_tok(c: Compiler, id: i64) -> i64 {
+	let it = item_of(c, id);
+	return match it.k {
+		IFn { .. } => match it.impl_self.len() > 0 {
+			true => TK_METHOD,
+			false => TK_FUNCTION,
+		},
+		IExternFn { .. } => match it.is_signal {
+			true => TK_EVENT,
+			false => match it.gir_prop.len() > 0 {
+				true => TK_PROPERTY,
+				false => TK_FUNCTION,
+			},
+		},
+		IStruct { .. } => TK_STRUCT,
+		ISum { .. } => TK_ENUM,
+		IExternType { .. } => TK_TYPE,
+		IIface { .. } => TK_INTERFACE,
+		IConst { .. } => TK_VARIABLE,
+		_ => TK_TYPE,
+	};
+}
+
+pure fn item_mods(c: Compiler, id: i64) -> i64 {
+	let it = item_of(c, id);
+	var m = 0;
+	if it.k is IConst {
+		m = MOD_READONLY;
+	}
+	let md = c.modules[id / ITEM_SHIFT];
+	if md.is_prelude || md.is_gir {
+		m = m + MOD_DEFAULTLIB;
+	}
+	return m;
+}
+
+/* ---- occurrences ---- */
+
+struct Occ {
+	off: i64,
+	len: i64,
+	key: own str,
+	tok: i64,
+	mods: i64,
+	decl: bool,
+}
+
+/*
+ * The walk's output: occurrences, and aliases (a lambda capture's symbol
+ * inside the lambda is the same variable as the captured one outside):
+ * `als` holds "inner outer" key pairs.
+ */
+struct Occs {
+	list: own [Occ],
+	als: own [str],
+}
+
+/* record a name at `off`; `want` (when not empty) must be the identifier there */
+@changes(o)
+pure fn occ_at(o: Occs, b: [u8], off: i64, want: str, key: str, tok: i64, mods: i64, decl: bool) {
+	var at = off;
+	if at >= 0 && at < b.len() && b[at] == '.' {
+		at += 1;
+	}
+	if at < 0 || at >= b.len() {
+		return;
+	}
+	let n = ident_len(b, at);
+	if n == 0 {
+		return;
+	}
+	if want.len() > 0 && bytes_slice(b, at, at + n) != want {
+		return;
+	}
+	var dm = mods;
+	if decl {
+		dm = mods + MOD_DECL;
+	}
+	o.list.push(Occ { off = at, len = n, key = key.dup(), tok = tok, mods = dm, decl = decl });
+}
+
+pure fn sym_key(id: i64) -> own str = "s${id}";
+
+@changes(o)
+pure fn occ_item(o: Occs, c: Compiler, b: [u8], off: i64, id: i64, decl: bool) {
+	let cid = canon_item(c, id);
+	occ_at(o, b, off, "", "i${cid}", item_tok(c, cid), item_mods(c, cid), decl);
+}
+
+@changes(o)
+pure fn occ_sym(o: Occs, c: Compiler, b: [u8], off: i64, want: str, sid: i64, decl: bool) {
+	if sid < 0 || sid >= c.syms.len() {
+		occ_at(o, b, off, want, "", TK_VARIABLE, 0, decl);
+		return;
+	}
+	let s = c.syms[sid];
+	if s.kind == YItem {
+		if s.item >= 0 {
+			occ_item(o, c, b, off, s.item, decl);
+		}
+		return;
+	}
+	var tok = TK_VARIABLE;
+	if s.kind == YParam {
+		tok = TK_PARAMETER;
+	}
+	var mods = 0;
+	if !s.mutable {
+		mods = MOD_READONLY;
+	}
+	occ_at(o, b, off, want, sym_key(sid), tok, mods, decl);
+}
+
+/* a qualifier before `.`: a module, a type, or an ordinary expression */
+@changes(o)
+pure fn walk_qual(o: Occs, c: Compiler, b: [u8], m: i64, e: Expr) {
+	match e.k {
+		EIdent { name } => {
+			if e.sym < 0 && e.ty < 0 || e.sym < 0 && e.ty == TY_ERROR {
+				let mm = lookup_module(c, m, name);
+				if mm >= 0 {
+					occ_at(o, b, e.loc.off, name, "m${mm}", TK_NAMESPACE, 0, false);
+					return;
+				}
+				if starts_upper(name) {
+					let id = lookup_name(c, m, name);
+					if id >= 0 && item_kind_type(item_of(c, id)) {
+						occ_item(o, c, b, e.loc.off, id, false);
+						return;
+					}
+				}
+			}
+			walk_expr(o, c, b, m, e);
+		}
+		EField { obj, name } => {
+			match obj.k {
+				EIdent { name = q } => {
+					let mm = lookup_module(c, m, q);
+					if obj.sym < 0 && mm >= 0 && starts_upper(name) {
+						occ_at(o, b, obj.loc.off, q, "m${mm}", TK_NAMESPACE, 0, false);
+						match c.modules[mm].names[name] {
+							some idx => occ_item(o, c, b, e.loc.off, mm * ITEM_SHIFT + idx, false),
+							none => occ_at(o, b, e.loc.off, name, "", TK_TYPE, 0, false),
+						}
+						return;
+					}
+				}
+				_ => {}
+			}
+			walk_expr(o, c, b, m, e);
+		}
+		_ => walk_expr(o, c, b, m, e),
+	}
+}
+
+@changes(o)
+pure fn walk_exprs(o: Occs, c: Compiler, b: [u8], m: i64, es: [Expr]) {
+	for x in es {
+		walk_expr(o, c, b, m, x);
+	}
+}
+
+@changes(o)
+pure fn walk_opt(o: Occs, c: Compiler, b: [u8], m: i64, e: ?Expr) {
+	match e {
+		some x => walk_expr(o, c, b, m, x),
+		none => {}
+	}
+}
+
+/* the item a struct literal or a value of type `t` belongs to */
+pure fn type_item(c: Compiler, t: i64) -> i64 {
+	if t < 0 || t >= c.types.len() {
+		return -1;
+	}
+	return c.types[t].item;
+}
+
+@changes(o)
+pure fn walk_expr(o: Occs, c: Compiler, b: [u8], m: i64, e: Expr) {
+	match e.k {
+		EIdent { name } => {
+			if e.sym >= 0 {
+				occ_sym(o, c, b, e.loc.off, name, e.sym, false);
+			} else if e.item >= 0 {
+				occ_item(o, c, b, e.loc.off, e.item, false);
+			} else if e.is_ctor && e.vitem >= 0 && e.vidx >= 0 {
+				occ_at(o, b, e.loc.off, name, "v${canon_item(c, e.vitem)}.${e.vidx}", TK_ENUMMEMBER, 0, false);
+			} else if e.ty < 0 {
+				/* not checked: resolve by name */
+				let id = lookup_name(c, m, name);
+				if id >= 0 {
+					occ_item(o, c, b, e.loc.off, id, false);
+				} else {
+					occ_at(o, b, e.loc.off, name, "", TK_VARIABLE, 0, false);
+				}
+			}
+		}
+		ECall { callee, args } => {
+			var done = false;
+			if e.item >= 0 && !e.is_ctor {
+				let it = item_of(c, e.item);
+				match callee.k {
+					EIdent { name } => {
+						if callee.sym < 0 && callee.item < 0 {
+							occ_item(o, c, b, callee.loc.off, e.item, false);
+							done = true;
+						}
+					}
+					EField { obj, name } => {
+						if it.is_signal {
+							/* obj.signal.connect(f): the signal is obj's member */
+							match obj.k {
+								EField { obj = recv, .. } => {
+									walk_qual(o, c, b, m, recv);
+									occ_item(o, c, b, obj.loc.off, e.item, false);
+									done = true;
+								}
+								_ => {}
+							}
+						} else {
+							walk_qual(o, c, b, m, obj);
+							occ_item(o, c, b, callee.loc.off, e.item, false);
+							done = true;
+						}
+					}
+					_ => {}
+				}
+			}
+			if !done {
+				match callee.k {
+					EField { obj, name } => {
+						if callee.ty < 0 && e.builtin == BNone {
+							walk_qual(o, c, b, m, obj);
+							occ_at(o, b, callee.loc.off, name, "", TK_METHOD, 0, false);
+						} else if e.builtin != BNone && e.is_method {
+							walk_qual(o, c, b, m, obj);
+							occ_at(o, b, callee.loc.off, name, "", TK_METHOD, MOD_DEFAULTLIB, false);
+						} else {
+							walk_expr(o, c, b, m, callee);
+						}
+					}
+					EIdent { name } => {
+						if callee.sym < 0 && callee.item < 0 && callee.ty < 0 {
+							let id = lookup_name(c, m, name);
+							if id >= 0 {
+								occ_item(o, c, b, callee.loc.off, id, false);
+							} else {
+								occ_at(o, b, callee.loc.off, name, "", TK_FUNCTION, 0, false);
+							}
+						} else {
+							walk_expr(o, c, b, m, callee);
+						}
+					}
+					_ => walk_expr(o, c, b, m, callee),
+				}
+			}
+			walk_exprs(o, c, b, m, args);
+		}
+		EField { obj, name } => {
+			if e.is_ctor {
+				walk_qual(o, c, b, m, obj);
+				if e.vitem >= 0 && e.vidx >= 0 {
+					occ_at(o, b, e.loc.off, name, "v${canon_item(c, e.vitem)}.${e.vidx}", TK_ENUMMEMBER, 0, false);
+				} else {
+					occ_at(o, b, e.loc.off, name, "", TK_ENUMMEMBER, 0, false);
+				}
+			} else if e.sym >= 0 {
+				walk_qual(o, c, b, m, obj);
+				occ_sym(o, c, b, e.loc.off, name, e.sym, false);
+			} else if e.builtin == BProp && e.item >= 0 {
+				walk_expr(o, c, b, m, obj);
+				occ_item(o, c, b, e.loc.off, e.item, false);
+			} else if e.vitem >= 0 {
+				walk_expr(o, c, b, m, obj);
+				occ_at(o, b, e.loc.off, name, "f${canon_item(c, e.vitem)}.${name}", TK_PROPERTY, 0, false);
+			} else {
+				walk_qual(o, c, b, m, obj);
+				occ_at(o, b, e.loc.off, name, "", TK_PROPERTY, 0, false);
+			}
+		}
+		EConstruct { name, fields } => {
+			var owner = -1;
+			var vkey = "".dup();
+			if e.vitem >= 0 && e.vidx >= 0 {
+				vkey = "v${canon_item(c, e.vitem)}.${e.vidx}";
+			} else {
+				owner = type_item(c, e.ty);
+				if owner < 0 && e.ty < 0 {
+					owner = lookup_type_name(c, m, name);
+				}
+			}
+			var last = name.dup();
+			match name.rfind(".") {
+				some dot => {
+					let mm = lookup_module(c, m, name[0..dot]);
+					if mm >= 0 {
+						occ_at(o, b, e.loc.off, "", "m${mm}", TK_NAMESPACE, 0, false);
+					}
+					last = name[dot + 1..];
+				}
+				none => {}
+			}
+			let at = find_word(b, e.loc.off, last, 256);
+			if vkey.len() > 0 {
+				occ_at(o, b, at, last, vkey, TK_ENUMMEMBER, 0, false);
+			} else if owner >= 0 {
+				occ_item(o, c, b, at, owner, false);
+			} else {
+				occ_at(o, b, at, last, "", TK_STRUCT, 0, false);
+			}
+			for fi in fields {
+				if vkey.len() > 0 {
+					occ_at(o, b, fi.loc.off, fi.name, "g${canon_item(c, e.vitem)}.${e.vidx}.${fi.name}", TK_PROPERTY, 0, false);
+				} else if owner >= 0 {
+					occ_at(o, b, fi.loc.off, fi.name, "f${canon_item(c, owner)}.${fi.name}", TK_PROPERTY, 0, false);
+				} else {
+					occ_at(o, b, fi.loc.off, fi.name, "", TK_PROPERTY, 0, false);
+				}
+				walk_expr(o, c, b, m, fi.value);
+			}
+		}
+		EEnumShort { name } => {
+			if e.vitem >= 0 && e.vidx >= 0 {
+				occ_at(o, b, e.loc.off, name, "v${canon_item(c, e.vitem)}.${e.vidx}", TK_ENUMMEMBER, 0, false);
+			} else {
+				occ_at(o, b, e.loc.off, name, "", TK_ENUMMEMBER, 0, false);
+			}
+		}
+		EStr { parts } => {
+			for pt in parts {
+				walk_opt(o, c, b, m, pt.expr);
+			}
+		}
+		ESome { inner } => walk_expr(o, c, b, m, inner),
+		EIndex { obj, index } => {
+			walk_expr(o, c, b, m, obj);
+			walk_expr(o, c, b, m, index);
+		}
+		ESlice { obj, lo, hi } => {
+			walk_expr(o, c, b, m, obj);
+			walk_expr(o, c, b, m, lo);
+			walk_opt(o, c, b, m, hi);
+		}
+		EUnary { operand, .. } => walk_expr(o, c, b, m, operand),
+		EBinary { lhs, rhs, .. } => {
+			walk_expr(o, c, b, m, lhs);
+			walk_expr(o, c, b, m, rhs);
+		}
+		ECast { operand, target } => {
+			walk_expr(o, c, b, m, operand);
+			walk_te(o, c, b, m, target);
+		}
+		ETry { call } => walk_expr(o, c, b, m, call),
+		ECoalesce { lhs, rhs } => {
+			walk_expr(o, c, b, m, lhs);
+			walk_expr(o, c, b, m, rhs);
+		}
+		EArray { elems } => walk_exprs(o, c, b, m, elems),
+		EMap { keys, vals } => {
+			walk_exprs(o, c, b, m, keys);
+			walk_exprs(o, c, b, m, vals);
+		}
+		EMatch { scrut, arms } => {
+			walk_expr(o, c, b, m, scrut);
+			for a in arms {
+				walk_pat(o, c, b, m, a.pat);
+				walk_opt(o, c, b, m, a.guard);
+				walk_expr(o, c, b, m, a.body);
+			}
+		}
+		EIs { operand, .. } => walk_expr(o, c, b, m, operand),
+		EInline { binds, result, .. } => {
+			walk_exprs(o, c, b, m, binds);
+			match result {
+				some te => walk_te(o, c, b, m, te),
+				none => {}
+			}
+		}
+		EBlock { block, value } => {
+			walk_block(o, c, b, m, block);
+			walk_opt(o, c, b, m, value);
+		}
+		EMove { operand } => walk_expr(o, c, b, m, operand),
+		ETuple { elems } => walk_exprs(o, c, b, m, elems),
+		ELambda { caps, .. } => {
+			for cap in caps {
+				walk_expr(o, c, b, m, cap.value);
+				var outer = "".dup();
+				match cap.value.k {
+					EIdent { .. } => {
+						if cap.value.sym >= 0 && cap.value.loc.off == cap.loc.off {
+							outer = sym_key(cap.value.sym);
+						}
+					}
+					EMove { operand } => {
+						if operand.sym >= 0 {
+							outer = sym_key(operand.sym);
+						}
+					}
+					_ => {}
+				}
+				if cap.sym >= 0 {
+					if outer.len() > 0 {
+						o.als.push("${sym_key(cap.sym)} ${outer}");
+					} else {
+						occ_at(o, b, find_word(b, cap.loc.off, cap.name, 64), cap.name, sym_key(cap.sym), TK_VARIABLE, 0, true);
+					}
+				}
+			}
+		}
+		EAwait { operand } => walk_expr(o, c, b, m, operand),
+		ECommand { words, redir_targets, .. } => {
+			walk_exprs(o, c, b, m, words);
+			walk_exprs(o, c, b, m, redir_targets);
+		}
+		EGlob { pattern } => walk_expr(o, c, b, m, pattern),
+		_ => {}
+	}
+}
+
+@changes(o)
+pure fn walk_pat(o: Occs, c: Compiler, b: [u8], m: i64, p: Pattern) {
+	match p.k {
+		PBind { name } => occ_sym(o, c, b, p.loc.off, name, p.sym, true),
+		PVariant { name, fields } => {
+			var last = name.dup();
+			match name.rfind(".") {
+				some dot => {
+					last = name[dot + 1..];
+				}
+				none => {}
+			}
+			let at = find_word(b, p.loc.off, last, 128);
+			var vkey = "".dup();
+			if p.vitem >= 0 && p.vidx >= 0 {
+				vkey = "v${canon_item(c, p.vitem)}.${p.vidx}";
+			}
+			occ_at(o, b, at, last, vkey, TK_ENUMMEMBER, 0, false);
+			for fp in fields {
+				var fkey = "".dup();
+				if vkey.len() > 0 {
+					fkey = "g${canon_item(c, p.vitem)}.${p.vidx}.${fp.name}";
+				}
+				match fp.pat {
+					some sub => {
+						if sub.loc.off != fp.loc.off {
+							occ_at(o, b, fp.loc.off, fp.name, fkey, TK_PROPERTY, 0, false);
+						}
+						walk_pat(o, c, b, m, sub);
+					}
+					none => occ_at(o, b, fp.loc.off, fp.name, "", TK_VARIABLE, 0, true),
+				}
+			}
+		}
+		PSome { sub } => walk_pat(o, c, b, m, sub),
+		POk { sub } => walk_pat(o, c, b, m, sub),
+		PErr { sub } => walk_pat(o, c, b, m, sub),
+		PEnumShort { name } => {
+			var vkey = "".dup();
+			if p.vitem >= 0 && p.vidx >= 0 {
+				vkey = "v${canon_item(c, p.vitem)}.${p.vidx}";
+			}
+			occ_at(o, b, p.loc.off, name, vkey, TK_ENUMMEMBER, 0, false);
+		}
+		PTuple { elems } => {
+			for x in elems {
+				walk_pat(o, c, b, m, x);
+			}
+		}
+		_ => {}
+	}
+}
+
+pure fn is_prim_name(n: str) -> bool {
+	return n == "i8" || n == "i16" || n == "i32" || n == "i64" || n == "u8" || n == "u16" || n == "u32" || n == "u64" ||
+		n == "int" || n == "f32" || n == "f64" || n == "str" || n == "bool" || n == "GError" || n == "Self";
+}
+
+@changes(o)
+pure fn walk_te(o: Occs, c: Compiler, b: [u8], m: i64, te: TypeExpr) {
+	match te.kind {
+		TENamed => {
+			if te.name.len() == 0 {
+				return;
+			}
+			if is_prim_name(te.name) {
+				occ_at(o, b, te.loc.off, te.name, "", TK_TYPE, MOD_DEFAULTLIB, false);
+				return;
+			}
+			var base = te.name.dup();
+			match te.name.find("<") {
+				some lt => {
+					base = te.name[0..lt];
+				}
+				none => {}
+			}
+			var last = base.dup();
+			match base.rfind(".") {
+				some dot => {
+					let mm = lookup_module(c, m, base[0..dot]);
+					if mm >= 0 {
+						occ_at(o, b, te.loc.off, "", "m${mm}", TK_NAMESPACE, 0, false);
+					}
+					last = base[dot + 1..];
+				}
+				none => {}
+			}
+			let at = find_word(b, te.loc.off, last, 128);
+			let id = lookup_type_name(c, m, te.name);
+			if id >= 0 {
+				occ_item(o, c, b, at, id, false);
+			} else {
+				occ_at(o, b, at, last, "", TK_TYPEPARAM, 0, false);
+			}
+		}
+		_ => {
+			match te.elem {
+				some x => walk_te(o, c, b, m, x),
+				none => {}
+			}
+			match te.key {
+				some x => walk_te(o, c, b, m, x),
+				none => {}
+			}
+			for x in te.elems {
+				walk_te(o, c, b, m, x);
+			}
+		}
+	}
+}
+
+@changes(o)
+pure fn walk_block(o: Occs, c: Compiler, b: [u8], m: i64, bl: Block) {
+	for s in bl.stmts {
+		walk_stmt(o, c, b, m, s);
+	}
+}
+
+@changes(o)
+pure fn walk_contracts(o: Occs, c: Compiler, b: [u8], m: i64, ks: [Contract]) {
+	for k in ks {
+		walk_expr(o, c, b, m, k.cond);
+	}
+}
+
+@changes(o)
+pure fn walk_stmt(o: Occs, c: Compiler, b: [u8], m: i64, s: Stmt) {
+	match s.k {
+		SLet { name, texpr, init, .. } => {
+			occ_sym(o, c, b, find_word(b, s.loc.off + 3, name, 256), name, s.sym, true);
+			match texpr {
+				some te => walk_te(o, c, b, m, te),
+				none => {}
+			}
+			walk_expr(o, c, b, m, init);
+		}
+		SLetTuple { names, init, .. } => {
+			var from = s.loc.off + 3;
+			for i, n in names {
+				let at = find_word(b, from, n, 256);
+				if n != "_" {
+					var sid = -1;
+					if i < s.syms.len() {
+						sid = s.syms[i];
+					}
+					occ_sym(o, c, b, at, n, sid, true);
+				}
+				if at >= 0 {
+					from = at + n.len();
+				}
+			}
+			walk_expr(o, c, b, m, init);
+		}
+		SAssign { target, value, .. } => {
+			walk_expr(o, c, b, m, target);
+			walk_expr(o, c, b, m, value);
+		}
+		SExpr { e } => walk_expr(o, c, b, m, e),
+		SIf { cond, then_b, else_s } => {
+			walk_expr(o, c, b, m, cond);
+			walk_block(o, c, b, m, then_b);
+			match else_s {
+				some es => walk_stmt(o, c, b, m, es),
+				none => {}
+			}
+		}
+		SWhile { cond, body } => {
+			walk_expr(o, c, b, m, cond);
+			walk_contracts(o, c, b, m, s.contracts);
+			walk_block(o, c, b, m, body);
+		}
+		SFor { name, name2, iter, hi, body, .. } => {
+			let at = find_word(b, s.loc.off + 3, name, 128);
+			if name != "_" {
+				occ_sym(o, c, b, at, name, s.sym, true);
+			}
+			match name2 {
+				some n2 => occ_sym(o, c, b, find_word(b, at + 1, n2, 128), n2, s.sym2, true),
+				none => {}
+			}
+			walk_expr(o, c, b, m, iter);
+			walk_opt(o, c, b, m, hi);
+			walk_block(o, c, b, m, body);
+		}
+		SReturn { value } => walk_opt(o, c, b, m, value),
+		SBlock { body } => walk_block(o, c, b, m, body),
+		_ => {}
+	}
+}
+
+@changes(o)
+pure fn walk_params(o: Occs, c: Compiler, b: [u8], m: i64, params: [Param]) {
+	for p in params {
+		occ_at(o, b, p.loc.off, p.name, match p.sym >= 0 {
+			true => sym_key(p.sym),
+			false => "".dup(),
+		}, TK_PARAMETER, MOD_READONLY, true);
+		if p.texpr.kind != TEUnit || p.texpr.name.len() > 0 {
+			walk_te(o, c, b, m, p.texpr);
+		}
+	}
+}
+
+@changes(o)
+pure fn walk_item(o: Occs, c: Compiler, b: [u8], m: i64, id: i64) {
+	let it = item_of(c, id);
+	if it.is_instance || it.generic_of >= 0 {
+		return;
+	}
+	match it.k {
+		IFn { params, ret, body, .. } => {
+			if !it.is_lambda && it.test_title.len() == 0 && !it.name.contains(":") {
+				occ_item(o, c, b, it.loc.off, id, true);
+			}
+			walk_params(o, c, b, m, params);
+			match ret {
+				some te => walk_te(o, c, b, m, te),
+				none => {}
+			}
+			walk_contracts(o, c, b, m, it.contracts);
+			walk_block(o, c, b, m, body);
+		}
+		IExternFn { params, ret, .. } => {
+			if it.name.contains(":") {
+				return;
+			}
+			if it.impl_self.len() > 0 {
+				/* a GInterface method's dispatcher: named in the iface */
+				let pfx = "${snake_case(it.impl_self)}_";
+				var mn = it.name.dup();
+				if it.name.starts_with(pfx) {
+					mn = it.name[pfx.len()..];
+				}
+				occ_item(o, c, b, find_word(b, it.loc.off, mn, 128), id, true);
+				return;
+			}
+			occ_item(o, c, b, it.loc.off, id, true);
+			walk_params(o, c, b, m, params);
+			match ret {
+				some te => walk_te(o, c, b, m, te),
+				none => {}
+			}
+		}
+		IStruct { fields } => {
+			occ_item(o, c, b, it.loc.off, id, true);
+			for f in fields {
+				occ_at(o, b, f.loc.off, f.name, "f${id}.${f.name}", TK_PROPERTY, 0, true);
+				walk_te(o, c, b, m, f.texpr);
+			}
+		}
+		ISum { variants, .. } => {
+			occ_item(o, c, b, it.loc.off, id, true);
+			for vi, v in variants {
+				occ_at(o, b, v.loc.off, v.name, "v${id}.${vi}", TK_ENUMMEMBER, 0, true);
+				for f in v.fields {
+					occ_at(o, b, f.loc.off, f.name, "g${id}.${vi}.${f.name}", TK_PROPERTY, 0, true);
+					walk_te(o, c, b, m, f.texpr);
+				}
+			}
+		}
+		IExternType { .. } => occ_item(o, c, b, it.loc.off, id, true),
+		IConst { texpr, value } => {
+			occ_item(o, c, b, it.loc.off, id, true);
+			match texpr {
+				some te => walk_te(o, c, b, m, te),
+				none => {}
+			}
+			walk_expr(o, c, b, m, value);
+		}
+		IIface { methods } => {
+			occ_item(o, c, b, it.loc.off, id, true);
+			let pfx = snake_case(it.name);
+			for im in methods {
+				if !c.modules[m].names.has("${pfx}_${im.name}") {
+					occ_at(o, b, find_word(b, im.loc.off, im.name, 128), im.name, "q${id}.${im.name}", TK_METHOD, 0, true);
+				}
+				walk_params(o, c, b, m, im.params);
+				match im.ret {
+					some te => walk_te(o, c, b, m, te),
+					none => {}
+				}
+			}
+		}
+		IImpl { iface_name, target, .. } => {
+			let ia = find_word(b, it.loc.off, iface_name, 256);
+			let iid = lookup_type_name(c, m, iface_name);
+			if iid >= 0 {
+				occ_item(o, c, b, ia, iid, false);
+			}
+			let tid = lookup_type_name(c, m, target);
+			if tid >= 0 {
+				var from = it.loc.off;
+				if ia >= 0 {
+					from = ia + iface_name.len();
+				}
+				occ_item(o, c, b, find_word(b, from, last_component(target), 256), tid, false);
+			}
+		}
+		_ => {}
+	}
+}
+
+/* every occurrence in module `m` (whose source bytes are `b`) */
+pure fn module_occs(c: Compiler, m: i64) -> own Occs {
+	var o = Occs { list = [], als = [] };
+	if m < 0 || m >= c.modules.len() || c.modules[m].src < 0 || c.modules[m].is_gir {
+		return o;
+	}
+	let md = c.modules[m];
+	let b = c.d.sources[md.src].bytes;
+	for imp in md.imports {
+		if imp.mod_id >= 0 {
+			var at = imp.loc.off;
+			if !imp.gir {
+				at = find_word(b, imp.loc.off, last_component(imp.path), 256);
+			}
+			occ_at(o, b, at, "", "m${imp.mod_id}", TK_NAMESPACE, 0, false);
+		}
+	}
+	for i in 0..md.items.len() {
+		walk_item(o, c, b, m, m * ITEM_SHIFT + i);
+	}
+	return o;
+}
+
+/* follow capture aliases to the outermost key */
+pure fn canon_key(als: [str], key: str) -> own str {
+	var k = key.dup();
+	var guard = 0;
+	var moved = true;
+	while moved && guard < 32 {
+		moved = false;
+		guard += 1;
+		for a in als {
+			match a.find(" ") {
+				some sp => {
+					if a[0..sp] == k {
+						k = a[sp + 1..];
+						moved = true;
+						break;
+					}
+				}
+				none => {}
+			}
+		}
+	}
+	return k;
+}
+
+/* the occurrence covering `off` (its index), or -1 */
+pure fn occ_index_at(o: Occs, off: i64) -> i64 {
+	var best = -1;
+	for i, x in o.list {
+		if off >= x.off && off <= x.off + x.len {
+			if best < 0 || (o.list[best].key.len() == 0 && x.key.len() > 0) {
+				best = i;
+			}
+		}
+	}
+	return best;
+}
+
+/* the canonical key at `off` ("" when there is none) */
+pure fn key_at(o: Occs, off: i64) -> own str {
+	let i = occ_index_at(o, off);
+	if i < 0 {
+		return "".dup();
+	}
+	return canon_key(o.als, o.list[i].key);
+}
+
+/* indexes of the occurrences of `key` (aliases included) */
+pure fn occs_of(o: Occs, key: str) -> own [i64] {
+	var out: [i64] = [];
+	if key.len() == 0 {
+		return out;
+	}
+	for i, x in o.list {
+		if x.key.len() > 0 && canon_key(o.als, x.key) == key {
+			out.push(i);
+		}
+	}
+	return out;
+}
+
+/* the item id in an `i<id>` key, or -1 */
+pure fn key_item(key: str) -> i64 {
+	if !key.starts_with("i") {
+		return -1;
+	}
+	return key[1..].parse_i64() ?? -1;
+}
+
+/* the symbol id in an `s<id>` key, or -1 */
+pure fn key_sym(key: str) -> i64 {
+	if !key.starts_with("s") {
+		return -1;
+	}
+	return key[1..].parse_i64() ?? -1;
+}
+
+/* the module id in an `m<id>` key, or -1 */
+pure fn key_module(key: str) -> i64 {
+	if !key.starts_with("m") {
+		return -1;
+	}
+	return key[1..].parse_i64() ?? -1;
+}
+
+/* ---- types as text ---- */
+
+/* a written type, for items the checker did not resolve */
+pure fn te_text(te: TypeExpr) -> own str {
+	var q = "";
+	if te.q == QOwn {
+		q = "own ";
+	} else if te.q == QBorrow {
+		q = "borrow ";
+	}
+	var n = "";
+	if te.nullable {
+		n = "?";
+	}
+	let body = match te.kind {
+		TENamed => te.name.dup(),
+		TEArray => match te.elem {
+			some x => "[${te_text(x)}]",
+			none => "[?]".dup(),
+		},
+		TEMap => match te.key {
+			some k => match te.elem {
+				some v => "{${te_text(k)}: ${te_text(v)}}",
+				none => "{?}".dup(),
+			},
+			none => "{?}".dup(),
+		},
+		TEUnit => "()".dup(),
+		TETuple => {
+			var parts: [str] = [];
+			for x in te.elems {
+				parts.push(te_text(x));
+			}
+			"(${parts.join(", ")})"
+		},
+		TEFn => {
+			var parts: [str] = [];
+			for x in te.elems {
+				parts.push(te_text(x));
+			}
+			var r = "".dup();
+			match te.elem {
+				some x => {
+					r = " -> ${te_text(x)}";
+				}
+				none => {}
+			}
+			"fn(${parts.join(", ")})${r}"
+		},
+	};
+	return "${q}${n}${body}";
+}
+
+/* `own T` / `borrow T` / `T` for a slot of type `t` */
+pure fn slot_text(c: Compiler, t: i64, ownp: bool) -> own str {
+	if t < 0 {
+		return "?".dup();
+	}
+	if is_pointer(c, t) {
+		if ownp {
+			return "own ${tname(c, t)}";
+		}
+		return "borrow ${tname(c, t)}";
+	}
+	return tname(c, t);
+}
+
+pure fn param_text(c: Compiler, p: Param) -> own str {
+	if p.ty >= 0 {
+		var o = "";
+		if p.ownp && is_pointer(c, p.ty) {
+			o = "own ";
+		}
+		return "${p.name}: ${o}${tname(c, p.ty)}";
+	}
+	if p.texpr.kind == TEUnit && p.texpr.name.len() == 0 {
+		return p.name.dup();
+	}
+	return "${p.name}: ${te_text(p.texpr)}";
+}
+
+/* the result part of a function's signature: ` -> T ! GError` */
+pure fn ret_text(c: Compiler, it: Item) -> own str {
+	var out = "".dup();
+	if it.ret_ty >= 0 && c.types[it.ret_ty].kind != KUnit {
+		var o = "";
+		if it.ret_own && is_pointer(c, it.ret_ty) {
+			o = "own ";
+		}
+		out = " -> ${o}${tname(c, it.ret_ty)}";
+	} else if it.ret_ty < 0 {
+		let r = match it.k {
+			IFn { ret, .. } => match ret {
+				some te => " -> ${te_text(te)}",
+				none => "".dup(),
+			},
+			IExternFn { ret, .. } => match ret {
+				some te => " -> ${te_text(te)}",
+				none => "".dup(),
+			},
+			_ => "".dup(),
+		};
+		out = r;
+	}
+	if item_fallible(it) {
+		out = "${out} ! GError";
+	}
+	return out;
+}
+
+/* the parameters shown for a function (a method call hides its receiver) */
+pure fn sig_params(c: Compiler, id: i64, skip_self: bool) -> own [str] {
+	var out: [str] = [];
+	for i, p in item_params(c, item_of(c, id)) {
+		if skip_self && i == 0 {
+			continue;
+		}
+		out.push(param_text(c, p));
+	}
+	return out;
+}
+
+/* `name(a: T, b: own U) -> R` */
+pure fn fn_label(c: Compiler, id: i64, name: str, skip_self: bool) -> own str {
+	let it = item_of(c, id);
+	return "${name}(${sig_params(c, id, skip_self).join(", ")})${ret_text(c, it)}";
+}
+
+/* one line describing an item: its kind and signature or type */
+pure fn item_detail(c: Compiler, id: i64) -> own str {
+	let it = item_of(c, id);
+	var pure_ = "";
+	if it.is_pure {
+		pure_ = "pure ";
+	}
+	return match it.k {
+		IFn { .. } => "${pure_}fn ${fn_label(c, id, it.name, false)}",
+		IExternFn { .. } => match it.is_signal {
+			true => "signal ${fn_label(c, id, last_signal_name(it.name), true)}",
+			false => match it.gir_prop.len() > 0 {
+				true => "property ${tname(c, it.ret_ty)} (${it.gir_prop})",
+				false => "${pure_}fn ${fn_label(c, id, it.name, false)}",
+			},
+		},
+		IStruct { fields } => "struct ${it.name} (${fields.len()} fields)",
+		ISum { variants, is_enum } => match is_enum {
+			true => "enum ${it.name}",
+			false => "type ${it.name} (${variants.len()} variants)",
+		},
+		IExternType { cname, .. } => "type ${it.name} (${cname})",
+		IIface { methods } => "iface ${it.name} (${methods.len()} methods)",
+		IConst { texpr, .. } => match it.ty >= 0 {
+			true => "let ${it.name}: ${tname(c, it.ty)}",
+			false => match texpr {
+				some te => "let ${it.name}: ${te_text(te)}",
+				none => "let ${it.name}".dup(),
+			},
+		},
+		_ => it.name.dup(),
+	};
+}
+
+pure fn last_signal_name(n: str) -> own str {
+	match n.find("::") {
+		some i => return n[i + 2..],
+		none => return n.dup(),
+	}
+}
+
+/* ---- scopes ---- */
+
+/* a local, parameter or capture visible at a point */
+struct Bind {
+	name: own str,
+	ty: i64,
+	ownp: bool,
+	mutable: bool,
+	/* 0 a parameter, 1 a local, 2 a lambda capture */
+	kind: i64,
+	off: i64,
+	sym: i64,
+}
+
+pure fn sym_bind(c: Compiler, name: str, sid: i64, kind: i64, off: i64) -> own Bind {
+	if sid >= 0 && sid < c.syms.len() {
+		let s = c.syms[sid];
+		return Bind { name = name.dup(), ty = s.ty, ownp = s.ownp, mutable = s.mutable, kind = kind, off = off, sym = sid };
+	}
+	return Bind { name = name.dup(), ty = -1, ownp = false, mutable = false, kind = kind, off = off, sym = -1 };
+}
+
+/* the function (lambdas included) of module `m` whose body holds `off`; -1 */
+pure fn fn_at(c: Compiler, m: i64, off: i64) -> i64 {
+	var best = -1;
+	var best_off = -1;
+	if m < 0 || m >= c.modules.len() {
+		return -1;
+	}
+	for i, it in c.modules[m].items {
+		if it.is_instance {
+			continue;
+		}
+		match it.k {
+			IFn { body, .. } => {
+				if body.loc.src == c.modules[m].src && body.loc.off <= off && off <= body.end_loc.off && body.end_loc.off > body.loc.off {
+					if body.loc.off > best_off {
+						best = m * ITEM_SHIFT + i;
+						best_off = body.loc.off;
+					}
+				}
+			}
+			_ => {}
+		}
+	}
+	return best;
+}
+
+pure fn in_block(bl: Block, off: i64) -> bool {
+	return bl.loc.off <= off && off <= bl.end_loc.off;
+}
+
+@changes(out)
+pure fn scope_pat(out: [Bind], c: Compiler, b: [u8], p: Pattern) {
+	match p.k {
+		PBind { name } => out.push(sym_bind(c, name, p.sym, 1, p.loc.off)),
+		PVariant { fields, .. } => {
+			for fp in fields {
+				match fp.pat {
+					some sub => scope_pat(out, c, b, sub),
+					none => out.push(sym_bind(c, fp.name, -1, 1, fp.loc.off)),
+				}
+			}
+		}
+		PSome { sub } => scope_pat(out, c, b, sub),
+		POk { sub } => scope_pat(out, c, b, sub),
+		PErr { sub } => scope_pat(out, c, b, sub),
+		PTuple { elems } => {
+			for x in elems {
+				scope_pat(out, c, b, x);
+			}
+		}
+		_ => {}
+	}
+}
+
+/* bindings introduced inside expression `e` that are visible at `off` */
+@changes(out)
+pure fn scope_expr(out: [Bind], c: Compiler, b: [u8], e: Expr, off: i64) {
+	match e.k {
+		EMatch { scrut, arms } => {
+			scope_expr(out, c, b, scrut, off);
+			var at = -1;
+			for i, a in arms {
+				if a.loc.off <= off {
+					at = i;
+				}
+			}
+			if at >= 0 {
+				scope_pat(out, c, b, arms[at].pat);
+				scope_expr(out, c, b, arms[at].body, off);
+			}
+		}
+		EBlock { block, value } => {
+			if in_block(block, off) {
+				scope_block(out, c, b, block, off);
+				match value {
+					some v => scope_expr(out, c, b, v, off),
+					none => {}
+				}
+			}
+		}
+		ECall { callee, args } => {
+			scope_expr(out, c, b, callee, off);
+			for a in args {
+				scope_expr(out, c, b, a, off);
+			}
+		}
+		EField { obj, .. } => scope_expr(out, c, b, obj, off),
+		EBinary { lhs, rhs, .. } => {
+			scope_expr(out, c, b, lhs, off);
+			scope_expr(out, c, b, rhs, off);
+		}
+		EUnary { operand, .. } => scope_expr(out, c, b, operand, off),
+		ETry { call } => scope_expr(out, c, b, call, off),
+		ECoalesce { lhs, rhs } => {
+			scope_expr(out, c, b, lhs, off);
+			scope_expr(out, c, b, rhs, off);
+		}
+		EConstruct { fields, .. } => {
+			for f in fields {
+				scope_expr(out, c, b, f.value, off);
+			}
+		}
+		EArray { elems } => {
+			for x in elems {
+				scope_expr(out, c, b, x, off);
+			}
+		}
+		_ => {}
+	}
+}
+
+@changes(out)
+pure fn scope_stmt(out: [Bind], c: Compiler, b: [u8], s: Stmt, off: i64) {
+	match s.k {
+		SLet { init, .. } => scope_expr(out, c, b, init, off),
+		SLetTuple { init, .. } => scope_expr(out, c, b, init, off),
+		SAssign { value, .. } => scope_expr(out, c, b, value, off),
+		SExpr { e } => scope_expr(out, c, b, e, off),
+		SReturn { value } => match value {
+			some v => scope_expr(out, c, b, v, off),
+			none => {}
+		},
+		SIf { cond, then_b, else_s } => {
+			scope_expr(out, c, b, cond, off);
+			if in_block(then_b, off) {
+				scope_block(out, c, b, then_b, off);
+			} else {
+				match else_s {
+					some es => scope_stmt(out, c, b, es, off),
+					none => {}
+				}
+			}
+		}
+		SWhile { body, .. } => {
+			if in_block(body, off) {
+				scope_block(out, c, b, body, off);
+			}
+		}
+		SFor { name, name2, body, .. } => {
+			if in_block(body, off) {
+				if name != "_" {
+					out.push(sym_bind(c, name, s.sym, 1, s.loc.off));
+				}
+				match name2 {
+					some n2 => out.push(sym_bind(c, n2, s.sym2, 1, s.loc.off)),
+					none => {}
+				}
+				scope_block(out, c, b, body, off);
+			}
+		}
+		SBlock { body } => {
+			if in_block(body, off) {
+				scope_block(out, c, b, body, off);
+			}
+		}
+		_ => {}
+	}
+}
+
+/* where a statement starts (an expression statement's location is its operator or call) */
+pure fn stmt_start(s: Stmt) -> i64 {
+	var at = s.loc.off;
+	let e_at = match s.k {
+		SExpr { e } => expr_start(e),
+		SAssign { target, .. } => expr_start(target),
+		_ => -1,
+	};
+	if e_at >= 0 && e_at < at {
+		at = e_at;
+	}
+	return at;
+}
+
+@changes(out)
+pure fn scope_block(out: [Bind], c: Compiler, b: [u8], bl: Block, off: i64) {
+	for i, s in bl.stmts {
+		if stmt_start(s) >= off {
+			break;
+		}
+		var next = bl.end_loc.off;
+		if i + 1 < bl.stmts.len() {
+			next = stmt_start(bl.stmts[i + 1]);
+		}
+		match s.k {
+			SLet { name, .. } => {
+				let at = find_word(b, s.loc.off + 3, name, 256);
+				/* visible after its own statement */
+				if off >= next || off >= construct_end(b, s.loc.off) {
+					out.push(sym_bind(c, name, s.sym, 1, at));
+				}
+			}
+			SLetTuple { names, .. } => {
+				if off >= next || off >= construct_end(b, s.loc.off) {
+					for k, n in names {
+						if n != "_" {
+							var sid = -1;
+							if k < s.syms.len() {
+								sid = s.syms[k];
+							}
+							out.push(sym_bind(c, n, sid, 1, s.loc.off));
+						}
+					}
+				}
+			}
+			_ => {}
+		}
+		if off < next || i + 1 == bl.stmts.len() {
+			scope_stmt(out, c, b, s, off);
+		}
+	}
+}
+
+/*
+ * the locals, parameters and captures visible at `off` in module `m`,
+ * innermost last (a later binding shadows an earlier one of its name)
+ */
+pure fn scope_at(c: Compiler, m: i64, off: i64) -> own [Bind] {
+	var out: [Bind] = [];
+	let fid = fn_at(c, m, off);
+	if fid < 0 {
+		return out;
+	}
+	let it = item_of(c, fid);
+	let b = c.d.sources[c.modules[m].src].bytes;
+	for i, n in it.cap_names {
+		var t = -1;
+		var ow = false;
+		if i < it.cap_tys.len() {
+			t = it.cap_tys[i];
+		}
+		if i < it.cap_own.len() {
+			ow = it.cap_own[i];
+		}
+		out.push(Bind { name = n.dup(), ty = t, ownp = ow, mutable = false, kind = 2, off = it.loc.off, sym = -1 });
+	}
+	match it.k {
+		IFn { params, body, .. } => {
+			for p in params {
+				var bd = sym_bind(c, p.name, p.sym, 0, p.loc.off);
+				if bd.ty < 0 && p.ty >= 0 {
+					bd.ty = p.ty;
+					bd.ownp = p.ownp;
+				}
+				out.push(bd);
+			}
+			scope_block(out, c, b, body, off);
+		}
+		_ => {}
+	}
+	return out;
+}
+
+/* the binding named `name` visible at the end of `binds` (-1) */
+pure fn bind_named(binds: [Bind], name: str) -> i64 {
+	var i = binds.len() - 1;
+	while i >= 0 {
+		if binds[i].name == name {
+			return i;
+		}
+		i -= 1;
+	}
+	return -1;
+}
+
+/* ---- receivers: what is left of `.` ---- */
+
+/* one step of a chain `a.b(x)[i].c`: a name and the postfix ops after it
+ * ("c" call, "i" index, "?" try); lit: a string literal */
+struct Seg {
+	name: own str,
+	ops: own str,
+	lit: bool,
+}
+
+/* the matching opener of the bracket closing at `i`, scanning back; -1 */
+pure fn open_of(b: [u8], i: i64) -> i64 {
+	var depth = 0;
+	var k = i;
+	var guard = 0;
+	while k >= 0 && guard < 4096 {
+		guard += 1;
+		let ch = b[k];
+		if ch == ')' || ch == ']' || ch == '}' {
+			depth += 1;
+		} else if ch == '(' || ch == '[' || ch == '{' {
+			depth -= 1;
+			if depth == 0 {
+				return k;
+			}
+		} else if ch == '"' {
+			/* skip a string literal backwards */
+			k -= 1;
+			while k >= 0 && !(b[k] == '"' && (k == 0 || b[k - 1] != '\\')) {
+				k -= 1;
+			}
+		}
+		k -= 1;
+	}
+	return -1;
+}
+
+/* the chain of names ending just before `end` (exclusive); [] when none */
+pure fn chain_before(b: [u8], end: i64) -> own [Seg] {
+	var rev: [Seg] = [];
+	var i = end - 1;
+	var guard = 0;
+	while guard < 32 {
+		guard += 1;
+		var ops = "".dup();
+		var g2 = 0;
+		while i >= 0 && g2 < 32 && (b[i] == ')' || b[i] == ']' || b[i] == '?') {
+			g2 += 1;
+			if b[i] == '?' {
+				ops = "?${ops}";
+				i -= 1;
+			} else {
+				let close = b[i];
+				let o = open_of(b, i);
+				if o < 0 {
+					return [];
+				}
+				if close == ')' {
+					ops = "c${ops}";
+				} else {
+					ops = "i${ops}";
+				}
+				i = o - 1;
+			}
+		}
+		if i >= 0 && b[i] == '"' {
+			rev.push(Seg { name = "", ops = ops, lit = true });
+			break;
+		}
+		let stop = i;
+		while i >= 0 && is_ident_byte(b[i]) {
+			i -= 1;
+		}
+		if stop == i {
+			return [];
+		}
+		rev.push(Seg { name = bytes_slice(b, i + 1, stop + 1), ops = ops, lit = false });
+		if i >= 1 && b[i] == '.' && b[i - 1] != '.' {
+			i -= 1;
+			continue;
+		}
+		break;
+	}
+	var out: [Seg] = [];
+	var k = rev.len() - 1;
+	while k >= 0 {
+		out.push(Seg { name = rev[k].name.dup(), ops = rev[k].ops.dup(), lit = rev[k].lit });
+		k -= 1;
+	}
+	return out;
+}
+
+/* what a chain denotes: 0 unknown, 1 a value of type `ty`, 2 module `id`,
+ * 3 the type item `id` (its statics and variants) */
+struct Recv {
+	kind: i64,
+	ty: i64,
+	id: i64,
+}
+
+pure fn unknown_recv() -> own Recv = Recv { kind = 0, ty = -1, id = -1 };
+pure fn value_recv(t: i64) -> own Recv = match t < 0 {
+	true => unknown_recv(),
+	false => Recv { kind = 1, ty = t, id = -1 },
+};
+
+/* the same type without `?` (an existing type id; `t` itself if none) */
+pure fn nonnull(c: Compiler, t: i64) -> i64 {
+	if t < 0 || !c.types[t].nullable {
+		return t;
+	}
+	let x = c.types[t];
+	for i, y in c.types {
+		if !y.nullable && y.kind == x.kind && y.item == x.item && y.elem == x.elem && y.key == x.key && y.elem_own == x.elem_own &&
+		   y.elems.len() == x.elems.len() {
+			return i;
+		}
+	}
+	return t;
+}
+
+/* the prefix a type's methods are named with (`str`, `point`, `window`) */
+pure fn method_pfx(c: Compiler, t: i64) -> own str {
+	if t < 0 {
+		return "".dup();
+	}
+	let x = c.types[t];
+	return match x.kind {
+		KStr => "str".dup(),
+		KStruct => snake_case(item_of(c, x.item).name),
+		KSum => match item_of(c, x.item).generic_of >= 0 {
+			true => snake_case(item_of(c, item_of(c, x.item).generic_of).name),
+			false => snake_case(item_of(c, x.item).name),
+		},
+		KEnum => snake_case(item_of(c, x.item).name),
+		KExtern => snake_case(item_of(c, x.item).name),
+		_ => match is_int(c, t) || is_float(c, t) || x.kind == KBool {
+			true => prim_name(x.kind).dup(),
+			false => "".dup(),
+		},
+	};
+}
+
+/* a method `name` of the class or interface `item` or its ancestors */
+pure fn method_in_class(c: Compiler, item: i64, name: str, depth: i64) -> i64 {
+	if item < 0 || depth > 64 {
+		return -1;
+	}
+	let it = item_of(c, item);
+	let tm = item / ITEM_SHIFT;
+	match c.modules[tm].names["${snake_case(it.name)}_${name}"] {
+		some idx => {
+			let id = tm * ITEM_SHIFT + idx;
+			if item_kind_fn(item_of(c, id)) {
+				return id;
+			}
+		}
+		none => {}
+	}
+	let r = method_in_class(c, it.parent_id, name, depth + 1);
+	if r >= 0 {
+		return r;
+	}
+	for i in it.iface_ids {
+		let ri = method_in_class(c, i, name, depth + 1);
+		if ri >= 0 {
+			return ri;
+		}
+	}
+	return -1;
+}
+
+/* the function `x.name(...)` calls for a value of type `t`; -1 */
+pure fn find_method_at(c: Compiler, m: i64, t: i64, name: str) -> i64 {
+	let tt = nonnull(c, t);
+	let pfx = method_pfx(c, tt);
+	if pfx.len() == 0 {
+		return -1;
+	}
+	let x = c.types[tt];
+	if x.kind == KStruct || x.kind == KSum || x.kind == KEnum || x.kind == KExtern {
+		let r = method_in_class(c, x.item, name, 0);
+		if r >= 0 {
+			return r;
+		}
+	}
+	let id = lookup_name(c, m, "${pfx}_${name}");
+	if id >= 0 && item_kind_fn(item_of(c, id)) {
+		return id;
+	}
+	return -1;
+}
+
+/* a struct field `name` of `t` (own fields, then a @gtype parent's): its type */
+pure fn field_type(c: Compiler, t: i64, name: str) -> i64 {
+	let tt = nonnull(c, t);
+	if tt < 0 {
+		return -1;
+	}
+	let x = c.types[tt];
+	if x.kind == KGError {
+		if name == "message" {
+			return TY_STR;
+		}
+		if name == "code" {
+			return TY_I64;
+		}
+	}
+	if x.kind == KTuple {
+		let n = name.parse_i64() ?? -1;
+		if n >= 0 && n < x.elems.len() {
+			return x.elems[n];
+		}
+		return -1;
+	}
+	if x.kind == KStruct || x.kind == KExtern {
+		var owner = x.item;
+		var depth = 0;
+		while owner >= 0 && depth < 64 {
+			let oit = item_of(c, owner);
+			let fields = item_fields(c, oit);
+			let fi = find_field(fields, name);
+			if fi >= 0 {
+				return fields[fi].ty;
+			}
+			/* a GIR property */
+			let pid = method_in_class(c, owner, ":prop:${name}", 0);
+			if pid >= 0 {
+				return item_of(c, pid).ret_ty;
+			}
+			owner = oit.parent_id;
+			depth += 1;
+		}
+	}
+	return -1;
+}
+
+/* a builtin method's result type, when the checker knows one we can name */
+pure fn builtin_result(c: Compiler, t: i64, name: str) -> i64 {
+	let x = c.types[t];
+	if name == "dup" || name == "ref" {
+		return nonnull(c, t);
+	}
+	if name == "unwrap" {
+		return nonnull(c, t);
+	}
+	if name == "is_some" || name == "is_none" || name == "is_empty" || name == "has" {
+		return TY_BOOL;
+	}
+	if name == "len" {
+		return TY_I64;
+	}
+	if (name == "pop" || name == "last") && x.kind == KArray {
+		return x.elem;
+	}
+	if name == "join" {
+		return TY_STR;
+	}
+	return -1;
+}
+
+/* apply postfix ops ("c", "i", "?") to a value */
+pure fn apply_ops(c: Compiler, r: Recv, ops: str) -> own Recv {
+	var t = r.ty;
+	if r.kind != 1 {
+		if ops.len() == 0 {
+			return Recv { kind = r.kind, ty = r.ty, id = r.id };
+		}
+		return unknown_recv();
+	}
+	let ob = ops.bytes();
+	for i in 0..ob.len() {
+		if t < 0 {
+			return unknown_recv();
+		}
+		let x = c.types[t];
+		if ob[i] == 'c' {
+			if x.kind == KFn {
+				t = x.elem;
+			} else {
+				return unknown_recv();
+			}
+		} else if ob[i] == 'i' {
+			if x.kind == KArray || x.kind == KMap {
+				t = x.elem;
+			} else if x.kind == KStr {
+				t = TY_U8;
+			} else {
+				return unknown_recv();
+			}
+		}
+	}
+	return value_recv(t);
+}
+
+/* resolve the head of a chain */
+pure fn resolve_head(c: Compiler, m: i64, binds: [Bind], s: Seg) -> own Recv {
+	if s.lit {
+		return apply_ops(c, value_recv(TY_STR), s.ops);
+	}
+	let bi = bind_named(binds, s.name);
+	if bi >= 0 {
+		return apply_ops(c, value_recv(binds[bi].ty), s.ops);
+	}
+	let mm = lookup_module(c, m, s.name);
+	if mm >= 0 {
+		return apply_ops(c, Recv { kind = 2, ty = -1, id = mm }, s.ops);
+	}
+	let id = lookup_name(c, m, s.name);
+	if id < 0 {
+		return unknown_recv();
+	}
+	let it = item_of(c, id);
+	if it.k is IConst {
+		return apply_ops(c, value_recv(it.ty), s.ops);
+	}
+	if item_kind_fn(it) {
+		if s.ops.starts_with("c") {
+			return apply_ops(c, value_recv(it.ret_ty), s.ops[1..]);
+		}
+		return unknown_recv();
+	}
+	if item_kind_type(it) {
+		return apply_ops(c, Recv { kind = 3, ty = it.ty, id = id }, s.ops);
+	}
+	return unknown_recv();
+}
+
+/* the static function `Type.name` of type item `tid`; -1 */
+pure fn static_fn(c: Compiler, tid: i64, name: str) -> i64 {
+	let it = item_of(c, tid);
+	let tm = tid / ITEM_SHIFT;
+	match c.modules[tm].names["${snake_case(it.name)}_${name}"] {
+		some idx => {
+			let id = tm * ITEM_SHIFT + idx;
+			if item_kind_fn(item_of(c, id)) {
+				return id;
+			}
+		}
+		none => {}
+	}
+	return -1;
+}
+
+/* one step `.name` (with its ops) from `r` */
+pure fn resolve_step(c: Compiler, m: i64, r: Recv, s: Seg) -> own Recv {
+	let call = s.ops.starts_with("c");
+	var rest = s.ops.dup();
+	if call {
+		rest = s.ops[1..];
+	}
+	if r.kind == 2 {
+		match c.modules[r.id].names[s.name] {
+			some idx => {
+				let id = r.id * ITEM_SHIFT + idx;
+				let it = item_of(c, id);
+				if item_kind_type(it) {
+					return apply_ops(c, Recv { kind = 3, ty = it.ty, id = id }, s.ops);
+				}
+				if it.k is IConst {
+					return apply_ops(c, value_recv(it.ty), s.ops);
+				}
+				if item_kind_fn(it) && call {
+					return apply_ops(c, value_recv(it.ret_ty), rest);
+				}
+				return unknown_recv();
+			}
+			none => return unknown_recv(),
+		}
+	}
+	if r.kind == 3 {
+		if call {
+			let f = static_fn(c, r.id, s.name);
+			if f >= 0 {
+				var rt = item_of(c, f).ret_ty;
+				if item_of(c, f).gir_ctor {
+					rt = item_of(c, r.id).ty;
+				}
+				return apply_ops(c, value_recv(rt), rest);
+			}
+			return unknown_recv();
+		}
+		return apply_ops(c, value_recv(r.ty), s.ops);
+	}
+	if r.kind != 1 {
+		return unknown_recv();
+	}
+	if call {
+		let f = find_method_at(c, m, r.ty, s.name);
+		if f >= 0 {
+			return apply_ops(c, value_recv(item_of(c, f).ret_ty), rest);
+		}
+		let bt = builtin_result(c, r.ty, s.name);
+		if bt >= 0 {
+			return apply_ops(c, value_recv(bt), rest);
+		}
+		/* a function stored in a field */
+		return apply_ops(c, value_recv(field_type(c, r.ty, s.name)), s.ops);
+	}
+	return apply_ops(c, value_recv(field_type(c, r.ty, s.name)), s.ops);
+}
+
+pure fn resolve_chain(c: Compiler, m: i64, binds: [Bind], segs: [Seg]) -> own Recv {
+	if segs.len() == 0 {
+		return unknown_recv();
+	}
+	var r = resolve_head(c, m, binds, segs[0]);
+	for i in 1..segs.len() {
+		if r.kind == 0 {
+			return r;
+		}
+		r = resolve_step(c, m, r, segs[i]);
+	}
+	return r;
+}
+
+/* ---- completion ---- */
+
+/* LSP CompletionItemKind */
+let CK_METHOD = 2;
+let CK_FUNCTION = 3;
+let CK_CONSTRUCTOR = 4;
+let CK_FIELD = 5;
+let CK_VARIABLE = 6;
+let CK_CLASS = 7;
+let CK_INTERFACE = 8;
+let CK_MODULE = 9;
+let CK_PROPERTY = 10;
+let CK_ENUM = 13;
+let CK_KEYWORD = 14;
+let CK_SNIPPET = 15;
+let CK_ENUMMEMBER = 20;
+let CK_CONSTANT = 21;
+let CK_STRUCT = 22;
+let CK_EVENT = 23;
+let CK_TYPEPARAM = 25;
+
+/*
+ * a completion candidate: `item` (or -1) gives the documentation on
+ * completionItem/resolve; `insert` is a snippet when not empty
+ */
+struct Cand {
+	label: own str,
+	kind: i64,
+	detail: own str,
+	sort: own str,
+	item: i64,
+	insert: own str,
+}
+
+pure fn cand(label: str, kind: i64, detail: str, sort: str, item: i64) -> own Cand {
+	return Cand { label = label.dup(), kind = kind, detail = detail.dup(), sort = "${sort}_${label}", item = item, insert = "" };
+}
+
+pure fn item_ckind(c: Compiler, id: i64) -> i64 {
+	let it = item_of(c, id);
+	return match it.k {
+		IFn { .. } => CK_FUNCTION,
+		IExternFn { .. } => match it.gir_ctor {
+			true => CK_CONSTRUCTOR,
+			false => CK_FUNCTION,
+		},
+		IStruct { .. } => CK_STRUCT,
+		ISum { .. } => CK_ENUM,
+		IExternType { .. } => CK_CLASS,
+		IIface { .. } => CK_INTERFACE,
+		IConst { .. } => CK_CONSTANT,
+		_ => CK_VARIABLE,
+	};
+}
+
+/* the snake names of a module's types (`window`, `button_box`) */
+pure fn type_snakes(c: Compiler, mm: i64) -> own {str: bool} {
+	var out: {str: bool} = {};
+	for it in c.modules[mm].items {
+		if item_kind_type(it) && !it.name.contains(":") {
+			out[snake_case(it.name)] = true;
+		}
+	}
+	return out;
+}
+
+/* does `name` start with a type prefix longer than `pfx` (`button_box_new` for `button`)? */
+pure fn longer_type_prefix(snakes: {str: bool}, name: str, pfx_len: i64) -> bool {
+	let nb = name.bytes();
+	for j in pfx_len + 1..nb.len() {
+		if nb[j] == '_' && snakes.has(bytes_slice(nb, 0, j)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* is the first parameter of `id` of the class `cls` (or a value of kind like `t`)? */
+pure fn takes_self(c: Compiler, id: i64, t: i64, cls: i64) -> bool {
+	let ps = item_params(c, item_of(c, id));
+	if ps.len() == 0 {
+		return false;
+	}
+	let pt = ps[0].ty;
+	if pt < 0 {
+		return ps[0].name == "self";
+	}
+	let x = c.types[pt];
+	if cls >= 0 {
+		return x.item == cls;
+	}
+	return x.kind == c.types[t].kind;
+}
+
+/* the methods, signals and properties named `pfx_*` in module `mm` for receivers of class `cls` */
+@changes(out, seen)
+pure fn prefixed_members(out: [Cand], seen: {str: bool}, c: Compiler, mm: i64, pfx: str, t: i64, cls: i64, rank: str) {
+	if mm < 0 {
+		return;
+	}
+	let p = "${pfx}_";
+	let snakes = type_snakes(c, mm);
+	for i, it in c.modules[mm].items {
+		if !it.name.starts_with(p) || !item_kind_fn(it) || it.is_lambda || it.is_instance {
+			continue;
+		}
+		let rest = it.name[p.len()..];
+		let id = mm * ITEM_SHIFT + i;
+		if rest.starts_with("::") {
+			let sn = rest[2..];
+			if !seen.has(sn) {
+				seen[sn] = true;
+				out.push(cand(sn, CK_EVENT, item_detail(c, id), "3${rank}", id));
+			}
+			continue;
+		}
+		if rest.starts_with(":prop:") {
+			let pn = rest[6..];
+			if !seen.has(pn) {
+				seen[pn] = true;
+				out.push(cand(pn, CK_PROPERTY, "${pn}: ${tname(c, it.ret_ty)} (${it.gir_prop})", "2${rank}", id));
+			}
+			continue;
+		}
+		if rest.contains(":") || longer_type_prefix(snakes, it.name, pfx.len()) || !takes_self(c, id, t, cls) {
+			continue;
+		}
+		if !seen.has(rest) {
+			seen[rest] = true;
+			out.push(cand(rest, CK_METHOD, fn_label(c, id, rest, true), "1${rank}", id));
+		}
+	}
+}
+
+/* the members of a class / interface and its ancestors */
+@changes(out, seen)
+pure fn class_members(out: [Cand], seen: {str: bool}, c: Compiler, cls: i64, t: i64, depth: i64) {
+	if cls < 0 || depth > 32 {
+		return;
+	}
+	let it = item_of(c, cls);
+	prefixed_members(out, seen, c, cls / ITEM_SHIFT, snake_case(it.name), t, cls, "${depth / 10}${depth % 10}");
+	class_members(out, seen, c, it.parent_id, t, depth + 1);
+	for i in it.iface_ids {
+		class_members(out, seen, c, i, t, depth + 1);
+	}
+}
+
+@changes(out)
+pure fn builtin(out: [Cand], label: str, detail: str) {
+	out.push(cand(label, CK_METHOD, detail, "1", -1));
+}
+
+/* what may follow `x.` for a value of type `t` */
+pure fn value_members(c: Compiler, m: i64, t: i64) -> own [Cand] {
+	var out: [Cand] = [];
+	var seen: {str: bool} = {};
+	if t < 0 || t >= c.types.len() {
+		return out;
+	}
+	let x = c.types[t];
+	if x.nullable {
+		let inner = nonnull(c, t);
+		builtin(out, "unwrap", "unwrap() -> ${tname(c, inner)}  (panics on none)");
+		builtin(out, "is_some", "is_some() -> bool");
+		builtin(out, "is_none", "is_none() -> bool");
+		return out;
+	}
+	let k = x.kind;
+	if k == KStr {
+		builtin(out, "dup", "dup() -> own str");
+		seen["dup"] = true;
+	} else if k == KArray {
+		let et = tname(c, x.elem);
+		builtin(out, "len", "len() -> i64");
+		builtin(out, "is_empty", "is_empty() -> bool");
+		builtin(out, "push", "push(x: ${et})");
+		builtin(out, "pop", "pop() -> ${et}");
+		builtin(out, "last", "last() -> borrow ${et}");
+		builtin(out, "insert", "insert(i: i64, x: ${et})");
+		builtin(out, "remove", "remove(i: i64)");
+		builtin(out, "clear", "clear()");
+		if x.elem >= 0 && c.types[x.elem].kind == KStr {
+			builtin(out, "sort", "sort()");
+			builtin(out, "join", "join(sep: str) -> own str");
+		}
+		return out;
+	} else if k == KMap {
+		builtin(out, "len", "len() -> i64");
+		builtin(out, "has", "has(k: ${tname(c, x.key)}) -> bool");
+		builtin(out, "remove", "remove(k: ${tname(c, x.key)})");
+		builtin(out, "keys", "keys() -> own [${tname(c, x.key)}]");
+		return out;
+	} else if k == KGError {
+		out.push(cand("message", CK_FIELD, "message: str", "0", -1));
+		out.push(cand("code", CK_FIELD, "code: i64", "0", -1));
+		return out;
+	} else if k == KTuple {
+		for i, e in x.elems {
+			out.push(cand("${i}", CK_FIELD, "${i}: ${tname(c, e)}", "0", -1));
+		}
+		return out;
+	}
+	if k == KStruct || k == KExtern {
+		/* fields: own, then a @gtype parent's */
+		var owner = x.item;
+		var depth = 0;
+		while owner >= 0 && depth < 64 {
+			let oit = item_of(c, owner);
+			for f in item_fields(c, oit) {
+				if !seen.has(f.name) {
+					seen[f.name] = true;
+					var fc = cand(f.name, CK_FIELD, "${f.name}: ${slot_text(c, f.ty, f.ownp)}", "0", -1);
+					fc.item = owner;
+					out.push(fc);
+				}
+			}
+			owner = oit.parent_id;
+			depth += 1;
+		}
+		if item_is_gobject_type(item_of(c, x.item)) || c.modules[x.item / ITEM_SHIFT].is_gir {
+			builtin(out, "ref", "ref() -> own ${tname(c, t)}  (a new reference)");
+		}
+	}
+	if k == KStruct || k == KSum || k == KEnum || k == KExtern {
+		class_members(out, seen, c, x.item, t, 0);
+	}
+	/* functions named for the type elsewhere: the prelude's str_*, a module's helpers */
+	let pfx = method_pfx(c, t);
+	if pfx.len() > 0 {
+		var cls = -1;
+		if k == KStruct || k == KSum || k == KEnum || k == KExtern {
+			cls = x.item;
+		}
+		prefixed_members(out, seen, c, m, pfx, t, cls, "50");
+		for imp in c.modules[m].imports {
+			if imp.mod_id >= 0 && imp.alias == none {
+				prefixed_members(out, seen, c, imp.mod_id, pfx, t, cls, "60");
+			}
+		}
+		if c.prelude >= 0 {
+			prefixed_members(out, seen, c, c.prelude, pfx, t, cls, "70");
+		}
+	}
+	return out;
+}
+
+/* what may follow `Mod.`: its items (for a GIR namespace, not the methods of its types) */
+pure fn module_members(c: Compiler, mm: i64) -> own [Cand] {
+	var out: [Cand] = [];
+	let md = c.modules[mm];
+	let snakes = type_snakes(c, mm);
+	for i, it in md.items {
+		if !item_visible(it) {
+			continue;
+		}
+		let id = mm * ITEM_SHIFT + i;
+		if md.is_gir && item_kind_fn(it) && (longer_type_prefix(snakes, it.name, 0) || snakes.has(it.name)) {
+			continue;
+		}
+		out.push(cand(it.name, item_ckind(c, id), item_detail(c, id), "1", id));
+	}
+	return out;
+}
+
+/* what may follow `Type.`: variants and static functions (constructors) */
+pure fn type_members(c: Compiler, tid: i64) -> own [Cand] {
+	var out: [Cand] = [];
+	let it = item_of(c, tid);
+	for vi, v in item_variants(c, it) {
+		out.push(cand(v.name, CK_ENUMMEMBER, "${it.name}.${v.name}", "0", tid));
+	}
+	let tm = tid / ITEM_SHIFT;
+	let pfx = "${snake_case(it.name)}_";
+	let snakes = type_snakes(c, tm);
+	for i, f in c.modules[tm].items {
+		if !f.name.starts_with(pfx) || !item_kind_fn(f) || f.name.contains(":") || f.is_lambda || f.is_instance {
+			continue;
+		}
+		let id = tm * ITEM_SHIFT + i;
+		if longer_type_prefix(snakes, f.name, pfx.len() - 1) || takes_self(c, id, it.ty, tid) {
+			continue;
+		}
+		let rest = f.name[pfx.len()..];
+		var kind = CK_FUNCTION;
+		if f.gir_ctor || rest.starts_with("new") {
+			kind = CK_CONSTRUCTOR;
+		}
+		out.push(cand(rest, kind, fn_label(c, id, rest, false), "1", id));
+	}
+	return out;
+}
+
+pure fn keyword_list() -> own [str] = ["module", "import", "as", "extern", "fn", "type", "struct", "let", "var", "return",
+	"if", "else", "match", "while", "for", "in", "break", "continue", "true", "false", "none", "some", "own", "borrow",
+	"move", "inline", "is", "pure", "async", "await", "iface", "impl", "unsafe", "test", "prop", "where", "otherwise",
+	"uses", "requires", "ensures", "decreases", "invariant", "self", "ok", "err"];
+
+pure fn prim_list() -> own [str] = ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "int", "f32", "f64", "str",
+	"bool", "GError"];
+
+pure fn builtin_fn_list() -> own [str] = ["panic", "exit", "assert", "fail", "block", "take", "replace"];
+
+@changes(out)
+pure fn snippet(out: [Cand], label: str, body: str, detail: str) {
+	var s = cand(label, CK_SNIPPET, detail, "6", -1);
+	s.insert = body.dup();
+	out.push(s);
+}
+
+/* the items of a module as plain-name candidates */
+@changes(out, seen)
+pure fn module_cands(out: [Cand], seen: {str: bool}, c: Compiler, mm: i64, rank: str) {
+	if mm < 0 {
+		return;
+	}
+	for i, it in c.modules[mm].items {
+		if !item_visible(it) || seen.has(it.name) {
+			continue;
+		}
+		seen[it.name] = true;
+		let id = mm * ITEM_SHIFT + i;
+		out.push(cand(it.name, item_ckind(c, id), item_detail(c, id), rank, id));
+	}
+}
+
+/* completion of a plain name at `off` in module `m` */
+pure fn general_cands(c: Compiler, m: i64, binds: [Bind], snippets: bool) -> own [Cand] {
+	var out: [Cand] = [];
+	var seen: {str: bool} = {};
+	var i = binds.len() - 1;
+	while i >= 0 {
+		let bd = binds[i];
+		if !seen.has(bd.name) {
+			seen[bd.name] = true;
+			var what = "let";
+			if bd.kind == 0 {
+				what = "param";
+			} else if bd.kind == 2 {
+				what = "capture";
+			} else if bd.mutable {
+				what = "var";
+			}
+			out.push(cand(bd.name, CK_VARIABLE, "${what} ${bd.name}: ${slot_text(c, bd.ty, bd.ownp)}", "0", -1));
+		}
+		i -= 1;
+	}
+	if m >= 0 && m < c.modules.len() {
+		module_cands(out, seen, c, m, "1");
+		for imp in c.modules[m].imports {
+			if imp.mod_id < 0 {
+				continue;
+			}
+			match imp.alias {
+				some a => {
+					if !seen.has(a) {
+						seen[a] = true;
+						out.push(cand(a, CK_MODULE, "import ${imp.path}", "1", -1));
+					}
+				}
+				none => {
+					let n = last_component(imp.path);
+					if !seen.has(n) {
+						seen[n] = true;
+						out.push(cand(n, CK_MODULE, "import ${imp.path}", "1", -1));
+					}
+					module_cands(out, seen, c, imp.mod_id, "2");
+				}
+			}
+		}
+	}
+	if c.prelude >= 0 && c.prelude != m {
+		module_cands(out, seen, c, c.prelude, "3");
+	}
+	for f in builtin_fn_list() {
+		if !seen.has(f) {
+			out.push(cand(f, CK_FUNCTION, "builtin ${f}", "3", -1));
+		}
+	}
+	for p in prim_list() {
+		out.push(cand(p, CK_TYPEPARAM, "primitive type", "4", -1));
+	}
+	for k in keyword_list() {
+		if !seen.has(k) {
+			out.push(cand(k, CK_KEYWORD, "keyword", "5", -1));
+		}
+	}
+	if snippets {
+		snippet(out, "fn", "fn \${1:name}(\${2}) {\n\t$0\n}", "fn name(...) { }");
+		snippet(out, "match", "match \${1:value} {\n\t\${2:pattern} => \${3:result},\n}", "match value { ... }");
+		snippet(out, "if", "if \${1:cond} {\n\t$0\n}", "if cond { }");
+		snippet(out, "for", "for \${1:x} in \${2:xs} {\n\t$0\n}", "for x in xs { }");
+		snippet(out, "while", "while \${1:cond} {\n\t$0\n}", "while cond { }");
+		snippet(out, "test", "test \"\${1:title}\" {\n\t$0\n}", "test \"title\" { }");
+	}
+	return out;
+}
+
+/* the candidates for a member access `<chain>.` */
+pure fn member_cands(c: Compiler, m: i64, r: Recv) -> own [Cand] {
+	return match r.kind {
+		1 => value_members(c, m, r.ty),
+		2 => module_members(c, r.id),
+		3 => type_members(c, r.id),
+		_ => [],
+	};
+}
+
+/* ---- signature help ---- */
+
+/* the open `(` of the call around `off` and the argument index there */
+struct CallCtx {
+	open: i64,
+	active: i64,
+}
+
+pure fn call_context(b: [u8], off: i64) -> own CallCtx {
+	var i = off - 1;
+	var depth = 0;
+	var commas = 0;
+	var n = 0;
+	if i >= b.len() {
+		i = b.len() - 1;
+	}
+	while i >= 0 && n < 8192 {
+		n += 1;
+		let ch = b[i];
+		if ch == '"' {
+			i -= 1;
+			while i >= 0 && !(b[i] == '"' && (i == 0 || b[i - 1] != '\\')) {
+				i -= 1;
+			}
+		} else if ch == ')' || ch == ']' || ch == '}' {
+			depth += 1;
+		} else if ch == '(' {
+			if depth == 0 {
+				return CallCtx { open = i, active = commas };
+			}
+			depth -= 1;
+		} else if ch == '[' || ch == '{' {
+			if depth == 0 {
+				return CallCtx { open = -1, active = 0 };
+			}
+			depth -= 1;
+		} else if ch == ',' && depth == 0 {
+			commas += 1;
+		} else if ch == ';' && depth == 0 {
+			return CallCtx { open = -1, active = 0 };
+		}
+		i -= 1;
+	}
+	return CallCtx { open = -1, active = 0 };
+}
+
+/* a signature: its label, parameter labels and the item for docs */
+struct SigInfo {
+	label: own str,
+	params: own [str],
+	item: i64,
+}
+
+pure fn no_sig() -> own SigInfo = SigInfo { label = "", params = [], item = -1 };
+
+pure fn item_sig(c: Compiler, id: i64, name: str, skip_self: bool) -> own SigInfo {
+	return SigInfo { label = fn_label(c, id, name, skip_self), params = sig_params(c, id, skip_self), item = id };
+}
+
+pure fn fn_type_sig(c: Compiler, name: str, t: i64) -> own SigInfo {
+	let x = c.types[t];
+	var ps: [str] = [];
+	for i, e in x.elems {
+		ps.push(slot_text(c, e, i < x.elems_own.len() && x.elems_own[i]));
+	}
+	var r = "".dup();
+	if x.elem >= 0 && c.types[x.elem].kind != KUnit {
+		r = " -> ${tname(c, x.elem)}";
+	}
+	let label = "${name}(${ps.join(", ")})${r}";
+	return SigInfo { label = label, params = ps, item = -1 };
+}
+
+/* the signature of the function a call `<chain>(` calls */
+pure fn signature_of(c: Compiler, m: i64, binds: [Bind], segs: [Seg]) -> own SigInfo {
+	let n = segs.len();
+	if n == 0 {
+		return no_sig();
+	}
+	let last = segs[n - 1].name;
+	if n == 1 {
+		let bi = bind_named(binds, last);
+		if bi >= 0 {
+			let t = binds[bi].ty;
+			if t >= 0 && c.types[t].kind == KFn {
+				return fn_type_sig(c, last, t);
+			}
+			return no_sig();
+		}
+		let id = lookup_name(c, m, last);
+		if id >= 0 && item_kind_fn(item_of(c, id)) {
+			return item_sig(c, id, last, false);
+		}
+		return no_sig();
+	}
+	var head: [Seg] = [];
+	for i in 0..n - 1 {
+		head.push(Seg { name = segs[i].name.dup(), ops = segs[i].ops.dup(), lit = segs[i].lit });
+	}
+	let r = resolve_chain(c, m, binds, head);
+	if r.kind == 1 {
+		let f = find_method_at(c, m, r.ty, last);
+		if f >= 0 {
+			return item_sig(c, f, last, true);
+		}
+		let ft = field_type(c, r.ty, last);
+		if ft >= 0 && c.types[ft].kind == KFn {
+			return fn_type_sig(c, last, ft);
+		}
+	} else if r.kind == 2 {
+		match c.modules[r.id].names[last] {
+			some idx => {
+				let id = r.id * ITEM_SHIFT + idx;
+				if item_kind_fn(item_of(c, id)) {
+					return item_sig(c, id, last, false);
+				}
+			}
+			none => {}
+		}
+	} else if r.kind == 3 {
+		let f = static_fn(c, r.id, last);
+		if f >= 0 {
+			return item_sig(c, f, last, false);
+		}
+	}
+	return no_sig();
+}
+
+/* ---- document symbols ---- */
+
+/* LSP SymbolKind */
+let SK_CLASS = 5;
+let SK_METHOD = 6;
+let SK_FIELD = 8;
+let SK_ENUM = 10;
+let SK_INTERFACE = 11;
+let SK_FUNCTION = 12;
+let SK_CONSTANT = 14;
+let SK_OBJECT = 19;
+let SK_ENUMMEMBER = 22;
+let SK_STRUCT = 23;
+let SK_EVENT = 24;
+
+struct DocSym {
+	name: own str,
+	detail: own str,
+	kind: i64,
+	/* the whole construct, and its name */
+	off: i64,
+	end: i64,
+	sel: i64,
+	sel_len: i64,
+	children: own [DocSym],
+}
+
+/* the start of the line holding `off` */
+pure fn line_start_of(b: [u8], off: i64) -> i64 {
+	var i = off;
+	if i > b.len() {
+		i = b.len();
+	}
+	while i > 0 && b[i - 1] != '\n' {
+		i -= 1;
+	}
+	return i;
+}
+
+pure fn leaf_sym(b: [u8], name: str, detail: str, kind: i64, off: i64) -> own DocSym {
+	var n = ident_len(b, off);
+	if n == 0 {
+		n = 1;
+	}
+	return DocSym { name = name.dup(), detail = detail.dup(), kind = kind, off = off, end = off + n, sel = off, sel_len = n, children = [] };
+}
+
+/* the symbols of module `m`: functions, types with their fields or variants, ifaces, impls, tests */
+pure fn doc_symbols(c: Compiler, m: i64) -> own [DocSym] {
+	var out: [DocSym] = [];
+	if m < 0 || m >= c.modules.len() || c.modules[m].src < 0 {
+		return out;
+	}
+	let md = c.modules[m];
+	let b = c.d.sources[md.src].bytes;
+	for i, it in md.items {
+		if it.is_instance || it.is_lambda || it.generic_of >= 0 || it.loc.src != md.src || it.loc.off < 0 {
+			continue;
+		}
+		let id = m * ITEM_SHIFT + i;
+		let start = line_start_of(b, it.loc.off);
+		var end = construct_end(b, it.loc.off);
+		var sel = it.loc.off;
+		var sel_len = ident_len(b, sel);
+		if sel_len == 0 {
+			sel_len = 1;
+		}
+		var kind = -1;
+		var name = it.name.dup();
+		var detail = "".dup();
+		var kids: [DocSym] = [];
+		match it.k {
+			IFn { body, .. } => {
+				if it.impl_self.len() > 0 {
+					continue;
+				}
+				if it.test_title.len() > 0 {
+					name = "test \"${it.test_title}\"";
+					kind = SK_EVENT;
+					sel_len = 4;
+				} else if it.name.contains(":") {
+					continue;
+				} else {
+					kind = SK_FUNCTION;
+					detail = fn_label(c, id, it.name, false)[it.name.len()..];
+				}
+				if body.end_loc.off > body.loc.off {
+					end = body.end_loc.off + 1;
+				}
+			}
+			IExternFn { .. } => {
+				if it.name.contains(":") || it.impl_self.len() > 0 {
+					continue;
+				}
+				kind = SK_FUNCTION;
+				detail = fn_label(c, id, it.name, false)[it.name.len()..];
+			}
+			IStruct { fields } => {
+				kind = SK_STRUCT;
+				for f in fields {
+					kids.push(leaf_sym(b, f.name, slot_text(c, f.ty, f.ownp), SK_FIELD, f.loc.off));
+				}
+			}
+			ISum { variants, is_enum } => {
+				kind = SK_ENUM;
+				for v in variants {
+					var vs = leaf_sym(b, v.name, "", SK_ENUMMEMBER, v.loc.off);
+					for f in v.fields {
+						vs.children.push(leaf_sym(b, f.name, slot_text(c, f.ty, f.ownp), SK_FIELD, f.loc.off));
+					}
+					kids.push(vs);
+				}
+			}
+			IExternType { cname, .. } => {
+				kind = SK_CLASS;
+				detail = cname.dup();
+			}
+			IIface { methods } => {
+				kind = SK_INTERFACE;
+				for im in methods {
+					let at = find_word(b, im.loc.off, im.name, 128);
+					var ms = leaf_sym(b, im.name, "", SK_METHOD, at);
+					ms.off = line_start_of(b, im.loc.off);
+					kids.push(ms);
+				}
+			}
+			IConst { .. } => {
+				kind = SK_CONSTANT;
+				detail = item_detail(c, id);
+			}
+			IImpl { iface_name, target, methods } => {
+				kind = SK_OBJECT;
+				sel = find_word(b, it.loc.off, iface_name, 128);
+				if sel < 0 {
+					sel = it.loc.off;
+				}
+				sel_len = iface_name.len();
+				let pfx = snake_case(last_component(target));
+				for mn in methods {
+					match md.names["${pfx}_${mn}"] {
+						some mi => {
+							let mit = md.items[mi];
+							var ms = leaf_sym(b, mn, fn_label(c, m * ITEM_SHIFT + mi, mn, false)[mn.len()..], SK_METHOD, mit.loc.off);
+							ms.off = line_start_of(b, mit.loc.off);
+							match mit.k {
+								IFn { body, .. } => {
+									if body.end_loc.off > body.loc.off {
+										ms.end = body.end_loc.off + 1;
+									}
+								}
+								_ => {}
+							}
+							kids.push(ms);
+						}
+						none => {}
+					}
+				}
+			}
+			_ => {}
+		}
+		if kind < 0 {
+			continue;
+		}
+		if end < sel + sel_len {
+			end = sel + sel_len;
+		}
+		out.push(DocSym { name = name, detail = detail, kind = kind, off = start, end = end, sel = sel, sel_len = sel_len, children = kids });
+	}
+	return out;
+}
+
+/* ---- folding ---- */
+
+/* a foldable region: offsets of its first and last line; kind "comment", "imports" or "" */
+struct Fold {
+	from: i64,
+	to: i64,
+	kind: own str,
+}
+
+@changes(out)
+pure fn fold_block(out: [Fold], bl: Block) {
+	if bl.end_loc.off > bl.loc.off {
+		out.push(Fold { from = bl.loc.off, to = bl.end_loc.off, kind = "" });
+	}
+	for s in bl.stmts {
+		fold_stmt(out, s);
+	}
+}
+
+@changes(out)
+pure fn fold_expr(out: [Fold], e: Expr) {
+	match e.k {
+		EMatch { scrut, arms } => {
+			for a in arms {
+				fold_expr(out, a.body);
+			}
+		}
+		EBlock { block, .. } => fold_block(out, block),
+		ECall { args, .. } => {
+			for a in args {
+				fold_expr(out, a);
+			}
+		}
+		_ => {}
+	}
+}
+
+@changes(out)
+pure fn fold_stmt(out: [Fold], s: Stmt) {
+	match s.k {
+		SIf { then_b, else_s, .. } => {
+			fold_block(out, then_b);
+			match else_s {
+				some es => fold_stmt(out, es),
+				none => {}
+			}
+		}
+		SWhile { body, .. } => fold_block(out, body),
+		SFor { body, .. } => fold_block(out, body),
+		SBlock { body } => fold_block(out, body),
+		SExpr { e } => fold_expr(out, e),
+		SLet { init, .. } => fold_expr(out, init),
+		SReturn { value } => match value {
+			some v => fold_expr(out, v),
+			none => {}
+		},
+		_ => {}
+	}
+}
+
+/* the foldable regions of module `m`: bodies, type declarations, comments, import runs */
+pure fn folds(c: Compiler, m: i64) -> own [Fold] {
+	var out: [Fold] = [];
+	if m < 0 || m >= c.modules.len() || c.modules[m].src < 0 {
+		return out;
+	}
+	let md = c.modules[m];
+	let b = c.d.sources[md.src].bytes;
+	for it in md.items {
+		if it.is_instance || it.loc.src != md.src {
+			continue;
+		}
+		match it.k {
+			IFn { body, .. } => fold_block(out, body),
+			IStruct { .. } => out.push(Fold { from = it.loc.off, to = construct_end(b, it.loc.off) - 1, kind = "" }),
+			ISum { .. } => out.push(Fold { from = it.loc.off, to = construct_end(b, it.loc.off) - 1, kind = "" }),
+			IIface { .. } => out.push(Fold { from = it.loc.off, to = construct_end(b, it.loc.off) - 1, kind = "" }),
+			IImpl { .. } => out.push(Fold { from = it.loc.off, to = construct_end(b, it.loc.off) - 1, kind = "" }),
+			_ => {}
+		}
+	}
+	/* comments (strings skipped) */
+	var i = 0;
+	while i < b.len() {
+		let ch = b[i];
+		if ch == '"' {
+			i += 1;
+			while i < b.len() && b[i] != '"' {
+				if b[i] == '\\' {
+					i += 1;
+				}
+				i += 1;
+			}
+		} else if ch == '\'' && i + 2 < b.len() {
+			if b[i + 1] == '\\' {
+				i += 3;
+			} else {
+				i += 2;
+			}
+		} else if ch == '/' && i + 1 < b.len() && b[i + 1] == '*' {
+			let from = i;
+			i += 2;
+			while i + 1 < b.len() && !(b[i] == '*' && b[i + 1] == '/') {
+				i += 1;
+			}
+			out.push(Fold { from = from, to = i, kind = "comment" });
+			i += 1;
+		}
+		i += 1;
+	}
+	/* a run of imports */
+	if md.imports.len() > 1 {
+		out.push(Fold { from = md.imports[0].loc.off, to = md.imports[md.imports.len() - 1].loc.off, kind = "imports" });
+	}
+	return out;
+}
+
+/* ---- selection ranges ---- */
+
+/* the nested ranges around `off`, innermost first: word, string, brackets, line, construct, file */
+pure fn selection_chain(b: [u8], off: i64, outer_from: i64, outer_to: i64) -> own [i64] {
+	var cands: [i64] = [];
+	let ws = ident_start(b, off);
+	let wl = ident_len(b, ws);
+	if wl > 0 {
+		cands.push(ws);
+		cands.push(ws + wl);
+	}
+	/* enclosing brackets, inner then with the brackets */
+	var i = off - 1;
+	var depth = 0;
+	var guard = 0;
+	while i >= 0 && guard < 65536 {
+		guard += 1;
+		let ch = b[i];
+		if ch == ')' || ch == ']' || ch == '}' {
+			depth += 1;
+		} else if ch == '(' || ch == '[' || ch == '{' {
+			if depth == 0 {
+				/* find its match forward */
+				var j = i + 1;
+				var d2 = 0;
+				var g2 = 0;
+				while j < b.len() && g2 < 1048576 {
+					g2 += 1;
+					let cj = b[j];
+					if cj == '(' || cj == '[' || cj == '{' {
+						d2 += 1;
+					} else if cj == ')' || cj == ']' || cj == '}' {
+						if d2 == 0 {
+							break;
+						}
+						d2 -= 1;
+					}
+					j += 1;
+				}
+				if j >= off && j < b.len() {
+					cands.push(i + 1);
+					cands.push(j);
+					cands.push(i);
+					cands.push(j + 1);
+				}
+			} else {
+				depth -= 1;
+			}
+		}
+		i -= 1;
+	}
+	/* the line, trimmed */
+	var ls = line_start_of(b, off);
+	var le = off;
+	while le < b.len() && b[le] != '\n' {
+		le += 1;
+	}
+	while ls < le && (b[ls] == ' ' || b[ls] == '\t') {
+		ls += 1;
+	}
+	cands.push(ls);
+	cands.push(le);
+	if outer_from >= 0 {
+		cands.push(outer_from);
+		cands.push(outer_to);
+	}
+	cands.push(0);
+	cands.push(b.len());
+	/* keep a strictly growing chain, each containing the last */
+	var out: [i64] = [];
+	var used: [bool] = [];
+	for _ in 0..cands.len() / 2 {
+		used.push(false);
+	}
+	var cur_a = off;
+	var cur_b = off;
+	var steps = 0;
+	while steps < cands.len() / 2 {
+		steps += 1;
+		var best = -1;
+		var best_size = -1;
+		for k in 0..cands.len() / 2 {
+			let a = cands[k * 2];
+			let z = cands[k * 2 + 1];
+			if used[k] || a > cur_a || z < cur_b || (a == cur_a && z == cur_b) || z < a {
+				continue;
+			}
+			if best < 0 || z - a < best_size {
+				best = k;
+				best_size = z - a;
+			}
+		}
+		if best < 0 {
+			break;
+		}
+		used[best] = true;
+		cur_a = cands[best * 2];
+		cur_b = cands[best * 2 + 1];
+		out.push(cur_a);
+		out.push(cur_b);
+	}
+	return out;
+}
+
+/* ---- hierarchies ---- */
+
+/* the named (non-lambda) function of module `m` holding `off`; -1 */
+pure fn named_fn_at(c: Compiler, m: i64, off: i64) -> i64 {
+	var best = -1;
+	var best_off = -1;
+	for i, it in c.modules[m].items {
+		if it.is_instance || it.is_lambda {
+			continue;
+		}
+		match it.k {
+			IFn { body, .. } => {
+				if body.loc.src == c.modules[m].src && body.loc.off <= off && off <= body.end_loc.off && body.loc.off > best_off {
+					best = m * ITEM_SHIFT + i;
+					best_off = body.loc.off;
+				}
+			}
+			_ => {}
+		}
+	}
+	return best;
+}
+
+/* the item type `t` (an array's element, an option's value) is declared by; -1 */
+pure fn type_decl_item(c: Compiler, t: i64) -> i64 {
+	var x = t;
+	var guard = 0;
+	while x >= 0 && guard < 8 {
+		guard += 1;
+		let ty = c.types[x];
+		if ty.item >= 0 && (ty.kind == KStruct || ty.kind == KSum || ty.kind == KEnum || ty.kind == KExtern) {
+			return canon_item(c, ty.item);
+		}
+		if ty.kind == KArray || ty.kind == KMap || ty.kind == KFuture {
+			x = ty.elem;
+		} else {
+			return -1;
+		}
+	}
+	return -1;
+}
+
+/* the type of what `key` names (a local, field, constant, function result); -1 */
+pure fn key_type(c: Compiler, key: str) -> i64 {
+	let sid = key_sym(key);
+	if sid >= 0 && sid < c.syms.len() {
+		return c.syms[sid].ty;
+	}
+	let id = key_item(key);
+	if id >= 0 {
+		let it = item_of(c, id);
+		if it.k is IConst {
+			return it.ty;
+		}
+		if item_kind_fn(it) {
+			return it.ret_ty;
+		}
+		return it.ty;
+	}
+	if key.starts_with("f") {
+		match key.find(".") {
+			some dot => {
+				let owner = key[1..dot].parse_i64() ?? -1;
+				if owner >= 0 {
+					let fields = item_fields(c, item_of(c, owner));
+					let fi = find_field(fields, key[dot + 1..]);
+					if fi >= 0 {
+						return fields[fi].ty;
+					}
+				}
+			}
+			none => {}
+		}
+	}
+	return -1;
+}
+
+/* the IImpl items of every module: `iface` (or -1 for any) for `target` (or -1 for any) */
+pure fn impls_of(c: Compiler, ifc: i64, target: i64) -> own [i64] {
+	var out: [i64] = [];
+	for mi, md in c.modules {
+		if md.is_gir {
+			continue;
+		}
+		for i, it in md.items {
+			match it.k {
+				IImpl { iface_name, target = tg, .. } => {
+					let iid = lookup_type_name(c, mi, iface_name);
+					let tid = lookup_type_name(c, mi, tg);
+					if (ifc < 0 || iid == ifc) && (target < 0 || tid == target) {
+						out.push(mi * ITEM_SHIFT + i);
+					}
+				}
+				_ => {}
+			}
+		}
+	}
+	return out;
+}
+
+/* the iface and target items of an impl item */
+pure fn impl_parts(c: Compiler, id: i64) -> (i64, i64) {
+	let it = item_of(c, id);
+	let m = id / ITEM_SHIFT;
+	return match it.k {
+		IImpl { iface_name, target, .. } => (lookup_type_name(c, m, iface_name), lookup_type_name(c, m, target)),
+		_ => (-1, -1),
+	};
+}
+
+/* the method `name` an impl item provides; -1 */
+pure fn impl_method_item(c: Compiler, impl_id: i64, name: str) -> i64 {
+	let it = item_of(c, impl_id);
+	let m = impl_id / ITEM_SHIFT;
+	match it.k {
+		IImpl { target, .. } => {
+			match c.modules[m].names["${snake_case(last_component(target))}_${name}"] {
+				some idx => return m * ITEM_SHIFT + idx,
+				none => return -1,
+			}
+		}
+		_ => return -1,
+	}
+}
+
+/* supertypes of a type item: its parent class, interfaces and implemented ifaces */
+pure fn supertypes(c: Compiler, id: i64) -> own [i64] {
+	var out: [i64] = [];
+	let it = item_of(c, id);
+	var parent = it.parent_id;
+	if parent < 0 && it.gtype_parent.len() > 0 {
+		parent = lookup_type_name(c, id / ITEM_SHIFT, it.gtype_parent);
+	}
+	if parent >= 0 {
+		out.push(parent);
+	}
+	for i in it.iface_ids {
+		out.push(i);
+	}
+	for im in impls_of(c, -1, id) {
+		let (iid, _) = impl_parts(c, im);
+		if iid >= 0 {
+			out.push(iid);
+		}
+	}
+	return out;
+}
+
+/* subtypes: classes whose parent or interfaces include `id`, and impl targets of an iface */
+pure fn subtypes(c: Compiler, id: i64) -> own [i64] {
+	var out: [i64] = [];
+	for mi, md in c.modules {
+		for i, it in md.items {
+			if !item_kind_type(it) || it.name.contains(":") {
+				continue;
+			}
+			var hit = it.parent_id == id;
+			if !hit && it.parent_id < 0 && it.gtype_parent.len() > 0 {
+				hit = lookup_type_name(c, mi, it.gtype_parent) == id;
+			}
+			for x in it.iface_ids {
+				if x == id {
+					hit = true;
+				}
+			}
+			if hit {
+				out.push(mi * ITEM_SHIFT + i);
+			}
+		}
+	}
+	if item_of(c, id).k is IIface {
+		for im in impls_of(c, id, -1) {
+			let (_, tid) = impl_parts(c, im);
+			if tid >= 0 {
+				out.push(tid);
+			}
+		}
+	}
+	return out;
+}
+
+/* ---- inlay hints ---- */
+
+/* an inlay hint: kind 1 a type (after a name), 2 a parameter name (before an argument) */
+struct Hint {
+	off: i64,
+	label: own str,
+	kind: i64,
+}
+
+/* the first offset of an expression */
+pure fn expr_start(e: Expr) -> i64 {
+	var s = e.loc.off;
+	let sub = match e.k {
+		ECall { callee, .. } => expr_start(callee),
+		EField { obj, .. } => expr_start(obj),
+		EIndex { obj, .. } => expr_start(obj),
+		ESlice { obj, .. } => expr_start(obj),
+		EBinary { lhs, .. } => expr_start(lhs),
+		ECast { operand, .. } => expr_start(operand),
+		ETry { call } => expr_start(call),
+		ECoalesce { lhs, .. } => expr_start(lhs),
+		EIs { operand, .. } => expr_start(operand),
+		_ => -1,
+	};
+	if sub >= 0 && sub < s {
+		s = sub;
+	}
+	return s;
+}
+
+pure fn hint_ty(c: Compiler, sid: i64) -> own str {
+	if sid < 0 || sid >= c.syms.len() {
+		return "".dup();
+	}
+	let t = c.syms[sid].ty;
+	if t < 0 || is_error(c, t) {
+		return "".dup();
+	}
+	return ": ${tname(c, t)}";
+}
+
+@changes(out)
+pure fn hint_exprs(out: [Hint], c: Compiler, b: [u8], es: [Expr], types: bool, names: bool) {
+	for e in es {
+		hint_expr(out, c, b, e, types, names);
+	}
+}
+
+@changes(out)
+pure fn hint_expr(out: [Hint], c: Compiler, b: [u8], e: Expr, types: bool, names: bool) {
+	match e.k {
+		ECall { callee, args } => {
+			hint_expr(out, c, b, callee, types, names);
+			if names && e.item >= 0 && !item_of(c, e.item).is_signal {
+				let it = item_of(c, e.item);
+				let ps = item_params(c, it);
+				var skip = 0;
+				if e.is_method {
+					skip = 1;
+				}
+				let from_lib = c.modules[e.item / ITEM_SHIFT].is_prelude;
+				if !(from_lib && ps.len() - skip <= 1) {
+					for i, a in args {
+						let pi = i + skip;
+						if pi >= ps.len() {
+							break;
+						}
+						let pn = ps[pi].name;
+						var same = false;
+						match a.k {
+							EIdent { name } => {
+								same = name == pn;
+							}
+							EField { name, .. } => {
+								same = name == pn;
+							}
+							_ => {}
+						}
+						if !same && pn.len() > 0 && pn != "self" && !pn.starts_with("_") && a.loc.src == e.loc.src {
+							out.push(Hint { off = expr_start(a), label = "${pn}:", kind = 2 });
+						}
+					}
+				}
+			}
+			hint_exprs(out, c, b, args, types, names);
+		}
+		EField { obj, .. } => hint_expr(out, c, b, obj, types, names),
+		EBinary { lhs, rhs, .. } => {
+			hint_expr(out, c, b, lhs, types, names);
+			hint_expr(out, c, b, rhs, types, names);
+		}
+		EUnary { operand, .. } => hint_expr(out, c, b, operand, types, names),
+		ETry { call } => hint_expr(out, c, b, call, types, names),
+		ECoalesce { lhs, rhs } => {
+			hint_expr(out, c, b, lhs, types, names);
+			hint_expr(out, c, b, rhs, types, names);
+		}
+		EMatch { scrut, arms } => {
+			hint_expr(out, c, b, scrut, types, names);
+			for a in arms {
+				hint_expr(out, c, b, a.body, types, names);
+			}
+		}
+		EBlock { block, value } => {
+			hint_block(out, c, b, block, types, names);
+			match value {
+				some v => hint_expr(out, c, b, v, types, names),
+				none => {}
+			}
+		}
+		EStr { parts } => {
+			for p in parts {
+				match p.expr {
+					some x => hint_expr(out, c, b, x, types, names),
+					none => {}
+				}
+			}
+		}
+		EArray { elems } => hint_exprs(out, c, b, elems, types, names),
+		ETuple { elems } => hint_exprs(out, c, b, elems, types, names),
+		EConstruct { fields, .. } => {
+			for f in fields {
+				hint_expr(out, c, b, f.value, types, names);
+			}
+		}
+		_ => {}
+	}
+}
+
+@changes(out)
+pure fn hint_block(out: [Hint], c: Compiler, b: [u8], bl: Block, types: bool, names: bool) {
+	for s in bl.stmts {
+		match s.k {
+			SLet { name, texpr, init, .. } => {
+				if types && texpr == none {
+					let at = find_word(b, s.loc.off + 3, name, 256);
+					let h = hint_ty(c, s.sym);
+					if at >= 0 && h.len() > 0 {
+						out.push(Hint { off = at + name.len(), label = h, kind = 1 });
+					}
+				}
+				hint_expr(out, c, b, init, types, names);
+			}
+			SLetTuple { names = ns, init, .. } => {
+				var from = s.loc.off + 3;
+				for i, n in ns {
+					let at = find_word(b, from, n, 256);
+					if at >= 0 {
+						from = at + n.len();
+						if types && n != "_" && i < s.syms.len() {
+							let h = hint_ty(c, s.syms[i]);
+							if h.len() > 0 {
+								out.push(Hint { off = at + n.len(), label = h, kind = 1 });
+							}
+						}
+					}
+				}
+				hint_expr(out, c, b, init, types, names);
+			}
+			SAssign { target, value, .. } => {
+				hint_expr(out, c, b, target, types, names);
+				hint_expr(out, c, b, value, types, names);
+			}
+			SExpr { e } => hint_expr(out, c, b, e, types, names),
+			SIf { cond, then_b, else_s } => {
+				hint_expr(out, c, b, cond, types, names);
+				hint_block(out, c, b, then_b, types, names);
+				match else_s {
+					some es => {
+						var one: [Stmt] = [];
+						hint_else(out, c, b, es, types, names);
+					}
+					none => {}
+				}
+			}
+			SWhile { cond, body } => {
+				hint_expr(out, c, b, cond, types, names);
+				hint_block(out, c, b, body, types, names);
+			}
+			SFor { name, iter, body, .. } => {
+				if types && name != "_" {
+					let at = find_word(b, s.loc.off + 3, name, 128);
+					let h = hint_ty(c, s.sym);
+					if at >= 0 && h.len() > 0 {
+						out.push(Hint { off = at + name.len(), label = h, kind = 1 });
+					}
+				}
+				hint_expr(out, c, b, iter, types, names);
+				hint_block(out, c, b, body, types, names);
+			}
+			SReturn { value } => match value {
+				some v => hint_expr(out, c, b, v, types, names),
+				none => {}
+			},
+			SBlock { body } => hint_block(out, c, b, body, types, names),
+			_ => {}
+		}
+	}
+}
+
+@changes(out)
+pure fn hint_else(out: [Hint], c: Compiler, b: [u8], s: Stmt, types: bool, names: bool) {
+	match s.k {
+		SIf { cond, then_b, else_s } => {
+			hint_expr(out, c, b, cond, types, names);
+			hint_block(out, c, b, then_b, types, names);
+			match else_s {
+				some es => hint_else(out, c, b, es, types, names),
+				none => {}
+			}
+		}
+		SBlock { body } => hint_block(out, c, b, body, types, names),
+		_ => {}
+	}
+}
+
+/* the inlay hints of module `m` between offsets `from` and `to` */
+pure fn inlay_hints(c: Compiler, m: i64, from: i64, to: i64, types: bool, names: bool) -> own [Hint] {
+	var all: [Hint] = [];
+	if m < 0 || m >= c.modules.len() || c.modules[m].src < 0 {
+		return all;
+	}
+	let md = c.modules[m];
+	let b = c.d.sources[md.src].bytes;
+	for it in md.items {
+		if it.is_instance || it.loc.src != md.src {
+			continue;
+		}
+		match it.k {
+			IFn { params, body, .. } => {
+				if body.end_loc.off < from || body.loc.off > to {
+					continue;
+				}
+				if it.is_lambda && types {
+					for p in params {
+						if p.texpr.kind == TEUnit && p.texpr.name.len() == 0 && p.ty >= 0 && !is_error(c, p.ty) {
+							out_hint(all, b, p.loc.off, p.name, ": ${tname(c, p.ty)}");
+						}
+					}
+				}
+				hint_block(all, c, b, body, types, names);
+			}
+			_ => {}
+		}
+	}
+	var out: [Hint] = [];
+	for h in all {
+		if h.off >= from && h.off <= to {
+			out.push(Hint { off = h.off, label = h.label.dup(), kind = h.kind });
+		}
+	}
+	return out;
+}
+
+@changes(out)
+pure fn out_hint(out: [Hint], b: [u8], off: i64, name: str, label: str) {
+	let n = ident_len(b, off);
+	if n == 0 || bytes_slice(b, off, off + n) != name {
+		return;
+	}
+	out.push(Hint { off = off + n, label = label.dup(), kind = 1 });
+}
+
+/* ---- positions: UTF-8 bytes and UTF-16 code units ---- */
+
+/* how many UTF-16 units the bytes [from, to) of b take */
+pure fn u16_units(b: [u8], from: i64, to: i64) -> i64 {
+	var n = 0;
+	var i = from;
+	while i < to && i < b.len() {
+		let ch = b[i];
+		if ch < 128 {
+			n += 1;
+			i += 1;
+		} else if ch >= 240 {
+			n += 2;
+			i += 4;
+		} else if ch >= 224 {
+			n += 1;
+			i += 3;
+		} else if ch >= 192 {
+			n += 1;
+			i += 2;
+		} else {
+			/* a stray continuation byte */
+			n += 1;
+			i += 1;
+		}
+	}
+	return n;
+}
+
+/* the offset `units` UTF-16 units into line `line` (clamped to the line) */
+pure fn u16_offset(b: [u8], ls: [i64], line: i64, units: i64) -> i64 {
+	if line < 0 {
+		return 0;
+	}
+	if line >= ls.len() {
+		return b.len();
+	}
+	var end = b.len();
+	if line + 1 < ls.len() {
+		end = ls[line + 1] - 1;
+	}
+	var i = ls[line];
+	var n = 0;
+	while i < end && n < units {
+		let ch = b[i];
+		if ch < 128 {
+			n += 1;
+			i += 1;
+		} else if ch >= 240 {
+			n += 2;
+			i += 4;
+		} else if ch >= 224 {
+			n += 1;
+			i += 3;
+		} else {
+			n += 1;
+			i += 2;
+		}
+	}
+	if i > end {
+		i = end;
+	}
+	return i;
+}
+
+/* the column of `off` in its line: bytes, or UTF-16 units */
+pure fn col_of(b: [u8], ls: [i64], off: i64, utf8: bool) -> i64 {
+	let l = line_of(ls, off);
+	if utf8 {
+		return off - ls[l];
+	}
+	return u16_units(b, ls[l], off);
+}
+
+/* the offset of a client position */
+pure fn pos_offset(b: [u8], ls: [i64], line: i64, ch: i64, utf8: bool) -> i64 {
+	if utf8 {
+		return offset_at(b, ls, line, ch);
+	}
+	return u16_offset(b, ls, line, ch);
+}
+
+/* ---- semantic tokens ---- */
+
+/* paint each byte with a token code (type * 8 + modifiers, -1 none) */
+pure fn paint_tokens(b: [u8], toks: [Token], o: Occs) -> own [i64] {
+	var code: [i64] = [];
+	for _ in 0..b.len() {
+		code.push(-1);
+	}
+	var prev_end = 0;
+	for t in toks {
+		let at = t.loc.off;
+		/* a comment in the gap before this token */
+		var i = prev_end;
+		while i + 1 < at && i + 1 < b.len() {
+			if b[i] == '/' && b[i + 1] == '*' {
+				var j = i;
+				while j + 1 < at && !(b[j] == '*' && b[j + 1] == '/') {
+					j += 1;
+				}
+				var k = i;
+				while k <= j + 1 && k < b.len() {
+					code[k] = TK_COMMENT * 8;
+					k += 1;
+				}
+				i = j + 2;
+			} else {
+				i += 1;
+			}
+		}
+		var tc = -1;
+		if t.kind == TString || t.kind == THeredoc || t.kind == TChar || t.kind == TCommand {
+			tc = TK_STRING * 8;
+		} else if t.kind == TInt || t.kind == TFloat {
+			tc = TK_NUMBER * 8;
+		} else if is_keyword(t.kind) {
+			tc = TK_KEYWORD * 8;
+		} else if t.kind == TIdent && (t.text == "test" || t.text == "prop" || t.text == "where" || t.text == "otherwise" ||
+			t.text == "uses" || t.text == "requires" || t.text == "ensures" || t.text == "decreases" || t.text == "invariant" ||
+			t.text == "self" || t.text == "ok" || t.text == "err" || t.text == "from" || t.text == "gir" || t.text == "prefix") {
+			tc = TK_KEYWORD * 8;
+		}
+		var end = at + t.len;
+		if end > b.len() {
+			end = b.len();
+		}
+		if tc >= 0 {
+			for k in at..end {
+				code[k] = tc;
+			}
+		}
+		if end > prev_end {
+			prev_end = end;
+		}
+	}
+	/* a trailing comment */
+	var i = prev_end;
+	while i + 1 < b.len() {
+		if b[i] == '/' && b[i + 1] == '*' {
+			var j = i;
+			while j + 1 < b.len() && !(b[j] == '*' && b[j + 1] == '/') {
+				j += 1;
+			}
+			var k = i;
+			while k <= j + 1 && k < b.len() {
+				code[k] = TK_COMMENT * 8;
+				k += 1;
+			}
+			i = j + 2;
+		} else {
+			i += 1;
+		}
+	}
+	for x in o.list {
+		for k in x.off..x.off + x.len {
+			if k < code.len() {
+				code[k] = x.tok * 8 + x.mods;
+			}
+		}
+	}
+	return code;
+}
+
+/*
+ * the LSP token array (deltaLine, deltaStart, length, type, modifiers)
+ * of the painted bytes in [from, to): one token per run of one code on a
+ * line; an identifier boundary also splits a run
+ */
+pure fn encode_tokens(b: [u8], ls: [i64], code: [i64], from: i64, to: i64, utf8: bool) -> own [i64] {
+	var out: [i64] = [];
+	var pline = 0;
+	var pcol = 0;
+	var i = from;
+	var stop = to;
+	if stop > code.len() {
+		stop = code.len();
+	}
+	while i < stop {
+		let cd = code[i];
+		if cd < 0 || b[i] == '\n' || b[i] == ' ' || b[i] == '\t' {
+			i += 1;
+			continue;
+		}
+		var j = i + 1;
+		while j < stop && code[j] == cd && b[j] != '\n' && !(cd / 8 != TK_STRING && cd / 8 != TK_COMMENT && is_ident_byte(b[j]) != is_ident_byte(b[j - 1])) {
+			j += 1;
+		}
+		/* trim trailing blanks of a comment run */
+		var z = j;
+		while z > i + 1 && (b[z - 1] == ' ' || b[z - 1] == '\t' || b[z - 1] == '\r') {
+			z -= 1;
+		}
+		let line = line_of(ls, i);
+		let col = col_of(b, ls, i, utf8);
+		var len = z - i;
+		if !utf8 {
+			len = u16_units(b, i, z);
+		}
+		var dl = line - pline;
+		var dc = col;
+		if dl == 0 {
+			dc = col - pcol;
+		}
+		out.push(dl);
+		out.push(dc);
+		out.push(len);
+		out.push(cd / 8);
+		out.push(cd % 8);
+		pline = line;
+		pcol = col;
+		i = j;
+	}
+	return out;
+}
+
+/* ---- text edits ---- */
+
+/* an edit of byte range [from, to) */
+struct Edit {
+	from: i64,
+	to: i64,
+	text: own str,
+}
+
+/* the end of the postfix chain starting at `off`: `a.b(x)[i].c` */
+pure fn chain_end(b: [u8], off: i64) -> i64 {
+	var i = off;
+	if i < b.len() && b[i] == '"' {
+		i += 1;
+		while i < b.len() && b[i] != '"' {
+			if b[i] == '\\' {
+				i += 1;
+			}
+			i += 1;
+		}
+		i += 1;
+	}
+	var guard = 0;
+	while i < b.len() && guard < 256 {
+		guard += 1;
+		while i < b.len() && is_ident_byte(b[i]) {
+			i += 1;
+		}
+		if i < b.len() && (b[i] == '(' || b[i] == '[') {
+			var depth = 0;
+			while i < b.len() {
+				if b[i] == '(' || b[i] == '[' {
+					depth += 1;
+				} else if b[i] == ')' || b[i] == ']' {
+					depth -= 1;
+					if depth == 0 {
+						i += 1;
+						break;
+					}
+				}
+				i += 1;
+			}
+		}
+		if i + 1 < b.len() && b[i] == '.' && (is_ident_byte(b[i + 1])) {
+			i += 1;
+			continue;
+		}
+		if i < b.len() && (b[i] == '(' || b[i] == '[') {
+			continue;
+		}
+		break;
+	}
+	return i;
+}
+
+/*
+ * the changed line ranges between two texts, as [old_from, old_to,
+ * new_from, new_to] per hunk (line indexes, ends exclusive): common
+ * prefix and suffix, then a longest common subsequence when it is small
+ */
+pure fn line_hunks(a: [str], z: [str]) -> own [i64] {
+	var out: [i64] = [];
+	var p = 0;
+	while p < a.len() && p < z.len() && a[p] == z[p] {
+		p += 1;
+	}
+	var sa = a.len();
+	var sz = z.len();
+	while sa > p && sz > p && a[sa - 1] == z[sz - 1] {
+		sa -= 1;
+		sz -= 1;
+	}
+	let n = sa - p;
+	let m = sz - p;
+	if n == 0 && m == 0 {
+		return out;
+	}
+	if n == 0 || m == 0 || n * m > 1000000 {
+		out.push(p);
+		out.push(sa);
+		out.push(p);
+		out.push(sz);
+		return out;
+	}
+	/* lcs[i][j]: of a[p+i..sa] and z[p+j..sz] */
+	let w = m + 1;
+	var lcs: [i64] = [];
+	for _ in 0..(n + 1) * w {
+		lcs.push(0);
+	}
+	var i = n - 1;
+	while i >= 0 {
+		var j = m - 1;
+		while j >= 0 {
+			if a[p + i] == z[p + j] {
+				lcs[i * w + j] = lcs[(i + 1) * w + j + 1] + 1;
+			} else {
+				let x = lcs[(i + 1) * w + j];
+				let y = lcs[i * w + j + 1];
+				if x >= y {
+					lcs[i * w + j] = x;
+				} else {
+					lcs[i * w + j] = y;
+				}
+			}
+			j -= 1;
+		}
+		i -= 1;
+	}
+	var x = 0;
+	var y = 0;
+	var hx = -1;
+	var hy = -1;
+	while x < n || y < m {
+		if x < n && y < m && a[p + x] == z[p + y] {
+			if hx >= 0 {
+				out.push(p + hx);
+				out.push(p + x);
+				out.push(p + hy);
+				out.push(p + y);
+				hx = -1;
+			}
+			x += 1;
+			y += 1;
+		} else {
+			if hx < 0 {
+				hx = x;
+				hy = y;
+			}
+			if y >= m || (x < n && lcs[(x + 1) * w + y] >= lcs[x * w + y + 1]) {
+				x += 1;
+			} else {
+				y += 1;
+			}
+		}
+	}
+	if hx >= 0 {
+		out.push(p + hx);
+		out.push(p + n);
+		out.push(p + hy);
+		out.push(p + m);
+	}
+	return out;
+}
+
+/* the capability a diagnostic names: "needs `fs.read`" / "uses `net`" */
+pure fn quoted_after(msg: str, word: str) -> own str {
+	match msg.find("${word} `") {
+		some i => {
+			let rest = msg[i + word.len() + 2..];
+			match rest.find("`") {
+				some j => return rest[0..j],
+				none => return "".dup(),
+			}
+		}
+		none => return "".dup(),
+	}
+}
+
+/* the first backquoted name in a message */
+pure fn first_quoted(msg: str) -> own str {
+	match msg.find("`") {
+		some i => {
+			let rest = msg[i + 1..];
+			match rest.find("`") {
+				some j => return rest[0..j],
+				none => return "".dup(),
+			}
+		}
+		none => return "".dup(),
+	}
+}
+
+/* the offset of word `w` on the line holding `off`, before `off` (last one); -1 */
+pure fn word_before_on_line(b: [u8], off: i64, w: str) -> i64 {
+	let ls = line_start_of(b, off);
+	var best = -1;
+	var at = find_word(b, ls, w, off - ls + 1);
+	var guard = 0;
+	while at >= 0 && at < off && guard < 64 {
+		guard += 1;
+		best = at;
+		at = find_word(b, at + 1, w, off - at);
+	}
+	return best;
+}
+
+/* the offset of `{` that opens the body after a header starting at `off`; -1 */
+pure fn body_open(b: [u8], off: i64) -> i64 {
+	var i = off;
+	var depth = 0;
+	while i < b.len() {
+		let ch = b[i];
+		if ch == '(' || ch == '[' {
+			depth += 1;
+		} else if ch == ')' || ch == ']' {
+			depth -= 1;
+		} else if ch == '{' && depth == 0 {
+			return i;
+		} else if ch == ';' && depth == 0 {
+			return -1;
+		}
+		i += 1;
+	}
+	return -1;
+}
+
+/* the import lines of a module source: [line_from, line_to) of the first run, or [-1, -1] */
+pure fn import_run(b: [u8], ls: [i64]) -> (i64, i64) {
+	var first = -1;
+	var last = -1;
+	for l in 0..ls.len() {
+		var e = b.len();
+		if l + 1 < ls.len() {
+			e = ls[l + 1] - 1;
+		}
+		let t = bytes_slice(b, ls[l], e).trim();
+		if t.starts_with("import ") {
+			if first < 0 {
+				first = l;
+			}
+			last = l;
+		} else if first >= 0 && t.len() > 0 {
+			break;
+		}
+	}
+	if first < 0 {
+		return (-1, -1);
+	}
+	return (first, last + 1);
+}

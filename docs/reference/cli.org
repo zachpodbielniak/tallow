@@ -36,7 +36,7 @@ Exit status: 0 success, 1 compile errors (diagnostics on stderr), 2 usage error;
 | =tallow manifest [FILE]= | check =tallow.yaml= (or =FILE=) and print it with every default written out | 0.20.0 |
 | =tallow run --backend=suet [OPTIONS] FILE [ARGS]= | run on suet, the bytecode VM, instead of rendering to C: no gcc, no cache; the sandbox options below; status as the program's, 1 for a limit or a denied request, 2 when the program uses something suet cannot run yet; =--backend=c= is the default | 0.22.0 |
 | =tallow repl [OPTIONS]= | a read-eval-print loop on suet: statements, expressions (printed) and items; see [[file:../compiler/suet.org::#repl][the REPL]] | 0.22.0 |
-| =tallow lsp= | language server on stdio (also installed as =tallow-lsp=): diagnostics, hover, definition, formatting; see [[file:../compiler/lsp.org][lsp]] | 0.9.0 |
+| =tallow lsp= | language server on stdio (also installed as =tallow-lsp=): diagnostics, completion, hover, navigation, rename, semantic tokens, code actions and more; see [[file:../compiler/lsp.org][lsp]] | 0.9.0, complete in 0.26.0 |
 | =tallow dap [-I DIR] [--std DIR]= | Debug Adapter Protocol server on stdio over =gdb --interpreter=mi3= (also installed as =tallow-dap=): launch a =.tlw= built with =-g=, breakpoints by =.tlw= line, stepping, frames and locals by Tallow name; see [[file:../compiler/debugging.org::#dap][debugging]] | 0.19.0 |
 | =tallow version= / =--version=, =--license=, =--help= | | 0.2.0 |
 

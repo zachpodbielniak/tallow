@@ -16,6 +16,7 @@ Hermetic (no network, no host changes), zero warnings, and required before any t
 |-------+-------+------|
 | Check | =tests/test-check.c= | small programs through =tallow check=: names, modules, types, ownership, errors, =match=, control flow, and one case per lexer, parser and checker code not covered by =errors/= |
 | CLI | =tests/test-cli.c= | =--help= (with examples), =--version=, =--license=, usage errors and exit codes; =tallow build= producing a program that runs |
+| Language server | =tests/test-lsp.c= | scripted eglot-like =tallow lsp= sessions covering every advertised method ([[file:../compiler/lsp.org::#tests][lsp]]) |
 | Runtime | =tests/runtime/= | every libtallow-rt function, panics in subprocesses |
 | libtallow | =tests/libtallow/= | check / render / load through =TallowCompiler=, both backends, the cache, toolchain errors, symbol isolation, and =embed.tlw= driving libtallow from Tallow through =Tallow-1.0.gir= |
 | Corpus | =tests/test-corpus.c= | =run/=, =leaks/=, =errors/=, =lowering/=, =gir/=, =explain/=, =fmt/=, =verify/=, =manifest/= through =tallow= |

@@ -23,7 +23,7 @@ Exit 0 ok, 1 compile errors (stderr), 2 usage; `run`/`test` return the program's
 | `tallow list-packages [-t NAME]` (Fedora packages, sorted, one per line) / `tallow manifest [FILE]` (resolved manifest) | 0.20 |
 | `tallow run --backend=suet [SANDBOX OPTS] FILE [ARGS...]` (bytecode VM, no gcc; see suet.md) | 0.22 |
 | `tallow repl [SANDBOX OPTS]` (statements, expressions printed, items kept) | 0.22 |
-| `tallow lsp` (also `tallow-lsp`): diagnostics, hover (decl + C), definition, formatting | 0.9 |
+| `tallow lsp` (also `tallow-lsp`): the language server; see "Language server" below | 0.9, complete 0.26 |
 | `tallow dap` (also `tallow-dap`): Debug Adapter Protocol over gdb; see [debugging.md](debugging.md) | 0.19 |
 | `tallow version`, `--version`, `--license`, `--help` | 0.2 |
 
@@ -67,3 +67,21 @@ gcc -std=gnu89 prog.c $(pkg-config --cflags --libs tallow-rt-1.0) -o prog
 # from a source tree (not installed):
 gcc -std=gnu89 -Iruntime prog.c build/release/libtallow-rt-1.0.a $(pkg-config --cflags --libs gio-2.0) -lm -o prog
 ```
+
+## Language server (0.26)
+
+`tallow lsp` speaks LSP on stdio. It answers: diagnostics (pushed after 250 ms of quiet, checked in a forked child so requests never wait; also pulled with `textDocument/diagnostic`; borrow-checker notes as `relatedInformation`, unused bindings as hints), completion (`x.` fields/methods/GIR properties and signals/builtins, `Mod.` items, `Type.` variants and constructors, locals in scope, keywords, snippets; `completionItem/resolve` adds doc comments), signature help, hover (`(let) name: own T`, fields, items with their C), definition / declaration / typeDefinition / implementation, references, documentHighlight, prepareRename / rename, documentSymbol, workspace/symbol, semantic tokens (full, delta, range), inlay hints (types, parameter names), code actions (quick fixes for E0601 E0605 E0416 E0407 E0613-E0617 E0620 E1002 E1003 E0608 E0612 and missing imports; `source.organizeImports`), code lenses + `workspace/executeCommand` (`tallow.run`, `tallow.runTest`), formatting (document, range, on `}`), folding and selection ranges, call and type hierarchies, document links, incremental sync, `didChangeWatchedFiles`, `didChangeConfiguration`, `$/cancelRequest`, `$/progress`.
+
+Completion and the other cursor requests work on code that does not parse: the server uses the current text, then the text with the cursor's line blanked, then the last text that parsed.
+
+Settings (`initializationOptions`, or the `tallow` section of the workspace configuration): `includeDirs` (module directories), `std`, `inlayHints.types`, `inlayHints.parameterNames`. The nearest `tallow.yaml`'s `sources` are on the search path too. Positions are UTF-8 when the client offers it, else UTF-16.
+
+```elisp
+;; eglot (Doom: inside (after! eglot ...))
+(add-to-list 'eglot-server-programs
+             '(tallow-mode . ("tallow" "lsp" :initializationOptions (:includeDirs ["src"]))))
+;; or per project, .dir-locals.el:
+((nil . ((eglot-workspace-configuration . (:tallow (:includeDirs ["src"]))))))
+```
+
+Env: `TALLOW_LSP_DEBOUNCE_MS` (quiet time before a check, 250), `TALLOW_LSP_PROGRESS_MS` (when a running check reports progress, 400). Details and limits: `docs/compiler/lsp.org`.

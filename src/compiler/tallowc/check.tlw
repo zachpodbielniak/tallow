@@ -6798,7 +6798,7 @@ fn compiler_check(c: Compiler) -> bool {
 		check_main(c, c.main_item);
 	}
 	/* the borrow checker (tallow 0.17): pure passes, reported here */
-	if c.d.errors == 0 {
+	if c.d.errors == 0 && !c.analysis {
 		let bo = borrow_check(c, 10000000, getenv("TLW_BC_DUMP") ?? "");
 		if bc_stats_wanted() {
 			printerr(bo.stats);
@@ -6814,7 +6814,7 @@ fn compiler_check(c: Compiler) -> bool {
 		fold_consts(c);
 	}
 	/* capabilities (tallow 0.18): tallowc.caps */
-	if c.d.errors == 0 {
+	if c.d.errors == 0 && !c.analysis {
 		caps_check(c);
 	}
 	return c.d.errors == 0;
