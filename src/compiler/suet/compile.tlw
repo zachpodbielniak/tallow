@@ -20,6 +20,7 @@ import tallowc.ast;
 import tallowc.types;
 import suet.bc;
 import suet.vm;
+import suet.rt;
 
 /* the compile state, threaded (own) through every function of the pass */
 struct Bc {
@@ -2128,6 +2129,14 @@ pure fn compile_program_host(c: Compiler, repl: bool, host: [str], entries: bool
 		exts = [], ext_of = {}, enums = [], enum_of = {}, slots = {}, nslots = 0, cur = -1, lam_caps = {}, caps = [],
 		brk = [], cont = [], fails = [], ens_slot = -1, ens_jumps = [], unsupported = [], repl = repl, stmt_pcs = [],
 		bind_names = [], bind_slots = [], host = hs_, tys = [], ty_of = {}, r = 0 };
+	/* top-level `inline c` (0.28): C the VM cannot run */
+	for md in c.modules {
+		for it in md.items {
+			if it.k is ICBlock {
+				b = unsup(b, it.loc, "inline c blocks");
+			}
+		}
+	}
 	var ents: {str: i64} = {};
 	if entries && c.root >= 0 {
 		for i, it in c.modules[c.root].items {

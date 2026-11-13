@@ -3232,6 +3232,22 @@ fn parse_items(p: Parser, m: Module) {
 				m.items.push(st);
 			}
 			KwExtern => m.items.push(parse_extern(p)),
+			KwInline => {
+				/* `inline c { .. }` at the top level (0.28): C pasted after the declarations */
+				let t = p.advance();
+				let lt = p.tok();
+				let is_c = p.at_ident("c");
+				if !is_c {
+					p.d.error(lt.loc, "E0201", "only `inline c { .. }` can stand at the top level (an inline lua or bash block is an expression)");
+				}
+				if p.at(TIdent) {
+					p.advance();
+				}
+				let raw = p.tok();
+				if p.expect(TRawBlock, "the C of a top-level `inline c` block") && is_c {
+					m.items.push(mk_item(ICBlock { raw = raw.text.dup(), raw_loc = loc_copy(raw.loc) }, loc_copy(t.loc), ""));
+				}
+			}
 			KwLet => m.items.push(parse_const(p)),
 			KwVar => m.items.push(parse_const(p)),
 			KwIface => {
@@ -3295,7 +3311,7 @@ fn parse_items(p: Parser, m: Module) {
 					}
 					p.expect(RParen, "to close @lua");
 				} else if an.kind == TIdent && an.text == "gtype" {
-					/* @gtype, @gtype(final|derivable|boxed[, opaque][, private_new]) */
+					/* @gtype, @gtype(final|derivable|boxed[, opaque][, private_new][, refcounted]) */
 					p.advance();
 					var kind = "final".dup();
 					p.attr_gtype_opts = [];
@@ -3307,9 +3323,9 @@ fn parse_items(p: Parser, m: Module) {
 						}
 						while p.accept(Comma) {
 							let ot = p.tok();
-							let opt = p.expect_ident("opaque or private_new");
-							if opt != "opaque" && opt != "private_new" {
-								p.d.error(ot.loc, "E0201", "@gtype options are `opaque` and `private_new`, not `${opt}`");
+							let opt = p.expect_ident("opaque, private_new or refcounted");
+							if opt != "opaque" && opt != "private_new" && opt != "refcounted" {
+								p.d.error(ot.loc, "E0201", "@gtype options are `opaque`, `private_new` and `refcounted`, not `${opt}`");
 							} else {
 								p.attr_gtype_opts.push(opt);
 							}

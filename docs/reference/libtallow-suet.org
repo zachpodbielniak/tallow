@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs reference embedding suet
 #+created: 2026-11-12T13:30:00-0500
-#+updated: 2026-11-12T22:00:00-0500
-#+version: 0.25.1
+#+updated: 2026-11-13T12:00:00-0500
+#+version: 0.28.0
 
 * Overview
 :PROPERTIES:
@@ -15,6 +15,8 @@
 Since 0.23 it is also a plugin host ([[#host-bindings][host bindings]]): the application registers Tallow modules the program can =import= and binds their =extern fn= symbols to its own C functions, loads a program once without running =main=, and calls its functions by name with marshalled arguments, keeping VM values (a plugin's state) in boxed =TallowSuetValue=s between calls.
 
 It is built by =make= when libffi is installed (=libffi-devel=; GIR calls also need =gobject-introspection-devel= for libgirepository), and =make GIR=1 gir= writes =TallowSuet-1.0.gir= and its typelib.
+
+Since 0.28 the library is written in Tallow (=src/compiler/suet/api.tlw=; [[file:../decisions.org::#libtallow-suet-in-tallow][why]]) with the same C API, exported symbols and GIR. =tallow-suet.h= includes two headers: =tallow-suet-api.h=, which =tallow render --public-header= writes from =api.tlw= (tracked in the tree, refreshed by the build: =TallowSuet=, =TallowSuetValue=, =TallowSuetError= and every function Tallow declares), and the hand-written =tallow-suet-abi.h= (=TallowSuetHostFunc= and the six functions whose C signatures take out parameters, string vectors or =GValue= arrays, defined in =api.tlw='s top-level =inline c= block). A host includes =tallow-suet.h= as before.
 
 * TallowSuet
 :PROPERTIES:

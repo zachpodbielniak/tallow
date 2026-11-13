@@ -26,6 +26,47 @@ hostname() = inline c () -> own str {
 
 The ownership written after =->= is trusted: an =own= result must be a fresh allocation. The checker treats the block as an unchecked zone.
 
+** Top-level inline c (0.28)
+:PROPERTIES:
+:CUSTOM_ID: c-toplevel
+:END:
+=inline c { .. }= as an item (outside any function) pastes C definitions into the rendered file, after every type, prototype and constant of the program and before the functions. It is for the C a library must export with a signature Tallow cannot write: out parameters, =const gchar * const *= arrays, C function-pointer types, =GValue= arrays. The block calls the module's functions by their C names (an =@internal= function is =static=, but its prototype comes first, so the block reaches it) and touches the module's structs directly; the rest stays Tallow. Nothing of the block reaches =-H=, =--public-header= or =--gir=: declare its functions in a hand-written header (libtallow-suet's =tallow-suet-abi.h= does). suet cannot run a program with one.
+
+#+begin_src tallow :tangle check
+module edge prefix "edge";
+
+@internal
+fn total(xs: [i64]) -> i64 {
+	var t = 0;
+	for x in xs {
+		t += x;
+	}
+	return t;
+}
+
+inline c {
+gboolean
+edge_sum_strv(
+	const gchar * const *words,
+	gint64              *out
+){
+	g_autoptr(GArray) xs = NULL;
+	gint64 v;
+	guint i;
+
+	xs = g_array_new(FALSE, TRUE, sizeof(gint64));
+	for (i = 0; words != NULL && words[i] != NULL; i++) {
+		v = g_ascii_strtoll(words[i], NULL, 10);
+		g_array_append_val(xs, v);
+	}
+	*out = edge_total(xs);
+	return TRUE;
+}
+}
+#+end_src
+
+Only =inline c= stands at the top level (E0201 for =inline lua= / =inline bash=, which are expressions).
+
 * inline lua and inline bash
 :PROPERTIES:
 :CUSTOM_ID: lua-bash

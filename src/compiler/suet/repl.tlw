@@ -22,11 +22,7 @@ import suet.bc;
 import suet.compile;
 import suet.vm;
 import suet.driver;
-
-extern include "suet-rt.h";
-
-extern fn suet_read_line(prompt: str) -> own ?str = "suet_read_line";
-extern fn suet_stdin_is_tty() -> bool = "suet_stdin_is_tty";
+import suet.rt;
 
 struct Session {
 	items: own [str],

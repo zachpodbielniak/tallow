@@ -1,0 +1,25 @@
+/* misuse of @gtype(boxed, refcounted) (0.28): on a class, a finalize hook of the wrong shape, .ref() on a plain boxed struct */
+@gtype(final, refcounted)
+struct Klass {
+	n: i64,
+}
+
+@gtype(boxed, refcounted)
+struct Shared {
+	n: i64,
+}
+
+fn shared_finalize(self: own Shared) -> i64 {
+	return self.n;
+}
+
+@gtype(boxed)
+struct Copied {
+	n: i64,
+}
+
+fn main() {
+	let c = Copied { n = 1 };
+	let d = c.ref();
+	print("${d.n}");
+}

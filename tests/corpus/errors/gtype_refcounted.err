@@ -1,0 +1,10 @@
+gtype_refcounted.tlw:3:8: error[E0209]: `refcounted` is for @gtype(boxed) structs; `Klass` is @gtype(final) (a GObject is reference-counted already)
+     3 | struct Klass {
+       |        ^
+gtype_refcounted.tlw:12:4: error[E0209]: `shared_finalize` finalizes the refcounted `Shared`: it takes `self: Shared` (borrowed) and returns nothing
+    12 | fn shared_finalize(self: own Shared) -> i64 {
+       |    ^
+gtype_refcounted.tlw:23:12: error[E0308]: type `Copied` has no method `ref`
+    23 | 	let d = c.ref();
+       | 	          ^
+tallow: 3 errors

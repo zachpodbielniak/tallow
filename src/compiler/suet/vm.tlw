@@ -20,6 +20,7 @@
 module suet.vm prefix "suet_vm";
 
 import suet.bc;
+import suet.rt;
 
 /* function values are gen * FN_GEN + function index */
 let FN_GEN = 4294967296;
@@ -1581,18 +1582,3 @@ pure fn err_message(vm: Vm, r: i64) -> str {
 	}
 	return "";
 }
-
-/* ---- C helpers (src/suet/suet-rt.c) ---- */
-
-extern include "suet-rt.h";
-
-pure extern fn suet_f64_bits(v: f64) -> i64 = "suet_f64_bits";
-pure extern fn suet_bits_f64(v: i64) -> f64 = "suet_bits_f64";
-pure extern fn suet_arith(op: i64, a: i64, b: i64) -> i64 = "suet_arith";
-pure extern fn suet_cmpu(op: i64, a: i64, b: i64) -> bool = "suet_cmpu";
-pure extern fn suet_trunc(v: i64, bits: i64, signed: i64) -> i64 = "suet_trunc";
-pure extern fn suet_u2f(v: i64) -> f64 = "suet_u2f";
-pure extern fn suet_f2i(v: f64, unsigned: bool) -> i64 = "suet_f2i";
-pure extern fn suet_fmt_int(v: i64, kind: i64, spec: str) -> own str = "suet_fmt_int";
-pure extern fn suet_fmt_f64(v: f64, spec: str) -> own str = "suet_fmt_f64";
-pure extern fn suet_fmt_str(s: str, spec: str) -> own str = "suet_fmt_str";

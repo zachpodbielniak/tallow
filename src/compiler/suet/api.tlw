@@ -1,0 +1,1451 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * suet.api - libtallow-suet-1.0: Tallow on the suet bytecode VM as a
+ * GObject library.
+ *
+ * TALLOW: Tallow Ain't Like Lame Obsolete Wrappers.
+ *
+ * TallowSuet keeps a host's settings (standard library, module path,
+ * limits, sandbox) and runs programs through suet.lib, the REPL session
+ * through suet.repl and loaded plugins through suet.plugin, turning their
+ * outcomes into GErrors. Nothing a program does aborts the host: panics,
+ * limits and denied requests come back as errors.
+ *
+ * The host bindings (0.23): host modules (source the program can import),
+ * host functions bound to `extern fn` symbols (the driver calls them
+ * through suet.host's table, with values marshalled by suet.marshal), a
+ * program loaded once and called function by function, the refcounted
+ * boxed TallowSuetValue roots, and the ::output signal.
+ *
+ *   tallow_suet_call(name, GValues)
+ *     -> stage the GValues on the host table  (the C edge below)
+ *     -> plugin_call: unstage into VM values, drive the machine, stage the
+ *        result                               (suet.plugin, suet.marshal)
+ *     -> the result GValue as the caller asked (the C edge below)
+ *
+ * Rendered with --public-header into src/libtallow-suet/tallow-suet-api.h;
+ * tallow-suet.h includes it and tallow-suet-abi.h, which declares what the
+ * top-level inline c block at the end defines: the functions whose C
+ * signatures Tallow cannot write (out parameters, string vectors, GValue
+ * arrays, the TallowSuetHostFunc function pointer).
+ */
+module suet.api prefix "tallow";
+
+import GLib from gir;
+import suet.bc;
+import suet.vm;
+import suet.driver;
+import suet.repl;
+import suet.plugin;
+import suet.host;
+import suet.lib as SL;
+
+/**
+ * Errors of #TallowSuet.
+ */
+@gerror
+type SuetError =
+	/** the program has errors (the message is the
+	 * diagnostic report) */
+	| Compile
+	/** the program uses a construct suet cannot
+	 * run yet (the message lists them) */
+	| Unsupported
+	/** the program panicked (a failed `assert`,
+	 * `panic()`, an index out of range, a violated contract, ...) */
+	| Panic
+	/** a limit (instructions, memory, call depth) was reached */
+	| Limit
+	/** the sandbox refused a request the program made */
+	| Denied
+	/** a fallible `main` returned an error */
+	| Failed
+	/** an external (C or GIR) function could not be called */
+	| Call
+	/** tallow_suet_call() or a #TallowSuetValue
+	 * needs a program loaded with tallow_suet_load_file() (or the value
+	 * belongs to a program loaded before the current one); since 0.23 */
+	| NotLoaded
+	/** the loaded program has no function of that
+	 * name; since 0.23 */
+	| NotFound
+	/** arguments or a result could not be marshalled
+	 * (wrong count, wrong type, a value of another #TallowSuet); since 0.23 */
+	| Args
+	/** the #TallowSuet is running (a host function
+	 * called back into the machine that called it); since 0.23 */
+	| Busy;
+
+@gtype(final, opaque)
+struct Suet {
+	/** The standard library directory (the one holding tallow/prelude.tlw). */
+	@prop std_dir: own str = default_std_dir(),
+	includes: own [str] = [],
+	/** Stop a program after this many instructions (0: no limit). */
+	@prop max_steps: i64 = 0,
+	/** Stop a program whose heap grows past this many bytes, as the VM
+	 * estimates them (0: no limit). */
+	@prop max_memory: i64 = 0,
+	/** Stop a program past this many nested calls (0: no limit). */
+	@prop max_depth: i64 = 100000,
+	/** Grant no capabilities (fs, net, exec, env) and no C functions outside
+	 * the standard library, except what tallow_suet_allow_capability() adds. */
+	@prop sandbox: bool = false,
+	caps: own [str] = [],
+	gir_allow: own [str] = [],
+	/** Allow only the GIR calls tallow_suet_allow_gir() lists: with an empty
+	 * allowlist, none. When %FALSE (the default) an empty allowlist allows
+	 * every namespace. Independent of #TallowSuet:sandbox, which is about
+	 * capabilities.
+	 *
+	 * Since: 0.25.1 */
+	@prop restrict_gir: bool = false,
+	/* the REPL session of tallow_suet_eval(), made on first use */
+	session: ?Session = none,
+	machine: ?Vm = none,
+	/* host bindings: the table the driver calls through (its callbacks
+	 * connected on first use), the bound functions and the host modules */
+	host: own Host = suet_host_new(),
+	host_wired: bool = false,
+	/* a bound host function as the program calls it: the TallowSuet, the
+	 * symbol and the staged arguments; none, or the error (the C edge
+	 * makes these from TallowSuetHostFunc) */
+	host_funcs: own {str: fn(Suet, str, Vals) -> own ?GError} = {},
+	mod_names: own [str] = [],
+	mod_sources: own [str] = [],
+	/* the program loaded for calls, its machine, and its generation
+	 * (values of an earlier one are refused) */
+	plugin: ?Plugin = none,
+	pmachine: ?Vm = none,
+	generation: u64 = 1,
+	/* roots whose TallowSuetValue was released, dropped before the next call */
+	released: own [i64] = [],
+	/* a program is running on this host (a host function calling back
+	 * into it is refused); a setting changed meanwhile drops the REPL
+	 * session once it is done */
+	busy: bool = false,
+	session_stale: bool = false,
+	/**
+	 * @self: the #TallowSuet
+	 * @text: what the program wrote, with print()'s newline
+	 * @is_error: it went to stderr (printerr(), write_err())
+	 *
+	 * Emitted for print(), printerr(), write() and write_err() of every
+	 * program this host runs (run, eval, call) while any handler is
+	 * connected; the text then goes only to the handlers, not to the
+	 * process's stdout and stderr. Since 0.23.
+	 */
+	@signal output(text: str, is_error: bool);
+}
+
+/**
+ * A value of the loaded program's machine that the host holds: a GC root
+ * while any reference is alive. It belongs to the #TallowSuet that made it
+ * (and keeps it alive) and to the program loaded then: after another
+ * tallow_suet_load_file() it can no longer be used. Since 0.23.
+ */
+@gtype(boxed, refcounted, opaque)
+struct SuetValue {
+	owner: own Suet,
+	root: i64,
+	type_index: i64,
+	generation: u64,
+	type_name: own str,
+}
+
+/* ---- defaults, the session, the roots ---- */
+
+/* the source tree's std when the library runs from it, else the installed one */
+@internal
+fn default_std_dir() -> own str {
+	let dev = dev_std_dir();
+	if dir_exists(dev) {
+		return dev;
+	}
+	return installed_std_dir();
+}
+
+/* drop the REPL session (settings changed, or reset); while it runs,
+ * once it is done */
+@internal
+fn drop_session(self: Suet) {
+	if self.busy {
+		self.session_stale = true;
+		return;
+	}
+	self.session_stale = false;
+	self.session = none;
+	self.machine = none;
+}
+
+/* drop the roots whose TallowSuetValue was released (machine idle) */
+@internal
+fn flush_released(self: Suet) {
+	if self.released.len() == 0 || self.busy || self.pmachine == none {
+		return;
+	}
+	self.pmachine = some plugin_release(take(self.pmachine).unwrap(), self.released);
+	self.released.clear();
+}
+
+/* the last reference to a value: its root is released (when it belongs to
+ * the loaded program), before the owner reference goes */
+@internal
+fn suet_value_finalize(self: SuetValue) {
+	let owner = self.owner;
+	if self.generation == owner.generation {
+		owner.released.push(self.root);
+		flush_released(owner);
+	}
+}
+
+/* a new TallowSuetValue for root @root (type index @type_index) of the
+ * loaded program */
+@internal
+pure fn value_new(self: Suet, root: i64, type_index: i64, type_name: str) -> own SuetValue {
+	return SuetValue { owner = self.ref(), root = root, type_index = type_index, generation = self.generation,
+		type_name = type_name.dup() };
+}
+
+/* refuse to start while a program runs on this host */
+@internal
+pure fn check_idle(self: Suet) ! GError {
+	if self.busy {
+		fail(SuetError.Busy.error("the TallowSuet is running a program (a host function cannot call back into it)"));
+	}
+}
+
+/* ---- the host table's callbacks ---- */
+
+/*
+ * The host table, its callbacks connected: they hold @self weakly (the
+ * table is @self's), and run only while @self runs a program. Connected
+ * on first use, so a TallowSuet made with g_object_new() works too.
+ */
+@internal
+fn host_of(self: Suet) -> Host {
+	if self.host_wired {
+		return self.host;
+	}
+	self.host_wired = true;
+	let h = self.host;
+	h.value_type = value_gtype();
+	h.invoke = some \[weak self](symbol) {
+		return match self.upgrade() {
+			some me => host_invoke(me, symbol),
+			none => false,
+		};
+	};
+	h.wants_output = some \[weak self]() {
+		return match self.upgrade() {
+			some me => has_output_handler(me),
+			none => false,
+		};
+	};
+	h.output = some \[weak self](text, is_error) {
+		match self.upgrade() {
+			some me => me.output.emit(text, is_error),
+			none => {}
+		}
+	};
+	h.wrap = some \[weak self](root, type_index, type_name) {
+		match self.upgrade() {
+			some me => vals_put_value(me.host.vals, value_new(me, root, type_index, type_name)),
+			none => {}
+		}
+	};
+	h.unwrap = some \[weak self](i) {
+		return match self.upgrade() {
+			some me => host_unwrap(me, i),
+			none => -1,
+		};
+	};
+	return self.host;
+}
+
+/* call the host function bound to @symbol on the staged arguments */
+@internal
+fn host_invoke(self: Suet, symbol: str) -> bool {
+	let f = match self.host_funcs[symbol] {
+		some f => f,
+		none => {
+			self.host.error = some SuetError.Call.error("no host function is bound to ${symbol}");
+			return false;
+		}
+	};
+	let failed = f(self, symbol, self.host.vals);
+	if failed == none {
+		return true;
+	}
+	self.host.error = failed;
+	return false;
+}
+
+/* the root of staged value @i when it is a TallowSuetValue of the loaded
+ * program (its type index in root_type), else -1 and the host's problem */
+@internal
+fn host_unwrap(self: Suet, i: i64) -> i64 {
+	let h = self.host;
+	let v = match vals_value(h.vals, i, h.value_type) {
+		some v => v,
+		none => {
+			if vals_value_is_null(h.vals, i, h.value_type) {
+				h.problem = "a NULL TallowSuetValue".dup();
+			} else {
+				h.problem = "not a value of this program".dup();
+			}
+			return -1;
+		}
+	};
+	if !same_object(v.owner, self) {
+		h.problem = "the TallowSuetValue belongs to another TallowSuet".dup();
+		return -1;
+	}
+	if v.generation != self.generation || self.plugin == none {
+		h.problem = "the TallowSuetValue belongs to a program loaded before the current one".dup();
+		return -1;
+	}
+	h.root_type = v.type_index;
+	return v.root;
+}
+
+/* ---- TallowSuet: settings ---- */
+
+/**
+ * A VM host with no limits and every capability granted (like the C
+ * backend); restrict it with the limit properties, #TallowSuet:sandbox
+ * and tallow_suet_allow_gir().
+ *
+ * Returns: (transfer full): a new #TallowSuet
+ */
+pure fn suet_new() -> own Suet {
+	return Suet {};
+}
+
+/**
+ * @self: a #TallowSuet
+ *
+ * Returns: (transfer none): the standard library directory
+ */
+pure fn suet_get_std_dir(self: Suet) -> str {
+	return self.std_dir;
+}
+
+/**
+ * @self: a #TallowSuet
+ * @dir: the standard library directory
+ */
+fn suet_set_std_dir(self: Suet, dir: str) {
+	if self.std_dir == dir {
+		return;
+	}
+	self.std_dir = dir.dup();
+	drop_session(self);
+	self.notify.emit("std-dir");
+}
+
+/**
+ * @self: a #TallowSuet
+ * @dir: a directory to search for imported modules
+ */
+fn suet_add_include_dir(self: Suet, dir: str) {
+	self.includes.push(dir.dup());
+	drop_session(self);
+}
+
+/**
+ * @self: a #TallowSuet
+ *
+ * Returns: the instruction limit (0: none)
+ */
+pure fn suet_get_max_steps(self: Suet) -> i64 {
+	return self.max_steps;
+}
+
+/**
+ * @self: a #TallowSuet
+ * @steps: the instruction limit (0: none)
+ */
+fn suet_set_max_steps(self: Suet, steps: i64) {
+	if self.max_steps == steps {
+		return;
+	}
+	self.max_steps = steps;
+	drop_session(self);
+	self.notify.emit("max-steps");
+}
+
+/**
+ * @self: a #TallowSuet
+ *
+ * Returns: the heap limit in bytes (0: none)
+ */
+pure fn suet_get_max_memory(self: Suet) -> i64 {
+	return self.max_memory;
+}
+
+/**
+ * @self: a #TallowSuet
+ * @bytes: the heap limit (0: none)
+ */
+fn suet_set_max_memory(self: Suet, bytes: i64) {
+	if self.max_memory == bytes {
+		return;
+	}
+	self.max_memory = bytes;
+	drop_session(self);
+	self.notify.emit("max-memory");
+}
+
+/**
+ * @self: a #TallowSuet
+ *
+ * Returns: the call depth limit (0: none)
+ */
+pure fn suet_get_max_depth(self: Suet) -> i64 {
+	return self.max_depth;
+}
+
+/**
+ * @self: a #TallowSuet
+ * @depth: the call depth limit (0: none)
+ */
+fn suet_set_max_depth(self: Suet, depth: i64) {
+	if self.max_depth == depth {
+		return;
+	}
+	self.max_depth = depth;
+	drop_session(self);
+	self.notify.emit("max-depth");
+}
+
+/**
+ * @self: a #TallowSuet
+ *
+ * Returns: whether only the capabilities allowed explicitly are granted
+ */
+pure fn suet_get_sandbox(self: Suet) -> bool {
+	return self.sandbox;
+}
+
+/**
+ * @self: a #TallowSuet
+ * @sandbox: grant only what tallow_suet_allow_capability() allows
+ */
+fn suet_set_sandbox(self: Suet, sandbox: bool) {
+	let on = sandbox != false;
+	if self.sandbox == on {
+		return;
+	}
+	self.sandbox = on;
+	drop_session(self);
+	self.notify.emit("sandbox");
+}
+
+/**
+ * @self: a #TallowSuet
+ * @capability: a capability as the runtime spells a `uses` entry:
+ *   "fs[:DIR]" (read and write under DIR), "fs.read[:DIR]",
+ *   "fs.write[:DIR]", "net[:PORT]", "net.connect[:PORT]",
+ *   "net.bind[:PORT]", "exec[:PATH]", "env" or "env:NAME", "ffi", "gui"
+ *
+ * Grants a capability. Granting any turns the sandbox on: everything not
+ * granted is refused. A program that declares its own capabilities
+ * (`uses ...;`) is checked against both sets: the host's narrows the
+ * program's, it never widens it.
+ */
+fn suet_allow_capability(self: Suet, capability: str) {
+	self.caps.push(capability.dup());
+	drop_session(self);
+}
+
+/**
+ * @self: a #TallowSuet
+ * @pattern: "Ns", "Ns.*" or "Ns.function_name"
+ *
+ * Adds to the GIR allowlist. With an empty list every namespace is
+ * allowed (none with #TallowSuet:restrict-gir); once anything is listed,
+ * GIR calls outside the list are refused.
+ */
+fn suet_allow_gir(self: Suet, pattern: str) {
+	self.gir_allow.push(pattern.dup());
+	drop_session(self);
+}
+
+/**
+ * @self: a #TallowSuet
+ *
+ * Returns: whether only the GIR calls on the allowlist are allowed (an
+ *   empty list allowing none)
+ *
+ * Since: 0.25.1
+ */
+pure fn suet_get_restrict_gir(self: Suet) -> bool {
+	return self.restrict_gir;
+}
+
+/**
+ * @self: a #TallowSuet
+ * @restrict_gir: allow only the GIR calls tallow_suet_allow_gir() lists
+ *
+ * With %TRUE and no tallow_suet_allow_gir() a program can call no GIR
+ * function at all; each allowed pattern opens what it names. Takes effect
+ * for the next run, call or REPL session.
+ *
+ * Since: 0.25.1
+ */
+fn suet_set_restrict_gir(self: Suet, restrict_gir: bool) {
+	let on = restrict_gir != false;
+	if self.restrict_gir == on {
+		return;
+	}
+	self.restrict_gir = on;
+	drop_session(self);
+	self.notify.emit("restrict-gir");
+}
+
+/* ---- running ---- */
+
+/* the policy of the settings of now */
+@internal
+fn policy_now(self: Suet) -> own Policy {
+	return SL.make_policy(self.max_steps, self.max_memory, self.max_depth, self.gir_allow, self.restrict_gir, self.sandbox,
+		self.caps, !self.sandbox);
+}
+
+/* the error of a host function that ended a run: its own, as it was */
+@internal
+fn host_failure(self: Suet, msg: str) -> own GError {
+	var e = suet_host_steal_error(self.host);
+	if e != none {
+		return take(e).unwrap();
+	}
+	return SuetError.Call.error(msg);
+}
+
+/* a run's outcome: its exit status, or the error of the public API */
+@internal
+fn take_result(self: Suet, r: SL.RunResult) -> int ! GError {
+	if r.how == "exit" {
+		return r.code as int;
+	}
+	if r.how == "compile" {
+		if r.report.len() > 0 {
+			fail(SuetError.Compile.error(r.report));
+		}
+		fail(SuetError.Compile.error(r.msg));
+	}
+	if r.how == "unsupported" {
+		fail(SuetError.Unsupported.error("${r.msg}:\n${r.report}"));
+	}
+	if r.how == "panic" {
+		fail(SuetError.Panic.error("panic: ${r.msg}"));
+	}
+	if r.how == "limit" {
+		fail(SuetError.Limit.error(r.msg));
+	}
+	if r.how == "denied" {
+		fail(SuetError.Denied.error("sandbox: denied ${r.msg}"));
+	}
+	if r.how == "failed" {
+		fail(SuetError.Failed.error(r.msg));
+	}
+	if r.how == "host" {
+		fail(host_failure(self, r.msg));
+	}
+	fail(SuetError.Call.error(r.msg));
+}
+
+/* tallow_suet_run_file / _run_source (the C edge): the program's exit status */
+@internal
+fn abi_run(self: Suet, path: str, source: ?str, args: [str]) -> int ! GError {
+	check_idle(self)?;
+	let h = host_of(self);
+	self.busy = true;
+	let r = SL.run(path, source ?? "", source != none, self.std_dir, self.includes, args, self.max_steps, self.max_memory,
+		self.max_depth, self.gir_allow, self.restrict_gir, self.sandbox, self.caps, !self.sandbox, self.mod_names,
+		self.mod_sources, h);
+	self.busy = false;
+	return take_result(self, r)?;
+}
+
+/**
+ * @self: a #TallowSuet
+ * @path: a Tallow program
+ * @source: (nullable): its text, standing in for the file
+ * @error: return location for a #TallowSuetError
+ *
+ * Returns: (transfer full) (nullable): the bytecode listing, one
+ *   instruction per line, or %NULL when the program has errors
+ */
+fn suet_disassemble(self: Suet, path: str, source: ?str) -> own str ! GError {
+	let r = SL.disassemble(path, source ?? "", source != none, self.std_dir, self.includes, self.mod_names,
+		self.mod_sources, host_of(self));
+	if r.how != "exit" {
+		fail(SuetError.Compile.error(r.report));
+	}
+	return r.msg.dup();
+}
+
+/**
+ * @self: a #TallowSuet
+ * @input: a statement, an expression (its value is printed) or items
+ *   (fn, struct, type, import, ...)
+ * @error: return location for a #TallowSuetError
+ *
+ * The REPL: evaluates one input in this host's session, which keeps the
+ * items and bindings of every earlier input that succeeded. Changing a
+ * setting, or tallow_suet_reset(), starts a new session.
+ *
+ * Returns: %TRUE when the input checked and ran
+ */
+fn suet_eval(self: Suet, input: str) ! GError {
+	check_idle(self)?;
+	if self.session == none {
+		var s = SL.session_new(self.std_dir, self.includes, self.max_steps, self.max_memory, self.max_depth, self.gir_allow,
+			self.restrict_gir, self.sandbox, self.caps, !self.sandbox, self.mod_names, self.mod_sources, host_of(self));
+		s.quiet = true;
+		self.session = some s;
+		self.machine = some SL.machine_new();
+	}
+	self.busy = true;
+	let s = self.session.unwrap();
+	self.machine = some SL.session_eval(s, take(self.machine).unwrap(), input);
+	self.busy = false;
+	let ok = s.ok;
+	let why = s.error.dup();
+	if self.session_stale {
+		drop_session(self);
+	}
+	if !ok {
+		fail(SuetError.Failed.error(why));
+	}
+}
+
+/**
+ * @self: a #TallowSuet
+ *
+ * Forgets the REPL session: items, bindings and values.
+ */
+fn suet_reset(self: Suet) {
+	if self.busy {
+		return;
+	}
+	drop_session(self);
+}
+
+/* ---- host bindings ---- */
+
+/**
+ * @self: a #TallowSuet
+ * @module_name: the module's dotted name, as the program imports it ("szzl", "szzl.ui")
+ * @source: its Tallow source
+ *
+ * Registers a host module: Tallow source every program this host checks
+ * can `import`, typically the `extern fn` declarations of the host's
+ * functions (bound with tallow_suet_add_host_function()) and types and
+ * helpers written in Tallow. It is found before any file of the same
+ * name and is reported as `<host>/NAME.tlw` in diagnostics; its `extern
+ * fn`s need no `ffi` capability. Registering a name again replaces the
+ * source. Takes effect for the next load, run or REPL session.
+ *
+ * Since: 0.23
+ */
+fn suet_add_module_source(self: Suet, module_name: str, source: str) {
+	for i, n in self.mod_names {
+		if n == module_name {
+			self.mod_sources[i] = source.dup();
+			drop_session(self);
+			return;
+		}
+	}
+	self.mod_names.push(module_name.dup());
+	self.mod_sources.push(source.dup());
+	drop_session(self);
+}
+
+/* tallow_suet_add_host_function (the C edge): bind @symbol to @f */
+@internal
+fn abi_bind(self: Suet, symbol: str, f: own fn(Suet, str, Vals) -> own ?GError) {
+	self.host_funcs[symbol] = f;
+	suet_host_bind(self.host, symbol);
+	drop_session(self);
+}
+
+/**
+ * @self: a #TallowSuet
+ *
+ * Forgets the program loaded with tallow_suet_load_file() and its heap.
+ * #TallowSuetValue<!-- -->s of it can no longer be used. Does nothing
+ * while a program runs.
+ *
+ * Since: 0.23
+ */
+fn suet_unload(self: Suet) {
+	if self.busy {
+		return;
+	}
+	self.plugin = none;
+	self.pmachine = none;
+	self.released.clear();
+	self.generation = self.generation + 1;
+}
+
+@internal
+fn load(self: Suet, path: str, source: ?str) ! GError {
+	check_idle(self)?;
+	suet_unload(self);
+	let h = host_of(self);
+	self.busy = true;
+	var r = plugin_load(path, source ?? "", source != none, self.std_dir, self.includes, self.mod_names,
+		self.mod_sources, h);
+	var why: ?GError = none;
+	if r.how == "ok" && r.plugin != none {
+		let pl = take(r.plugin).unwrap();
+		self.pmachine = some plugin_machine(pl);
+		self.plugin = some pl;
+	} else if r.how == "unsupported" {
+		why = some SuetError.Unsupported.error("${r.msg}:\n${r.report}");
+	} else if r.report.len() > 0 {
+		why = some SuetError.Compile.error(r.report);
+	} else {
+		why = some SuetError.Compile.error(r.msg);
+	}
+	self.busy = false;
+	if self.session_stale {
+		drop_session(self);
+	}
+	if why != none {
+		fail(take(why).unwrap());
+	}
+}
+
+/**
+ * @self: a #TallowSuet
+ * @path: a Tallow program (a plugin)
+ * @error: return location for a #TallowSuetError
+ *
+ * Checks and compiles the program and keeps it, with a heap, for
+ * tallow_suet_call(). Every non-generic function of its root module can
+ * then be called by name; `main` need not exist and is not run. A Tallow
+ * module has no initialisation code (a module-level `let` is a constant),
+ * so loading runs nothing: a plugin that needs setting up exports a
+ * function (say `init`) the host calls first. Loading replaces the
+ * program loaded before (its values can no longer be used); when it fails
+ * no program is loaded.
+ *
+ * Returns: %TRUE when the program loaded
+ *
+ * Since: 0.23
+ */
+fn suet_load_file(self: Suet, path: str) ! GError {
+	load(self, path, none)?;
+}
+
+/**
+ * @self: a #TallowSuet
+ * @name: a file name for the program (diagnostics, relative imports)
+ * @source: the program's text
+ * @error: return location for a #TallowSuetError
+ *
+ * Like tallow_suet_load_file() for text that never had a file.
+ *
+ * Returns: %TRUE when the program loaded
+ *
+ * Since: 0.23
+ */
+fn suet_load_source(self: Suet, name: str, source: str) ! GError {
+	load(self, name, some source)?;
+}
+
+/**
+ * @self: a #TallowSuet
+ *
+ * Returns: whether a program is loaded for tallow_suet_call()
+ *
+ * Since: 0.23
+ */
+pure fn suet_is_loaded(self: Suet) -> bool {
+	return self.plugin != none;
+}
+
+/**
+ * @self: a #TallowSuet
+ * @name: a function name
+ *
+ * Returns: whether the loaded program has a function @name the host can
+ *   call (%FALSE when none is loaded)
+ *
+ * Since: 0.23
+ */
+pure fn suet_has_function(self: Suet, name: str) -> bool {
+	return match self.plugin {
+		some pl => plugin_has(pl, name),
+		none => false,
+	};
+}
+
+/* tallow_suet_list_functions (the C edge): sorted, empty when none is loaded */
+@internal
+pure fn abi_function_names(self: Suet) -> own [str] {
+	return match self.plugin {
+		some pl => plugin_names(pl),
+		none => [],
+	};
+}
+
+/* tallow_suet_get_function_signature (the C edge): the loaded program and
+ * the function; then its parts */
+@internal
+pure fn abi_signature_check(self: Suet, name: str) ! GError {
+	let pl = self.plugin ?? fail(SuetError.NotLoaded.error("no program is loaded (tallow_suet_load_file)"));
+	if !plugin_has(pl, name) {
+		fail(SuetError.NotFound.error("the program has no function `${name}`"));
+	}
+}
+
+@internal
+pure fn abi_param_names(self: Suet, name: str) -> own [str] {
+	return plugin_param_names(self.plugin.unwrap(), name);
+}
+
+@internal
+pure fn abi_param_types(self: Suet, name: str) -> own [str] {
+	return plugin_param_types(self.plugin.unwrap(), name);
+}
+
+@internal
+pure fn abi_result_type(self: Suet, name: str) -> own str {
+	return plugin_result_type(self.plugin.unwrap(), name);
+}
+
+@internal
+pure fn abi_fallible(self: Suet, name: str) -> bool {
+	return plugin_fallible(self.plugin.unwrap(), name);
+}
+
+/* the call's outcome (the plugin's how, msg, code, domain) as a GError */
+@internal
+fn call_error(self: Suet, pl: Plugin) -> own GError {
+	let how = pl.how;
+	if how == "notfound" {
+		return SuetError.NotFound.error(pl.msg);
+	}
+	if how == "args" {
+		return SuetError.Args.error(pl.msg);
+	}
+	if how == "panic" {
+		return SuetError.Panic.error("panic: ${pl.msg}");
+	}
+	if how == "limit" {
+		return SuetError.Limit.error(pl.msg);
+	}
+	if how == "denied" {
+		return SuetError.Denied.error("sandbox: denied ${pl.msg}");
+	}
+	if how == "host" {
+		return host_failure(self, pl.msg);
+	}
+	if how == "failed" && pl.domain != 0 {
+		/* an error value the program got from a host function or a GIR
+		 * call keeps its domain and code */
+		return error_in(pl.domain, pl.code, pl.msg);
+	}
+	if how == "failed" || how == "exit" {
+		return SuetError.Failed.error(pl.msg);
+	}
+	return SuetError.Call.error(pl.msg);
+}
+
+/* tallow_suet_call (the C edge), first: the host idle, a program loaded;
+ * the staging area emptied for the arguments */
+@internal
+fn abi_call_begin(self: Suet) -> Vals ! GError {
+	check_idle(self)?;
+	if self.plugin == none {
+		fail(SuetError.NotLoaded.error("no program is loaded (tallow_suet_load_file)"));
+	}
+	flush_released(self);
+	let h = host_of(self);
+	suet_host_clear(h);
+	return h.vals;
+}
+
+/* then: the call, under the settings of now; the result stays staged */
+@internal
+fn abi_call(self: Suet, name: str, want: str) ! GError {
+	suet_host_set_want(self.host, want);
+	let pol = policy_now(self);
+	let pl = self.plugin.unwrap();
+	self.busy = true;
+	self.pmachine = some plugin_call(pl, take(self.pmachine).unwrap(), name, pol);
+	self.busy = false;
+	if self.session_stale {
+		drop_session(self);
+	}
+	flush_released(self);
+	if pl.how != "ok" {
+		suet_host_clear(self.host);
+		fail(call_error(self, pl));
+	}
+}
+
+/* ---- TallowSuetValue ---- */
+
+/**
+ * @value: a #TallowSuetValue
+ *
+ * Returns: (transfer none): the #TallowSuet it belongs to
+ *
+ * Since: 0.23
+ */
+pure fn suet_value_get_suet(value: SuetValue) -> Suet {
+	return value.owner;
+}
+
+/**
+ * @value: a #TallowSuetValue
+ *
+ * Returns: (transfer none): its Tallow type ("State", "[i64]", "?str")
+ *
+ * Since: 0.23
+ */
+pure fn suet_value_get_type_name(value: SuetValue) -> str {
+	return value.type_name;
+}
+
+/* the value belongs to the program loaded now */
+@internal
+pure fn value_current(value: SuetValue) ! GError {
+	let self = value.owner;
+	check_idle(self)?;
+	if self.plugin == none || value.generation != self.generation {
+		fail(SuetError.NotLoaded.error("the TallowSuetValue belongs to a program loaded before the current one"));
+	}
+}
+
+/**
+ * @value: a #TallowSuetValue
+ * @error: return location for a #TallowSuetError
+ *
+ * The value's GVariant form (docs/reference/libtallow-suet.org). Fails
+ * for a type that has none (a function, a handle), for a value of a
+ * program loaded before the current one, and while its #TallowSuet runs
+ * a program (%TALLOW_SUET_ERROR_BUSY).
+ *
+ * Returns: (transfer full) (nullable): a new #GVariant (not floating)
+ */
+fn suet_value_to_variant(value: SuetValue) -> own GLib.Variant ! GError {
+	value_current(value)?;
+	let self = value.owner;
+	let why = plugin_variant(self.plugin.unwrap(), self.pmachine.unwrap(), value.root, value.type_index);
+	if why.len() > 0 {
+		fail(SuetError.Args.error(why));
+	}
+	return suet_gvb_take(self.host) ?? fail(SuetError.Args.error("the value has no GVariant form"));
+}
+
+/* the value can be read now: its host idle, its program the current one */
+@internal
+fn value_usable(value: SuetValue) ! GError {
+	value_current(value)?;
+	flush_released(value.owner);
+}
+
+/**
+ * @value: a #TallowSuetValue
+ * @key: which part: an element of a tuple or an array by index ("0",
+ *   "1", ...), a field of a struct by name (or position), a field of a
+ *   sum's payload by name (or position), an entry of a map by key
+ * @error: return location for a #TallowSuetError
+ *
+ * A part of the value as a #TallowSuetValue of its own (a new root), so a
+ * host can split a `(State, str)` result, or read one field of a state,
+ * without converting the whole value to a #GVariant. The part is not a
+ * copy: it is the same VM value the parent holds, as in Tallow. Fails
+ * with %TALLOW_SUET_ERROR_ARGS when the value has no such part (an index
+ * out of range, an unknown field, a scalar, `none`), and as
+ * tallow_suet_value_to_variant() does for a value of an earlier program
+ * or a busy #TallowSuet.
+ *
+ * Returns: (transfer full) (nullable): the part
+ *
+ * Since: 0.25.1
+ */
+fn suet_value_get_child(value: SuetValue, key: str) -> own SuetValue ! GError {
+	value_usable(value)?;
+	let self = value.owner;
+	let pl = self.plugin.unwrap();
+	self.pmachine = some plugin_child(pl, take(self.pmachine).unwrap(), value.root, value.type_index, key);
+	if pl.how != "ok" {
+		fail(SuetError.Args.error(pl.msg));
+	}
+	let r = self.pmachine.unwrap().r;
+	return value_new(self, r, pl.code, plugin_type_name(pl, pl.code));
+}
+
+/**
+ * @value: a #TallowSuetValue
+ * @error: return location for a #TallowSuetError
+ *
+ * How many parts tallow_suet_value_get_child() can reach: the elements
+ * of a tuple or an array, the fields of a struct or of a sum's payload,
+ * the entries of a map.
+ *
+ * Returns: the number of parts, or -1 (with @error set: %TALLOW_SUET_ERROR_ARGS)
+ *   when the value has none (a scalar, a string, `none`)
+ *
+ * Since: 0.25.1
+ */
+@error_result(-1)
+fn suet_value_get_length(value: SuetValue) -> i64 ! GError {
+	value_usable(value)?;
+	let self = value.owner;
+	self.pmachine = some plugin_length(take(self.pmachine).unwrap(), self.plugin.unwrap().p, value.root,
+		value.type_index);
+	let n = self.pmachine.unwrap().r;
+	if n < 0 {
+		fail(SuetError.Args.error("a value of type ${value.type_name} has no parts"));
+	}
+	return n;
+}
+
+/**
+ * @value: a #TallowSuetValue
+ * @error: return location for a #TallowSuetError
+ *
+ * The variant a value of a sum type (`type Shape = | Circle { r: f64 } |
+ * ...`) or a Tallow enum holds, by name ("Circle"): with it a host picks
+ * the payload fields tallow_suet_value_get_child() can read.
+ *
+ * Returns: (transfer full) (nullable): the variant's name, or %NULL (with
+ *   @error set: %TALLOW_SUET_ERROR_ARGS) for a value of another type
+ *
+ * Since: 0.25.1
+ */
+fn suet_value_dup_variant_name(value: SuetValue) -> own str ! GError {
+	value_usable(value)?;
+	let self = value.owner;
+	let name = plugin_variant_name(self.pmachine.unwrap(), self.plugin.unwrap().p, value.root, value.type_index);
+	if name.len() == 0 {
+		fail(SuetError.Args.error("a value of type ${value.type_name} has no variant"));
+	}
+	return name;
+}
+
+/**
+ * @self: a #TallowSuet with a program loaded
+ * @type_name: a Tallow type the program passes ("State", "[str]",
+ *   "(State, str)"), spelled as tallow_suet_value_get_type_name() and
+ *   tallow_suet_get_function_signature() spell it
+ * @variant: a #GVariant of the type's GVariant form (a floating
+ *   reference is sunk)
+ * @error: return location for a #TallowSuetError
+ *
+ * Makes a VM value from @variant without calling the program, as a
+ * #TallowSuetValue: a saved state restored, say. The type must be one the
+ * loaded program's callable functions or host functions pass (a type no
+ * signature mentions is %TALLOW_SUET_ERROR_NOT_FOUND); @variant is
+ * checked like a call argument (%TALLOW_SUET_ERROR_ARGS when it does not
+ * fit).
+ *
+ * Returns: (transfer full) (nullable): the new value
+ *
+ * Since: 0.25.1
+ */
+fn suet_value_new_from_variant(self: Suet, type_name: str, variant: GLib.Variant) -> own SuetValue ! GError {
+	let v = variant.ref_sink();
+	check_idle(self)?;
+	let pl = self.plugin ?? fail(SuetError.NotLoaded.error("no program is loaded (tallow_suet_load_file)"));
+	flush_released(self);
+	self.pmachine = some plugin_from_variant(pl, take(self.pmachine).unwrap(), type_name, v);
+	if pl.how == "notfound" {
+		fail(SuetError.NotFound.error(pl.msg));
+	}
+	if pl.how != "ok" {
+		fail(SuetError.Args.error(pl.msg));
+	}
+	let r = self.pmachine.unwrap().r;
+	return value_new(self, r, pl.code, plugin_type_name(pl, pl.code));
+}
+
+/* _tallow_suet_heap_live (the C edge, for tests): the live heap objects of
+ * the loaded program's machine, after a collection with @collect (-1 when
+ * none is loaded) */
+@internal
+fn abi_heap_live(self: Suet, collect: bool) -> i64 {
+	if self.pmachine == none {
+		return -1;
+	}
+	flush_released(self);
+	self.pmachine = some heap_live(take(self.pmachine).unwrap(), collect);
+	return self.pmachine.unwrap().r;
+}
+
+/* ---- small C pieces ---- */
+
+/* the build's standard library directories (-D from the build) */
+@internal
+fn dev_std_dir() -> own str = inline c () -> own str {
+	return g_strdup(TLW_DEV_STD_DIR);
+}
+
+@internal
+fn installed_std_dir() -> own str = inline c () -> own str {
+	return g_strdup(TLW_STD_DIR);
+}
+
+/* the GType of TallowSuetValue, for the host table */
+@internal
+fn value_gtype() -> i64 = inline c () -> i64 {
+	return (gint64)tallow_suet_value_get_type();
+}
+
+/* is a handler connected to ::output */
+@internal
+fn has_output_handler(self: Suet) -> bool = inline c (self) -> bool {
+	return g_signal_has_handler_pending(self, g_signal_lookup("output", TALLOW_TYPE_SUET), 0, FALSE);
+}
+
+@internal
+fn same_object(a: Suet, b: Suet) -> bool = inline c (a, b) -> bool {
+	return a == b;
+}
+
+/* a GError of any domain (an error value kept as the program got it) */
+@internal
+fn error_in(domain: i64, code: i64, msg: str) -> own GError = inline c (domain, code, msg) -> own GError {
+	return g_error_new_literal((GQuark)domain, (gint)code, msg);
+}
+
+/* staged value @i as a TallowSuetValue of this library (borrowed), or none */
+@internal
+fn vals_value(vals: Vals, i: i64, gtype: i64) -> ?SuetValue = inline c (vals, i, gtype) -> ?SuetValue {
+	const GValue *v;
+
+	if (i < 0 || (guint64)i >= vals->len)
+		return NULL;
+	v = &g_array_index(vals, GValue, i);
+	if (gtype == 0 || !G_VALUE_HOLDS(v, (GType)gtype))
+		return NULL;
+	return (TallowSuetValue *)g_value_get_boxed(v);
+}
+
+/* staged value @i holds a NULL TallowSuetValue */
+@internal
+fn vals_value_is_null(vals: Vals, i: i64, gtype: i64) -> bool = inline c (vals, i, gtype) -> bool {
+	const GValue *v;
+
+	if (i < 0 || (guint64)i >= vals->len)
+		return FALSE;
+	v = &g_array_index(vals, GValue, i);
+	return gtype != 0 && G_VALUE_HOLDS(v, (GType)gtype) && g_value_get_boxed(v) == NULL;
+}
+
+/* stage a TallowSuetValue (a new reference) */
+@internal
+fn vals_put_value(vals: Vals, v: SuetValue) = inline c (vals, v) -> () {
+	GValue *s;
+
+	g_array_set_size(vals, vals->len + 1);
+	s = &g_array_index(vals, GValue, vals->len - 1);
+	g_value_init(s, tallow_suet_value_get_type());
+	g_value_set_boxed(s, v);
+}
+
+/* ---- the C edge: the API whose C signatures Tallow cannot write ---- */
+
+inline c {
+#include <string.h>
+#include "tallow-suet-abi.h"
+
+/* the tests' look at the heap (tallow-suet-private.h; not exported) */
+gint64 _tallow_suet_heap_live(TallowSuet *self, gboolean collect);
+
+/* one bound host function: the env of its TlwClosure */
+typedef struct
+{
+	TallowSuetHostFunc  func;
+	gpointer            user_data;
+	GDestroyNotify      destroy;
+} TallowAbiHostFunc;
+
+/* a bound host function's data released (the closure's env_free) */
+static void
+tallow_abi_host_func_free(
+	gpointer    p
+){
+	TallowAbiHostFunc *hf;
+
+	hf = (TallowAbiHostFunc *)p;
+	if (hf->destroy != NULL)
+		hf->destroy(hf->user_data);
+	g_free(hf);
+}
+
+/*
+ * The closure the Tallow side calls for a bound symbol: the host function
+ * on the staged arguments, which are then cleared; on success its result
+ * is staged (unset for none), else its error returned ("SYMBOL failed"
+ * when it gave none).
+ */
+static GError *
+tallow_abi_host_func_call(
+	gpointer        env,
+	TallowSuet     *self,
+	const gchar    *symbol,
+	GArray         *vals
+){
+	TallowAbiHostFunc *hf;
+	GValue result = G_VALUE_INIT;
+	GError *error;
+	gboolean ok;
+
+	hf = (TallowAbiHostFunc *)env;
+	error = NULL;
+	ok = hf->func(self, (const GValue *)(gconstpointer)vals->data, vals->len, &result, hf->user_data, &error);
+	g_array_set_size(vals, 0);
+	if (!ok) {
+		if (G_IS_VALUE(&result))
+			g_value_unset(&result);
+		if (error == NULL)
+			error = g_error_new(g_quark_from_static_string("suet-host-error-quark"), 2, "%s failed", symbol);
+		return error;
+	}
+	g_clear_error(&error);
+	g_array_set_size(vals, 1);
+	if (G_IS_VALUE(&result))
+		g_array_index(vals, GValue, 0) = result;
+	return NULL;
+}
+
+void
+tallow_suet_add_host_function(
+	TallowSuet         *self,
+	const gchar        *symbol,
+	TallowSuetHostFunc  func,
+	gpointer            user_data,
+	GDestroyNotify      destroy
+){
+	TallowAbiHostFunc *hf;
+
+	g_return_if_fail(TALLOW_IS_SUET(self));
+	g_return_if_fail(symbol != NULL);
+	g_return_if_fail(func != NULL);
+	hf = g_new0(TallowAbiHostFunc, 1);
+	hf->func = func;
+	hf->user_data = user_data;
+	hf->destroy = destroy;
+	tallow_abi_bind(self, symbol, tlw_closure_new((GCallback)tallow_abi_host_func_call, hf, tallow_abi_host_func_free));
+}
+
+/* argv as a [str]; the program's name first */
+static GPtrArray *
+tallow_abi_args(
+	const gchar            *name,
+	const gchar * const    *argv
+){
+	GPtrArray *a;
+	guint i;
+
+	a = g_ptr_array_new_with_free_func(g_free);
+	if (argv == NULL || argv[0] == NULL) {
+		g_ptr_array_add(a, g_strdup(name));
+		return a;
+	}
+	for (i = 0; argv[i] != NULL; i++)
+		g_ptr_array_add(a, g_strdup(argv[i]));
+	return a;
+}
+
+static gboolean
+tallow_abi_run_args(
+	TallowSuet             *self,
+	const gchar            *path,
+	const gchar            *source,
+	const gchar * const    *argv,
+	gint                   *exit_status,
+	GError                **error
+){
+	g_autoptr(GPtrArray) args = NULL;
+	gint status;
+
+	args = tallow_abi_args(path, argv);
+	status = 0;
+	if (!tallow_abi_run(self, path, source, args, &status, error))
+		return FALSE;
+	if (exit_status != NULL)
+		*exit_status = status;
+	return TRUE;
+}
+
+gboolean
+tallow_suet_run_file(
+	TallowSuet             *self,
+	const gchar            *path,
+	const gchar * const    *argv,
+	gint                   *exit_status,
+	GError                **error
+){
+	g_return_val_if_fail(TALLOW_IS_SUET(self), FALSE);
+	g_return_val_if_fail(path != NULL, FALSE);
+	g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
+	return tallow_abi_run_args(self, path, NULL, argv, exit_status, error);
+}
+
+gboolean
+tallow_suet_run_source(
+	TallowSuet             *self,
+	const gchar            *name,
+	const gchar            *source,
+	const gchar * const    *argv,
+	gint                   *exit_status,
+	GError                **error
+){
+	g_return_val_if_fail(TALLOW_IS_SUET(self), FALSE);
+	g_return_val_if_fail(name != NULL, FALSE);
+	g_return_val_if_fail(source != NULL, FALSE);
+	g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
+	return tallow_abi_run_args(self, name, source, argv, exit_status, error);
+}
+
+/* a [str] as a new strv (the array is released) */
+static gchar **
+tallow_abi_strv_take(
+	GPtrArray  *xs
+){
+	GStrvBuilder *b;
+	gchar **out;
+	guint i;
+
+	b = g_strv_builder_new();
+	for (i = 0; i < xs->len; i++)
+		g_strv_builder_add(b, g_ptr_array_index(xs, i));
+	out = g_strv_builder_end(b);
+	g_strv_builder_unref(b);
+	g_ptr_array_unref(xs);
+	return out;
+}
+
+gchar **
+tallow_suet_list_functions(
+	TallowSuet *self
+){
+	g_return_val_if_fail(TALLOW_IS_SUET(self), NULL);
+	return tallow_abi_strv_take(tallow_abi_function_names(self));
+}
+
+gboolean
+tallow_suet_get_function_signature(
+	TallowSuet     *self,
+	const gchar    *name,
+	gchar        ***param_names,
+	gchar        ***param_types,
+	gchar         **result_type,
+	gboolean       *fallible,
+	GError        **error
+){
+	g_return_val_if_fail(TALLOW_IS_SUET(self), FALSE);
+	g_return_val_if_fail(name != NULL, FALSE);
+	g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
+	if (!tallow_abi_signature_check(self, name, error))
+		return FALSE;
+	if (param_names != NULL)
+		*param_names = tallow_abi_strv_take(tallow_abi_param_names(self, name));
+	if (param_types != NULL)
+		*param_types = tallow_abi_strv_take(tallow_abi_param_types(self, name));
+	if (result_type != NULL)
+		*result_type = tallow_abi_result_type(self, name);
+	if (fallible != NULL)
+		*fallible = tallow_abi_fallible(self, name);
+	return TRUE;
+}
+
+gboolean
+tallow_suet_call(
+	TallowSuet     *self,
+	const gchar    *name,
+	const GValue   *args,
+	guint           n_args,
+	GValue         *result,
+	GError        **error
+){
+	GArray *vals;
+	GValue out = G_VALUE_INIT;
+	GValue *slot;
+	const gchar *want;
+	guint i;
+
+	g_return_val_if_fail(TALLOW_IS_SUET(self), FALSE);
+	g_return_val_if_fail(name != NULL, FALSE);
+	g_return_val_if_fail(args != NULL || n_args == 0, FALSE);
+	g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
+	vals = tallow_abi_call_begin(self, error);
+	if (vals == NULL)
+		return FALSE;
+
+	/* the arguments (copied; an unset one stays unset) and how the result
+	 * is wanted */
+	for (i = 0; i < n_args; i++) {
+		g_array_set_size(vals, vals->len + 1);
+		slot = &g_array_index(vals, GValue, vals->len - 1);
+		if (G_IS_VALUE(&args[i])) {
+			g_value_init(slot, G_VALUE_TYPE(&args[i]));
+			g_value_copy(&args[i], slot);
+		}
+	}
+	want = "natural";
+	if (result != NULL && G_IS_VALUE(result)) {
+		if (G_VALUE_HOLDS_VARIANT(result))
+			want = "variant";
+		else if (G_VALUE_HOLDS(result, tallow_suet_value_get_type()))
+			want = "value";
+	}
+	if (!tallow_abi_call(self, name, want, error))
+		return FALSE;
+
+	/* the result, moved out of the staging area, as the caller asked */
+	if (vals->len > 0) {
+		slot = &g_array_index(vals, GValue, 0);
+		if (G_IS_VALUE(slot)) {
+			out = *slot;
+			memset(slot, 0, sizeof(GValue));
+		}
+	}
+	g_array_set_size(vals, 0);
+	if (result == NULL) {
+		if (G_IS_VALUE(&out))
+			g_value_unset(&out);
+		return TRUE;
+	}
+	if (!G_IS_VALUE(result)) {
+		*result = out;
+		return TRUE;
+	}
+	if (!G_IS_VALUE(&out)) {
+		g_value_unset(result);
+		return TRUE;
+	}
+	if (G_VALUE_TYPE(&out) == G_VALUE_TYPE(result)) {
+		g_value_unset(result);
+		*result = out;
+		return TRUE;
+	}
+	if (g_value_type_transformable(G_VALUE_TYPE(&out), G_VALUE_TYPE(result)) && g_value_transform(&out, result)) {
+		g_value_unset(&out);
+		return TRUE;
+	}
+	g_set_error(error, TALLOW_SUET_ERROR, TALLOW_SUET_ERROR_ARGS, "the result of `%s` is a %s, not a %s", name,
+		G_VALUE_TYPE_NAME(&out), G_VALUE_TYPE_NAME(result));
+	g_value_unset(&out);
+	return FALSE;
+}
+
+gint64
+_tallow_suet_heap_live(
+	TallowSuet *self,
+	gboolean    collect
+){
+	return tallow_abi_heap_live(self, collect);
+}
+}

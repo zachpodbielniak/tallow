@@ -30,6 +30,8 @@ Authoritative table: `docs/reference/lowering.org`; every row is pinned by a gol
 | `s[i..j]` | `tlw_str_slice(s, i, j)` |
 | `a == b` (str) | `tlw_str_eq(a, b)` |
 | `inline c (x) -> u32 {..}` | `static inline guint32 tlw_inline_c0(guint64 x)` + `#line` |
+| top-level `inline c { defs }` (0.28) | the C pasted after the declarations, before the functions |
+| `@gtype(boxed, refcounted) struct T` (0.28) | `gint tlw_ref_count` member, `t_ref` / `t_unref` (+ `t_finalize` hook), `G_DEFINE_BOXED_TYPE(T, t, t_ref, t_unref)` |
 | `fn main(args: [str]) -> int` | `gint tlw_user_main(GPtrArray *args)` + C `main` |
 | clauses `f(P1) = a` / `f(P2) = b` | one fn; body `if (cond P1) { return a; } else if .. else { return b; }` |
 | guard `\| g = v` | arm guard `cond && (g)`; `otherwise` = unguarded arm |

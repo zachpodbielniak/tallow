@@ -202,21 +202,30 @@ $(SUET): $(SUET_OBJS) $(RT_STATIC)
 	$(Q)$(CC) $(LDFLAGS) -rdynamic -o $@ $(SUET_OBJS) -Wl,--whole-archive $(RT_STATIC) -Wl,--no-whole-archive \
 		$(LDFLAGS_DEPS) $(SUET_LDFLAGS)
 
-# grouped like libtallow's: tlwsuet.c and tlwsuet.h come from one render
-$(SUETLIB_GEN_C) $(SUETLIB_GEN_H) &: $(TALLOW) $(SUET_TLW) $(TALLOWC_SRCS) $(STD_SRCS)
+# grouped like libtallow's: tlwsuet.c and the public API header come from
+# one render of api.tlw (the library); the API header is copied into the
+# tree when it changed (hosts and the tests build with -Isrc/libtallow-suet)
+$(SUETLIB_GEN_C) $(SUETLIB_GEN_API) &: $(TALLOW) $(SUET_TLW) $(TALLOWC_SRCS) $(STD_SRCS)
 	@$(MKDIR_P) $(dir $(SUETLIB_GEN_C))
+	@echo "  TALLOW  src/compiler/suet/api.tlw"
+	$(Q)$(TALLOW) render $(TALLOWC_FLAGS) --no-line src/compiler/suet/api.tlw -o $(SUETLIB_GEN_C) \
+		--public-header $(SUETLIB_GEN_API)
+	$(Q)cmp -s $(SUETLIB_GEN_API) $(SUETLIB_API_H) || echo "  UPDATE  $(SUETLIB_API_H)"
+	$(Q)cp $(SUETLIB_GEN_API) $(SUETLIB_API_H)
+
+$(SUETLIB_API_H): $(SUETLIB_GEN_API)
+
+# the VM's internals the tests reach (the -H header of suet/lib.tlw, the
+# same modules the library links; its C is not compiled)
+$(SUETLIB_GEN_H) $(SUETLIB_GEN_HC) &: $(TALLOW) $(SUET_TLW) $(TALLOWC_SRCS) $(STD_SRCS)
+	@$(MKDIR_P) $(dir $(SUETLIB_GEN_H))
 	@echo "  TALLOW  src/compiler/suet/lib.tlw"
-	$(Q)$(TALLOW) render $(TALLOWC_FLAGS) --no-line src/compiler/suet/lib.tlw -o $(SUETLIB_GEN_C) -H $(SUETLIB_GEN_H)
+	$(Q)$(TALLOW) render $(TALLOWC_FLAGS) --no-line src/compiler/suet/lib.tlw -o $(SUETLIB_GEN_HC) -H $(SUETLIB_GEN_H)
 
-$(OBJDIR)/libtallow-suet/tlwsuet.o: $(SUETLIB_GEN_C)
+$(OBJDIR)/libtallow-suet/tlwsuet.o: $(SUETLIB_GEN_C) src/libtallow-suet/tallow-suet-abi.h
 	@$(MKDIR_P) $(dir $@)
 	@echo "  CC      $<"
-	$(Q)$(GEN_CC) -fPIC $(TALLOWC_DEFS) $(SUET_CFLAGS) -c $< -o $@
-
-$(OBJDIR)/src/libtallow-suet/%.o: src/libtallow-suet/%.c $(SUETLIB_GEN_H)
-	@$(MKDIR_P) $(dir $@)
-	@echo "  CC      $<"
-	$(Q)$(CC) $(CFLAGS) $(SUET_CFLAGS) -I$(OUTDIR)/libtallow-suet -c $< -o $@
+	$(Q)$(GEN_CC) -fPIC $(TALLOWC_DEFS) $(SUET_CFLAGS) -Isrc/libtallow-suet -c $< -o $@
 
 $(SUETLIB_SHARED): $(SUETLIB_OBJS) $(RT_SHARED) src/libtallow-suet/libtallow-suet.map
 	@echo "  LD      $@"
@@ -313,7 +322,7 @@ $(OBJDIR)/tests/libtallow-suet/%.o: CFLAGS += $(SUET_CFLAGS) -Isrc/libtallow-sue
 # (an explicit list: a pattern rule without a recipe would cancel the
 # compile rule instead of adding the generated header as a prerequisite)
 SUET_TEST_OBJS := $(patsubst %.c,$(OBJDIR)/%.o,$(wildcard tests/libtallow-suet/test-*.c))
-$(SUET_TEST_OBJS): $(SUETLIB_GEN_H)
+$(SUET_TEST_OBJS): $(SUETLIB_GEN_H) $(SUETLIB_API_H)
 
 $(OUTDIR)/tests/libtallow-suet/%: $(OBJDIR)/tests/libtallow-suet/%.o $(SUETLIB_OBJS) $(RT_STATIC) $(TEST_SUPPORT_OBJS)
 	@$(MKDIR_P) $(dir $@)
@@ -422,8 +431,8 @@ ifneq ($(SUET_TARGETS),)
 	$(Q)LD_LIBRARY_PATH=$(CURDIR)/$(OUTDIR) $(GIR_SCANNER) --warn-all --warn-error --namespace=TallowSuet --nsversion=$(API_VERSION) \
 		--identifier-prefix=Tallow --symbol-prefix=tallow --include=GObject-2.0 \
 		--library=$(SUETLIB_NAME) --library-path=$(OUTDIR) --c-include=tallow-suet.h --pkg-export=$(SUETLIB_NAME) \
-		-Isrc/libtallow-suet $(CFLAGS_DEPS) \
-		--output=$(OUTDIR)/TallowSuet-$(API_VERSION).gir $(SUETLIB_HDRS) src/libtallow-suet/tallow-suet.c >/dev/null
+		-Isrc/libtallow-suet -Isrc/runtime $(CFLAGS_DEPS) \
+		--output=$(OUTDIR)/TallowSuet-$(API_VERSION).gir $(SUETLIB_HDRS) >/dev/null
 	$(Q)$(GIR_COMPILER) --output=$(OUTDIR)/TallowSuet-$(API_VERSION).typelib $(OUTDIR)/TallowSuet-$(API_VERSION).gir
 endif
 

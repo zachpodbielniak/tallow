@@ -1,13 +1,14 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /*
  * suet.lib - libtallow-suet's entry points: the functions behind the
- * TallowSuet GObject (src/libtallow-suet/tallow-suet.c).
+ * TallowSuet GObject (suet.api).
  *
  * TALLOW: Tallow Ain't Like Lame Obsolete Wrappers.
  *
- * Rendered with -H, so its types and functions become the private C API
- * the hand-written GObject layer calls. Nothing here aborts the host: a
- * panic, a limit or a denied request is an outcome, not an exit.
+ * A run, a disassembly, a REPL session, from plain values. Rendered with
+ * -H, its header (tlwsuet.h) is the tests' view of the VM. Nothing here
+ * aborts the host: a panic, a limit or a denied request is an outcome,
+ * not an exit.
  */
 module suet.lib prefix "tlwsuet";
 
@@ -16,11 +17,13 @@ import tallowc.diag;
 import tallowc.types;
 import tallowc.check;
 import suet.bc;
+import suet.rt;
 import suet.compile;
 import suet.vm;
 import suet.driver;
 import suet.repl;
 import suet.marshal;
+import suet.host;
 import suet.plugin;
 
 /* how a run went: `how` is "exit", "panic", "limit", "denied", "error",
@@ -68,7 +71,7 @@ fn make_policy(max_steps: i64, max_mem: i64, max_depth: i64, gir_allow: [str], g
  */
 fn run(path: str, source: str, use_source: bool, std: str, includes: [str], args: [str], max_steps: i64,
 		max_mem: i64, max_depth: i64, gir_allow: [str], gir_restrict: bool, sandbox: bool, caps: [str], c_allow: bool,
-		mod_names: [str], mod_sources: [str], host: SuetHost) -> own RunResult {
+		mod_names: [str], mod_sources: [str], host: Host) -> own RunResult {
 	var c = compiler_new();
 	for dir in includes {
 		c.search.push(dir.dup());
@@ -105,7 +108,7 @@ fn run(path: str, source: str, use_source: bool, std: str, includes: [str], args
 
 /* the bytecode listing of a program, or its diagnostics */
 fn disassemble(path: str, source: str, use_source: bool, std: str, includes: [str], mod_names: [str],
-		mod_sources: [str], host: SuetHost) -> own RunResult {
+		mod_sources: [str], host: Host) -> own RunResult {
 	var c = compiler_new();
 	for dir in includes {
 		c.search.push(dir.dup());
@@ -127,7 +130,7 @@ fn disassemble(path: str, source: str, use_source: bool, std: str, includes: [st
 
 fn session_new(std: str, includes: [str], max_steps: i64, max_mem: i64, max_depth: i64, gir_allow: [str],
 		gir_restrict: bool, sandbox: bool, caps: [str], c_allow: bool, mod_names: [str], mod_sources: [str],
-		host: SuetHost) -> own Session {
+		host: Host) -> own Session {
 	let pol = make_policy(max_steps, max_mem, max_depth, gir_allow, gir_restrict, sandbox, caps, c_allow);
 	var s = session_make(std, includes, pol);
 	s.mod_names = strs_copy(mod_names);

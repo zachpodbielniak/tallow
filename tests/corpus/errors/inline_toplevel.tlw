@@ -1,0 +1,10 @@
+/* only `inline c` can stand at the top level (0.28) */
+uses lua;
+
+inline lua {
+	print("hi")
+}
+
+fn main() {
+	print("x");
+}

@@ -53,7 +53,7 @@ tallow render shapes.tlw -o shapes.c -H shapes.h --gir Shapes-1.0.gir
 g-ir-compiler Shapes-1.0.gir -o Shapes-1.0.typelib
 #+end_src
 
-- =-H FILE= writes a header declaring every type and function of the root module, with GTK-Doc comments carrying =(transfer full)=, =(transfer none)= and =(nullable)= from the signatures' =own= / =borrow= / =?T=.
+- =-H FILE= writes a header declaring every type and function of the root module, with GTK-Doc comments carrying =(transfer full)=, =(transfer none)= and =(nullable)= from the signatures' =own= / =borrow= / =?T=; =static= functions (=@internal= ones, private constructors, read-only properties' setters, a class's defaults initialiser) stay out, so the header compiles warning-free on its own.
 - =--gir Ns-Ver.gir= writes the GIR of the same signatures; the namespace and version come from the file name, the C prefix from the module's =prefix= (=module shapes prefix "shapes";=).
 - Structs become records, sum types without payloads enumerations, functions =<function>=s with their transfer annotations; a scalar =! GError= function is a =gboolean= result plus an =out= parameter, as in its C.
 - Left out of the GIR (they stay in the header): functions with tuple, =fn(...)=, array, map, optional-scalar, extern-type or GObject parameters or results, and generic functions — the GIR writer describes only scalars, strings, enums and the module's own structs for now. A =@gtype= class is described as an opaque record — its properties, signals and methods are not yet emitted as a GIR =<class>=; C callers use the header, and GI languages reach it through =GObject= APIs.
@@ -220,7 +220,10 @@ fn store_sell(self: Store) -> int ! GError {
 | =@signal refused(error: GError);= | a =G_TYPE_ERROR= signal argument |
 | =@internal fn= | =static=: not exported, not in the headers or the GIR |
 | =@error_result(-1)= | a scalar =! GError= function returns its value directly (=gint shop_store_sell(ShopStore *, GError **)=) and =-1= on failure, instead of =gboolean= plus an =out_result= |
+| =@gtype(boxed, refcounted, opaque)= (0.28) | a boxed type shared by reference: =shop_ticket_ref= / =shop_ticket_unref= (atomic) instead of =_copy= / =_free=, =G_DEFINE_BOXED_TYPE= over them; =t.ref()= takes a reference; its fields may be any owned type, and the module's =ticket_finalize(self: Ticket)= (when it has one) runs at the last unref, before the fields are freed |
+| top-level =inline c { .. }= (0.28) | C definitions pasted after the declarations: the exported functions whose C signatures Tallow cannot write ([[file:inline-blocks.org::#c-toplevel][inline blocks]]) |
 | doc comments | a comment opened with a slash and two stars before a function, type, field, variant or signal becomes its GTK-Doc in the =--public-header= header; annotations are written as in C. A block that starts with the C name (=shop_store_lookup: (skip)=) keeps it |
 
 - Render the installed header with =tallow render lib.tlw -o lib.c --public-header lib.h --gir Shop-1.0.gir=: it declares the root module's API and nothing else (no imported modules' types, no =@internal= functions). =g-ir-scanner= reads it like a hand-written one; tallow's own =--gir= describes the same API (enumerations with =glib:get-type=, the error domain, constructors, read-only properties, =[str]= and arrays of records as =GLib.PtrArray=).
-- Not yet: =opaque= on a derivable class (private instance data), construct-only properties, signal accumulators, class virtual methods, a refcounted boxed type; and Tallow has no =guint= (=u32= is =guint32=, the same type to C and GI).
+- A refcounted boxed type (0.28) is what a library hands out as a handle a C caller keeps (=TallowSuetValue=): an owned value is one reference, every =own= slot, container element and =g_autoptr= drops one, and =g_boxed_copy= takes one.
+- Not yet: =opaque= on a derivable class (private instance data), construct-only properties, signal accumulators, class virtual methods, out parameters, C callback types and =GValue= in exported signatures (write those functions in a top-level =inline c= block); and Tallow has no =guint= (=u32= is =guint32=, the same type to C and GI).

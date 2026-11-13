@@ -51,6 +51,7 @@ The whole program is compiled at once: the root file, every module it imports (t
 | =libtallow.lib= | =src/compiler/libtallow/lib.tlw= | libtallow-1.0 itself (0.27): the GObject classes, loading, reload and watch, rendered with =--public-header= into the library and its header =src/libtallow/tallow-api.h= ([[file:embedding.org][embedding]]) |
 | =libtallow.compile=, =.load=, =.native= | =src/compiler/libtallow/= | one compile (=tlwlib_compile=), loading decided as data, and the C edge (libgccjit, GModule, the reload table) |
 | =tallow-watch= | =src/watch/tallow-watch.tlw= | the =tallow run --watch= host, a Tallow program on libtallow's GIR |
+| =suet.api=, =suet.host=, =suet.rt= | =src/compiler/suet/= | libtallow-suet-1.0 itself (0.28): =TallowSuet= and =TallowSuetValue= rendered with =--public-header= into =src/libtallow-suet/tallow-suet-api.h=, a top-level =inline c= block for the functions =tallow-suet-abi.h= declares; the host table; the VM's arithmetic and formatting ([[file:suet.org][suet]]) |
 
 Types, symbols and items are integer ids into tables owned by =Compiler= (an item id is =module * 65536 + index=), so the tree never holds pointers into itself — the stage-0 subset it was first written in had no flow ownership, and ids keep the compiler's own ownership simple. tallowc began as a faithful port of tallow0 (identical C on the whole corpus apart from the header line).
 
