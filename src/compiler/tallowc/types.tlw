@@ -199,6 +199,11 @@ struct Compiler {
 	caps_sandbox: bool,
 	caps_runtime: own [str],
 	caps_deferred: bool,
+	/* the language server's analysis compile (tallow 0.26): checked for
+	 * names and types only, without the borrow checker or capabilities;
+	 * load_errs: errors found while loading and parsing */
+	analysis: bool,
+	load_errs: i64,
 }
 
 fn compiler_new() -> own Compiler {
@@ -209,7 +214,7 @@ fn compiler_new() -> own Compiler {
 		out_name = "<stdout>", header_text = "", chunks = {}, moved = {}, move_locs = [], loop_brk = [], loop_cont = [],
 		loop_first_sym = [], arg_reads = [], arg_moves = [], tuples = [], scope_floor = 0, tvars = {}, instances = {}, impls = {}, uses_async = false, test_mode = false, reloadable = false, overrides = {},
 		uses_lua = false, lua_exports = [], lua_export_names = {}, gir_alias = {}, gir_copy = {}, gir_gtype = {}, gir_callbacks = {}, unsafe_depth = 0,
-		caps_report = false, caps_yaml = "", caps_sandbox = false, caps_runtime = [], caps_deferred = false };
+		caps_report = false, caps_yaml = "", caps_sandbox = false, caps_runtime = [], caps_deferred = false, analysis = false, load_errs = 0 };
 	/* the prebuilt types, in TY_* order */
 	mk_type(c, KError);
 	mk_type(c, KUnit);
@@ -422,7 +427,7 @@ pure fn prim_name(k: TKind) -> str {
 }
 
 /* the Tallow spelling of a type, for diagnostics */
-fn tname(c: Compiler, t: i64) -> own str {
+pure fn tname(c: Compiler, t: i64) -> own str {
 	if t < 0 {
 		/* an unresolved type (an error was reported where it arose) */
 		return "?".dup();

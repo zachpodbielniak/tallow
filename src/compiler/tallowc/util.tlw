@@ -71,7 +71,7 @@ pure fn starts_upper(s: str) -> bool {
  * "TokenKind" -> "token_kind", "HTTPServer" -> "http_server", dots
  * become underscores. Mirrors tlw0_snake_case exactly.
  */
-snake_case :: str -> own str
+pure snake_case :: str -> own str
 snake_case(name) {
 	let b = name.bytes();
 	var out = buf_new();
