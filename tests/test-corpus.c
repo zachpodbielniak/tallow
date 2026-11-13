@@ -171,6 +171,16 @@ test_library(
 			return;
 		}
 	}
+	/* the -H header compiles on its own without a warning (regression: it
+	 * once declared the static @internal functions and the hidden
+	 * defaults initialisers of every module) */
+	{
+		g_autofree gchar *only = g_strdup_printf("printf '#include \"%s.h\"\\n' > hdr.c && gcc %s -I. -c hdr.c -o hdr.o",
+			base, g_getenv("TLW_GEN_CFLAGS"));
+
+		if (!shell_ok(tmp, only, "compiling the -H header alone"))
+			return;
+	}
 	gir = g_strdup("g-ir-compiler Lib-1.0.gir -o Lib-1.0.typelib");
 	if (!shell_ok(tmp, gir, "g-ir-compiler on the emitted GIR"))
 		return;

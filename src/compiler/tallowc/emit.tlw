@@ -6083,10 +6083,14 @@ fn emit_program(c: Compiler) -> own str {
 				}
 			} else if it.k is IFn && !it.is_generic {
 				protos.push(fn_signature(em, it, true));
-				if m == c.root {
-					hfns.push(fn_doc(em, it));
+				if !it.is_internal {
+					/* an @internal function (or a class's hidden defaults
+					 * initialiser) is static: no header declares it */
+					if m == c.root {
+						hfns.push(fn_doc(em, it));
+					}
+					hfns.push(fn_signature(em, it, true));
 				}
-				hfns.push(fn_signature(em, it, true));
 				if m == c.root && !it.is_internal {
 					/* --public-header: the root module's API (0.27) */
 					pfns.push(fn_doc(em, it));
@@ -6237,7 +6241,7 @@ fn emit_program(c: Compiler) -> own str {
 	h.push(hfns.str());
 	h.push(all_protos[fn_protos_end..]);
 	h.push("\nG_END_DECLS\n\n#endif /* ${guard} */\n");
-	c.header_text = reindent(h.str(), "out.h");
+	c.header_text = reindent(drop_static_protos(h.str()), "out.h");
 	/* --public-header (0.27): the root module's declarations only, with
 	 * GTK-Doc; types of other modules its API names are declared by name,
 	 * tuples when a signature uses one */
@@ -6260,6 +6264,36 @@ fn emit_program(c: Compiler) -> own str {
 	ph.push("\nG_END_DECLS\n\n#endif /* ${guard} */\n");
 	c.public_header_text = reindent(ph.str(), "out.h");
 	return reindent(out.str(), c.out_name);
+}
+
+/*
+ * drop_static_protos: the -H header without the prototypes of static
+ * functions (private constructors, static setters, @internal functions,
+ * defaults initialisers): no other file defines them, and a consumer's
+ * -Wunused-function would flag each
+ */
+pure fn drop_static_protos(text: str) -> own str {
+	var out = buf_new();
+	var skipping = false;
+	for l in text.split("\n") {
+		if !skipping && l.starts_with("static G_GNUC_UNUSED ") {
+			skipping = !l.ends_with(";");
+			continue;
+		}
+		if skipping {
+			if l.ends_with(";") {
+				skipping = false;
+			}
+			continue;
+		}
+		out.push(l);
+		out.push("\n");
+	}
+	var t = out.str().dup();
+	if !text.ends_with("\n") && t.ends_with("\n") {
+		t = t[0..t.len() - 1];
+	}
+	return t;
 }
 
 /* the headers the --public-header file includes: the root module's own
