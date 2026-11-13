@@ -1429,6 +1429,7 @@ fn parse_primary(p: Parser) -> own Expr {
 			p.expect(RParen, "to close `(`");
 			p.no_struct = saved;
 			p.no_pipe = saved_pipe;
+			e.paren = true;
 			return e;
 		}
 		LBracket => {

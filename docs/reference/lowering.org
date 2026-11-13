@@ -126,6 +126,7 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 | =\[tag, var n = 0](x) { .. }= | =static R tlw_lambda0_(gpointer tlw_env_p, A x)= + =TlwLambda0Env { tag; n; }= + =tlw_lambda0__env_free=; the value is =tlw_closure_new((GCallback)tlw_lambda0_, env, tlw_lambda0__env_free)= after filling =env= | closures |
 | =\x -> e= without captures | =tlw_closure_new((GCallback)tlw_lambda1_, NULL, NULL)= | closures |
 | =f(x)= on a function value | =((R (*)(gpointer, A))(f)->fn)((f)->env, x)= | closures |
+| =(s.f)(x)=, and =s.f(x)= when =S= has no method =f=, on a struct field of a function type (0.25.2) | the field read as the function value: =((R (*)(gpointer, A))((s)->f)->fn)(((s)->f)->env, x)= | field_calls |
 | =add(1, _)= | a lambda capturing =1= that calls =add(tlw_env->tlw_p0, tlw_h0)= | closures |
 | =first :: [a] -> a -> a= used with =[i64]= and =[str]= (tallow 0.5) | one C function per distinct binding, named =first__i64= and =first__str= (a two-variable generic such as =tallow.list.map= gives =map__i64__str=); the generic itself emits nothing | generics |
 | =return f(a, b)= inside =f= (a self tail call, tallow 0.15) | the body is wrapped as =tlw_tail: { .. }=; the call becomes ={ T tlw_tc0 = a; T tlw_tc1 = b; p0 = tlw_tc0; p1 = tlw_tc1; } goto tlw_tail;= (every argument is evaluated before any parameter changes; leaving the block frees the locals and the prologue takes owned parameters again) | tailcalls |

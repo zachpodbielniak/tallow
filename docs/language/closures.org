@@ -53,6 +53,8 @@ fn main() {
 
 Calling one is an ordinary call =f(x)=. A named Tallow function can be passed where a function type is expected (=apply(double, 21)=); the compiler generates a trampoline =tlw_fnval_double_(gpointer env, gint64 a0)= (=double= is a C keyword, so its C name is =double_=; a function =twice= gets =tlw_fnval_twice=). Functions that can fail (=! GError=) are not function values yet.
 
+A function stored in a struct field is called the same way (0.25.2): =(s.f)(x)= always calls the field's function value, and =s.f(x)= calls it when the struct has no method =f= (no function =s_f= for it, see [[file:functions.org][methods]]). When a method and a field share the name, =s.f(x)= calls the method and =(s.f)(x)= the field. Fields of a =@gtype= parent are found too; a field that is not a function value gives E0308 for =s.f(x)= and E0403 for =(s.f)(x)=.
+
 * Lambdas
 :PROPERTIES:
 :CUSTOM_ID: lambdas

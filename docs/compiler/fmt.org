@@ -3,7 +3,7 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs compiler
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-09T05:00:00-0500
+#+updated: 2026-11-12T12:00:00-0500
 #+version: 0.9.0
 
 =tallow fmt= gives Tallow source its canonical layout. It ships with tallow 0.9 and lives in =src/compiler/tallowc/fmt.tlw=.
@@ -25,9 +25,12 @@ tallow fmt --check src/*.tlw    # list files that are not formatted; exit 1 if a
 The formatter changes only whitespace between tokens; it never reorders, joins or splits code, so a formatted program renders to the same C.
 
 - Indentation is one tab per enclosing level. A line that leaves brackets (={=, =(=, =[=) open opens one level, however many it opened; a line that starts by closing a level is outdented. A line that starts by closing only part of a level is outdented as well when it ends that level or opens brackets again (0.25.1): =}, \(b) {= between two lambda arguments of one call sits with the line that opened the call, like =} else {=, and its new brackets join the level, so the second lambda's body is one level in, as the first's (=tests/corpus/fmt/lambda_args.tlw=); =}, 4);= closing the call likewise.
+- A line that starts with a comment is laid out as the code after the comment (0.25.2): it is a continuation line when that code is, so a comment between two =| Variant= lines keeps their indentation instead of falling back to the level (=tests/corpus/fmt/variant_comments.tlw=).
 - On a continuation line — the previous code line did not end with ={=, =}= or =;=, or the line starts with =|=, =&=, =.= or =?= — any indentation beyond the level (aligned operands, sum-type variants, clause guards, =where=) is kept as written after the tabs. Elsewhere extra indentation is removed.
+- A level opened by a line that starts with =|= (=| Reply {= with its fields on the lines after it) keeps that line's alignment: the lines inside are one tab further in than the =|=, and the closing =}= sits under the =|= (0.25.2). A level a continuation line opens otherwise (=if a &&= then =    b {=) belongs to the statement and keeps none.
 - Trailing whitespace is removed, runs of blank lines become one, blank lines at the start and end of the file go, the file ends with exactly one newline, CRLF becomes LF.
 - Lines that begin inside a string, a heredoc or a block comment are copied unchanged (heredoc text is significant); trailing whitespace after a closing quote or =*/= still goes.
+- The body of an =inline c= (=lua=, =bash=) block is C (Lua, shell), not Tallow: the lines that begin inside it are copied byte for byte, whatever their indentation (0.25.2). The block is found as the lexer finds it: after =inline=, the first ={= at parenthesis depth 0 that does not start a map type in the result (=-> own {str: i64} {=); inside it, C strings, C comments and nested braces are skipped to the matching =}=. The line that starts with that closing =}= is Tallow again and is indented as code (=tests/corpus/fmt/inline_blocks.tlw=).
 - An interpolation =${...}= inside a string or heredoc is read as code up to its matching =}=, so quotes in it (="${s.replace("'", "")}"=) neither end the string nor start a character literal; its brackets never change the indentation (0.20).
 - A =#!= first line is kept.
 

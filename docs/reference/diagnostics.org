@@ -96,7 +96,7 @@ No struct or variant of that name, or the variant belongs to another sum.
 The struct or variant has no such field; read a sum's fields through =match=.
 
 ** E0308 unknown method
-=x.m()= found no =t_m= function for the type of =x=, and no builtin method of that name.
+=x.m()= found no =t_m= function for the type of =x=, no builtin method of that name, and (0.25.2) no struct field =m= of a function type to call.
 
 ** E0309 module declaration does not match its path
 =a/b.tlw= must start =module a.b;=.
