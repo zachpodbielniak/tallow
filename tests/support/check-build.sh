@@ -74,6 +74,7 @@ uninstalled_host () {
 	local work
 	local flags
 	local err
+	local asan
 	local rc=0
 	local -a san_flags=()
 
@@ -107,7 +108,14 @@ uninstalled_host () {
 		rm -rf "${work}"
 		return 1
 	fi
-	ASAN_OPTIONS=detect_leaks=0 "${work}/host" 2> "${work}/err" || rc=$?
+	# two runtimes are an ODR violation ASan reports by itself; here it is
+	# the case under test, so let the runtime's own warning say it
+	asan="detect_leaks=0"
+	if [[ "${mode}" == "static-rt" ]]
+	then
+		asan="${asan}:detect_odr_violation=0"
+	fi
+	ASAN_OPTIONS="${asan}" "${work}/host" 2> "${work}/err" || rc=$?
 	err="$(cat "${work}/err")"
 	rm -rf "${work}"
 	if [[ "${rc}" -ne "${want}" ]]
