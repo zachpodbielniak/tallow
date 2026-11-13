@@ -15,7 +15,7 @@ Exit 0 ok, 1 compile errors (stderr), 2 usage; `run`/`test` return the program's
 | `tallow run [--rebuild] FILE [ARGS...]` (cache: `$XDG_CACHE_HOME/tallow/run/HASH`) | 0.8 |
 | `tallow run --watch [-I DIR] [--std DIR] [-v] FILE [ARGS...]`: execs `tallow-watch` (beside `tallow`, else PATH): runs main in process via libtallow (reloadable), rebuilds on change of FILE or an import, swaps on the program's main loop; prints `tallow: reloaded FILE` or `tallow: FILE not reloaded:` + diagnostics/layout diff (old code keeps running); reruns main after it returns; Ctrl-C = 130 | 0.21 |
 | `tallow test [PATHS] [-p PATH] [--tap]` (dirs searched; keep-going) | 0.8 |
-| `tallow fmt [-w] [--check] FILES` (indentation/blank lines only; tokens never change; `}, \(b) {` between lambda arguments sits with the call, 0.25.1) | 0.9 |
+| `tallow fmt [-w] [--check] FILES` (indentation/blank lines only; tokens never change; `}, \(b) {` between lambda arguments sits with the call, 0.25.1; `inline` block bodies copied as written, comment lines laid out as the code after them, `| Variant {` fields indented under the `|`, 0.25.2) | 0.9 |
 | `tallow verify [--no-overflow] [--timeout S] [--no-counterexample] [-o DIR] FILE` (prove contracts with z3/cvc5; exit 1 on a failed/unknown obligation) | 0.15 |
 | `tallow build [-t NAME]` / `tallow run [-t NAME] [-- ARGS]` / `tallow check` with no FILE: the project of the nearest `tallow.yaml` (outputs in `build/`) | 0.20 |
 | `tallow test [PATHS]` in a project: manifest `sources` on the search path; no PATHS = manifest `tests` | 0.20 |

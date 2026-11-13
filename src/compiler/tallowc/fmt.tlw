@@ -19,8 +19,13 @@
  *   - trailing whitespace goes, runs of blank lines become one, blank
  *     lines at the start and end go, the file ends with one newline,
  *     and CRLF becomes LF;
- *   - lines that begin inside a string, heredoc or block comment are
- *     copied as they are.
+ *   - a line that starts with a comment is laid out as the code after
+ *     the comment (a comment between `| Variant` lines keeps theirs);
+ *   - a level opened by a `|` line (`| Reply {`) keeps that line's
+ *     alignment for the lines inside and the closing `}`;
+ *   - lines that begin inside a string, heredoc, block comment or the
+ *     body of an `inline` block are copied as they are (only the line
+ *     starting with the block's closing `}` is Tallow again).
  *
  * Formatting is idempotent, and the formatted program renders to the
  * same C: the test suite checks both over the corpus and compiler/.
@@ -30,18 +35,34 @@ module tallowc.fmt prefix "tc_fmt";
 import tallowc.util;
 
 /* where the scanner is between lines */
-type FmtMode = FCode | FComment | FString | FHeredoc;
+type FmtMode = FCode | FComment | FString | FHeredoc | FRaw;
 
 struct FmtState {
 	mode: FmtMode,
 	/* open brackets still pending per indentation level */
 	levels: own [i64],
+	/* per level, the alignment its opening line had after its tabs: the
+	 * lines inside the level and its closing line keep it */
+	extras: own [own str],
 	/* brackets opened on the current line */
 	pending: i64,
 	/* open `${` interpolations, innermost last: the braces opened inside
 	 * each, and whether it returns to a heredoc (else a string) */
 	interp: own [i64],
 	interp_heredoc: own [bool],
+	/* an `inline` block: after `inline`, waiting for its body's `{` (the
+	 * lexer's rule: the first `{` at parenthesis depth 0 that does not
+	 * start a map type in the result) */
+	pending_inline: bool,
+	inline_parens: i64,
+	type_braces: i64,
+	/* the last token could precede a type (`->`, `own`, `:`, ...), and
+	 * the last character was `-` */
+	last_typeish: bool,
+	last_minus: bool,
+	/* inside the body (FRaw): its brace depth, and in a C comment */
+	raw_depth: i64,
+	raw_comment: bool,
 }
 
 pure fn is_space(c: u8) -> bool {
@@ -110,6 +131,57 @@ pure fn leading_closers(s: str) -> i64 {
 	return n;
 }
 
+pure fn is_word(c: u8) -> bool {
+	return is_alnum(c) || c == '_';
+}
+
+/* line[a..b] is the word w */
+pure fn word_is(line: str, a: i64, b: i64, w: str) -> bool {
+	if b - a != w.len() {
+		return false;
+	}
+	for k in 0..w.len() {
+		if line[a + k] != w[k] {
+			return false;
+		}
+	}
+	return true;
+}
+
+/*
+ * the code that follows the comments starting line `li`: the rest of that
+ * line after them, or of the first line after them with code; "" at the
+ * end of the file. A comment-led line takes its layout from it.
+ */
+pure fn code_after_comments(lines: [str], li: i64) -> own str {
+	var in_comment = false;
+	var k = li;
+	while k < lines.len() {
+		let line = lines[k];
+		let n = line.len();
+		var i = 0;
+		while i < n {
+			if in_comment {
+				if line[i] == '*' && i + 1 < n && line[i + 1] == '/' {
+					in_comment = false;
+					i += 2;
+				} else {
+					i += 1;
+				}
+			} else if is_space(line[i]) || line[i] == '\r' {
+				i += 1;
+			} else if line[i] == '/' && i + 1 < n && line[i + 1] == '*' {
+				in_comment = true;
+				i += 2;
+			} else {
+				return strip_ws(line[i..n]);
+			}
+		}
+		k += 1;
+	}
+	return "".dup();
+}
+
 /* advance the state over one line of text */
 fn scan_line(st: FmtState, line: str) {
 	var i = 0;
@@ -121,6 +193,47 @@ fn scan_line(st: FmtState, line: str) {
 				st.mode = FCode;
 				i += 2;
 				continue;
+			}
+			i += 1;
+			continue;
+		}
+		if st.mode == FRaw {
+			/* an inline block's body, scanned as the lexer does: C strings
+			 * end at their quote or the line, comments may span lines */
+			if st.raw_comment {
+				if c == '*' && i + 1 < n && line[i + 1] == '/' {
+					st.raw_comment = false;
+					i += 2;
+					continue;
+				}
+				i += 1;
+				continue;
+			}
+			if c == '"' {
+				i += 1;
+				while i < n && line[i] != '"' {
+					if line[i] == '\\' {
+						i += 1;
+					}
+					i += 1;
+				}
+				i += 1;
+				continue;
+			}
+			if c == '/' && i + 1 < n && line[i + 1] == '*' {
+				st.raw_comment = true;
+				i += 2;
+				continue;
+			}
+			if c == '{' {
+				st.raw_depth += 1;
+			} else if c == '}' {
+				st.raw_depth -= 1;
+				if st.raw_depth == 0 {
+					/* the block's own `}`: code again, and it closes the level */
+					st.mode = FCode;
+					continue;
+				}
 			}
 			i += 1;
 			continue;
@@ -210,6 +323,54 @@ fn scan_line(st: FmtState, line: str) {
 			i += 1;
 			continue;
 		}
+		if is_word(c) {
+			var j = i;
+			while j < n && is_word(line[j]) {
+				j += 1;
+			}
+			if word_is(line, i, j, "inline") {
+				st.pending_inline = true;
+				st.inline_parens = 0;
+			}
+			st.last_typeish = word_is(line, i, j, "own") || word_is(line, i, j, "borrow");
+			st.last_minus = false;
+			i = j;
+			continue;
+		}
+		if is_space(c) {
+			i += 1;
+			continue;
+		}
+		if c == '{' && st.pending_inline && st.type_braces == 0 && !st.last_typeish && st.inline_parens == 0 {
+			/* the inline block's body: one level, its text as written */
+			st.pending_inline = false;
+			st.pending += 1;
+			st.mode = FRaw;
+			st.raw_depth = 1;
+			st.raw_comment = false;
+			i += 1;
+			continue;
+		}
+		if st.pending_inline {
+			if c == '{' {
+				/* a map type in the result: `-> own {str: i64} {` */
+				st.type_braces += 1;
+			} else if c == '}' && st.type_braces > 0 {
+				st.type_braces -= 1;
+			} else if c == '(' {
+				st.inline_parens += 1;
+			} else if c == ')' && st.inline_parens > 0 {
+				st.inline_parens -= 1;
+			}
+		}
+		let colons = c == ':' && i + 1 < n && line[i + 1] == ':';
+		st.last_typeish = !colons && (c == '?' || c == '[' || c == ':' || c == ',' || c == '(' ||
+			                          (c == '>' && st.last_minus));
+		st.last_minus = c == '-';
+		if colons {
+			i += 2;
+			continue;
+		}
 		if c == '{' || c == '(' || c == '[' {
 			st.pending += 1;
 		} else if c == '}' || c == ')' || c == ']' {
@@ -219,6 +380,8 @@ fn scan_line(st: FmtState, line: str) {
 				let top = st.levels.pop();
 				if top > 1 {
 					st.levels.push(top - 1);
+				} else {
+					st.extras.pop();
 				}
 			}
 		}
@@ -226,12 +389,22 @@ fn scan_line(st: FmtState, line: str) {
 	}
 }
 
-/* end of a code line: brackets it left open make one new level */
-fn end_line(st: FmtState) {
+/* end of a code line: brackets it left open make one new level, which
+ * remembers the line's alignment `extra` */
+fn end_line(st: FmtState, extra: str) {
 	if st.pending > 0 {
 		st.levels.push(st.pending);
+		st.extras.push(extra.dup());
 	}
 	st.pending = 0;
+}
+
+/* the alignment of the line that opened level k ("" for none) */
+pure fn extra_at(st: FmtState, k: i64) -> own str {
+	if k < 0 || k >= st.extras.len() {
+		return "".dup();
+	}
+	return st.extras[k].dup();
 }
 
 /* the levels a line's leading closers end */
@@ -279,6 +452,16 @@ fn rejoin_level(st: FmtState) {
 	st.pending = 0;
 }
 
+/* a line inside an inline block that starts with the block's closing `}`:
+ * Tallow again, so it is indented as code */
+pure fn raw_close_line(st: FmtState, line: str) -> bool {
+	if st.mode != FRaw || st.raw_comment || st.raw_depth != 1 {
+		return false;
+	}
+	let body = strip_ws(line);
+	return body.len() > 0 && body[0] == '}';
+}
+
 /*
  * format_source :: borrow str -> own str
  * The canonical layout of a Tallow source text.
@@ -286,14 +469,16 @@ fn rejoin_level(st: FmtState) {
 fn format_source(text: str) -> own str {
 	let unix = text.replace("\r\n", "\n");
 	let lines = unix.split("\n");
-	var st = FmtState { mode = FCode, levels = [], pending = 0, interp = [], interp_heredoc = [] };
+	var st = FmtState { mode = FCode, levels = [], extras = [], pending = 0, interp = [], interp_heredoc = [],
+		                 pending_inline = false, inline_parens = 0, type_braces = 0, last_typeish = false,
+		                 last_minus = false, raw_depth = 0, raw_comment = false };
 	var out = buf_new();
 	var pending_blank = false;
 	var started = false;
 	var last_end: u8 = ';';
 	for li, line in lines {
-		if st.mode != FCode {
-			/* inside a string, heredoc or comment: as written */
+		if st.mode != FCode && !raw_close_line(st, line) {
+			/* inside a string, heredoc, comment or inline block: as written */
 			if pending_blank {
 				out.push("\n");
 				pending_blank = false;
@@ -314,8 +499,9 @@ fn format_source(text: str) -> own str {
 			if vb.len() > 0 {
 				last_end = vb[vb.len() - 1];
 			}
-			if st.mode == FCode {
-				end_line(st);
+			if st.mode == FCode || st.mode == FRaw {
+				let inner = extra_at(st, st.levels.len() - 1);
+				end_line(st, inner);
 			}
 			started = true;
 			continue;
@@ -340,6 +526,10 @@ fn format_source(text: str) -> own str {
 		let closers = leading_closers(body);
 		let ended = closed_levels(st, closers);
 		var d = st.levels.len() - ended;
+		let d0 = d;
+		/* the alignment of the level's opening line, and of the level it ends */
+		let extra_in = extra_at(st, d - 1);
+		let extra_end = extra_at(st, d);
 		/* `}, \(y) {`: the line closes part of a level and reopens it, so
 		 * it sits with the line that opened the level, like `} else {` */
 		let part = closes_part(st, closers);
@@ -362,19 +552,47 @@ fn format_source(text: str) -> own str {
 		for k in 0..d {
 			out.push("\t");
 		}
+		/* a line inside a level keeps the alignment of the `|` line that
+		 * opened it (fields of a `| Variant {`); a line ending a level sits
+		 * with it */
+		var inherit = extra_in;
+		if d == d0 && ended > 0 {
+			inherit = extra_end;
+		}
+		out.push(inherit);
 		/* alignment survives on continuation lines only */
 		let first = body[0];
-		let continues = (last_end != '{' && last_end != '}' && last_end != ';' && leading_closers(body) == 0) ||
+		var continues = (last_end != '{' && last_end != '}' && last_end != ';' && leading_closers(body) == 0) ||
 		                first == '|' || first == '&' || first == '.' || first == '?';
-		if continues && lead_cols(line) > d * 4 {
-			out.push(lead_extra(line, d * 4));
+		if body.starts_with("/*") {
+			/* a comment line is laid out as the code it comes before: a
+			 * comment between two `| Variant` lines keeps their indentation */
+			let next = code_after_comments(lines, li);
+			if next.len() > 0 {
+				let f = next[0];
+				continues = (last_end != '{' && last_end != '}' && last_end != ';' && leading_closers(next) == 0) ||
+				            f == '|' || f == '&' || f == '.' || f == '?';
+			}
 		}
+		let want = d * 4 + lead_cols(inherit);
+		var own_extra = "".dup();
+		if continues && lead_cols(line) > want {
+			own_extra = lead_extra(line, want);
+		}
+		out.push(own_extra);
 		out.push(body);
 		out.push("\n");
 		last_end = body[body.len() - 1];
 		started = true;
-		if st.mode == FCode {
-			end_line(st);
+		if st.mode == FCode || st.mode == FRaw {
+			/* a `| Variant {` line starts an item at its alignment: its
+			 * fields keep it; a level a continuation line opens (`if a &&`
+			 * then `    b {`) belongs to the statement and does not */
+			if first == '|' {
+				end_line(st, "${inherit}${own_extra}");
+			} else {
+				end_line(st, inherit);
+			}
 		}
 	}
 	return out.take();

@@ -1,0 +1,25 @@
+/* variant_comments: a comment line between the variants of a sum type
+ * (or inside one's field list) is laid out as the variant after it */
+type Event =
+	| Start
+	| Seek { ms: i64 }
+	/* a plugin's own event */
+	| Custom { name: own str, from: own str }
+	/*
+	 * a reply, with its status
+	 */
+	| Reply {
+		/* -1 when it failed */
+		status: i64,
+	body: own str,
+}
+	/* anything else */  | Other;
+
+/* back at the top level */
+fn main() {
+	let e = Start;
+	match e {
+		Start => print("start"),
+		_ => print("other"),
+}
+}

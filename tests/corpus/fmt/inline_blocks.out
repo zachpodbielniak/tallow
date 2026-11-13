@@ -1,0 +1,32 @@
+/* inline_blocks: the text of an inline block is copied as written; only
+ * its closing `}` line is Tallow and is indented */
+position :: i64 -> i64
+position(bin) {
+	let b = bin;
+	return inline c (b) -> i64 {
+	gint64 pos = b;
+
+	if (pos < 0)
+		return -1;
+	return pos;
+	};
+}
+
+kind :: i64 -> own str
+kind(m) = inline c (m) -> own str {
+	switch (m) {
+	case 0: return g_strdup("eos"); /* { not a brace */
+	default: return g_strdup("}");
+	}
+};
+
+counts :: () -> own {str: i64}
+counts() = inline c () -> own {str: i64} {
+   GHashTable *h = g_hash_table_new(g_str_hash, g_str_equal);
+      return h;
+};
+
+fn main() {
+	print(kind(0));
+	print("${position(3)}");
+}
