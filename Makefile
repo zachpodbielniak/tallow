@@ -64,20 +64,26 @@ WATCH       := $(OUTDIR)/tallow-watch
 # suet, the bytecode VM (tallow 0.22): tallow-suet (the program `tallow
 # run --backend=suet` and `tallow repl` hand over to) and libtallow-suet,
 # both from the Tallow sources under src/compiler/suet/ (rendered by the
-# stage-2 tallow) and the C under src/suet/ and src/libtallow-suet/
+# stage-2 tallow) and the C foreign-call engine under src/suet/. The
+# library is api.tlw (0.28): rendered into tlwsuet.c and, with
+# --public-header, into the installed src/libtallow-suet/tallow-suet-api.h
+# (tracked, refreshed by the build); tallow-suet.h includes it and the
+# hand-written tallow-suet-abi.h. tlwsuet.h, the internal header the tests
+# use, is the -H header of suet/lib.tlw
 SUET_TLW      := $(sort $(wildcard src/compiler/suet/*.tlw))
 SUET_DISPATCH := $(OUTDIR)/suet/suet-dispatch.c
 SUET_GEN_C    := $(OUTDIR)/suet/tallow-suet.c
-SUET_OBJS     := $(OBJDIR)/suet/tallow-suet.o $(OBJDIR)/src/suet/suet-rt.o $(OBJDIR)/src/suet/suet-host.o \
+SUET_OBJS     := $(OBJDIR)/suet/tallow-suet.o $(OBJDIR)/src/suet/suet-rt.o \
                  $(OBJDIR)/suet/suet-dispatch.o
 SUET          := $(OUTDIR)/tallow-suet
 SUETLIB_NAME  := tallow-suet-$(API_VERSION)
 SUETLIB_GEN_C := $(OUTDIR)/libtallow-suet/tlwsuet.c
+SUETLIB_GEN_API := $(OUTDIR)/libtallow-suet/tallow-suet-api.h
 SUETLIB_GEN_H := $(OUTDIR)/libtallow-suet/tlwsuet.h
-SUETLIB_SRCS  := $(sort $(wildcard src/libtallow-suet/*.c))
-SUETLIB_HDRS  := src/libtallow-suet/tallow-suet.h
-SUETLIB_OBJS  := $(patsubst %.c,$(OBJDIR)/%.o,$(SUETLIB_SRCS)) $(OBJDIR)/libtallow-suet/tlwsuet.o \
-                 $(OBJDIR)/src/suet/suet-rt.o $(OBJDIR)/src/suet/suet-host.o $(OBJDIR)/suet/suet-dispatch.o
+SUETLIB_GEN_HC := $(OUTDIR)/libtallow-suet/tlwsuet-internal.c
+SUETLIB_API_H := src/libtallow-suet/tallow-suet-api.h
+SUETLIB_HDRS  := src/libtallow-suet/tallow-suet.h $(SUETLIB_API_H) src/libtallow-suet/tallow-suet-abi.h
+SUETLIB_OBJS  := $(OBJDIR)/libtallow-suet/tlwsuet.o $(OBJDIR)/src/suet/suet-rt.o $(OBJDIR)/suet/suet-dispatch.o
 SUETLIB_SHARED := $(OUTDIR)/lib$(SUETLIB_NAME).so
 SUETLIB_PC    := $(OUTDIR)/$(SUETLIB_NAME).pc
 SUETLIB_PC_UNINST := $(OUTDIR)/$(SUETLIB_NAME)-uninstalled.pc

@@ -12,7 +12,7 @@
  * other types become a GVariant (the mapping is in the reference), or stay
  * in the VM as a root the host holds through a boxed TallowSuetValue.
  *
- * The values cross through SuetHost (src/suet/suet-host.c): a staging area
+ * The values cross through suet.host's Host: a staging area
  * of GValues, a GVariantBuilder stack and GVariant readers. Making a VM
  * value only allocates on the heap (pure); reading and writing the host's
  * side are effects, which is why these functions are not `pure`. A value
@@ -23,9 +23,11 @@
 module suet.marshal prefix "suet_msh";
 
 import suet.bc;
+import suet.rt;
 import suet.vm;
 
-extern include "suet-rt.h";
+import suet.host;
+import GLib from gir;
 
 /* why a conversion failed; empty while it has not */
 struct Problem {
@@ -91,11 +93,11 @@ pure fn err_field(vm: Vm, r: i64, i: i64) -> i64 {
 /* ---- VM value -> GVariant ---- */
 
 /*
- * build_gv :: SuetHost -> Vm -> Program -> i64 -> i64 -> i64 -> own str
+ * build_gv :: Host -> Vm -> Program -> i64 -> i64 -> i64 -> own str
  * Adds the GVariant of value (t, v), of type `ty`, to the host's builder;
  * returns why it cannot ("" when it could).
  */
-fn build_gv(h: SuetHost, vm: Vm, p: Program, ty: i64, t: i64, v: i64) -> own str {
+fn build_gv(h: Host, vm: Vm, p: Program, ty: i64, t: i64, v: i64) -> own str {
 	let d = p.tys[ty];
 	if d.gv.len() == 0 {
 		return "a value of type ${d.name} has no GVariant form";
@@ -115,7 +117,7 @@ fn build_gv(h: SuetHost, vm: Vm, p: Program, ty: i64, t: i64, v: i64) -> own str
 }
 
 /* the fields of a record as an "a{sv}" dictionary */
-fn build_fields(h: SuetHost, vm: Vm, p: Program, d: TyDesc, r: i64) -> own str {
+fn build_fields(h: Host, vm: Vm, p: Program, d: TyDesc, r: i64) -> own str {
 	suet_gvb_open(h, "a{sv}");
 	match vm.heap[r] {
 		ORec { t = ts, v = vs, .. } => {
@@ -139,7 +141,7 @@ fn build_fields(h: SuetHost, vm: Vm, p: Program, d: TyDesc, r: i64) -> own str {
 	return "".dup();
 }
 
-fn build_base(h: SuetHost, vm: Vm, p: Program, ty: i64, t: i64, v: i64) -> own str {
+fn build_base(h: Host, vm: Vm, p: Program, ty: i64, t: i64, v: i64) -> own str {
 	let d = p.tys[ty];
 	let k = d.k;
 	let g = base_gv(d);
@@ -298,12 +300,12 @@ pure fn name_index(names: [str], name: str) -> i64 {
 }
 
 /*
- * import_gv :: own Vm -> Program -> i64 -> SuetGv -> Problem -> own Vm
+ * import_gv :: own Vm -> Program -> i64 -> GLib.Variant -> Problem -> own Vm
  * Pushes the VM value of GVariant `g`, of type `ty` (its type string was
  * checked by the caller; the "v" inside a struct is checked here). On
  * failure pr.msg says why and the stack is left as it is.
  */
-fn import_gv(vm_in: own Vm, p: Program, ty: i64, g: SuetGv, pr: Problem) -> own Vm {
+fn import_gv(vm_in: own Vm, p: Program, ty: i64, g: GLib.Variant, pr: Problem) -> own Vm {
 	var vm = vm_in;
 	let d = p.tys[ty];
 	if d.nullable && suet_gv_is(g, d.gv) {
@@ -316,7 +318,7 @@ fn import_gv(vm_in: own Vm, p: Program, ty: i64, g: SuetGv, pr: Problem) -> own 
 }
 
 /* the fields of a record from an "a{sv}" dictionary, pushed in order */
-fn import_fields(vm_in: own Vm, p: Program, d: TyDesc, g: SuetGv, pr: Problem) -> own Vm {
+fn import_fields(vm_in: own Vm, p: Program, d: TyDesc, g: GLib.Variant, pr: Problem) -> own Vm {
 	var vm = vm_in;
 	if !suet_gv_is(g, "a{sv}") {
 		pr.msg = "${d.name}: expected an a{sv} dictionary, got ${suet_gv_type(g)}";
@@ -347,7 +349,7 @@ fn import_fields(vm_in: own Vm, p: Program, d: TyDesc, g: SuetGv, pr: Problem) -
 	return vm;
 }
 
-fn import_base(vm_in: own Vm, p: Program, ty: i64, g: SuetGv, pr: Problem) -> own Vm {
+fn import_base(vm_in: own Vm, p: Program, ty: i64, g: GLib.Variant, pr: Problem) -> own Vm {
 	var vm = vm_in;
 	let d = p.tys[ty];
 	let k = d.k;
@@ -455,12 +457,12 @@ fn import_base(vm_in: own Vm, p: Program, ty: i64, g: SuetGv, pr: Problem) -> ow
 /* ---- staged GValue -> VM value ---- */
 
 /*
- * unstage :: own Vm -> Program -> SuetHost -> i64 -> i64 -> Problem -> own Vm
+ * unstage :: own Vm -> Program -> Host -> i64 -> i64 -> Problem -> own Vm
  * Pushes the VM value of staged GValue `i`, of type `ty`: a plain value
  * by the table, a GVariant of the type's GVariant form, or a boxed value
  * of the same type. On failure pr.msg says why.
  */
-fn unstage(vm_in: own Vm, p: Program, h: SuetHost, i: i64, ty: i64, pr: Problem) -> own Vm {
+fn unstage(vm_in: own Vm, p: Program, h: Host, i: i64, ty: i64, pr: Problem) -> own Vm {
 	var vm = vm_in;
 	let d = p.tys[ty];
 	let kind = suet_host_kind(h, i).dup();
@@ -565,13 +567,13 @@ fn unstage(vm_in: own Vm, p: Program, h: SuetHost, i: i64, ty: i64, pr: Problem)
 /* ---- VM value -> staged GValue ---- */
 
 /*
- * stage :: own Vm -> Program -> SuetHost -> i64 -> i64 -> i64 -> str -> Problem -> own Vm
+ * stage :: own Vm -> Program -> Host -> i64 -> i64 -> i64 -> str -> Problem -> own Vm
  * Stages value (t, v), of type `ty`, as one GValue. `want` is "natural"
  * (the table; other types as `complex`), "variant" or "value" (a boxed
  * value the host keeps: the value becomes a root). On failure pr.msg says
  * why.
  */
-fn stage(vm_in: own Vm, p: Program, h: SuetHost, ty: i64, t: i64, v: i64, want: str, complex: str, pr: Problem) -> own Vm {
+fn stage(vm_in: own Vm, p: Program, h: Host, ty: i64, t: i64, v: i64, want: str, complex: str, pr: Problem) -> own Vm {
 	var vm = vm_in;
 	let d = p.tys[ty];
 	var how = want.dup();
@@ -627,58 +629,3 @@ fn stage(vm_in: own Vm, p: Program, h: SuetHost, ty: i64, t: i64, v: i64, want: 
 	}
 	return vm;
 }
-
-/* ---- the C side (src/suet/suet-host.c) ---- */
-
-extern type SuetHost = "SuetHost" free "suet_host_unref";
-extern type SuetGv = "GVariant" free "g_variant_unref";
-
-extern fn suet_host_new() -> own SuetHost = "suet_host_new";
-extern fn suet_host_ref(h: SuetHost) -> own SuetHost = "suet_host_ref";
-extern fn suet_host_bound(h: SuetHost, symbol: str) -> bool = "suet_host_bound";
-extern fn suet_host_symbols(h: SuetHost) -> own [str] = "suet_host_symbols";
-extern fn suet_host_wants_output(h: SuetHost) -> bool = "suet_host_wants_output";
-extern fn suet_host_output(h: SuetHost, text: str, is_error: bool) = "suet_host_output";
-extern fn suet_host_clear(h: SuetHost) = "suet_host_clear";
-extern fn suet_host_count(h: SuetHost) -> i64 = "suet_host_count";
-extern fn suet_host_want(h: SuetHost) -> str = "suet_host_want";
-extern fn suet_host_problem(h: SuetHost) -> str = "suet_host_problem";
-extern fn suet_host_put_int(h: SuetHost, v: i64, is_u64: bool) = "suet_host_put_int";
-extern fn suet_host_put_f64(h: SuetHost, v: f64) = "suet_host_put_f64";
-extern fn suet_host_put_bool(h: SuetHost, v: bool) = "suet_host_put_bool";
-extern fn suet_host_put_str(h: SuetHost, s: str) = "suet_host_put_str";
-extern fn suet_host_put_strv(h: SuetHost, xs: [str]) = "suet_host_put_strv";
-extern fn suet_host_put_null(h: SuetHost) = "suet_host_put_null";
-extern fn suet_host_put_built(h: SuetHost) = "suet_host_put_built";
-extern fn suet_host_put_root(h: SuetHost, root: i64, type_index: i64, type_name: str) = "suet_host_put_root";
-extern fn suet_host_kind(h: SuetHost, i: i64) -> str = "suet_host_kind";
-extern fn suet_host_type_name(h: SuetHost, i: i64) -> str = "suet_host_type_name";
-extern fn suet_host_get_int(h: SuetHost, i: i64) -> i64 = "suet_host_get_int";
-extern fn suet_host_get_f64(h: SuetHost, i: i64) -> f64 = "suet_host_get_f64";
-extern fn suet_host_get_bool(h: SuetHost, i: i64) -> bool = "suet_host_get_bool";
-extern fn suet_host_get_str(h: SuetHost, i: i64) -> own ?str = "suet_host_get_str";
-extern fn suet_host_get_strv(h: SuetHost, i: i64) -> own [str] = "suet_host_get_strv";
-extern fn suet_host_get_variant(h: SuetHost, i: i64) -> own ?SuetGv = "suet_host_get_variant";
-extern fn suet_host_get_root(h: SuetHost, i: i64) -> i64 = "suet_host_get_root";
-extern fn suet_host_root_type(h: SuetHost) -> i64 = "suet_host_root_type";
-extern fn suet_host_invoke(h: SuetHost, symbol: str) -> bool = "suet_host_invoke";
-extern fn suet_host_err_message(h: SuetHost) -> str = "suet_host_err_message";
-extern fn suet_host_err_code(h: SuetHost) -> i64 = "suet_host_err_code";
-extern fn suet_host_err_domain(h: SuetHost) -> i64 = "suet_host_err_domain";
-extern fn suet_gvb_begin(h: SuetHost) = "suet_gvb_begin";
-extern fn suet_gvb_open(h: SuetHost, type_: str) = "suet_gvb_open";
-extern fn suet_gvb_close(h: SuetHost) = "suet_gvb_close";
-extern fn suet_gvb_int(h: SuetHost, gv: str, v: i64) = "suet_gvb_int";
-extern fn suet_gvb_f64(h: SuetHost, v: f64) = "suet_gvb_f64";
-extern fn suet_gvb_bool(h: SuetHost, v: bool) = "suet_gvb_bool";
-extern fn suet_gvb_str(h: SuetHost, s: str) = "suet_gvb_str";
-extern fn suet_gv_is(g: SuetGv, type_: str) -> bool = "suet_gv_is";
-extern fn suet_gv_type(g: SuetGv) -> own str = "suet_gv_type";
-extern fn suet_gv_n(g: SuetGv) -> i64 = "suet_gv_n";
-extern fn suet_gv_child(g: SuetGv, i: i64) -> own SuetGv = "suet_gv_child";
-extern fn suet_gv_maybe(g: SuetGv) -> own ?SuetGv = "suet_gv_maybe";
-extern fn suet_gv_lookup(g: SuetGv, key: str) -> own ?SuetGv = "suet_gv_lookup";
-extern fn suet_gv_int(g: SuetGv) -> i64 = "suet_gv_int";
-extern fn suet_gv_f64(g: SuetGv) -> f64 = "suet_gv_f64";
-extern fn suet_gv_bool(g: SuetGv) -> bool = "suet_gv_bool";
-extern fn suet_gv_str(g: SuetGv) -> own str = "suet_gv_str";

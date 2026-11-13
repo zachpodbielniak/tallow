@@ -3,7 +3,7 @@
 #
 # check-build.sh - properties of the build itself:
 #   1. a generated header that is missing is made again (tallow-api.h,
-#      tlwsuet.h come from the same render as their .c: grouped targets,
+#      tallow-suet-api.h, tlwsuet.h come from the same render as their .c: grouped targets,
 #      so `make -j` never compiles a test against a header that is not
 #      there);
 #   2. the build tree is usable through pkg-config without installing:
@@ -201,6 +201,7 @@ check_build () {
 
 	header_remade "${outdir}" "${debug}" "${sanitize}" "${outdir}/libtallow/tallow-api.h" || failed=1
 	header_remade "${outdir}" "${debug}" "${sanitize}" "${outdir}/libtallow-suet/tlwsuet.h" || failed=1
+	header_remade "${outdir}" "${debug}" "${sanitize}" "${outdir}/libtallow-suet/tallow-suet-api.h" || failed=1
 
 	rt_host='#include <tallow-rt.h>
 int

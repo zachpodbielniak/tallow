@@ -63,9 +63,9 @@ gcc -std=gnu89 host.c $(pkg-config --cflags --libs tallow-suet-1.0) -o host
 | =src/compiler/tallowc/= | the self-hosted compiler |
 | =src/compiler/libtallow/= | the Tallow entry point of libtallow (rendered with =-H=) |
 | =src/libtallow/= | libtallow's GObject layer (=tallow.h=, =TallowCompiler=, =TallowModule=) and its export map |
-| =src/compiler/suet/= | suet, the bytecode VM, in Tallow: bytecode, compiler, step, driver, REPL, =tallow-suet= and libtallow-suet's entry points |
-| =src/suet/= | suet's C: foreign calls (libffi, libgirepository), the dispatch table generator |
-| =src/libtallow-suet/= | libtallow-suet's GObject layer (=tallow-suet.h=, =TallowSuet=) and its export map |
+| =src/compiler/suet/= | suet, the bytecode VM, in Tallow: bytecode, compiler, step, driver, REPL, the host table, =tallow-suet= and libtallow-suet itself (=api.tlw=, 0.28) |
+| =src/suet/= | suet's C: foreign calls (libffi, libgirepository), GObject properties, the dispatch table generator |
+| =src/libtallow-suet/= | libtallow-suet's headers: =tallow-suet.h=, the generated and tracked =tallow-suet-api.h=, the hand-written =tallow-suet-abi.h=, the tests' =tallow-suet-private.h=; the export map |
 | =std/tallow/= | prelude and standard modules |
 | =examples/= | complete example programs, built and run by =make examples= |
 | =tests/= | unit tests, corpus, support scripts |

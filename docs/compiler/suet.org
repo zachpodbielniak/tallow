@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs compiler suet
 #+created: 2026-11-12T13:30:00-0500
-#+updated: 2026-11-12T18:00:00-0500
-#+version: 0.23.0
+#+updated: 2026-11-13T12:00:00-0500
+#+version: 0.28.0
 
 * Overview
 :PROPERTIES:
@@ -29,12 +29,13 @@ It is built as a functional core and an imperative shell ([[file:../decisions.or
 | driver | =src/compiler/suet/driver.tlw= (=suet.driver=) | impure | runs =step= in slices, performs every request, holds the sandbox |
 | marshalling | =src/compiler/suet/marshal.tlw= (=suet.marshal=) | impure edge | VM values to and from the host's =GValue=s and GVariants, by type ([[#host][host bindings]]) |
 | plugins | =src/compiler/suet/plugin.tlw= (=suet.plugin=) | impure | a program loaded for a host, its functions called by name |
-| host table | =src/suet/suet-host.c= | C | =SuetHost=: bound symbols, the library's callbacks, the staged =GValue=s, a GVariant builder and readers |
+| host table | =src/compiler/suet/host.tlw= (=suet.host=) | impure edge | =SuetHost= (a =@gtype= class, 0.28): bound symbols, the library's callbacks as closures, the staged =GValue=s (a =GArray= read and written by small =inline c= blocks), a GVariant builder stack and readers (GLib's GIR) |
+| arithmetic and terminal | =src/compiler/suet/rt.tlw= (=suet.rt=) | =pure= core | wrapping integer arithmetic on =u64= words, unsigned comparison, truncation, float conversions and =${v:spec}= formatting for =step= (0.28); reading a line, the sandbox paths and =tlw_caps_apply= for =tallow-suet=; C only for a double's bits, printf with a run-time precision and stdio |
 | REPL | =src/compiler/suet/repl.tlw= (=suet.repl=) | impure | =tallow repl= |
-| foreign calls | =src/suet/suet-rt.c= | C | =SuetFfi=: libffi calls, the handle table, GIR symbols and enums, GObject properties |
+| foreign calls | =src/suet/suet-rt.c= | C | =SuetFfi=: libffi calls, the handle table, GIR symbols and enums (libgirepository, =GIArgument=s), GObject properties through =GValue=s (the dispatch table's =suet_prop_*=) |
 | dispatch table | =src/suet/gen-dispatch.sh= | generated C | every =extern fn= of =tallow.prelude= and =tallow.math= (and the runtime functions the compiler emits calls to) by name |
 | program | =src/compiler/suet/main.tlw= | | =tallow-suet= (=run=, =repl=, =disasm=) |
-| library | =src/compiler/suet/lib.tlw=, =src/libtallow-suet/= | | =libtallow-suet-1.0=, the =TallowSuet= GObject ([[file:../reference/libtallow-suet.org][reference]]) |
+| library | =src/compiler/suet/api.tlw= (=suet.api=), =lib.tlw= | | =libtallow-suet-1.0=, the =TallowSuet= GObject and the refcounted boxed =TallowSuetValue=, written in Tallow since 0.28 (=--public-header= writes =src/libtallow-suet/tallow-suet-api.h=; a top-level =inline c= block holds the functions =tallow-suet-abi.h= declares) ([[file:../reference/libtallow-suet.org][reference]]) |
 
 =tallow run --backend=suet= and =tallow repl= hand the command to =tallow-suet=, installed beside =tallow= (=src/compiler/tallowc/backend.tlw=). Keeping the VM in its own program keeps the compiler's bootstrap (=bootstrap/tallowc.c=, built with nothing but GLib) free of libffi and libgirepository.
 
@@ -233,7 +234,7 @@ Also not supported, with no corpus case: interface dictionaries (constrained gen
 libtallow-suet's plugin API ([[file:../reference/libtallow-suet.org::#host-bindings][reference]], [[file:../decisions.org::#suet-host-bindings][decisions]]) adds four things to the VM, none of them to the step:
 
 - *Types at compile time.* =compile_program_host(c, repl, host, entries)= takes the C symbols the host binds and whether to compile entries. An =extern fn= whose symbol is bound is marked =ExtInfo.host= and gets =ptys= / =rty=, indices into =Program.tys= (a =TyDesc= per Tallow type: its kind, GVariant type string, fields, variants, the record kind); its parameters may then be any type (the =x:= refusal of other externs does not apply). With =entries= every non-generic function of the root module is compiled even if nothing calls it, listed in =Program.entries= by name, its =FnInfo= carrying =ptys=, =rty= and =fallible=.
-- *Host calls in the driver.* =perform= sends a request for a bound symbol to =host_call= before the policy is asked: the arguments are staged in the =SuetHost= (=suet.marshal='s =stage=: plain =GValue=s, else a GVariant built with =suet_gvb_*=), =suet_host_invoke= calls the library's trampoline, and the result is read back (=unstage=, which pushes the VM value) and handed to the machine with =reply=. A failure is =reply_err= for a =! GError= extern, else the run stops (=how= ="host"=, the host's =GError= kept in the table). =print=, =printerr=, =write= and =write_err= go to =suet_host_output= when the host routes output. In =tallow-suet= the table is empty and none of this happens.
+- *Host calls in the driver.* =perform= sends a request for a bound symbol to =host_call= before the policy is asked: the arguments are staged in the =SuetHost= (=suet.marshal='s =stage=: plain =GValue=s, else a GVariant built with =suet_gvb_*=), =suet_host_invoke= calls the library's closure (which calls the bound =TallowSuetHostFunc=), and the result is read back (=unstage=, which pushes the VM value) and handed to the machine with =reply=. A failure is =reply_err= for a =! GError= extern, else the run stops (=how= ="host"=, the host's =GError= kept in the table). =print=, =printerr=, =write= and =write_err= go to =suet_host_output= when the host routes output. In =tallow-suet= the table is empty and none of this happens.
 - *Roots.* =Vm.roots_t= / =roots_v= hold the values the host keeps (=root_add=, =root_drop=); =gc= marks them with the stack and the closure environments. A =TallowSuetValue= is a root number, the program's generation and the value's type index.
 - *Calls.* =plugin_call= idles the machine (=vm_idle=: empty stack and frames, heap and roots kept), converts the staged arguments by the entry's =ptys=, enters the function with =vm_call= (which zeroes the step count), drives it under the policy of the moment and stages the result in the form the caller asked for. Values made from GVariants are built on the stack (=pack=), where the collector sees them; no collection runs while marshalling.
 

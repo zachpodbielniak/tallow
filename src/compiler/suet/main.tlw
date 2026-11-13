@@ -18,12 +18,11 @@ import tallowc.util;
 import tallowc.diag;
 import tallowc.types;
 import suet.bc;
+import suet.rt;
 import suet.compile;
 import suet.vm;
 import suet.driver;
 import suet.repl;
-
-extern include "suet-rt.h";
 
 /* build-time configuration (the Makefile's -D macros) */
 fn cfg(name: str) -> own str = inline c (name) -> own str {

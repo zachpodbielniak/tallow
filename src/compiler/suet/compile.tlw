@@ -20,6 +20,7 @@ import tallowc.ast;
 import tallowc.types;
 import suet.bc;
 import suet.vm;
+import suet.rt;
 
 /* the compile state, threaded (own) through every function of the pass */
 struct Bc {

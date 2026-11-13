@@ -1,0 +1,440 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * suet.rt - the VM's arithmetic and formatting, the terminal, and the
+ * capability calls of the tallow-suet program.
+ *
+ * TALLOW: Tallow Ain't Like Lame Obsolete Wrappers.
+ *
+ *   pure      integer arithmetic that wraps instead of overflowing (done
+ *             on u64, as the C the native backend renders does), unsigned
+ *             comparison, truncation to narrower types, float conversions
+ *             and `${v:spec}` formatting; the VM's `step` calls them
+ *   effects   reading a line, flushing, panicking like the native
+ *             runtime, resolving sandbox paths, confining the process
+ *
+ * C remains for what Tallow cannot say: reinterpreting a double's bits,
+ * printf with a run-time precision, stdio and the runtime's capability
+ * calls with a C string vector (the inline blocks at the end).
+ * docs/compiler/suet.org describes both groups.
+ */
+module suet.rt prefix "suet_rt";
+
+import GLib from gir;
+import suet.bc;
+
+/* the runtime's capability state (tlw-caps.h) */
+extern fn caps_active() -> bool = "tlw_caps_active";
+extern fn caps_landlock_abi() -> int = "tlw_caps_landlock_abi";
+/* a Tallow panic, as the native runtime reports it (and aborts) */
+extern fn rt_panic(msg: str) = "tlw_panic";
+
+/* a double's bits as an integer (how the VM stores floats), and back */
+pure extern fn suet_f64_bits(v: f64) -> i64 = "suet_rt_f64_bits";
+pure extern fn suet_bits_f64(v: i64) -> f64 = "suet_rt_bits_f64";
+/* printf's %.*e, %.*f or %.*g (conv 'e', 'f', anything else) */
+pure extern fn printf_f64(conv: str, prec: i64, v: f64) -> own str = "suet_rt_printf_f64";
+
+/* ---- arithmetic ---- */
+
+/*
+ * suet_arith: integer opcode @op of suet.bc on @a and @b (never 0 for a
+ * division: the VM checks), wrapping like the C the native backend renders:
+ * computed on u64 words, so it is defined for every input.
+ */
+pure fn suet_arith(op: i64, a: i64, b: i64) -> i64 {
+	let ua = a as u64;
+	let ub = b as u64;
+	let sh = ub & 63;
+	if op == OP_ADD {
+		return (ua + ub) as i64;
+	} else if op == OP_SUB {
+		return (ua - ub) as i64;
+	} else if op == OP_MUL {
+		return (ua * ub) as i64;
+	} else if op == OP_DIV {
+		if a == I64_MIN && b == -1 {
+			return a;
+		}
+		return a / b;
+	} else if op == OP_MOD {
+		if b == -1 {
+			return 0;
+		}
+		return a % b;
+	} else if op == OP_DIVU {
+		return (ua / ub) as i64;
+	} else if op == OP_MODU {
+		return (ua % ub) as i64;
+	} else if op == OP_POWI {
+		return a ** b;
+	} else if op == OP_POWU {
+		return (ua ** ub) as i64;
+	} else if op == OP_BAND {
+		return (ua & ub) as i64;
+	} else if op == OP_BOR {
+		return (ua | ub) as i64;
+	} else if op == OP_BXOR {
+		return (ua ^ ub) as i64;
+	} else if op == OP_SHL {
+		return (ua << sh) as i64;
+	} else if op == OP_SHR {
+		/* arithmetic shift, as gcc does for signed values */
+		if a < 0 {
+			return (~(~ua >> sh)) as i64;
+		}
+		return (ua >> sh) as i64;
+	} else if op == OP_SHRU {
+		return (ua >> sh) as i64;
+	}
+	return 0;
+}
+
+/* the unsigned comparison of @a and @b: @op 0 <, 1 <=, 2 >, 3 >= */
+pure fn suet_cmpu(op: i64, a: i64, b: i64) -> bool {
+	let ua = a as u64;
+	let ub = b as u64;
+	return match op {
+		0 => ua < ub,
+		1 => ua <= ub,
+		2 => ua > ub,
+		_ => ua >= ub,
+	};
+}
+
+/* @v wrapped to @bits (8, 16 or 32), sign- or zero-extended, as storing it
+ * in a narrower C type does */
+pure fn suet_trunc(v: i64, bits: i64, is_signed: i64) -> i64 {
+	if bits <= 0 || bits >= 64 {
+		return v;
+	}
+	let mask = ((1 as u64) << (bits as u64)) - 1;
+	var u = (v as u64) & mask;
+	if is_signed != 0 && (u >> ((bits - 1) as u64)) != 0 {
+		u = u | ~mask;
+	}
+	return u as i64;
+}
+
+/* an unsigned 64-bit value as a double */
+pure fn suet_u2f(v: i64) -> f64 {
+	return (v as u64) as f64;
+}
+
+/* C's truncating conversion to an integer (u64 when @is_unsigned),
+ * saturated where C leaves it undefined; NaN is 0 */
+pure fn suet_f2i(v: f64, is_unsigned: bool) -> i64 {
+	if v != v {
+		return 0;
+	}
+	if is_unsigned {
+		if v <= 0.0 {
+			return 0;
+		}
+		if v >= 18446744073709551615.0 {
+			return -1;
+		}
+		return (v as u64) as i64;
+	}
+	if v <= -9223372036854775808.0 {
+		return I64_MIN;
+	}
+	if v >= 9223372036854775807.0 {
+		return I64_MAX;
+	}
+	return v as i64;
+}
+
+let I64_MIN = -9223372036854775807 - 1;
+let I64_MAX = 9223372036854775807;
+
+/* ---- `${v:spec}` ---- */
+
+/* an interpolation spec: `[<>]?0?width(.prec)?[conv]` */
+struct Spec {
+	left: bool,
+	zero: bool,
+	width: i64,
+	/* -1: none */
+	prec: i64,
+	/* the conversion letter, "" when none */
+	conv: own str,
+}
+
+pure fn is_digit(b: u8) -> bool {
+	return b >= 48 && b <= 57;
+}
+
+pure fn parse_spec(spec: str) -> own Spec {
+	let b = spec.bytes();
+	var sp = Spec { left = false, zero = false, width = 0, prec = -1, conv = "" };
+	var i = 0;
+	if i < b.len() && b[i] == 60 {
+		/* '<' */
+		sp.left = true;
+		i += 1;
+	} else if i < b.len() && b[i] == 62 {
+		/* '>' */
+		i += 1;
+	}
+	if i < b.len() && b[i] == 48 {
+		sp.zero = true;
+		i += 1;
+	}
+	while i < b.len() && is_digit(b[i]) {
+		sp.width = sp.width * 10 + ((b[i] as i64) - 48);
+		i += 1;
+	}
+	if i < b.len() && b[i] == 46 {
+		/* '.' */
+		i += 1;
+		sp.prec = 0;
+		while i < b.len() && is_digit(b[i]) {
+			sp.prec = sp.prec * 10 + ((b[i] as i64) - 48);
+			i += 1;
+		}
+	}
+	if i < b.len() {
+		sp.conv = spec[i..i + 1];
+	}
+	return sp;
+}
+
+/* @text padded to the spec's width; zeros go after a sign */
+pure fn pad(text: str, sp: Spec, numeric: bool) -> own str {
+	if sp.width <= 0 || text.len() >= sp.width {
+		return text.dup();
+	}
+	let fill = sp.width - text.len();
+	if sp.left {
+		return "${text}${str_repeat(" ", fill)}";
+	}
+	if sp.zero && numeric {
+		var sign = 0;
+		if text.starts_with("-") || text.starts_with("+") {
+			sign = 1;
+		}
+		return "${text[0..sign]}${str_repeat("0", fill)}${text[sign..]}";
+	}
+	return "${str_repeat(" ", fill)}${text}";
+}
+
+/* at least @prec digits (printf's precision for integers) */
+pure fn min_digits(text: str, prec: i64) -> own str {
+	if prec < 0 {
+		return text.dup();
+	}
+	var sign = 0;
+	if text.starts_with("-") {
+		sign = 1;
+	}
+	let digits = text.len() - sign;
+	if digits >= prec {
+		return text.dup();
+	}
+	return "${text[0..sign]}${str_repeat("0", prec - digits)}${text[sign..]}";
+}
+
+/*
+ * `${v:spec}` for an integer, as the native backend's printf does it;
+ * @kind: 3 i64, 4 u64, 5 a narrower signed type, 6 a narrower unsigned one
+ */
+pure fn suet_fmt_int(v: i64, kind: i64, spec: str) -> own str {
+	let sp = parse_spec(spec);
+	var text = "".dup();
+	if sp.conv == "x" || sp.conv == "X" || sp.conv == "o" {
+		var u = v as u64;
+		if kind >= 5 {
+			u = (v as u32) as u64;
+		}
+		if sp.conv == "x" {
+			text = "${u:x}";
+		} else if sp.conv == "X" {
+			text = "${u:X}";
+		} else {
+			text = "${u:o}";
+		}
+	} else if kind == 4 {
+		text = "${v as u64}";
+	} else if kind == 6 {
+		text = "${v as u32}";
+	} else if kind == 5 {
+		text = "${v as i32}";
+	} else {
+		text = "${v}";
+	}
+	return pad(min_digits(text, sp.prec), sp, sp.prec < 0);
+}
+
+/* `${v:spec}` for a double (conversion e, f or g; g by default, precision 6) */
+pure fn suet_fmt_f64(v: f64, spec: str) -> own str {
+	let sp = parse_spec(spec);
+	var prec = 6;
+	if sp.prec >= 0 {
+		prec = sp.prec;
+	}
+	return pad(printf_f64(sp.conv, prec, v), sp, true);
+}
+
+/* `${s:spec}`: @s padded (and cut to a precision) as printf's %s */
+pure fn suet_fmt_str(s: str, spec: str) -> own str {
+	let sp = parse_spec(spec);
+	if sp.prec >= 0 && s.len() > sp.prec {
+		return pad(s[0..sp.prec], sp, false);
+	}
+	return pad(s, sp, false);
+}
+
+/* ---- terminal ---- */
+
+/* a Tallow panic, exactly as the native runtime reports it (and aborts) */
+fn suet_abort_panic(message: str) {
+	rt_panic(message);
+}
+
+/* ---- capabilities ---- */
+
+/*
+ * The path the sandbox compares: "~" and "~/x" are the home directory, a
+ * relative path is taken from the working directory, and "." and ".."
+ * components are removed (textually: symbolic links are not followed). An
+ * empty path stays empty (a request whose path the driver cannot see).
+ */
+fn suet_abs_path(path: str) -> own str {
+	if path.len() == 0 {
+		return "".dup();
+	}
+	if path == "~" || path.starts_with("~/") {
+		let home = GLib.get_home_dir();
+		if path == "~" {
+			return GLib.canonicalize_filename(home, none);
+		}
+		return GLib.canonicalize_filename(home.path_join(path[2..]), none);
+	}
+	return GLib.canonicalize_filename(path, none);
+}
+
+/*
+ * Confines this process exactly as a program rendered to C confines
+ * itself at the start of `main`: tlw_caps_apply() with the same set
+ * (Landlock, seccomp, and its warnings on stderr when the kernel cannot
+ * enforce a part). Only `tallow-suet run` calls this; a host embedding
+ * libtallow-suet is never confined. Returns whether the kernel enforces
+ * the filesystem paths (Landlock is active), so the driver may leave paths
+ * and ports to it.
+ */
+fn suet_caps_apply(caps: [str]) -> bool {
+	caps_apply_strv(caps);
+	return suet_caps_kernel();
+}
+
+/*
+ * For a program that declares `uses sandbox(deferred);`: records @caps
+ * with tlw_caps_defer(), as its rendered C main does, so the program's
+ * sandbox_apply() confines this process with them. Only `tallow-suet run`
+ * calls this.
+ */
+fn suet_caps_defer(caps: [str]) {
+	caps_defer_strv(caps);
+}
+
+/* whether the kernel enforces filesystem paths for this process (a
+ * capability sandbox with Landlock is active) */
+fn suet_caps_kernel() -> bool {
+	return caps_active() && caps_landlock_abi() >= 1;
+}
+
+/* ---- the C edge ---- */
+
+inline c {
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+gint64
+suet_rt_f64_bits(
+	gdouble     v
+){
+	gint64 bits;
+
+	memcpy(&bits, &v, sizeof bits);
+	return bits;
+}
+
+gdouble
+suet_rt_bits_f64(
+	gint64      v
+){
+	gdouble d;
+
+	memcpy(&d, &v, sizeof d);
+	return d;
+}
+
+gchar *
+suet_rt_printf_f64(
+	const gchar    *conv,
+	gint64          prec,
+	gdouble         v
+){
+	if (conv[0] == 'f')
+		return g_strdup_printf("%.*f", (gint)prec, v);
+	if (conv[0] == 'e')
+		return g_strdup_printf("%.*e", (gint)prec, v);
+	return g_strdup_printf("%.*g", (gint)prec, v);
+}
+}
+
+/* the next line of stdin without its newline, or none at the end; the
+ * prompt is printed (flushed) first when stdin is a terminal */
+fn suet_read_line(prompt: str) -> own ?str = inline c (prompt) -> own ?str {
+	GString *line;
+	int ch;
+
+	if (prompt[0] != '\0' && isatty(STDIN_FILENO)) {
+		fputs(prompt, stdout);
+		fflush(stdout);
+	}
+	line = g_string_new(NULL);
+	while ((ch = fgetc(stdin)) != EOF) {
+		if (ch == '\n')
+			return g_string_free(line, FALSE);
+		g_string_append_c(line, (gchar)ch);
+	}
+	if (line->len > 0)
+		return g_string_free(line, FALSE);
+	g_string_free(line, TRUE);
+	return NULL;
+}
+
+fn suet_stdin_is_tty() -> bool = inline c () -> bool {
+	return isatty(STDIN_FILENO) ? TRUE : FALSE;
+}
+
+/* flushes stdout and stderr */
+fn suet_flush() = inline c () -> () {
+	fflush(stdout);
+	fflush(stderr);
+}
+
+/* tlw_caps_apply / tlw_caps_defer take a NULL-terminated C vector */
+fn caps_apply_strv(caps: [str]) = inline c (caps) -> () {
+	g_autoptr(GPtrArray) v = NULL;
+	guint i;
+
+	v = g_ptr_array_new();
+	for (i = 0; i < caps->len; i++)
+		g_ptr_array_add(v, g_ptr_array_index(caps, i));
+	g_ptr_array_add(v, NULL);
+	tlw_caps_apply((const gchar *const *)v->pdata);
+}
+
+fn caps_defer_strv(caps: [str]) = inline c (caps) -> () {
+	g_autoptr(GPtrArray) v = NULL;
+	guint i;
+
+	v = g_ptr_array_new();
+	for (i = 0; i < caps->len; i++)
+		g_ptr_array_add(v, g_ptr_array_index(caps, i));
+	g_ptr_array_add(v, NULL);
+	tlw_caps_defer((const gchar *const *)v->pdata);
+}

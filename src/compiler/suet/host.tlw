@@ -1,0 +1,726 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * suet.host - SuetHost: the host bindings' table between the driver and
+ * libtallow-suet.
+ *
+ * TALLOW: Tallow Ain't Like Lame Obsolete Wrappers.
+ *
+ * libtallow-suet lets an application bind `extern fn` symbols to its own
+ * functions, call a loaded program's functions with arguments and keep VM
+ * values (docs/reference/libtallow-suet.org). The marshalling is
+ * suet.marshal, which knows the VM's values and types; this module is what
+ * that code needs around it:
+ *
+ *   - the set of bound symbols and the library's callbacks (calling a host
+ *     function, routing output, wrapping and unwrapping the boxed
+ *     TallowSuetValue) as closures, so the driver, which also runs in the
+ *     tallow-suet program, never links against the library;
+ *   - a staging area of GValues: a call's arguments in either direction,
+ *     and then its result;
+ *   - a stack of GVariantBuilders to build a GVariant from a VM value, and
+ *     readers of a GVariant to make a VM value from one.
+ *
+ * GValue has no Tallow type: the staging area is a GArray of GValues read
+ * and written by the small inline blocks at the end (the C edge). The
+ * tallow-suet program makes an empty Host (no bound symbols, no
+ * callbacks): every call into it is then a no-op.
+ */
+module suet.host prefix "suet";
+
+import GLib from gir;
+
+/* the staged values: a GArray of GValue that unsets each one it drops */
+extern type Vals = "GArray" free "g_array_unref";
+
+/* the error domain of a host call that could not be made */
+let HOST_NO_FUNCTION = 1;
+let HOST_FAILED = 2;
+
+/*
+ * The host table. Shared (a GObject): the library keeps it, and every
+ * driver, REPL session and loaded plugin of that library refers to it.
+ */
+@gtype(final)
+struct Host {
+	/* bound symbol -> true */
+	symbols: own {str: bool} = {},
+	/* the staged GValues */
+	vals: own Vals = vals_new(),
+	/* how a call's result is wanted: "natural", "variant" or "value" */
+	want: own str = "natural",
+	/* why the last staging or unwrapping failed */
+	problem: own str = "",
+	/* the type index of the last unwrapped value */
+	root_type: i64 = -1,
+	/* the last host function's error */
+	error: ?GError = none,
+	/* building a GVariant: the open builders, and the finished value */
+	builders: own [GLib.VariantBuilder] = [],
+	built: ?GLib.Variant = none,
+	/* the library's side (all none in tallow-suet): the GType of its boxed
+	 * value, and its callbacks */
+	value_type: i64 = 0,
+	/* call the host function bound to a symbol on the staged arguments;
+	 * leaves the result staged, or sets `error` and returns false */
+	invoke: ?fn(str) -> bool = none,
+	/* does the host route the program's output now; route one piece */
+	wants_output: ?fn() -> bool = none,
+	output: ?fn(str, bool) -> () = none,
+	/* stage a boxed value for a root (root, type index, type name) */
+	wrap: ?fn(i64, i64, str) -> () = none,
+	/* the root of staged value i (sets root_type), or -1 with `problem` set */
+	unwrap: ?fn(i64) -> i64 = none,
+}
+
+/* ---- the table ---- */
+
+/* an empty host table: no bound symbols, no callbacks */
+pure fn suet_host_new() -> own Host {
+	return Host {};
+}
+
+pure fn suet_host_ref(h: Host) -> own Host {
+	return h.ref();
+}
+
+/* @symbol is an `extern fn` C symbol the host implements */
+fn suet_host_bind(h: Host, symbol: str) {
+	h.symbols[symbol] = true;
+}
+
+/* whether the host implements @symbol */
+pure fn suet_host_bound(h: Host, symbol: str) -> bool {
+	return h.invoke != none && h.symbols.has(symbol);
+}
+
+/* the bound symbols, sorted */
+pure fn suet_host_symbols(h: Host) -> own [str] {
+	var out: [str] = [];
+	for k in h.symbols.keys() {
+		out.push(k.dup());
+	}
+	return out;
+}
+
+/* whether the host routes the program's output itself */
+fn suet_host_wants_output(h: Host) -> bool {
+	return match h.wants_output {
+		some f => f(),
+		none => false,
+	};
+}
+
+/* what the program printed (with its newline, if any) */
+fn suet_host_output(h: Host, text: str, is_error: bool) {
+	match h.output {
+		some f => f(text, is_error),
+		none => {}
+	}
+}
+
+/* ---- staging ---- */
+
+/* empties the staged values */
+fn suet_host_clear(h: Host) {
+	vals_clear(h.vals);
+}
+
+/* how many values are staged */
+fn suet_host_count(h: Host) -> i64 {
+	return vals_len(h.vals);
+}
+
+/* "natural", "variant" or "value" */
+fn suet_host_set_want(h: Host, want: str) {
+	h.want = want.dup();
+}
+
+pure fn suet_host_want(h: Host) -> str {
+	return h.want;
+}
+
+/* why the last unwrap failed ("" if none) */
+pure fn suet_host_problem(h: Host) -> str {
+	return h.problem;
+}
+
+fn suet_host_set_problem(h: Host, msg: str) {
+	h.problem = msg.dup();
+}
+
+/* an integer, as a gint64 (a `u64` as a guint64) */
+fn suet_host_put_int(h: Host, v: i64, is_u64: bool) {
+	vals_put_int(h.vals, v, is_u64);
+}
+
+fn suet_host_put_f64(h: Host, v: f64) {
+	vals_put_f64(h.vals, v);
+}
+
+fn suet_host_put_bool(h: Host, v: bool) {
+	vals_put_bool(h.vals, v);
+}
+
+fn suet_host_put_str(h: Host, s: str) {
+	vals_put_str(h.vals, s);
+}
+
+/* a `[str]` as a G_TYPE_STRV */
+fn suet_host_put_strv(h: Host, xs: [str]) {
+	vals_put_strv(h.vals, xs);
+}
+
+/* an unset value (`()`, `none`) */
+fn suet_host_put_null(h: Host) {
+	vals_put_null(h.vals);
+}
+
+/* the GVariant just built (unset when none was) */
+fn suet_host_put_built(h: Host) {
+	match suet_gvb_take(h) {
+		some v => vals_put_variant(h.vals, v),
+		none => vals_put_null(h.vals),
+	}
+}
+
+/* a root of the loaded program, as the library's boxed value (unset in
+ * tallow-suet) */
+fn suet_host_put_root(h: Host, root: i64, type_index: i64, type_name: str) {
+	match h.wrap {
+		some f => f(root, type_index, type_name),
+		none => vals_put_null(h.vals),
+	}
+}
+
+/* what staged value @i holds: "unset", "int", "u64", "f64", "bool", "str",
+ * "variant", "strv", "value" (the library's boxed value) or "other" */
+fn suet_host_kind(h: Host, i: i64) -> str {
+	return vals_kind(h.vals, i, h.value_type);
+}
+
+/* the GType name of staged value @i ("(unset)") */
+fn suet_host_type_name(h: Host, i: i64) -> str {
+	return vals_type_name(h.vals, i);
+}
+
+fn suet_host_get_int(h: Host, i: i64) -> i64 {
+	return vals_get_int(h.vals, i);
+}
+
+fn suet_host_get_f64(h: Host, i: i64) -> f64 {
+	return vals_get_f64(h.vals, i);
+}
+
+fn suet_host_get_bool(h: Host, i: i64) -> bool {
+	return vals_get_bool(h.vals, i);
+}
+
+fn suet_host_get_str(h: Host, i: i64) -> own ?str {
+	return vals_get_str(h.vals, i);
+}
+
+fn suet_host_get_strv(h: Host, i: i64) -> own [str] {
+	return vals_get_strv(h.vals, i);
+}
+
+fn suet_host_get_variant(h: Host, i: i64) -> own ?GLib.Variant {
+	return vals_get_variant(h.vals, i);
+}
+
+/* the root of staged value @i, or -1 with the problem set */
+fn suet_host_get_root(h: Host, i: i64) -> i64 {
+	h.root_type = -1;
+	return match h.unwrap {
+		some f => f(i),
+		none => {
+			h.problem = "not a value of this program".dup();
+			-1
+		}
+	};
+}
+
+/* the type index of the last unwrapped value */
+pure fn suet_host_root_type(h: Host) -> i64 {
+	return h.root_type;
+}
+
+/* ---- calling the host ---- */
+
+/*
+ * Calls the host function bound to @symbol with the staged arguments; on
+ * success its result is staged, else the error is kept (err_* below).
+ */
+fn suet_host_invoke(h: Host, symbol: str) -> bool {
+	h.error = none;
+	let f = match h.invoke {
+		some f => f,
+		none => {
+			h.error = some host_error(HOST_NO_FUNCTION, "no host function ${symbol}");
+			return false;
+		}
+	};
+	if !f(symbol) {
+		vals_clear(h.vals);
+		if h.error == none {
+			h.error = some host_error(HOST_FAILED, "${symbol} failed");
+		}
+		return false;
+	}
+	h.error = none;
+	return true;
+}
+
+pure fn suet_host_err_message(h: Host) -> str {
+	return match h.error {
+		some e => e.message,
+		none => "",
+	};
+}
+
+pure fn suet_host_err_code(h: Host) -> i64 {
+	return match h.error {
+		some e => e.code as i64,
+		none => 0,
+	};
+}
+
+fn suet_host_err_domain(h: Host) -> i64 {
+	return match h.error {
+		some e => error_domain(e),
+		none => 0,
+	};
+}
+
+/* the last host function's error, taken (the library returns it as is) */
+fn suet_host_steal_error(h: Host) -> own ?GError {
+	return take(h.error);
+}
+
+/* ---- building a GVariant ---- */
+
+/* drops the open builders and the built value */
+fn suet_gvb_begin(h: Host) {
+	h.builders.clear();
+	h.built = none;
+}
+
+/* a finished value goes into the open builder, or is the result */
+fn gvb_add(h: Host, v: GLib.Variant) {
+	if h.builders.len() == 0 {
+		h.built = some v.ref_sink();
+		return;
+	}
+	h.builders[h.builders.len() - 1].add_value(v);
+}
+
+/* opens a container of GVariant type @type_ */
+fn suet_gvb_open(h: Host, type_: str) {
+	h.builders.push(GLib.VariantBuilder.new(GLib.VariantType.new(type_)));
+}
+
+/* closes the innermost container */
+fn suet_gvb_close(h: Host) {
+	if h.builders.len() == 0 {
+		return;
+	}
+	let b = h.builders.pop();
+	gvb_add(h, b.end());
+}
+
+/* an integer of GVariant type @gv (y n q i u t; x otherwise), wrapped to
+ * the width as C's conversion does */
+fn suet_gvb_int(h: Host, gv: str, v: i64) {
+	let c = match gv.len() > 0 {
+		true => gv[0..1],
+		false => "x".dup(),
+	};
+	if c == "y" {
+		gvb_add(h, GLib.Variant.new_byte(v as u8));
+	} else if c == "n" {
+		gvb_add(h, GLib.Variant.new_int16(v as i16));
+	} else if c == "q" {
+		gvb_add(h, GLib.Variant.new_uint16(v as u16));
+	} else if c == "i" {
+		gvb_add(h, GLib.Variant.new_int32(v as i32));
+	} else if c == "u" {
+		gvb_add(h, GLib.Variant.new_uint32(v as u32));
+	} else if c == "t" {
+		gvb_add(h, GLib.Variant.new_uint64(v as u64));
+	} else {
+		gvb_add(h, GLib.Variant.new_int64(v));
+	}
+}
+
+fn suet_gvb_f64(h: Host, v: f64) {
+	gvb_add(h, GLib.Variant.new_double(v));
+}
+
+fn suet_gvb_bool(h: Host, v: bool) {
+	gvb_add(h, GLib.Variant.new_boolean(v));
+}
+
+fn suet_gvb_str(h: Host, s: str) {
+	gvb_add(h, GLib.Variant.new_string(s));
+}
+
+/* the value built, or none when a container is still open (the builders
+ * are then dropped) */
+fn suet_gvb_take(h: Host) -> own ?GLib.Variant {
+	if h.builders.len() > 0 {
+		suet_gvb_begin(h);
+		return none;
+	}
+	return take(h.built);
+}
+
+/* ---- reading a GVariant ---- */
+
+/* whether @v has the GVariant type @type_ (false for an invalid type) */
+fn suet_gv_is(v: GLib.Variant, type_: str) -> bool {
+	if !GLib.VariantType.string_is_valid(type_) {
+		return false;
+	}
+	return v.is_of_type(GLib.VariantType.new(type_));
+}
+
+fn suet_gv_type(v: GLib.Variant) -> own str {
+	return v.get_type_string().dup();
+}
+
+/* the number of children of a container (0 for a scalar) */
+fn suet_gv_n(v: GLib.Variant) -> i64 {
+	if !v.is_container() {
+		return 0;
+	}
+	return v.n_children() as i64;
+}
+
+/* child @i, a "v" box opened, so the reader never sees one */
+fn suet_gv_child(v: GLib.Variant, i: i64) -> own GLib.Variant {
+	let c = v.get_child_value(i as u64);
+	if c.is_of_type(GLib.VariantType.new("v")) {
+		return c.get_variant();
+	}
+	return c;
+}
+
+/* the value of a maybe, or none */
+fn suet_gv_maybe(v: GLib.Variant) -> own ?GLib.Variant {
+	return variant_maybe(v);
+}
+
+/* the value of @key in a dictionary, or none */
+fn suet_gv_lookup(v: GLib.Variant, key: str) -> own ?GLib.Variant {
+	return variant_lookup(v, key);
+}
+
+/* an integer of any width (0 for anything else) */
+fn suet_gv_int(v: GLib.Variant) -> i64 {
+	return match v.classify() {
+		.byte => v.get_byte() as i64,
+		.int16 => v.get_int16() as i64,
+		.uint16 => v.get_uint16() as i64,
+		.int32 => v.get_int32() as i64,
+		.uint32 => v.get_uint32() as i64,
+		.int64 => v.get_int64(),
+		.uint64 => v.get_uint64() as i64,
+		.handle => v.get_handle() as i64,
+		_ => 0,
+	};
+}
+
+fn suet_gv_f64(v: GLib.Variant) -> f64 {
+	if !v.is_of_type(GLib.VariantType.new("d")) {
+		return 0.0;
+	}
+	return v.get_double();
+}
+
+fn suet_gv_bool(v: GLib.Variant) -> bool {
+	if !v.is_of_type(GLib.VariantType.new("b")) {
+		return false;
+	}
+	return v.get_boolean();
+}
+
+/* a string, an object path or a signature ("" for anything else) */
+fn suet_gv_str(v: GLib.Variant) -> own str {
+	let t = v.get_type_string();
+	if t != "s" && t != "o" && t != "g" {
+		return "".dup();
+	}
+	return v.get_string().dup();
+}
+
+/* ---- the C edge: GValues, nullable GVariant lookups, GError domains ---- */
+
+/* a host call that could not be made (suet-host-error-quark) */
+fn host_error(code: i64, msg: str) -> own GError = inline c (code, msg) -> own GError {
+	return g_error_new_literal(g_quark_from_static_string("suet-host-error-quark"), (gint)code, msg);
+}
+
+fn error_domain(e: GError) -> i64 = inline c (e) -> i64 {
+	return (gint64)e->domain;
+}
+
+/* (GLib's GIR does not mark these two results nullable) */
+fn variant_maybe(v: GLib.Variant) -> own ?GLib.Variant = inline c (v) -> own ?GLib.Variant {
+	return g_variant_get_maybe(v);
+}
+
+fn variant_lookup(v: GLib.Variant, key: str) -> own ?GLib.Variant = inline c (v, key) -> own ?GLib.Variant {
+	return g_variant_lookup_value(v, key, NULL);
+}
+
+inline c {
+/* clear one staged GValue (the staging array's clear function) */
+static void
+suet_host_clear_value(
+	gpointer    p
+){
+	GValue *v;
+
+	v = (GValue *)p;
+	if (G_IS_VALUE(v))
+		g_value_unset(v);
+}
+}
+
+/* an empty staging area; each value is unset when the array drops it */
+fn vals_new() -> own Vals = inline c () -> own Vals {
+	GArray *a;
+
+	a = g_array_new(FALSE, TRUE, sizeof(GValue));
+	g_array_set_clear_func(a, suet_host_clear_value);
+	return a;
+}
+
+fn vals_clear(vals: Vals) = inline c (vals) -> () {
+	g_array_set_size(vals, 0);
+}
+
+fn vals_len(vals: Vals) -> i64 = inline c (vals) -> i64 {
+	return (gint64)vals->len;
+}
+
+fn vals_put_null(vals: Vals) = inline c (vals) -> () {
+	g_array_set_size(vals, vals->len + 1);
+}
+
+fn vals_put_int(vals: Vals, v: i64, is_u64: bool) = inline c (vals, v, is_u64) -> () {
+	GValue *s;
+
+	g_array_set_size(vals, vals->len + 1);
+	s = &g_array_index(vals, GValue, vals->len - 1);
+	if (is_u64) {
+		g_value_init(s, G_TYPE_UINT64);
+		g_value_set_uint64(s, (guint64)v);
+	} else {
+		g_value_init(s, G_TYPE_INT64);
+		g_value_set_int64(s, v);
+	}
+}
+
+fn vals_put_f64(vals: Vals, v: f64) = inline c (vals, v) -> () {
+	GValue *s;
+
+	g_array_set_size(vals, vals->len + 1);
+	s = &g_array_index(vals, GValue, vals->len - 1);
+	g_value_init(s, G_TYPE_DOUBLE);
+	g_value_set_double(s, v);
+}
+
+fn vals_put_bool(vals: Vals, v: bool) = inline c (vals, v) -> () {
+	GValue *s;
+
+	g_array_set_size(vals, vals->len + 1);
+	s = &g_array_index(vals, GValue, vals->len - 1);
+	g_value_init(s, G_TYPE_BOOLEAN);
+	g_value_set_boolean(s, v);
+}
+
+fn vals_put_str(vals: Vals, v: str) = inline c (vals, v) -> () {
+	GValue *s;
+
+	g_array_set_size(vals, vals->len + 1);
+	s = &g_array_index(vals, GValue, vals->len - 1);
+	g_value_init(s, G_TYPE_STRING);
+	g_value_set_string(s, v);
+}
+
+fn vals_put_strv(vals: Vals, xs: [str]) = inline c (vals, xs) -> () {
+	GValue *s;
+	gchar **sv;
+	guint i;
+
+	sv = g_new0(gchar *, xs->len + 1);
+	for (i = 0; i < xs->len; i++)
+		sv[i] = g_strdup((const gchar *)g_ptr_array_index(xs, i));
+	g_array_set_size(vals, vals->len + 1);
+	s = &g_array_index(vals, GValue, vals->len - 1);
+	g_value_init(s, G_TYPE_STRV);
+	g_value_take_boxed(s, sv);
+}
+
+fn vals_put_variant(vals: Vals, v: GLib.Variant) = inline c (vals, v) -> () {
+	GValue *s;
+
+	g_array_set_size(vals, vals->len + 1);
+	s = &g_array_index(vals, GValue, vals->len - 1);
+	g_value_init(s, G_TYPE_VARIANT);
+	g_value_set_variant(s, v);
+}
+
+/* the kind of staged value @i (see suet_host_kind); @value_type is the
+ * library's boxed value type (0: none) */
+fn vals_kind(vals: Vals, i: i64, value_type: i64) -> str = inline c (vals, i, value_type) -> str {
+	const GValue *v;
+	GType t;
+
+	if (i < 0 || (guint64)i >= vals->len)
+		return "unset";
+	v = &g_array_index(vals, GValue, i);
+	if (!G_IS_VALUE(v))
+		return "unset";
+	t = G_VALUE_TYPE(v);
+	switch (G_TYPE_FUNDAMENTAL(t)) {
+	case G_TYPE_CHAR:
+	case G_TYPE_UCHAR:
+	case G_TYPE_INT:
+	case G_TYPE_UINT:
+	case G_TYPE_LONG:
+	case G_TYPE_ULONG:
+	case G_TYPE_INT64:
+	case G_TYPE_ENUM:
+	case G_TYPE_FLAGS:
+		return "int";
+	case G_TYPE_UINT64:
+		return "u64";
+	case G_TYPE_FLOAT:
+	case G_TYPE_DOUBLE:
+		return "f64";
+	case G_TYPE_BOOLEAN:
+		return "bool";
+	case G_TYPE_STRING:
+		return g_value_get_string(v) != NULL ? "str" : "unset";
+	case G_TYPE_VARIANT:
+		return g_value_get_variant(v) != NULL ? "variant" : "unset";
+	default:
+		break;
+	}
+	if (t == G_TYPE_STRV)
+		return g_value_get_boxed(v) != NULL ? "strv" : "unset";
+	if (value_type != 0 && t == (GType)value_type)
+		return g_value_get_boxed(v) != NULL ? "value" : "unset";
+	return "other";
+}
+
+fn vals_type_name(vals: Vals, i: i64) -> str = inline c (vals, i) -> str {
+	const GValue *v;
+
+	if (i < 0 || (guint64)i >= vals->len)
+		return "(unset)";
+	v = &g_array_index(vals, GValue, i);
+	if (!G_IS_VALUE(v))
+		return "(unset)";
+	return G_VALUE_TYPE_NAME(v);
+}
+
+/* an integer of any integral GValue (0 when it is none) */
+fn vals_get_int(vals: Vals, i: i64) -> i64 = inline c (vals, i) -> i64 {
+	const GValue *v;
+	GValue x = G_VALUE_INIT;
+	gint64 r;
+
+	if (i < 0 || (guint64)i >= vals->len)
+		return 0;
+	v = &g_array_index(vals, GValue, i);
+	if (!G_IS_VALUE(v))
+		return 0;
+	switch (G_TYPE_FUNDAMENTAL(G_VALUE_TYPE(v))) {
+	case G_TYPE_UINT64:
+		return (gint64)g_value_get_uint64(v);
+	case G_TYPE_ULONG:
+		return (gint64)g_value_get_ulong(v);
+	case G_TYPE_ENUM:
+		return (gint64)g_value_get_enum(v);
+	case G_TYPE_FLAGS:
+		return (gint64)g_value_get_flags(v);
+	default:
+		break;
+	}
+	g_value_init(&x, G_TYPE_INT64);
+	if (!g_value_transform(v, &x))
+		return 0;
+	r = g_value_get_int64(&x);
+	g_value_unset(&x);
+	return r;
+}
+
+fn vals_get_f64(vals: Vals, i: i64) -> f64 = inline c (vals, i) -> f64 {
+	const GValue *v;
+	GValue x = G_VALUE_INIT;
+	gdouble r;
+
+	if (i < 0 || (guint64)i >= vals->len)
+		return 0.0;
+	v = &g_array_index(vals, GValue, i);
+	if (!G_IS_VALUE(v))
+		return 0.0;
+	g_value_init(&x, G_TYPE_DOUBLE);
+	if (!g_value_transform(v, &x))
+		return 0.0;
+	r = g_value_get_double(&x);
+	g_value_unset(&x);
+	return r;
+}
+
+fn vals_get_bool(vals: Vals, i: i64) -> bool = inline c (vals, i) -> bool {
+	const GValue *v;
+
+	if (i < 0 || (guint64)i >= vals->len)
+		return FALSE;
+	v = &g_array_index(vals, GValue, i);
+	return G_VALUE_HOLDS_BOOLEAN(v) ? g_value_get_boolean(v) : FALSE;
+}
+
+fn vals_get_str(vals: Vals, i: i64) -> own ?str = inline c (vals, i) -> own ?str {
+	const GValue *v;
+
+	if (i < 0 || (guint64)i >= vals->len)
+		return NULL;
+	v = &g_array_index(vals, GValue, i);
+	return G_VALUE_HOLDS_STRING(v) ? g_value_dup_string(v) : NULL;
+}
+
+fn vals_get_strv(vals: Vals, i: i64) -> own [str] = inline c (vals, i) -> own [str] {
+	const GValue *v;
+	GPtrArray *out;
+	gchar **sv;
+	guint k;
+
+	out = g_ptr_array_new_with_free_func(g_free);
+	if (i < 0 || (guint64)i >= vals->len)
+		return out;
+	v = &g_array_index(vals, GValue, i);
+	if (!G_VALUE_HOLDS(v, G_TYPE_STRV))
+		return out;
+	sv = (gchar **)g_value_get_boxed(v);
+	for (k = 0; sv != NULL && sv[k] != NULL; k++)
+		g_ptr_array_add(out, g_strdup(sv[k]));
+	return out;
+}
+
+/* the GVariant of staged value @i (a floating one sunk), or none */
+fn vals_get_variant(vals: Vals, i: i64) -> own ?GLib.Variant = inline c (vals, i) -> own ?GLib.Variant {
+	const GValue *v;
+	GVariant *g;
+
+	if (i < 0 || (guint64)i >= vals->len)
+		return NULL;
+	v = &g_array_index(vals, GValue, i);
+	if (!G_VALUE_HOLDS_VARIANT(v))
+		return NULL;
+	g = g_value_get_variant(v);
+	return g != NULL ? g_variant_ref_sink(g) : NULL;
+}

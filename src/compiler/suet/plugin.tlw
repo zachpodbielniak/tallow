@@ -13,7 +13,7 @@
  * initialisation code (a module-level `let` is a constant, evaluated
  * where it is used), so there is nothing to run before the first call.
  *
- * A call stages its arguments in the SuetHost (the C side puts them
+ * A call stages its arguments in the Host (the C side puts them
  * there), converts them to VM values by the function's parameter types
  * (suet.marshal), runs the function under the policy of the moment (the
  * step limit counts from zero for each call) and stages the result as the
@@ -31,6 +31,8 @@ import suet.compile;
 import suet.vm;
 import suet.driver;
 import suet.marshal;
+import suet.host;
+import GLib from gir;
 
 struct Plugin {
 	p: own Program,
@@ -60,7 +62,7 @@ struct Loaded {
  * its root module as an entry; `main` need not exist and is not run
  */
 fn plugin_load(path: str, source: str, use_source: bool, std: str, includes: [str], mod_names: [str],
-		mod_sources: [str], host: SuetHost) -> own Loaded {
+		mod_sources: [str], host: Host) -> own Loaded {
 	var c = compiler_new();
 	for dir in includes {
 		c.search.push(dir.dup());
@@ -494,13 +496,13 @@ pure fn plugin_type_index(pl: Plugin, name: str) -> i64 {
 }
 
 /*
- * plugin_from_variant :: Plugin -> own Vm -> str -> SuetGv -> own Vm
+ * plugin_from_variant :: Plugin -> own Vm -> str -> GLib.Variant -> own Vm
  * A new root of type `type_name` made from GVariant `g` (its GVariant
  * form, checked): pl.how "ok", the machine's r the root and pl.code its
  * type index; otherwise pl.how "args" (or "notfound" for an unknown type)
  * and pl.msg.
  */
-fn plugin_from_variant(pl: Plugin, vm: own Vm, type_name: str, g: SuetGv) -> own Vm {
+fn plugin_from_variant(pl: Plugin, vm: own Vm, type_name: str, g: GLib.Variant) -> own Vm {
 	var m = vm_idle(vm);
 	pl.how = "args".dup();
 	let ty = plugin_type_index(pl, type_name);

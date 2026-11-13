@@ -25,6 +25,8 @@ import suet.bc;
 import suet.compile;
 import suet.vm;
 import suet.marshal;
+import suet.host;
+import suet.rt;
 
 extern include "suet-rt.h";
 
@@ -593,7 +595,7 @@ struct Driver {
 	gir_kinds: own {str: str},
 	/* the host's bindings (libtallow-suet): its functions for `extern fn`
 	 * symbols and its output hook; empty in tallow-suet */
-	host: own SuetHost,
+	host: own Host,
 	/* the program called sandbox_decline() (a deferred sandbox) */
 	declined: bool,
 }
@@ -1056,9 +1058,3 @@ extern fn suet_ffi_ret_handle(f: SuetFfi) -> i64 = "suet_ffi_ret_handle";
 extern fn suet_ffi_handles(f: SuetFfi) -> i64 = "suet_ffi_handles";
 extern fn suet_ffi_release_unmarked(f: SuetFfi, live: [i64]) = "suet_ffi_release_unmarked";
 extern fn suet_ffi_enum_lookup(f: SuetFfi, ns: str, version: str, type_name: str, member: str) -> i64 = "suet_ffi_enum_lookup";
-extern fn suet_flush() = "suet_flush";
-extern fn suet_abort_panic(msg: str) = "suet_abort_panic";
-extern fn suet_abs_path(path: str) -> own str = "suet_abs_path";
-extern fn suet_caps_apply(caps: [str]) -> bool = "suet_caps_apply";
-extern fn suet_caps_defer(caps: [str]) = "suet_caps_defer";
-extern fn suet_caps_kernel() -> bool = "suet_caps_kernel";
