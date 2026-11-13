@@ -132,6 +132,17 @@ tlw_map_i64_keys_sorted(
 	return keys;
 }
 
+/* an empty array's data: aligned for any element type, never written
+ * (the length passed with it is 0) */
+static const guint64 tlw_empty_carray[1] = { 0 };
+
+gpointer
+tlw_carray_data(
+	gpointer        data
+){
+	return data != NULL ? data : (gpointer)tlw_empty_carray;
+}
+
 /* a C array of scalars -> GArray; NULL is empty */
 GArray *
 tlw_carray_to_garray(

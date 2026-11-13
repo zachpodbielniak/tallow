@@ -23,3 +23,36 @@ __asm__(
 	".popsection\n"
 );
 #endif
+
+/*
+ * One runtime per process (0.25.1). This object is linked into every
+ * program (tlw-gdb.h refers to the anchor above from every file that
+ * includes <tallow-rt.h>), so it is where each copy of the runtime
+ * announces itself: libtallow and libtallow-suet link the shared
+ * libtallow-rt, and a program that also carries the static one has two,
+ * whose GTypes (TlwClosure) and state (the capability sandbox, the
+ * output hooks) are not shared. The first copy to start leaves a marker
+ * on G_TYPE_OBJECT's qdata (process-wide, in GObject); a second warns.
+ */
+static const gchar tlw_rt_copy_marker = 0;
+
+static void tlw_rt_check_single_copy(void) __attribute__((constructor));
+
+static void
+tlw_rt_check_single_copy(
+	void
+){
+	GQuark key;
+	gpointer first;
+
+	key = g_quark_from_static_string("tallow-rt-copy");
+	first = g_type_get_qdata(G_TYPE_OBJECT, key);
+	if (first == NULL) {
+		g_type_set_qdata(G_TYPE_OBJECT, key, (gpointer)&tlw_rt_copy_marker);
+		return;
+	}
+	if (first != (gpointer)&tlw_rt_copy_marker)
+		g_warning("libtallow-rt is loaded twice in this process (a static copy and libtallow-rt-1.0.so, as when "
+			"a program linked with libtallow-rt-1.0.a also links libtallow-suet or libtallow); they share no "
+			"types or state: link the shared runtime, -ltallow-rt-1.0 (docs/reference/runtime.org)");
+}

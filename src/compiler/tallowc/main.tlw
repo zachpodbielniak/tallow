@@ -687,26 +687,48 @@ fn cmd_test(o: Opts) -> int {
 	return status as int;
 }
 
+/*
+ * does pkg-config package `p` link libtallow-rt itself: libtallow and
+ * libtallow-suet do (shared), so a program that imports their GIR must
+ * use that one runtime, not a static copy of its own (0.25.1)
+ */
+pure fn pkg_needs_shared_rt(p: str) -> bool {
+	return p.starts_with("tallow-") && !p.starts_with("tallow-rt-");
+}
+
 /* the gcc flags a program needs: the runtime and its libraries */
 fn gcc_flags(c: Compiler) -> own str {
-	var flags = "".dup();
-	let rt = cfg("dev_rt");
-	if dir_exists(rt) && file_exists("${cfg("dev_out")}/libtallow-rt-1.0.a") {
-		/* a source-tree runtime built with sanitizers needs them at link time too */
-		flags = "${cfg("dev_extra")} -I${rt} ${cfg("dev_out")}/libtallow-rt-1.0.a $(pkg-config --cflags --libs gio-2.0) -lm";
-	} else {
-		flags = "$(pkg-config --cflags --libs tallow-rt-1.0)".dup();
-	}
 	/* every GIR repository the program imports names its pkg-config packages */
 	var seen: {str: bool} = {};
 	var pkgs = "".dup();
+	var shared_rt = false;
 	for m in c.modules {
 		for p in m.packages {
 			if !seen.has(p) {
 				seen[p] = true;
 				pkgs = "${pkgs} ${p}";
+				if pkg_needs_shared_rt(p) {
+					shared_rt = true;
+				}
 			}
 		}
+	}
+	var flags = "".dup();
+	var pc_env = "".dup();
+	let rt = cfg("dev_rt");
+	let out = cfg("dev_out");
+	if dir_exists(rt) && file_exists("${out}/libtallow-rt-1.0.a") {
+		/* a source-tree runtime built with sanitizers needs them at link
+		 * time too; the tree's own packages come from its -uninstalled.pc */
+		var lib = "${out}/libtallow-rt-1.0.a".dup();
+		if shared_rt {
+			lib = "-L${out} -ltallow-rt-1.0 -Wl,-rpath,${out}".dup();
+		}
+		flags = "${cfg("dev_extra")} -I${rt} ${lib} $(pkg-config --cflags --libs gio-2.0) -lm";
+		pc_env = "PKG_CONFIG_PATH=${out}\${PKG_CONFIG_PATH:+:\$PKG_CONFIG_PATH} ".dup();
+	} else {
+		/* installed: -ltallow-rt-1.0 is the shared runtime */
+		flags = "$(pkg-config --cflags --libs tallow-rt-1.0)".dup();
 	}
 	if c.uses_async {
 		pkgs = "${pkgs} libdex-1";
@@ -715,7 +737,7 @@ fn gcc_flags(c: Compiler) -> own str {
 		pkgs = "${pkgs} ${cfg_lua_pkg()}";
 	}
 	if pkgs.len() > 0 {
-		flags = "${flags} $(pkg-config --cflags --libs${pkgs})";
+		flags = "${flags} $(${pc_env}pkg-config --cflags --libs${pkgs})";
 	}
 	return flags;
 }

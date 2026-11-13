@@ -146,6 +146,23 @@ tlw_map_i64_keys_sorted(
 );
 
 /**
+ * tlw_carray_data: (skip)
+ * @data: (nullable): the data of a Tallow array (a GArray's data or a
+ *   GPtrArray's pdata), %NULL while it is empty
+ *
+ * The pointer a C array argument of a GIR call gets: @data, or for an
+ * empty array a valid pointer to nothing (a C function may check its
+ * data for %NULL before it looks at the length; GLib leaves an empty
+ * array's data %NULL). Since 0.25.1.
+ *
+ * Returns: (transfer none): @data, or a static empty buffer
+ */
+gpointer
+tlw_carray_data(
+	gpointer        data
+);
+
+/**
  * tlw_carray_to_garray: (skip)
  * @data: (nullable): a C array of @n elements of @elem_size bytes
  * @n: the number of elements

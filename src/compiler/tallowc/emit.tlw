@@ -607,7 +607,10 @@ fn emit_gir_call(em: Em, call: Expr, fallible: bool) -> own CVal {
 			if is_pointer(c, c.types[params[ti].ty].elem) {
 				field = "pdata";
 			}
-			cargs.push("(${t} != NULL ? (gpointer)${t}->${field} : NULL)");
+			/* an empty array's data is NULL in GLib: pass a valid empty
+			 * buffer instead, so a callee that checks data != NULL
+			 * before the length accepts it (0.25.1); `none` stays NULL */
+			cargs.push("(${t} != NULL ? tlw_carray_data((gpointer)${t}->${field}) : NULL)");
 			ti += 1;
 		} else if ent == "sarr" {
 			cargs.push((atmp[ti] ?? "NULL").dup());

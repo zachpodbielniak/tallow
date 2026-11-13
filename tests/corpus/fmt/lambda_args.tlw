@@ -1,0 +1,23 @@
+/* lambda_args: a call whose arguments are two lambdas, the second
+ * starting on the line that closes the first (`}, \(x) {`) */
+fn apply2(f: fn(i64) -> i64, g: fn(i64) -> i64, x: i64) -> i64 {
+	return g(f(x));
+}
+
+fn main() {
+	let k = 3;
+	let r = apply2(\[k = k](a) {
+		return a + k;
+		}, \[k = k](b) {
+			if b > 0 {
+				return b * k;
+			}
+			return 0;
+		}, 2);
+	let s = apply2(\(a) {
+	return a;
+	}, \(b) {
+	return b;
+	}, 4);
+	print("${r} ${s}");
+}

@@ -15,7 +15,7 @@ Exit 0 ok, 1 compile errors (stderr), 2 usage; `run`/`test` return the program's
 | `tallow run [--rebuild] FILE [ARGS...]` (cache: `$XDG_CACHE_HOME/tallow/run/HASH`) | 0.8 |
 | `tallow run --watch [-I DIR] [--std DIR] [-v] FILE [ARGS...]`: execs `tallow-watch` (beside `tallow`, else PATH): runs main in process via libtallow (reloadable), rebuilds on change of FILE or an import, swaps on the program's main loop; prints `tallow: reloaded FILE` or `tallow: FILE not reloaded:` + diagnostics/layout diff (old code keeps running); reruns main after it returns; Ctrl-C = 130 | 0.21 |
 | `tallow test [PATHS] [-p PATH] [--tap]` (dirs searched; keep-going) | 0.8 |
-| `tallow fmt [-w] [--check] FILES` (indentation/blank lines only; tokens never change) | 0.9 |
+| `tallow fmt [-w] [--check] FILES` (indentation/blank lines only; tokens never change; `}, \(b) {` between lambda arguments sits with the call, 0.25.1) | 0.9 |
 | `tallow verify [--no-overflow] [--timeout S] [--no-counterexample] [-o DIR] FILE` (prove contracts with z3/cvc5; exit 1 on a failed/unknown obligation) | 0.15 |
 | `tallow build [-t NAME]` / `tallow run [-t NAME] [-- ARGS]` / `tallow check` with no FILE: the project of the nearest `tallow.yaml` (outputs in `build/`) | 0.20 |
 | `tallow test [PATHS]` in a project: manifest `sources` on the search path; no PATHS = manifest `tests` | 0.20 |
@@ -58,7 +58,7 @@ targets:                        # default: one program named `name`, entry src/m
 
 ## tallow-suet (0.22)
 
-What `tallow run --backend=suet` and `tallow repl` hand over to (installed beside `tallow`). `tallow-suet run|repl|disasm [OPTS] [FILE [ARGS]]`. Sandbox options: `--max-steps N`, `--max-mem BYTES`, `--max-depth N` (default 100000), `--sandbox` (no capabilities, no foreign C), `--allow CAP` with `uses`' runtime strings: `fs[:DIR]` (rw), `fs.read[:DIR]`, `fs.write[:DIR]`, `net[:PORT]`, `net.connect[:PORT]`, `net.bind[:PORT]`, `exec[:PATH]`, `env`/`env:NAME`, `ffi`, `gui` (repeatable, implies `--sandbox`; intersected with the program's own `uses`, never widens it), `--gir Ns|Ns.*|Ns.fn` (repeatable allowlist), `--no-c`. Exit: the program's status; 1 for `tallow: suet: limit reached: ...` / `sandbox: denied ...`; 2 for `tallow: suet cannot run FILE yet:` (list follows). Panics abort exactly like native (134).
+What `tallow run --backend=suet` and `tallow repl` hand over to (installed beside `tallow`). `tallow-suet run|repl|disasm [OPTS] [FILE [ARGS]]`. Sandbox options: `--max-steps N`, `--max-mem BYTES`, `--max-depth N` (default 100000), `--sandbox` (no capabilities, no foreign C), `--allow CAP` with `uses`' runtime strings: `fs[:DIR]` (rw), `fs.read[:DIR]`, `fs.write[:DIR]`, `net[:PORT]`, `net.connect[:PORT]`, `net.bind[:PORT]`, `exec[:PATH]`, `env`/`env:NAME`, `ffi`, `gui` (repeatable, implies `--sandbox`; intersected with the program's own `uses`, never widens it), `--gir Ns|Ns.*|Ns.fn` (repeatable allowlist; none given = every namespace), `--no-gir` (0.25.1: only what `--gir` lists, so none without one), `--no-c`. Exit: the program's status; 1 for `tallow: suet: limit reached: ...` / `sandbox: denied ...`; 2 for `tallow: suet cannot run FILE yet:` (list follows). Panics abort exactly like native (134).
 
 ## Building rendered C by hand
 

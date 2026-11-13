@@ -1,0 +1,8 @@
+/* suet: --no-gir with no --gir allows no GIR call at all (0.25.1) */
+import GLib from gir;
+
+fn main() {
+	print("before");
+	print("${GLib.ascii_digit_value(55)}");
+	print("never printed");
+}

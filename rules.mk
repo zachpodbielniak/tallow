@@ -40,12 +40,18 @@ $(RT_SHARED): $(RT_OBJS)
 # libtallow: the compiler as a GObject library
 # ---------------------------------------------------------------------------
 
-$(LIB_GEN_C): $(TALLOW) $(LIB_TLW) $(TALLOWC_SRCS) $(STD_SRCS)
-	@$(MKDIR_P) $(dir $@)
-	@echo "  TALLOW  src/compiler/libtallow/lib.tlw"
-	$(Q)$(TALLOW) render $(TALLOWC_FLAGS) --no-line src/compiler/libtallow/lib.tlw -o $@ -H $(LIB_GEN_H)
+# libtallow and libtallow-suet find libtallow-rt beside themselves: a host
+# that links only them (its own rpath or RUNPATH does not cover the
+# libraries they need) still loads the runtime of the same tree or libdir
+RPATH_ORIGIN := -Wl,-rpath,'$$ORIGIN'
 
-$(LIB_GEN_H): $(LIB_GEN_C)
+# one render writes both files: a grouped target, so a missing header
+# re-renders instead of being taken as made (-j builds compiled the tests
+# against a header that was not there)
+$(LIB_GEN_C) $(LIB_GEN_H) &: $(TALLOW) $(LIB_TLW) $(TALLOWC_SRCS) $(STD_SRCS)
+	@$(MKDIR_P) $(dir $(LIB_GEN_C))
+	@echo "  TALLOW  src/compiler/libtallow/lib.tlw"
+	$(Q)$(TALLOW) render $(TALLOWC_FLAGS) --no-line src/compiler/libtallow/lib.tlw -o $(LIB_GEN_C) -H $(LIB_GEN_H)
 
 $(OBJDIR)/libtallow/tlwlib.o: $(LIB_GEN_C)
 	@$(MKDIR_P) $(dir $@)
@@ -60,7 +66,7 @@ $(OBJDIR)/src/libtallow/%.o: src/libtallow/%.c $(LIB_GEN_H)
 $(LIB_SHARED): $(LIB_OBJS) $(RT_SHARED) src/libtallow/libtallow.map
 	@echo "  LD      $@"
 	$(Q)$(CC) -shared -Wl,-soname,lib$(LIB_NAME).so.0 -Wl,--version-script=src/libtallow/libtallow.map \
-		$(LDFLAGS) -o $@ $(LIB_OBJS) -L$(OUTDIR) -l$(RT_NAME) $(LDFLAGS_DEPS) $(LDFLAGS_GCCJIT)
+		$(LDFLAGS) -o $@ $(LIB_OBJS) -L$(OUTDIR) -l$(RT_NAME) $(RPATH_ORIGIN) $(LDFLAGS_DEPS) $(LDFLAGS_GCCJIT)
 	$(Q)ln -sf lib$(LIB_NAME).so $(OUTDIR)/lib$(LIB_NAME).so.0
 
 # tallow-watch: in the tree it finds libtallow through an rpath; `make
@@ -74,7 +80,7 @@ $(WATCH): $(WATCH_OBJS) $(LIB_SHARED)
 	@echo "  LD      $@"
 	$(Q)$(CC) $(LDFLAGS) -o $@ $(WATCH_OBJS) -L$(OUTDIR) -l$(LIB_NAME) -l$(RT_NAME) -Wl,-rpath,$(CURDIR)/$(OUTDIR) $(LDFLAGS_DEPS)
 
-$(LIB_PC): Makefile config.mk
+$(LIB_PC): Makefile config.mk rules.mk
 	@$(MKDIR_P) $(dir $@)
 	@echo "  GEN     $@"
 	$(Q){ echo "prefix=$(PREFIX)"; \
@@ -84,12 +90,11 @@ $(LIB_PC): Makefile config.mk
 	     echo "Name: $(LIB_NAME)"; \
 	     echo "Description: libtallow: check, render and load Tallow programs in process"; \
 	     echo "Version: $(VERSION)"; \
-	     echo "Requires: glib-2.0 gobject-2.0 gmodule-2.0"; \
-	     echo "Requires.private: $(RT_NAME)"; \
+	     echo "Requires: glib-2.0 gobject-2.0 gmodule-2.0 $(RT_NAME)"; \
 	     echo "Libs: -L\$${libdir} -l$(LIB_NAME)"; \
 	     echo "Cflags: -I\$${includedir}"; } > $@
 
-$(RT_PC): Makefile config.mk
+$(RT_PC): Makefile config.mk rules.mk
 	@$(MKDIR_P) $(dir $@)
 	@echo "  GEN     $@"
 	$(Q){ echo "prefix=$(PREFIX)"; \
@@ -101,6 +106,51 @@ $(RT_PC): Makefile config.mk
 	     echo "Version: $(VERSION)"; \
 	     echo "Requires: glib-2.0 gobject-2.0 gio-2.0"; \
 	     echo "Libs: -L\$${libdir} -l$(RT_NAME) -lm"; \
+	     echo "Cflags: -I\$${includedir}"; } > $@
+
+# the -uninstalled.pc files: the same packages found in this tree (the
+# headers under src/, the libraries in $(OUTDIR) with an rpath to them)
+$(RT_PC_UNINST): Makefile config.mk rules.mk
+	@$(MKDIR_P) $(dir $@)
+	@echo "  GEN     $@"
+	$(Q){ echo "prefix=$(CURDIR)"; \
+	     echo "libdir=$(CURDIR)/$(OUTDIR)"; \
+	     echo "includedir=$(CURDIR)/src/runtime"; \
+	     echo ""; \
+	     echo "Name: $(RT_NAME)"; \
+	     echo "Description: Tallow runtime (uninstalled, in $(CURDIR))"; \
+	     echo "Version: $(VERSION)"; \
+	     echo "Requires: glib-2.0 gobject-2.0 gio-2.0"; \
+	     echo "Libs: -L\$${libdir} -l$(RT_NAME) -Wl,-rpath,\$${libdir} -lm"; \
+	     echo "Cflags: -I\$${includedir}"; } > $@
+
+$(LIB_PC_UNINST): Makefile config.mk rules.mk
+	@$(MKDIR_P) $(dir $@)
+	@echo "  GEN     $@"
+	$(Q){ echo "prefix=$(CURDIR)"; \
+	     echo "libdir=$(CURDIR)/$(OUTDIR)"; \
+	     echo "includedir=$(CURDIR)/src/libtallow"; \
+	     echo ""; \
+	     echo "Name: $(LIB_NAME)"; \
+	     echo "Description: libtallow (uninstalled, in $(CURDIR))"; \
+	     echo "Version: $(VERSION)"; \
+	     echo "Requires: glib-2.0 gobject-2.0 gmodule-2.0 $(RT_NAME)"; \
+	     echo "Libs: -L\$${libdir} -l$(LIB_NAME) -Wl,-rpath,\$${libdir}"; \
+	     echo "Cflags: -I\$${includedir}"; } > $@
+
+$(SUETLIB_PC_UNINST): Makefile config.mk rules.mk
+	@$(MKDIR_P) $(dir $@)
+	@echo "  GEN     $@"
+	$(Q){ echo "prefix=$(CURDIR)"; \
+	     echo "libdir=$(CURDIR)/$(OUTDIR)"; \
+	     echo "includedir=$(CURDIR)/src/libtallow-suet"; \
+	     echo ""; \
+	     echo "Name: $(SUETLIB_NAME)"; \
+	     echo "Description: libtallow-suet (uninstalled, in $(CURDIR))"; \
+	     echo "Version: $(VERSION)"; \
+	     echo "Requires: glib-2.0 gobject-2.0 $(RT_NAME)"; \
+	     echo "Requires.private: $(SUET_PKGS)"; \
+	     echo "Libs: -L\$${libdir} -l$(SUETLIB_NAME) -Wl,-rpath,\$${libdir}"; \
 	     echo "Cflags: -I\$${includedir}"; } > $@
 
 # ---------------------------------------------------------------------------
@@ -146,12 +196,11 @@ $(SUET): $(SUET_OBJS) $(RT_STATIC)
 	$(Q)$(CC) $(LDFLAGS) -rdynamic -o $@ $(SUET_OBJS) -Wl,--whole-archive $(RT_STATIC) -Wl,--no-whole-archive \
 		$(LDFLAGS_DEPS) $(SUET_LDFLAGS)
 
-$(SUETLIB_GEN_C): $(TALLOW) $(SUET_TLW) $(TALLOWC_SRCS) $(STD_SRCS)
-	@$(MKDIR_P) $(dir $@)
+# grouped like libtallow's: tlwsuet.c and tlwsuet.h come from one render
+$(SUETLIB_GEN_C) $(SUETLIB_GEN_H) &: $(TALLOW) $(SUET_TLW) $(TALLOWC_SRCS) $(STD_SRCS)
+	@$(MKDIR_P) $(dir $(SUETLIB_GEN_C))
 	@echo "  TALLOW  src/compiler/suet/lib.tlw"
-	$(Q)$(TALLOW) render $(TALLOWC_FLAGS) --no-line src/compiler/suet/lib.tlw -o $@ -H $(SUETLIB_GEN_H)
-
-$(SUETLIB_GEN_H): $(SUETLIB_GEN_C)
+	$(Q)$(TALLOW) render $(TALLOWC_FLAGS) --no-line src/compiler/suet/lib.tlw -o $(SUETLIB_GEN_C) -H $(SUETLIB_GEN_H)
 
 $(OBJDIR)/libtallow-suet/tlwsuet.o: $(SUETLIB_GEN_C)
 	@$(MKDIR_P) $(dir $@)
@@ -166,10 +215,10 @@ $(OBJDIR)/src/libtallow-suet/%.o: src/libtallow-suet/%.c $(SUETLIB_GEN_H)
 $(SUETLIB_SHARED): $(SUETLIB_OBJS) $(RT_SHARED) src/libtallow-suet/libtallow-suet.map
 	@echo "  LD      $@"
 	$(Q)$(CC) -shared -Wl,-soname,lib$(SUETLIB_NAME).so.0 -Wl,--version-script=src/libtallow-suet/libtallow-suet.map \
-		$(LDFLAGS) -o $@ $(SUETLIB_OBJS) -L$(OUTDIR) -l$(RT_NAME) $(LDFLAGS_DEPS) $(SUET_LDFLAGS)
+		$(LDFLAGS) -o $@ $(SUETLIB_OBJS) -L$(OUTDIR) -l$(RT_NAME) $(RPATH_ORIGIN) $(LDFLAGS_DEPS) $(SUET_LDFLAGS)
 	$(Q)ln -sf lib$(SUETLIB_NAME).so $(OUTDIR)/lib$(SUETLIB_NAME).so.0
 
-$(SUETLIB_PC): Makefile config.mk
+$(SUETLIB_PC): Makefile config.mk rules.mk
 	@$(MKDIR_P) $(dir $@)
 	@echo "  GEN     $@"
 	$(Q){ echo "prefix=$(PREFIX)"; \
@@ -179,8 +228,8 @@ $(SUETLIB_PC): Makefile config.mk
 	     echo "Name: $(SUETLIB_NAME)"; \
 	     echo "Description: libtallow-suet: run Tallow on the suet bytecode VM in process, sandboxed"; \
 	     echo "Version: $(VERSION)"; \
-	     echo "Requires: glib-2.0 gobject-2.0"; \
-	     echo "Requires.private: $(RT_NAME) $(SUET_PKGS)"; \
+	     echo "Requires: glib-2.0 gobject-2.0 $(RT_NAME)"; \
+	     echo "Requires.private: $(SUET_PKGS)"; \
 	     echo "Libs: -L\$${libdir} -l$(SUETLIB_NAME)"; \
 	     echo "Cflags: -I\$${includedir}"; } > $@
 
@@ -306,6 +355,7 @@ tests: all $(TEST_BINS) $(TESTS_GIR)
 		echo "  TEST    $$t"; \
 		$(TEST_ENV) $$t; \
 	done
+	$(Q)bash tests/support/check-build.sh $(OUTDIR) $(DEBUG) $(SANITIZE) $(HAVE_FFI) '$(filter -fsanitize%,$(CFLAGS_BUILD))' $(TALLOW)
 	$(Q)bash tests/support/check-diagnostics.sh
 	$(Q)bash tests/support/check-lowering.sh
 	$(Q)bash tests/support/org-snippets.sh $(TALLOW)
@@ -357,7 +407,7 @@ gir: $(RT_SHARED) $(LIB_SHARED) $(if $(SUET_TARGETS),$(SUETLIB_SHARED))
 	@echo "  GIR     Tallow-$(API_VERSION).gir"
 	$(Q)LD_LIBRARY_PATH=$(CURDIR)/$(OUTDIR) $(GIR_SCANNER) --warn-all --warn-error --namespace=Tallow --nsversion=$(API_VERSION) \
 		--identifier-prefix=Tallow --symbol-prefix=tallow --include=GObject-2.0 \
-		--library=$(LIB_NAME) --library-path=$(OUTDIR) --c-include=tallow.h \
+		--library=$(LIB_NAME) --library-path=$(OUTDIR) --c-include=tallow.h --pkg-export=$(LIB_NAME) \
 		-DTALLOW_COMPILATION -Isrc/libtallow -I$(OUTDIR)/libtallow -Isrc/runtime $(CFLAGS_DEPS) \
 		--output=$(OUTDIR)/Tallow-$(API_VERSION).gir $(LIB_HDRS) src/libtallow/tallow-compiler.c src/libtallow/tallow-module.c >/dev/null
 	$(Q)$(GIR_COMPILER) --output=$(OUTDIR)/Tallow-$(API_VERSION).typelib $(OUTDIR)/Tallow-$(API_VERSION).gir
@@ -365,7 +415,7 @@ ifneq ($(SUET_TARGETS),)
 	@echo "  GIR     TallowSuet-$(API_VERSION).gir"
 	$(Q)LD_LIBRARY_PATH=$(CURDIR)/$(OUTDIR) $(GIR_SCANNER) --warn-all --warn-error --namespace=TallowSuet --nsversion=$(API_VERSION) \
 		--identifier-prefix=Tallow --symbol-prefix=tallow --include=GObject-2.0 \
-		--library=$(SUETLIB_NAME) --library-path=$(OUTDIR) --c-include=tallow-suet.h \
+		--library=$(SUETLIB_NAME) --library-path=$(OUTDIR) --c-include=tallow-suet.h --pkg-export=$(SUETLIB_NAME) \
 		-Isrc/libtallow-suet $(CFLAGS_DEPS) \
 		--output=$(OUTDIR)/TallowSuet-$(API_VERSION).gir $(SUETLIB_HDRS) src/libtallow-suet/tallow-suet.c >/dev/null
 	$(Q)$(GIR_COMPILER) --output=$(OUTDIR)/TallowSuet-$(API_VERSION).typelib $(OUTDIR)/TallowSuet-$(API_VERSION).gir

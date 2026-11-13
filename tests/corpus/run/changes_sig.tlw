@@ -1,0 +1,23 @@
+/* @changes before a `pure name :: Sig` signature (tallow 0.25.1): the definition changes its borrowed parameter */
+struct U {
+	n: i64,
+}
+
+@changes(u)
+pure bump :: U -> ()
+bump(u) {
+	u.n += 1;
+}
+
+pure twice :: i64 -> own U
+twice(start) {
+	let u = U { n = start };
+	bump(u);
+	bump(u);
+	return u;
+}
+
+fn main() {
+	let u = twice(40);
+	print("${u.n}");
+}

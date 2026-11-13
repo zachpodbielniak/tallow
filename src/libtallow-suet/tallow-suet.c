@@ -38,6 +38,8 @@ struct _TallowSuet
 	gboolean         sandbox;
 	GPtrArray       *caps;
 	GPtrArray       *gir_allow;
+	/* an empty allowlist allows no GIR call (0.25.1) */
+	gboolean         restrict_gir;
 	/* the REPL session of tallow_suet_eval(), made on first use */
 	SuetReplSession *session;
 	SuetVmVm        *machine;
@@ -99,6 +101,7 @@ enum
 	PROP_MAX_MEMORY,
 	PROP_MAX_DEPTH,
 	PROP_SANDBOX,
+	PROP_RESTRICT_GIR,
 	N_PROPS
 };
 
@@ -171,6 +174,9 @@ tallow_suet_get_property(
 	case PROP_SANDBOX:
 		g_value_set_boolean(value, self->sandbox);
 		break;
+	case PROP_RESTRICT_GIR:
+		g_value_set_boolean(value, self->restrict_gir);
+		break;
 	default:
 		G_OBJECT_WARN_INVALID_PROPERTY_ID(object, prop_id, pspec);
 	}
@@ -201,6 +207,9 @@ tallow_suet_set_property(
 		break;
 	case PROP_SANDBOX:
 		tallow_suet_set_sandbox(self, g_value_get_boolean(value));
+		break;
+	case PROP_RESTRICT_GIR:
+		tallow_suet_set_restrict_gir(self, g_value_get_boolean(value));
 		break;
 	default:
 		G_OBJECT_WARN_INVALID_PROPERTY_ID(object, prop_id, pspec);
@@ -254,6 +263,18 @@ tallow_suet_class_init(
 	 * the standard library, except what tallow_suet_allow_capability() adds.
 	 */
 	props[PROP_SANDBOX] = g_param_spec_boolean("sandbox", NULL, NULL, FALSE,
+		G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS | G_PARAM_EXPLICIT_NOTIFY);
+	/**
+	 * TallowSuet:restrict-gir:
+	 *
+	 * Allow only the GIR calls tallow_suet_allow_gir() lists: with an empty
+	 * allowlist, none. When %FALSE (the default) an empty allowlist allows
+	 * every namespace. Independent of #TallowSuet:sandbox, which is about
+	 * capabilities.
+	 *
+	 * Since: 0.25.1
+	 */
+	props[PROP_RESTRICT_GIR] = g_param_spec_boolean("restrict-gir", NULL, NULL, FALSE,
 		G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS | G_PARAM_EXPLICIT_NOTIFY);
 	g_object_class_install_properties(object_class, N_PROPS, props);
 
@@ -312,6 +333,27 @@ host_output(
 	return TRUE;
 }
 
+/* a new TallowSuetValue for root `root` (type index `type_index`) of the
+ * loaded program */
+static TallowSuetValue *
+value_new(
+	TallowSuet     *self,
+	gint64          root,
+	gint64          type_index,
+	const gchar    *type_name
+){
+	TallowSuetValue *v;
+
+	v = g_new0(TallowSuetValue, 1);
+	v->ref_count = 1;
+	v->owner = g_object_ref(self);
+	v->root = root;
+	v->type_index = type_index;
+	v->generation = self->generation;
+	v->type_name = g_strdup(type_name);
+	return v;
+}
+
 /* SuetHostWrap: a new TallowSuetValue for a root of the loaded program */
 static void
 host_wrap(
@@ -322,18 +364,10 @@ host_wrap(
 	GValue         *out
 ){
 	TallowSuet *self;
-	TallowSuetValue *v;
 
 	self = TALLOW_SUET(owner);
-	v = g_new0(TallowSuetValue, 1);
-	v->ref_count = 1;
-	v->owner = g_object_ref(self);
-	v->root = root;
-	v->type_index = type_index;
-	v->generation = self->generation;
-	v->type_name = g_strdup(type_name);
 	g_value_init(out, TALLOW_TYPE_SUET_VALUE);
-	g_value_take_boxed(out, v);
+	g_value_take_boxed(out, value_new(self, root, type_index, type_name));
 }
 
 /* SuetHostUnwrap: the root of a TallowSuetValue (-2: not one; -1: not
@@ -627,7 +661,8 @@ tallow_suet_allow_capability(
  * @pattern: "Ns", "Ns.*" or "Ns.function_name"
  *
  * Adds to the GIR allowlist. With an empty list every namespace is
- * allowed; once anything is listed, GIR calls outside the list are refused.
+ * allowed (none with #TallowSuet:restrict-gir); once anything is listed,
+ * GIR calls outside the list are refused.
  */
 void
 tallow_suet_allow_gir(
@@ -638,6 +673,48 @@ tallow_suet_allow_gir(
 	g_return_if_fail(pattern != NULL);
 	g_ptr_array_add(self->gir_allow, g_strdup(pattern));
 	drop_session(self);
+}
+
+/**
+ * tallow_suet_get_restrict_gir:
+ * @self: a #TallowSuet
+ *
+ * Returns: whether only the GIR calls on the allowlist are allowed (an
+ *   empty list allowing none)
+ *
+ * Since: 0.25.1
+ */
+gboolean
+tallow_suet_get_restrict_gir(
+	TallowSuet *self
+){
+	g_return_val_if_fail(TALLOW_IS_SUET(self), FALSE);
+	return self->restrict_gir;
+}
+
+/**
+ * tallow_suet_set_restrict_gir:
+ * @self: a #TallowSuet
+ * @restrict_gir: allow only the GIR calls tallow_suet_allow_gir() lists
+ *
+ * With %TRUE and no tallow_suet_allow_gir() a program can call no GIR
+ * function at all; each allowed pattern opens what it names. Takes effect
+ * for the next run, call or REPL session.
+ *
+ * Since: 0.25.1
+ */
+void
+tallow_suet_set_restrict_gir(
+	TallowSuet *self,
+	gboolean    restrict_gir
+){
+	g_return_if_fail(TALLOW_IS_SUET(self));
+	restrict_gir = restrict_gir != FALSE;
+	if (self->restrict_gir == restrict_gir)
+		return;
+	self->restrict_gir = restrict_gir;
+	drop_session(self);
+	g_object_notify_by_pspec(G_OBJECT(self), props[PROP_RESTRICT_GIR]);
 }
 
 /* a run's outcome as the return value and error of the public API */
@@ -742,8 +819,8 @@ run(
 	args = args_array(path, argv);
 	self->busy = TRUE;
 	r = tlwsuet_run(path, source != NULL ? source : "", source != NULL, self->std_dir, self->includes, args,
-		self->max_steps, self->max_memory, self->max_depth, self->gir_allow, self->sandbox, self->caps,
-		!self->sandbox, self->mod_names, self->mod_sources, self->host);
+		self->max_steps, self->max_memory, self->max_depth, self->gir_allow, self->restrict_gir, self->sandbox,
+		self->caps, !self->sandbox, self->mod_names, self->mod_sources, self->host);
 	self->busy = FALSE;
 	return take_result(self, r, exit_status, error);
 }
@@ -867,7 +944,7 @@ tallow_suet_eval(
 		return FALSE;
 	if (self->session == NULL) {
 		self->session = tlwsuet_session_new(self->std_dir, self->includes, self->max_steps, self->max_memory,
-			self->max_depth, self->gir_allow, self->sandbox, self->caps, !self->sandbox, self->mod_names,
+			self->max_depth, self->gir_allow, self->restrict_gir, self->sandbox, self->caps, !self->sandbox, self->mod_names,
 			self->mod_sources, self->host);
 		self->session->quiet = TRUE;
 		self->machine = tlwsuet_machine_new();
@@ -1175,6 +1252,82 @@ tallow_suet_list_functions(
 	return out;
 }
 
+/* a [str] of the generated code as a new strv (the array is released) */
+static gchar **
+strv_take(
+	GPtrArray  *xs
+){
+	GStrvBuilder *b;
+	gchar **out;
+	guint i;
+
+	b = g_strv_builder_new();
+	for (i = 0; i < xs->len; i++)
+		g_strv_builder_add(b, g_ptr_array_index(xs, i));
+	out = g_strv_builder_end(b);
+	g_strv_builder_unref(b);
+	g_ptr_array_unref(xs);
+	return out;
+}
+
+/**
+ * tallow_suet_get_function_signature:
+ * @self: a #TallowSuet
+ * @name: a function of the loaded program
+ * @param_names: (out) (optional) (array zero-terminated=1) (transfer full):
+ *   its parameter names, in order
+ * @param_types: (out) (optional) (array zero-terminated=1) (transfer full):
+ *   their Tallow types ("i64", "State", "[str]", "?str", "(State, str)")
+ * @result_type: (out) (optional) (transfer full): the Tallow type of its
+ *   result ("()" when it returns nothing; for a `! GError` function the
+ *   type of its success value)
+ * @fallible: (out) (optional): whether it is `! GError`
+ * @error: return location for a #TallowSuetError
+ *
+ * The signature of a function tallow_suet_call() can call, so a host can
+ * check a plugin's entry points when it loads it rather than at the first
+ * call. The type names are those of tallow_suet_value_get_type_name() and
+ * of the marshalling table. Fails with %TALLOW_SUET_ERROR_NOT_LOADED when
+ * no program is loaded and %TALLOW_SUET_ERROR_NOT_FOUND when it has no
+ * such function.
+ *
+ * Returns: %TRUE when the function exists (the out arguments set)
+ *
+ * Since: 0.25.1
+ */
+gboolean
+tallow_suet_get_function_signature(
+	TallowSuet     *self,
+	const gchar    *name,
+	gchar        ***param_names,
+	gchar        ***param_types,
+	gchar         **result_type,
+	gboolean       *fallible,
+	GError        **error
+){
+	g_return_val_if_fail(TALLOW_IS_SUET(self), FALSE);
+	g_return_val_if_fail(name != NULL, FALSE);
+	g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
+	if (self->plugin == NULL) {
+		g_set_error_literal(error, TALLOW_SUET_ERROR, TALLOW_SUET_ERROR_NOT_LOADED,
+			"no program is loaded (tallow_suet_load_file)");
+		return FALSE;
+	}
+	if (!suet_plg_plugin_has(self->plugin, name)) {
+		g_set_error(error, TALLOW_SUET_ERROR, TALLOW_SUET_ERROR_NOT_FOUND, "the program has no function `%s`", name);
+		return FALSE;
+	}
+	if (param_names != NULL)
+		*param_names = strv_take(suet_plg_plugin_param_names(self->plugin, name));
+	if (param_types != NULL)
+		*param_types = strv_take(suet_plg_plugin_param_types(self->plugin, name));
+	if (result_type != NULL)
+		*result_type = suet_plg_plugin_result_type(self->plugin, name);
+	if (fallible != NULL)
+		*fallible = suet_plg_plugin_fallible(self->plugin, name);
+	return TRUE;
+}
+
 /* the call's outcome (pl->how, pl->msg) as a GError */
 static void
 call_error(
@@ -1282,8 +1435,8 @@ tallow_suet_call(
 	suet_host_set_want(self->host, want);
 
 	/* the call, under the settings of now */
-	pol = tlwsuet_make_policy(self->max_steps, self->max_memory, self->max_depth, self->gir_allow, self->sandbox,
-		self->caps, !self->sandbox);
+	pol = tlwsuet_make_policy(self->max_steps, self->max_memory, self->max_depth, self->gir_allow, self->restrict_gir,
+		self->sandbox, self->caps, !self->sandbox);
 	self->busy = TRUE;
 	self->pmachine = suet_plg_plugin_call(self->plugin, g_steal_pointer(&self->pmachine), name, pol);
 	self->busy = FALSE;
@@ -1447,6 +1600,200 @@ tallow_suet_value_to_variant(
 	if (v == NULL)
 		g_set_error_literal(error, TALLOW_SUET_ERROR, TALLOW_SUET_ERROR_ARGS, "the value has no GVariant form");
 	return v;
+}
+
+/* the value can be read now: its host idle, its program the current one */
+static gboolean
+value_usable(
+	TallowSuetValue    *value,
+	GError            **error
+){
+	TallowSuet *self;
+
+	self = value->owner;
+	if (!check_idle(self, error))
+		return FALSE;
+	if (self->plugin == NULL || value->generation != self->generation) {
+		g_set_error_literal(error, TALLOW_SUET_ERROR, TALLOW_SUET_ERROR_NOT_LOADED,
+			"the TallowSuetValue belongs to a program loaded before the current one");
+		return FALSE;
+	}
+	flush_released(self);
+	return TRUE;
+}
+
+/**
+ * tallow_suet_value_get_child:
+ * @value: a #TallowSuetValue
+ * @key: which part: an element of a tuple or an array by index ("0",
+ *   "1", ...), a field of a struct by name (or position), a field of a
+ *   sum's payload by name (or position), an entry of a map by key
+ * @error: return location for a #TallowSuetError
+ *
+ * A part of the value as a #TallowSuetValue of its own (a new root), so a
+ * host can split a `(State, str)` result, or read one field of a state,
+ * without converting the whole value to a #GVariant. The part is not a
+ * copy: it is the same VM value the parent holds, as in Tallow. Fails
+ * with %TALLOW_SUET_ERROR_ARGS when the value has no such part (an index
+ * out of range, an unknown field, a scalar, `none`), and as
+ * tallow_suet_value_to_variant() does for a value of an earlier program
+ * or a busy #TallowSuet.
+ *
+ * Returns: (transfer full) (nullable): the part
+ *
+ * Since: 0.25.1
+ */
+TallowSuetValue *
+tallow_suet_value_get_child(
+	TallowSuetValue    *value,
+	const gchar        *key,
+	GError            **error
+){
+	TallowSuet *self;
+	g_autofree gchar *name = NULL;
+
+	g_return_val_if_fail(value != NULL, NULL);
+	g_return_val_if_fail(key != NULL, NULL);
+	g_return_val_if_fail(error == NULL || *error == NULL, NULL);
+	if (!value_usable(value, error))
+		return NULL;
+	self = value->owner;
+	self->pmachine = suet_plg_plugin_child(self->plugin, g_steal_pointer(&self->pmachine), value->root,
+		value->type_index, key);
+	if (g_strcmp0(self->plugin->how, "ok") != 0) {
+		g_set_error_literal(error, TALLOW_SUET_ERROR, TALLOW_SUET_ERROR_ARGS, self->plugin->msg);
+		return NULL;
+	}
+	name = suet_plg_plugin_type_name(self->plugin, self->plugin->code);
+	return value_new(self, self->pmachine->r, self->plugin->code, name);
+}
+
+/**
+ * tallow_suet_value_get_length:
+ * @value: a #TallowSuetValue
+ * @error: return location for a #TallowSuetError
+ *
+ * How many parts tallow_suet_value_get_child() can reach: the elements
+ * of a tuple or an array, the fields of a struct or of a sum's payload,
+ * the entries of a map.
+ *
+ * Returns: the number of parts, or -1 (with @error set: %TALLOW_SUET_ERROR_ARGS)
+ *   when the value has none (a scalar, a string, `none`)
+ *
+ * Since: 0.25.1
+ */
+gint64
+tallow_suet_value_get_length(
+	TallowSuetValue    *value,
+	GError            **error
+){
+	TallowSuet *self;
+
+	g_return_val_if_fail(value != NULL, -1);
+	g_return_val_if_fail(error == NULL || *error == NULL, -1);
+	if (!value_usable(value, error))
+		return -1;
+	self = value->owner;
+	self->pmachine = suet_plg_plugin_length(g_steal_pointer(&self->pmachine), self->plugin->p, value->root,
+		value->type_index);
+	if (self->pmachine->r < 0) {
+		g_set_error(error, TALLOW_SUET_ERROR, TALLOW_SUET_ERROR_ARGS, "a value of type %s has no parts",
+			value->type_name);
+		return -1;
+	}
+	return self->pmachine->r;
+}
+
+/**
+ * tallow_suet_value_dup_variant_name:
+ * @value: a #TallowSuetValue
+ * @error: return location for a #TallowSuetError
+ *
+ * The variant a value of a sum type (`type Shape = | Circle { r: f64 } |
+ * ...`) or a Tallow enum holds, by name ("Circle"): with it a host picks
+ * the payload fields tallow_suet_value_get_child() can read.
+ *
+ * Returns: (transfer full) (nullable): the variant's name, or %NULL (with
+ *   @error set: %TALLOW_SUET_ERROR_ARGS) for a value of another type
+ *
+ * Since: 0.25.1
+ */
+gchar *
+tallow_suet_value_dup_variant_name(
+	TallowSuetValue    *value,
+	GError            **error
+){
+	TallowSuet *self;
+	gchar *name;
+
+	g_return_val_if_fail(value != NULL, NULL);
+	g_return_val_if_fail(error == NULL || *error == NULL, NULL);
+	if (!value_usable(value, error))
+		return NULL;
+	self = value->owner;
+	name = suet_plg_plugin_variant_name(self->pmachine, self->plugin->p, value->root, value->type_index);
+	if (name[0] == '\0') {
+		g_free(name);
+		g_set_error(error, TALLOW_SUET_ERROR, TALLOW_SUET_ERROR_ARGS, "a value of type %s has no variant",
+			value->type_name);
+		return NULL;
+	}
+	return name;
+}
+
+/**
+ * tallow_suet_value_new_from_variant:
+ * @self: a #TallowSuet with a program loaded
+ * @type_name: a Tallow type the program passes ("State", "[str]",
+ *   "(State, str)"), spelled as tallow_suet_value_get_type_name() and
+ *   tallow_suet_get_function_signature() spell it
+ * @variant: a #GVariant of the type's GVariant form (a floating
+ *   reference is sunk)
+ * @error: return location for a #TallowSuetError
+ *
+ * Makes a VM value from @variant without calling the program, as a
+ * #TallowSuetValue: a saved state restored, say. The type must be one the
+ * loaded program's callable functions or host functions pass (a type no
+ * signature mentions is %TALLOW_SUET_ERROR_NOT_FOUND); @variant is
+ * checked like a call argument (%TALLOW_SUET_ERROR_ARGS when it does not
+ * fit).
+ *
+ * Returns: (transfer full) (nullable): the new value
+ *
+ * Since: 0.25.1
+ */
+TallowSuetValue *
+tallow_suet_value_new_from_variant(
+	TallowSuet     *self,
+	const gchar    *type_name,
+	GVariant       *variant,
+	GError        **error
+){
+	g_autoptr(GVariant) v = NULL;
+	g_autofree gchar *name = NULL;
+
+	g_return_val_if_fail(TALLOW_IS_SUET(self), NULL);
+	g_return_val_if_fail(type_name != NULL, NULL);
+	g_return_val_if_fail(variant != NULL, NULL);
+	g_return_val_if_fail(error == NULL || *error == NULL, NULL);
+	v = g_variant_ref_sink(variant);
+	if (!check_idle(self, error))
+		return NULL;
+	if (self->plugin == NULL) {
+		g_set_error_literal(error, TALLOW_SUET_ERROR, TALLOW_SUET_ERROR_NOT_LOADED,
+			"no program is loaded (tallow_suet_load_file)");
+		return NULL;
+	}
+	flush_released(self);
+	self->pmachine = suet_plg_plugin_from_variant(self->plugin, g_steal_pointer(&self->pmachine), type_name, v);
+	if (g_strcmp0(self->plugin->how, "ok") != 0) {
+		g_set_error_literal(error, TALLOW_SUET_ERROR,
+			g_strcmp0(self->plugin->how, "notfound") == 0 ? TALLOW_SUET_ERROR_NOT_FOUND : TALLOW_SUET_ERROR_ARGS,
+			self->plugin->msg);
+		return NULL;
+	}
+	name = suet_plg_plugin_type_name(self->plugin, self->plugin->code);
+	return value_new(self, self->pmachine->r, self->plugin->code, name);
 }
 
 /* ---- for tests (not exported) ---- */

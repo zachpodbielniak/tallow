@@ -34,13 +34,13 @@ From Tallow (GIR): `import Tallow from gir "Tallow-1.0";` with `TALLOW_GIR_PATH`
 
 ## libtallow-suet-1.0 (0.22): the VM in process, sandboxed
 
-`#include <tallow-suet.h>`, `pkg-config tallow-suet-1.0`, GIR `TallowSuet-1.0`. No C compiler; nothing the program does aborts the host. Full API: `docs/reference/libtallow-suet.org`.
+`#include <tallow-suet.h>`, `pkg-config tallow-suet-1.0`, GIR `TallowSuet-1.0`. No C compiler; nothing the program does aborts the host. Full API: `docs/reference/libtallow-suet.org`. Uninstalled tree (0.25.1): `PKG_CONFIG_PATH=TREE/build/release` picks `NAME-uninstalled.pc` (src/ headers, build libs, rpath); libtallow/libtallow-suet find libtallow-rt via `$ORIGIN`. One runtime per process: `tallow-suet-1.0.pc`/`tallow-1.0.pc` `Requires: tallow-rt-1.0` (shared); never link `libtallow-rt-1.0.a` too (a second copy warns `libtallow-rt is loaded twice`); `tallow build` of a program importing `TallowSuet-1.0`/`Tallow-1.0` GIR (they carry `<package>` since 0.25.1) links the shared runtime.
 
 | Call | Does |
 |------|------|
 | `tallow_suet_new()` | no limits, all capabilities (like native) |
 | props `std-dir`, `max-steps`, `max-memory`, `max-depth` (100000), `sandbox` | limits; sandbox = only what is allowed |
-| `allow_capability(s, "fs:DIR"/"fs.read:DIR"/"fs.write:DIR"/"net[.connect|.bind][:PORT]"/"exec[:PATH]"/"env[:NAME]"/"ffi"/"gui")` (intersected with the program's `uses`; host never kernel-confined), `allow_gir(s, "Ns"/"Ns.*"/"Ns.fn")`, `add_include_dir` | policy (capability turns sandbox on) |
+| `allow_capability(s, "fs:DIR"/"fs.read:DIR"/"fs.write:DIR"/"net[.connect|.bind][:PORT]"/"exec[:PATH]"/"env[:NAME]"/"ffi"/"gui")` (intersected with the program's `uses`; host never kernel-confined), `allow_gir(s, "Ns"/"Ns.*"/"Ns.fn")` (empty list = every namespace unless `restrict-gir`/`set_restrict_gir(s, TRUE)`, 0.25.1: then none), `add_include_dir` | policy (capability turns sandbox on) |
 | `run_file(s, path, argv, &status, &err)` / `run_source(s, name, text, argv, &status, &err)` | whole program; TRUE + exit status when it ran to an end |
 | `eval(s, input, &err)` / `reset(s)` | REPL session (items + bindings kept); a failed input changes nothing |
 | `disassemble(s, path, source, &err)` | bytecode listing |
@@ -55,8 +55,10 @@ Errors (`TALLOW_SUET_ERROR`): `COMPILE` (report), `UNSUPPORTED` (list), `PANIC` 
 | `add_host_function(s, "szzl_now", func, data, destroy)` | `extern fn ... = "szzl_now"` calls `gboolean func(TallowSuet*, const GValue *args, guint n, GValue *result, gpointer data, GError **err)`; bound = granted (sandbox lets it through) |
 | `load_file(s, path, &err)` / `load_source(s, name, text, &err)` | check + compile, keep program + heap; runs nothing (no `main` needed; no module initialisers exist) |
 | `has_function` / `list_functions` / `is_loaded` / `unload` | root-module non-generic fns are callable |
+| `get_function_signature(s, name, &param_names, &param_types, &result_type, &fallible, &error)` | 0.25.1: strv names, strv Tallow type names (`get_type_name` spelling), result type (`"()"`; success type if `! GError`), fallible; all outs optional; `NOT_LOADED` / `NOT_FOUND` |
 | `call(s, "on_event", args, n, &result, &err)` | per-call limits (steps restart), sandbox; failure leaves heap + values intact |
 | `TallowSuetValue` (boxed): `ref/unref`, `get_suet`, `get_type_name`, `to_variant` | a GC root while referenced; belongs to its `TallowSuet` and load generation |
+| `value_get_child(v, key, &err)` / `value_get_length(v, &err)` / `value_dup_variant_name(v, &err)` / `value_new_from_variant(s, type_name, gvariant, &err)` | 0.25.1: a part as its own root (tuple/array index "0", struct or sum-payload field name or position, map key), count (-1 + ARGS if none), sum/enum variant name, a value from its GVariant form without a call (type must appear in a callable/host fn signature, else NOT_FOUND) |
 | signal `output(text, is_error)` | routes print/printerr/write/write_err while connected |
 
 Marshalling: i64/int/iN/u8..u32 -> `G_TYPE_INT64` (GVariant x/i/n/y/q/u), u64 -> `G_TYPE_UINT64` (t), f64/f32 -> `G_TYPE_DOUBLE` (d), bool (b), str (s), `[str]` -> `G_TYPE_STRV` (as), Tallow enum -> variant name string (s), GIR enum -> int64 (i), `()` and `none` -> unset GValue, `?T` -> T or unset (mT); everything else as `G_TYPE_VARIANT`: `[T]` aT, `{str: T}` a{sT}, `{i64: T}` a{xT}, tuples (..), structs a{sv} by field name, sums (sv) = (variant name, a{sv} fields). Handles, functions: only as `TallowSuetValue`. Call result: unset `result` -> plain or TallowSuetValue; pre-init `G_TYPE_VARIANT` / `TALLOW_TYPE_SUET_VALUE` / other GType (transformed) to choose. Args accept plain, GVariant of the form, or a TallowSuetValue of the same type. Host-function args: plain or GVariant. Host error: `! GError` extern -> error value (domain/code kept); otherwise the call returns the host's GError. A host function calling back into the same TallowSuet -> `BUSY`.

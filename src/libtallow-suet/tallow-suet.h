@@ -115,6 +115,8 @@ gboolean     tallow_suet_get_sandbox(TallowSuet *self);
 void         tallow_suet_set_sandbox(TallowSuet *self, gboolean sandbox);
 void         tallow_suet_allow_capability(TallowSuet *self, const gchar *capability);
 void         tallow_suet_allow_gir(TallowSuet *self, const gchar *pattern);
+gboolean     tallow_suet_get_restrict_gir(TallowSuet *self);
+void         tallow_suet_set_restrict_gir(TallowSuet *self, gboolean restrict_gir);
 
 gboolean     tallow_suet_run_file(TallowSuet *self, const gchar *path, const gchar * const *argv,
                                   gint *exit_status, GError **error);
@@ -136,6 +138,9 @@ gboolean     tallow_suet_is_loaded(TallowSuet *self);
 void         tallow_suet_unload(TallowSuet *self);
 gboolean     tallow_suet_has_function(TallowSuet *self, const gchar *name);
 gchar      **tallow_suet_list_functions(TallowSuet *self);
+gboolean     tallow_suet_get_function_signature(TallowSuet *self, const gchar *name, gchar ***param_names,
+                                                gchar ***param_types, gchar **result_type, gboolean *fallible,
+                                                GError **error);
 gboolean     tallow_suet_call(TallowSuet *self, const gchar *name, const GValue *args, guint n_args, GValue *result,
                               GError **error);
 
@@ -145,6 +150,11 @@ void             tallow_suet_value_unref(TallowSuetValue *value);
 TallowSuet      *tallow_suet_value_get_suet(TallowSuetValue *value);
 const gchar     *tallow_suet_value_get_type_name(TallowSuetValue *value);
 GVariant        *tallow_suet_value_to_variant(TallowSuetValue *value, GError **error);
+TallowSuetValue *tallow_suet_value_get_child(TallowSuetValue *value, const gchar *key, GError **error);
+gint64           tallow_suet_value_get_length(TallowSuetValue *value, GError **error);
+gchar           *tallow_suet_value_dup_variant_name(TallowSuetValue *value, GError **error);
+TallowSuetValue *tallow_suet_value_new_from_variant(TallowSuet *self, const gchar *type_name, GVariant *variant,
+                                                    GError **error);
 
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(TallowSuetValue, tallow_suet_value_unref)
 

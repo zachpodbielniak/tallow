@@ -69,8 +69,10 @@ struct Policy {
 	max_steps: i64,
 	max_mem: i64,
 	max_depth: i64,
-	/* GIR: "Ns", "Ns.*" or "Ns.function_name"; empty allows every namespace */
+	/* GIR: "Ns", "Ns.*" or "Ns.function_name"; empty allows every
+	 * namespace unless gir_restrict (then it allows none; 0.25.1) */
 	gir_allow: own [str],
+	gir_restrict: bool,
 	/* C functions outside the standard library (a user `extern fn`) */
 	c_allow: bool,
 	/* the host's set: --sandbox / --allow, TallowSuet:sandbox */
@@ -121,12 +123,14 @@ pure fn caps_copy(k: Caps) -> own Caps {
 
 /* the default: nothing limited, everything granted (like the C backend) */
 pure fn policy_open() -> own Policy {
-	return Policy { max_steps = 0, max_mem = 0, max_depth = 100000, gir_allow = [], c_allow = true, caps = caps_all(),
+	return Policy { max_steps = 0, max_mem = 0, max_depth = 100000, gir_allow = [], gir_restrict = false, c_allow = true,
+		caps = caps_all(),
 		prog = caps_all() };
 }
 
 pure fn policy_copy(p: Policy) -> own Policy {
 	return Policy { max_steps = p.max_steps, max_mem = p.max_mem, max_depth = p.max_depth, gir_allow = strs_copy(p.gir_allow),
+		gir_restrict = p.gir_restrict,
 		c_allow = p.c_allow, caps = caps_copy(p.caps), prog = caps_copy(p.prog) };
 }
 
@@ -303,10 +307,11 @@ pure fn any_under(path: str, dirs: [str]) -> bool {
 	return false;
 }
 
-/* does a GIR allowlist entry admit `name` ("Ns.fn") */
-pure fn gir_allowed(allow: [str], name: str, cname: str) -> bool {
+/* does a GIR allowlist entry admit `name` ("Ns.fn"); an empty list
+ * admits everything, or nothing when `restrict` */
+pure fn gir_allowed(allow: [str], restrict: bool, name: str, cname: str) -> bool {
 	if allow.len() == 0 {
-		return true;
+		return !restrict;
 	}
 	for a in allow {
 		if a == name || a == cname || a == "*" {
@@ -463,7 +468,7 @@ pure fn set_denies(k: Caps, req: CapReq) -> own ?str {
 pure fn policy_check(p: Policy, req: CapReq) -> own ?str {
 	match req {
 		CGir { name, cname, .. } => {
-			if !gir_allowed(p.gir_allow, name, cname) {
+			if !gir_allowed(p.gir_allow, p.gir_restrict, name, cname) {
 				return some "calling ${name} (not in the GIR allowlist)";
 			}
 		}

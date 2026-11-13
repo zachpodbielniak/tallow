@@ -1,0 +1,1 @@
+tallow: suet: sandbox: denied calling GLib.ascii_digit_value (not in the GIR allowlist)

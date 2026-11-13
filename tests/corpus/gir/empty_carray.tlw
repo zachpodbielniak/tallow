@@ -1,0 +1,11 @@
+/* an empty [u8] reaches a GIR C array parameter as a valid pointer with length 0, not NULL (tallow 0.25.1): g_convert asserts str != NULL */
+import GLib from gir;
+
+fn main() -> int ! GError {
+	let e = "".bytes();
+	let out = GLib.convert(e, "UTF-8", "ISO-8859-1")?;
+	print("converted ${out.len()}");
+	let full = GLib.convert("hé".bytes(), "ISO-8859-1", "UTF-8")?;
+	print("converted ${full.len()}");
+	return 0;
+}

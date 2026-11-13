@@ -207,7 +207,7 @@ tlw_user_main(
 			tlw_e3 = 3;
 			g_array_append_vals(tlw_a0, &tlw_e3, 1);
 			tlw_a4 = tlw_a0;
-			tlw_cr5 = g_bytes_new((tlw_a4 != NULL ? (gpointer)tlw_a4->data : NULL), (tlw_a4 != NULL ? tlw_a4->len : 0));
+			tlw_cr5 = g_bytes_new((tlw_a4 != NULL ? tlw_carray_data((gpointer)tlw_a4->data) : NULL), (tlw_a4 != NULL ? tlw_a4->len : 0));
 			tlw_r6 = ((GBytes *)tlw_cr5);
 			b = g_steal_pointer(&tlw_r6);
 		}
