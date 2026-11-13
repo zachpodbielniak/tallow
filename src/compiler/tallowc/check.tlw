@@ -68,7 +68,7 @@ fn declare_items(c: Compiler, m: i64) {
 	let md = c.modules[m];
 	let tp = md.type_prefix;
 	for i, it in md.items {
-		if it.k is IInclude {
+		if it.k is IInclude || it.k is ICBlock {
 			continue;
 		}
 		match md.names[it.name] {
@@ -90,7 +90,7 @@ fn declare_items(c: Compiler, m: i64) {
 	}
 	/* second pass: functions and constants, after generated helpers are reserved */
 	for i, it in md.items {
-		if it.k is IInclude || (md.names[it.name] ?? -1) != i {
+		if it.k is IInclude || it.k is ICBlock || (md.names[it.name] ?? -1) != i {
 			continue;
 		}
 		match it.k {
@@ -141,6 +141,11 @@ fn declare_item_types(c: Compiler, m: i64, i: i64, it: Item, tp: str) {
 				if it.gtype.len() > 0 {
 					reserve_helper(c, it.c_snake, "_get_type");
 					reserve_helper(c, it.c_snake, "_copy");
+					if item_refcounted(it) {
+						/* `@gtype(boxed, refcounted)` (0.28): _ref / _unref instead of copies */
+						reserve_helper(c, it.c_snake, "_ref");
+						reserve_helper(c, it.c_snake, "_unref");
+					}
 					for f in fields {
 						if f.is_prop {
 							reserve_helper(c, it.c_snake, "_get_${f.name}");
@@ -1730,7 +1735,8 @@ fn check_builtin_method(c: Compiler, e: Expr, args: [Expr], recv: Expr, m: str) 
 		return true;
 	}
 	/* `obj.ref()`: a new owning reference to a GObject (g_object_ref) */
-	if m == "ref" && (x.kind == KExtern || x.kind == KStruct) && !x.nullable && is_gobject_item(item_of(c, x.item)) {
+	if m == "ref" && (x.kind == KExtern || x.kind == KStruct) && !x.nullable && (is_gobject_item(item_of(c, x.item)) ||
+			(x.kind == KStruct && item_refcounted(item_of(c, x.item)))) {
 		expect_args(c, e, args, 0, "ref");
 		e.builtin = BRef;
 		set(c, e, t, MOwned);
@@ -2934,7 +2940,7 @@ fn instantiate(c: Compiler, gid: i64, binds: {str: i64}) -> i64 {
 	}
 	while rev.len() > 0 {
 		var it = rev.pop();
-		if it.k is IInclude {
+		if it.k is IInclude || it.k is ICBlock {
 			continue;
 		}
 		let idx = md.items.len();
@@ -3481,6 +3487,31 @@ fn check_gtype_opts(c: Compiler, it: Item) {
 		if o == "opaque" && it.gtype != "final" && it.gtype != "boxed" {
 			c.d.error(it.loc, "E0209", "`opaque` is implemented for @gtype(final) and @gtype(boxed) only; `${it.name}` is @gtype(${it.gtype})");
 		}
+		if o == "refcounted" && it.gtype != "boxed" {
+			c.d.error(it.loc, "E0209", "`refcounted` is for @gtype(boxed) structs; `${it.name}` is @gtype(${it.gtype}) (a GObject is reference-counted already)");
+		}
+	}
+}
+
+/* the hook takes the struct (borrowed) and returns nothing */
+fn check_finalize_hook(c: Compiler, it: Item) {
+	let id = finalize_hook(c, it);
+	if id < 0 {
+		return;
+	}
+	let f = item_of(c, id);
+	var ok = !item_fallible(f) && !f.is_generic && f.ret_ty == TY_UNIT;
+	match f.k {
+		IFn { params, .. } => {
+			ok = ok && params.len() == 1 && !params[0].ownp && c.types[params[0].ty].kind == KStruct &&
+				c.types[params[0].ty].item == c.types[it.ty].item && !c.types[params[0].ty].nullable;
+		}
+		_ => {
+			ok = false;
+		}
+	}
+	if !ok {
+		c.d.error(f.loc, "E0209", "`${f.name}` finalizes the refcounted `${it.name}`: it takes `self: ${it.name}` (borrowed) and returns nothing");
 	}
 }
 
@@ -3537,7 +3568,7 @@ fn check_gtype_field(c: Compiler, it: Item, f: Field) {
 			c.d.error(f.loc, "E0209", "a property of type `${tname(c, f.ty)}` is not implemented in this tallow yet (str, i64, int, u32, u64, bool, f32, f64, an enum, [str], a @gtype object or a boxed type)");
 		}
 	}
-	if it.gtype == "boxed" && !is_error(c, f.ty) && !is_scalar(c, f.ty) && c.types[f.ty].kind != KStr {
+	if it.gtype == "boxed" && !item_refcounted(it) && !is_error(c, f.ty) && !is_scalar(c, f.ty) && c.types[f.ty].kind != KStr {
 		c.d.error(f.loc, "E0209", "a @gtype(boxed) struct copies its fields; `${tname(c, f.ty)}` cannot be copied yet (scalars and str only)");
 	}
 }
@@ -6913,6 +6944,14 @@ fn compiler_check(c: Compiler) -> bool {
 	}
 	for m in 0..c.modules.len() {
 		check_impls(c, m);
+	}
+	/* refcounted boxed structs' finalize hooks, once signatures are typed */
+	for m in 0..c.modules.len() {
+		for it in c.modules[m].items {
+			if it.k is IStruct && item_refcounted(it) {
+				check_finalize_hook(c, it);
+			}
+		}
 	}
 	for m in 0..c.modules.len() {
 		c.cur_mod = m;

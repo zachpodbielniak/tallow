@@ -1,0 +1,4 @@
+inline_toplevel.tlw:4:8: error[E0201]: only `inline c { .. }` can stand at the top level (an inline lua or bash block is an expression)
+     4 | inline lua {
+       |        ^
+tallow: 1 error

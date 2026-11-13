@@ -312,6 +312,8 @@ type ItemK =
 	| IExternType { cname: own str, free_fn: ?str }
 	| IConst { texpr: ?TypeExpr, value: own Expr }
 	| IInclude { header: own str }
+	/* `inline c { .. }` at the top level (0.28): C definitions pasted after the declarations */
+	| ICBlock { raw: own str, raw_loc: own Loc }
 	| IIface { methods: own [IfaceMethod] }
 	| IImpl { iface_name: own str, target: own str, methods: own [str] };
 

@@ -1,0 +1,51 @@
+/* top-level `inline c { .. }` (0.28): C definitions with signatures Tallow cannot write (out parameters, a NULL-terminated array), calling the module's functions */
+module edge prefix "edge";
+
+/* the sum of @xs, @internal: static, reached from the C below */
+@internal
+fn total(xs: [i64]) -> i64 {
+	var t = 0;
+	for x in xs {
+		t += x;
+	}
+	return t;
+}
+
+inline c {
+/* the sum of a NULL-terminated array of decimal strings, through an out parameter */
+gboolean
+edge_sum_strv(
+	const gchar * const *words,
+	gint64              *out
+){
+	g_autoptr(GArray) xs = NULL;
+	gint64 v;
+	guint i;
+
+	if (words == NULL)
+		return FALSE;
+	xs = g_array_new(FALSE, TRUE, sizeof(gint64));
+	for (i = 0; words[i] != NULL; i++) {
+		v = g_ascii_strtoll(words[i], NULL, 10);
+		g_array_append_val(xs, v);
+	}
+	*out = edge_total(xs);
+	return TRUE;
+}
+}
+
+fn sum_words(a: str, b: str) -> i64 = inline c (a, b) -> i64 {
+	const gchar *words[3];
+	gint64 out = -1;
+
+	words[0] = a;
+	words[1] = b;
+	words[2] = NULL;
+	if (!edge_sum_strv(words, &out))
+		return -1;
+	return out;
+}
+
+fn main() {
+	print("${sum_words("40", "2")}");
+}

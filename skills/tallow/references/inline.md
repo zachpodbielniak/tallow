@@ -17,6 +17,21 @@ hostname() = inline c () -> own str {
 - `-> own T` promises a fresh allocation; the checker trusts the boundary and does not look inside.
 - Need a header? `extern include "x.h";` at the top level.
 
+## Top-level inline c (0.28)
+
+```tallow
+@internal
+fn total(xs: [i64]) -> i64 { .. }
+
+inline c {
+gboolean
+edge_sum_strv(const gchar * const *words, gint64 *out)
+{ .. *out = edge_total(xs); return TRUE; }
+}
+```
+- An item: the C is pasted after every type, prototype and constant (before the functions), with `#line`. It calls module functions by C name (`@internal` = static, prototype already there) and reads structs directly.
+- For exported functions Tallow cannot declare (out params, C arrays, function pointers, GValues). Not in `-H`/`--public-header`/`--gir`: declare them in a hand-written header. suet refuses it. `inline lua`/`bash` at top level: E0201.
+
 ## inline lua / inline bash (0.10.0)
 
 ```tallow

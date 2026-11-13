@@ -1,0 +1,54 @@
+/* @gtype(boxed, refcounted) (0.28): a boxed struct shared by reference: x_ref / x_unref, any owned fields, a finalize hook */
+module counted prefix "cnt";
+
+import GLib from gir;
+
+@gtype(final)
+struct Owner {
+	released: own [i64] = [],
+}
+
+/** A value an owner hands out; every holder shares it. */
+@gtype(boxed, refcounted, opaque)
+struct Ticket {
+	owner: own Owner,
+	id: i64,
+	label: own str,
+	parts: own [str],
+}
+
+/* the last reference: tell the owner, then the fields are freed */
+@internal
+fn ticket_finalize(self: Ticket) {
+	self.owner.released.push(self.id);
+}
+
+/**
+ * @owner: who hands it out
+ * @id: its number
+ *
+ * Returns: (transfer full): a new ticket
+ */
+fn ticket_new(owner: Owner, id: i64) -> own Ticket {
+	return Ticket { owner = owner.ref(), id = id, label = "ticket ${id}", parts = ["a".dup(), "b".dup()] };
+}
+
+fn ticket_get_label(t: Ticket) -> str {
+	return t.label;
+}
+
+fn main() {
+	let o = Owner {};
+	{
+		let t = ticket_new(o, 1);
+		let shared = t.ref();
+		var all: [Ticket] = [t.ref(), shared.ref()];
+		var m: {str: Ticket} = {};
+		m["x"] = t.ref();
+		print("${ticket_get_label(shared)} ${all.len()} ${m.len()} ${shared.parts.len()}; released ${o.released.len()}");
+		all.clear();
+	}
+	let u = ticket_new(o, 2);
+	print("released ${o.released.len()}: ${o.released[0]}");
+	print("${u.label}");
+}

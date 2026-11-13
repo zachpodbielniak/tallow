@@ -28,7 +28,7 @@ Two words (tag, value): `T_UNIT T_BOOL T_INT T_FLOAT(bits) T_REF(heap) T_NONE T_
 
 ## Not yet (refused up front, status 2)
 
-`@gtype` classes; GIR callbacks/signal handlers (C calling the VM); GIR out params, C arrays, GList/GHashTable (counted strings, strv, NULL args work); `inline c/lua/bash`; `async`/`await`/`block`; interface dictionaries (use `@specialize`); weak captures; `GApplication.run`.
+`@gtype` classes; top-level `inline c` items; GIR callbacks/signal handlers (C calling the VM); GIR out params, C arrays, GList/GHashTable (counted strings, strv, NULL args work); `inline c/lua/bash`; `async`/`await`/`block`; interface dictionaries (use `@specialize`); weak captures; `GApplication.run`.
 
 ## Capabilities (0.18 `uses` on suet)
 

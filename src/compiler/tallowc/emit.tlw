@@ -182,7 +182,10 @@ pure fn free_fn(em: Em, t: i64) -> own str {
 		KMap => "g_hash_table_unref".dup(),
 		KStruct => match item_is_gobject_type(item_of(c, x.item)) {
 			true => "g_object_unref".dup(),
-			false => "${item_of(c, x.item).c_snake}_free",
+			false => match item_refcounted(item_of(c, x.item)) {
+				true => "${item_of(c, x.item).c_snake}_unref",
+				false => "${item_of(c, x.item).c_snake}_free",
+			},
 		},
 		KSum => "${item_of(c, x.item).c_snake}_free",
 		KExtern => item_free_fn(item_of(c, x.item)).dup(),
@@ -1178,6 +1181,10 @@ fn emit_builtin_method(em: Em, e: Expr, recv: Expr, args: [Expr]) -> own CVal {
 		return cv("g_strdup(${emit_val(em, recv, WBorrow)})", false);
 	}
 	if b == BRef {
+		if x.kind == KStruct && item_refcounted(item_of(c, x.item)) {
+			/* a refcounted boxed struct (0.28) */
+			return cv("${item_of(c, x.item).c_snake}_ref(${emit_val(em, recv, WBorrow)})", false);
+		}
 		return cv("((${ctype(em, e.ty, true)})g_object_ref(${emit_val(em, recv, WBorrow)}))", false);
 	}
 	if b == BErrorNew {
@@ -3091,6 +3098,24 @@ fn emit_boxed_helpers(em: Em, it: Item, protos: Buf, defs: Buf, header: Buf) {
 	let c = em.c;
 	let n = it.c_name;
 	let s = it.c_snake;
+	if item_refcounted(it) {
+		/* `@gtype(boxed, refcounted)` (0.28): copying is taking a reference */
+		let (mp, op) = gtype_macro_parts(c, it);
+		protos.push("#define TLW_TYPE_${it.c_upper} (${s}_get_type())\nGType\n${s}_get_type(\nvoid\n);\n");
+		var tm = "#define TLW_TYPE_${it.c_upper} (${s}_get_type())\n";
+		if item_opaque(it) || item_private_new(it) {
+			tm = "#define ${mp}_TYPE_${op} (${s}_get_type())\n";
+		}
+		header.push("${tm}GType\n${s}_get_type(\nvoid\n);\n");
+		if c.reloadable {
+			let lay = rl_layout(em, it);
+			let reg = "g_boxed_type_register_static(g_intern_static_string(\"${n}\"), (GBoxedCopyFunc)(void (*)(void))${s}_ref, (GBoxedFreeFunc)(void (*)(void))${s}_unref)";
+			defs.push(rl_get_type(em, n, s, lay, "tlw_t = ${reg};\n", ""));
+		} else {
+			defs.push("G_DEFINE_BOXED_TYPE(${n}, ${s}, ${s}_ref, ${s}_unref)\n\n");
+		}
+		return;
+	}
 	protos.push("#define TLW_TYPE_${it.c_upper} (${s}_get_type())\nGType\n${s}_get_type(\nvoid\n);\n${n} *\n${s}_copy(\nconst ${n} *self\n);\n");
 	let (mp, op) = gtype_macro_parts(c, it);
 	var tm = "#define TLW_TYPE_${it.c_upper} (${s}_get_type())\n";
@@ -4992,11 +5017,18 @@ fn emit_struct_helpers(em: Em, it: Item, protos: Buf, defs: Buf, header: Buf) {
 		header.push("${sig.str()});\n");
 	}
 	defs.push("/*\n * ${ctor}:\n *\n * Generated constructor for `${it.name}`; owned fields are taken over.\n *\n * Returns: (transfer full): a new `${it.name}`\n */\n${st}${sig.str()}){\n${it.c_name} *self;\n\nself = g_new0(${it.c_name}, 1);\n");
+	if item_refcounted(it) {
+		defs.push("self->tlw_ref_count = 1;\n");
+	}
 	for f in fields {
 		let m = member(em, f.name);
 		defs.push("self->${m} = ${m};\n");
 	}
 	defs.push("return self;\n}\n\n");
+	if item_refcounted(it) {
+		emit_refcount_helpers(em, it, fields, protos, defs, header);
+		return;
+	}
 	let freep = "void\n${it.c_snake}_free(\n${it.c_name} *self\n);\n";
 	protos.push(freep);
 	header.push(gtkdoc("${it.c_snake}_free", "@self: (transfer full) (nullable): a #${it.c_name}\n\nFrees @self and the fields it owns."));
@@ -5014,6 +5046,49 @@ fn emit_struct_helpers(em: Em, it: Item, protos: Buf, defs: Buf, header: Buf) {
 	defs.push("g_free(self);\n}\n\n");
 	protos.push("G_DEFINE_AUTOPTR_CLEANUP_FUNC(${it.c_name}, ${it.c_snake}_free)\n\n");
 	header.push("G_DEFINE_AUTOPTR_CLEANUP_FUNC(${it.c_name}, ${it.c_snake}_free)\n\n");
+}
+
+/*
+ * `@gtype(boxed, refcounted)` (0.28): NAME_ref and NAME_unref (atomic);
+ * the last unref calls the module's NAME_finalize(self) when it has one,
+ * then frees the owned fields and the struct. The instance parameter is
+ * named after the type's last word (GLib's g_bytes_ref(GBytes *bytes)).
+ */
+fn emit_refcount_helpers(em: Em, it: Item, fields: [Field], protos: Buf, defs: Buf, header: Buf) {
+	let c = em.c;
+	let n = it.c_name;
+	let s = it.c_snake;
+	let words = snake_case(it.name).split("_");
+	var pn = words[words.len() - 1].dup();
+	if pn.len() == 0 || is_c_reserved(c.reserved, pn) {
+		pn = "self".dup();
+	}
+	let refp = "${n} *\n${s}_ref(\n${n} *${pn}\n);\n";
+	let unrefp = "void\n${s}_unref(\n${n} *${pn}\n);\n";
+	protos.push(refp);
+	protos.push(unrefp);
+	header.push(gtkdoc("${s}_ref", "@${pn}: a #${n}\n\nTakes a reference.\n\nReturns: (transfer full): @${pn}"));
+	header.push(refp);
+	header.push(gtkdoc("${s}_unref", "@${pn}: (transfer full): a #${n}\n\nDrops a reference; the last one frees @${pn}."));
+	header.push(unrefp);
+	defs.push("/*\n * ${s}_ref:\n * @${pn}: a `${it.name}`\n *\n * Generated: one more reference.\n *\n * Returns: (transfer full): @${pn}\n */\n${n} *\n${s}_ref(\n${n} *${pn}\n){\ng_return_val_if_fail(${pn} != NULL, NULL);\ng_atomic_int_inc(&${pn}->tlw_ref_count);\nreturn ${pn};\n}\n\n");
+	defs.push("/*\n * ${s}_unref:\n * @${pn}: (transfer full): a `${it.name}`\n *\n * Generated: drops a reference; the last one finalizes (the module's\n * hook, then the owned fields) and frees it.\n */\nvoid\n${s}_unref(\n${n} *${pn}\n){\ng_return_if_fail(${pn} != NULL);\nif (!g_atomic_int_dec_and_test(&${pn}->tlw_ref_count))\nreturn;\n");
+	let hook = finalize_hook(c, it);
+	if hook >= 0 {
+		defs.push("${item_of(c, hook).c_name}(${pn});\n");
+	}
+	for f in fields {
+		if !f.ownp {
+			continue;
+		}
+		let ff = free_fn(em, f.ty);
+		if ff.len() > 0 {
+			defs.push("g_clear_pointer(&${pn}->${member(em, f.name)}, ${ff});\n");
+		}
+	}
+	defs.push("g_free(${pn});\n}\n\n");
+	protos.push("G_DEFINE_AUTOPTR_CLEANUP_FUNC(${n}, ${s}_unref)\n\n");
+	header.push("G_DEFINE_AUTOPTR_CLEANUP_FUNC(${n}, ${s}_unref)\n\n");
 }
 
 fn emit_sum_helpers(em: Em, it: Item, protos: Buf, defs: Buf) {
@@ -5249,7 +5324,11 @@ fn emit_types(em: Em, enums: Buf, types: Buf, henums: Buf, htypes: Buf) {
 					let e = "typedef struct _${it.c_name} ${it.c_name};\n";
 					var t = buf_new();
 					t.push("/* ${it.name} (${path}:${it.loc.line}) */\nstruct _${it.c_name}\n{\n");
-					if fields.len() == 0 {
+					if item_refcounted(it) {
+						/* `@gtype(boxed, refcounted)` (0.28): the references */
+						t.push("gint tlw_ref_count;\n");
+					}
+					if fields.len() == 0 && !item_refcounted(it) {
 						t.push("gchar tlw_empty;\n");
 					}
 					for fd in fields {
@@ -5873,6 +5952,7 @@ fn emit_program(c: Compiler) -> own str {
 	var protos = buf_new();
 	var helpers = buf_new();
 	var consts = buf_new();
+	var cblocks = buf_new();
 	var fns = buf_new();
 	var includes: {str: bool} = {};
 	var inc_list: [str] = [];
@@ -5947,6 +6027,21 @@ fn emit_program(c: Compiler) -> own str {
 						includes[header] = true;
 						inc_list.push(header.dup());
 					}
+				}
+				ICBlock { raw, raw_loc } => {
+					/* top-level `inline c` (0.28): pasted after the declarations */
+					cblocks.push("/* inline c from ${src_shown(c, it.loc.src)}:${it.loc.line} */\n");
+					if c.line_directives && raw_loc.src >= 0 {
+						cblocks.push("#line ${raw_loc.line} \"${c.d.sources[raw_loc.src].path}\"\n");
+					}
+					cblocks.push(raw);
+					if raw.len() > 0 && !raw.ends_with("\n") {
+						cblocks.push("\n");
+					}
+					if c.line_directives {
+						cblocks.push("/*TLW_LINE_RESTORE*/\n");
+					}
+					cblocks.push("\n");
 				}
 				IConst { value, .. } => {
 					var v = emit_raw(em, value);
@@ -6091,6 +6186,10 @@ fn emit_program(c: Compiler) -> own str {
 	if consts.len() > 0 {
 		out.push("/* ---- constants ---- */\n\n${consts.str()}\n");
 	}
+	if cblocks.len() > 0 {
+		/* top-level `inline c` (0.28): after every type, prototype and constant */
+		out.push("/* ---- inline c ---- */\n\n${cblocks.str()}");
+	}
 	if em.inline_fns.len() > 0 {
 		out.push("/* ---- inline blocks ---- */\n\n${em.inline_fns.str()}");
 	}
@@ -6106,6 +6205,7 @@ fn emit_program(c: Compiler) -> own str {
 	if fns.len() > 0 {
 		out.push("/* ---- functions ---- */\n\n${fns.str()}");
 	}
+
 	if rl {
 		out.push(rl_info(rl_rows.str(), rl_inits.len(), em.rl_types.str()));
 	}
