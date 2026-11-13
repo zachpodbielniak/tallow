@@ -618,7 +618,11 @@ test_lsp_completion(
 	pos_of(MAIN_SRC, "dist(p, p)", 0, 8, &l, &c);
 	at_msg(in, 3, "textDocument/signatureHelp", ws.main_uri, l, c, NULL);
 	/* mid-edit: `p.` on a line of its own does not parse */
-	edit = g_strjoinv("\tp.\n\tlet c = shapes", g_strsplit(MAIN_SRC, "\tlet c = shapes", 2));
+	{
+		g_auto(GStrv) parts = g_strsplit(MAIN_SRC, "\tlet c = shapes", 2);
+
+		edit = g_strjoinv("\tp.\n\tlet c = shapes", parts);
+	}
 	change_msg(in, ws.main_uri, 2, edit);
 	pos_of(edit, "\tp.\n", 0, 3, &l, &c);
 	at_msg(in, 4, "textDocument/completion", ws.main_uri, l, c, ",\"context\":{\"triggerKind\":2,\"triggerCharacter\":\".\"}");
