@@ -600,8 +600,15 @@ pure fn blank_may_help(c: ?Compiler, line: i64) -> bool {
 			if x.root < 0 {
 				return true;
 			}
+			/* the first load_errs records are the load's (the check's follow) */
+			if x.load_errs > x.d.recs.len() {
+				return true;
+			}
 			let rs = x.modules[x.root].src;
-			for r in x.d.recs {
+			for i, r in x.d.recs {
+				if i >= x.load_errs {
+					break;
+				}
 				if r.src != rs {
 					continue;
 				}
