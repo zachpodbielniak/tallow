@@ -279,6 +279,41 @@ pos_of(
 	*col = (gint)(p - q);
 }
 
+/* run the server on a session with more environment (NAME=VALUE, NULL-terminated); returns stdout (status checked: 0) */
+static gchar *
+run_session_env(
+	GString            *in,
+	const gchar        *dir,
+	const gchar        *progress_ms,
+	const gchar *const *extra
+){
+	const TlwCompiler *list;
+	guint n;
+	g_autofree gchar *cache = g_build_filename(dir, "cache", NULL);
+	g_autofree gchar *cache_env = g_strdup_printf("XDG_CACHE_HOME=%s", cache);
+	g_autofree gchar *prog_env = g_strdup_printf("TALLOW_LSP_PROGRESS_MS=%s", progress_ms != NULL ? progress_ms : "100000");
+	g_autoptr(GPtrArray) argv = g_ptr_array_new();
+	TlwRun r;
+	gchar *out;
+
+	list = tlw_test_compilers(&n);
+	g_assert_cmpuint(n, >, 0);
+	g_ptr_array_add(argv, (gpointer)"env");
+	g_ptr_array_add(argv, cache_env);
+	g_ptr_array_add(argv, prog_env);
+	for (; extra != NULL && *extra != NULL; extra++)
+		g_ptr_array_add(argv, (gpointer)*extra);
+	g_ptr_array_add(argv, (gpointer)list[0].path);
+	g_ptr_array_add(argv, (gpointer)"lsp");
+	g_ptr_array_add(argv, NULL);
+	tlw_test_run((const gchar * const *)argv->pdata, dir, in->str, 300, &r);
+	if (r.status != 0)
+		g_error("tallow lsp exited %d\nstderr:\n%s\nstdout:\n%s", r.status, r.err, r.out);
+	out = g_strdup(r.out);
+	tlw_run_clear(&r);
+	return out;
+}
+
 /* run the server on a session; returns stdout (status checked: 0) */
 static gchar *
 run_session(
@@ -286,29 +321,7 @@ run_session(
 	const gchar    *dir,
 	const gchar    *progress_ms
 ){
-	const TlwCompiler *list;
-	guint n;
-	g_autofree gchar *cache = g_build_filename(dir, "cache", NULL);
-	g_autofree gchar *cache_env = g_strdup_printf("XDG_CACHE_HOME=%s", cache);
-	g_autofree gchar *prog_env = g_strdup_printf("TALLOW_LSP_PROGRESS_MS=%s", progress_ms != NULL ? progress_ms : "100000");
-	const gchar *argv[6];
-	TlwRun r;
-	gchar *out;
-
-	list = tlw_test_compilers(&n);
-	g_assert_cmpuint(n, >, 0);
-	argv[0] = "env";
-	argv[1] = cache_env;
-	argv[2] = prog_env;
-	argv[3] = list[0].path;
-	argv[4] = "lsp";
-	argv[5] = NULL;
-	tlw_test_run(argv, dir, in->str, 300, &r);
-	if (r.status != 0)
-		g_error("tallow lsp exited %d\nstderr:\n%s\nstdout:\n%s", r.status, r.err, r.out);
-	out = g_strdup(r.out);
-	tlw_run_clear(&r);
-	return out;
+	return run_session_env(in, dir, progress_ms, NULL);
 }
 
 /* the framed messages of the output, in order */
@@ -1180,6 +1193,224 @@ test_lsp_watched(
 	ws_clear(&ws);
 }
 
+/*
+ * test_lsp_imports:
+ *
+ * Completion on import and `uses` lines, read from the text (none of
+ * them parses): module path segments from the include directories, the
+ * document's directory and the standard library (modules and directories,
+ * hidden, build and non-identifier names skipped), GIR namespaces from
+ * TALLOW_GIR_PATH, `gir` after `from`, nothing after `as`, capability
+ * names; `Alias.` of an import that is not on the search path answers no
+ * items, logs why, and the diagnostic names the module.
+ */
+static void
+test_lsp_imports(
+	void
+){
+	static const gchar *IMPORTS_SRC =
+		"import \n"
+		"import geo.\n"
+		"import geo.point as \n"
+		"import Fake, \n"
+		"import Fake from \n"
+		"import shapes \n"
+		"uses \n"
+		"uses fs.read(\"/\"), fs.\n"
+		"fn f() uses net, \n"
+		"/* this uses \n";
+	static const gchar *ALIAS_SRC =
+		"import nowhere.thing as NT;\n"
+		"\n"
+		"fn main() {\n"
+		"\tNT.\n"
+		"}\n";
+	Ws ws;
+	g_autoptr(GString) in = g_string_new(NULL);
+	g_autofree gchar *out = NULL;
+	g_autofree gchar *r = NULL;
+	g_autofree gchar *gir = NULL;
+	g_autofree gchar *gir_env = NULL;
+	const gchar *env[2] = { NULL, NULL };
+	g_autofree gchar *geo = NULL;
+	g_autofree gchar *f = NULL;
+	gint l;
+	gint c;
+
+	if (!have_tallow())
+		return;
+	ws_init(&ws, "lsp-imports", MAIN_SRC);
+	/* lib/geo/point.tlw, lib/geo/extra/, and entries that are not modules */
+	geo = g_build_filename(ws.dir, "lib", "geo", "extra", NULL);
+	g_mkdir_with_parents(geo, 0755);
+	g_free(f);
+	f = g_build_filename(ws.dir, "lib", "geo", "point.tlw", NULL);
+	g_assert_true(g_file_set_contents(f, "module geo.point;\n", -1, NULL));
+	g_free(f);
+	f = g_build_filename(ws.dir, "lib", ".hidden", NULL);
+	g_mkdir_with_parents(f, 0755);
+	g_free(f);
+	f = g_build_filename(ws.dir, "lib", "build", NULL);
+	g_mkdir_with_parents(f, 0755);
+	g_free(f);
+	f = g_build_filename(ws.dir, "lib", "bad-name.tlw", NULL);
+	g_assert_true(g_file_set_contents(f, "", -1, NULL));
+	g_free(f);
+	f = g_build_filename(ws.dir, "lib", "notes.txt", NULL);
+	g_assert_true(g_file_set_contents(f, "", -1, NULL));
+	/* GIR files: only their names are read */
+	gir = g_build_filename(ws.dir, "gir", NULL);
+	g_mkdir_with_parents(gir, 0755);
+	g_free(f);
+	f = g_build_filename(gir, "Fake-1.0.gir", NULL);
+	g_assert_true(g_file_set_contents(f, "", -1, NULL));
+	g_free(f);
+	f = g_build_filename(gir, "Fake-2.0.gir", NULL);
+	g_assert_true(g_file_set_contents(f, "", -1, NULL));
+	g_free(f);
+	f = g_build_filename(gir, "Other-3.0.gir", NULL);
+	g_assert_true(g_file_set_contents(f, "", -1, NULL));
+
+	init_msg(in, &ws, TRUE, NULL);
+	open_msg(in, ws.main_uri, IMPORTS_SRC);
+	at_msg(in, 1, "textDocument/completion", ws.main_uri, 0, 7, NULL);
+	at_msg(in, 2, "textDocument/completion", ws.main_uri, 1, 11, NULL);
+	at_msg(in, 3, "textDocument/completion", ws.main_uri, 2, 20, NULL);
+	at_msg(in, 4, "textDocument/completion", ws.main_uri, 3, 13, NULL);
+	at_msg(in, 5, "textDocument/completion", ws.main_uri, 4, 17, NULL);
+	at_msg(in, 6, "textDocument/completion", ws.main_uri, 5, 14, NULL);
+	at_msg(in, 7, "textDocument/completion", ws.main_uri, 6, 5, NULL);
+	pos_of(IMPORTS_SRC, "fs.\n", 0, 3, &l, &c);
+	at_msg(in, 8, "textDocument/completion", ws.main_uri, l, c, NULL);
+	pos_of(IMPORTS_SRC, "net, \n", 0, 5, &l, &c);
+	at_msg(in, 9, "textDocument/completion", ws.main_uri, l, c, NULL);
+	pos_of(IMPORTS_SRC, "this uses \n", 0, 10, &l, &c);
+	at_msg(in, 10, "textDocument/completion", ws.main_uri, l, c, NULL);
+	/* typing on: the partial segment does not change the answer */
+	change_msg(in, ws.main_uri, 2, "import geo.po\n");
+	at_msg(in, 11, "textDocument/completion", ws.main_uri, 0, 13, NULL);
+	/* an alias of a module that is not on the search path */
+	change_msg(in, ws.main_uri, 3, ALIAS_SRC);
+	pos_of(ALIAS_SRC, "NT.\n", 0, 3, &l, &c);
+	at_msg(in, 12, "textDocument/completion", ws.main_uri, l, c, ",\"context\":{\"triggerKind\":2,\"triggerCharacter\":\".\"}");
+	end_msgs(in);
+	gir_env = g_strdup_printf("TALLOW_GIR_PATH=%s", gir);
+	env[0] = gir_env;
+	out = run_session_env(in, ws.dir, NULL, env);
+
+	/* `import |`: modules of lib/ and of the document's directory, std's tallow, GIR namespaces */
+	r = reply_to(out, 1);
+	has(r, "\"label\":\"shapes\",\"kind\":9,\"detail\":\"module shapes\"");
+	has(r, "\"label\":\"geo\",\"kind\":19,\"detail\":\"modules under geo\"");
+	has(r, "\"label\":\"main\",\"kind\":9");
+	has(r, "\"label\":\"tallow\",\"kind\":19");
+	has(r, "\"label\":\"Fake from gir\",\"kind\":9,\"detail\":\"GIR Fake-1.0, Fake-2.0\"");
+	has(r, "\"label\":\"Other from gir\"");
+	lacks(r, "hidden");
+	lacks(r, "\"label\":\"build\"");
+	lacks(r, "bad-name");
+	lacks(r, "notes");
+	lacks(r, "\"label\":\"match\"");
+	g_assert_cmpuint(count(r, "\"label\":\"shapes\""), ==, 1);
+	g_free(r);
+	/* `import geo.|` */
+	r = reply_to(out, 2);
+	has(r, "\"label\":\"point\",\"kind\":9,\"detail\":\"module geo.point\"");
+	has(r, "\"label\":\"extra\",\"kind\":19");
+	lacks(r, "\"label\":\"shapes\"");
+	lacks(r, "from gir");
+	g_free(r);
+	/* `import geo.point as |`: nothing */
+	r = reply_to(out, 3);
+	has(r, "\"items\":[]");
+	g_free(r);
+	/* `import Fake, |`: bare namespaces */
+	r = reply_to(out, 4);
+	has(r, "\"label\":\"Other\",\"kind\":9");
+	lacks(r, "from gir");
+	lacks(r, "shapes");
+	g_free(r);
+	/* `import Fake from |` */
+	r = reply_to(out, 5);
+	has(r, "\"label\":\"gir\",\"kind\":14");
+	g_assert_cmpuint(count(r, "\"label\""), ==, 1);
+	g_free(r);
+	/* `import shapes |`: an alias */
+	r = reply_to(out, 6);
+	has(r, "\"label\":\"as\"");
+	has(r, "\"label\":\"from\"");
+	g_free(r);
+	/* `uses |` */
+	r = reply_to(out, 7);
+	has(r, "\"label\":\"fs\",\"kind\":14");
+	has(r, "\"label\":\"net.connect\"");
+	has(r, "\"label\":\"sandbox(deferred)\"");
+	has(r, "\"label\":\"none\"");
+	lacks(r, "\"label\":\"match\"");
+	g_free(r);
+	/* `uses fs.read("/"), fs.|` */
+	r = reply_to(out, 8);
+	has(r, "\"label\":\"read\"");
+	has(r, "\"label\":\"write\"");
+	lacks(r, "\"label\":\"net\"");
+	g_free(r);
+	/* `fn f() uses net, |` */
+	r = reply_to(out, 9);
+	has(r, "\"label\":\"exec\"");
+	g_free(r);
+	/* in a comment: the usual completion */
+	r = reply_to(out, 10);
+	lacks(r, "\"label\":\"exec\"");
+	g_free(r);
+	r = reply_to(out, 11);
+	has(r, "\"label\":\"point\"");
+	g_free(r);
+	/* `NT.` of a missing module: no items, a log message, the diagnostic */
+	r = reply_to(out, 12);
+	has(r, "\"items\":[]");
+	has(out, "\"method\":\"window/logMessage\"");
+	has(out, "`NT` is the module nowhere.thing, which is not on the search path");
+	has(out, "\"code\":\"E0303\"");
+	g_free(r);
+	r = NULL;
+	ws_clear(&ws);
+}
+
+/*
+ * test_lsp_shutdown_bounded:
+ *
+ * A full check that does not end (TALLOW_LSP_TEST_CHECK_MS makes the
+ * child sleep a minute) does not keep shutdown from answering: after
+ * TALLOW_LSP_FLUSH_MS it is killed and the server exits. Before the bound
+ * shutdown waited for every running check without limit.
+ */
+static void
+test_lsp_shutdown_bounded(
+	void
+){
+	Ws ws;
+	g_autoptr(GString) in = g_string_new(NULL);
+	g_autofree gchar *out = NULL;
+	g_autofree gchar *r = NULL;
+	static const gchar *const env[] = { "TALLOW_LSP_TEST_CHECK_MS=60000", "TALLOW_LSP_FLUSH_MS=300", NULL };
+	gint64 t0;
+
+	if (!have_tallow())
+		return;
+	ws_init(&ws, "lsp-shutdown", MAIN_SRC);
+	init_msg(in, &ws, TRUE, NULL);
+	open_msg(in, ws.main_uri, MAIN_SRC);
+	at_msg(in, 1, "textDocument/hover", ws.main_uri, 0, 8, NULL);
+	end_msgs(in);
+	t0 = g_get_monotonic_time();
+	out = run_session_env(in, ws.dir, NULL, env);
+	/* the check alone would take a minute */
+	g_assert_cmpint(g_get_monotonic_time() - t0, <, 20 * G_USEC_PER_SEC);
+	r = reply_to(out, 9999);
+	has(r, "\"result\":null");
+	ws_clear(&ws);
+}
+
 int
 main(
 	int     argc,
@@ -1195,5 +1426,7 @@ main(
 	g_test_add_func("/lsp/hierarchy", test_lsp_hierarchy);
 	g_test_add_func("/lsp/actions", test_lsp_actions);
 	g_test_add_func("/lsp/watched", test_lsp_watched);
+	g_test_add_func("/lsp/imports", test_lsp_imports);
+	g_test_add_func("/lsp/shutdown-bounded", test_lsp_shutdown_bounded);
 	return g_test_run();
 }

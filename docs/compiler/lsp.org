@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs compiler
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-12T12:00:00-0500
-#+version: 0.26.0
+#+updated: 2026-11-12T22:00:00-0500
+#+version: 0.26.1
 
 =tallow lsp= (installed also as =tallow-lsp=) is a language server on stdin/stdout. It appeared in tallow 0.9 with diagnostics, hover, definition and formatting; tallow 0.26 ("Language server") made it complete: completion, signature help, symbols, references, rename, semantic tokens, inlay hints, code actions, hierarchies and the rest below. It is written in Tallow and needs no library beyond the compiler's.
 
@@ -24,13 +24,13 @@ Occurrences name what they refer to by a /key/: =s<symbol>= a local or parameter
 :CUSTOM_ID: compiles
 :END:
 - The /analysis compile/ (=Compiler.analysis=) loads, parses and checks names and types without the borrow checker or the capability pass. It runs even when the text does not parse: the parser recovers per item and per statement, and the checker annotates what it can. It is cached per document and per text, so a burst of requests on one version compiles once.
-- The /full compile/ gives the diagnostics, borrow checker included. It runs in a forked child process once the document has been quiet for 250 ms; an edit kills a check of an older version, so a slow check (the borrow checker can take seconds on large files) never delays a request and a stale result is never published. A check still running after 400 ms reports =$/progress= when the client supports =window.workDoneProgress=. =TALLOW_LSP_DEBOUNCE_MS= and =TALLOW_LSP_PROGRESS_MS= change the two delays.
+- The /full compile/ gives the diagnostics, borrow checker included. It runs in a forked child process once the document has been quiet for 250 ms; an edit kills a check of an older version, so a slow check (the borrow checker can take seconds on large files) never delays a request and a stale result is never published. A check still running after 400 ms reports =$/progress= when the client supports =window.workDoneProgress=. =TALLOW_LSP_DEBOUNCE_MS= and =TALLOW_LSP_PROGRESS_MS= change the two delays; =TALLOW_LSP_FLUSH_MS= how long =shutdown= waits for running checks (10 s).
 
 ** Code that does not compile
 :PROPERTIES:
 :CUSTOM_ID: broken-code
 :END:
-While typing the document rarely compiles. For requests about the cursor (completion, signature help) the server answers from, in order: the current text when it parses; the current text with the cursor's line blanked (the line being typed is the usual culprit); the last text of the document that parsed; the current text's partial parse. The chain before a =.= (=a.b(x)[i].=) is read from the current text and resolved against the chosen compile, so =p.= completes the fields of =p= on a line that does not parse yet. Every walk is bounded (scans stop after a fixed number of steps, workspace scans after 2000 files), and a robustness run feeds every corpus file, truncated and corrupted at random points, through every method.
+While typing the document rarely compiles. For requests about the cursor (completion, signature help) the server answers from, in order: the current text when it parses; the current text with the cursor's line blanked (the line being typed is the usual culprit); the last text of the document that parsed; the current text's partial parse. The chain before a =.= (=a.b(x)[i].=) is read from the current text and resolved against the chosen compile, so =p.= completes the fields of =p= on a line that does not parse yet. When the current text fails to load only because an import is not found (=E0303=) away from the cursor's line, the blanked-line compile is skipped: it could not load either, and each keystroke would compile twice. =import= and =uses= lines are not compiled at all: their completion is read from the line's text and the directories of the search path ([[#import-completion][below]]). Every walk is bounded (scans stop after a fixed number of steps, workspace scans after 2000 files, directory listings after 2000 entries), and a robustness run feeds every corpus file, truncated and corrupted at random points, through every method.
 
 * Methods
 :PROPERTIES:
@@ -43,7 +43,7 @@ While typing the document rarely compiles. For requests about the cursor (comple
 | =textDocument/didOpen=, =didChange=, =didSave=, =didClose= | full and incremental sync (=TextDocumentSyncKind= 2); an open document stands in for its file in every compile, also when another document imports it |
 | =textDocument/publishDiagnostics= | after the quiet period: the full compile's errors with their codes, =relatedInformation= (the borrow checker's notes: where the borrow was taken, where it is used), =codeDescription= linking =docs/reference/diagnostics.org= (from a source tree), and unused =let= / =var= bindings as hints tagged =Unnecessary= |
 | =textDocument/diagnostic= | pull diagnostics: the same report on request; =resultId= is the document version, an unchanged one answers =unchanged= |
-| =textDocument/completion= | after =x.=: fields (own and a =@gtype= parent's), methods (=impl=, =iface=, functions named for the type, a GIR class's methods and its ancestors' and interfaces'), GIR properties and signals, the builtin methods of =str=, arrays, maps and options; after =Mod.= or an import alias: the module's items (for a GIR namespace its types, functions and constants, not its types' methods); after =Type.=: variants and static functions (constructors); otherwise the locals, parameters and captures in scope, the module's items and its unqualified imports', module names, the prelude, builtins, primitive types and keywords (and snippets for =fn=, =match=, =if=, =for=, =while=, =test= when the client supports them). Each item has its kind, its signature or type as =detail=, and a =sortText= that puts locals first. Lists over 2000 items are cut to what matches the typed prefix (=isIncomplete=) |
+| =textDocument/completion= | after =x.=: fields (own and a =@gtype= parent's), methods (=impl=, =iface=, functions named for the type, a GIR class's methods and its ancestors' and interfaces'), GIR properties and signals, the builtin methods of =str=, arrays, maps and options; after =Mod.= or an import alias: the module's items (for a GIR namespace its types, functions and constants, not its types' methods); after =Type.=: variants and static functions (constructors); otherwise the locals, parameters and captures in scope, the module's items and its unqualified imports', module names, the prelude, builtins, primitive types and keywords (and snippets for =fn=, =match=, =if=, =for=, =while=, =test= when the client supports them). On an =import= or =uses= line: module paths, GIR namespaces and capabilities ([[#import-completion][import completion]]). Each item has its kind, its signature or type as =detail=, and a =sortText= that puts locals first. Lists over 2000 items are cut to what matches the typed prefix (=isIncomplete=) |
 | =completionItem/resolve= | the item's doc comment as =documentation= |
 | =textDocument/signatureHelp= | on =(= and =,=: the callee's signature (a method hides its receiver), the active parameter, the doc comment |
 | =textDocument/hover= | a local or parameter: =(let) name: own T= (=var=, =param=, =capture=, with =own= / =borrow=); a field with its doc comment; a variant with its fields; a module; an item: its declaration, doc comment and, when the program compiles, the C it lowers to |
@@ -68,9 +68,30 @@ While typing the document rarely compiles. For requests about the cursor (comple
 | =workspace/didChangeWatchedFiles= | registered dynamically for =**/*.tlw= and =**/tallow.yaml= when the client allows it; drops every cached compile and re-checks the open documents, so modules edited outside the editor are seen |
 | =workspace/didChangeConfiguration= | the =tallow= section of the settings, below |
 | =$/cancelRequest= | a request still queued when its cancel arrives is answered with =RequestCancelled= (-32800); messages are read in batches, so a cancel sent right after its request is seen first |
-| =shutdown=, =exit= | shutdown finishes pending checks (publishing their diagnostics) and gives running commands up to 5 s; later requests get -32600; =exit= without =shutdown= exits with status 1 |
+| =shutdown=, =exit= | shutdown finishes pending checks (publishing their diagnostics) for up to 10 s (=TALLOW_LSP_FLUSH_MS=) and gives running commands up to 5 s, then kills what still runs, so it always answers; later requests get -32600; =exit= without =shutdown= exits with status 1 |
 
 Unknown requests answer =-32601=; malformed JSON =-32700=; responses to the server's own requests (progress tokens, registrations) are ignored.
+
+** Import completion
+:PROPERTIES:
+:CUSTOM_ID: import-completion
+:END:
+On a line that starts with =import= or holds a =uses= list, completion is read from the text before the cursor (the contexts below end at the cursor), never from a compile: such a line rarely parses while it is typed (=import szzl.= is not a statement yet).
+
+| Context | Offered |
+|---------+---------|
+| after =import= and a space, or =import a.b.= | the next path segment: under each module root's directory for =a/b=, the directories (kind =Folder=, "modules under a.b.x") and the =.tlw= files (kind =Module=, "module a.b.x"); deduplicated over the roots (a module wins over a directory of the same name); hidden entries, =build=, =trees=, =node_modules= and names that are not identifiers are skipped |
+| after =import= and a space | also every GIR namespace of the GIR search path (=TALLOW_GIR_PATH=, =XDG_DATA_DIRS=/gir-1.0, =/usr/local/share/gir-1.0=, =/usr/share/gir-1.0=), as =Gtk from gir= with the versions found as detail |
+| after =import GLib,= | the GIR namespaces, bare |
+| after =import Gtk from= | =gir= |
+| after =import a.b= and a space | =as= (and =from= when the path has no dot) |
+| after =import a.b as=, after =gir=, inside a string | nothing |
+| after =uses=, =uses net,=, =fn f() uses= | the capabilities: =fs=, =fs.read=, =fs.write=, =net=, =net.connect=, =net.bind=, =exec=, =env=, =ffi=, =gui=, =none=, =sandbox(deferred)=, =lua=, =pkg= |
+| after =uses fs.=, =uses net.= | =read= / =write=, =connect= / =bind= |
+
+The module roots are the ones the compile searches, in its order: the document's own directory (as the command line puts it first), =includeDirs=, the =sources= of the nearest =tallow.yaml=, =-I= given to =tallow lsp=, the standard library (so =import tallow.= lists the standard modules). Package names after =uses pkg "= are not completed.
+
+After =Alias.= of an import that did not load, the server looks for the module's file under the same roots; when it is there it is compiled on its own and its items are offered. When it is not, the list is empty and a =window/logMessage= (type warning) names the module and the roots searched; the diagnostic (=E0303=, "module ... not found on the search path") arrives with the document's diagnostics.
 
 ** Quick fixes
 :PROPERTIES:
@@ -173,4 +194,4 @@ Its debugging counterpart is =tallow dap= ([[file:debugging.org::#dap][debugging
 :PROPERTIES:
 :CUSTOM_ID: tests
 :END:
-=tests/test-lsp.c= drives scripted, eglot-like sessions (each a workspace with a program and a module under =lib/=) and checks every reply by request id: =/lsp/lifecycle= (capabilities, encodings, errors), =/lsp/diagnostics= (pull, related information, code links, unused hints, a stale version never published, progress, didClose), =/lsp/sync= (incremental edits, UTF-16, cancellation), =/lsp/completion= (members on a document with a syntax error mid-edit, nested scopes, modules, resolve, signature help), =/lsp/navigation= (hover, definition, type definition, implementation, references, highlights, rename), =/lsp/symbols= (document and workspace symbols, folding, selection, links, lenses, semantic tokens full / delta / range), =/lsp/hierarchy= (calls and types), =/lsp/actions= (every quick fix, organize imports, inlay hints and their setting, the three formatting requests, =executeCommand=), =/lsp/watched= (a module changed on disk, then =didChangeWatchedFiles=).
+=tests/test-lsp.c= drives scripted, eglot-like sessions (each a workspace with a program and a module under =lib/=) and checks every reply by request id: =/lsp/lifecycle= (capabilities, encodings, errors), =/lsp/diagnostics= (pull, related information, code links, unused hints, a stale version never published, progress, didClose), =/lsp/sync= (incremental edits, UTF-16, cancellation), =/lsp/completion= (members on a document with a syntax error mid-edit, nested scopes, modules, resolve, signature help), =/lsp/navigation= (hover, definition, type definition, implementation, references, highlights, rename), =/lsp/symbols= (document and workspace symbols, folding, selection, links, lenses, semantic tokens full / delta / range), =/lsp/hierarchy= (calls and types), =/lsp/actions= (every quick fix, organize imports, inlay hints and their setting, the three formatting requests, =executeCommand=), =/lsp/watched= (a module changed on disk, then =didChangeWatchedFiles=), =/lsp/imports= (every import and =uses= context above, GIR namespaces from a fixture =TALLOW_GIR_PATH=, an alias of a missing module), =/lsp/shutdown-bounded= (a check that does not end is killed and =shutdown= answers; =TALLOW_LSP_TEST_CHECK_MS= makes the forked check sleep).

@@ -34,6 +34,7 @@ import tallowc.json;
 import tallowc.yaml;
 import tallowc.manifest;
 import tallowc.ide;
+import tallowc.gir;
 
 extern include "unistd.h";
 extern include "signal.h";
@@ -45,6 +46,8 @@ extern include "errno.h";
 let DEBOUNCE_MS = 250;
 /* a check running this long reports progress */
 let PROGRESS_MS = 400;
+/* shutdown waits this long for running checks, then kills them */
+let FLUSH_MS = 10000;
 /* bounds on workspace scans */
 let MAX_FILES = 2000;
 
@@ -127,6 +130,11 @@ fn io_poll(fds: [i64], ms: i64) -> i64 = inline c (fds, ms) -> i64 {
 			ready |= ((gint64)1 << i);
 	}
 	return ready;
+}
+
+fn sleep_ms(ms: i64) = inline c (ms) {
+	if (ms > 0)
+		g_usleep((gulong)ms * 1000);
 }
 
 fn now_ms() -> i64 = inline c () -> i64 {
@@ -271,6 +279,40 @@ fn tlw_files(dir: str, max: i64) -> own str = inline c (dir, max) -> own str {
 	return g_string_free(out, FALSE);
 }
 
+/*
+ * the entries of dir, sorted: "d name" for a directory, "f name" for a
+ * file ending in suffix, one per line ("" when dir cannot be read)
+ */
+fn dir_listing(dir: str, suffix: str, max: i64) -> own str = inline c (dir, suffix, max) -> own str {
+	GDir *gd = g_dir_open(dir, 0, NULL);
+	GPtrArray *names;
+	GString *out;
+	const gchar *name;
+	guint i;
+
+	if (gd == NULL)
+		return g_strdup("");
+	names = g_ptr_array_new_with_free_func(g_free);
+	while ((name = g_dir_read_name(gd)) != NULL && (gint64)names->len < max) {
+		gchar *p = g_build_filename(dir, name, NULL);
+
+		if (g_file_test(p, G_FILE_TEST_IS_DIR))
+			g_ptr_array_add(names, g_strconcat("d ", name, NULL));
+		else if (g_str_has_suffix(name, suffix))
+			g_ptr_array_add(names, g_strconcat("f ", name, NULL));
+		g_free(p);
+	}
+	g_dir_close(gd);
+	g_ptr_array_sort_values(names, (GCompareFunc)g_strcmp0);
+	out = g_string_new(NULL);
+	for (i = 0; i < names->len; i++) {
+		g_string_append(out, g_ptr_array_index(names, i));
+		g_string_append_c(out, '\n');
+	}
+	g_ptr_array_unref(names);
+	return g_string_free(out, FALSE);
+}
+
 /* file:///a%20b -> /a b */
 fn uri_path(uri: str) -> own str = inline c (uri) -> own str {
 	gchar *path = g_filename_from_uri(uri, NULL, NULL);
@@ -352,6 +394,8 @@ struct Server {
 	/* DEBOUNCE_MS and PROGRESS_MS, or TALLOW_LSP_DEBOUNCE_MS / TALLOW_LSP_PROGRESS_MS */
 	debounce_ms: i64,
 	progress_ms: i64,
+	/* how long shutdown waits for running checks: FLUSH_MS or TALLOW_LSP_FLUSH_MS */
+	flush_ms: i64,
 }
 
 /* ---- JSON helpers ---- */
@@ -470,6 +514,17 @@ fn search_for(sv: Server, path: str) -> own [str] {
 	return out;
 }
 
+/* where `import a.b` looks for a document's modules: its directory first (as the command line), then search_for */
+fn module_roots(sv: Server, path: str) -> own [str] {
+	var out: [str] = [path.dirname()];
+	for d in search_for(sv, path) {
+		if d != out[0] {
+			out.push(d.dup());
+		}
+	}
+	return out;
+}
+
 /*
  * compile a document's text (the open documents stand in for their files);
  * full: the diagnostics compile (checked only when it loads, borrow
@@ -535,6 +590,42 @@ pure fn blank_line(text: str, line: i64) -> own str {
 }
 
 /*
+ * could blanking `line` make the compile load? Not when every load error
+ * is an import that was not found (or a module that is not the document)
+ * away from that line: then each keystroke would compile twice for nothing
+ */
+pure fn blank_may_help(c: ?Compiler, line: i64) -> bool {
+	match c {
+		some x => {
+			if x.root < 0 {
+				return true;
+			}
+			/* the first load_errs records are the load's (the check's follow) */
+			if x.load_errs > x.d.recs.len() {
+				return true;
+			}
+			let rs = x.modules[x.root].src;
+			for i, r in x.d.recs {
+				if i >= x.load_errs {
+					break;
+				}
+				if r.src != rs {
+					continue;
+				}
+				if r.line - 1 == line || r.line - 2 == line {
+					return true;
+				}
+				if r.code != "E0303" && r.code != "E0309" && r.code != "E0802" && r.code != "E0803" {
+					return true;
+				}
+			}
+			return false;
+		}
+		none => return true,
+	}
+}
+
+/*
  * the analysis compile to answer from: the current text; when it does not
  * parse and the request is about the cursor, the text with the cursor's
  * line blanked, else the last text that parsed
@@ -550,11 +641,13 @@ fn pick(sv: Server, uri: str, line: i64, at_cursor: bool) -> own str {
 	if !at_cursor {
 		return cur;
 	}
-	let fixed = blank_line(text, line);
-	ensure(sv, uri, "fix", fixed);
-	let fk = ana_key(uri, "fix");
-	if load_errs_of(sv.ana[fk]) == 0 {
-		return fk;
+	if blank_may_help(sv.ana[cur], line) {
+		let fixed = blank_line(text, line);
+		ensure(sv, uri, "fix", fixed);
+		let fk = ana_key(uri, "fix");
+		if load_errs_of(sv.ana[fk]) == 0 {
+			return fk;
+		}
 	}
 	let good = (sv.good_text[uri] ?? "").dup();
 	if good.len() > 0 {
@@ -748,7 +841,8 @@ fn start_check(sv: Server, uri: str) {
 		return;
 	}
 	if r < 0 {
-		/* the child: check, hand the JSON back, exit */
+		/* the child: check, hand the JSON back, exit (TALLOW_LSP_TEST_CHECK_MS: a slow check, for the tests) */
+		sleep_ms(env_ms("TALLOW_LSP_TEST_CHECK_MS", 0));
 		let arr = diagnostics_now(sv, uri);
 		job_child_exit(-r - 1, arr);
 		return;
@@ -897,14 +991,19 @@ fn flush_checks(sv: Server) {
 			start_check(sv, u);
 		}
 	}
-	/* checks run to the end; commands get a few seconds */
+	/*
+	 * commands get a few seconds, checks (normally done in well under a
+	 * second) a few more; whatever still runs then is killed, so a check
+	 * that does not end never keeps shutdown from answering
+	 */
 	let deadline = now_ms() + 5000;
+	let diag_deadline = now_ms() + sv.flush_ms;
 	var guard = 0;
 	while guard < 100000 {
 		guard += 1;
 		var any = false;
 		for j in sv.jobs {
-			if j.kind == "diag" || now_ms() < deadline {
+			if (j.kind == "diag" && now_ms() < diag_deadline) || (j.kind != "diag" && now_ms() < deadline) {
 				any = true;
 			}
 		}
@@ -914,6 +1013,11 @@ fn flush_checks(sv: Server) {
 		begin_progress(sv);
 		pump(sv, 100, false);
 	}
+	for j in sv.jobs {
+		job_kill(j.pid, j.fd);
+		end_progress(j.token);
+	}
+	sv.jobs = [];
 }
 
 /* ---- documents ---- */
@@ -1054,6 +1158,77 @@ pure fn cand_json(cd: Cand, i: i64, snippets: bool) -> own str {
 	return "{\"label\":${json_quote(cd.label)},\"kind\":${cd.kind},\"detail\":${json_quote(cd.detail)},\"sortText\":${json_quote(cd.sort)},\"data\":${i}${extra}}";
 }
 
+/* the candidates of an import or `uses` line: the search path's directories, not a compile */
+fn line_cands(sv: Server, uri: str, lc: LineCtx) -> own [Cand] {
+	var out: [Cand] = [];
+	if lc.kind == 2 {
+		return word_cands(lc.words);
+	}
+	if lc.kind == 4 {
+		return cap_cands(lc.dir);
+	}
+	var gl: [str] = [];
+	if lc.kind == 3 || lc.dir.len() == 0 {
+		for d in gir_dirs() {
+			gl.push(dir_listing(d, ".gir", MAX_FILES));
+		}
+	}
+	if lc.kind == 3 {
+		gir_cands(out, gl, true);
+		return out;
+	}
+	let path = uri_path(uri);
+	let rel = lc.dir.replace(".", "/");
+	var ls: [str] = [];
+	for root in module_roots(sv, path) {
+		ls.push(dir_listing(root.path_join(rel), ".tlw", MAX_FILES));
+	}
+	out = import_path_cands(ls, lc.dir);
+	if lc.dir.len() == 0 {
+		gir_cands(out, gl, false);
+	}
+	return out;
+}
+
+/*
+ * `Alias.` of an import that did not load: the module's items when its
+ * file is on the search path after all (compiled on its own), else
+ * nothing and a log message naming the module and where it was looked for
+ */
+fn unresolved_cands(sv: Server, uri: str, name: str, dotted: str) -> own [Cand] {
+	var out: [Cand] = [];
+	let path = uri_path(uri);
+	let rel = "${dotted.replace(".", "/")}.tlw";
+	let roots = module_roots(sv, path);
+	for root in roots {
+		let f = root.path_join(rel);
+		if !file_exists(f) {
+			continue;
+		}
+		let fu = uri_for_path(sv, f);
+		var text = (sv.docs[fu] ?? "").dup();
+		if !sv.docs.has(fu) {
+			match read_file(f) {
+				ok t => {
+					text = t.dup();
+				}
+				err e => continue,
+			}
+		}
+		let c = compile_text(sv, fu, text, false);
+		if c.root >= 0 {
+			/* the items belong to this compile, not the cached one: no resolve */
+			for cd in module_members(c, c.root) {
+				out.push(cand(cd.label, cd.kind, cd.detail, "1", -1));
+			}
+		}
+		return out;
+	}
+	let msg = "`${name}` is the module ${dotted}, which is not on the search path (${roots.join(", ")}); set includeDirs or the tallow.yaml sources";
+	lsp_write(notification("window/logMessage", "{\"type\":2,\"message\":${json_quote(msg)}}"));
+	return out;
+}
+
 fn completion(sv: Server, id: str, params: ?Json) {
 	let uri = req_uri(params);
 	let text = (sv.docs[uri] ?? "").dup();
@@ -1062,30 +1237,46 @@ fn completion(sv: Server, id: str, params: ?Json) {
 	let pos = jo_get(params, "position");
 	let line = jo_int(pos, "line");
 	let off = req_offset(tb, tls, pos, sv.utf8);
-	let key = pick(sv, uri, line, true);
 	/* what is being completed: the word before the cursor, after `.`? */
 	let ws = ident_start(tb, off);
 	let prefix = bytes_slice(tb, ws, off);
 	var cands: [Cand] = [];
-	match sv.ana[key] {
-		some c => {
-			if c.root >= 0 {
-				let cb = root_bytes(c);
-				let cls = line_starts(cb);
-				let coff = offset_at(cb, cls, line, off - tls[line_of(tls, off)]);
-				let binds = scope_at(c, c.root, coff);
-				if ws > 0 && tb[ws - 1] == '.' && !(ws > 1 && tb[ws - 2] == '.') {
-					let segs = chain_before(tb, ws - 1);
-					cands = member_cands(c, c.root, resolve_chain(c, c.root, binds, segs));
-				} else if ws > 1 && tb[ws - 1] == ':' && tb[ws - 2] == ':' {
-					/* `name ::` signatures: types */
-					cands = general_cands(c, c.root, binds, false);
-				} else {
-					cands = general_cands(c, c.root, binds, sv.snippets);
+	var key = "".dup();
+	/* an import or `uses` line is read from the text: it rarely parses while typed */
+	let lc = line_context(tb, off);
+	var missing = "".dup();
+	var missing_name = "".dup();
+	if lc.kind != 0 {
+		cands = line_cands(sv, uri, lc);
+	} else {
+		key = pick(sv, uri, line, true);
+		match sv.ana[key] {
+			some c => {
+				if c.root >= 0 {
+					let cb = root_bytes(c);
+					let cls = line_starts(cb);
+					let coff = offset_at(cb, cls, line, off - tls[line_of(tls, off)]);
+					let binds = scope_at(c, c.root, coff);
+					if ws > 0 && tb[ws - 1] == '.' && !(ws > 1 && tb[ws - 2] == '.') {
+						let segs = chain_before(tb, ws - 1);
+						cands = member_cands(c, c.root, resolve_chain(c, c.root, binds, segs));
+						if cands.len() == 0 && segs.len() == 1 && !segs[0].lit && segs[0].ops.len() == 0 && bind_named(binds, segs[0].name) < 0 {
+							missing = unresolved_import(c, c.root, segs[0].name);
+							missing_name = segs[0].name.dup();
+						}
+					} else if ws > 1 && tb[ws - 1] == ':' && tb[ws - 2] == ':' {
+						/* `name ::` signatures: types */
+						cands = general_cands(c, c.root, binds, false);
+					} else {
+						cands = general_cands(c, c.root, binds, sv.snippets);
+					}
 				}
 			}
+			none => {}
 		}
-		none => {}
+		if missing.len() > 0 {
+			cands = unresolved_cands(sv, uri, missing_name, missing);
+		}
 	}
 	/* very long lists are cut to what matches what was typed */
 	var incomplete = false;
@@ -3002,7 +3193,7 @@ fn lsp_serve(includes: [str], std: str, docs_dir: str) -> int {
 		hint_types = true, hint_names = true, shutdown = false, dirty = {}, jobs = [], seq = 0, ana = {}, ana_text = {},
 		good_text = {}, diag_json = {}, diag_ver = {}, sem_data = {}, sem_id = {}, cands = [], cand_key = "", ws_index = [],
 		ws_built = false, debounce_ms = env_ms("TALLOW_LSP_DEBOUNCE_MS", DEBOUNCE_MS),
-		progress_ms = env_ms("TALLOW_LSP_PROGRESS_MS", PROGRESS_MS) };
+		progress_ms = env_ms("TALLOW_LSP_PROGRESS_MS", PROGRESS_MS), flush_ms = env_ms("TALLOW_LSP_FLUSH_MS", FLUSH_MS) };
 	for s in includes {
 		sv.includes.push(s.dup());
 	}

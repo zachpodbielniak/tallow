@@ -2134,6 +2134,7 @@ let CK_PROPERTY = 10;
 let CK_ENUM = 13;
 let CK_KEYWORD = 14;
 let CK_SNIPPET = 15;
+let CK_FOLDER = 19;
 let CK_ENUMMEMBER = 20;
 let CK_CONSTANT = 21;
 let CK_STRUCT = 22;
@@ -2525,6 +2526,361 @@ pure fn member_cands(c: Compiler, m: i64, r: Recv) -> own [Cand] {
 		3 => type_members(c, r.id),
 		_ => [],
 	};
+}
+
+/* ---- import and `uses` lines (read from the text: the line need not parse) ---- */
+
+/*
+ * what the cursor's line completes: kind 0 nothing special (the usual
+ * completion), 1 an import path (`import a.b.|`), 2 only the words in
+ * `words` (none after `as`), 3 a GIR namespace of a list (`import GLib, |`),
+ * 4 a capability of a `uses` list
+ */
+struct LineCtx {
+	kind: i64,
+	/* kind 1: the segments before the last `.` ("szzl.core"; "" at the top); kind 4: the capability before a `.` */
+	dir: own str,
+	words: own [str],
+}
+
+pure fn line_ctx(kind: i64, dir: str, words: [str]) -> own LineCtx {
+	var ws: [str] = [];
+	for w in words {
+		ws.push(w.dup());
+	}
+	return LineCtx { kind = kind, dir = dir.dup(), words = ws };
+}
+
+pure fn is_blank_byte(ch: u8) -> bool {
+	return ch == ' ' || ch == '\t' || ch == '\r';
+}
+
+pure fn is_path_byte(ch: u8) -> bool {
+	return is_ident_byte(ch) || ch == '.';
+}
+
+/* the text before `off` that is a dotted path being typed starts here */
+pure fn path_start(b: [u8], from: i64, off: i64) -> i64 {
+	var i = off;
+	while i > from && is_path_byte(b[i - 1]) {
+		i -= 1;
+	}
+	return i;
+}
+
+/* the start of the word `w` ending a token before `upto` on [from, upto), or -1 */
+pure fn last_word_at(b: [u8], from: i64, upto: i64, w: str) -> i64 {
+	let wb = w.bytes();
+	var i = upto - wb.len();
+	while i >= from {
+		var hit = true;
+		for k in 0..wb.len() {
+			if b[i + k] != wb[k] {
+				hit = false;
+				break;
+			}
+		}
+		if hit && (i == from || !is_ident_byte(b[i - 1])) && (i + wb.len() >= upto || !is_ident_byte(b[i + wb.len()])) {
+			return i;
+		}
+		i -= 1;
+	}
+	return -1;
+}
+
+/* the context of an `import` line: `rest` is the text after `import ` up to the cursor */
+pure fn import_line_ctx(b: [u8], rs: i64, off: i64) -> own LineCtx {
+	let ps = path_start(b, rs, off);
+	var j = ps;
+	while j > rs && is_blank_byte(b[j - 1]) {
+		j -= 1;
+	}
+	if j == rs {
+		/* `import a.b.|`: the path is all there is */
+		let typed = bytes_slice(b, ps, off);
+		var dir = "".dup();
+		match typed.rfind(".") {
+			some d => {
+				dir = typed[..d];
+			}
+			none => {}
+		}
+		return line_ctx(1, dir, []);
+	}
+	if b[j - 1] == ',' {
+		/* `import GLib, Gi|`: the names of a GIR import */
+		if bytes_slice(b, ps, off).contains(".") {
+			return line_ctx(2, "", []);
+		}
+		return line_ctx(3, "", []);
+	}
+	/* the word before the one being typed */
+	var k = j;
+	while k > rs && is_ident_byte(b[k - 1]) {
+		k -= 1;
+	}
+	let prev = bytes_slice(b, k, j);
+	if prev == "from" {
+		return line_ctx(2, "", ["gir"]);
+	}
+	var q = k;
+	while q > rs && is_blank_byte(b[q - 1]) {
+		q -= 1;
+	}
+	if q == rs && path_start(b, rs, j) == rs {
+		/* `import a.b |`: an alias or, for a namespace, `from gir` */
+		if bytes_slice(b, rs, j).contains(".") {
+			return line_ctx(2, "", ["as"]);
+		}
+		return line_ctx(2, "", ["as", "from"]);
+	}
+	/* after `as`, `gir`, a version string: nothing to offer */
+	return line_ctx(2, "", []);
+}
+
+/* the context of a `uses` list ending at the cursor (us: where `uses` starts) */
+pure fn uses_line_ctx(b: [u8], us: i64, off: i64) -> own LineCtx {
+	let from = us + 4;
+	if from >= off || !is_blank_byte(b[from]) {
+		return line_ctx(0, "", []);
+	}
+	/* the list must be open at the cursor: outside strings and parentheses */
+	var depth = 0;
+	var in_str = false;
+	var i = from;
+	while i < off {
+		let ch = b[i];
+		if in_str {
+			if ch == '\\' {
+				i += 1;
+			} else if ch == '"' {
+				in_str = false;
+			}
+		} else if ch == '"' {
+			in_str = true;
+		} else if ch == '(' {
+			depth += 1;
+		} else if ch == ')' {
+			depth -= 1;
+		} else if ch == ';' || ch == '{' {
+			return line_ctx(0, "", []);
+		}
+		i += 1;
+	}
+	if in_str || depth != 0 {
+		/* `uses pkg "|"`, `fs("|")`: a string, nothing to offer */
+		return line_ctx(2, "", []);
+	}
+	let ps = path_start(b, from, off);
+	var j = ps;
+	while j > from && is_blank_byte(b[j - 1]) {
+		j -= 1;
+	}
+	if j > from && b[j - 1] != ',' {
+		return line_ctx(0, "", []);
+	}
+	let typed = bytes_slice(b, ps, off);
+	var cap = "".dup();
+	match typed.rfind(".") {
+		some d => {
+			cap = typed[..d];
+		}
+		none => {}
+	}
+	return line_ctx(4, cap, []);
+}
+
+/* what the line at `off` completes, from its text alone */
+pure fn line_context(b: [u8], off: i64) -> own LineCtx {
+	if off < 0 || off > b.len() {
+		return line_ctx(0, "", []);
+	}
+	let ls = line_start_of(b, off);
+	var i = ls;
+	while i < off && is_blank_byte(b[i]) {
+		i += 1;
+	}
+	let imp = "import".bytes();
+	if off - i > imp.len() && last_word_at(b, i, i + imp.len(), "import") == i && is_blank_byte(b[i + imp.len()]) {
+		var rs = i + imp.len();
+		while rs < off && is_blank_byte(b[rs]) {
+			rs += 1;
+		}
+		return import_line_ctx(b, rs, off);
+	}
+	let us = last_word_at(b, ls, off, "uses");
+	if us >= 0 && !bytes_slice(b, ls, us).contains("/*") && !(i < off && b[i] == '*') {
+		return uses_line_ctx(b, us, off);
+	}
+	return line_ctx(0, "", []);
+}
+
+/* the module path of the import named `name` in module m when it did not load ("" otherwise) */
+pure fn unresolved_import(c: Compiler, m: i64, name: str) -> own str {
+	if m < 0 || m >= c.modules.len() {
+		return "".dup();
+	}
+	for imp in c.modules[m].imports {
+		if imp.mod_id >= 0 || imp.gir {
+			continue;
+		}
+		var n = last_component(imp.path);
+		match imp.alias {
+			some a => {
+				n = a.dup();
+			}
+			none => {}
+		}
+		if n == name {
+			return imp.path.dup();
+		}
+	}
+	return "".dup();
+}
+
+/* names a module path segment may not come from: hidden and build directories */
+pure fn skipped_entry(name: str) -> bool {
+	return name.starts_with(".") || name == "build" || name == "trees" || name == "node_modules";
+}
+
+/*
+ * the module path segments after `dir.`: listings holds, per search root,
+ * the entries of that root's directory for `dir` ("d name" a directory,
+ * "f name.tlw" a module file, one per line); deduplicated, a module wins
+ * over a directory of the same name
+ */
+pure fn import_path_cands(listings: [str], dir: str) -> own [Cand] {
+	var out: [Cand] = [];
+	var at: {str: i64} = {};
+	var pfx = "".dup();
+	if dir.len() > 0 {
+		pfx = "${dir}.";
+	}
+	for l in listings {
+		for e in l.lines() {
+			if e.len() < 3 {
+				continue;
+			}
+			let isdir = e.starts_with("d ");
+			var name = e[2..];
+			if !isdir {
+				if !name.ends_with(".tlw") {
+					continue;
+				}
+				name = name.strip_suffix(".tlw");
+			}
+			if skipped_entry(name) || !is_identifier(name) {
+				continue;
+			}
+			match at[name] {
+				some k => {
+					if !isdir && out[k].kind == CK_FOLDER {
+						out[k] = cand(name, CK_MODULE, "module ${pfx}${name} (and its directory)", "0", -1);
+					}
+					continue;
+				}
+				none => {}
+			}
+			at[name] = out.len();
+			if isdir {
+				out.push(cand(name, CK_FOLDER, "modules under ${pfx}${name}", "0", -1));
+			} else {
+				out.push(cand(name, CK_MODULE, "module ${pfx}${name}", "0", -1));
+			}
+		}
+	}
+	return out;
+}
+
+/*
+ * the GIR namespaces of the .gir files listed in `listings` (as above,
+ * "f Gtk-4.0.gir"); bare names after `import GLib, `, else `Gtk from gir`
+ */
+@changes(out)
+pure fn gir_cands(out: [Cand], listings: [str], bare: bool) {
+	let base = out.len();
+	var at: {str: i64} = {};
+	var vers: [str] = [];
+	for l in listings {
+		for e in l.lines() {
+			if !e.starts_with("f ") || !e.ends_with(".gir") {
+				continue;
+			}
+			let file = e[2..].strip_suffix(".gir");
+			var ns = file.dup();
+			match file.find("-") {
+				some d => {
+					ns = file[..d];
+				}
+				none => {}
+			}
+			if !is_identifier(ns) {
+				continue;
+			}
+			match at[ns] {
+				some k => {
+					var dup = false;
+					for v in vers[k].split(", ") {
+						if v == file {
+							dup = true;
+						}
+					}
+					if !dup {
+						vers[k] = "${vers[k]}, ${file}";
+					}
+					continue;
+				}
+				none => {}
+			}
+			at[ns] = vers.len();
+			vers.push(file.dup());
+			if bare {
+				out.push(cand(ns, CK_MODULE, "", "1", -1));
+			} else {
+				out.push(cand("${ns} from gir", CK_MODULE, "", "1", -1));
+			}
+		}
+	}
+	for k, v in vers {
+		out[base + k].detail = "GIR ${v}";
+	}
+}
+
+/* the capabilities a `uses` list names (after `fs.`: read, write) */
+pure fn cap_cands(cap: str) -> own [Cand] {
+	var out: [Cand] = [];
+	if cap == "fs" {
+		out.push(cand("read", CK_KEYWORD, "fs.read: read files (under a path)", "0", -1));
+		out.push(cand("write", CK_KEYWORD, "fs.write: create and change files (under a path)", "0", -1));
+		return out;
+	}
+	if cap == "net" {
+		out.push(cand("connect", CK_KEYWORD, "net.connect: open connections (to a port)", "0", -1));
+		out.push(cand("bind", CK_KEYWORD, "net.bind: listen (on a port)", "0", -1));
+		return out;
+	}
+	if cap.len() > 0 {
+		return out;
+	}
+	let names = ["fs", "fs.read", "fs.write", "net", "net.connect", "net.bind", "exec", "env", "ffi", "gui", "none",
+		"sandbox(deferred)", "lua", "pkg"];
+	let details = ["files: fs.read and fs.write (under a path: fs(\"/tmp\"))", "read files", "create and change files",
+		"the network: net.connect and net.bind", "open connections", "listen on ports", "run programs", "read the environment",
+		"call C through extern declarations", "talk to the display server", "no capabilities: a pure program",
+		"main applies the sandbox itself", "the module embeds Lua", "link a pkg-config package: uses pkg \"name\";"];
+	for i, n in names {
+		out.push(cand(n, CK_KEYWORD, details[i], "0", -1));
+	}
+	return out;
+}
+
+/* the candidates of a line context of kind 2 */
+pure fn word_cands(words: [str]) -> own [Cand] {
+	var out: [Cand] = [];
+	for w in words {
+		out.push(cand(w, CK_KEYWORD, "keyword", "0", -1));
+	}
+	return out;
 }
 
 /* ---- signature help ---- */
