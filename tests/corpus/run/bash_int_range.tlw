@@ -1,0 +1,51 @@
+/* inline bash results in an integer type are range-checked (issue #1):
+ * a number that does not fit is the block's error, like a non-number,
+ * never wrapped or saturated; f64 overflow (1e999) is an error too */
+fn as_int(text: str) -> int ! GError {
+	return inline bash (text) -> int { printf '%s' "$1" }?;
+}
+
+fn as_i64(text: str) -> i64 ! GError {
+	return inline bash (text) -> i64 { printf '%s' "$1" }?;
+}
+
+fn as_f64(text: str) -> f64 ! GError {
+	return inline bash (text) -> f64 { printf '%s' "$1" }?;
+}
+
+fn show_int(text: str) {
+	match as_int(text) {
+		ok v => print("int ${text}: ${v}"),
+		err _ => print("int ${text}: error"),
+	}
+}
+
+fn show_i64(text: str) {
+	match as_i64(text) {
+		ok v => print("i64 ${text}: ${v}"),
+		err _ => print("i64 ${text}: error"),
+	}
+}
+
+fn show_f64(text: str) {
+	match as_f64(text) {
+		ok v => print("f64 ${text}: ${v}"),
+		err _ => print("f64 ${text}: error"),
+	}
+}
+
+fn main() -> int {
+	show_int("2147483647");
+	show_int("-2147483648");
+	show_int("4294967297");
+	show_int("-2147483649");
+	show_int("99999999999999999999");
+	show_i64("9223372036854775807");
+	show_i64("99999999999999999999");
+	show_i64("-99999999999999999999");
+	show_i64("abc");
+	show_i64(" 7");
+	show_f64("2.5");
+	show_f64("1e999");
+	return 0;
+}
