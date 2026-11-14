@@ -1,0 +1,28 @@
+units_generic.tlw:9:9: error[E1111]: `u` is used both as a type and inside a unit in `both`; a type parameter is one or the other (`<unit u>` declares a unit variable)
+     9 | pure fn both<u>(x: u, y: f64<u>) -> f64<u> = y;
+       |         ^
+units_generic.tlw:11:9: error[E1111]: `u` is a unit variable of `bad` (`<unit u>`), so it cannot also be a type; write it inside a unit: `f64<u>`
+    11 | pure fn bad<unit u>(x: u) -> i64 = 1;
+       |         ^
+units_generic.tlw:17:4: error[E1111]: `tag` has interface constraints and unit variables; unit variables need `@specialize` on a constrained function
+    17 | fn tag<T: Named, u>(t: T, x: f64<u>) -> f64<u> = x;
+       |    ^
+units_generic.tlw:20:24: error[E1102]: argument `lo` of `clamp`: expected `f64<m>`, found `f64<s>`: the units `m` and `s` differ; units never convert implicitly: convert the value with a function that says how
+    20 | 	let a = clamp(1.0<m>, 0.0<s>, 2.0<m>);
+       | 	                      ^
+units_generic.tlw:21:15: error[E1113]: the unit `m^3` cannot be `u^2` for any unit `u` of `root`: it would need a fractional exponent
+    21 | 	let b = root(8.0<m^3>);
+       | 	             ^
+units_generic.tlw:22:10: error[E1112]: cannot infer the unit variable `u` of `zero` from these arguments; a unit variable must be decided by the arguments' units (one appearing alone in a parameter's unit always is)
+    22 | 	let z = zero();
+       | 	        ^
+units_generic.tlw:23:10: error[E1112]: cannot infer the unit variables `a`, `b` of `prod` from these arguments; a unit variable must be decided by the arguments' units (one appearing alone in a parameter's unit always is)
+    23 | 	let p = prod(2.0<m>);
+       | 	        ^
+units_generic.tlw:24:24: error[E1102]: argument `lo` of `clamp`: expected `f64<m>`, found `f64`: the units `m` and `1` differ; give the number a unit (`1.0<m>`) or add one with `as f64<m>`
+    24 | 	let q = clamp(1.0<m>, 0.0, 2.0<m>);
+       | 	                      ^
+units_generic.tlw:25:18: error[E1102]: the initializer: expected `f64<s>`, found `f64<m>`: the units `s` and `m` differ; units never convert implicitly: convert the value with a function that says how
+    25 | 	let r: f64<s> = clamp(1.0<m>, 0.0<m>, 2.0<m>);
+       | 	                ^
+tallow: 9 errors

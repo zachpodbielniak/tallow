@@ -367,6 +367,15 @@ The root file or an imported file could not be read.
 ** E1110 unit defined in terms of itself
 (0.30.0) An alias that reaches itself: =unit a = b; unit b = a;=. Make one of them a base unit (=unit a;=).
 
+** E1111 unit variable used as a type
+(0.34.0) A function's unit variable is a unit and nothing else: =fn f<unit u>(x: u)=, or a type parameter used both inside a unit and as a type (=fn f<u>(x: u, y: f64<u>)=), or unit variables on a function with interface constraints (=fn f<T: I, u>=) without =@specialize=. See [[file:../language/units.org::#unit-variables][unit variables]].
+
+** E1112 unit variable not decided by the arguments
+(0.34.0) A call to a unit-generic function whose arguments' units do not decide every unit variable it needs: one that appears only in the result (=fn zero<u>() -> f64<u>=), or only in products with another (=fn f<a, b>(x: f64<a*b>)=). Give each variable a parameter where it stands alone, or write the function for the units meant.
+
+** E1113 unit variable would need a fractional exponent
+(0.34.0) An argument's unit is no integer power of what the parameter asks: =fn root<u>(x: f64<u^2>) -> f64<u>= called with an =f64<m^3>= (=u= would be =m^1.5=). Exponents are integers.
+
 ** E1201 tallow fuzz: no such function
 (0.31.0) =tallow fuzz -f NAME FILE= names a function the root module of =FILE= does not define (a function of an imported module is fuzzed from its own file). Exit status 1. See [[file:../language/contracts.org::#fuzz][tallow fuzz]].
 

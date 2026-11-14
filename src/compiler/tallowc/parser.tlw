@@ -2507,8 +2507,18 @@ fn parse_fn(p: Parser) -> own Item {
 	var tparams: [str] = [];
 	var cons_iface: [str] = [];
 	var cons_tvar: [str] = [];
+	var uparams: [str] = [];
 	if p.accept(Lt) {
 		while !p.at(Gt) && !p.at(TEof) {
+			/* `<unit u>` (0.34): a unit variable; `unit` is contextual */
+			if p.tok().kind == TIdent && p.tok().text == "unit" && p.tok_at(1).kind == TIdent {
+				p.advance();
+				uparams.push(p.expect_ident("a unit variable"));
+				if !p.accept(Comma) {
+					break;
+				}
+				continue;
+			}
 			let tp = p.expect_ident("a type parameter");
 			if p.accept(Colon) {
 				/* `T: Describe` constrains T */
@@ -2549,6 +2559,7 @@ fn parse_fn(p: Parser) -> own Item {
 	it.has_caps = caps.len() > 0;
 	it.caps = caps;
 	it.tparams = tparams;
+	it.uparams = uparams;
 	it.cons_iface = cons_iface;
 	it.cons_tvar = cons_tvar;
 	it.specialize = p.attr_specialize;

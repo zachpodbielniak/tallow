@@ -211,3 +211,270 @@ test "mangled units are C names" {
 	assert(unit_mangle("std:m^1*std:s^-1") == "std_m_1_std_s_n1");
 	assert(unit_mangle("a.b:m^2") == "a_b_m_2");
 }
+
+/* ---- unit variables (tallow 0.34): solving exponent equations ---- */
+
+/* |n| */
+pure fn unit_iabs(n: i64) -> i64 {
+	if n < 0 {
+		return 0 - n;
+	}
+	return n;
+}
+
+/* the greatest common divisor of |a| and |b| (gcd(0, 0) is 0) */
+pure fn unit_gcd(a0: i64, b0: i64) -> i64 {
+	var a = unit_iabs(a0);
+	var b = unit_iabs(b0);
+	while b != 0 {
+		let t = a % b;
+		a = b;
+		b = t;
+	}
+	return a;
+}
+
+/* the exponent of base `base` (a name without `^`) in key */
+pure fn unit_exp(key: str, base: str) -> i64 {
+	let m = unit_terms(key);
+	return m[base] ?? 0;
+}
+
+/* does key mention any of the bases */
+pure fn unit_mentions(key: str, bases: [str]) -> bool {
+	let m = unit_terms(key);
+	for b in bases {
+		if (m[b] ?? 0) != 0 {
+			return true;
+		}
+	}
+	return false;
+}
+
+/*
+ * unit_subst: key with every base from[i] replaced by the unit to[i]
+ * (simultaneously: a replacement is never replaced again). A unit
+ * variable's base is replaced by the unit it was solved to.
+ */
+pure fn unit_subst(key: str, from: [str], to: [str]) -> own str {
+	let m = unit_terms(key);
+	var out = "".dup();
+	for k, v in m {
+		var hit = -1;
+		for i, f in from {
+			if f == k {
+				hit = i;
+			}
+		}
+		if hit >= 0 {
+			out = unit_mul(out, unit_pow(to[hit], v));
+		} else {
+			out = unit_mul(out, "${k}^${v}");
+		}
+	}
+	return out;
+}
+
+/* key with every exponent divided by d, or none when one is not a multiple */
+pure fn unit_div_exact(key: str, d: i64) -> own ?str {
+	if d == 0 {
+		return none;
+	}
+	var m = unit_terms(key);
+	for k in m.keys() {
+		let e = m[k] ?? 0;
+		if e % d != 0 {
+			return none;
+		}
+		m[k] = e / d;
+	}
+	return some unit_key_of(m);
+}
+
+/* the gcd of every exponent of key (0 for the dimensionless unit) */
+pure fn unit_content(key: str) -> i64 {
+	var g = 0;
+	for k, v in unit_terms(key) {
+		g = unit_gcd(g, v);
+	}
+	return g;
+}
+
+/* the placeholder base of unknown number i while solving: no real base
+ * has one (a base always has a `:`) */
+pure fn unit_unknown(i: i64) -> own str {
+	return "#${i}";
+}
+
+/*
+ * UnitSolve: what unit_unify found. sol[i] is the unit of variable i
+ * (`""` for dimensionless) when known[i]; drop[k] says what happened to
+ * equation k: 0 used, 1 contradicts the equations before it (the slot's
+ * unit mismatch is reported by the caller), 2 would need a fractional
+ * exponent (`u^2` against `m^3`).
+ */
+struct UnitSolve {
+	sol: own [str],
+	known: own [bool],
+	drop: own [i64],
+}
+
+/*
+ * unit_solve_rows: solve rows (each a unit key that must be `1`, with
+ * the unknowns as bases "#i") by Gauss-Jordan elimination over the
+ * integers. Returns the solution, or status 1 (inconsistent) / 2 (no
+ * integer solution) in drop[0].
+ */
+pure fn unit_solve_rows(n: i64, rows0: [str]) -> own UnitSolve {
+	var rows: [str] = [];
+	for r in rows0 {
+		rows.push(r.dup());
+	}
+	var pivot_of: [i64] = [];
+	for i in 0..rows.len() {
+		pivot_of.push(-1);
+	}
+	for v in 0..n {
+		let x = unit_unknown(v);
+		var p = -1;
+		for i, r in rows {
+			if p < 0 && pivot_of[i] < 0 && unit_exp(r, x) != 0 {
+				p = i;
+			}
+		}
+		if p < 0 {
+			continue;
+		}
+		pivot_of[p] = v;
+		let a = unit_exp(rows[p], x);
+		for j in 0..rows.len() {
+			if j == p {
+				continue;
+			}
+			let b = unit_exp(rows[j], x);
+			if b == 0 {
+				continue;
+			}
+			let g = unit_gcd(a, b);
+			var nr = unit_mul(unit_pow(rows[j], a / g), unit_pow(rows[p], 0 - b / g));
+			let ct = unit_content(nr);
+			if ct > 1 {
+				nr = unit_div_exact(nr, ct) ?? nr.dup();
+			}
+			rows[j] = nr;
+		}
+	}
+	var unknowns: [str] = [];
+	for v in 0..n {
+		unknowns.push(unit_unknown(v));
+	}
+	var out = UnitSolve { sol = [], known = [], drop = [0] };
+	for v in 0..n {
+		out.sol.push("".dup());
+		out.known.push(false);
+	}
+	var bad = 0;
+	for i, r in rows {
+		let v = pivot_of[i];
+		if v < 0 {
+			if r.len() > 0 {
+				bad = 1;
+			}
+			continue;
+		}
+		let x = unit_unknown(v);
+		let a = unit_exp(r, x);
+		/* a*x + rest = 0; rest must not mention another unknown */
+		let rest = unit_mul(r, unit_pow("${x}^1", 0 - a));
+		if unit_mentions(rest, unknowns) {
+			continue;
+		}
+		match unit_div_exact(unit_pow(rest, -1), a) {
+			some s => {
+				out.sol[v] = s.dup();
+				out.known[v] = true;
+			}
+			none => {
+				if bad == 0 {
+					bad = 2;
+				}
+			}
+		}
+	}
+	out.drop[0] = bad;
+	return out;
+}
+
+/*
+ * unit_unify: solve unit variables from slots. vars are the variables'
+ * bases; params[k] is a slot's unit as declared (mentioning the
+ * variables), args[k] the unit of the value given for it. Each slot is
+ * one equation `params[k] == args[k]`; one that contradicts the slots
+ * before it, or has no integer solution with them, is dropped (and
+ * reported by drop[k]) so the rest still decide the variables. A
+ * variable no equation pins down stays unknown.
+ *
+ * The variables are renamed to placeholders first, so a value whose unit
+ * mentions the same variable (a generic calling itself) is a constant.
+ */
+pure fn unit_unify(vars: [str], params: [str], args: [str]) -> own UnitSolve {
+	var ph: [str] = [];
+	for i in 0..vars.len() {
+		ph.push("${unit_unknown(i)}^1");
+	}
+	var rows: [str] = [];
+	var drop: [i64] = [];
+	for k, p in params {
+		let row = unit_div(unit_subst(p, vars, ph), args[k]);
+		rows.push(row.dup());
+		let s = unit_solve_rows(vars.len(), rows);
+		if s.drop[0] != 0 {
+			drop.push(s.drop[0]);
+			rows.pop();
+		} else {
+			drop.push(0);
+		}
+	}
+	var out = unit_solve_rows(vars.len(), rows);
+	out.drop = drop;
+	return out;
+}
+
+test "unit variables solve exponent equations" {
+	let m = unit_base("x", "m");
+	let s = unit_base("x", "s");
+	let u = "f'1:u";
+	let w = "f'1:w";
+	let us = [u.dup()];
+	/* sq(x: f64<u>) with f64<m> */
+	let r1 = unit_unify(us, ["${u}^1"], [m.dup()]);
+	assert(r1.known[0] && r1.sol[0] == m);
+	/* sqrt(x: f64<u^2>) with m^2: u = m; with m^3: no integer root */
+	let r2 = unit_unify(us, ["${u}^2"], [unit_pow(m, 2)]);
+	assert(r2.known[0] && r2.sol[0] == m);
+	let r3 = unit_unify(us, ["${u}^2"], [unit_pow(m, 3)]);
+	assert(!r3.known[0] && r3.drop[0] == 2);
+	/* clamp(v, lo, hi) all f64<u>: the second one contradicts */
+	let r4 = unit_unify(us, ["${u}^1", "${u}^1", "${u}^1"], [m.dup(), s.dup(), m.dup()]);
+	assert(r4.sol[0] == m && r4.drop[0] == 0 && r4.drop[1] == 1 && r4.drop[2] == 0);
+	/* ratio<a, b>(x: f64<a>, y: f64<b>) */
+	let ab = [u.dup(), w.dup()];
+	let r5 = unit_unify(ab, ["${u}^1", "${w}^1"], [m.dup(), s.dup()]);
+	assert(r5.sol[0] == m && r5.sol[1] == s);
+	assert(unit_subst("${u}^1*${w}^-1", ab, r5.sol) == unit_div(m, s));
+	/* coupled: f(x: f64<u*w>, y: f64<u/w>) with m*s and m/s */
+	let r6 = unit_unify(ab, ["${u}^1*${w}^1", "${u}^1*${w}^-1"], [unit_mul(m, s), unit_div(m, s)]);
+	assert(r6.known[0] && r6.known[1] && r6.sol[0] == m && r6.sol[1] == s);
+	/* underdetermined: only u*w is known */
+	let r7 = unit_unify(ab, ["${u}^1*${w}^1"], [m.dup()]);
+	assert(!r7.known[0] && !r7.known[1]);
+	/* a constant part: f(x: f64<u*s>) with m*s */
+	let r8 = unit_unify(us, ["${u}^1*${s}"], [unit_mul(m, s)]);
+	assert(r8.sol[0] == m);
+	/* the variable itself as a constant (a generic calling itself) */
+	let r9 = unit_unify(us, ["${u}^1"], ["${u}^2"]);
+	assert(r9.sol[0] == "${u}^2");
+	/* dimensionless */
+	let r10 = unit_unify(us, ["${u}^1"], [""]);
+	assert(r10.known[0] && r10.sol[0] == "");
+}

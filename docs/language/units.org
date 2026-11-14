@@ -97,7 +97,45 @@ A unit is a product of base units with integer exponents, kept normalized (sorte
 - *Plain literals are dimensionless.* =5.0= is an =f64<1>=, so =x + 5.0= with =x: f64<m>= is E1101 and =let d: f64<m> = 5.0;= is E1102: write =5.0<m>=. Multiplying or dividing by a plain number keeps the unit (=2.0 * d= is =f64<m>=), so scaling needs no ceremony while adding a bare number does. A literal still takes the other side's number type (=3<m>= next to an =i32<m>= is an =i32=), never its unit.
 - *Comparisons with zero need the unit too*: =h > 0.0<m>=. A special polymorphic zero was considered and left out (see [[file:../decisions.org::#units][decisions]]): =0.0<m>= is short and says what is meant.
 - *Match patterns are plain numbers*: =match n { 3 => .., _ => .. }= on an =i64<s>= compares with =3<s>=; a pattern cannot carry a different unit.
-- *Generics carry units*: a type variable bound to =f64<m>= is =f64<m>= in the instance, so =fn twice<T>(x: T) -> T= returns an =f64<m>= for an =f64<m>=, and =Box<f64<m>>= holds metres. Each distinct unit is its own instance, with the unit in its C name (=twice__f64_u__m_1=); the C bodies are the same.
+- *Generics carry units*: a type variable bound to =f64<m>= is =f64<m>= in the instance, so =fn twice<T>(x: T) -> T= returns an =f64<m>= for an =f64<m>=, and =Box<f64<m>>= holds metres. Each distinct unit is its own instance, with the unit in its C name (=twice__f64_u__m_1=); the C bodies are the same. Two modules' =m= are two units and get two instances (0.34 fixed them sharing one). To be generic over the unit alone, use a [[#unit-variables][unit variable]], which needs no instances.
+
+* Unit variables
+:PROPERTIES:
+:CUSTOM_ID: unit-variables
+:END:
+New in tallow 0.34. A function can be generic over units: its unit variables stand for any unit, and the units of the arguments decide them at every call.
+
+#+begin_src tallow :tangle check
+import tallow.units;
+
+pure fn sq<u>(x: f64<u>) -> f64<u^2> = x * x;
+
+pure fn clamp<unit u>(v: f64<u>, lo: f64<u>, hi: f64<u>) -> f64<u> {
+	if v < lo {
+		return lo;
+	}
+	if v > hi {
+		return hi;
+	}
+	return v;
+}
+
+pure fn ratio<a, b>(x: f64<a>, y: f64<b>) -> f64<a/b> = x / y;
+
+fn main() {
+	let area: f64<m^2> = sq(3.0<m>);
+	let t = clamp(12.0<s>, 0.0<s>, 10.0<s>);   /* f64<s> */
+	let v: f64<m/s> = ratio(100.0<m>, 9.58<s>);
+	print("${area} ${t} ${v}");
+}
+#+end_src
+
+- *Declaring one*: in the function's =<...>= list, either written =unit u= (=fn clamp<unit u>(..)=), or as a plain parameter the signature uses only inside units (=fn sq<u>(x: f64<u>)=). A parameter used both inside a unit and as a type (=fn f<u>(x: u, y: f64<u>)=) is E1111; so is =<unit u>= used as a type. =unit= is contextual here too: =<unit>= is still a type parameter named =unit=. Unit and type parameters mix in one list: =fn tagged<T, unit u>(t: T, x: f64<u>)=.
+- *Inside the body* a unit variable is a unit of its own that equals only itself, so the body is checked once for every unit it could be: =x * x= is =f64<u^2>=, =x + 1.0<m>= is E1101, and =0.0<u>= is a zero in whatever unit =u= is.
+- *At a call* each parameter and its argument make an equation over the exponents (=u^2= against =m^2=), solved over the integers: a variable alone in a parameter's unit is always decided (=sq(3.0<m>)= has =u = m=), and so is one that a set of parameters pins down together (=x: f64<a*b>, y: f64<a/b>=). The result's unit is the result type with the solution filled in. Units inside arrays, maps, tuples, optionals and function types take part (=fn total<u>(xs: [f64<u>]) -> f64<u>=).
+- *A contradicting argument* is checked against what the others decided: =clamp(1.0<m>, 0.0<s>, 2.0<m>)= is E1102 at =0.0<s>= (=u= is =m=). A plain literal is dimensionless, so =clamp(x, 0.0, 1.0)= with =x: f64<m>= is E1102 too: write =0.0<m>=.
+- *Undecided* (E1112): a variable only in the result (=fn zero<u>() -> f64<u>=) or only in a product with another (=fn f<a, b>(x: f64<a*b>)=) cannot be inferred, and there is no explicit =zero<m>()= yet. A *fractional exponent* (E1113): =fn root<u>(x: f64<u^2>) -> f64<u>= with an =f64<m^3>=.
+- *Compiled once*: units are erased, so a unit-generic function is one C function for every unit (=sq(3.0)=); only type parameters make instances. Unit variables are for functions; generic sums and structs take units through their type parameters (=Box<f64<m>>=). A unit-generic function used as a value keeps its variables open: call it directly. Interface-constrained functions (=fn f<T: I, u>=) need =@specialize= (E1111).
 
 * Conversions are explicit
 :PROPERTIES:
@@ -138,7 +176,7 @@ An =extern fn= may itself be declared with units (=extern fn c_speed() -> f64<kn
 - *Interpolation prints the number only*: ="${d}"= with =d = 100.0<m>= is =100=. Erasure means the running program does not know the unit; write it in the text (="${d} m"=).
 - *Run time*: nothing. The C is exactly the C without units ([[file:../reference/lowering.org::#units][lowering]]); suet runs the same program identically.
 - *Tooling*: diagnostics and hover spell types with their units normalized (=f64<kg*m/s^2>=, =f64<m/s>=); hover on a unit shows its definition (=unit N = kg*m/s^2=); go to definition, references and rename work on unit names; =tallow fmt= leaves units as written. In the C header (=-H=) the GTK-Doc of a parameter names its unit (=a `f64<m/s>`=).
-- *Not yet*: unit variables in generic signatures (=fn sq<u>(x: f64<u>) -> f64<u^2>=), units on =GValue= / GIR exports (a property's or parameter's unit does not appear in the =.gir=), scale factors between units.
+- *Not yet*: units on =GValue= / GIR exports (a property's or parameter's unit does not appear in the =.gir=), scale factors between units.
 
 * Diagnostics
 :PROPERTIES:
@@ -156,5 +194,8 @@ An =extern fn= may itself be declared with units (=extern fn c_speed() -> f64<kn
 | E1108 | =*== or =/== with a unit-carrying right side |
 | E1109 | malformed unit syntax |
 | E1110 | a unit defined in terms of itself |
+| E1111 | a unit variable used as a type, or on a constrained function without =@specialize= |
+| E1112 | a call whose arguments do not decide a unit variable |
+| E1113 | an argument whose unit would give a unit variable a fractional exponent |
 
 See [[file:../reference/diagnostics.org::#units][the diagnostics reference]].

@@ -39,7 +39,8 @@ body        = block | '=' expr ( 'where' binds )* ';'? ;
 fclause     = ( 'requires' | 'ensures' | 'decreases' ) expr | 'uses' caps ;   (* between a fn's ret and body, or after a signature: 0.15, uses 0.18 *)
 signature   = 'pure'? IDENT '::' ( constraints '=>' )? type ( '->' type )* ( '!' 'GError' )? ;   [pure 0.5]
 constraints = IDENT IDENT | '(' IDENT IDENT ( ',' IDENT IDENT )* ')' ;      (* `Describe a`, 0.6 *)
-tparams     = '<' IDENT ( ':' IDENT )? ( ',' IDENT ( ':' IDENT )? )* '>' ;   (* after `fn name`, 0.5/0.6 *)
+tparams     = '<' tparam ( ',' tparam )* '>' ;            (* after `fn name`, 0.5/0.6 *)
+tparam      = 'unit' IDENT | IDENT ( ':' IDENT )? ;        (* `unit u`: a unit variable, 0.34; `unit` counts only before a name *)
 iface       = 'iface' IDENT '{' ( 'fn' IDENT '(' params ')' ( '->' type )? ';' )* '}' ;   [0.6]
 impl        = 'impl' path 'for' path '{' fn* '}' ;                                     [0.6]
 attribute   = '@' 'specialize' ( '(' path ( ',' path )* ')' )?
