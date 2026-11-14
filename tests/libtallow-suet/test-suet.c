@@ -208,6 +208,8 @@ test_timeline_seek(
 	SuetTrTrace *tr;
 	g_autoptr(GPtrArray) args = g_ptr_array_new();
 	g_autoptr(GPtrArray) digests = g_ptr_array_new_with_free_func(g_free);
+	g_autofree gchar *end = NULL;
+	g_autofree gchar *again = NULL;
 	gint64 targets[] = { 0, 1, 1234, 77, 2999, 50, 51, 400, 3, 2500, 1999 };
 	guint i;
 
@@ -240,7 +242,8 @@ test_timeline_seek(
 	g_assert_true(suet_tl_tl_ended(tl));
 	g_assert_cmpuint(tl->snaps->len, <=, 4);
 	g_assert_cmpint(tl->every, >, 50);
-	g_assert_cmpstr(suet_tl_vm_digest(tl->vm), ==, g_ptr_array_index(digests, digests->len - 1));
+	end = suet_tl_vm_digest(tl->vm);
+	g_assert_cmpstr(end, ==, g_ptr_array_index(digests, digests->len - 1));
 
 	for (i = 0; i < G_N_ELEMENTS(targets); i++) {
 		g_autofree gchar *got = NULL;
@@ -253,7 +256,8 @@ test_timeline_seek(
 	/* and on to the end again */
 	tl = suet_tl_tl_seek(tl, p, tr, (gint64)digests->len + 10);
 	g_assert_true(suet_tl_tl_ended(tl));
-	g_assert_cmpstr(suet_tl_vm_digest(tl->vm), ==, g_ptr_array_index(digests, digests->len - 1));
+	again = suet_tl_vm_digest(tl->vm);
+	g_assert_cmpstr(again, ==, g_ptr_array_index(digests, digests->len - 1));
 	suet_tl_tl_free(tl);
 	suet_tr_trace_free(tr);
 	suet_bc_program_free(p);
