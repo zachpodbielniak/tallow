@@ -2434,6 +2434,12 @@ pure fn module_members(c: Compiler, mm: i64) -> own [Cand] {
 			continue;
 		}
 		out.push(cand(it.name, item_ckind(c, id), item_detail(c, id), "1", id));
+		/* `m.Variant` reaches a Tallow sum's variants without the type */
+		if !md.is_gir && it.k is ISum && !it.is_instance {
+			for v in item_variants(c, it) {
+				out.push(cand(v.name, CK_ENUMMEMBER, "${it.name}.${v.name}", "1", id));
+			}
+		}
 	}
 	return out;
 }

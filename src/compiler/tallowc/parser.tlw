@@ -1544,6 +1544,22 @@ fn parse_int_text(p: Parser, t: Token) -> own Expr {
 	return mk_expr(EInt { ival = uval as i64, uval = uval, uns = uns }, loc_copy(t.loc));
 }
 
+/*
+ * qualified_ctor_len: after a name, the number of `.Name` components of a
+ * qualified constructor (`.VStr {` after `F`, `.Val.VStr {` after `fz`),
+ * or 0. The last component starts upper case and a `{` follows it.
+ */
+pure fn qualified_ctor_len(p: Parser) -> i64 {
+	var k = 0;
+	while p.tok_at(2 * k).kind == Dot && p.tok_at(2 * k + 1).kind == TIdent {
+		k += 1;
+	}
+	if k == 0 || !starts_upper(p.tok_at(2 * k - 1).text) || p.tok_at(2 * k).kind != LBrace {
+		return 0;
+	}
+	return k;
+}
+
 fn parse_primary(p: Parser) -> own Expr {
 	let t = p.tok();
 	let l = loc_copy(t.loc);
@@ -1680,12 +1696,18 @@ fn parse_primary(p: Parser) -> own Expr {
 			if starts_upper(t.text) && p.at(LBrace) && !p.no_struct {
 				return parse_construct(p, l, t.text);
 			}
-			/* Type.Variant { ... } */
-			if starts_upper(t.text) && p.at(Dot) && p.tok_at(1).kind == TIdent && starts_upper(p.tok_at(1).text) &&
-			   p.tok_at(2).kind == LBrace && !p.no_struct {
-				p.advance();
-				let vname = p.advance().text;
-				return parse_construct(p, l, "${t.text}.${vname}");
+			/* Type.Variant { ... }, M.Variant { ... } through a module or an
+			 * `as` alias (lower case too), M.Type.Variant { ... } */
+			let k = qualified_ctor_len(p);
+			if k > 0 && !p.no_struct {
+				var b = buf_new();
+				b.push(t.text);
+				for _ in 0..k {
+					p.advance();
+					b.push(".");
+					b.push(p.advance().text);
+				}
+				return parse_construct(p, l, b.str());
 			}
 			return mk_expr(EIdent { name = t.text.dup() }, l);
 		}
@@ -2053,7 +2075,9 @@ fn parse_pattern(p: Parser) -> own Pattern {
 				p.advance();
 				return mk_pat(POk { sub = mk_pat(PWild, loc_copy(l)) }, loc_copy(l));
 			}
-			if starts_upper(t.text) {
+			/* `Variant`, `Type.Variant`, and `m.Variant` through a module or
+			 * an `as` alias in lower case */
+			if starts_upper(t.text) || (nk == Dot && p.tok_at(2).kind == TIdent) {
 				let name = parser_path(p);
 				var fields: [FieldPat] = [];
 				if p.accept(LBrace) {

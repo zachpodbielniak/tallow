@@ -1468,6 +1468,75 @@ test_lsp_units(
 	ws_clear(&ws);
 }
 
+/*
+ * test_lsp_alias_variants:
+ *
+ * Variants of a sum in a module imported with `as`: construction, a
+ * pattern and `is` through the alias check cleanly, go to the variant in
+ * the module and hover; completion after the alias offers the variants.
+ */
+static void
+test_lsp_alias_variants(
+	void
+){
+	const gchar *src =
+		"import shapes as sh;\n"
+		"\n"
+		"fn side(s: sh.Shape) -> f64 {\n"
+		"\treturn match s {\n"
+		"\t\tsh.Square { side } => side,\n"
+		"\t\tsh.Round { radius } => radius,\n"
+		"\t};\n"
+		"}\n"
+		"\n"
+		"fn main() {\n"
+		"\tlet a = sh.Square { side = 2.0 };\n"
+		"\tprint(\"${side(a)} ${a is sh.Round}\");\n"
+		"}\n";
+	Ws ws;
+	g_autoptr(GString) in = g_string_new(NULL);
+	g_autofree gchar *out = NULL;
+	g_autofree gchar *r = NULL;
+	gint l;
+	gint c;
+
+	if (!have_tallow())
+		return;
+	ws_init(&ws, "lsp-alias-variants", src);
+	init_msg(in, &ws, TRUE, NULL);
+	open_msg(in, ws.main_uri, src);
+	pos_of(src, "sh.Square { side = ", 0, 4, &l, &c);
+	at_msg(in, 1, "textDocument/definition", ws.main_uri, l, c, NULL);
+	pos_of(src, "sh.Round { radius }", 0, 4, &l, &c);
+	at_msg(in, 2, "textDocument/definition", ws.main_uri, l, c, NULL);
+	pos_of(src, "sh.Square { side = ", 0, 4, &l, &c);
+	at_msg(in, 3, "textDocument/hover", ws.main_uri, l, c, NULL);
+	/* `sh.` offers the module's variants beside its items */
+	pos_of(src, "sh.Square { side = ", 0, 3, &l, &c);
+	at_msg(in, 4, "textDocument/completion", ws.main_uri, l, c, NULL);
+	end_msgs(in);
+	out = run_session(in, ws.dir, NULL);
+
+	/* no diagnostics: every aliased variant resolved */
+	g_assert_null(strstr(out, "\"severity\":1"));
+	r = reply_to(out, 1);
+	has(r, "lib/shapes.tlw");
+	has(r, "\"start\":{\"line\":20,");
+	g_free(r);
+	r = reply_to(out, 2);
+	has(r, "lib/shapes.tlw");
+	has(r, "\"start\":{\"line\":19,");
+	g_free(r);
+	r = reply_to(out, 3);
+	has(r, "Square");
+	g_free(r);
+	r = reply_to(out, 4);
+	has(r, "\"label\":\"Shape\"");
+	has(r, "\"label\":\"Round\",\"kind\":20,\"detail\":\"Shape.Round\"");
+	has(r, "\"label\":\"Square\",\"kind\":20");
+	ws_clear(&ws);
+}
+
 int
 main(
 	int     argc,
@@ -1486,5 +1555,6 @@ main(
 	g_test_add_func("/lsp/imports", test_lsp_imports);
 	g_test_add_func("/lsp/shutdown-bounded", test_lsp_shutdown_bounded);
 	g_test_add_func("/lsp/units", test_lsp_units);
+	g_test_add_func("/lsp/alias-variants", test_lsp_alias_variants);
 	return g_test_run();
 }

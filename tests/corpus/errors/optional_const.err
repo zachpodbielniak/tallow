@@ -1,0 +1,4 @@
+optional_const.tlw:2:19: error[E0401]: a constant cannot have the optional type `?i64`; declare it as `i64`
+     2 | let LIMIT: ?i64 = 3;
+       |                   ^
+tallow: 1 error

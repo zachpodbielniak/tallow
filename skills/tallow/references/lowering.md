@@ -7,6 +7,7 @@ Authoritative table: `docs/reference/lowering.org`; every row is pinned by a gol
 | `i64 u8 f64 bool int` | `gint64 guint8 gdouble gboolean gint` |
 | `own str` / `borrow str` | `g_autofree gchar *` / `const gchar *` |
 | `?i64` / `?Foo` | `TlwOptI64 {has,val}` / nullable `Foo *` |
+| `T` into a `?i64` slot (return, let, arg, field, element, arm) | implicit `some`: `tlw_opt_i64_some(n)` |
 | `[str]` / `[i64]` / `{str: V}` | `GPtrArray *` (g_free) / `GArray *` / `GHashTable *` |
 | `struct P {..}` | `typedef struct _P P;` + `p_new(fields...)` + `p_free` + `G_DEFINE_AUTOPTR_CLEANUP_FUNC` |
 | `type T = A {..} \| B` | `TTag` enum + `struct _T { TTag tag; union {..} u; }` + `t_new_a(..)`, `t_new_b()`, `t_free` |

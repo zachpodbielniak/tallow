@@ -29,6 +29,7 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 | ="literal"= | =const gchar *= literal | =g_strdup= only where an owned string is needed | ownership |
 | =?T= (pointer) | nullable =T *= | =none= is =NULL= | values |
 | =?T= (scalar) | =TlwOptI64= etc. (={ has, val }=) | =tlw_opt_i64_some(v)= / =_none()=; enums get a generated =ColorOpt= | values |
+| a plain =T= where a scalar =?T= is expected (=return n;= in a =-> ?i64= function, =let a: ?i64 = n;=, an argument, a field, an element, a match arm) | the checker rewrites it to =some n=: =tlw_opt_i64_some(n)= (a pointer =T= is already its =?T=); a ={str: ?i64}= lookup reads the stored optional itself | implicit_some |
 | =[T]= (pointer elements) | =GPtrArray *= with the element free function | =[borrow T]= has none | loops |
 | =[T]= (scalars) | =GArray *= | | loops |
 | ={K: V}= | =GHashTable *= via =tlw_str_map_new= / =tlw_i64_map_new= | scalar values boxed with =g_memdup2= | loops |

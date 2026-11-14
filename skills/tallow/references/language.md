@@ -37,7 +37,7 @@ Source of truth: `docs/language/*.org` in the tallow tree. Versions: features ma
 ```tallow
 module app.util prefix "au";       /* optional; must match path app/util.tlw */
 import app.model;                   /* unqualified + model.x */
-import app.io as IO;                /* IO.x only */
+import app.io as IO;                /* IO.x only: IO.Val, IO.VStr { s = .. }, IO.VStr { s } =>, v is IO.VNone */
 extern include "math.h";
 extern fn c_sqrt(x: f64) -> f64 = "sqrt";
 extern type Buf2 = "GString" free "tlw_buf_free";

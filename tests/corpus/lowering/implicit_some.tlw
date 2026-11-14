@@ -1,0 +1,21 @@
+/* lowering: a plain T where a scalar ?T is expected is wrapped in some (return, let, argument, match arm) */
+fn half(n: i64) -> ?i64 {
+	if n % 2 == 0 {
+		return n / 2;
+	}
+	return none;
+}
+
+fn or_zero(o: ?i64) -> i64 {
+	return o ?? 0;
+}
+
+fn main() {
+	let n = 4;
+	let a: ?i64 = n;
+	let b = match n > 3 {
+		true => n,
+		false => none,
+	};
+	print("${or_zero(half(n))} ${or_zero(a)} ${or_zero(b)} ${or_zero(7)}");
+}

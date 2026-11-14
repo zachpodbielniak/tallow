@@ -1787,7 +1787,12 @@ fn emit_index(em: Em, e: Expr, obj: Expr, index: Expr) -> own CVal {
 		return cv("((${ctype(em, x.elem, false)} *)g_hash_table_lookup(${a}, ${i}))", false);
 	}
 	let p = stmt_tmp_raw(em, "gpointer", "NULL", "p");
-	let some_v = opt_some(em, x.elem, "*(${ctype(em, x.elem, false)} *)${p}");
+	var some_v = "*(${ctype(em, x.elem, false)} *)${p}";
+	if !c.types[x.elem].nullable {
+		some_v = opt_some(em, x.elem, some_v);
+	}
+	/* a `{str: ?i64}` value is already the optional: a missing key and a
+	 * stored `none` both read `none` */
 	return cv("((${p} = g_hash_table_lookup(${a}, ${i})) != NULL ? ${some_v} : ${opt_none(em, x.elem)})", false);
 }
 
