@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs compiler debugging gdb dap
 #+created: 2026-11-12T12:00:00-0500
-#+updated: 2026-11-12T12:00:00-0500
-#+version: 0.19.0
+#+updated: 2026-11-14T00:30:00-0500
+#+version: 0.33.0
 
 Tallow programs are C programs, so gdb debugs them. Since tallow 0.19 it does so in Tallow terms: breakpoints and stepping by =.tlw= line, values printed as Tallow values, and a Debug Adapter Protocol server, =tallow dap= (installed also as =tallow-dap=), that gives an editor breakpoints, stepping and locals by Tallow name. gdb is the one dependency (Fedora package =gdb=); everything else is part of tallow.
 
@@ -117,7 +117,7 @@ The response is followed by =initialized=; =configurationDone= runs the program.
 :END:
 | Request | Does |
 |---------+------|
-| =initialize= | capabilities: =configurationDone=, function and conditional breakpoints, evaluate for hovers, =terminate= |
+| =initialize= | capabilities: =configurationDone=, function and conditional breakpoints, evaluate for hovers, =terminate=, and (0.33) =restart=, =setVariable=, =completions= (trigger character =.=), =loadedSources= |
 | =launch= | as above |
 | =setBreakpoints= | =-break-insert= at =file.tlw:LINE= (previous ones for the file deleted first); a line with no code is =verified: false= with gdb's message; =condition= is passed to gdb as C |
 | =setFunctionBreakpoints= | by Tallow name (=main=, =area=, =mod.f=), mapped to the C function |
@@ -130,11 +130,15 @@ The response is followed by =initialized=; =configurationDone= runs the program.
 | =continue=, =next=, =stepIn=, =stepOut= | =-exec-continue=, =-exec-next=, =-exec-step=, =-exec-finish= |
 | =pause= | =-exec-interrupt=; the stop is reported as =pause= |
 | =evaluate= | a Tallow local (with =.field= / =[i]= after it) in the frame, else the text as a C expression; =-exec CMD= runs a gdb console command |
+| =restart= | (0.33) end the run (interrupted first if it is running, killed quietly: no =exited= or =terminated= for it), check and build the program again (an edited source is picked up; gdb re-reads the symbols and resolves the breakpoints again) and run it from the start under the same breakpoints; =arguments= (the launch configuration) replaces =args= and =stopOnEntry=. Works after the program ended too |
+| =setVariable= | (0.33) a frame's local by its Tallow name (=variablesReference= of the frame), or a field or element shown under a variable (=variablesReference= of that variable, =name= as =variables= shows it: =y=, =[2]=); the value is a number, =true= / =false=, =none= (an empty =?T=), a string literal (a fresh copy is assigned; the old string is not freed) or any C expression gdb accepts; the response carries the new value as Tallow shows it |
+| =completions= | (0.33) for =text= up to =column=: after =expr.= the fields of the value in the frame (=type: field=), else the frame's locals under their Tallow names (=variable=) and the program's functions (=function=); each target has =start= / =length= of the word it replaces |
+| =loadedSources= | (0.33) the =.tlw= files the program was built from: the program, its imports and the standard library modules it loaded, with absolute paths |
 | =terminate=, =disconnect= | end gdb (and the program), remove the build |
 
 Events: =initialized=, =output= (program output; gdb's console messages as =console=), =stopped= (=breakpoint=, =entry=, =step=, =pause=, =exception= for a signal with its name), =exited= with the status, =terminated=.
 
-Frame ids are =thread × 1000 + level + 1=; =variablesReference= below 1000000 is a frame's locals, from 1000000 a gdb variable object (deleted whenever the program moves on).
+The adapter reads gdb's output without blocking (0.33): the serve loop polls stdin, gdb and the terminal, handles the requests, then reads what gdb had sent, which a request's own command may already have consumed. Frame ids are =thread × 1000 + level + 1=; =variablesReference= below 1000000 is a frame's locals, from 1000000 a gdb variable object (deleted whenever the program moves on).
 
 ** Locals by Tallow name
 :PROPERTIES:
@@ -173,7 +177,7 @@ If two functions use the same C name for different Tallow names, the C name is s
                  :stopOnEntry nil)))
 #+end_src
 
-Then =M-x dape RET tallow RET= in a =.tlw= buffer: =dape-breakpoint-toggle= on a line, =dape-continue=, =dape-next=, =dape-step-in=, =dape-step-out=, the locals in =dape-info=, =dape-repl= for =evaluate=. Program arguments go in =:args ["--verbose" "input.txt"]= (editable in the =M-x dape= prompt). The same adapter works from any DAP client (Neovim's nvim-dap: =type = 'executable', command = 'tallow', args = { 'dap' }=).
+=tallow-mode= (=editors/emacs/tallow-mode.el=, [[file:../getting-started/emacs.org][Emacs]]) is the =modes= entry. Then =M-x dape RET tallow RET= in a =.tlw= buffer: =dape-breakpoint-toggle= on a line, =dape-continue=, =dape-next=, =dape-step-in=, =dape-step-out=, the locals in =dape-info=, =dape-repl= for =evaluate= (with completion), =dape-info-variable-edit= (=setVariable=) and =dape-restart= (=restart=, which rebuilds an edited program). Program arguments go in =:args ["--verbose" "input.txt"]= (editable in the =M-x dape= prompt). The same adapter works from any DAP client (Neovim's nvim-dap: =type = 'executable', command = 'tallow', args = { 'dap' }=).
 
 * The suet debugger: time travel
 :PROPERTIES:
@@ -267,6 +271,7 @@ The same adapter with two more configurations, one live and one from a trace:
 - =/debug/autoload=: the printers load from the program's =.debug_gdb_scripts= on the safe path.
 - =/debug/dap=: a scripted session through every request above but =pause=, checking names, types, values, frames and events.
 - =/debug/dap-errors=: launch without a program, of a program that does not compile, an unsupported request.
+- =/debug/dap-extras= (0.33): the pipe the adapter reads gdb from is non-blocking (regression: the serve loop read gdb's output after handling requests that had already consumed it, and the blocking read hung a session at random), =loadedSources= (the program and the prelude), =completions= (locals by Tallow name, functions, the fields after =p.=), =setVariable= on locals (=x=, a =bool=) and on a struct's field under a variable, seen in the program's output, an unknown local refused; =restart= after the program ended from an edited source (the breakpoint holds, the new value shows) and =restart= while stopped (no =exited= / =terminated= for the killed run).
 - =/debug/dap-suet= (0.32; skipped when =tallow-suet= was not built): a suet session on =tests/debug/travel.tlw=: breakpoints, locals and a struct's fields, =evaluate=, =stepIn=, =stepOut=, =next=, =continue= with output, then =stepBack= to the loop's line and =reverseContinue= to the previous hits (the loop variable one less each time) and to the start, forward again without repeated output, the end as a stop and back from it, and the =record= trace written.
 - =/debug/dap-suet-replay=: post-mortem: a run recorded with =tallow run --backend=suet --record=, debugged from the trace alone.
 

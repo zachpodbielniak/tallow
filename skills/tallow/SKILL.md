@@ -51,7 +51,7 @@ Which features work depends on the version (see the roadmap table in [references
 | `inline c` / `lua` / `bash` | [references/inline.md](references/inline.md) |
 | Contracts as tests: `tallow fuzz` (requires-guided generation, shrinking, `--seed`, `--unproven`, `--tap`), the `tallow.fuzz` core (0.31) | [references/cli.md](references/cli.md) and [references/language.md](references/language.md) |
 | Capabilities: `uses fs/net/exec/env`, the sandbox, `sandbox(deferred)` + `sandbox_apply()`, `check --caps` (0.18, 0.24) | [references/language.md](references/language.md#capabilities-tallow-018) |
-| Debugging: `build -g`, gdb pretty-printers, `tallow dap` / Emacs dape (0.19); time travel on suet (`"backend": "suet"`, stepBack, reverseContinue, post-mortem `"replay"`, 0.32) | [references/debugging.md](references/debugging.md) |
+| Debugging: `build -g`, gdb pretty-printers, `tallow dap` / Emacs dape (0.19; restart, setVariable, completions, loadedSources 0.33); time travel on suet (`"backend": "suet"`, stepBack, reverseContinue, post-mortem `"replay"`, 0.32); Emacs `tallow-mode` / `ob-tallow` (0.33) | [references/debugging.md](references/debugging.md) |
 | Projects: `tallow.yaml`, `tallow new`, `tallow build`/`run`/`test` without a file, `list-packages` (0.20) | [references/cli.md](references/cli.md#projects-tallowyaml-020) |
 | Editor support: `tallow lsp` (completion, navigation, rename, semantic tokens, quick fixes), eglot / Neovim setup, include dirs (0.26) | [references/cli.md](references/cli.md#language-server-026) |
 | Hot reload: `--reloadable`, `tallow run --watch`, `TallowModule` reload/watch (0.21); `@state` / `@migrate` (0.29, references/language.md) | [references/embedding.md](references/embedding.md) and [references/cli.md](references/cli.md) |
@@ -88,6 +88,7 @@ tallow new app && cd app && tallow build     # (0.20) a tallow.yaml project
 tallow run --watch app.tlw                   # (0.21) hot-reload on edit
 tallow run --backend=suet --sandbox script.tlw  # (0.22) on the bytecode VM, sandboxed
 tallow repl                                  # (0.22) read-eval-print loop
+tallow repl --json                           # (0.33) the REPL for editors: JSON lines each way
 ```
 Use `-I DIR` for module directories. Full options: [references/cli.md](references/cli.md).
 

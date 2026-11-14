@@ -118,7 +118,7 @@ VERSION_H := $(OUTDIR)/include/tlw-version.h
 .PHONY: all runtime libtallow stage1 stage2 compiler tests test tests-unit tests-corpus \
         bootstrap-check regen-bootstrap gir install uninstall install-skills uninstall-skills \
         clean distclean help list-packages show-config check-deps fuzz coverage test-gtk \
-        test-valgrind tests-sanitize examples suet FORCE
+        test-valgrind tests-sanitize examples suet test-emacs FORCE
 
 all: runtime compiler libtallow suet
 

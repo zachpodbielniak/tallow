@@ -4,7 +4,7 @@
 #+categories: tallow docs reference
 #+created: 2026-11-08T21:00:00-0500
 #+updated: 2026-11-14T12:00:00-0500
-#+version: 0.21.0
+#+version: 0.33.1
 
 * tallow
 :PROPERTIES:
@@ -38,8 +38,9 @@ Exit status: 0 success, 1 compile errors (diagnostics on stderr), 2 usage error;
 | =tallow run --backend=suet [OPTIONS] FILE [ARGS]= | run on suet, the bytecode VM, instead of rendering to C: no gcc, no cache; the sandbox options below; status as the program's, 1 for a limit or a denied request, 2 when the program uses something suet cannot run yet; =--backend=c= is the default | 0.22.0 |
 | =tallow run --backend=suet --record TRACE FILE [ARGS]=, =--replay TRACE [FILE]= | record a run on suet, replay it exactly ([[file:../compiler/suet.org::#record-replay][record and replay]]); without =--backend=suet= the options are refused with a hint | 0.32.0 |
 | =tallow repl [OPTIONS]= | a read-eval-print loop on suet: statements, expressions (printed) and items; see [[file:../compiler/suet.org::#repl][the REPL]] | 0.22.0 |
+| =tallow repl --json [OPTIONS]= | the REPL for editors: one JSON object per line each way (=eval=, =complete=, =type=, =items=, =reset=; =value=, =output=, =error= with its code and span, =incomplete=, =candidates=); see [[file:../compiler/suet.org::#repl-json][the JSON protocol]] | 0.33.0 |
 | =tallow lsp= | language server on stdio (also installed as =tallow-lsp=): diagnostics, completion, hover, navigation, rename, semantic tokens, code actions and more; see [[file:../compiler/lsp.org][lsp]] | 0.9.0, complete in 0.26.0 |
-| =tallow dap [-I DIR] [--std DIR]= | Debug Adapter Protocol server on stdio over =gdb --interpreter=mi3= (also installed as =tallow-dap=): launch a =.tlw= built with =-g=, breakpoints by =.tlw= line, stepping, frames and locals by Tallow name; see [[file:../compiler/debugging.org::#dap][debugging]]; a launch with ="backend": "suet"= (or ="replay": TRACE=) runs on the VM instead, with =stepBack= and =reverseContinue= ([[file:../compiler/debugging.org::#suet][the suet debugger]], 0.32.0) | 0.19.0 |
+| =tallow dap [-I DIR] [--std DIR]= | Debug Adapter Protocol server on stdio over =gdb --interpreter=mi3= (also installed as =tallow-dap=): launch a =.tlw= built with =-g=, breakpoints by =.tlw= line, stepping, frames and locals by Tallow name, =restart=, =setVariable=, =completions=, =loadedSources= (0.33.0); see [[file:../compiler/debugging.org::#dap][debugging]]; a launch with ="backend": "suet"= (or ="replay": TRACE=) runs on the VM instead, with =stepBack= and =reverseContinue= ([[file:../compiler/debugging.org::#suet][the suet debugger]], 0.32.0) | 0.19.0 |
 | =tallow version= / =--version=, =--license=, =--help= | | 0.2.0 |
 
 Common options: =-I DIR=, =--std DIR=, =-g= / =--debug= (render, build: a =#line= before every C line of every function so gdb steps the =.tlw= source; build compiles at =-O0 -g3=; 0.19, see [[file:../compiler/debugging.org::#lines][debugging]]), =--no-line=, =--no-prelude=, =-v= (show the gcc command), =-o FILE=, =-H FILE=, =--public-header FILE= (render: the root module's API alone, with GTK-Doc, for a library's installed header; 0.27, see [[file:gir.org::#public-header][GIR]]), =--gir FILE=, =-l LINE= and =--c-only= (explain), =--test= (render/build the test runner), =--rebuild= (run/test), =--reloadable= (render/build/explain: the reloadable form, 0.21), =--watch= (run, before FILE, 0.21), =-t NAME= / =--target NAME= (project build, run, check, list-packages: one target), =--lib= (new), and the C dependency options below; the fuzz options are under [[#fuzz][fuzz]].
@@ -136,7 +137,7 @@ The program behind =tallow run --backend=suet= and =tallow repl= (0.22.0), insta
 | Command | Does |
 |---------+------|
 | =tallow-suet run [OPTIONS] FILE [ARGS]= | check, compile to bytecode and run FILE (=run= may be left out) |
-| =tallow-suet repl [OPTIONS]= | the REPL |
+| =tallow-suet repl [--json] [OPTIONS]= | the REPL (=--json=: [[file:../compiler/suet.org::#repl-json][the JSON protocol]], 0.33) |
 | =tallow-suet disasm FILE= | the bytecode listing (one instruction per line, function entries labelled) and what suet cannot run |
 | =tallow-suet dap [-I DIR] [--std DIR]= | (0.32) the suet debugger: DAP on stdin/stdout over the VM, with time travel; =tallow dap= hands a launch with ="backend": "suet"= or ="replay"= to it ([[file:../compiler/debugging.org::#suet][the suet debugger]]) |
 

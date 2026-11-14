@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs getting-started
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-12T13:00:00-0500
-#+version: 0.20.0
+#+updated: 2026-11-14T00:30:00-0500
+#+version: 0.33.0
 
 * Start here
 :PROPERTIES:
@@ -22,6 +22,7 @@ Tallow — *Tallow Ain't Like Lame Obsolete Wrappers* — is a procedural langua
 8. [[file:../../examples/README.org][Examples]] — complete programs across GTK 4, libadwaita, GIO, libsoup, json-glib, GStreamer, GObject classes, Lua and shell scripting, each built (and most run) by the test suite.
 9. [[file:embedding.org][Embedding Tallow]] — load and call Tallow code from your own C program with libtallow (0.12.0).
 10. [[file:suet.org][Running on suet]] — no C compiler: the bytecode VM, its sandbox and =tallow repl= (0.22.0).
+11. [[file:emacs.org][Emacs]] — =tallow-mode=, Org Babel blocks run on suet (=ob-tallow=), the REPL, eglot and dape (0.33.0).
 
 There is one compiler, =tallow=, written in Tallow; it builds from its own checked-in C, so all you need is =gcc= and GLib.
 
@@ -31,5 +32,5 @@ There is one compiler, =tallow=, written in Tallow; it builds from its own check
 :END:
 - =tallow explain FILE= (or =-l LINE=) shows each item beside the C it becomes — the fastest way to learn the lowering ([[file:../compiler/explain.org][explain]]).
 - =tallow fmt -w FILES= re-indents source with tabs and collapses runs of blank lines; it never changes tokens ([[file:../compiler/fmt.org][fmt]]).
-- =tallow lsp= (also =tallow-lsp=) is a language server: diagnostics as you type, completion (also on code that does not compile yet), hover with the type and C prototype, navigation, references, rename, semantic highlighting, inlay hints, quick fixes and formatting. Point your editor's LSP client at it for =.tlw= files; [[file:../compiler/lsp.org::#editors][lsp]] has the eglot and Neovim setup.
+- =tallow lsp= (also =tallow-lsp=) is a language server: diagnostics as you type, completion (also on code that does not compile yet), hover with the type and C prototype, navigation, references, rename, semantic highlighting, inlay hints, quick fixes and formatting. Point your editor's LSP client at it for =.tlw= files; [[file:../compiler/lsp.org::#editors][lsp]] has the eglot and Neovim setup, and [[file:emacs.org][tallow-mode]] registers it with eglot itself.
 - =tallow render FILE -o lib.c -H lib.h --gir Ns-1.0.gir= turns a module into a C library with a header and a GIR ([[file:../language/gobject.org::#gir-export][exporting]]).

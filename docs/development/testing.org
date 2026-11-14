@@ -3,7 +3,7 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs development
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-14T00:30:00-0500
 #+version: 0.0.1
 
 * make tests
@@ -31,6 +31,7 @@ Hermetic (no network, no host changes), zero warnings, and required before any t
 | Docs | =tests/support/org-snippets.sh= | every =:tangle check= / =:tangle run= example in =docs/= (and =:tangle tallow=) checks with =tallow check= |
 | suet | =tests/support/check-suet.sh= (0.22.0, built with libffi) | the run corpus, the headless GIR corpus and the headless examples through both backends (=tallow run= and =tallow run --backend=suet=) with stdout, stderr and status diffed; =tests/corpus/suet-skip.txt= (what suet cannot run yet, printed with the coverage); =tests/corpus/suet/= goldens for limits, the sandbox and a REPL transcript (=NAME.flags=, =NAME.repl=); =tests/libtallow-suet/test-suet.c= tests the pure step state by state and the =TallowSuet= API |
 | Skill | =tests/support/check-skill.sh= | frontmatter, links, sizes, install round trip into a temp =HOME= |
+| Emacs | =make test-emacs= (0.33.0; =editors/emacs/test/*.el=) | =tallow-mode= and =ob-tallow= under ERT in batch Emacs against the tallow just built: syntax (nested interpolation, heredocs, characters, lambdas), font-lock, indentation equal to =tallow fmt= over the whole tree and its corpus, imenu, the =compilation-mode= rules, eglot registration, Org blocks run on suet, byte-compile with warnings as errors and checkdoc; skipped with a message without =emacs= (=EMACS=...= names another) |
 | Shell | =shellcheck tests/support/*.sh= | |
 
 * The corpus
