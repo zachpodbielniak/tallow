@@ -77,6 +77,11 @@ struct VCtx {
 	/* the parameters: SMT names and Tallow names, for counterexamples */
 	pnames: own [str],
 	pshown: own [str],
+	/* 0.35.2: the uncontracted pure functions being inlined (outermost
+	 * first), and the returns of their bodies, two entries each: the
+	 * condition it is reached under and its value */
+	inl_stack: own [i64],
+	inl_rets: own [str],
 }
 
 /* the outcome of `tallow verify` over a program */
@@ -520,10 +525,20 @@ fn eval_call(v: VCtx, st: VState, e: Expr, callee: Expr, args: [Expr]) -> own st
 		vfail(v, "calls `${f.name}`, which returns a `${tname(c, f.ret_ty)}` (line ${e.loc.line})");
 		return "".dup();
 	}
+	/* tallow.math's wrapping functions (0.35.2): modular arithmetic, no overflow */
+	let wt = wrap_term(c, e.item, terms);
+	if wt.len() > 0 {
+		return wt;
+	}
 	if f.contracts.len() == 0 {
 		if !f.is_pure || unit {
 			vfail(v, "calls `${f.name}`, which has no contract and is not `pure` (line ${e.loc.line})");
 			return "".dup();
+		}
+		/* a small one (0.35.2): its body, with the arguments bound */
+		let it = inline_call(v, st, e.item, terms);
+		if it.len() > 0 {
+			return it;
 		}
 		/* a pure function without a contract: equal arguments, equal results */
 		let uf = "uf_${f.c_name}";
@@ -595,6 +610,168 @@ fn eval_call(v: VCtx, st: VState, e: Expr, callee: Expr, args: [Expr]) -> own st
 	ens.push(")");
 	v.axioms.push("(=> (and ${live(st)} ${req.str()}) ${ens.str()})");
 	return r;
+}
+
+/* ---- wrapping and inlined calls (0.35.2) ---- */
+
+pure fn two64() -> str {
+	return "18446744073709551616";
+}
+
+/*
+ * wrap_term: the term of a call of one of tallow.math's functions whose
+ * overflow is defined: the reinterpreting casts wrap_u64 / wrap_i64, the
+ * u64 wrapping_*_u64 and the i64 wrapping_* (two's complement). "" for
+ * any other function. These are how a program says a wrap is meant, which
+ * `as u64` of a negative value cannot (verify obliges a cast to keep the
+ * value).
+ */
+pure fn wrap_term(c: Compiler, id: i64, a: [str]) -> own str {
+	let md = c.modules[id / ITEM_SHIFT].name ?? "";
+	if md != "tallow.math" {
+		return "".dup();
+	}
+	let n = item_of(c, id).name;
+	let m = two64();
+	if n == "wrap_u64" && a.len() == 1 {
+		return "(ite (< ${a[0]} 0) (+ ${a[0]} ${m}) ${a[0]})";
+	}
+	if n == "wrap_i64" && a.len() == 1 {
+		return "(ite (>= ${a[0]} 9223372036854775808) (- ${a[0]} ${m}) ${a[0]})";
+	}
+	if a.len() != 2 {
+		return "".dup();
+	}
+	let op = match n.strip_suffix("_u64") {
+		"wrapping_add" => "+", "wrapping_sub" => "-", "wrapping_mul" => "*", _ => "",
+	};
+	if op.len() == 0 {
+		return "".dup();
+	}
+	let u = "(mod (${op} ${a[0]} ${a[1]}) ${m})";
+	if n.ends_with("_u64") {
+		return u;
+	}
+	return "(ite (>= ${u} 9223372036854775808) (- ${u} ${m}) ${u})";
+}
+
+/*
+ * the statements of a body inline_call takes (no loop, `break`, `continue`
+ * or tuple binding), counted; -1 when it has another one
+ */
+pure fn inline_size(b: Block) -> i64 {
+	var n = 0;
+	for s in b.stmts {
+		let k = inline_size_stmt(s);
+		if k < 0 {
+			return -1;
+		}
+		n += k;
+	}
+	return n;
+}
+
+pure fn inline_size_stmt(s: Stmt) -> i64 {
+	return match s.k {
+		SLet { .. } => 1,
+		SAssign { .. } => 1,
+		SReturn { .. } => 1,
+		SExpr { .. } => 1,
+		SIf { then_b, else_s, .. } => {
+			let t = inline_size(then_b);
+			let e = match else_s {
+				some x => inline_size_stmt(x),
+				none => 0,
+			};
+			match t < 0 || e < 0 {
+				true => -1,
+				false => 1 + t + e,
+			}
+		},
+		SBlock { body } => inline_size(body),
+		_ => -1,
+	};
+}
+
+/*
+ * inline_call: a call of a small pure function without a contract as its
+ * body (0.35.2): the body is executed symbolically with the parameters
+ * bound to the argument terms, and its returns merge into one `ite` term.
+ * Like a contracted callee's ensures, its own soundness is assumed, not
+ * obliged here: its body makes no obligations, and its result is assumed
+ * inside its type where the call is made (as the uninterpreted function
+ * it replaces was). Give it a contract to prove it. Not for recursion (through the stack of functions being
+ * inlined, at most 3 deep), loops, or a body over 40 statements; a body
+ * outside the fragment is not inlined either. "" when it is not inlined:
+ * the call is then an uninterpreted function, as before.
+ */
+fn inline_call(v: VCtx, st: VState, fid: i64, terms: [str]) -> own str {
+	let c = v.c;
+	let f = item_of(c, fid);
+	if fid == v.fid || v.inl_stack.len() >= 3 || f.contracts.len() > 0 || !f.is_pure {
+		return "".dup();
+	}
+	for x in v.inl_stack {
+		if x == fid {
+			return "".dup();
+		}
+	}
+	var body_ok = false;
+	match f.k {
+		IFn { body, .. } => {
+			let n = inline_size(body);
+			body_ok = n > 0 && n <= 40;
+		}
+		_ => {}
+	}
+	if !body_ok || v.fail.len() > 0 {
+		return "".dup();
+	}
+	let ob0 = v.obs.len();
+	let ax0 = v.axioms.len();
+	let start = v.inl_rets.len();
+	var cst = VState { env = env_copy(st.env), pc = live(st), done = "false" };
+	for i, prm in item_params(c, f) {
+		if prm.sym >= 0 && i < terms.len() {
+			cst.env[prm.sym] = terms[i].dup();
+		}
+	}
+	v.inl_stack.push(fid);
+	let saved_obs = v.no_obs;
+	v.no_obs = true;
+	match f.k {
+		IFn { body, .. } => exec_block(v, cst, body),
+		_ => {}
+	}
+	v.no_obs = saved_obs;
+	v.inl_stack.pop();
+	var rets: [str] = [];
+	while v.inl_rets.len() > start {
+		rets.push(v.inl_rets.pop());
+	}
+	/* rets is reversed: value, condition, value, condition, ... */
+	if v.fail.len() > 0 || rets.len() == 0 {
+		/* outside the fragment: forget what it added, call it uninterpreted */
+		v.fail = "".dup();
+		while v.obs.len() > ob0 {
+			v.obs.pop();
+		}
+		while v.axioms.len() > ax0 {
+			v.axioms.pop();
+		}
+		return "".dup();
+	}
+	/* the last return's value where no earlier one is reached */
+	var t = rets[0].dup();
+	var i = 2;
+	while i + 1 < rets.len() {
+		t = "(ite ${rets[i + 1]} ${rets[i]} ${t})";
+		i += 2;
+	}
+	if sort_of(c, f.ret_ty) == "Int" {
+		v.axioms.push("(=> ${live(st)} ${in_range(c, f.ret_ty, t)})");
+	}
+	return t;
 }
 
 /* the condition of an arm's pattern against scrutinee terms, binding names */
@@ -908,7 +1085,13 @@ fn exec(v: VCtx, st: VState, s: Stmt) {
 				}
 				none => {}
 			}
-			check_ensures(v, st, rv, s.loc.line);
+			if v.inl_stack.len() > 0 {
+				/* the return of an inlined function: its value where reached */
+				v.inl_rets.push(live(st));
+				v.inl_rets.push(rv);
+			} else {
+				check_ensures(v, st, rv, s.loc.line);
+			}
 			st.done = "(or ${st.done} ${st.pc})";
 		}
 		SBlock { body } => exec_block(v, st, body),
@@ -1107,7 +1290,7 @@ pure fn model_value(out: str, name: str) -> own str {
 fn verify_fn(c: Compiler, id: i64, slv: str, dir: str, overflow: bool, timeout: i64, cex_on: bool, rep: VReport) {
 	let f = item_of(c, id);
 	var v = VCtx { c = c, fid = id, decls = buf_new(), declared = {}, axioms = [], obs = [], fresh = 0, fail = "",
-		no_obs = false, overflow = overflow, pnames = [], pshown = [] };
+		no_obs = false, overflow = overflow, pnames = [], pshown = [], inl_stack = [], inl_rets = [] };
 	var st = VState { env = {}, pc = "true", done = "false" };
 	/* the parameters, in range, with the requires assumed */
 	for prm in item_params(c, f) {

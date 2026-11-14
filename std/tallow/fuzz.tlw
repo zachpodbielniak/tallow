@@ -22,6 +22,8 @@
  */
 module tallow.fuzz prefix "tallow_fuzz";
 
+import tallow.math as M;
+
 /* ---- the generator: splitmix64, a value ---- */
 
 /* the PRNG state; every step returns the next one */
@@ -205,21 +207,24 @@ pure fn int_offset(t: i64, d: i64, lo: i64, hi: i64) -> i64
 	ensures (d >= 0 && result >= t) || (d < 0 && result <= t)
 	ensures d != 0 || result == t
 {
+	/* the room is counted in u64 modulo 2^64 (tallow.math's wrap_u64 and
+	 * wrapping_*_u64, 0.35.2: the casts wrap on purpose, which tallow
+	 * verify proves exact here instead of reporting overflow) */
 	if d >= 0 {
-		/* room above t, counted in u64 so it never overflows */
-		let room = (hi as u64) - (t as u64);
+		/* room above t */
+		let room = M.wrapping_sub_u64(M.wrap_u64(hi), M.wrap_u64(t));
 		if (d as u64) > room {
 			return hi;
 		}
-		return ((t as u64) + (d as u64)) as i64;
+		return M.wrap_i64(M.wrapping_add_u64(M.wrap_u64(t), d as u64));
 	}
-	let room = (t as u64) - (lo as u64);
+	let room = M.wrapping_sub_u64(M.wrap_u64(t), M.wrap_u64(lo));
 	/* |d| as u64: -(d + 1) + 1 never overflows */
 	let mag = ((0 - (d + 1)) as u64) + 1;
 	if mag > room {
 		return lo;
 	}
-	return ((t as u64) - mag) as i64;
+	return M.wrap_i64(M.wrapping_sub_u64(M.wrap_u64(t), mag));
 }
 
 /* ---- sizes (0.34) ---- */

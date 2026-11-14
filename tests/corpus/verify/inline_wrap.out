@@ -1,0 +1,15 @@
+digit_value:
+  proved   line 23: no overflow in `-` (`i64`)
+  proved   line 23: `ensures result >= 0 && result <= 9` (line 21) at this return
+mag:
+  proved   line 30: no overflow in `*` (`i64`)
+  proved   line 30: `ensures result >= 0` (line 28) at this return
+wrong:
+  FAILED   line 38: `ensures result >= 0` (line 36) at this return (counterexample: n = -10)
+bits:
+  proved   line 45: `ensures x >= 0 || result > 9223372036854775807` (line 43) at this return
+back:
+  proved   line 51: `ensures result == x` (line 49) at this return
+distance:
+  proved   line 58: `ensures result >= 0` (line 56) at this return
+verify: 6 functions, 7 proved, 1 failed, 0 unknown, 0 skipped

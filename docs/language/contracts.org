@@ -188,7 +188,7 @@ Each function with a contract, or with a loop that has one, is executed symbolic
 - each loop =invariant= on entry and after one round of the body from any state where it and the condition hold;
 - each =decreases= measure: at least 0 and lower after a round of the loop, or at a recursive call;
 - no division or remainder by zero;
-- no arithmetic result outside its integer type (=i64=, =u8=, ...): signed overflow is undefined in C. =--no-overflow= skips these.
+- no arithmetic result outside its integer type (=i64=, =u8=, ...): signed overflow is undefined in C. =--no-overflow= skips these. A wrap that is meant is written with =tallow.math='s =wrap_u64(x)= (=x as u64=, =x + 2^64= for a negative =x=), =wrap_i64(u)= (=u as i64=) and =wrapping_add_u64=, =wrapping_sub_u64=, =wrapping_mul_u64= (modulo 2^64; 0.35.2): they compile to the same C as the cast or the operator, and =verify= reads them as the modular arithmetic they are (so does it =wrapping_add=, =wrapping_sub= and =wrapping_mul= on =i64=), with no overflow obligation.
 
 A failed obligation shows a counterexample, the values of the parameters (and of the loop's variables) that break it:
 
@@ -201,7 +201,7 @@ The exit status is 0 when every obligation is proved, 1 when one failed or the s
 ** How
 - Integers are SMT =Int= and booleans =Bool=; =/= and =%= truncate as in C (=tdiv=, =tmod= in the script's prelude). Parameters, loop variables and call results are kept inside their types' ranges.
 - Branches (=if=, =match=, clauses and their guards) are merged with =ite=; returns are tracked, so code after a return in one branch only runs on the others.
-- Calls are modular. A call of a function with a contract checks its =requires= and assumes its =ensures= for a fresh result. A call of a =pure= function without a contract is an uninterpreted function: equal arguments give equal results, nothing more.
+- Calls are modular. A call of a function with a contract checks its =requires= and assumes its =ensures= for a fresh result. A call of a small =pure= function without a contract is inlined (0.35.2): its body is executed with the arguments in place of its parameters and its returns merge into one term, so =requires is_digit_byte(c)= or a call of =sign(n)= says what the body says. Its own soundness is assumed rather than proved there (its body makes no obligations, and its result is assumed inside its type, as a contracted callee's =ensures= are assumed); give it a contract to prove it. Inlining stops at recursion, at three nested calls, at loops, =break= and =continue=, at bodies over 40 statements and at bodies outside the fragment; such a call is an uninterpreted function, as every uncontracted call was before 0.35.2: equal arguments give equal results, nothing more.
 - A loop is cut at its invariants (=true= when there are none): the variables the body assigns get fresh values that satisfy them, and after the loop the invariants hold and the condition does not. A weak invariant is therefore the usual reason a true property fails to prove.
 - Arithmetic in contract clauses is exact (no overflow obligations); at run time the same clause is evaluated in the C types, so keep contract arithmetic small.
 
