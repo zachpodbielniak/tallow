@@ -31,6 +31,7 @@ import tallowc.util;
 import tallowc.diag;
 import tallowc.ast;
 import tallowc.types;
+import tallowc.units;
 import tallow.fuzz;
 
 /* ---- plans ---- */
@@ -50,6 +51,10 @@ struct FuzzPlan {
 	filtered: own [str],
 	/* the domains as read from requires, for the report: `n in [0, 10]` */
 	bounds: own [str],
+	/* per parameter, the unit of the numbers it holds as the harness
+	 * spells it ("" for none; 0.35.2): a counterexample is written
+	 * `f(3<ms>)` so it compiles */
+	units: own [str],
 }
 
 /* the domain table being built for one function */
@@ -767,7 +772,7 @@ pure fn plan_fn(c: Compiler, id: i64, max_len: i64) -> own FuzzPlan {
  */
 pure fn plan_fn_opts(c: Compiler, id: i64, max_len: i64, ascii: bool, max_int: i64) -> own FuzzPlan {
 	let f = item_of(c, id);
-	var p = FuzzPlan { item = id, name = f.name.dup(), skip = "", tab = [], params = [], guided = [], filtered = [], bounds = [] };
+	var p = FuzzPlan { item = id, name = f.name.dup(), skip = "", tab = [], params = [], guided = [], filtered = [], bounds = [], units = [] };
 	if f.is_async {
 		p.skip = "an async function".dup();
 		return p;
@@ -791,6 +796,7 @@ pure fn plan_fn_opts(c: Compiler, id: i64, max_len: i64, ascii: bool, max_int: i
 			return p;
 		}
 		orig.push(DField { name = prm.name.dup(), dom = dom_copy(d) });
+		p.units.push(unit_spell(c, inner_unit(c, prm.ty), false));
 		p.params.push(DField { name = prm.name.dup(), dom = d });
 	}
 	/* requires: each conjunct read into the domains, or left to the filter */
@@ -845,6 +851,140 @@ pure fn rt() -> str {
 	return "tlw_fuzz_rt";
 }
 
+/* ---- units in the harness (0.35.2) ---- */
+
+/* is a unit base a function's unit variable (`sq'3:u`)? */
+pure fn is_uvar_base(base: str) -> bool {
+	return base.contains("'");
+}
+
+/*
+ * unit_spell: a unit key as Tallow source in the root module: its own
+ * units by name, another module's by their full path (`tallow.units.s`,
+ * which resolves however the root imported it), each with its exponent.
+ * A unit variable is dropped (the harness instantiates it with `1`, so the
+ * call solves it to the plain number), or kept by name when `vars` (the
+ * requires predicate of a unit-generic function declares the same
+ * variables). "" for dimensionless.
+ */
+pure fn unit_spell(c: Compiler, key: str, vars: bool) -> own str {
+	let root = c.modules[c.root].name ?? "";
+	var parts: [str] = [];
+	for base, e in unit_terms(key) {
+		if e == 0 {
+			continue;
+		}
+		var name = unit_short(base);
+		if is_uvar_base(base) {
+			if !vars {
+				continue;
+			}
+		} else {
+			let modname = match base.rfind(":") {
+				some at => base[0..at],
+				none => "",
+			};
+			if modname != root && modname.len() > 0 {
+				name = "${modname}.${name}";
+			}
+		}
+		if e != 1 {
+			name = "${name}^${e}";
+		}
+		parts.push(name);
+	}
+	return parts.join("*");
+}
+
+/*
+ * htype: type t as the harness writes it (tname, with units spelled by
+ * unit_spell so they resolve in the root module)
+ */
+pure fn htype(c: Compiler, t: i64, vars: bool) -> own str {
+	if t < 0 {
+		return tname(c, t);
+	}
+	let x = c.types[t];
+	var q = "".dup();
+	if x.nullable {
+		q = "?".dup();
+	}
+	if x.kind == KArray && !(is_pointer(c, x.elem) && !x.elem_own) {
+		return "${q}[${htype(c, x.elem, vars)}]";
+	}
+	if is_number(c, t) {
+		let u = unit_spell(c, x.unit, vars);
+		if u.len() > 0 {
+			return "${q}${prim_name(x.kind)}<${u}>";
+		}
+		return "${q}${prim_name(x.kind)}";
+	}
+	return tname(c, t);
+}
+
+/* the unit of the numbers a type holds: its own, or its elements' (through arrays and optionals) */
+pure fn inner_unit(c: Compiler, t: i64) -> str {
+	if t < 0 {
+		return "";
+	}
+	if c.types[t].kind == KArray {
+		return inner_unit(c, c.types[t].elem);
+	}
+	return tunit(c, t);
+}
+
+/* a value as Tallow source, its numbers with unit u (`3<ms>`, `[1<ms>]`) */
+pure fn show_unit(tab: [DNamed], d: Dom, v: Val, u: str) -> own str {
+	if u.len() == 0 {
+		return show(tab, d, v);
+	}
+	return match v {
+		VInt { .. } => "${show(tab, d, v)}<${u}>",
+		VFloat { .. } => match show(tab, d, v).starts_with("(") {
+			/* NaN and the infinities are expressions: cast them */
+			true => "(${show(tab, d, v)} as f64<${u}>)",
+			false => "${show(tab, d, v)}<${u}>",
+		},
+		VArr { elems } => match d {
+			DArr { elem, .. } => {
+				var parts: [str] = [];
+				for x in elems {
+					parts.push(show_unit(tab, elem, x, u));
+				}
+				"[${parts.join(", ")}]"
+			},
+			_ => show(tab, d, v),
+		},
+		VSome { inner } => match d {
+			DOpt { inner = id } => show_unit(tab, id, inner, u),
+			_ => show(tab, d, v),
+		},
+		_ => show(tab, d, v),
+	};
+}
+
+/* a plan's call as Tallow source, with the parameters' units */
+pure fn show_call_units(p: FuzzPlan, a: Args) -> own str {
+	var parts: [str] = [];
+	for i, prm in p.params {
+		var u = "";
+		if i < p.units.len() {
+			u = p.units[i];
+		}
+		parts.push(show_unit(p.tab, prm.dom, a.vals[i], u));
+	}
+	return "${p.name}(${parts.join(", ")})";
+}
+
+/* a read number given its unit: `(e as i64<ms>)`, or e itself */
+pure fn with_unit_cast(c: Compiler, t: i64, e: str) -> own str {
+	let u = unit_spell(c, tunit(c, t), false);
+	if u.len() == 0 {
+		return e.dup();
+	}
+	return "(${e} as ${prim_name(c.types[t].kind)}<${u}>)";
+}
+
 /* an expression reading a value of type t (nn: its non-optional form) */
 pure fn read_expr(c: Compiler, t: i64, nn: bool) -> own str {
 	let x = c.types[t];
@@ -856,19 +996,19 @@ pure fn read_expr(c: Compiler, t: i64, nn: bool) -> own str {
 		return "${rt()}.fuzz_bool(tlw_fz_in)";
 	}
 	if k == KI64 {
-		return "${rt()}.fuzz_i64(tlw_fz_in)";
+		return with_unit_cast(c, t, "${rt()}.fuzz_i64(tlw_fz_in)");
 	}
 	if k == KU64 {
-		return "${rt()}.fuzz_u64(tlw_fz_in)";
+		return with_unit_cast(c, t, "${rt()}.fuzz_u64(tlw_fz_in)");
 	}
 	if is_int(c, t) {
-		return "(${rt()}.fuzz_i64(tlw_fz_in) as ${prim_name(k)})";
+		return with_unit_cast(c, t, "(${rt()}.fuzz_i64(tlw_fz_in) as ${prim_name(k)})");
 	}
 	if k == KF64 {
-		return "${rt()}.fuzz_f64(tlw_fz_in)";
+		return with_unit_cast(c, t, "${rt()}.fuzz_f64(tlw_fz_in)");
 	}
 	if k == KF32 {
-		return "(${rt()}.fuzz_f64(tlw_fz_in) as f32)";
+		return with_unit_cast(c, t, "(${rt()}.fuzz_f64(tlw_fz_in) as f32)");
 	}
 	if k == KStr {
 		return "${rt()}.fuzz_str(tlw_fz_in)";
@@ -890,7 +1030,7 @@ pure fn readers_for(c: Compiler, t: i64, nn: bool, done: {str: bool}, out: Buf) 
 		return;
 	}
 	done[key] = true;
-	var tn = tname(c, t);
+	var tn = htype(c, t, false);
 	if nn && tn.starts_with("?") {
 		tn = tn[1..];
 	}
@@ -904,7 +1044,7 @@ pure fn readers_for(c: Compiler, t: i64, nn: bool, done: {str: bool}, out: Buf) 
 		body.push("\tif ${rt()}.fuzz_i64(tlw_fz_in) == 0 {\n\t\treturn none;\n\t}\n\tlet v = ${read_expr(c, t, true)};\n\treturn some(v);\n");
 	} else if k == KArray {
 		readers_for(c, x.elem, false, done, out);
-		body.push("\tlet n = ${rt()}.fuzz_i64(tlw_fz_in);\n\tvar a: [${tname(c, x.elem)}] = [];\n\tfor _ in 0..n {\n\t\tlet e = ${read_expr(c, x.elem, false)};\n\t\ta.push(e);\n\t}\n\treturn a;\n");
+		body.push("\tlet n = ${rt()}.fuzz_i64(tlw_fz_in);\n\tvar a: [${htype(c, x.elem, false)}] = [];\n\tfor _ in 0..n {\n\t\tlet e = ${read_expr(c, x.elem, false)};\n\t\ta.push(e);\n\t}\n\treturn a;\n");
 	} else if k == KStruct {
 		let it = item_of(c, x.item);
 		var inits: [str] = [];
@@ -954,9 +1094,18 @@ pure fn case_source(c: Compiler, p: FuzzPlan, k: i64) -> own str {
 		b.push("\tlet ${prm.name} = ${read_expr(c, prm.ty, false)};\n");
 		args.push(prm.name.dup());
 	}
-	for kc in f.contracts {
-		if kc.kind == "requires" {
-			b.push("\tif !(${kc.text}) {\n\t\treturn 1;\n\t}\n");
+	if f.uparams.len() > 0 {
+		/* a unit-generic function (0.35.2): its requires may name the unit
+		 * variables (`0.0<u>`), which mean nothing in the case, so they are
+		 * checked in a predicate with the function's own unit parameters */
+		if has_requires(f) {
+			b.push("\tif !tlw_fuzz_req_${k}(${args.join(", ")}) {\n\t\treturn 1;\n\t}\n");
+		}
+	} else {
+		for kc in f.contracts {
+			if kc.kind == "requires" {
+				b.push("\tif !(${kc.text}) {\n\t\treturn 1;\n\t}\n");
+			}
 		}
 	}
 	b.push("\t${rt()}.fuzz_mark(\"call\", 0);\n");
@@ -976,6 +1125,44 @@ pure fn case_source(c: Compiler, p: FuzzPlan, k: i64) -> own str {
 		stmt = "unsafe {\n\t\t${stmt}\n\t}";
 	}
 	b.push("\t${stmt}\n\treturn 0;\n}\n\n");
+	if f.uparams.len() > 0 && has_requires(f) {
+		b.push(req_predicate(c, f, k));
+	}
+	return b.take();
+}
+
+/* does a function have a requires clause? */
+pure fn has_requires(f: Item) -> bool {
+	for kc in f.contracts {
+		if kc.kind == "requires" {
+			return true;
+		}
+	}
+	return false;
+}
+
+/*
+ * req_predicate: the requires clauses of a unit-generic function as a
+ * function of the same unit parameters and parameter types (borrowed), so
+ * a clause such as `x >= 0.0<u>` checks as it does in the function
+ */
+pure fn req_predicate(c: Compiler, f: Item, k: i64) -> own str {
+	var gs: [str] = [];
+	for u in f.uparams {
+		gs.push("unit ${u}");
+	}
+	var ps: [str] = [];
+	for prm in item_params(c, f) {
+		ps.push("${prm.name}: ${htype(c, prm.ty, true)}");
+	}
+	var b = buf_new();
+	b.push("fn tlw_fuzz_req_${k}<${gs.join(", ")}>(${ps.join(", ")}) -> bool {\n");
+	for kc in f.contracts {
+		if kc.kind == "requires" {
+			b.push("\tif !(${kc.text}) {\n\t\treturn false;\n\t}\n");
+		}
+	}
+	b.push("\treturn true;\n}\n\n");
 	return b.take();
 }
 
@@ -1332,7 +1519,7 @@ fn shrink_failure(p: FuzzPlan, k: i64, o: FuzzOpts, start: own Args, msg: own st
 		steps += 1;
 	}
 	return FuzzResult { name = p.name.dup(), verdict = "FAILED", passed = 0, rejected = 0, detail = "",
-		call = show_call(p.tab, p.name, p.params, cur), msg = cur_msg, steps = steps, lines = 0, covered = 0 };
+		call = show_call_units(p, cur), msg = cur_msg, steps = steps, lines = 0, covered = 0 };
 }
 
 /*
