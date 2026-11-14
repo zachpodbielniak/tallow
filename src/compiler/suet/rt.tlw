@@ -103,7 +103,9 @@ pure fn suet_cmpu(op: i64, a: i64, b: i64) -> bool {
 
 /* @v wrapped to @bits (8, 16 or 32), sign- or zero-extended, as storing it
  * in a narrower C type does */
-pure fn suet_trunc(v: i64, bits: i64, is_signed: i64) -> i64 {
+pure fn suet_trunc(v: i64, bits: i64, is_signed: i64) -> i64
+	ensures bits <= 0 || bits >= 64 || suet_trunc(result, bits, is_signed) == result
+{
 	if bits <= 0 || bits >= 64 {
 		return v;
 	}
@@ -164,7 +166,9 @@ pure fn is_digit(b: u8) -> bool {
 	return b >= 48 && b <= 57;
 }
 
-pure fn parse_spec(spec: str) -> own Spec {
+pure fn parse_spec(spec: str) -> own Spec
+	ensures result.width >= 0 && result.prec >= -1
+{
 	let b = spec.bytes();
 	var sp = Spec { left = false, zero = false, width = 0, prec = -1, conv = "" };
 	var i = 0;
@@ -200,7 +204,9 @@ pure fn parse_spec(spec: str) -> own Spec {
 }
 
 /* @text padded to the spec's width; zeros go after a sign */
-pure fn pad(text: str, sp: Spec, numeric: bool) -> own str {
+pure fn pad(text: str, sp: Spec, numeric: bool) -> own str
+	ensures result.len() >= text.len() && (result.len() == text.len() || result.len() == sp.width)
+{
 	if sp.width <= 0 || text.len() >= sp.width {
 		return text.dup();
 	}
@@ -219,7 +225,9 @@ pure fn pad(text: str, sp: Spec, numeric: bool) -> own str {
 }
 
 /* at least @prec digits (printf's precision for integers) */
-pure fn min_digits(text: str, prec: i64) -> own str {
+pure fn min_digits(text: str, prec: i64) -> own str
+	ensures result.len() >= text.len() && (prec < 0 || result.len() >= prec)
+{
 	if prec < 0 {
 		return text.dup();
 	}
