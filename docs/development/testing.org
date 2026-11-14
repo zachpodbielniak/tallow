@@ -88,6 +88,8 @@ cat build/release/fuzz-self/tests_fuzz_json_fuzz.log
 
 =make fuzz-self= takes a few seconds once the harnesses are in =build/release/cache= (about 5 s wall from an empty cache with ccache, 19 s of CPU), which is why =make tests= runs it. A failing root prints the shrunk counterexample and its =reproduce:= line; run it with =-I src/compiler --std std= from the top of the tree.
 
+Since 0.35.2 the roots include =tallowc.util= (=xdigit_value='s =||= ranges are alternatives now), =tallow.list= (its generic functions, instantiated with =i64=) and the whole of =tallow.fuzz= (=gen_str='s =max_len >= min_len= is a dependent bound), and =tallowc.pos='s =u16_units=; =make verify-self= proves =tallow.fuzz= without =--no-overflow=.
+
 ** What is checked
 | Where | Contract | What it says |
 |-------+----------+--------------|
@@ -132,7 +134,9 @@ Each fix landed with a regression (its own =fix(...)= commit, 0.35.1):
 - =${v:99999999999999999999}= made the native line vanish and suet pad without end (=parse_spec='s contract; now E0208).
 
 ** What the tools cannot do yet
-Found while writing these contracts (re-checked on 0.35.1):
+Found while writing these contracts (re-checked on 0.35.2):
+- =tallowc.pos='s =offset_at=, =u16_offset=, =col_of= and =pos_offset= build in the harness since 0.35.2 (their unit-carrying columns), but a random line table breaks =line_end='s =requires=; =line_of= and =line_end= give up, since =ls[0] == 0= and =ls[line] <= b.len()= constrain an element, which stays a filter. A consistent table is built in =pos_fuzz.tlw=, which covers them.
+- =tallow verify= on =suet.rt= runs out of memory: a function with many branches in a row (=parse_spec=) doubles its path condition at each one.
 - Fixed since: a contract violation inside =tallow dap= with the suet backend reaches the client as =stderr= output and a =stopped= (=exception=) event with the contract's text, whether the program or the adapter itself broke it (0.35.2; before, a broken invariant in the timeline showed up as the adapter ending); =tallow verify= inlines a call of a small uncontracted pure function (0.35.2; before it was unknown), and =tallow.math='s =wrap_u64= / =wrap_i64= / =wrapping_*_u64= say a wrap is meant, so =tallow.fuzz= is verified without =--no-overflow= (0.35.2); contracts on generic functions (=tallow.list=) are fuzzed through an instantiation (0.35.2; 0.35.1 skipped them, before that =-f= on one made the driver panic); a =requires= bound against another parameter (=line < ls.len()=) or joined with =||= (=xdigit_value='s three ranges) guides generation (0.35.2: dependent draws and alternatives; before it was only a filter and a narrow one gave up); a parameter with a unit (=t: i64<ms>=) gets its unit in the harness (0.35.2; before it did not build, E1101/E1102); a =requires= bound against a named constant (=n <= UNIT_EXP_MAX=, =-LIM=, =M.LIM=) is read as a bound (0.35.2; before it was only a filter); =old(e)= in =ensures= (0.34) states before/after properties; sized generation (0.34) keeps an unbounded count from hanging (=range(lo, hi)= with open bounds used to time out on every input and every shrink step).
 
 ** tallow verify
