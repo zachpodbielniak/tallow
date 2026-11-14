@@ -15,6 +15,133 @@ fn reparsed(t: str) -> own str {
 	}
 }
 
+/*
+ * text_of: a string from generated numbers, reaching what the fuzzer's
+ * printable ASCII does not: control bytes, quotes, backslashes, UTF-8 of
+ * every length and raw bytes that are not UTF-8 at all.
+ */
+pure fn text_of(codes: [i64]) -> own str {
+	var b = buf_new();
+	for c in codes {
+		var k = c % 12;
+		if k < 0 {
+			k = 0 - k;
+		}
+		var v = c / 12;
+		if v < 0 {
+			v = 0 - v;
+		}
+		match k {
+			0 => b.push_byte((v % 32) as u8),
+			1 => b.push("\""),
+			2 => b.push("\\"),
+			3 => b.push("\xc3\xa9"),
+			4 => b.push("\xe2\x82\xac"),
+			5 => b.push("\xf0\x9f\x98\x80"),
+			6 => b.push_byte((128 + v % 128) as u8),
+			7 => b.push("\\u"),
+			_ => b.push_byte((32 + v % 95) as u8),
+		}
+	}
+	return b.take();
+}
+
+/* json_quote's literal parses back to the same string, any bytes at all */
+fn quote_round_trip(codes: [i64]) -> bool
+	ensures result
+{
+	let s = text_of(codes);
+	match json_parse(json_quote(s)) {
+		ok v => {
+			match v {
+				JStr { s: back } => return back == s,
+				_ => return false,
+			}
+		}
+		err e => return false,
+	}
+}
+
+/* a document built from generated parts: objects, arrays, strings, numbers */
+pure fn doc_of(keys: [str], nums: [i64], fracs: [f64], flags: [bool]) -> own Json {
+	var items: [Json] = [];
+	for n in nums {
+		items.push(JNum { n = n as f64 });
+	}
+	for f in fracs {
+		items.push(JNum { n = f });
+	}
+	for f in flags {
+		items.push(JBool { b = f });
+	}
+	items.push(JNull);
+	var ks: [str] = [];
+	var vs: [Json] = [];
+	for i, k in keys {
+		ks.push(k.dup());
+		if i % 2 == 0 {
+			vs.push(JStr { s = k.dup() });
+		} else {
+			vs.push(JArr { items = [JNum { n = i as f64 }, JStr { s = "${k}\n" }] });
+		}
+	}
+	ks.push("all");
+	vs.push(JArr { items = items });
+	return JObj { keys = ks, vals = vs };
+}
+
+/*
+ * json_text writes a document json_parse reads back to a value that
+ * writes the same text (finite numbers keep every digit, NaN and the
+ * infinities are null)
+ */
+fn text_round_trip(keys: [str], nums: [i64], fracs: [f64], flags: [bool]) -> bool
+	ensures result
+{
+	let t = json_text(doc_of(keys, nums, fracs, flags));
+	match json_parse(t) {
+		ok v => return json_text(v) == t,
+		err e => return false,
+	}
+}
+
+/* whatever text parses, writing it gives a fixpoint: written, read, written again */
+fn parse_write_fixpoint(t: str) -> bool
+	ensures result
+{
+	match json_parse(t) {
+		ok v => {
+			let once = json_text(v);
+			match json_parse(once) {
+				ok w => return json_text(w) == once,
+				err e => return false,
+			}
+		}
+		err e => return true,
+	}
+}
+
+/* JSON-ish text from a vocabulary, so most inputs are (nearly) valid */
+pure fn json_words(toks: [i64]) -> own str {
+	let words = ["{", "}", "[", "]", ",", ":", "\"k\"", "1", "-2.5e3", "0.1", "true", "false", "null", " ", "\"\\u00e9\"", "\"\\ud800\"", "\"a\\nb\"", "1e400", "-", "\"\\uD83D\\uDE00\""];
+	var b = buf_new();
+	for t in toks {
+		var k = t % words.len();
+		if k < 0 {
+			k = 0 - k;
+		}
+		b.push(words[k]);
+	}
+	return b.take();
+}
+
+/* the fixpoint property on text that is mostly JSON */
+fn words_fixpoint(toks: [i64]) -> bool
+	ensures result
+{
+	return parse_write_fixpoint(json_words(toks));
+}
+
 test "a \\u escape takes four hex digits" {
 	assert(reparsed("\"\\uzzzz\"").starts_with("error"));
 	assert(reparsed("\"\\u00g1\"").starts_with("error"));
