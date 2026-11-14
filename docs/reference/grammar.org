@@ -140,7 +140,13 @@ primary     = INT | FLOAT | STRING | CHAR | 'true' | 'false' | 'none'
             | '$(' command ')'                                                            [0.8]
             | HEREDOC | 'glob' STRING                                                   [0.8]
             | '.' IDENT                    (* enum / flags member where the type is known *) [0.3]
+            | 'old' '(' expr ')'           (* in a contract clause only: the entry value, ensures only (E0624); 0.34 *)
+            | quantifier                   (* in a contract clause only; 0.34 *)
             ;
+quantifier  = ( 'forall' | 'exists' ) IDENT ( ',' IDENT )? 'in' expr ( '..' expr )? ':' expr ;
+            (* `forall`, `exists` and `old` are not keywords: inside requires/ensures/decreases/invariant
+               `forall i in` / `exists x,` starts a quantifier and `old(e)` is old; elsewhere they are names.
+               The body reaches as far right as an expression goes. *)
 lambda      = ( '[' capture ( ',' capture )* ']' )? ( IDENT | '(' ( lparam ( ',' lparam )* )? ')' ) ( '->' expr | block ) ;
 capture     = IDENT ( '=' expr )? | 'move' IDENT | 'var' IDENT '=' expr | 'weak' IDENT ;
 lparam      = IDENT ( ':' type )? ;

@@ -18,6 +18,12 @@
  *   - no division by zero, and (unless --no-overflow) no result outside its
  *     integer type.
  *
+ * `old(e)` (0.34) is `e` itself: parameters cannot be assigned and the
+ * fragment has no heap, so on entry and at a return they are the same
+ * terms. A quantifier over an integer range (0.34) becomes an SMT
+ * `forall` / `exists` over a bound `Int`; one over an array is outside
+ * the fragment (arrays are).
+ *
  * Calls are modular: a call of a function with a contract assumes its
  * `ensures` for a fresh result; a call of a `pure` function without one is
  * an uninterpreted function. Loops are cut by their invariant (`true` when
@@ -317,6 +323,8 @@ fn eval(v: VCtx, st: VState, e: Expr) -> own str {
 		}
 		ECall { callee, args } => return eval_call(v, st, e, callee, args),
 		EMatch { scrut, arms } => return eval_match(v, st, e, scrut, arms),
+		EOld { operand } => return eval(v, st, operand),
+		EQuant { all, iter, hi, range, body, .. } => return eval_quant(v, st, e, all, iter, hi, range, body),
 		EBlock { block, value } => {
 			match value {
 				some x => {
@@ -409,6 +417,63 @@ fn eval_binary(v: VCtx, st: VState, e: Expr, op: Op, lhs: Expr, rhs: Expr) -> ow
 		return "(${o} ${a} ${b})";
 	}
 	return checked_arith(v, st, e, "(${o} ${a} ${b})", op_shown(op));
+}
+
+/*
+ * a quantifier over `lo..hi` (0.34): `(forall ((q Int)) (=> (and (<= lo q)
+ * (< q hi)) body))`, `exists` with `and`. The body is evaluated with the
+ * variable bound to q and makes no obligations of its own; the axioms it
+ * adds (the range of a pure call's result) are closed over q. A call of a
+ * contracted function in the body would need a fresh result per q: such a
+ * body is outside the fragment.
+ */
+fn eval_quant(v: VCtx, st: VState, e: Expr, all: bool, iter: Expr, hi: ?Expr, range: bool, body: Expr) -> own str {
+	if !range {
+		vfail(v, "quantifies over an array (line ${e.loc.line})");
+		return "".dup();
+	}
+	let lo = eval(v, st, iter);
+	if lo.len() == 0 {
+		return lo;
+	}
+	var up = "".dup();
+	match hi {
+		some h => {
+			up = eval(v, st, h);
+		}
+		none => {}
+	}
+	if up.len() == 0 {
+		return up;
+	}
+	let q = fresh_name(v, "q");
+	var cst = vstate_copy(st);
+	cst.env[e.sym] = q.dup();
+	let ax0 = v.axioms.len();
+	let fr0 = v.fresh;
+	let saved = v.no_obs;
+	v.no_obs = true;
+	let b = eval(v, cst, body);
+	v.no_obs = saved;
+	if b.len() == 0 {
+		return b;
+	}
+	if v.fresh != fr0 {
+		vfail(v, "calls a function with a contract inside a quantifier (line ${e.loc.line})");
+		return "".dup();
+	}
+	var added: [str] = [];
+	while v.axioms.len() > ax0 {
+		added.push(v.axioms.pop());
+	}
+	for ax in added {
+		v.axioms.push("(forall ((${q} Int)) ${ax})");
+	}
+	let rng = "(and (<= ${lo} ${q}) (< ${q} ${up}))";
+	if all {
+		return "(forall ((${q} Int)) (=> ${rng} ${b}))";
+	}
+	return "(exists ((${q} Int)) (and ${rng} ${b}))";
 }
 
 /* the term of a contract clause of `f` with its parameters bound to `args` */

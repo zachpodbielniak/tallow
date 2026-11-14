@@ -3,7 +3,7 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs language verification
 #+created: 2026-11-11T22:00:00-0500
-#+updated: 2026-11-13T12:00:00-0500
+#+updated: 2026-11-14T12:00:00-0500
 #+version: 0.15.0
 
 Everything on this page is new in tallow 0.15, except =tallow fuzz= (0.31).
@@ -56,7 +56,86 @@ fn main() {
 - A condition is checked like the body of a =pure= function: it may call only =pure= functions (E0608). =requires=, =ensures= and =invariant= are =bool= (E0401); a =decreases= measure is an integer.
 - =ensures= runs after the body, so it cannot read an =own= parameter, which the body has taken (E0610); declare that parameter =borrow= or leave it out.
 - With a =::= signature, the clauses follow the signature and use the parameter names of the first clause (a clause that matches a pattern in a position names it =argN=, so name every parameter in the first clause, as =gcd(a, b)= above).
+- =ensures= may read =old(e)=, the entry value of =e= ([[#old][old]]), and every clause may use the quantifiers =forall= and =exists= ([[#quantifiers][quantifiers]]) (0.34).
 - Not yet implemented (E0209): contracts on =async= functions, =ensures= on fallible (=! GError=) functions (=requires= is fine).
+
+* old(e): the value on entry
+:PROPERTIES:
+:CUSTOM_ID: old
+:END:
+Since 0.34. In an =ensures= clause, =old(e)= is the value =e= had when the function was entered (Eiffel's =old=, Dafny's =old(..)=), so a postcondition can relate the state after the body to the state before it:
+
+#+begin_src tallow
+fn push_one(xs: [i64], v: i64)
+	ensures xs.len() == old(xs.len()) + 1
+	ensures xs[xs.len() - 1] == v
+{
+	xs.push(v);
+}
+
+fn shout(s: own str) -> own str
+	ensures result.len() == old(s.len()) + 1
+{
+	return "${s}!";
+}
+#+end_src
+
+- The contract wrapper evaluates each =old(e)= after the =requires= checks and before it calls the body, and keeps a copy; the =ensures= read the copy.
+- What can be captured (E0625): a number (any integer or float type, units included), =bool=, an enum, or a =str= (copied with =g_strdup=), optional or not. A collection, struct, sum or GObject can change under the body through a borrow and copying it whole would cost what the body costs, so it is captured through what the clause needs: =old(xs.len())=, =old(xs[0])=, =old(p.x)=, =old(forall x in xs: x > 0)=.
+- =e= reads only what exists on entry (E0626): parameters and constants, not =result=, not a quantified variable bound outside it, not another =old=. Write =forall i in 0..old(n): ...=, not =forall i in 0..n: old(i) ...=.
+- An =own= parameter, which =ensures= cannot read (E0610), can be read inside =old(..)=: the copy is taken before the body takes the parameter.
+- =old(..)= is allowed in =ensures= only (E0624); in =requires=, =invariant= and =decreases= every value already is the one the clause sees.
+- =old= is not a keyword: only =old(e)= inside a contract clause is this operator. A function of your own called =old= cannot be called from an =ensures= by that name.
+- Like the clauses, the captures run only with contracts on (=TLW_CONTRACTS=) and not while another clause is being evaluated.
+- =tallow verify= reads =old(e)= as =e=: parameters cannot be assigned and the verified fragment has no heap, so the entry value and the value at a return are the same term. =tallow fuzz= needs nothing special: the harness runs the program's own wrappers.
+
+* Quantifiers
+:PROPERTIES:
+:CUSTOM_ID: quantifiers
+:END:
+Since 0.34. A contract clause can say something about every element of a range or an array, or about one of them:
+
+#+begin_src tallow
+pure fn total(xs: [i64]) -> i64
+	requires forall x in xs: x >= 0
+	ensures result >= 0
+{
+	var t = 0;
+	for x in xs {
+		t += x;
+	}
+	return t;
+}
+
+pure fn is_sorted(xs: [i64]) -> bool
+	ensures result == (forall i in 1..xs.len(): xs[i - 1] <= xs[i])
+{
+	var i = 1;
+	while i < xs.len()
+		invariant i >= 1
+		invariant forall j in 1..i: xs[j - 1] <= xs[j]
+	{
+		if xs[i - 1] > xs[i] {
+			return false;
+		}
+		i += 1;
+	}
+	return true;
+}
+#+end_src
+
+| Form | True when |
+|------+-----------|
+| =forall i in a..b: p= | =p= holds for every integer =i= with =a <= i < b= (true for an empty range) |
+| =exists i in a..b: p= | =p= holds for at least one such =i= (false for an empty range) |
+| =forall x in xs: p= / =exists x in xs: p= | the same over the elements of the array =xs= |
+| =forall i, x in xs: p= | over the elements with their indexes |
+
+- The body =p= is a =bool= and reaches as far right as an expression goes, as a lambda's body does: =forall i in 0..n: a[i] > 0 && b= quantifies =a[i] > 0 && b=. Put the quantifier in parentheses to end it sooner.
+- The bounds of a range are two integers of the same type (E0627); a range takes one variable. Maps, strings and optionals cannot be quantified over: use =m.keys()= or the indexes =0..s.len()=.
+- =forall=, =exists= and =old= are not keywords. Inside a contract clause (=requires=, =ensures=, =decreases=, =invariant=), =forall NAME in= and =forall NAME,= start a quantifier; everywhere else, and in clauses before anything but that shape, they are ordinary names, so no existing program changes meaning.
+- At run time a quantifier is a loop that stops at the element that decides it (the first false body for =forall=, the first true one for =exists=). It runs inside the clause's check, so it costs nothing with contracts off. On suet it is the same loop in bytecode.
+- =tallow verify= proves quantifiers over integer ranges: =forall i in a..b: p= becomes =(forall ((q Int)) (=> (and (<= a q) (< q b)) p))= (=exists= with =and=), with the body's pure calls kept as uninterpreted functions. A body that calls a function with a contract (which would need a fresh result per =q=), and quantifiers over arrays (arrays are outside the fragment), put the function among the skipped ones. Quantified formulas can make the solver answer =unknown= where a quantifier-free one would be proved; an invariant that states the bound (=0 <= i && i <= n=) besides the quantifier helps.
 
 * At run time
 :PROPERTIES:
@@ -71,6 +150,7 @@ tallow: contract violated: ensures result > n (next.tlw:3)
 - =requires= and a function's =decreases= (at least 0) are checked on entry. Without =ensures= they sit in the function's prologue, so a self tail call (which jumps back to the top) checks them again.
 - A function with =ensures= becomes a wrapper: it checks =requires=, calls the body (=f__body=, a static function), keeps the value in =tlw_result=, checks each =ensures= and returns it. A parameter that only the clauses read is cast to =void= in the body, so the C stays free of unused-parameter warnings under =-Wextra=.
 - =invariant= is checked at the head of every round, before the condition, and once more when the condition fails; =break= leaves without the check. A loop's =decreases= is only proved, not checked at run time.
+- A condition with statements of its own (a quantifier's loop, a =match=) runs them inside the check's =tlw_contract_begin()= guard, so they are skipped with the check (0.34). The =old(e)= captures sit between the =requires= checks and the call of the body.
 - The checks are guarded by =TLW_CONTRACTS= (=tallow-rt.h= defines it as 1): compile the generated C with =-DTLW_CONTRACTS=0= and gcc removes them.
 - Contract evaluation does not re-check contracts (tallow 0.32.3, Eiffel's rule; in Dafny the clauses are ghost and never run at all). While a clause is being evaluated, the clauses of every function it calls are skipped, so a clause may call its own function (=ensures twice(s) == result=) or two functions' clauses may call each other, and the check still terminates instead of recursing until the stack overflows. Each check is =tlw_contract_begin()=, the condition, =tlw_contract_end()=: the begin is false while another clause of the same thread is running. The clause itself is still checked in full; only the nested checks are off, and the functions it calls run their bodies as usual. suet does the same with its =chk_begin= / =chk_end= instructions.
 
@@ -126,7 +206,7 @@ The exit status is 0 when every obligation is proved, 1 when one failed or the s
 - Arithmetic in contract clauses is exact (no overflow obligations); at run time the same clause is evaluated in the C types, so keep contract arithmetic small.
 
 ** What it skips
-A function using anything outside this fragment is reported =skipped= with the reason, and its runtime checks still apply: values other than integers and =bool= (strings, structs, sums, arrays, optionals, floats), =for= loops (write a =while= with an invariant), =break=, =continue=, method calls, calls of functions that are neither =pure= nor contracted, fallible calls, tuples, bitwise operators and powers other than a literal exponent from 0 to 16. Skipped functions do not change the exit status.
+A function using anything outside this fragment is reported =skipped= with the reason, and its runtime checks still apply: values other than integers and =bool= (strings, structs, sums, arrays, optionals, floats), quantifiers over arrays and quantifier bodies that call a function with a contract, =for= loops (write a =while= with an invariant), =break=, =continue=, method calls, calls of functions that are neither =pure= nor contracted, fallible calls, tuples, bitwise operators and powers other than a literal exponent from 0 to 16. Skipped functions do not change the exit status.
 
 * tallow fuzz
 :PROPERTIES:

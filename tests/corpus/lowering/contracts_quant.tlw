@@ -1,0 +1,29 @@
+/* quantifiers in contract clauses (0.34): loops that stop at the deciding element */
+pure fn total(xs: [i64]) -> i64
+	requires forall x in xs: x >= 0
+	ensures result >= 0
+	ensures xs.len() == 0 || exists i, x in xs: x <= result && i >= 0
+{
+	var t = 0;
+	for x in xs {
+		t += x;
+	}
+	return t;
+}
+
+pure fn count(n: i64) -> i64
+	requires n >= 0 && n < 100
+	ensures forall i in 0..result: i < n
+{
+	var i = 0;
+	while i < n
+		invariant forall j in 0..i: j < n
+	{
+		i += 1;
+	}
+	return i;
+}
+
+fn main() {
+	print("${total([1, 2, 3])} ${count(4)}");
+}

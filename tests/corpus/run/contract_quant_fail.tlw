@@ -1,0 +1,11 @@
+/* a quantifier that fails names the clause (0.34) */
+pure fn first_pos(xs: [i64]) -> i64
+	requires forall x in xs: x > 0
+{
+	return xs[0];
+}
+
+fn main() {
+	print("start");
+	print("${first_pos([1, 0, 2])}");
+}

@@ -1,0 +1,13 @@
+/* a broken `old(e)` postcondition aborts like any other ensures (0.34) */
+fn push_twice(xs: [i64], v: i64)
+	ensures xs.len() == old(xs.len()) + 2
+{
+	xs.push(v);
+	print("pushed once");
+}
+
+fn main() {
+	var xs: [i64] = [];
+	push_twice(xs, 1);
+	print("not reached");
+}

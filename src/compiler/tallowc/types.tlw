@@ -120,6 +120,13 @@ struct Compiler {
 	bind_origin: i64,
 	/* checking a contract clause: only pure calls (tallow 0.15) */
 	in_contract: bool,
+	/* checking an `ensures` (0.34): `old(e)` is allowed; inside one
+	 * (old_depth > 0) the symbols from old_floor up to old_ceil (`result`,
+	 * the quantified variables outside it) have no entry value */
+	in_ensures: bool,
+	old_depth: i64,
+	old_floor: i64,
+	old_ceil: i64,
 	/* parameters only contract clauses read (0.32.3): a contract-wrapped
 	 * function's static body casts them to void */
 	contract_only: own {i64: bool},
@@ -219,7 +226,7 @@ fn compiler_new() -> own Compiler {
 	var c = Compiler { d = diag_new(), kw = keywords(), search = [], modules = [], by_name = {},
 		root = -1, prelude = -1, main_item = -1, c_globals = {}, reserved = reserved_names(),
 		opt_enums = [], types = [], syms = [], empty_params = [], empty_fields = [], empty_variants = [], empty_inits = [],
-		cur_mod = 0, cur_fn = -1, self_calls = [], tail_keys = {}, bind_rooted = false, bind_origin = -1, in_contract = false, contract_only = {}, scopes = [], loop_depth = 0, cnames = {}, line_directives = true, debug_lines = false,
+		cur_mod = 0, cur_fn = -1, self_calls = [], tail_keys = {}, bind_rooted = false, bind_origin = -1, in_contract = false, in_ensures = false, old_depth = 0, old_floor = 0, old_ceil = 0, contract_only = {}, scopes = [], loop_depth = 0, cnames = {}, line_directives = true, debug_lines = false,
 		out_name = "<stdout>", header_text = "", public_header_text = "", chunks = {}, moved = {}, move_locs = [], loop_brk = [], loop_cont = [],
 		loop_first_sym = [], arg_reads = [], arg_moves = [], tuples = [], scope_floor = 0, tvars = {}, instances = {}, impls = {}, uses_async = false, test_mode = false, reloadable = false, overrides = {},
 		uses_lua = false, lua_exports = [], lua_export_names = {}, gir_alias = {}, gir_copy = {}, gir_gtype = {}, gir_callbacks = {}, unsafe_depth = 0,

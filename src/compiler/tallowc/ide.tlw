@@ -836,6 +836,21 @@ pure fn walk_expr(o: Occs, c: Compiler, b: [u8], m: i64, e: Expr) {
 			walk_exprs(o, c, b, m, redir_targets);
 		}
 		EGlob { pattern } => walk_expr(o, c, b, m, pattern),
+		EOld { operand } => walk_expr(o, c, b, m, operand),
+		EQuant { name, name2, iter, hi, body, .. } => {
+			/* `forall i, x in xs: ...`: the names follow the keyword */
+			let at = find_word(b, e.loc.off + 6, name, 128);
+			if name != "_" {
+				occ_sym(o, c, b, at, name, e.sym, true);
+			}
+			match name2 {
+				some n2 => occ_sym(o, c, b, find_word(b, at + 1, n2, 128), n2, e.sym2, true),
+				none => {}
+			}
+			walk_expr(o, c, b, m, iter);
+			walk_opt(o, c, b, m, hi);
+			walk_expr(o, c, b, m, body);
+		}
 		_ => {}
 	}
 }
