@@ -1,0 +1,17 @@
+/* a generic function named with -f is skipped; before 0.33.2 the driver
+ * panicked on its type variables (index -1 out of range) */
+pure first_n :: [a] -> i64 -> i64
+	ensures result <= xs.len()
+first_n(xs, n) {
+	if n < xs.len() {
+		return n;
+	}
+	return xs.len();
+}
+
+pure fn plain(n: i64) -> i64
+	requires n >= 0 && n <= 100
+	ensures result >= n
+{
+	return n + 1;
+}
