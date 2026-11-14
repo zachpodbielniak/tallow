@@ -1,0 +1,68 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * preflight - a takeoff check with units of measure (tallow 0.29).
+ *
+ * Speeds in knots, pressures in psi and inHg, distances in feet and
+ * metres: each is its own unit, so handing a pressure to a speed check
+ * (the bug this guards against) does not compile:
+ *
+ *   rotate_ok(manifold, ...)   error[E1102]: expected `f64<knots>`, found `f64<inHg>`
+ *
+ * Conversions are functions that say how; nothing converts implicitly.
+ */
+import tallow.units;
+
+unit knots;
+unit psi;
+unit inHg;
+unit ft;
+
+struct Gauges {
+	airspeed: f64<knots>,
+	manifold: f64<inHg>,
+	oil: f64<psi>,
+	runway_left: f64<ft>,
+}
+
+pure fn ft_to_m(d: f64<ft>) -> f64<m> = (d as f64) * 0.3048 as f64<m>;
+
+pure fn knots_to_mps(v: f64<knots>) -> f64<m/s> = (v as f64) * 0.514444 as f64<m/s>;
+
+pure fn rotate_ok(v: f64<knots>, vr: f64<knots>) -> bool = v >= vr;
+
+/* the distance to stop from speed v with deceleration a: v^2 / 2a */
+pure fn stop_distance(v: f64<m/s>, a: f64<m/s^2>) -> f64<m> = v * v / (2.0 * a);
+
+fn check(g: Gauges) -> own [str] {
+	var notes: [str] = [];
+	if g.oil < 25.0<psi> || g.oil > 100.0<psi> {
+		notes.push("oil pressure ${g.oil} psi out of range");
+	}
+	if g.manifold < 20.0<inHg> {
+		notes.push("manifold ${g.manifold} inHg is low for takeoff power");
+	}
+	let stop = stop_distance(knots_to_mps(g.airspeed), 3.0<m/s^2>);
+	let left = ft_to_m(g.runway_left);
+	if stop > left {
+		notes.push("cannot stop: needs ${stop:.0f} m, ${left:.0f} m left");
+	}
+	return notes;
+}
+
+fn main() {
+	let runs = [
+		Gauges { airspeed = 55.0<knots>, manifold = 28.5<inHg>, oil = 72.0<psi>, runway_left = 3200.0<ft> },
+		Gauges { airspeed = 61.0<knots>, manifold = 18.0<inHg>, oil = 20.0<psi>, runway_left = 400.0<ft> },
+	];
+	for i, g in runs {
+		let vr = 55.0<knots>;
+		print("run ${i + 1}: ${g.airspeed} knots, rotate: ${rotate_ok(g.airspeed, vr)}");
+		let notes = check(g);
+		if notes.is_empty() {
+			print("  go");
+		}
+		for n in notes {
+			print("  abort: ${n}");
+		}
+	}
+}

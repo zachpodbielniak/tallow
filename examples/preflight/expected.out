@@ -1,0 +1,6 @@
+run 1: 55 knots, rotate: true
+  go
+run 2: 61 knots, rotate: true
+  abort: oil pressure 20 psi out of range
+  abort: manifold 18 inHg is low for takeoff power
+  abort: cannot stop: needs 164 m, 122 m left
