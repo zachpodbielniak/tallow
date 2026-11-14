@@ -1,9 +1,9 @@
 units_syntax.tlw:4:15: error[E1109]: a unit's exponent cannot be 0
      4 | unit zero = m^0;
        |               ^
-units_syntax.tlw:5:15: error[E1109]: a number in a unit can only be `1` (dimensionless), not `1000`; scale factors are not units
-     5 | unit scaled = 1000*m;
-       |               ^
+units_syntax.tlw:5:17: error[E1109]: a number in a unit can only be `1` (dimensionless), not `1000`; a scale factor is not a unit: declare a scaled one (`unit km = 1000 * m;`)
+     5 | unit scaled = m*1000;
+       |                 ^
 units_syntax.tlw:8:18: error[E1109]: expected an integer exponent after `^` in a unit, found x
      8 | 	let v = 1.0<m/s^x>;
        | 	                ^

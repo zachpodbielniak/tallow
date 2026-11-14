@@ -1,0 +1,22 @@
+/* E1114 - E1116 on conversions (0.35): another dimension, an inexact
+ * integer factor, a factor too big for 64 bits; `.to` on a non-number
+ * (E1104); `as` and slots suggest `.to` between scaled units */
+unit m;
+unit s;
+unit km = 1000 * m;
+unit loop = 10 * loop;
+unit big = 1000000000000 * m;
+unit bigger = 1000000000000 * big;
+
+fn walk(d: f64<m>) -> f64<m> = d;
+
+fn main() {
+	let a = 3.0<m>.to<s>();
+	let b = 1500<m>.to<km>();
+	let c = "x".to<km>();
+	let d = 2.0.to<m>();
+	let e = 1.0<bigger>.to<m>();
+	let f = 2.0<m> as f64<km>;
+	let g = walk(2.0<km>);
+	print("${a} ${b} ${c} ${d} ${e} ${f} ${g}");
+}

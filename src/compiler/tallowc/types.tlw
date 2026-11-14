@@ -222,6 +222,14 @@ struct Compiler {
 	 * load_errs: errors found while loading and parsing */
 	analysis: bool,
 	load_errs: i64,
+	/* units (0.35): the unit variables in scope (name -> base), the
+	 * solution of the unit-generic call being checked (for its result
+	 * type; usol_fn is its callee), and every scaled unit's base -> its
+	 * factor and definition */
+	uvars: own {str: str},
+	usol: own [str],
+	usol_fn: i64,
+	unit_scales: own {str: UnitScale},
 }
 
 fn compiler_new() -> own Compiler {
@@ -232,7 +240,8 @@ fn compiler_new() -> own Compiler {
 		out_name = "<stdout>", header_text = "", public_header_text = "", chunks = {}, moved = {}, move_locs = [], loop_brk = [], loop_cont = [],
 		loop_first_sym = [], arg_reads = [], arg_moves = [], tuples = [], scope_floor = 0, tvars = {}, instances = {}, impls = {}, uses_async = false, test_mode = false, reloadable = false, overrides = {},
 		uses_lua = false, lua_exports = [], lua_export_names = {}, gir_alias = {}, gir_copy = {}, gir_gtype = {}, gir_callbacks = {}, unsafe_depth = 0,
-		caps_report = false, caps_yaml = "", caps_sandbox = false, caps_runtime = [], caps_deferred = false, analysis = false, load_errs = 0 };
+		caps_report = false, caps_yaml = "", caps_sandbox = false, caps_runtime = [], caps_deferred = false, analysis = false, load_errs = 0,
+		uvars = {}, usol = [], usol_fn = -1, unit_scales = {} };
 	/* the prebuilt types, in TY_* order */
 	mk_type(c, KError);
 	mk_type(c, KUnit);

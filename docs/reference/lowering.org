@@ -289,3 +289,8 @@ Units of measure (tallow 0.30) are checked by the compiler and erased: the C of 
 | =d / t=, =b.mass * G=, =total += d=, =v > 10.0<m/s>= | the same C operators on the plain numbers | units |
 | =v as f64= (strip), =raw as f64<m/s>= (add) | a cast to the number type: =((gdouble)(v))= | units |
 | =twice(d)= with =fn twice<T>(x: T) -> T=, =d: f64<m>= | one instance per distinct unit, the unit mangled into its name: =twice__f64_u__m_1(d)= | units |
+| =fn sq<u>(x: f64<u>) -> f64<u^2>=, =fn tagged<T, unit u>(..)=, =sq(3.0<m>)= (0.35) | one C function for every unit (=sq(3.0)=): a unit variable is erased like any unit; a type parameter beside it still makes one instance per type (=tagged__i64=) | units_generic |
+| =unit km = 1000 * m;= (0.35) | nothing | units_scale |
+| =d ** 2= with =d: f64<m>=, =n ** 2= with =n: i64<s>= (0.35) | the C power as without units: =pow(d, 2.0)=, =tlw_pow_i64(n, 2)=; the type is =f64<m^2>= | units_pow |
+| =match t { 1<s> => .. }= (0.35) | the plain comparison: =if ((t == 1))= | units_patterns |
+| =d.to<km>()=, =v.to<m/s>()= with =v: f64<km/h>=, =n.to<m>()= with =n: i64<km>= (0.35) | the number times or over the exact factor: =(d / 1000.0)=, =((v * 5.0) / 18.0)=, =(n * 1000)= | units_scale |

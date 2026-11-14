@@ -1,0 +1,17 @@
+/* unit variables (0.35): a unit-generic function is one C function, its
+ * units erased; a type parameter beside one still makes an instance per type */
+unit m;
+unit s;
+
+pure fn sq<u>(x: f64<u>) -> f64<u^2> = x * x;
+
+pure fn ratio<a, b>(x: f64<a>, y: f64<b>) -> f64<a/b> = x / y;
+
+fn tagged<T, unit u>(t: T, x: f64<u>) -> f64<u> = x;
+
+fn main() {
+	let area: f64<m^2> = sq(3.0<m>);
+	let v: f64<m/s> = ratio(10.0<m>, 2.0<s>);
+	let w: f64<s> = tagged(1, 2.0<s>);
+	print("${area} ${v} ${w}");
+}

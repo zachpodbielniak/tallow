@@ -1,0 +1,16 @@
+/* scaled units (0.35): `unit km = 1000 * m;` has no C; `x.to<U>()` is
+ * the plain number times (or over) the exact factor */
+unit m;
+unit s;
+unit km = 1000 * m;
+unit h = 3600 * s;
+unit mm = 0.001 * m;
+
+fn main() {
+	let d = 1500.0<m>;
+	let k = d.to<km>();
+	let small = d.to<mm>();
+	let v = 90.0<km/h>.to<m/s>();
+	let n = 3<km>.to<m>();
+	print("${k} ${small} ${v} ${n}");
+}

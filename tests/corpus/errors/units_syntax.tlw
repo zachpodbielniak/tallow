@@ -2,7 +2,7 @@
 unit m;
 unit s;
 unit zero = m^0;
-unit scaled = 1000*m;
+unit scaled = m*1000;
 
 fn main() {
 	let v = 1.0<m/s^x>;

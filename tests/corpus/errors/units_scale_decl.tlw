@@ -1,0 +1,9 @@
+/* E1116: a scale factor that is not a positive exact ratio of 64-bit
+ * integers; E1109 still rejects a number inside a unit */
+unit m;
+unit zero = 0 * m;
+unit huge = 99999999999999999999 * m;
+unit odd = m * 1000;
+
+fn main() {
+}

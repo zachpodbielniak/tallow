@@ -1,0 +1,43 @@
+/* scaled units (0.35): `unit km = 1000 * m;` is a unit of its own whose
+ * values convert explicitly with `.to<U>()`, by an exact factor, within
+ * one dimension; both backends run the same arithmetic */
+import tallow.units;
+
+unit km = 1000 * m;
+unit mm = 1/1000 * m;
+unit ms = 0.001 * s;
+unit h = 3600 * s;
+unit knot = 1852.0/3600.0 * m/s;
+unit kmh = km/h;
+unit percent = 0.01 * 1;
+
+pure fn leg_time(d: f64<km>, v: f64<km/h>) -> f64<h> = d / v;
+
+fn main() {
+	let d = 1500.0<m>;
+	let k = d.to<km>();
+	let back: f64<m> = k.to<m>();
+	print("${k} km = ${back} m");
+	/* integers convert by whole factors only */
+	let t = 3<s>;
+	let tms: i64<ms> = t.to<ms>();
+	let narrow: i32<km> = 2<km>;
+	let nm: i32<m> = narrow.to<m>();
+	print("${tms} ms ${nm} m");
+	/* compound units, aliases of scaled units, and through functions */
+	let v = 90.0<km/h>;
+	let vm: f64<m/s> = v.to<m/s>();
+	let vk = v.to<kmh>();
+	let kn = 10.0<knot>.to<m/s>();
+	let leg = leg_time(45.0<km>, v).to<s>();
+	print("${vm} m/s ${vk} ${kn} m/s ${leg} s");
+	let p = 0.25.to<percent>();
+	let small = 3.0<m>.to<mm>();
+	let area = 2.0<km^2>.to<m^2>();
+	let f: f32<km> = 1.5 as f32<km>;
+	print("${p}% ${small} mm ${area} m2 ${f.to<m>()} m");
+	/* a conversion is an ordinary expression: compare and add after it */
+	if 1.0<km>.to<m>() > 999.0<m> && 0.5<km> + 500.0<m>.to<km>() == 1.0<km> {
+		print("ordered");
+	}
+}

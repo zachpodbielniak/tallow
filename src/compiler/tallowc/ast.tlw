@@ -124,6 +124,9 @@ type ExprK =
 	| EUnary { op: Op, operand: own Expr }
 	| EBinary { op: Op, lhs: own Expr, rhs: own Expr }
 	| ECast { operand: own Expr, target: own TypeExpr }
+	/* `x.to<km>()` (0.35): a conversion between units of one dimension;
+	 * the checker rewrites it into `x * num / den` */
+	| EConvert { operand: own Expr, target: own TypeExpr }
 	| ETry { call: own Expr }
 	| ECoalesce { lhs: own Expr, rhs: own Expr }
 	| EConstruct { name: own str, fields: own [FieldInit] }
@@ -208,7 +211,8 @@ struct FieldPat {
 type PatK =
 	| PWild
 	| PBind { name: own str }
-	| PInt { value: i64 }
+	/* an integer, with the unit it is written in (`3<s>`, 0.35; none: []) */
+	| PInt { value: i64, units: own [UnitFactor] }
 	| PStr { value: own str }
 	| PChar { value: i64 }
 	| PBool { value: bool }
@@ -349,8 +353,10 @@ type ItemK =
 	| IIface { methods: own [IfaceMethod] }
 	| IImpl { iface_name: own str, target: own str, methods: own [str] }
 	/* `unit m;` / `unit N = kg*m/s^2;` (tallow 0.30): a base unit, or an
-	 * alias of the unit its factors make */
-	| IUnit { factors: own [UnitFactor], alias: bool };
+	 * alias of the unit its factors make; `unit km = 1000 * m;` (0.35) a
+	 * scaled unit: a base of its own, scale_num/scale_den of its factors
+	 * (scale_text as written; "" when not scaled) */
+	| IUnit { factors: own [UnitFactor], alias: bool, scale_text: own str, scale_num: i64, scale_den: i64 };
 
 /* a method an `iface` requires: `fn name(self, ...) -> R;` */
 struct IfaceMethod {
@@ -524,6 +530,11 @@ struct Item {
 	 * resolved, and the resolution's state (0 not yet, 1 under way, 2 done) */
 	unit_key: own str,
 	unit_state: i64,
+	/* unit variables (0.35): a function's `<unit u>` parameters (or type
+	 * parameters used only inside units), and the base each stands for
+	 * in its signature and body (tallowc.units: "fn'id:u") */
+	uparams: own [str],
+	uvar_keys: own [str],
 }
 
 pure fn mk_item(k: own ItemK, l: own Loc, name: str) -> own Item {
@@ -537,7 +548,8 @@ pure fn mk_item(k: own ItemK, l: own Loc, name: str) -> own Item {
 		async_args = [], test_title = "", tailrec = false, has_tail = false, changes = [], changes_loc = loc_none(), generic_of = -1, inst_base = "", contracts = [], is_prop = false, const_eval = false, const_check = 0, const_state = 0, const_i = 0,
 		const_val = "", lua_export = "", is_unsafe = false, ret_from = [], ret_from_loc = loc_none(), caps = [], has_caps = false, user_extern = false,
 		gtype_opts = [], is_internal = false, docs = {}, error_result = "", init_fn = "", raw_fields = false, accessors = {},
-		is_state = false, state_fn = "", migrate = false, unit_key = "", unit_state = 0 };
+		is_state = false, state_fn = "", migrate = false, unit_key = "", unit_state = 0,
+		uparams = [], uvar_keys = [] };
 }
 
 struct Import {

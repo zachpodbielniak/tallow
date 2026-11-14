@@ -859,6 +859,7 @@ pure fn walk_expr(o: Occs, c: Compiler, b: [u8], m: i64, e: Expr) {
 pure fn walk_pat(o: Occs, c: Compiler, b: [u8], m: i64, p: Pattern) {
 	match p.k {
 		PBind { name } => occ_sym(o, c, b, p.loc.off, name, p.sym, true),
+		PInt { units, .. } => walk_units(o, c, b, m, units),
 		PVariant { name, fields } => {
 			var last = name.dup();
 			match name.rfind(".") {
@@ -1460,12 +1461,15 @@ pure fn item_detail(c: Compiler, id: i64) -> own str {
 		},
 		IExternType { cname, .. } => "type ${it.name} (${cname})",
 		IIface { methods } => "iface ${it.name} (${methods.len()} methods)",
-		IUnit { factors, alias } => match alias {
+		IUnit { factors, alias, scale_text, .. } => match alias {
 			true => match it.unit_state == 2 {
 				true => "unit ${it.name} = ${unit_show(it.unit_key)}",
 				false => "unit ${it.name} = ${factors_text(factors)}",
 			},
-			false => "unit ${it.name}".dup(),
+			false => match scale_text.len() > 0 {
+				true => "unit ${it.name} = ${scale_text} * ${factors_text(factors)}",
+				false => "unit ${it.name}".dup(),
+			},
 		},
 		IConst { texpr, .. } => match it.ty >= 0 {
 			true => "let ${it.name}: ${tname(c, it.ty)}",

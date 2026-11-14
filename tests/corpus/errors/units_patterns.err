@@ -1,0 +1,13 @@
+units_patterns.tlw:13:3: error[E1101]: cannot match `i64<s>` against `3<m>`: the units `s` and `m` differ
+    13 | 		3<qa.m> => print("m"),
+       | 		^
+units_patterns.tlw:14:5: error[E1103]: unknown unit `furlong`; declare it (`unit furlong;`) or import the module that does (`import tallow.units;` has the SI units)
+    14 | 		4<furlong> => print("f"),
+       | 		  ^
+units_patterns.tlw:19:12: error[E1101]: cannot add `f64<m>` and `f64<m>`: the units `lib.units_qa.m` and `lib.units_qb.m` differ; units never convert implicitly: convert one side with a function that says how
+    19 | 	let z = x + y;
+       | 	          ^
+units_patterns.tlw:20:15: error[E1102]: argument `d` of `walk`: expected `f64<m>`, found `f64<m>`: the units `lib.units_qa.m` and `lib.units_qb.m` differ; units never convert implicitly: convert the value with a function that says how
+    20 | 	let w = walk(y);
+       | 	             ^
+tallow: 4 errors

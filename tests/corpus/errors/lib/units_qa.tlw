@@ -1,0 +1,6 @@
+/* a module declaring `unit m;` (errors/units_patterns.tlw) */
+module lib.units_qa;
+
+unit m;
+
+fn len_a() -> f64<m> = 1.5<m>;

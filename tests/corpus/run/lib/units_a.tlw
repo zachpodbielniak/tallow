@@ -1,0 +1,6 @@
+/* a module declaring `unit m;` (tests/corpus/run/units_generic.tlw) */
+module lib.units_a;
+
+unit m;
+
+fn len_a() -> f64<m> = 1.5<m>;

@@ -10,6 +10,7 @@ import tallowc.util;
 import tallowc.diag;
 import tallowc.lexer;
 import tallowc.ast;
+import tallowc.units;
 
 /* a `name :: ...` signature waiting for its definition */
 struct Sig {
@@ -1229,6 +1230,22 @@ pure fn unit_suffix_ahead(p: Parser) -> bool {
 	return false;
 }
 
+/*
+ * convert_ahead: after `.to`, is `<unit>()` a conversion (`x.to<km>()`)?
+ * The `<` touches `to` and `()` follows the `>`: such text was a
+ * comparison against `()` before, which never type-checked.
+ */
+pure fn convert_ahead(p: Parser) -> bool {
+	if !unit_suffix_ahead(p) {
+		return false;
+	}
+	var i = 1;
+	while p.tok_at(i).kind != Gt {
+		i += 1;
+	}
+	return p.tok_at(i + 1).kind == LParen && p.tok_at(i + 2).kind == RParen;
+}
+
 /* the `>` closing a unit; half of a `>>` in `Tree<f64<m>>` */
 fn close_unit(p: Parser) {
 	if p.at(Shr) {
@@ -1271,7 +1288,7 @@ fn parse_unit_term(p: Parser, out: [UnitFactor], sign: i64) {
 	} else if t.kind == TInt {
 		p.advance();
 		if t.text != "1" {
-			p.d.error(t.loc, "E1109", "a number in a unit can only be `1` (dimensionless), not `${t.text}`; scale factors are not units");
+			p.d.error(t.loc, "E1109", "a number in a unit can only be `1` (dimensionless), not `${t.text}`; a scale factor is not a unit: declare a scaled one (`unit km = 1000 * m;`)");
 		}
 	} else if t.kind == TIdent {
 		let l = p.here();
@@ -1322,19 +1339,99 @@ fn unit_literal(p: Parser, lit: own Expr) -> own Expr {
 	return mk_expr(ECast { operand = lit, target = te }, l);
 }
 
-/* `unit m;` or `unit N = kg*m/s^2;` */
+/*
+ * scale_ahead: how many tokens of a unit definition are its scale factor
+ * (`1000 * m`: 1, `1852.0/3600.0 * m/s`: 3, `0.01 * 1`: 1), 0 for none.
+ * The factor is numbers joined by `*` and `/`, then a `*` and the unit;
+ * `1/s` is a unit (a name follows the `/`), and a chain ending in a
+ * number ends in the unit `1` (`0.01 * 1`).
+ */
+pure fn scale_ahead(p: Parser) -> i64 {
+	var i = 0;
+	while true {
+		let k = p.tok_at(i).kind;
+		if k != TInt && k != TFloat {
+			return 0;
+		}
+		let op = p.tok_at(i + 1).kind;
+		let nk = p.tok_at(i + 2).kind;
+		if op == Star && nk != TInt && nk != TFloat {
+			return i + 1;
+		}
+		if op == Star && p.tok_at(i + 2).text == "1" && p.tok_at(i + 3).kind != Star && p.tok_at(i + 3).kind != Slash {
+			/* `... * 1;`: the unit is `1` */
+			return i + 1;
+		}
+		if op == Star && p.tok_at(i + 2).text == "1" && p.tok_at(i + 3).kind == Slash && p.tok_at(i + 4).kind != TInt && p.tok_at(i + 4).kind != TFloat {
+			/* `... * 1/s;` */
+			return i + 1;
+		}
+		if op != Star && op != Slash {
+			return 0;
+		}
+		i += 2;
+	}
+	return 0;
+}
+
+/* `unit m;`, `unit N = kg*m/s^2;` or `unit km = 1000 * m;` (0.35) */
 fn parse_unit_decl(p: Parser) -> own Item {
 	p.advance();
 	let l = p.here();
 	let name = p.expect_ident("a unit name");
 	var factors: [UnitFactor] = [];
 	var alias = false;
+	var text = buf_new();
+	var num = 1;
+	var den = 1;
 	if p.accept(Assign) {
 		alias = true;
+		let ns = scale_ahead(p);
+		if ns > 0 {
+			/* the factor: an exact ratio of the literals as written */
+			var r = UnitScale { num = 1, den = 1, dim = "".dup(), err = 0 };
+			var div = false;
+			var used = 0;
+			while true {
+				let t = p.advance();
+				used += 1;
+				text.push(t.text);
+				var lit = unit_ratio_text(t.text);
+				if lit.err != 0 {
+					p.d.error(t.loc, "E1116", "the scale factor `${t.text}` must be a positive number that is an exact ratio of 64-bit integers");
+				}
+				if div {
+					lit = unit_scale_pow(lit, -1);
+				}
+				r = unit_scale_mul(r, lit);
+				if r.err == 2 && lit.err == 0 {
+					p.d.error(t.loc, "E1116", "the scale factor of `${name}` does not fit 64 bits as an exact ratio");
+				}
+				let op = p.advance();
+				if used >= ns {
+					break;
+				}
+				used += 1;
+				div = op.kind == Slash;
+				if div {
+					text.push("/");
+				} else {
+					text.push(" * ");
+				}
+			}
+			if r.err == 0 {
+				num = r.num;
+				den = r.den;
+			}
+			alias = false;
+			if text.len() == 0 {
+				text.push("1");
+			}
+		}
 		factors = parse_unit_expr(p);
 	}
 	p.expect(Semi, "after the unit declaration");
-	return mk_item(IUnit { factors = factors, alias = alias }, l, name);
+	return mk_item(IUnit { factors = factors, alias = alias, scale_text = text.take(), scale_num = num, scale_den = den }, l, name);
 }
 
 /* `! GError` after a return type */
@@ -1836,6 +1933,18 @@ fn parse_postfix(p: Parser) -> own Expr {
 			} else {
 				name = p.expect_ident("a field or method name");
 			}
+			if name == "to" && convert_ahead(p) {
+				/* `x.to<km>()` (0.35): a unit conversion */
+				p.advance();
+				var te = te_new(TENamed, p.here());
+				te.has_unit = true;
+				te.units = parse_unit_expr(p);
+				p.expect(Gt, "to close the unit");
+				p.expect(LParen, "after the unit");
+				p.expect(RParen, "to close `.to<..>()`");
+				e = mk_expr(EConvert { operand = e, target = te }, nl);
+				continue;
+			}
 			e = mk_expr(EField { obj = e, name = name }, nl);
 		} else if t.kind == LBracket {
 			p.advance();
@@ -2184,7 +2293,14 @@ fn parse_int_pattern(p: Parser, neg: bool) -> own Pattern {
 	if neg {
 		v = 0 - v;
 	}
-	return mk_pat(PInt { value = v }, l);
+	/* `3<s> =>` (0.35): the unit the scrutinee is in */
+	var us: [UnitFactor] = [];
+	if unit_suffix_ahead(p) {
+		p.advance();
+		us = parse_unit_expr(p);
+		p.expect(Gt, "to close the unit");
+	}
+	return mk_pat(PInt { value = v, units = us }, l);
 }
 
 /* ---- statements ---- */
@@ -2562,8 +2678,18 @@ fn parse_fn(p: Parser) -> own Item {
 	var tparams: [str] = [];
 	var cons_iface: [str] = [];
 	var cons_tvar: [str] = [];
+	var uparams: [str] = [];
 	if p.accept(Lt) {
 		while !p.at(Gt) && !p.at(TEof) {
+			/* `<unit u>` (0.35): a unit variable; `unit` is contextual */
+			if p.tok().kind == TIdent && p.tok().text == "unit" && p.tok_at(1).kind == TIdent {
+				p.advance();
+				uparams.push(p.expect_ident("a unit variable"));
+				if !p.accept(Comma) {
+					break;
+				}
+				continue;
+			}
 			let tp = p.expect_ident("a type parameter");
 			if p.accept(Colon) {
 				/* `T: Describe` constrains T */
@@ -2604,6 +2730,7 @@ fn parse_fn(p: Parser) -> own Item {
 	it.has_caps = caps.len() > 0;
 	it.caps = caps;
 	it.tparams = tparams;
+	it.uparams = uparams;
 	it.cons_iface = cons_iface;
 	it.cons_tvar = cons_tvar;
 	it.specialize = p.attr_specialize;
@@ -2715,7 +2842,13 @@ pure fn pat_copy(p: Pattern) -> own Pattern {
 	match p.k {
 		PWild => return mk_pat(PWild, l),
 		PBind { name } => return mk_pat(PBind { name = name.dup() }, l),
-		PInt { value } => return mk_pat(PInt { value = value }, l),
+		PInt { value, units } => {
+			var us: [UnitFactor] = [];
+			for u in units {
+				us.push(UnitFactor { name = u.name.dup(), exp = u.exp, loc = loc_copy(u.loc) });
+			}
+			return mk_pat(PInt { value = value, units = us }, l);
+		}
 		PStr { value } => return mk_pat(PStr { value = value.dup() }, l),
 		PChar { value } => return mk_pat(PChar { value = value }, l),
 		PBool { value } => return mk_pat(PBool { value = value }, l),
