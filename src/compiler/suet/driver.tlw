@@ -615,6 +615,9 @@ struct Driver {
 	/* MODE_RECORD: the open trace file (-1: none), written at the end or
 	 * before a call that does not return */
 	trace_fd: i64,
+	/* --coverage (0.34): the instructions run so far, by pc */
+	cover: bool,
+	hits: own [bool],
 }
 
 let MODE_LIVE = 0;
@@ -630,7 +633,7 @@ pure fn no_trace() -> own Trace {
 fn driver_new(pol: own Policy, abort_on_panic: bool) -> own Driver {
 	return Driver { ffi = suet_ffi_new(), pol = pol, abort_on_panic = abort_on_panic, stop = "", stop_msg = "",
 		gir_kinds = {}, host = suet_host_new(), declined = false, mode = MODE_LIVE, trace = no_trace(), cursor = 0,
-		emitted = 0, trace_fd = -1 };
+		emitted = 0, trace_fd = -1, cover = false, hits = [] };
 }
 
 /* the directory host modules (libtallow-suet's add_module_source) live
@@ -1056,7 +1059,11 @@ fn drive(d: Driver, vm: own Vm, p: Program) -> own Vm {
 	var m = vm;
 	var gcs = m.gcs;
 	while true {
-		m = run(m, 65536);
+		if d.cover {
+			m = run_cover(m, 65536, d.hits);
+		} else {
+			m = run(m, 65536);
+		}
 		if m.gcs != gcs && d.mode != MODE_REPLAY {
 			/* the collector listed the handles still referred to */
 			gcs = m.gcs;
@@ -1079,6 +1086,65 @@ fn drive(d: Driver, vm: own Vm, p: Program) -> own Vm {
 		}
 	}
 	return m;
+}
+
+/*
+ * coverage_text (0.34): per function, its source file, the lines that
+ * have code and the lines whose code ran, one function a line:
+ * `NAME<TAB>FILE<TAB>l1,l2,..<TAB>h1,h2,..`. A function's code runs from
+ * its entry to the next function's.
+ */
+pure fn coverage_text(p: Program, hits: [bool]) -> own str {
+	var out = buf_new();
+	for fi, f in p.fns {
+		if f.entry < 0 {
+			continue;
+		}
+		var end = p.code.len();
+		for g in p.fns {
+			if g.entry > f.entry && g.entry < end {
+				end = g.entry;
+			}
+		}
+		var has: {i64: bool} = {};
+		var ran: {i64: bool} = {};
+		for pc in f.entry..end {
+			let l = p.lines[pc];
+			if l <= 0 {
+				continue;
+			}
+			has[l] = true;
+			if pc < hits.len() && hits[pc] {
+				ran[l] = true;
+			}
+		}
+		var file = "".dup();
+		if fi < p.dbg_files.len() {
+			file = p.dbg_files[fi].dup();
+		}
+		out.push("${f.name}\t${file}\t${line_list(has)}\t${line_list(ran)}\n");
+	}
+	return out.take();
+}
+
+/* the keys of a line set, ascending, comma-separated */
+pure fn line_list(m: {i64: bool}) -> own str {
+	var ls: [i64] = [];
+	for k in m.keys() {
+		/* insertion: a function has few lines */
+		ls.push(k);
+		var at = ls.len() - 1;
+		while at > 0 && ls[at - 1] > k {
+			ls[at] = ls[at - 1];
+			at -= 1;
+		}
+		ls[at] = k;
+	}
+	var parts: [str] = [];
+	for l in ls {
+		parts.push("${l}");
+	}
+	return parts.join(",");
 }
 
 /* the outcome of a finished machine */
@@ -1213,7 +1279,14 @@ fn replay_from(d: Driver, p: Program, tr: own Trace) -> own str {
  * program, or none with the diagnostics written to stderr
  */
 fn compile_file(path: str, source: ?str, std: str, includes: [str], repl: bool) -> own ?Program {
+	return compile_file_h(path, source, std, includes, repl, false);
+}
+
+/* compile_file; `harness`: a `tallow fuzz` harness, whose filter may hold
+ * the quantifiers of the requires clauses it copies (0.34) */
+fn compile_file_h(path: str, source: ?str, std: str, includes: [str], repl: bool, harness: bool) -> own ?Program {
 	var c = compiler_new();
+	c.harness_syntax = harness;
 	for dir in includes {
 		c.search.push(dir.dup());
 	}

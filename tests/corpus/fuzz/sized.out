@@ -1,0 +1,8 @@
+fuzz sized.tlw: seed 5, 100 runs per function
+repeat_len: ok, 100 runs (requires-guided: n in [0, 1000000])
+ascii_only: FAILED after 11 runs
+  tallow: contract violated: ensures result (sized.tlw:18) (SIGABRT)
+  counterexample (shrunk in 1 step): ascii_only("玪")
+  reproduce: tallow fuzz sized.tlw -f ascii_only --seed 5 --timeout 2
+bump_all: ok, 100 runs (filtered by `forall i in 0..xs.len(): i < 8`: 57% rejected)
+fuzz: 3 functions, 2 passed, 1 failed, 0 skipped

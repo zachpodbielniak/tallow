@@ -127,14 +127,16 @@ fn main() {
 | =Rng=, =rng_new(seed)=, =rng_next(r) -> (u64, own Rng)= | splitmix64, a value: each draw returns the next state |
 | =rng_below(r, n)=, =rng_range(r, lo, hi)=, =rng_unit(r)= | a draw in =[0, n)=, in =[lo, hi]= (the whole =i64= range without overflow), in =[0, 1)= |
 | =rng_for(seed, name)=, =hash_str(s)= | the stream of one name (a function) under a seed |
-| =Dom= | a domain: =DInt { lo, hi, umax }=, =DBool=, =DFloat { lo, hi, special }=, =DStr { min_len, max_len }=, =DArr { elem, min_len, max_len }=, =DOpt { inner }=, =DRef { id }= (entry =id= of a =[DNamed]= table of structs and sums, so a type can refer to itself) |
+| =Dom= | a domain: =DInt { lo, hi, umax }=, =DBool=, =DFloat { lo, hi, special }=, =DStr { min_len, max_len, ascii }= (byte lengths; UTF-8 text unless =ascii=, 0.34), =DArr { elem, min_len, max_len }=, =DOpt { inner }=, =DRef { id }= (entry =id= of a =[DNamed]= table of structs and sums, so a type can refer to itself) |
 | =DField=, =DVariant=, =DNamed= | named fields and variants of the table's types (=qual= is how a variant is written: ="Shape."= or =""=) |
 | =Val=, =Args= | a value (=VInt= holds every integer type, a =u64= as its bits; =VStr=, =VArr=, =VNone=, =VSome=, =VRec=, =VVar { tag, fields }=, ...) and a call's arguments |
-| =gen(tab, d, size, depth, r) -> (own Val, own Rng)=, =gen_args=, =gen_int=, =gen_float=, =gen_str= | generation: =size= scales magnitudes and lengths, =depth= bounds nesting |
-| =shrink(tab, d, v) -> own [Val]=, =shrink_args=, =minimal= | smaller candidates, the most promising first; every one is closer to the least value, so greedy shrinking ends |
+| =gen(tab, d, size, depth, r) -> (own Val, own Rng)=, =gen_args=, =gen_int=, =gen_float=, =gen_str= | generation: =size= (0 to =size_max()=) scales magnitudes and lengths, =depth= bounds nesting. Since 0.34 an integer is a boundary of its domain now and then at every size, otherwise within =int_window(size)= of the centre or of up to =int_bits(size)= bits; a length reaches =max_len= at =size_max()= |
+| =size_max()=, =size_at(idx, runs)=, =int_window(size)=, =int_bits(size)= | (0.34) the size schedule of a run: 0 at its first input, =size_max()= (100) at its last, and what a size allows |
+| =gen_cp(ascii, r)=, =utf8_of(cp)=, =utf8_len(cp)=, =utf8_valid(s)=, =char_starts(s)=, =utf8_prefix(s, n)= | (0.34) text: a code point (ASCII, Latin and Greek, combining marks, CJK, other BMP, emoji and astral, control bytes; never NUL), its UTF-8, a validity check, character starts, a prefix of whole characters padded to =n= bytes |
+| =shrink(tab, d, v) -> own [Val]=, =shrink_args=, =minimal= | smaller candidates, the most promising first; every one is closer to the least value, so greedy shrinking ends. Strings shrink by whole characters and toward ASCII (0.34) |
 | =encode(tab, d, v)=, =encode_args= | the words the harness reads back |
 | =show(tab, d, v)=, =show_call(tab, name, params, a)= | a value, or a call, as Tallow source |
-| =FuzzIn=, =fuzz_input=, =fuzz_i64=, =fuzz_u64=, =fuzz_bool=, =fuzz_f64=, =fuzz_str=, =fuzz_alarm(secs)=, =fuzz_mark= | the harness side: reading a line of words back, the per-input timer, the progress marks on stderr |
+| =FuzzIn=, =fuzz_input=, =fuzz_i64=, =fuzz_u64=, =fuzz_bool=, =fuzz_f64=, =fuzz_str=, =fuzz_alarm(secs)=, =fuzz_mark= | the harness side: reading a line of words back, the per-input timer (since 0.34 the runtime's =tlw_fuzz_alarm=, so suet has it too), the progress marks on stderr |
 
 #+begin_src tallow :tangle check
 import tallow.fuzz;

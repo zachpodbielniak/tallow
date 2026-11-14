@@ -1,0 +1,8 @@
+fuzz suet.tlw: seed 9, 40 runs per function
+sign: ok, 40 runs, 7/7 lines covered
+digits: ok, 40 runs, 9/9 lines covered (requires-guided: n in [0, 1000000])
+shout: FAILED after 1 run
+  tallow: contract violated: ensures result == s.len() + 1 (suet.tlw:28) (SIGABRT)
+  counterexample (shrunk in 0 steps): shout("")
+  reproduce: tallow fuzz suet.tlw -f shout --seed 9 --runs 40 --ascii --backend=suet
+fuzz: 3 functions, 2 passed, 1 failed, 0 skipped

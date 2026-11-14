@@ -10,6 +10,7 @@
 
 #include <stdlib.h>
 #include <stdio.h>
+#include <unistd.h>
 
 G_DEFINE_QUARK(tallow-error-quark, tlw_error)
 
@@ -208,6 +209,18 @@ tlw_contract_failed(
 	fprintf(stderr, "tallow: contract violated: %s %s (%s)\n", kind, text, where);
 	fflush(stderr);
 	abort();
+}
+
+void
+tlw_fuzz_alarm(
+	gint64    secs
+){
+	/* a negative or huge value would wrap: clamp to what alarm() takes */
+	if (secs < 0)
+		secs = 0;
+	if (secs > (gint64)G_MAXUINT)
+		secs = (gint64)G_MAXUINT;
+	(void)alarm((unsigned int)secs);
 }
 
 /* how many contract clauses this thread is evaluating (0 or 1) */

@@ -118,6 +118,19 @@ tlw_contract_end(
 );
 
 /**
+ * tlw_fuzz_alarm:
+ * @secs: seconds until the process is stopped by SIGALRM; 0 cancels
+ *
+ * Arms (or cancels) the per-input timer of a `tallow fuzz` harness
+ * (tallow.fuzz's fuzz_alarm, 0.34). A runtime function rather than
+ * `inline c`, so the suet backend calls the same timer.
+ */
+void
+tlw_fuzz_alarm(
+	gint64    secs
+);
+
+/**
  * tlw_panic:
  * @message: what went wrong
  *
