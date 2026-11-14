@@ -296,6 +296,25 @@ pure fn valid_spec(s: str) -> bool {
 	return i == n;
 }
 
+/*
+ * do a spec's width and precision fit C's int, as printf needs (a wider one
+ * makes the native printf fail and suet pad without end)
+ */
+pure fn spec_fits(s: str) -> bool {
+	var n = 0;
+	for ch in s.bytes() {
+		if is_digit(ch) {
+			n = n * 10 + (ch - '0') as i64;
+			if n > 2147483647 {
+				return false;
+			}
+		} else {
+			n = 0;
+		}
+	}
+	return true;
+}
+
 /* split a string token into literal parts and ${expr[:spec]} parts */
 fn parser_string(p: Parser, t: Token) -> own Expr {
 	var parts: [StrPart] = [];

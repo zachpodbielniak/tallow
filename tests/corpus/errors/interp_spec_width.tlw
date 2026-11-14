@@ -1,0 +1,8 @@
+/* E0208: a width or precision past C's int; before 0.33.2 the native
+ * printf failed (the line vanished) and suet padded without end */
+fn main() {
+	let v = 7;
+	print("[${v:99999999999999999999}]");
+	print("[${v:.3000000000}]");
+	print("[${v:2147483647}]");
+}

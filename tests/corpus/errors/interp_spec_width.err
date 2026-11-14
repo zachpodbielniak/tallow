@@ -1,0 +1,7 @@
+interp_spec_width.tlw:5:12: error[E0208]: the width or precision in `99999999999999999999` is above 2147483647, more than printf takes
+     5 | 	print("[${v:99999999999999999999}]");
+       | 	          ^
+interp_spec_width.tlw:6:12: error[E0208]: the width or precision in `.3000000000` is above 2147483647, more than printf takes
+     6 | 	print("[${v:.3000000000}]");
+       | 	          ^
+tallow: 2 errors
