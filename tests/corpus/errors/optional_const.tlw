@@ -1,0 +1,6 @@
+/* a scalar optional has no C constant initializer: rejected, not handed to gcc */
+let LIMIT: ?i64 = 3;
+
+fn main() {
+	print("${LIMIT ?? 0}");
+}

@@ -1,0 +1,90 @@
+/* a plain T where a scalar ?T is expected is an implicit `some`, in every slot */
+type Color = Red | Green
+
+struct Box {
+	v: ?i64,
+}
+
+type Shape = Circle { r: ?i64 } | Square
+
+fn wrap(n: i64) -> ?i64 {
+	return n;
+}
+
+fn pick(b: bool, n: i64) -> ?i64 {
+	return match b {
+		true => n,
+		false => none,
+	};
+}
+
+fn twice(b: bool, n: i64) -> ?i64 {
+	let r = match b {
+		true => {
+			let m = n * 2;
+			m
+		},
+		false => none,
+	};
+	return r;
+}
+
+fn or_zero(o: ?i64) -> i64 {
+	return o ?? 0;
+}
+
+fn color(b: bool) -> ?Color {
+	if b {
+		return Red;
+	}
+	return none;
+}
+
+fn half(x: f64) -> ?f64 {
+	return x / 2.0;
+}
+
+fn flag() -> ?bool {
+	return true;
+}
+
+fn small(n: u8) -> ?u8 {
+	return n;
+}
+
+fn apply(f: fn(i64) -> ?i64, x: i64) -> i64 {
+	return f(x) ?? -1;
+}
+
+fn main() {
+	let n = 5;
+	let a: ?i64 = n;
+	let b: ?i64 = 7;
+	var c: ?i64 = none;
+	c = n + 1;
+	let bx = Box { v = n };
+	var by = Box { v = none };
+	by.v = 9;
+	let s = Circle { r = n };
+	var xs: [?i64] = [n, 2];
+	xs.push(3);
+	var m: {str: ?i64} = {};
+	m["k"] = n;
+	let t: (?i64, str) = (n, "t");
+	let (t0, t1) = t;
+	let h: fn(i64) -> ?i64 = \x -> x;
+	print("${wrap(1) ?? 0} ${pick(true, 2) ?? 0} ${pick(false, 2) ?? 0} ${twice(true, 3) ?? 0}");
+	print("${a ?? 0} ${b ?? 0} ${c ?? 0} ${or_zero(n)} ${or_zero(4)}");
+	print("${bx.v ?? 0} ${by.v ?? 0} ${xs[0] ?? 0} ${xs[2] ?? 0} ${t0 ?? 0} ${t1}");
+	let mk = m["k"] ?? 0;
+	print("map ${mk}");
+	match s {
+		Circle { r } => print("circle ${r ?? 0}"),
+		Square => print("square"),
+	}
+	match color(true) {
+		some Red => print("red"),
+		_ => print("not red"),
+	}
+	print("${h(8) ?? 0} ${apply(\y -> y * 3, 4)} ${half(3.0) ?? 0.0} ${flag() ?? false} ${small(200) ?? 0}");
+}

@@ -1066,6 +1066,63 @@ fn own_hint(c: Compiler, t: i64) -> own str {
 	return "move an owned one here (an `own` parameter or a local not used afterwards)".dup();
 }
 
+/*
+ * needs_some: a plain `T` going where a scalar `?T` is expected is an
+ * implicit `some`. A pointer optional is the same C pointer, so only the
+ * `{ has, val }` structs (and `ColorOpt` for enums) need the wrapping.
+ */
+pure fn needs_some(c: Compiler, from: i64, to: i64) -> bool {
+	if is_error(c, from) || is_error(c, to) || c.types[from].kind == KNever {
+		return false;
+	}
+	return c.types[to].nullable && !c.types[from].nullable && !is_pointer(c, to);
+}
+
+/*
+ * wrap_some: rewrite the checked expression e in place into `some e`, so
+ * every consumer (both backends, the borrow checker, the tools) sees the
+ * optional it really is. The inner node keeps every annotation of e.
+ */
+fn wrap_some(c: Compiler, e: Expr, ty: i64) {
+	var inner = mk_expr(replace(e.k, ENone), loc_copy(e.loc));
+	inner.ty = e.ty;
+	inner.mode = e.mode;
+	inner.sym = e.sym;
+	inner.item = e.item;
+	inner.is_method = e.is_method;
+	inner.builtin = e.builtin;
+	inner.vitem = e.vitem;
+	inner.vidx = e.vidx;
+	inner.is_ctor = e.is_ctor;
+	inner.ctor_name = replace(e.ctor_name, "".dup());
+	inner.try_target = e.try_target;
+	inner.fallible = e.fallible;
+	inner.dicts = replace(e.dicts, []);
+	inner.tail = e.tail;
+	inner.op_fn = e.op_fn;
+	inner.op_kind = e.op_kind;
+	inner.moved = e.moved;
+	inner.paren = e.paren;
+	e.k = ESome { inner = inner };
+	e.ty = ty;
+	e.mode = MValue;
+	e.sym = -1;
+	e.item = -1;
+	e.is_method = false;
+	e.builtin = BNone;
+	e.vitem = -1;
+	e.vidx = -1;
+	e.is_ctor = false;
+	e.try_target = false;
+	e.fallible = false;
+	e.tail = false;
+	e.op_fn = -1;
+	e.op_kind = 0;
+	e.moved = false;
+	e.paren = false;
+	note_opt_enum(c, ty);
+}
+
 /* coerce for an expression that is already checked */
 fn coerce_after(c: Compiler, e: Expr, ty: i64, ownp: bool, what: str) {
 	if has_error(c, e.ty) || has_error(c, ty) {
@@ -1093,6 +1150,10 @@ fn coerce_after(c: Compiler, e: Expr, ty: i64, ownp: bool, what: str) {
 			return;
 		}
 		c.d.error(e.loc, "E0401", "${what}: expected `${tname(c, ty)}`, found `${tname(c, e.ty)}`");
+		return;
+	}
+	if needs_some(c, e.ty, ty) {
+		wrap_some(c, e, ty);
 		return;
 	}
 	if !is_owner_type(c, ty) || c.types[e.ty].kind == KNever {
@@ -6045,6 +6106,12 @@ fn check_match(c: Compiler, e: Expr, scrut: Expr, arms: [Arm], expect: i64, want
 		if rmode == MLocalOwn {
 			rmode = MOwned;
 		}
+		/* a plain `T` arm of a scalar `?T` match is an implicit `some` */
+		for arm in arms {
+			if needs_some(c, arm.body.ty, rty) {
+				wrap_some(c, arm.body, rty);
+			}
+		}
 		/* mixing owned and borrowed arm values: borrowed ones must be dup'd */
 		if rmode == MOwned && is_pointer(c, rty) {
 			for arm in arms {
@@ -7243,6 +7310,13 @@ fn check_const(c: Compiler, it: Item, texpr: ?TypeExpr, value: Expr) {
 	check_expr(c, value, ty, true);
 	if value.k is EStr && value.mode == MLiteral {
 		lit = true;
+	}
+	if ty >= 0 && !is_error(c, ty) && c.types[ty].nullable && !is_pointer(c, ty) {
+		/* a `{ has, val }` optional has no C constant initializer */
+		c.d.error(value.loc, "E0401", "a constant cannot have the optional type `${tname(c, ty)}`; declare it as `${tname(c, strip_null(c, ty))}`");
+		it.const_check = 2;
+		it.ty = ty;
+		return;
 	}
 	if !lit {
 		/* integers and bools may be computed at compile time (0.15) */

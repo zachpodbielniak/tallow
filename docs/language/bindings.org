@@ -41,7 +41,7 @@ A new =let= of the same name shadows the old one from that point on; the generat
 :PROPERTIES:
 :CUSTOM_ID: constants
 :END:
-Top-level =let NAME = literal;= declares a constant: a number, bool, character or plain string. It lowers to a =const= global with the module prefix.
+Top-level =let NAME = literal;= declares a constant: a number, bool, character or plain string. It lowers to a =const= global with the module prefix. A scalar optional type (=let N: ?i64 = 3;=) has no C constant and is E0401; a =?str= constant is fine.
 
 ** Computed at compile time (tallow 0.15)
 An integer or =bool= constant may also be an expression: arithmetic on other constants and calls of =pure= Tallow functions. The compiler runs it and writes the value into the C:

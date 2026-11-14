@@ -30,7 +30,7 @@ Arithmetic needs both operands of one type; convert with =as= (=n as i64=, =c as
 :PROPERTIES:
 :CUSTOM_ID: optionals
 :END:
-=?T= adds =none=. Pointer optionals are nullable pointers; scalar optionals are =TlwOptI64= style structs (={ has, val }=). A =?T= cannot be used as a =T= until handled: =??=, =match= (=some x= / =none=), =.unwrap()=, =.is_some()=, =x == none=.
+=?T= adds =none=. Pointer optionals are nullable pointers; scalar optionals are =TlwOptI64= style structs (={ has, val }=). A =?T= cannot be used as a =T= until handled: =??=, =match= (=some x= / =none=), =.unwrap()=, =.is_some()=, =x == none=. The other way is free: a plain =T= goes wherever a =?T= is expected (a =return=, a =let= with a type, an argument, a field, an array or map element, a tuple element, a lambda's result, a match arm) and means =some= of it, on both backends: =fn half(n: i64) -> ?i64 { return n / 2; }=. A scalar optional has no C constant, so a top-level =let= constant of a scalar =?T= type is an error (E0401); a =?str= constant is fine.
 
 * Containers
 :PROPERTIES:
