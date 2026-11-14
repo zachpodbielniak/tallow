@@ -881,6 +881,81 @@ test_dap_suet(
 }
 
 /*
+ * test_dap_suet_fault:
+ *
+ * A violated contract on suet is shown to the client (0.35.2). The
+ * program's own: the runtime's message as stderr output, then a stopped
+ * event with reason "exception" and the contract's text, where the frame
+ * is the function. The adapter's own (a contract of suet's code breaking
+ * inside tallow-suet dap, forced with TALLOW_SUET_DAP_FAULT=contract):
+ * before 0.35.2 its message went into the program's stderr capture and
+ * the client only saw the adapter end; now it gets the message as stderr
+ * output, a stopped event (exception) with it, exited (134) and
+ * terminated before the adapter aborts.
+ */
+static void
+test_dap_suet_fault(
+	void
+){
+	g_autofree gchar *src = NULL;
+	g_autofree gchar *args = NULL;
+	g_autoptr(GSubprocessLauncher) launcher = NULL;
+	g_autoptr(GError) error = NULL;
+	gchar *m = NULL;
+	Dap d;
+
+	if (!have_suet())
+		return;
+	src = debug_src("broken.tlw");
+	args = g_strdup_printf("{\"program\":\"%s\",\"backend\":\"suet\"}", src);
+
+	/* the program breaks its ensures */
+	dap_start(&d);
+	dap_send(&d, "launch", args);
+	g_free(dap_response(&d, "launch"));
+	g_free(dap_wait(&d, "\"event\":\"initialized\"", NULL));
+	dap_send(&d, "configurationDone", NULL);
+	g_free(dap_response(&d, "configurationDone"));
+	m = dap_wait(&d, "\"event\":\"output\"", "\"category\":\"stderr\"");
+	g_assert_nonnull(strstr(m, "tallow: contract violated: ensures result * 2 == n (broken.tlw:5)"));
+	g_free(m);
+	m = dap_wait(&d, "\"event\":\"stopped\"", "\"reason\":\"exception\"");
+	g_assert_nonnull(strstr(m, "contract violated: ensures result * 2 == n (broken.tlw:5)"));
+	g_free(m);
+	dap_expect(&d, "half", 5, "n", "1");
+	dap_stop(&d);
+
+	/* the adapter breaks a contract of its own */
+	memset(&d, 0, sizeof d);
+	launcher = g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_PIPE);
+	g_subprocess_launcher_setenv(launcher, "TALLOW_SUET_DAP_FAULT", "contract", TRUE);
+	d.proc = g_subprocess_launcher_spawn(launcher, &error, "timeout", DAP_TIMEOUT, tallow_path(), "dap", NULL);
+	g_assert_no_error(error);
+	d.in = g_subprocess_get_stdin_pipe(d.proc);
+	d.out = g_subprocess_get_stdout_pipe(d.proc);
+	d.buf = g_string_new(NULL);
+	d.log = g_string_new(NULL);
+	dap_send(&d, "initialize", "{\"adapterID\":\"tallow\",\"linesStartAt1\":true}");
+	g_free(dap_response(&d, "initialize"));
+	dap_send(&d, "launch", args);
+	g_free(dap_response(&d, "launch"));
+	m = dap_wait(&d, "\"event\":\"output\"", "\"category\":\"stderr\"");
+	g_assert_nonnull(strstr(m, "tallow: contract violated: requires n >= 0"));
+	g_free(m);
+	m = dap_wait(&d, "\"event\":\"stopped\"", "\"reason\":\"exception\"");
+	g_assert_nonnull(strstr(m, "contract violated: requires n >= 0"));
+	g_free(m);
+	g_free(dap_wait(&d, "\"event\":\"exited\"", "\"exitCode\":134"));
+	g_free(dap_wait(&d, "\"event\":\"terminated\"", NULL));
+	(void)g_output_stream_close(d.in, NULL, NULL);
+	g_assert_true(g_subprocess_wait(d.proc, NULL, NULL));
+	g_assert_false(g_subprocess_get_successful(d.proc));
+	g_string_free(d.buf, TRUE);
+	g_string_free(d.log, TRUE);
+	g_object_unref(d.proc);
+}
+
+/*
  * test_dap_suet_replay:
  *
  * Post-mortem: a run recorded with `tallow run --backend=suet --record`
@@ -1161,5 +1236,6 @@ main(
 	g_test_add_func("/debug/dap-extras", test_dap_extras);
 	g_test_add_func("/debug/dap-suet", test_dap_suet);
 	g_test_add_func("/debug/dap-suet-replay", test_dap_suet_replay);
+	g_test_add_func("/debug/dap-suet-fault", test_dap_suet_fault);
 	return g_test_run();
 }

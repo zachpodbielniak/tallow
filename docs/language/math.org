@@ -74,7 +74,7 @@ fn main() {
 
 - constants =PI=, =TAU=, =E=, =SQRT2=, =LN2=, =I64_MAX=, =I64_MIN=;
 - floating point: =sqrt=, =cbrt=, =pow=, =exp=, =exp2=, =ln=, =log2=, =log10=, =sin=, =cos=, =tan=, =asin=, =acos=, =atan=, =atan2=, =sinh=, =cosh=, =tanh=, =hypot=, =floor=, =ceil=, =round=, =trunc=, =fabs=, =fmod=, =fmin=, =fmax=, =is_nan=, =is_finite=;
-- integers with a defined overflow: =checked_add=, =checked_sub=, =checked_mul=, =checked_div=, =checked_pow= (=?i64=, =none= on overflow), =wrapping_add=, =wrapping_sub=, =wrapping_mul= (two's complement), =saturating_add=, =saturating_sub=, =saturating_mul= (clamped);
+- integers with a defined overflow: =checked_add=, =checked_sub=, =checked_mul=, =checked_div=, =checked_pow= (=?i64=, =none= on overflow), =wrapping_add=, =wrapping_sub=, =wrapping_mul= (two's complement), =wrap_u64= / =wrap_i64= (the bits as the other type: =x as u64= and =u as i64=) and =wrapping_add_u64=, =wrapping_sub_u64=, =wrapping_mul_u64= (modulo 2^64; 0.35.2: the same C as the cast or the operator, named so =tallow verify= knows the wrap is meant), =saturating_add=, =saturating_sub=, =saturating_mul= (clamped);
 - number theory: =div_floor= / =mod_floor= (rounding down; the remainder has the divisor's sign), =gcd=, =lcm=, =isqrt=, =abs=, =min=, =max=, =clamp=, =signum=, =is_prime=, =factorial=, =choose= (=?i64=).
 
 Plain =+ - *= on integers are C arithmetic, where signed overflow is undefined; use these functions when overflow is possible.

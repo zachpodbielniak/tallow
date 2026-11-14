@@ -9,7 +9,8 @@
  * Floating functions are libm (linked into every program). Integer
  * arithmetic with a defined result on overflow comes in three flavours:
  * `checked_*` (an optional, `none` on overflow), `wrapping_*` (two's
- * complement) and `saturating_*` (clamped). Plain `+ - *` on integers
+ * complement; `wrap_u64` / `wrap_i64` and `wrapping_*_u64` for casts and
+ * u64, 0.35.2) and `saturating_*` (clamped). Plain `+ - *` on integers
  * are C arithmetic, where signed overflow is undefined. Everything here
  * is `pure`.
  */
@@ -68,6 +69,34 @@ pure extern fn wrapping_mul(a: i64, b: i64) -> i64 = "tlw_wrapping_mul_i64";
 pure extern fn saturating_add(a: i64, b: i64) -> i64 = "tlw_saturating_add_i64";
 pure extern fn saturating_sub(a: i64, b: i64) -> i64 = "tlw_saturating_sub_i64";
 pure extern fn saturating_mul(a: i64, b: i64) -> i64 = "tlw_saturating_mul_i64";
+
+/*
+ * Reinterpreting casts and u64 arithmetic that wrap on purpose (0.35.2):
+ * `wrap_u64(x)` is `x as u64` (x + 2^64 for a negative x), `wrap_i64(u)`
+ * is `u as i64` (u - 2^64 above i64 max), and the `_u64` operations are
+ * modulo 2^64. They compile to the same C as the cast or the operator;
+ * the name tells `tallow verify` the wrap is meant, where a plain cast of
+ * a negative value is an overflow it reports.
+ */
+pure fn wrap_u64(x: i64) -> u64 {
+	return x as u64;
+}
+
+pure fn wrap_i64(x: u64) -> i64 {
+	return x as i64;
+}
+
+pure fn wrapping_add_u64(a: u64, b: u64) -> u64 {
+	return a + b;
+}
+
+pure fn wrapping_sub_u64(a: u64, b: u64) -> u64 {
+	return a - b;
+}
+
+pure fn wrapping_mul_u64(a: u64, b: u64) -> u64 {
+	return a * b;
+}
 
 /* ---- integer helpers ---- */
 

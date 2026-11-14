@@ -163,6 +163,185 @@ fn io_cwd() -> own str = inline c () -> own str {
 	return g_get_current_dir();
 }
 
+/* ---- a fault of the adapter itself (0.35.2) ---- */
+
+/*
+ * The adapter runs in the same process as the program, with fd 1 and 2
+ * pointed at capture files, so when the adapter itself aborts (a
+ * violated contract of suet's own code, such as a timeline invariant, or
+ * a panic) the runtime's message went into the capture and the client
+ * only saw the adapter end. The SIGABRT handler armed here sends what
+ * was captured as `output` events (the message as stderr), a `stopped`
+ * event with reason "exception" and the message as its text, then
+ * `exited` (134) and `terminated`, on the protocol's own descriptor,
+ * before the abort goes on. `send` keeps its sequence number current.
+ */
+inline c {
+#include <signal.h>
+#include <string.h>
+#include <unistd.h>
+
+static int suet_dap_fault_out = -1;
+static int suet_dap_fault_out_r = -1;
+static int suet_dap_fault_err_r = -1;
+static gint64 suet_dap_fault_seq_n = 0;
+
+/* s as a JSON string, quotes included */
+static gchar *
+suet_dap_fault_quote(
+	const gchar    *s
+){
+	GString *b = g_string_new("\"");
+	const guchar *p;
+
+	for (p = (const guchar *)s; *p != '\0'; p++) {
+		if (*p == '"' || *p == '\\')
+			g_string_append_printf(b, "\\%c", *p);
+		else if (*p == '\n')
+			g_string_append(b, "\\n");
+		else if (*p < 0x20)
+			g_string_append_printf(b, "\\u%04x", *p);
+		else
+			g_string_append_c(b, (gchar)*p);
+	}
+	g_string_append_c(b, '"');
+	return g_string_free(b, FALSE);
+}
+
+/* one framed message on the protocol descriptor */
+static void
+suet_dap_fault_send(
+	const gchar    *body
+){
+	g_autofree gchar *msg = NULL;
+	g_autofree gchar *head = NULL;
+	gsize left;
+	const gchar *p;
+
+	suet_dap_fault_seq_n++;
+	msg = g_strdup_printf("{\"seq\":%" G_GINT64_FORMAT ",\"type\":\"event\",%s}", suet_dap_fault_seq_n, body);
+	head = g_strdup_printf("Content-Length: %" G_GSIZE_FORMAT "\r\n\r\n", strlen(msg));
+	(void)write(suet_dap_fault_out, head, strlen(head));
+	p = msg;
+	left = strlen(msg);
+	while (left > 0) {
+		gssize n = write(suet_dap_fault_out, p, left);
+
+		if (n <= 0)
+			break;
+		p += n;
+		left -= (gsize)n;
+	}
+}
+
+/* what a capture file gained since it was last read */
+static gchar *
+suet_dap_fault_drain(
+	int     fd
+){
+	GString *out = g_string_new(NULL);
+	gchar chunk[4096];
+	gssize n;
+
+	if (fd >= 0)
+		while ((n = read(fd, chunk, sizeof chunk)) > 0)
+			g_string_append_len(out, chunk, n);
+	return g_string_free(out, FALSE);
+}
+
+static void
+suet_dap_fault_output(
+	const gchar    *category,
+	const gchar    *text
+){
+	g_autofree gchar *q = NULL;
+	g_autofree gchar *body = NULL;
+
+	if (text[0] == '\0')
+		return;
+	q = suet_dap_fault_quote(text);
+	body = g_strdup_printf("\"event\":\"output\",\"body\":{\"category\":\"%s\",\"output\":%s}", category, q);
+	suet_dap_fault_send(body);
+}
+
+static void
+suet_dap_fault_on_abort(
+	int     sig
+){
+	g_autofree gchar *out = NULL;
+	g_autofree gchar *err = NULL;
+	g_autofree gchar *line = NULL;
+	g_autofree gchar *q = NULL;
+	g_autofree gchar *body = NULL;
+	g_auto(GStrv) lines = NULL;
+	gint i;
+
+	(void)sig;
+	if (suet_dap_fault_out < 0)
+		return;
+	fflush(stdout);
+	fflush(stderr);
+	out = suet_dap_fault_drain(suet_dap_fault_out_r);
+	err = suet_dap_fault_drain(suet_dap_fault_err_r);
+	suet_dap_fault_output("stdout", out);
+	suet_dap_fault_output("stderr", err);
+	/* the message: the last line written to stderr */
+	lines = g_strsplit(err, "\n", -1);
+	for (i = (gint)g_strv_length(lines) - 1; i >= 0 && line == NULL; i--)
+		if (lines[i][0] != '\0')
+			line = g_strdup(lines[i]);
+	if (line == NULL)
+		line = g_strdup("tallow-suet dap aborted");
+	q = suet_dap_fault_quote(line);
+	body = g_strdup_printf("\"event\":\"stopped\",\"body\":{\"reason\":\"exception\",\"threadId\":1,\"allThreadsStopped\":true,\"description\":%s,\"text\":%s}", q, q);
+	suet_dap_fault_send(body);
+	suet_dap_fault_send("\"event\":\"exited\",\"body\":{\"exitCode\":134}");
+	suet_dap_fault_send("\"event\":\"terminated\",\"body\":{}");
+	suet_dap_fault_out = -1;
+}
+
+void
+suet_dap_fault_arm(
+	gint64  out,
+	gint64  out_r,
+	gint64  err_r
+){
+	struct sigaction sa;
+
+	suet_dap_fault_out = (int)out;
+	suet_dap_fault_out_r = (int)out_r;
+	suet_dap_fault_err_r = (int)err_r;
+	memset(&sa, 0, sizeof sa);
+	sa.sa_handler = suet_dap_fault_on_abort;
+	sigemptyset(&sa.sa_mask);
+	/* once: abort() goes on to end the process after the handler */
+	sa.sa_flags = (int)SA_RESETHAND;
+	(void)sigaction(SIGABRT, &sa, NULL);
+}
+
+void
+suet_dap_fault_seq(
+	gint64  seq
+){
+	suet_dap_fault_seq_n = seq;
+}
+}
+
+extern fn fault_arm(out: i64, out_r: i64, err_r: i64) = "suet_dap_fault_arm";
+extern fn fault_seq(seq: i64) = "suet_dap_fault_seq";
+
+/*
+ * the test of the handler (tests/test-debug.c): with
+ * TALLOW_SUET_DAP_FAULT=contract in its environment the adapter breaks
+ * this contract of its own after a launch, as a broken invariant of the
+ * timeline would
+ */
+pure fn fault_probe(n: i64) -> i64
+	requires n >= 0
+{
+	return n;
+}
+
 /* ---- the session ---- */
 
 /* the first variablesReference of a value's children (below: frames) */
@@ -190,6 +369,8 @@ struct Sess {
 	/* the end of the run was shown (a stop); going on ends the session */
 	end_shown: bool,
 	exited: bool,
+	/* a panic's message was sent as stderr output (0.35.2) */
+	fault_shown: bool,
 }
 
 struct Sd {
@@ -212,6 +393,7 @@ fn send(sv: Sd, body: str) {
 	sv.seq += 1;
 	let msg = "{\"seq\":${sv.seq},${body}}";
 	io_write(sv.dap_out, "Content-Length: ${msg.len()}\r\n\r\n${msg}");
+	fault_seq(sv.seq);
 }
 
 fn respond(sv: Sd, req: i64, command: str, body: str) {
@@ -401,10 +583,14 @@ fn req_launch(sv: Sd, seq: i64, args: ?Json) {
 	let dbg = dbg_new(p);
 	sv.sess = some Sess { p = p, dbg = dbg, tl = tl, d = d, program = program.dup(), replay = replay.len() > 0,
 		record = jo_str(args, "record").dup(), stop_on_entry = jo_bool(args, "stopOnEntry"), bp_lines = {}, fn_bps = [],
-		refs_t = [], refs_v = [], end_shown = false, exited = false };
+		refs_t = [], refs_v = [], end_shown = false, exited = false, fault_shown = false };
 	respond(sv, seq, "launch", "{}");
 	event(sv, "capabilities", "{\"capabilities\":{\"supportsStepBack\":true}}");
 	event(sv, "initialized", "{}");
+	if (getenv("TALLOW_SUET_DAP_FAULT") ?? "") == "contract" {
+		flush_events(sv);
+		output(sv, "console", "fault probe ${fault_probe(-1)}\n");
+	}
 }
 
 /* rebuild the breakpoint table from the session's breakpoints */
@@ -657,6 +843,12 @@ fn go_forward(sv: Sd, s: Sess, w: Want, reason: str) {
 		if tl_ended(s.tl) {
 			let et = end_text(s.tl, s.p);
 			s.end_shown = true;
+			if s.tl.stop_how == "panic" && !s.fault_shown {
+				/* what the C runtime prints for it (0.35.2), once */
+				pump(sv, s);
+				output(sv, "stderr", "tallow: ${s.tl.stop_msg}\n");
+				s.fault_shown = true;
+			}
 			stopped(sv, s, et[0], et[1]);
 			return;
 		}
@@ -902,6 +1094,7 @@ fn suet_dap_serve(std: str, includes: [str], seq: i64, request: str, pending: st
 	io_null(0);
 	sv.out_r = io_capture(1);
 	sv.err_r = io_capture(2);
+	fault_arm(sv.dap_out, sv.out_r, sv.err_r);
 	sv.inbuf.push(pending);
 	if request.len() > 0 {
 		handle_text(sv, request);

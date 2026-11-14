@@ -1,0 +1,12 @@
+fuzz units.tlw: seed 4, 100 runs per function
+twice: ok, 100 runs (requires-guided: t in [0, 1000])
+half: ok, 100 runs
+to_ms: ok, 100 runs (requires-guided: t in [0, 1000000])
+speed: ok, 100 runs (requires-guided: d in [0.0, 100.0], t in [1.0, 10.0])
+total: ok, 100 runs (requires-guided: xs.len() in [0, 4]; filtered by `forall x in xs: x >= 0<ms> && x <= 10<ms>`: 76% rejected)
+sq: ok, 100 runs (requires-guided: x in [0.0, 4.0])
+neg_ms: FAILED after 1 run (requires-guided: t in [1, 5])
+  tallow: contract violated: ensures result > 0<ms> (units.tlw:62) (SIGABRT)
+  counterexample (shrunk in 0 steps): neg_ms(1<ms>)
+  reproduce: tallow fuzz units.tlw -f neg_ms --seed 4
+fuzz: 7 functions, 6 passed, 1 failed, 0 skipped

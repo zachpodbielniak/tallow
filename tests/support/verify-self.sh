@@ -19,7 +19,7 @@ std/tallow/math.tlw
 src/compiler/tallowc/util.tlw
 src/compiler/tallowc/pos.tlw
 src/compiler/suet/bc.tlw
-std/tallow/fuzz.tlw --no-overflow
+std/tallow/fuzz.tlw
 EOF
 }
 

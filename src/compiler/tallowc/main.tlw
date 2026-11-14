@@ -402,6 +402,52 @@ fn unproven_only(c: Compiler, ids: [i64]) -> own [i64] {
 }
 
 /*
+ * plan_generic (0.35.2): the plan of a generic function, through its
+ * first instantiation (tallowc.fuzz generic_bindings: i64, then str, or
+ * the module's types that implement its constraints) that checks. Each
+ * is made and checked in c (the planning compiler; the harness is built
+ * from source by another), so its parameters have concrete types and its
+ * clauses resolved symbols; one that does not check is reported in the
+ * skip reason when none does.
+ */
+fn plan_generic(c: Compiler, o: Opts, id: i64) -> own FuzzPlan {
+	let g = item_of(c, id);
+	if g.is_dict && o.fuzz_suet {
+		return FuzzPlan { item = id, name = g.name.dup(), skip = "an interface-constrained generic: suet has no interface dictionaries yet (fuzz it on the C backend)",
+			tab = [], params = [], guided = [], filtered = [], bounds = [], units = [], deps = [], order = [], alts = [], inst = "", cover_name = g.name.dup() };
+	}
+	let binds = generic_bindings(c, id);
+	var tried: [str] = [];
+	for b in binds {
+		let desc = binding_text(c, g, b);
+		let before = c.d.errors;
+		let inst = instantiate(c, id, b);
+		if inst >= 0 {
+			check_new_fns(c);
+		}
+		if inst < 0 || c.d.errors > before {
+			var why = "does not check".dup();
+			if c.d.recs.len() > 0 && c.d.errors > before {
+				let r = c.d.recs[c.d.recs.len() - 1];
+				why = "${r.code}: ${r.msg}";
+			}
+			tried.push("${desc}: ${why}");
+			continue;
+		}
+		var p = plan_fn_opts(c, inst, o.max_len, o.fuzz_ascii, o.max_int);
+		p.name = g.name.dup();
+		p.inst = desc;
+		return p;
+	}
+	var why = no_candidates(c, id);
+	if binds.len() > 0 {
+		why = "a generic function: no instantiation checks (${tried.join("; ")})";
+	}
+	return FuzzPlan { item = id, name = g.name.dup(), skip = why, tab = [], params = [], guided = [], filtered = [], bounds = [],
+		units = [], deps = [], order = [], alts = [], inst = "", cover_name = g.name.dup() };
+}
+
+/*
  * tallow fuzz FILE (tallow 0.31): plan each function with a contract
  * (tallowc.fuzz, pure), build the harness (the program with a generated
  * main, through the run cache), then generate, run and shrink inputs.
@@ -445,7 +491,11 @@ fn cmd_fuzz(o: Opts) -> int {
 	}
 	var plans: [FuzzPlan] = [];
 	for id in ids {
-		plans.push(plan_fn_opts(c, id, o.max_len, o.fuzz_ascii, o.max_int));
+		if is_type_generic(c, id) {
+			plans.push(plan_generic(c, o, id));
+		} else {
+			plans.push(plan_fn_opts(c, id, o.max_len, o.fuzz_ascii, o.max_int));
+		}
 	}
 	let harness = harness_source(c, plans);
 	if o.output.len() > 0 {

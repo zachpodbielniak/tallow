@@ -4911,6 +4911,11 @@ fn emit_contract_wrapper(em: Em, f: Item, out: Buf) {
 	for prm in params {
 		args.push(param_cname(c, prm));
 	}
+	/* a constrained generic's vtables go on to the body (0.35.2: they were
+	 * left out, so gcc rejected every such function with ensures) */
+	for dt in f.dict_tys {
+		args.push("tlw_dict_${c.types[dt].pname}");
+	}
 	let orig = f.c_name.dup();
 	f.c_name = "${orig}__body";
 	out.push("static ${fn_signature(em, f, true)}\n");

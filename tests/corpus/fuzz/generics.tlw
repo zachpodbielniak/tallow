@@ -1,0 +1,78 @@
+/* contracts on generic functions (0.35.2): instantiated with i64, then
+ * str, or with the module's types that implement their constraints */
+pure first_n :: [a] -> i64 -> i64
+	requires n >= 0
+	ensures result <= xs.len()
+first_n(xs, n) {
+	if n < xs.len() {
+		return n;
+	}
+	return xs.len();
+}
+
+pure fn pick<T>(xs: [T], i: i64) -> i64
+	requires i >= 0 && i < xs.len()
+	ensures result == i
+{
+	return i;
+}
+
+/* the body checks only for str (`.len()`): T = i64 fails, str is used */
+pure fn total_len<T>(xs: [T]) -> i64
+	ensures result >= 0
+{
+	var n = 0;
+	for x in xs {
+		n += x.len();
+	}
+	return n;
+}
+
+/* checks for neither: skipped with both reasons */
+pure fn odd<T>(x: T) -> i64
+	ensures result >= 0
+{
+	return x.len() + x * 2;
+}
+
+pure fn twice_len<T>(xs: [T], ys: [T]) -> i64
+	ensures result == xs.len() + ys.len() + 1
+{
+	return xs.len() + ys.len();
+}
+
+type Shape =
+	| Circle { r: i64 }
+	| Square { s: i64 };
+
+iface Area {
+	fn area(self) -> i64;
+}
+
+impl Area for Shape {
+	fn area(self) -> i64 = match self {
+		Circle { r } => 3 * r * r,
+		Square { s } => s * s,
+	};
+}
+
+iface Named {
+	fn label(self) -> own str;
+}
+
+fn total<T: Area>(xs: [T]) -> i64
+	requires xs.len() <= 4
+	ensures result >= 0
+{
+	var n = 0;
+	for x in xs {
+		n += x.area();
+	}
+	return n;
+}
+
+fn names<T: Named>(xs: [T]) -> i64
+	ensures result == xs.len()
+{
+	return xs.len();
+}

@@ -1,0 +1,6 @@
+fuzz consts.tlw: seed 3, 100 runs per function
+f: ok, 100 runs (requires-guided: n in [-100, 100])
+g: ok, 100 runs (requires-guided: n in [-100, 50])
+h: ok, 100 runs (requires-guided: n in [-100, 9223372036854775806])
+k: ok, 100 runs (requires-guided: x in [-0.5, 3.141592653589793])
+fuzz: 4 functions, 4 passed, 0 failed, 0 skipped

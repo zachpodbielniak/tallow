@@ -1,0 +1,11 @@
+fuzz relational.tlw: seed 6, 100 runs per function
+at: ok, 100 runs (requires-guided: xs.len() in [1, 32], i in [0, 1000000], i < xs.len())
+hx: ok, 100 runs (requires-guided: c in [48, 57] | [97, 102] | [65, 70])
+span: ok, 100 runs (requires-guided: lo in [-1000, 1000], hi in [-1000000, 1000], hi >= lo; filtered by `lo <= hi && hi - lo <= 1000`: 7% rejected)
+window: ok, 100 runs (requires-guided: from in [0, 1000000], to in [0, 1000000], from <= to, to <= xs.len())
+pick: FAILED after 1 run (requires-guided: xs.len() in [2, 32], i in [1, 1000001], i <= xs.len() - 1)
+  tallow: contract violated: ensures result == xs[i] (relational.tlw:43) (SIGABRT)
+  counterexample (shrunk in 1 step): pick([0, -1], 1)
+  reproduce: tallow fuzz relational.tlw -f pick --seed 6
+band: ok, 100 runs (requires-guided: x in [-2.0, -1.0] | [1.0, 2.0])
+fuzz: 6 functions, 5 passed, 1 failed, 0 skipped

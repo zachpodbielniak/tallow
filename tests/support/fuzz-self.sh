@@ -17,14 +17,18 @@ set -euo pipefail
 
 # the roots: a file, then the `-f` functions to fuzz (none: every
 # function with a contract). Functions left out need inputs the fuzzer
-# cannot draw well (consistent line tables, a Diag, a Buf), a requires
-# with `||` the fuzzer only filters by (xdigit_value: tallow verify
-# proves it), or allocate
-# what a huge length asks for; the property files cover them.
+# cannot draw well (consistent line tables: pos.tlw's offset_at,
+# u16_offset, col_of and pos_offset build since 0.35.2, units and all,
+# but break line_end's requires on a random table; a Diag, a Buf), or
+# allocate what a huge length asks for; the property files cover them.
+# 0.35.2 added util.tlw (xdigit_value's `||` ranges are read as
+# alternatives), tallow.list (generics, instantiated) and the rest of
+# tallow.fuzz (gen_str's `max_len >= min_len` is a dependent bound).
 roots () {
 	cat <<'EOF'
 src/compiler/tallowc/units.tlw
-src/compiler/tallowc/pos.tlw utf8_width u16_width line_starts
+src/compiler/tallowc/util.tlw
+src/compiler/tallowc/pos.tlw utf8_width u16_width line_starts u16_units
 src/compiler/tallowc/yaml.tlw utf8_bytes
 src/compiler/tallowc/manifest.tlw yq
 src/compiler/tallowc/diag.tlw diag_codes codes_ascending
@@ -32,7 +36,8 @@ src/compiler/suet/bc.tlw op_arity op_name
 src/compiler/suet/trace.tlw hex16
 src/compiler/suet/rt.tlw parse_spec suet_trunc
 std/tallow/math.tlw
-std/tallow/fuzz.tlw int_target int_offset gen_int gen_len gen_char gen_cp utf8_len utf8_of hex_of hex_digit
+std/tallow/fuzz.tlw
+std/tallow/list.tlw
 tests/fuzz/json_fuzz.tlw
 tests/fuzz/pos_fuzz.tlw
 tests/fuzz/manifest_fuzz.tlw

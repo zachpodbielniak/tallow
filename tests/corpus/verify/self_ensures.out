@@ -1,0 +1,11 @@
+clamp8:
+  proved   line 12: `ensures result >= 0 && result <= 255` (line 8) at this return
+  FAILED   line 12: `ensures clamp8(result) == result` (line 9) at this return (counterexample: n = -1)
+  proved   line 15: `ensures result >= 0 && result <= 255` (line 8) at this return
+  FAILED   line 15: `ensures clamp8(result) == result` (line 9) at this return (counterexample: n = 256)
+  proved   line 17: `ensures result >= 0 && result <= 255` (line 8) at this return
+  FAILED   line 17: `ensures clamp8(result) == result` (line 9) at this return (counterexample: n = 0)
+twice_clamped:
+  proved   line 23: no overflow in `+` (`i64`)
+  proved   line 23: `ensures result >= 0 && result <= 510` (line 21) at this return
+verify: 2 functions, 5 proved, 3 failed, 0 unknown, 0 skipped

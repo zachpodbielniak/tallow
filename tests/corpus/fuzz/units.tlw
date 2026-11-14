@@ -1,0 +1,65 @@
+/* parameters with units of measure (0.35.2): base, scaled, from another
+ * module, in arrays and optionals, and unit-generic functions */
+import tallow.units as U;
+
+unit ms;
+unit us = 1/1000 * ms;
+
+pure fn twice(t: i64<ms>) -> i64<ms>
+	requires t >= 0<ms> && t <= 1000<ms>
+	ensures result == t * 2
+{
+	return t * 2;
+}
+
+pure fn half(t: i64<ms>) -> i64<ms>
+	ensures result <= t || t < 0<ms>
+{
+	return t / 2;
+}
+
+pure fn to_ms(t: i64<us>) -> i64<ms>
+	requires t >= 0<us> && t <= 1_000_000<us>
+	ensures result >= 0<ms>
+{
+	return t / 1000<us> * 1<ms>;
+}
+
+pure fn speed(d: f64<U.m>, t: f64<U.s>) -> f64<U.m/U.s>
+	requires t >= 1.0<U.s> && t <= 10.0<U.s> && d >= 0.0<U.m> && d <= 100.0<U.m>
+	ensures result <= 100.0<U.m/U.s>
+{
+	return d / t;
+}
+
+pure fn total(xs: [i64<ms>], extra: ?i64<ms>) -> i64<ms>
+	requires xs.len() <= 4
+	requires forall x in xs: x >= 0<ms> && x <= 10<ms>
+	ensures result >= 0<ms>
+{
+	var s = 0<ms>;
+	for x in xs {
+		s = s + x;
+	}
+	return s + match extra {
+		some e => match e >= 0<ms> {
+			true => e,
+			false => 0<ms>,
+		},
+		none => 0<ms>,
+	};
+}
+
+pure fn sq<unit u>(x: f64<u>) -> f64<u^2>
+	requires x >= 0.0<u> && x <= 4.0<u>
+	ensures result <= 16.0<u^2>
+{
+	return x * x;
+}
+
+pure fn neg_ms(t: i64<ms>) -> i64<ms>
+	requires t >= 1<ms> && t <= 5<ms>
+	ensures result > 0<ms>
+{
+	return 0<ms> - t;
+}
