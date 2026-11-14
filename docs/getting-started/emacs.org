@@ -1,0 +1,147 @@
+#+title: Emacs
+#+description: tallow-mode, ob-tallow (Org Babel on suet), the REPL, eglot and dape for Tallow in Emacs
+#+authors: Zach Podbielniak
+#+categories: tallow docs getting-started emacs editor
+#+created: 2026-11-14T00:30:00-0500
+#+updated: 2026-11-14T00:30:00-0500
+#+version: 0.33.0
+
+Tallow ships its Emacs support in =editors/emacs/= (0.33): =tallow-mode.el=, a major mode for =.tlw= files, and =ob-tallow.el=, which runs Tallow source blocks in Org. Both are plain Elisp with =lexical-binding=, byte-compile without a warning and are checkdoc-clean; =make install= puts them in =$(PREFIX)/share/emacs/site-lisp/= (=LISPDIR=), and =make test-emacs= (also run by =make tests= when =emacs= is installed; Fedora package =emacs=) runs their ERT suites against the tallow just built.
+
+* Setup
+:PROPERTIES:
+:CUSTOM_ID: setup
+:END:
+From the source tree, or after =make install= (the site-lisp directory is usually on the =load-path= already):
+
+#+begin_src emacs-lisp
+(add-to-list 'load-path "~/source/tallow/editors/emacs")
+(require 'tallow-mode)
+(require 'ob-tallow)
+(add-to-list 'org-babel-load-languages '(tallow . t))
+(org-babel-do-load-languages 'org-babel-load-languages org-babel-load-languages)
+(add-hook 'tallow-mode-hook #'eglot-ensure)
+#+end_src
+
+In Doom: =(use-package! tallow-mode :load-path "~/source/tallow/editors/emacs")= in =config.el=, and =(use-package! ob-tallow :after org)=.
+
+* tallow-mode
+:PROPERTIES:
+:CUSTOM_ID: tallow-mode
+:END:
+A =prog-mode= major mode, chosen for =*.tlw= by =auto-mode-alist= (and for =#!/usr/bin/env tallow= scripts by =interpreter-mode-alist=).
+
+** Syntax and highlighting
+:PROPERTIES:
+:CUSTOM_ID: syntax
+:END:
+- =/* ... */= comments (=comment-region= writes them; =//= is not a comment in Tallow, so it is not one here either).
+- Strings with =${expr}= and =${expr:spec}= interpolation: a string inside an interpolation (="${xs.join("\n")} items"=) does not end the string around it, a heredoc's ="""..."""= inner quotes do not end it, and character literals (='"'=, ='{'=, ='\''=) hold anything. A =syntax-propertize-function= turns each literal's quotes into string fences, so the backslash is free to be what it is outside literals: the start of a lambda, =\(x) { ... }=, whose parentheses balance.
+- Font-lock (for clients without semantic tokens; with eglot the server's semantic tokens refine it): keywords; the ownership words =own=, =borrow=, =move= (=tallow-ownership-face=); =pure= (=tallow-pure-face=); =@gtype=-style attributes; the name of each =fn=, =struct=, =type= and =iface=; the name of a =name :: signature= line; the variants of a sum type (=| Circle { r: f64 }=, =type Op = Add | Sub;=) and of match arms (=tallow-variant-face=); the =${=, =}= and =:spec= of an interpolation and the expression inside it (=tallow-interpolation-delimiter-face=, =tallow-interpolation-face=); numbers (=1_000=, =0xff=, =2.5e-3=, unit suffixes); primitive and PascalCase types; =UPPER_CASE= constants; contextual words in their places (=requires=, =ensures=, =where=, =test "..."=, =ok v =>=).
+
+** Indentation
+:PROPERTIES:
+:CUSTOM_ID: indentation
+:END:
+=tallow-indent-line= gives the layout =tallow fmt= gives (=src/compiler/tallowc/fmt.tlw=), with tabs (=indent-tabs-mode=, =tab-width= =tallow-indent-offset=, 4):
+- one level per line that leaves brackets open, however many it opened (=foo(bar(= is one level), and a line starting with closers sits with the level they end;
+- a line that closes part of a level and opens again (=}, \(y) {= between two lambda arguments, =} else {=) sits with the line that opened the level;
+- the lines inside a =| Variant {= keep that line's alignment;
+- a continuation line (the previous line did not end in ={=, =}= or =;=, or this one starts with =|=, =&=, =.=, =?=) keeps the alignment it was given past its level, as =fmt= does; a fresh one after an operator inside a block, a =| Variant= line and a contract clause (=requires=, =ensures=, =decreases=, =invariant=, =where=) is one level deeper;
+- a line that starts with a comment is laid out as the code after it;
+- strings, heredocs, comments and the body of an =inline c= / =lua= / =bash= block are left as written (the line with the block's closing =}= is Tallow again).
+
+The ERT suite re-indents every formatted =.tlw= file of the tree (=src/=, =std/=, =examples/=, the formatter's goldens) and requires no change, and re-indents the formatter's messy inputs into exactly its outputs.
+
+** Commands
+:PROPERTIES:
+:CUSTOM_ID: commands
+:END:
+| Key | Command | Does |
+|-----+---------+------|
+| =C-c C-c= | =tallow-check= | =tallow check FILE= (with =tallow-check-arguments=) in =compilation-mode= |
+| =C-c C-t= | =tallow-test= | =tallow test FILE= (with a prefix argument: a file or directory to test) |
+| =C-c C-r= | =tallow-run= | =tallow run FILE= (with a prefix argument on suet) |
+| =C-c C-f= | =tallow-format-buffer= | the buffer through =tallow fmt= (an unsaved buffer too) |
+| =C-c C-z= | =run-tallow= | =tallow repl= in a comint buffer (=tallow-repl-arguments=) |
+| =C-c C-e= | =tallow-send-region= | the region to that REPL |
+
+=M-x imenu= lists the functions, and under Signatures, Types, Tests and Constants the =name ::= lines, the =struct= / =type= / =iface= names, the =test "..."= blocks and the top-level =let=s.
+
+** Compilation errors
+:PROPERTIES:
+:CUSTOM_ID: compilation
+:END:
+Loading the mode adds three entries to =compilation-error-regexp-alist-alist= (and their names to =compilation-error-regexp-alist=), so =M-x compile=, =tallow-check= and =tallow-test= link every message to its place:
+
+| Entry | Matches |
+|-------+---------|
+| =tallow= | =file.tlw:LINE:COL: error[E0401]: ...= (an error) and =file.tlw:LINE:COL: note: ...= (info) from =tallow check=, =build=, =run=, =test= |
+| =tallow-test= | =# assertion failed at file.tlw:LINE= from a =test= block |
+| =tallow-contract= | =tallow: contract violated: ... (file.tlw:LINE)= |
+
+** The language server (eglot)
+:PROPERTIES:
+:CUSTOM_ID: eglot
+:END:
+With =tallow-register-with-eglot= (default =t=), loading =tallow-mode= adds =(tallow-mode . ("tallow" "lsp"))= to =eglot-server-programs= once eglot is loaded (=tallow-program= replaces ="tallow"=), unless an entry for =tallow-mode= is already there; =M-x eglot= (or =eglot-ensure= on =tallow-mode-hook=) starts =tallow lsp=. Set =tallow-register-with-eglot= to =nil= to keep your own entry; [[file:../compiler/lsp.org::#editors][the language server]] has the per-project options.
+
+** Options
+:PROPERTIES:
+:CUSTOM_ID: options
+:END:
+| Option | Default | Meaning |
+|--------+---------+---------|
+| =tallow-program= | ="tallow"= | the compiler, its language server and REPL |
+| =tallow-indent-offset= | =4= | columns per level, and =tab-width= |
+| =tallow-register-with-eglot= | =t= | register =tallow lsp= with eglot |
+| =tallow-check-arguments= | =nil= | arguments of =tallow-check= / =tallow-test= before the file (=("-I" "src")=) |
+| =tallow-repl-arguments= | =nil= | arguments of =run-tallow= (=("--max-steps" "10000000")=) |
+
+* Org Babel: ob-tallow
+:PROPERTIES:
+:CUSTOM_ID: ob-tallow
+:END:
+=ob-tallow= runs a =#+begin_src tallow= block with =tallow run --backend=suet= (on [[file:suet.org][suet]]: no C compiler, the same sandbox options), or with =:backend c= with =tallow run= (built with gcc and cached).
+
+#+begin_example
+#+begin_src tallow :var n=5
+fn square(x: i64) -> i64 = x * x;
+
+let total = square(n) + 1;
+total
+#+end_src
+
+#+RESULTS:
+: 26
+#+end_example
+
+- A block that defines =fn main= runs as it is. Otherwise its items (lines at column 0 starting =fn=, =pure=, =async=, =struct=, =type=, =import=, =extern=, =iface=, =impl=, =@...=, =test "..."=, or a =name ::= signature with its clauses up to an empty line) stay at the top level and everything else goes, in order, into a generated =fn main()=.
+- =:results value= (Org's default): when the block's last line is an expression (no =;=, not a statement such as =let=, =print(...)=, =for=), its value is the result, printed through =${...}= (so a type that interpolates); what the block printed before is not. A block ending in a statement gives what it printed. =:results output=: everything the program printed.
+- =:var NAME=VALUE= becomes =let NAME = VALUE;= at the start of =main= (also of the block's own =main=): numbers stay numbers, text becomes a string literal (=$= escaped), a list an array, an Org table an array of rows.
+- =:flags "..."= adds tallow options (=--sandbox=, =--max-steps N=, =--allow fs.read:/tmp=, =-I DIR=); =:args "..."= the program's arguments (=args[1]=, ...); =:main no= never wraps; =:error= makes a failure (tallow's message) the result instead of an error shown in =*Org-Babel Error Output*=.
+- Blocks tangle to =.tlw= and =C-c '= edits them in =tallow-mode=. Sessions are not supported.
+
+| Option | Default | Meaning |
+|--------+---------+---------|
+| =ob-tallow-program= | =nil= (=tallow-program=) | the tallow that runs blocks (on the remote host for a TRAMP directory) |
+| =ob-tallow-default-backend= | ="suet"= | =suet= or =c= |
+| =ob-tallow-default-flags= | =nil= | options before every block's =:flags= |
+
+* The REPL, from a program
+:PROPERTIES:
+:CUSTOM_ID: repl
+:END:
+=run-tallow= is the line REPL in comint. Tools that want structured answers (values with types, output apart from values, diagnostics with codes and spans, completion) speak [[file:../compiler/suet.org::#repl-json][=tallow repl --json=]]: one JSON object per line each way.
+
+* Debugging (dape)
+:PROPERTIES:
+:CUSTOM_ID: dape
+:END:
+=tallow dap= is a Debug Adapter Protocol server; [[file:../compiler/debugging.org::#emacs][debugging]] has the =dape-configs= entries for gdb (=tallow=) and for time travel on suet (=tallow-suet=, =tallow-replay=). The gdb adapter answers =restart= (it rebuilds an edited program), =setVariable=, =completions= in the =dape-repl= and =loadedSources= (0.33).
+
+* Tests
+:PROPERTIES:
+:CUSTOM_ID: tests
+:END:
+=make test-emacs= runs =editors/emacs/test/tallow-mode-test.el= (loading, syntax, font-lock, indentation over the tree and the formatter's corpus, imenu, the compilation rules against real =tallow check= output, =tallow-format-buffer=, eglot registration, byte-compile and checkdoc) and =editors/emacs/test/ob-tallow-test.el= (the program a block becomes, values, output, variables, a block's own =main= with =:args=, =:flags=, errors), with =TALLOW_PROGRAM= set to the tallow just built; =EMACS=... names another Emacs, and without one the target says so and passes.

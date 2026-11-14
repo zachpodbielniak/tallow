@@ -37,6 +37,7 @@ TYPELIBDIR    ?= $(LIBDIR)/girepository-1.0
 STDDIR        ?= $(DATADIR)/tallow/std
 # the gdb pretty-printers (0.19), for `source` and tallow dap
 GDBDIR        ?= $(DATADIR)/tallow/gdb
+LISPDIR       ?= $(DATADIR)/emacs/site-lisp
 RTINCLUDEDIR  ?= $(INCLUDEDIR)/tallow-rt-$(API_VERSION)
 LIBINCLUDEDIR ?= $(INCLUDEDIR)/tallow-$(API_VERSION)
 
@@ -207,6 +208,9 @@ CLAUDE_DIR  ?= $(HOME)/.claude
 GROK_DIR    ?= $(HOME)/.grok
 SKILLS_LINK ?= 0
 
+# the Emacs that runs `make test-emacs` (editors/emacs under ERT)
+EMACS       ?= emacs
+
 # ---------------------------------------------------------------------------
 # Fedora packages, by feature (printed by `make list-packages`)
 # ---------------------------------------------------------------------------
@@ -223,3 +227,4 @@ PKGS_SUET    := libffi-devel gobject-introspection-devel
 PKGS_TOOLING := lcov american-fuzzy-lop valgrind
 PKGS_VERIFY  := z3
 PKGS_DEBUG   := gdb
+PKGS_EMACS   := emacs

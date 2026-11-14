@@ -39,7 +39,7 @@ fn cfg(name: str) -> own str = inline c (name) -> own str {
 }
 
 pure fn usage() -> str {
-	return "Usage:\n  tallow run --backend=suet [OPTION...] FILE.tlw [ARG...]\n  tallow repl [OPTION...]\n  tallow-suet run|repl|disasm [OPTION...] [FILE.tlw [ARG...]]\n  tallow-suet dap [-I DIR] [--std DIR]   (a launch with \"backend\": \"suet\" in tallow dap)\n\nRun Tallow on suet, the bytecode VM: no C compiler, every effect through one\nsandboxed driver.\n\nOptions:\n  -I DIR               add DIR to the module search path (repeatable)\n  --std DIR            standard library directory\n  --max-steps N        stop after N instructions\n  --max-mem BYTES      stop when the heap grows past BYTES (estimated)\n  --max-depth N        stop past N nested calls (default 100000)\n  --sandbox            grant no capabilities and no foreign C calls\n  --allow CAP          grant a capability, as `uses` writes it: fs[:DIR],\n                       fs.read[:DIR], fs.write[:DIR], net[:PORT],\n                       net.connect[:PORT], net.bind[:PORT], exec[:PATH],\n                       env[:NAME], ffi, gui (repeatable; implies --sandbox;\n                       narrows a program's own `uses`, never widens it)\n  --gir PATTERN        allow GIR calls matching Ns, Ns.* or Ns.function\n                       (repeatable; without any every namespace is allowed)\n  --no-gir             allow only the GIR calls --gir lists (none without one)\n  --no-c               refuse C functions outside the standard library\n  --record TRACE       write every request and its answer to TRACE (JSON Lines)\n  --replay TRACE       run again on TRACE's answers: nothing is performed but\n                       the output; the arguments are the recorded ones and\n                       FILE.tlw may be left out (the trace names it)\n  -h, --help           this help\n  --license            print the license (AGPLv3)\n\nExamples:\n  tallow run --backend=suet hello.tlw\n  tallow run --backend=suet --max-steps 1000000 --sandbox --allow fs.read:/tmp script.tlw\n  tallow run --backend=suet --gir GLib --gir Gio.File.* app.tlw\n  tallow run --backend=suet --sandbox --no-gir plugin.tlw\n  tallow run --backend=suet --record run.trace app.tlw input.txt\n  tallow run --backend=suet --replay run.trace\n  tallow repl\n  tallow-suet disasm hello.tlw";
+	return "Usage:\n  tallow run --backend=suet [OPTION...] FILE.tlw [ARG...]\n  tallow repl [--json] [OPTION...]\n  tallow-suet run|repl|disasm [OPTION...] [FILE.tlw [ARG...]]\n  tallow-suet dap [-I DIR] [--std DIR]   (a launch with \"backend\": \"suet\" in tallow dap)\n\nRun Tallow on suet, the bytecode VM: no C compiler, every effect through one\nsandboxed driver.\n\nOptions:\n  -I DIR               add DIR to the module search path (repeatable)\n  --std DIR            standard library directory\n  --max-steps N        stop after N instructions\n  --max-mem BYTES      stop when the heap grows past BYTES (estimated)\n  --max-depth N        stop past N nested calls (default 100000)\n  --sandbox            grant no capabilities and no foreign C calls\n  --allow CAP          grant a capability, as `uses` writes it: fs[:DIR],\n                       fs.read[:DIR], fs.write[:DIR], net[:PORT],\n                       net.connect[:PORT], net.bind[:PORT], exec[:PATH],\n                       env[:NAME], ffi, gui (repeatable; implies --sandbox;\n                       narrows a program's own `uses`, never widens it)\n  --gir PATTERN        allow GIR calls matching Ns, Ns.* or Ns.function\n                       (repeatable; without any every namespace is allowed)\n  --no-gir             allow only the GIR calls --gir lists (none without one)\n  --no-c               refuse C functions outside the standard library\n  --json               repl: requests and responses as JSON, one object per\n                       line each way (for editors; see docs/compiler/suet.org)\n  --record TRACE       write every request and its answer to TRACE (JSON Lines)\n  --replay TRACE       run again on TRACE's answers: nothing is performed but\n                       the output; the arguments are the recorded ones and\n                       FILE.tlw may be left out (the trace names it)\n  -h, --help           this help\n  --license            print the license (AGPLv3)\n\nExamples:\n  tallow run --backend=suet hello.tlw\n  tallow run --backend=suet --max-steps 1000000 --sandbox --allow fs.read:/tmp script.tlw\n  tallow run --backend=suet --gir GLib --gir Gio.File.* app.tlw\n  tallow run --backend=suet --sandbox --no-gir plugin.tlw\n  tallow run --backend=suet --record run.trace app.tlw input.txt\n  tallow run --backend=suet --replay run.trace\n  tallow repl\n  tallow repl --json\n  tallow-suet disasm hello.tlw";
 }
 
 pure fn license_text() -> str {
@@ -53,6 +53,8 @@ struct Opts {
 	includes: own [str],
 	std: own str,
 	pol: own Policy,
+	/* repl --json (0.33) */
+	json: bool,
 	/* --record FILE / --replay FILE (0.32) */
 	record: own str,
 	replay: own str,
@@ -241,7 +243,7 @@ fn grant(o: Opts, cap: str) -> bool {
 
 fn main(argv: [str]) -> int {
 	var o = Opts { command = "", file = "", args = [], includes = [], std = "", pol = policy_open(), record = "",
-		replay = "", dap_seq = 0, dap_request = "", dap_pending = "" };
+		replay = "", dap_seq = 0, dap_request = "", dap_pending = "", json = false };
 	var i = 1;
 	while i < argv.len() {
 		let a = argv[i];
@@ -294,6 +296,8 @@ fn main(argv: [str]) -> int {
 				o.pol.caps = caps_none();
 				o.pol.c_allow = false;
 			}
+		} else if a == "--json" {
+			o.json = true;
 		} else if a == "--no-gir" {
 			o.pol.gir_restrict = true;
 		} else if a == "--no-c" {
@@ -312,6 +316,13 @@ fn main(argv: [str]) -> int {
 		i += 1;
 	}
 	o.pol.caps = caps_resolve(caps_copy(o.pol.caps));
+	if o.command == "repl" && o.json {
+		return repl_json_main(std_dir(o), o.includes, o.pol, cfg("version")) as int;
+	}
+	if o.json {
+		printerr("tallow-suet: --json is an option of `repl`");
+		return 2;
+	}
 	if o.command == "repl" {
 		return repl_main(std_dir(o), o.includes, o.pol) as int;
 	}

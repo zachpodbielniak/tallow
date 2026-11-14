@@ -1133,6 +1133,209 @@ test_fuzz(
 	}
 }
 
+/* the response line of `out` with this id and kind (the test fails without one) */
+static gchar *
+repl_line(
+	const gchar    *out,
+	const gchar    *id,
+	const gchar    *kind
+){
+	g_auto(GStrv) lines = NULL;
+	g_autofree gchar *want_id = NULL;
+	g_autofree gchar *want_kind = NULL;
+	guint i;
+
+	want_id = g_strdup_printf("{\"id\":%s,", id);
+	want_kind = g_strdup_printf("\"kind\":\"%s\"", kind);
+	lines = g_strsplit(out, "\n", -1);
+	for (i = 0; lines[i] != NULL; i++) {
+		if (g_str_has_prefix(lines[i], want_id) && strstr(lines[i], want_kind) != NULL)
+			return g_strdup(lines[i]);
+	}
+	g_error("no %s response to request %s in:\n%s", kind, id, out);
+	return NULL;
+}
+
+/* the 0-based position of the response for id/kind among the lines of out */
+static gint
+repl_index(
+	const gchar    *out,
+	const gchar    *id,
+	const gchar    *kind
+){
+	g_auto(GStrv) lines = NULL;
+	g_autofree gchar *want_id = NULL;
+	g_autofree gchar *want_kind = NULL;
+	guint i;
+
+	want_id = g_strdup_printf("{\"id\":%s,", id);
+	want_kind = g_strdup_printf("\"kind\":\"%s\"", kind);
+	lines = g_strsplit(out, "\n", -1);
+	for (i = 0; lines[i] != NULL; i++) {
+		if (g_str_has_prefix(lines[i], want_id) && strstr(lines[i], want_kind) != NULL)
+			return (gint)i;
+	}
+	return -1;
+}
+
+/*
+ * test_repl_json:
+ *
+ * `tallow repl --json` (and `tallow-suet repl --json`): a ready line, then
+ * one response per request line, by id; program output arrives as output
+ * responses before the value; diagnostics carry their code and their span
+ * in the input; panics and limits are errors and the session goes on.
+ */
+static void
+test_repl_json(
+	void
+){
+	const gchar *requests =
+		"{\"id\":1,\"op\":\"eval\",\"code\":\"let words = \\\"the cat and the hat\\\".split(\\\" \\\")\"}\n"
+		"{\"id\":2,\"op\":\"eval\",\"code\":\"words.len()\"}\n"
+		"{\"id\":3,\"op\":\"eval\",\"code\":\"fn shout(s: str) -> own str {\"}\n"
+		"{\"id\":4,\"op\":\"eval\",\"code\":\"fn shout(s: str) -> own str {\\n\\treturn s.upper();\\n}\"}\n"
+		"{\"id\":5,\"op\":\"eval\",\"code\":\"shout(words[1])\"}\n"
+		"{\"id\":6,\"op\":\"eval\",\"code\":\"\\n  words.len() + \\\"a\\\"\"}\n"
+		"{\"id\":7,\"op\":\"eval\",\"code\":\"panic(\\\"boom\\\")\"}\n"
+		"{\"id\":8,\"op\":\"eval\",\"code\":\"while true { }\"}\n"
+		"{\"id\":9,\"op\":\"eval\",\"code\":\"print(\\\"side\\\"); printerr(\\\"warn\\\")\"}\n"
+		"{\"id\":10,\"op\":\"eval\",\"code\":\"fn seven() -> i64 { print(\\\"side\\\"); return 7; }\"}\n"
+		"{\"id\":11,\"op\":\"eval\",\"code\":\"seven() * 6\"}\n"
+		"{\"id\":12,\"op\":\"complete\",\"prefix\":\"wo\"}\n"
+		"{\"id\":13,\"op\":\"complete\",\"prefix\":\"words.le\"}\n"
+		"{\"id\":14,\"op\":\"type\",\"code\":\"words\"}\n"
+		"{\"id\":15,\"op\":\"items\"}\n"
+		"not json\n"
+		"{\"id\":\"s\",\"op\":\"frobnicate\"}\n"
+		"{\"id\":16,\"op\":\"reset\"}\n"
+		"{\"id\":17,\"op\":\"eval\",\"code\":\"words\"}\n"
+		"{\"id\":18,\"op\":\"eval\",\"code\":\"exit(4)\"}\n"
+		"{\"id\":19,\"op\":\"eval\",\"code\":\"1\"}\n";
+	g_autofree gchar *std = NULL;
+	g_autofree gchar *suet = NULL;
+	g_autofree gchar *dir = NULL;
+	const gchar *tallow;
+	const gchar *argv[8];
+	guint pass;
+
+	tallow = g_getenv("TLW_TALLOW");
+	if (tallow == NULL)
+		tallow = "build/release/tallow";
+	dir = g_path_get_dirname(tallow);
+	suet = g_build_filename(dir, "tallow-suet", NULL);
+	if (!g_file_test(suet, G_FILE_TEST_IS_EXECUTABLE)) {
+		g_test_skip("tallow-suet was not built (libffi-devel)");
+		return;
+	}
+	std = g_build_filename(TLW_TEST_SRCDIR, "std", NULL);
+	for (pass = 0; pass < 2; pass++) {
+		gchar *m;
+		TlwRun r;
+
+		/* `tallow repl --json` hands over to `tallow-suet repl --json` */
+		argv[0] = pass == 0 ? tallow : suet;
+		argv[1] = "repl";
+		argv[2] = "--json";
+		argv[3] = "--std";
+		argv[4] = std;
+		argv[5] = "--max-steps";
+		argv[6] = "100000";
+		argv[7] = NULL;
+		tlw_test_run(argv, NULL, requests, 120, &r);
+		/* exit(4) ends the session with its status; request 19 is not read */
+		g_assert_cmpint(r.status, ==, 4);
+		g_assert_true(g_str_has_prefix(r.out, "{\"kind\":\"ready\",\"version\":\""));
+		g_assert_cmpstr(r.err, ==, "");
+
+		m = repl_line(r.out, "1", "value");
+		g_assert_cmpstr(m, ==, "{\"id\":1,\"kind\":\"value\",\"value\":\"\",\"type\":\"()\"}");
+		g_free(m);
+		m = repl_line(r.out, "2", "value");
+		g_assert_cmpstr(m, ==, "{\"id\":2,\"kind\":\"value\",\"value\":\"5\",\"type\":\"i64\"}");
+		g_free(m);
+		m = repl_line(r.out, "3", "incomplete");
+		g_assert_cmpstr(m, ==, "{\"id\":3,\"kind\":\"incomplete\"}");
+		g_free(m);
+		g_free(repl_line(r.out, "4", "value"));
+		m = repl_line(r.out, "5", "value");
+		g_assert_cmpstr(m, ==, "{\"id\":5,\"kind\":\"value\",\"value\":\"CAT\",\"type\":\"str\"}");
+		g_free(m);
+		/* the span is in the code as sent: line 2, after its indentation */
+		m = repl_line(r.out, "6", "error");
+		g_assert_nonnull(strstr(m, "\"code\":\"E0405\""));
+		g_assert_nonnull(strstr(m, "\"span\":{\"line\":2,\"col\":15,\"end_line\":2,\"end_col\":16}"));
+		g_free(m);
+		m = repl_line(r.out, "7", "error");
+		g_assert_nonnull(strstr(m, "\"code\":\"panic\""));
+		g_assert_nonnull(strstr(m, "boom"));
+		g_free(m);
+		/* regression: --max-steps holds in the REPL (it ran forever) */
+		m = repl_line(r.out, "8", "error");
+		g_assert_nonnull(strstr(m, "\"code\":\"limit\""));
+		g_free(m);
+		/* output of a statement, then its (unit) value */
+		m = repl_line(r.out, "9", "output");
+		g_assert_nonnull(strstr(m, "\"stream\":\"stdout\",\"text\":\"side\\n\""));
+		g_free(m);
+		m = repl_line(r.out, "9", "output\",\"stream\":\"stderr");
+		g_assert_nonnull(strstr(m, "\"text\":\"warn\\n\""));
+		g_free(m);
+		/* an expression's own output comes before its value */
+		m = repl_line(r.out, "11", "output");
+		g_assert_nonnull(strstr(m, "\"text\":\"side\\n\""));
+		g_free(m);
+		m = repl_line(r.out, "11", "value");
+		g_assert_cmpstr(m, ==, "{\"id\":11,\"kind\":\"value\",\"value\":\"42\",\"type\":\"i64\"}");
+		g_free(m);
+		g_assert_cmpint(repl_index(r.out, "11", "output"), <, repl_index(r.out, "11", "value"));
+		m = repl_line(r.out, "12", "candidates");
+		g_assert_nonnull(strstr(m, "{\"label\":\"words\",\"kind\":\"variable\",\"detail\":\"let words: own [str]\"}"));
+		g_assert_null(strstr(m, "\"label\":\"shout\""));
+		g_free(m);
+		m = repl_line(r.out, "13", "candidates");
+		g_assert_nonnull(strstr(m, "{\"label\":\"len\",\"kind\":\"method\""));
+		g_free(m);
+		m = repl_line(r.out, "14", "type");
+		g_assert_cmpstr(m, ==, "{\"id\":14,\"kind\":\"type\",\"type\":\"[str]\"}");
+		g_free(m);
+		m = repl_line(r.out, "15", "items");
+		g_assert_nonnull(strstr(m, "\"items\":[\"fn shout(s: str) -> own str {"));
+		g_assert_nonnull(strstr(m, "fn seven()"));
+		g_free(m);
+		m = repl_line(r.out, "null", "error");
+		g_assert_nonnull(strstr(m, "\"code\":\"bad-request\""));
+		g_free(m);
+		m = repl_line(r.out, "\"s\"", "error");
+		g_assert_nonnull(strstr(m, "\"code\":\"bad-request\""));
+		g_free(m);
+		g_free(repl_line(r.out, "16", "ok"));
+		/* reset forgot the bindings */
+		m = repl_line(r.out, "17", "error");
+		g_assert_nonnull(strstr(m, "\"code\":\"E0301\""));
+		g_free(m);
+		m = repl_line(r.out, "18", "exit");
+		g_assert_cmpstr(m, ==, "{\"id\":18,\"kind\":\"exit\",\"code\":4}");
+		g_free(m);
+		g_assert_cmpint(repl_index(r.out, "19", "value"), ==, -1);
+		tlw_run_clear(&r);
+	}
+	/* --json belongs to repl */
+	argv[0] = suet;
+	argv[1] = "run";
+	argv[2] = "--json";
+	argv[3] = "x.tlw";
+	argv[4] = NULL;
+	{
+		TlwRun r;
+
+		tlw_test_run(argv, NULL, NULL, 60, &r);
+		g_assert_cmpint(r.status, ==, 2);
+		g_assert_nonnull(strstr(r.err, "--json is an option of `repl`"));
+		tlw_run_clear(&r);
+	}
+}
+
 int
 main(
 	int     argc,
@@ -1162,5 +1365,6 @@ main(
 	g_test_add_func("/cli/tallow/check-caps", test_check_caps);
 	g_test_add_func("/cli/tallow/project", test_project);
 	g_test_add_func("/cli/tallow/fuzz", test_fuzz);
+	g_test_add_func("/cli/tallow/repl-json", test_repl_json);
 	return g_test_run();
 }

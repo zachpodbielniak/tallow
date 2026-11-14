@@ -3,7 +3,7 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs compiler
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-12T22:00:00-0500
+#+updated: 2026-11-14T00:30:00-0500
 #+version: 0.26.1
 
 =tallow lsp= (installed also as =tallow-lsp=) is a language server on stdin/stdout. It appeared in tallow 0.9 with diagnostics, hover, definition and formatting; tallow 0.26 ("Language server") made it complete: completion, signature help, symbols, references, rename, semantic tokens, inlay hints, code actions, hierarchies and the rest below. It is written in Tallow and needs no library beyond the compiler's.
@@ -142,6 +142,8 @@ The module search path of a document is: =includeDirs=, then the =sources= of th
 :PROPERTIES:
 :CUSTOM_ID: eglot
 :END:
+=tallow-mode= (=editors/emacs/tallow-mode.el=, 0.33, [[file:../getting-started/emacs.org][Emacs]]) registers =(tallow-mode . ("tallow" "lsp"))= with eglot when eglot loads (=tallow-register-with-eglot=, =tallow-program=), so with it =M-x eglot= needs no setup. To pass options, set =tallow-register-with-eglot= to =nil= and add your own entry:
+
 #+begin_src emacs-lisp
 (with-eval-after-load 'eglot
   (add-to-list 'eglot-server-programs

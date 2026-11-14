@@ -378,10 +378,25 @@ tests: all $(TEST_BINS) $(TESTS_GIR)
 	$(Q)bash tests/support/check-examples.sh $(TALLOW) $(OUTDIR) '$(LUA_PKG)' '$(filter -fsanitize%,$(CFLAGS_BUILD))'
 	$(Q)if [ "$(HAVE_FFI)" = "1" ]; then bash tests/support/check-suet.sh $(TALLOW) $(OUTDIR); fi
 	$(Q)bash tests/support/check-skill.sh
+	$(Q)$(MAKE) --no-print-directory test-emacs
 	$(Q)if [ -n "$(TALLOWC_SRCS)" ]; then $(MAKE) --no-print-directory bootstrap-check; fi
 	@echo "  all tests passed"
 
 test: tests
+
+# The Emacs integration (editors/emacs: tallow-mode and ob-tallow) under
+# ERT in batch Emacs, against the tallow just built (and its std/); run by
+# `make tests`, and skipped with a message when $(EMACS) is not installed.
+EMACS_TEST_FILES := editors/emacs/test/tallow-mode-test.el editors/emacs/test/ob-tallow-test.el
+
+test-emacs: all
+	@if command -v $(EMACS) > /dev/null 2>&1; then \
+		echo "  ERT     $(EMACS_TEST_FILES)"; \
+		TALLOW_PROGRAM=$(CURDIR)/$(TALLOW) $(EMACS) -Q --batch -L editors/emacs -l ert \
+		    $(addprefix -l ,$(EMACS_TEST_FILES)) -f ert-run-tests-batch-and-exit; \
+	else \
+		echo "  SKIP    test-emacs: '$(EMACS)' not found (EMACS=... names another)"; \
+	fi
 
 tests-sanitize:
 	$(MAKE) DEBUG=1 SANITIZE=1 tests
@@ -470,6 +485,8 @@ install: all
 		ln -sf lib$(SUETLIB_NAME).so.0 $(DESTDIR)$(LIBDIR)/lib$(SUETLIB_NAME).so; \
 		$(INSTALL) -m 644 $(SUETLIB_PC) $(DESTDIR)$(PKGCONFIGDIR)/; \
 		$(INSTALL) -m 644 $(SUETLIB_HDRS) $(DESTDIR)$(LIBINCLUDEDIR)/; fi
+	$(INSTALL) -d $(DESTDIR)$(LISPDIR)
+	$(INSTALL) -m 644 editors/emacs/tallow-mode.el editors/emacs/ob-tallow.el $(DESTDIR)$(LISPDIR)/
 
 uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/tallow0 $(DESTDIR)$(BINDIR)/tallow $(DESTDIR)$(BINDIR)/tallowc $(DESTDIR)$(BINDIR)/tallow-lsp \
@@ -481,6 +498,7 @@ uninstall:
 	rm -f $(DESTDIR)$(LIBDIR)/lib$(LIB_NAME).* $(DESTDIR)$(PKGCONFIGDIR)/$(LIB_NAME).pc
 	rm -f $(DESTDIR)$(BINDIR)/tallow-suet $(DESTDIR)$(LIBDIR)/lib$(SUETLIB_NAME).* $(DESTDIR)$(PKGCONFIGDIR)/$(SUETLIB_NAME).pc
 	rm -rf $(DESTDIR)$(LIBINCLUDEDIR)
+	rm -f $(DESTDIR)$(LISPDIR)/tallow-mode.el $(DESTDIR)$(LISPDIR)/ob-tallow.el
 	rm -f $(DESTDIR)$(GIRDIR)/TallowRt-$(API_VERSION).gir $(DESTDIR)$(GIRDIR)/Tallow-$(API_VERSION).gir \
 		$(DESTDIR)$(GIRDIR)/TallowSuet-$(API_VERSION).gir $(DESTDIR)$(TYPELIBDIR)/TallowRt-$(API_VERSION).typelib \
 		$(DESTDIR)$(TYPELIBDIR)/Tallow-$(API_VERSION).typelib $(DESTDIR)$(TYPELIBDIR)/TallowSuet-$(API_VERSION).typelib
@@ -558,6 +576,7 @@ list-packages:
 	@echo "extra:     $(PKGS_EXTRA)"
 	@echo "verify:    $(PKGS_VERIFY) (or cvc5: tallow verify and the verify/ corpus, skipped without one)"
 	@echo "debug:     $(PKGS_DEBUG) (tallow dap, the pretty-printers and their tests, skipped without it)"
+	@echo "emacs:     $(PKGS_EMACS) (make test-emacs: tallow-mode and ob-tallow under ERT, skipped without it)"
 	@echo "tooling:   $(PKGS_TOOLING)"
 
 show-config:
@@ -586,7 +605,8 @@ help:
 	@echo "  test-valgrind    tests under valgrind (opt-in)"
 	@echo "  examples         build every example; run the headless ones against expected.out"
 	@echo "  test-gtk         only the GTK corpus cases (render + compile; needs gtk4-devel)"
-	@echo "  install          binaries, runtime, libtallow, headers, std library"
+	@echo "  test-emacs       ERT tests of tallow-mode and ob-tallow (EMACS=$(EMACS); skips without it)"
+	@echo "  install          binaries, runtime, libtallow, headers, std library, Emacs modes"
 	@echo "  install-skills   install the /tallow agent skill (SKILLS_LINK=1 to symlink)"
 	@echo "  list-packages    Fedora build packages"
 	@echo "  check-deps       report which optional dependencies were found"
