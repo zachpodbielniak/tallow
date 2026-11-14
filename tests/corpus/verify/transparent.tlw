@@ -1,0 +1,62 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* a small, loop-free, non-recursive pure function is transparent to
+ * verify (0.35.3): a call of it gives its contract and its body's value,
+ * so a caller can rely on more than the ensures say. A recursive one stays
+ * opaque: its contract only. */
+pure fn clamp8(n: i64) -> i64
+	ensures result >= 0 && result <= 255
+{
+	if n < 0 {
+		return 0;
+	}
+	if n > 255 {
+		return 255;
+	}
+	return n;
+}
+
+pure fn half(n: i64) -> i64
+	requires n >= 0
+	ensures result >= 0
+{
+	return n / 2;
+}
+
+/* the ensures alone allow any byte: the body says which */
+pure fn top() -> i64
+	ensures result == 255
+{
+	return clamp8(1000);
+}
+
+pure fn five() -> i64
+	ensures result == 5
+{
+	return half(10) + clamp8(-3);
+}
+
+/* clamp8 is the identity on bytes */
+pure fn byte_back(b: u8) -> i64
+	ensures result == b as i64
+{
+	return clamp8(b as i64);
+}
+
+pure fn down(n: i64) -> i64
+	requires n >= 0
+	ensures result >= 0
+	decreases n
+{
+	if n == 0 {
+		return 0;
+	}
+	return down(n - 1);
+}
+
+/* not provable: down is recursive, so only `result >= 0` is known (one
+ * unfolding would show it) */
+pure fn at_zero() -> i64
+	ensures result == 0
+{
+	return down(0);
+}

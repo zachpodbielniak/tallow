@@ -1,0 +1,27 @@
+clamp8:
+  proved   line 10: `ensures result >= 0 && result <= 255` (line 7) at this return
+  proved   line 13: `ensures result >= 0 && result <= 255` (line 7) at this return
+  proved   line 15: `ensures result >= 0 && result <= 255` (line 7) at this return
+half:
+  proved   line 22: no division by zero
+  proved   line 22: no overflow in `/` (`i64`)
+  proved   line 22: `ensures result >= 0` (line 20) at this return
+top:
+  proved   line 29: `ensures result == 255` (line 27) at this return
+five:
+  proved   line 35: `requires n >= 0` of `half` holds at this call
+  proved   line 35: no overflow in `+` (`i64`)
+  proved   line 35: `ensures result == 5` (line 33) at this return
+byte_back:
+  proved   line 42: the cast to `i64` keeps the value
+  proved   line 42: `ensures result == b as i64` (line 40) at this return
+down:
+  proved   line 51: `ensures result >= 0` (line 47) at this return
+  proved   line 53: no overflow in `-` (`i64`)
+  proved   line 53: `requires n >= 0` of `down` holds at this call
+  proved   line 53: `decreases n` goes down at this call
+  proved   line 53: `ensures result >= 0` (line 47) at this return
+at_zero:
+  proved   line 61: `requires n >= 0` of `down` holds at this call
+  FAILED   line 61: `ensures result == 0` (line 59) at this return
+verify: 7 functions, 18 proved, 1 failed, 0 unknown, 0 skipped
