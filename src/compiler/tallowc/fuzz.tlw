@@ -61,6 +61,10 @@ struct FuzzPlan {
 	deps: own [DepBound],
 	order: own [i64],
 	alts: own [DAlt],
+	/* a generic function (0.35.2): the instantiation fuzzed (`T = i64`),
+	 * and the function's name in suet's coverage (its instance's) */
+	inst: own str,
+	cover_name: own str,
 }
 
 /* the domain table being built for one function */
@@ -1106,12 +1110,139 @@ pure fn has_loop_contract_stmt(s: Stmt) -> bool {
 	};
 }
 
+/* ---- generic functions (0.35.2) ---- */
+
+/* is function id generic over types (an unconstrained generic, or a constrained one compiled with dictionaries)? */
+pure fn is_type_generic(c: Compiler, id: i64) -> bool {
+	let it = item_of(c, id);
+	return (it.is_generic || it.is_dict) && it.tparams.len() > 0 && it.impl_self.len() == 0 && !it.is_async;
+}
+
+/*
+ * the types a type variable of generic `g` may be fuzzed with: i64 and
+ * str when it is unconstrained; with constraints (`T: Describe`), the
+ * structs and sums of the root module that implement every one of them
+ */
+pure fn tvar_candidates(c: Compiler, g: Item, tp: str) -> own [i64] {
+	var ifaces: [str] = [];
+	for i, cv in g.cons_tvar {
+		if cv == tp {
+			ifaces.push(last_component(g.cons_iface[i]));
+		}
+	}
+	var out: [i64] = [];
+	if ifaces.len() == 0 {
+		out.push(TY_I64);
+		out.push(TY_STR);
+		return out;
+	}
+	/* c.impls is keyed "iface:type" by item ids: which ids carry each name */
+	var iids: {str: bool} = {};
+	for key in c.impls.keys() {
+		let w = key.split(":");
+		if w.len() == 2 {
+			let iid = w[0].parse_i64() ?? -1;
+			for nm in ifaces {
+				if iid >= 0 && item_of(c, iid).name == nm {
+					iids["${nm}:${iid}"] = true;
+				}
+			}
+		}
+	}
+	/* the root module's types in their order (a stable choice) */
+	let md = c.modules[c.root];
+	for i, ti in md.items {
+		let tid = c.root * ITEM_SHIFT + i;
+		if !(ti.k is IStruct || ti.k is ISum) || ti.is_generic || ti.ty < 0 || out.len() >= 4 {
+			continue;
+		}
+		var all = true;
+		for nm in ifaces {
+			var has = false;
+			for key in c.impls.keys() {
+				let w = key.split(":");
+				if w.len() == 2 && w[1] == "${tid}" && iids.has("${nm}:${w[0]}") {
+					has = true;
+				}
+			}
+			if !has {
+				all = false;
+			}
+		}
+		if all {
+			out.push(ti.ty);
+		}
+	}
+	return out;
+}
+
+/*
+ * generic_bindings: the instantiations to try, in order: the k-th gives
+ * each type variable its k-th candidate (its last when it has fewer), so
+ * `<T>` tries T = i64, then T = str. Empty when a variable has none.
+ */
+pure fn generic_bindings(c: Compiler, id: i64) -> own [{str: i64}] {
+	let g = item_of(c, id);
+	var cands: [[i64]] = [];
+	var most = 0;
+	for tp in g.tparams {
+		let cs = tvar_candidates(c, g, tp);
+		if cs.len() == 0 {
+			return [];
+		}
+		if cs.len() > most {
+			most = cs.len();
+		}
+		cands.push(cs);
+	}
+	var out: [{str: i64}] = [];
+	for k in 0..most {
+		var b: {str: i64} = {};
+		for i, tp in g.tparams {
+			var j = k;
+			if j >= cands[i].len() {
+				j = cands[i].len() - 1;
+			}
+			b[tp] = cands[i][j];
+		}
+		out.push(b);
+	}
+	return out;
+}
+
+/* a binding as the report shows it: `T = i64, U = str` */
+pure fn binding_text(c: Compiler, g: Item, b: {str: i64}) -> own str {
+	var parts: [str] = [];
+	for tp in g.tparams {
+		parts.push("${tp} = ${tname(c, b[tp] ?? TY_ERROR)}");
+	}
+	return parts.join(", ");
+}
+
+/* the type variables a generic has no candidate for, for the skip reason */
+pure fn no_candidates(c: Compiler, id: i64) -> own str {
+	let g = item_of(c, id);
+	var parts: [str] = [];
+	for tp in g.tparams {
+		if tvar_candidates(c, g, tp).len() == 0 {
+			var ifs: [str] = [];
+			for i, cv in g.cons_tvar {
+				if cv == tp {
+					ifs.push(g.cons_iface[i].dup());
+				}
+			}
+			parts.push("`${tp}` (no struct or sum of the module implements ${ifs.join(" + ")})");
+		}
+	}
+	return "a generic function: no type for ${parts.join(", ")}";
+}
+
 /* the functions of the root module `tallow fuzz` takes: those with a contract */
 pure fn fuzz_candidates(c: Compiler) -> own [i64] {
 	var out: [i64] = [];
 	let md = c.modules[c.root];
 	for i, it in md.items {
-		if it.is_lambda || it.is_generic || it.is_instance || it.test_title.len() > 0 || it.is_main {
+		if it.is_lambda || it.is_instance || it.test_title.len() > 0 || it.is_main {
 			continue;
 		}
 		match it.k {
@@ -1194,7 +1325,7 @@ pure fn plan_fn(c: Compiler, id: i64, max_len: i64) -> own FuzzPlan {
  */
 pure fn plan_fn_opts(c: Compiler, id: i64, max_len: i64, ascii: bool, max_int: i64) -> own FuzzPlan {
 	let f = item_of(c, id);
-	var p = FuzzPlan { item = id, name = f.name.dup(), skip = "", tab = [], params = [], guided = [], filtered = [], bounds = [], units = [], deps = [], order = [], alts = [] };
+	var p = FuzzPlan { item = id, name = f.name.dup(), skip = "", tab = [], params = [], guided = [], filtered = [], bounds = [], units = [], deps = [], order = [], alts = [], inst = "", cover_name = f.name.dup() };
 	if f.is_async {
 		p.skip = "an async function".dup();
 		return p;
@@ -1692,7 +1823,8 @@ pure fn case_source(c: Compiler, p: FuzzPlan, k: i64) -> own str {
 		}
 	}
 	b.push("\t${rt()}.fuzz_mark(\"call\", 0);\n");
-	var call = "${f.name}(${args.join(", ")})";
+	/* p.name: a generic's own name (the harness instantiates it again) */
+	var call = "${p.name}(${args.join(", ")})";
 	var fallible = false;
 	match f.k {
 		IFn { fallible = fl, .. } => {
@@ -2160,7 +2292,7 @@ fn fuzz_plan(p: FuzzPlan, k: i64, o: FuzzOpts) -> own FuzzResult {
 			return f;
 		}
 	}
-	let (nl, nc) = coverage_of(cov, p.name, o.file.basename());
+	let (nl, nc) = coverage_of(cov, p.cover_name, o.file.basename());
 	res.lines = nl;
 	res.covered = nc;
 	if res.passed < o.runs {
@@ -2216,6 +2348,9 @@ pure fn percent(part: i64, whole: i64) -> i64 {
 /* how the inputs were made: bounds read from requires and the filters */
 pure fn guidance(p: FuzzPlan, rejected: i64, total: i64) -> own str {
 	var parts: [str] = [];
+	if p.inst.len() > 0 {
+		parts.push(p.inst.dup());
+	}
 	if p.bounds.len() > 0 {
 		parts.push("requires-guided: ${p.bounds.join(", ")}");
 	}

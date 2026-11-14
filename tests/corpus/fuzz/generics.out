@@ -1,0 +1,12 @@
+fuzz generics.tlw: seed 8, 100 runs per function
+first_n: ok, 100 runs (a = i64; requires-guided: n in [0, 1000000])
+pick: ok, 100 runs (T = i64; requires-guided: xs.len() in [1, 32], i in [0, 1000000], i < xs.len())
+total_len: ok, 100 runs (T = str)
+odd: skipped: a generic function: no instantiation checks (T = i64: E0308: type `i64` has no method `len`; T = str: E0405: invalid operands `str` and `i64` (join strings with interpolation: "${a}${b}"))
+twice_len: FAILED after 1 run (T = i64)
+  tallow: contract violated: ensures result == xs.len() + ys.len() + 1 (generics.tlw:39) (SIGABRT)
+  counterexample (shrunk in 0 steps): twice_len([], [])
+  reproduce: tallow fuzz generics.tlw -f twice_len --seed 8
+total: ok, 100 runs (T = Shape; requires-guided: xs.len() in [0, 4])
+names: skipped: a generic function: no type for `T` (no struct or sum of the module implements Named)
+fuzz: 7 functions, 4 passed, 1 failed, 2 skipped

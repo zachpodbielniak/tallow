@@ -1,5 +1,6 @@
-/* a generic function named with -f is skipped; before 0.35.1 the driver
- * panicked on its type variables (index -1 out of range) */
+/* a generic function named with -f is fuzzed through an instantiation
+ * (0.35.2); 0.35.1 skipped it, and before that the driver panicked on its
+ * type variables (index -1 out of range) */
 pure first_n :: [a] -> i64 -> i64
 	ensures result <= xs.len()
 first_n(xs, n) {

@@ -8401,25 +8401,7 @@ fn compiler_check(c: Compiler) -> bool {
 			}
 		}
 	}
-	/* instances of generics are added while checking: go until none is new */
-	var again = true;
-	while again {
-		again = false;
-		for m in 0..c.modules.len() {
-			c.cur_mod = m;
-			var i = 0;
-			while i < c.modules[m].items.len() {
-				let it = c.modules[m].items[i];
-				/* lambdas are checked where they appear, generics per instance */
-				if it.k is IFn && !it.is_lambda && !it.is_generic && !it.fn_checked {
-					it.fn_checked = true;
-					check_fn(c, m * ITEM_SHIFT + i);
-					again = true;
-				}
-				i += 1;
-			}
-		}
-	}
+	check_new_fns(c);
 	if c.main_item >= 0 {
 		check_main(c, c.main_item);
 	}
@@ -8446,6 +8428,32 @@ fn compiler_check(c: Compiler) -> bool {
 		caps_check(c);
 	}
 	return c.d.errors == 0;
+}
+
+/*
+ * check_new_fns: check every function not checked yet. Instances of
+ * generics are added while checking, so it goes until none is new;
+ * `tallow fuzz` calls it again after instantiating a generic (0.35.2).
+ */
+fn check_new_fns(c: Compiler) {
+	var again = true;
+	while again {
+		again = false;
+		for m in 0..c.modules.len() {
+			c.cur_mod = m;
+			var i = 0;
+			while i < c.modules[m].items.len() {
+				let it = c.modules[m].items[i];
+				/* lambdas are checked where they appear, generics per instance */
+				if it.k is IFn && !it.is_lambda && !it.is_generic && !it.fn_checked {
+					it.fn_checked = true;
+					check_fn(c, m * ITEM_SHIFT + i);
+					again = true;
+				}
+				i += 1;
+			}
+		}
+	}
 }
 
 /* ---- constants computed at compile time (tallow 0.15) ---- */
