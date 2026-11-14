@@ -7,6 +7,15 @@
 # suet (`tallow run --backend=suet`); stdout, stderr and the exit status
 # must be the same.
 #
+# Every program suet runs is also recorded (`--record`) and replayed
+# (`--replay`): the replay must print what the recorded run printed and
+# exit the same, performing nothing (tallow 0.32, record and replay).
+# Programs whose output a replay cannot repeat (written by a child process
+# or by foreign code, not by print/write) are listed in
+# tests/corpus/suet-replay-skip.txt. trace_cases checks that a replay
+# refuses a trace of another program and reports a divergence with its
+# event and step.
+#
 # Programs whose first line says `@needs landlock` (the capability sandbox
 # cases) are left out on kernels without Landlock, as tests/test-corpus.c
 # does. Programs suet cannot run yet are listed in tests/corpus/suet-skip.txt
@@ -21,20 +30,22 @@
 set -euo pipefail
 
 SKIP_FILE="tests/corpus/suet-skip.txt"
+REPLAY_SKIP_FILE="tests/corpus/suet-replay-skip.txt"
 
 # skip_reason PATH: the reason PATH is in the skip list ("" when it is not)
 skip_reason () {
-	if [[ $# -ne 1 ]]
+	if [[ $# -lt 1 ]]
 	then
-		echo 'skip_reason() requires 1 positional argument'
-		echo 'skip_reason <path>'
+		echo 'skip_reason() requires 1 or 2 positional arguments'
+		echo 'skip_reason <path> [skip-file]'
 		exit 1
 	fi
 
 	local path="${1}"
+	local file="${2:-${SKIP_FILE}}"
 	local line
 
-	[[ -f "${SKIP_FILE}" ]] || return 0
+	[[ -f "${file}" ]] || return 0
 	while IFS= read -r line
 	do
 		[[ "${line}" == "#"* || -z "${line}" ]] && continue
@@ -43,7 +54,7 @@ skip_reason () {
 			echo "${line#*: }"
 			return 0
 		fi
-	done < "${SKIP_FILE}"
+	done < "${file}"
 	return 0
 }
 
@@ -74,7 +85,7 @@ run_backend () {
 	fi
 	if [[ -n "${flag}" ]]
 	then
-		flags=("${flag}")
+		read -r -a flags <<< "${flag}"
 	fi
 	(
 		cd "${dir}"
@@ -116,11 +127,16 @@ compare_case () {
 		cp -r -- "${dir}" "${s_dir}"
 	fi
 	run_backend "${TALLOW}" "${c_dir}" "${file}" "${args_file}" "${stdin_file}" "${c_out}"
-	run_backend "${TALLOW}" "${s_dir}" "${file}" "${args_file}" "${stdin_file}" "${s_out}" --backend=suet
+	run_backend "${TALLOW}" "${s_dir}" "${file}" "${args_file}" "${stdin_file}" "${s_out}" \
+		"--backend=suet --record ${WORK}/t.trace"
 	if [[ "${same_err}" == "0" ]]
 	then
 		: > "${c_out}.err"
 		: > "${s_out}.err"
+	fi
+	if [[ -z "$(skip_reason "${name}" "${REPLAY_SKIP_FILE}")" ]] && ! replay_case "${name}" "${s_dir}" "${file}" "${same_err}"
+	then
+		return 1
 	fi
 	if ! cmp -s "${c_out}.out" "${s_out}.out" || ! cmp -s "${c_out}.rc" "${s_out}.rc" ||
 		! cmp -s "${c_out}.err" "${s_out}.err"
@@ -132,6 +148,91 @@ compare_case () {
 		return 1
 	fi
 	return 0
+}
+
+# replay_case NAME DIR FILE SAME_ERR: replay ${WORK}/t.trace (recorded by
+# the suet run just made, ${WORK}/s.*) and compare with that run
+replay_case () {
+	if [[ $# -ne 4 ]]
+	then
+		echo 'replay_case() requires 4 positional arguments'
+		echo 'replay_case <name> <dir> <file> <same-err>'
+		exit 1
+	fi
+
+	local name="${1}"
+	local dir="${2}"
+	local file="${3}"
+	local same_err="${4}"
+	local r_out="${WORK}/r"
+	local rc=0
+
+	REPLAYED=$((REPLAYED + 1))
+	(
+		cd "${dir}"
+		timeout 120 "${TALLOW}" run --backend=suet --replay "${WORK}/t.trace" --std "${STD_DIR}" -I . "${file}" \
+			< /dev/null > "${r_out}.out" 2> "${r_out}.err"
+	) || rc=$?
+	echo "${rc}" > "${r_out}.rc"
+	[[ "${same_err}" == "0" ]] && : > "${r_out}.err"
+	if ! cmp -s "${WORK}/s.out" "${r_out}.out" || ! cmp -s "${WORK}/s.rc" "${r_out}.rc" ||
+		! cmp -s "${WORK}/s.err" "${r_out}.err"
+	then
+		echo "  FAIL    ${name}: the replay differs from the recorded run"
+		diff -u "${WORK}/s.out" "${r_out}.out" | head -20 || true
+		diff -u "${WORK}/s.err" "${r_out}.err" | head -10 || true
+		echo "  exit: recorded $(cat "${WORK}/s.rc"), replayed $(cat "${r_out}.rc")"
+		return 1
+	fi
+	return 0
+}
+
+# trace_cases: a replay refuses the trace of another program, and a
+# request that differs from the recorded one is a divergence naming its
+# event and step
+trace_cases () {
+	local dir="${WORK}/trace-cases"
+	local rc=0
+	local failed=0
+
+	mkdir -p "${dir}"
+	printf 'fn main() {\n\tprint("one");\n\tprint("two");\n}\n' > "${dir}/a.tlw"
+	printf 'fn main() {\n\tprint("other");\n}\n' > "${dir}/b.tlw"
+	"${TALLOW}" run --backend=suet --std "${STD_DIR}" --record "${dir}/a.trace" "${dir}/a.tlw" > /dev/null 2>&1 || true
+	"${TALLOW}" run --backend=suet --std "${STD_DIR}" --replay "${dir}/a.trace" "${dir}/b.tlw" \
+		> "${dir}/b.out" 2> "${dir}/b.err" || rc=$?
+	if [[ "${rc}" != "2" ]] || ! grep -q 'recorded from another program' "${dir}/b.err"
+	then
+		echo "  FAIL    replay of another program's trace: exit ${rc}"
+		cat "${dir}/b.err"
+		failed=1
+	fi
+	# the second event's argument hash changed: the replay prints the
+	# first line, then stops at event 1
+	sed '3s/"args":"[0-9a-f]*"/"args":"0000000000000000"/' "${dir}/a.trace" > "${dir}/bad.trace"
+	rc=0
+	"${TALLOW}" run --backend=suet --std "${STD_DIR}" --replay "${dir}/bad.trace" "${dir}/a.tlw" \
+		> "${dir}/a.out" 2> "${dir}/a.err" || rc=$?
+	if [[ "${rc}" != "1" || "$(cat "${dir}/a.out")" != "one" ]] ||
+		! grep -q 'replay diverged at event 1 (step [0-9]*): tlw_print is called with other arguments than recorded' "${dir}/a.err"
+	then
+		echo "  FAIL    replay divergence: exit ${rc}"
+		cat "${dir}/a.out" "${dir}/a.err"
+		failed=1
+	fi
+	# no trace there, and a file that is not a trace
+	rc=0
+	echo 'not json' > "${dir}/junk.trace"
+	"${TALLOW}" run --backend=suet --std "${STD_DIR}" --replay "${dir}/junk.trace" "${dir}/a.tlw" \
+		> /dev/null 2> "${dir}/j.err" || rc=$?
+	if [[ "${rc}" != "2" ]]
+	then
+		echo "  FAIL    replay of a file that is not a trace: exit ${rc}"
+		cat "${dir}/j.err"
+		failed=1
+	fi
+	echo "  SUET    record and replay: ${REPLAYED} programs replayed, trace errors checked"
+	return "${failed}"
 }
 
 # golden_case NAME KIND: a suet-only case of tests/corpus/suet/ (KIND "tlw":
@@ -214,6 +315,7 @@ check_suet () {
 	local cat
 
 	STD_DIR="$(realpath std)"
+	REPLAYED=0
 	# the kernel enforces capabilities with Landlock only when it is an
 	# active LSM (an unreadable list counts as missing)
 	local have_landlock=0
@@ -314,6 +416,7 @@ check_suet () {
 		fi
 	done
 	echo "  SUET    ${own} suet-only cases (limits, sandbox, REPL) checked"
+	trace_cases || failed=$((failed + 1))
 
 	echo "  SUET    skipped (suet cannot run these yet):"
 	for reason in "${skipped[@]}"

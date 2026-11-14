@@ -9357,6 +9357,20 @@ tc_dap_req_evaluate(
 	gint64 seq,
 	TcJsonJson *args
 );
+gboolean
+tc_dap_suet_launch(
+	TcJsonJson *msg
+);
+gchar *
+tc_dap_dap_exec(
+	GPtrArray *argv
+);
+void
+tc_dap_dap_suet_handover(
+	TcDapDap *sv,
+	gint64 seq,
+	const gchar *body
+);
 void
 tc_dap_dap_shutdown(
 	TcDapDap *sv
@@ -10123,6 +10137,10 @@ tc_man_new_makefile(
 gboolean
 tc_backend_suet_requested(
 	GPtrArray *args
+);
+gboolean
+tc_backend_takes_value(
+	const gchar *a
 );
 gchar *
 tc_backend_self_dir(
@@ -14744,9 +14762,32 @@ tlw_inline_c44(
 	}
 }
 
-/* inline c block from fuzz.tlw:882 */
+/* inline c block from dap.tlw:1530 */
 static inline gchar *
 tlw_inline_c45(
+	GPtrArray *argv
+){
+	(void)argv;
+	{
+
+		gchar **v;
+		gchar *msg;
+		guint i;
+
+		v = g_new0(gchar *, argv->len + 1);
+		for (i = 0; i < argv->len; i++)
+			v[i] = (gchar *)g_ptr_array_index(argv, i);
+		fflush(stdout);
+		execvp(v[0], v);
+		msg = g_strdup_printf("cannot run %s (the suet backend; build it with libffi-devel): %s", v[0], g_strerror(errno));
+		g_free(v);
+		return msg;
+	}
+}
+
+/* inline c block from fuzz.tlw:882 */
+static inline gchar *
+tlw_inline_c46(
 	GPtrArray *argv,
 	const gchar *input
 ){
@@ -14792,9 +14833,9 @@ tlw_inline_c45(
 	}
 }
 
-/* inline c block from backend.tlw:39 */
+/* inline c block from backend.tlw:52 */
 static inline gchar *
-tlw_inline_c46(
+tlw_inline_c47(
 	void
 ){
 	{
@@ -14809,7 +14850,7 @@ tlw_inline_c46(
 
 /* inline c block from gir.tlw:80 */
 static inline gchar *
-tlw_inline_c47(
+tlw_inline_c48(
 	const gchar *dir,
 	const gchar *ns
 ){
@@ -14847,7 +14888,7 @@ tlw_inline_c47(
 
 /* inline c block from tallow/fuzz.tlw:998 */
 static inline void
-tlw_inline_c48(
+tlw_inline_c49(
 	gint64 secs
 ){
 	(void)secs;
@@ -22237,7 +22278,7 @@ const gchar *
 tc_main_usage(
 	void
 ){
-	return "Usage:\n  tallow COMMAND [OPTION...] FILE.tlw\n  tallow build|run|test|check [OPTION...]   (the project of the nearest tallow.yaml)\n\nCommands:\n  render     render FILE.tlw (and its imports) to C (tallowc is tallow render)\n  check      type-check only\n  build      render, then compile with gcc against libtallow-rt\n  explain    show each item (or the one at -l LINE) beside the C it becomes;\n             `explain E0613` explains a diagnostic code\n  run        build into a cache and run FILE with the remaining arguments\n             (--backend=suet: on the bytecode VM instead, see tallow-suet --help)\n  repl       a read-eval-print loop on suet, the bytecode VM\n  test       build and run the `test` blocks of PATHS (files or directories)\n  fmt        print FILES formatted (-w: rewrite them, --check: list unformatted)\n  verify     prove the contracts of FILE with an SMT solver (z3 or cvc5)\n  fuzz       generate inputs from each function's requires, check its ensures\n  lsp        a language server on stdin/stdout (also installed as tallow-lsp)\n  dap        a debug adapter (DAP) over gdb on stdin/stdout (also installed as tallow-dap)\n  new        scaffold the project NAME: tallow.yaml, src/, tests/, Makefile (--lib: a library)\n  list-packages  the Fedora packages the project of tallow.yaml needs, one per line\n  manifest   print tallow.yaml (or FILE) with every default filled in\n  version    print the version\n\nOptions:\n  -o FILE          output file (render: C, default stdout; build: executable; fuzz: the harness source)\n  -H FILE          also write a C header for the program's types and functions\n  --public-header FILE  also write the root module's API alone, with GTK-Doc (a library's installed header)\n  --gir FILE       also write a GIR description (FILE is Namespace-Version.gir)\n  -l LINE          explain: only the item containing LINE\n  --c-only         explain: print only the C\n  --rebuild        run, test: ignore the cache\n  --test           render, build: the test blocks and a GTest main\n  -p PATH, --tap   test: run one test path / TAP output\n  --no-overflow    verify: do not prove the absence of integer overflow\n  --timeout SECS   verify: solver time per obligation (default 10); fuzz: per input (default 5)\n  --no-counterexample  verify: do not print the solver's counterexamples\n  -f FN            fuzz: only the function FN (repeatable)\n  --runs N         fuzz: inputs per function that pass requires (default 100)\n  --seed S         fuzz: the seed (default: from the clock; printed)\n  --max-len N      fuzz: longest generated string or array (default 32)\n  --unproven       fuzz: only the functions tallow verify cannot prove\n  --tap            fuzz: TAP output\n  --caps           check: print the capabilities the program needs (YAML)\n  --watch          run: hot-reload FILE when it or an import changes (tallow-watch)\n  --reloadable     render, build, explain: calls through a table a host can repoint\n  -t TARGET        build, run, check, list-packages: only this tallow.yaml target\n  --lib            new: scaffold a library instead of a program\n  -I DIR           add DIR to the module search path (repeatable)\n  --std DIR        standard library directory\n  -g, --debug      render, build: a #line per statement; build at -O0 -g3 for gdb and tallow dap\n  --no-line        no #line directives\n  --no-prelude     do not load tallow.prelude\n  -v               show the gcc command (build)\n  -V, --version    print the version\n  --license        print the license (AGPLv3)\n  -h, --help       this help\n\nExamples:\n  tallow render hello.tlw -o hello.c\n  tallow build hello.tlw -o hello && ./hello\n  tallow build -g hello.tlw -o hello && gdb ./hello\n  tallow check -I src src/main.tlw\n  tallow check --caps tool.tlw\n  tallow explain shapes.tlw -l 12\n  tallow explain E0613\n  tallow run script.tlw --verbose input.txt\n  tallow run --watch app.tlw\n  tallow run --backend=suet --max-steps 1000000 script.tlw\n  tallow repl\n  tallow test src/ --tap\n  tallow test lib.tlw -p '/lib/split keeps empty fields'\n  tallow fmt -w src/*.tlw\n  tallow verify isqrt.tlw\n  tallow verify -o smt/ --timeout 30 proofs.tlw\n  tallow fuzz isqrt.tlw\n  tallow fuzz --seed 42 --runs 1000 -f isqrt isqrt.tlw\n  tallow fuzz --unproven --tap proofs.tlw\n  tallow render lib.tlw -o lib.c -H lib.h --gir Lib-1.0.gir\n  tallow render lib.tlw -o lib.c --public-header lib.h --gir Lib-1.0.gir\n  tallowc hello.tlw > hello.c\n  tallow new greeter && cd greeter && tallow build && tallow test\n  tallow run -- --verbose input.txt\n  tallow list-packages\n\nTALLOW: Tallow Ain't Like Lame Obsolete Wrappers.";
+	return "Usage:\n  tallow COMMAND [OPTION...] FILE.tlw\n  tallow build|run|test|check [OPTION...]   (the project of the nearest tallow.yaml)\n\nCommands:\n  render     render FILE.tlw (and its imports) to C (tallowc is tallow render)\n  check      type-check only\n  build      render, then compile with gcc against libtallow-rt\n  explain    show each item (or the one at -l LINE) beside the C it becomes;\n             `explain E0613` explains a diagnostic code\n  run        build into a cache and run FILE with the remaining arguments\n             (--backend=suet: on the bytecode VM instead, see tallow-suet --help;\n             --record TRACE / --replay TRACE: record a run, replay it exactly)\n  repl       a read-eval-print loop on suet, the bytecode VM\n  test       build and run the `test` blocks of PATHS (files or directories)\n  fmt        print FILES formatted (-w: rewrite them, --check: list unformatted)\n  verify     prove the contracts of FILE with an SMT solver (z3 or cvc5)\n  fuzz       generate inputs from each function's requires, check its ensures\n  lsp        a language server on stdin/stdout (also installed as tallow-lsp)\n  dap        a debug adapter (DAP) over gdb on stdin/stdout (also installed as tallow-dap);\n             a launch with \"backend\": \"suet\" debugs on the VM, with time travel\n  new        scaffold the project NAME: tallow.yaml, src/, tests/, Makefile (--lib: a library)\n  list-packages  the Fedora packages the project of tallow.yaml needs, one per line\n  manifest   print tallow.yaml (or FILE) with every default filled in\n  version    print the version\n\nOptions:\n  -o FILE          output file (render: C, default stdout; build: executable; fuzz: the harness source)\n  -H FILE          also write a C header for the program's types and functions\n  --public-header FILE  also write the root module's API alone, with GTK-Doc (a library's installed header)\n  --gir FILE       also write a GIR description (FILE is Namespace-Version.gir)\n  -l LINE          explain: only the item containing LINE\n  --c-only         explain: print only the C\n  --rebuild        run, test: ignore the cache\n  --test           render, build: the test blocks and a GTest main\n  -p PATH, --tap   test: run one test path / TAP output\n  --no-overflow    verify: do not prove the absence of integer overflow\n  --timeout SECS   verify: solver time per obligation (default 10); fuzz: per input (default 5)\n  --no-counterexample  verify: do not print the solver's counterexamples\n  -f FN            fuzz: only the function FN (repeatable)\n  --runs N         fuzz: inputs per function that pass requires (default 100)\n  --seed S         fuzz: the seed (default: from the clock; printed)\n  --max-len N      fuzz: longest generated string or array (default 32)\n  --unproven       fuzz: only the functions tallow verify cannot prove\n  --tap            fuzz: TAP output\n  --caps           check: print the capabilities the program needs (YAML)\n  --watch          run: hot-reload FILE when it or an import changes (tallow-watch)\n  --reloadable     render, build, explain: calls through a table a host can repoint\n  -t TARGET        build, run, check, list-packages: only this tallow.yaml target\n  --lib            new: scaffold a library instead of a program\n  -I DIR           add DIR to the module search path (repeatable)\n  --std DIR        standard library directory\n  -g, --debug      render, build: a #line per statement; build at -O0 -g3 for gdb and tallow dap\n  --no-line        no #line directives\n  --no-prelude     do not load tallow.prelude\n  -v               show the gcc command (build)\n  -V, --version    print the version\n  --license        print the license (AGPLv3)\n  -h, --help       this help\n\nExamples:\n  tallow render hello.tlw -o hello.c\n  tallow build hello.tlw -o hello && ./hello\n  tallow build -g hello.tlw -o hello && gdb ./hello\n  tallow check -I src src/main.tlw\n  tallow check --caps tool.tlw\n  tallow explain shapes.tlw -l 12\n  tallow explain E0613\n  tallow run script.tlw --verbose input.txt\n  tallow run --watch app.tlw\n  tallow run --backend=suet --max-steps 1000000 script.tlw\n  tallow run --backend=suet --record run.trace app.tlw && tallow run --backend=suet --replay run.trace app.tlw\n  tallow repl\n  tallow test src/ --tap\n  tallow test lib.tlw -p '/lib/split keeps empty fields'\n  tallow fmt -w src/*.tlw\n  tallow verify isqrt.tlw\n  tallow verify -o smt/ --timeout 30 proofs.tlw\n  tallow fuzz isqrt.tlw\n  tallow fuzz --seed 42 --runs 1000 -f isqrt isqrt.tlw\n  tallow fuzz --unproven --tap proofs.tlw\n  tallow render lib.tlw -o lib.c -H lib.h --gir Lib-1.0.gir\n  tallow render lib.tlw -o lib.c --public-header lib.h --gir Lib-1.0.gir\n  tallowc hello.tlw > hello.c\n  tallow new greeter && cd greeter && tallow build && tallow test\n  tallow run -- --verbose input.txt\n  tallow list-packages\n\nTALLOW: Tallow Ain't Like Lame Obsolete Wrappers.";
 }
 
 /*
@@ -25460,19 +25501,26 @@ tlw_user_main(
 			}
 			have_command = TRUE;
 		}
-		else if (tlw_str_starts_with(a, "-")) {
+		else if ((tlw_str_eq(a, "--record") || tlw_str_eq(a, "--replay"))) {
 			{
 				g_autofree gchar *tlw_t19 = NULL;
-				tlw_printerr((tlw_t19 = g_strdup_printf("tallow: unknown option %s (try --help)", a)));
+				tlw_printerr((tlw_t19 = g_strdup_printf("tallow: %s records or replays a run on suet: `tallow run --backend=suet %s TRACE FILE.tlw`", a, a)));
+			}
+			return 2;
+		}
+		else if (tlw_str_starts_with(a, "-")) {
+			{
+				g_autofree gchar *tlw_t20 = NULL;
+				tlw_printerr((tlw_t20 = g_strdup_printf("tallow: unknown option %s (try --help)", a)));
 			}
 			return 2;
 		}
 		else if ((tlw_str_len((o)->file) == 0)) {
 			{
-				gchar *tlw_n20 = NULL;
-				tlw_n20 = g_strdup(a);
+				gchar *tlw_n21 = NULL;
+				tlw_n21 = g_strdup(a);
 				g_clear_pointer(&(o)->file, g_free);
-				(o)->file = tlw_n20;
+				(o)->file = tlw_n21;
 			}
 			have_command = TRUE;
 		}
@@ -25498,15 +25546,15 @@ tlw_user_main(
 		tc_main_set_search(c, o);
 		docs = g_strdup("");
 		{
-			g_autofree gchar *tlw_t21 = NULL;
-			if (tlw_dir_exists((tlw_t21 = tc_main_cfg("dev_std")))) {
+			g_autofree gchar *tlw_t22 = NULL;
+			if (tlw_dir_exists((tlw_t22 = tc_main_cfg("dev_std")))) {
 				{
-					g_autofree gchar *tlw_t22 = NULL;
 					g_autofree gchar *tlw_t23 = NULL;
-					gchar *tlw_n24 = NULL;
-					tlw_n24 = tlw_str_path_join((tlw_t23 = tlw_str_dirname((tlw_t22 = tc_main_cfg("dev_std")))), "docs");
+					g_autofree gchar *tlw_t24 = NULL;
+					gchar *tlw_n25 = NULL;
+					tlw_n25 = tlw_str_path_join((tlw_t24 = tlw_str_dirname((tlw_t23 = tc_main_cfg("dev_std")))), "docs");
 					g_clear_pointer(&docs, g_free);
-					docs = tlw_n24;
+					docs = tlw_n25;
 				}
 			}
 		}
@@ -73063,10 +73111,111 @@ tc_dap_req_evaluate(
 }
 
 /*
+ * tc_dap_suet_launch:
+ * @msg: (transfer none): a `Json`
+ *
+ * Defined at dap.tlw:1519.
+ *
+ * Returns: a `bool`
+ */
+gboolean
+tc_dap_suet_launch(
+	TcJsonJson *msg
+){
+	TcJsonJson *m = NULL;
+	TcJsonJson *args = NULL;
+	m = msg;
+	if (((!tlw_str_eq(tc_json_jo_str(m, "type"), "request")) || (!tlw_str_eq(tc_json_jo_str(m, "command"), "launch")))) {
+		return FALSE;
+	}
+	args = tc_json_jo_get(m, "arguments");
+	return (tlw_str_eq(tc_json_jo_str(args, "backend"), "suet") || (tlw_str_len(tc_json_jo_str(args, "replay")) > 0));
+}
+
+/*
+ * tc_dap_dap_exec:
+ * @argv: (transfer none): a `[str]`
+ *
+ * Defined at dap.tlw:1530.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tc_dap_dap_exec(
+	GPtrArray *argv
+){
+	return tlw_inline_c45(argv);
+}
+
+/*
+ * tc_dap_dap_suet_handover:
+ * @sv: (transfer none): a `Dap`
+ * @seq: a `i64`
+ * @body: (transfer none): a `str`
+ *
+ * Defined at dap.tlw:1550.
+ */
+void
+tc_dap_dap_suet_handover(
+	TcDapDap *sv,
+	gint64 seq,
+	const gchar *body
+){
+	g_autofree gchar *exe = NULL;
+	g_autoptr(GPtrArray) argv = NULL;
+	g_autofree gchar *why = NULL;
+	{
+		g_autofree gchar *tlw_t0 = NULL;
+		g_autofree gchar *tlw_t1 = NULL;
+		exe = g_strdup_printf("%s/tallow-suet", (tlw_t1 = tlw_str_dirname((tlw_t0 = tc_dap_dap_self_exe()))));
+	}
+	if ((!tlw_file_exists(exe))) {
+		{
+			gchar *tlw_n2 = NULL;
+			tlw_n2 = g_strdup("tallow-suet");
+			g_clear_pointer(&exe, g_free);
+			exe = tlw_n2;
+		}
+	}
+	{
+		g_autoptr(GPtrArray) tlw_a3 = NULL;
+		tlw_a3 = g_ptr_array_new_with_free_func(g_free);
+		g_ptr_array_add(tlw_a3, g_strdup(exe));
+		g_ptr_array_add(tlw_a3, g_strdup("dap"));
+		argv = g_steal_pointer(&tlw_a3);
+	}
+	{
+		guint tlw_i4 = 0;
+		gint64 i = 0;
+		const gchar *d = NULL;
+		for (tlw_i4 = 0; tlw_i4 < (sv)->search->len; tlw_i4++) {
+			i = (gint64)tlw_i4;
+			d = (const gchar *)g_ptr_array_index((sv)->search, tlw_i4);
+			if (((i + 1) < ((gint64)((sv)->search)->len))) {
+				g_ptr_array_add(argv, g_strdup("-I"));
+				g_ptr_array_add(argv, g_strdup(d));
+			}
+			else {
+				g_ptr_array_add(argv, g_strdup("--std"));
+				g_ptr_array_add(argv, g_strdup(d));
+			}
+		}
+	}
+	g_ptr_array_add(argv, g_strdup("--dap-seq"));
+	g_ptr_array_add(argv, g_strdup_printf("%" G_GINT64_FORMAT, (gint64)((sv)->seq)));
+	g_ptr_array_add(argv, g_strdup("--dap-request"));
+	g_ptr_array_add(argv, g_strdup(body));
+	g_ptr_array_add(argv, g_strdup("--dap-pending"));
+	g_ptr_array_add(argv, g_strdup(tlw_buf_str((sv)->inbuf)));
+	why = tc_dap_dap_exec(argv);
+	tc_dap_dap_fail(sv, seq, "launch", why);
+}
+
+/*
  * tc_dap_dap_shutdown:
  * @sv: (transfer none): a `Dap`
  *
- * Defined at dap.tlw:1516.
+ * Defined at dap.tlw:1576.
  */
 void
 tc_dap_dap_shutdown(
@@ -73101,7 +73250,7 @@ tc_dap_dap_shutdown(
  * @sv: (transfer none): a `Dap`
  * @msg: (transfer none): a `Json`
  *
- * Defined at dap.tlw:1534.
+ * Defined at dap.tlw:1594.
  */
 void
 tc_dap_dap_handle(
@@ -73193,7 +73342,7 @@ tc_dap_dap_handle(
  * @search: (transfer none): a `[str]`
  * @includes: (transfer none): a `[str]`
  *
- * Defined at dap.tlw:1596.
+ * Defined at dap.tlw:1656.
  *
  * Returns: a `int`
  */
@@ -73262,7 +73411,12 @@ tc_dap_dap_serve(
 					if ((tlw_err == NULL)) {
 						g_autoptr(TcJsonJson) msg = NULL;
 						msg = g_steal_pointer(&tlw_r5);
-						tc_dap_dap_handle(sv, msg);
+						if ((tc_dap_suet_launch(msg) && (!(sv)->started))) {
+							tc_dap_dap_suet_handover(sv, tc_json_json_int(msg, "seq"), body);
+						}
+						else {
+							tc_dap_dap_handle(sv, msg);
+						}
 					}
 					else {
 						g_autoptr(GError) e = g_steal_pointer(&tlw_err);
@@ -78118,7 +78272,7 @@ tc_fuzz_run_child(
 	GPtrArray *argv,
 	const gchar *input
 ){
-	return tlw_inline_c45(argv, input);
+	return tlw_inline_c46(argv, input);
 }
 
 /*
@@ -81683,6 +81837,7 @@ gboolean
 tc_backend_suet_requested(
 	GPtrArray *args
 ){
+	gboolean skip = 0;
 	if ((((gint64)(args)->len) < 2)) {
 		return FALSE;
 	}
@@ -81692,6 +81847,7 @@ tc_backend_suet_requested(
 	if ((!tlw_str_eq(((gchar *)g_ptr_array_index(args, tlw_index(1, args->len))), "run"))) {
 		return FALSE;
 	}
+	skip = FALSE;
 	{
 		gint64 i = 0;
 		gint64 tlw_end0 = 0;
@@ -81699,21 +81855,41 @@ tc_backend_suet_requested(
 		for (i = 2; i < tlw_end0; i++) {
 			const gchar *a = NULL;
 			a = ((gchar *)g_ptr_array_index(args, tlw_index(i, args->len)));
+			if (skip) {
+				skip = FALSE;
+				continue;
+			}
 			if (tlw_str_eq(a, "--backend=suet")) {
 				return TRUE;
 			}
 			if ((!tlw_str_starts_with(a, "-"))) {
 				return FALSE;
 			}
+			skip = tc_backend_takes_value(a);
 		}
 	}
 	return FALSE;
 }
 
 /*
+ * tc_backend_takes_value:
+ * @a: (transfer none): a `str`
+ *
+ * Defined at backend.tlw:46.
+ *
+ * Returns: a `bool`
+ */
+gboolean
+tc_backend_takes_value(
+	const gchar *a
+){
+	return ((((((((((tlw_str_eq(a, "-I") || tlw_str_eq(a, "--std")) || tlw_str_eq(a, "-o")) || tlw_str_eq(a, "-t")) || tlw_str_eq(a, "--max-steps")) || tlw_str_eq(a, "--max-mem")) || tlw_str_eq(a, "--max-depth")) || tlw_str_eq(a, "--allow")) || tlw_str_eq(a, "--gir")) || tlw_str_eq(a, "--record")) || tlw_str_eq(a, "--replay"));
+}
+
+/*
  * tc_backend_self_dir:
  *
- * Defined at backend.tlw:39.
+ * Defined at backend.tlw:52.
  *
  * Returns: (transfer full): a `str`
  */
@@ -81721,14 +81897,14 @@ gchar *
 tc_backend_self_dir(
 	void
 ){
-	return tlw_inline_c46();
+	return tlw_inline_c47();
 }
 
 /*
  * tc_backend_suet_handover:
  * @args: (transfer none): a `[str]`
  *
- * Defined at backend.tlw:48.
+ * Defined at backend.tlw:61.
  *
  * Returns: a `int`
  */
@@ -90516,7 +90692,7 @@ tc_gir_run_listing(
 	const gchar *dir,
 	const gchar *ns
 ){
-	return tlw_inline_c47(dir, ns);
+	return tlw_inline_c48(dir, ns);
 }
 
 /*
@@ -120006,7 +120182,7 @@ void
 tallow_fuzz_fuzz_alarm(
 	gint64 secs
 ){
-	tlw_inline_c48(secs);
+	tlw_inline_c49(secs);
 	return;
 }
 

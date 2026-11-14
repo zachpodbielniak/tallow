@@ -23,16 +23,29 @@ pure fn suet_requested(args: [str]) -> bool {
 	if args[1] != "run" {
 		return false;
 	}
+	var skip = false;
 	for i in 2..args.len() {
 		let a = args[i];
+		if skip {
+			skip = false;
+			continue;
+		}
 		if a == "--backend=suet" {
 			return true;
 		}
 		if !a.starts_with("-") {
 			return false;
 		}
+		/* tallow-suet's options with a value (--record TRACE, ...) */
+		skip = takes_value(a);
 	}
 	return false;
+}
+
+/* an option of `run` (tallow's or tallow-suet's) followed by its value */
+pure fn takes_value(a: str) -> bool {
+	return a == "-I" || a == "--std" || a == "-o" || a == "-t" || a == "--max-steps" || a == "--max-mem" ||
+		a == "--max-depth" || a == "--allow" || a == "--gir" || a == "--record" || a == "--replay";
 }
 
 /* the directory of the running executable */

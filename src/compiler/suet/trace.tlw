@@ -1,0 +1,515 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * suet.trace - record and replay (tallow 0.32): a run as data.
+ *
+ * TALLOW: Tallow Ain't Like Lame Obsolete Wrappers.
+ *
+ * `step` is pure and everything that needs the world is a request the
+ * driver answers, so a run is decided by the program and the sequence of
+ * answers. A `Trace` is that sequence: a header (the program's hash, its
+ * arguments, the GIR enum values looked up before it ran, the limits)
+ * and one `Event` per request (the C symbol asked for, a hash of the
+ * arguments, the step it was asked at, the handle count after it and the
+ * `Reply`). Recording observes the answer the driver gave (`reply_of`),
+ * replaying applies it again (`apply_reply`) with the very `reply_*`
+ * functions the driver used, so a replayed machine is the recorded one,
+ * heap index for heap index.
+ *
+ * Everything here is pure; reading and writing the file is the driver's.
+ * The file is JSON Lines, version 1 (docs/compiler/suet.org#record-replay):
+ * the header line, one line per event, and an `end` line.
+ */
+module suet.trace prefix "suet_tr";
+
+import tallowc.json;
+import suet.bc;
+import suet.vm;
+import suet.rt;
+
+/* the format's version: the header's "suet-trace" member */
+let TRACE_VERSION = 1;
+
+/* the answer to one request */
+type Reply =
+	| RVal { t: i64, v: i64 }
+	| RStr { s: own str }
+	| RStrs { xs: own [str] }
+	| RInts { xs: own [i64] }
+	| RErr { msg: own str, code: i64, domain: i64 }
+	/* the request ended the run without an answer (denied, the call
+	 * could not be made, a contract failure): the driver's stop */
+	| RStop { how: own str, msg: own str };
+
+/* one request and its answer */
+struct Event {
+	/* the machine's step count when it asked */
+	step: i64,
+	/* the external function's C symbol, its argument count and the hash
+	 * of the arguments' canonical text (args_key) */
+	ext: own str,
+	nargs: i64,
+	args: own str,
+	/* the driver's handle count after the call */
+	h: i64,
+	reply: own Reply,
+}
+
+struct Trace {
+	version: i64,
+	/* program_hash of the program recorded, and its file */
+	program: own str,
+	file: own str,
+	/* main's arguments (argv[0] first) */
+	args: own [str],
+	/* the C values of the program's GIR enum members */
+	enums: own [i64],
+	max_steps: i64,
+	max_mem: i64,
+	max_depth: i64,
+	/* the host's capabilities as granted (informational) */
+	caps: own [str],
+	events: own [Event],
+	/* how the recorded run ended ("" while it runs) */
+	end_how: own str,
+	end_code: i64,
+}
+
+/* an empty trace for program `p` run with `args` */
+pure fn trace_new(p: Program, file: str, args: [str]) -> own Trace {
+	var a: [str] = [];
+	for x in args {
+		a.push(x.dup());
+	}
+	return Trace { version = TRACE_VERSION, program = program_hash(p), file = file.dup(), args = a, enums = [],
+		max_steps = 0, max_mem = 0, max_depth = 100000, caps = [], events = [], end_how = "", end_code = 0 };
+}
+
+/* ---- hashing ---- */
+
+/* FNV-1a 64 over wrapping words (suet_arith wraps like C's unsigned) */
+let FNV_BASIS = -3750763034362895579;
+let FNV_PRIME = 1099511628211;
+
+pure fn fnv_byte(h: i64, b: i64) -> i64 {
+	return suet_arith(OP_MUL, h ^ (b & 255), FNV_PRIME);
+}
+
+pure fn fnv_i64(h: i64, w: i64) -> i64 {
+	var x = h;
+	var k = 0;
+	while k < 64 {
+		x = fnv_byte(x, w >> k);
+		k += 8;
+	}
+	return x;
+}
+
+pure fn fnv_str(h: i64, s: str) -> i64 {
+	var x = h;
+	for c in s.bytes() {
+		x = fnv_byte(x, c as i64);
+	}
+	/* a separator, so ["ab", "c"] and ["a", "bc"] differ */
+	return fnv_byte(x, 0);
+}
+
+/* sixteen lower-case hex digits */
+pure fn hex16(h: i64) -> own str {
+	let digits = "0123456789abcdef".bytes();
+	var out = buf_new();
+	var k = 60;
+	while k >= 0 {
+		out.push_byte(digits[(h >> k) & 15]);
+		k -= 4;
+	}
+	return out.take();
+}
+
+/*
+ * the identity of a program: its code, constant strings, functions and
+ * external functions (not its line table, so a comment does not make a
+ * trace stale)
+ */
+pure fn program_hash(p: Program) -> own str {
+	var h = FNV_BASIS;
+	for w in p.code {
+		h = fnv_i64(h, w);
+	}
+	for s in p.strs {
+		h = fnv_str(h, s);
+	}
+	for f in p.fns {
+		h = fnv_str(h, f.name);
+		h = fnv_i64(h, f.entry);
+	}
+	for x in p.exts {
+		h = fnv_str(h, x.cname);
+	}
+	return hex16(h);
+}
+
+/* a value as canonical text, `depth` levels into the heap */
+pure fn val_text(vm: Vm, t: i64, v: i64, depth: i64) -> own str {
+	if t != T_REF && t != T_ERR {
+		return "${t}:${v}";
+	}
+	if v < 0 || v >= vm.heap.len() {
+		return "?${v}";
+	}
+	if depth <= 0 {
+		return "...";
+	}
+	var out: [str] = [];
+	match vm.heap[v] {
+		OStr { s } => return "\"${s}\"",
+		OArr { t = ts, v = vs } => {
+			for i, x in vs {
+				out.push(val_text(vm, ts[i], x, depth - 1));
+			}
+			return "[${out.join(",")}]";
+		}
+		ORec { kind, variant, t = ts, v = vs } => {
+			for i, x in vs {
+				out.push(val_text(vm, ts[i], x, depth - 1));
+			}
+			return "{${kind}/${variant}:${out.join(",")}}";
+		}
+		OMapS { t = ts, v = vs } => {
+			for k in vs.keys() {
+				out.push("\"${k}\"=${val_text(vm, ts[k] ?? 0, vs[k] ?? 0, depth - 1)}");
+			}
+			return "{${out.join(",")}}";
+		}
+		OMapI { t = ts, v = vs } => {
+			for k in vs.keys() {
+				out.push("${k}=${val_text(vm, ts[k] ?? 0, vs[k] ?? 0, depth - 1)}");
+			}
+			return "{${out.join(",")}}";
+		}
+		OFree => return "free",
+	}
+}
+
+/* the hash of the top `nargs` stack values (the arguments of a request) */
+pure fn args_key(vm: Vm, nargs: i64) -> own str {
+	var h = FNV_BASIS;
+	var k = nargs - 1;
+	while k >= 0 {
+		h = fnv_str(h, val_text(vm, arg_t(vm, k), arg_v(vm, k), 4));
+		k -= 1;
+	}
+	return hex16(h);
+}
+
+/* ---- observing and applying answers ---- */
+
+/*
+ * the answer the driver just gave, read from the top of the stack: a
+ * string, an array of strings or integers and an error are what
+ * reply_str, reply_strs, reply_ints and reply_err build; anything else is
+ * the plain (tag, value) of `reply` (a handle is a number the replay gets
+ * back with the handle count)
+ */
+pure fn reply_of(vm: Vm) -> own Reply {
+	let t = top_t(vm);
+	let v = top_v(vm);
+	if t == T_ERR && v >= 0 && v < vm.heap.len() {
+		match vm.heap[v] {
+			ORec { v = vs, .. } => {
+				if vs.len() >= 3 {
+					return RErr { msg = hs(vm, vs[0]).dup(), code = vs[1], domain = vs[2] };
+				}
+			}
+			_ => {}
+		}
+	}
+	if t == T_REF && v >= 0 && v < vm.heap.len() {
+		match vm.heap[v] {
+			OStr { s } => return RStr { s = s.dup() },
+			OArr { t = ts, v = vs } => {
+				var strs = ts.len() > 0;
+				for x in ts {
+					if x != T_REF {
+						strs = false;
+					}
+				}
+				if strs {
+					var xs: [str] = [];
+					for x in vs {
+						xs.push(hs(vm, x).dup());
+					}
+					return RStrs { xs = xs };
+				}
+				var ns: [i64] = [];
+				for x in vs {
+					ns.push(x);
+				}
+				return RInts { xs = ns };
+			}
+			_ => {}
+		}
+	}
+	return RVal { t = t, v = v };
+}
+
+/* can the answer be replayed exactly: a reference that is not one of the
+ * shapes above (a host function's structured result) cannot */
+pure fn reply_replayable(r: Reply) -> bool {
+	return match r {
+		RVal { t, .. } => t != T_REF && t != T_ERR,
+		_ => true,
+	};
+}
+
+/* answer the request on top of the machine with a recorded reply */
+pure fn apply_reply(vm_in: own Vm, nargs: i64, r: Reply) -> own Vm {
+	var vm = vm_in;
+	match r {
+		RVal { t, v } => return reply(vm, nargs, t, v),
+		RStr { s } => return reply_str(vm, nargs, s),
+		RStrs { xs } => return reply_strs(vm, nargs, xs),
+		RInts { xs } => return reply_ints(vm, nargs, xs),
+		RErr { msg, code, domain } => return reply_err(vm, nargs, msg, code, domain),
+		RStop { .. } => return vm,
+	}
+}
+
+/*
+ * does the request on top of the machine (external function `ext` of
+ * `p`, `nargs` arguments) differ from event `i` of the trace: the reason,
+ * with the event and step, or none when it matches
+ */
+pure fn diverges(tr: Trace, i: i64, vm: Vm, p: Program, ext: i64, nargs: i64) -> own ?str {
+	let x = p.exts[ext];
+	if i >= tr.events.len() {
+		return some "replay diverged at step ${vm.steps}: the program calls ${x.name} past the end of the trace (${tr.events.len()} events)";
+	}
+	let e = tr.events[i];
+	if e.ext != x.cname || e.nargs != nargs {
+		return some "replay diverged at event ${i} (step ${vm.steps}): the program calls ${x.cname}/${nargs}, the trace recorded ${e.ext}/${e.nargs} at step ${e.step}";
+	}
+	if e.step != vm.steps {
+		return some "replay diverged at event ${i}: ${x.cname} is called at step ${vm.steps}, the trace recorded it at step ${e.step}";
+	}
+	if e.args != args_key(vm, nargs) {
+		return some "replay diverged at event ${i} (step ${vm.steps}): ${x.cname} is called with other arguments than recorded";
+	}
+	return none;
+}
+
+/* the external functions whose effect a replay repeats: output */
+pure fn is_output_fn(cname: str) -> bool {
+	return cname == "tlw_print" || cname == "tlw_printerr" || cname == "tlw_write" || cname == "tlw_write_err";
+}
+
+/* the text an output request writes (print and printerr add a newline) */
+pure fn output_text(vm: Vm, cname: str, nargs: i64) -> own str {
+	var text = "".dup();
+	if nargs > 0 && arg_t(vm, nargs - 1) == T_REF {
+		text = hs(vm, arg_v(vm, nargs - 1)).dup();
+	}
+	if cname == "tlw_print" || cname == "tlw_printerr" {
+		return "${text}\n";
+	}
+	return text;
+}
+
+pure fn output_is_err(cname: str) -> bool {
+	return cname == "tlw_printerr" || cname == "tlw_write_err";
+}
+
+/* ---- the file: JSON Lines ---- */
+
+pure fn q(s: str) -> own str {
+	return json_quote(s);
+}
+
+/* a 64-bit integer as a JSON string (a JSON number is a double) */
+pure fn qi(n: i64) -> own str {
+	return "\"${n}\"";
+}
+
+pure fn qstrs(xs: [str]) -> own str {
+	var out: [str] = [];
+	for x in xs {
+		out.push(q(x));
+	}
+	return "[${out.join(",")}]";
+}
+
+pure fn qints(xs: [i64]) -> own str {
+	var out: [str] = [];
+	for x in xs {
+		out.push(qi(x));
+	}
+	return "[${out.join(",")}]";
+}
+
+/* the header line */
+pure fn header_line(tr: Trace) -> own str {
+	return "{\"suet-trace\":${tr.version},\"program\":${q(tr.program)},\"file\":${q(tr.file)},\"args\":${qstrs(tr.args)},\"enums\":${qints(tr.enums)},\"limits\":[${qi(tr.max_steps)},${qi(tr.max_mem)},${qi(tr.max_depth)}],\"caps\":${qstrs(tr.caps)}}";
+}
+
+/* one event's line */
+pure fn event_line(e: Event) -> own str {
+	let head = "{\"step\":${qi(e.step)},\"ext\":${q(e.ext)},\"n\":${e.nargs},\"args\":${q(e.args)},\"h\":${qi(e.h)}";
+	let body = match e.reply {
+		RVal { t, v } => ",\"r\":\"val\",\"t\":${t},\"v\":${qi(v)}",
+		RStr { s } => ",\"r\":\"str\",\"s\":${q(s)}",
+		RStrs { xs } => ",\"r\":\"strs\",\"xs\":${qstrs(xs)}",
+		RInts { xs } => ",\"r\":\"ints\",\"xs\":${qints(xs)}",
+		RErr { msg, code, domain } => ",\"r\":\"err\",\"msg\":${q(msg)},\"code\":${qi(code)},\"domain\":${qi(domain)}",
+		RStop { how, msg } => ",\"r\":\"stop\",\"how\":${q(how)},\"msg\":${q(msg)}",
+	};
+	return "${head}${body}}";
+}
+
+pure fn end_line(tr: Trace) -> own str {
+	return "{\"end\":${q(tr.end_how)},\"code\":${qi(tr.end_code)}}";
+}
+
+/* the whole file */
+pure fn trace_text(tr: Trace) -> own str {
+	var out = buf_new();
+	out.push(header_line(tr));
+	out.push("\n");
+	for e in tr.events {
+		out.push(event_line(e));
+		out.push("\n");
+	}
+	if tr.end_how.len() > 0 {
+		out.push(end_line(tr));
+		out.push("\n");
+	}
+	return out.take();
+}
+
+/* ---- reading it back ---- */
+
+/* a member written as a JSON string of digits (or a number) */
+pure fn jnum(o: Json, key: str) -> i64 {
+	match json_get(o, key) {
+		some v => {
+			match v {
+				JStr { s } => return s.parse_i64() ?? 0,
+				JNum { n } => return n as i64,
+				_ => {}
+			}
+		}
+		none => {}
+	}
+	return 0;
+}
+
+pure fn jstrs(o: Json, key: str) -> own [str] {
+	var out: [str] = [];
+	match json_get(o, key) {
+		some v => {
+			match v {
+				JArr { items } => {
+					for it in items {
+						match it {
+							JStr { s } => out.push(s.dup()),
+							_ => {}
+						}
+					}
+				}
+				_ => {}
+			}
+		}
+		none => {}
+	}
+	return out;
+}
+
+pure fn jints(o: Json, key: str) -> own [i64] {
+	var out: [i64] = [];
+	match json_get(o, key) {
+		some v => {
+			match v {
+				JArr { items } => {
+					for it in items {
+						match it {
+							JStr { s } => out.push(s.parse_i64() ?? 0),
+							JNum { n } => out.push(n as i64),
+							_ => {}
+						}
+					}
+				}
+				_ => {}
+			}
+		}
+		none => {}
+	}
+	return out;
+}
+
+/* an event from its line's JSON; none when the reply kind is unknown */
+pure fn event_of(o: Json) -> own ?Event {
+	let r = json_str(o, "r");
+	var rep: ?Reply = none;
+	if r == "val" {
+		rep = some RVal { t = json_int(o, "t"), v = jnum(o, "v") };
+	} else if r == "str" {
+		rep = some RStr { s = json_str(o, "s").dup() };
+	} else if r == "strs" {
+		rep = some RStrs { xs = jstrs(o, "xs") };
+	} else if r == "ints" {
+		rep = some RInts { xs = jints(o, "xs") };
+	} else if r == "err" {
+		rep = some RErr { msg = json_str(o, "msg").dup(), code = jnum(o, "code"), domain = jnum(o, "domain") };
+	} else if r == "stop" {
+		rep = some RStop { how = json_str(o, "how").dup(), msg = json_str(o, "msg").dup() };
+	}
+	if rep == none {
+		return none;
+	}
+	return some Event { step = jnum(o, "step"), ext = json_str(o, "ext").dup(), nargs = json_int(o, "n"),
+		args = json_str(o, "args").dup(), h = jnum(o, "h"), reply = take(rep).unwrap() };
+}
+
+/*
+ * parse a trace file's text: the header, the events, the end line; an
+ * error names the line that is wrong
+ */
+fn trace_parse(text: str) -> own Trace ! GError {
+	let lines = text.lines();
+	if lines.len() == 0 {
+		fail("not a suet trace: the file is empty");
+	}
+	let head = json_parse(lines[0])?;
+	let ver = json_int(head, "suet-trace");
+	if ver < 0 {
+		fail("not a suet trace: the first line has no \"suet-trace\" version");
+	}
+	if ver != TRACE_VERSION {
+		fail("suet trace version ${ver} is not supported (this suet reads version ${TRACE_VERSION})");
+	}
+	let lim = jints(head, "limits");
+	var tr = Trace { version = ver, program = json_str(head, "program").dup(), file = json_str(head, "file").dup(),
+		args = jstrs(head, "args"), enums = jints(head, "enums"), max_steps = 0, max_mem = 0, max_depth = 100000,
+		caps = jstrs(head, "caps"), events = [], end_how = "", end_code = 0 };
+	if lim.len() == 3 {
+		tr.max_steps = lim[0];
+		tr.max_mem = lim[1];
+		tr.max_depth = lim[2];
+	}
+	for i in 1..lines.len() {
+		let l = lines[i];
+		if l.trim().len() == 0 {
+			continue;
+		}
+		let o = json_parse(l)?;
+		if json_get(o, "end") != none {
+			tr.end_how = json_str(o, "end").dup();
+			tr.end_code = jnum(o, "code");
+			continue;
+		}
+		var eo = event_of(o);
+		if eo == none {
+			fail("suet trace line ${i + 1}: an event without a known reply kind");
+		}
+		tr.events.push(take(eo).unwrap());
+	}
+	return tr;
+}

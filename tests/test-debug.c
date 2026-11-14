@@ -555,6 +555,307 @@ test_dap_errors(
 	tlw_run_clear(&r);
 }
 
+/* ---- the suet debugger: time travel (0.32) ---- */
+
+/* tallow-suet beside the tallow under test, else the test is skipped */
+static gboolean
+have_suet(
+	void
+){
+	g_autofree gchar *dir = g_path_get_dirname(tallow_path());
+	g_autofree gchar *suet = g_build_filename(dir, "tallow-suet", NULL);
+
+	if (!g_file_test(suet, G_FILE_TEST_IS_EXECUTABLE)) {
+		g_test_skip("tallow-suet was not built (libffi-devel)");
+		return FALSE;
+	}
+	return TRUE;
+}
+
+/* start `tallow dap` and initialize it */
+static void
+dap_start(
+	Dap    *d
+){
+	g_autoptr(GError) error = NULL;
+
+	memset(d, 0, sizeof *d);
+	d->proc = g_subprocess_new(G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_PIPE, &error, "timeout", DAP_TIMEOUT,
+		tallow_path(), "dap", NULL);
+	g_assert_no_error(error);
+	d->in = g_subprocess_get_stdin_pipe(d->proc);
+	d->out = g_subprocess_get_stdout_pipe(d->proc);
+	d->buf = g_string_new(NULL);
+	d->log = g_string_new(NULL);
+	dap_send(d, "initialize", "{\"adapterID\":\"tallow\",\"linesStartAt1\":true}");
+	g_free(dap_response(d, "initialize"));
+}
+
+/* disconnect and wait for the adapter to end */
+static void
+dap_stop(
+	Dap    *d
+){
+	g_autoptr(GError) error = NULL;
+
+	dap_send(d, "disconnect", NULL);
+	g_free(dap_response(d, "disconnect"));
+	g_assert_true(g_output_stream_close(d->in, NULL, NULL));
+	g_assert_true(g_subprocess_wait_check(d->proc, NULL, &error));
+	g_assert_no_error(error);
+	g_string_free(d->buf, TRUE);
+	g_string_free(d->log, TRUE);
+	g_object_unref(d->proc);
+}
+
+/* send a request that resumes, take its response, wait for the stop */
+static void
+dap_go(
+	Dap            *d,
+	const gchar    *command,
+	const gchar    *reason
+){
+	g_autofree gchar *want = g_strdup_printf("\"reason\":\"%s\"", reason);
+
+	dap_send(d, command, "{\"threadId\":1}");
+	g_free(dap_response(d, command));
+	g_free(dap_wait(d, "\"event\":\"stopped\"", want));
+}
+
+/* the top frame is FUNCTION at LINE, and a local NAME has VALUE */
+static void
+dap_expect(
+	Dap            *d,
+	const gchar    *function,
+	gint            line,
+	const gchar    *name,
+	const gchar    *value
+){
+	g_autofree gchar *frame = g_strdup_printf("\"id\":1,\"name\":\"%s\",\"line\":%d,", function, line);
+	g_autofree gchar *var = NULL;
+	gchar *m;
+
+	dap_send(d, "stackTrace", "{\"threadId\":1}");
+	m = dap_response(d, "stackTrace");
+	if (strstr(m, frame) == NULL)
+		g_test_message("want %s in %s", frame, m);
+	g_assert_nonnull(strstr(m, frame));
+	g_free(m);
+	if (name == NULL)
+		return;
+	var = g_strdup_printf("{\"name\":\"%s\",\"value\":\"%s\"", name, value);
+	dap_send(d, "variables", "{\"variablesReference\":1}");
+	m = dap_response(d, "variables");
+	if (strstr(m, var) == NULL)
+		g_test_message("want %s in %s", var, m);
+	g_assert_nonnull(strstr(m, var));
+	g_free(m);
+}
+
+/* how often needle occurs in haystack */
+static guint
+count(
+	const gchar    *haystack,
+	const gchar    *needle
+){
+	guint n = 0;
+	const gchar *at = haystack;
+
+	while ((at = strstr(at, needle)) != NULL) {
+		n++;
+		at += strlen(needle);
+	}
+	return n;
+}
+
+/*
+ * test_dap_suet:
+ *
+ * "backend": "suet": `tallow dap` hands the session to tallow-suet, which
+ * runs the program on the VM with recording on. A breakpoint, locals and
+ * a struct's fields, evaluate, stepIn / stepOut / next, continue with the
+ * output; then time travel: stepBack to the loop's line, reverseContinue
+ * to the previous hit of the breakpoint (the loop variable one less) and
+ * to the start of the run; forward again without the output repeating;
+ * the end of the run is a stop (reverseContinue from it lands on the last
+ * hit), going on ends the session; the trace is written ("record").
+ */
+static void
+test_dap_suet(
+	void
+){
+	g_autofree gchar *src = NULL;
+	g_autofree gchar *dir = NULL;
+	g_autofree gchar *trace = NULL;
+	g_autofree gchar *args = NULL;
+	g_autofree gchar *text = NULL;
+	gchar *m = NULL;
+	Dap d;
+
+	if (!have_suet())
+		return;
+	src = debug_src("travel.tlw");
+	dir = tlw_test_tmpdir("debug-dap-suet");
+	trace = g_build_filename(dir, "travel.trace", NULL);
+	dap_start(&d);
+
+	args = g_strdup_printf("{\"program\":\"%s\",\"backend\":\"suet\",\"record\":\"%s\",\"snapshotInterval\":20}", src, trace);
+	dap_send(&d, "launch", args);
+	g_free(dap_response(&d, "launch"));
+	g_free(dap_wait(&d, "\"event\":\"capabilities\"", "\"supportsStepBack\":true"));
+	g_free(dap_wait(&d, "\"event\":\"initialized\"", NULL));
+
+	g_free(args);
+	args = g_strdup_printf("{\"source\":{\"path\":\"%s\"},\"breakpoints\":[{\"line\":20},{\"line\":1000}]}", src);
+	dap_send(&d, "setBreakpoints", args);
+	m = dap_response(&d, "setBreakpoints");
+	g_assert_nonnull(strstr(m, "\"verified\":true,\"line\":20"));
+	g_assert_nonnull(strstr(m, "\"verified\":false"));
+	g_free(m);
+
+	dap_send(&d, "configurationDone", NULL);
+	g_free(dap_response(&d, "configurationDone"));
+	g_free(dap_wait(&d, "\"event\":\"stopped\"", "\"reason\":\"breakpoint\""));
+	dap_expect(&d, "main", 20, "i", "0");
+
+	dap_send(&d, "variables", "{\"variablesReference\":1}");
+	m = dap_response(&d, "variables");
+	g_assert_nonnull(strstr(m, "{\"name\":\"total\",\"value\":\"0\",\"type\":\"i64\""));
+	g_assert_nonnull(strstr(m, "{\"name\":\"names\",\"value\":\"2 items\",\"type\":\"own [str]\""));
+	g_assert_nonnull(strstr(m, "{\"name\":\"origin\",\"value\":\"Point\",\"type\":\"own Point\",\"variablesReference\":1001}"));
+	g_free(m);
+	dap_send(&d, "variables", "{\"variablesReference\":1001}");
+	m = dap_response(&d, "variables");
+	g_assert_nonnull(strstr(m, "{\"name\":\"x\",\"value\":\"7\""));
+	g_assert_nonnull(strstr(m, "{\"name\":\"label\",\"value\":\"\\\"origin\\\"\""));
+	g_free(m);
+	dap_send(&d, "evaluate", "{\"expression\":\"names[1]\",\"frameId\":1,\"context\":\"hover\"}");
+	m = dap_response(&d, "evaluate");
+	g_assert_nonnull(strstr(m, "\"result\":\"\\\"b\\\"\""));
+	g_free(m);
+
+	/* into square, out, over */
+	dap_go(&d, "stepIn", "step");
+	dap_expect(&d, "square", 11, "n", "0");
+	dap_send(&d, "stackTrace", "{\"threadId\":1}");
+	m = dap_response(&d, "stackTrace");
+	g_assert_nonnull(strstr(m, "{\"id\":2,\"name\":\"main\",\"line\":20,"));
+	g_assert_nonnull(strstr(m, "\"totalFrames\":2"));
+	g_free(m);
+	dap_go(&d, "stepOut", "step");
+	dap_expect(&d, "main", 20, NULL, NULL);
+	dap_go(&d, "next", "step");
+	dap_expect(&d, "main", 21, "total", "0");
+
+	/* forward over two rounds of the loop */
+	dap_go(&d, "continue", "breakpoint");
+	dap_expect(&d, "main", 20, "i", "1");
+	dap_go(&d, "continue", "breakpoint");
+	dap_expect(&d, "main", 20, "i", "2");
+	g_assert_cmpuint(count(d.log->str, "step 1: 1"), ==, 1);
+
+	/* backwards: the loop's line, the previous hit, the hit before, the start */
+	dap_go(&d, "stepBack", "step");
+	dap_expect(&d, "main", 19, NULL, NULL);
+	dap_go(&d, "reverseContinue", "breakpoint");
+	dap_expect(&d, "main", 20, "i", "1");
+	dap_expect(&d, "main", 20, "total", "0");
+	dap_go(&d, "reverseContinue", "breakpoint");
+	dap_expect(&d, "main", 20, "i", "0");
+	dap_go(&d, "reverseContinue", "entry");
+	dap_expect(&d, "main", 16, NULL, NULL);
+
+	/* forward again: the same hits, the output not repeated */
+	dap_go(&d, "continue", "breakpoint");
+	dap_expect(&d, "main", 20, "i", "0");
+	dap_go(&d, "continue", "breakpoint");
+	dap_go(&d, "continue", "breakpoint");
+	dap_expect(&d, "main", 20, "i", "2");
+	g_assert_cmpuint(count(d.log->str, "step 0: 0"), ==, 1);
+
+	/* the end is a stop; from it, back to the last hit */
+	dap_go(&d, "continue", "exited");
+	g_assert_nonnull(strstr(d.log->str, "total 5 2 origin"));
+	dap_go(&d, "reverseContinue", "breakpoint");
+	dap_expect(&d, "main", 20, "i", "2");
+	dap_go(&d, "continue", "exited");
+	dap_send(&d, "continue", "{\"threadId\":1}");
+	g_free(dap_response(&d, "continue"));
+	g_free(dap_wait(&d, "\"event\":\"exited\"", "\"exitCode\":0"));
+	g_free(dap_wait(&d, "\"event\":\"terminated\"", NULL));
+	g_assert_cmpuint(count(d.log->str, "total 5 2 origin"), ==, 1);
+	dap_stop(&d);
+
+	g_assert_true(g_file_get_contents(trace, &text, NULL, NULL));
+	g_assert_true(g_str_has_prefix(text, "{\"suet-trace\":1,"));
+	g_assert_nonnull(strstr(text, "\"ext\":\"tlw_print\""));
+	g_assert_nonnull(strstr(text, "{\"end\":\"exit\",\"code\":\"0\"}"));
+}
+
+/*
+ * test_dap_suet_replay:
+ *
+ * Post-mortem: a run recorded with `tallow run --backend=suet --record`
+ * is debugged from its trace alone ("replay", no "program"): the
+ * breakpoints, the replayed output, reverseContinue.
+ */
+static void
+test_dap_suet_replay(
+	void
+){
+	g_autofree gchar *src = NULL;
+	g_autofree gchar *dir = NULL;
+	g_autofree gchar *trace = NULL;
+	g_autofree gchar *args = NULL;
+	const gchar *argv[8];
+	TlwRun r;
+	gchar *m;
+	Dap d;
+
+	if (!have_suet())
+		return;
+	src = debug_src("travel.tlw");
+	dir = tlw_test_tmpdir("debug-dap-suet-replay");
+	trace = g_build_filename(dir, "travel.trace", NULL);
+	argv[0] = tallow_path();
+	argv[1] = "run";
+	argv[2] = "--backend=suet";
+	argv[3] = "--record";
+	argv[4] = trace;
+	argv[5] = src;
+	argv[6] = NULL;
+	tlw_test_run(argv, dir, NULL, 60, &r);
+	g_assert_cmpint(r.status, ==, 0);
+	g_assert_nonnull(strstr(r.out, "total 5 2 origin"));
+	tlw_run_clear(&r);
+
+	dap_start(&d);
+	args = g_strdup_printf("{\"replay\":\"%s\"}", trace);
+	dap_send(&d, "launch", args);
+	g_free(dap_response(&d, "launch"));
+	g_free(dap_wait(&d, "\"event\":\"initialized\"", NULL));
+	g_free(args);
+	args = g_strdup_printf("{\"source\":{\"path\":\"%s\"},\"breakpoints\":[{\"line\":21}]}", src);
+	dap_send(&d, "setBreakpoints", args);
+	g_free(dap_response(&d, "setBreakpoints"));
+	dap_send(&d, "configurationDone", NULL);
+	g_free(dap_response(&d, "configurationDone"));
+	g_free(dap_wait(&d, "\"event\":\"stopped\"", "\"reason\":\"breakpoint\""));
+	dap_expect(&d, "main", 21, "i", "0");
+	dap_send(&d, "continue", "{\"threadId\":1}");
+	g_free(dap_response(&d, "continue"));
+	g_free(dap_wait(&d, "\"category\":\"stdout\"", "step 0: 0"));
+	g_free(dap_wait(&d, "\"event\":\"stopped\"", "\"reason\":\"breakpoint\""));
+	dap_expect(&d, "main", 21, "total", "1");
+	dap_go(&d, "reverseContinue", "breakpoint");
+	dap_expect(&d, "main", 21, "i", "0");
+	dap_send(&d, "evaluate", "{\"expression\":\"total\",\"frameId\":1}");
+	m = dap_response(&d, "evaluate");
+	g_assert_nonnull(strstr(m, "\"result\":\"0\""));
+	g_free(m);
+	dap_stop(&d);
+}
+
 int
 main(
 	int     argc,
@@ -567,5 +868,7 @@ main(
 	g_test_add_func("/debug/autoload", test_autoload);
 	g_test_add_func("/debug/dap", test_dap);
 	g_test_add_func("/debug/dap-errors", test_dap_errors);
+	g_test_add_func("/debug/dap-suet", test_dap_suet);
+	g_test_add_func("/debug/dap-suet-replay", test_dap_suet_replay);
 	return g_test_run();
 }

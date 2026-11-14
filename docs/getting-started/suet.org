@@ -71,6 +71,19 @@ suet> :quit
 
 Every input is checked with the whole session, so the errors are the compiler's. The same session is available to programs embedding Tallow through =tallow_suet_eval()= ([[file:../reference/libtallow-suet.org][libtallow-suet]]).
 
+* Record, replay, debug backwards
+:PROPERTIES:
+:CUSTOM_ID: record-replay
+:END:
+Since 0.32 a run on suet can be recorded and replayed exactly: everything the program got from the world (files, the clock, the environment, commands, GIR calls) is written to a trace, and a replay feeds it back without touching anything but the terminal:
+
+#+begin_src sh
+tallow run --backend=suet --record bug.trace report.tlw data.csv   # the run that went wrong
+tallow run --backend=suet --replay bug.trace                        # the same run, anywhere, any number of times
+#+end_src
+
+The same trace opens in the debugger: =tallow dap= with ="replay": "bug.trace"= (or ="backend": "suet"= to debug a live run) supports =stepBack= and =reverseContinue=, so you can stop where the output is wrong and walk backwards to where the value went bad. See [[file:../compiler/suet.org::#record-replay][record and replay]] and [[file:../compiler/debugging.org::#suet][the suet debugger]] (with the Emacs dape configuration).
+
 * Plugins in your application
 :PROPERTIES:
 :CUSTOM_ID: plugins

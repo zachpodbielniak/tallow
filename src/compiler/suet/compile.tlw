@@ -64,6 +64,13 @@ struct Bc {
 	host: own {str: bool},
 	tys: own [TyDesc],
 	ty_of: own {i64: i64},
+	/* debug information: the function being compiled (its index) and the
+	 * named locals so far (Program.dbg_*) */
+	fidx: i64,
+	dbg_fn: own [i64],
+	dbg_slot: own [i64],
+	dbg_name: own [str],
+	dbg_type: own [str],
 	/* a result handed back by a helper (a slot, an index, a patch address) */
 	r: i64,
 }
@@ -172,6 +179,43 @@ pure fn slot(b_in: own Bc, sym: i64) -> own Bc {
 	b.slots[sym] = b.nslots;
 	b.r = b.nslots;
 	b.nslots += 1;
+	let s = b.r;
+	b = note_local(b, sym, s);
+	b.r = s;
+	return b;
+}
+
+/* a name a debugger shows: a user's identifier, not a compiler temporary */
+pure fn shown_name(name: str) -> bool {
+	if name.len() == 0 || name.starts_with("tlw_") || name.starts_with("_") {
+		return false;
+	}
+	let c = name.bytes()[0];
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+
+/* record symbol `sym` living in frame slot `s` of the current function
+ * for the debugger (Program.dbg_*) */
+pure fn note_local(b_in: own Bc, sym: i64, s: i64) -> own Bc {
+	var b = b_in;
+	if sym < 0 || sym >= b.c.syms.len() || b.fidx < 0 {
+		return b;
+	}
+	let sy = b.c.syms[sym];
+	if !shown_name(sy.name) {
+		return b;
+	}
+	var ty = "".dup();
+	if sy.ty >= 0 {
+		ty = tname(b.c, sy.ty);
+		if sy.ownp && kind(b, sy.ty) != KStr && !ty.starts_with("own ") {
+			ty = "own ${ty}";
+		}
+	}
+	b.dbg_fn.push(b.fidx);
+	b.dbg_slot.push(s);
+	b.dbg_name.push(sy.name.dup());
+	b.dbg_type.push(ty);
 	return b;
 }
 
@@ -2011,6 +2055,7 @@ pure fn cfn(b_in: own Bc, fidx: i64) -> own Bc {
 	let id = b.fns[fidx].item;
 	let it = item_of(b.c, id);
 	b.cur = id;
+	b.fidx = fidx;
 	b.slots = {};
 	b.nslots = 0;
 	b.ens_slot = -1;
@@ -2131,7 +2176,8 @@ pure fn compile_program_host(c: Compiler, repl: bool, host: [str], entries: bool
 	var b = Bc { c = c, code = [], lines = [], line = 0, fns = [], fn_of = {}, queue = [], strs = [], str_of = {},
 		exts = [], ext_of = {}, enums = [], enum_of = {}, slots = {}, nslots = 0, cur = -1, lam_caps = {}, caps = [],
 		brk = [], cont = [], fails = [], ens_slot = -1, ens_jumps = [], unsupported = [], repl = repl, stmt_pcs = [],
-		bind_names = [], bind_slots = [], host = hs_, tys = [], ty_of = {}, r = 0 };
+		bind_names = [], bind_slots = [], host = hs_, tys = [], ty_of = {}, fidx = -1, dbg_fn = [], dbg_slot = [],
+		dbg_name = [], dbg_type = [], r = 0 };
 	/* top-level `inline c` (0.28): C the VM cannot run */
 	for md in c.modules {
 		for it in md.items {
@@ -2207,11 +2253,60 @@ pure fn compile_program_host(c: Compiler, repl: bool, host: [str], entries: bool
 	for en in b.enums {
 		enums.push(EnumRef { ns = en.ns.dup(), version = en.version.dup(), type_name = en.type_name.dup(), member = en.member.dup() });
 	}
+	/* debug information: each function's file, the records' labels */
+	var files: [str] = [];
+	for f in b.fns {
+		var path = "".dup();
+		if f.item >= 0 {
+			let l = item_of(c, f.item).loc;
+			if l.src >= 0 && l.src < c.d.sources.len() {
+				path = c.d.sources[l.src].path.dup();
+			}
+		}
+		files.push(path);
+	}
+	var rnames: {i64: str} = {};
+	var rfields: {i64: [str]} = {};
+	var pc = 0;
+	while pc < code.len() {
+		let op = code[pc];
+		if op == OP_NEW_REC && pc + 2 < code.len() && code[pc + 1] >= 0 {
+			let kd = code[pc + 1];
+			let vi = code[pc + 2];
+			let key = kd * REC_KEY + vi;
+			if !rnames.has(key) {
+				let it = item_of(c, kd);
+				var fnames: [str] = [];
+				var label = it.name.dup();
+				match it.k {
+					ISum { .. } => {
+						let vs = item_variants(c, it);
+						if vi < vs.len() {
+							label = vs[vi].name.dup();
+							for f in vs[vi].fields {
+								fnames.push(f.name.dup());
+							}
+						}
+					}
+					_ => {
+						for f in item_fields(c, it) {
+							fnames.push(f.name.dup());
+						}
+					}
+				}
+				rnames[key] = label;
+				rfields[key] = fnames;
+			}
+		}
+		pc += 1 + op_arity(op);
+	}
 	return Program { code = code, lines = lines, fns = fns, strs = strs_copy(b.strs), exts = exts, enums = enums,
 		main_fn = main_fn, main_args = main_args, main_int = main_int, main_fallible = main_fallible,
 		unsupported = strs_copy(b.unsupported), stmt_pcs = ints_copy(b.stmt_pcs), bind_names = strs_copy(b.bind_names),
 		bind_slots = ints_copy(b.bind_slots), caps_sandbox = c.caps_sandbox, caps = strs_copy(c.caps_runtime),
-		tys = tys_copy(b.tys), entries = ents, caps_deferred = c.caps_deferred };
+		tys = tys_copy(b.tys), entries = ents, caps_deferred = c.caps_deferred, dbg_files = files,
+		dbg_fn = ints_copy(b.dbg_fn), dbg_slot = ints_copy(b.dbg_slot), dbg_name = strs_copy(b.dbg_name),
+		dbg_type = strs_copy(b.dbg_type), dbg_rec_names = rnames, dbg_rec_fields = rfields };
 }
 
 pure fn tys_copy(xs: [TyDesc]) -> own [TyDesc] {

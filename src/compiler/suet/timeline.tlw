@@ -1,0 +1,637 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * suet.timeline - time travel over a run (tallow 0.32): the pure core of
+ * the suet debugger.
+ *
+ * TALLOW: Tallow Ain't Like Lame Obsolete Wrappers.
+ *
+ * A run is a function of the program and the replies to its requests
+ * (suet.trace), so any earlier moment can be reached again by running
+ * forward from an earlier state on the recorded replies. A `Tl` is the
+ * current machine plus snapshots: copies of the machine taken every
+ * `every` steps, at most `budget` of them (past the budget every other
+ * one is dropped and the interval doubles, so the snapshots always cover
+ * the whole run, more sparsely as it grows). Seeking to step `t` restores
+ * the last snapshot at or before `t` and replays forward; searching
+ * backwards (step back, reverse continue) replays the interval before
+ * the current step, snapshot by snapshot, remembering the last moment
+ * that matches. docs/decisions.org#suet-time-travel says why snapshots are
+ * copies and not a persistent structure.
+ *
+ * Time is the machine's step count. A moment is always taken with no
+ * request pending: the step that asks is answered before the moment is
+ * looked at. Only a request past the end of the trace needs the world;
+ * then `need` is set and the shell (suet.dap) performs it, records it and
+ * calls tl_live_done.
+ */
+module suet.timeline prefix "suet_tl";
+
+import suet.bc;
+import suet.vm;
+import suet.trace;
+
+/* ---- copies ---- */
+
+pure fn ints_dup(xs: [i64]) -> own [i64] {
+	var out: [i64] = [];
+	for x in xs {
+		out.push(x);
+	}
+	return out;
+}
+
+pure fn imap_dup(m: {i64: i64}) -> own {i64: i64} {
+	var out: {i64: i64} = {};
+	for k in m.keys() {
+		out[k] = m[k] ?? 0;
+	}
+	return out;
+}
+
+pure fn smap_dup(m: {str: i64}) -> own {str: i64} {
+	var out: {str: i64} = {};
+	for k in m.keys() {
+		out[k] = m[k] ?? 0;
+	}
+	return out;
+}
+
+pure fn obj_dup(o: Obj) -> own Obj {
+	return match o {
+		OFree => OFree,
+		OStr { s } => OStr { s = s.dup() },
+		OArr { t, v } => OArr { t = ints_dup(t), v = ints_dup(v) },
+		ORec { kind, variant, t, v } => ORec { kind = kind, variant = variant, t = ints_dup(t), v = ints_dup(v) },
+		OMapS { t, v } => OMapS { t = smap_dup(t), v = smap_dup(v) },
+		OMapI { t, v } => OMapI { t = imap_dup(t), v = imap_dup(v) },
+	};
+}
+
+pure fn eff_dup(e: Effect) -> own Effect {
+	return match e {
+		Running => Running,
+		Extern { ext, nargs } => Extern { ext = ext, nargs = nargs },
+		Halt => Halt,
+		Exit { code } => Exit { code = code },
+		Panic { msg } => Panic { msg = msg.dup() },
+		Limit { what } => Limit { what = what.dup() },
+		Kept => Kept,
+	};
+}
+
+/* a deep copy of a machine: a snapshot */
+pure fn vm_copy(vm: Vm) -> own Vm {
+	var heap: [Obj] = [];
+	for o in vm.heap {
+		heap.push(obj_dup(o));
+	}
+	return Vm { code = ints_dup(vm.code), fn_entry = ints_dup(vm.fn_entry), fn_nparams = ints_dup(vm.fn_nparams),
+		fn_nlocals = ints_dup(vm.fn_nlocals), enum_vals = ints_dup(vm.enum_vals), consts = ints_dup(vm.consts),
+		gen = vm.gen, pc = vm.pc, bp = vm.bp, env = vm.env, fnx = vm.fnx, tg = ints_dup(vm.tg), st = ints_dup(vm.st),
+		f_fn = ints_dup(vm.f_fn), f_pc = ints_dup(vm.f_pc), f_bp = ints_dup(vm.f_bp), f_env = ints_dup(vm.f_env),
+		heap = heap, free = ints_dup(vm.free), mem = vm.mem, allocs = vm.allocs, gc_at = vm.gc_at, gc_due = vm.gc_due,
+		gcs = vm.gcs, max_mem = vm.max_mem, max_depth = vm.max_depth, max_steps = vm.max_steps, steps = vm.steps,
+		h_count = vm.h_count, live_h = ints_dup(vm.live_h), h_seen = vm.h_seen, eff = eff_dup(vm.eff),
+		roots_t = imap_dup(vm.roots_t), roots_v = imap_dup(vm.roots_v), root_next = vm.root_next, r = vm.r };
+}
+
+/*
+ * a digest of everything a machine's future depends on (registers, the
+ * stack, the frames, the heap, the effect, the counters): two machines
+ * with the same digest behave the same. The tests compare a state reached
+ * by seeking with the one reached going forward.
+ */
+pure fn vm_digest(vm: Vm) -> own str {
+	var h = FNV_BASIS;
+	for w in [vm.pc, vm.bp, vm.env, vm.fnx, vm.gen, vm.steps, vm.mem, vm.allocs, vm.gc_at, vm.gcs, vm.h_count, vm.h_seen] {
+		h = fnv_i64(h, w);
+	}
+	h = fnv_ints(h, vm.tg);
+	h = fnv_ints(h, vm.st);
+	h = fnv_ints(h, vm.f_fn);
+	h = fnv_ints(h, vm.f_pc);
+	h = fnv_ints(h, vm.f_bp);
+	h = fnv_ints(h, vm.f_env);
+	h = fnv_ints(h, vm.free);
+	h = fnv_ints(h, vm.live_h);
+	for i, o in vm.heap {
+		h = fnv_str(h, val_text(vm, T_REF, i, 1));
+		h = fnv_i64(h, obj_size(o));
+	}
+	let e = match vm.eff {
+		Running => "running".dup(),
+		Extern { ext, nargs } => "extern ${ext} ${nargs}",
+		Halt => "halt".dup(),
+		Exit { code } => "exit ${code}",
+		Panic { msg } => "panic ${msg}",
+		Limit { what } => "limit ${what}",
+		Kept => "kept".dup(),
+	};
+	h = fnv_str(h, e);
+	return hex16(h);
+}
+
+pure fn fnv_ints(h: i64, xs: [i64]) -> i64 {
+	var x = fnv_i64(h, xs.len());
+	for w in xs {
+		x = fnv_i64(x, w);
+	}
+	return x;
+}
+
+/* ---- positions ---- */
+
+/* the call depth: the frames saved plus the running one */
+pure fn depth(vm: Vm) -> i64 {
+	if vm.fnx < 0 {
+		return vm.f_fn.len();
+	}
+	return vm.f_fn.len() + 1;
+}
+
+/* the source line of code word `pc` (0 when there is none) */
+pure fn line_at(p: Program, pc: i64) -> i64 {
+	if pc < 0 || pc >= p.lines.len() {
+		return 0;
+	}
+	return p.lines[pc];
+}
+
+/*
+ * what the debugger knows of the code, by pc: `stmt` marks the first
+ * instruction of a line (a function's entry, or an instruction whose line
+ * differs from the one before it), where stepping and breakpoints stop;
+ * `fn_at` is the function each word belongs to; `bp` the breakpoints
+ */
+struct Dbg {
+	stmt: own [bool],
+	fn_at: own [i64],
+	bp: own [bool],
+}
+
+pure fn dbg_new(p: Program) -> own Dbg {
+	let n = p.code.len();
+	var stmt: [bool] = [];
+	var fn_at: [i64] = [];
+	var bp: [bool] = [];
+	for i in 0..n {
+		stmt.push(false);
+		fn_at.push(-1);
+		bp.push(false);
+	}
+	var entries: {i64: i64} = {};
+	for fi, f in p.fns {
+		if f.entry >= 0 {
+			entries[f.entry] = fi;
+		}
+	}
+	var pc = 0;
+	var prev = -1;
+	var cur = -1;
+	while pc < n {
+		match entries[pc] {
+			some fi => {
+				cur = fi;
+				stmt[pc] = true;
+			}
+			none => {
+				if prev >= 0 && p.lines[pc] != p.lines[prev] && p.lines[pc] > 0 {
+					stmt[pc] = true;
+				}
+			}
+		}
+		let k = 1 + op_arity(p.code[pc]);
+		for j in 0..k {
+			if pc + j < n {
+				fn_at[pc + j] = cur;
+			}
+		}
+		prev = pc;
+		pc += k;
+	}
+	/* a jump's target starts a statement too (a loop's condition, reached
+	 * from the end of its body) */
+	pc = 0;
+	while pc < n {
+		let op = p.code[pc];
+		if (op == OP_JMP || op == OP_JF || op == OP_JT) && pc + 1 < n {
+			let to = p.code[pc + 1];
+			if to >= 0 && to < n && p.lines[to] > 0 {
+				stmt[to] = true;
+			}
+		}
+		pc += 1 + op_arity(op);
+	}
+	return Dbg { stmt = stmt, fn_at = fn_at, bp = bp };
+}
+
+/* the source file of the function at `pc` ("" when unknown) */
+pure fn file_at(p: Program, dbg: Dbg, pc: i64) -> str {
+	if pc < 0 || pc >= dbg.fn_at.len() {
+		return "";
+	}
+	let f = dbg.fn_at[pc];
+	if f < 0 || f >= p.dbg_files.len() {
+		return "";
+	}
+	return p.dbg_files[f];
+}
+
+/*
+ * set the breakpoints: `files[i]` line `lines[i]`, and the entries of the
+ * functions named `fnames`. A line breakpoint is placed on the first
+ * statement of the line (or of the next line holding code, in a function
+ * of that file); the result lists the line each one landed on (0: none)
+ */
+pure fn dbg_set_bps(dbg_in: own Dbg, p: Program, files: [str], lines: [i64], fnames: [str]) -> own Dbg {
+	var dbg = dbg_in;
+	for i in 0..dbg.bp.len() {
+		dbg.bp[i] = false;
+	}
+	for i, f in files {
+		let pc = bp_pc(dbg, p, f, lines[i]);
+		if pc >= 0 {
+			dbg.bp[pc] = true;
+		}
+	}
+	for name in fnames {
+		for f in p.fns {
+			if f.name == name && f.entry >= 0 {
+				dbg.bp[f.entry] = true;
+			}
+		}
+	}
+	return dbg;
+}
+
+/* the statement a breakpoint on `file`:`line` stops at: the first one on
+ * the line, else on the nearest following line of that file; -1 for none */
+pure fn bp_pc(dbg: Dbg, p: Program, file: str, line: i64) -> i64 {
+	var best = -1;
+	var best_line = 0;
+	for pc in 0..dbg.stmt.len() {
+		if dbg.stmt[pc] && file_at(p, dbg, pc) == file {
+			let l = p.lines[pc];
+			if l == line {
+				return pc;
+			}
+			if l > line && (best < 0 || l < best_line) {
+				best = pc;
+				best_line = l;
+			}
+		}
+	}
+	/* a later line counts only within a few lines (a blank or a comment) */
+	if best >= 0 && best_line - line <= 3 {
+		return best;
+	}
+	return -1;
+}
+
+/* ---- the timeline ---- */
+
+struct Tl {
+	vm: own Vm,
+	/* the next trace event to answer a request with */
+	cursor: i64,
+	/* events below this one already had their output shown */
+	emitted: i64,
+	snaps: own [Vm],
+	snap_t: own [i64],
+	snap_cur: own [i64],
+	every: i64,
+	budget: i64,
+	snapping: bool,
+	/* the machine asks for something past the trace's end */
+	need: bool,
+	/* the run stopped on a request: a recorded stop or a divergence */
+	stop_how: own str,
+	stop_msg: own str,
+	/* output of replayed requests not shown before (text, is stderr) */
+	out: own [str],
+	out_err: own [bool],
+	/* the last search found its moment */
+	found: bool,
+}
+
+/* a timeline starting at machine `vm` (snapshot 0), a snapshot every
+ * `every` steps, at most `budget` of them */
+pure fn tl_new(vm: own Vm, every: i64, budget: i64) -> own Tl {
+	var e = every;
+	if e < 1 {
+		e = 1;
+	}
+	var b = budget;
+	if b < 2 {
+		b = 2;
+	}
+	let first = vm_copy(vm);
+	let t0 = vm.steps;
+	return Tl { vm = vm, cursor = 0, emitted = 0, snaps = [first], snap_t = [t0], snap_cur = [0], every = e, budget = b,
+		snapping = true, need = false, stop_how = "", stop_msg = "", out = [], out_err = [], found = false };
+}
+
+/* can the machine step: running, nothing pending, not stopped */
+pure fn tl_alive(tl: Tl) -> bool {
+	return running(tl.vm) && !tl.need && tl.stop_how.len() == 0;
+}
+
+/* has the run ended (the program finished, panicked, hit a limit, or a
+ * request stopped it) */
+pure fn tl_ended(tl: Tl) -> bool {
+	if tl.stop_how.len() > 0 {
+		return true;
+	}
+	return match tl.vm.eff {
+		Running => false,
+		Extern { .. } => false,
+		_ => true,
+	};
+}
+
+/* take a snapshot when the machine has gone `every` steps past the last
+ * one; past the budget keep every other one and double the interval */
+pure fn tl_snap(tl_in: own Tl) -> own Tl {
+	var tl = tl_in;
+	if !tl.snapping || !running(tl.vm) || tl.need {
+		return tl;
+	}
+	let last = tl.snap_t[tl.snap_t.len() - 1];
+	if tl.vm.steps < last + tl.every {
+		return tl;
+	}
+	tl.snaps.push(vm_copy(tl.vm));
+	tl.snap_t.push(tl.vm.steps);
+	tl.snap_cur.push(tl.cursor);
+	if tl.snaps.len() > tl.budget {
+		var keep: [Vm] = [];
+		var kt: [i64] = [];
+		var kc: [i64] = [];
+		var i = 0;
+		while i < tl.snaps.len() {
+			if i % 2 == 0 {
+				keep.push(vm_copy(tl.snaps[i]));
+				kt.push(tl.snap_t[i]);
+				kc.push(tl.snap_cur[i]);
+			}
+			i += 1;
+		}
+		tl.snaps = keep;
+		tl.snap_t = kt;
+		tl.snap_cur = kc;
+		tl.every *= 2;
+	}
+	return tl;
+}
+
+/*
+ * answer the request the machine just made from the trace: check it is
+ * the one recorded (else stop "diverged"), keep its output when it was
+ * not shown yet, apply the reply. Past the trace's end: `need`.
+ */
+pure fn tl_feed(tl_in: own Tl, p: Program, tr: Trace) -> own Tl {
+	var tl = tl_in;
+	var ext = 0;
+	var nargs = 0;
+	match tl.vm.eff {
+		Extern { ext = x, nargs = n } => {
+			ext = x;
+			nargs = n;
+		}
+		_ => return tl,
+	}
+	if tl.cursor >= tr.events.len() {
+		tl.need = true;
+		return tl;
+	}
+	match diverges(tr, tl.cursor, tl.vm, p, ext, nargs) {
+		some why => {
+			tl.stop_how = "diverged".dup();
+			tl.stop_msg = why.dup();
+			return tl;
+		}
+		none => {}
+	}
+	let i = tl.cursor;
+	let cname = p.exts[ext].cname;
+	if is_output_fn(cname) && i >= tl.emitted {
+		tl.out.push(output_text(tl.vm, cname, nargs));
+		tl.out_err.push(output_is_err(cname));
+		tl.emitted = i + 1;
+	}
+	tl.cursor = i + 1;
+	let e = tr.events[i];
+	match e.reply {
+		RStop { how, msg } => {
+			tl.stop_how = how.dup();
+			tl.stop_msg = msg.dup();
+			return tl;
+		}
+		_ => {}
+	}
+	let m = replace(tl.vm, vm_empty());
+	tl.vm = apply_reply(m, nargs, e.reply);
+	tl.vm.h_count = e.h;
+	return tl;
+}
+
+/* one step forward (answering a request it makes from the trace) */
+pure fn tl_step(tl_in: own Tl, p: Program, tr: Trace) -> own Tl {
+	var tl = tl_in;
+	if !tl_alive(tl) {
+		return tl;
+	}
+	let m = replace(tl.vm, vm_empty());
+	tl.vm = step(m);
+	if tl.vm.eff is Extern {
+		tl = tl_feed(tl, p, tr);
+	}
+	return tl_snap(tl);
+}
+
+/* the shell performed the pending request live and appended it to the
+ * trace (now `n` events long; its output went out live) */
+pure fn tl_live_done(tl_in: own Tl, n: i64) -> own Tl {
+	var tl = tl_in;
+	tl.need = false;
+	tl.cursor = n;
+	tl.emitted = n;
+	return tl_snap(tl);
+}
+
+/* the shell's live request ended the run (denied, an error) */
+pure fn tl_live_stop(tl_in: own Tl, n: i64, how: str, msg: str) -> own Tl {
+	var tl = tl_in;
+	tl.need = false;
+	tl.cursor = n;
+	tl.emitted = n;
+	tl.stop_how = how.dup();
+	tl.stop_msg = msg.dup();
+	return tl;
+}
+
+/* the index of the last snapshot taken at or before step `t` (strictly
+ * before when `strict`) */
+pure fn snap_before(tl: Tl, t: i64, strict: bool) -> i64 {
+	var k = tl.snap_t.len() - 1;
+	while k >= 0 {
+		let st = tl.snap_t[k];
+		if st < t || (!strict && st == t) {
+			return k;
+		}
+		k -= 1;
+	}
+	return -1;
+}
+
+/* restore snapshot `k`: the machine, the trace position; the run is no
+ * longer stopped (the stop lies ahead again) */
+pure fn tl_restore(tl_in: own Tl, k: i64) -> own Tl {
+	var tl = tl_in;
+	tl.vm = vm_copy(tl.snaps[k]);
+	tl.cursor = tl.snap_cur[k];
+	tl.need = false;
+	tl.stop_how = "".dup();
+	tl.stop_msg = "".dup();
+	return tl;
+}
+
+/*
+ * go to step `target`: backwards from the nearest snapshot, forwards by
+ * stepping (which may stop early with `need` past the trace's end, or at
+ * the run's end)
+ */
+pure fn tl_seek(tl_in: own Tl, p: Program, tr: Trace, target: i64) -> own Tl {
+	var tl = tl_in;
+	if target < tl.vm.steps || !tl_alive(tl) && target <= tl.vm.steps {
+		let k = snap_before(tl, target, false);
+		if k >= 0 {
+			tl = tl_restore(tl, k);
+		}
+	}
+	while tl.vm.steps < target && tl_alive(tl) {
+		tl = tl_step(tl, p, tr);
+	}
+	return tl;
+}
+
+/* ---- what to stop at ---- */
+
+let W_IN = 1;
+let W_OVER = 2;
+let W_OUT = 3;
+let W_CONT = 4;
+let W_BACK = 5;
+let W_RCONT = 6;
+
+/* a search: its kind, and the position it started from */
+struct Want {
+	kind: i64,
+	d0: i64,
+	line0: i64,
+	fn0: i64,
+}
+
+/* a search starting at the machine's current position */
+pure fn want_at(kind: i64, p: Program, vm: Vm) -> own Want {
+	return Want { kind = kind, d0 = depth(vm), line0 = line_at(p, vm.pc), fn0 = vm.fnx };
+}
+
+/*
+ * does moment `vm` stop the search: stepIn at the next statement of
+ * another line or frame; next at the next one in this frame or an outer
+ * one; stepOut once this frame returned; continue and reverse continue at
+ * a breakpoint; step back at a statement of another line in this frame
+ * or an outer one (next, backwards)
+ */
+pure fn hit(w: Want, p: Program, dbg: Dbg, vm: Vm) -> bool {
+	let pc = vm.pc;
+	if pc < 0 || pc >= dbg.stmt.len() {
+		return false;
+	}
+	let d = depth(vm);
+	if w.kind == W_OUT {
+		return d < w.d0;
+	}
+	if w.kind == W_CONT || w.kind == W_RCONT {
+		return dbg.bp[pc];
+	}
+	if !dbg.stmt[pc] {
+		return false;
+	}
+	let l = p.lines[pc];
+	if w.kind == W_IN {
+		return l != w.line0 || d != w.d0 || vm.fnx != w.fn0;
+	}
+	if w.kind == W_OVER {
+		return d <= w.d0 && (l != w.line0 || d < w.d0 || vm.fnx != w.fn0);
+	}
+	if w.kind == W_BACK {
+		return d <= w.d0 && (l != w.line0 || d < w.d0 || vm.fnx != w.fn0);
+	}
+	return false;
+}
+
+/*
+ * search forwards for up to `budget` steps: `found` when the search's
+ * moment is reached; it also stops at the run's end, or with `need` when
+ * a request lies past the trace (the shell performs it, then looks at the
+ * moment with `hit` and goes on)
+ */
+pure fn tl_forward(tl_in: own Tl, p: Program, tr: Trace, dbg: Dbg, w: Want, budget: i64) -> own Tl {
+	var tl = tl_in;
+	tl.found = false;
+	var n = 0;
+	while n < budget && tl_alive(tl) {
+		tl = tl_step(tl, p, tr);
+		n += 1;
+		if tl.need {
+			return tl;
+		}
+		if tl_alive(tl) && hit(w, p, dbg, tl.vm) {
+			tl.found = true;
+			return tl;
+		}
+	}
+	return tl;
+}
+
+/*
+ * search backwards: the last moment before the current one that stops
+ * the search, found by replaying the interval before it from its
+ * snapshot, then the interval before that, ...; with none, the start of
+ * the run (found false). Every moment searched lies before the current
+ * one, so the trace answers every request: this never needs the world.
+ */
+pure fn tl_backward(tl_in: own Tl, p: Program, tr: Trace, dbg: Dbg, w: Want) -> own Tl {
+	var tl = tl_in;
+	let t = tl.vm.steps;
+	var k = snap_before(tl, t, true);
+	var t_end = t;
+	while k >= 0 {
+		var probe = Tl { vm = vm_copy(tl.snaps[k]), cursor = tl.snap_cur[k], emitted = tr.events.len() + 1, snaps = [],
+			snap_t = [0], snap_cur = [0], every = 1, budget = 2, snapping = false, need = false, stop_how = "",
+			stop_msg = "", out = [], out_err = [], found = false };
+		var last = -1;
+		if hit(w, p, dbg, probe.vm) && probe.vm.steps < t_end {
+			last = probe.vm.steps;
+		}
+		while probe.vm.steps < t_end - 1 && tl_alive(probe) {
+			probe = tl_step(probe, p, tr);
+			if tl_alive(probe) && hit(w, p, dbg, probe.vm) {
+				last = probe.vm.steps;
+			}
+		}
+		if last >= 0 {
+			tl = tl_seek(tl, p, tr, last);
+			tl.found = true;
+			return tl;
+		}
+		t_end = tl.snap_t[k];
+		k -= 1;
+	}
+	let t0 = tl.snap_t[0];
+	tl = tl_seek(tl, p, tr, t0);
+	tl.found = false;
+	return tl;
+}

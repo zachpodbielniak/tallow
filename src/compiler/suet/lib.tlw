@@ -25,6 +25,9 @@ import suet.repl;
 import suet.marshal;
 import suet.host;
 import suet.plugin;
+import suet.trace;
+import suet.timeline;
+import suet.debug;
 
 /* how a run went: `how` is "exit", "panic", "limit", "denied", "error",
  * "failed" (main returned an error), "compile" (diagnostics in report) or

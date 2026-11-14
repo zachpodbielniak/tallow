@@ -187,6 +187,159 @@ test_step_gc(
 	suet_bc_program_free(p);
 }
 
+/* ---- time travel (0.32) ---- */
+
+/*
+ * seeking is exact: a timeline with snapshots every 50 steps and a budget
+ * of 4 (so it thins them and doubles the interval as the run grows) is
+ * run to the end; then seeking to earlier and later steps, from wherever
+ * the timeline is, gives the very state a plain machine reached going
+ * forward (vm_digest covers the registers, the stack, the frames, the
+ * heap and the counters). The program allocates and collects, so the
+ * heap and the free list change under the seeks.
+ */
+static void
+test_timeline_seek(
+	void
+){
+	SuetBcProgram *p;
+	SuetVmVm *vm;
+	SuetTlTl *tl;
+	SuetTrTrace *tr;
+	g_autoptr(GPtrArray) args = g_ptr_array_new();
+	g_autoptr(GPtrArray) digests = g_ptr_array_new_with_free_func(g_free);
+	g_autofree gchar *end = NULL;
+	g_autofree gchar *again = NULL;
+	gint64 targets[] = { 0, 1, 1234, 77, 2999, 50, 51, 400, 3, 2500, 1999 };
+	guint i;
+
+	p = compile("fn main() -> int {\n\tvar keep: [str] = [];\n\tvar m: {str: i64} = {};\n"
+		"\tfor i in 0..300 {\n\t\tlet t = \"tmp ${i}\";\n\t\tm[t] = i;\n"
+		"\t\tif i % 10 == 0 {\n\t\t\tkeep.push(t);\n\t\t}\n\t}\n\treturn (keep.len() + m.len()) as int;\n}\n");
+	/* forward: the digest after every step */
+	vm = suet_vm_vm_new_2(p);
+	vm->gc_at = 64;
+	vm = suet_vm_vm_start(vm, p->main_fn, p->main_args, args);
+	g_ptr_array_add(digests, suet_tl_vm_digest(vm));
+	while (vm->eff->tag == SUET_VM_EFFECT_RUNNING) {
+		vm = suet_vm_step(vm);
+		g_ptr_array_add(digests, suet_tl_vm_digest(vm));
+	}
+	g_assert_cmpint(vm->eff->tag, ==, SUET_VM_EFFECT_HALT);
+	g_assert_cmpint(top_value(vm), ==, 330);
+	g_assert_cmpint(vm->gcs, >, 0);
+	g_assert_cmpuint(digests->len, >, 3000);
+	suet_vm_vm_free(vm);
+
+	/* the timeline, run to the end */
+	vm = suet_vm_vm_new_2(p);
+	vm->gc_at = 64;
+	vm = suet_vm_vm_start(vm, p->main_fn, p->main_args, args);
+	tr = suet_tr_trace_new_2(p, "t.tlw", args);
+	tl = suet_tl_tl_new_2(vm, 50, 4);
+	while (suet_tl_tl_alive(tl))
+		tl = suet_tl_tl_step(tl, p, tr);
+	g_assert_true(suet_tl_tl_ended(tl));
+	g_assert_cmpuint(tl->snaps->len, <=, 4);
+	g_assert_cmpint(tl->every, >, 50);
+	end = suet_tl_vm_digest(tl->vm);
+	g_assert_cmpstr(end, ==, g_ptr_array_index(digests, digests->len - 1));
+
+	for (i = 0; i < G_N_ELEMENTS(targets); i++) {
+		g_autofree gchar *got = NULL;
+
+		tl = suet_tl_tl_seek(tl, p, tr, targets[i]);
+		g_assert_cmpint(tl->vm->steps, ==, targets[i]);
+		got = suet_tl_vm_digest(tl->vm);
+		g_assert_cmpstr(got, ==, g_ptr_array_index(digests, (guint)targets[i]));
+	}
+	/* and on to the end again */
+	tl = suet_tl_tl_seek(tl, p, tr, (gint64)digests->len + 10);
+	g_assert_true(suet_tl_tl_ended(tl));
+	again = suet_tl_vm_digest(tl->vm);
+	g_assert_cmpstr(again, ==, g_ptr_array_index(digests, digests->len - 1));
+	suet_tl_tl_free(tl);
+	suet_tr_trace_free(tr);
+	suet_bc_program_free(p);
+}
+
+/*
+ * searching backwards lands where going forward would: a breakpoint on
+ * the loop body, reverse-continued from the end, is its last hit; again,
+ * the hit before; step back from there is the statement before it
+ */
+static void
+test_timeline_backward(
+	void
+){
+	SuetBcProgram *p;
+	SuetVmVm *vm;
+	SuetTlTl *tl;
+	SuetTrTrace *tr;
+	SuetTlDbg *dbg;
+	SuetTlWant *w;
+	g_autoptr(GPtrArray) args = g_ptr_array_new();
+	g_autoptr(GPtrArray) files = g_ptr_array_new();
+	g_autoptr(GPtrArray) fnames = g_ptr_array_new();
+	g_autoptr(GArray) lines = g_array_new(FALSE, FALSE, sizeof(gint64));
+	g_autoptr(GArray) hits = g_array_new(FALSE, FALSE, sizeof(gint64));
+	gint64 line = 4;
+	gint64 last;
+	gint64 before;
+
+	p = compile("fn main() -> int {\n\tvar s = 0;\n\tfor i in 0..5 {\n\t\ts += i;\n\t}\n\treturn s as int;\n}\n");
+	dbg = suet_tl_dbg_new_2(p);
+	g_ptr_array_add(files, (gpointer)"t.tlw");
+	g_array_append_val(lines, line);
+	dbg = suet_tl_dbg_set_bps(dbg, p, files, lines, fnames);
+	vm = suet_vm_vm_new_2(p);
+	vm = suet_vm_vm_start(vm, p->main_fn, p->main_args, args);
+	tr = suet_tr_trace_new_2(p, "t.tlw", args);
+	tl = suet_tl_tl_new_2(vm, 7, 3);
+	/* forward: every breakpoint hit, then the end */
+	for (;;) {
+		w = suet_tl_want_at(4, p, tl->vm);
+		tl = suet_tl_tl_forward(tl, p, tr, dbg, w, 1000000);
+		suet_tl_want_free(w);
+		if (!tl->found)
+			break;
+		g_assert_cmpint(suet_tl_line_at(p, tl->vm->pc), ==, 4);
+		g_array_append_val(hits, tl->vm->steps);
+	}
+	g_assert_true(suet_tl_tl_ended(tl));
+	g_assert_cmpuint(hits->len, ==, 5);
+	/* reverse continue: the last hit, then the one before */
+	w = suet_tl_want_at(6, p, tl->vm);
+	tl = suet_tl_tl_backward(tl, p, tr, dbg, w);
+	suet_tl_want_free(w);
+	g_assert_true(tl->found);
+	last = g_array_index(hits, gint64, 4);
+	g_assert_cmpint(tl->vm->steps, ==, last);
+	w = suet_tl_want_at(6, p, tl->vm);
+	tl = suet_tl_tl_backward(tl, p, tr, dbg, w);
+	suet_tl_want_free(w);
+	before = g_array_index(hits, gint64, 3);
+	g_assert_cmpint(tl->vm->steps, ==, before);
+	/* step back: a statement before, still in main, on the loop's line */
+	w = suet_tl_want_at(5, p, tl->vm);
+	tl = suet_tl_tl_backward(tl, p, tr, dbg, w);
+	suet_tl_want_free(w);
+	g_assert_true(tl->found);
+	g_assert_cmpint(tl->vm->steps, <, before);
+	g_assert_cmpint(suet_tl_line_at(p, tl->vm->pc), ==, 3);
+	/* reverse continue past the first hit: the start */
+	tl = suet_tl_tl_seek(tl, p, tr, g_array_index(hits, gint64, 0));
+	w = suet_tl_want_at(6, p, tl->vm);
+	tl = suet_tl_tl_backward(tl, p, tr, dbg, w);
+	suet_tl_want_free(w);
+	g_assert_false(tl->found);
+	g_assert_cmpint(tl->vm->steps, ==, 0);
+	suet_tl_tl_free(tl);
+	suet_tl_dbg_free(dbg);
+	suet_tr_trace_free(tr);
+	suet_bc_program_free(p);
+}
+
 /* ---- the GObject ---- */
 
 static TallowSuet *
@@ -500,6 +653,8 @@ main(
 	g_test_add_func("/suet/step/deterministic", test_step_deterministic);
 	g_test_add_func("/suet/step/limits", test_step_limits);
 	g_test_add_func("/suet/step/gc", test_step_gc);
+	g_test_add_func("/suet/timeline/seek", test_timeline_seek);
+	g_test_add_func("/suet/timeline/backward", test_timeline_backward);
 	g_test_add_func("/suet/object/run-source", test_run_source);
 	g_test_add_func("/suet/object/errors", test_errors);
 	g_test_add_func("/suet/object/limits", test_limits);

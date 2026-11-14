@@ -1512,6 +1512,66 @@ fn req_evaluate(sv: Dap, seq: i64, args: ?Json) {
 	}
 }
 
+/* ---- the suet backend (0.32) ---- */
+
+/* is this a launch for the suet VM ("backend": "suet", or "replay": a
+ * trace file): the session is handed to tallow-suet */
+pure fn suet_launch(msg: Json) -> bool {
+	let m: ?Json = some msg;
+	if jo_str(m, "type") != "request" || jo_str(m, "command") != "launch" {
+		return false;
+	}
+	let args = jo_get(m, "arguments");
+	return jo_str(args, "backend") == "suet" || jo_str(args, "replay").len() > 0;
+}
+
+/* replace this process with argv (the descriptors stay): a message when
+ * it could not be */
+fn dap_exec(argv: [str]) -> own str = inline c (argv) -> own str {
+	gchar **v;
+	gchar *msg;
+	guint i;
+
+	v = g_new0(gchar *, argv->len + 1);
+	for (i = 0; i < argv->len; i++)
+		v[i] = (gchar *)g_ptr_array_index(argv, i);
+	fflush(stdout);
+	execvp(v[0], v);
+	msg = g_strdup_printf("cannot run %s (the suet backend; build it with libffi-devel): %s", v[0], g_strerror(errno));
+	g_free(v);
+	return msg;
+}
+
+/*
+ * hand the session to `tallow-suet dap` (beside this tallow, else on
+ * PATH): the launch request, what was read after it and the last
+ * sequence number sent go with it, so the client sees one adapter
+ */
+fn dap_suet_handover(sv: Dap, seq: i64, body: str) {
+	var exe = "${dap_self_exe().dirname()}/tallow-suet";
+	if !file_exists(exe) {
+		exe = "tallow-suet".dup();
+	}
+	var argv: [str] = [exe.dup(), "dap".dup()];
+	for i, d in sv.search {
+		if i + 1 < sv.search.len() {
+			argv.push("-I".dup());
+			argv.push(d.dup());
+		} else {
+			argv.push("--std".dup());
+			argv.push(d.dup());
+		}
+	}
+	argv.push("--dap-seq".dup());
+	argv.push("${sv.seq}");
+	argv.push("--dap-request".dup());
+	argv.push(body.dup());
+	argv.push("--dap-pending".dup());
+	argv.push(sv.inbuf.str().dup());
+	let why = dap_exec(argv);
+	dap_fail(sv, seq, "launch", why);
+}
+
 /* stop gdb (and the program with it) and remove the build */
 fn dap_shutdown(sv: Dap) {
 	if sv.gdb_in >= 0 {
@@ -1624,7 +1684,13 @@ fn dap_serve(search: [str], includes: [str]) -> int {
 				break;
 			}
 			match json_parse(body) {
-				ok msg => dap_handle(sv, msg),
+				ok msg => {
+					if suet_launch(msg) && !sv.started {
+						dap_suet_handover(sv, json_int(msg, "seq"), body);
+					} else {
+						dap_handle(sv, msg);
+					}
+				}
 				err e => dap_output(sv, "console", "tallow-dap: ${e.message}\n"),
 			}
 			dap_flush(sv);

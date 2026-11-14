@@ -1,5 +1,5 @@
 #+title: Debugging
-#+description: gdb on Tallow programs: -g line directives, the pretty-printers and tallow-dap
+#+description: gdb on Tallow programs: -g line directives, the pretty-printers and tallow-dap; time-travel debugging on suet
 #+authors: Zach Podbielniak
 #+categories: tallow docs compiler debugging gdb dap
 #+created: 2026-11-12T12:00:00-0500
@@ -19,6 +19,7 @@ Three pieces, each usable alone:
 | =-g= | =tallow render -g=, =tallow build -g= | a =#line= before every C line of every function, so gdb's line table is the =.tlw= source; =build -g= compiles at =-O0 -g3= |
 | pretty-printers | =src/gdb/tallow_gdb.py=, embedded in libtallow-rt, installed as =$(DATADIR)/tallow/gdb/tallow_gdb.py= | sums, tuples, options, closures, =BigInt=, =Rational= and =BigFloat= shown as Tallow values |
 | =tallow dap= | =src/compiler/tallowc/dap.tlw= | DAP on stdio over =gdb --interpreter=mi3=: the names and types the compiler knows, mapped onto what gdb sees |
+| =tallow dap=, suet mode | =src/compiler/suet/dap.tlw= (=tallow-suet dap=) | (0.32) DAP over the bytecode VM in process, recording: =stepBack=, =reverseContinue=, post-mortem sessions from a trace ([[#suet][the suet debugger]]) |
 
 * Line directives: -g
 :PROPERTIES:
@@ -85,7 +86,7 @@ Or source the installed copy by hand: =source /usr/local/share/tallow/gdb/tallow
 :PROPERTIES:
 :CUSTOM_ID: dap
 :END:
-=tallow dap= speaks the Debug Adapter Protocol on stdin/stdout, framed with =Content-Length= headers like the language server (and written the same way, in Tallow, reusing =json.tlw=). It drives one =gdb --interpreter=mi3 -nx= per session.
+=tallow dap= speaks the Debug Adapter Protocol on stdin/stdout, framed with =Content-Length= headers like the language server (and written the same way, in Tallow, reusing =json.tlw=). It drives one =gdb --interpreter=mi3 -nx= per session; a launch with ="backend": "suet"= runs the program on the VM instead, with time travel ([[#suet][the suet debugger]]).
 
 ** Launch
 :PROPERTIES:
@@ -174,6 +175,86 @@ If two functions use the same C name for different Tallow names, the C name is s
 
 Then =M-x dape RET tallow RET= in a =.tlw= buffer: =dape-breakpoint-toggle= on a line, =dape-continue=, =dape-next=, =dape-step-in=, =dape-step-out=, the locals in =dape-info=, =dape-repl= for =evaluate=. Program arguments go in =:args ["--verbose" "input.txt"]= (editable in the =M-x dape= prompt). The same adapter works from any DAP client (Neovim's nvim-dap: =type = 'executable', command = 'tallow', args = { 'dap' }=).
 
+* The suet debugger: time travel
+:PROPERTIES:
+:CUSTOM_ID: suet
+:END:
+A =launch= with ="backend": "suet"= (or with ="replay"=) debugs the program on [[file:suet.org][suet]], the bytecode VM, instead of building it with gcc and driving gdb (0.32). Because the VM's step is pure and every effect is a recorded answer ([[file:suet.org::#record-replay][record and replay]]), the session can go backwards: =stepBack= and =reverseContinue=, as well as =next=, =stepIn=, =stepOut= and =continue=. Neither gcc nor gdb is needed.
+
+=tallow dap= reads the launch request, sees the backend and replaces itself with =tallow-suet dap= (beside it, else on =PATH=), handing over the launch request, whatever the client sent after it and the last sequence number, so the client keeps talking to one adapter. The gdb path is unchanged. =tallow-suet dap= can also be started directly as the adapter.
+
+** Launch
+:PROPERTIES:
+:CUSTOM_ID: suet-launch
+:END:
+| Argument | Meaning |
+|----------+---------|
+| =backend= | ="suet"= |
+| =program= | the =.tlw= file (relative to =cwd=); with =replay= it may be left out (the trace names it) |
+| =args= | the program's arguments |
+| =cwd= | the directory to run in (the adapter changes to it) |
+| =stopOnEntry= | stop before the first instruction of =main= |
+| =replay= | a trace written by =tallow run --backend=suet --record= (or a session's =record=): post-mortem time travel, nothing runs live |
+| =record= | write the session's trace there when it ends (replayable with =--replay= or a later =replay= launch) |
+| =snapshotInterval= | steps between snapshots (default 10000) |
+| =snapshotBudget= | snapshots kept at most (default 64; past it the interval doubles) |
+
+The program is checked and compiled to bytecode in the adapter's process (a program that does not compile, or uses what suet cannot run yet, fails the launch with the reason) and started under a recording driver with the program's own capabilities checked by the driver (the debugger's process is not confined by the kernel). Its stdout and stderr go to files the adapter reads back as =output= events (=stdout=, =stderr=), its stdin is =/dev/null=. The launch response is followed by =capabilities= (=supportsStepBack=) and =initialized=.
+
+** Requests
+:PROPERTIES:
+:CUSTOM_ID: suet-requests
+:END:
+| Request | Does |
+|---------+------|
+| =setBreakpoints= | a breakpoint stops at the first statement of its line; a line with no code moves to the next line with code within three lines, else is =verified: false= (conditions are not supported) |
+| =setFunctionBreakpoints= | the entry of every function of that name |
+| =configurationDone= | runs to the first breakpoint (or stops at once with =stopOnEntry=) |
+| =continue=, =next=, =stepIn=, =stepOut= | forward ([[file:suet.org::#time-travel][where each stops]]); requests past the recorded part are performed live and recorded |
+| =stepBack= | to the last statement of another line in this frame or an outer one (=next= backwards) |
+| =reverseContinue= | to the last breakpoint passed, else the start of the run (reason =entry=) |
+| =pause= | answered while the program runs (between slices of 65536 steps); the stop is =pause= |
+| =stackTrace= | the running function and the saved frames, Tallow names, =.tlw= lines; a caller's line is its call's |
+| =scopes=, =variables= | one =Locals= scope per frame (its =variablesReference= is the frame id, 1 for the innermost); locals by Tallow name and type (=own Point=, =own [str]=, =i64=), unassigned ones hidden, =x (shadowed)= for an earlier binding of the same name; arrays =N items= expanding to =[i]=, maps =N entries= expanding to =[key]=, structs and sum variants by name expanding to their fields, tuples as =(a, b)= with =0=, =1= children, strings quoted |
+| =evaluate= | a local and its parts: =x=, =x.field=, =x.0=, =x[1]=, =m["key"]= (=m[key]= on a map with string keys) |
+| =terminate=, =disconnect= | write the =record= trace if asked; end |
+
+The end of the run (exit, panic, a limit, a denied request) is a stop first (=exited= with the status in the description, or =exception= with the panic message), so you can go back from it; going on from there ends the session with =exited= and =terminated=. Output is shown once: going back and forward again does not repeat it. A =replay= session that reaches the end of its trace before the program ends stops with =the trace ends here=.
+
+** Emacs (dape) for suet
+:PROPERTIES:
+:CUSTOM_ID: suet-emacs
+:END:
+The same adapter with two more configurations, one live and one from a trace:
+
+#+begin_src emacs-lisp
+(with-eval-after-load 'dape
+  (add-to-list 'dape-configs
+               `(tallow-suet
+                 modes (tallow-mode tallow-ts-mode)
+                 command "tallow"
+                 command-args ("dap")
+                 :type "tallow"
+                 :request "launch"
+                 :backend "suet"
+                 :cwd dape-cwd
+                 :program dape-buffer-default
+                 :args []
+                 :record "/tmp/last.trace"
+                 :stopOnEntry nil))
+  (add-to-list 'dape-configs
+               `(tallow-replay
+                 modes (tallow-mode tallow-ts-mode)
+                 command "tallow"
+                 command-args ("dap")
+                 :type "tallow"
+                 :request "launch"
+                 :cwd dape-cwd
+                 :replay "/tmp/last.trace")))
+#+end_src
+
+=dape-step-back= (stepBack) and =dape-reverse-continue= (reverseContinue) appear once the adapter sends =supportsStepBack=. With nvim-dap the same launch table works (=backend = 'suet'=, =replay = '/tmp/last.trace'=).
+
 * Tests
 :PROPERTIES:
 :CUSTOM_ID: tests
@@ -186,6 +267,10 @@ Then =M-x dape RET tallow RET= in a =.tlw= buffer: =dape-breakpoint-toggle= on a
 - =/debug/autoload=: the printers load from the program's =.debug_gdb_scripts= on the safe path.
 - =/debug/dap=: a scripted session through every request above but =pause=, checking names, types, values, frames and events.
 - =/debug/dap-errors=: launch without a program, of a program that does not compile, an unsupported request.
+- =/debug/dap-suet= (0.32; skipped when =tallow-suet= was not built): a suet session on =tests/debug/travel.tlw=: breakpoints, locals and a struct's fields, =evaluate=, =stepIn=, =stepOut=, =next=, =continue= with output, then =stepBack= to the loop's line and =reverseContinue= to the previous hits (the loop variable one less each time) and to the start, forward again without repeated output, the end as a stop and back from it, and the =record= trace written.
+- =/debug/dap-suet-replay=: post-mortem: a run recorded with =tallow run --backend=suet --record=, debugged from the trace alone.
+
+The timeline itself is tested state by state in =tests/libtallow-suet/test-suet.c= (=/suet/timeline/seek=: seeking anywhere gives the very state reached going forward, with the snapshot budget thinning; =/suet/timeline/backward=: reverse continue and step back land where going forward stopped), record and replay in =tests/support/check-suet.sh= (every program suet runs is replayed and must print and exit the same; a trace of another program, a changed argument and a file that is not a trace are refused).
 
 * Limits
 :PROPERTIES:
@@ -194,4 +279,5 @@ Then =M-x dape RET tallow RET= in a =.tlw= buffer: =dape-breakpoint-toggle= on a
 - Expressions in conditions and =evaluate= are C after the leading local is mapped; Tallow operators (=??=, string interpolation, method calls) are not translated.
 - Maps (=GHashTable=) show their type, not their entries.
 - One program per session; =attach= is not supported.
+- The suet debugger: no conditional breakpoints, no expression evaluation beyond paths into locals, no lambda captures among the locals, enums shown by their number, foreign handles as =<handle N>=; a program uses only what [[file:suet.org::#coverage][suet runs]]. Snapshots are whole copies of the machine (bounded in number, not in size); a reverse search replays up to a snapshot interval per interval it looks through.
 - =tallow dap= builds with gcc; programs run by libtallow through libgccjit have no =-g= line table.

@@ -1,0 +1,943 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * suet.dap - the suet debugger: DAP over a machine in this process, with
+ * time travel (tallow 0.32).
+ *
+ * TALLOW: Tallow Ain't Like Lame Obsolete Wrappers.
+ *
+ * `tallow dap` debugs the C backend through gdb; a launch with
+ * "backend": "suet" (or "replay": a trace file) is handed to
+ * `tallow-suet dap`, which serves the rest of the session here. The
+ * program runs on the VM with recording on (suet.driver, MODE_RECORD);
+ * every moment of the run can be reached again (suet.timeline), so
+ * besides next / stepIn / stepOut / continue the session supports
+ * stepBack and reverseContinue. A launch from a trace ("replay") runs
+ * nothing live at all: post-mortem time travel over a recorded run.
+ *
+ * The protocol shell is this module and stays thin: positions, searches,
+ * frames, locals and values are pure functions of the machine
+ * (suet.timeline, suet.debug). The program's stdout and stderr go to
+ * files this server reads back as `output` events, its stdin is
+ * /dev/null; the protocol keeps the original stdin and stdout.
+ */
+module suet.dap prefix "suet_dap";
+
+import tallowc.util;
+import tallowc.diag;
+import tallowc.types;
+import tallowc.json;
+import suet.bc;
+import suet.vm;
+import suet.rt;
+import suet.driver;
+import suet.trace;
+import suet.timeline;
+import suet.debug;
+
+extern include "errno.h";
+extern include "fcntl.h";
+extern include "unistd.h";
+extern include "glib/gstdio.h";
+
+/* ---- descriptors ---- */
+
+/* a duplicate of fd (close-on-exec) */
+fn io_dup(fd: i64) -> i64 = inline c (fd) -> i64 {
+	return (gint64)fcntl((int)fd, F_DUPFD_CLOEXEC, 3);
+}
+
+/* point fd at /dev/null */
+fn io_null(fd: i64) = inline c (fd) {
+	int n = open("/dev/null", O_RDWR);
+
+	if (n >= 0) {
+		if (n != (int)fd) {
+			(void)dup2(n, (int)fd);
+			close(n);
+		}
+	}
+}
+
+/* point fd at a fresh unlinked file; a descriptor reading it, or -1 */
+fn io_capture(fd: i64) -> i64 = inline c (fd) -> i64 {
+	g_autofree gchar *path = NULL;
+	int w;
+	int r;
+
+	w = g_file_open_tmp("tallow-suet-dap-XXXXXX", &path, NULL);
+	if (w < 0)
+		return -1;
+	r = open(path, O_RDONLY | O_CLOEXEC);
+	(void)g_unlink(path);
+	(void)dup2(w, (int)fd);
+	close(w);
+	return (gint64)r;
+}
+
+/* what a capture file gained since the last read */
+fn io_drain(fd: i64) -> own str = inline c (fd) -> own str {
+	GString *out = g_string_new(NULL);
+	gchar chunk[65536];
+	gssize n;
+
+	if (fd < 0)
+		return g_string_free(out, FALSE);
+	while ((n = read((int)fd, chunk, sizeof chunk)) > 0)
+		g_string_append_len(out, chunk, n);
+	return g_string_free(out, FALSE);
+}
+
+/* wait up to ms for input on fd */
+fn io_ready(fd: i64, ms: i64) -> bool = inline c (fd, ms) -> bool {
+	GPollFD p;
+
+	p.fd = (gint)fd;
+	p.events = G_IO_IN | G_IO_HUP | G_IO_ERR;
+	p.revents = 0;
+	return g_poll(&p, 1, (gint)ms) > 0;
+}
+
+/* append what fd has to b; false at the end of input */
+fn io_fill(fd: i64, b: Buf) -> bool = inline c (fd, b) -> bool {
+	gchar chunk[65536];
+	gssize n;
+
+	n = read((gint)fd, chunk, sizeof chunk);
+	if (n > 0) {
+		g_string_append_len(b, chunk, n);
+		return TRUE;
+	}
+	if (n < 0 && (errno == EAGAIN || errno == EINTR))
+		return TRUE;
+	return FALSE;
+}
+
+fn io_write(fd: i64, s: str) = inline c (fd, s) {
+	gsize left = strlen(s);
+	const gchar *p = s;
+
+	while (left > 0) {
+		gssize n = write((gint)fd, p, left);
+
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n <= 0)
+			break;
+		p += n;
+		left -= (gsize)n;
+	}
+}
+
+/* one Content-Length framed message from the front of b */
+fn io_take_frame(b: Buf) -> own ?str = inline c (b) -> own ?str {
+	gchar *end;
+	gchar *h;
+	glong length = -1;
+	gsize head;
+	gchar *body;
+
+	end = g_strstr_len(b->str, (gssize)b->len, "\r\n\r\n");
+	if (end == NULL)
+		return NULL;
+	head = (gsize)(end - b->str) + 4;
+	for (h = b->str; h < end; h++) {
+		if ((h == b->str || h[-1] == '\n') && g_ascii_strncasecmp(h, "Content-Length:", 15) == 0)
+			length = strtol(h + 15, NULL, 10);
+	}
+	if (length < 0) {
+		g_string_erase(b, 0, (gssize)head);
+		return g_strdup("");
+	}
+	if (b->len < head + (gsize)length)
+		return NULL;
+	body = g_strndup(b->str + head, (gsize)length);
+	g_string_erase(b, 0, (gssize)(head + (gsize)length));
+	return body;
+}
+
+fn io_chdir(dir: str) -> bool = inline c (dir) -> bool {
+	return g_chdir(dir) == 0;
+}
+
+fn io_cwd() -> own str = inline c () -> own str {
+	return g_get_current_dir();
+}
+
+/* ---- the session ---- */
+
+/* the first variablesReference of a value's children (below: frames) */
+let REF_BASE = 1000;
+
+/* what a launched session holds */
+struct Sess {
+	p: own Program,
+	dbg: own Dbg,
+	tl: own Tl,
+	d: own Driver,
+	/* the program's file, absolute */
+	program: own str,
+	/* post-mortem: a trace is replayed, nothing runs live */
+	replay: bool,
+	/* write the trace here when the session ends ("": do not) */
+	record: own str,
+	stop_on_entry: bool,
+	/* breakpoints: source path -> lines; function names */
+	bp_lines: own {str: [i64]},
+	fn_bps: own [str],
+	/* the expandable values of this stop: variablesReference REF_BASE + i */
+	refs_t: own [i64],
+	refs_v: own [i64],
+	/* the end of the run was shown (a stop); going on ends the session */
+	end_shown: bool,
+	exited: bool,
+}
+
+struct Sd {
+	dap_in: i64,
+	dap_out: i64,
+	out_r: i64,
+	err_r: i64,
+	inbuf: own Buf,
+	seq: i64,
+	events: own [str],
+	/* requests that arrived while the program ran, handled next */
+	queued: own [str],
+	std: own str,
+	includes: own [str],
+	sess: own ?Sess,
+	quit: bool,
+}
+
+fn send(sv: Sd, body: str) {
+	sv.seq += 1;
+	let msg = "{\"seq\":${sv.seq},${body}}";
+	io_write(sv.dap_out, "Content-Length: ${msg.len()}\r\n\r\n${msg}");
+}
+
+fn respond(sv: Sd, req: i64, command: str, body: str) {
+	send(sv, "\"type\":\"response\",\"request_seq\":${req},\"success\":true,\"command\":${json_quote(command)},\"body\":${body}");
+}
+
+fn fail_req(sv: Sd, req: i64, command: str, message: str) {
+	send(sv, "\"type\":\"response\",\"request_seq\":${req},\"success\":false,\"command\":${json_quote(command)},\"message\":${json_quote(message)},\"body\":{\"error\":{\"id\":1,\"format\":${json_quote(message)}}}");
+}
+
+/* queue an event: it goes out after the current response */
+fn event(sv: Sd, name: str, body: str) {
+	sv.events.push("\"type\":\"event\",\"event\":${json_quote(name)},\"body\":${body}");
+}
+
+fn flush_events(sv: Sd) {
+	for e in sv.events {
+		send(sv, e);
+	}
+	sv.events = [];
+}
+
+fn output(sv: Sd, category: str, text: str) {
+	if text.len() > 0 {
+		event(sv, "output", "{\"category\":${json_quote(category)},\"output\":${json_quote(text)}}");
+	}
+}
+
+/* the program's output so far: what it wrote (live) and what replayed
+ * requests wrote for the first time */
+fn pump(sv: Sd, s: Sess) {
+	suet_flush();
+	output(sv, "stdout", io_drain(sv.out_r));
+	output(sv, "stderr", io_drain(sv.err_r));
+	for i, text in s.tl.out {
+		var cat = "stdout";
+		if s.tl.out_err[i] {
+			cat = "stderr";
+		}
+		output(sv, cat, text);
+	}
+	s.tl.out = [];
+	s.tl.out_err = [];
+}
+
+pure fn jo_bool(o: ?Json, key: str) -> bool {
+	match jo_get(o, key) {
+		some v => {
+			match v {
+				JBool { b } => return b,
+				_ => {}
+			}
+		}
+		none => {}
+	}
+	return false;
+}
+
+/* a member that is an array of strings */
+pure fn jo_strs(o: ?Json, key: str) -> own [str] {
+	var out: [str] = [];
+	match jo_get(o, key) {
+		some v => {
+			match v {
+				JArr { items } => {
+					for it in items {
+						match it {
+							JStr { s } => out.push(s.dup()),
+							_ => {}
+						}
+					}
+				}
+				_ => {}
+			}
+		}
+		none => {}
+	}
+	return out;
+}
+
+/* a path made absolute against `cwd` */
+pure fn abs_path(path: str, cwd: str) -> own str {
+	if path.starts_with("/") {
+		return path.dup();
+	}
+	return cwd.path_join(path);
+}
+
+/* ---- requests ---- */
+
+fn req_initialize(sv: Sd, seq: i64) {
+	respond(sv, seq, "initialize", "{\"supportsConfigurationDoneRequest\":true,\"supportsFunctionBreakpoints\":true,\"supportsEvaluateForHovers\":true,\"supportsTerminateRequest\":true,\"supportsStepBack\":true,\"exceptionBreakpointFilters\":[]}");
+}
+
+/*
+ * launch {program, args?, cwd?, stopOnEntry?, replay?, record?,
+ * snapshotInterval?, snapshotBudget?}: compile the program for the VM,
+ * start it under a recording driver (or the replaying one for "replay")
+ */
+fn req_launch(sv: Sd, seq: i64, args: ?Json) {
+	var cwd = jo_str(args, "cwd").dup();
+	if cwd.len() == 0 {
+		cwd = io_cwd();
+	}
+	if !io_chdir(cwd) {
+		fail_req(sv, seq, "launch", "cannot change to ${cwd}");
+		return;
+	}
+	var tr = no_trace();
+	let replay = jo_str(args, "replay");
+	if replay.len() > 0 {
+		match read_file(abs_path(replay, cwd)) {
+			ok text => {
+				match trace_parse(text) {
+					ok t => {
+						tr = t;
+					}
+					err e => {
+						fail_req(sv, seq, "launch", "${replay}: ${e.message}");
+						return;
+					}
+				}
+			}
+			err e => {
+				fail_req(sv, seq, "launch", e.message);
+				return;
+			}
+		}
+	}
+	var program_arg = jo_str(args, "program").dup();
+	if program_arg.len() == 0 {
+		program_arg = tr.file.dup();
+	}
+	if program_arg.len() == 0 {
+		fail_req(sv, seq, "launch", "launch needs \"program\": the .tlw file to debug");
+		return;
+	}
+	let program = abs_path(program_arg, cwd);
+	var prog: ?Program = compile_file(program, none, sv.std, sv.includes, false);
+	suet_flush();
+	let diags = io_drain(sv.err_r);
+	io_drain(sv.out_r);
+	if prog == none {
+		fail_req(sv, seq, "launch", "${program_arg} does not compile:\n${diags}");
+		return;
+	}
+	var p = take(prog).unwrap();
+	if p.unsupported.len() > 0 {
+		fail_req(sv, seq, "launch", "suet cannot run ${program_arg} yet:\n  ${p.unsupported.join("\n  ")}");
+		return;
+	}
+	var d = driver_new(policy_open(), false);
+	var margs: [str] = [];
+	if replay.len() > 0 {
+		for a in tr.args {
+			margs.push(a.dup());
+		}
+		let why = replay_from(d, p, tr);
+		if why.len() > 0 {
+			fail_req(sv, seq, "launch", "${replay}: ${why}");
+			return;
+		}
+	} else {
+		margs.push(program.dup());
+		for a in jo_strs(args, "args") {
+			margs.push(a.dup());
+		}
+		d.mode = MODE_RECORD;
+		d.trace = trace_new(p, program, margs);
+		d.pol = policy_for(policy_open(), p, false);
+	}
+	var vm = machine(d, p);
+	vm = vm_start(vm, p.main_fn, p.main_args, margs);
+	var every = jo_int(args, "snapshotInterval");
+	if every <= 0 {
+		every = 10000;
+	}
+	var budget = jo_int(args, "snapshotBudget");
+	if budget <= 0 {
+		budget = 64;
+	}
+	var tl = tl_new(vm, every, budget);
+	if replay.len() > 0 {
+		/* nothing of a replayed run was shown yet */
+		tl.emitted = 0;
+	}
+	let dbg = dbg_new(p);
+	sv.sess = some Sess { p = p, dbg = dbg, tl = tl, d = d, program = program.dup(), replay = replay.len() > 0,
+		record = jo_str(args, "record").dup(), stop_on_entry = jo_bool(args, "stopOnEntry"), bp_lines = {}, fn_bps = [],
+		refs_t = [], refs_v = [], end_shown = false, exited = false };
+	respond(sv, seq, "launch", "{}");
+	event(sv, "capabilities", "{\"capabilities\":{\"supportsStepBack\":true}}");
+	event(sv, "initialized", "{}");
+}
+
+/* rebuild the breakpoint table from the session's breakpoints */
+fn apply_bps(s: Sess) {
+	var files: [str] = [];
+	var lines: [i64] = [];
+	for f in s.bp_lines.keys() {
+		match s.bp_lines[f] {
+			some ls => {
+				for l in ls {
+					files.push(f.dup());
+					lines.push(l);
+				}
+			}
+			none => {}
+		}
+	}
+	let dbg = replace(s.dbg, Dbg { stmt = [], fn_at = [], bp = [] });
+	s.dbg = dbg_set_bps(dbg, s.p, files, lines, s.fn_bps);
+}
+
+/* the program's name for a client's source path: the same file, else
+ * the one with the same base name */
+pure fn source_file(p: Program, path: str) -> own str {
+	for f in p.dbg_files {
+		if f == path {
+			return f.dup();
+		}
+	}
+	for f in p.dbg_files {
+		if f.basename() == path.basename() {
+			return f.dup();
+		}
+	}
+	return path.dup();
+}
+
+fn req_set_breakpoints(sv: Sd, s: Sess, seq: i64, args: ?Json) {
+	let path = source_file(s.p, jo_str(jo_get(args, "source"), "path"));
+	var lines: [i64] = [];
+	var out: [str] = [];
+	match jo_get(args, "breakpoints") {
+		some bs => {
+			match bs {
+				JArr { items } => {
+					for b in items {
+						let l = json_int(b, "line");
+						let pc = bp_pc(s.dbg, s.p, path, l);
+						if pc >= 0 {
+							lines.push(l);
+							out.push("{\"verified\":true,\"line\":${s.p.lines[pc]}}");
+						} else {
+							out.push("{\"verified\":false,\"line\":${l},\"message\":\"no code on this line\"}");
+						}
+					}
+				}
+				_ => {}
+			}
+		}
+		none => {}
+	}
+	s.bp_lines[path] = lines;
+	apply_bps(s);
+	respond(sv, seq, "setBreakpoints", "{\"breakpoints\":[${out.join(",")}]}");
+}
+
+fn req_set_function_breakpoints(sv: Sd, s: Sess, seq: i64, args: ?Json) {
+	var names: [str] = [];
+	var out: [str] = [];
+	match jo_get(args, "breakpoints") {
+		some bs => {
+			match bs {
+				JArr { items } => {
+					for b in items {
+						let name = json_str(b, "name");
+						var found = false;
+						for f in s.p.fns {
+							if f.name == name {
+								found = true;
+							}
+						}
+						if found {
+							names.push(name.dup());
+							out.push("{\"verified\":true}");
+						} else {
+							out.push("{\"verified\":false,\"message\":${json_quote("no function ${name}")}}");
+						}
+					}
+				}
+				_ => {}
+			}
+		}
+		none => {}
+	}
+	s.fn_bps = names;
+	apply_bps(s);
+	respond(sv, seq, "setFunctionBreakpoints", "{\"breakpoints\":[${out.join(",")}]}");
+}
+
+/* how the run ended, for the stop at its end: (reason, description) */
+pure fn end_text(tl: Tl, p: Program) -> own [str] {
+	if tl.stop_how.len() > 0 {
+		return ["exception".dup(), "${tl.stop_how}: ${tl.stop_msg}"];
+	}
+	match tl.vm.eff {
+		Halt => {
+			if tl.vm.tg.len() > 0 && top_t(tl.vm) == T_ERR {
+				return ["exception".dup(), "main returned an error: ${err_message(tl.vm, top_v(tl.vm))}"];
+			}
+			return ["exited".dup(), "the program exited with status ${end_code(tl, p)}"];
+		}
+		Exit { code } => return ["exited".dup(), "the program exited with status ${code}"],
+		Panic { msg } => return ["exception".dup(), "panic: ${msg}"],
+		Limit { what } => return ["exception".dup(), "limit reached: ${what}"],
+		_ => return ["exception".dup(), "the run stopped"],
+	}
+}
+
+/* the exit status of an ended run */
+pure fn end_code(tl: Tl, p: Program) -> i64 {
+	if tl.stop_how.len() > 0 {
+		return 1;
+	}
+	match tl.vm.eff {
+		Halt => {
+			if tl.vm.tg.len() > 0 && top_t(tl.vm) == T_ERR {
+				return 1;
+			}
+			if p.main_int && tl.vm.tg.len() > 0 {
+				return top_v(tl.vm);
+			}
+			return 0;
+		}
+		Exit { code } => return code,
+		Panic { .. } => return 134,
+		_ => return 1,
+	}
+}
+
+/* a stop: the values of the last one are gone */
+fn stopped(sv: Sd, s: Sess, reason: str, text: str) {
+	s.refs_t = [];
+	s.refs_v = [];
+	pump(sv, s);
+	var desc = "".dup();
+	if text.len() > 0 {
+		desc = ",\"description\":${json_quote(text)},\"text\":${json_quote(text)}";
+	}
+	event(sv, "stopped", "{\"reason\":${json_quote(reason)},\"threadId\":1,\"allThreadsStopped\":true${desc}}");
+}
+
+/* the session is over */
+fn finish(sv: Sd, s: Sess) {
+	if s.exited {
+		return;
+	}
+	s.exited = true;
+	pump(sv, s);
+	event(sv, "exited", "{\"exitCode\":${end_code(s.tl, s.p)}}");
+	event(sv, "terminated", "{}");
+}
+
+/* perform the request the machine waits on, for real, recording it */
+fn perform_pending(s: Sess) {
+	var ext = 0;
+	var nargs = 0;
+	match s.tl.vm.eff {
+		Extern { ext = x, nargs = n } => {
+			ext = x;
+			nargs = n;
+		}
+		_ => return,
+	}
+	if s.replay {
+		let n = s.d.trace.events.len();
+		let why = "the trace ends here: the program asks for ${s.p.exts[ext].name} at step ${s.tl.vm.steps}";
+		s.tl = tl_live_stop(replace(s.tl, tl_new(vm_empty(), 1, 2)), n, "replay", why);
+		return;
+	}
+	let m = replace(s.tl.vm, vm_empty());
+	s.tl.vm = perform(s.d, m, s.p, ext, nargs);
+	let n = s.d.trace.events.len();
+	if s.d.stop.len() > 0 {
+		let how = s.d.stop.dup();
+		let msg = s.d.stop_msg.dup();
+		s.d.stop = "".dup();
+		s.d.stop_msg = "".dup();
+		s.tl = tl_live_stop(replace(s.tl, tl_new(vm_empty(), 1, 2)), n, how, msg);
+		return;
+	}
+	s.tl = tl_live_done(replace(s.tl, tl_new(vm_empty(), 1, 2)), n);
+}
+
+/* is a pause request waiting: requests that came meanwhile are queued */
+fn pause_requested(sv: Sd) -> bool {
+	if !io_ready(sv.dap_in, 0) {
+		return false;
+	}
+	if !io_fill(sv.dap_in, sv.inbuf) {
+		sv.quit = true;
+		return true;
+	}
+	var paused = false;
+	while true {
+		match io_take_frame(sv.inbuf) {
+			some body => {
+				match json_parse(body) {
+					ok msg => {
+						if json_str(msg, "command") == "pause" {
+							respond(sv, json_int(msg, "seq"), "pause", "{}");
+							paused = true;
+						} else {
+							sv.queued.push(body.dup());
+						}
+					}
+					err e => {}
+				}
+			}
+			none => break,
+		}
+	}
+	return paused;
+}
+
+/*
+ * go forward until the search `w` stops (or the run ends, or a pause),
+ * performing the requests past the trace live; then the stop event
+ */
+fn go_forward(sv: Sd, s: Sess, w: Want, reason: str) {
+	if tl_ended(s.tl) {
+		if s.end_shown {
+			finish(sv, s);
+			return;
+		}
+	}
+	while true {
+		s.tl = tl_forward(replace(s.tl, tl_new(vm_empty(), 1, 2)), s.p, s.d.trace, s.dbg, w, 65536);
+		if s.tl.found {
+			stopped(sv, s, reason, "");
+			return;
+		}
+		if s.tl.need {
+			perform_pending(s);
+			if tl_alive(s.tl) && hit(w, s.p, s.dbg, s.tl.vm) {
+				stopped(sv, s, reason, "");
+				return;
+			}
+			continue;
+		}
+		if tl_ended(s.tl) {
+			let et = end_text(s.tl, s.p);
+			s.end_shown = true;
+			stopped(sv, s, et[0], et[1]);
+			return;
+		}
+		pump(sv, s);
+		flush_events(sv);
+		if pause_requested(sv) {
+			stopped(sv, s, "pause", "");
+			return;
+		}
+	}
+}
+
+/* go backward to the last moment the search `w` stops at (or the start) */
+fn go_backward(sv: Sd, s: Sess, w: Want, reason: str) {
+	s.tl = tl_backward(replace(s.tl, tl_new(vm_empty(), 1, 2)), s.p, s.d.trace, s.dbg, w);
+	s.end_shown = false;
+	if s.tl.found {
+		stopped(sv, s, reason, "");
+	} else {
+		stopped(sv, s, "entry", "the start of the run");
+	}
+}
+
+fn req_configuration_done(sv: Sd, s: Sess, seq: i64) {
+	respond(sv, seq, "configurationDone", "{}");
+	if s.stop_on_entry || hit(want_at(W_CONT, s.p, s.tl.vm), s.p, s.dbg, s.tl.vm) {
+		var why = "entry";
+		if !s.stop_on_entry {
+			why = "breakpoint";
+		}
+		stopped(sv, s, why, "");
+		return;
+	}
+	go_forward(sv, s, want_at(W_CONT, s.p, s.tl.vm), "breakpoint");
+}
+
+fn req_stack_trace(sv: Sd, s: Sess, seq: i64) {
+	let fs = frames(s.tl.vm, s.p, s.dbg);
+	var out: [str] = [];
+	for i, f in fs {
+		out.push("{\"id\":${i + 1},\"name\":${json_quote(f.name)},\"line\":${f.line},\"column\":1,\"source\":{\"name\":${json_quote(f.file.basename())},\"path\":${json_quote(f.file)}}}");
+	}
+	respond(sv, seq, "stackTrace", "{\"stackFrames\":[${out.join(",")}],\"totalFrames\":${fs.len()}}");
+}
+
+/* the variablesReference of an expandable value (the same one for the
+ * same value until the next stop), or 0 */
+fn value_ref(s: Sess, t: i64, v: i64) -> i64 {
+	if !has_children(s.tl.vm, t, v) {
+		return 0;
+	}
+	for i, rt in s.refs_t {
+		if rt == t && s.refs_v[i] == v {
+			return REF_BASE + i;
+		}
+	}
+	s.refs_t.push(t);
+	s.refs_v.push(v);
+	return REF_BASE + s.refs_t.len() - 1;
+}
+
+/* a variable's JSON, giving it a reference when it has children */
+fn var_json(s: Sess, x: Var) -> own str {
+	let r = value_ref(s, x.t, x.v);
+	return "{\"name\":${json_quote(x.name)},\"value\":${json_quote(show(s.tl.vm, s.p, x.t, x.v))},\"type\":${json_quote(x.ty)},\"variablesReference\":${r}}";
+}
+
+fn req_variables(sv: Sd, s: Sess, seq: i64, args: ?Json) {
+	let r = jo_int(args, "variablesReference");
+	var out: [str] = [];
+	if r >= REF_BASE {
+		let i = r - REF_BASE;
+		if i < s.refs_t.len() {
+			let t = s.refs_t[i];
+			let v = s.refs_v[i];
+			for x in children(s.tl.vm, s.p, t, v) {
+				out.push(var_json(s, x));
+			}
+		}
+	} else if r >= 1 {
+		let fs = frames(s.tl.vm, s.p, s.dbg);
+		if r - 1 < fs.len() {
+			for x in frame_vars(s.tl.vm, s.p, fs[r - 1]) {
+				out.push(var_json(s, x));
+			}
+		}
+	}
+	respond(sv, seq, "variables", "{\"variables\":[${out.join(",")}]}");
+}
+
+fn req_evaluate(sv: Sd, s: Sess, seq: i64, args: ?Json) {
+	let expr = jo_str(args, "expression");
+	var frame = jo_int(args, "frameId");
+	if frame < 1 {
+		frame = 1;
+	}
+	let fs = frames(s.tl.vm, s.p, s.dbg);
+	if frame - 1 >= fs.len() {
+		fail_req(sv, seq, "evaluate", "no frame ${frame}");
+		return;
+	}
+	match eval_path(s.tl.vm, s.p, fs[frame - 1], expr) {
+		some x => {
+			let r = value_ref(s, x.t, x.v);
+			respond(sv, seq, "evaluate", "{\"result\":${json_quote(show(s.tl.vm, s.p, x.t, x.v))},\"type\":${json_quote(x.ty)},\"variablesReference\":${r}}");
+		}
+		none => fail_req(sv, seq, "evaluate", "suet evaluates a local and its parts (x, x.field, x.0, x[1], m[\"key\"]): ${expr}"),
+	}
+}
+
+/* write the session's trace where launch's "record" asked */
+fn save_trace(s: Sess) {
+	if s.record.len() == 0 || s.replay {
+		return;
+	}
+	if tl_ended(s.tl) {
+		s.d.trace.end_how = "exit".dup();
+		if s.tl.stop_how.len() > 0 {
+			s.d.trace.end_how = s.tl.stop_how.dup();
+		} else if s.tl.vm.eff is Panic {
+			s.d.trace.end_how = "panic".dup();
+		}
+		s.d.trace.end_code = end_code(s.tl, s.p);
+	}
+	match write_file(s.record, trace_text(s.d.trace)) {
+		ok => {}
+		err e => printerr("tallow-suet dap: ${e.message}"),
+	}
+}
+
+/* one request of a launched session */
+fn handle_sess(sv: Sd, s: Sess, seq: i64, command: str, args: ?Json) {
+	if command == "setBreakpoints" {
+		req_set_breakpoints(sv, s, seq, args);
+	} else if command == "setFunctionBreakpoints" {
+		req_set_function_breakpoints(sv, s, seq, args);
+	} else if command == "setExceptionBreakpoints" {
+		respond(sv, seq, command, "{\"breakpoints\":[]}");
+	} else if command == "configurationDone" {
+		req_configuration_done(sv, s, seq);
+	} else if command == "threads" {
+		respond(sv, seq, command, "{\"threads\":[{\"id\":1,\"name\":\"main\"}]}");
+	} else if command == "stackTrace" {
+		req_stack_trace(sv, s, seq);
+	} else if command == "scopes" {
+		let frame = jo_int(args, "frameId");
+		respond(sv, seq, command, "{\"scopes\":[{\"name\":\"Locals\",\"presentationHint\":\"locals\",\"variablesReference\":${frame},\"expensive\":false}]}");
+	} else if command == "variables" {
+		req_variables(sv, s, seq, args);
+	} else if command == "evaluate" {
+		req_evaluate(sv, s, seq, args);
+	} else if command == "continue" {
+		respond(sv, seq, command, "{\"allThreadsContinued\":true}");
+		go_forward(sv, s, want_at(W_CONT, s.p, s.tl.vm), "breakpoint");
+	} else if command == "next" {
+		respond(sv, seq, command, "{}");
+		go_forward(sv, s, want_at(W_OVER, s.p, s.tl.vm), "step");
+	} else if command == "stepIn" {
+		respond(sv, seq, command, "{}");
+		go_forward(sv, s, want_at(W_IN, s.p, s.tl.vm), "step");
+	} else if command == "stepOut" {
+		respond(sv, seq, command, "{}");
+		go_forward(sv, s, want_at(W_OUT, s.p, s.tl.vm), "step");
+	} else if command == "stepBack" {
+		respond(sv, seq, command, "{}");
+		go_backward(sv, s, want_at(W_BACK, s.p, s.tl.vm), "step");
+	} else if command == "reverseContinue" {
+		respond(sv, seq, command, "{}");
+		go_backward(sv, s, want_at(W_RCONT, s.p, s.tl.vm), "breakpoint");
+	} else if command == "pause" {
+		respond(sv, seq, command, "{}");
+	} else if command == "terminate" {
+		save_trace(s);
+		respond(sv, seq, command, "{}");
+		finish(sv, s);
+	} else if command == "disconnect" {
+		save_trace(s);
+		respond(sv, seq, command, "{}");
+		sv.quit = true;
+	} else {
+		fail_req(sv, seq, command, "unsupported request: ${command}");
+	}
+}
+
+/* one request */
+fn handle(sv: Sd, msg: Json) {
+	let m: ?Json = some msg;
+	if jo_str(m, "type") != "request" {
+		return;
+	}
+	let seq = json_int(msg, "seq");
+	let command = jo_str(m, "command");
+	let args = jo_get(m, "arguments");
+	if command == "initialize" {
+		req_initialize(sv, seq);
+		return;
+	}
+	if command == "launch" {
+		if sv.sess != none {
+			fail_req(sv, seq, command, "the session is launched already");
+			return;
+		}
+		req_launch(sv, seq, args);
+		return;
+	}
+	match sv.sess {
+		some s => handle_sess(sv, s, seq, command, args),
+		none => {
+			if command == "disconnect" || command == "terminate" {
+				respond(sv, seq, command, "{}");
+				if command == "disconnect" {
+					sv.quit = true;
+				}
+			} else {
+				fail_req(sv, seq, command, "launch first (unsupported before launch: ${command})");
+			}
+		}
+	}
+}
+
+fn handle_text(sv: Sd, body: str) {
+	match json_parse(body) {
+		ok msg => handle(sv, msg),
+		err e => output(sv, "console", "tallow-suet dap: ${e.message}\n"),
+	}
+	flush_events(sv);
+}
+
+/*
+ * suet_dap_serve :: borrow str -> borrow [str] -> i64 -> borrow str -> borrow str -> int
+ * Serve DAP on stdin/stdout until `disconnect` or the end of input.
+ * `seq`, `request` and `pending` carry a session `tallow dap` handed
+ * over: the last sequence number it sent, the launch request (handled
+ * first) and the input it had read beyond it.
+ */
+fn suet_dap_serve(std: str, includes: [str], seq: i64, request: str, pending: str) -> int {
+	var sv = Sd { dap_in = io_dup(0), dap_out = io_dup(1), out_r = -1, err_r = -1, inbuf = buf_new(), seq = seq,
+		events = [], queued = [], std = std.dup(), includes = [], sess = none, quit = false };
+	for d in includes {
+		sv.includes.push(d.dup());
+	}
+	suet_flush();
+	io_null(0);
+	sv.out_r = io_capture(1);
+	sv.err_r = io_capture(2);
+	sv.inbuf.push(pending);
+	if request.len() > 0 {
+		handle_text(sv, request);
+	}
+	var eof = false;
+	while !sv.quit {
+		while sv.queued.len() > 0 && !sv.quit {
+			let body = sv.queued[0].dup();
+			sv.queued.remove(0);
+			handle_text(sv, body);
+		}
+		var got = false;
+		match io_take_frame(sv.inbuf) {
+			some body => {
+				got = true;
+				handle_text(sv, body);
+			}
+			none => {}
+		}
+		if got {
+			continue;
+		}
+		if eof {
+			break;
+		}
+		if !io_fill(sv.dap_in, sv.inbuf) {
+			eof = true;
+		}
+	}
+	match sv.sess {
+		some s => {
+			if !sv.quit {
+				save_trace(s);
+			}
+		}
+		none => {}
+	}
+	return 0;
+}
