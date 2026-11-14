@@ -856,6 +856,207 @@ test_dap_suet_replay(
 	dap_stop(&d);
 }
 
+/*
+ * every pipe the adapter reads other than its stdin (gdb's output) is
+ * non-blocking: the serve loop reads gdb after handling the requests that
+ * arrived with its output, which may have consumed it, and a blocking
+ * read there hung the session at random (regression, 0.33)
+ */
+static void
+assert_gdb_pipe_nonblocking(
+	Dap    *d
+){
+	g_autofree gchar *children = NULL;
+	g_autofree gchar *fddir = NULL;
+	const gchar *name;
+	GDir *dir;
+	guint checked;
+	glong pid;
+
+	children = g_strdup_printf("/proc/%s/task/%s/children", g_subprocess_get_identifier(d->proc),
+		g_subprocess_get_identifier(d->proc));
+	{
+		g_autofree gchar *text = NULL;
+
+		if (!g_file_get_contents(children, &text, NULL, NULL)) {
+			g_test_message("no %s: not checked", children);
+			return;
+		}
+		pid = strtol(text, NULL, 10);
+	}
+	g_assert_cmpint(pid, >, 0);
+	fddir = g_strdup_printf("/proc/%ld/fd", pid);
+	dir = g_dir_open(fddir, 0, NULL);
+	g_assert_nonnull(dir);
+	checked = 0;
+	while ((name = g_dir_read_name(dir)) != NULL) {
+		g_autofree gchar *link = NULL;
+		g_autofree gchar *path = NULL;
+		g_autofree gchar *info = NULL;
+		g_autofree gchar *infopath = NULL;
+		gchar *flags;
+		glong mode;
+
+		if (strtol(name, NULL, 10) <= 2)
+			continue;
+		path = g_build_filename(fddir, name, NULL);
+		link = g_file_read_link(path, NULL);
+		if (link == NULL || !g_str_has_prefix(link, "pipe:"))
+			continue;
+		infopath = g_strdup_printf("/proc/%ld/fdinfo/%s", pid, name);
+		g_assert_true(g_file_get_contents(infopath, &info, NULL, NULL));
+		flags = strstr(info, "flags:");
+		g_assert_nonnull(flags);
+		mode = strtol(flags + 6, NULL, 8);
+		/* O_RDONLY: a pipe read from */
+		if ((mode & 03) != 0)
+			continue;
+		g_assert_cmphex((guint)(mode & 04000), ==, 04000);
+		checked++;
+	}
+	g_dir_close(dir);
+	g_assert_cmpuint(checked, >=, 1);
+}
+
+/*
+ * test_dap_extras:
+ *
+ * The 0.33 requests of the gdb adapter: loadedSources (the program and
+ * the modules it loaded), completions (locals under their Tallow names,
+ * functions, and the fields after `p.`), setVariable on a local and on
+ * a field shown under a variable (the program prints the new values),
+ * and restart: a run killed at a breakpoint, rebuilt from an edited
+ * source and run again under the same breakpoints.
+ */
+static void
+test_dap_extras(
+	void
+){
+	g_autofree gchar *orig = NULL;
+	g_autofree gchar *dir = NULL;
+	g_autofree gchar *src = NULL;
+	g_autofree gchar *text = NULL;
+	g_autofree gchar *args = NULL;
+	gchar *edited;
+	gchar *m;
+	Dap d;
+
+	if (!have_gdb())
+		return;
+	/* a copy: the restart below edits it */
+	orig = debug_src("values.tlw");
+	dir = tlw_test_tmpdir("debug-dap-extras");
+	src = g_build_filename(dir, "values.tlw", NULL);
+	g_assert_true(g_file_get_contents(orig, &text, NULL, NULL));
+	g_assert_true(g_file_set_contents(src, text, -1, NULL));
+
+	dap_start(&d);
+	m = strstr(d.log->str, "\"supportsRestartRequest\":true");
+	g_assert_nonnull(m);
+	g_assert_nonnull(strstr(d.log->str, "\"supportsSetVariable\":true"));
+	g_assert_nonnull(strstr(d.log->str, "\"supportsCompletionsRequest\":true"));
+	g_assert_nonnull(strstr(d.log->str, "\"supportsLoadedSourcesRequest\":true"));
+	args = g_strdup_printf("{\"program\":\"%s\"}", src);
+	dap_send(&d, "launch", args);
+	g_free(dap_response(&d, "launch"));
+	g_free(dap_wait(&d, "\"event\":\"initialized\"", NULL));
+	assert_gdb_pipe_nonblocking(&d);
+	g_free(args);
+	args = g_strdup_printf("{\"source\":{\"path\":\"%s\"},\"breakpoints\":[{\"line\":46}]}", src);
+	dap_send(&d, "setBreakpoints", args);
+	g_free(dap_response(&d, "setBreakpoints"));
+	dap_send(&d, "configurationDone", NULL);
+	g_free(dap_response(&d, "configurationDone"));
+	g_free(dap_wait(&d, "\"event\":\"stopped\"", "\"reason\":\"breakpoint\""));
+
+	dap_send(&d, "loadedSources", NULL);
+	m = dap_response(&d, "loadedSources");
+	g_assert_nonnull(strstr(m, "{\"name\":\"values.tlw\",\"path\":\""));
+	g_assert_nonnull(strstr(m, "\"name\":\"prelude.tlw\""));
+	g_free(m);
+
+	/* locals by their Tallow names, then functions */
+	dap_send(&d, "completions", "{\"text\":\"na\",\"column\":3,\"frameId\":1001}");
+	m = dap_response(&d, "completions");
+	g_assert_nonnull(strstr(m, "{\"label\":\"named\",\"type\":\"variable\",\"start\":0,\"length\":2}"));
+	g_assert_nonnull(strstr(m, "{\"label\":\"names\",\"type\":\"variable\""));
+	g_assert_null(strstr(m, "\"label\":\"none_opt\""));
+	g_free(m);
+	dap_send(&d, "completions", "{\"text\":\"ta\",\"column\":3,\"frameId\":1001}");
+	m = dap_response(&d, "completions");
+	g_assert_nonnull(strstr(m, "{\"label\":\"take\",\"type\":\"function\""));
+	g_free(m);
+	dap_send(&d, "completions", "{\"text\":\"1 + p.l\",\"column\":8,\"frameId\":1001}");
+	m = dap_response(&d, "completions");
+	g_assert_nonnull(strstr(m, "{\"label\":\"label\",\"type\":\"field\",\"start\":6,\"length\":1}"));
+	g_assert_null(strstr(m, "\"label\":\"x\""));
+	g_free(m);
+
+	/* a local: x was 2, flag true */
+	dap_send(&d, "setVariable", "{\"variablesReference\":1001,\"name\":\"x\",\"value\":\"41\"}");
+	m = dap_response(&d, "setVariable");
+	g_assert_nonnull(strstr(m, "\"value\":\"41\""));
+	g_free(m);
+	dap_send(&d, "setVariable", "{\"variablesReference\":1001,\"name\":\"flag\",\"value\":\"false\"}");
+	m = dap_response(&d, "setVariable");
+	g_assert_nonnull(strstr(m, "\"value\":\"false\",\"type\":\"bool\""));
+	g_free(m);
+	/* a field under a variable: p.y (take(p) sums x and y) */
+	dap_send(&d, "variables", "{\"variablesReference\":1001}");
+	m = dap_response(&d, "variables");
+	g_assert_nonnull(strstr(m, "{\"name\":\"p\",\"value\":\"Point\""));
+	edited = strstr(m, "{\"name\":\"p\",");
+	edited = strstr(edited, "\"variablesReference\":");
+	g_assert_nonnull(edited);
+	g_free(args);
+	args = g_strdup_printf("{\"variablesReference\":%ld,\"name\":\"y\",\"value\":\"20\"}",
+		strtol(edited + strlen("\"variablesReference\":"), NULL, 10));
+	g_free(m);
+	dap_send(&d, "setVariable", args);
+	m = dap_response(&d, "setVariable");
+	g_assert_nonnull(strstr(m, "\"value\":\"20\""));
+	g_free(m);
+	dap_send(&d, "setVariable", "{\"variablesReference\":1001,\"name\":\"nope\",\"value\":\"1\"}");
+	m = dap_wait(&d, "\"command\":\"setVariable\"", "\"success\":false");
+	g_assert_nonnull(strstr(m, "no local `nope`"));
+	g_free(m);
+	dap_send(&d, "continue", "{\"threadId\":1}");
+	g_free(dap_response(&d, "continue"));
+	/* x 41, flag false, sum 1 + 20 */
+	g_free(dap_wait(&d, "\"category\":\"stdout\"", "9 6 7 4 0 2 3 false 41 21"));
+	g_free(dap_wait(&d, "\"event\":\"exited\"", "\"exitCode\":0"));
+
+	/* restart after the end, from an edited source: the breakpoint holds */
+	edited = g_strdup_printf("%s", text);
+	g_assert_nonnull(strstr(edited, "let k = 5;"));
+	memcpy(strstr(edited, "let k = 5;"), "let k = 8;", 10);
+	g_assert_true(g_file_set_contents(src, edited, -1, NULL));
+	g_free(edited);
+	dap_send(&d, "restart", NULL);
+	g_free(dap_response(&d, "restart"));
+	g_free(dap_wait(&d, "\"event\":\"stopped\"", "\"reason\":\"breakpoint\""));
+	dap_send(&d, "stackTrace", "{\"threadId\":1}");
+	m = dap_response(&d, "stackTrace");
+	g_assert_nonnull(strstr(m, "\"id\":1001,\"name\":\"main\",\"line\":46"));
+	g_free(m);
+	dap_send(&d, "evaluate", "{\"expression\":\"k\",\"frameId\":1001}");
+	m = dap_response(&d, "evaluate");
+	g_assert_nonnull(strstr(m, "\"result\":\"8\""));
+	g_free(m);
+	/* restart while stopped: no exited or terminated for the killed run */
+	g_string_truncate(d.log, 0);
+	dap_send(&d, "restart", "{\"arguments\":{\"program\":\"values.tlw\",\"args\":[\"a\"]}}");
+	g_free(dap_response(&d, "restart"));
+	g_free(dap_wait(&d, "\"event\":\"stopped\"", "\"reason\":\"breakpoint\""));
+	g_assert_null(strstr(d.log->str, "\"event\":\"exited\""));
+	g_assert_null(strstr(d.log->str, "\"event\":\"terminated\""));
+	dap_send(&d, "continue", "{\"threadId\":1}");
+	g_free(dap_response(&d, "continue"));
+	g_free(dap_wait(&d, "\"category\":\"stdout\"", "9 9 7 4 0 2 3 true 2 3"));
+	g_free(dap_wait(&d, "\"event\":\"terminated\"", NULL));
+	dap_stop(&d);
+}
+
 int
 main(
 	int     argc,
@@ -868,6 +1069,7 @@ main(
 	g_test_add_func("/debug/autoload", test_autoload);
 	g_test_add_func("/debug/dap", test_dap);
 	g_test_add_func("/debug/dap-errors", test_dap_errors);
+	g_test_add_func("/debug/dap-extras", test_dap_extras);
 	g_test_add_func("/debug/dap-suet", test_dap_suet);
 	g_test_add_func("/debug/dap-suet-replay", test_dap_suet_replay);
 	return g_test_run();

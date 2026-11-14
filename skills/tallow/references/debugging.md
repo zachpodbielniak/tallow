@@ -28,11 +28,11 @@ They are embedded in libtallow-rt's `.debug_gdb_scripts` (every program links th
 
 ## tallow dap (`tallow-dap`)
 
-DAP on stdio over `gdb --interpreter=mi3`. `launch {program: "x.tlw", args, cwd, stopOnEntry, gdb}` checks the program in process (C→Tallow name map), runs `tallow build -g` into a temp dir, starts gdb on a pty (program output → `output` events). Supports initialize, launch, setBreakpoints (`.tlw` lines), setFunctionBreakpoints (Tallow names), setExceptionBreakpoints (none), configurationDone, threads, stackTrace (Tallow fn names, stops at C `main`), scopes, variables, continue, next, stepIn, stepOut, pause, evaluate (Tallow local + `.field`/`[i]`, else C; `-exec CMD` for gdb), terminate, disconnect.
+DAP on stdio over `gdb --interpreter=mi3`. `launch {program: "x.tlw", args, cwd, stopOnEntry, gdb}` checks the program in process (C→Tallow name map), runs `tallow build -g` into a temp dir, starts gdb on a pty (program output → `output` events). Supports initialize, launch, setBreakpoints (`.tlw` lines), setFunctionBreakpoints (Tallow names), setExceptionBreakpoints (none), configurationDone, threads, stackTrace (Tallow fn names, stops at C `main`), scopes, variables, continue, next, stepIn, stepOut, pause, evaluate (Tallow local + `.field`/`[i]`, else C; `-exec CMD` for gdb), terminate, disconnect; 0.33: restart (interrupt/kill quietly, `dap_compile` again so an edited source rebuilds, `-file-exec-and-symbols`, same breakpoints, `-exec-run`; `arguments` replaces args/stopOnEntry), setVariable (frame local by Tallow name via a varobj, or a child of a shown variable; `true`/`false`/`none` → 1/0/0, string literal → `g_strdup`), completions (locals by Tallow name, functions, fields after `x.` via `-var-list-children`), loadedSources (every `.tlw` the in-process check loaded). Test `/debug/dap-extras`.
 
 Locals: Tallow names and types (`own Shape`, `?i64`, `own [str]`), temporaries hidden, `x (shadowed)` for an older binding, `own` params once, lambda captures as locals, `bool` as true/false, NULL as `none` (`?T`) or `(empty)` (moved-out/unset owner), arrays as `N items` expanding to `[i]`.
 
-Emacs (dape):
+Emacs: `editors/emacs/tallow-mode.el` (0.33: major mode, fmt-exact indentation, compilation rules, eglot `(tallow-mode . ("tallow" "lsp"))`) and `ob-tallow.el` (Org blocks via `tallow run --backend=suet`); docs/getting-started/emacs.org; `make test-emacs`. dape:
 ```elisp
 (add-to-list 'dape-configs
              `(tallow modes (tallow-mode) command "tallow" command-args ("dap")

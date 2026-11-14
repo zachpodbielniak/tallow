@@ -17,7 +17,9 @@
  * Requests: initialize, launch, setBreakpoints, setFunctionBreakpoints,
  * setExceptionBreakpoints, configurationDone, threads, stackTrace,
  * scopes, variables, continue, next, stepIn, stepOut, pause, evaluate,
- * disconnect, terminate. Events: initialized, output, stopped, exited,
+ * disconnect, terminate, and (0.33) restart (rebuilds when the source
+ * changed, keeps the breakpoints), setVariable, completions and
+ * loadedSources. Events: initialized, output, stopped, exited,
  * terminated. docs/compiler/debugging.org.
  */
 module tallowc.dap prefix "tc_dap";
@@ -134,7 +136,7 @@ fn dap_run_capture(argv: [str], cwd: str) -> own str = inline c (argv, cwd) -> o
 	return res;
 }
 
-/* start argv in cwd with pipes on stdin and stdout: "PID IN OUT", or "" */
+/* start argv in cwd with pipes on stdin and stdout (read without blocking): "PID IN OUT", or "" */
 fn dap_spawn(argv: [str], cwd: str) -> own str = inline c (argv, cwd) -> own str {
 	gchar **v;
 	GPid pid = 0;
@@ -151,6 +153,10 @@ fn dap_spawn(argv: [str], cwd: str) -> own str = inline c (argv, cwd) -> own str
 	g_free(v);
 	if (!ok)
 		return g_strdup("");
+	/* the serve loop reads gdb's output after handling the requests that
+	 * arrived with it, which may have read it already: a read must not
+	 * block when the readiness polled before is stale (0.33) */
+	(void)fcntl(out_fd, F_SETFL, fcntl(out_fd, F_GETFL) | O_NONBLOCK);
 	return g_strdup_printf("%d %d %d", (gint)pid, in_fd, out_fd);
 }
 
@@ -520,6 +526,15 @@ struct Dap {
 	var_types: own [str],
 	/* serialized events waiting for the current response to go first */
 	events: own [str],
+	/* the launch's directory and the .tlw files the program loaded (0.33) */
+	cwd: own str,
+	sources: own [str],
+	/* the program runs (between `*running` and `*stopped`), and a restart
+	 * is under way: its stops and its kill are not the client's */
+	running: bool,
+	restarting: bool,
+	/* where the program's output goes when there is no terminal */
+	redirect: own str,
 }
 
 fn dap_send(sv: Dap, body: str) {
@@ -614,7 +629,14 @@ fn dap_on_stopped(sv: Dap, rec: Json) {
 
 /* an output or async record from gdb (results are matched in gdb_cmd) */
 fn dap_on_gdb_line(sv: Dap, line: str) {
-	if line.starts_with("*stopped") {
+	if line.starts_with("*running") {
+		sv.running = true;
+	} else if line.starts_with("*stopped") {
+		sv.running = false;
+		/* a restart interrupts and kills the old run quietly */
+		if sv.restarting {
+			return;
+		}
 		var rest = "".dup();
 		if line.len() > 9 {
 			rest = line[9..];
@@ -805,7 +827,7 @@ fn dap_collect_names(sv: Dap, c: Compiler) {
 /* ---- requests ---- */
 
 fn req_initialize(sv: Dap, seq: i64) {
-	dap_respond(sv, seq, "initialize", "{\"supportsConfigurationDoneRequest\":true,\"supportsFunctionBreakpoints\":true,\"supportsEvaluateForHovers\":true,\"supportsTerminateRequest\":true,\"supportsConditionalBreakpoints\":true,\"exceptionBreakpointFilters\":[]}");
+	dap_respond(sv, seq, "initialize", "{\"supportsConfigurationDoneRequest\":true,\"supportsFunctionBreakpoints\":true,\"supportsEvaluateForHovers\":true,\"supportsTerminateRequest\":true,\"supportsConditionalBreakpoints\":true,\"exceptionBreakpointFilters\":[],\"supportsRestartRequest\":true,\"supportsSetVariable\":true,\"supportsCompletionsRequest\":true,\"completionTriggerCharacters\":[\".\"],\"supportsLoadedSourcesRequest\":true}");
 }
 
 /* the launch arguments' program arguments */
@@ -823,6 +845,71 @@ pure fn launch_args(args: ?Json) -> own [str] {
 		none => {}
 	}
 	return out;
+}
+
+/*
+ * check sv.program in process (the map from C names to Tallow names, the
+ * sources it loads) and build it with -g into the private directory;
+ * the message of what failed, or "" (launch and restart)
+ */
+fn dap_compile(sv: Dap, shown: str) -> own str {
+	let program = sv.program.dup();
+	var c = compiler_new();
+	for d in sv.search {
+		c.search.push(d.dup());
+	}
+	if !compiler_load(c, program, true) || !compiler_check(c) {
+		return "${shown} does not compile:\n${c.d.out.str()}";
+	}
+	if c.main_item < 0 {
+		return "${shown} has no `fn main()`";
+	}
+	let unused = emit_program(c);
+	if unused.len() == 0 {
+		return "${shown}: no C was generated";
+	}
+	dap_collect_names(sv, c);
+	var srcs: [str] = [];
+	for src in c.d.sources {
+		if src.path.ends_with(".tlw") {
+			if src.path.starts_with("/") {
+				srcs.push(src.path.dup());
+			} else {
+				srcs.push(sv.cwd.path_join(src.path));
+			}
+		}
+	}
+	sv.sources = srcs;
+	/* build with -g into a private directory */
+	if sv.work.len() == 0 {
+		sv.work = dap_tmpdir();
+	}
+	if sv.work.len() == 0 {
+		return "cannot create a build directory".dup();
+	}
+	sv.exe = "${sv.work}/${program.basename().strip_suffix(".tlw")}";
+	var argv: [str] = [dap_self_exe(), "build".dup(), "-g".dup()];
+	for d in sv.includes {
+		argv.push("-I".dup());
+		argv.push(d.dup());
+	}
+	if sv.search.len() > 0 {
+		argv.push("--std".dup());
+		argv.push(sv.search[sv.search.len() - 1].dup());
+	}
+	argv.push(program.dup());
+	argv.push("-o".dup());
+	argv.push(sv.exe.dup());
+	let built = dap_run_capture(argv, sv.cwd);
+	let nl = built.find("\n") ?? built.len();
+	if built[0..nl] != "0" {
+		var log = "".dup();
+		if nl < built.len() {
+			log = built[nl + 1..];
+		}
+		return "tallow build -g ${shown} failed:\n${log}";
+	}
+	return "".dup();
 }
 
 /*
@@ -849,52 +936,10 @@ fn req_launch(sv: Dap, seq: i64, args: ?Json) {
 	if gdb.len() == 0 {
 		gdb = "gdb".dup();
 	}
-	/* check and emit in process: the map from C names to Tallow names */
-	var c = compiler_new();
-	for d in sv.search {
-		c.search.push(d.dup());
-	}
-	if !compiler_load(c, program, true) || !compiler_check(c) {
-		dap_fail(sv, seq, "launch", "${program_arg} does not compile:\n${c.d.out.str()}");
-		return;
-	}
-	if c.main_item < 0 {
-		dap_fail(sv, seq, "launch", "${program_arg} has no `fn main()`");
-		return;
-	}
-	let unused = emit_program(c);
-	if unused.len() == 0 {
-		dap_fail(sv, seq, "launch", "${program_arg}: no C was generated");
-		return;
-	}
-	dap_collect_names(sv, c);
-	/* build with -g into a private directory */
-	sv.work = dap_tmpdir();
-	if sv.work.len() == 0 {
-		dap_fail(sv, seq, "launch", "cannot create a build directory");
-		return;
-	}
-	sv.exe = "${sv.work}/${program.basename().strip_suffix(".tlw")}";
-	var argv: [str] = [dap_self_exe(), "build".dup(), "-g".dup()];
-	for d in sv.includes {
-		argv.push("-I".dup());
-		argv.push(d.dup());
-	}
-	if sv.search.len() > 0 {
-		argv.push("--std".dup());
-		argv.push(sv.search[sv.search.len() - 1].dup());
-	}
-	argv.push(program.dup());
-	argv.push("-o".dup());
-	argv.push(sv.exe.dup());
-	let built = dap_run_capture(argv, cwd);
-	let nl = built.find("\n") ?? built.len();
-	if built[0..nl] != "0" {
-		var log = "".dup();
-		if nl < built.len() {
-			log = built[nl + 1..];
-		}
-		dap_fail(sv, seq, "launch", "tallow build -g ${program_arg} failed:\n${log}");
+	sv.cwd = cwd.dup();
+	let why = dap_compile(sv, program_arg);
+	if why.len() > 0 {
+		dap_fail(sv, seq, "launch", why);
 		return;
 	}
 	/* gdb */
@@ -945,15 +990,8 @@ fn req_launch(sv: Dap, seq: i64, args: ?Json) {
 	} else {
 		redirect = " > /dev/null 2>&1".dup();
 	}
-	var line = buf_new();
-	line.push("set args");
-	for a in launch_args(args) {
-		line.push(" ");
-		line.push(sh_quote(a));
-	}
-	line.push(" < /dev/null");
-	line.push(redirect);
-	gdb_console(sv, line.str());
+	sv.redirect = redirect.dup();
+	dap_set_args(sv, launch_args(args));
 	/* LeakSanitizer cannot run under ptrace: a program built with
 	 * -fsanitize (a sanitizer build of tallow passes it on) runs without it */
 	var asan = "detect_leaks=0".dup();
@@ -1512,6 +1550,284 @@ fn req_evaluate(sv: Dap, seq: i64, args: ?Json) {
 	}
 }
 
+/* the program's arguments, stdin empty and the output on its terminal */
+fn dap_set_args(sv: Dap, args: [str]) {
+	var line = buf_new();
+	line.push("set args");
+	for a in args {
+		line.push(" ");
+		line.push(sh_quote(a));
+	}
+	line.push(" < /dev/null");
+	line.push(sv.redirect);
+	gdb_console(sv, line.str());
+}
+
+/* ---- restart, setVariable, completions, loadedSources (0.33) ---- */
+
+/*
+ * restart {arguments?: the launch arguments}: end the run (interrupted
+ * first when it is running), check and build the program again (the
+ * source may have changed: gdb re-reads the symbols and resolves the
+ * breakpoints again) and run it from the start under the same
+ * breakpoints; new launch arguments replace `args` and `stopOnEntry`
+ */
+fn req_restart(sv: Dap, seq: i64, args: ?Json) {
+	if !sv.started {
+		dap_fail(sv, seq, "restart", "launch first");
+		return;
+	}
+	let launch = jo_get(args, "arguments");
+	drop_vars(sv);
+	sv.restarting = true;
+	if sv.running {
+		gdb_cmd(sv, "-exec-interrupt");
+		while sv.running {
+			match gdb_line(sv) {
+				some l => dap_on_gdb_line(sv, l),
+				none => {
+					sv.running = false;
+				}
+			}
+		}
+	}
+	if !sv.exited {
+		gdb_console(sv, "kill");
+	}
+	let why = dap_compile(sv, sv.program.basename());
+	if why.len() > 0 {
+		sv.restarting = false;
+		dap_fail(sv, seq, "restart", why);
+		return;
+	}
+	sv.quiet = true;
+	let res = gdb_cmd(sv, "-file-exec-and-symbols ${mi_quote(sv.exe)}");
+	sv.quiet = false;
+	if mi_error(res).len() > 0 {
+		sv.restarting = false;
+		dap_fail(sv, seq, "restart", mi_error(res));
+		return;
+	}
+	match launch {
+		some _ => {
+			dap_set_args(sv, launch_args(launch));
+			sv.stop_on_entry = jo_bool(launch, "stopOnEntry");
+		}
+		none => {}
+	}
+	sv.restarting = false;
+	sv.exited = false;
+	sv.pausing = false;
+	sv.entry_bp = "".dup();
+	if sv.stop_on_entry {
+		let eres = gdb_cmd(sv, "-break-insert -t tlw_user_main");
+		let done = some mi_done(eres);
+		sv.entry_bp = jo_str(jo_get(done, "bkpt"), "number").dup();
+	}
+	let run = gdb_cmd(sv, "-exec-run");
+	let msg = mi_error(run);
+	if msg.len() > 0 {
+		dap_fail(sv, seq, "restart", msg);
+		return;
+	}
+	dap_respond(sv, seq, "restart", "{}");
+}
+
+/* a value as the client writes it (Tallow) -> the C to assign: `true`,
+ * `false` and `none` become 1, 0 and 0; a string literal a fresh copy */
+pure fn c_value(value: str) -> own str {
+	let v = value.trim();
+	if v == "true" {
+		return "1".dup();
+	}
+	if v == "false" || v == "none" {
+		return "0".dup();
+	}
+	if v.starts_with("\"") && v.ends_with("\"") && v.len() >= 2 {
+		return "(gchar *)g_strdup(${v})";
+	}
+	return v.dup();
+}
+
+/* the varobj of the child `name` of varobj `parent` (as variables shows it), or "" */
+fn child_var(sv: Dap, parent: str, name: str) -> own str {
+	let res = mi_done(gdb_cmd(sv, "-var-list-children --no-values ${parent}"));
+	var want = name.dup();
+	if want.starts_with("[") && want.ends_with("]") {
+		want = want[1..want.len() - 1].dup();
+	}
+	match jo_items(some res, "children") {
+		some items => {
+			for k in items {
+				let exp = json_str(k, "exp");
+				if exp == want || exp == "${want}_" {
+					return json_str(k, "name").dup();
+				}
+			}
+		}
+		none => {}
+	}
+	return "".dup();
+}
+
+/*
+ * setVariable {variablesReference, name, value}: a local of a frame (by
+ * its Tallow name) or a field or element shown under a variable; the
+ * value is a number, `true` / `false`, `none` (an empty ?T), a string
+ * literal (a fresh copy; the old string is not freed) or a C expression
+ */
+fn req_set_variable(sv: Dap, seq: i64, args: ?Json) {
+	if !sv.started || sv.exited {
+		dap_fail(sv, seq, "setVariable", "the program is not running");
+		return;
+	}
+	let reference = jo_int(args, "variablesReference");
+	let name = jo_str(args, "name");
+	let value = c_value(jo_str(args, "value"));
+	var target = "".dup();
+	var ty = "".dup();
+	var temp = false;
+	if reference > 0 && reference < VAR_BASE {
+		let thread = (reference - 1) / FRAME_SHIFT;
+		let level = (reference - 1) % FRAME_SHIFT;
+		let cn = c_local(sv, frame_locals(sv, thread, level), name);
+		if cn.len() == 0 {
+			dap_fail(sv, seq, "setVariable", "no local `${name}` in this frame");
+			return;
+		}
+		ty = (sv.types[cn] ?? "").dup();
+		let res = var_create(sv, thread, level, cn);
+		if mi_error(res).len() > 0 {
+			dap_fail(sv, seq, "setVariable", mi_error(res));
+			return;
+		}
+		target = json_str(mi_done(res), "name").dup();
+		temp = true;
+	} else {
+		let i = reference - VAR_BASE;
+		if i < 0 || i >= sv.vars.len() {
+			dap_fail(sv, seq, "setVariable", "no such variable reference");
+			return;
+		}
+		target = child_var(sv, sv.vars[i], name);
+		if target.len() == 0 {
+			dap_fail(sv, seq, "setVariable", "no `${name}` under this variable");
+			return;
+		}
+	}
+	let res = gdb_cmd(sv, "-var-assign ${target} ${mi_quote(value)}");
+	let msg = mi_error(res);
+	if msg.len() > 0 {
+		if temp {
+			gdb_cmd(sv, "-var-delete ${target}");
+		}
+		dap_fail(sv, seq, "setVariable", msg);
+		return;
+	}
+	let shown = show_value(json_str(mi_done(res), "value"), ty, false);
+	if temp {
+		gdb_cmd(sv, "-var-delete ${target}");
+	}
+	dap_respond(sv, seq, "setVariable", "{\"value\":${json_quote(shown)},\"type\":${json_quote(ty)},\"variablesReference\":0}");
+}
+
+/* where the identifier that ends at byte `end` of `text` starts */
+pure fn ident_back(text: str, end: i64) -> i64 {
+	var i = end;
+	while i > 0 && (is_alnum(text[i - 1]) || text[i - 1] == '_') {
+		i -= 1;
+	}
+	return i;
+}
+
+/* one completion target, for those not already given */
+fn add_target(out: [str], seen: {str: bool}, label: str, kind: str, prefix: str, start: i64, len: i64) {
+	if !label.starts_with(prefix) || seen.has(label) || label.starts_with("tlw_") {
+		return;
+	}
+	seen[label] = true;
+	out.push("{\"label\":${json_quote(label)},\"type\":\"${kind}\",\"start\":${start},\"length\":${len}}");
+}
+
+/*
+ * completions {text, column, frameId?}: after `expr.` the fields of the
+ * value (through gdb), else the frame's locals under their Tallow names
+ * and the program's functions; `column` is 1-based (UTF-8 bytes here)
+ */
+fn req_completions(sv: Dap, seq: i64, args: ?Json) {
+	let text = jo_str(args, "text");
+	var col = jo_int(args, "column") - 1;
+	if col < 0 || col > text.len() {
+		col = text.len();
+	}
+	let ws = ident_back(text, col);
+	let prefix = text[ws..col];
+	var out: [str] = [];
+	var seen: {str: bool} = {};
+	var frame = jo_int(args, "frameId");
+	if frame <= 0 {
+		frame = FRAME_SHIFT + 1;
+	}
+	let thread = (frame - 1) / FRAME_SHIFT;
+	let level = (frame - 1) % FRAME_SHIFT;
+	let live = sv.started && !sv.exited && !sv.running;
+	if ws > 0 && text[ws - 1] == '.' {
+		/* the members of what is before the dot */
+		let hs = ident_back(text, ws - 1);
+		if live && hs < ws - 1 {
+			let head = text[hs..ws - 1];
+			let cn = c_local(sv, frame_locals(sv, thread, level), head);
+			var expr = head.dup();
+			if cn.len() > 0 {
+				expr = cn.dup();
+			}
+			let res = var_create(sv, thread, level, expr);
+			if mi_error(res).len() == 0 {
+				let vo = json_str(mi_done(res), "name").dup();
+				let kids = mi_done(gdb_cmd(sv, "-var-list-children --no-values ${vo}"));
+				match jo_items(some kids, "children") {
+					some items => {
+						for k in items {
+							var label = json_str(k, "exp").dup();
+							if label.ends_with("_") && label.len() > 1 {
+								label = label.strip_suffix("_");
+							}
+							add_target(out, seen, label, "field", prefix, ws, col - ws);
+						}
+					}
+					none => {}
+				}
+				gdb_cmd(sv, "-var-delete ${vo}");
+			}
+		}
+	} else {
+		if live {
+			for cn in frame_locals(sv, thread, level) {
+				if cn.starts_with("tlw_") {
+					continue;
+				}
+				add_target(out, seen, sv.names[cn] ?? cn, "variable", prefix, ws, col - ws);
+			}
+		}
+		for cn, tn in sv.fnames {
+			if !tn.contains(".") && !tn.contains(" ") {
+				add_target(out, seen, tn, "function", prefix, ws, col - ws);
+			}
+		}
+	}
+	dap_respond(sv, seq, "completions", "{\"targets\":[${out.join(",")}]}");
+}
+
+/* loadedSources: the .tlw files the program was built from (imports and
+ * the standard library modules it loaded too) */
+fn req_loaded_sources(sv: Dap, seq: i64) {
+	var out: [str] = [];
+	for p in sv.sources {
+		out.push("{\"name\":${json_quote(p.basename())},\"path\":${json_quote(p)}}");
+	}
+	dap_respond(sv, seq, "loadedSources", "{\"sources\":[${out.join(",")}]}");
+}
+
 /* ---- the suet backend (0.32) ---- */
 
 /* is this a launch for the suet VM ("backend": "suet", or "replay": a
@@ -1631,6 +1947,14 @@ fn dap_handle(sv: Dap, msg: Json) {
 		req_pause(sv, seq);
 	} else if command == "evaluate" {
 		req_evaluate(sv, seq, args);
+	} else if command == "restart" {
+		req_restart(sv, seq, args);
+	} else if command == "setVariable" {
+		req_set_variable(sv, seq, args);
+	} else if command == "completions" {
+		req_completions(sv, seq, args);
+	} else if command == "loadedSources" {
+		req_loaded_sources(sv, seq);
 	} else if command == "terminate" {
 		dap_shutdown(sv);
 		dap_respond(sv, seq, command, "{}");
@@ -1657,7 +1981,8 @@ fn dap_serve(search: [str], includes: [str]) -> int {
 	var sv = Dap { search = [], includes = [], seq = 0, token = 0, gdb_pid = -1, gdb_in = -1, gdb_out = -1,
 		tty_fd = -1, inbuf = buf_new(), gdbbuf = buf_new(), work = "", program = "", exe = "",
 		stop_on_entry = false, entry_bp = "", pausing = false, started = false, exited = false, quit = false,
-		names = {}, types = {}, fnames = {}, elems = {}, quiet = false, bps = {}, vars = [], var_types = [], events = [] };
+		names = {}, types = {}, fnames = {}, elems = {}, quiet = false, bps = {}, vars = [], var_types = [], events = [],
+		cwd = "", sources = [], running = false, restarting = false, redirect = "" };
 	for s in search {
 		sv.search.push(s.dup());
 	}

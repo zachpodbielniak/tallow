@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs compiler suet
 #+created: 2026-11-12T13:30:00-0500
-#+updated: 2026-11-13T12:00:00-0500
-#+version: 0.28.0
+#+updated: 2026-11-14T00:30:00-0500
+#+version: 0.33.0
 
 * Overview
 :PROPERTIES:
@@ -214,6 +214,66 @@ suet> fn shout(s: str) -> own str {
 suet> shout(words[1])
 CAT
 #+end_example
+
+The session's limits (=--max-steps=, =--max-mem=, =--max-depth=) hold for each input (0.33; before, the REPL machine ran without them): a runaway input stops with =tallow: suet: limit reached: ...= and the session goes on as before it.
+
+** The JSON protocol: =tallow repl --json=
+:PROPERTIES:
+:CUSTOM_ID: repl-json
+:END:
+=tallow repl --json= (also =tallow-suet repl --json=, 0.33) is the REPL for editors and tools: requests on stdin, responses on stdout, one JSON object per line each way, no prompts. The program's stdin is =/dev/null= and its stdout and stderr are captured, so nothing it does can reach the protocol; what it wrote arrives as =output= responses. The other options (=--max-steps=, =--sandbox=, =--allow=, =-I=, =--std=, ...) work as in the line REPL. =--json= with any other command is refused (status 2).
+
+On start the REPL sends one line:
+
+#+begin_src json
+{"kind":"ready","version":"0.33.0"}
+#+end_src
+
+Every request carries an =id= (any JSON value; it is echoed back verbatim in every response to that request) and an =op=:
+
+| Request | Answer |
+|---------+--------|
+| ={"id":N,"op":"eval","code":"..."}= | evaluate =code= as one input of the line REPL (an item, a statement or an expression, more lines allowed): zero or more =output= responses, then exactly one of =value=, =error=, =incomplete= or =exit= |
+| ={"id":N,"op":"complete","prefix":"..."}= | =candidates= for the text before the cursor, completed in the session: after =x.= the members of =x='s type, else the session's bindings, items, imported modules, the prelude, primitive types and keywords, all starting with the word being typed |
+| ={"id":N,"op":"type","code":"..."}= | =type=: the type of the expression =code= in the session (checked, not run), or =error= |
+| ={"id":N,"op":"items"}= | =items=: the items entered so far, as written |
+| ={"id":N,"op":"reset"}= | =ok=: forget every item, statement and binding |
+
+Responses:
+
+| Response | When |
+|----------+------|
+| ={"id":N,"kind":"output","stream":"stdout","text":"..."}= | what the program wrote during an =eval= (=stream= is =stdout= or =stderr=; stdout first), always before the input's last response |
+| ={"id":N,"kind":"value","value":"<printed>","type":"<type>"}= | an =eval= that succeeded: for an expression its value as =print("${...}")= shows it and its Tallow type (=i64=, =str=, =[str]=, =Point=); for an item or a statement =value= is empty and =type= is ="()"= |
+| ={"id":N,"kind":"error","message":"...","code":"<code>","span":{"line":L,"col":C,"end_line":L2,"end_col":C2}}= | an =eval= or =type= that failed. =code= is the diagnostic's code (=E0301=, ...) for a compile error, else =panic=, =limit=, =denied= (the sandbox), =failed= (an error reached =main=), =unsupported= (what suet cannot run yet), =error=; =bad-request= for a line that is not JSON (=id= is then =null=) or an unknown =op=. =span= (1-based; =end_col= exclusive, the identifier at the place or one column) is in the =code= as sent, and is present only when the error is inside it. Nothing the failed input did is kept |
+| ={"id":N,"kind":"incomplete"}= | the =code= of an =eval= leaves a brace, bracket, parenthesis or string open: send it again with the rest |
+| ={"id":N,"kind":"candidates","items":[{"label":"len","kind":"method","detail":"len() -> i64"}]}= | =complete=; =kind= is one of =variable=, =function=, =method=, =field=, =constructor=, =struct=, =enum=, =variant=, =class=, =interface=, =module=, =property=, =constant=, =signal=, =type=, =keyword= |
+| ={"id":N,"kind":"type","type":"[str]"}= | =type= |
+| ={"id":N,"kind":"items","items":["fn f() ...", ...]}= | =items= |
+| ={"id":N,"kind":"ok"}= | =reset= |
+| ={"id":N,"kind":"exit","code":C}= | the input called =exit(C)=: the session ends and the REPL exits with status C |
+
+A panic, a limit or a denied request ends the input with an =error= response; the REPL and the session go on. The REPL ends at the end of its input (status 0) or at =exit(n)=.
+
+#+begin_example
+$ tallow repl --json --max-steps 1000000
+{"kind":"ready","version":"0.33.0"}
+{"id":1,"op":"eval","code":"let words = \"the cat\".split(\" \")"}
+{"id":1,"kind":"value","value":"","type":"()"}
+{"id":2,"op":"eval","code":"fn seven() -> i64 {\n\tprint(\"hi\");\n\treturn 7;\n}"}
+{"id":2,"kind":"value","value":"","type":"()"}
+{"id":"x","op":"eval","code":"seven() * words.len()"}
+{"id":"x","kind":"output","stream":"stdout","text":"hi\n"}
+{"id":"x","kind":"value","value":"14","type":"i64"}
+{"id":3,"op":"eval","code":"words.len() + \"a\""}
+{"id":3,"kind":"error","message":"invalid operands `i64` and `str`","code":"E0405","span":{"line":1,"col":13,"end_line":1,"end_col":14}}
+{"id":4,"op":"complete","prefix":"words.l"}
+{"id":4,"kind":"candidates","items":[{"label":"len","kind":"method","detail":"len() -> i64"},{"label":"last","kind":"method","detail":"last() -> borrow str"}]}
+{"id":5,"op":"eval","code":"panic(\"boom\")"}
+{"id":5,"kind":"error","message":"tallow: panic: boom","code":"panic"}
+#+end_example
+
+How it works (=src/compiler/suet/repl.tlw=, =repl_json_main=): the session is a quiet one (as libtallow-suet's), with =json= set so that the expression form of an input prints its value after a marker, which separates the value from the program's own output in the captured stdout; the type comes from a check of =let __tlw_repl_type = (CODE);= appended to the session (=scope_at= of =tallowc.ide=), and completion from the language server's own =general_cands= / =member_cands= over the session's program with the prefix as its last statement. A failed compile keeps its first diagnostic (=DiagRec=), whose place in the assembled program is mapped back into the input. Tests: =/cli/tallow/repl-json= in =tests/test-cli.c= (through =tallow repl= and =tallow-suet repl=).
 
 * Coverage
 :PROPERTIES:

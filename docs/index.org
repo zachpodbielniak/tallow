@@ -3,7 +3,7 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs index
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-13T14:00:00-0500
+#+updated: 2026-11-14T00:30:00-0500
 #+version: 0.0.1
 
 * Tallow Ain't Like Lame Obsolete Wrappers
@@ -49,7 +49,7 @@ fn main() {
 :CUSTOM_ID: map
 :END:
 - [[file:../examples/README.org][Examples]] — complete programs across GObject libraries (GTK 4, libadwaita, GIO, libsoup, json-glib, GStreamer), tested by =make examples=.
-- [[file:getting-started/index.org][Getting started]] — install, hello world, a guided tour, Tallow for C programmers, scripting, GTK, embedding.
+- [[file:getting-started/index.org][Getting started]] — install, hello world, a guided tour, Tallow for C programmers, scripting, GTK, embedding, [[file:getting-started/emacs.org][Emacs]] (=tallow-mode=, =ob-tallow=).
 - [[file:language/index.org][The language]] — every construct, with the C it becomes; new in 0.30: [[file:language/units.org][units of measure]] (=f64<m/s>=, checked at compile time, free at run time).
 - [[file:reference/index.org][Reference]] — grammar, the lowering contract, CLI, diagnostics, standard library, runtime API.
 - [[file:compiler/index.org][The compiler]] — architecture, bootstrap, how to add a construct.

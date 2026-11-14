@@ -1,6 +1,6 @@
 # suet: the bytecode VM (0.22)
 
-Runs checked Tallow without rendering to C: `tallow run --backend=suet FILE`, `tallow repl`, `tallow-suet disasm FILE`, `libtallow-suet` (see embedding.md). Docs: `docs/compiler/suet.org` (format, step/driver, sandbox, REPL, coverage).
+Runs checked Tallow without rendering to C: `tallow run --backend=suet FILE`, `tallow repl`, `tallow-suet disasm FILE`, `libtallow-suet` (see embedding.md). Docs: `docs/compiler/suet.org` (format, step/driver, sandbox, REPL, coverage). `tallow repl --json` (0.33, `repl_json_main` in `suet/repl.tlw`): quiet session with `json` set; the expression form prints after `VALUE_MARK` so the value splits off the captured stdout (fds 1/2 → unlinked temp files, protocol on a dup of fd 1, stdin /dev/null); types via `let __tlw_repl_type = (CODE);` + `tallowc.ide.scope_at`; completion via `general_cands`/`member_cands`; first `DiagRec` mapped back into the input (`note_error`); session limits now applied per input in `run_input` (`vm_empty` had none).
 
 ## Shape (the requirement, keep it)
 
