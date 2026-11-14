@@ -305,7 +305,24 @@ struct Program {
 	entries: own {str: i64},
 	/* `uses sandbox(deferred);`: enforced from main's sandbox_apply() on */
 	caps_deferred: bool,
+	/*
+	 * debug information (0.29, the time-travel debugger): the source file
+	 * of every function (by function index); every named local as its
+	 * function, frame slot, Tallow name and Tallow type; and the label
+	 * and field names of every struct and sum variant the program builds,
+	 * by kind * REC_KEY + variant
+	 */
+	dbg_files: own [str],
+	dbg_fn: own [i64],
+	dbg_slot: own [i64],
+	dbg_name: own [str],
+	dbg_type: own [str],
+	dbg_rec_names: own {i64: str},
+	dbg_rec_fields: own {i64: [str]},
 }
+
+/* the key of a record kind and variant in Program.dbg_rec_names */
+let REC_KEY = 65536;
 
 /* a listing of the code, one instruction per line */
 pure fn disasm(p: Program) -> own str {
