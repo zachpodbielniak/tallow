@@ -95,7 +95,12 @@ pure fn unit_in_range(key: str) -> bool {
 }
 
 /* the key of the base unit `name` declared in module `modname` */
-pure fn unit_base(modname: str, name: str) -> own str {
+pure fn unit_base(modname: str, name: str) -> own str
+	requires !modname.contains("*") && !name.contains("*") && !name.contains(":")
+	ensures unit_norm(result) == result
+	ensures unit_max_exp(result) == 1
+	ensures unit_short(result) == "${name}^1"
+{
 	return "${modname}:${name}^1";
 }
 
@@ -103,7 +108,13 @@ pure fn unit_base(modname: str, name: str) -> own str {
  * a * b: commutative, and dividing by b gives a back (normalized); with
  * both inputs in range the sum of two exponents cannot overflow.
  */
-pure fn unit_mul(a: str, b: str) -> own str {
+pure fn unit_mul(a: str, b: str) -> own str
+	requires unit_in_range(a) && unit_in_range(b)
+	ensures result == unit_mul(b, a)
+	ensures unit_norm(result) == result
+	ensures unit_mul(result, unit_pow(b, -1)) == unit_norm(a)
+	ensures unit_max_exp(result) <= unit_max_exp(a) + unit_max_exp(b)
+{
 	var m = unit_terms(a);
 	let n = unit_terms(b);
 	for k, v in n {
@@ -116,7 +127,14 @@ pure fn unit_mul(a: str, b: str) -> own str {
  * a ^ n (n may be negative or zero): every exponent scaled by n, so the
  * largest one by |n| exactly, and n = 0 is the dimensionless `1`.
  */
-pure fn unit_pow(a: str, n: i64) -> own str {
+pure fn unit_pow(a: str, n: i64) -> own str
+	requires n >= 0 - UNIT_EXP_MAX && n <= UNIT_EXP_MAX
+	requires unit_in_range(a)
+	ensures unit_norm(result) == result
+	ensures n != 0 || result.len() == 0
+	ensures n != 1 || result == unit_norm(a)
+	ensures unit_max_exp(result) == unit_max_exp(a) * n || unit_max_exp(result) == unit_max_exp(a) * (0 - n)
+{
 	var m = unit_terms(a);
 	for k in m.keys() {
 		m[k] = (m[k] ?? 0) * n;
@@ -125,12 +143,18 @@ pure fn unit_pow(a: str, n: i64) -> own str {
 }
 
 /* a / b: multiplying by b gives a back (normalized) */
-pure fn unit_div(a: str, b: str) -> own str {
+pure fn unit_div(a: str, b: str) -> own str
+	requires unit_in_range(a) && unit_in_range(b)
+	ensures unit_mul(result, b) == unit_norm(a)
+	ensures unit_div(b, a) == unit_pow(result, -1)
+{
 	return unit_mul(a, unit_pow(b, -1));
 }
 
 /* normalize any key (unsorted, repeated or zero terms); idempotent */
-pure fn unit_norm(a: str) -> own str {
+pure fn unit_norm(a: str) -> own str
+	ensures unit_norm(result) == result
+{
 	return unit_key_of(unit_terms(a));
 }
 
@@ -215,7 +239,10 @@ pure fn c_name_bytes(s: str) -> bool {
  * instances (`id__f64_u_std_m_1_std_s_n1`): every byte that is not a
  * letter or a digit becomes `_`, a minus sign `n`.
  */
-pure fn unit_mangle(key: str) -> own str {
+pure fn unit_mangle(key: str) -> own str
+	ensures result.len() == key.len()
+	ensures c_name_bytes(result)
+{
 	var b = buf_new();
 	for ch in key.bytes() {
 		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') {
