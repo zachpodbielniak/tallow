@@ -3487,9 +3487,29 @@ fn bash_take(em: Em, t: i64, where: str) -> own str {
 		return "if (g_strcmp0(out, \"true\") == 0 || g_strcmp0(out, \"1\") == 0) {\nresult = TRUE;\n} else if (g_strcmp0(out, \"false\") == 0 || g_strcmp0(out, \"0\") == 0 || out[0] == '\\0') {\nresult = FALSE;\n} else {\n${bad}}\ng_free(out);\n";
 	}
 	if k == KF64 {
-		return "{\nchar *end = NULL;\n\nresult = g_ascii_strtod(out, &end);\nif (out[0] == '\\0' || *end != '\\0') {\n${bad}}\n}\ng_free(out);\n";
+		/* a number too large for a double (1e999) is an error, not inf;
+		 * `inf` and `nan` spelled out are still read */
+		return "{\nchar *end = NULL;\n\nresult = g_ascii_strtod(out, &end);\nif (out[0] == '\\0' || *end != '\\0' || (!isfinite(result) && strpbrk(out, \"0123456789\") != NULL)) {\n${bad}}\n}\ng_free(out);\n";
+	}
+	let bounds = bash_int_bounds(k);
+	if bounds.len() > 0 {
+		/* the whole text, in the target type's range: GLib's checked
+		 * parsers refuse empty text, spaces, trailing junk and anything
+		 * out of range (a value that does not fit is an error, never
+		 * wrapped or saturated) */
+		return "{\ngint64 v = 0;\n\nif (!g_ascii_string_to_signed(out, 10, ${bounds}, &v, NULL)) {\n${bad}}\nresult = (${ctype(em, t, false)})v;\n}\ng_free(out);\n";
 	}
 	return "{\nchar *end = NULL;\n\nresult = (${ctype(em, t, false)})g_ascii_strtoll(out, &end, 10);\nif (out[0] == '\\0' || *end != '\\0') {\n${bad}}\n}\ng_free(out);\n";
+}
+
+/* the bounds of an integer kind bash returns (bash_marshals: i64 and
+ * int) for bash_take's checked parse, as C; "" for any other kind */
+pure fn bash_int_bounds(k: TKind) -> own str {
+	return match k {
+		KI64 => "G_MININT64, G_MAXINT64".dup(),
+		KInt => "G_MININT, G_MAXINT".dup(),
+		_ => "".dup()
+	};
 }
 
 /*

@@ -43,7 +43,7 @@ let counts = inline lua (text) -> own {str: i64} {
 }?;                                          /* fallible like a call: ? or match */
 let n = inline bash (dir) -> i64 { ls -1 "$1" | wc -l }?;
 ```
-- Lua types: bool, ints, f64, str, [str]/[i64]/[f64], {str: str}/{str: i64}, (); bash: scalars/str in, stdout → str/int/f64/bool/[str] lines/() out (E0703 otherwise).
+- Lua types: bool, ints, f64, str, [str]/[i64]/[f64], {str: str}/{str: i64}, (); bash: scalars/str in, stdout → str/int/f64/bool/[str] lines/() out (E0703 otherwise); numbers are read whole and range-checked (out of range, spaces, 1e999 → the block's GError; 0.32.2).
 - Errors (Lua error, wrong shape, bad parse, nonzero exit) are TLW_ERROR_INLINE/COMMAND, never crashes.
 - Lua flavour fixed at tallow build: `LUA=auto|puc|jit|none` (E0807 when none); one lua_State per program; `tallow build` links it.
 - bash args are `$1..` (separate argv entries, never spliced).

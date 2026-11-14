@@ -7839,6 +7839,10 @@ tc_emit_bash_take(
 	gint64 t,
 	const gchar *where
 );
+gchar *
+tc_emit_bash_int_bounds(
+	TcTyTKind k
+);
 TcEmitCVal *
 tc_emit_emit_script_inline(
 	TcEmitEm *em,
@@ -54197,6 +54201,7 @@ tc_emit_bash_take(
 	TcTyCompiler *c = NULL;
 	TcTyTKind k = (TcTyTKind)0;
 	g_autofree gchar *bad = NULL;
+	g_autofree gchar *bounds = NULL;
 	c = (em)->c;
 	k = (((TcTyType *)g_ptr_array_index((c)->types, tlw_index(t, (c)->types->len))))->kind;
 	{
@@ -54215,11 +54220,45 @@ tc_emit_bash_take(
 		return g_strdup_printf("if (g_strcmp0(out, \"true\") == 0 || g_strcmp0(out, \"1\") == 0) {\nresult = TRUE;\n} else if (g_strcmp0(out, \"false\") == 0 || g_strcmp0(out, \"0\") == 0 || out[0] == '\\0') {\nresult = FALSE;\n} else {\n%s}\ng_free(out);\n", bad);
 	}
 	if ((k == TC_TY_T_KIND_KF64)) {
-		return g_strdup_printf("{\nchar *end = NULL;\n\nresult = g_ascii_strtod(out, &end);\nif (out[0] == '\\0' || *end != '\\0') {\n%s}\n}\ng_free(out);\n", bad);
+		return g_strdup_printf("{\nchar *end = NULL;\n\nresult = g_ascii_strtod(out, &end);\nif (out[0] == '\\0' || *end != '\\0' || (!isfinite(result) && strpbrk(out, \"0123456789\") != NULL)) {\n%s}\n}\ng_free(out);\n", bad);
+	}
+	bounds = tc_emit_bash_int_bounds(k);
+	if ((tlw_str_len(bounds) > 0)) {
+		{
+			g_autofree gchar *tlw_t3 = NULL;
+			return g_strdup_printf("{\ngint64 v = 0;\n\nif (!g_ascii_string_to_signed(out, 10, %s, &v, NULL)) {\n%s}\nresult = (%s)v;\n}\ng_free(out);\n", bounds, bad, (tlw_t3 = tc_emit_ctype(em, t, FALSE)));
+		}
 	}
 	{
-		g_autofree gchar *tlw_t3 = NULL;
-		return g_strdup_printf("{\nchar *end = NULL;\n\nresult = (%s)g_ascii_strtoll(out, &end, 10);\nif (out[0] == '\\0' || *end != '\\0') {\n%s}\n}\ng_free(out);\n", (tlw_t3 = tc_emit_ctype(em, t, FALSE)), bad);
+		g_autofree gchar *tlw_t4 = NULL;
+		return g_strdup_printf("{\nchar *end = NULL;\n\nresult = (%s)g_ascii_strtoll(out, &end, 10);\nif (out[0] == '\\0' || *end != '\\0') {\n%s}\n}\ng_free(out);\n", (tlw_t4 = tc_emit_ctype(em, t, FALSE)), bad);
+	}
+}
+
+/*
+ * tc_emit_bash_int_bounds:
+ * @k: a `TKind`
+ *
+ * Defined at emit.tlw:3507.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tc_emit_bash_int_bounds(
+	TcTyTKind k
+){
+	{
+		g_autofree gchar *tlw_m0 = NULL;
+		if ((k == TC_TY_T_KIND_KI64)) {
+			tlw_m0 = g_strdup("G_MININT64, G_MAXINT64");
+		}
+		else if ((k == TC_TY_T_KIND_K_INT)) {
+			tlw_m0 = g_strdup("G_MININT, G_MAXINT");
+		}
+		else {
+			tlw_m0 = g_strdup("");
+		}
+		return g_steal_pointer(&tlw_m0);
 	}
 }
 
@@ -54228,7 +54267,7 @@ tc_emit_bash_take(
  * @em: (transfer none): a `Em`
  * @call: (transfer none): a `Expr`
  *
- * Defined at emit.tlw:3503.
+ * Defined at emit.tlw:3523.
  *
  * Returns: (transfer full): a `CVal`
  */
@@ -54525,7 +54564,7 @@ tc_emit_emit_script_inline(
  * @em: (transfer none): a `Em`
  * @e: (transfer none): a `Expr`
  *
- * Defined at emit.tlw:3630.
+ * Defined at emit.tlw:3650.
  *
  * Returns: (transfer full): a `str`
  */
@@ -54610,7 +54649,7 @@ tc_emit_emit_cmd_build(
  * tc_emit_async_env_type:
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:3660.
+ * Defined at emit.tlw:3680.
  *
  * Returns: (transfer full): a `str`
  */
@@ -54630,7 +54669,7 @@ tc_emit_async_env_type(
  * @f: (transfer none): a `Item`
  * @out: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:3669.
+ * Defined at emit.tlw:3689.
  */
 void
 tc_emit_emit_async_wrapper(
@@ -54765,7 +54804,7 @@ tc_emit_emit_async_wrapper(
  * @value: (transfer none) (nullable): a `?Expr`
  * @core: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:3715.
+ * Defined at emit.tlw:3735.
  */
 void
 tc_emit_emit_async_return(
@@ -54846,7 +54885,7 @@ tc_emit_emit_async_return(
  * @e: (transfer none): a `Expr`
  * @operand: (transfer none): a `Expr`
  *
- * Defined at emit.tlw:3748.
+ * Defined at emit.tlw:3768.
  *
  * Returns: (transfer full): a `CVal`
  */
@@ -54906,7 +54945,7 @@ tc_emit_emit_await(
  * @em: (transfer none): a `Em`
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:3775.
+ * Defined at emit.tlw:3795.
  *
  * Returns: (transfer full): a `str`
  */
@@ -55060,7 +55099,7 @@ tc_emit_gio_async_adapter(
  * @em: (transfer none): a `Em`
  * @call: (transfer none): a `Expr`
  *
- * Defined at emit.tlw:3838.
+ * Defined at emit.tlw:3858.
  *
  * Returns: (transfer full): a `CVal`
  */
@@ -55293,7 +55332,7 @@ tc_emit_emit_block_call(
  * tc_emit_lambda_env_type:
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:3910.
+ * Defined at emit.tlw:3930.
  *
  * Returns: (transfer full): a `str`
  */
@@ -55312,7 +55351,7 @@ tc_emit_lambda_env_type(
  * @em: (transfer none): a `Em`
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:3915.
+ * Defined at emit.tlw:3935.
  *
  * Returns: (transfer full): a `str`
  */
@@ -55363,7 +55402,7 @@ tc_emit_lambda_env_struct(
  * @em: (transfer none): a `Em`
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:3931.
+ * Defined at emit.tlw:3951.
  *
  * Returns: (transfer full): a `str`
  */
@@ -55420,7 +55459,7 @@ tc_emit_lambda_env_free(
  * @e: (transfer none): a `Expr`
  * @caps: (transfer none): a `[Cap]`
  *
- * Defined at emit.tlw:3958.
+ * Defined at emit.tlw:3978.
  *
  * Returns: (transfer full): a `CVal`
  */
@@ -55533,7 +55572,7 @@ tc_emit_emit_lambda(
  * @em: (transfer none): a `Em`
  * @t: a `i64`
  *
- * Defined at emit.tlw:3999.
+ * Defined at emit.tlw:4019.
  *
  * Returns: (transfer full): a `str`
  */
@@ -55578,7 +55617,7 @@ tc_emit_closure_fp_type(
  * @callee: (transfer none): a `Expr`
  * @args: (transfer none): a `[Expr]`
  *
- * Defined at emit.tlw:4012.
+ * Defined at emit.tlw:4032.
  *
  * Returns: (transfer full): a `CVal`
  */
@@ -55637,7 +55676,7 @@ tc_emit_emit_closure_call(
  * @recv_: (transfer none): a `Expr`
  * @handler: (transfer none): a `Expr`
  *
- * Defined at emit.tlw:4035.
+ * Defined at emit.tlw:4055.
  *
  * Returns: (transfer full): a `CVal`
  */
@@ -55808,7 +55847,7 @@ tc_emit_emit_signal_connect(
  * @em: (transfer none): a `Em`
  * @e: (transfer none): a `Expr`
  *
- * Defined at emit.tlw:4101.
+ * Defined at emit.tlw:4121.
  *
  * Returns: (transfer full): a `CVal`
  */
@@ -55880,7 +55919,7 @@ tc_emit_emit_fn_value(
  * tc_emit_stmt_begin:
  * @em: (transfer none): a `Em`
  *
- * Defined at emit.tlw:4129.
+ * Defined at emit.tlw:4149.
  */
 void
 tc_emit_stmt_begin(
@@ -55896,7 +55935,7 @@ tc_emit_stmt_begin(
  * @core: (transfer none): a `str`
  * @out: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:4135.
+ * Defined at emit.tlw:4155.
  */
 void
 tc_emit_stmt_end(
@@ -55929,7 +55968,7 @@ tc_emit_stmt_end(
  * @v: (transfer none): a `Expr`
  * @core: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:4150.
+ * Defined at emit.tlw:4170.
  */
 void
 tc_emit_emit_tail_call(
@@ -55990,7 +56029,7 @@ tc_emit_emit_tail_call(
  * @value: (transfer none) (nullable): a `?Expr`
  * @core: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:4172.
+ * Defined at emit.tlw:4192.
  */
 void
 tc_emit_emit_return_value(
@@ -56082,7 +56121,7 @@ tc_emit_emit_return_value(
  * tc_emit_assign_op_text:
  * @op: a `Op`
  *
- * Defined at emit.tlw:4227.
+ * Defined at emit.tlw:4247.
  *
  * Returns: (transfer none): a `str`
  */
@@ -56120,7 +56159,7 @@ tc_emit_assign_op_text(
  * @op: a `Op`
  * @core: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:4234.
+ * Defined at emit.tlw:4254.
  */
 void
 tc_emit_emit_assign(
@@ -56395,7 +56434,7 @@ tc_emit_emit_assign(
  * @e: (transfer none): a `Expr`
  * @core: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:4354.
+ * Defined at emit.tlw:4374.
  */
 void
 tc_emit_emit_expr_stmt(
@@ -56466,7 +56505,7 @@ tc_emit_emit_expr_stmt(
  * @body: (transfer none): a `Block`
  * @out: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:4389.
+ * Defined at emit.tlw:4409.
  */
 void
 tc_emit_emit_for(
@@ -56707,7 +56746,7 @@ tc_emit_emit_for(
  * @s: (transfer none): a `Stmt`
  * @out: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:4491.
+ * Defined at emit.tlw:4511.
  */
 void
 tc_emit_emit_stmt(
@@ -56988,7 +57027,7 @@ tc_emit_emit_stmt(
  * @target: (transfer none): a `str`
  * @want: a `Want`
  *
- * Defined at emit.tlw:4613.
+ * Defined at emit.tlw:4633.
  *
  * Returns: (transfer full): a `str`
  */
@@ -57050,7 +57089,7 @@ tc_emit_emit_block(
  * @em: (transfer none): a `Em`
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:4641.
+ * Defined at emit.tlw:4661.
  *
  * Returns: (transfer full): a `str`
  */
@@ -57078,7 +57117,7 @@ tc_emit_fn_ret_ctype(
  * @c: (transfer none): a `Compiler`
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:4655.
+ * Defined at emit.tlw:4675.
  *
  * Returns: a `bool`
  */
@@ -57095,7 +57134,7 @@ tc_emit_has_out_result(
  * @c: (transfer none): a `Compiler`
  * @prm: (transfer none): a `Param`
  *
- * Defined at emit.tlw:4659.
+ * Defined at emit.tlw:4679.
  *
  * Returns: (transfer full): a `str`
  */
@@ -57121,7 +57160,7 @@ tc_emit_param_cname(
  * @f: (transfer none): a `Item`
  * @proto: a `bool`
  *
- * Defined at emit.tlw:4671.
+ * Defined at emit.tlw:4691.
  *
  * Returns: (transfer full): a `str`
  */
@@ -57240,7 +57279,7 @@ tc_emit_fn_signature(
  * @em: (transfer none): a `Em`
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:4737.
+ * Defined at emit.tlw:4757.
  *
  * Returns: (transfer full): a `str`
  */
@@ -57357,7 +57396,7 @@ tc_emit_fn_doc(
  * @em: (transfer none): a `Em`
  * @k: (transfer none): a `Contract`
  *
- * Defined at emit.tlw:4801.
+ * Defined at emit.tlw:4821.
  *
  * Returns: (transfer full): a `str`
  */
@@ -57406,7 +57445,7 @@ tc_emit_contract_check(
  * @f: (transfer none): a `Item`
  * @kind: (transfer none): a `str`
  *
- * Defined at emit.tlw:4818.
+ * Defined at emit.tlw:4838.
  *
  * Returns: a `bool`
  */
@@ -57434,7 +57473,7 @@ tc_emit_has_contract(
  * @f: (transfer none): a `Item`
  * @out: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:4832.
+ * Defined at emit.tlw:4852.
  */
 void
 tc_emit_emit_contract_wrapper(
@@ -57561,7 +57600,7 @@ tc_emit_emit_contract_wrapper(
  * @id: a `i64`
  * @out: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:4876.
+ * Defined at emit.tlw:4896.
  */
 void
 tc_emit_emit_fn(
@@ -57828,7 +57867,7 @@ tc_emit_emit_fn(
  * @defs: (transfer none): a `Buf`
  * @header: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:5004.
+ * Defined at emit.tlw:5024.
  */
 void
 tc_emit_emit_struct_helpers(
@@ -57972,7 +58011,7 @@ tc_emit_emit_struct_helpers(
  * @defs: (transfer none): a `Buf`
  * @header: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:5068.
+ * Defined at emit.tlw:5088.
  */
 void
 tc_emit_emit_refcount_helpers(
@@ -58080,7 +58119,7 @@ tc_emit_emit_refcount_helpers(
  * @protos: (transfer none): a `Buf`
  * @defs: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:5105.
+ * Defined at emit.tlw:5125.
  */
 void
 tc_emit_emit_sum_helpers(
@@ -58212,7 +58251,7 @@ tc_emit_emit_sum_helpers(
  * @em: (transfer none): a `Em`
  * @it: (transfer none): a `Item`
  *
- * Defined at emit.tlw:5154.
+ * Defined at emit.tlw:5174.
  *
  * Returns: (transfer full): a `str`
  */
@@ -58320,7 +58359,7 @@ tc_emit_type_doc(
  * @henums: (transfer none): a `Buf`
  * @htypes: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:5196.
+ * Defined at emit.tlw:5216.
  */
 void
 tc_emit_emit_types(
@@ -58722,7 +58761,7 @@ tc_emit_emit_types(
  * @em: (transfer none): a `Em`
  * @it: (transfer none): a `Item`
  *
- * Defined at emit.tlw:5379.
+ * Defined at emit.tlw:5399.
  *
  * Returns: (transfer full): a `str`
  */
@@ -58782,7 +58821,7 @@ tc_emit_emit_enum_helpers(
  * @types: (transfer none): a `Buf`
  * @clears_out: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:5409.
+ * Defined at emit.tlw:5429.
  */
 void
 tc_emit_emit_tuple_types(
@@ -58938,7 +58977,7 @@ tc_emit_emit_tuple_types(
  * @src: (transfer none): a `str`
  * @out_name: (transfer none): a `str`
  *
- * Defined at emit.tlw:5470.
+ * Defined at emit.tlw:5490.
  *
  * Returns: (transfer full): a `str`
  */
@@ -59100,7 +59139,7 @@ tc_emit_reindent(
  * @em: (transfer none): a `Em`
  * @out: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:5580.
+ * Defined at emit.tlw:5600.
  */
 void
 tc_emit_emit_main_wrapper(
@@ -59213,7 +59252,7 @@ tc_emit_emit_main_wrapper(
  * @em: (transfer none): a `Em`
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:5652.
+ * Defined at emit.tlw:5672.
  *
  * Returns: (transfer full): a `[str]`
  */
@@ -59264,7 +59303,7 @@ tc_emit_rl_param_types(
  * @em: (transfer none): a `Em`
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:5671.
+ * Defined at emit.tlw:5691.
  *
  * Returns: (transfer full): a `str`
  */
@@ -59309,7 +59348,7 @@ tc_emit_rl_args(
  * @em: (transfer none): a `Em`
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:5690.
+ * Defined at emit.tlw:5710.
  *
  * Returns: (transfer full): a `str`
  */
@@ -59342,7 +59381,7 @@ tc_emit_rl_signature(
  * @em: (transfer none): a `Em`
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:5700.
+ * Defined at emit.tlw:5720.
  *
  * Returns: (transfer full): a `str`
  */
@@ -59376,7 +59415,7 @@ tc_emit_rl_member(
  * @em: (transfer none): a `Em`
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:5714.
+ * Defined at emit.tlw:5734.
  *
  * Returns: (transfer full): a `str`
  */
@@ -59421,7 +59460,7 @@ tc_emit_rl_thunk(
  * @members: (transfer none): a `str`
  * @inits: (transfer none): a `[str]`
  *
- * Defined at emit.tlw:5727.
+ * Defined at emit.tlw:5747.
  *
  * Returns: (transfer full): a `str`
  */
@@ -59461,7 +59500,7 @@ tc_emit_rl_table(
  * @types: (transfer none): a `str`
  * @has_state: a `bool`
  *
- * Defined at emit.tlw:5740.
+ * Defined at emit.tlw:5760.
  *
  * Returns: (transfer full): a `str`
  */
@@ -59518,7 +59557,7 @@ tc_emit_rl_info(
  * @m: a `i64`
  * @name: (transfer none): a `str`
  *
- * Defined at emit.tlw:5765.
+ * Defined at emit.tlw:5785.
  *
  * Returns: (transfer full): a `str`
  */
@@ -59553,7 +59592,7 @@ tc_emit_state_cname(
  * @em: (transfer none): a `Em`
  * @sid: a `i64`
  *
- * Defined at emit.tlw:5773.
+ * Defined at emit.tlw:5793.
  *
  * Returns: (transfer full): a `str`
  */
@@ -59586,7 +59625,7 @@ tc_emit_state_protos(
  * @em: (transfer none): a `Em`
  * @sid: a `i64`
  *
- * Defined at emit.tlw:5788.
+ * Defined at emit.tlw:5808.
  *
  * Returns: (transfer full): a `str`
  */
@@ -59661,7 +59700,7 @@ tc_emit_state_defs(
  * @em: (transfer none): a `Em`
  * @sid: a `i64`
  *
- * Defined at emit.tlw:5816.
+ * Defined at emit.tlw:5836.
  *
  * Returns: (transfer full): a `str`
  */
@@ -59753,7 +59792,7 @@ tc_emit_state_reload_row(
  * tc_emit_lua_host_used:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at emit.tlw:5859.
+ * Defined at emit.tlw:5879.
  *
  * Returns: a `bool`
  */
@@ -59782,7 +59821,7 @@ tc_emit_lua_host_used(
 /*
  * tc_emit_lua_host_support:
  *
- * Defined at emit.tlw:5879.
+ * Defined at emit.tlw:5899.
  *
  * Returns: (transfer full): a `str`
  */
@@ -59812,7 +59851,7 @@ tc_emit_lua_host_support(
  * @dst: (transfer none): a `str`
  * @lname: (transfer none): a `str`
  *
- * Defined at emit.tlw:5897.
+ * Defined at emit.tlw:5917.
  *
  * Returns: (transfer full): a `str`
  */
@@ -59927,7 +59966,7 @@ tc_emit_lua_arg(
  * @em: (transfer none): a `Em`
  * @out: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:5950.
+ * Defined at emit.tlw:5970.
  */
 void
 tc_emit_emit_lua_exports(
@@ -60147,7 +60186,7 @@ tc_emit_emit_lua_exports(
  * tc_emit_emit_program:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at emit.tlw:6050.
+ * Defined at emit.tlw:6070.
  *
  * Returns: (transfer full): a `str`
  */
@@ -60827,7 +60866,7 @@ tc_emit_emit_program(
  * tc_emit_drop_static_protos:
  * @text: (transfer none): a `str`
  *
- * Defined at emit.tlw:6389.
+ * Defined at emit.tlw:6409.
  *
  * Returns: (transfer full): a `str`
  */
@@ -60878,7 +60917,7 @@ tc_emit_drop_static_protos(
  * tc_emit_public_includes:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at emit.tlw:6415.
+ * Defined at emit.tlw:6435.
  *
  * Returns: (transfer full): a `[str]`
  */
@@ -60950,7 +60989,7 @@ tc_emit_public_includes(
  * @em: (transfer none): a `Em`
  * @hbody: (transfer none): a `str`
  *
- * Defined at emit.tlw:6450.
+ * Defined at emit.tlw:6470.
  *
  * Returns: (transfer full): a `str`
  */
@@ -61053,7 +61092,7 @@ tc_emit_header_foreign_types(
  * @c: (transfer none): a `Compiler`
  * @md: (transfer none): a `Module`
  *
- * Defined at emit.tlw:6493.
+ * Defined at emit.tlw:6513.
  *
  * Returns: a `bool`
  */
@@ -61090,7 +61129,7 @@ tc_emit_gir_used(
  * @em: (transfer none): a `Em`
  * @it: (transfer none): a `Item`
  *
- * Defined at emit.tlw:6508.
+ * Defined at emit.tlw:6528.
  *
  * Returns: (transfer full): a `str`
  */
@@ -61212,7 +61251,7 @@ tc_emit_type_chunk(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at emit.tlw:6555.
+ * Defined at emit.tlw:6575.
  *
  * Returns: (transfer full): a `str`
  */
@@ -61290,7 +61329,7 @@ tc_emit_gir_type_name(
  * tc_emit_xml_escape:
  * @s: (transfer none): a `str`
  *
- * Defined at emit.tlw:6569.
+ * Defined at emit.tlw:6589.
  *
  * Returns: (transfer full): a `str`
  */
@@ -61326,7 +61365,7 @@ tc_emit_xml_escape(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at emit.tlw:6579.
+ * Defined at emit.tlw:6599.
  *
  * Returns: (transfer full): a `str`
  */
@@ -61354,7 +61393,7 @@ tc_emit_gir_array_elem(
  * @t: a `i64`
  * @ownp: a `bool`
  *
- * Defined at emit.tlw:6592.
+ * Defined at emit.tlw:6612.
  *
  * Returns: (transfer full): a `str`
  */
@@ -61390,7 +61429,7 @@ tc_emit_gir_type_elem(
  * @t: a `i64`
  * @ownp: a `bool`
  *
- * Defined at emit.tlw:6605.
+ * Defined at emit.tlw:6625.
  *
  * Returns: (transfer none): a `str`
  */
@@ -61411,7 +61450,7 @@ tc_emit_gir_transfer(
  * @c: (transfer none): a `Compiler`
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:6613.
+ * Defined at emit.tlw:6633.
  *
  * Returns: a `bool`
  */
@@ -61461,7 +61500,7 @@ tc_emit_gir_callable(
  * @method: a `bool`
  * @ind: (transfer none): a `str`
  *
- * Defined at emit.tlw:6637.
+ * Defined at emit.tlw:6657.
  *
  * Returns: (transfer full): a `str`
  */
@@ -61565,7 +61604,7 @@ tc_emit_gir_callable_xml(
  * @c: (transfer none): a `Compiler`
  * @it: (transfer none): a `Item`
  *
- * Defined at emit.tlw:6680.
+ * Defined at emit.tlw:6700.
  *
  * Returns: a `i64`
  */
@@ -61597,7 +61636,7 @@ tc_emit_gir_method_owner(
  * @c: (transfer none): a `Compiler`
  * @it: (transfer none): a `Item`
  *
- * Defined at emit.tlw:6698.
+ * Defined at emit.tlw:6718.
  *
  * Returns: a `i64`
  */
@@ -61628,7 +61667,7 @@ tc_emit_gir_ctor_of(
  * @cls: (transfer none): a `Item`
  * @pfx: (transfer none): a `str`
  *
- * Defined at emit.tlw:6712.
+ * Defined at emit.tlw:6732.
  *
  * Returns: (transfer full): a `str`
  */
@@ -61658,7 +61697,7 @@ tc_emit_gir_method_name(
  * @c: (transfer none): a `Compiler`
  * @it: (transfer none): a `Item`
  *
- * Defined at emit.tlw:6723.
+ * Defined at emit.tlw:6743.
  *
  * Returns: (transfer full): a `str`
  */
@@ -61687,7 +61726,7 @@ tc_emit_gir_parent_name(
  * @id: a `i64`
  * @pfx: (transfer none): a `str`
  *
- * Defined at emit.tlw:6740.
+ * Defined at emit.tlw:6760.
  *
  * Returns: (transfer full): a `str`
  */
@@ -61916,7 +61955,7 @@ tc_emit_gir_class_xml(
  * @em: (transfer none): a `Em`
  * @it: (transfer none): a `Item`
  *
- * Defined at emit.tlw:6843.
+ * Defined at emit.tlw:6863.
  *
  * Returns: (transfer full): a `str`
  */
@@ -62007,7 +62046,7 @@ tc_emit_gir_iface_xml(
  * @version: (transfer none): a `str`
  * @header: (transfer none): a `str`
  *
- * Defined at emit.tlw:6879.
+ * Defined at emit.tlw:6899.
  *
  * Returns: (transfer full): a `str`
  */
