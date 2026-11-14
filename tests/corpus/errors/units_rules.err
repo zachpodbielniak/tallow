@@ -34,4 +34,7 @@ units_rules.tlw:28:14: error[E1103]: `Point` is not a unit
 units_rules.tlw:29:14: error[E1103]: unknown unit `parsec`; declare it (`unit parsec;`) or import the module that does (`import tallow.units;` has the SI units)
     29 | 	let w = 1.0<parsec>;
        | 	            ^
-tallow: 12 errors
+units_rules.tlw:30:13: error[E1103]: unknown unit `furlong`; declare it (`unit furlong;`) or import the module that does (`import tallow.units;` has the SI units)
+    30 | 	acc += 1.0<furlong>;
+       | 	           ^
+tallow: 13 errors

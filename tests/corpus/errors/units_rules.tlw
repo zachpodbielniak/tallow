@@ -27,5 +27,6 @@ fn main() {
 	let label: str<m> = "x";
 	let u = 1.0<Point>;
 	let w = 1.0<parsec>;
+	acc += 1.0<furlong>;
 	print("${r} ${q} ${p} ${k} ${z} ${label} ${u} ${w}");
 }

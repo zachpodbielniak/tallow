@@ -4989,6 +4989,10 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 		}
 		EBinary { op, lhs, rhs } => check_binary(c, e, op, lhs, rhs, expect),
 		ECast { operand, target } => {
+			if is_unit_lit(e) && e.ty >= 0 && is_error(c, e.ty) {
+				/* re-checked after its unit was already reported unknown */
+				return;
+			}
 			if is_unit_lit(e) {
 				/* `5.0<m>` (tallow 0.29): the number's own type with the unit */
 				var hint = -1;
