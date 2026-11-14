@@ -1,0 +1,106 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* requires about an integer array's elements guide generation (0.35.3):
+ * bounds on every element, an ascending order, pinned elements, and
+ * bounds against another parameter. Nothing here is rejected by the
+ * filter; `count_le` has a bug only a sorted array shows. */
+
+/* every element bounded, three ways of writing it */
+pure fn digit_sum(xs: [i64]) -> i64
+	requires forall x in xs: x >= 0 && x <= 9
+	requires xs.len() <= 8
+	ensures result >= 0 && result <= 72
+{
+	var s = 0;
+	for x in xs {
+		s += x;
+	}
+	return s;
+}
+
+pure fn top_index(xs: [i64]) -> i64
+	requires forall i in 0..xs.len(): xs[i] > -5 && xs[i] < 5
+	ensures result >= -1 && result < xs.len()
+{
+	var best = -1;
+	for i, x in xs {
+		if x >= 4 {
+			best = i;
+		}
+	}
+	return best;
+}
+
+pure fn small_pairs(xs: [i64]) -> i64
+	requires forall i, x in xs: x >= 1 && x <= 3
+	ensures result >= 0
+{
+	var n = 0;
+	for x in xs {
+		n += x - 1;
+	}
+	return n;
+}
+
+/* strictly ascending, from 0, within the text: a line table */
+pure fn widest(ls: [i64], text: str) -> i64
+	requires ls.len() >= 1 && ls[0] == 0
+	requires forall i in 1..ls.len(): ls[i - 1] < ls[i]
+	requires forall x in ls: x <= text.len()
+	ensures result >= 0 && result <= text.len()
+{
+	var w = text.len() - ls[ls.len() - 1];
+	for i in 1..ls.len() {
+		if ls[i] - ls[i - 1] > w {
+			w = ls[i] - ls[i - 1];
+		}
+	}
+	return w;
+}
+
+/* non-decreasing (the other shape), bounded through its first and last */
+pure fn spread(xs: [i64], hi: i64) -> i64
+	requires hi >= 0 && hi <= 100
+	requires forall i in 0..xs.len() - 1: xs[i] <= xs[i + 1]
+	requires xs.len() >= 1 && xs[0] >= 0 && xs[xs.len() - 1] <= hi
+	ensures result >= 0 && result <= hi
+{
+	return xs[xs.len() - 1] - xs[0];
+}
+
+/* a pinned element of an unordered array */
+pure fn third(xs: [i64]) -> i64
+	requires xs[2] == 7
+	ensures result == 7
+{
+	return xs[2];
+}
+
+/* the elements less than or equal to v of a sorted array: the binary
+ * search stops one short (`<` where `<=` is meant) */
+pure fn count_le(xs: [i64], v: i64) -> i64
+	requires forall i in 1..xs.len(): xs[i - 1] <= xs[i]
+	requires forall x in xs: x >= -50 && x <= 50
+	requires v >= -50 && v <= 50
+	ensures result >= 0 && result <= xs.len()
+	ensures forall i in 0..xs.len(): (i < result) == (xs[i] <= v)
+{
+	var lo = 0;
+	var hi = xs.len();
+	while lo < hi {
+		let mid = (lo + hi) / 2;
+		if xs[mid] < v {
+			lo = mid + 1;
+		} else {
+			hi = mid;
+		}
+	}
+	return lo;
+}
+
+/* a descending order is not read: it stays a filter */
+pure fn descending(xs: [i64]) -> i64
+	requires xs.len() <= 3 && forall i in 1..xs.len(): xs[i - 1] > xs[i]
+	ensures result >= 0
+{
+	return xs.len();
+}

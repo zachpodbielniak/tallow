@@ -1,0 +1,13 @@
+fuzz arrays.tlw: seed 3, 100 runs per function
+digit_sum: ok, 100 runs (requires-guided: xs.len() in [0, 8], xs[..] in [0, 9])
+top_index: ok, 100 runs (requires-guided: xs[..] in [-4, 4])
+small_pairs: ok, 100 runs (requires-guided: xs[..] in [1, 3])
+widest: ok, 100 runs (requires-guided: ls.len() in [1, 32], ls[..] <= text.len(), ls ascending (<), ls[0] == 0)
+spread: ok, 100 runs (requires-guided: xs.len() in [1, 32], xs[..] in [0, 1000000], hi in [0, 100], xs[..] <= hi, xs ascending (<=))
+third: ok, 100 runs (requires-guided: xs.len() in [3, 32], xs[2] == 7)
+count_le: FAILED after 12 runs (requires-guided: xs[..] in [-50, 50], v in [-50, 50], xs ascending (<=))
+  tallow: contract violated: ensures forall i in 0..xs.len(): (i < result) == (xs[i] <= v) (arrays.tlw:85) (SIGABRT)
+  counterexample (shrunk in 2 steps): count_le([-25], -25)
+  reproduce: tallow fuzz arrays.tlw -f count_le --seed 3
+descending: ok, 100 runs (requires-guided: xs.len() in [0, 3]; filtered by `xs.len() <= 3 && forall i in 1..xs.len(): xs[i - 1] > xs[i]`: 19% rejected)
+fuzz: 8 functions, 7 passed, 1 failed, 0 skipped

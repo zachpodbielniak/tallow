@@ -414,7 +414,7 @@ fn plan_generic(c: Compiler, o: Opts, id: i64) -> own FuzzPlan {
 	let g = item_of(c, id);
 	if g.is_dict && o.fuzz_suet {
 		return FuzzPlan { item = id, name = g.name.dup(), skip = "an interface-constrained generic: suet has no interface dictionaries yet (fuzz it on the C backend)",
-			tab = [], params = [], guided = [], filtered = [], bounds = [], units = [], deps = [], order = [], alts = [], inst = "", cover_name = g.name.dup() };
+			tab = [], params = [], guided = [], filtered = [], bounds = [], units = [], deps = [], order = [], alts = [], afacts = [], inst = "", cover_name = g.name.dup() };
 	}
 	let binds = generic_bindings(c, id);
 	var tried: [str] = [];
@@ -444,7 +444,7 @@ fn plan_generic(c: Compiler, o: Opts, id: i64) -> own FuzzPlan {
 		why = "a generic function: no instantiation checks (${tried.join("; ")})";
 	}
 	return FuzzPlan { item = id, name = g.name.dup(), skip = why, tab = [], params = [], guided = [], filtered = [], bounds = [],
-		units = [], deps = [], order = [], alts = [], inst = "", cover_name = g.name.dup() };
+		units = [], deps = [], order = [], alts = [], afacts = [], inst = "", cover_name = g.name.dup() };
 }
 
 /*
