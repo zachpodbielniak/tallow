@@ -100,6 +100,7 @@ Or source the installed copy by hand: =source /usr/local/share/tallow/gdb/tallow
 | =args= | the program's arguments (array of strings) |
 | =cwd= | the directory to build and run in (default: the adapter's) |
 | =stopOnEntry= | stop at the first line of =main= |
+| =include=, =uses=, =cflags=, =libs= | (0.34) the program's C dependencies, named as in =tallow.yaml=: a directory or a list of them for its headers, a pkg-config package or a list, extra gcc flags, extra libraries or C sources (relative to =cwd=); passed to =tallow build -g= as =--c-include=, =--pkg=, =--cflags=, =--libs=, after the ones =tallow dap= itself was started with (=tallow dap --c-include csrc --pkg zlib=), so a program calling C needs no =CPATH= in the environment. A =restart= with =arguments= takes them from there |
 | =gdb= | the gdb to run (default =gdb=) |
 
 The adapter

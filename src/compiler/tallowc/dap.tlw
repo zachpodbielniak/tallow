@@ -492,6 +492,11 @@ pure fn mi_int(o: ?Json, key: str, dflt: i64) -> i64 {
 struct Dap {
 	search: own [str],
 	includes: own [str],
+	/* the program's C dependencies as `tallow build` options (0.34):
+	 * from the command line (--c-include, --pkg, --cflags, --libs) and
+	 * from the launch request ("include", "uses", "cflags", "libs") */
+	cdeps: own [str],
+	launch_deps: own [str],
 	seq: i64,
 	token: i64,
 	gdb_pid: i64,
@@ -830,6 +835,55 @@ fn req_initialize(sv: Dap, seq: i64) {
 	dap_respond(sv, seq, "initialize", "{\"supportsConfigurationDoneRequest\":true,\"supportsFunctionBreakpoints\":true,\"supportsEvaluateForHovers\":true,\"supportsTerminateRequest\":true,\"supportsConditionalBreakpoints\":true,\"exceptionBreakpointFilters\":[],\"supportsRestartRequest\":true,\"supportsSetVariable\":true,\"supportsCompletionsRequest\":true,\"completionTriggerCharacters\":[\".\"],\"supportsLoadedSourcesRequest\":true}");
 }
 
+/*
+ * the launch request's C dependencies (0.34), named as in tallow.yaml:
+ * "include" (a directory or a list), "uses" (a pkg-config package or a
+ * list), "cflags" and "libs" (strings), as `tallow build` options
+ */
+pure fn launch_cdeps(args: ?Json) -> own [str] {
+	var out: [str] = [];
+	for key in ["include", "uses"] {
+		var opt = "--c-include";
+		if key == "uses" {
+			opt = "--pkg";
+		}
+		match jo_get(args, key) {
+			some v => {
+				match v {
+					JStr { s } => {
+						out.push(opt.dup());
+						out.push(s.dup());
+					}
+					JArr { items } => {
+						for it in items {
+							match it {
+								JStr { s } => {
+									out.push(opt.dup());
+									out.push(s.dup());
+								}
+								_ => {}
+							}
+						}
+					}
+					_ => {}
+				}
+			}
+			none => {}
+		}
+	}
+	let cf = jo_str(args, "cflags");
+	if cf.len() > 0 {
+		out.push("--cflags".dup());
+		out.push(cf.dup());
+	}
+	let lb = jo_str(args, "libs");
+	if lb.len() > 0 {
+		out.push("--libs".dup());
+		out.push(lb.dup());
+	}
+	return out;
+}
+
 /* the launch arguments' program arguments */
 pure fn launch_args(args: ?Json) -> own [str] {
 	var out: [str] = [];
@@ -897,6 +951,13 @@ fn dap_compile(sv: Dap, shown: str) -> own str {
 		argv.push("--std".dup());
 		argv.push(sv.search[sv.search.len() - 1].dup());
 	}
+	/* the C dependencies: the command line's, then the launch's (0.34) */
+	for w in sv.cdeps {
+		argv.push(w.dup());
+	}
+	for w in sv.launch_deps {
+		argv.push(w.dup());
+	}
 	argv.push(program.dup());
 	argv.push("-o".dup());
 	argv.push(sv.exe.dup());
@@ -937,6 +998,7 @@ fn req_launch(sv: Dap, seq: i64, args: ?Json) {
 		gdb = "gdb".dup();
 	}
 	sv.cwd = cwd.dup();
+	sv.launch_deps = launch_cdeps(args);
 	let why = dap_compile(sv, program_arg);
 	if why.len() > 0 {
 		dap_fail(sv, seq, "launch", why);
@@ -1612,6 +1674,7 @@ fn req_restart(sv: Dap, seq: i64, args: ?Json) {
 		some _ => {
 			dap_set_args(sv, launch_args(launch));
 			sv.stop_on_entry = jo_bool(launch, "stopOnEntry");
+			sv.launch_deps = launch_cdeps(launch);
 		}
 		none => {}
 	}
@@ -1978,7 +2041,15 @@ fn dap_handle(sv: Dap, msg: Json) {
  * `includes` the -I directories to build the program with.
  */
 fn dap_serve(search: [str], includes: [str]) -> int {
-	var sv = Dap { search = [], includes = [], seq = 0, token = 0, gdb_pid = -1, gdb_in = -1, gdb_out = -1,
+	return dap_serve_c(search, includes, []);
+}
+
+/*
+ * dap_serve with the program's C dependencies as `tallow build` options
+ * (0.34: `tallow dap --c-include DIR --pkg NAME --cflags F --libs F`)
+ */
+fn dap_serve_c(search: [str], includes: [str], cdeps: [str]) -> int {
+	var sv = Dap { search = [], includes = [], cdeps = [], launch_deps = [], seq = 0, token = 0, gdb_pid = -1, gdb_in = -1, gdb_out = -1,
 		tty_fd = -1, inbuf = buf_new(), gdbbuf = buf_new(), work = "", program = "", exe = "",
 		stop_on_entry = false, entry_bp = "", pausing = false, started = false, exited = false, quit = false,
 		names = {}, types = {}, fnames = {}, elems = {}, quiet = false, bps = {}, vars = [], var_types = [], events = [],
@@ -1988,6 +2059,9 @@ fn dap_serve(search: [str], includes: [str]) -> int {
 	}
 	for s in includes {
 		sv.includes.push(s.dup());
+	}
+	for s in cdeps {
+		sv.cdeps.push(s.dup());
 	}
 	var eof = false;
 	while !sv.quit && !eof {
