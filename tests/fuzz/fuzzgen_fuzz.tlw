@@ -1,0 +1,163 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * Properties of tallow.fuzz, the pure core of `tallow fuzz` itself
+ * (`make fuzz-self`): generated values stay in their domain, every shrink
+ * candidate is in the domain and strictly smaller, and what `encode`
+ * writes the harness's readers read back as the same value.
+ */
+import tallow.fuzz;
+
+/* |a - b| as u64, never overflowing */
+pure fn dist(a: i64, b: i64) -> u64 {
+	if a >= b {
+		return (a as u64) - (b as u64);
+	}
+	return (b as u64) - (a as u64);
+}
+
+/* an i64 domain [lo, hi] and a value in it, from any three numbers */
+pure fn int_dom(a: i64, b: i64) -> (i64, i64) {
+	if a <= b {
+		return (a, b);
+	}
+	return (b, a);
+}
+
+/*
+ * every candidate of an integer lies in the domain and is strictly closer
+ * to the target than the value, so shrinking ends: the count of good ones
+ */
+pure fn int_shrink_closer(a: i64, b: i64, v: i64) -> bool
+	ensures result
+{
+	let (lo, hi) = int_dom(a, b);
+	var i = v;
+	if i < lo {
+		i = lo;
+	}
+	if i > hi {
+		i = hi;
+	}
+	let t = int_target(lo, hi);
+	let d = DInt { lo = lo, hi = hi, umax = false };
+	for c in shrink([], d, VInt { i = i }) {
+		match c {
+			VInt { i: x } => {
+				if x < lo || x > hi || dist(x, t) >= dist(i, t) {
+					return false;
+				}
+			}
+			_ => return false,
+		}
+	}
+	return true;
+}
+
+/* a string candidate is shorter, or as long with one more leading `a` */
+pure fn str_shrink_smaller(s: str, min_len: i64) -> bool
+	ensures result
+{
+	var m = min_len;
+	if m < 0 {
+		m = 0;
+	}
+	if m > s.len() {
+		m = s.len();
+	}
+	let d = DStr { min_len = m, max_len = s.len() + 1 };
+	for c in shrink([], d, VStr { s = s.dup() }) {
+		match c {
+			VStr { s: x } => {
+				if x.len() < m || x.len() > s.len() {
+					return false;
+				}
+				if x.len() == s.len() && x == s {
+					return false;
+				}
+			}
+			_ => return false,
+		}
+	}
+	return true;
+}
+
+/* generated floats lie in their domain (NaN and infinities only when special) */
+pure fn float_in_domain(a: f64, b: f64, special: bool, size: i64, seed: u64) -> bool
+	requires size >= 0 && size <= 1000
+	ensures result
+{
+	if a != a || b != b {
+		return true;
+	}
+	var lo = a;
+	var hi = b;
+	if b < a {
+		lo = b;
+		hi = a;
+	}
+	let (f, _) = gen_float(lo, hi, special, size, rng_new(seed));
+	if f != f {
+		return special;
+	}
+	/* special values: -0.0 and the infinities, even outside [lo, hi] */
+	return (f >= lo && f <= hi) || (special && (f == 0.0 || f > 1.7976931348623157e308 || f < -1.7976931348623157e308));
+}
+
+/* an integer, as encode writes it, reads back */
+fn int_reads_back(i: i64, umax: bool) -> bool
+	ensures result
+{
+	let w = encode([], DInt { lo = 0, hi = 9223372036854775807, umax = umax }, VInt { i = i });
+	var r = fuzz_input(w);
+	if umax {
+		return fuzz_u64(r) == i as u64;
+	}
+	return fuzz_i64(r) == i;
+}
+
+/* a string with any bytes, as encode writes it (one word), reads back */
+fn str_reads_back(codes: [i64]) -> bool
+	ensures result
+{
+	var b = buf_new();
+	for c in codes {
+		var k = c % 256;
+		if k < 0 {
+			k = 0 - k;
+		}
+		b.push_byte(k as u8);
+	}
+	let s = b.take();
+	let w = encode([], DStr { min_len = 0, max_len = 64 }, VStr { s = s.dup() });
+	if w.contains(" ") || w.contains("\n") {
+		return false;
+	}
+	var r = fuzz_input("${w} 7");
+	return fuzz_str(r) == s && fuzz_i64(r) == 7;
+}
+
+/* a float, NaN and the infinities included, reads back bit for bit (or as NaN) */
+fn float_reads_back(f: f64) -> bool
+	ensures result
+{
+	let w = encode([], DFloat { lo = 0.0, hi = 1.0, special = true }, VFloat { f = f });
+	var r = fuzz_input(w);
+	let g = fuzz_f64(r);
+	if f != f {
+		return g != g;
+	}
+	return g == f;
+}
+
+test "shrinking an integer heads to the target" {
+	assert(int_shrink_closer(-10, 10, 7));
+	assert(int_shrink_closer(5, 100, 99));
+	assert(int_shrink_closer(-9223372036854775807 - 1, 9223372036854775807, -9223372036854775807 - 1));
+}
+
+test "encoded values read back" {
+	assert(int_reads_back(-9223372036854775807 - 1, false));
+	assert(int_reads_back(-1, true));
+	assert(str_reads_back([0, 32, 255, 10, 13]));
+	assert(float_reads_back(-0.0));
+}

@@ -184,7 +184,11 @@ pure fn dom_copy(d: Dom) -> own Dom {
 
 /* the value nearest 0 inside [lo, hi]: where generation centres and
  * shrinking heads */
-pure fn int_target(lo: i64, hi: i64) -> i64 {
+pure fn int_target(lo: i64, hi: i64) -> i64
+	requires lo <= hi
+	ensures result >= lo && result <= hi
+	ensures lo > 0 || hi < 0 || result == 0
+{
 	if lo > 0 {
 		return lo;
 	}
@@ -195,7 +199,12 @@ pure fn int_target(lo: i64, hi: i64) -> i64 {
 }
 
 /* t + d (d may be negative) kept inside [lo, hi], without overflow */
-pure fn int_offset(t: i64, d: i64, lo: i64, hi: i64) -> i64 {
+pure fn int_offset(t: i64, d: i64, lo: i64, hi: i64) -> i64
+	requires lo <= t && t <= hi
+	ensures result >= lo && result <= hi
+	ensures (d >= 0 && result >= t) || (d < 0 && result <= t)
+	ensures d != 0 || result == t
+{
 	if d >= 0 {
 		/* room above t, counted in u64 so it never overflows */
 		let room = (hi as u64) - (t as u64);
@@ -219,7 +228,11 @@ pure fn int_offset(t: i64, d: i64, lo: i64, hi: i64) -> i64 {
  * 1, -1), sometimes anywhere in the range, sometimes of a random bit
  * length; u64 max when `umax`
  */
-pure fn gen_int(lo: i64, hi: i64, umax: bool, size: i64, r: own Rng) -> (i64, own Rng) {
+pure fn gen_int(lo: i64, hi: i64, umax: bool, size: i64, r: own Rng) -> (i64, own Rng)
+	requires lo <= hi
+	requires size >= 0 && size <= 1000000
+	ensures (umax && result.0 == -1) || (result.0 >= lo && result.0 <= hi)
+{
 	let t = int_target(lo, hi);
 	let (k, r1) = rng_below(r, 16);
 	if umax && k == 15 {
@@ -325,7 +338,10 @@ pure fn gen_float(lo: f64, hi: f64, special: bool, size: i64, r: own Rng) -> (f6
 /* ---- strings and lengths ---- */
 
 /* a length of [min_len, max_len] that grows with size (min_len at depth 0) */
-pure fn gen_len(min_len: i64, max_len: i64, size: i64, depth: i64, r: own Rng) -> (i64, own Rng) {
+pure fn gen_len(min_len: i64, max_len: i64, size: i64, depth: i64, r: own Rng) -> (i64, own Rng)
+	requires min_len >= 0 && min_len <= max_len
+	ensures result.0 >= min_len && result.0 <= max_len
+{
 	var top = max_len;
 	if size < top {
 		top = size;
@@ -337,7 +353,9 @@ pure fn gen_len(min_len: i64, max_len: i64, size: i64, depth: i64, r: own Rng) -
 }
 
 /* a byte for a generated string: printable ASCII, now and then a tab or a newline */
-pure fn gen_char(r: own Rng) -> (u8, own Rng) {
+pure fn gen_char(r: own Rng) -> (u8, own Rng)
+	ensures result.0 == 9 || result.0 == 10 || (result.0 >= 32 && result.0 < 127)
+{
 	let (k, r1) = rng_below(r, 24);
 	if k == 0 {
 		return (10 as u8, r1);
@@ -349,7 +367,10 @@ pure fn gen_char(r: own Rng) -> (u8, own Rng) {
 	return ((c + 32) as u8, r2);
 }
 
-pure fn gen_str(min_len: i64, max_len: i64, size: i64, r: own Rng) -> (own str, own Rng) {
+pure fn gen_str(min_len: i64, max_len: i64, size: i64, r: own Rng) -> (own str, own Rng)
+	requires min_len >= 0 && min_len <= max_len
+	ensures result.0.len() >= min_len && result.0.len() <= max_len
+{
 	let (n, r1) = gen_len(min_len, max_len, size, 1, r);
 	var cur = r1;
 	var b = buf_new();
@@ -724,7 +745,10 @@ pure fn shrink_args(tab: [DNamed], params: [DField], a: Args) -> own [Args] {
 /* ---- text forms ---- */
 
 /* a string as hex bytes behind `x` (`x` alone for ""): one word, any byte */
-pure fn hex_of(s: str) -> own str {
+pure fn hex_of(s: str) -> own str
+	ensures result.len() == 1 + 2 * s.len()
+	ensures str_of_hex(result) == s
+{
 	let digits = "0123456789abcdef";
 	var b = buf_new();
 	b.push("x");
@@ -967,7 +991,9 @@ fn fuzz_f64(r: FuzzIn) -> f64 {
 }
 
 /* the value of a hex digit */
-pure fn hex_digit(c: u8) -> i64 {
+pure fn hex_digit(c: u8) -> i64
+	ensures result >= 0 && result < 16
+{
 	if c >= 48 && c <= 57 {
 		return (c - 48) as i64;
 	}
