@@ -60,7 +60,7 @@ Since 0.21. =tallow run --watch FILE [ARGS]= replaces itself with =tallow-watch=
 
 Stop it with Ctrl-C (status 130). Options must come before FILE; everything after it goes to the program. =-v= also reports the generation and whether the build came from the cache. =--license= and =--help= (with examples) are available on =tallow-watch= itself.
 
-The program runs in the watcher's process, so a crash or =exit= ends the watch. GTypes cannot be unregistered: once a =@gtype= class is registered, a change to its layout is refused until the process restarts. Details: [[file:libtallow.org::#reload][libtallow hot reload]] and [[file:../compiler/embedding.org::#reload][embedding]].
+The program runs in the watcher's process, so a crash or =exit= ends the watch. GTypes cannot be unregistered: once a =@gtype= class is registered, a change to its layout is refused until the process restarts. A program's =@state= struct (0.29, [[file:../language/reload-state.org][reload state]]) is kept across reloads; when an edit changes its layout, the new build's =@migrate= function for the running layout carries it over (=tallow: migrated the state of FILE with NAME=, then =tallow: reloaded FILE=); without one the reload is refused with the running declaration and the function to write, and a migration that fails, panics or crashes (tried in a child process first) refuses it too: the old code and state keep running. Details: [[file:libtallow.org::#reload][libtallow hot reload]] and [[file:../compiler/embedding.org::#reload][embedding]].
 
 #+begin_example
 $ tallow run --watch app.tlw

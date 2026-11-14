@@ -55,7 +55,7 @@ Every compile replaces the report and the diagnostics. On errors the =GError= is
 | =TOOLCHAIN= | the rendered C did not compile (an =inline c= block with a C error), or =gcc= / =pkg-config= could not run. With =GCC= the message carries gcc's output; with =GCCJIT= gcc's messages go to the process's stderr and the message is libgccjit's first error. =#line= maps them to the =.tlw= source |
 | =LOAD= | =g_module_open= failed, or =run_main= on a module without =main= |
 | =IO= | the cache directory or a file in it could not be written |
-| =RELOAD= (0.21) | =tallow_module_reload()= / =watch()= on a module not built reloadable (or loaded from text, for =watch=), or a reload that would change the layout of a registered GType |
+| =RELOAD= (0.21) | =tallow_module_reload()= / =watch()= on a module not built reloadable (or loaded from text, for =watch=), a reload that would change the layout of a registered GType, or (0.29) one that changes the reload state's layout with no =@migrate= function for the running one, or whose migration fails |
 
 * TallowModule
 :PROPERTIES:
@@ -75,6 +75,7 @@ Every compile replaces the report and the diagnostics. On errors the =GError= is
 | =watch(error)= / =unwatch()= (0.21) | reload automatically when a source changes (=GFileMonitor=, 150 ms debounce) |
 | =::reloaded(generation)= (0.21) | a new build was swapped in |
 | =::reload-failed(error)= (0.21) | a reload was refused; the running code is kept |
+| =::state-migrated(generation, migration)= (0.29) | the reload state's layout changed and the new build's =@migrate= function =migration= (its name) carried it over; emitted at the swap, before =::reloaded= |
 
 The shared object is opened with =G_MODULE_BIND_LOCAL= and linked =-Bsymbolic=, so a program's symbols never collide with the host's or another program's (a host that is itself a Tallow program exports =tlw_user_main= too). The module is closed when its last reference goes; do not keep pointers from =lookup()= past that.
 
@@ -91,6 +92,22 @@ Since 0.21. Set =reloadable= on the compiler before loading. The module then acc
 3. The swap is queued as an idle on the main context that was the thread default at load time. When it runs, the new build adopts the registered GTypes (its statics are filled from the existing class), and every function-table slot of every earlier build whose function the new build still has with the same C signature is repointed to the new code. =::reloaded= follows.
 
 Function pointers taken before the reload (from =lookup()=, class methods, signal handlers, closures that call named functions, GIR callbacks) reach the new code, because the public symbol of each function is a thin thunk through the table. Frames already running finish in the old code, and closures (lambda bodies) created by the old build keep their old body; the functions they call are new. A function whose signature changed keeps its old body in old slots. Instances of =@gtype= classes keep their state.
+
+** The reload state
+:PROPERTIES:
+:CUSTOM_ID: reload-state
+:END:
+Since 0.29. A program's =@state= struct ([[file:../language/reload-state.org][reload state]]) lives in a cell the module owns: at every load and rebuild, libtallow points the build's exported =tlw_state_cell= at it, so all builds of the program share one state, freed when the module is finalized. A reload decides what happens to it from the layout the state has now, the layout the new build declares and the layouts its =@migrate= functions take:
+
+| The state | The reload |
+|-----------+------------|
+| not made yet, or the new build has no =@state= | kept as it is (a later build with =@state= finds it again) |
+| the same layout | kept as it is |
+| another layout, and a =@migrate= function takes it | migrated at the swap: first in a child process on a copy (=fork=; 30 s at most), then, when that returned a state, on the state itself; =::state-migrated= then =::reloaded= |
+| another layout, and no =@migrate= function takes it | refused by =reload()= with =RELOAD=: the message quotes the running declaration and the function to write |
+| the trial in the child fails, panics, crashes or times out | refused at the swap: =::reload-failed= with =RELOAD=; nothing is swapped, the old code and state run on |
+
+The decision is made twice: when =reload()= builds (so a missing migration is refused synchronously) and again at the swap, from the state as it is then (it may have been made in between). A migration runs only after its trial in the child succeeded, so the state is replaced by the migrated one or left untouched.
 
 Earlier builds stay loaded until the module is finalized. Finalizing a module whose program registered GTypes leaves those types pointing at unloaded code, as before 0.21: keep the module for as long as its instances live.
 
@@ -181,5 +198,5 @@ Render with =TALLOW_GIR_PATH= pointing at the directory holding =Tallow-1.0.gir=
 :END:
 - =explain=, =fmt= and the language server stay command-line features (=tallow explain=, =tallow fmt=, =tallow lsp=).
 - Asynchronous compiles (a =GTask= variant) — compiles are fast enough to run on a worker thread the host owns; each =TallowCompiler= must be used from one thread at a time.
-- Swapping on another thread than the module's main context, or rewriting the state of instances whose layout changed (a reload is refused instead; restart the process).
+- Swapping on another thread than the module's main context, or rewriting the state of =@gtype= instances whose layout changed (a reload is refused instead; restart the process, or keep that data in the =@state= struct, which =@migrate= functions carry over, 0.29).
 - Calling arbitrary program functions through introspection: programs do not carry their own GIR at load time; render one with =tallow render --gir= if a host needs it.

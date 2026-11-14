@@ -707,6 +707,316 @@ test_reload_watch(
 	tallow_module_unwatch(m);
 }
 
+/* ---- the reload state: @state and @migrate (0.29) ---- */
+
+/*
+ * v1 of a program with a reload state: bump() counts in State.count and
+ * returns it; tag() names the build.
+ */
+static const gchar *state_v1 =
+	"@state\n"
+	"struct State {\n"
+	"\tcount: i64,\n"
+	"}\n"
+	"\n"
+	"fn state_init() -> own State {\n"
+	"\treturn State { count = 0 };\n"
+	"}\n"
+	"\n"
+	"fn bump() -> i64 {\n"
+	"\tlet s = state_get();\n"
+	"\ts.count += 1;\n"
+	"\treturn s.count;\n"
+	"}\n"
+	"\n"
+	"fn tag() -> own str {\n"
+	"\treturn \"v1\";\n"
+	"}\n";
+
+/*
+ * v2: the state has another layout (a renamed, scaled count and a note);
+ * MIGRATE is the @migrate function (or nothing), OLD the earlier layout it
+ * declares.
+ */
+static gchar *
+state_v2(
+	const gchar    *old,
+	const gchar    *migrate
+){
+	return g_strdup_printf(
+		"@state\n"
+		"struct State {\n"
+		"\ttotal: i64,\n"
+		"\tnote: own str,\n"
+		"}\n"
+		"\n"
+		"%s\n"
+		"%s\n"
+		"fn state_init() -> own State {\n"
+		"\treturn State { total = 0, note = \"fresh\" };\n"
+		"}\n"
+		"\n"
+		"fn bump() -> i64 {\n"
+		"\tlet s = state_get();\n"
+		"\ts.total += 1;\n"
+		"\treturn s.total;\n"
+		"}\n"
+		"\n"
+		"fn tag() -> own str {\n"
+		"\treturn \"v2 ${state_get().note}\";\n"
+		"}\n", old, migrate);
+}
+
+/* the earlier layout, declared again under another name */
+static const gchar *state_old_v1 = "struct StateV1 {\n\tcount: i64,\n}\n";
+
+/* what ::state-migrated saw */
+typedef struct
+{
+	guint       migrated;
+	guint       generation;
+	gchar      *migration;
+} MigrateSeen;
+
+static void
+seen_migrated(
+	TallowModule   *m,
+	guint           generation,
+	const gchar    *migration,
+	gpointer        data
+){
+	MigrateSeen *s;
+
+	(void)m;
+	s = data;
+	s->migrated++;
+	s->generation = generation;
+	g_free(s->migration);
+	s->migration = g_strdup(migration);
+}
+
+typedef gint64 (*BumpFn)(void);
+
+/* the module's reload signals, counted */
+static TallowModule *
+load_state_v1(
+	const gchar    *tag,
+	ReloadSeen     *seen
+){
+	g_autoptr(TallowCompiler) c = NULL;
+	g_autoptr(GError) error = NULL;
+	TallowModule *m;
+
+	c = new_compiler(tag);
+	tallow_compiler_set_reloadable(c, TRUE);
+	m = tallow_compiler_load_source(c, "counter.tlw", state_v1, &error);
+	g_assert_no_error(error);
+	g_signal_connect(m, "reloaded", G_CALLBACK(seen_reloaded), seen);
+	g_signal_connect(m, "reload-failed", G_CALLBACK(seen_failed), seen);
+	return m;
+}
+
+/* iterate the default context until it has nothing more to do */
+static void
+drain_context(
+	void
+){
+	while (g_main_context_iteration(NULL, FALSE))
+		;
+}
+
+/*
+ * A layout change with a @migrate function: the state made by v1 is
+ * migrated (its values carry over, transformed) and v1's pointers run v2
+ * on it; ::state-migrated names the function. A same-layout reload after
+ * that keeps the state as it is.
+ */
+static void
+test_reload_migrate(
+	void
+){
+	g_autoptr(TallowModule) m = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *v2 = NULL;
+	g_autofree gchar *v3 = NULL;
+	g_autofree gchar *t = NULL;
+	g_autofree gchar *t3 = NULL;
+	ReloadSeen seen = { 0, 0, 0, 0 };
+	MigrateSeen mig = { 0, 0, NULL };
+	BumpFn bump;
+	LabelFn tag;
+	GString *s;
+
+	m = load_state_v1("lib-reload-migrate", &seen);
+	g_signal_connect(m, "state-migrated", G_CALLBACK(seen_migrated), &mig);
+	bump = (BumpFn)tallow_module_lookup(m, "bump");
+	tag = (LabelFn)tallow_module_lookup(m, "tag");
+	g_assert_nonnull(bump);
+	g_assert_cmpint(bump(), ==, 1);
+	g_assert_cmpint(bump(), ==, 2);
+	g_assert_cmpint(bump(), ==, 3);
+
+	v2 = state_v2(state_old_v1,
+		"@migrate\n"
+		"pure fn migrate(old: own StateV1) -> own State {\n"
+		"\treturn State { total = old.count * 100, note = \"from ${old.count}\" };\n"
+		"}\n");
+	g_assert_true(tallow_module_reload(m, v2, &error));
+	g_assert_no_error(error);
+	wait_reloaded(&seen, 1);
+	g_assert_cmpuint(seen.failed, ==, 0);
+	g_assert_cmpuint(mig.migrated, ==, 1);
+	g_assert_cmpuint(mig.generation, ==, 1);
+	g_assert_cmpstr(mig.migration, ==, "migrate");
+
+	/* v1's pointers run v2 on the migrated state */
+	g_assert_cmpint(bump(), ==, 301);
+	t = tag();
+	g_assert_cmpstr(t, ==, "v2 from 3");
+
+	/* the same layout again: kept as it is, nothing migrated */
+	s = g_string_new(v2);
+	g_string_replace(s, "\"v2 ", "\"v3 ", 1);
+	v3 = g_string_free(s, FALSE);
+	g_assert_true(tallow_module_reload(m, v3, &error));
+	g_assert_no_error(error);
+	wait_reloaded(&seen, 2);
+	g_assert_cmpuint(mig.migrated, ==, 1);
+	g_assert_cmpint(bump(), ==, 302);
+	t3 = tag();
+	g_assert_cmpstr(t3, ==, "v3 from 3");
+	g_free(mig.migration);
+}
+
+/*
+ * Refusals of a layout change keep the old code and state: no @migrate
+ * function (the message quotes the running declaration and says what to
+ * write), and one for another layout (the message lists it). A state
+ * not made yet needs no migration.
+ */
+static void
+test_reload_migrate_refused(
+	void
+){
+	g_autoptr(TallowModule) m = NULL;
+	g_autoptr(TallowModule) fresh = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *none = NULL;
+	g_autofree gchar *other = NULL;
+	g_autofree gchar *t = NULL;
+	ReloadSeen seen = { 0, 0, 0, 0 };
+	ReloadSeen seen_fresh = { 0, 0, 0, 0 };
+	BumpFn bump;
+	LabelFn tag;
+
+	m = load_state_v1("lib-reload-migrate-refused", &seen);
+	bump = (BumpFn)tallow_module_lookup(m, "bump");
+	tag = (LabelFn)tallow_module_lookup(m, "tag");
+	g_assert_cmpint(bump(), ==, 1);
+
+	/* no @migrate: refused, with what to write */
+	none = state_v2("", "");
+	g_assert_false(tallow_module_reload(m, none, &error));
+	g_assert_error(error, TALLOW_COMPILER_ERROR, TALLOW_COMPILER_ERROR_RELOAD);
+	g_assert_nonnull(strstr(error->message, "no @migrate function"));
+	g_assert_nonnull(strstr(error->message, "running: struct { count: i64; }"));
+	g_assert_nonnull(strstr(error->message, "struct State {\n\t\tcount: i64,\n\t}"));
+	g_assert_nonnull(strstr(error->message, "pure fn migrate(old: own StateV1) -> own State"));
+	g_clear_error(&error);
+	g_assert_cmpuint(seen.failed, ==, 1);
+
+	/* a @migrate function for another layout: refused, the layouts named */
+	other = state_v2("struct StateV0 {\n\tcount: i64,\n\tmax: i64,\n}\n",
+		"@migrate\n"
+		"pure fn from_v0(old: own StateV0) -> own State {\n"
+		"\treturn State { total = old.max, note = \"v0\" };\n"
+		"}\n");
+	g_assert_false(tallow_module_reload(m, other, &error));
+	g_assert_error(error, TALLOW_COMPILER_ERROR, TALLOW_COMPILER_ERROR_RELOAD);
+	g_assert_nonnull(strstr(error->message, "the new build migrates from:"));
+	g_assert_nonnull(strstr(error->message, "from_v0: struct { count: i64; max: i64; }"));
+	g_clear_error(&error);
+	drain_context();
+	g_assert_cmpuint(seen.reloaded, ==, 0);
+	g_assert_cmpuint(tallow_module_get_generation(m), ==, 0);
+
+	/* the old code and state run on */
+	g_assert_cmpint(bump(), ==, 2);
+	t = tag();
+	g_assert_cmpstr(t, ==, "v1");
+
+	/* a module that never made its state takes the new layout as is */
+	fresh = load_state_v1("lib-reload-migrate-fresh", &seen_fresh);
+	g_assert_true(tallow_module_reload(fresh, none, &error));
+	g_assert_no_error(error);
+	wait_reloaded(&seen_fresh, 1);
+	g_assert_cmpint(((BumpFn)tallow_module_lookup(fresh, "bump"))(), ==, 1);
+}
+
+/*
+ * A @migrate function that fails (`fail`) or panics is tried on a copy of
+ * the state in a child process: the reload is refused at the swap with
+ * ::reload-failed, nothing is swapped, and the old code and state run on.
+ */
+static void
+test_reload_migrate_fails(
+	void
+){
+	g_autoptr(TallowModule) m = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autofree gchar *failing = NULL;
+	g_autofree gchar *panicking = NULL;
+	g_autofree gchar *t = NULL;
+	ReloadSeen seen = { 0, 0, 0, 0 };
+	BumpFn bump;
+	LabelFn tag;
+
+	m = load_state_v1("lib-reload-migrate-fails", &seen);
+	bump = (BumpFn)tallow_module_lookup(m, "bump");
+	tag = (LabelFn)tallow_module_lookup(m, "tag");
+	g_assert_cmpint(bump(), ==, 1);
+	g_assert_cmpint(bump(), ==, 2);
+
+	/* a fallible migration that fails */
+	failing = state_v2(state_old_v1,
+		"@migrate\n"
+		"pure fn migrate(old: own StateV1) -> own State ! GError {\n"
+		"\tif old.count > 1 {\n"
+		"\t\tfail(\"count ${old.count} is too big\");\n"
+		"\t}\n"
+		"\treturn State { total = old.count, note = \"ok\" };\n"
+		"}\n");
+	g_assert_true(tallow_module_reload(m, failing, &error));
+	g_assert_no_error(error);
+	drain_context();
+	g_assert_cmpuint(seen.failed, ==, 1);
+	g_assert_cmpint(seen.code, ==, TALLOW_COMPILER_ERROR_RELOAD);
+	g_assert_cmpuint(seen.reloaded, ==, 0);
+	g_assert_cmpuint(tallow_module_get_generation(m), ==, 0);
+	g_assert_cmpint(bump(), ==, 3);
+
+	/* a migration that panics (in the child: the host lives on) */
+	panicking = state_v2(state_old_v1,
+		"@migrate\n"
+		"pure fn migrate(old: own StateV1) -> own State {\n"
+		"\tif old.count > 1 {\n"
+		"\t\tpanic(\"cannot migrate ${old.count}\");\n"
+		"\t}\n"
+		"\treturn State { total = old.count, note = \"ok\" };\n"
+		"}\n");
+	g_assert_true(tallow_module_reload(m, panicking, &error));
+	g_assert_no_error(error);
+	drain_context();
+	g_assert_cmpuint(seen.failed, ==, 2);
+	g_assert_cmpuint(seen.reloaded, ==, 0);
+	g_assert_cmpuint(tallow_module_get_generation(m), ==, 0);
+
+	/* the old code and the old state, untouched */
+	g_assert_cmpint(bump(), ==, 4);
+	t = tag();
+	g_assert_cmpstr(t, ==, "v1");
+}
+
 /*
  * regression (0.18): a program that declares capabilities, run in process,
  * does not sandbox its host: the host still reads /etc/passwd after it
@@ -843,6 +1153,9 @@ main(
 	g_test_add_func("/libtallow/reload", test_reload);
 	g_test_add_func("/libtallow/reload-refused", test_reload_refused);
 	g_test_add_func("/libtallow/reload-watch", test_reload_watch);
+	g_test_add_func("/libtallow/reload-migrate", test_reload_migrate);
+	g_test_add_func("/libtallow/reload-migrate-refused", test_reload_migrate_refused);
+	g_test_add_func("/libtallow/reload-migrate-fails", test_reload_migrate_fails);
 	g_test_add_func("/libtallow/gir-embed", test_gir_embed);
 	return g_test_run();
 }

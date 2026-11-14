@@ -142,6 +142,20 @@ The swap happens on an idle of the module's main context because that is the one
 
 State lives in GObjects. A GType cannot be unregistered or changed, so a new build adopts the registered type when a layout fingerprint (fields, their C types and order, parent, properties, signals, interfaces, and the plain structs the fields hold) is identical, and the reload is refused, keeping the old code running, when it is not. Refusing is the only safe answer: migrating live instances to a new layout would need user-written conversions and is out of scope. Signatures are compared per function, so a function whose parameters changed keeps its old body in old slots instead of being called with the wrong arguments.
 
+** Reload state and migrations
+:PROPERTIES:
+:CUSTOM_ID: reload-state
+:END:
+0.29. The 0.21 rule (a changed GType layout refuses the reload) stays: live instances are reachable from anywhere (closures, signal handlers, the host), so nothing can find and replace them all, and a GType cannot change. What can be migrated is state the host can reach in one place. So the migratable state is an explicit value: one =@state= struct per program, in a cell the host owns and every build of the program shares, read and replaced through generated =<snake>_get= / =<snake>_set=. Mutable state at the edge, =pure= updates in the middle: =state_set(update(state_get(), msg))=.
+
+How the old layout is named. The compiler cannot type the old value from the running module's descriptor at build time: the source would then mean different things depending on what happens to be running, and =tallow check= could not check it. So the user declares the earlier layout again as an ordinary struct (=StateV1=) and writes =@migrate pure fn migrate(old: own StateV1) -> own State=. Migrations are matched to the running state by a structural layout fingerprint that leaves the program's own type names out, so the copy may have any name and unchanged nested structs can be shared. The copying is cheap because a refusal prints the running declaration (each reloadable build embeds its state's Tallow declaration) and the function to add. Several migrations may coexist; the one taking the running layout runs (no chaining: one step from what is running, which is what the user just edited away from).
+
+Why pure, and how a failure leaves nothing half done. A migration takes the old state =own= (it can move strings and arrays across instead of copying). If it failed after taking it, the old state would be gone. Copying the state first needs a deep copy of arbitrary user types, which Tallow does not generate. Instead the swap runs the migration twice: first in a =fork=ed child on its copy-on-write copy of the whole process (failure, panic, crash or a 30 s timeout there refuses the reload; the host never noticed), then for real in the host. Purity is what makes the first run predict the second: same input, same code, same result. The checker requires it (E1404). =! GError= migrations are allowed, so a migration can refuse values it cannot carry.
+
+Why the layout check in =get=. Closures created by an older build keep their old bodies (0.21), and such a body could read a migrated state with the old offsets. Each build's =get= passes its layout; the cell compares (interned pointers) and panics instead of corrupting memory. The address of the state is kept across a same-layout =set= (contents swapped in place) so a state borrowed before a =set= still reads the current state.
+
+suet has no hot reload and no shared cell; programs that use the state are reported unsupported there rather than given a second, diverging semantics.
+
 ** Build-time Lua choice
 Aarch64 hosts (Asahi) may lack LuaJIT; PUC Lua has current semantics. =auto= keeps one build command working everywhere.
 

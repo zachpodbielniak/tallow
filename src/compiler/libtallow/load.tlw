@@ -109,3 +109,66 @@ pure fn match_slots(new_names: [str], new_sigs: [str], old_names: [str], old_sig
 	}
 	return out;
 }
+
+/* ---- the reload state (`@state`, 0.29) ---- */
+
+/* what a reload does with the program's reload state */
+type StatePlan =
+	/* the state stays as it is (the same layout, or none held yet, or a
+	 * new build without a `@state` struct, which never reads it) */
+	| StateKeep
+	/* the new build's `@migrate` function `name` (row `index`) takes it */
+	| StateMigrate { index: i64, name: own str }
+	/* the layout changed and nothing takes it: the reload is refused */
+	| StateRefuse { why: own str };
+
+/* every line of @text indented by @pad */
+pure fn indent_lines(text: str, pad: str) -> own str {
+	var b = buf_new();
+	for line in text.trim().lines() {
+		if line.len() > 0 {
+			b.push(pad);
+			b.push(line);
+		}
+		b.push("\n");
+	}
+	return b.take();
+}
+
+/*
+ * plan_state: the state's fate in a reload. @running is the layout of the
+ * state the program holds ("" when it holds none yet) and @running_decl
+ * its Tallow declaration ("" when no loaded build has that layout);
+ * @has_new says whether the new build declares a `@state` struct
+ * (@new_name, @new_layout); @froms and @names are its `@migrate`
+ * functions' input layouts and names, in table order.
+ */
+pure fn plan_state(running: str, running_decl: str, has_new: bool, new_name: str, new_layout: str, froms: [str],
+	names: [str]) -> own StatePlan {
+	if running.len() == 0 || !has_new || running == new_layout {
+		return StateKeep;
+	}
+	for k, f in froms {
+		if f == running {
+			return StateMigrate { index = k, name = names[k].dup() };
+		}
+	}
+	/* refused: say what to write */
+	var b = buf_new();
+	b.push("the layout of the reload state changed and no @migrate function of the new build takes the running one; the running code and state are kept\n");
+	b.push("  running: ${running}\n  new:     ${new_layout}\n");
+	if froms.len() > 0 {
+		b.push("  the new build migrates from:\n");
+		for k, f in froms {
+			b.push("    ${names[k]}: ${f}\n");
+		}
+	}
+	if running_decl.len() > 0 {
+		b.push("The running state was declared as:\n\n${indent_lines(running_decl, "\t")}\n");
+		b.push("Declare it again under another name (say ${new_name}V1, and the structs it holds if they changed too) and add:\n\n");
+	} else {
+		b.push("Declare the running state's struct again under another name (say ${new_name}V1) and add:\n\n");
+	}
+	b.push("\t@migrate\n\tpure fn migrate(old: own ${new_name}V1) -> own ${new_name} {\n\t\treturn ${new_name} { .. };\n\t}");
+	return StateRefuse { why = b.take() };
+}

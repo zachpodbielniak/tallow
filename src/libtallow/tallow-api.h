@@ -17,7 +17,7 @@ G_BEGIN_DECLS
  *
  * How tallow_compiler_load_file() turns rendered C into a shared object.
  */
-/* Backend (lib.tlw:48) */
+/* Backend (lib.tlw:57) */
 typedef enum
 {
 	TALLOW_BACKEND_AUTO,
@@ -39,12 +39,14 @@ tallow_backend_get_type(
  *   not run
  * @TALLOW_COMPILER_ERROR_LOAD: the shared object could not be loaded
  * @TALLOW_COMPILER_ERROR_IO: a cache file could not be written
- * @TALLOW_COMPILER_ERROR_RELOAD: a hot reload was refused: the module was not built reloadable, or a
- *   GType's layout changed (the running code is kept; since 0.21)
+ * @TALLOW_COMPILER_ERROR_RELOAD: a hot reload was refused: the module was not built reloadable, a
+ *   GType's layout changed, or the reload state's layout changed with no
+ *   `@migrate` function for it or one that failed (the running code and
+ *   state are kept; since 0.21)
  *
  * Errors of #TallowCompiler.
  */
-/* CompilerError (lib.tlw:60) */
+/* CompilerError (lib.tlw:69) */
 typedef enum
 {
 	TALLOW_COMPILER_ERROR_FAILED,
@@ -78,7 +80,7 @@ G_DECLARE_FINAL_TYPE(TallowModule, tallow_module, TALLOW, MODULE, GObject)
  *
  * One diagnostic of a compile.
  */
-/* Diagnostic (lib.tlw:79) */
+/* Diagnostic (lib.tlw:90) */
 struct _TallowDiagnostic
 {
 	gchar *file;
@@ -298,6 +300,16 @@ tallow_module_get_generation(
  *   _RELOAD (not reloadable, or a GType's layout changed)
  *
  * A reload was refused; the running code is kept.
+ */
+/**
+ * TallowModule::state-migrated:
+ * @self: the module
+ * @generation: the generation being swapped in
+ * @migration: the name of the `@migrate` function that ran
+ *
+ * The reload state's layout changed and the new build's @migration
+ * turned the running state into the new one; #TallowModule::reloaded
+ * follows. Emitted from the module's main context (since 0.29).
  */
 /**
  * tallow_compiler_new:
@@ -556,6 +568,16 @@ tallow_module_get_sources(
  * the old code. Instances of `@gtype` classes keep their state when the
  * class's layout is unchanged. #TallowModule::reloaded is emitted after
  * the swap.
+ *
+ * The program's reload state (a `@state` struct, since 0.29) is kept when
+ * its layout is unchanged. When it changed, the new build's `@migrate`
+ * function that takes the running layout runs at the swap: first in a
+ * child process on a copy of the state, and only when that returns a
+ * state, on the state itself (#TallowModule::state-migrated is emitted).
+ * A reload whose new build has no migration for the running layout is
+ * refused here; one whose migration fails, panics or crashes in the child
+ * is refused at the swap with #TallowModule::reload-failed, and the old
+ * code and state keep running.
  *
  * Nothing is swapped, #TallowModule::reload-failed is emitted and %FALSE
  * returned when the module is not reloadable, the program has errors (the

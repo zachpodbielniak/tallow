@@ -828,6 +828,148 @@ test_run_watch(
 	}
 }
 
+/*
+ * The --watch program with a reload state (0.29): v1 counts ticks in
+ * State.ticks; v2 renames the field (another layout) and migrates it, and
+ * returns once it sees the migrated state.
+ */
+static const gchar *watch_state_v1 =
+	"import GLib from gir;\n"
+	"\n"
+	"@state\n"
+	"struct State {\n"
+	"\tticks: i64,\n"
+	"}\n"
+	"\n"
+	"fn state_init() -> own State {\n"
+	"\treturn State { ticks = 0 };\n"
+	"}\n"
+	"\n"
+	"fn tick() -> bool {\n"
+	"\tlet s = state_get();\n"
+	"\ts.ticks += 1;\n"
+	"\tif s.ticks == 3 {\n"
+	"\t\tprinterr(\"v1 ticking\");\n"
+	"\t}\n"
+	"\treturn false;\n"
+	"}\n"
+	"\n"
+	"fn main() {\n"
+	"\tlet ctx = GLib.MainContext.default();\n"
+	"\tvar i = 0;\n"
+	"\twhile i < 1200 {\n"
+	"\t\twhile ctx.iteration(false) {\n"
+	"\t\t}\n"
+	"\t\tif tick() {\n"
+	"\t\t\treturn;\n"
+	"\t\t}\n"
+	"\t\tGLib.usleep(50000);\n"
+	"\t\ti += 1;\n"
+	"\t}\n"
+	"}\n";
+
+static const gchar *watch_state_v2 =
+	"import GLib from gir;\n"
+	"\n"
+	"@state\n"
+	"struct State {\n"
+	"\tcount: i64,\n"
+	"\tseen: bool,\n"
+	"}\n"
+	"\n"
+	"struct StateV1 {\n"
+	"\tticks: i64,\n"
+	"}\n"
+	"\n"
+	"@migrate\n"
+	"pure fn migrate(old: own StateV1) -> own State {\n"
+	"\treturn State { count = old.ticks, seen = false };\n"
+	"}\n"
+	"\n"
+	"fn state_init() -> own State {\n"
+	"\treturn State { count = 0, seen = false };\n"
+	"}\n"
+	"\n"
+	"fn tick() -> bool {\n"
+	"\tlet s = state_get();\n"
+	"\tif s.count >= 3 {\n"
+	"\t\tprinterr(\"v2 carried ${s.count >= 3}\");\n"
+	"\t\treturn true;\n"
+	"\t}\n"
+	"\tprinterr(\"v2 lost the count\");\n"
+	"\treturn true;\n"
+	"}\n"
+	"\n"
+	"fn main() {\n"
+	"\tprinterr(\"v2 main\");\n"
+	"}\n";
+
+/*
+ * test_run_watch_migrate:
+ *
+ * `tallow run --watch` with a @state struct (0.29): an edit that changes
+ * its layout runs the @migrate function, reports it, and the new code
+ * sees the state the old code built.
+ */
+static void
+test_run_watch_migrate(
+	void
+){
+	const TlwCompiler *list;
+	guint n;
+	guint i;
+
+	list = tlw_test_compilers(&n);
+	for (i = 0; i < n; i++) {
+		g_autoptr(GSubprocessLauncher) launcher = NULL;
+		g_autoptr(GSubprocess) proc = NULL;
+		g_autoptr(GError) error = NULL;
+		g_autofree gchar *dir = NULL;
+		g_autofree gchar *src = NULL;
+		g_autofree gchar *cache = NULL;
+		g_autofree gchar *err_path = NULL;
+		g_autofree gchar *out_path = NULL;
+		g_autofree gchar *std = NULL;
+		g_autofree gchar *err_text = NULL;
+		gboolean ok;
+
+		if (!list[i].render_sub)
+			continue;
+		dir = tlw_test_tmpdir("cli-run-watch-migrate");
+		src = g_build_filename(dir, "app.tlw", NULL);
+		cache = g_build_filename(dir, "cache", NULL);
+		err_path = g_build_filename(dir, "stderr.txt", NULL);
+		out_path = g_build_filename(dir, "stdout.txt", NULL);
+		std = g_build_filename(TLW_TEST_SRCDIR, "std", NULL);
+		g_assert_true(g_file_set_contents(src, watch_state_v1, -1, NULL));
+		g_assert_true(g_file_set_contents(err_path, "", -1, NULL));
+
+		launcher = g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_NONE);
+		g_subprocess_launcher_setenv(launcher, "XDG_CACHE_HOME", cache, TRUE);
+		g_subprocess_launcher_setenv(launcher, "ASAN_OPTIONS", "detect_leaks=0", TRUE);
+		g_subprocess_launcher_set_stdout_file_path(launcher, out_path);
+		g_subprocess_launcher_set_stderr_file_path(launcher, err_path);
+		proc = g_subprocess_launcher_spawn(launcher, &error, "timeout", "120", list[i].path, "run", "--watch",
+			"--std", std, src, NULL);
+		g_assert_no_error(error);
+
+		ok = wait_for_text(err_path, "v1 ticking", 90);
+		if (ok) {
+			g_assert_true(g_file_set_contents(src, watch_state_v2, -1, NULL));
+			ok = wait_for_text(err_path, "exited with status 0", 60);
+		}
+		g_subprocess_send_signal(proc, SIGTERM);
+		g_subprocess_wait(proc, NULL, NULL);
+		g_assert_true(g_file_get_contents(err_path, &err_text, NULL, NULL));
+		if (!ok)
+			g_error("tallow run --watch did not migrate its state; stderr:\n%s", err_text);
+		g_assert_nonnull(strstr(err_text, "tallow: migrated the state of "));
+		g_assert_nonnull(strstr(err_text, " with migrate\n"));
+		g_assert_nonnull(strstr(err_text, "v2 carried true\n"));
+		g_assert_null(strstr(err_text, "v2 lost the count"));
+	}
+}
+
 int
 main(
 	int     argc,
@@ -851,6 +993,7 @@ main(
 	g_test_add_func("/cli/tallow/build-gir", test_build_gir);
 	g_test_add_func("/cli/tallow/run", test_run);
 	g_test_add_func("/cli/tallow/run-watch", test_run_watch);
+	g_test_add_func("/cli/tallow/run-watch-migrate", test_run_watch_migrate);
 	g_test_add_func("/cli/tallow/test", test_test);
 	g_test_add_func("/cli/tallow/check-caps", test_check_caps);
 	g_test_add_func("/cli/tallow/project", test_project);

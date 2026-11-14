@@ -10,8 +10,9 @@
  * program's main in this process. A program that runs a GLib main loop on
  * the default context is reloaded in place: each accepted rebuild is
  * swapped in at a safe point of its loop. Diagnostics of a rejected rebuild
- * (errors, a changed GType layout) are printed and the old code keeps
- * running. When main returns, tallow-watch waits for the next accepted
+ * (errors, a changed GType layout, a reload state layout no @migrate
+ * function takes) are printed and the old code keeps running; a state
+ * migration is reported. When main returns, tallow-watch waits for the next accepted
  * rebuild and runs main again. A first build that fails is retried when
  * FILE changes. Interrupt (Ctrl-C) to stop.
  *
@@ -22,7 +23,7 @@
 import GLib, GLibUnix, Gio from gir;
 import Tallow from gir "Tallow-1.0";
 
-let HELP = "Usage:\n  tallow-watch [OPTION...] FILE.tlw [ARGS...] - run a Tallow program, hot-reloading it as its sources change\n\nOptions:\n  -I, --include=DIR    Add DIR to the module search path\n  --std=DIR            Standard library directory\n  -v, --verbose        Report every rebuild and swap\n  --license            Print the license (AGPLv3)\n  -h, --help           Show help options\n\n`tallow run --watch FILE` runs this. The program is built reloadable; an edit to FILE or\nan import rebuilds it and swaps the new functions in on the program's main loop. A\n@gtype class whose layout changed refuses the reload and the old code keeps running.\n\nExamples:\n  tallow-watch app.tlw\n  tallow-watch -I src src/main.tlw --port 8080\n  tallow run --watch app.tlw";
+let HELP = "Usage:\n  tallow-watch [OPTION...] FILE.tlw [ARGS...] - run a Tallow program, hot-reloading it as its sources change\n\nOptions:\n  -I, --include=DIR    Add DIR to the module search path\n  --std=DIR            Standard library directory\n  -v, --verbose        Report every rebuild and swap\n  --license            Print the license (AGPLv3)\n  -h, --help           Show help options\n\n`tallow run --watch FILE` runs this. The program is built reloadable; an edit to FILE or\nan import rebuilds it and swaps the new functions in on the program's main loop. A\n@gtype class whose layout changed refuses the reload and the old code keeps running; the\n@state struct is kept, and a @migrate function carries it over a layout change.\n\nExamples:\n  tallow-watch app.tlw\n  tallow-watch -I src src/main.tlw --port 8080\n  tallow run --watch app.tlw";
 
 let LICENSE = "tallow-watch - hot-reload a Tallow program\nCopyright (C) 2026  Zach Podbielniak\n\nThis program is free software: you can redistribute it and/or modify\nit under the terms of the GNU Affero General Public License as published by\nthe Free Software Foundation, either version 3 of the License, or\n(at your option) any later version.\n\nThis program is distributed in the hope that it will be useful,\nbut WITHOUT ANY WARRANTY; without even the implied warranty of\nMERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the\nGNU Affero General Public License for more details.\n\nYou should have received a copy of the GNU Affero General Public License\nalong with this program.  If not, see <https://www.gnu.org/licenses/>.";
 
@@ -221,6 +222,9 @@ fn main(args: [str]) -> int {
 			some l => l.quit(),
 			none => {}
 		}
+	});
+	prog.state_migrated.connect(\[w = w.ref()](m, generation, migration) {
+		printerr("tallow: migrated the state of ${w.file} with ${migration}");
 	});
 	prog.reload_failed.connect(\[w = w.ref()](m, error) {
 		printerr("tallow: ${w.file} not reloaded:\n${error.message}");
