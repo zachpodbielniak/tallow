@@ -203,7 +203,8 @@ struct FieldPat {
 type PatK =
 	| PWild
 	| PBind { name: own str }
-	| PInt { value: i64 }
+	/* an integer, with the unit it is written in (`3<s>`, 0.34; none: []) */
+	| PInt { value: i64, units: own [UnitFactor] }
 	| PStr { value: own str }
 	| PChar { value: i64 }
 	| PBool { value: bool }

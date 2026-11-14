@@ -1,0 +1,27 @@
+/* unit patterns (0.34): `3<s> =>` matches in the scrutinee's unit; a
+ * plain `60 =>` still does */
+import tallow.units;
+
+fn describe(t: i64<s>) -> str = match t {
+	0<s> => "now",
+	1<s> => "a second",
+	-1<s> => "a second ago",
+	60 => "a minute",
+	_ => "a while",
+};
+
+fn main() {
+	print(describe(1<s>));
+	print(describe(-1<s>));
+	print(describe(60<s>));
+	print(describe(7<s>));
+	let o: ?i64<m> = some 3<m>;
+	match o {
+		some 3<m> => print("three metres"),
+		_ => print("other"),
+	}
+	match (2<s>, 5) {
+		(2<s>, 5) => print("pair"),
+		_ => print("no"),
+	}
+}

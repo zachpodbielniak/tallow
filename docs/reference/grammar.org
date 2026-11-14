@@ -155,7 +155,7 @@ arm         = pattern ( 'if' expr )? '=>' ( expr | block | 'break' | 'continue' 
 :CUSTOM_ID: patterns
 :END:
 #+begin_example
-pattern     = '_' | IDENT | '-'? INT | CHAR | STRING | 'true' | 'false'
+pattern     = '_' | IDENT | '-'? INT ( '<' unit '>' )? | CHAR | STRING | 'true' | 'false'   (* 3<s>: an integer in a unit, 0.34 *)
             | 'none' | 'some' pattern | 'ok' pattern | 'err' pattern
             | path ( '{' ( fpat ( ',' fpat )* ( ',' '..' )? | '..' ) '}' )?
             | '(' pattern ( ',' pattern )* ')'                  (* tuple; `(p)` is p *)

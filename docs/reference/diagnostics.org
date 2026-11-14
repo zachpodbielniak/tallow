@@ -338,7 +338,7 @@ The root file or an imported file could not be read.
 :PROPERTIES:
 :CUSTOM_ID: units
 :END:
-(0.30.0) =+=, =-=, =%=, a comparison, =+==, =-== or =%== on numbers whose units differ: =airspeed + manifold= with =f64<knots>= and =f64<psi>=. The message shows both units normalized. Units never convert implicitly; convert one side with a function that says how, and give a plain number its unit (=0.0<m>=, not =0.0=). See [[file:../language/units.org::#rules][units]].
+(0.30.0) =+=, =-=, =%=, a comparison, =+==, =-== or =%== on numbers whose units differ: =airspeed + manifold= with =f64<knots>= and =f64<psi>=. Also an integer pattern whose unit is not the scrutinee's (=3<m> =>= on an =i64<s>=, 0.34). The message shows both units normalized, and qualified with their module (=lib.a.m=, a unit variable with its function) when two different units would spell the same (0.34). Units never convert implicitly; convert one side with a function that says how, and give a plain number its unit (=0.0<m>=, not =0.0=). See [[file:../language/units.org::#rules][units]].
 
 ** E1102 value with the wrong unit
 (0.30.0) A value goes into a slot (an argument, initializer, assignment, return value, field, element) of the same number type with another unit, or with none: =set_speed(pressure)=, =let d: f64<m> = 5.0;=. Write the literal with its unit (=5.0<m>=), add a unit to a plain number with =as f64<m>=, strip one with =as f64=, or convert with a function. Since 0.32.3 the message says when the unit looks like a misplaced =as= (the right operand of =*= or =/= is an unparenthesized cast to a unit, or the unit is the expected one's reciprocal): =as= binds tighter than =*= and =/=, so =a / b as i64<ms>= is =a / (b as i64<ms>)=; write =(a / b) as i64<ms>=.

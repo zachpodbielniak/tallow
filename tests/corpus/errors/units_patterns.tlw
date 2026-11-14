@@ -1,0 +1,22 @@
+/* unit patterns (0.34): a pattern's unit must be the scrutinee's (E1101);
+ * two different units that spell the same are shown qualified */
+import lib.units_qa as qa;
+import lib.units_qb as qb;
+
+unit s;
+
+fn walk(d: f64<qa.m>) -> f64<qa.m> = d;
+
+fn main() {
+	let t = 3<s>;
+	match t {
+		3<qa.m> => print("m"),
+		4<furlong> => print("f"),
+		_ => print("x"),
+	}
+	let x = qa.len_a();
+	let y = qb.len_b();
+	let z = x + y;
+	let w = walk(y);
+	print("${z} ${w}");
+}

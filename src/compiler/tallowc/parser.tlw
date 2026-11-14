@@ -2240,7 +2240,14 @@ fn parse_int_pattern(p: Parser, neg: bool) -> own Pattern {
 	if neg {
 		v = 0 - v;
 	}
-	return mk_pat(PInt { value = v }, l);
+	/* `3<s> =>` (0.34): the unit the scrutinee is in */
+	var us: [UnitFactor] = [];
+	if unit_suffix_ahead(p) {
+		p.advance();
+		us = parse_unit_expr(p);
+		p.expect(Gt, "to close the unit");
+	}
+	return mk_pat(PInt { value = v, units = us }, l);
 }
 
 /* ---- statements ---- */
@@ -2780,7 +2787,13 @@ pure fn pat_copy(p: Pattern) -> own Pattern {
 	match p.k {
 		PWild => return mk_pat(PWild, l),
 		PBind { name } => return mk_pat(PBind { name = name.dup() }, l),
-		PInt { value } => return mk_pat(PInt { value = value }, l),
+		PInt { value, units } => {
+			var us: [UnitFactor] = [];
+			for u in units {
+				us.push(UnitFactor { name = u.name.dup(), exp = u.exp, loc = loc_copy(u.loc) });
+			}
+			return mk_pat(PInt { value = value, units = us }, l);
+		}
 		PStr { value } => return mk_pat(PStr { value = value.dup() }, l),
 		PChar { value } => return mk_pat(PChar { value = value }, l),
 		PBool { value } => return mk_pat(PBool { value = value }, l),

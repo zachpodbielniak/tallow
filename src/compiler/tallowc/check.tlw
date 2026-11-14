@@ -605,7 +605,7 @@ fn check_unit_binary(c: Compiler, e: Expr, op: Op, lt: i64, rt: i64) -> bool {
 		if lu.len() == 0 || ru.len() == 0 {
 			hint = "; give the plain number a unit (`2.0<m>`) or strip the other side's (`x as f64`)";
 		}
-		c.d.error(e.loc, "E1101", "cannot ${unit_op_verb(op)} `${tname(c, lt)}` and `${tname(c, rt)}`: the units `${unit_show(lu)}` and `${unit_show(ru)}` differ${hint}");
+		c.d.error(e.loc, "E1101", "cannot ${unit_op_verb(op)} `${tname(c, lt)}` and `${tname(c, rt)}`: the units `${unit_show_vs(lu, ru)}` and `${unit_show_vs(ru, lu)}` differ${hint}");
 		if is_cmp(op) {
 			set(c, e, TY_BOOL, MValue);
 		} else {
@@ -1363,7 +1363,7 @@ fn coerce_after(c: Compiler, e: Expr, ty: i64, ownp: bool, what: str) {
 			if hint.len() == 0 {
 				hint = unit_hint(c, e.ty, want);
 			}
-			c.d.error(e.loc, "E1102", "${what}: expected `${tname(c, ty)}`, found `${tname(c, e.ty)}`: the units `${unit_show(tunit(c, want))}` and `${unit_show(tunit(c, e.ty))}` differ${hint}");
+			c.d.error(e.loc, "E1102", "${what}: expected `${tname(c, ty)}`, found `${tname(c, e.ty)}`: the units `${unit_show_vs(tunit(c, want), tunit(c, e.ty))}` and `${unit_show_vs(tunit(c, e.ty), tunit(c, want))}` differ${hint}");
 			return;
 		}
 		c.d.error(e.loc, "E0401", "${what}: expected `${tname(c, ty)}`, found `${tname(c, e.ty)}`");
@@ -6179,9 +6179,20 @@ fn check_pattern(c: Compiler, p: Pattern, ty: i64) {
 		PWild => {}
 		PTuple { .. } => c.d.error(p.loc, "E0503", "a tuple pattern needs a tuple scrutinee: `match (a, b) { ... }`"),
 		PBind { name } => bind_pattern(c, p, name, ty, false),
-		PInt { .. } => {
+		PInt { value, units } => {
 			if !is_error(c, ty) && (!is_int(c, ty) || c.types[ty].nullable) {
 				c.d.error(p.loc, "E0503", "an integer pattern cannot match `${tname(c, ty)}`");
+			} else if units.len() > 0 && !is_error(c, ty) {
+				/* `3<s>` (0.34): the pattern's unit is the scrutinee's */
+				match resolve_unit(c, units) {
+					some u => {
+						let su = tunit(c, ty);
+						if u != su {
+							c.d.error(p.loc, "E1101", "cannot match `${tname(c, ty)}` against `${value}<${unit_show_vs(u, su)}>`: the units `${unit_show_vs(su, u)}` and `${unit_show_vs(u, su)}` differ");
+						}
+					}
+					none => {}
+				}
 			}
 		}
 		PChar { .. } => {
@@ -7145,7 +7156,7 @@ fn check_assign_k(c: Compiler, s: Stmt, target: Expr, value: Expr, compound: boo
 	if compound && is_number(c, tt) && tunit(c, tt).len() > 0 {
 		check_expr(c, value, tt, true);
 		if unit_clash(c, value.ty, tt) && !is_error(c, value.ty) && op != OpMul && op != OpDiv {
-			c.d.error(value.loc, "E1101", "cannot ${unit_op_verb(op)} `${tname(c, value.ty)}` to `${tname(c, tt)}`: the units `${unit_show(tunit(c, value.ty))}` and `${unit_show(tunit(c, tt))}` differ${unit_hint(c, value.ty, tt)}");
+			c.d.error(value.loc, "E1101", "cannot ${unit_op_verb(op)} `${tname(c, value.ty)}` to `${tname(c, tt)}`: the units `${unit_show_vs(tunit(c, value.ty), tunit(c, tt))}` and `${unit_show_vs(tunit(c, tt), tunit(c, value.ty))}` differ${unit_hint(c, value.ty, tt)}");
 			return;
 		}
 	}

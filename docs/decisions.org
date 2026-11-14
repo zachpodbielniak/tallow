@@ -262,6 +262,13 @@ The motivating bug is a pressure in psi passed where a speed in knots goes: both
 :END:
 =x ** n= on a unit-carrying =x= is allowed when =n= is an integer literal (optionally negated): the result's unit is =x='s to the =n=, decided by the text, so the type never depends on a run-time value. A non-literal exponent (a variable, a constant, =2.0=) stays E1107: a constant's value is known to the compiler, but making the type depend on it would make renaming or retyping a constant change types elsewhere; the literal is short and says what is meant.
 
+** Unit patterns and qualified unit names (0.34)
+:PROPERTIES:
+:CUSTOM_ID: unit-patterns
+:END:
+- *=3<s> =>= is allowed, not required.* A pattern is a comparison with the scrutinee, so its unit must be the scrutinee's (E1101 otherwise); a plain =3 =>= keeps matching as =3<s>= because 0.30 programs rely on it and the scrutinee already fixes the unit.
+- *Qualify only on a clash.* Diagnostics show units short (=m=), which reads best almost always; when the two units of a message are different but spell the same (two modules' =m=, two functions' unit variable =u=) both are shown with their module or function (=lib.a.m=). The checker never had a wrong answer here, only an unreadable one ("=m= and =m= differ").
+
 ** tallow fuzz: contracts drive a fuzzer (0.31)
 :PROPERTIES:
 :CUSTOM_ID: fuzz

@@ -844,6 +844,7 @@ pure fn walk_expr(o: Occs, c: Compiler, b: [u8], m: i64, e: Expr) {
 pure fn walk_pat(o: Occs, c: Compiler, b: [u8], m: i64, p: Pattern) {
 	match p.k {
 		PBind { name } => occ_sym(o, c, b, p.loc.off, name, p.sym, true),
+		PInt { units, .. } => walk_units(o, c, b, m, units),
 		PVariant { name, fields } => {
 			var last = name.dup();
 			match name.rfind(".") {
