@@ -1,0 +1,9 @@
+ias 140 knots = 72.0222 m/s
+oil 60 psi, low: false
+leg 210 nmi
+F 735.75 E 7357.5 P 3678.75
+hz 4 period 0.25
+sum 12 -12 2 12
+area 12
+ratio 12
+comparisons unchanged

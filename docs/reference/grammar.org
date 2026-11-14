@@ -3,7 +3,7 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs reference
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-12T20:00:00-0500
+#+updated: 2026-11-13T14:00:00-0500
 #+version: 0.14.0
 
 * Notation
@@ -28,6 +28,7 @@ caps        = cap ( ',' cap )* ;                                              [0
 cap         = 'none' | IDENT ( '.' IDENT )* ( '(' ( STRING | INT ) ')' )? ;   (* fs("/tmp"), net.connect(443), exec, lua *)
 item        = fn | signature | definition | struct | sum | extern | const
             | attribute item | iface | impl | test | cblock                    [0.5+; cblock 0.28]
+            | unitdecl                                                        [0.30]
             ;
 fn          = ( 'pure' | 'async' )? 'unsafe'? 'fn' IDENT tparams? '(' params? ')' ret? body ;    [pure, tparams 0.5; async 0.7; unsafe 0.17]
             (* `unsafe fn`, `pure unsafe fn`; `unsafe` is a keyword from 0.17 *)
@@ -59,7 +60,8 @@ extern      = 'pure'? 'extern' 'fn' IDENT '(' params? ')' ret? ( '=' STRING )? (
             | 'extern' 'include' STRING ';'
             ;
 cblock      = 'inline' 'c' RAWBLOCK ;              (* a top-level item: C pasted after the declarations, 0.28 *)
-const       = 'let' IDENT ( ':' type )? '=' literal ';' ;
+const       = 'let' IDENT ( ':' type )? '=' literal ';' ;   (* a literal may carry a unit: `let G = 9.81<m/s^2>;` 0.30 *)
+unitdecl    = 'unit' IDENT ( '=' unit )? ';' ;              (* `unit` counts only here: an item starting `unit NAME` 0.30 *)
 test        = 'test' STRING block ;                       (* run by `tallow test`; 0.8 *)
 #+end_example
 
@@ -71,6 +73,8 @@ test        = 'test' STRING block ;                       (* run by `tallow test
 type        = ( 'own' | 'borrow' sources? | '?' )* base ;
 sources     = '(' IDENT ( ',' IDENT )* ')' ;          (* only on a result type, before a type: `-> borrow(a, b) str`; 0.17 *)
 base        = path                                   (* i64, str, Token, ast.Expr *)
+            | NUMTYPE '<' unit '>'                   (* f64<m/s>: the `<` touches the type name; 0.30 *)
+            | path '<' type ( ',' type )* '>'        (* Tree<i64>: a generic sum's instance; 0.15 *)
             | '[' type ']'
             | '{' type ':' type '}'
             | '(' ')'
@@ -78,7 +82,12 @@ base        = path                                   (* i64, str, Token, ast.Exp
             | '(' type ( ',' type )+ ')'             [0.5]
             | 'pure'? 'fn' '(' ( type ( ',' type )* )? ')' ( '->' type )?     [0.5; 'pure' 0.17]
             ;
+NUMTYPE     = 'i8' | 'i16' | 'i32' | 'i64' | 'u8' | 'u16' | 'u32' | 'u64' | 'int' | 'f32' | 'f64' ;
+unit        = uterm ( ( '*' | '/' ) uterm )* ;                       (* left to right: a/b*c is a*c/b; 0.30 *)
+uterm       = ( path | '1' | '(' unit ')' ) ( '^' '-'? INT )? ;      (* m, si.m, 1/s, s^-2, (m/s)^2 *)
 #+end_example
+
+A unit's =<= must touch the type name or the number before it (no whitespace), so =x as f64 < y= and =0 < n= stay comparisons; a =>>= after a unit in a type closes both the unit and an enclosing type argument list (=Box<f64<m>>=), but after a number literal only a plain =>= does (=0<n>>1= is a comparison with a shift). See [[file:../language/units.org::#syntax][units]].
 
 * Statements
 :PROPERTIES:
@@ -117,6 +126,7 @@ mul         = unary ( ( '*' | '/' | '%' ) unary )* ;
 unary       = ( '-' | '!' | '~' ) unary | postfix ( 'as' type | 'is' path )* ;
 postfix     = primary ( '(' args? ')' | '.' IDENT | '.' INT | '[' expr ']' | '[' expr? '..' expr? ']' | '?' )* ;   (* t.0: a tuple element, 0.5 *)
 primary     = INT | FLOAT | STRING | CHAR | 'true' | 'false' | 'none'
+            | ( INT | FLOAT ) '<' unit '>'             (* a unit literal 5.0<m/s>: `<` touches the number; 0.30 *)
             | 'some' unary                          (* `some x.f()` wraps the call *)
             | IDENT | UIDENT '{' inits? '}' | UIDENT '.' UIDENT '{' inits? '}'
             | '(' expr ')' | '(' expr ( ',' expr )+ ','? ')'     (* a tuple, 0.5 *)

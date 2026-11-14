@@ -4,17 +4,14 @@ Source of truth: `docs/language/*.org` in the tallow tree. Versions: features ma
 
 | Release | Adds |
 |---------|------|
-| 0.1.0 | the core language (built by tallow0, retired in 0.11) |
-| 0.2.0 | self-hosted `tallow` (same language) |
+| 0.1.0, 0.2.0 | the core language (built by tallow0, retired in 0.11); self-hosted `tallow` in 0.2 |
 | 0.3.0 | GIR imports, `.h`/`.gir` emission, `tallow explain` |
 | 0.4.0 | flow ownership (`move`, use-after-move) |
 | 0.5.0 | clauses, guards, `where`, lambdas, `|>`, `_` partials, tuples, generics, `pure fn` |
 | 0.6.0 | `iface`/`impl`, `@gtype`, `@prop`, `@signal`, `@specialize` |
 | 0.7.0 | `async`/`await`, `block` |
 | 0.8.0 | `$(...)`, pipelines, globs, heredocs, `tallow run`, `test` blocks |
-| 0.9.0 | `tallow fmt`, `tallow-lsp` |
-| 0.10.0 | `inline lua`, `inline bash` |
-| 0.11.0 | builds from checked-in `bootstrap/tallowc.c`; tallow0 gone (no language change) |
+| 0.9.0, 0.10.0 | `tallow fmt`, `tallow-lsp`; `inline lua`, `inline bash` |
 | 0.12.0 | libtallow-1.0 (embedding, see embedding.md); GIR `GLib.PtrArray` of utf8 ↔ `[str]`, throwing GIR scalar results |
 | 0.15.0 | tail calls + `@tailrec`, generic sums `type T<a>`, `**`, operator ifaces (`tallow.ops`), `tallow.math`, `tallow.num` (GMP/MPFR), `uses pkg`, contracts + `tallow verify`, `prop` tests |
 | 0.16.0 | `tallow.lua` (`LuaState` per plugin), `inline lua in st`, `@lua("a.b")` functions Lua calls back |
@@ -25,9 +22,10 @@ Source of truth: `docs/language/*.org` in the tallow tree. Versions: features ma
 | 0.21.0 | hot reload: `--reloadable`, `TallowModule` reload, `tallow run --watch` |
 | 0.22.0 | suet: the bytecode VM (`tallow run --backend=suet`, `tallow repl`, `libtallow-suet`; see suet.md), held to a program's `uses`; borrowck: `own` params holding borrows hand them on and count in elision, `-> borrow(a, b) own T` |
 | 0.24.0 | deferred sandbox: `uses sandbox(deferred);` + `sandbox_apply()` / `sandbox_decline(r)` / `sandbox_active()` (E1005, E1006) |
+| 0.27.0 | library APIs from `@gtype` (gir.md): `@gtype` enums, `@gerror` domains, `opaque` / `private_new`, field defaults, `@prop(readonly)`, accessor overrides, `notify.emit("p")`, `@internal`, `@error_result(v)`, doc comments, `--public-header` |
 | 0.28.0 | `@gtype(boxed, refcounted)` (ref/unref, finalize hook; gir.md), top-level `inline c { .. }` (inline.md); libtallow-suet written in Tallow |
 | 0.29.0 | reload state: `@state struct` + `<snake>_get()` / `<snake>_set(v)` (needs `fn <snake>_init() -> own T`), `@migrate pure fn m(old: own StateV1) -> own State` run by a hot reload when the state's layout changed (E1401–E1409) |
-| 0.27.0 | library APIs from `@gtype` (gir.md): `@gtype` enums, `@gerror` domains, `opaque` / `private_new`, field defaults, `@prop(readonly)`, accessor overrides, `notify.emit("p")`, `@internal`, `@error_result(v)`, doc comments, `--public-header` |
+| 0.30.0 | units of measure: `unit m;`, `f64<m/s>`, `5.0<m>`, `tallow.units` (E1101–E1110) |
 | 0.25.0 | purity follows bindings into params (match/for/let), GObjects read-only in pure code unless made there; `own` params assignable; `@changes(b)`; pure `Buf`; `take(p)` / `replace(p, v)`; `move t` of owning tuples; `s[i]` O(i) |
 
 ## Lexical
@@ -185,12 +183,14 @@ Arrays: `len is_empty push pop last remove clear`, `insert` (pointer elements on
 
 ```tallow
 @state
-struct State { total: i64, note: own str }      /* one per program, plain struct (E1401, E1402) */
+struct State { total: i64, note: own str }   /* one per program (E1401, E1402) */
 fn state_init() -> own State { return State { total = 0, note = "" }; }   /* required (E1403) */
-fn bump() { let s = state_get(); s.total += 1; }  /* get: borrowed, made by init on first use */
-fn send(m: Msg) { state_set(update(state_get(), m)); }   /* set: same layout keeps the address */
 struct StateV1 { count: i64 }                   /* the running build's layout, any name */
 @migrate
 pure fn migrate(old: own StateV1) -> own State { return State { total = old.count, note = "" }; }
 ```
 Accessors are impure (pure code cannot call them). Migrations: `pure` (E1404), `(old: own PlainStruct) -> own State [! GError]` (E1405), need `@state` (E1406), one per input layout (E1407), not the current layout (E1408), `@migrate` before a fn (E1409). Matched by structural layout (field names/types/ownership; own struct/sum names ignored). Reload: same layout → kept; changed + migration → trial in a forked child, then for real (`::state-migrated`); no migration → refused, message quotes the running decl; trial fails/panics/crashes → refused at the swap, old code + state kept. Old-build closures reading a migrated state panic (layout check in get). suet: unsupported. Docs: docs/language/reload-state.org.
+
+## Units of measure (tallow 0.30)
+
+`unit m;`, `f64<m/s>`, `5.0<m>`: checked at compile time, erased in C. See [units.md](units.md).

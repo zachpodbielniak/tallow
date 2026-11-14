@@ -1,0 +1,19 @@
+/* E1101 / E1102: the bug units exist for: a pressure where a speed goes */
+unit knots;
+unit psi;
+
+fn set_autothrottle(target: f64<knots>) {
+	print("target ${target}");
+}
+
+fn main() {
+	let airspeed = 140.0<knots>;
+	let manifold = 29.9<psi>;
+	set_autothrottle(manifold);
+	let margin = airspeed - manifold;
+	if airspeed > manifold {
+		print("?");
+	}
+	let plain: f64<knots> = 120.0;
+	print("${margin} ${plain}");
+}

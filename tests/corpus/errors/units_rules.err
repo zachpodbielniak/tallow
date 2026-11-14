@@ -1,0 +1,40 @@
+units_rules.tlw:6:6: error[E1110]: the unit `a` is defined in terms of itself
+     6 | unit a = b;
+       |      ^
+units_rules.tlw:8:16: error[E1103]: unknown unit `furlong`; declare it (`unit furlong;`) or import the module that does (`import tallow.units;` has the SI units)
+     8 | unit speed = m/furlong;
+       |                ^
+units_rules.tlw:19:17: error[E1105]: argument `x` of `c_sqrt` is a C `f64` without a unit, and this value is `f64<m>`; strip the unit explicitly: `... as f64`
+    19 | 	let r = c_sqrt(d);
+       | 	               ^
+units_rules.tlw:20:12: error[E1106]: cannot cast `f64<m>` to `f64<s>`: `as` adds a unit to a plain number or strips one, it never relabels one unit as another; convert with a function that says how
+    20 | 	let q = d as f64<s>;
+       | 	          ^
+units_rules.tlw:21:12: error[E1107]: `**` needs dimensionless operands, not `f64<m>` and `f64`; strip the units with `as` (multiply instead: `x * x` has the unit squared)
+    21 | 	let p = d ** 2.0;
+       | 	          ^
+units_rules.tlw:22:15: error[E1107]: `&` needs dimensionless operands, not `i64<m>` and `i64<m>`; strip the units with `as`
+    22 | 	let k = 3<m> & 1<m>;
+       | 	             ^
+units_rules.tlw:23:10: error[E1107]: `~` needs a dimensionless operand, not `i64<m>`; strip the unit with `as`
+    23 | 	let z = ~(3<m>);
+       | 	        ^
+units_rules.tlw:25:9: error[E1108]: `f64<m>` *= `f64<s>` would change the unit of the target; write `x = x * y` into a variable of the new unit
+    25 | 	acc *= t;
+       | 	       ^
+units_rules.tlw:26:9: error[E1101]: cannot add `f64<s>` to `f64<m>`: the units `s` and `m` differ; units never convert implicitly: convert the value with a function that says how
+    26 | 	acc += t;
+       | 	       ^
+units_rules.tlw:27:13: error[E1104]: `str` takes no type arguments, and only number types take a unit (`f64<m>`, `i64<s>`)
+    27 | 	let label: str<m> = "x";
+       | 	           ^
+units_rules.tlw:28:14: error[E1103]: `Point` is not a unit
+    28 | 	let u = 1.0<Point>;
+       | 	            ^
+units_rules.tlw:29:14: error[E1103]: unknown unit `parsec`; declare it (`unit parsec;`) or import the module that does (`import tallow.units;` has the SI units)
+    29 | 	let w = 1.0<parsec>;
+       | 	            ^
+units_rules.tlw:30:13: error[E1103]: unknown unit `furlong`; declare it (`unit furlong;`) or import the module that does (`import tallow.units;` has the SI units)
+    30 | 	acc += 1.0<furlong>;
+       | 	           ^
+tallow: 13 errors

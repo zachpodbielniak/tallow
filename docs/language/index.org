@@ -3,7 +3,7 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs language
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-08T21:00:00-0500
+#+updated: 2026-11-13T14:00:00-0500
 #+version: 0.0.1
 
 * Pages
@@ -31,5 +31,6 @@
 | [[file:testing.org][Testing]] | =test= blocks and =tallow test= | 0.8.0 |
 | [[file:contracts.org][Contracts]] | =requires=, =ensures=, =decreases=, loop =invariant=; runtime checks and =tallow verify= (SMT) | 0.15.0 |
 | [[file:capabilities.org][Capabilities]] | =uses fs("/tmp"), net, exec, env, ffi, gui;=, checked through calls; the Landlock + seccomp sandbox =main= applies; =tallow check --caps= | 0.18.0 |
+| [[file:units.org][Units of measure]] | =unit m;=, =f64<m/s>=, =5.0<m>=: units checked at compile time, erased in the C; =tallow.units= | 0.30.0 |
 | [[file:math.org][Math]] | =**=, operators on your own types (=tallow.ops=), =tallow.math=, =tallow.num= (=BigInt=, =Rational=, =BigFloat=), =uses pkg= | 0.15.0 |
 | [[file:reload-state.org][Reload state]] | =@state= (the state a hot reload keeps), =@migrate= (pure functions carrying it across a layout change) | 0.29.0 |

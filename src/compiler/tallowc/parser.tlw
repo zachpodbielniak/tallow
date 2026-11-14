@@ -984,7 +984,8 @@ fn parser_path(p: Parser) -> own str {
 }
 
 pure fn te_new(kind: TEKind, l: own Loc) -> own TypeExpr {
-	return TypeExpr { kind = kind, loc = l, q = QDefault, nullable = false, name = "", elem = none, key = none, elems = [], is_pure = false };
+	return TypeExpr { kind = kind, loc = l, q = QDefault, nullable = false, name = "", elem = none, key = none, elems = [], is_pure = false,
+		has_unit = false, units = [] };
 }
 
 /* deep copy (a signature's types are shared by name with its definition) */
@@ -1008,6 +1009,10 @@ pure fn te_copy(t: TypeExpr) -> own TypeExpr {
 	}
 	for e in t.elems {
 		c.elems.push(te_copy(e));
+	}
+	c.has_unit = t.has_unit;
+	for u in t.units {
+		c.units.push(UnitFactor { name = u.name.dup(), exp = u.exp, loc = loc_copy(u.loc) });
 	}
 	return c;
 }
@@ -1124,7 +1129,16 @@ fn parse_type(p: Parser) -> own TypeExpr {
 	} else if p.at(TIdent) {
 		te = te_new(TENamed, loc_copy(start));
 		te.name = parser_path(p);
-		if p.at(Lt) {
+		if is_number_name(te.name) {
+			/* a unit of measure (tallow 0.30): `f64<m/s>`, the `<` touching
+			 * the type's name; `x as f64 < y` stays a comparison */
+			if p.at(Lt) && parser_adjacent(p, 0) {
+				p.advance();
+				te.has_unit = true;
+				te.units = parse_unit_expr(p);
+				close_unit(p);
+			}
+		} else if p.at(Lt) {
 			/* type arguments of a generic sum: `Tree<i64>`, `Pair<str, Tree<u8>>` */
 			p.advance();
 			while !p.at(TEof) {
@@ -1163,6 +1177,157 @@ fn parse_type(p: Parser) -> own TypeExpr {
 	te.q = q;
 	te.nullable = nullable;
 	return te;
+}
+
+/* ---- units of measure (tallow 0.30, docs/language/units.org) ---- */
+
+/* the number types, which may carry a unit */
+pure fn is_number_name(n: str) -> bool {
+	return match n {
+		"i8" => true, "i16" => true, "i32" => true, "i64" => true, "u8" => true, "u16" => true,
+		"u32" => true, "u64" => true, "int" => true, "f32" => true, "f64" => true,
+		_ => false,
+	};
+}
+
+/* does the token `ahead` of the current one touch the token before it */
+pure fn parser_adjacent(p: Parser, ahead: i64) -> bool {
+	let a = p.tok_at(ahead - 1);
+	let b = p.tok_at(ahead);
+	return b.loc.src == a.loc.src && b.loc.off == a.loc.off + a.len;
+}
+
+/*
+ * unit_suffix_ahead: after a number, is `<unit>` its unit (`5.0<m/s>`)?
+ * The `<` must touch the number and be followed by unit tokens only up
+ * to a plain `>`. Every such text was a type error before units (`0<a>b`
+ * orders a bool), so nothing that compiled changes meaning; `0<n {`,
+ * `0 < n` and `0<n>>1` stay comparisons.
+ */
+pure fn unit_suffix_ahead(p: Parser) -> bool {
+	if !p.at(Lt) || !parser_adjacent(p, 0) {
+		return false;
+	}
+	var i = 1;
+	while true {
+		let k = p.tok_at(i).kind;
+		if k == Gt {
+			return i > 1;
+		}
+		if !(k == TIdent || k == Dot || k == Star || k == Slash || k == Caret || k == Minus || k == TInt || k == LParen || k == RParen) {
+			return false;
+		}
+		i += 1;
+	}
+	return false;
+}
+
+/* the `>` closing a unit; half of a `>>` in `Tree<f64<m>>` */
+fn close_unit(p: Parser) {
+	if p.at(Shr) {
+		p.toks[p.pos].kind = Gt;
+		return;
+	}
+	p.expect(Gt, "to close the unit");
+}
+
+/*
+ * parse_unit_expr: `kg*m/s^2`, `1/s`, `(m/s)^2`, `si.m`, flattened into
+ * factors with exponents (division negates, `^n` multiplies, `1` adds
+ * nothing):  unit = term (('*' | '/') term)* ;
+ * term = (path | '1' | '(' unit ')') ('^' '-'? INT)?
+ */
+fn parse_unit_expr(p: Parser) -> own [UnitFactor] {
+	var out: [UnitFactor] = [];
+	parse_unit_product(p, out, 1);
+	return out;
+}
+
+fn parse_unit_product(p: Parser, out: [UnitFactor], sign: i64) {
+	parse_unit_term(p, out, sign);
+	while p.at(Star) || p.at(Slash) {
+		var s = sign;
+		if p.advance().kind == Slash {
+			s = 0 - sign;
+		}
+		parse_unit_term(p, out, s);
+	}
+}
+
+fn parse_unit_term(p: Parser, out: [UnitFactor], sign: i64) {
+	let start = out.len();
+	let t = p.tok();
+	if t.kind == LParen {
+		p.advance();
+		parse_unit_product(p, out, 1);
+		p.expect(RParen, "to close the unit");
+	} else if t.kind == TInt {
+		p.advance();
+		if t.text != "1" {
+			p.d.error(t.loc, "E1109", "a number in a unit can only be `1` (dimensionless), not `${t.text}`; scale factors are not units");
+		}
+	} else if t.kind == TIdent {
+		let l = p.here();
+		let name = parser_path(p);
+		out.push(UnitFactor { name = name, exp = 1, loc = l });
+	} else {
+		p.d.error(t.loc, "E1109", "expected a unit name, `1` or `(` in a unit, found ${describe(t)}");
+		return;
+	}
+	var e = 1;
+	if p.accept(Caret) {
+		let neg = p.accept(Minus);
+		let et = p.tok();
+		if et.kind == TInt {
+			p.advance();
+			e = et.text.parse_i64() ?? 1;
+			if neg {
+				e = 0 - e;
+			}
+			if e == 0 {
+				p.d.error(et.loc, "E1109", "a unit's exponent cannot be 0");
+				e = 1;
+			}
+		} else {
+			p.d.error(et.loc, "E1109", "expected an integer exponent after `^` in a unit, found ${describe(et)}");
+			if et.kind == TIdent || et.kind == TFloat {
+				p.advance();
+			}
+		}
+	}
+	for k in start..out.len() {
+		out[k].exp = out[k].exp * e * sign;
+	}
+}
+
+/* a number literal, with its unit when one follows: `5.0<m>` is a cast
+ * of `5.0` to its own type with that unit */
+fn unit_literal(p: Parser, lit: own Expr) -> own Expr {
+	if !unit_suffix_ahead(p) {
+		return lit;
+	}
+	let l = loc_copy(lit.loc);
+	p.advance();
+	var te = te_new(TENamed, p.here());
+	te.has_unit = true;
+	te.units = parse_unit_expr(p);
+	p.expect(Gt, "to close the unit");
+	return mk_expr(ECast { operand = lit, target = te }, l);
+}
+
+/* `unit m;` or `unit N = kg*m/s^2;` */
+fn parse_unit_decl(p: Parser) -> own Item {
+	p.advance();
+	let l = p.here();
+	let name = p.expect_ident("a unit name");
+	var factors: [UnitFactor] = [];
+	var alias = false;
+	if p.accept(Assign) {
+		alias = true;
+		factors = parse_unit_expr(p);
+	}
+	p.expect(Semi, "after the unit declaration");
+	return mk_item(IUnit { factors = factors, alias = alias }, l, name);
 }
 
 /* `! GError` after a return type */
@@ -1385,11 +1550,11 @@ fn parse_primary(p: Parser) -> own Expr {
 	match t.kind {
 		TInt => {
 			p.advance();
-			return parse_int_text(p, t);
+			return unit_literal(p, parse_int_text(p, t));
 		}
 		TFloat => {
 			p.advance();
-			return mk_expr(EFloat { value = t.text.parse_f64() ?? 0.0 }, l);
+			return unit_literal(p, mk_expr(EFloat { value = t.text.parse_f64() ?? 0.0 }, l));
 		}
 		TString => {
 			p.advance();
@@ -3459,6 +3624,9 @@ fn parse_items(p: Parser, m: Module) {
 					p.lambda_count += 1;
 					tf.test_title = tt.text.dup();
 					m.items.push(tf);
+				} else if t.text == "unit" && nk == TIdent {
+					/* unit m; unit N = kg*m/s^2; (tallow 0.30) */
+					m.items.push(parse_unit_decl(p));
 				} else if nk == ColonColon {
 					parse_signature(p);
 				} else if nk == LParen {
@@ -3674,7 +3842,7 @@ pure fn attr_only(b: [u8], start: i64, end: i64) -> bool {
 fn defaults_fn(p: Parser, st: Item) -> own Item {
 	let l = loc_copy(st.loc);
 	let te = TypeExpr { kind = TENamed, loc = loc_copy(l), q = QDefault, nullable = false, name = st.name.dup(),
-		elem = none, key = none, elems = [], is_pure = false };
+		elem = none, key = none, elems = [], is_pure = false, has_unit = false, units = [] };
 	var params: [Param] = [];
 	params.push(Param { name = "self".dup(), texpr = te, loc = loc_copy(l), ty = -1, ownp = false, sym = -1 });
 	var stmts: [Stmt] = [];

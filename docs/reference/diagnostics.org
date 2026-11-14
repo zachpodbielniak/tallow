@@ -3,7 +3,7 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs reference diagnostics
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-12T21:00:00-0500
+#+updated: 2026-11-13T14:00:00-0500
 #+version: 0.20.0
 
 * Format
@@ -17,7 +17,7 @@ file.tlw:12:9: error[E0501]: non-exhaustive match: missing Blue
 tallow: 1 error
 #+end_example
 
-Codes are stable: the hundreds digit names the stage (1 lexer, 2 parser, 3 names, 4 types, 5 match, 6 ownership, 7 inline blocks, 8 program, 9 the project manifest =tallow.yaml=). The table lives in =src/compiler/tallowc/diag.tlw=; =tests/support/check-diagnostics.sh= fails the build if this page and the compiler disagree, or if a code the compiler emits has no test in =tests/corpus/errors/=, =tests/corpus/manifest/= or =tests/*.c= (=tests/test-check.c= holds one small case per lexer, parser and checker code).
+Codes are stable: the hundreds digit names the stage (1 lexer, 2 parser, 3 names, 4 types, 5 match, 6 ownership, 7 inline blocks, 8 program, 9 the project manifest =tallow.yaml=, 10 capabilities, 11 units of measure). The table lives in =src/compiler/tallowc/diag.tlw=; =tests/support/check-diagnostics.sh= fails the build if this page and the compiler disagree, or if a code the compiler emits has no test in =tests/corpus/errors/=, =tests/corpus/manifest/= or =tests/*.c= (=tests/test-check.c= holds one small case per lexer, parser and checker code).
 
 * Codes
 :PROPERTIES:
@@ -332,6 +332,39 @@ The root file or an imported file could not be read.
 
 ** E1006 sandbox mode outside the program's main
 (0.24.0) =sandbox(deferred)= sets how the program's =main= applies its sandbox, so only the module that defines =main= (in its =uses= list) or =main='s own =uses= clause may state it. Remove it from libraries and other functions.
+
+** E1101 operands with different units
+:PROPERTIES:
+:CUSTOM_ID: units
+:END:
+(0.30.0) =+=, =-=, =%=, a comparison, =+==, =-== or =%== on numbers whose units differ: =airspeed + manifold= with =f64<knots>= and =f64<psi>=. The message shows both units normalized. Units never convert implicitly; convert one side with a function that says how, and give a plain number its unit (=0.0<m>=, not =0.0=). See [[file:../language/units.org::#rules][units]].
+
+** E1102 value with the wrong unit
+(0.30.0) A value goes into a slot (an argument, initializer, assignment, return value, field, element) of the same number type with another unit, or with none: =set_speed(pressure)=, =let d: f64<m> = 5.0;=. Write the literal with its unit (=5.0<m>=), add a unit to a plain number with =as f64<m>=, strip one with =as f64=, or convert with a function.
+
+** E1103 unknown unit
+(0.30.0) A unit names nothing visible here, or something that is not a =unit= item. Declare it (=unit knots;=), import the module that declares it (=import tallow.units;= has the SI units), or qualify it (=physics.m=).
+
+** E1104 unit on a type that is not a number
+(0.30.0) Only the number types (=i8= .. =u64=, =int=, =f32=, =f64=) carry units; =str<m>=, =bool<s>= and other primitive types with angle brackets are rejected.
+
+** E1105 unit-carrying value passed to a C function
+(0.30.0) An =extern fn= or GIR function takes a plain number and the argument has a unit: =sqrt(area)=. C knows no units, so strip it where it leaves Tallow: =sqrt(area as f64)=. Declaring the =extern fn= with units (=extern fn f(v: f64<m>)=) states what the C function's number means instead.
+
+** E1106 cast between two different units
+(0.30.0) =x as f64<psi>= where =x= is an =f64<knots>=: =as= adds a unit to a plain number or strips one, but never relabels one unit as another, because that is exactly the mix-up units exist to catch. Convert with a function; if the relabelling is really meant, strip first: =(x as f64) as f64<psi>=.
+
+** E1107 operator needs dimensionless operands
+(0.30.0) =**=, =&=, =|=, =^=, =<<=, =>>= and =~= on a unit-carrying number. A power's unit would depend on the exponent's value; multiply instead (=x * x= is =m^2=), or strip the units with =as=.
+
+** E1108 compound assignment would change the unit
+(0.30.0) =x *= y= or =x /= y= where =y= has a unit: the result's unit differs from =x='s, and a variable's type cannot change. Multiply by a plain number, or compute =x * y= into a variable of the new unit.
+
+** E1109 malformed unit
+(0.30.0) A unit is unit names, =1=, =*=, =/=, parentheses and =^= with a nonzero integer exponent. A number other than =1= (=1000*m=: a scale factor is not a unit; declare =unit km;= and convert with a function), an exponent of =0= or a missing exponent is rejected.
+
+** E1110 unit defined in terms of itself
+(0.30.0) An alias that reaches itself: =unit a = b; unit b = a;=. Make one of them a base unit (=unit a;=).
 
 ** E1401 @state on something that is not a plain struct
 (0.29) =@state= marks the program's reload state ([[file:../language/reload-state.org][reload state]]): it goes before a plain =struct= (not a =@gtype= class or boxed type, not a function or sum). A hot reload moves the state between builds by its layout, which only the program's own structs have.

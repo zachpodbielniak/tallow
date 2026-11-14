@@ -3,7 +3,7 @@
 #+authors: Zach Podbielniak
 #+categories: tallow design decisions
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-13T12:00:00-0500
+#+updated: 2026-11-13T14:00:00-0500
 #+version: 0.28.0
 
 * Locked decisions
@@ -37,6 +37,7 @@
 | =unsafe= | =unsafe { }= and =unsafe fn= silence the borrow checker for the operations inside and change no C; calling an =unsafe fn= needs an unsafe context; inline blocks are implicitly unsafe (decided 2026-11-12 with 0.17) |
 | Capabilities | opt-in: nothing is checked or sandboxed until a module or function outside the standard library declares =uses= capabilities (=uses none;= declares an empty set); the compiler checks kinds (=fs.read=, =fs.write=, =net.connect=, =net.bind=, =exec=, =env=, =ffi=, =gui=), the sandbox enforces paths and ports; =main= applies its own grant through Landlock and a raw seccomp BPF filter (no libseccomp); function values are charged where they are made; unknown GIR namespaces and user =extern fn= need =ffi=; =gui= is coarse (reads the whole filesystem); E10xx codes (decided 2026-11-12 with 0.18; see [[#capabilities][why]]) |
 | C prefixes | types =Tlw*=, functions =tlw_*=, macros =TLW_*=; libtallow =Tallow*= / =tallow_*= |
+| Units of measure | part of a number's type (=f64<m/s>=), a normalized product of base units with integer exponents, compared by canonical key; checked by pure functions (=tallowc.units=) and erased in the C; plain literals are dimensionless and units are written =5.0<m>=; =*= and =/= combine, =+=, =-=, comparisons need equal units; conversions only through functions, =as= adds or strips a unit but never relabels; units stop at C/GIR parameters (explicit =as f64=); E11xx codes (decided 2026-11-13 with 0.30; see [[#units][why]]) |
 
 * Why these
 :PROPERTIES:
@@ -211,3 +212,19 @@ libtallow-suet's GObject layer (=tallow-suet.c=, about 1,800 lines) and the non-
 - *The host table is a =@gtype= class* (=SuetHost=): the library, every driver, REPL session and plugin share it by reference. The library's callbacks are closures holding the =TallowSuet= weakly (the table is the object's own field), connected on first use rather than in a constructor, so a =TallowSuet= made by =g_object_new()= (GI's default) works too.
 - *What stays C, and why.* In =src/suet/suet-rt.c=: libffi calls, the handle table and libgirepository (=GIArgument= marshalling), and GObject property access through =GValue=s (the dispatch table calls those by C address). As =inline c= blocks: the staged =GValue=s (Tallow has no =GValue=) and two GVariant lookups GLib's GIR does not mark nullable (=suet.host=), a double's bits, printf with a run-time precision, stdio and the runtime's capability calls with a C string vector (=suet.rt=), the build's =-D= paths, =g_signal_has_handler_pending= and boxing a =TallowSuetValue= in a =GValue= (=suet.api=). The wrapping arithmetic and the =${v:spec}= formatting the VM's =step= calls are =pure= Tallow on =u64= words.
 - *Known differences*, none visible through the GIR: the integer properties' param specs allow negative values (Tallow has no range on =@prop=), the properties are not =G_PARAM_EXPLICIT_NOTIFY= (=g_object_set= of an unchanged value notifies), and the Tallow-written functions do not =g_return_if_fail= on a =NULL= instance (the six C-edge functions still do).
+
+** Units of measure (0.30)
+:PROPERTIES:
+:CUSTOM_ID: units
+:END:
+The motivating bug is a pressure in psi passed where a speed in knots goes: both are =gdouble=, and only a type can tell them apart. The choices, and why:
+- *A unit is part of the number's type, not an annotation beside it.* The =Type= record carries the unit's canonical key, and type equality compares it, so every place that already demands equal types (arguments, returns, fields, elements, generic instances, generic sums) demands equal units with no extra code; the unit-specific diagnostics (E1101, E1102, E1105) are a better message for a mismatch the type system already finds. Erasure is free for the same reason: the C type comes from the number kind, which a unit does not change, and suet runs on kinds too.
+- *Normalized products with integer exponents, keyed by a string.* =kg*m/s^2= is the map ={kg: 1, m: 1, s: -2}=, stored as a sorted key (="std:kg^1*std:m^1*std:s^-2"=), so equality is string equality and the algebra is a handful of =pure= functions over keys in =tallowc.units=, with test blocks, outside the checker. Bases are named =module:unit=, so two modules' =unit m;= are different units, like two modules' =struct P=. Aliases (=unit N = kg*m/s^2;=) resolve to the key of their definition: an alias is the same unit, not a new one.
+- *Plain literals are dimensionless; the unit is written on the literal.* F# makes the same choice. Letting =5.0= adopt the other operand's unit in =x + 5.0= would make =airspeed + 5.0= mean knots silently, which is the class of bug the feature exists for. =5.0<m>= is short, reads like the type, and keeps =2.0 * x= (dimensionless scaling) free of ceremony. A polymorphic zero (=x > 0.0= for any unit) was considered and left out: one special literal is one more rule, and =0.0<m>= is clearer.
+- *The literal syntax is safe by construction.* =NUMBER<...>= with a plain =>= was always a type error before units (it orders a =bool=), and the =<= must touch the number, so no program that compiled changes meaning; =0<n=, =0 < n= and =0<n>>1= stay comparisons. The same touching rule on types fixes =x as f64 < y=, which the type-argument parser used to swallow.
+- *Conversions are functions, never casts.* =as= adds a unit to a plain number or strips one (both visible), and =f64<knots> as f64<psi>= is E1106: relabelling is the bug. Declared scale factors (=unit km = 1000 * m;= with =convert(x, km)=) were weighed and left for later: they need a rule for which units are related, exact factors (=1852/3600=) and a story for offsets (degrees Celsius); a function is explicit, testable and costs nothing.
+- *Explicit at the C boundary.* A unit-carrying value passed to an =extern fn= or GIR function's plain number is E1105 rather than stripped implicitly: the =as f64= marks exactly where the checking stops. Implicit stripping would be convenient for =sqrt= and =print= but would make every C call a hole the reader cannot see.
+- *Unit variables in generic signatures are left out.* =fn sq<u>(x: f64<u>) -> f64<u^2>= needs unit unification (solving exponent equations) in the generics machinery; ordinary type variables already carry units (=fn twice<T>(x: T) -> T= keeps =f64<m>=), which covers the common same-unit helpers. Each unit is its own instance, with the unit mangled into the C name, so instances never collide.
+- *=unit= is contextual*, like =uses=, =test= and =prop=: a new keyword would break every program with a variable named =unit=.
+- *E11xx codes*, a new family after the capabilities' E10xx.
+

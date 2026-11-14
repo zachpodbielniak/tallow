@@ -1,0 +1,38 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallow.units - the SI units of measure (tallow 0.30,
+ * docs/language/units.org).
+ *
+ *   import tallow.units;
+ *   let d = 100.0<m>;
+ *   let t = 9.58<s>;
+ *   let v: f64<m/s> = d / t;
+ *   let f: f64<N> = 80.0<kg> * 9.81<m/s^2>;
+ *
+ * The seven SI base units, and derived units as aliases of their
+ * products: `N` is `kg*m/s^2`, so a `f64<N>` and a `f64<kg*m/s^2>` are
+ * the same type. Units are checked at compile time and erased in the C
+ * (a `f64<m>` is a gdouble). Scaled units (km, h, knots) are not here:
+ * a unit is not a number, so declare them as base units of your own
+ * (`unit knots;`) and convert with functions that say how.
+ */
+module tallow.units;
+
+/* base units */
+unit m;
+unit kg;
+unit s;
+unit A;
+unit K;
+unit mol;
+unit cd;
+
+/* derived units */
+unit Hz = 1/s;
+unit N = kg*m/s^2;
+unit Pa = N/m^2;
+unit J = N*m;
+unit W = J/s;
+unit C = A*s;
+unit V = W/A;
+unit ohm = V/A;

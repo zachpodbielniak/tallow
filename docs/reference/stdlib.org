@@ -3,7 +3,7 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs reference
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-11T12:00:00-0500
+#+updated: 2026-11-13T14:00:00-0500
 #+version: 0.13.4
 
 * tallow.prelude
@@ -60,6 +60,7 @@ All of them are =pure= (tallow 0.25.0); the ones that change the buffer (=push*=
 | =tallow.ops= | =Add=, =Sub=, =Mul=, =Div=, =Rem=, =Pow=, =Neg=, =Eq=, =Ord=: the interfaces behind operators on your own types ([[file:../language/math.org::#operators][math]]) | 0.15.0 |
 | =tallow.num= (=N=) | =BigInt=, =Rational=, =BigFloat= on GMP / MPFR, with operators ([[file:../language/math.org::#tallow-num][math]]) | 0.15.0 |
 | =tallow.lua= (=Lua=) | =LuaState= (=new=, =name=, =dostring= (needs =ffi=), =dofile= (=ffi=, =fs.read=), =has_function=, =remove=), =current_name=; with =@lua= exports ([[file:../language/inline-blocks.org::#lua-host][Lua host]]) | 0.16.0 |
+| =tallow.units= | the SI units of measure: base =m=, =kg=, =s=, =A=, =K=, =mol=, =cd=; derived =Hz= (=1/s=), =N= (=kg*m/s^2=), =Pa= (=N/m^2=), =J= (=N*m=), =W= (=J/s=), =C= (=A*s=), =V= (=W/A=), =ohm= (=V/A=) ([[file:../language/units.org][units]]) | 0.30.0 |
 | =tallow.list= (=L=) | =map=, =map_indexed=, =filter=, =fold=, =each=, =any=, =all=, =count=, =find=, =index_of=, =take=, =drop=, =reverse=, =range=, =sum= (see below) | 0.5.0 |
 
 * tallow.list
@@ -97,3 +98,20 @@ fn main() {
 Borrowed results point into the input array, which must outlive them. Since 0.13.4 a borrowed view can be passed on to the pure functions here (=L.reverse(xs) |> L.take(2)=): a =[borrow a]= is accepted for a =pure= generic function's borrowed =[a]= parameter, since a pure function cannot change, free or add to it. A function that is not =pure= still needs an owning =[a]= (E0401).
 
 Commands, pipelines and globs (0.8) are language syntax backed by the runtime's =tlw-sh= ([[file:runtime.org][runtime]]), and =test= blocks (0.8) are lowered to GTest by the compiler; neither needs an import.
+
+* tallow.units
+:PROPERTIES:
+:CUSTOM_ID: units
+:END:
+=import tallow.units;= (since 0.30) declares the SI units of measure; nothing else. Derived units are aliases, so =f64<N>= and =f64<kg*m/s^2>= are one type. Scaled and non-SI units (=km=, =h=, =knots=, =psi=) are not here: declare them as base units of your own and convert with functions ([[file:../language/units.org::#conversions][conversions]]).
+
+#+begin_src tallow :tangle check
+import tallow.units;
+
+fn main() {
+	let f: f64<N> = 75.0<kg> * 9.81<m/s^2>;
+	let p: f64<W> = f * 10.0<m> / 2.0<s>;
+	print("${f} N, ${p} W");
+}
+#+end_src
+

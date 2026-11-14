@@ -1,0 +1,11 @@
+/* E1109: a unit is names, `1`, `*`, `/`, parentheses and integer exponents */
+unit m;
+unit s;
+unit zero = m^0;
+unit scaled = 1000*m;
+
+fn main() {
+	let v = 1.0<m/s^x>;
+	let w: f64<(m*s)^-1> = 1.0<1/(m*s)>;
+	print("${v} ${w}");
+}

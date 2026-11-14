@@ -3,7 +3,7 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs reference lowering contract
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-12T22:00:00-0500
+#+updated: 2026-11-13T14:00:00-0500
 #+version: 0.21.0
 
 * The contract
@@ -270,3 +270,17 @@ Capabilities (tallow 0.18) are checked by the compiler (=tallowc.caps=) and chan
 | =fn f() uses exec, fs("/tmp") { .. }= (a function's grant) | nothing: checked by the compiler only | caps_main |
 | =extern fn f(..) = "c_f" uses fs.read;= | the extern as before; the clause is what callers need | caps_main |
 | a program without capabilities | no =tlw_caps= and no call: unchanged C | clauses |
+
+* Units of measure
+:PROPERTIES:
+:CUSTOM_ID: units
+:END:
+Units of measure (tallow 0.30) are checked by the compiler and erased: the C of a program with units is the C of the same program with every unit deleted. See [[file:../language/units.org][units]].
+| Tallow | C | Golden |
+|--------+---+--------|
+| =unit m;=, =unit N = kg*m/s^2;= | nothing | units |
+| =f64<m/s>=, =i64<psi>=, =[f64<m>]=, a field =mass: f64<kg>= | the number type's C: =gdouble=, =gint64=, =GArray *= of =gdouble=, =gdouble mass;= | units |
+| =5.0<m>=, =400<m>=, =let G = 9.81<m/s^2>;= | the bare literal: =5.0=, =400=, =const gdouble G = 9.81...;= | units |
+| =d / t=, =b.mass * G=, =total += d=, =v > 10.0<m/s>= | the same C operators on the plain numbers | units |
+| =v as f64= (strip), =raw as f64<m/s>= (add) | a cast to the number type: =((gdouble)(v))= | units |
+| =twice(d)= with =fn twice<T>(x: T) -> T=, =d: f64<m>= | one instance per distinct unit, the unit mangled into its name: =twice__f64_u__m_1(d)= | units |

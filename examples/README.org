@@ -28,6 +28,7 @@ Each directory is one program with a =README.org= saying what it shows. Line cou
 | [[file:calc/README.org][calc]] | expressions evaluated by embedded Lua, cross-checked by bash | Lua, bash | 76 (57) |
 | [[file:lua-host/README.org][lua-host]] | a plugin host: a Lua state per plugin, =@lua= callbacks, sandbox | Lua (=tallow.lua=) | 89 (64) |
 | [[file:geometry-lib/README.org][geometry-lib]] | a C library written in Tallow: header, GIR, a C consumer | (C ABI, GIR) | 49 (27) |
+| [[file:preflight/README.org][preflight]] | a takeoff check with units of measure: knots, psi, feet kept apart at compile time | (prelude), =tallow.units= | 68 (47) |
 | [[file:tally/README.org][tally]] | a =tallow.yaml= project: a program, a library target with a GIR, tests | (prelude), Gio | 71 (44) |
 
 * Running one

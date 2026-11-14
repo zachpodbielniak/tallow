@@ -1,0 +1,47 @@
+/* units of measure (0.30): arithmetic, comparisons, conversions written as
+ * functions, the SI module, and the parses units must not change */
+import tallow.units;
+
+unit knots;
+unit psi;
+unit nmi;
+unit h;
+
+/* a conversion says how: the factor lives in a function, never in a cast */
+pure fn knots_to_mps(v: f64<knots>) -> f64<m/s> = (v as f64) * 0.514444 as f64<m/s>;
+
+pure fn distance(v: f64<knots>, t: f64<h>) -> f64<nmi> = (v as f64 * (t as f64)) as f64<nmi>;
+
+pure fn mean<T>(a: T, b: T) -> T = a;
+
+fn main() {
+	let ias = 140.0<knots>;
+	let oil = 60.0<psi>;
+	let ground = knots_to_mps(ias);
+	print("ias ${ias} knots = ${ground} m/s");
+	print("oil ${oil} psi, low: ${oil < 25.0<psi>}");
+	print("leg ${distance(ias, 1.5<h>)} nmi");
+	let f: f64<N> = 75.0<kg> * 9.81<m/s^2>;
+	let e: f64<J> = f * 10.0<m>;
+	let p: f64<W> = e / 2.0<s>;
+	print("F ${f} E ${e} P ${p}");
+	let hz: f64<Hz> = 1.0 / 0.25<s>;
+	let back: f64<s> = 1.0 / hz;
+	print("hz ${hz} period ${back}");
+	var sum = 0<m>;
+	for d in [3<m>, 4<m>, 5<m>] {
+		sum += d;
+	}
+	print("sum ${sum} ${-sum} ${sum % 5<m>} ${mean(sum, 2<m>)}");
+	let area = 3.0<m> * 4.0<m>;
+	let side: f64<m^2> = area;
+	print("area ${side}");
+	let ratio = area / 2.0<m^2>;
+	print("ratio ${ratio * 2.0}");
+	/* what parsed before units still means the same */
+	let x = 3.0;
+	let n = 5;
+	if x as f64 < 4.0 && 0<n && 1 < n && n>>1 == 2 {
+		print("comparisons unchanged");
+	}
+}

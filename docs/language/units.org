@@ -1,0 +1,159 @@
+#+title: Units of measure
+#+description: f64<m/s>, i64<psi>, unit declarations and unit literals, checked at compile time and erased in the C
+#+authors: Zach Podbielniak
+#+categories: tallow docs language types units
+#+created: 2026-11-13T12:00:00-0500
+#+updated: 2026-11-13T12:00:00-0500
+#+version: 0.30.0
+
+Everything on this page is new in tallow 0.30.
+
+* Why
+:PROPERTIES:
+:CUSTOM_ID: why
+:END:
+A number that means a speed in knots and a number that means a pressure in psi are both =gdouble= in C, and nothing stops a program from handing one to code that expects the other. Units make that a compile error: =f64<knots>= and =f64<psi>= are different types, the checker follows units through =*= and =/=, and a mix-up such as passing manifold pressure as the autothrottle's target speed is reported where it is written. Units cost nothing at run time: they are erased in the lowering, so an =f64<m>= is a =gdouble= and =5.0<m>= is =5.0=.
+
+#+begin_src tallow :tangle check
+unit knots;
+unit psi;
+
+fn set_autothrottle(target: f64<knots>) {
+	print("target ${target} knots");
+}
+
+fn main() {
+	let airspeed = 140.0<knots>;
+	let manifold = 29.9<psi>;
+	set_autothrottle(airspeed);
+	/* set_autothrottle(manifold);   error[E1102]: ... the units `knots` and `psi` differ */
+	print("manifold ${manifold} psi");
+}
+#+end_src
+
+* Declaring units
+:PROPERTIES:
+:CUSTOM_ID: declaring
+:END:
+A unit is an item, like a type or a function:
+
+#+begin_src tallow :tangle check
+unit m;                 /* a base unit */
+unit s;
+unit kg;
+unit N = kg*m/s^2;      /* an alias: N is exactly kg*m/s^2 */
+unit Hz = 1/s;
+
+fn main() {
+	let f: f64<N> = 80.0<kg> * 9.81<m/s^2>;
+	let same: f64<kg*m/s^2> = f;
+	print("${same}");
+}
+#+end_src
+
+- =unit NAME;= declares a base unit; =unit NAME = UNIT;= an alias, the same unit as its definition (=f64<N>= and =f64<kg*m/s^2>= are one type).
+- =unit= is not a keyword: it declares a unit only at the start of an item followed by a name, so =unit= stays usable as a variable or function name.
+- Units are module-scoped and imported like types: =import physics;= makes =physics='s units usable as =m= (unqualified import) or =physics.m=. Two modules that both declare =unit m;= declare two different units.
+- A definition is resolved in its own module and may use units declared after it; one that reaches itself (=unit a = b; unit b = a;=) is E1110.
+- The standard module =tallow.units= has the seven SI base units (=m=, =kg=, =s=, =A=, =K=, =mol=, =cd=) and the derived =Hz=, =N=, =Pa=, =J=, =W=, =C=, =V=, =ohm= ([[file:../reference/stdlib.org::#units][reference]]).
+
+* Unit syntax
+:PROPERTIES:
+:CUSTOM_ID: syntax
+:END:
+A unit is unit names (dotted paths allowed), =1=, =*=, =/=, parentheses and integer exponents with =^=: =m=, =m/s=, =kg*m/s^2=, =1/s=, =s^-1=, =(m/s)^2=, =physics.m=. Division and multiplication are left to right (=a/b*c= is =a*c/b=). Malformed units are E1109: a number other than =1= (=1000*m=: a scale factor is not a unit), an exponent of =0= or a missing exponent.
+
+It goes in angle brackets in two places:
+
+| Where | Form | Example |
+|-------+------+---------|
+| on a number type | the type's name, then =<UNIT>= touching it | =f64<m/s>=, =i64<psi>=, =u32<1/s>=, =[f64<m>]=, =?f64<m>=, =Box<f64<m>>= |
+| on a number literal | the literal, then =<UNIT>= touching it | =5.0<m>=, =9.81<m/s^2>=, =400<m>=, =-3.5<K>= |
+
+The =<= must touch the type name or literal (no space). That keeps every program that parsed before units meaning the same thing: =x as f64 < y= and =0 < n= are comparisons, =0<n {= is a comparison (no closing =>=), =0<n>>1= compares with a shift; a =0<n>m= was a type error before (it orders a =bool=) and is now a literal with a unit. Units go on number types only (=i8= .. =u64=, =int=, =f32=, =f64=); =str<m>= or =bool<s>= is E1104.
+
+* The rules
+:PROPERTIES:
+:CUSTOM_ID: rules
+:END:
+A unit is a product of base units with integer exponents, kept normalized (sorted, zero exponents dropped); two units are equal when their normal forms are. The dimensionless unit is =1=, and a plain =f64= is =f64<1>=.
+
+| Operation | Rule | Result |
+|-----------+------+--------|
+| =a * b=, =a / b= | any units | the product or quotient: =m / s= is =m/s=, =m * m= is =m^2=, =m / m= is =1= |
+| =a + b=, =a - b=, =a % b= | equal units, else E1101 | that unit |
+| =a == b=, =<=, =<==, =>=, =>==, =!== | equal units, else E1101 | =bool= |
+| =-a= | any unit | that unit |
+| =a ** b=, =&=, =\vert=, =^=, =<<=, =>>=, =~a= | dimensionless operands, else E1107 | |
+| =x += y=, =x -= y=, =x %= y= | equal units, else E1101 | |
+| =x *= k=, =x /= k= | =k= dimensionless, else E1108 (the target's unit cannot change) | |
+| assignment, initializer, argument, return, field, element | the slot's unit, else E1102 | |
+| =x as f64<m>= | =x= dimensionless | adds the unit |
+| =x as f64= | any unit | strips it (=f64<m>= to =f64=) |
+| =x as f64<s>= with =x: f64<m>= | E1106: =as= never relabels one unit as another | |
+| =x as f32<m>= with =x: f64<m>= | same unit, other number type | allowed |
+
+- *Plain literals are dimensionless.* =5.0= is an =f64<1>=, so =x + 5.0= with =x: f64<m>= is E1101 and =let d: f64<m> = 5.0;= is E1102: write =5.0<m>=. Multiplying or dividing by a plain number keeps the unit (=2.0 * d= is =f64<m>=), so scaling needs no ceremony while adding a bare number does. A literal still takes the other side's number type (=3<m>= next to an =i32<m>= is an =i32=), never its unit.
+- *Comparisons with zero need the unit too*: =h > 0.0<m>=. A special polymorphic zero was considered and left out (see [[file:../decisions.org::#units][decisions]]): =0.0<m>= is short and says what is meant.
+- *Match patterns are plain numbers*: =match n { 3 => .., _ => .. }= on an =i64<s>= compares with =3<s>=; a pattern cannot carry a different unit.
+- *Generics carry units*: a type variable bound to =f64<m>= is =f64<m>= in the instance, so =fn twice<T>(x: T) -> T= returns an =f64<m>= for an =f64<m>=, and =Box<f64<m>>= holds metres. Each distinct unit is its own instance, with the unit in its C name (=twice__f64_u__m_1=); the C bodies are the same.
+
+* Conversions are explicit
+:PROPERTIES:
+:CUSTOM_ID: conversions
+:END:
+No unit ever converts to another implicitly, not even knots to metres per second. A conversion is a function that says how, which strips the unit, scales the number and adds the new one:
+
+#+begin_src tallow :tangle check
+import tallow.units;
+
+unit knots;
+
+pure fn knots_to_mps(v: f64<knots>) -> f64<m/s> = (v as f64) * 0.514444 as f64<m/s>;
+
+fn main() {
+	let ias = 140.0<knots>;
+	let v = knots_to_mps(ias);
+	print("${v} m/s");
+}
+#+end_src
+
+Declaring scale factors on units (=unit km = 1000 * m;= with a =convert= built-in) was weighed and left for later: it needs a rule for which units relate and an exact-arithmetic story for the factors, and a function is already explicit, testable and free.
+
+* The C boundary
+:PROPERTIES:
+:CUSTOM_ID: boundary
+:END:
+C knows no units. Passing a unit-carrying value to an =extern fn= or a GIR function whose parameter is a plain number is E1105: strip it in the open, =sqrt(area as f64)=, so the reader sees where the unit stops. A Tallow function taking a plain =f64= gets E1102 for the same value, with the same hint. Results of C functions are dimensionless; give them a unit with =as=: =read_sensor() as f64<psi>=.
+
+An =extern fn= may itself be declared with units (=extern fn c_speed() -> f64<knots> = "c_speed";=): the declaration is then the place that states what the C function's number means.
+
+* Everything else
+:PROPERTIES:
+:CUSTOM_ID: everything-else
+:END:
+- *Where units go*: parameters, results, locals, constants (=let G = 9.81<m/s^2>;=), struct fields and =@prop= properties, array and map elements, tuple elements, optionals (=?f64<m>=) and type arguments of generic sums. Units are on scalars only, so ownership is unchanged: a unit-carrying number is a value like any number.
+- *Contracts*: =requires h > 0.0<m>= and =ensures result >= h= are checked like the body. =tallow verify= skips functions with float parameters, with or without units.
+- *Interpolation prints the number only*: ="${d}"= with =d = 100.0<m>= is =100=. Erasure means the running program does not know the unit; write it in the text (="${d} m"=).
+- *Run time*: nothing. The C is exactly the C without units ([[file:../reference/lowering.org::#units][lowering]]); suet runs the same program identically.
+- *Tooling*: diagnostics and hover spell types with their units normalized (=f64<kg*m/s^2>=, =f64<m/s>=); hover on a unit shows its definition (=unit N = kg*m/s^2=); go to definition, references and rename work on unit names; =tallow fmt= leaves units as written. In the C header (=-H=) the GTK-Doc of a parameter names its unit (=a `f64<m/s>`=).
+- *Not yet*: unit variables in generic signatures (=fn sq<u>(x: f64<u>) -> f64<u^2>=), units on =GValue= / GIR exports (a property's or parameter's unit does not appear in the =.gir=), scale factors between units.
+
+* Diagnostics
+:PROPERTIES:
+:CUSTOM_ID: diagnostics
+:END:
+| Code | Meaning |
+|------+---------|
+| E1101 | =+=, =-=, =%=, a comparison, =+== or =-== on two different units |
+| E1102 | a value whose unit is not the slot's (argument, initializer, return, field, element) |
+| E1103 | an unknown unit, or a name that is not a unit |
+| E1104 | a unit (or type arguments) on a type that is not a number |
+| E1105 | a unit-carrying value passed to a C function's plain number parameter |
+| E1106 | =as= between two different units |
+| E1107 | =**=, a bitwise operator or a shift on a unit-carrying number |
+| E1108 | =*== or =/== with a unit-carrying right side |
+| E1109 | malformed unit syntax |
+| E1110 | a unit defined in terms of itself |
+
+See [[file:../reference/diagnostics.org::#units][the diagnostics reference]].

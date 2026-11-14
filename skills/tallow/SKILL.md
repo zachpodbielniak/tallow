@@ -44,6 +44,7 @@ Which features work depends on the version (see the roadmap table in [references
 | Sum types, `match`, patterns, exhaustiveness | [references/language.md](references/language.md#sum-types-and-match) |
 | What C a construct becomes | [references/lowering.md](references/lowering.md) |
 | GIR imports and `.gir` output (0.3), `@gtype` (0.6) | [references/gir.md](references/gir.md) |
+| Units of measure: `unit m;`, `f64<m/s>`, `5.0<m>`, `tallow.units`, E11xx (0.30) | [references/units.md](references/units.md) |
 | Lambdas, captures, pipelines (0.5) | [references/closures.md](references/closures.md) |
 | `pure fn`, pure function types `pure fn(a) -> b`, `own` params in pure code (0.5, 0.17) | [references/language.md](references/language.md#pure-functions-tallow-05-017) |
 | `async`/`await` (0.7), `$(...)`, globs, heredocs, scripts, `test` blocks (0.8) | [references/async-bash-scripts.md](references/async-bash-scripts.md) |

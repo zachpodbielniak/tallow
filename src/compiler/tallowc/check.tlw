@@ -16,6 +16,7 @@ import tallowc.types;
 import tallowc.parser;
 import tallowc.borrow;
 import tallowc.caps;
+import tallowc.units;
 
 /* ---- naming ---- */
 
@@ -332,6 +333,18 @@ fn resolve_type(c: Compiler, te: TypeExpr) -> i64 {
 			match prim_kind(te.name) {
 				some k => {
 					t = mk_type(c, k);
+					if te.has_unit {
+						/* `f64<m/s>` (tallow 0.30): erased in the C */
+						match resolve_unit(c, te.units) {
+							some u => {
+								c.types[t].unit = u.dup();
+							}
+							none => return TY_ERROR,
+						}
+					} else if te.elems.len() > 0 {
+						c.d.error(te.loc, "E1104", "`${te.name}` takes no type arguments, and only number types take a unit (`f64<m>`, `i64<s>`)");
+						return TY_ERROR;
+					}
 				}
 				none => {
 					let id = lookup_path(c, te.name, some loc_copy(te.loc));
@@ -375,6 +388,163 @@ fn resolve_type(c: Compiler, te: TypeExpr) -> i64 {
 		note_opt_enum(c, t);
 	}
 	return t;
+}
+
+/* ---- units of measure (tallow 0.30, docs/language/units.org) ---- */
+
+/*
+ * resolve_unit: the canonical key (tallowc.units) of a unit's factors, in
+ * the current module; none after reporting an unknown unit (E1103) or a
+ * cycle (E1110).
+ */
+fn resolve_unit(c: Compiler, factors: [UnitFactor]) -> own ?str {
+	var key = "".dup();
+	var ok = true;
+	for f in factors {
+		let id = lookup_path(c, f.name, some loc_copy(f.loc));
+		if id < 0 {
+			c.d.error(f.loc, "E1103", "unknown unit `${f.name}`; declare it (`unit ${f.name};`) or import the module that does (`import tallow.units;` has the SI units)");
+			ok = false;
+			continue;
+		}
+		if !(item_of(c, id).k is IUnit) {
+			c.d.error(f.loc, "E1103", "`${f.name}` is not a unit");
+			ok = false;
+			continue;
+		}
+		match unit_item_key(c, id) {
+			some k => {
+				key = unit_mul(key, unit_pow(k, f.exp));
+			}
+			none => {
+				ok = false;
+			}
+		}
+	}
+	if !ok {
+		return none;
+	}
+	return some key;
+}
+
+/*
+ * unit_item_key: the key of the unit item `id`: a base unit is its own
+ * base, an alias the key of its definition, resolved once in the unit's
+ * module. A definition that reaches itself is E1110.
+ */
+fn unit_item_key(c: Compiler, id: i64) -> own ?str {
+	let it = item_of(c, id);
+	if it.unit_state == 2 {
+		return some it.unit_key.dup();
+	}
+	if it.unit_state == 3 {
+		return none;
+	}
+	if it.unit_state == 1 {
+		c.d.error(it.loc, "E1110", "the unit `${it.name}` is defined in terms of itself");
+		it.unit_state = 3;
+		return none;
+	}
+	it.unit_state = 1;
+	var key: ?str = none;
+	match it.k {
+		IUnit { factors, alias } => {
+			if alias {
+				let saved = c.cur_mod;
+				c.cur_mod = id / ITEM_SHIFT;
+				key = resolve_unit(c, factors);
+				c.cur_mod = saved;
+			} else {
+				key = some unit_base(c.modules[id / ITEM_SHIFT].name ?? "", it.name);
+			}
+		}
+		_ => {}
+	}
+	if it.unit_state == 3 {
+		return none;
+	}
+	match key {
+		some k => {
+			it.unit_key = k.dup();
+			it.unit_state = 2;
+			return some k.dup();
+		}
+		none => {
+			it.unit_state = 3;
+			return none;
+		}
+	}
+}
+
+/* how to fix a value whose unit is `found` where `want` is expected */
+pure fn unit_hint(c: Compiler, found: i64, want: i64) -> own str {
+	let fu = tunit(c, found);
+	let wu = tunit(c, want);
+	if fu.len() == 0 {
+		return "; give the number a unit (`1.0<${unit_show(wu)}>`) or add one with `as ${tname(c, want)}`".dup();
+	}
+	if wu.len() == 0 {
+		return "; strip the unit with `as ${prim_name(c.types[want].kind)}` if the plain number is meant".dup();
+	}
+	return "; units never convert implicitly: convert the value with a function that says how".dup();
+}
+
+pure fn unit_op_verb(op: Op) -> str {
+	return match op {
+		OpAdd => "add", OpSub => "subtract", OpMod => "take the remainder of", _ => "compare",
+	};
+}
+
+pure fn unit_op_text(op: Op) -> str {
+	return match op {
+		OpPow => "**", OpBitAnd => "&", OpBitOr => "|", OpBitXor => "^", OpShl => "<<", OpShr => ">>", _ => "?",
+	};
+}
+
+/*
+ * check_unit_binary: a binary operator on numbers of one base type where
+ * at least one side has a unit. `*` and `/` combine the units; `+`, `-`,
+ * `%` and comparisons need equal units (E1101) and then are checked as
+ * usual; `**` and the bitwise operators need dimensionless operands
+ * (E1107). FALSE: not decided here, the usual rules apply.
+ */
+fn check_unit_binary(c: Compiler, e: Expr, op: Op, lt: i64, rt: i64) -> bool {
+	if c.types[lt].nullable || c.types[rt].nullable || !ty_equal(c, strip_unit(c, lt), strip_unit(c, rt)) {
+		return false;
+	}
+	let lu = tunit(c, lt);
+	let ru = tunit(c, rt);
+	if op == OpMul || op == OpDiv {
+		var u = unit_mul(lu, ru);
+		if op == OpDiv {
+			u = unit_div(lu, ru);
+		}
+		set(c, e, with_unit(c, strip_unit(c, lt), u), MValue);
+		return true;
+	}
+	if is_cmp(op) || op == OpAdd || op == OpSub || op == OpMod {
+		if lu == ru {
+			return false;
+		}
+		var hint = "; units never convert implicitly: convert one side with a function that says how";
+		if lu.len() == 0 || ru.len() == 0 {
+			hint = "; give the plain number a unit (`2.0<m>`) or strip the other side's (`x as f64`)";
+		}
+		c.d.error(e.loc, "E1101", "cannot ${unit_op_verb(op)} `${tname(c, lt)}` and `${tname(c, rt)}`: the units `${unit_show(lu)}` and `${unit_show(ru)}` differ${hint}");
+		if is_cmp(op) {
+			set(c, e, TY_BOOL, MValue);
+		} else {
+			set(c, e, TY_ERROR, MValue);
+		}
+		return true;
+	}
+	var also = "";
+	if op == OpPow {
+		also = " (multiply instead: `x * x` has the unit squared)";
+	}
+	c.d.error(e.loc, "E1107", "`${unit_op_text(op)}` needs dimensionless operands, not `${tname(c, lt)}` and `${tname(c, rt)}`; strip the units with `as`${also}");
+	set(c, e, TY_ERROR, MValue);
+	return true;
 }
 
 /* ownership of a slot: explicit own/borrow, else the default */
@@ -914,6 +1084,14 @@ fn coerce_after(c: Compiler, e: Expr, ty: i64, ownp: bool, what: str) {
 			c.d.error(e.loc, "E0408", "${what} may be `none` (type `${tname(c, e.ty)}`); handle it with `??`, `match` or `.unwrap()`");
 			return;
 		}
+		var want = ty;
+		if c.types[ty].nullable && !c.types[e.ty].nullable {
+			want = strip_null(c, ty);
+		}
+		if unit_clash(c, e.ty, want) {
+			c.d.error(e.loc, "E1102", "${what}: expected `${tname(c, ty)}`, found `${tname(c, e.ty)}`: the units `${unit_show(tunit(c, want))}` and `${unit_show(tunit(c, e.ty))}` differ${unit_hint(c, e.ty, want)}");
+			return;
+		}
 		c.d.error(e.loc, "E0401", "${what}: expected `${tname(c, ty)}`, found `${tname(c, e.ty)}`");
 		return;
 	}
@@ -1366,6 +1544,11 @@ fn check_args(c: Compiler, call: Expr, args: [Expr], fn_id: i64, recv: ?Expr) {
 			let prm = params[i + off];
 			let what = "argument `${prm.name}` of `${it.name}`";
 			check_expr(c, a, arg_expect(c, it.is_pure, prm.ty), true);
+			if it.k is IExternFn && tunit(c, a.ty).len() > 0 && tunit(c, prm.ty).len() == 0 && is_number(c, prm.ty) && !is_error(c, a.ty) {
+				/* units stop at the C boundary (tallow 0.30): strip them in the open */
+				c.d.error(a.loc, "E1105", "${what} is a C `${prim_name(c.types[prm.ty].kind)}` without a unit, and this value is `${tname(c, a.ty)}`; strip the unit explicitly: `... as ${prim_name(c.types[prm.ty].kind)}`");
+				continue;
+			}
 			coerce_after(c, a, prm.ty, prm.ownp, what);
 			check_effect_arg(c, it.is_pure, prm.ty, a, what);
 		} else {
@@ -3026,7 +3209,12 @@ fn mangle_type(c: Compiler, t: i64) -> own str {
 		KSum => s.push(snake_case(sum_base_name(c, x.item))),
 		KEnum => s.push(snake_case(item_of(c, x.item).name)),
 		KExtern => s.push(snake_case(item_of(c, x.item).name)),
-		_ => s.push(prim_name(x.kind)),
+		_ => {
+			s.push(prim_name(x.kind));
+			if x.unit.len() > 0 {
+				s.push("_u_${unit_mangle(x.unit)}");
+			}
+		}
 	}
 	return s.take();
 }
@@ -4294,7 +4482,7 @@ fn check_field(c: Compiler, e: Expr, obj: Expr, name: str, expect: i64) {
 }
 
 pure fn is_numeric_literal(e: Expr) -> bool {
-	return e.k is EInt || e.k is EFloat;
+	return e.k is EInt || e.k is EFloat || is_unit_lit(e);
 }
 
 pure fn is_cmp(op: Op) -> bool {
@@ -4498,6 +4686,11 @@ fn check_binary(c: Compiler, e: Expr, op: Op, l: Expr, r: Expr, expect: i64) {
 		check_op_call(c, e, op, l, r);
 		return;
 	}
+	if is_number(c, lt) && is_number(c, rt) && (tunit(c, lt).len() > 0 || tunit(c, rt).len() > 0) {
+		if check_unit_binary(c, e, op, lt, rt) {
+			return;
+		}
+	}
 	if op == OpEq || op == OpNe {
 		/* x == none / x != none on optionals */
 		if (l.k is ENone && c.types[rt].nullable) || (r.k is ENone && c.types[lt].nullable) {
@@ -4546,12 +4739,13 @@ fn check_binary(c: Compiler, e: Expr, op: Op, l: Expr, r: Expr, expect: i64) {
 
 fn check_int(c: Compiler, e: Expr, ival: i64, uns: bool, expect: i64) {
 	if expect >= 0 && is_float(c, expect) && !c.types[expect].nullable {
-		/* an integer literal in a float slot is that float */
-		set(c, e, strip_null(c, expect), MValue);
+		/* an integer literal in a float slot is that float; a plain
+		 * literal is dimensionless (`5.0<m>` has a unit, tallow 0.30) */
+		set(c, e, strip_unit(c, strip_null(c, expect)), MValue);
 		return;
 	}
 	if expect >= 0 && is_int(c, expect) {
-		set(c, e, strip_null(c, expect), MValue);
+		set(c, e, strip_unit(c, strip_null(c, expect)), MValue);
 		let k = c.types[expect].kind;
 		let unsigned = k == KU8 || k == KU16 || k == KU32 || k == KU64;
 		if (k == KU8 && (ival < 0 || ival > 255)) || (unsigned && ival < 0 && !uns) {
@@ -4682,7 +4876,7 @@ fn check_expr(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 
 fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 	/* checked once; literals may be re-typed by a later, better hint */
-	if e.ty >= 0 && !(e.k is EInt) && !(e.k is EFloat) && !(e.k is ENone) {
+	if e.ty >= 0 && !(e.k is EInt) && !(e.k is EFloat) && !(e.k is ENone) && !is_unit_lit(e) {
 		return;
 	}
 	match e.k {
@@ -4790,12 +4984,31 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 				}
 				if !is_error(c, t) && (c.types[t].nullable || !(is_int(c, t) || (op == OpNeg && is_float(c, t)))) {
 					c.d.error(e.loc, "E0405", "invalid operand `${tname(c, t)}`");
+				} else if op == OpBitNot && tunit(c, t).len() > 0 {
+					c.d.error(e.loc, "E1107", "`~` needs a dimensionless operand, not `${tname(c, t)}`; strip the unit with `as`");
 				}
 				set(c, e, t, MValue);
 			}
 		}
 		EBinary { op, lhs, rhs } => check_binary(c, e, op, lhs, rhs, expect),
 		ECast { operand, target } => {
+			if is_unit_lit(e) && e.ty >= 0 && is_error(c, e.ty) {
+				/* re-checked after its unit was already reported unknown */
+				return;
+			}
+			if is_unit_lit(e) {
+				/* `5.0<m>` (tallow 0.30): the number's own type with the unit */
+				var hint = -1;
+				if expect >= 0 && is_number(c, expect) {
+					hint = strip_unit(c, strip_null(c, expect));
+				}
+				check_expr(c, operand, hint, true);
+				match resolve_unit(c, target.units) {
+					some u => set(c, e, with_unit(c, operand.ty, u), MValue),
+					none => set(c, e, TY_ERROR, MValue),
+				}
+				return;
+			}
 			let to = resolve_type(c, target);
 			check_expr(c, operand, to, true);
 			let from = operand.ty;
@@ -4805,6 +5018,8 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 			if !is_error(c, from) && !is_error(c, to) &&
 			   !(ok_from && ok_to && !c.types[from].nullable && !c.types[to].nullable) {
 				c.d.error(e.loc, "E0414", "cannot cast `${tname(c, from)}` to `${tname(c, to)}`");
+			} else if !is_error(c, from) && !is_error(c, to) && tunit(c, from).len() > 0 && tunit(c, to).len() > 0 && tunit(c, from) != tunit(c, to) {
+				c.d.error(e.loc, "E1106", "cannot cast `${tname(c, from)}` to `${tname(c, to)}`: `as` adds a unit to a plain number or strips one, it never relabels one unit as another; convert with a function that says how");
 			}
 			set(c, e, to, MValue);
 		}
@@ -6084,6 +6299,23 @@ fn check_assign_k(c: Compiler, s: Stmt, target: Expr, value: Expr, compound: boo
 		return;
 	}
 	let tt = target.ty;
+	if compound && is_number(c, tt) && (op == OpMul || op == OpDiv) && tunit(c, tt).len() > 0 {
+		/* `x *= k` keeps x's unit only when k is dimensionless (tallow 0.30) */
+		check_expr(c, value, strip_unit(c, tt), true);
+		if is_number(c, value.ty) && tunit(c, value.ty).len() > 0 {
+			c.d.error(value.loc, "E1108", "`${tname(c, tt)}` ${op_assign_text(op)} `${tname(c, value.ty)}` would change the unit of the target; write `x = x ${unit_mul_text(op)} y` into a variable of the new unit");
+			return;
+		}
+		coerce_after(c, value, strip_unit(c, tt), false, "the right-hand side");
+		return;
+	}
+	if compound && is_number(c, tt) && tunit(c, tt).len() > 0 {
+		check_expr(c, value, tt, true);
+		if unit_clash(c, value.ty, tt) && !is_error(c, value.ty) && op != OpMul && op != OpDiv {
+			c.d.error(value.loc, "E1101", "cannot ${unit_op_verb(op)} `${tname(c, value.ty)}` to `${tname(c, tt)}`: the units `${unit_show(tunit(c, value.ty))}` and `${unit_show(tunit(c, tt))}` differ${unit_hint(c, value.ty, tt)}");
+			return;
+		}
+	}
 	if compound {
 		coerce(c, value, tt, false, "the right-hand side");
 		if !(is_int(c, tt) || (is_float(c, tt) && op != OpMod)) || c.types[tt].nullable {
@@ -6155,6 +6387,18 @@ fn check_assign_k(c: Compiler, s: Stmt, target: Expr, value: Expr, compound: boo
 		let n = c.syms[target.sym].name;
 		c.d.error(value.loc, "E0603", "`${n}` borrows, so it cannot hold this temporary; declare it `var ${n}: own ${tname(c, tt)} = ...`");
 	}
+}
+
+pure fn op_assign_text(op: Op) -> str {
+	return match op {
+		OpMul => "*=", OpDiv => "/=", OpAdd => "+=", OpSub => "-=", _ => "%=",
+	};
+}
+
+pure fn unit_mul_text(op: Op) -> str {
+	return match op {
+		OpDiv => "/", _ => "*",
+	};
 }
 
 fn check_let(c: Compiler, s: Stmt, name: str, mutable: bool, texpr: ?TypeExpr, init: Expr) {
@@ -6987,11 +7231,14 @@ fn check_const(c: Compiler, it: Item, texpr: ?TypeExpr, value: Expr) {
 	};
 	match value.k {
 		EUnary { operand, .. } => {
-			if operand.k is EFloat {
+			if operand.k is EFloat || is_unit_lit(operand) {
 				lit = true;
 			}
 		}
 		_ => {}
+	}
+	if is_unit_lit(value) {
+		lit = true;
 	}
 	check_expr(c, value, ty, true);
 	if value.k is EStr && value.mode == MLiteral {
@@ -7062,6 +7309,10 @@ fn compiler_check(c: Compiler) -> bool {
 			ci += 1;
 			match it.k {
 				IConst { texpr, value } => check_const(c, it, texpr, value),
+				/* every unit resolves, used or not (tallow 0.30) */
+				IUnit { .. } => {
+					unit_item_key(c, m * ITEM_SHIFT + ci - 1);
+				}
 				_ => {}
 			}
 		}
