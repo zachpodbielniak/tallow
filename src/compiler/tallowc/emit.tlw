@@ -4960,6 +4960,11 @@ fn emit_fn(em: Em, id: i64, out: Buf) {
 			}
 			continue;
 		}
+		if wrapped && !prm.ownp && c.contract_only.has(prm.sym) {
+			/* read only by the contract clauses, which the wrapper checks:
+			 * the static body leaves it unread */
+			pro.push("(void)${sname};\n");
+		}
 		if prm.ownp {
 			let local = "${sname}_owned";
 			em.decls().push("${decl_line(em, prm.ty, true, local)}\n");

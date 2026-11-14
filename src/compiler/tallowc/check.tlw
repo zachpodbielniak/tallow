@@ -7096,7 +7096,27 @@ fn check_fn(c: Compiler, id: i64) {
 				}
 			}
 			check_contracts(c, it);
+			/* the body is checked with the parameters unread, so the ones
+			 * only the clauses read are known (the wrapper reads those, the
+			 * static body must not warn about them) */
+			var in_clauses: [bool] = [];
+			for prm in params {
+				var u = false;
+				if prm.sym >= 0 {
+					u = c.syms[prm.sym].used;
+					c.syms[prm.sym].used = false;
+				}
+				in_clauses.push(u);
+			}
 			check_block(c, body);
+			for i, prm in params {
+				if prm.sym >= 0 && in_clauses[i] {
+					if !c.syms[prm.sym].used {
+						c.contract_only[prm.sym] = true;
+					}
+					c.syms[prm.sym].used = true;
+				}
+			}
 			let rt = it.ret_ty;
 			if c.types[rt].kind != KUnit && !is_error(c, rt) && !block_diverges_c(c, body) {
 				c.d.error(body.end_loc, "E0413", "`${it.name}` must return a `${tname(c, rt)}` on every path");

@@ -1,0 +1,22 @@
+/*
+ * a parameter read only by an `ensures` clause: the wrapper reads it, the
+ * body (`first__body`) does not, and the C still compiles without an
+ * unused-parameter warning (the corpus compiles with -Wextra -Werror)
+ */
+pure fn first(a: i64, n: i64) -> i64
+	requires a <= n
+	ensures result <= n
+{
+	return a;
+}
+
+pure fn label(s: str, width: i64) -> own str
+	ensures result.len() <= width + 8
+{
+	return "[${s}]";
+}
+
+fn main() {
+	print("${first(1, 2)}");
+	print(label("ok", 4));
+}
