@@ -209,3 +209,28 @@ tlw_contract_failed(
 	fflush(stderr);
 	abort();
 }
+
+/* how many contract clauses this thread is evaluating (0 or 1) */
+static __thread guint tlw_contract_depth = 0;
+
+gboolean
+tlw_contract_begin(
+	void
+){
+	/* a clause evaluated inside another clause is not checked: contract
+	 * evaluation does not re-check contracts (Eiffel's rule), so a clause
+	 * that calls its own function terminates */
+	if (tlw_contract_depth > 0)
+		return FALSE;
+	tlw_contract_depth++;
+	return TRUE;
+}
+
+gboolean
+tlw_contract_end(
+	gboolean    ok
+){
+	/* the clause is evaluated: checks are on again */
+	tlw_contract_depth--;
+	return ok;
+}

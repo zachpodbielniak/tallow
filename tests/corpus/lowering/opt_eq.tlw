@@ -1,0 +1,16 @@
+/* == and != between optionals (0.32.3) */
+pure fn same(a: ?i64, b: ?i64) -> bool {
+	return a == b;
+}
+
+pure fn differs(a: ?f64, b: f64) -> bool {
+	return a != b;
+}
+
+pure fn same_word(a: ?str, b: ?str) -> bool {
+	return a == b;
+}
+
+fn main() {
+	print("${same(1, none)} ${differs(none, 2.0)} ${same_word("a", "a")}");
+}

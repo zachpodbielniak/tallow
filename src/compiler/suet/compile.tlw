@@ -909,12 +909,63 @@ pure fn cbinary(b_in: own Bc, e: Expr, op: Op, lhs: Expr, rhs: Expr) -> own Bc {
 		}
 		return b;
 	}
+	if (op == OpEq || op == OpNe) && (b.c.types[lhs.ty].nullable || b.c.types[rhs.ty].nullable) {
+		return copt_eq(b, op, lhs, rhs);
+	}
 	b = cx(b, lhs);
 	b = cx(b, rhs);
 	if is_cmp_op(op) {
 		return compare(b, op, lhs.ty);
 	}
 	return arith(b, op, e.ty);
+}
+
+/*
+ * `a == b` on two optionals (0.32.3): false when one is none and the other
+ * is not, true when both are, else the values compared; each side is
+ * evaluated once into a temporary slot
+ */
+pure fn copt_eq(b_in: own Bc, op: Op, lhs: Expr, rhs: Expr) -> own Bc {
+	var b = b_in;
+	b = cx(b, lhs);
+	b = tmp(b);
+	let ta = b.r;
+	b = op1(b, OP_STORE, ta);
+	b = cx(b, rhs);
+	b = tmp(b);
+	let tb = b.r;
+	b = op1(b, OP_STORE, tb);
+	/* one none, the other not: false */
+	b = op1(b, OP_LOAD, ta);
+	b = op0(b, OP_IS_NONE);
+	b = op1(b, OP_LOAD, tb);
+	b = op0(b, OP_IS_NONE);
+	b = op0(b, OP_NE);
+	b = jump(b, OP_JF);
+	let same = b.r;
+	b = op1(b, OP_PUSH_BOOL, 0);
+	b = jump(b, OP_JMP);
+	let end1 = b.r;
+	/* both none: true */
+	b = patch(b, same);
+	b = op1(b, OP_LOAD, ta);
+	b = op0(b, OP_IS_NONE);
+	b = jump(b, OP_JF);
+	let vals = b.r;
+	b = op1(b, OP_PUSH_BOOL, 1);
+	b = jump(b, OP_JMP);
+	let end2 = b.r;
+	/* both some: the values */
+	b = patch(b, vals);
+	b = op1(b, OP_LOAD, ta);
+	b = op1(b, OP_LOAD, tb);
+	b = compare(b, OpEq, lhs.ty);
+	b = patch(b, end1);
+	b = patch(b, end2);
+	if op == OpNe {
+		b = op0(b, OP_NOT);
+	}
+	return b;
 }
 
 pure fn ccast(b_in: own Bc, e: Expr, operand: Expr) -> own Bc {
@@ -1646,9 +1697,13 @@ pure fn cblock(b_in: own Bc, blk: Block) -> own Bc {
 	return b;
 }
 
-/* a contract clause: `kind` fails through tlw_contract_failed */
+/* a contract clause: `kind` fails through tlw_contract_failed; skipped
+ * while another clause is being evaluated (chk_begin pushes false) */
 pure fn ccontract(b_in: own Bc, k: Contract) -> own Bc {
 	var b = b_in;
+	b = op0(b, OP_CHK_BEGIN);
+	b = jump(b, OP_JF);
+	let skip = b.r;
 	b = cx(b, k.cond);
 	var text = k.text.dup();
 	if k.kind == "decreases" {
@@ -1656,6 +1711,7 @@ pure fn ccontract(b_in: own Bc, k: Contract) -> own Bc {
 		b = op0(b, OP_GE);
 		text = "${k.text} >= 0";
 	}
+	b = op0(b, OP_CHK_END);
 	b = jump(b, OP_JT);
 	let j = b.r;
 	b = push_str(b, k.kind);
@@ -1665,7 +1721,8 @@ pure fn ccontract(b_in: own Bc, k: Contract) -> own Bc {
 	b = ext_rt(b, "tlw_contract_failed", ["str", "str", "str"], "unit", false, "");
 	b = callxr(b, 3);
 	b = op0(b, OP_POP);
-	return patch(b, j);
+	b = patch(b, j);
+	return patch(b, skip);
 }
 
 /* return the value on the stack (through the `ensures` checks if any) */

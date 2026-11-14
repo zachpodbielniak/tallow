@@ -121,7 +121,7 @@ Calling a local variable, a constant or an expression.
 Indexing or iterating a type that has no elements, or slicing a non-string.
 
 ** E0405 invalid operands
-The operator does not apply to those types (strings join with interpolation, not =+=).
+The operator does not apply to those types (strings join with interpolation, not =+=). Two optionals compare with ~==~ and ~!=~ only when their value types are the same and have the built-in ~==~ (since 0.32.3); they have no order, so =<= on a =?T= is this error with a hint to take the value out first.
 
 ** E0406 cannot infer type
 =[]=, ={}= or =none= with no type to adopt: annotate the binding or pass it where a type is expected.
@@ -341,7 +341,7 @@ The root file or an imported file could not be read.
 (0.30.0) =+=, =-=, =%=, a comparison, =+==, =-== or =%== on numbers whose units differ: =airspeed + manifold= with =f64<knots>= and =f64<psi>=. The message shows both units normalized. Units never convert implicitly; convert one side with a function that says how, and give a plain number its unit (=0.0<m>=, not =0.0=). See [[file:../language/units.org::#rules][units]].
 
 ** E1102 value with the wrong unit
-(0.30.0) A value goes into a slot (an argument, initializer, assignment, return value, field, element) of the same number type with another unit, or with none: =set_speed(pressure)=, =let d: f64<m> = 5.0;=. Write the literal with its unit (=5.0<m>=), add a unit to a plain number with =as f64<m>=, strip one with =as f64=, or convert with a function.
+(0.30.0) A value goes into a slot (an argument, initializer, assignment, return value, field, element) of the same number type with another unit, or with none: =set_speed(pressure)=, =let d: f64<m> = 5.0;=. Write the literal with its unit (=5.0<m>=), add a unit to a plain number with =as f64<m>=, strip one with =as f64=, or convert with a function. Since 0.32.3 the message says when the unit looks like a misplaced =as= (the right operand of =*= or =/= is an unparenthesized cast to a unit, or the unit is the expected one's reciprocal): =as= binds tighter than =*= and =/=, so =a / b as i64<ms>= is =a / (b as i64<ms>)=; write =(a / b) as i64<ms>=.
 
 ** E1103 unknown unit
 (0.30.0) A unit names nothing visible here, or something that is not a =unit= item. Declare it (=unit knots;=), import the module that declares it (=import tallow.units;= has the SI units), or qualify it (=physics.m=).

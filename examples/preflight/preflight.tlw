@@ -24,9 +24,9 @@ struct Gauges {
 	runway_left: f64<ft>,
 }
 
-pure fn ft_to_m(d: f64<ft>) -> f64<m> = (d as f64) * 0.3048 as f64<m>;
+pure fn ft_to_m(d: f64<ft>) -> f64<m> = ((d as f64) * 0.3048) as f64<m>;
 
-pure fn knots_to_mps(v: f64<knots>) -> f64<m/s> = (v as f64) * 0.514444 as f64<m/s>;
+pure fn knots_to_mps(v: f64<knots>) -> f64<m/s> = ((v as f64) * 0.514444) as f64<m/s>;
 
 pure fn rotate_ok(v: f64<knots>, vr: f64<knots>) -> bool = v >= vr;
 

@@ -123,7 +123,7 @@ bitor       = bitxor ( '|' bitxor )* ;   bitxor = bitand ( '^' bitand )* ;
 bitand      = shift ( '&' shift )* ;     shift  = add ( ( '<<' | '>>' ) add )* ;
 add         = mul ( ( '+' | '-' ) mul )* ;
 mul         = unary ( ( '*' | '/' | '%' ) unary )* ;
-unary       = ( '-' | '!' | '~' ) unary | postfix ( 'as' type | 'is' path )* ;
+unary       = ( '-' | '!' | '~' ) unary | postfix ( 'as' type | 'is' path )* ;   (* `as` binds tighter than `*` `/`: a / b as T is a / (b as T); write (a / b) as T *)
 postfix     = primary ( '(' args? ')' | '.' IDENT | '.' INT | '[' expr ']' | '[' expr? '..' expr? ']' | '?' )* ;   (* t.0: a tuple element, 0.5 *)
 primary     = INT | FLOAT | STRING | CHAR | 'true' | 'false' | 'none'
             | ( INT | FLOAT ) '<' unit '>'             (* a unit literal 5.0<m/s>: `<` touches the number; 0.30 *)

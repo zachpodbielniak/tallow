@@ -1,0 +1,60 @@
+/*
+ * == and != between optionals (0.32.3): equal when both are none, or both
+ * are some with equal values; a plain T beside a ?T is some(..)
+ */
+type Color = Red | Green;
+
+pure fn find(xs: [i64], x: i64) -> ?i64 {
+	for i, v in xs {
+		if v == x {
+			return some i;
+		}
+	}
+	return none;
+}
+
+pure fn word(n: i64) -> ?str {
+	if n == 1 {
+		return "one";
+	}
+	return none;
+}
+
+fn bump(log: [i64]) -> ?i64 {
+	log.push(1);
+	return some log.len();
+}
+
+fn owned_word() -> own str {
+	return "one".dup();
+}
+
+fn main() {
+	let xs = [5, 7, 9];
+	let a = find(xs, 7);
+	let b = find(xs, 7);
+	let c = find(xs, 9);
+	let n = find(xs, 1);
+	let m = find(xs, 2);
+	print("${a == b} ${a == c} ${a != c} ${n == m} ${a == n} ${n != a}");
+	/* ?T beside T */
+	print("${a == 1} ${1 == a} ${n == 1} ${a != 2}");
+	let s1 = word(1);
+	let s2 = word(1);
+	let s0 = word(0);
+	print("${s1 == s2} ${s1 == s0} ${s0 == word(5)} ${s1 != s0}");
+	print("${s1 == "one"} ${s0 == "one"} ${owned_word() == s1}");
+	var f: ?f64 = none;
+	var g: ?f64 = 0.5;
+	print("${f == g} ${g == 0.5}");
+	f = 0.5;
+	print("${f == g}");
+	let t: ?bool = true;
+	let u: ?bool = false;
+	print("${t == true} ${t == u} ${u == false}");
+	let k: ?Color = Green;
+	print("${k == Green} ${k == Red}");
+	/* each side is evaluated once */
+	var log: [i64] = [];
+	print("${bump(log) == bump(log)} ${log.len()}");
+}

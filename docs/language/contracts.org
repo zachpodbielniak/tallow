@@ -69,9 +69,18 @@ tallow: contract violated: ensures result > n (next.tlw:3)
 #+end_example
 
 - =requires= and a function's =decreases= (at least 0) are checked on entry. Without =ensures= they sit in the function's prologue, so a self tail call (which jumps back to the top) checks them again.
-- A function with =ensures= becomes a wrapper: it checks =requires=, calls the body (=f__body=, a static function), keeps the value in =tlw_result=, checks each =ensures= and returns it.
+- A function with =ensures= becomes a wrapper: it checks =requires=, calls the body (=f__body=, a static function), keeps the value in =tlw_result=, checks each =ensures= and returns it. A parameter that only the clauses read is cast to =void= in the body, so the C stays free of unused-parameter warnings under =-Wextra=.
 - =invariant= is checked at the head of every round, before the condition, and once more when the condition fails; =break= leaves without the check. A loop's =decreases= is only proved, not checked at run time.
 - The checks are guarded by =TLW_CONTRACTS= (=tallow-rt.h= defines it as 1): compile the generated C with =-DTLW_CONTRACTS=0= and gcc removes them.
+- Contract evaluation does not re-check contracts (tallow 0.32.3, Eiffel's rule; in Dafny the clauses are ghost and never run at all). While a clause is being evaluated, the clauses of every function it calls are skipped, so a clause may call its own function (=ensures twice(s) == result=) or two functions' clauses may call each other, and the check still terminates instead of recursing until the stack overflows. Each check is =tlw_contract_begin()=, the condition, =tlw_contract_end()=: the begin is false while another clause of the same thread is running. The clause itself is still checked in full; only the nested checks are off, and the functions it calls run their bodies as usual. suet does the same with its =chk_begin= / =chk_end= instructions.
+
+#+begin_src tallow
+pure fn twice(s: str) -> own str
+	ensures twice(s) == result    /* the inner twice(s) is not checked again */
+{
+	return "${s}${s}";
+}
+#+end_src
 
 * tallow verify
 :PROPERTIES:
@@ -161,4 +170,5 @@ A fallible function's =err= is an outcome, not a failure; contracts there are =r
 ** How it runs
 - The plan of each function (its domains and filters) is computed from the checked syntax tree before anything runs; generation, shrinking and the text forms are the pure functions of the standard module =tallow.fuzz= (a splitmix64 generator held as a value: state in, =(value, state)= out). See [[file:../reference/stdlib.org::#fuzz][tallow.fuzz]].
 - The harness is the program itself with its =main= blanked out (line numbers, and so the contract messages, do not move) and a generated =main= appended, built through the =tallow run= cache. =-o FILE= writes its source. It reads one input per line on stdin (the values as words), marks the start, the call and the end of each input on stderr and arms =alarm= for the timeout, so a crash or a hang in the child names the input that caused it and never takes the driver down.
+- Code that calls C (=extern fn=, =inline c=) builds its harness with the file's C dependencies: =--c-include=, =--pkg=, =--cflags= and =--libs= (0.32.3; a project's =tallow.yaml= gives them), and =reproduce:= repeats them. See [[file:../reference/cli.org::#c-deps][C dependencies]].
 - Not yet: the suet backend (=--backend=suet=), maps and tuples as parameters, a wall-clock limit for an input that blocks =SIGALRM=.

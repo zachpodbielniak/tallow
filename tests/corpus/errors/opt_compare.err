@@ -1,0 +1,16 @@
+opt_compare.tlw:16:13: error[E0405]: cannot order `?i64` and `?i64`: optionals have no order (only `==` and `!=`); take the value out first with `??` or `match`
+    16 | 	print("${a < b}");
+       | 	           ^
+opt_compare.tlw:17:13: error[E0405]: cannot compare `?i64` with `?f64`
+    17 | 	print("${a == f}");
+       | 	           ^
+opt_compare.tlw:18:13: error[E0405]: cannot compare `?str` with `?i64`
+    18 | 	print("${s == a}");
+       | 	           ^
+opt_compare.tlw:19:13: error[E0405]: cannot compare `?P` with `?P`
+    19 | 	print("${p == q}");
+       | 	           ^
+opt_compare.tlw:20:13: error[E0405]: cannot order `?i64` and `i64`: optionals have no order (only `==` and `!=`); take the value out first with `??` or `match`
+    20 | 	print("${a >= 1}");
+       | 	           ^
+tallow: 5 errors

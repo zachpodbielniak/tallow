@@ -12,7 +12,9 @@
 #      libtallow-suet when it is built), and the host runs;
 #   3. one runtime per process: those hosts hold one libtallow-rt, a host
 #      that links the static one as well is warned, and a Tallow program
-#      importing TallowSuet-1.0 (`tallow build`) links the shared one.
+#      importing TallowSuet-1.0 (`tallow build`) links the shared one;
+#   4. `tallow --version` follows HEAD (0.32.3): a build at another commit
+#      relinks tallow, and the tree's tallow names the commit it is at.
 #
 # Usage: bash tests/support/check-build.sh OUTDIR DEBUG SANITIZE HAVE_FFI [SANITIZE_FLAGS [TALLOW]]
 # Example: bash tests/support/check-build.sh build/release 0 0 1
@@ -48,6 +50,45 @@ header_remade () {
 		echo "check-build: a missing ${header} (in ${outdir}) is not made again:"
 		echo "${plan}"
 		return 1
+	fi
+	return 0
+}
+
+# version_follows_head OUTDIR DEBUG SANITIZE [TALLOW]: a build at another
+# commit relinks tallow (a dry run of make with another GIT_SHA plans the
+# stage 2 link), and, in a git work tree, TALLOW --version names HEAD
+version_follows_head () {
+	if [[ $# -lt 3 ]]
+	then
+		echo 'version_follows_head() requires at least 3 positional arguments'
+		echo 'version_follows_head <outdir> <debug> <sanitize> [tallow]'
+		exit 1
+	fi
+
+	local outdir="${1}"
+	local debug="${2}"
+	local sanitize="${3}"
+	local tallow="${4:-}"
+	local plan
+	local head
+	local version
+	local status=0
+
+	plan="$(make --no-print-directory -n DEBUG="${debug}" SANITIZE="${sanitize}" GIT_SHA=0000000 "${outdir}/tallow" 2>&1)" || status=$?
+	if [[ "${status}" -ne 0 || "${plan}" != *"-o ${outdir}/stage2/tallow "* ]]
+	then
+		echo "check-build: a build at another commit does not relink ${outdir}/tallow, so --version would name a stale commit:"
+		echo "${plan}"
+		return 1
+	fi
+	if [[ -n "${tallow}" ]] && head="$(git rev-parse --short HEAD 2>/dev/null)"
+	then
+		version="$("${tallow}" --version)"
+		if [[ "${version}" != *"(${head})"* ]]
+		then
+			echo "check-build: ${tallow} --version says '${version}', but HEAD is ${head}"
+			return 1
+		fi
 	fi
 	return 0
 }
@@ -202,6 +243,7 @@ check_build () {
 	header_remade "${outdir}" "${debug}" "${sanitize}" "${outdir}/libtallow/tallow-api.h" || failed=1
 	header_remade "${outdir}" "${debug}" "${sanitize}" "${outdir}/libtallow-suet/tlwsuet.h" || failed=1
 	header_remade "${outdir}" "${debug}" "${sanitize}" "${outdir}/libtallow-suet/tallow-suet-api.h" || failed=1
+	version_follows_head "${outdir}" "${debug}" "${sanitize}" "${tallow}" || failed=1
 
 	rt_host='#include <tallow-rt.h>
 int
@@ -237,7 +279,7 @@ main(void){
 	then
 		exit 1
 	fi
-	echo "  check-build: generated headers are made with their C; hosts build against the tree with pkg-config, with one runtime"
+	echo "  check-build: generated headers are made with their C; tallow --version follows HEAD; hosts build against the tree with pkg-config, with one runtime"
 }
 
 check_build "$@"

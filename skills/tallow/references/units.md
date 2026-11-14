@@ -6,7 +6,7 @@ Source of truth: `docs/language/units.org`.
 import tallow.units;                     /* SI: m kg s A K mol cd, Hz N Pa J W C V ohm */
 unit knots;                              /* a base unit; `unit N = kg*m/s^2;` an alias (same type) */
 let v = 100.0<m> / 9.58<s>;              /* f64<m/s>; `<` touches the type/number; `v > 10.0` is E1101, write 10.0<m/s> */
-pure fn to_mps(v: f64<knots>) -> f64<m/s> = (v as f64) * 0.514444 as f64<m/s>;   /* conversions are functions */
+pure fn to_mps(v: f64<knots>) -> f64<m/s> = ((v as f64) * 0.514444) as f64<m/s>;   /* conversions are functions */
 ```
-`*` `/` combine units; `+ - %`, comparisons, `+=` need equal units (E1101); slots need the exact unit (E1102); `**`, bitwise need dimensionless (E1107); `x *= k` needs plain `k` (E1108). `as` adds a unit to a plain number or strips one, never relabels (E1106). C/GIR plain-number params need an explicit strip `x as f64` (E1105). Units on numbers only (E1104); `${v}` prints the number. Erased in C (`gdouble`). No unit variables (`f64<u>`) or scale factors yet. docs/language/units.org.
+`*` `/` combine units; `+ - %`, comparisons, `+=` need equal units (E1101); slots need the exact unit (E1102); `**`, bitwise need dimensionless (E1107); `x *= k` needs plain `k` (E1108). `as` adds a unit to a plain number or strips one, never relabels (E1106). `as` binds tighter than `*` `/` (postfix on one operand): `a / b as i64<ms>` is `a / (b as i64<ms>)` → `1/ms`; write `(a / b) as i64<ms>`; E1102 hints this when the slot's found unit is the reciprocal or the right operand of `*`/`/` is an unparenthesized unit cast (0.32.3). C/GIR plain-number params need an explicit strip `x as f64` (E1105). Units on numbers only (E1104); `${v}` prints the number. Erased in C (`gdouble`). No unit variables (`f64<u>`) or scale factors yet. docs/language/units.org.
 

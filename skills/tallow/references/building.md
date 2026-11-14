@@ -15,6 +15,8 @@ make list-packages | check-deps | show-config | help
 ```
 Clean then build in sequence: `make clean && make -j8` (never `make -j clean all`).
 
+`tallow --version` names the commit: stage 2 is `stage2/tallowc.o` linked with `stage2/build-info.o` (`tlw_build_git_sha`, rewritten only when `git rev-parse --short HEAD` changes; `-DTLW_GIT_SHA=tlw_build_git_sha -include stage2/build-info.h`), so a new commit relinks tallow without recompiling it (0.32.3; before, merges left the old hash). The hash is never in generated C, so the fixpoint is unaffected; stage 1 keeps the plain `-D`. `check-build.sh` checks it.
+
 | Path | What |
 |------|------|
 | `src/compiler/tallowc/` | the compiler (Tallow) |

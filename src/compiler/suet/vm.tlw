@@ -99,6 +99,9 @@ struct Vm {
 	root_next: i64,
 	/* a result handed back by a helper (a heap index) */
 	r: i64,
+	/* contract clauses being evaluated (0 or 1): inside one, the clauses
+	 * of the functions it calls are not checked */
+	chk_depth: i64,
 }
 
 /* ---- construction ---- */
@@ -109,7 +112,7 @@ pure fn vm_empty() -> own Vm {
 		pc = 0, bp = 0, env = -1, fnx = -1, tg = [], st = [], f_fn = [], f_pc = [], f_bp = [], f_env = [], heap = [],
 		free = [], mem = 0, allocs = 0, gc_at = 4096, gc_due = false, gcs = 0, max_mem = 0, max_depth = 100000,
 		max_steps = 0, steps = 0, h_count = 0, live_h = [], h_seen = 0, eff = Running, roots_t = {}, roots_v = {},
-		root_next = 1, r = 0 };
+		root_next = 1, r = 0, chk_depth = 0 };
 }
 
 /*
@@ -153,6 +156,7 @@ pure fn vm_load(vm_in: own Vm, p: Program) -> own Vm {
 	}
 	vm.consts = consts;
 	vm.gen += 1;
+	vm.chk_depth = 0;
 	vm.eff = Running;
 	return vm;
 }
@@ -244,6 +248,7 @@ pure fn vm_idle(vm_in: own Vm) -> own Vm {
 	vm.bp = 0;
 	vm.env = -1;
 	vm.fnx = -1;
+	vm.chk_depth = 0;
 	vm.eff = Running;
 	return vm;
 }
@@ -1115,6 +1120,20 @@ pure fn step_c(vm_in: own Vm, op: i64) -> own Vm {
 	}
 	if op == OP_KEEP {
 		vm.eff = Kept;
+		return vm;
+	}
+	if op == OP_CHK_BEGIN {
+		/* contract evaluation does not re-check contracts */
+		vm.pc = pc + 1;
+		if vm.chk_depth > 0 {
+			return push(vm, T_BOOL, 0);
+		}
+		vm.chk_depth += 1;
+		return push(vm, T_BOOL, 1);
+	}
+	if op == OP_CHK_END {
+		vm.pc = pc + 1;
+		vm.chk_depth -= 1;
 		return vm;
 	}
 	if op == OP_PUSH_ENUM {
