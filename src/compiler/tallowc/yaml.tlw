@@ -206,8 +206,12 @@ pure fn yaml_lines(text: str) -> own [YLine] {
 
 /* ---- scalars ---- */
 
-/* append the UTF-8 bytes of a code point */
-pure fn utf8_bytes(cp: i64) -> own [u8] {
+/* the UTF-8 bytes of a code point (a scalar value, never a surrogate) */
+pure fn utf8_bytes(cp: i64) -> own [u8]
+	requires cp >= 0 && cp <= 0x10FFFF && (cp < 0xD800 || cp >= 0xE000)
+	ensures result.len() >= 1 && result.len() <= 4
+	ensures (cp < 0x80) == (result.len() == 1)
+{
 	var out: [u8] = [];
 	if cp < 0x80 {
 		out.push(cp as u8);
@@ -299,6 +303,10 @@ pure fn quoted_at(t: str, at: i64, line: i64, col: i64) -> (own Yaml, i64) {
 				let cp = hex_at(t, i + 2, n);
 				if cp < 0 || cp > 0x10FFFF {
 					return (yerr("E0901", "`\\${str_from_byte(e)}` needs ${n} hex digits", line, col + i), -1);
+				}
+				if cp >= 0xD800 && cp < 0xE000 {
+					/* a surrogate is no character: its UTF-8 would be invalid */
+					return (yerr("E0901", "`\\${str_from_byte(e)}` names a UTF-16 surrogate, not a character", line, col + i), -1);
 				}
 				for b in utf8_bytes(cp) {
 					out.push(b);
