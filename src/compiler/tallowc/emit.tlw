@@ -19,6 +19,7 @@ import tallowc.util;
 import tallowc.diag;
 import tallowc.ast;
 import tallowc.types;
+import tallowc.units;
 
 type Want = WBorrow | WOwn | WAny;
 
@@ -6642,6 +6643,12 @@ fn gir_type_elem(em: Em, t: i64, ownp: bool) -> own str {
 	let tn = gir_type_name(c, t);
 	if c.types[t].kind == KUnit {
 		return "<type name=\"none\" c:type=\"void\"/>".dup();
+	}
+	let u = tunit(c, t);
+	if u.len() > 0 {
+		/* a unit of measure (0.34): GIR has no place for one, so it goes
+		 * in an attribute tools can read (`tallow.unit`) */
+		return "<attribute name=\"tallow.unit\" value=\"${xml_escape(unit_show(u))}\"/><type name=\"${tn}\" c:type=\"${xml_escape(ctype(em, strip_null(c, t), ownp).trim())}\"/>";
 	}
 	let ae = gir_array_elem(c, t);
 	if ae.len() > 0 {

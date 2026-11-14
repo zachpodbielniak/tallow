@@ -206,7 +206,8 @@ An =extern fn= may itself be declared with units (=extern fn c_speed() -> f64<kn
 - *Interpolation prints the number only*: ="${d}"= with =d = 100.0<m>= is =100=. Erasure means the running program does not know the unit; write it in the text (="${d} m"=).
 - *Run time*: nothing. The C is exactly the C without units ([[file:../reference/lowering.org::#units][lowering]]); suet runs the same program identically.
 - *Tooling*: diagnostics and hover spell types with their units normalized (=f64<kg*m/s^2>=, =f64<m/s>=), and when two different units spell the same (two modules' =m=) a diagnostic names them with their module (=lib.a.m= and =lib.b.m=, 0.34); hover on a unit shows its definition (=unit N = kg*m/s^2=); go to definition, references and rename work on unit names; =tallow fmt= leaves units as written. In the C header (=-H=) the GTK-Doc of a parameter names its unit (=a `f64<m/s>`=).
-- *Not yet*: units on =GValue= / GIR exports (a property's or parameter's unit does not appear in the =.gir=), offset units (degrees Celsius).
+- *GIR*: a unit-carrying parameter, result or property is its plain number type in the =.gir=, with the unit in an =<attribute name="tallow.unit" value="m/s"/>= beside it (0.34), which the typelib keeps for tools; a C or GObject caller sees a plain =gdouble=. A =GValue= carries no unit.
+- *Not yet*: offset units (degrees Celsius); explicit unit arguments at a call (=zero<m>()=).
 
 * Diagnostics
 :PROPERTIES:

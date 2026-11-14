@@ -211,6 +211,84 @@ test_build_gir(
 }
 
 /*
+ * test_gir_units:
+ *
+ * Units of measure in the GIR (0.34): a unit-carrying parameter, result
+ * and property get an <attribute name="tallow.unit"> beside their type,
+ * which g-ir-compiler keeps in the typelib (and g-ir-generate shows when
+ * installed).
+ */
+static void
+test_gir_units(
+	void
+){
+	const TlwCompiler *list;
+	guint n;
+	guint i;
+
+	if (!g_spawn_command_line_sync("g-ir-compiler --version", NULL, NULL, NULL, NULL)) {
+		g_test_skip("g-ir-compiler not installed");
+		return;
+	}
+	list = tlw_test_compilers(&n);
+	for (i = 0; i < n; i++) {
+		g_autofree gchar *dir = NULL;
+		g_autofree gchar *src = NULL;
+		g_autofree gchar *girp = NULL;
+		g_autofree gchar *gir = NULL;
+		const gchar *argv[10];
+		TlwRun r;
+
+		if (!list[i].render_sub)
+			continue;
+		dir = tlw_test_tmpdir("cli-gir-units");
+		src = g_build_filename(dir, "phys.tlw", NULL);
+		girp = g_build_filename(dir, "Phys-1.0.gir", NULL);
+		g_assert_true(g_file_set_contents(src,
+			"module phys.lib prefix \"phys\";\n\nunit m;\nunit s;\n\n"
+			"@gtype(final)\nstruct Car {\n\t@prop speed: f64<m/s> = 0.0<m/s>,\n}\n\n"
+			"fn car_new() -> own Car = Car {};\n\n"
+			"fn travel(v: f64<m/s>, t: f64<s>) -> f64<m> = v * t;\n\n"
+			"fn main() {\n}\n", -1, NULL));
+		argv[0] = list[i].path;
+		argv[1] = "render";
+		argv[2] = "phys.tlw";
+		argv[3] = "-o";
+		argv[4] = "phys.c";
+		argv[5] = "--gir";
+		argv[6] = "Phys-1.0.gir";
+		argv[7] = NULL;
+		tlw_test_run(argv, dir, NULL, 60, &r);
+		if (r.status != 0)
+			g_error("tallow render --gir failed:\n%s", r.err);
+		tlw_run_clear(&r);
+		g_assert_true(g_file_get_contents(girp, &gir, NULL, NULL));
+		g_assert_nonnull(strstr(gir, "<parameter name=\"v\" transfer-ownership=\"none\"><attribute name=\"tallow.unit\" value=\"m/s\"/>"));
+		g_assert_nonnull(strstr(gir, "<parameter name=\"t\" transfer-ownership=\"none\"><attribute name=\"tallow.unit\" value=\"s\"/>"));
+		g_assert_nonnull(strstr(gir, "<return-value transfer-ownership=\"none\"><attribute name=\"tallow.unit\" value=\"m\"/>"));
+		g_assert_nonnull(strstr(gir, "getter=\"get_speed\" setter=\"set_speed\"><attribute name=\"tallow.unit\" value=\"m/s\"/>"));
+		argv[0] = "g-ir-compiler";
+		argv[1] = "Phys-1.0.gir";
+		argv[2] = "-o";
+		argv[3] = "Phys-1.0.typelib";
+		argv[4] = NULL;
+		tlw_test_run(argv, dir, NULL, 60, &r);
+		if (r.status != 0)
+			g_error("g-ir-compiler rejected the unit attributes:\n%s", r.err);
+		tlw_run_clear(&r);
+		if (g_spawn_command_line_sync("g-ir-generate --version", NULL, NULL, NULL, NULL)) {
+			argv[0] = "g-ir-generate";
+			argv[1] = "Phys-1.0.typelib";
+			argv[2] = NULL;
+			tlw_test_run(argv, dir, NULL, 60, &r);
+			g_assert_cmpint(r.status, ==, 0);
+			g_assert_nonnull(strstr(r.out, "<attribute name=\"tallow.unit\" value=\"m/s\"/>"));
+			tlw_run_clear(&r);
+		}
+	}
+}
+
+/*
  * test_run:
  *
  * `tallow run` builds into $XDG_CACHE_HOME/tallow/run, passes the
@@ -1400,6 +1478,7 @@ main(
 	g_test_add_func("/cli/tallow/explain-code", test_explain_code);
 	g_test_add_func("/cli/tallow/build", test_build);
 	g_test_add_func("/cli/tallow/build-gir", test_build_gir);
+	g_test_add_func("/cli/tallow/gir-units", test_gir_units);
 	g_test_add_func("/cli/tallow/run", test_run);
 	g_test_add_func("/cli/tallow/run-watch", test_run_watch);
 	g_test_add_func("/cli/tallow/run-watch-migrate", test_run_watch_migrate);

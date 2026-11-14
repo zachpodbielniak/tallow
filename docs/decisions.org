@@ -269,6 +269,12 @@ The motivating bug is a pressure in psi passed where a speed in knots goes: both
 - *=3<s> =>= is allowed, not required.* A pattern is a comparison with the scrutinee, so its unit must be the scrutinee's (E1101 otherwise); a plain =3 =>= keeps matching as =3<s>= because 0.30 programs rely on it and the scrutinee already fixes the unit.
 - *Qualify only on a clash.* Diagnostics show units short (=m=), which reads best almost always; when the two units of a message are different but spell the same (two modules' =m=, two functions' unit variable =u=) both are shown with their module or function (=lib.a.m=). The checker never had a wrong answer here, only an unreadable one ("=m= and =m= differ").
 
+** Units in the GIR (0.34)
+:PROPERTIES:
+:CUSTOM_ID: unit-gir
+:END:
+GIR has no notion of a unit, and its consumers (PyGObject, gjs, C) see a =gdouble= either way. Every GIR element that describes a value may carry =<attribute name=".." value=".."/>= pairs, which =g-ir-compiler= stores in the typelib and =gi_base_info_get_attribute= returns, so the unit goes there as =tallow.unit= with its normalized spelling. Nothing a binding generates changes, and tools (a Tallow importer, documentation) can read the unit back. Reading the attribute when importing a Tallow-made GIR is left for later.
+
 ** tallow fuzz: contracts drive a fuzzer (0.31)
 :PROPERTIES:
 :CUSTOM_ID: fuzz
