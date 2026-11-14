@@ -32,7 +32,7 @@ G_BEGIN_DECLS
  * The version of #TlwReloadInfo a program was rendered against; a host
  * refuses a build with another one.
  */
-#define TLW_RELOAD_ABI (1)
+#define TLW_RELOAD_ABI (2)
 
 /**
  * TlwReloadFn: (skip)
@@ -73,12 +73,55 @@ struct _TlwReloadType
 };
 
 /**
+ * TlwReloadMigration: (skip)
+ * @name: the `@migrate` function's Tallow name
+ * @from: the layout fingerprint of the state it takes
+ * @run: calls it: takes @old (transfer full; consumed even when it fails)
+ *   and returns the new state, or %NULL with @error set
+ *
+ * One `@migrate` function of a reloadable program (since 0.29).
+ */
+typedef struct _TlwReloadMigration TlwReloadMigration;
+struct _TlwReloadMigration
+{
+	const gchar    *name;
+	const gchar    *from;
+	gpointer      (*run)(gpointer old, GError **error);
+};
+
+/**
+ * TlwReloadState: (skip)
+ * @name: the `@state` struct's Tallow name
+ * @layout: its layout fingerprint (field names, types and ownership; the
+ *   names of the program's own structs and sums left out)
+ * @decl: its Tallow declaration, with the structs and sums it holds
+ * @free: frees a value of it
+ * @n_migrations: the number of @migrations
+ * @migrations: (array length=n_migrations) (nullable): its `@migrate`
+ *   functions
+ *
+ * The reload state of a reloadable program (since 0.29).
+ */
+typedef struct _TlwReloadState TlwReloadState;
+struct _TlwReloadState
+{
+	const gchar                *name;
+	const gchar                *layout;
+	const gchar                *decl;
+	GDestroyNotify              free;
+	guint                       n_migrations;
+	const TlwReloadMigration   *migrations;
+};
+
+/**
  * TlwReloadInfo: (skip)
  * @abi: %TLW_RELOAD_ABI
  * @n_fns: the number of @fns
  * @fns: (array length=n_fns): the function table
  * @n_types: the number of @types
  * @types: (array length=n_types) (nullable): the GTypes
+ * @state: (nullable): the reload state, %NULL without a `@state` struct
+ *   (ABI 2, since 0.29)
  *
  * What tlw_reload_info() of a reloadable program returns.
  */
@@ -90,6 +133,29 @@ struct _TlwReloadInfo
 	const TlwReloadFn      *fns;
 	guint                   n_types;
 	const TlwReloadType    *types;
+	const TlwReloadState   *state;
+};
+
+/**
+ * TlwStateCell: (skip)
+ * @value: the state, or %NULL before its first use
+ * @layout: (nullable): the layout fingerprint of @value (interned)
+ * @free: (nullable): frees @value
+ * @busy: the state's init function is running
+ *
+ * Where a program's `@state` value lives (since 0.29). Each build has
+ * its own, exported as `TlwStateCell *tlw_state_cell`; a host that loads
+ * several builds of one program points them all at one cell it owns
+ * (tlw_state_cell_new()), so the state outlives the builds and a reload
+ * moves or migrates it in place.
+ */
+typedef struct _TlwStateCell TlwStateCell;
+struct _TlwStateCell
+{
+	gpointer        value;
+	const gchar    *layout;
+	GDestroyNotify  free;
+	gboolean        busy;
 };
 
 /**
@@ -162,6 +228,85 @@ tlw_reload_type_compatible(
 const gchar *
 tlw_reload_type_layout(
 	const gchar    *name
+);
+
+/**
+ * tlw_state_cell_new: (skip)
+ *
+ * An empty state cell, for a host (since 0.29).
+ *
+ * Returns: (transfer full): a new cell; free it with tlw_state_cell_free()
+ */
+TlwStateCell *
+tlw_state_cell_new(
+	void
+);
+
+/**
+ * tlw_state_cell_free: (skip)
+ * @cell: (nullable) (transfer full): a cell from tlw_state_cell_new()
+ *
+ * Frees the state @cell holds, then @cell.
+ */
+void
+tlw_state_cell_free(
+	TlwStateCell   *cell
+);
+
+/**
+ * tlw_state_cell_clear: (skip)
+ * @cell: a cell
+ *
+ * Frees the state @cell holds; the cell is empty afterwards.
+ */
+void
+tlw_state_cell_clear(
+	TlwStateCell   *cell
+);
+
+/**
+ * tlw_state_cell_get: (skip)
+ * @cell: the cell
+ * @layout: the layout fingerprint the caller was built with
+ * @init: makes the state when the cell is empty
+ * @free: frees a state the caller made
+ *
+ * The `<state>_get()` of a program with a `@state` struct. Panics when the
+ * cell holds a state of another layout (code of an older build, such as a
+ * closure it made, reading a state a reload migrated), or when @init reads
+ * the state it is making.
+ *
+ * Returns: (transfer none): the state
+ */
+gpointer
+tlw_state_cell_get(
+	TlwStateCell   *cell,
+	const gchar    *layout,
+	gpointer      (*init)(void),
+	GDestroyNotify  free
+);
+
+/**
+ * tlw_state_cell_set: (skip)
+ * @cell: the cell
+ * @layout: the layout fingerprint of @value
+ * @value: (transfer full): the new state
+ * @size: the size of the state's C struct
+ * @free: frees @value
+ *
+ * The `<state>_set()` of a program with a `@state` struct. When the cell
+ * holds a state of the same layout, the state keeps its address: the
+ * contents of @value move into it and its earlier contents are freed (so
+ * a pointer an earlier tlw_state_cell_get() returned reads the new state).
+ * Otherwise the earlier state is freed and @value stored.
+ */
+void
+tlw_state_cell_set(
+	TlwStateCell   *cell,
+	const gchar    *layout,
+	gpointer        value,
+	gsize           size,
+	GDestroyNotify  free
 );
 
 G_END_DECLS

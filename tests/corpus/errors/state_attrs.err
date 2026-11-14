@@ -1,0 +1,7 @@
+state_attrs.tlw:2:2: error[E1401]: `@state` goes before a plain `struct` (the program's reload state)
+     2 | @state
+       |  ^
+state_attrs.tlw:7:2: error[E1409]: `@migrate` goes before a function: `@migrate pure fn migrate(old: own Old) -> own State`
+     7 | @migrate
+       |  ^
+tallow: 2 errors

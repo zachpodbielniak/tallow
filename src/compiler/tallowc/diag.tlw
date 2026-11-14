@@ -285,6 +285,15 @@ diag_codes() = [
 	"E1004 invalid capability argument",
 	"E1005 deferred sandbox never applied or declined",
 	"E1006 sandbox mode outside the program's main",
+	"E1401 @state on something that is not a plain struct",
+	"E1402 more than one @state struct",
+	"E1403 @state struct without its init function",
+	"E1404 @migrate function that is not pure",
+	"E1405 @migrate function of the wrong shape",
+	"E1406 @migrate function without a @state struct",
+	"E1407 two @migrate functions take the same layout",
+	"E1408 @migrate function takes the current layout",
+	"E1409 @migrate on something that is not a function",
 ]
 
 /* is `s` a diagnostic code like E0613? */

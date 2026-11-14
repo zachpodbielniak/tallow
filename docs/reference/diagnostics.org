@@ -332,3 +332,30 @@ The root file or an imported file could not be read.
 
 ** E1006 sandbox mode outside the program's main
 (0.24.0) =sandbox(deferred)= sets how the program's =main= applies its sandbox, so only the module that defines =main= (in its =uses= list) or =main='s own =uses= clause may state it. Remove it from libraries and other functions.
+
+** E1401 @state on something that is not a plain struct
+(0.29) =@state= marks the program's reload state ([[file:../language/reload-state.org][reload state]]): it goes before a plain =struct= (not a =@gtype= class or boxed type, not a function or sum). A hot reload moves the state between builds by its layout, which only the program's own structs have.
+
+** E1402 more than one @state struct
+(0.29) A program has one reload state. Put everything that must outlive a reload into one =@state= struct (it may hold other structs, arrays and maps).
+
+** E1403 @state struct without its init function
+(0.29) =state_get()= makes the state the first time with =fn state_init() -> own State= (named after the struct: =Model= needs =model_init=), declared in the struct's module, taking nothing and returning an owned state (not fallible, not async).
+
+** E1404 @migrate function that is not pure
+(0.29) A reload runs a =@migrate= function twice: once on a copy of the running state in a child process, to see that it succeeds, then on the state itself. Only a =pure= function gives the same answer both times; write =@migrate pure fn=.
+
+** E1405 @migrate function of the wrong shape
+(0.29) A =@migrate= function takes the earlier build's state, owned, as a plain struct declared with the earlier fields, and returns the program's =@state= struct, owned: =pure fn migrate(old: own StateV1) -> own State=, optionally =! GError= (a failure refuses the reload). Not generic, not async.
+
+** E1406 @migrate function without a @state struct
+(0.29) A =@migrate= function turns an earlier reload state into the current one, so the program needs a =@state= struct for it to return.
+
+** E1407 two @migrate functions take the same layout
+(0.29) A reload picks the =@migrate= function by the layout of the running state (field names, types and ownership, the names of the program's own structs left out). Two functions taking structs with the same fields could not be told apart: keep one.
+
+** E1408 @migrate function takes the current layout
+(0.29) The function's input struct is laid out like the current =@state= struct, so a reload from such a state keeps it as it is and never calls the function. Its input should declare the earlier fields.
+
+** E1409 @migrate on something that is not a function
+(0.29) =@migrate= goes before a =pure fn=.

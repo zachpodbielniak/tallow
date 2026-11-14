@@ -1,0 +1,57 @@
+/* @migrate functions: pure, (old: own Old) -> own State, one per layout (0.29) */
+@state
+struct State {
+	total: i64,
+	note: own str,
+}
+
+struct StateV1 {
+	count: i64,
+}
+
+struct Again {
+	count: i64,
+}
+
+struct Same {
+	total: i64,
+	note: own str,
+}
+
+fn state_init() -> own State {
+	return State { total = 0, note = "" };
+}
+
+/* E1404: not pure */
+@migrate
+fn impure(old: own StateV1) -> own State {
+	return State { total = old.count, note = "" };
+}
+
+/* E1405: borrows the old state */
+@migrate
+pure fn borrows(old: StateV1) -> own State {
+	return State { total = old.count, note = "" };
+}
+
+/* E1405: returns something else */
+@migrate
+pure fn wrong_result(old: own StateV1) -> i64 {
+	return old.count;
+}
+
+/* E1407: the same layout as `impure` (StateV1's) */
+@migrate
+pure fn twice(old: own Again) -> own State {
+	return State { total = old.count, note = "" };
+}
+
+/* E1408: the current layout */
+@migrate
+pure fn current(old: own Same) -> own State {
+	return State { total = old.total, note = old.note.dup() };
+}
+
+fn main() {
+	print("${state_get().total}");
+}

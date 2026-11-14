@@ -1058,6 +1058,9 @@ pure fn ccall(b_in: own Bc, e: Expr, callee: Expr, args: [Expr]) -> own Bc {
 	if it.is_dict {
 		return unsup(b, e.loc, "interface dictionaries (constrained generics without @specialize)");
 	}
+	if it.state_fn.len() > 0 {
+		return unsup(b, e.loc, "the reload state (`@state`; build the program with the C backend)");
+	}
 	match it.k {
 		IFn { .. } => {
 			b = cargs(b, e, callee, args);

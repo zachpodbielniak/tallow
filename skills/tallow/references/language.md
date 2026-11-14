@@ -26,6 +26,7 @@ Source of truth: `docs/language/*.org` in the tallow tree. Versions: features ma
 | 0.22.0 | suet: the bytecode VM (`tallow run --backend=suet`, `tallow repl`, `libtallow-suet`; see suet.md), held to a program's `uses`; borrowck: `own` params holding borrows hand them on and count in elision, `-> borrow(a, b) own T` |
 | 0.24.0 | deferred sandbox: `uses sandbox(deferred);` + `sandbox_apply()` / `sandbox_decline(r)` / `sandbox_active()` (E1005, E1006) |
 | 0.28.0 | `@gtype(boxed, refcounted)` (ref/unref, finalize hook; gir.md), top-level `inline c { .. }` (inline.md); libtallow-suet written in Tallow |
+| 0.29.0 | reload state: `@state struct` + `<snake>_get()` / `<snake>_set(v)` (needs `fn <snake>_init() -> own T`), `@migrate pure fn m(old: own StateV1) -> own State` run by a hot reload when the state's layout changed (E1401–E1409) |
 | 0.27.0 | library APIs from `@gtype` (gir.md): `@gtype` enums, `@gerror` domains, `opaque` / `private_new`, field defaults, `@prop(readonly)`, accessor overrides, `notify.emit("p")`, `@internal`, `@error_result(v)`, doc comments, `--public-header` |
 | 0.25.0 | purity follows bindings into params (match/for/let), GObjects read-only in pure code unless made there; `own` params assignable; `@changes(b)`; pure `Buf`; `take(p)` / `replace(p, v)`; `move t` of owning tuples; `s[i]` O(i) |
 
@@ -179,3 +180,17 @@ Arrays: `len is_empty push pop last remove clear`, `insert` (pointer elements on
 ## Prelude I/O
 
 `print printerr write write_err read_file write_file read_stdin file_exists dir_exists mkdir_p getenv run_command`; bytes: `s.bytes()` (`own [u8]`, O(1) indexing) and `bytes_slice(b, i, j)`.
+
+## Reload state (0.29)
+
+```tallow
+@state
+struct State { total: i64, note: own str }      /* one per program, plain struct (E1401, E1402) */
+fn state_init() -> own State { return State { total = 0, note = "" }; }   /* required (E1403) */
+fn bump() { let s = state_get(); s.total += 1; }  /* get: borrowed, made by init on first use */
+fn send(m: Msg) { state_set(update(state_get(), m)); }   /* set: same layout keeps the address */
+struct StateV1 { count: i64 }                   /* the running build's layout, any name */
+@migrate
+pure fn migrate(old: own StateV1) -> own State { return State { total = old.count, note = "" }; }
+```
+Accessors are impure (pure code cannot call them). Migrations: `pure` (E1404), `(old: own PlainStruct) -> own State [! GError]` (E1405), need `@state` (E1406), one per input layout (E1407), not the current layout (E1408), `@migrate` before a fn (E1409). Matched by structural layout (field names/types/ownership; own struct/sum names ignored). Reload: same layout → kept; changed + migration → trial in a forked child, then for real (`::state-migrated`); no migration → refused, message quotes the running decl; trial fails/panics/crashes → refused at the swap, old code + state kept. Old-build closures reading a migrated state panic (layout check in get). suet: unsupported. Docs: docs/language/reload-state.org.

@@ -1,0 +1,46 @@
+/* @state (0.29): the program's reload state, in a cell; state_get() makes it with state_init() the first time, state_set() replaces it */
+type Mode = Idle | Busy { since: i64 };
+
+@state
+struct State {
+	count: i64,
+	names: own [str],
+	mode: own Mode,
+}
+
+fn state_init() -> own State {
+	return State { count = 0, names = [], mode = Idle };
+}
+
+fn bump(who: str) {
+	let s = state_get();
+	s.count += 1;
+	s.names.push(who.dup());
+}
+
+/* the functional core: a new state from the old one */
+pure fn started(s: State, at: i64) -> own State {
+	var names: [str] = [];
+	for n in s.names {
+		names.push(n.dup());
+	}
+	return State { count = s.count, names = names, mode = Busy { since = at } };
+}
+
+fn describe(s: State) -> own str {
+	let m = match s.mode {
+		Idle => "idle".dup(),
+		Busy { since } => "busy since ${since}",
+	};
+	return "${s.count} [${s.names.join(",")}] ${m}";
+}
+
+fn main() {
+	bump("a");
+	bump("b");
+	let before = state_get();
+	print(describe(before));
+	state_set(started(state_get(), 7));
+	/* the same layout: the state kept its address */
+	print(describe(before));
+}

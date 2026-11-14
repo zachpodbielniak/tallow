@@ -857,14 +857,14 @@ tlw_reload_info(
 /*
  * tlw_reload_info:
  *
- * Returns: (transfer none): this build's function table and GTypes, for a
- *   host that hot-reloads it
+ * Returns: (transfer none): this build's function table, GTypes and
+ *   reload state, for a host that hot-reloads it
  */
 const TlwReloadInfo *
 tlw_reload_info(
 	void
 ){
-	static const TlwReloadInfo info = { TLW_RELOAD_ABI, 4, tlw_reload_fn_rows, 4, tlw_reload_type_rows };
+	static const TlwReloadInfo info = { TLW_RELOAD_ABI, 4, tlw_reload_fn_rows, 4, tlw_reload_type_rows, NULL };
 
 	return &info;
 }

@@ -32,3 +32,4 @@
 | [[file:contracts.org][Contracts]] | =requires=, =ensures=, =decreases=, loop =invariant=; runtime checks and =tallow verify= (SMT) | 0.15.0 |
 | [[file:capabilities.org][Capabilities]] | =uses fs("/tmp"), net, exec, env, ffi, gui;=, checked through calls; the Landlock + seccomp sandbox =main= applies; =tallow check --caps= | 0.18.0 |
 | [[file:math.org][Math]] | =**=, operators on your own types (=tallow.ops=), =tallow.math=, =tallow.num= (=BigInt=, =Rational=, =BigFloat=), =uses pkg= | 0.15.0 |
+| [[file:reload-state.org][Reload state]] | =@state= (the state a hot reload keeps), =@migrate= (pure functions carrying it across a layout change) | 0.29.0 |
