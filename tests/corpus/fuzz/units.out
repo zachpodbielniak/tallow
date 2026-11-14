@@ -3,7 +3,7 @@ twice: ok, 100 runs (requires-guided: t in [0, 1000])
 half: ok, 100 runs
 to_ms: ok, 100 runs (requires-guided: t in [0, 1000000])
 speed: ok, 100 runs (requires-guided: d in [0.0, 100.0], t in [1.0, 10.0])
-total: ok, 100 runs (requires-guided: xs.len() in [0, 4]; filtered by `forall x in xs: x >= 0<ms> && x <= 10<ms>`: 76% rejected)
+total: ok, 100 runs (requires-guided: xs.len() in [0, 4], xs[..] in [0, 10])
 sq: ok, 100 runs (requires-guided: x in [0.0, 4.0])
 neg_ms: FAILED after 1 run (requires-guided: t in [1, 5])
   tallow: contract violated: ensures result > 0<ms> (units.tlw:62) (SIGABRT)

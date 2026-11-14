@@ -17,10 +17,10 @@ set -euo pipefail
 
 # the roots: a file, then the `-f` functions to fuzz (none: every
 # function with a contract). Functions left out need inputs the fuzzer
-# cannot draw well (consistent line tables: pos.tlw's offset_at,
-# u16_offset, col_of and pos_offset build since 0.35.2, units and all,
-# but break line_end's requires on a random table; a Diag, a Buf), or
-# allocate what a huge length asks for; the property files cover them.
+# cannot draw well (a Diag, a Buf), or allocate what a huge length asks
+# for; the property files cover them. pos.tlw is fuzzed whole since
+# 0.35.3: its requires state the line-table invariant (ascending from 0,
+# within the text), which the planner now generates.
 # 0.35.2 added util.tlw (xdigit_value's `||` ranges are read as
 # alternatives), tallow.list (generics, instantiated) and the rest of
 # tallow.fuzz (gen_str's `max_len >= min_len` is a dependent bound).
@@ -28,7 +28,7 @@ roots () {
 	cat <<'EOF'
 src/compiler/tallowc/units.tlw
 src/compiler/tallowc/util.tlw
-src/compiler/tallowc/pos.tlw utf8_width u16_width line_starts u16_units
+src/compiler/tallowc/pos.tlw
 src/compiler/tallowc/yaml.tlw utf8_bytes
 src/compiler/tallowc/manifest.tlw yq
 src/compiler/tallowc/diag.tlw diag_codes codes_ascending

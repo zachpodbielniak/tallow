@@ -3978,6 +3978,10 @@ pure fn encode_tokens(b: [u8], ls: [i64], code: [i64], from: i64, to: i64, utf8:
 	if stop > code.len() {
 		stop = code.len();
 	}
+	/* the line of i, advanced as i grows: line_of and col_of per token
+	 * would check the line table's requires (a pass over it, 0.35.3) for
+	 * every token */
+	var line = 0;
 	while i < stop {
 		let cd = code[i];
 		if cd < 0 || b[i] == '\n' || b[i] == ' ' || b[i] == '\t' {
@@ -3993,8 +3997,13 @@ pure fn encode_tokens(b: [u8], ls: [i64], code: [i64], from: i64, to: i64, utf8:
 		while z > i + 1 && (b[z - 1] == ' ' || b[z - 1] == '\t' || b[z - 1] == '\r') {
 			z -= 1;
 		}
-		let line = line_of(ls, i);
-		let col = col_of(b, ls, i, utf8);
+		while line + 1 < ls.len() && ls[line + 1] <= i {
+			line += 1;
+		}
+		var col = i - ls[line];
+		if !utf8 {
+			col = u16_units(b, ls[line], i) as i64;
+		}
 		var len = z - i;
 		if !utf8 {
 			len = u16_units(b, i, z) as i64;

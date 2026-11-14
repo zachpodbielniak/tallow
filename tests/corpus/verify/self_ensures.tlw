@@ -1,9 +1,9 @@
 /* a clause that calls its own function (0.35.2): verify unfolded the
  * callee's clauses into themselves without end and ran out of memory
  * (suet.rt's suet_trunc); inside a callee's clause a contracted call is a
- * plain pure function, as at run time. The idempotence clause is not
- * provable modularly (the inner call is only known to be a function), so
- * it fails; what matters is that verify ends and proves the rest. */
+ * plain pure function, as at run time. Since 0.35.3 a small non-recursive
+ * pure function is transparent: the call in its own ensures is unfolded
+ * once to its body, so the idempotence clause is proved. */
 pure fn clamp8(n: i64) -> i64
 	ensures result >= 0 && result <= 255
 	ensures clamp8(result) == result

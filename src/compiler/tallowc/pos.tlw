@@ -19,6 +19,13 @@
  * end of a line) counts as one byte and one unit per byte, in both
  * directions, so every offset reached from a column reads back as it.
  * The contracts state the round trips; tests/fuzz/pos_fuzz.tlw fuzzes them.
+ *
+ * A line table `ls` is line_starts of the text (0.35.3 states it as each
+ * function's requires): it starts at 0, ascends strictly, and stays
+ * within the text (the last line starts at b.len() after a final
+ * newline). `tallow fuzz` draws such tables from these clauses. Each
+ * check is a pass over the table, so a caller converting many offsets in
+ * order (ide.tlw's encode_tokens) walks the lines itself.
  */
 module tallowc.pos prefix "tc_pos";
 
@@ -77,6 +84,7 @@ pure fn line_starts(b: [u8]) -> own [i64]
 /* the 0-based line of an offset (the last line starting at or before it) */
 pure fn line_of(ls: [i64], off: i64) -> i64
 	requires ls.len() >= 1 && ls[0] == 0
+	requires forall i in 1..ls.len(): ls[i - 1] < ls[i]
 	ensures result >= 0 && result < ls.len()
 	ensures off < 0 || ls[result] <= off
 	ensures result + 1 >= ls.len() || ls[result + 1] > off
@@ -96,9 +104,10 @@ pure fn line_of(ls: [i64], off: i64) -> i64
 
 /* where line `line` ends: its newline, or the end of the text */
 pure fn line_end(b: [u8], ls: [i64], line: i64) -> i64
+	requires ls.len() >= 1 && ls[0] == 0
+	requires forall i in 1..ls.len(): ls[i - 1] < ls[i]
+	requires forall x in ls: x <= b.len()
 	requires line >= 0 && line < ls.len()
-	requires ls[line] >= 0 && ls[line] <= b.len()
-	requires line + 1 >= ls.len() || (ls[line + 1] > ls[line] && ls[line + 1] <= b.len())
 	ensures result >= ls[line] && result <= b.len()
 {
 	if line + 1 < ls.len() {
@@ -109,6 +118,9 @@ pure fn line_end(b: [u8], ls: [i64], line: i64) -> i64
 
 /* the offset of a 0-based line and byte column, clamped to the line */
 pure fn offset_at(b: [u8], ls: [i64], line: i64, col: i64<byte>) -> i64
+	requires ls.len() >= 1 && ls[0] == 0
+	requires forall i in 1..ls.len(): ls[i - 1] < ls[i]
+	requires forall x in ls: x <= b.len()
 	ensures result >= 0 && result <= b.len()
 {
 	if line < 0 {
@@ -150,6 +162,9 @@ pure fn u16_units(b: [u8], from: i64, to: i64) -> i64<utf16>
 
 /* the offset `units` UTF-16 units into line `line` (clamped to the line) */
 pure fn u16_offset(b: [u8], ls: [i64], line: i64, units: i64<utf16>) -> i64
+	requires ls.len() >= 1 && ls[0] == 0
+	requires forall i in 1..ls.len(): ls[i - 1] < ls[i]
+	requires forall x in ls: x <= b.len()
 	ensures result >= 0 && result <= b.len()
 	ensures line < 0 || line >= ls.len() || (result >= ls[line] && result <= line_end(b, ls, line))
 {
@@ -177,6 +192,8 @@ pure fn u16_offset(b: [u8], ls: [i64], line: i64, units: i64<utf16>) -> i64
  */
 pure fn col_of(b: [u8], ls: [i64], off: i64, utf8: bool) -> i64
 	requires ls.len() >= 1 && ls[0] == 0
+	requires forall i in 1..ls.len(): ls[i - 1] < ls[i]
+	requires forall x in ls: x <= b.len()
 	requires off >= 0 && off <= b.len()
 	ensures result >= 0
 	ensures !utf8 || pos_offset(b, ls, line_of(ls, off), result, utf8) == off
@@ -190,6 +207,9 @@ pure fn col_of(b: [u8], ls: [i64], off: i64, utf8: bool) -> i64
 
 /* the offset of a client position: `ch` counts bytes or UTF-16 units */
 pure fn pos_offset(b: [u8], ls: [i64], line: i64, ch: i64, utf8: bool) -> i64
+	requires ls.len() >= 1 && ls[0] == 0
+	requires forall i in 1..ls.len(): ls[i - 1] < ls[i]
+	requires forall x in ls: x <= b.len()
 	ensures result >= 0 && result <= b.len()
 {
 	if utf8 {

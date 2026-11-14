@@ -26,7 +26,8 @@
  *
  * Calls are modular: a call of a function with a contract assumes its
  * `ensures` for a fresh result; a call of a `pure` function without one is
- * an uninterpreted function. Loops are cut by their invariant (`true` when
+ * an uninterpreted function. Small pure functions are transparent besides
+ * (0.35.2 without a contract, 0.35.3 with one): see inline_call. Loops are cut by their invariant (`true` when
  * none is given): the variables the body assigns are havocked. Integer
  * division and remainder truncate, as in C (`tdiv` / `tmod` below).
  *
@@ -84,7 +85,14 @@ struct VCtx {
 	inl_rets: own [str],
 	/* callee clauses being evaluated (contract_term), 0.35.2 */
 	in_clause: i64,
+	/* 0.35.3: the lowest index of inl_stack whose contracted function was
+	 * called again while it was being unfolded (it is recursive, so it
+	 * stays opaque), or INL_NONE */
+	inl_rec: i64,
 }
+
+/* no recursion found while unfolding */
+let INL_NONE = 1000;
 
 /* the outcome of `tallow verify` over a program */
 struct VReport {
@@ -512,6 +520,13 @@ fn eval_call(v: VCtx, st: VState, e: Expr, callee: Expr, args: [Expr]) -> own st
 	}
 	let f = item_of(c, e.item);
 	let params = item_params(c, f);
+	/* a contracted function being unfolded calls itself (directly or
+	 * through the others being unfolded): it is recursive (0.35.3) */
+	for j, x in v.inl_stack {
+		if x == e.item && f.contracts.len() > 0 && j < v.inl_rec {
+			v.inl_rec = j;
+		}
+	}
 	var terms: [str] = [];
 	for i, a in args {
 		if i >= params.len() || sort_of(c, params[i].ty).len() == 0 {
@@ -537,7 +552,8 @@ fn eval_call(v: VCtx, st: VState, e: Expr, callee: Expr, args: [Expr]) -> own st
 	/* inside a callee's clause, a contracted call is not unfolded into its
 	 * own clauses again (0.35.2): `ensures f(x) == result` made verify
 	 * recurse until it ran out of memory. As at run time (Eiffel's rule),
-	 * it is a plain pure function there: equal arguments, equal results. */
+	 * it is a plain pure function there: its body when it is small and not
+	 * recursive (0.35.3), else equal arguments, equal results. */
 	let nested = v.in_clause > 0 && f.contracts.len() > 0 && f.is_pure && !unit;
 	if f.contracts.len() == 0 || nested {
 		if !f.is_pure || unit {
@@ -545,11 +561,9 @@ fn eval_call(v: VCtx, st: VState, e: Expr, callee: Expr, args: [Expr]) -> own st
 			return "".dup();
 		}
 		/* a small one (0.35.2): its body, with the arguments bound */
-		if !nested {
-			let it = inline_call(v, st, e.item, terms);
-			if it.len() > 0 {
-				return it;
-			}
+		let it = inline_call(v, st, e.item, terms);
+		if it.len() > 0 {
+			return it;
 		}
 		/* a pure function without a contract: equal arguments, equal results */
 		let uf = "uf_${f.c_name}";
@@ -620,6 +634,17 @@ fn eval_call(v: VCtx, st: VState, e: Expr, callee: Expr, args: [Expr]) -> own st
 	}
 	ens.push(")");
 	v.axioms.push("(=> (and ${live(st)} ${req.str()}) ${ens.str()})");
+	/* a small, loop-free, non-recursive pure callee is transparent too
+	 * (0.35.3, as Dafny's functions): besides its ensures, the result is
+	 * its body's value where the call is made legally. A call of the
+	 * function being verified (`ensures f(result) == result`) is unfolded
+	 * once: the body does not call itself, so this is its definition. */
+	if f.is_pure {
+		let it = inline_call(v, st, e.item, terms);
+		if it.len() > 0 {
+			v.axioms.push("(=> (and ${live(st)} ${req.str()}) (= ${r} ${it}))");
+		}
+	}
 	return r;
 }
 
@@ -705,21 +730,25 @@ pure fn inline_size_stmt(s: Stmt) -> i64 {
 }
 
 /*
- * inline_call: a call of a small pure function without a contract as its
- * body (0.35.2): the body is executed symbolically with the parameters
+ * inline_call: a call of a small pure function as its body (0.35.2
+ * without a contract; 0.35.3 with one too, where the caller keeps the
+ * contract and adds the body's value): the body is executed symbolically with the parameters
  * bound to the argument terms, and its returns merge into one `ite` term.
  * Like a contracted callee's ensures, its own soundness is assumed, not
  * obliged here: its body makes no obligations, and its result is assumed
  * inside its type where the call is made (as the uninterpreted function
  * it replaces was). Give it a contract to prove it. Not for recursion (through the stack of functions being
- * inlined, at most 3 deep), loops, or a body over 40 statements; a body
+ * inlined, at most 3 deep; a contracted function that calls itself while
+ * unfolded is recursive and stays opaque, inl_rec), loops, or a body over 40 statements; a body
  * outside the fragment is not inlined either. "" when it is not inlined:
  * the call is then an uninterpreted function, as before.
  */
 fn inline_call(v: VCtx, st: VState, fid: i64, terms: [str]) -> own str {
 	let c = v.c;
 	let f = item_of(c, fid);
-	if fid == v.fid || v.inl_stack.len() >= 3 || f.contracts.len() > 0 || !f.is_pure {
+	/* the function being verified is unfolded only where its own clauses
+	 * call it (0.35.3); its body is what is being proved */
+	if (fid == v.fid && v.inl_stack.len() == 0 && v.in_clause == 0 && !v.no_obs) || v.inl_stack.len() >= 3 || !f.is_pure {
 		return "".dup();
 	}
 	for x in v.inl_stack {
@@ -747,21 +776,31 @@ fn inline_call(v: VCtx, st: VState, fid: i64, terms: [str]) -> own str {
 			cst.env[prm.sym] = terms[i].dup();
 		}
 	}
+	let level = v.inl_stack.len();
 	v.inl_stack.push(fid);
 	let saved_obs = v.no_obs;
+	let saved_clause = v.in_clause;
 	v.no_obs = true;
+	v.in_clause = 0;
 	match f.k {
 		IFn { body, .. } => exec_block(v, cst, body),
 		_ => {}
 	}
+	v.in_clause = saved_clause;
 	v.no_obs = saved_obs;
 	v.inl_stack.pop();
+	/* a contracted function found recursive (this one, or one unfolded
+	 * around it that this body calls) stays opaque: its contract only */
+	let recursive = v.inl_rec <= level;
+	if v.inl_rec == level {
+		v.inl_rec = INL_NONE;
+	}
 	var rets: [str] = [];
 	while v.inl_rets.len() > start {
 		rets.push(v.inl_rets.pop());
 	}
 	/* rets is reversed: value, condition, value, condition, ... */
-	if v.fail.len() > 0 || rets.len() == 0 {
+	if v.fail.len() > 0 || rets.len() == 0 || recursive {
 		/* outside the fragment: forget what it added, call it uninterpreted */
 		v.fail = "".dup();
 		while v.obs.len() > ob0 {
@@ -1301,7 +1340,8 @@ pure fn model_value(out: str, name: str) -> own str {
 fn verify_fn(c: Compiler, id: i64, slv: str, dir: str, overflow: bool, timeout: i64, cex_on: bool, rep: VReport) {
 	let f = item_of(c, id);
 	var v = VCtx { c = c, fid = id, decls = buf_new(), declared = {}, axioms = [], obs = [], fresh = 0, fail = "",
-		no_obs = false, overflow = overflow, pnames = [], pshown = [], inl_stack = [], inl_rets = [], in_clause = 0 };
+		no_obs = false, overflow = overflow, pnames = [], pshown = [], inl_stack = [], inl_rets = [], in_clause = 0,
+		inl_rec = INL_NONE };
 	var st = VState { env = {}, pc = "true", done = "false" };
 	/* the parameters, in range, with the requires assumed */
 	for prm in item_params(c, f) {

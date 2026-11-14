@@ -6,7 +6,9 @@
  * syntax tree gives a plan, pure data: a domain (tallow.fuzz `Dom`) per
  * parameter, made from its type and narrowed by what the `requires`
  * clauses say about it in a form this module reads (`n >= 0`,
- * `0 < n && n <= 1_000_000`, `s.len() <= 8`, ...). Clauses it cannot read
+ * `0 < n && n <= 1_000_000`, `s.len() <= 8`, ...; 0.35.2 bounds between
+ * parameters and `||` alternatives; 0.35.3 an integer array's element
+ * bounds, order and pinned elements). Clauses it cannot read
  * stay as filters: the harness evaluates every `requires` clause and
  * rejects the inputs that fail one, and the report gives the rejection
  * rate.
@@ -61,6 +63,9 @@ struct FuzzPlan {
 	deps: own [DepBound],
 	order: own [i64],
 	alts: own [DAlt],
+	/* 0.35.3: the order and pinned elements requires gives an integer
+	 * array (`forall i in 1..xs.len(): xs[i - 1] < xs[i]`, `xs[0] == 0`) */
+	afacts: own [AFact],
 	/* a generic function (0.35.2): the instantiation fuzzed (`T = i64`),
 	 * and the function's name in suet's coverage (its instance's) */
 	inst: own str,
@@ -476,6 +481,9 @@ struct DepBound {
 	k: i64,
 	/* between two plain integers: either could be drawn first */
 	flex: bool,
+	/* 0.35.3: the bound is on every element of `param`, an integer array
+	 * (`forall x in ls: x <= b.len()`) */
+	elem: bool,
 }
 
 /* the alternative domains of a parameter that `requires a || b` gives (0.35.2) */
@@ -650,9 +658,9 @@ pure fn add_dep(doms: [DField], deps: [DepBound], lk: i64, lx: i64, lv: i64, op:
 		return false;
 	}
 	let flex = left_ok && right_ok;
-	var d = DepBound { param = lx, op = op, other = rx, len = rk == 2, k = rv - lv, flex = flex };
+	var d = DepBound { param = lx, op = op, other = rx, len = rk == 2, k = rv - lv, flex = flex, elem = false };
 	if !use_left {
-		d = DepBound { param = rx, op = flip(op), other = lx, len = lk == 2, k = lv - rv, flex = flex };
+		d = DepBound { param = rx, op = flip(op), other = lx, len = lk == 2, k = lv - rv, flex = flex, elem = false };
 	}
 	/* the other side: a plain integer, or a string's or an array's length */
 	let other_ok = match doms[d.other].dom {
@@ -687,19 +695,19 @@ pure fn has_fixed(deps: [DepBound], i: i64) -> bool {
 pure fn orient_deps(deps: [DepBound]) -> own [DepBound] {
 	var out: [DepBound] = [];
 	for d in deps {
-		out.push(DepBound { param = d.param, op = d.op, other = d.other, len = d.len, k = d.k, flex = d.flex });
+		out.push(DepBound { param = d.param, op = d.op, other = d.other, len = d.len, k = d.k, flex = d.flex, elem = d.elem });
 	}
 	for i in 0..out.len() {
 		let d = out[i];
 		if !d.flex || !has_fixed(out, d.param) || has_fixed(out, d.other) {
 			continue;
 		}
-		let f = DepBound { param = d.other, op = flip(d.op), other = d.param, len = false, k = 0 - d.k, flex = true };
+		let f = DepBound { param = d.other, op = flip(d.op), other = d.param, len = false, k = 0 - d.k, flex = true, elem = false };
 		/* without d, would the flipped bound close a cycle? */
 		var rest: [DepBound] = [];
 		for j, x in out {
 			if j != i {
-				rest.push(DepBound { param = x.param, op = x.op, other = x.other, len = x.len, k = x.k, flex = x.flex });
+				rest.push(DepBound { param = x.param, op = x.op, other = x.other, len = x.len, k = x.k, flex = x.flex, elem = x.elem });
 			}
 		}
 		if !depends_on(rest, f.other, f.param) {
@@ -862,6 +870,611 @@ pure fn read_disjunction(c: Compiler, params: [Param], doms: [DField], alts: [DA
 	}
 	alts.push(DAlt { param = pidx, doms = out });
 	return true;
+}
+
+/* ---- integer arrays: element bounds, order, pinned elements (0.35.3) ---- */
+
+/*
+ * what requires says about one integer array parameter besides bounds on
+ * every element (those narrow its DArr's element domain, or are DepBounds
+ * with `elem`): its order, and elements pinned at constant indices.
+ * Generation draws the array, then sorts it (and drops repeats when the
+ * order is strict) and sets the pinned elements.
+ */
+struct AFact {
+	param: i64,
+	/* 0: any order, 1: non-decreasing (`<=`), 2: strictly increasing (`<`) */
+	order: i64,
+	/* `xs[K] == c`: K in pin_at, c in pin_val */
+	pin_at: own [i64],
+	pin_val: own [i64],
+}
+
+/* is parameter pi an array of plain integers (not u64)? */
+pure fn int_array(doms: [DField], pi: i64) -> bool {
+	if pi < 0 {
+		return false;
+	}
+	return match doms[pi].dom {
+		DArr { elem, .. } => plain_int(elem),
+		_ => false,
+	};
+}
+
+/* `sym + k` / `sym - k` / `sym` as (TRUE, k), the quantified index plus a constant */
+pure fn index_off(c: Compiler, e: Expr, sym: i64) -> (bool, i64) {
+	match e.k {
+		EIdent { .. } => return (sym >= 0 && e.sym == sym, 0),
+		EBinary { op, lhs, rhs } => {
+			if op != OpAdd && op != OpSub {
+				return (false, 0);
+			}
+			let is_var = match lhs.k {
+				EIdent { .. } => sym >= 0 && lhs.sym == sym,
+				_ => false,
+			};
+			if !is_var {
+				return (false, 0);
+			}
+			match const_int(c, rhs) {
+				some v => {
+					if v > 1000000 || v < -1000000 {
+						return (false, 0);
+					}
+					if op == OpSub {
+						return (true, 0 - v);
+					}
+					return (true, v);
+				}
+				none => return (false, 0),
+			}
+		}
+		_ => return (false, 0),
+	}
+}
+
+/* `P[sym + k]` for an array parameter P: (P, k); P is -1 when e is not one */
+pure fn indexed(c: Compiler, params: [Param], e: Expr, sym: i64) -> (i64, i64) {
+	match e.k {
+		EIndex { obj, index } => {
+			let pi = param_of(c, params, obj);
+			let (ok, k) = index_off(c, index, sym);
+			if pi >= 0 && ok {
+				return (pi, k);
+			}
+		}
+		_ => {}
+	}
+	return (-1, 0);
+}
+
+/* `P[K]` for an array parameter P and a constant K >= 0: (P, K); P is -1 otherwise */
+pure fn const_indexed(c: Compiler, params: [Param], e: Expr) -> (i64, i64) {
+	match e.k {
+		EIndex { obj, index } => {
+			let pi = param_of(c, params, obj);
+			match const_int(c, index) {
+				some k => {
+					if pi >= 0 && k >= 0 && k <= 1000000 {
+						return (pi, k);
+					}
+				}
+				none => {}
+			}
+		}
+		_ => {}
+	}
+	return (-1, 0);
+}
+
+/* `P[P.len() - 1]`: P, or -1 */
+pure fn last_indexed(c: Compiler, params: [Param], e: Expr) -> i64 {
+	match e.k {
+		EIndex { obj, index } => {
+			let pi = param_of(c, params, obj);
+			let (lk, lx, lv) = lin_of(c, params, index);
+			if pi >= 0 && lk == 2 && lx == pi && lv == -1 {
+				return pi;
+			}
+		}
+		_ => {}
+	}
+	return -1;
+}
+
+/*
+ * order_fact: the order a quantifier states of an integer array, as
+ * (P, order) (order 1: `<=`, 2: `<`); P is -1 when it states none. The
+ * comparison must cover every adjacent pair:
+ *   forall i in 1..xs.len(): xs[i - 1] < xs[i]
+ *   forall i in 0..xs.len() - 1: xs[i] <= xs[i + 1]
+ * (either side first; a decreasing order is left to the filter)
+ */
+pure fn order_fact(c: Compiler, params: [Param], doms: [DField], e: Expr) -> (i64, i64) {
+	match e.k {
+		EQuant { all, iter, hi, range, body, .. } => {
+			if !all || !range {
+				return (-1, 0);
+			}
+			let lo = match const_int(c, iter) {
+				some v => v,
+				none => return (-1, 0),
+			};
+			let (hk, hx, hv) = match hi {
+				some h => lin_of(c, params, h),
+				none => (-1, -1, 0),
+			};
+			if hk != 2 || !int_array(doms, hx) {
+				return (-1, 0);
+			}
+			match body.k {
+				EBinary { op, lhs, rhs } => {
+					let (pl, ol) = indexed(c, params, lhs, e.sym);
+					let (pr, or) = indexed(c, params, rhs, e.sym);
+					if pl != hx || pr != hx {
+						return (-1, 0);
+					}
+					/* the earlier element on the left */
+					var o = op;
+					var first = ol;
+					var second = or;
+					if ol > or {
+						o = flip(op);
+						first = or;
+						second = ol;
+					}
+					if second != first + 1 || lo + first != 0 || hv + second != 0 {
+						return (-1, 0);
+					}
+					if o == OpLt {
+						return (hx, 2);
+					}
+					if o == OpLe {
+						return (hx, 1);
+					}
+				}
+				_ => {}
+			}
+		}
+		_ => {}
+	}
+	return (-1, 0);
+}
+
+/* the fact of array parameter pi in fs, made when it has none */
+@changes(fs)
+pure fn afact_at(fs: [AFact], pi: i64) -> i64 {
+	for i, f in fs {
+		if f.param == pi {
+			return i;
+		}
+	}
+	fs.push(AFact { param = pi, order = 0, pin_at = [], pin_val = [] });
+	return fs.len() - 1;
+}
+
+/* is array parameter pi sorted (non-decreasing at least)? */
+pure fn is_sorted_param(fs: [AFact], pi: i64) -> bool {
+	for f in fs {
+		if f.param == pi && f.order > 0 {
+			return true;
+		}
+	}
+	return false;
+}
+
+/*
+ * elem_bound: every element of array parameter pi bounded by `x OP other`:
+ * a constant narrows the element domain; another parameter's value or
+ * length (plus a constant) is a DepBound with `elem`, drawn first
+ */
+@changes(doms, deps)
+pure fn elem_bound(c: Compiler, params: [Param], doms: [DField], deps: [DepBound], pi: i64, op: Op, other: Expr) -> bool {
+	if !is_bound_op(op) {
+		return false;
+	}
+	match const_int(c, other) {
+		some v => return narrow_elem(doms, pi, op, v),
+		none => {}
+	}
+	let (ok, ox, ov) = lin_of(c, params, other);
+	if (ok != 1 && ok != 2) || ox == pi {
+		return false;
+	}
+	let other_ok = match doms[ox].dom {
+		DStr { .. } => ok == 2,
+		DArr { .. } => ok == 2,
+		DInt { umax, .. } => ok == 1 && !umax,
+		_ => false,
+	};
+	if !other_ok || depends_on(deps, ox, pi) {
+		return false;
+	}
+	deps.push(DepBound { param = pi, op = op, other = ox, len = ok == 2, k = ov, flex = false, elem = true });
+	return true;
+}
+
+/* the element domain of integer array parameter pi narrowed by `x OP v` */
+@changes(doms)
+pure fn narrow_elem(doms: [DField], pi: i64, op: Op, v: i64) -> bool {
+	match doms[pi].dom {
+		DArr { elem, min_len, max_len } => {
+			match elem {
+				DInt { lo, hi, umax } => {
+					let (ok, l, h) = narrow_int(lo, hi, op, v);
+					if !ok {
+						return false;
+					}
+					doms[pi].dom = DArr { elem = DInt { lo = l, hi = h, umax = umax }, min_len = min_len, max_len = max_len };
+					return true;
+				}
+				_ => return false,
+			}
+		}
+		_ => return false,
+	}
+}
+
+/*
+ * read_forall_elems: a quantifier bounding every element of an integer
+ * array, each conjunct of its body comparing the element with a constant
+ * or another parameter: `forall x in xs: 0 <= x && x <= n`, `forall i, x
+ * in xs: ...x...`, `forall i in 0..xs.len(): ...xs[i]...`. TRUE when the
+ * whole body was read.
+ */
+@changes(doms, deps)
+pure fn read_forall_elems(c: Compiler, params: [Param], doms: [DField], deps: [DepBound], e: Expr) -> bool {
+	match e.k {
+		EQuant { all, iter, hi, range, body, .. } => {
+			if !all {
+				return false;
+			}
+			var pi = -1;
+			/* the element: a variable (by value), or `P[i]` (by index) */
+			var esym = -1;
+			var isym = -1;
+			if range {
+				let (hk, hx, hv) = match hi {
+					some h => lin_of(c, params, h),
+					none => (-1, -1, 0),
+				};
+				let lo_ok = match const_int(c, iter) {
+					some v => v == 0,
+					none => false,
+				};
+				if !lo_ok || hk != 2 || hv != 0 {
+					return false;
+				}
+				pi = hx;
+				isym = e.sym;
+			} else {
+				pi = param_of(c, params, iter);
+				esym = e.sym;
+				if e.sym2 >= 0 {
+					esym = e.sym2;
+				}
+			}
+			if !int_array(doms, pi) {
+				return false;
+			}
+			var all_read = true;
+			for x in conjuncts(body) {
+				if !elem_conjunct(c, params, doms, deps, pi, esym, isym, x) {
+					all_read = false;
+				}
+			}
+			return all_read;
+		}
+		_ => return false,
+	}
+}
+
+/* is e the quantified element: variable esym, or `P[isym]`? */
+pure fn is_elem(c: Compiler, params: [Param], pi: i64, esym: i64, isym: i64, e: Expr) -> bool {
+	if esym >= 0 {
+		return match e.k {
+			EIdent { .. } => e.sym == esym,
+			_ => false,
+		};
+	}
+	let (p, k) = indexed(c, params, e, isym);
+	return p == pi && k == 0;
+}
+
+/* one conjunct of a quantifier's body as an element bound */
+@changes(doms, deps)
+pure fn elem_conjunct(c: Compiler, params: [Param], doms: [DField], deps: [DepBound], pi: i64, esym: i64, isym: i64, e: Expr) -> bool {
+	match e.k {
+		EBinary { op, lhs, rhs } => {
+			if is_elem(c, params, pi, esym, isym, lhs) {
+				return elem_bound(c, params, doms, deps, pi, op, rhs);
+			}
+			if is_elem(c, params, pi, esym, isym, rhs) {
+				return elem_bound(c, params, doms, deps, pi, flip(op), lhs);
+			}
+		}
+		_ => {}
+	}
+	return false;
+}
+
+/*
+ * read_elem_at: a comparison of one element at a known place: `xs[K] ==
+ * c` pins it (and xs has more than K elements); on a sorted array, a
+ * bound below on `xs[0]` or above on `xs[xs.len() - 1]` bounds every
+ * element (and xs is not empty)
+ */
+@changes(doms, deps, fs)
+pure fn read_elem_at(c: Compiler, params: [Param], doms: [DField], deps: [DepBound], fs: [AFact], e: Expr) -> bool {
+	match e.k {
+		EBinary { op, lhs, rhs } => {
+			var o = op;
+			var other = rhs;
+			let (p1, k1) = const_indexed(c, params, lhs);
+			var pi = p1;
+			var k = k1;
+			var last = last_indexed(c, params, lhs);
+			if pi < 0 && last < 0 {
+				let (p2, k2) = const_indexed(c, params, rhs);
+				pi = p2;
+				k = k2;
+				last = last_indexed(c, params, rhs);
+				other = lhs;
+				o = flip(op);
+			}
+			if last >= 0 {
+				if !int_array(doms, last) || !is_sorted_param(fs, last) || (o != OpLt && o != OpLe) {
+					return false;
+				}
+				return bound_len_v(doms, last, OpGe, 1) && elem_bound(c, params, doms, deps, last, o, other);
+			}
+			if pi < 0 || !int_array(doms, pi) {
+				return false;
+			}
+			if o == OpEq {
+				let v = match const_int(c, other) {
+					some x => x,
+					none => return false,
+				};
+				let sorted = is_sorted_param(fs, pi);
+				if sorted && k > 0 {
+					return false;
+				}
+				let fi = afact_at(fs, pi);
+				for j, a in fs[fi].pin_at {
+					if a == k {
+						return fs[fi].pin_val[j] == v;
+					}
+				}
+				fs[fi].pin_at.push(k);
+				fs[fi].pin_val.push(v);
+				return bound_len_v(doms, pi, OpGt, k);
+			}
+			if k == 0 && (o == OpGt || o == OpGe) && is_sorted_param(fs, pi) {
+				return bound_len_v(doms, pi, OpGe, 1) && elem_bound(c, params, doms, deps, pi, o, other);
+			}
+		}
+		_ => {}
+	}
+	return false;
+}
+
+/*
+ * read_array (0.35.3): a conjunct about an integer array's elements (an
+ * order the pre-pass recorded, a quantified bound, a pinned or a first or
+ * last element). TRUE when read completely.
+ */
+@changes(doms, deps, fs)
+pure fn read_array(c: Compiler, params: [Param], doms: [DField], deps: [DepBound], fs: [AFact], e: Expr) -> bool {
+	let (op_pi, _) = order_fact(c, params, doms, e);
+	if op_pi >= 0 {
+		return true;
+	}
+	if read_forall_elems(c, params, doms, deps, e) {
+		return true;
+	}
+	return read_elem_at(c, params, doms, deps, fs, e);
+}
+
+/*
+ * implied_elem_bounds: what an element's DepBound says about its other
+ * side, when the array has an element (not empty, or pinned): `forall x
+ * in xs: x <= n` with `xs[0] == 5` needs n >= 5
+ */
+@changes(doms)
+pure fn implied_elem_bounds(doms: [DField], deps: [DepBound], fs: [AFact]) {
+	for d in deps {
+		if !d.elem {
+			continue;
+		}
+		var low = i64_max();
+		var high = i64_min();
+		var some_elem = false;
+		match doms[d.param].dom {
+			DArr { elem, min_len, .. } => {
+				match elem {
+					DInt { lo, hi, .. } => {
+						if min_len >= 1 {
+							low = lo;
+							high = hi;
+							some_elem = true;
+						}
+					}
+					_ => {}
+				}
+			}
+			_ => {}
+		}
+		for f in fs {
+			if f.param == d.param {
+				for v in f.pin_val {
+					if !some_elem || v > low {
+						low = v;
+					}
+					if !some_elem || v < high {
+						high = v;
+					}
+					some_elem = true;
+				}
+			}
+		}
+		if !some_elem {
+			continue;
+		}
+		let kind = match d.len {
+			true => 2,
+			false => 1,
+		};
+		/* x < q + k: q > x - k; x <= q + k: q >= x - k (for the least x) */
+		if d.op == OpLt {
+			bound_lin(doms, kind, d.other, OpGt, sat_sub(low, d.k));
+		}
+		if d.op == OpLe || d.op == OpEq {
+			bound_lin(doms, kind, d.other, OpGe, sat_sub(low, d.k));
+		}
+		/* x > q + k: q < x - k; x >= q + k: q <= x - k (for the greatest x) */
+		if d.op == OpGt {
+			bound_lin(doms, kind, d.other, OpLt, sat_sub(high, d.k));
+		}
+		if d.op == OpGe || d.op == OpEq {
+			bound_lin(doms, kind, d.other, OpLe, sat_sub(high, d.k));
+		}
+	}
+}
+
+pure fn ints_copy(xs: [i64]) -> own [i64] {
+	var out: [i64] = [];
+	for x in xs {
+		out.push(x);
+	}
+	return out;
+}
+
+/* ints sorted ascending (insertion: arrays are short) */
+pure fn sort_ints(xs: own [i64]) -> own [i64] {
+	var out = xs;
+	for i in 1..out.len() {
+		let v = out[i];
+		var j = i;
+		while j > 0 && out[j - 1] > v {
+			out[j] = out[j - 1];
+			j -= 1;
+		}
+		out[j] = v;
+	}
+	return out;
+}
+
+/*
+ * afact_apply: a drawn array made to satisfy its fact: sorted (repeats
+ * dropped when strict), then each pinned element set (on a sorted array
+ * only the first is pinned, and the rest were drawn at or above it)
+ */
+pure fn afact_apply(v: Val, f: AFact) -> own Val {
+	var xs: [i64] = [];
+	match v {
+		VArr { elems } => {
+			for x in elems {
+				match x {
+					VInt { i } => xs.push(i),
+					_ => return val_copy(v),
+				}
+			}
+		}
+		_ => return val_copy(v),
+	}
+	if f.order > 0 {
+		let s = sort_ints(xs);
+		xs = [];
+		for x in s {
+			if f.order == 2 && xs.len() > 0 && xs[xs.len() - 1] == x {
+				continue;
+			}
+			xs.push(x);
+		}
+	}
+	for j, at in f.pin_at {
+		if at < xs.len() {
+			xs[at] = f.pin_val[j];
+		}
+	}
+	var out: [Val] = [];
+	for x in xs {
+		out.push(VInt { i = x });
+	}
+	return VArr { elems = out };
+}
+
+/* an array's domain before it is drawn: a sorted one pinned at its first element draws the rest at or above it */
+pure fn afact_dom(d: Dom, f: AFact) -> own Dom {
+	if f.order == 0 {
+		return dom_copy(d);
+	}
+	for j, at in f.pin_at {
+		if at == 0 {
+			let c = f.pin_val[j];
+			match d {
+				DArr { elem, min_len, max_len } => match elem {
+					DInt { lo, hi, umax } => {
+						if c > lo && c <= hi {
+							return DArr { elem = DInt { lo = c, hi = hi, umax = umax }, min_len = min_len, max_len = max_len };
+						}
+					}
+					_ => {}
+				},
+				_ => {}
+			}
+		}
+	}
+	return dom_copy(d);
+}
+
+/*
+ * elem_narrow: an array's element domain narrowed by a DepBound with
+ * `elem` for the drawn q; when that leaves no element value, the array is
+ * drawn empty if it may be, else left as it is (the filter rejects it)
+ */
+pure fn elem_narrow(d: Dom, db: DepBound, q: Val) -> own Dom {
+	match d {
+		DArr { elem, min_len, max_len } => {
+			let qv = match q {
+				VInt { i } => i,
+				VStr { s } => s.len(),
+				VArr { elems } => elems.len(),
+				_ => 0,
+			};
+			match elem {
+				DInt { lo, hi, umax } => {
+					let v = sat_sub(qv, 0 - db.k);
+					let (ok, l, h) = narrow_int(lo, hi, db.op, v);
+					if ok && l <= h {
+						return DArr { elem = DInt { lo = l, hi = h, umax = umax }, min_len = min_len, max_len = max_len };
+					}
+					if ok && min_len == 0 {
+						return DArr { elem = dom_copy(elem), min_len = 0, max_len = 0 };
+					}
+				}
+				_ => {}
+			}
+		}
+		_ => {}
+	}
+	return dom_copy(d);
+}
+
+/* an AFact as the report shows it: `ls sorted (<)`, `ls[0] == 0` */
+pure fn afact_text(params: [DField], f: AFact) -> own [str] {
+	var out: [str] = [];
+	let n = params[f.param].name;
+	if f.order == 2 {
+		out.push("${n} ascending (<)");
+	} else if f.order == 1 {
+		out.push("${n} ascending (<=)");
+	}
+	for j, at in f.pin_at {
+		out.push("${n}[${at}] == ${f.pin_val[j]}");
+	}
+	return out;
 }
 
 /* two numeric domains' intersection (a's kind) */
@@ -1061,13 +1674,41 @@ pure fn describe(name: str, d: Dom, orig: Dom) -> own str {
 	};
 }
 
+/* an array's element domain as the report shows it, when requires narrowed it: `xs[..] in [0, 9]` */
+pure fn elem_text(name: str, d: Dom, orig: Dom, shown: Dom) -> own str {
+	let (l1, h1) = match d {
+		DArr { elem, .. } => match elem {
+			DInt { lo, hi, .. } => (lo, hi),
+			_ => (0, -1),
+		},
+		_ => (0, -1),
+	};
+	let (l0, h0) = match orig {
+		DArr { elem, .. } => match elem {
+			DInt { lo, hi, .. } => (lo, hi),
+			_ => (0, -1),
+		},
+		_ => (0, -1),
+	};
+	if l1 == l0 && h1 == h0 {
+		return "".dup();
+	}
+	return match shown {
+		DArr { elem, .. } => match elem {
+			DInt { lo, hi, .. } => "${name}[..] in [${lo}, ${hi}]",
+			_ => "".dup(),
+		},
+		_ => "".dup(),
+	};
+}
+
 /* is a domain empty (requires admits no value)? */
 pure fn dom_empty(d: Dom) -> bool {
 	return match d {
 		DInt { lo, hi, .. } => lo > hi,
 		DFloat { lo, hi, .. } => lo > hi,
 		DStr { min_len, max_len, .. } => min_len > max_len,
-		DArr { min_len, max_len, .. } => min_len > max_len,
+		DArr { elem, min_len, max_len } => min_len > max_len || (min_len > 0 && dom_empty(elem)),
 		_ => false,
 	};
 }
@@ -1325,7 +1966,7 @@ pure fn plan_fn(c: Compiler, id: i64, max_len: i64) -> own FuzzPlan {
  */
 pure fn plan_fn_opts(c: Compiler, id: i64, max_len: i64, ascii: bool, max_int: i64) -> own FuzzPlan {
 	let f = item_of(c, id);
-	var p = FuzzPlan { item = id, name = f.name.dup(), skip = "", tab = [], params = [], guided = [], filtered = [], bounds = [], units = [], deps = [], order = [], alts = [], inst = "", cover_name = f.name.dup() };
+	var p = FuzzPlan { item = id, name = f.name.dup(), skip = "", tab = [], params = [], guided = [], filtered = [], bounds = [], units = [], deps = [], order = [], alts = [], afacts = [], inst = "", cover_name = f.name.dup() };
 	if f.is_async {
 		p.skip = "an async function".dup();
 		return p;
@@ -1355,13 +1996,30 @@ pure fn plan_fn_opts(c: Compiler, id: i64, max_len: i64, ascii: bool, max_int: i
 	/* requires: each conjunct read into the domains, or left to the filter */
 	var deps: [DepBound] = [];
 	var alts: [DAlt] = [];
+	/* 0.35.3: the orders of integer arrays first, so a bound on a sorted
+	 * array's first or last element is read whichever clause comes first */
+	var afacts: [AFact] = [];
+	for k in f.contracts {
+		if k.kind == "requires" {
+			for e in conjuncts(k.cond) {
+				let (ap, ord) = order_fact(c, params, p.params, e);
+				if ap >= 0 {
+					let fi = afact_at(afacts, ap);
+					if ord > afacts[fi].order {
+						afacts[fi].order = ord;
+					}
+				}
+			}
+		}
+	}
 	for k in f.contracts {
 		if k.kind != "requires" {
 			continue;
 		}
 		var all = true;
 		for e in conjuncts(k.cond) {
-			if !apply_bound(c, params, p.params, deps, e) && !read_disjunction(c, params, p.params, alts, e) {
+			if !apply_bound(c, params, p.params, deps, e) && !read_disjunction(c, params, p.params, alts, e) &&
+			   !read_array(c, params, p.params, deps, afacts, e) {
 				all = false;
 			}
 		}
@@ -1374,6 +2032,7 @@ pure fn plan_fn_opts(c: Compiler, id: i64, max_len: i64, ascii: bool, max_int: i
 	let deps2 = orient_deps(deps);
 	deps = deps2;
 	implied_bounds(p.params, orig, deps);
+	implied_elem_bounds(p.params, deps, afacts);
 	/* the alternatives within what the other clauses allow; the
 	 * parameter's own domain becomes their hull (for shrinking) */
 	var kept: [DAlt] = [];
@@ -1421,6 +2080,11 @@ pure fn plan_fn_opts(c: Compiler, id: i64, max_len: i64, ascii: bool, max_int: i
 		if !shown && describe(d.name, d.dom, orig[i].dom).len() > 0 {
 			p.bounds.push(describe(d.name, cd, DBool));
 		}
+		/* an array's elements requires narrowed (0.35.3): `xs[..] in [0, 9]` */
+		let ed = elem_text(d.name, d.dom, orig[i].dom, cd);
+		if ed.len() > 0 {
+			p.bounds.push(ed);
+		}
 		capped.push(DField { name = d.name.dup(), dom = cd });
 	}
 	for a in kept {
@@ -1432,6 +2096,14 @@ pure fn plan_fn_opts(c: Compiler, id: i64, max_len: i64, ascii: bool, max_int: i
 	}
 	for d in deps {
 		p.bounds.push(dep_text(p.params, d));
+	}
+	for af in afacts {
+		for t in afact_text(p.params, af) {
+			p.bounds.push(t.dup());
+		}
+		if af.order > 0 || af.pin_at.len() > 0 {
+			p.afacts.push(AFact { param = af.param, order = af.order, pin_at = ints_copy(af.pin_at), pin_val = ints_copy(af.pin_val) });
+		}
 	}
 	p.order = gen_order(p.params.len(), deps);
 	p.deps = deps;
@@ -1454,6 +2126,10 @@ pure fn dep_text(params: [DField], d: DepBound) -> own str {
 		OpLt => "<", OpLe => "<=", OpGt => ">", OpGe => ">=", _ => "==",
 	};
 	var q = params[d.other].name.dup();
+	var lhs = params[d.param].name.dup();
+	if d.elem {
+		lhs = "${lhs}[..]";
+	}
 	if d.len {
 		q = "${q}.len()";
 	}
@@ -1462,7 +2138,7 @@ pure fn dep_text(params: [DField], d: DepBound) -> own str {
 	} else if d.k < 0 {
 		q = "${q} - ${0 - d.k}";
 	}
-	return "${params[d.param].name} ${ops} ${q}";
+	return "${lhs} ${ops} ${q}";
 }
 
 /* the order to draw n parameters in: each after the ones its bounds name */
@@ -1507,7 +2183,7 @@ pure fn gen_order(n: i64, deps: [DepBound]) -> own [i64] {
  * within its DepBounds of the values already drawn.
  */
 pure fn gen_plan(p: FuzzPlan, size: i64, depth: i64, r: own Rng) -> (own Args, own Rng) {
-	if p.deps.len() == 0 && p.alts.len() == 0 {
+	if p.deps.len() == 0 && p.alts.len() == 0 && p.afacts.len() == 0 {
 		return gen_args(p.tab, p.params, size, depth, r);
 	}
 	var vals: [Val] = [];
@@ -1525,12 +2201,26 @@ pure fn gen_plan(p: FuzzPlan, size: i64, depth: i64, r: own Rng) -> (own Args, o
 			}
 		}
 		for db in p.deps {
-			if db.param == i {
+			if db.param == i && db.elem {
+				d = elem_narrow(d, db, vals[db.other]);
+			} else if db.param == i {
 				d = dep_narrow(d, db, vals[db.other]);
 			}
 		}
+		/* 0.35.3: an array's order and pinned elements */
+		var fact = -1;
+		for j, af in p.afacts {
+			if af.param == i {
+				fact = j;
+				d = afact_dom(d, af);
+			}
+		}
 		let (v, nx) = gen(p.tab, d, size, depth, cur);
-		vals[i] = v;
+		if fact >= 0 {
+			vals[i] = afact_apply(v, p.afacts[fact]);
+		} else {
+			vals[i] = v;
+		}
 		cur = nx;
 	}
 	return (Args { vals = vals }, cur);
