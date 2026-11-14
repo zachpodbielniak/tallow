@@ -1,0 +1,17 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* tests/test-debug.c (/debug/dap-suet-fault): an ensures that breaks on
+ * the second call */
+pure fn half(n: i64) -> i64
+	ensures result * 2 == n
+{
+	return n / 2;
+}
+
+fn main() {
+	print("start");
+	var total = 0;
+	for i in 0..4 {
+		total += half(i);
+	}
+	print("total ${total}");
+}
