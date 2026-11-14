@@ -1646,9 +1646,13 @@ pure fn cblock(b_in: own Bc, blk: Block) -> own Bc {
 	return b;
 }
 
-/* a contract clause: `kind` fails through tlw_contract_failed */
+/* a contract clause: `kind` fails through tlw_contract_failed; skipped
+ * while another clause is being evaluated (chk_begin pushes false) */
 pure fn ccontract(b_in: own Bc, k: Contract) -> own Bc {
 	var b = b_in;
+	b = op0(b, OP_CHK_BEGIN);
+	b = jump(b, OP_JF);
+	let skip = b.r;
 	b = cx(b, k.cond);
 	var text = k.text.dup();
 	if k.kind == "decreases" {
@@ -1656,6 +1660,7 @@ pure fn ccontract(b_in: own Bc, k: Contract) -> own Bc {
 		b = op0(b, OP_GE);
 		text = "${k.text} >= 0";
 	}
+	b = op0(b, OP_CHK_END);
 	b = jump(b, OP_JT);
 	let j = b.r;
 	b = push_str(b, k.kind);
@@ -1665,7 +1670,8 @@ pure fn ccontract(b_in: own Bc, k: Contract) -> own Bc {
 	b = ext_rt(b, "tlw_contract_failed", ["str", "str", "str"], "unit", false, "");
 	b = callxr(b, 3);
 	b = op0(b, OP_POP);
-	return patch(b, j);
+	b = patch(b, j);
+	return patch(b, skip);
 }
 
 /* return the value on the stack (through the `ensures` checks if any) */

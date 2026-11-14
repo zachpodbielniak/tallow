@@ -109,7 +109,7 @@ Grouped as the step dispatches them (=OP_*= in =suet.bc=; =tallow-suet disasm= p
 | floats | =fadd fsub fmul fdiv powf fneg= |
 | compare | =eq ne lt le gt ge=, unsigned =ltu leu gtu geu=, =feq= ... =fge=, =scmp op= (strings), =not= |
 | convert | =i2f u2f f2i f2u= |
-| control | =jmp a=, =jf a=, =jt a=, =call f n=, =tail f n= (a self tail call reuses the frame), =callv n= (a function value or closure), =ret=, =keep= (REPL) |
+| control | =jmp a=, =jf a=, =jt a=, =call f n=, =tail f n= (a self tail call reuses the frame), =callv n= (a function value or closure), =ret=, =keep= (REPL), =chk_begin= / =chk_end= (around a contract clause: =chk_begin= pushes false while another clause is being evaluated, so nested clauses are skipped) |
 | effects | =callx x n= (request =Extern=), =panic=, =exit= |
 | optionals, errors | =is_none=, =unwrap=, =mk_err= (=fail("...")=), =to_err= (=fail(e)=), =is_err=, =try= (=?=: return an error), =err_val= |
 | strings | =cat n= (interpolation), =fmt kind spec= (=${x:spec}=, printf's rules), =str_at=, =str_slice has_hi=, =str_len= |
@@ -122,7 +122,7 @@ Integer arithmetic is done on unsigned words in C helpers (=suet_arith=) so it w
 ** How constructs compile
 - =match=: the scrutinee (or each column of a tuple scrutinee) goes to a temporary; each arm tests its pattern and guard, jumping to the next arm on failure; a missing arm panics like the C's =tlw_unreachable=.
 - =for=: index loops over an array, the sorted keys of a map, the bytes of a string or a range, kept in slots.
-- Contracts: =requires= and =decreases= at entry (again on each tail-call round), =ensures= around every =return=, loop invariants at the head of every round; a failure calls =tlw_contract_failed= (aborting like native) or, embedded, is a panic.
+- Contracts: =requires= and =decreases= at entry (again on each tail-call round), =ensures= around every =return=, loop invariants at the head of every round, each between =chk_begin= and =chk_end= (contract evaluation does not re-check contracts); a failure calls =tlw_contract_failed= (aborting like native) or, embedded, is a panic.
 - =$(...)=: =tlw_cmd_new=, =tlw_cmd_word=, =tlw_cmd_pipe=, =tlw_cmd_redirect= and the run function (status, output, check, =.proc()=) as =callx= requests, so commands are subject to the =exec= capability.
 - GIR properties: =obj.prop= and =obj.prop = v= call =suet_prop_get_*= / =suet_prop_set_*= (=g_object_get_property= / =g_object_set_property= through a =GValue=).
 

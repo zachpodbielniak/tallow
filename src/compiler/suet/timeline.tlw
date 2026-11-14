@@ -92,7 +92,7 @@ pure fn vm_copy(vm: Vm) -> own Vm {
 		heap = heap, free = ints_dup(vm.free), mem = vm.mem, allocs = vm.allocs, gc_at = vm.gc_at, gc_due = vm.gc_due,
 		gcs = vm.gcs, max_mem = vm.max_mem, max_depth = vm.max_depth, max_steps = vm.max_steps, steps = vm.steps,
 		h_count = vm.h_count, live_h = ints_dup(vm.live_h), h_seen = vm.h_seen, eff = eff_dup(vm.eff),
-		roots_t = imap_dup(vm.roots_t), roots_v = imap_dup(vm.roots_v), root_next = vm.root_next, r = vm.r };
+		roots_t = imap_dup(vm.roots_t), roots_v = imap_dup(vm.roots_v), root_next = vm.root_next, r = vm.r, chk_depth = vm.chk_depth };
 }
 
 /*
@@ -103,7 +103,7 @@ pure fn vm_copy(vm: Vm) -> own Vm {
  */
 pure fn vm_digest(vm: Vm) -> own str {
 	var h = FNV_BASIS;
-	for w in [vm.pc, vm.bp, vm.env, vm.fnx, vm.gen, vm.steps, vm.mem, vm.allocs, vm.gc_at, vm.gcs, vm.h_count, vm.h_seen] {
+	for w in [vm.pc, vm.bp, vm.env, vm.fnx, vm.gen, vm.steps, vm.mem, vm.allocs, vm.gc_at, vm.gcs, vm.h_count, vm.h_seen, vm.chk_depth] {
 		h = fnv_i64(h, w);
 	}
 	h = fnv_ints(h, vm.tg);

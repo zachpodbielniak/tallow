@@ -72,6 +72,15 @@ tallow: contract violated: ensures result > n (next.tlw:3)
 - A function with =ensures= becomes a wrapper: it checks =requires=, calls the body (=f__body=, a static function), keeps the value in =tlw_result=, checks each =ensures= and returns it.
 - =invariant= is checked at the head of every round, before the condition, and once more when the condition fails; =break= leaves without the check. A loop's =decreases= is only proved, not checked at run time.
 - The checks are guarded by =TLW_CONTRACTS= (=tallow-rt.h= defines it as 1): compile the generated C with =-DTLW_CONTRACTS=0= and gcc removes them.
+- Contract evaluation does not re-check contracts (tallow 0.32.3, Eiffel's rule; in Dafny the clauses are ghost and never run at all). While a clause is being evaluated, the clauses of every function it calls are skipped, so a clause may call its own function (=ensures twice(s) == result=) or two functions' clauses may call each other, and the check still terminates instead of recursing until the stack overflows. Each check is =tlw_contract_begin()=, the condition, =tlw_contract_end()=: the begin is false while another clause of the same thread is running. The clause itself is still checked in full; only the nested checks are off, and the functions it calls run their bodies as usual. suet does the same with its =chk_begin= / =chk_end= instructions.
+
+#+begin_src tallow
+pure fn twice(s: str) -> own str
+	ensures twice(s) == result    /* the inner twice(s) is not checked again */
+{
+	return "${s}${s}";
+}
+#+end_src
 
 * tallow verify
 :PROPERTIES:

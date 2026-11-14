@@ -36,7 +36,7 @@ gint64
 half(
 	gint64 n
 ){
-	if (TLW_CONTRACTS && !(((n % 2) == 0))) {
+	if (TLW_CONTRACTS && tlw_contract_begin() && !tlw_contract_end(((n % 2) == 0))) {
 		tlw_contract_failed("requires", "contracts.tlw:3", "n % 2 == 0");
 	}
 	{
@@ -62,14 +62,14 @@ isqrt(
 	gint64 n
 ){
 	gint64 tlw_result;
-	if (TLW_CONTRACTS && !((n >= 0))) {
+	if (TLW_CONTRACTS && tlw_contract_begin() && !tlw_contract_end((n >= 0))) {
 		tlw_contract_failed("requires", "contracts.tlw:9", "n >= 0");
 	}
 	tlw_result = isqrt__body(n);
-	if (TLW_CONTRACTS && !(((tlw_result * tlw_result) <= n))) {
+	if (TLW_CONTRACTS && tlw_contract_begin() && !tlw_contract_end(((tlw_result * tlw_result) <= n))) {
 		tlw_contract_failed("ensures", "contracts.tlw:10", "result * result <= n");
 	}
-	if (TLW_CONTRACTS && !((((tlw_result + 1) * (tlw_result + 1)) > n))) {
+	if (TLW_CONTRACTS && tlw_contract_begin() && !tlw_contract_end((((tlw_result + 1) * (tlw_result + 1)) > n))) {
 		tlw_contract_failed("ensures", "contracts.tlw:11", "(result + 1) * (result + 1) > n");
 	}
 	return tlw_result;
@@ -82,7 +82,7 @@ isqrt__body(
 	gint64 r = 0;
 	r = 0;
 	for (;;) {
-		if (TLW_CONTRACTS && !(((r * r) <= n))) {
+		if (TLW_CONTRACTS && tlw_contract_begin() && !tlw_contract_end(((r * r) <= n))) {
 			tlw_contract_failed("invariant", "contracts.tlw:15", "r * r <= n");
 		}
 		if (!((((r + 1) * (r + 1)) <= n)))
@@ -111,7 +111,7 @@ shout(
 ){
 	gchar * tlw_result;
 	tlw_result = shout__body(s);
-	if (TLW_CONTRACTS && !((tlw_str_len(tlw_result) == (tlw_str_len(s) + 1)))) {
+	if (TLW_CONTRACTS && tlw_contract_begin() && !tlw_contract_end((tlw_str_len(tlw_result) == (tlw_str_len(s) + 1)))) {
 		tlw_contract_failed("ensures", "contracts.tlw:24", "result.len() == s.len() + 1");
 	}
 	return tlw_result;

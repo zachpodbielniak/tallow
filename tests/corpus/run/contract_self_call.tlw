@@ -1,0 +1,50 @@
+/*
+ * a contract clause may call its own function (or another contracted
+ * one): contract evaluation does not re-check contracts, so the calls
+ * made while a clause is evaluated run unchecked and the check terminates
+ */
+pure fn twice(s: str) -> own str
+	ensures twice(s) == result
+{
+	return "${s}${s}";
+}
+
+/* mutual: each one's `requires` calls the other */
+pure fn is_even(n: i64) -> bool
+	requires n >= 0
+	requires is_odd(n + 1)
+{
+	if n == 0 {
+		return true;
+	}
+	return is_odd(n - 1);
+}
+
+pure fn is_odd(n: i64) -> bool
+	requires n >= 0
+	requires n == 0 || is_even(n - 1) || !is_even(n - 1)
+{
+	if n == 0 {
+		return false;
+	}
+	return is_even(n - 1);
+}
+
+/* a clause of a function called inside a clause is not checked */
+pure fn picky(n: i64) -> i64
+	requires n > 100
+{
+	return n;
+}
+
+pure fn lenient(n: i64) -> i64
+	ensures picky(result) == result
+{
+	return n;
+}
+
+fn main() {
+	print(twice("ab"));
+	print("${is_even(4)} ${is_odd(3)}");
+	print("${lenient(7)}");
+}

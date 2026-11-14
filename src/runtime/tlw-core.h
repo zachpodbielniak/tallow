@@ -88,6 +88,36 @@ tlw_contract_failed(
 );
 
 /**
+ * tlw_contract_begin:
+ *
+ * Starts evaluating a contract clause (tallow 0.32.3). A clause is
+ * checked only when no other clause is being evaluated on this thread:
+ * contract evaluation does not re-check contracts, so a clause that calls
+ * its own function (or another contracted one) runs those calls
+ * unchecked. Pair a %TRUE return with tlw_contract_end().
+ *
+ * Returns: %TRUE when the clause is to be checked now, %FALSE inside
+ *   another clause's evaluation
+ */
+gboolean
+tlw_contract_begin(
+	void
+);
+
+/**
+ * tlw_contract_end:
+ * @ok: the clause's value
+ *
+ * Ends evaluating the contract clause tlw_contract_begin() started.
+ *
+ * Returns: @ok
+ */
+gboolean
+tlw_contract_end(
+	gboolean    ok
+);
+
+/**
  * tlw_panic:
  * @message: what went wrong
  *

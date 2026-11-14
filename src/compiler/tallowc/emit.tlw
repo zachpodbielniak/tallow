@@ -4815,8 +4815,11 @@ fn fn_doc(em: Em, f: Item) -> own str {
 
 /*
  * contracts (tallow 0.15): one clause as a C statement,
- * `if (TLW_CONTRACTS && !(cond)) tlw_contract_failed(kind, where, text);`
- * (a `decreases` measure is checked to be at least 0)
+ * `if (TLW_CONTRACTS && tlw_contract_begin() && !tlw_contract_end(cond))
+ * tlw_contract_failed(kind, where, text);` (a `decreases` measure is
+ * checked to be at least 0). tlw_contract_begin is FALSE while another
+ * clause is being evaluated: contract evaluation does not re-check
+ * contracts (0.32.3), so a clause calling its own function terminates
  */
 fn contract_check(em: Em, k: Contract) -> own str {
 	let c = em.c;
@@ -4831,7 +4834,7 @@ fn contract_check(em: Em, k: Contract) -> own str {
 		text = "${k.text} >= 0";
 	}
 	var out = buf_new();
-	stmt_end(em, "if (TLW_CONTRACTS && !(${v})) {\ntlw_contract_failed(\"${k.kind}\", \"${path}:${k.loc.line}\", ${c_string(text)});\n}\n", out);
+	stmt_end(em, "if (TLW_CONTRACTS && tlw_contract_begin() && !tlw_contract_end(${v})) {\ntlw_contract_failed(\"${k.kind}\", \"${path}:${k.loc.line}\", ${c_string(text)});\n}\n", out);
 	return out.take();
 }
 
