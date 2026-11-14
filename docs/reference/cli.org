@@ -27,6 +27,7 @@ Exit status: 0 success, 1 compile errors (diagnostics on stderr), 2 usage error;
 | =tallow test [PATHS] [-p PATH] [--tap]= | build and run the =test= blocks of each file (directories searched for =.tlw=); nonzero status when a test failed | 0.8.0 |
 | =tallow fmt [-w] [--check] FILES= | layout formatting: print, rewrite (=-w=) or list unformatted files and exit 1 (=--check=); see [[file:../compiler/fmt.org][fmt]] | 0.9.0 |
 | =tallow verify [--no-overflow] [--timeout SECS] [--no-counterexample] [-o DIR] FILE= | prove the contracts of the root module with z3 or cvc5 (=TALLOW_SMT= names another); status 0 when every obligation is proved, 1 otherwise; =-o DIR= keeps the SMT-LIB scripts; see [[file:../language/contracts.org::#verify][verify]] | 0.15.0 |
+| =tallow fuzz [-f FN ...] [--runs N] [--seed S] [--max-len N] [--timeout SECS] [--unproven] [--tap] [-o HARNESS] FILE= | generate inputs for every function of the root module with a contract from its parameter types and =requires=, run them, check =ensures=, loop invariants and =decreases= at run time; a failure is shrunk to a minimal call and printed with its seed and a reproduction command; status 1 when a function failed; in a project (no FILE) every source with a contract; see [[#fuzz][fuzz]] and [[file:../language/contracts.org::#fuzz][contracts]] | 0.29.0 |
 | =tallow build [-t NAME]= (no FILE) | build the targets of the nearest =tallow.yaml= into =build/= under the project: programs, shared libraries with their header, GIR and typelib; see [[file:manifest.org][the manifest]] | 0.20.0 |
 | =tallow run [-t NAME] [-- ARGS]= (no FILE) | build the project's program into the run cache and run it with =ARGS= (=tallow run ARG= works when =ARG= is not a =.tlw= or an existing file) | 0.20.0 |
 | =tallow test [PATHS]= in a project | the manifest's =sources= on the search path and its =uses= linked; without =PATHS= the manifest's =tests= paths | 0.20.0 |
@@ -40,11 +41,45 @@ Exit status: 0 success, 1 compile errors (diagnostics on stderr), 2 usage error;
 | =tallow dap [-I DIR] [--std DIR]= | Debug Adapter Protocol server on stdio over =gdb --interpreter=mi3= (also installed as =tallow-dap=): launch a =.tlw= built with =-g=, breakpoints by =.tlw= line, stepping, frames and locals by Tallow name; see [[file:../compiler/debugging.org::#dap][debugging]] | 0.19.0 |
 | =tallow version= / =--version=, =--license=, =--help= | | 0.2.0 |
 
-Common options: =-I DIR=, =--std DIR=, =-g= / =--debug= (render, build: a =#line= before every C line of every function so gdb steps the =.tlw= source; build compiles at =-O0 -g3=; 0.19, see [[file:../compiler/debugging.org::#lines][debugging]]), =--no-line=, =--no-prelude=, =-v= (show the gcc command), =-o FILE=, =-H FILE=, =--public-header FILE= (render: the root module's API alone, with GTK-Doc, for a library's installed header; 0.27, see [[file:gir.org::#public-header][GIR]]), =--gir FILE=, =-l LINE= and =--c-only= (explain), =--test= (render/build the test runner), =--rebuild= (run/test), =--reloadable= (render/build/explain: the reloadable form, 0.21), =--watch= (run, before FILE, 0.21), =-t NAME= / =--target NAME= (project build, run, check, list-packages: one target), =--lib= (new).
+Common options: =-I DIR=, =--std DIR=, =-g= / =--debug= (render, build: a =#line= before every C line of every function so gdb steps the =.tlw= source; build compiles at =-O0 -g3=; 0.19, see [[file:../compiler/debugging.org::#lines][debugging]]), =--no-line=, =--no-prelude=, =-v= (show the gcc command), =-o FILE=, =-H FILE=, =--public-header FILE= (render: the root module's API alone, with GTK-Doc, for a library's installed header; 0.27, see [[file:gir.org::#public-header][GIR]]), =--gir FILE=, =-l LINE= and =--c-only= (explain), =--test= (render/build the test runner), =--rebuild= (run/test), =--reloadable= (render/build/explain: the reloadable form, 0.21), =--watch= (run, before FILE, 0.21), =-t NAME= / =--target NAME= (project build, run, check, list-packages: one target), =--lib= (new); the fuzz options are under [[#fuzz][fuzz]].
 
 Projects (0.20): =build=, =run= and =check= without a =FILE=, =test=, =list-packages= and =manifest= look for =tallow.yaml= in the current directory and its parents. Without one, =build=, =run=, =check=, =list-packages= and =manifest= fail with E0905 (status 2); a manifest error is a diagnostic with code E0901 to E0904 (status 1). With a =FILE= the commands behave as without a manifest.
 
 Environment: =TALLOW_GIR_PATH= adds directories searched for =.gir= files before =XDG_DATA_DIRS= (see [[file:gir.org][GIR]]); =TALLOW_SMT= is the solver =tallow verify= runs (default =z3=, then =cvc5=).
+
+* Fuzz
+:PROPERTIES:
+:CUSTOM_ID: fuzz
+:END:
+Since 0.29. =tallow fuzz FILE= turns the contracts of FILE's root module into a test suite: inputs come from each function's parameter types and =requires= clauses, the function runs, and the run-time contract checks (=ensures=, loop =invariant=, =decreases=, =assert=) decide. The language side (what is generated, how =requires= guides it, shrinking) is in [[file:../language/contracts.org::#fuzz][contracts]].
+
+| Option | Meaning | Default |
+|--------+---------+---------|
+| =-f FN=, =--function FN= | fuzz FN only (repeatable); a function without a contract is fuzzed for crashes and hangs alone; an unknown name is E1201 | every function with a contract |
+| =--runs N= | inputs per function that pass its =requires= | 100 |
+| =--seed S= | the seed (a run with the same seed and options draws the same inputs) | from the clock, printed in the report |
+| =--max-len N= | longest generated string or array (a =requires= on =.len()= can narrow it) | 32 |
+| =--timeout SECS= | time one input may take; past it, the input failed | 5 |
+| =--unproven= | only the functions =tallow verify= cannot prove completely (a failed or unknown obligation, or skipped); all of them without a solver | off |
+| =--tap= | TAP version 13 output | human-readable |
+| =-o FILE= | also write the generated harness source to FILE | |
+
+Exit status: 0 when no function failed (skipped functions and those where too many inputs were rejected do not fail the run), 1 when one did or the harness did not build, 2 for a usage error. =--backend=suet= is refused: the harness runs on the C backend.
+
+#+begin_example
+$ tallow fuzz --seed 42 contracts.tlw
+fuzz contracts.tlw: seed 42, 100 runs per function
+isqrt: ok, 100 runs (requires-guided: n in [0, 100000000])
+clamp16: FAILED after 8 runs
+  tallow: contract violated: ensures result <= 16 (contracts.tlw:37) (SIGABRT)
+  counterexample (shrunk in 6 steps): clamp16(17)
+  reproduce: tallow fuzz contracts.tlw -f clamp16 --seed 42
+half: ok, 100 runs (filtered by `n % 2 == 0`: 51% rejected)
+appended: skipped: parameter `b`: cannot generate a `Buf`
+fuzz: 4 functions, 2 passed, 1 failed, 1 skipped
+#+end_example
+
+In a project (no FILE), every =.tlw= under the manifest's =sources= that has a function with a contract (or defines the =-f= names) is fuzzed, each as its own root; E1202 when none does. =make fuzz= in the tallow tree is unrelated: it fuzzes the compiler itself with AFL.
 
 * Watch
 :PROPERTIES:

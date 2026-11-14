@@ -1,0 +1,1316 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallowc.fuzz - `tallow fuzz`: contracts drive a fuzzer (tallow 0.29).
+ *
+ * For every function of the root module with a contract, the checked
+ * syntax tree gives a plan, pure data: a domain (tallow.fuzz `Dom`) per
+ * parameter, made from its type and narrowed by what the `requires`
+ * clauses say about it in a form this module reads (`n >= 0`,
+ * `0 < n && n <= 1_000_000`, `s.len() <= 8`, ...). Clauses it cannot read
+ * stay as filters: the harness evaluates every `requires` clause and
+ * rejects the inputs that fail one, and the report gives the rejection
+ * rate.
+ *
+ * The harness is the program itself, with its `main` blanked out and a
+ * generated one appended (`harness_source`): per function a case that
+ * reads the arguments back from an input line, checks the `requires`
+ * clauses and calls the function. The run-time contract checks already in
+ * the function (ensures, loop invariants, decreases, asserts) are the
+ * oracle: a violation aborts the harness. Inputs go to the harness in
+ * batches on stdin; it marks each input's start, call and end on stderr,
+ * and arms `alarm` for the per-input timeout, so a crash, an abort or a
+ * hang pins the input that caused it (`run_cases`, the one effect here
+ * besides the report).
+ *
+ * Generation, shrinking and the text forms are tallow.fuzz's, all pure;
+ * a run's seed reproduces it exactly.
+ */
+module tallowc.fuzz prefix "tc_fuzz";
+
+import tallowc.util;
+import tallowc.diag;
+import tallowc.ast;
+import tallowc.types;
+import tallow.fuzz;
+
+/* ---- plans ---- */
+
+/* what fuzzing one function needs, decided before anything runs */
+struct FuzzPlan {
+	item: i64,
+	name: own str,
+	/* "" when the function can be fuzzed; else why it is skipped */
+	skip: own str,
+	/* named types, and a domain per parameter */
+	tab: own [DNamed],
+	params: own [DField],
+	/* the requires clauses: the guided ones (fully read into the domains)
+	 * and the filtered ones (evaluated by the harness only) */
+	guided: own [str],
+	filtered: own [str],
+	/* the domains as read from requires, for the report: `n in [0, 10]` */
+	bounds: own [str],
+}
+
+/* the domain table being built for one function */
+struct DomBuild {
+	tab: own [DNamed],
+	/* item id -> table index */
+	ids: own {i64: i64},
+	why: own str,
+	max_len: i64,
+}
+
+pure fn i64_max() -> i64 {
+	return 9223372036854775807;
+}
+
+pure fn i64_min() -> i64 {
+	return -9223372036854775807 - 1;
+}
+
+/* the bounds of an integer kind as i64 (a u64's top is i64 max: `umax` adds u64 max) */
+pure fn kind_lo(k: TKind) -> i64 {
+	return match k {
+		KI8 => -128, KI16 => -32768, KI32 => -2147483648, KInt => -2147483648, KI64 => i64_min(), _ => 0,
+	};
+}
+
+pure fn kind_hi(k: TKind) -> i64 {
+	return match k {
+		KI8 => 127, KI16 => 32767, KI32 => 2147483647, KInt => 2147483647, KU8 => 255, KU16 => 65535,
+		KU32 => 4294967295, _ => i64_max(),
+	};
+}
+
+/* is item id a type of the root module (instances of its generic sums included)? */
+pure fn in_root(c: Compiler, id: i64) -> bool {
+	return id >= 0 && id / ITEM_SHIFT == c.root;
+}
+
+/*
+ * dom_of: the domain of type t, adding the structs and sums it names to
+ * the table; sets b.why (and returns a placeholder) for a type that
+ * cannot be generated
+ */
+@changes(b)
+pure fn dom_of(c: Compiler, b: DomBuild, t: i64, nn: bool) -> own Dom {
+	let x = c.types[t];
+	if x.nullable && !nn {
+		return DOpt { inner = dom_of(c, b, t, true) };
+	}
+	let k = x.kind;
+	if k == KBool {
+		return DBool;
+	}
+	if is_int(c, t) {
+		return DInt { lo = kind_lo(k), hi = kind_hi(k), umax = k == KU64 };
+	}
+	if k == KF64 {
+		return DFloat { lo = -1.7976931348623157e308, hi = 1.7976931348623157e308, special = true };
+	}
+	if k == KF32 {
+		return DFloat { lo = -3.4028234663852886e38, hi = 3.4028234663852886e38, special = true };
+	}
+	if k == KStr {
+		return DStr { min_len = 0, max_len = b.max_len };
+	}
+	if k == KArray {
+		if is_pointer(c, x.elem) && !x.elem_own {
+			unsupported(c, b, t);
+			return DBool;
+		}
+		return DArr { elem = dom_of(c, b, x.elem, false), min_len = 0, max_len = b.max_len };
+	}
+	if k == KStruct || k == KSum || k == KEnum {
+		let it = item_of(c, x.item);
+		if !in_root(c, x.item) || it.gtype.len() > 0 || it.is_generic {
+			unsupported(c, b, t);
+			return DBool;
+		}
+		match b.ids[x.item] {
+			some idx => return DRef { id = idx },
+			none => {}
+		}
+		/* the entry first, so a recursive type refers to itself */
+		let idx = b.tab.len();
+		b.ids[x.item] = idx;
+		var qual = "${it.name}.";
+		if it.generic_of >= 0 {
+			qual = "".dup();
+		}
+		b.tab.push(DNamed { name = it.name.dup(), is_sum = k != KStruct, fields = [], variants = [], qual = qual });
+		if k == KStruct {
+			var fs: [DField] = [];
+			for f in item_fields(c, it) {
+				fs.push(DField { name = f.name.dup(), dom = dom_of(c, b, f.ty, false) });
+			}
+			b.tab[idx].fields = fs;
+		} else {
+			var vs: [DVariant] = [];
+			for v in item_variants(c, it) {
+				var fs: [DField] = [];
+				for f in v.fields {
+					fs.push(DField { name = f.name.dup(), dom = dom_of(c, b, f.ty, false) });
+				}
+				vs.push(DVariant { name = v.name.dup(), fields = fs });
+			}
+			b.tab[idx].variants = vs;
+		}
+		return DRef { id = idx };
+	}
+	unsupported(c, b, t);
+	return DBool;
+}
+
+@changes(b)
+pure fn unsupported(c: Compiler, b: DomBuild, t: i64) {
+	if b.why.len() == 0 {
+		b.why = "cannot generate a `${tname(c, t)}`";
+	}
+}
+
+/* ---- reading requires ---- */
+
+/* the conjuncts of a condition: `a && b && c` -> [a, b, c] */
+pure fn conjuncts(e: Expr) -> own [borrow Expr] {
+	var out: [borrow Expr] = [];
+	match e.k {
+		EBinary { op, lhs, rhs } => {
+			if op == OpAnd {
+				for x in conjuncts(lhs) {
+					out.push(x);
+				}
+				for x in conjuncts(rhs) {
+					out.push(x);
+				}
+				return out;
+			}
+		}
+		_ => {}
+	}
+	out.push(e);
+	return out;
+}
+
+/* a constant integer expression's value (literals, constants, + - * and casts) */
+pure fn const_int(c: Compiler, e: Expr) -> ?i64 {
+	match e.k {
+		EInt { ival, uval, uns } => {
+			if uns && uval > 9223372036854775807 {
+				return none;
+			}
+			return some(ival);
+		}
+		EUnary { op, operand } => {
+			if op != OpNeg {
+				return none;
+			}
+			let v = const_int(c, operand) ?? 0;
+			if const_int(c, operand) == none || v == i64_min() {
+				return none;
+			}
+			return some(0 - v);
+		}
+		ECast { operand, .. } => return const_int(c, operand),
+		EIdent { .. } => {
+			if e.sym < 0 || c.syms[e.sym].kind != YItem {
+				return none;
+			}
+			let it = item_of(c, c.syms[e.sym].item);
+			if !item_is_const(it) || it.const_state != 2 || !is_int(c, it.ty) {
+				return none;
+			}
+			return some(it.const_i);
+		}
+		EBinary { op, lhs, rhs } => {
+			let a = const_int(c, lhs);
+			let b = const_int(c, rhs);
+			if a == none || b == none {
+				return none;
+			}
+			let x = a ?? 0;
+			let y = b ?? 0;
+			if op == OpAdd {
+				if (y > 0 && x > i64_max() - y) || (y < 0 && x < i64_min() - y) {
+					return none;
+				}
+				return some(x + y);
+			}
+			if op == OpSub {
+				if (y < 0 && x > i64_max() + y) || (y > 0 && x < i64_min() + y) {
+					return none;
+				}
+				return some(x - y);
+			}
+			if op == OpMul {
+				if x == 0 || y == 0 {
+					return some(0);
+				}
+				let ax = match x < 0 { true => 0 - (x + 1), false => x };
+				let ay = match y < 0 { true => 0 - (y + 1), false => y };
+				/* |x| * |y| below 2^62 is safe */
+				if ax > 2147483647 || ay > 2147483647 {
+					return none;
+				}
+				return some(x * y);
+			}
+			return none;
+		}
+		_ => return none,
+	}
+}
+
+pure fn const_float(c: Compiler, e: Expr) -> ?f64 {
+	match e.k {
+		EFloat { value } => return some(value),
+		EUnary { op, operand } => {
+			if op != OpNeg || const_float(c, operand) == none {
+				return none;
+			}
+			return some(0.0 - (const_float(c, operand) ?? 0.0));
+		}
+		_ => {}
+	}
+	match const_int(c, e) {
+		some v => return some(v as f64),
+		none => return none,
+	}
+}
+
+/* the parameter (index) an expression names, or -1 */
+pure fn param_of(c: Compiler, params: [Param], e: Expr) -> i64 {
+	match e.k {
+		EIdent { .. } => {
+			for i, p in params {
+				if e.sym >= 0 && e.sym == p.sym {
+					return i;
+				}
+			}
+		}
+		_ => {}
+	}
+	return -1;
+}
+
+/* the parameter whose `.len()` an expression is, or -1 */
+pure fn len_of(c: Compiler, params: [Param], e: Expr) -> i64 {
+	match e.k {
+		ECall { callee, args } => {
+			if args.len() > 0 {
+				return -1;
+			}
+			match callee.k {
+				EField { obj, name } => {
+					if name == "len" {
+						return param_of(c, params, obj);
+					}
+				}
+				_ => {}
+			}
+		}
+		_ => {}
+	}
+	return -1;
+}
+
+/* `c OP p` as `p OP' c` */
+pure fn flip(op: Op) -> Op {
+	return match op {
+		OpLt => OpGt, OpLe => OpGe, OpGt => OpLt, OpGe => OpLe, _ => op,
+	};
+}
+
+/* [lo, hi] narrowed by `x OP v` over integers; FALSE when the op is not a bound */
+pure fn narrow_int(lo: i64, hi: i64, op: Op, v: i64) -> (bool, i64, i64) {
+	var l = lo;
+	var h = hi;
+	if op == OpLt {
+		if v == i64_min() {
+			return (true, 1, 0);
+		}
+		if v - 1 < h {
+			h = v - 1;
+		}
+	} else if op == OpLe {
+		if v < h {
+			h = v;
+		}
+	} else if op == OpGt {
+		if v == i64_max() {
+			return (true, 1, 0);
+		}
+		if v + 1 > l {
+			l = v + 1;
+		}
+	} else if op == OpGe {
+		if v > l {
+			l = v;
+		}
+	} else if op == OpEq {
+		if v > l {
+			l = v;
+		}
+		if v < h {
+			h = v;
+		}
+	} else {
+		return (false, lo, hi);
+	}
+	return (true, l, h);
+}
+
+/*
+ * apply one conjunct to the parameter domains: TRUE when it was read
+ * completely (the harness still checks it, but no input breaks it)
+ */
+@changes(doms)
+pure fn apply_bound(c: Compiler, params: [Param], doms: [DField], e: Expr) -> bool {
+	match e.k {
+		EBinary { op, lhs, rhs } => {
+			var pi = param_of(c, params, lhs);
+			var li = len_of(c, params, lhs);
+			var other = rhs;
+			var o = op;
+			if pi < 0 && li < 0 {
+				pi = param_of(c, params, rhs);
+				li = len_of(c, params, rhs);
+				other = lhs;
+				o = flip(op);
+			}
+			if pi >= 0 {
+				return bound_value(c, doms, pi, o, other);
+			}
+			if li >= 0 {
+				return bound_len(c, doms, li, o, other);
+			}
+		}
+		_ => {}
+	}
+	return false;
+}
+
+@changes(doms)
+pure fn bound_value(c: Compiler, doms: [DField], pi: i64, op: Op, other: Expr) -> bool {
+	match doms[pi].dom {
+		DInt { lo, hi, umax } => {
+			match const_int(c, other) {
+				some v => {
+					let (ok, l, h) = narrow_int(lo, hi, op, v);
+					if !ok {
+						return false;
+					}
+					/* an upper bound below u64 max rules it out */
+					let um = umax && (op == OpGt || op == OpGe);
+					doms[pi].dom = DInt { lo = l, hi = h, umax = um };
+					return true;
+				}
+				none => return false,
+			}
+		}
+		DFloat { lo, hi, .. } => {
+			match const_float(c, other) {
+				some v => {
+					var l = lo;
+					var h = hi;
+					if op == OpLt || op == OpLe {
+						var b = v;
+						if op == OpLt {
+							b = float_below(v);
+						}
+						if b < h {
+							h = b;
+						}
+					} else if op == OpGt || op == OpGe {
+						var b = v;
+						if op == OpGt {
+							b = 0.0 - float_below(0.0 - v);
+						}
+						if b > l {
+							l = b;
+						}
+					} else if op == OpEq {
+						l = v;
+						h = v;
+					} else {
+						return false;
+					}
+					/* a comparison rules NaN out */
+					doms[pi].dom = DFloat { lo = l, hi = h, special = false };
+					return true;
+				}
+				none => return false,
+			}
+		}
+		_ => return false,
+	}
+}
+
+@changes(doms)
+pure fn bound_len(c: Compiler, doms: [DField], li: i64, op: Op, other: Expr) -> bool {
+	let v = const_int(c, other) ?? -1;
+	if const_int(c, other) == none {
+		return false;
+	}
+	match doms[li].dom {
+		DStr { min_len, max_len } => {
+			let (ok, l, h) = narrow_int(min_len, i64_max(), op, v);
+			if !ok {
+				return false;
+			}
+			var top = max_len;
+			if h < top {
+				top = h;
+			}
+			if l > top && h >= l {
+				top = l;
+			}
+			if top > h {
+				top = h;
+			}
+			doms[li].dom = DStr { min_len = l, max_len = top };
+			return true;
+		}
+		DArr { elem, min_len, max_len } => {
+			let (ok, l, h) = narrow_int(min_len, i64_max(), op, v);
+			if !ok {
+				return false;
+			}
+			var top = max_len;
+			if h < top {
+				top = h;
+			}
+			if l > top && h >= l {
+				top = l;
+			}
+			if top > h {
+				top = h;
+			}
+			doms[li].dom = DArr { elem = dom_copy(elem), min_len = l, max_len = top };
+			return true;
+		}
+		_ => return false,
+	}
+}
+
+/* a float a little below v (at most two units in the last place), for a strict bound */
+pure fn float_below(v: f64) -> f64 {
+	if v == 0.0 {
+		return -4.9406564584124654e-324;
+	}
+	var m = v;
+	if m < 0.0 {
+		m = 0.0 - m;
+	}
+	let below = v - m * 2.220446049250313e-16;
+	if below < v {
+		return below;
+	}
+	/* a denormal: one step of the smallest */
+	return v - 4.9406564584124654e-324;
+}
+
+/* the domain of each parameter as the report shows it ("" when unbounded) */
+pure fn describe(name: str, d: Dom, orig: Dom) -> own str {
+	return match d {
+		DInt { lo, hi, .. } => match orig {
+			DInt { lo = l0, hi = h0, .. } => match lo == l0 && hi == h0 {
+				true => "".dup(),
+				false => "${name} in [${lo}, ${hi}]",
+			},
+			_ => "".dup(),
+		},
+		DFloat { lo, hi, special } => match special {
+			true => "".dup(),
+			false => "${name} in [${float_literal(lo)}, ${float_literal(hi)}]",
+		},
+		DStr { min_len, max_len } => match orig {
+			DStr { min_len = m0, max_len = x0 } => match min_len == m0 && max_len == x0 {
+				true => "".dup(),
+				false => "${name}.len() in [${min_len}, ${max_len}]",
+			},
+			_ => "".dup(),
+		},
+		DArr { min_len, max_len, .. } => match orig {
+			DArr { min_len = m0, max_len = x0, .. } => match min_len == m0 && max_len == x0 {
+				true => "".dup(),
+				false => "${name}.len() in [${min_len}, ${max_len}]",
+			},
+			_ => "".dup(),
+		},
+		_ => "".dup(),
+	};
+}
+
+/* is a domain empty (requires admits no value)? */
+pure fn dom_empty(d: Dom) -> bool {
+	return match d {
+		DInt { lo, hi, .. } => lo > hi,
+		DFloat { lo, hi, .. } => lo > hi,
+		DStr { min_len, max_len } => min_len > max_len,
+		DArr { min_len, max_len, .. } => min_len > max_len,
+		_ => false,
+	};
+}
+
+/* does a function have a contract worth fuzzing (any clause, or a loop invariant)? */
+pure fn has_loop_contract(b: Block) -> bool {
+	for s in b.stmts {
+		if s.contracts.len() > 0 {
+			return true;
+		}
+		let inner = match s.k {
+			SWhile { body, .. } => has_loop_contract(body),
+			SBlock { body } => has_loop_contract(body),
+			SIf { then_b, else_s, .. } => has_loop_contract(then_b) || match else_s {
+				some e => has_loop_contract_stmt(e),
+				none => false,
+			},
+			SFor { body, .. } => has_loop_contract(body),
+			_ => false,
+		};
+		if inner {
+			return true;
+		}
+	}
+	return false;
+}
+
+pure fn has_loop_contract_stmt(s: Stmt) -> bool {
+	if s.contracts.len() > 0 {
+		return true;
+	}
+	return match s.k {
+		SWhile { body, .. } => has_loop_contract(body),
+		SBlock { body } => has_loop_contract(body),
+		SIf { then_b, else_s, .. } => has_loop_contract(then_b) || match else_s {
+			some e => has_loop_contract_stmt(e),
+			none => false,
+		},
+		_ => false,
+	};
+}
+
+/* the functions of the root module `tallow fuzz` takes: those with a contract */
+pure fn fuzz_candidates(c: Compiler) -> own [i64] {
+	var out: [i64] = [];
+	let md = c.modules[c.root];
+	for i, it in md.items {
+		if it.is_lambda || it.is_generic || it.is_instance || it.test_title.len() > 0 || it.is_main {
+			continue;
+		}
+		match it.k {
+			IFn { body, .. } => {
+				if it.contracts.len() > 0 || has_loop_contract(body) {
+					out.push(c.root * ITEM_SHIFT + i);
+				}
+			}
+			_ => {}
+		}
+	}
+	return out;
+}
+
+/* a root-module function by name (any function, for -f), or -1 */
+pure fn find_fn(c: Compiler, name: str) -> i64 {
+	let md = c.modules[c.root];
+	for i, it in md.items {
+		if it.name == name && it.k is IFn && !it.is_lambda && it.test_title.len() == 0 {
+			return c.root * ITEM_SHIFT + i;
+		}
+	}
+	return -1;
+}
+
+/* plan_fn: the plan for one function (pure: the checked tree in, data out) */
+pure fn plan_fn(c: Compiler, id: i64, max_len: i64) -> own FuzzPlan {
+	let f = item_of(c, id);
+	var p = FuzzPlan { item = id, name = f.name.dup(), skip = "", tab = [], params = [], guided = [], filtered = [], bounds = [] };
+	if f.is_async {
+		p.skip = "an async function".dup();
+		return p;
+	}
+	if f.impl_self.len() > 0 {
+		p.skip = "a method".dup();
+		return p;
+	}
+	var b = DomBuild { tab = [], ids = {}, why = "", max_len = max_len };
+	let params = item_params(c, f);
+	var orig: [DField] = [];
+	for prm in params {
+		let d = dom_of(c, b, prm.ty, false);
+		if b.why.len() > 0 {
+			p.skip = "parameter `${prm.name}`: ${b.why}";
+			return p;
+		}
+		orig.push(DField { name = prm.name.dup(), dom = dom_copy(d) });
+		p.params.push(DField { name = prm.name.dup(), dom = d });
+	}
+	/* requires: each conjunct read into the domains, or left to the filter */
+	for k in f.contracts {
+		if k.kind != "requires" {
+			continue;
+		}
+		var all = true;
+		for e in conjuncts(k.cond) {
+			if !apply_bound(c, params, p.params, e) {
+				all = false;
+			}
+		}
+		if all {
+			p.guided.push(k.text.dup());
+		} else {
+			p.filtered.push(k.text.dup());
+		}
+	}
+	for i, d in p.params {
+		if dom_empty(d.dom) {
+			p.skip = "`requires` admits no value of `${d.name}`";
+			return p;
+		}
+		let s = describe(d.name, d.dom, orig[i].dom);
+		if s.len() > 0 {
+			p.bounds.push(s);
+		}
+	}
+	p.tab = take(b.tab);
+	return p;
+}
+
+/* ---- the harness ---- */
+
+/* the harness's import of tallow.fuzz, under a name no program uses */
+pure fn rt() -> str {
+	return "tlw_fuzz_rt";
+}
+
+/* an expression reading a value of type t (nn: its non-optional form) */
+pure fn read_expr(c: Compiler, t: i64, nn: bool) -> own str {
+	let x = c.types[t];
+	if x.nullable && !nn {
+		return "tlw_fuzz_read_${t}(tlw_fz_in)";
+	}
+	let k = x.kind;
+	if k == KBool {
+		return "${rt()}.fuzz_bool(tlw_fz_in)";
+	}
+	if k == KI64 {
+		return "${rt()}.fuzz_i64(tlw_fz_in)";
+	}
+	if k == KU64 {
+		return "${rt()}.fuzz_u64(tlw_fz_in)";
+	}
+	if is_int(c, t) {
+		return "(${rt()}.fuzz_i64(tlw_fz_in) as ${prim_name(k)})";
+	}
+	if k == KF64 {
+		return "${rt()}.fuzz_f64(tlw_fz_in)";
+	}
+	if k == KF32 {
+		return "(${rt()}.fuzz_f64(tlw_fz_in) as f32)";
+	}
+	if k == KStr {
+		return "${rt()}.fuzz_str(tlw_fz_in)";
+	}
+	return "tlw_fuzz_read_${t}${match nn { true => "n", false => "" }}(tlw_fz_in)";
+}
+
+/* the reader functions a type needs (and the types it contains), once each */
+@changes(done, out)
+pure fn readers_for(c: Compiler, t: i64, nn: bool, done: {str: bool}, out: Buf) {
+	let x = c.types[t];
+	let key = "${t}${match nn { true => "n", false => "" }}";
+	let opt = x.nullable && !nn;
+	let k = x.kind;
+	if !opt && (k == KBool || is_int(c, t) || k == KF64 || k == KF32 || k == KStr) {
+		return;
+	}
+	if done.has(key) {
+		return;
+	}
+	done[key] = true;
+	var tn = tname(c, t);
+	if nn && tn.starts_with("?") {
+		tn = tn[1..];
+	}
+	var own_kw = "".dup();
+	if is_pointer(c, t) {
+		own_kw = "own ".dup();
+	}
+	var body = buf_new();
+	if opt {
+		readers_for(c, t, true, done, out);
+		body.push("\tif ${rt()}.fuzz_i64(tlw_fz_in) == 0 {\n\t\treturn none;\n\t}\n\tlet v = ${read_expr(c, t, true)};\n\treturn some(v);\n");
+	} else if k == KArray {
+		readers_for(c, x.elem, false, done, out);
+		body.push("\tlet n = ${rt()}.fuzz_i64(tlw_fz_in);\n\tvar a: [${tname(c, x.elem)}] = [];\n\tfor _ in 0..n {\n\t\tlet e = ${read_expr(c, x.elem, false)};\n\t\ta.push(e);\n\t}\n\treturn a;\n");
+	} else if k == KStruct {
+		let it = item_of(c, x.item);
+		var inits: [str] = [];
+		for i, f in item_fields(c, it) {
+			readers_for(c, f.ty, false, done, out);
+			body.push("\tlet f${i} = ${read_expr(c, f.ty, false)};\n");
+			inits.push("${f.name} = f${i}");
+		}
+		body.push("\treturn ${it.name} { ${inits.join(", ")} };\n");
+	} else {
+		let it = item_of(c, x.item);
+		var qual = "${it.name}.";
+		if it.generic_of >= 0 {
+			qual = "".dup();
+		}
+		body.push("\tlet tag = ${rt()}.fuzz_i64(tlw_fz_in);\n");
+		let vs = item_variants(c, it);
+		for vi, v in vs {
+			var inner = buf_new();
+			var inits: [str] = [];
+			for i, f in v.fields {
+				readers_for(c, f.ty, false, done, out);
+				inner.push("\t\tlet f${i} = ${read_expr(c, f.ty, false)};\n");
+				inits.push("${f.name} = f${i}");
+			}
+			var value = "${qual}${v.name}".dup();
+			if inits.len() > 0 {
+				value = "${qual}${v.name} { ${inits.join(", ")} }";
+			}
+			if vi + 1 < vs.len() {
+				body.push("\tif tag == ${vi} {\n${inner.str()}\t\treturn ${value};\n\t}\n");
+			} else {
+				body.push("${inner.str().replace("\t\t", "\t")}\treturn ${value};\n");
+			}
+		}
+	}
+	out.push("fn tlw_fuzz_read_${key}(tlw_fz_in: ${rt()}.FuzzIn) -> ${own_kw}${tn} {\n${body.str()}}\n\n");
+}
+
+/* the case of one plan: read the arguments, check requires, call */
+pure fn case_source(c: Compiler, p: FuzzPlan, k: i64) -> own str {
+	let f = item_of(c, p.item);
+	var b = buf_new();
+	b.push("fn tlw_fuzz_case_${k}(tlw_fz_in: ${rt()}.FuzzIn) -> i64 {\n");
+	var args: [str] = [];
+	for prm in item_params(c, f) {
+		b.push("\tlet ${prm.name} = ${read_expr(c, prm.ty, false)};\n");
+		args.push(prm.name.dup());
+	}
+	for kc in f.contracts {
+		if kc.kind == "requires" {
+			b.push("\tif !(${kc.text}) {\n\t\treturn 1;\n\t}\n");
+		}
+	}
+	b.push("\t${rt()}.fuzz_mark(\"call\", 0);\n");
+	var call = "${f.name}(${args.join(", ")})";
+	var fallible = false;
+	match f.k {
+		IFn { fallible = fl, .. } => {
+			fallible = fl;
+		}
+		_ => {}
+	}
+	var stmt = "${call};".dup();
+	if fallible {
+		stmt = "match ${call} {\n\t\tok _ => {}\n\t\terr _ => {}\n\t}";
+	}
+	if f.is_unsafe {
+		stmt = "unsafe {\n\t\t${stmt}\n\t}";
+	}
+	b.push("\t${stmt}\n\treturn 0;\n}\n\n");
+	return b.take();
+}
+
+/* the source with the bytes [from, to) blanked (newlines kept, so lines do not move) */
+pure fn blank(text: str, from: i64, to: i64) -> own str {
+	if from < 0 || to <= from {
+		return text.dup();
+	}
+	var b = buf_new();
+	b.push(text[0..from]);
+	let bs = text.bytes();
+	for i in from..to {
+		if bs[i] == 10 {
+			b.push("\n");
+		} else {
+			b.push(" ");
+		}
+	}
+	b.push(text[to..]);
+	return b.take();
+}
+
+/*
+ * harness_source: the root module's text with its `main` blanked and the
+ * harness appended (the readers, one case per runnable plan, a main that
+ * runs one input per stdin line). Case k is plans[k].
+ */
+pure fn harness_source(c: Compiler, plans: [FuzzPlan]) -> own str {
+	let md = c.modules[c.root];
+	var text = c.d.sources[md.src].text.dup();
+	if c.main_item >= 0 {
+		let m = item_of(c, c.main_item);
+		text = blank(text, m.src_off, m.src_end);
+	}
+	var out = buf_new();
+	out.push(text);
+	out.push("\n\n/* ---- tallow fuzz harness (generated) ---- */\n\nimport tallow.fuzz as ${rt()};\n\n");
+	var done: {str: bool} = {};
+	var readers = buf_new();
+	var cases = buf_new();
+	var dispatch = buf_new();
+	for k, p in plans {
+		if p.skip.len() > 0 {
+			continue;
+		}
+		for prm in item_params(c, item_of(c, p.item)) {
+			readers_for(c, prm.ty, false, done, readers);
+		}
+		cases.push(case_source(c, p, k));
+		dispatch.push("\t\tif which == ${k} {\n\t\t\tres = tlw_fuzz_case_${k}(tlw_fz_in);\n\t\t}\n");
+	}
+	out.push(readers.str());
+	out.push(cases.str());
+	out.push("fn main(args: [str]) -> int {\n\tvar secs = 0;\n\tif args.len() > 1 {\n\t\tsecs = args[1].parse_i64() ?? 0;\n\t}\n\tvar text = \"\".dup();\n\tmatch read_stdin() {\n\t\tok t => {\n\t\t\ttext = t;\n\t\t}\n\t\terr _ => {}\n\t}\n\tvar k = 0;\n\tfor line in text.lines() {\n\t\tif line.len() == 0 {\n\t\t\tcontinue;\n\t\t}\n\t\tvar tlw_fz_in = ${rt()}.fuzz_input(line);\n\t\tlet which = ${rt()}.fuzz_i64(tlw_fz_in);\n\t\t${rt()}.fuzz_mark(\"begin\", k);\n\t\t${rt()}.fuzz_alarm(secs);\n\t\tvar res = 2;\n${dispatch.str()}\t\t${rt()}.fuzz_alarm(0);\n\t\tif res == 0 {\n\t\t\t${rt()}.fuzz_mark(\"pass\", k);\n\t\t} else {\n\t\t\t${rt()}.fuzz_mark(\"reject\", k);\n\t\t}\n\t\tk += 1;\n\t}\n\treturn 0;\n}\n");
+	return out.take();
+}
+
+/* ---- running inputs ---- */
+
+/*
+ * run_child: run argv with `input` on stdin, stdout discarded; returns
+ * "E <status>\n" (exited) or "S <signal>\n" (killed), then its stderr.
+ * The one place this module touches a process.
+ */
+fn run_child(argv: [str], input: str) -> own str = inline c (argv, input) -> own str {
+	g_autoptr(GPtrArray) words = g_ptr_array_new();
+	g_autoptr(GSubprocess) proc = NULL;
+	g_autoptr(GBytes) in_bytes = NULL;
+	g_autoptr(GBytes) err_bytes = NULL;
+	g_autoptr(GError) error = NULL;
+	GString *out;
+	guint i;
+
+	for (i = 0; i < argv->len; i++)
+		g_ptr_array_add(words, g_ptr_array_index(argv, i));
+	g_ptr_array_add(words, NULL);
+	proc = g_subprocess_newv((const gchar * const *)words->pdata,
+		G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_SILENCE | G_SUBPROCESS_FLAGS_STDERR_PIPE, &error);
+	if (proc == NULL)
+		return g_strdup_printf("X 0\n%s\n", error->message);
+	in_bytes = g_bytes_new(input, strlen(input));
+	if (!g_subprocess_communicate(proc, in_bytes, NULL, NULL, &err_bytes, &error)) {
+		g_subprocess_force_exit(proc);
+		g_subprocess_wait(proc, NULL, NULL);
+		return g_strdup_printf("X 0\n%s\n", error->message);
+	}
+	out = g_string_new(NULL);
+	if (g_subprocess_get_if_signaled(proc))
+		g_string_append_printf(out, "S %d\n", g_subprocess_get_term_sig(proc));
+	else
+		g_string_append_printf(out, "E %d\n", g_subprocess_get_exit_status(proc));
+	if (err_bytes != NULL) {
+		gsize n = 0;
+		const gchar *d = g_bytes_get_data(err_bytes, &n);
+
+		/* NUL bytes would cut the string short */
+		for (i = 0; i < n; i++)
+			g_string_append_c(out, d[i] != '\0' ? d[i] : '?');
+	}
+	return g_string_free(out, FALSE);
+}
+
+/* the outcome of a batch of inputs */
+struct Outcome {
+	/* per input: 0 passed, 1 rejected by requires, 2 failed, 3 not run */
+	status: own [i64],
+	/* the failing input (-1 for none), what went wrong, and whether it was a timeout */
+	fail_at: i64,
+	msg: own str,
+	timeout: bool,
+	/* the harness itself went wrong (not an input): its message */
+	broken: own str,
+}
+
+/* a signal's name */
+pure fn sig_name(s: i64) -> own str {
+	return match s {
+		4 => "SIGILL".dup(), 6 => "SIGABRT".dup(), 7 => "SIGBUS".dup(), 8 => "SIGFPE".dup(), 9 => "SIGKILL".dup(),
+		11 => "SIGSEGV".dup(), 13 => "SIGPIPE".dup(), 14 => "SIGALRM".dup(), 15 => "SIGTERM".dup(), _ => "signal ${s}",
+	};
+}
+
+/*
+ * read one run of the harness (from `run_child`) over inputs [0, n):
+ * pure. A case that began and never ended failed, unless the harness
+ * died before calling the function (a `requires` clause crashed: that
+ * input is rejected and the rest are not run).
+ */
+pure fn read_run(raw: str, n: i64, timeout_secs: i64) -> own Outcome {
+	var o = Outcome { status = [], fail_at = -1, msg = "", timeout = false, broken = "" };
+	for _ in 0..n {
+		o.status.push(3);
+	}
+	let lines = raw.split("\n");
+	let head = lines[0];
+	var open = -1;
+	var called = false;
+	var first = "".dup();
+	for i, l in lines {
+		if i == 0 {
+			continue;
+		}
+		if l.starts_with("@@tallow-fuzz ") {
+			let w = l.split(" ");
+			let idx = w[2].parse_i64() ?? -1;
+			if w[1] == "begin" {
+				open = idx;
+				called = false;
+				first = "".dup();
+			} else if w[1] == "call" {
+				called = true;
+			} else if idx >= 0 && idx < n {
+				if w[1] == "pass" {
+					o.status[idx] = 0;
+				} else {
+					o.status[idx] = 1;
+				}
+				open = -1;
+			}
+		} else if open >= 0 && first.len() == 0 && l.trim().len() > 0 {
+			first = l.trim();
+		}
+	}
+	let code = head[2..].parse_i64() ?? 0;
+	if head.starts_with("X") {
+		o.broken = "cannot run the harness: ${lines[1]}";
+		return o;
+	}
+	var how = "".dup();
+	if head.starts_with("S") {
+		how = sig_name(code);
+		if code == 14 {
+			o.timeout = true;
+		}
+	} else if code != 0 {
+		how = "exit status ${code}";
+	}
+	if open >= 0 && open < n {
+		if !called {
+			/* died inside a requires clause: a rejected input */
+			o.status[open] = 1;
+			return o;
+		}
+		o.status[open] = 2;
+		o.fail_at = open;
+		if o.timeout {
+			o.msg = "timed out (more than ${timeout_secs} s)";
+		} else if first.len() > 0 && how.len() > 0 {
+			o.msg = "${first} (${how})";
+		} else if first.len() > 0 {
+			o.msg = first;
+		} else if how.len() > 0 {
+			o.msg = "crashed (${how})";
+		} else {
+			o.msg = "returned out of the harness".dup();
+		}
+		return o;
+	}
+	if how.len() > 0 {
+		var why = how.dup();
+		if first.len() > 0 {
+			why = "${first} (${how})";
+		}
+		o.broken = "the harness ended with ${why} outside any input";
+	}
+	return o;
+}
+
+/*
+ * run_cases: run inputs (one harness line each) until one fails or all
+ * have run; a harness that dies in a requires clause is restarted after
+ * that input
+ */
+fn run_cases(exe: str, timeout_secs: i64, lines: [str]) -> own Outcome {
+	var all = Outcome { status = [], fail_at = -1, msg = "", timeout = false, broken = "" };
+	var start = 0;
+	while start < lines.len() {
+		var input = buf_new();
+		var i = start;
+		while i < lines.len() {
+			input.push(lines[i]);
+			input.push("\n");
+			i += 1;
+		}
+		let raw = run_child([exe.dup(), "${timeout_secs}"], input.str());
+		let o = read_run(raw, lines.len() - start, timeout_secs);
+		var next = lines.len();
+		for k, s in o.status {
+			all.status.push(s);
+			if s == 3 && next == lines.len() {
+				next = start + k;
+			}
+		}
+		if o.broken.len() > 0 || o.fail_at >= 0 {
+			all.broken = o.broken.dup();
+			if o.fail_at >= 0 {
+				all.fail_at = start + o.fail_at;
+			}
+			all.msg = o.msg.dup();
+			all.timeout = o.timeout;
+			/* the unrun tail */
+			while all.status.len() > lines.len() {
+				all.status.pop();
+			}
+			return all;
+		}
+		if next == lines.len() {
+			break;
+		}
+		/* restart after the input whose requires crashed */
+		while all.status.len() > next {
+			all.status.pop();
+		}
+		start = next;
+	}
+	return all;
+}
+
+/* ---- the driver ---- */
+
+/* the settings of a run */
+struct FuzzOpts {
+	runs: i64,
+	seed: u64,
+	max_len: i64,
+	timeout: i64,
+	tap: bool,
+	/* how to reproduce: the file and the options beyond -f and --seed */
+	file: own str,
+	extra: own str,
+}
+
+/* what fuzzing one function found */
+struct FuzzResult {
+	name: own str,
+	/* "ok", "FAILED", "skipped", "gave up", "error" */
+	verdict: own str,
+	passed: i64,
+	rejected: i64,
+	detail: own str,
+	/* a failure: the call that fails, its message and the shrink steps */
+	call: own str,
+	msg: own str,
+	steps: i64,
+}
+
+/* the harness lines of a batch of arguments for case k */
+pure fn input_lines(p: FuzzPlan, k: i64, batch: [Args]) -> own [str] {
+	var out: [str] = [];
+	for a in batch {
+		let w = encode_args(p.tab, p.params, a);
+		out.push("${k} ${w}");
+	}
+	return out;
+}
+
+/* the depth budget of named types at a size */
+pure fn depth_at(size: i64) -> i64 {
+	return 1 + size / 20;
+}
+
+/* shrink a failing call: greedy, the first failing candidate each round */
+fn shrink_failure(exe: str, p: FuzzPlan, k: i64, o: FuzzOpts, start: own Args, msg: own str, timeout: bool) -> own FuzzResult {
+	var cur = start;
+	var cur_msg = msg;
+	var steps = 0;
+	var tries = 0;
+	while tries < 2000 {
+		let cands = shrink_args(p.tab, p.params, cur);
+		if cands.len() == 0 {
+			break;
+		}
+		var batch: [Args] = [];
+		for i, cand in cands {
+			if i >= 100 {
+				break;
+			}
+			batch.push(Args { vals = vals_copy(cand.vals) });
+		}
+		let out = run_cases(exe, o.timeout, input_lines(p, k, batch));
+		tries += batch.len();
+		/* only a failure of the same kind: a timeout does not stand in for a crash */
+		if out.fail_at < 0 || out.timeout != timeout {
+			break;
+		}
+		cur = Args { vals = vals_copy(batch[out.fail_at].vals) };
+		cur_msg = out.msg.dup();
+		steps += 1;
+	}
+	return FuzzResult { name = p.name.dup(), verdict = "FAILED", passed = 0, rejected = 0, detail = "",
+		call = show_call(p.tab, p.name, p.params, cur), msg = cur_msg, steps = steps };
+}
+
+/*
+ * fuzz_plan: generate and run inputs for one function until `runs` of
+ * them pass its requires and run, one fails, or too many are rejected
+ */
+fn fuzz_plan(exe: str, p: FuzzPlan, k: i64, o: FuzzOpts) -> own FuzzResult {
+	var res = FuzzResult { name = p.name.dup(), verdict = "ok", passed = 0, rejected = 0, detail = "", call = "", msg = "", steps = 0 };
+	if p.skip.len() > 0 {
+		res.verdict = "skipped".dup();
+		res.detail = p.skip.dup();
+		return res;
+	}
+	var r = rng_for(o.seed, p.name);
+	var idx = 0;
+	let limit = o.runs * 10 + 100;
+	while res.passed < o.runs && res.passed + res.rejected < limit {
+		/* a batch the size of what is missing, grown by the rejection rate */
+		var want = o.runs - res.passed;
+		if res.rejected > 0 {
+			want = want * (res.passed + res.rejected) / (res.passed + 1) + 1;
+		}
+		if want > limit - res.passed - res.rejected {
+			want = limit - res.passed - res.rejected;
+		}
+		var batch: [Args] = [];
+		for _ in 0..want {
+			let size = idx % 100;
+			let (a, nx) = gen_args(p.tab, p.params, size, depth_at(size), r);
+			batch.push(a);
+			r = nx;
+			idx += 1;
+		}
+		let out = run_cases(exe, o.timeout, input_lines(p, k, batch));
+		for s in out.status {
+			if s == 0 {
+				res.passed += 1;
+			} else if s == 1 {
+				res.rejected += 1;
+			}
+		}
+		if out.broken.len() > 0 {
+			res.verdict = "error".dup();
+			res.detail = out.broken.dup();
+			return res;
+		}
+		if out.fail_at >= 0 {
+			let start = Args { vals = vals_copy(batch[out.fail_at].vals) };
+			var f = shrink_failure(exe, p, k, o, start, out.msg.dup(), out.timeout);
+			f.passed = res.passed;
+			f.rejected = res.rejected;
+			return f;
+		}
+	}
+	if res.passed < o.runs {
+		res.verdict = "gave up".dup();
+	} else {
+		/* the last batch may run past the count */
+		res.passed = o.runs;
+	}
+	return res;
+}
+
+/* the rejection rate, as the report gives it */
+pure fn percent(part: i64, whole: i64) -> i64 {
+	if whole == 0 {
+		return 0;
+	}
+	return (part * 100 + whole / 2) / whole;
+}
+
+/* how the inputs were made: bounds read from requires and the filters */
+pure fn guidance(p: FuzzPlan, rejected: i64, total: i64) -> own str {
+	var parts: [str] = [];
+	if p.bounds.len() > 0 {
+		parts.push("requires-guided: ${p.bounds.join(", ")}");
+	}
+	if p.filtered.len() > 0 {
+		var quoted: [str] = [];
+		for t in p.filtered {
+			quoted.push("`${t}`");
+		}
+		parts.push("filtered by ${quoted.join(", ")}: ${percent(rejected, total)}% rejected");
+	} else if rejected > 0 {
+		parts.push("${percent(rejected, total)}% rejected");
+	}
+	return parts.join("; ");
+}
+
+/* the reproduction command of a failure */
+pure fn repro(o: FuzzOpts, name: str) -> own str {
+	return "tallow fuzz ${o.file} -f ${name} --seed ${o.seed}${o.extra}";
+}
+
+/* report: the human-readable (or TAP) text of a run, and its exit status */
+pure fn report_text(o: FuzzOpts, plans: [FuzzPlan], results: [FuzzResult]) -> (own str, i64) {
+	var b = buf_new();
+	var failed = 0;
+	var passed = 0;
+	var skipped = 0;
+	var gave_up = 0;
+	if o.tap {
+		b.push("TAP version 13\n1..${results.len()}\n");
+	} else {
+		b.push("fuzz ${o.file}: seed ${o.seed}, ${o.runs} runs per function\n");
+	}
+	for i, r in results {
+		let p = plans[i];
+		let total = r.passed + r.rejected;
+		let g = guidance(p, r.rejected, total);
+		var gs = "".dup();
+		if g.len() > 0 {
+			gs = " (${g})";
+		}
+		if r.verdict == "ok" {
+			passed += 1;
+			if o.tap {
+				b.push("ok ${i + 1} - ${r.name} # ${r.passed} runs${gs}\n");
+			} else {
+				b.push("${r.name}: ok, ${r.passed} runs${gs}\n");
+			}
+		} else if r.verdict == "skipped" {
+			skipped += 1;
+			if o.tap {
+				b.push("ok ${i + 1} - ${r.name} # SKIP ${r.detail}\n");
+			} else {
+				b.push("${r.name}: skipped: ${r.detail}\n");
+			}
+		} else if r.verdict == "gave up" {
+			gave_up += 1;
+			if o.tap {
+				b.push("ok ${i + 1} - ${r.name} # SKIP gave up: ${r.passed} of ${o.runs} inputs passed requires${gs}\n");
+			} else {
+				b.push("${r.name}: gave up: only ${r.passed} of ${total} inputs passed requires${gs}\n");
+			}
+		} else if r.verdict == "error" {
+			failed += 1;
+			if o.tap {
+				b.push("not ok ${i + 1} - ${r.name}\n  # ${r.detail}\n");
+			} else {
+				b.push("${r.name}: error: ${r.detail}\n");
+			}
+		} else {
+			failed += 1;
+			var pl = "s";
+			if r.steps == 1 {
+				pl = "";
+			}
+			if o.tap {
+				b.push("not ok ${i + 1} - ${r.name}\n  # ${r.msg}\n  # counterexample: ${r.call}\n  # reproduce: ${repro(o, r.name)}\n");
+			} else {
+				var rl = "s";
+				if r.passed == 0 {
+					rl = "";
+				}
+				b.push("${r.name}: FAILED after ${r.passed + 1} run${rl}${gs}\n  ${r.msg}\n  counterexample (shrunk in ${r.steps} step${pl}): ${r.call}\n  reproduce: ${repro(o, r.name)}\n");
+			}
+		}
+	}
+	if !o.tap {
+		b.push("fuzz: ${results.len()} functions, ${passed} passed, ${failed} failed, ${skipped + gave_up} skipped\n");
+	}
+	var status = 0;
+	if failed > 0 {
+		status = 1;
+	}
+	return (b.take(), status);
+}

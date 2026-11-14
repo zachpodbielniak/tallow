@@ -19,6 +19,7 @@ Corpus layout:
 | `explain/` | `N.tlw N.args N.out` | `tallow explain` output equals golden |
 | `fmt/` | `N.tlw N.out` | `tallow fmt` output equals golden |
 | `verify/` | `N.tlw N.out [N.args N.exit]` | `tallow verify` report equals golden; skipped without z3/cvc5 (0.15) |
+| `fuzz/` | `N.tlw N.out [N.args N.exit]` | `tallow fuzz` report equals golden; `N.args` fixes `--seed` (0.29). Crash/timeout/project cases are in `tests/test-cli.c` (`/cli/tallow/fuzz`), which also runs `tallow test std/tallow/fuzz.tlw` (the pure generator/shrinker's test blocks) |
 | `manifest/` | `N.yaml` + `N.out` or `N.err` | `tallow manifest N.yaml` prints the resolved tallow.yaml, or fails with exactly `N.err` (0.20) |
 `N.flags` (run/leaks/lowering/gir): extra render options, one per line (e.g. `--reloadable`, 0.21).
 First-line comment `@needs gtk` needs `TLW_TEST_GTK=1`; `@needs gmp` needs a runtime with tallow.num (`TLW_HAVE_GMP=1`, set by make) (`@needs tallow` on old cases is a no-op).

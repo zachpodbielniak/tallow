@@ -9,6 +9,7 @@
  *   tallow build  FILE.tlw [-o prog]    render, then gcc against libtallow-rt
  *   tallow build | run | test | check   the project of the nearest tallow.yaml
  *   tallow new NAME [--lib]             scaffold a project
+ *   tallow fuzz FILE.tlw [-f FN]        fuzz the functions with contracts
  *   tallow version | --version | --license | --help
  *
  * Built by tallow0 (stage 1), then by itself (stage 2); stage 2 and
@@ -25,6 +26,7 @@ import tallowc.fmt;
 import tallowc.lsp;
 import tallowc.dap;
 import tallowc.verify;
+import tallowc.fuzz;
 import tallowc.yaml;
 import tallowc.manifest;
 import tallowc.backend;
@@ -57,7 +59,7 @@ pure fn license_text() -> str {
 }
 
 pure fn usage() -> str {
-	return "Usage:\n  tallow COMMAND [OPTION...] FILE.tlw\n  tallow build|run|test|check [OPTION...]   (the project of the nearest tallow.yaml)\n\nCommands:\n  render     render FILE.tlw (and its imports) to C (tallowc is tallow render)\n  check      type-check only\n  build      render, then compile with gcc against libtallow-rt\n  explain    show each item (or the one at -l LINE) beside the C it becomes;\n             `explain E0613` explains a diagnostic code\n  run        build into a cache and run FILE with the remaining arguments\n             (--backend=suet: on the bytecode VM instead, see tallow-suet --help)\n  repl       a read-eval-print loop on suet, the bytecode VM\n  test       build and run the `test` blocks of PATHS (files or directories)\n  fmt        print FILES formatted (-w: rewrite them, --check: list unformatted)\n  verify     prove the contracts of FILE with an SMT solver (z3 or cvc5)\n  lsp        a language server on stdin/stdout (also installed as tallow-lsp)\n  dap        a debug adapter (DAP) over gdb on stdin/stdout (also installed as tallow-dap)\n  new        scaffold the project NAME: tallow.yaml, src/, tests/, Makefile (--lib: a library)\n  list-packages  the Fedora packages the project of tallow.yaml needs, one per line\n  manifest   print tallow.yaml (or FILE) with every default filled in\n  version    print the version\n\nOptions:\n  -o FILE          output file (render: C, default stdout; build: executable)\n  -H FILE          also write a C header for the program's types and functions\n  --public-header FILE  also write the root module's API alone, with GTK-Doc (a library's installed header)\n  --gir FILE       also write a GIR description (FILE is Namespace-Version.gir)\n  -l LINE          explain: only the item containing LINE\n  --c-only         explain: print only the C\n  --rebuild        run, test: ignore the cache\n  --test           render, build: the test blocks and a GTest main\n  -p PATH, --tap   test: run one test path / TAP output\n  --no-overflow    verify: do not prove the absence of integer overflow\n  --timeout SECS   verify: solver time per obligation (default 10)\n  --no-counterexample  verify: do not print the solver's counterexamples\n  --caps           check: print the capabilities the program needs (YAML)\n  --watch          run: hot-reload FILE when it or an import changes (tallow-watch)\n  --reloadable     render, build, explain: calls through a table a host can repoint\n  -t TARGET        build, run, check, list-packages: only this tallow.yaml target\n  --lib            new: scaffold a library instead of a program\n  -I DIR           add DIR to the module search path (repeatable)\n  --std DIR        standard library directory\n  -g, --debug      render, build: a #line per statement; build at -O0 -g3 for gdb and tallow dap\n  --no-line        no #line directives\n  --no-prelude     do not load tallow.prelude\n  -v               show the gcc command (build)\n  -V, --version    print the version\n  --license        print the license (AGPLv3)\n  -h, --help       this help\n\nExamples:\n  tallow render hello.tlw -o hello.c\n  tallow build hello.tlw -o hello && ./hello\n  tallow build -g hello.tlw -o hello && gdb ./hello\n  tallow check -I src src/main.tlw\n  tallow check --caps tool.tlw\n  tallow explain shapes.tlw -l 12\n  tallow explain E0613\n  tallow run script.tlw --verbose input.txt\n  tallow run --watch app.tlw\n  tallow run --backend=suet --max-steps 1000000 script.tlw\n  tallow repl\n  tallow test src/ --tap\n  tallow test lib.tlw -p '/lib/split keeps empty fields'\n  tallow fmt -w src/*.tlw\n  tallow verify isqrt.tlw\n  tallow verify -o smt/ --timeout 30 proofs.tlw\n  tallow render lib.tlw -o lib.c -H lib.h --gir Lib-1.0.gir\n  tallow render lib.tlw -o lib.c --public-header lib.h --gir Lib-1.0.gir\n  tallowc hello.tlw > hello.c\n  tallow new greeter && cd greeter && tallow build && tallow test\n  tallow run -- --verbose input.txt\n  tallow list-packages\n\nTALLOW: Tallow Ain't Like Lame Obsolete Wrappers.";
+	return "Usage:\n  tallow COMMAND [OPTION...] FILE.tlw\n  tallow build|run|test|check [OPTION...]   (the project of the nearest tallow.yaml)\n\nCommands:\n  render     render FILE.tlw (and its imports) to C (tallowc is tallow render)\n  check      type-check only\n  build      render, then compile with gcc against libtallow-rt\n  explain    show each item (or the one at -l LINE) beside the C it becomes;\n             `explain E0613` explains a diagnostic code\n  run        build into a cache and run FILE with the remaining arguments\n             (--backend=suet: on the bytecode VM instead, see tallow-suet --help)\n  repl       a read-eval-print loop on suet, the bytecode VM\n  test       build and run the `test` blocks of PATHS (files or directories)\n  fmt        print FILES formatted (-w: rewrite them, --check: list unformatted)\n  verify     prove the contracts of FILE with an SMT solver (z3 or cvc5)\n  fuzz       generate inputs from each function's requires, check its ensures\n  lsp        a language server on stdin/stdout (also installed as tallow-lsp)\n  dap        a debug adapter (DAP) over gdb on stdin/stdout (also installed as tallow-dap)\n  new        scaffold the project NAME: tallow.yaml, src/, tests/, Makefile (--lib: a library)\n  list-packages  the Fedora packages the project of tallow.yaml needs, one per line\n  manifest   print tallow.yaml (or FILE) with every default filled in\n  version    print the version\n\nOptions:\n  -o FILE          output file (render: C, default stdout; build: executable; fuzz: the harness source)\n  -H FILE          also write a C header for the program's types and functions\n  --public-header FILE  also write the root module's API alone, with GTK-Doc (a library's installed header)\n  --gir FILE       also write a GIR description (FILE is Namespace-Version.gir)\n  -l LINE          explain: only the item containing LINE\n  --c-only         explain: print only the C\n  --rebuild        run, test: ignore the cache\n  --test           render, build: the test blocks and a GTest main\n  -p PATH, --tap   test: run one test path / TAP output\n  --no-overflow    verify: do not prove the absence of integer overflow\n  --timeout SECS   verify: solver time per obligation (default 10); fuzz: per input (default 5)\n  --no-counterexample  verify: do not print the solver's counterexamples\n  -f FN            fuzz: only the function FN (repeatable)\n  --runs N         fuzz: inputs per function that pass requires (default 100)\n  --seed S         fuzz: the seed (default: from the clock; printed)\n  --max-len N      fuzz: longest generated string or array (default 32)\n  --unproven       fuzz: only the functions tallow verify cannot prove\n  --tap            fuzz: TAP output\n  --caps           check: print the capabilities the program needs (YAML)\n  --watch          run: hot-reload FILE when it or an import changes (tallow-watch)\n  --reloadable     render, build, explain: calls through a table a host can repoint\n  -t TARGET        build, run, check, list-packages: only this tallow.yaml target\n  --lib            new: scaffold a library instead of a program\n  -I DIR           add DIR to the module search path (repeatable)\n  --std DIR        standard library directory\n  -g, --debug      render, build: a #line per statement; build at -O0 -g3 for gdb and tallow dap\n  --no-line        no #line directives\n  --no-prelude     do not load tallow.prelude\n  -v               show the gcc command (build)\n  -V, --version    print the version\n  --license        print the license (AGPLv3)\n  -h, --help       this help\n\nExamples:\n  tallow render hello.tlw -o hello.c\n  tallow build hello.tlw -o hello && ./hello\n  tallow build -g hello.tlw -o hello && gdb ./hello\n  tallow check -I src src/main.tlw\n  tallow check --caps tool.tlw\n  tallow explain shapes.tlw -l 12\n  tallow explain E0613\n  tallow run script.tlw --verbose input.txt\n  tallow run --watch app.tlw\n  tallow run --backend=suet --max-steps 1000000 script.tlw\n  tallow repl\n  tallow test src/ --tap\n  tallow test lib.tlw -p '/lib/split keeps empty fields'\n  tallow fmt -w src/*.tlw\n  tallow verify isqrt.tlw\n  tallow verify -o smt/ --timeout 30 proofs.tlw\n  tallow fuzz isqrt.tlw\n  tallow fuzz --seed 42 --runs 1000 -f isqrt isqrt.tlw\n  tallow fuzz --unproven --tap proofs.tlw\n  tallow render lib.tlw -o lib.c -H lib.h --gir Lib-1.0.gir\n  tallow render lib.tlw -o lib.c --public-header lib.h --gir Lib-1.0.gir\n  tallowc hello.tlw > hello.c\n  tallow new greeter && cd greeter && tallow build && tallow test\n  tallow run -- --verbose input.txt\n  tallow list-packages\n\nTALLOW: Tallow Ain't Like Lame Obsolete Wrappers.";
 }
 
 struct Opts {
@@ -101,6 +103,16 @@ struct Opts {
 	/* render, build, explain: --reloadable; run: --watch (0.21) */
 	reloadable: bool,
 	watch: bool,
+	/* fuzz (0.29): -f FN, --runs, --seed ("" from the clock), --max-len,
+	 * --timeout (seconds per input, -1 for the default), --unproven, --tap */
+	fuzz_fns: own [str],
+	runs: i64,
+	seed: own str,
+	max_len: i64,
+	unproven: bool,
+	tap: bool,
+	/* fuzzing a project's sources: a file without contracts is passed over */
+	fuzz_project: bool,
 }
 
 fn report(c: Compiler) {
@@ -322,7 +334,11 @@ fn cmd_verify(o: Opts) -> int {
 			}
 		}
 	}
-	let rep = verify_program(c, dir, !o.no_overflow, o.timeout, !o.no_cex);
+	var secs = o.timeout;
+	if secs < 0 {
+		secs = 10;
+	}
+	let rep = verify_program(c, dir, !o.no_overflow, secs, !o.no_cex);
 	if !keep {
 		$(rm -rf ${dir}).proc();
 	}
@@ -331,6 +347,142 @@ fn cmd_verify(o: Opts) -> int {
 		return 1;
 	}
 	return 0;
+}
+
+/* a seed from the clock, for a run without --seed (it is printed) */
+fn clock_seed() -> u64 = inline c () -> u64 {
+	return (guint64)(g_get_real_time() % 1000000000);
+}
+
+/* a temporary directory, or "" */
+fn temp_dir(stem: str) -> own str {
+	match $(mktemp -d -t ${stem}.XXXXXX) {
+		ok d => return d,
+		err _ => return "".dup(),
+	}
+}
+
+/*
+ * --unproven: of the functions `ids`, those tallow verify cannot prove
+ * completely (a failed or unknown obligation, or skipped); all of them
+ * when there is no solver
+ */
+fn unproven_only(c: Compiler, ids: [i64]) -> own [i64] {
+	var out: [i64] = [];
+	let slv = solver();
+	let dir = temp_dir("tallow-fuzz-verify");
+	if slv.len() == 0 || dir.len() == 0 {
+		printerr("tallow: fuzz --unproven: no SMT solver (z3 or cvc5), so nothing is proved; fuzzing every function");
+		for id in ids {
+			out.push(id);
+		}
+		return out;
+	}
+	for id in ids {
+		var rep = VReport { text = buf_new(), proved = 0, failed = 0, unknown = 0, skipped = 0, functions = 0 };
+		verify_fn(c, id, slv, dir, true, 10, false, rep);
+		if rep.failed > 0 || rep.unknown > 0 || rep.skipped > 0 {
+			out.push(id);
+		}
+	}
+	$(rm -rf ${dir}).proc();
+	return out;
+}
+
+/*
+ * tallow fuzz FILE (tallow 0.29): plan each function with a contract
+ * (tallowc.fuzz, pure), build the harness (the program with a generated
+ * main, through the run cache), then generate, run and shrink inputs.
+ * Exit 1 when a function failed.
+ */
+fn cmd_fuzz(o: Opts) -> int {
+	var c = compiler_new();
+	if !front(c, o) {
+		return 1;
+	}
+	var ids: [i64] = [];
+	if o.fuzz_fns.len() > 0 {
+		for n in o.fuzz_fns {
+			let id = find_fn(c, n);
+			if id < 0 && o.fuzz_project {
+				continue;
+			}
+			if id < 0 {
+				printerr("tallow: error[E1201]: ${o.file} has no function `${n}` to fuzz");
+				return 1;
+			}
+			ids.push(id);
+		}
+	} else {
+		ids = fuzz_candidates(c);
+	}
+	if ids.len() == 0 && o.fuzz_project {
+		/* nothing here: the project run goes on to the next file */
+		return 3;
+	}
+	if ids.len() == 0 {
+		printerr("tallow: error[E1202]: ${o.file} has no function with a contract to fuzz (requires, ensures, decreases or a loop invariant); name one with -f");
+		return 1;
+	}
+	if o.unproven {
+		ids = unproven_only(c, ids);
+		if ids.len() == 0 {
+			print("fuzz ${o.file}: tallow verify proves every function; nothing to fuzz (drop --unproven to fuzz them anyway)");
+			return 0;
+		}
+	}
+	var plans: [FuzzPlan] = [];
+	for id in ids {
+		plans.push(plan_fn(c, id, o.max_len));
+	}
+	let harness = harness_source(c, plans);
+	if o.output.len() > 0 {
+		/* -o FILE: keep the harness source for inspection */
+		match write_file(o.output, harness) {
+			ok _ => {}
+			err e => {
+				printerr("tallow: cannot write ${o.output}: ${e.message}");
+				return 1;
+			}
+		}
+	}
+	var hc = compiler_new();
+	set_search(hc, o);
+	hc.overrides[o.file] = harness.dup();
+	if !compiler_load(hc, o.file, !o.no_prelude) {
+		report(hc);
+		return 1;
+	}
+	let exe = build_cached(hc, o, "fuzz");
+	if exe.len() == 0 {
+		printerr("tallow: the fuzz harness of ${o.file} did not build; `tallow fuzz -o harness.tlw ${o.file}` writes its source");
+		return 1;
+	}
+	var seed = clock_seed();
+	if o.seed.len() > 0 {
+		seed = o.seed.parse_u64_radix(10) ?? 0;
+	}
+	var secs = o.timeout;
+	var extra = "".dup();
+	for dir in o.includes {
+		extra = "${extra} -I ${dir}";
+	}
+	if secs < 0 {
+		secs = 5;
+	} else {
+		extra = "${extra} --timeout ${secs}";
+	}
+	if o.max_len != 32 {
+		extra = "${extra} --max-len ${o.max_len}";
+	}
+	let fo = FuzzOpts { runs = o.runs, seed = seed, max_len = o.max_len, timeout = secs, tap = o.tap, file = o.file.dup(), extra = extra };
+	var results: [FuzzResult] = [];
+	for k, p in plans {
+		results.push(fuzz_plan(exe, p, k, fo));
+	}
+	let (text, status) = report_text(fo, plans, results);
+	write(text);
+	return status as int;
 }
 
 fn cmd_check(o: Opts) -> int {
@@ -903,7 +1055,7 @@ fn load_manifest(path: str) -> own Manifest {
 
 /* is this a project command (no FILE, a tallow.yaml applies)? */
 fn is_project_call(o: Opts) -> bool {
-	if o.command == "build" || o.command == "check" {
+	if o.command == "build" || o.command == "check" || o.command == "fuzz" {
 		return o.file.len() == 0;
 	}
 	if o.command == "run" {
@@ -1117,6 +1269,50 @@ fn project_run(o: Opts, m: Manifest, root: str) -> int {
 	return 1;
 }
 
+/*
+ * tallow fuzz in a project (0.29): every .tlw under the manifest's source
+ * directories that has a function with a contract, each as the root
+ */
+fn project_fuzz(o: Opts, m: Manifest, root: str) -> int {
+	o.fuzz_project = true;
+	var status = 0;
+	var any = false;
+	var fuzzed = 0;
+	for s in m.sources {
+		let dir = under(root, s);
+		if !dir_exists(dir) {
+			continue;
+		}
+		for f in tlw_files_under(dir).lines() {
+			if f.len() == 0 {
+				continue;
+			}
+			any = true;
+			o.file = shown(current_dir(), f);
+			let st = cmd_fuzz(o);
+			if st != 3 {
+				fuzzed += 1;
+			}
+			if st != 0 && st != 3 {
+				status = 1;
+			}
+		}
+	}
+	if !any {
+		printerr("tallow: no .tlw sources under ${m.sources.join(", ")}");
+		return 1;
+	}
+	if fuzzed == 0 {
+		var what = "a function with a contract".dup();
+		if o.fuzz_fns.len() > 0 {
+			what = "a function named ${o.fuzz_fns.join(" or ")}";
+		}
+		printerr("tallow: error[E1202]: no source of the project has ${what} to fuzz");
+		return 1;
+	}
+	return status as int;
+}
+
 /* tallow list-packages: the Fedora packages to build the project, one per line */
 fn project_packages(o: Opts, m: Manifest, root: str) -> int {
 	var seen: {str: bool} = {};
@@ -1265,6 +1461,9 @@ fn cmd_project(o: Opts) -> int {
 	if o.command == "test" && o.prog_args.len() > 0 {
 		return cmd_test(o);
 	}
+	if o.command == "fuzz" {
+		return project_fuzz(o, m, root);
+	}
 	if o.command == "test" {
 		for t in m.tests {
 			let p = under(root, t);
@@ -1297,7 +1496,8 @@ fn main(args: [str]) -> int {
 	var o = Opts { command = "render", file = "", output = "", includes = [], std = "", no_line = false,
 		no_prelude = false, verbose = false, header = "", public_header = "", gir = "", line = 0, c_only = false, prog_args = [],
 		rebuild = false, test_args = [], test = false, fmt_write = false, fmt_check = false, no_overflow = false,
-		timeout = 10, no_cex = false, caps = false, debug = false, cflags = "", target = "", lib = false, reloadable = false, watch = false };
+		timeout = -1, no_cex = false, caps = false, debug = false, cflags = "", target = "", lib = false, reloadable = false, watch = false,
+		fuzz_fns = [], runs = 100, seed = "", max_len = 32, unproven = false, tap = false, fuzz_project = false };
 	/* `tallow repl` and `tallow run --backend=suet`: the bytecode VM (0.22) */
 	if suet_requested(args) {
 		return suet_handover(args);
@@ -1399,10 +1599,42 @@ fn main(args: [str]) -> int {
 			o.no_overflow = true;
 		} else if o.command == "verify" && a == "--no-counterexample" {
 			o.no_cex = true;
+		} else if o.command == "fuzz" && (a == "-f" || a == "--function") {
+			i += 1;
+			if i < args.len() {
+				o.fuzz_fns.push(args[i].dup());
+			}
+		} else if o.command == "fuzz" && (a == "--runs" || a == "--max-len" || a == "--seed" || a == "--timeout") {
+			i += 1;
+			if i >= args.len() {
+				printerr("tallow: ${a} needs a value (try --help)");
+				return 2;
+			}
+			let n = args[i].parse_i64() ?? -1;
+			if n < 0 || (n == 0 && a != "--seed" && a != "--max-len") {
+				printerr("tallow: ${a} takes a positive number, not `${args[i]}`");
+				return 2;
+			}
+			if a == "--runs" {
+				o.runs = n;
+			} else if a == "--max-len" {
+				o.max_len = n;
+			} else if a == "--seed" {
+				o.seed = args[i].dup();
+			} else {
+				o.timeout = n;
+			}
+		} else if o.command == "fuzz" && a == "--unproven" {
+			o.unproven = true;
+		} else if o.command == "fuzz" && a == "--tap" {
+			o.tap = true;
+		} else if o.command == "fuzz" && a.starts_with("--backend=") && a != "--backend=c" {
+			printerr("tallow: fuzz runs its harness on the C backend only (${a})");
+			return 2;
 		} else if o.command == "verify" && a == "--timeout" {
 			i += 1;
 			if i < args.len() {
-				o.timeout = args[i].parse_i64() ?? 10;
+				o.timeout = args[i].parse_i64() ?? -1;
 			}
 		} else if o.command == "check" && a == "--caps" {
 			o.caps = true;
@@ -1431,7 +1663,7 @@ fn main(args: [str]) -> int {
 		} else if a == "--backend=c" {
 			/* the default backend: render to C, build with gcc */
 		} else if !have_command && (a == "render" || a == "check" || a == "build" || a == "explain" || a == "run" || a == "test" || a == "fmt" ||
-			       a == "lsp" || a == "dap" || a == "verify" || a == "new" || a == "list-packages" || a == "manifest") {
+			       a == "lsp" || a == "dap" || a == "verify" || a == "fuzz" || a == "new" || a == "list-packages" || a == "manifest") {
 			o.command = a.dup();
 			have_command = true;
 		} else if a.starts_with("-") {
@@ -1485,6 +1717,9 @@ fn main(args: [str]) -> int {
 	}
 	if o.command == "verify" {
 		return cmd_verify(o);
+	}
+	if o.command == "fuzz" {
+		return cmd_fuzz(o);
 	}
 	if o.command == "run" {
 		return cmd_run(o);

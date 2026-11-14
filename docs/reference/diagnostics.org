@@ -17,7 +17,7 @@ file.tlw:12:9: error[E0501]: non-exhaustive match: missing Blue
 tallow: 1 error
 #+end_example
 
-Codes are stable: the hundreds digit names the stage (1 lexer, 2 parser, 3 names, 4 types, 5 match, 6 ownership, 7 inline blocks, 8 program, 9 the project manifest =tallow.yaml=). The table lives in =src/compiler/tallowc/diag.tlw=; =tests/support/check-diagnostics.sh= fails the build if this page and the compiler disagree, or if a code the compiler emits has no test in =tests/corpus/errors/=, =tests/corpus/manifest/= or =tests/*.c= (=tests/test-check.c= holds one small case per lexer, parser and checker code).
+Codes are stable: the hundreds digit names the stage (1 lexer, 2 parser, 3 names, 4 types, 5 match, 6 ownership, 7 inline blocks, 8 program, 9 the project manifest =tallow.yaml=, 10 capabilities, 12 =tallow fuzz=). The table lives in =src/compiler/tallowc/diag.tlw=; =tests/support/check-diagnostics.sh= fails the build if this page and the compiler disagree, or if a code the compiler emits has no test in =tests/corpus/errors/=, =tests/corpus/manifest/= or =tests/*.c= (=tests/test-check.c= holds one small case per lexer, parser and checker code).
 
 * Codes
 :PROPERTIES:
@@ -332,3 +332,9 @@ The root file or an imported file could not be read.
 
 ** E1006 sandbox mode outside the program's main
 (0.24.0) =sandbox(deferred)= sets how the program's =main= applies its sandbox, so only the module that defines =main= (in its =uses= list) or =main='s own =uses= clause may state it. Remove it from libraries and other functions.
+
+** E1201 tallow fuzz: no such function
+(0.29.0) =tallow fuzz -f NAME FILE= names a function the root module of =FILE= does not define (a function of an imported module is fuzzed from its own file). Exit status 1. See [[file:../language/contracts.org::#fuzz][tallow fuzz]].
+
+** E1202 tallow fuzz: nothing to fuzz
+(0.29.0) =tallow fuzz FILE= without =-f= takes the functions of the root module that have a contract (=requires=, =ensures=, =decreases= or a loop =invariant=), and there is none; in a project, no source has one (or none defines the =-f= names). Add a contract, or name a function with =-f= to fuzz it for crashes alone. Exit status 1.

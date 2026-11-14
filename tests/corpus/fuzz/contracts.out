@@ -1,0 +1,22 @@
+fuzz contracts.tlw: seed 42, 100 runs per function
+isqrt: ok, 100 runs (requires-guided: n in [0, 100000000])
+clamp16: FAILED after 8 runs
+  tallow: contract violated: ensures result <= 16 (contracts.tlw:37) (SIGABRT)
+  counterexample (shrunk in 6 steps): clamp16(17)
+  reproduce: tallow fuzz contracts.tlw -f clamp16 --seed 42
+half: ok, 100 runs (filtered by `n % 2 == 0`: 51% rejected)
+quadrant_count: FAILED after 3 runs (requires-guided: ps.len() in [0, 8])
+  tallow: contract violated: ensures result == ps.len() (contracts.tlw:56) (SIGABRT)
+  counterexample (shrunk in 12 steps): quadrant_count([Point { x = 0, y = -1 }])
+  reproduce: tallow fuzz contracts.tlw -f quadrant_count --seed 42
+area: ok, 100 runs
+small: FAILED after 34 runs
+  tallow: contract violated: ensures result <= 2 (contracts.tlw:90) (SIGABRT)
+  counterexample (shrunk in 3 steps): small(Node { left = Node { left = Leaf, value = 0, right = Leaf }, value = 0, right = Node { left = Leaf, value = 0, right = Leaf } })
+  reproduce: tallow fuzz contracts.tlw -f small --seed 42
+no_b: FAILED after 14 runs (requires-guided: s.len() in [0, 12])
+  tallow: contract violated: ensures result (contracts.tlw:98) (SIGABRT)
+  counterexample (shrunk in 11 steps): no_b("b")
+  reproduce: tallow fuzz contracts.tlw -f no_b --seed 42
+appended: skipped: parameter `b`: cannot generate a `Buf`
+fuzz: 8 functions, 3 passed, 4 failed, 1 skipped
