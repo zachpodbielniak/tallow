@@ -1,0 +1,22 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * Properties and regressions of tallowc.json, the language server's and
+ * the debug adapter's JSON (`make fuzz-self` fuzzes the properties,
+ * `make tests` runs the test blocks): what json_quote and json_text
+ * write, json_parse reads back as the same value.
+ */
+import tallowc.json;
+
+/* the text of `t` parsed and written again, or "error: ..." */
+fn reparsed(t: str) -> own str {
+	match json_parse(t) {
+		ok v => return json_text(v),
+		err e => return "error: ${e.message}",
+	}
+}
+
+test "a \\u escape takes four hex digits" {
+	assert(reparsed("\"\\uzzzz\"").starts_with("error"));
+	assert(reparsed("\"\\u00g1\"").starts_with("error"));
+	assert(reparsed("\"\\u00e9\\u0041\"") == "\"\xc3\xa9A\"");
+}

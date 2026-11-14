@@ -62,11 +62,10 @@ fn hex4(r: JReader) -> i64 {
 		if r.pos >= r.b.len() {
 			return -1;
 		}
-		let d = xdigit_value(r.b[r.pos]);
-		if d < 0 {
+		if !is_xdigit(r.b[r.pos]) {
 			return -1;
 		}
-		v = v * 16 + d;
+		v = v * 16 + xdigit_value(r.b[r.pos]);
 		r.pos += 1;
 	}
 	return v;
@@ -390,3 +389,4 @@ fn json_text(v: Json) -> own str {
 		}
 	}
 }
+

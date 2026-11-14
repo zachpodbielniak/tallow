@@ -48,7 +48,12 @@ pure fn to_upper(c: u8) -> u8 {
 	return c;
 }
 
-pure fn xdigit_value(c: u8) -> i64 {
+/* the value of a hex digit; callers test is_xdigit first (the result
+ * for any other byte used to be a silent, meaningless 10..73) */
+pure fn xdigit_value(c: u8) -> i64
+	requires is_xdigit(c)
+	ensures result >= 0 && result < 16
+{
 	if is_digit(c) {
 		return (c - '0') as i64;
 	}
