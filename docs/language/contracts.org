@@ -1,12 +1,12 @@
 #+title: Contracts and verification
-#+description: requires, ensures, decreases and loop invariants, checked at run time and proved by tallow verify with an SMT solver
+#+description: requires, ensures, decreases and loop invariants, checked at run time, proved by tallow verify with an SMT solver and fuzzed by tallow fuzz
 #+authors: Zach Podbielniak
 #+categories: tallow docs language verification
 #+created: 2026-11-11T22:00:00-0500
-#+updated: 2026-11-11T22:00:00-0500
+#+updated: 2026-11-13T12:00:00-0500
 #+version: 0.15.0
 
-Everything on this page is new in tallow 0.15.
+Everything on this page is new in tallow 0.15, except =tallow fuzz= (0.31).
 
 * Clauses
 :PROPERTIES:
@@ -118,3 +118,47 @@ The exit status is 0 when every obligation is proved, 1 when one failed or the s
 
 ** What it skips
 A function using anything outside this fragment is reported =skipped= with the reason, and its runtime checks still apply: values other than integers and =bool= (strings, structs, sums, arrays, optionals, floats), =for= loops (write a =while= with an invariant), =break=, =continue=, method calls, calls of functions that are neither =pure= nor contracted, fallible calls, tuples, bitwise operators and powers other than a literal exponent from 0 to 16. Skipped functions do not change the exit status.
+
+* tallow fuzz
+:PROPERTIES:
+:CUSTOM_ID: fuzz
+:END:
+Since 0.31. The contract written for =tallow verify= is also a test suite: =tallow fuzz FILE= draws inputs for each function of the root module with a contract (=requires=, =ensures=, =decreases= or a loop =invariant=), calls the function, and lets the run-time checks above judge it. A function =verify= skips (strings, structs, =for= loops) is fuzzed all the same, and a proved one can be fuzzed too; =--unproven= keeps only those =verify= cannot prove. Options are in [[file:../reference/cli.org::#fuzz][the CLI reference]].
+
+#+begin_example
+$ tallow fuzz --seed 42 contracts.tlw
+fuzz contracts.tlw: seed 42, 100 runs per function
+isqrt: ok, 100 runs (requires-guided: n in [0, 100000000])
+half: ok, 100 runs (filtered by `n % 2 == 0`: 51% rejected)
+quadrant_count: FAILED after 3 runs (requires-guided: ps.len() in [0, 8])
+  tallow: contract violated: ensures result == ps.len() (contracts.tlw:56) (SIGABRT)
+  counterexample (shrunk in 12 steps): quadrant_count([Point { x = 0, y = -1 }])
+  reproduce: tallow fuzz contracts.tlw -f quadrant_count --seed 42
+...
+#+end_example
+
+** What is generated
+| Parameter type | Values |
+|----------------+--------|
+| =i8= .. =u64=, =int= | within the type: mostly near 0 (or the nearest bound), with a radius that grows over the run; the bounds and their neighbours, 0, 1, -1; anywhere in the range; any bit length; u64 max for a =u64= with no upper bound |
+| =bool= | both |
+| =f64=, =f32= | near 0, the bounds, 0.5, +-1, anywhere in the range; NaN, +-inf and -0.0 only when no =requires= compares the parameter |
+| =str= | printable ASCII with the odd tab or newline, up to =--max-len= bytes |
+| =[T]= | up to =--max-len= elements of =T= |
+| =?T= | =none= or a =T= |
+| a struct or sum of the root module (enums, variants with fields, recursive and generic instances such as =Tree<i64>=) | each field generated; recursion is bounded by a depth budget, so a deep enough level takes a variant without nested fields |
+
+Other parameters (GObjects, =extern type= handles such as =Buf=, maps, tuples, function values, types of other modules, borrowed-element arrays) cannot be generated: the function is reported =skipped= with the parameter, and the run goes on. Methods and =async= functions are skipped too.
+
+** How requires guides it
+Each =requires= clause is split at =&&=. A conjunct comparing a parameter, or a parameter's =.len()=, with a constant (=<=, =<==, =>=, =>==, ~==~, either side; literals, constants and =+ - *= of them) narrows that parameter's domain: =requires n >= 0 && n <= 1_000_000_000_000= generates only that range, so no input is wasted. A float bound also rules out NaN and the infinities. A clause with a conjunct it cannot read (=n % 2 == 0=, =lo <= hi=, calls) is a filter: the harness evaluates every =requires= clause before the call and rejects the inputs that fail one. The report gives the bounds it read and, for filters, the share of inputs rejected; a function gives up (and is not counted as failed) when it cannot get =--runs= accepted inputs out of ten times as many. A domain that =requires= leaves empty is reported as skipped.
+
+** Failures and shrinking
+An input fails when the function breaks a contract (=tallow: contract violated: ...=), panics (an index out of range), crashes (a signal), calls =exit=, or runs longer than =--timeout=. The failing input is then shrunk: one parameter at a time is replaced by smaller candidates (integers and floats toward 0 or the nearest bound, shorter strings and arrays, characters turned into =a=, =none=, earlier variants, a sum's own sub-value) for as long as the call still fails the same way (a hang is not traded for a crash), and the smallest is printed as a Tallow call, with the seed and the command that reproduces it. Generation depends only on the seed and the function's name, so =-f NAME --seed S= draws the same inputs as the full run did.
+
+A fallible function's =err= is an outcome, not a failure; contracts there are =requires= only.
+
+** How it runs
+- The plan of each function (its domains and filters) is computed from the checked syntax tree before anything runs; generation, shrinking and the text forms are the pure functions of the standard module =tallow.fuzz= (a splitmix64 generator held as a value: state in, =(value, state)= out). See [[file:../reference/stdlib.org::#fuzz][tallow.fuzz]].
+- The harness is the program itself with its =main= blanked out (line numbers, and so the contract messages, do not move) and a generated =main= appended, built through the =tallow run= cache. =-o FILE= writes its source. It reads one input per line on stdin (the values as words), marks the start, the call and the end of each input on stderr and arms =alarm= for the timeout, so a crash or a hang in the child names the input that caused it and never takes the driver down.
+- Not yet: the suet backend (=--backend=suet=), maps and tuples as parameters, a wall-clock limit for an input that blocks =SIGALRM=.

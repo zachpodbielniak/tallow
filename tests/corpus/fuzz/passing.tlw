@@ -1,0 +1,27 @@
+/* tallow fuzz --tap (0.31): every contract holds */
+
+fn clamp(n: i64, lo: i64, hi: i64) -> i64
+	requires lo <= hi
+	ensures result >= lo && result <= hi
+{
+	if n < lo {
+		return lo;
+	}
+	if n > hi {
+		return hi;
+	}
+	return n;
+}
+
+fn mean(a: i32, b: i32) -> i64
+	ensures result >= (a as i64) || result >= (b as i64)
+{
+	return ((a as i64) + (b as i64)) / 2;
+}
+
+fn scale(x: f64) -> f64
+	requires x >= -1.0 && x <= 1.0
+	ensures result >= -2.0 && result <= 2.0
+{
+	return x * 2.0;
+}

@@ -21,6 +21,9 @@
  *   verify/NAME.tlw    `tallow verify NAME.args... NAME.tlw` prints NAME.out
  *                      and exits with NAME.exit (default 0); skipped without
  *                      z3 or cvc5
+ *   fuzz/NAME.tlw      `tallow fuzz NAME.args... NAME.tlw` (0.31) prints NAME.out
+ *                      and exits with NAME.exit (default 0); NAME.args
+ *                      fixes the seed, so the output is the same each run
  *   manifest/NAME.yaml `tallow manifest NAME.yaml` (0.20): the YAML reader and
  *                      the tallow.yaml schema; stdout equals NAME.out, or,
  *                      when NAME.err exists, it fails (status 1) with exactly
@@ -356,6 +359,47 @@ test_case(
 		return;
 	}
 
+	/* fuzz (0.31): `tallow fuzz ARGS NAME.tlw` prints NAME.out; the harness
+	 * is cached under the case's own temporary directory */
+	if (strcmp(c->kind, "fuzz") == 0) {
+		g_autofree gchar *out_path = side(c, "out");
+		g_autofree gchar *exit_path = side(c, "exit");
+		g_autofree gchar *exit_text = tlw_test_read(exit_path);
+		g_autofree gchar *args_path = side(c, "args");
+		g_autofree gchar *args_text = tlw_test_read(args_path);
+		g_autofree gchar *cache_env = g_strdup_printf("XDG_CACHE_HOME=%s/cache", tmp);
+		g_autoptr(GPtrArray) argv = g_ptr_array_new_with_free_func(g_free);
+		gint want;
+
+		if (!c->compiler->render_sub) {
+			g_test_skip("fuzz is a tallow subcommand");
+			return;
+		}
+		want = exit_text != NULL ? (gint)g_ascii_strtoll(exit_text, NULL, 10) : 0;
+		g_ptr_array_add(argv, g_strdup("env"));
+		g_ptr_array_add(argv, g_strdup(cache_env));
+		g_ptr_array_add(argv, g_strdup(c->compiler->path));
+		g_ptr_array_add(argv, g_strdup("fuzz"));
+		if (args_text != NULL) {
+			g_auto(GStrv) lines = g_strsplit(args_text, "\n", -1);
+			guint i;
+
+			for (i = 0; lines[i] != NULL; i++)
+				if (lines[i][0] != '\0')
+					g_ptr_array_add(argv, g_strdup(lines[i]));
+		}
+		g_ptr_array_add(argv, g_strdup(rel));
+		g_ptr_array_add(argv, NULL);
+		tlw_test_run((const gchar * const *)argv->pdata, c->dir, NULL, 300, &r);
+		if (r.status != want) {
+			g_test_message("fuzz exited %d, expected %d:\n%s%s", r.status, want, r.out, r.err);
+			g_test_fail();
+		}
+		tlw_test_golden(out_path, r.out);
+		tlw_run_clear(&r);
+		return;
+	}
+
 	/* fmt: `tallow fmt NAME.tlw` prints NAME.out */
 	if (strcmp(c->kind, "fmt") == 0) {
 		g_autofree gchar *out_path = side(c, "out");
@@ -557,6 +601,7 @@ main(
 		add_dir(&compilers[i], "explain", keep);
 		add_dir(&compilers[i], "fmt", keep);
 		add_dir(&compilers[i], "verify", keep);
+		add_dir(&compilers[i], "fuzz", keep);
 		add_dir(&compilers[i], "manifest", keep);
 	}
 	rc = g_test_run();

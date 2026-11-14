@@ -93,6 +93,11 @@ typedef struct _TcVfyVOb TcVfyVOb;
 typedef struct _TcVfyVState TcVfyVState;
 typedef struct _TcVfyVCtx TcVfyVCtx;
 typedef struct _TcVfyVReport TcVfyVReport;
+typedef struct _TcFuzzFuzzPlan TcFuzzFuzzPlan;
+typedef struct _TcFuzzDomBuild TcFuzzDomBuild;
+typedef struct _TcFuzzOutcome TcFuzzOutcome;
+typedef struct _TcFuzzFuzzOpts TcFuzzFuzzOpts;
+typedef struct _TcFuzzFuzzResult TcFuzzFuzzResult;
 typedef enum
 {
 	TC_YAML_YAML_Y_NULL,
@@ -466,6 +471,38 @@ typedef struct _TcIdeDocSym TcIdeDocSym;
 typedef struct _TcIdeFold TcIdeFold;
 typedef struct _TcIdeHint TcIdeHint;
 typedef struct _TcIdeEdit TcIdeEdit;
+typedef struct _TallowFuzzRng TallowFuzzRng;
+typedef enum
+{
+	TALLOW_FUZZ_DOM_D_INT,
+	TALLOW_FUZZ_DOM_D_BOOL,
+	TALLOW_FUZZ_DOM_D_FLOAT,
+	TALLOW_FUZZ_DOM_D_STR,
+	TALLOW_FUZZ_DOM_D_ARR,
+	TALLOW_FUZZ_DOM_D_OPT,
+	TALLOW_FUZZ_DOM_D_REF
+} TallowFuzzDomTag;
+
+typedef struct _TallowFuzzDom TallowFuzzDom;
+typedef struct _TallowFuzzDField TallowFuzzDField;
+typedef struct _TallowFuzzDVariant TallowFuzzDVariant;
+typedef struct _TallowFuzzDNamed TallowFuzzDNamed;
+typedef enum
+{
+	TALLOW_FUZZ_VAL_V_INT,
+	TALLOW_FUZZ_VAL_V_BOOL,
+	TALLOW_FUZZ_VAL_V_FLOAT,
+	TALLOW_FUZZ_VAL_V_STR,
+	TALLOW_FUZZ_VAL_V_ARR,
+	TALLOW_FUZZ_VAL_V_NONE,
+	TALLOW_FUZZ_VAL_V_SOME,
+	TALLOW_FUZZ_VAL_V_REC,
+	TALLOW_FUZZ_VAL_V_VAR
+} TallowFuzzValTag;
+
+typedef struct _TallowFuzzVal TallowFuzzVal;
+typedef struct _TallowFuzzArgs TallowFuzzArgs;
+typedef struct _TallowFuzzFuzzIn TallowFuzzFuzzIn;
 typedef struct _TcXmlXNode TcXmlXNode;
 typedef struct _TcXmlXReader TcXmlXReader;
 typedef struct { gboolean has; TcTyTKind val; } TcTyTKindOpt;
@@ -495,7 +532,7 @@ tlw_cleanup_TlwProc(
 
 /* ---- types ---- */
 
-/* Opts (main.tlw:63) */
+/* Opts (main.tlw:65) */
 struct _TcMainOpts
 {
 	gchar *command;
@@ -527,6 +564,13 @@ struct _TcMainOpts
 	gboolean lib;
 	gboolean reloadable;
 	gboolean watch;
+	GPtrArray *fuzz_fns;
+	gint64 runs;
+	gchar *seed;
+	gint64 max_len;
+	gboolean unproven;
+	gboolean tap;
+	gboolean fuzz_project;
 };
 
 /* Source (diag.tlw:17) */
@@ -878,6 +922,63 @@ struct _TcVfyVReport
 	gint64 unknown;
 	gint64 skipped;
 	gint64 functions;
+};
+
+/* FuzzPlan (fuzz.tlw:39) */
+struct _TcFuzzFuzzPlan
+{
+	gint64 item;
+	gchar *name;
+	gchar *skip;
+	GPtrArray *tab;
+	GPtrArray *params;
+	GPtrArray *guided;
+	GPtrArray *filtered;
+	GPtrArray *bounds;
+};
+
+/* DomBuild (fuzz.tlw:56) */
+struct _TcFuzzDomBuild
+{
+	GPtrArray *tab;
+	GHashTable *ids;
+	gchar *why;
+	gint64 max_len;
+};
+
+/* Outcome (fuzz.tlw:921) */
+struct _TcFuzzOutcome
+{
+	GArray *status;
+	gint64 fail_at;
+	gchar *msg;
+	gboolean timeout;
+	gchar *broken;
+};
+
+/* FuzzOpts (fuzz.tlw:1079) */
+struct _TcFuzzFuzzOpts
+{
+	gint64 runs;
+	guint64 seed;
+	gint64 max_len;
+	gint64 timeout;
+	gboolean tap;
+	gchar *file;
+	gchar *extra;
+};
+
+/* FuzzResult (fuzz.tlw:1091) */
+struct _TcFuzzFuzzResult
+{
+	gchar *name;
+	gchar *verdict;
+	gint64 passed;
+	gint64 rejected;
+	gchar *detail;
+	gchar *call;
+	gchar *msg;
+	gint64 steps;
 };
 
 /* Yaml (yaml.tlw:25) */
@@ -2046,6 +2147,131 @@ struct _TcIdeEdit
 	gchar *text;
 };
 
+/* Rng (tallow/fuzz.tlw:30) */
+struct _TallowFuzzRng
+{
+	guint64 s;
+};
+
+/* Dom (tallow/fuzz.tlw:96) */
+struct _TallowFuzzDom
+{
+	TallowFuzzDomTag tag;
+	union
+	{
+		struct
+		{
+			gint64 lo;
+			gint64 hi;
+			gboolean umax;
+		} d_int;
+		struct
+		{
+			gdouble lo;
+			gdouble hi;
+			gboolean special;
+		} d_float;
+		struct
+		{
+			gint64 min_len;
+			gint64 max_len;
+		} d_str;
+		struct
+		{
+			TallowFuzzDom *elem;
+			gint64 min_len;
+			gint64 max_len;
+		} d_arr;
+		struct
+		{
+			TallowFuzzDom *inner;
+		} d_opt;
+		struct
+		{
+			gint64 id;
+		} d_ref;
+	} u;
+};
+
+/* DField (tallow/fuzz.tlw:106) */
+struct _TallowFuzzDField
+{
+	gchar *name;
+	TallowFuzzDom *dom;
+};
+
+/* DVariant (tallow/fuzz.tlw:112) */
+struct _TallowFuzzDVariant
+{
+	gchar *name;
+	GPtrArray *fields;
+};
+
+/* DNamed (tallow/fuzz.tlw:122) */
+struct _TallowFuzzDNamed
+{
+	gchar *name;
+	gboolean is_sum;
+	GPtrArray *fields;
+	GPtrArray *variants;
+	gchar *qual;
+};
+
+/* Val (tallow/fuzz.tlw:133) */
+struct _TallowFuzzVal
+{
+	TallowFuzzValTag tag;
+	union
+	{
+		struct
+		{
+			gint64 i;
+		} v_int;
+		struct
+		{
+			gboolean b;
+		} v_bool;
+		struct
+		{
+			gdouble f;
+		} v_float;
+		struct
+		{
+			gchar *s;
+		} v_str;
+		struct
+		{
+			GPtrArray *elems;
+		} v_arr;
+		struct
+		{
+			TallowFuzzVal *inner;
+		} v_some;
+		struct
+		{
+			GPtrArray *fields;
+		} v_rec;
+		struct
+		{
+			gint64 tag;
+			GPtrArray *fields;
+		} v_var;
+	} u;
+};
+
+/* Args (tallow/fuzz.tlw:145) */
+struct _TallowFuzzArgs
+{
+	GPtrArray *vals;
+};
+
+/* FuzzIn (tallow/fuzz.tlw:928) */
+struct _TallowFuzzFuzzIn
+{
+	GPtrArray *w;
+	gint64 pos;
+};
+
 /* XNode (xml.tlw:16) */
 struct _TcXmlXNode
 {
@@ -2185,22 +2411,25 @@ tlw_tuple2_steal(
 	return r;
 }
 
-/* tuple (Yaml, i64) */
+/* tuple (bool, i64, i64) */
 typedef struct
 {
-	TcYamlYaml *f0;
+	gboolean f0;
 	gint64 f1;
+	gint64 f2;
 } TlwTuple3;
 
 static inline TlwTuple3
 tlw_tuple3_make(
-	TcYamlYaml *a0,
-	gint64 a1
+	gboolean a0,
+	gint64 a1,
+	gint64 a2
 ){
 	TlwTuple3 t;
 
 	t.f0 = a0;
 	t.f1 = a1;
+	t.f2 = a2;
 	return t;
 }
 
@@ -2210,8 +2439,9 @@ tlw_tuple3_zero(
 ){
 	TlwTuple3 t;
 
-	t.f0 = NULL;
+	t.f0 = 0;
 	t.f1 = 0;
+	t.f2 = 0;
 	return t;
 }
 
@@ -2226,17 +2456,17 @@ tlw_tuple3_steal(
 	return r;
 }
 
-/* tuple (str, [ManErr]) */
+/* tuple (Yaml, i64) */
 typedef struct
 {
-	gchar *f0;
-	GPtrArray *f1;
+	TcYamlYaml *f0;
+	gint64 f1;
 } TlwTuple4;
 
 static inline TlwTuple4
 tlw_tuple4_make(
-	gchar *a0,
-	GPtrArray *a1
+	TcYamlYaml *a0,
+	gint64 a1
 ){
 	TlwTuple4 t;
 
@@ -2252,7 +2482,7 @@ tlw_tuple4_zero(
 	TlwTuple4 t;
 
 	t.f0 = NULL;
-	t.f1 = NULL;
+	t.f1 = 0;
 	return t;
 }
 
@@ -2267,16 +2497,16 @@ tlw_tuple4_steal(
 	return r;
 }
 
-/* tuple ([str], [ManErr]) */
+/* tuple (str, [ManErr]) */
 typedef struct
 {
-	GPtrArray *f0;
+	gchar *f0;
 	GPtrArray *f1;
 } TlwTuple5;
 
 static inline TlwTuple5
 tlw_tuple5_make(
-	GPtrArray *a0,
+	gchar *a0,
 	GPtrArray *a1
 ){
 	TlwTuple5 t;
@@ -2308,16 +2538,16 @@ tlw_tuple5_steal(
 	return r;
 }
 
-/* tuple (bool, [ManErr]) */
+/* tuple ([str], [ManErr]) */
 typedef struct
 {
-	gboolean f0;
+	GPtrArray *f0;
 	GPtrArray *f1;
 } TlwTuple6;
 
 static inline TlwTuple6
 tlw_tuple6_make(
-	gboolean a0,
+	GPtrArray *a0,
 	GPtrArray *a1
 ){
 	TlwTuple6 t;
@@ -2333,7 +2563,7 @@ tlw_tuple6_zero(
 ){
 	TlwTuple6 t;
 
-	t.f0 = 0;
+	t.f0 = NULL;
 	t.f1 = NULL;
 	return t;
 }
@@ -2349,16 +2579,16 @@ tlw_tuple6_steal(
 	return r;
 }
 
-/* tuple (Target, [ManErr]) */
+/* tuple (bool, [ManErr]) */
 typedef struct
 {
-	TcManTarget *f0;
+	gboolean f0;
 	GPtrArray *f1;
 } TlwTuple7;
 
 static inline TlwTuple7
 tlw_tuple7_make(
-	TcManTarget *a0,
+	gboolean a0,
 	GPtrArray *a1
 ){
 	TlwTuple7 t;
@@ -2374,7 +2604,7 @@ tlw_tuple7_zero(
 ){
 	TlwTuple7 t;
 
-	t.f0 = NULL;
+	t.f0 = 0;
 	t.f1 = NULL;
 	return t;
 }
@@ -2387,6 +2617,375 @@ tlw_tuple7_steal(
 
 	r = *t;
 	*t = tlw_tuple7_zero();
+	return r;
+}
+
+/* tuple (Target, [ManErr]) */
+typedef struct
+{
+	TcManTarget *f0;
+	GPtrArray *f1;
+} TlwTuple8;
+
+static inline TlwTuple8
+tlw_tuple8_make(
+	TcManTarget *a0,
+	GPtrArray *a1
+){
+	TlwTuple8 t;
+
+	t.f0 = a0;
+	t.f1 = a1;
+	return t;
+}
+
+static inline TlwTuple8
+tlw_tuple8_zero(
+	void
+){
+	TlwTuple8 t;
+
+	t.f0 = NULL;
+	t.f1 = NULL;
+	return t;
+}
+
+static inline TlwTuple8
+tlw_tuple8_steal(
+	TlwTuple8 *t
+){
+	TlwTuple8 r;
+
+	r = *t;
+	*t = tlw_tuple8_zero();
+	return r;
+}
+
+/* tuple (u64, Rng) */
+typedef struct
+{
+	guint64 f0;
+	TallowFuzzRng *f1;
+} TlwTuple9;
+
+static inline TlwTuple9
+tlw_tuple9_make(
+	guint64 a0,
+	TallowFuzzRng *a1
+){
+	TlwTuple9 t;
+
+	t.f0 = a0;
+	t.f1 = a1;
+	return t;
+}
+
+static inline TlwTuple9
+tlw_tuple9_zero(
+	void
+){
+	TlwTuple9 t;
+
+	t.f0 = 0;
+	t.f1 = NULL;
+	return t;
+}
+
+static inline TlwTuple9
+tlw_tuple9_steal(
+	TlwTuple9 *t
+){
+	TlwTuple9 r;
+
+	r = *t;
+	*t = tlw_tuple9_zero();
+	return r;
+}
+
+/* tuple (i64, Rng) */
+typedef struct
+{
+	gint64 f0;
+	TallowFuzzRng *f1;
+} TlwTuple10;
+
+static inline TlwTuple10
+tlw_tuple10_make(
+	gint64 a0,
+	TallowFuzzRng *a1
+){
+	TlwTuple10 t;
+
+	t.f0 = a0;
+	t.f1 = a1;
+	return t;
+}
+
+static inline TlwTuple10
+tlw_tuple10_zero(
+	void
+){
+	TlwTuple10 t;
+
+	t.f0 = 0;
+	t.f1 = NULL;
+	return t;
+}
+
+static inline TlwTuple10
+tlw_tuple10_steal(
+	TlwTuple10 *t
+){
+	TlwTuple10 r;
+
+	r = *t;
+	*t = tlw_tuple10_zero();
+	return r;
+}
+
+/* tuple (f64, Rng) */
+typedef struct
+{
+	gdouble f0;
+	TallowFuzzRng *f1;
+} TlwTuple11;
+
+static inline TlwTuple11
+tlw_tuple11_make(
+	gdouble a0,
+	TallowFuzzRng *a1
+){
+	TlwTuple11 t;
+
+	t.f0 = a0;
+	t.f1 = a1;
+	return t;
+}
+
+static inline TlwTuple11
+tlw_tuple11_zero(
+	void
+){
+	TlwTuple11 t;
+
+	t.f0 = 0.0;
+	t.f1 = NULL;
+	return t;
+}
+
+static inline TlwTuple11
+tlw_tuple11_steal(
+	TlwTuple11 *t
+){
+	TlwTuple11 r;
+
+	r = *t;
+	*t = tlw_tuple11_zero();
+	return r;
+}
+
+/* tuple (u8, Rng) */
+typedef struct
+{
+	guint8 f0;
+	TallowFuzzRng *f1;
+} TlwTuple12;
+
+static inline TlwTuple12
+tlw_tuple12_make(
+	guint8 a0,
+	TallowFuzzRng *a1
+){
+	TlwTuple12 t;
+
+	t.f0 = a0;
+	t.f1 = a1;
+	return t;
+}
+
+static inline TlwTuple12
+tlw_tuple12_zero(
+	void
+){
+	TlwTuple12 t;
+
+	t.f0 = 0;
+	t.f1 = NULL;
+	return t;
+}
+
+static inline TlwTuple12
+tlw_tuple12_steal(
+	TlwTuple12 *t
+){
+	TlwTuple12 r;
+
+	r = *t;
+	*t = tlw_tuple12_zero();
+	return r;
+}
+
+/* tuple (str, Rng) */
+typedef struct
+{
+	gchar *f0;
+	TallowFuzzRng *f1;
+} TlwTuple13;
+
+static inline TlwTuple13
+tlw_tuple13_make(
+	gchar *a0,
+	TallowFuzzRng *a1
+){
+	TlwTuple13 t;
+
+	t.f0 = a0;
+	t.f1 = a1;
+	return t;
+}
+
+static inline TlwTuple13
+tlw_tuple13_zero(
+	void
+){
+	TlwTuple13 t;
+
+	t.f0 = NULL;
+	t.f1 = NULL;
+	return t;
+}
+
+static inline TlwTuple13
+tlw_tuple13_steal(
+	TlwTuple13 *t
+){
+	TlwTuple13 r;
+
+	r = *t;
+	*t = tlw_tuple13_zero();
+	return r;
+}
+
+/* tuple ([Val], Rng) */
+typedef struct
+{
+	GPtrArray *f0;
+	TallowFuzzRng *f1;
+} TlwTuple14;
+
+static inline TlwTuple14
+tlw_tuple14_make(
+	GPtrArray *a0,
+	TallowFuzzRng *a1
+){
+	TlwTuple14 t;
+
+	t.f0 = a0;
+	t.f1 = a1;
+	return t;
+}
+
+static inline TlwTuple14
+tlw_tuple14_zero(
+	void
+){
+	TlwTuple14 t;
+
+	t.f0 = NULL;
+	t.f1 = NULL;
+	return t;
+}
+
+static inline TlwTuple14
+tlw_tuple14_steal(
+	TlwTuple14 *t
+){
+	TlwTuple14 r;
+
+	r = *t;
+	*t = tlw_tuple14_zero();
+	return r;
+}
+
+/* tuple (Val, Rng) */
+typedef struct
+{
+	TallowFuzzVal *f0;
+	TallowFuzzRng *f1;
+} TlwTuple15;
+
+static inline TlwTuple15
+tlw_tuple15_make(
+	TallowFuzzVal *a0,
+	TallowFuzzRng *a1
+){
+	TlwTuple15 t;
+
+	t.f0 = a0;
+	t.f1 = a1;
+	return t;
+}
+
+static inline TlwTuple15
+tlw_tuple15_zero(
+	void
+){
+	TlwTuple15 t;
+
+	t.f0 = NULL;
+	t.f1 = NULL;
+	return t;
+}
+
+static inline TlwTuple15
+tlw_tuple15_steal(
+	TlwTuple15 *t
+){
+	TlwTuple15 r;
+
+	r = *t;
+	*t = tlw_tuple15_zero();
+	return r;
+}
+
+/* tuple (Args, Rng) */
+typedef struct
+{
+	TallowFuzzArgs *f0;
+	TallowFuzzRng *f1;
+} TlwTuple16;
+
+static inline TlwTuple16
+tlw_tuple16_make(
+	TallowFuzzArgs *a0,
+	TallowFuzzRng *a1
+){
+	TlwTuple16 t;
+
+	t.f0 = a0;
+	t.f1 = a1;
+	return t;
+}
+
+static inline TlwTuple16
+tlw_tuple16_zero(
+	void
+){
+	TlwTuple16 t;
+
+	t.f0 = NULL;
+	t.f1 = NULL;
+	return t;
+}
+
+static inline TlwTuple16
+tlw_tuple16_steal(
+	TlwTuple16 *t
+){
+	TlwTuple16 r;
+
+	r = *t;
+	*t = tlw_tuple16_zero();
 	return r;
 }
 
@@ -2422,7 +3021,14 @@ tc_main_opts_new(
 	gchar *target,
 	gboolean lib,
 	gboolean reloadable,
-	gboolean watch
+	gboolean watch,
+	GPtrArray *fuzz_fns,
+	gint64 runs,
+	gchar *seed,
+	gint64 max_len,
+	gboolean unproven,
+	gboolean tap,
+	gboolean fuzz_project
 );
 void
 tc_main_opts_free(
@@ -2860,6 +3466,83 @@ tc_vfy_v_report_free(
 	TcVfyVReport *self
 );
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(TcVfyVReport, tc_vfy_v_report_free)
+
+TcFuzzFuzzPlan *
+tc_fuzz_fuzz_plan_new(
+	gint64 item,
+	gchar *name,
+	gchar *skip,
+	GPtrArray *tab,
+	GPtrArray *params,
+	GPtrArray *guided,
+	GPtrArray *filtered,
+	GPtrArray *bounds
+);
+void
+tc_fuzz_fuzz_plan_free(
+	TcFuzzFuzzPlan *self
+);
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(TcFuzzFuzzPlan, tc_fuzz_fuzz_plan_free)
+
+TcFuzzDomBuild *
+tc_fuzz_dom_build_new(
+	GPtrArray *tab,
+	GHashTable *ids,
+	gchar *why,
+	gint64 max_len
+);
+void
+tc_fuzz_dom_build_free(
+	TcFuzzDomBuild *self
+);
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(TcFuzzDomBuild, tc_fuzz_dom_build_free)
+
+TcFuzzOutcome *
+tc_fuzz_outcome_new(
+	GArray *status,
+	gint64 fail_at,
+	gchar *msg,
+	gboolean timeout,
+	gchar *broken
+);
+void
+tc_fuzz_outcome_free(
+	TcFuzzOutcome *self
+);
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(TcFuzzOutcome, tc_fuzz_outcome_free)
+
+TcFuzzFuzzOpts *
+tc_fuzz_fuzz_opts_new(
+	gint64 runs,
+	guint64 seed,
+	gint64 max_len,
+	gint64 timeout,
+	gboolean tap,
+	gchar *file,
+	gchar *extra
+);
+void
+tc_fuzz_fuzz_opts_free(
+	TcFuzzFuzzOpts *self
+);
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(TcFuzzFuzzOpts, tc_fuzz_fuzz_opts_free)
+
+TcFuzzFuzzResult *
+tc_fuzz_fuzz_result_new(
+	gchar *name,
+	gchar *verdict,
+	gint64 passed,
+	gint64 rejected,
+	gchar *detail,
+	gchar *call,
+	gchar *msg,
+	gint64 steps
+);
+void
+tc_fuzz_fuzz_result_free(
+	TcFuzzFuzzResult *self
+);
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(TcFuzzFuzzResult, tc_fuzz_fuzz_result_free)
 
 TcYamlYaml *
 tc_yaml_yaml_new_y_null(
@@ -4281,6 +4964,157 @@ tc_ide_edit_free(
 );
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(TcIdeEdit, tc_ide_edit_free)
 
+TallowFuzzRng *
+tallow_fuzz_rng_new(
+	guint64 s
+);
+void
+tallow_fuzz_rng_free(
+	TallowFuzzRng *self
+);
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(TallowFuzzRng, tallow_fuzz_rng_free)
+
+TallowFuzzDom *
+tallow_fuzz_dom_new_d_int(
+	gint64 lo,
+	gint64 hi,
+	gboolean umax
+);
+TallowFuzzDom *
+tallow_fuzz_dom_new_d_bool(
+	void
+);
+TallowFuzzDom *
+tallow_fuzz_dom_new_d_float(
+	gdouble lo,
+	gdouble hi,
+	gboolean special
+);
+TallowFuzzDom *
+tallow_fuzz_dom_new_d_str(
+	gint64 min_len,
+	gint64 max_len
+);
+TallowFuzzDom *
+tallow_fuzz_dom_new_d_arr(
+	TallowFuzzDom *elem,
+	gint64 min_len,
+	gint64 max_len
+);
+TallowFuzzDom *
+tallow_fuzz_dom_new_d_opt(
+	TallowFuzzDom *inner
+);
+TallowFuzzDom *
+tallow_fuzz_dom_new_d_ref(
+	gint64 id
+);
+void
+tallow_fuzz_dom_free(
+	TallowFuzzDom *self
+);
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(TallowFuzzDom, tallow_fuzz_dom_free)
+
+TallowFuzzDField *
+tallow_fuzz_d_field_new(
+	gchar *name,
+	TallowFuzzDom *dom
+);
+void
+tallow_fuzz_d_field_free(
+	TallowFuzzDField *self
+);
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(TallowFuzzDField, tallow_fuzz_d_field_free)
+
+TallowFuzzDVariant *
+tallow_fuzz_d_variant_new(
+	gchar *name,
+	GPtrArray *fields
+);
+void
+tallow_fuzz_d_variant_free(
+	TallowFuzzDVariant *self
+);
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(TallowFuzzDVariant, tallow_fuzz_d_variant_free)
+
+TallowFuzzDNamed *
+tallow_fuzz_d_named_new(
+	gchar *name,
+	gboolean is_sum,
+	GPtrArray *fields,
+	GPtrArray *variants,
+	gchar *qual
+);
+void
+tallow_fuzz_d_named_free(
+	TallowFuzzDNamed *self
+);
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(TallowFuzzDNamed, tallow_fuzz_d_named_free)
+
+TallowFuzzVal *
+tallow_fuzz_val_new_v_int(
+	gint64 i
+);
+TallowFuzzVal *
+tallow_fuzz_val_new_v_bool(
+	gboolean b
+);
+TallowFuzzVal *
+tallow_fuzz_val_new_v_float(
+	gdouble f
+);
+TallowFuzzVal *
+tallow_fuzz_val_new_v_str(
+	gchar *s
+);
+TallowFuzzVal *
+tallow_fuzz_val_new_v_arr(
+	GPtrArray *elems
+);
+TallowFuzzVal *
+tallow_fuzz_val_new_v_none(
+	void
+);
+TallowFuzzVal *
+tallow_fuzz_val_new_v_some(
+	TallowFuzzVal *inner
+);
+TallowFuzzVal *
+tallow_fuzz_val_new_v_rec(
+	GPtrArray *fields
+);
+TallowFuzzVal *
+tallow_fuzz_val_new_v_var(
+	gint64 tag,
+	GPtrArray *fields
+);
+void
+tallow_fuzz_val_free(
+	TallowFuzzVal *self
+);
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(TallowFuzzVal, tallow_fuzz_val_free)
+
+TallowFuzzArgs *
+tallow_fuzz_args_new(
+	GPtrArray *vals
+);
+void
+tallow_fuzz_args_free(
+	TallowFuzzArgs *self
+);
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(TallowFuzzArgs, tallow_fuzz_args_free)
+
+TallowFuzzFuzzIn *
+tallow_fuzz_fuzz_in_new(
+	GPtrArray *w,
+	gint64 pos
+);
+void
+tallow_fuzz_fuzz_in_free(
+	TallowFuzzFuzzIn *self
+);
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(TallowFuzzFuzzIn, tallow_fuzz_fuzz_in_free)
+
 TcXmlXNode *
 tc_xml_x_node_new(
 	gchar *name,
@@ -4348,6 +5182,23 @@ tc_main_cmd_render(
 );
 gint
 tc_main_cmd_verify(
+	TcMainOpts *o
+);
+guint64
+tc_main_clock_seed(
+	void
+);
+gchar *
+tc_main_temp_dir(
+	const gchar *stem
+);
+GArray *
+tc_main_unproven_only(
+	TcTyCompiler *c,
+	GArray *ids
+);
+gint
+tc_main_cmd_fuzz(
 	TcMainOpts *o
 );
 gint
@@ -4495,6 +5346,12 @@ tc_main_project_build(
 );
 gint
 tc_main_project_run(
+	TcMainOpts *o,
+	TcManManifest *m,
+	const gchar *root
+);
+gint
+tc_main_project_fuzz(
 	TcMainOpts *o,
 	TcManManifest *m,
 	const gchar *root
@@ -8757,6 +9614,242 @@ tc_vfy_verify_program(
 	gint64 timeout,
 	gboolean cex_on
 );
+gint64
+tc_fuzz_i64_max(
+	void
+);
+gint64
+tc_fuzz_i64_min(
+	void
+);
+gint64
+tc_fuzz_kind_lo(
+	TcTyTKind k
+);
+gint64
+tc_fuzz_kind_hi(
+	TcTyTKind k
+);
+gboolean
+tc_fuzz_in_root(
+	TcTyCompiler *c,
+	gint64 id
+);
+TallowFuzzDom *
+tc_fuzz_dom_of(
+	TcTyCompiler *c,
+	TcFuzzDomBuild *b,
+	gint64 t,
+	gboolean nn
+);
+void
+tc_fuzz_unsupported(
+	TcTyCompiler *c,
+	TcFuzzDomBuild *b,
+	gint64 t
+);
+GPtrArray *
+tc_fuzz_conjuncts(
+	TcAstExpr *e
+);
+TlwOptI64
+tc_fuzz_const_int(
+	TcTyCompiler *c,
+	TcAstExpr *e
+);
+TlwOptF64
+tc_fuzz_const_float(
+	TcTyCompiler *c,
+	TcAstExpr *e
+);
+gint64
+tc_fuzz_param_of(
+	TcTyCompiler *c,
+	GPtrArray *params,
+	TcAstExpr *e
+);
+gint64
+tc_fuzz_len_of(
+	TcTyCompiler *c,
+	GPtrArray *params,
+	TcAstExpr *e
+);
+TcAstOp
+tc_fuzz_flip(
+	TcAstOp op
+);
+TlwTuple3
+tc_fuzz_narrow_int(
+	gint64 lo,
+	gint64 hi,
+	TcAstOp op,
+	gint64 v
+);
+gboolean
+tc_fuzz_apply_bound(
+	TcTyCompiler *c,
+	GPtrArray *params,
+	GPtrArray *doms,
+	TcAstExpr *e
+);
+gboolean
+tc_fuzz_bound_value(
+	TcTyCompiler *c,
+	GPtrArray *doms,
+	gint64 pi,
+	TcAstOp op,
+	TcAstExpr *other
+);
+gboolean
+tc_fuzz_bound_len(
+	TcTyCompiler *c,
+	GPtrArray *doms,
+	gint64 li,
+	TcAstOp op,
+	TcAstExpr *other
+);
+gdouble
+tc_fuzz_float_below(
+	gdouble v
+);
+gchar *
+tc_fuzz_describe(
+	const gchar *name,
+	TallowFuzzDom *d,
+	TallowFuzzDom *orig
+);
+gboolean
+tc_fuzz_dom_empty(
+	TallowFuzzDom *d
+);
+gboolean
+tc_fuzz_has_loop_contract(
+	TcAstBlock *b
+);
+gboolean
+tc_fuzz_has_loop_contract_stmt(
+	TcAstStmt *s
+);
+GArray *
+tc_fuzz_fuzz_candidates(
+	TcTyCompiler *c
+);
+gint64
+tc_fuzz_find_fn(
+	TcTyCompiler *c,
+	const gchar *name
+);
+TcFuzzFuzzPlan *
+tc_fuzz_plan_fn(
+	TcTyCompiler *c,
+	gint64 id,
+	gint64 max_len
+);
+const gchar *
+tc_fuzz_rt(
+	void
+);
+gchar *
+tc_fuzz_read_expr(
+	TcTyCompiler *c,
+	gint64 t,
+	gboolean nn
+);
+void
+tc_fuzz_readers_for(
+	TcTyCompiler *c,
+	gint64 t,
+	gboolean nn,
+	GHashTable *done,
+	GString *out
+);
+gchar *
+tc_fuzz_case_source(
+	TcTyCompiler *c,
+	TcFuzzFuzzPlan *p,
+	gint64 k
+);
+gchar *
+tc_fuzz_blank(
+	const gchar *text,
+	gint64 from,
+	gint64 to
+);
+gchar *
+tc_fuzz_harness_source(
+	TcTyCompiler *c,
+	GPtrArray *plans
+);
+gchar *
+tc_fuzz_run_child(
+	GPtrArray *argv,
+	const gchar *input
+);
+gchar *
+tc_fuzz_sig_name(
+	gint64 s
+);
+TcFuzzOutcome *
+tc_fuzz_read_run(
+	const gchar *raw,
+	gint64 n,
+	gint64 timeout_secs
+);
+TcFuzzOutcome *
+tc_fuzz_run_cases(
+	const gchar *exe,
+	gint64 timeout_secs,
+	GPtrArray *lines
+);
+GPtrArray *
+tc_fuzz_input_lines(
+	TcFuzzFuzzPlan *p,
+	gint64 k,
+	GPtrArray *batch
+);
+gint64
+tc_fuzz_depth_at(
+	gint64 size
+);
+TcFuzzFuzzResult *
+tc_fuzz_shrink_failure(
+	const gchar *exe,
+	TcFuzzFuzzPlan *p,
+	gint64 k,
+	TcFuzzFuzzOpts *o,
+	TallowFuzzArgs *start,
+	gchar *msg,
+	gboolean timeout
+);
+TcFuzzFuzzResult *
+tc_fuzz_fuzz_plan(
+	const gchar *exe,
+	TcFuzzFuzzPlan *p,
+	gint64 k,
+	TcFuzzFuzzOpts *o
+);
+gint64
+tc_fuzz_percent(
+	gint64 part,
+	gint64 whole
+);
+gchar *
+tc_fuzz_guidance(
+	TcFuzzFuzzPlan *p,
+	gint64 rejected,
+	gint64 total
+);
+gchar *
+tc_fuzz_repro(
+	TcFuzzFuzzOpts *o,
+	const gchar *name
+);
+TlwTuple2
+tc_fuzz_report_text(
+	TcFuzzFuzzOpts *o,
+	GPtrArray *plans,
+	GPtrArray *results
+);
 TcYamlYLine *
 tc_yaml_yl(
 	gint64 indent,
@@ -8815,7 +9908,7 @@ tc_yaml_hex_at(
 	gint64 at,
 	gint64 n
 );
-TlwTuple3
+TlwTuple4
 tc_yaml_quoted_at(
 	const gchar *t,
 	gint64 at,
@@ -8856,14 +9949,14 @@ tc_yaml_deeper(
 	gint64 i,
 	gint64 ind
 );
-TlwTuple3
+TlwTuple4
 tc_yaml_yp_seq(
 	GPtrArray *ls,
 	gint64 start,
 	gint64 ind,
 	gboolean in_map
 );
-TlwTuple3
+TlwTuple4
 tc_yaml_yp_map(
 	GPtrArray *ls,
 	gint64 start,
@@ -8877,7 +9970,7 @@ const gchar *
 tc_yaml_errmsg(
 	TcYamlYaml *v
 );
-TlwTuple3
+TlwTuple4
 tc_yaml_yp_block(
 	GPtrArray *ls,
 	gint64 i,
@@ -8934,17 +10027,17 @@ gboolean
 tc_man_valid_gir(
 	const gchar *s
 );
-TlwTuple4
+TlwTuple5
 tc_man_want_str(
 	TcYamlYaml *v,
 	const gchar *what
 );
-TlwTuple5
+TlwTuple6
 tc_man_want_list(
 	TcYamlYaml *v,
 	const gchar *what
 );
-TlwTuple6
+TlwTuple7
 tc_man_want_bool(
 	TcYamlYaml *v,
 	const gchar *what
@@ -8954,7 +10047,7 @@ tc_man_default_entry(
 	const gchar *kind,
 	const gchar *name
 );
-TlwTuple7
+TlwTuple8
 tc_man_read_target(
 	const gchar *name,
 	gint64 nline,
@@ -11885,6 +12978,280 @@ tc_ide_import_run(
 	GArray *b,
 	GArray *ls
 );
+TallowFuzzRng *
+tallow_fuzz_rng_new_2(
+	guint64 seed
+);
+TlwTuple9
+tallow_fuzz_rng_next(
+	TallowFuzzRng *r
+);
+TlwTuple9
+tallow_fuzz_rng_below(
+	TallowFuzzRng *r,
+	guint64 n
+);
+TlwTuple10
+tallow_fuzz_rng_range(
+	TallowFuzzRng *r,
+	gint64 lo,
+	gint64 hi
+);
+TlwTuple11
+tallow_fuzz_rng_unit(
+	TallowFuzzRng *r
+);
+guint64
+tallow_fuzz_hash_str(
+	const gchar *s
+);
+TallowFuzzRng *
+tallow_fuzz_rng_for(
+	guint64 seed,
+	const gchar *name
+);
+TallowFuzzVal *
+tallow_fuzz_val_copy(
+	TallowFuzzVal *v
+);
+GPtrArray *
+tallow_fuzz_vals_copy(
+	GPtrArray *vs
+);
+TallowFuzzDom *
+tallow_fuzz_dom_copy(
+	TallowFuzzDom *d
+);
+gint64
+tallow_fuzz_int_target(
+	gint64 lo,
+	gint64 hi
+);
+gint64
+tallow_fuzz_int_offset(
+	gint64 t,
+	gint64 d,
+	gint64 lo,
+	gint64 hi
+);
+TlwTuple10
+tallow_fuzz_gen_int(
+	gint64 lo,
+	gint64 hi,
+	gboolean umax,
+	gint64 size,
+	TallowFuzzRng *r
+);
+gdouble
+tallow_fuzz_f64_nan(
+	void
+);
+gdouble
+tallow_fuzz_f64_inf(
+	void
+);
+gboolean
+tallow_fuzz_is_nan_f(
+	gdouble x
+);
+gdouble
+tallow_fuzz_clamp_f(
+	gdouble x,
+	gdouble lo,
+	gdouble hi
+);
+gdouble
+tallow_fuzz_float_target(
+	gdouble lo,
+	gdouble hi
+);
+TlwTuple11
+tallow_fuzz_gen_float(
+	gdouble lo,
+	gdouble hi,
+	gboolean special,
+	gint64 size,
+	TallowFuzzRng *r
+);
+TlwTuple10
+tallow_fuzz_gen_len(
+	gint64 min_len,
+	gint64 max_len,
+	gint64 size,
+	gint64 depth,
+	TallowFuzzRng *r
+);
+TlwTuple12
+tallow_fuzz_gen_char(
+	TallowFuzzRng *r
+);
+TlwTuple13
+tallow_fuzz_gen_str(
+	gint64 min_len,
+	gint64 max_len,
+	gint64 size,
+	TallowFuzzRng *r
+);
+gboolean
+tallow_fuzz_dom_nests(
+	TallowFuzzDom *d
+);
+GArray *
+tallow_fuzz_base_variants(
+	GPtrArray *v
+);
+TlwTuple14
+tallow_fuzz_gen_fields(
+	GPtrArray *tab,
+	GPtrArray *fs,
+	gint64 size,
+	gint64 depth,
+	TallowFuzzRng *r
+);
+TlwTuple15
+tallow_fuzz_gen(
+	GPtrArray *tab,
+	TallowFuzzDom *d,
+	gint64 size,
+	gint64 depth,
+	TallowFuzzRng *r
+);
+TlwTuple16
+tallow_fuzz_gen_args(
+	GPtrArray *tab,
+	GPtrArray *params,
+	gint64 size,
+	gint64 depth,
+	TallowFuzzRng *r
+);
+TallowFuzzVal *
+tallow_fuzz_minimal(
+	GPtrArray *tab,
+	TallowFuzzDom *d
+);
+TlwTuple15
+tallow_fuzz_gen_min(
+	GPtrArray *tab,
+	TallowFuzzDom *d
+);
+GPtrArray *
+tallow_fuzz_shrink(
+	GPtrArray *tab,
+	TallowFuzzDom *d,
+	TallowFuzzVal *v
+);
+GPtrArray *
+tallow_fuzz_vals_copy_range(
+	GPtrArray *vs,
+	gint64 from,
+	gint64 to
+);
+GPtrArray *
+tallow_fuzz_shrink_fields(
+	GPtrArray *tab,
+	GPtrArray *fs,
+	GPtrArray *vs
+);
+GPtrArray *
+tallow_fuzz_shrink_args(
+	GPtrArray *tab,
+	GPtrArray *params,
+	TallowFuzzArgs *a
+);
+gchar *
+tallow_fuzz_hex_of(
+	const gchar *s
+);
+gchar *
+tallow_fuzz_encode(
+	GPtrArray *tab,
+	TallowFuzzDom *d,
+	TallowFuzzVal *v
+);
+gchar *
+tallow_fuzz_encode_fields(
+	GPtrArray *tab,
+	GPtrArray *fs,
+	GPtrArray *vs
+);
+gchar *
+tallow_fuzz_encode_args(
+	GPtrArray *tab,
+	GPtrArray *params,
+	TallowFuzzArgs *a
+);
+gchar *
+tallow_fuzz_str_literal(
+	const gchar *s
+);
+gchar *
+tallow_fuzz_float_literal(
+	gdouble f
+);
+gchar *
+tallow_fuzz_show(
+	GPtrArray *tab,
+	TallowFuzzDom *d,
+	TallowFuzzVal *v
+);
+gchar *
+tallow_fuzz_show_fields(
+	GPtrArray *tab,
+	GPtrArray *fs,
+	GPtrArray *vs
+);
+gchar *
+tallow_fuzz_show_call(
+	GPtrArray *tab,
+	const gchar *name,
+	GPtrArray *params,
+	TallowFuzzArgs *a
+);
+TallowFuzzFuzzIn *
+tallow_fuzz_fuzz_input(
+	const gchar *line
+);
+gchar *
+tallow_fuzz_fuzz_word(
+	TallowFuzzFuzzIn *r
+);
+gint64
+tallow_fuzz_fuzz_i64(
+	TallowFuzzFuzzIn *r
+);
+guint64
+tallow_fuzz_fuzz_u64(
+	TallowFuzzFuzzIn *r
+);
+gboolean
+tallow_fuzz_fuzz_bool(
+	TallowFuzzFuzzIn *r
+);
+gdouble
+tallow_fuzz_fuzz_f64(
+	TallowFuzzFuzzIn *r
+);
+gint64
+tallow_fuzz_hex_digit(
+	guint8 c
+);
+gchar *
+tallow_fuzz_str_of_hex(
+	const gchar *w
+);
+gchar *
+tallow_fuzz_fuzz_str(
+	TallowFuzzFuzzIn *r
+);
+void
+tallow_fuzz_fuzz_alarm(
+	gint64 secs
+);
+void
+tallow_fuzz_fuzz_mark(
+	const gchar *what,
+	gint64 k
+);
 gboolean
 tc_xml_skipped_element(
 	const gchar *name
@@ -11987,34 +13354,12 @@ tlw_tuple2_free(
 }
 
 static inline void
-tlw_tuple3_clear(
-	TlwTuple3 *t
-){
-	if (t->f0 != NULL) {
-		tc_yaml_yaml_free(t->f0);
-		t->f0 = NULL;
-	}
-}
-
-static inline void
-tlw_tuple3_free(
-	TlwTuple3 *t
-){
-	tlw_tuple3_clear(t);
-	g_free(t);
-}
-
-static inline void
 tlw_tuple4_clear(
 	TlwTuple4 *t
 ){
 	if (t->f0 != NULL) {
-		g_free(t->f0);
+		tc_yaml_yaml_free(t->f0);
 		t->f0 = NULL;
-	}
-	if (t->f1 != NULL) {
-		g_ptr_array_unref(t->f1);
-		t->f1 = NULL;
 	}
 }
 
@@ -12031,7 +13376,7 @@ tlw_tuple5_clear(
 	TlwTuple5 *t
 ){
 	if (t->f0 != NULL) {
-		g_ptr_array_unref(t->f0);
+		g_free(t->f0);
 		t->f0 = NULL;
 	}
 	if (t->f1 != NULL) {
@@ -12052,6 +13397,10 @@ static inline void
 tlw_tuple6_clear(
 	TlwTuple6 *t
 ){
+	if (t->f0 != NULL) {
+		g_ptr_array_unref(t->f0);
+		t->f0 = NULL;
+	}
 	if (t->f1 != NULL) {
 		g_ptr_array_unref(t->f1);
 		t->f1 = NULL;
@@ -12070,10 +13419,6 @@ static inline void
 tlw_tuple7_clear(
 	TlwTuple7 *t
 ){
-	if (t->f0 != NULL) {
-		tc_man_target_free(t->f0);
-		t->f0 = NULL;
-	}
 	if (t->f1 != NULL) {
 		g_ptr_array_unref(t->f1);
 		t->f1 = NULL;
@@ -12085,6 +13430,188 @@ tlw_tuple7_free(
 	TlwTuple7 *t
 ){
 	tlw_tuple7_clear(t);
+	g_free(t);
+}
+
+static inline void
+tlw_tuple8_clear(
+	TlwTuple8 *t
+){
+	if (t->f0 != NULL) {
+		tc_man_target_free(t->f0);
+		t->f0 = NULL;
+	}
+	if (t->f1 != NULL) {
+		g_ptr_array_unref(t->f1);
+		t->f1 = NULL;
+	}
+}
+
+static inline void
+tlw_tuple8_free(
+	TlwTuple8 *t
+){
+	tlw_tuple8_clear(t);
+	g_free(t);
+}
+
+static inline void
+tlw_tuple9_clear(
+	TlwTuple9 *t
+){
+	if (t->f1 != NULL) {
+		tallow_fuzz_rng_free(t->f1);
+		t->f1 = NULL;
+	}
+}
+
+static inline void
+tlw_tuple9_free(
+	TlwTuple9 *t
+){
+	tlw_tuple9_clear(t);
+	g_free(t);
+}
+
+static inline void
+tlw_tuple10_clear(
+	TlwTuple10 *t
+){
+	if (t->f1 != NULL) {
+		tallow_fuzz_rng_free(t->f1);
+		t->f1 = NULL;
+	}
+}
+
+static inline void
+tlw_tuple10_free(
+	TlwTuple10 *t
+){
+	tlw_tuple10_clear(t);
+	g_free(t);
+}
+
+static inline void
+tlw_tuple11_clear(
+	TlwTuple11 *t
+){
+	if (t->f1 != NULL) {
+		tallow_fuzz_rng_free(t->f1);
+		t->f1 = NULL;
+	}
+}
+
+static inline void
+tlw_tuple11_free(
+	TlwTuple11 *t
+){
+	tlw_tuple11_clear(t);
+	g_free(t);
+}
+
+static inline void
+tlw_tuple12_clear(
+	TlwTuple12 *t
+){
+	if (t->f1 != NULL) {
+		tallow_fuzz_rng_free(t->f1);
+		t->f1 = NULL;
+	}
+}
+
+static inline void
+tlw_tuple12_free(
+	TlwTuple12 *t
+){
+	tlw_tuple12_clear(t);
+	g_free(t);
+}
+
+static inline void
+tlw_tuple13_clear(
+	TlwTuple13 *t
+){
+	if (t->f0 != NULL) {
+		g_free(t->f0);
+		t->f0 = NULL;
+	}
+	if (t->f1 != NULL) {
+		tallow_fuzz_rng_free(t->f1);
+		t->f1 = NULL;
+	}
+}
+
+static inline void
+tlw_tuple13_free(
+	TlwTuple13 *t
+){
+	tlw_tuple13_clear(t);
+	g_free(t);
+}
+
+static inline void
+tlw_tuple14_clear(
+	TlwTuple14 *t
+){
+	if (t->f0 != NULL) {
+		g_ptr_array_unref(t->f0);
+		t->f0 = NULL;
+	}
+	if (t->f1 != NULL) {
+		tallow_fuzz_rng_free(t->f1);
+		t->f1 = NULL;
+	}
+}
+
+static inline void
+tlw_tuple14_free(
+	TlwTuple14 *t
+){
+	tlw_tuple14_clear(t);
+	g_free(t);
+}
+
+static inline void
+tlw_tuple15_clear(
+	TlwTuple15 *t
+){
+	if (t->f0 != NULL) {
+		tallow_fuzz_val_free(t->f0);
+		t->f0 = NULL;
+	}
+	if (t->f1 != NULL) {
+		tallow_fuzz_rng_free(t->f1);
+		t->f1 = NULL;
+	}
+}
+
+static inline void
+tlw_tuple15_free(
+	TlwTuple15 *t
+){
+	tlw_tuple15_clear(t);
+	g_free(t);
+}
+
+static inline void
+tlw_tuple16_clear(
+	TlwTuple16 *t
+){
+	if (t->f0 != NULL) {
+		tallow_fuzz_args_free(t->f0);
+		t->f0 = NULL;
+	}
+	if (t->f1 != NULL) {
+		tallow_fuzz_rng_free(t->f1);
+		t->f1 = NULL;
+	}
+}
+
+static inline void
+tlw_tuple16_free(
+	TlwTuple16 *t
+){
+	tlw_tuple16_clear(t);
 	g_free(t);
 }
 
@@ -12179,7 +13706,7 @@ const gint64 tc_ide_SK_EVENT = 24;
 
 /* ---- inline blocks ---- */
 
-/* inline c block from main.tlw:37 */
+/* inline c block from main.tlw:39 */
 static inline gchar *
 tlw_inline_c0(
 	const gchar *name
@@ -12205,9 +13732,20 @@ tlw_inline_c0(
 	}
 }
 
-/* inline c block from main.tlw:391 */
-static inline gchar *
+/* inline c block from main.tlw:353 */
+static inline guint64
 tlw_inline_c1(
+	void
+){
+	{
+
+		return (guint64)(g_get_real_time() % 1000000000);
+	}
+}
+
+/* inline c block from main.tlw:543 */
+static inline gchar *
+tlw_inline_c2(
 	const gchar *text
 ){
 	(void)text;
@@ -12217,9 +13755,9 @@ tlw_inline_c1(
 	}
 }
 
-/* inline c block from main.tlw:396 */
+/* inline c block from main.tlw:548 */
 static inline gchar *
-tlw_inline_c2(
+tlw_inline_c3(
 	void
 ){
 	{
@@ -12228,9 +13766,9 @@ tlw_inline_c2(
 	}
 }
 
-/* inline c block from main.tlw:416 */
+/* inline c block from main.tlw:568 */
 static inline gchar *
-tlw_inline_c3(
+tlw_inline_c4(
 	void
 ){
 	{
@@ -12250,9 +13788,9 @@ tlw_inline_c3(
 	}
 }
 
-/* inline c block from main.tlw:533 */
+/* inline c block from main.tlw:685 */
 static inline gint
-tlw_inline_c4(
+tlw_inline_c5(
 	const gchar *name,
 	GPtrArray *argv
 ){
@@ -12288,9 +13826,9 @@ tlw_inline_c4(
 	}
 }
 
-/* inline c block from main.tlw:583 */
+/* inline c block from main.tlw:735 */
 static inline void
-tlw_inline_c5(
+tlw_inline_c6(
 	void
 ){
 	{
@@ -12299,9 +13837,9 @@ tlw_inline_c5(
 	}
 }
 
-/* inline c block from main.tlw:588 */
+/* inline c block from main.tlw:740 */
 static inline gchar *
-tlw_inline_c6(
+tlw_inline_c7(
 	const gchar *dir
 ){
 	(void)dir;
@@ -12350,9 +13888,9 @@ tlw_inline_c6(
 	}
 }
 
-/* inline c block from main.tlw:815 */
+/* inline c block from main.tlw:967 */
 static inline gchar *
-tlw_inline_c7(
+tlw_inline_c8(
 	void
 ){
 	{
@@ -12361,9 +13899,9 @@ tlw_inline_c7(
 	}
 }
 
-/* inline c block from main.tlw:820 */
+/* inline c block from main.tlw:972 */
 static inline gboolean
-tlw_inline_c8(
+tlw_inline_c9(
 	const gchar *name
 ){
 	(void)name;
@@ -12377,7 +13915,7 @@ tlw_inline_c8(
 
 /* inline c block from check.tlw:2271 */
 static inline gchar *
-tlw_inline_c9(
+tlw_inline_c10(
 	void
 ){
 	{
@@ -12388,7 +13926,7 @@ tlw_inline_c9(
 
 /* inline c block from lsp.tlw:57 */
 static inline gboolean
-tlw_inline_c10(
+tlw_inline_c11(
 	gint64 fd,
 	GString *b
 ){
@@ -12414,7 +13952,7 @@ tlw_inline_c10(
 
 /* inline c block from lsp.tlw:74 */
 static inline gchar *
-tlw_inline_c11(
+tlw_inline_c12(
 	GString *b
 ){
 	(void)b;
@@ -12448,7 +13986,7 @@ tlw_inline_c11(
 
 /* inline c block from lsp.tlw:101 */
 static inline void
-tlw_inline_c12(
+tlw_inline_c13(
 	const gchar *body
 ){
 	(void)body;
@@ -12461,7 +13999,7 @@ tlw_inline_c12(
 
 /* inline c block from lsp.tlw:107 */
 static inline void
-tlw_inline_c13(
+tlw_inline_c14(
 	const gchar *s
 ){
 	(void)s;
@@ -12474,7 +14012,7 @@ tlw_inline_c13(
 
 /* inline c block from lsp.tlw:113 */
 static inline gint64
-tlw_inline_c14(
+tlw_inline_c15(
 	GArray *fds,
 	gint64 ms
 ){
@@ -12506,7 +14044,7 @@ tlw_inline_c14(
 
 /* inline c block from lsp.tlw:135 */
 static inline void
-tlw_inline_c15(
+tlw_inline_c16(
 	gint64 ms
 ){
 	(void)ms;
@@ -12519,7 +14057,7 @@ tlw_inline_c15(
 
 /* inline c block from lsp.tlw:140 */
 static inline gint64
-tlw_inline_c16(
+tlw_inline_c17(
 	void
 ){
 	{
@@ -12530,7 +14068,7 @@ tlw_inline_c16(
 
 /* inline c block from lsp.tlw:148 */
 static inline gint64
-tlw_inline_c17(
+tlw_inline_c18(
 	void
 ){
 	{
@@ -12559,7 +14097,7 @@ tlw_inline_c17(
 
 /* inline c block from lsp.tlw:171 */
 static inline void
-tlw_inline_c18(
+tlw_inline_c19(
 	gint64 fd,
 	const gchar *body
 ){
@@ -12586,7 +14124,7 @@ tlw_inline_c18(
 
 /* inline c block from lsp.tlw:189 */
 static inline void
-tlw_inline_c19(
+tlw_inline_c20(
 	gint64 pid,
 	gint64 fd
 ){
@@ -12607,7 +14145,7 @@ tlw_inline_c19(
 
 /* inline c block from lsp.tlw:201 */
 static inline void
-tlw_inline_c20(
+tlw_inline_c21(
 	gint64 pid,
 	gint64 fd
 ){
@@ -12626,7 +14164,7 @@ tlw_inline_c20(
 
 /* inline c block from lsp.tlw:211 */
 static inline gchar *
-tlw_inline_c21(
+tlw_inline_c22(
 	void
 ){
 	{
@@ -12639,7 +14177,7 @@ tlw_inline_c21(
 
 /* inline c block from lsp.tlw:218 */
 static inline gchar *
-tlw_inline_c22(
+tlw_inline_c23(
 	GPtrArray *argv,
 	const gchar *cwd
 ){
@@ -12674,7 +14212,7 @@ tlw_inline_c22(
 
 /* inline c block from lsp.tlw:244 */
 static inline gchar *
-tlw_inline_c23(
+tlw_inline_c24(
 	const gchar *dir,
 	gint64 max
 ){
@@ -12722,7 +14260,7 @@ tlw_inline_c23(
 
 /* inline c block from lsp.tlw:286 */
 static inline gchar *
-tlw_inline_c24(
+tlw_inline_c25(
 	const gchar *dir,
 	const gchar *suffix,
 	gint64 max
@@ -12764,7 +14302,7 @@ tlw_inline_c24(
 
 /* inline c block from lsp.tlw:317 */
 static inline gchar *
-tlw_inline_c25(
+tlw_inline_c26(
 	const gchar *uri
 ){
 	(void)uri;
@@ -12778,7 +14316,7 @@ tlw_inline_c25(
 
 /* inline c block from lsp.tlw:323 */
 static inline gchar *
-tlw_inline_c26(
+tlw_inline_c27(
 	const gchar *path
 ){
 	(void)path;
@@ -12794,7 +14332,7 @@ tlw_inline_c26(
 
 /* inline c block from lsp.tlw:331 */
 static inline gchar *
-tlw_inline_c27(
+tlw_inline_c28(
 	const gchar *p,
 	const gchar *base
 ){
@@ -12808,7 +14346,7 @@ tlw_inline_c27(
 
 /* inline c block from dap.tlw:49 */
 static inline gchar *
-tlw_inline_c28(
+tlw_inline_c29(
 	void
 ){
 	{
@@ -12821,7 +14359,7 @@ tlw_inline_c28(
 
 /* inline c block from dap.tlw:56 */
 static inline gchar *
-tlw_inline_c29(
+tlw_inline_c30(
 	void
 ){
 	{
@@ -12852,7 +14390,7 @@ tlw_inline_c29(
 
 /* inline c block from dap.tlw:81 */
 static inline gchar *
-tlw_inline_c30(
+tlw_inline_c31(
 	void
 ){
 	{
@@ -12865,7 +14403,7 @@ tlw_inline_c30(
 
 /* inline c block from dap.tlw:88 */
 static inline void
-tlw_inline_c31(
+tlw_inline_c32(
 	const gchar *dir
 ){
 	(void)dir;
@@ -12892,7 +14430,7 @@ tlw_inline_c31(
 
 /* inline c block from dap.tlw:108 */
 static inline gchar *
-tlw_inline_c32(
+tlw_inline_c33(
 	GPtrArray *argv,
 	const gchar *cwd
 ){
@@ -12931,7 +14469,7 @@ tlw_inline_c32(
 
 /* inline c block from dap.tlw:138 */
 static inline gchar *
-tlw_inline_c33(
+tlw_inline_c34(
 	GPtrArray *argv,
 	const gchar *cwd
 ){
@@ -12960,7 +14498,7 @@ tlw_inline_c33(
 
 /* inline c block from dap.tlw:162 */
 static inline gchar *
-tlw_inline_c34(
+tlw_inline_c35(
 	void
 ){
 	{
@@ -12996,7 +14534,7 @@ tlw_inline_c34(
 
 /* inline c block from dap.tlw:192 */
 static inline gint64
-tlw_inline_c35(
+tlw_inline_c36(
 	gint64 a,
 	gint64 b,
 	gint64 c,
@@ -13036,7 +14574,7 @@ tlw_inline_c35(
 
 /* inline c block from dap.tlw:217 */
 static inline gboolean
-tlw_inline_c36(
+tlw_inline_c37(
 	gint64 fd,
 	GString *b
 ){
@@ -13060,7 +14598,7 @@ tlw_inline_c36(
 
 /* inline c block from dap.tlw:231 */
 static inline void
-tlw_inline_c37(
+tlw_inline_c38(
 	gint64 fd,
 	const gchar *s
 ){
@@ -13086,7 +14624,7 @@ tlw_inline_c37(
 
 /* inline c block from dap.tlw:248 */
 static inline gchar *
-tlw_inline_c38(
+tlw_inline_c39(
 	GString *b
 ){
 	(void)b;
@@ -13107,7 +14645,7 @@ tlw_inline_c38(
 
 /* inline c block from dap.tlw:262 */
 static inline gchar *
-tlw_inline_c39(
+tlw_inline_c40(
 	GString *b
 ){
 	(void)b;
@@ -13141,7 +14679,7 @@ tlw_inline_c39(
 
 /* inline c block from dap.tlw:289 */
 static inline gchar *
-tlw_inline_c40(
+tlw_inline_c41(
 	gint64 fd
 ){
 	(void)fd;
@@ -13161,7 +14699,7 @@ tlw_inline_c40(
 
 /* inline c block from dap.tlw:302 */
 static inline void
-tlw_inline_c41(
+tlw_inline_c42(
 	gint64 pid
 ){
 	(void)pid;
@@ -13184,7 +14722,7 @@ tlw_inline_c41(
 
 /* inline c block from dap.tlw:317 */
 static inline void
-tlw_inline_c42(
+tlw_inline_c43(
 	gint64 fd
 ){
 	(void)fd;
@@ -13197,7 +14735,7 @@ tlw_inline_c42(
 
 /* inline c block from dap.tlw:973 */
 static inline gchar *
-tlw_inline_c43(
+tlw_inline_c44(
 	void
 ){
 	{
@@ -13206,9 +14744,57 @@ tlw_inline_c43(
 	}
 }
 
+/* inline c block from fuzz.tlw:882 */
+static inline gchar *
+tlw_inline_c45(
+	GPtrArray *argv,
+	const gchar *input
+){
+	(void)argv;
+	(void)input;
+	{
+
+		g_autoptr(GPtrArray) words = g_ptr_array_new();
+		g_autoptr(GSubprocess) proc = NULL;
+		g_autoptr(GBytes) in_bytes = NULL;
+		g_autoptr(GBytes) err_bytes = NULL;
+		g_autoptr(GError) error = NULL;
+		GString *out;
+		guint i;
+
+		for (i = 0; i < argv->len; i++)
+			g_ptr_array_add(words, g_ptr_array_index(argv, i));
+		g_ptr_array_add(words, NULL);
+		proc = g_subprocess_newv((const gchar * const *)words->pdata,
+			G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_SILENCE | G_SUBPROCESS_FLAGS_STDERR_PIPE, &error);
+		if (proc == NULL)
+			return g_strdup_printf("X 0\n%s\n", error->message);
+		in_bytes = g_bytes_new(input, strlen(input));
+		if (!g_subprocess_communicate(proc, in_bytes, NULL, NULL, &err_bytes, &error)) {
+			g_subprocess_force_exit(proc);
+			g_subprocess_wait(proc, NULL, NULL);
+			return g_strdup_printf("X 0\n%s\n", error->message);
+		}
+		out = g_string_new(NULL);
+		if (g_subprocess_get_if_signaled(proc))
+			g_string_append_printf(out, "S %d\n", g_subprocess_get_term_sig(proc));
+		else
+			g_string_append_printf(out, "E %d\n", g_subprocess_get_exit_status(proc));
+		if (err_bytes != NULL) {
+			gsize n = 0;
+			const gchar *d = g_bytes_get_data(err_bytes, &n);
+
+			/* NUL bytes would cut the string short */
+			for (i = 0; i < n; i++)
+				g_string_append_c(out, d[i] != '\0' ? d[i] : '?');
+		}
+		return g_string_free(out, FALSE);
+	}
+}
+
 /* inline c block from backend.tlw:39 */
 static inline gchar *
-tlw_inline_c44(
+tlw_inline_c46(
 	void
 ){
 	{
@@ -13223,7 +14809,7 @@ tlw_inline_c44(
 
 /* inline c block from gir.tlw:80 */
 static inline gchar *
-tlw_inline_c45(
+tlw_inline_c47(
 	const gchar *dir,
 	const gchar *ns
 ){
@@ -13256,6 +14842,18 @@ tlw_inline_c45(
 			g_free(best);
 			return full;
 		}
+	}
+}
+
+/* inline c block from tallow/fuzz.tlw:998 */
+static inline void
+tlw_inline_c48(
+	gint64 secs
+){
+	(void)secs;
+	{
+
+		alarm((unsigned int)secs);
 	}
 }
 
@@ -13298,7 +14896,14 @@ tc_main_opts_new(
 	gchar *target,
 	gboolean lib,
 	gboolean reloadable,
-	gboolean watch
+	gboolean watch,
+	GPtrArray *fuzz_fns,
+	gint64 runs,
+	gchar *seed,
+	gint64 max_len,
+	gboolean unproven,
+	gboolean tap,
+	gboolean fuzz_project
 ){
 	TcMainOpts *self;
 
@@ -13332,6 +14937,13 @@ tc_main_opts_new(
 	self->lib = lib;
 	self->reloadable = reloadable;
 	self->watch = watch;
+	self->fuzz_fns = fuzz_fns;
+	self->runs = runs;
+	self->seed = seed;
+	self->max_len = max_len;
+	self->unproven = unproven;
+	self->tap = tap;
+	self->fuzz_project = fuzz_project;
 	return self;
 }
 
@@ -13359,6 +14971,8 @@ tc_main_opts_free(
 	g_clear_pointer(&self->test_args, g_ptr_array_unref);
 	g_clear_pointer(&self->cflags, g_free);
 	g_clear_pointer(&self->target, g_free);
+	g_clear_pointer(&self->fuzz_fns, g_ptr_array_unref);
+	g_clear_pointer(&self->seed, g_free);
 	g_free(self);
 }
 
@@ -14611,6 +16225,245 @@ tc_vfy_v_report_free(
 	if (self == NULL)
 		return;
 	g_clear_pointer(&self->text, tlw_buf_free);
+	g_free(self);
+}
+
+/*
+ * tc_fuzz_fuzz_plan_new:
+ *
+ * Generated constructor for `FuzzPlan`; owned fields are taken over.
+ *
+ * Returns: (transfer full): a new `FuzzPlan`
+ */
+TcFuzzFuzzPlan *
+tc_fuzz_fuzz_plan_new(
+	gint64 item,
+	gchar *name,
+	gchar *skip,
+	GPtrArray *tab,
+	GPtrArray *params,
+	GPtrArray *guided,
+	GPtrArray *filtered,
+	GPtrArray *bounds
+){
+	TcFuzzFuzzPlan *self;
+
+	self = g_new0(TcFuzzFuzzPlan, 1);
+	self->item = item;
+	self->name = name;
+	self->skip = skip;
+	self->tab = tab;
+	self->params = params;
+	self->guided = guided;
+	self->filtered = filtered;
+	self->bounds = bounds;
+	return self;
+}
+
+/*
+ * tc_fuzz_fuzz_plan_free:
+ * @self: (transfer full) (nullable): a `FuzzPlan`
+ *
+ * Generated destructor: frees the owned fields, then @self.
+ */
+void
+tc_fuzz_fuzz_plan_free(
+	TcFuzzFuzzPlan *self
+){
+	if (self == NULL)
+		return;
+	g_clear_pointer(&self->name, g_free);
+	g_clear_pointer(&self->skip, g_free);
+	g_clear_pointer(&self->tab, g_ptr_array_unref);
+	g_clear_pointer(&self->params, g_ptr_array_unref);
+	g_clear_pointer(&self->guided, g_ptr_array_unref);
+	g_clear_pointer(&self->filtered, g_ptr_array_unref);
+	g_clear_pointer(&self->bounds, g_ptr_array_unref);
+	g_free(self);
+}
+
+/*
+ * tc_fuzz_dom_build_new:
+ *
+ * Generated constructor for `DomBuild`; owned fields are taken over.
+ *
+ * Returns: (transfer full): a new `DomBuild`
+ */
+TcFuzzDomBuild *
+tc_fuzz_dom_build_new(
+	GPtrArray *tab,
+	GHashTable *ids,
+	gchar *why,
+	gint64 max_len
+){
+	TcFuzzDomBuild *self;
+
+	self = g_new0(TcFuzzDomBuild, 1);
+	self->tab = tab;
+	self->ids = ids;
+	self->why = why;
+	self->max_len = max_len;
+	return self;
+}
+
+/*
+ * tc_fuzz_dom_build_free:
+ * @self: (transfer full) (nullable): a `DomBuild`
+ *
+ * Generated destructor: frees the owned fields, then @self.
+ */
+void
+tc_fuzz_dom_build_free(
+	TcFuzzDomBuild *self
+){
+	if (self == NULL)
+		return;
+	g_clear_pointer(&self->tab, g_ptr_array_unref);
+	g_clear_pointer(&self->ids, g_hash_table_unref);
+	g_clear_pointer(&self->why, g_free);
+	g_free(self);
+}
+
+/*
+ * tc_fuzz_outcome_new:
+ *
+ * Generated constructor for `Outcome`; owned fields are taken over.
+ *
+ * Returns: (transfer full): a new `Outcome`
+ */
+TcFuzzOutcome *
+tc_fuzz_outcome_new(
+	GArray *status,
+	gint64 fail_at,
+	gchar *msg,
+	gboolean timeout,
+	gchar *broken
+){
+	TcFuzzOutcome *self;
+
+	self = g_new0(TcFuzzOutcome, 1);
+	self->status = status;
+	self->fail_at = fail_at;
+	self->msg = msg;
+	self->timeout = timeout;
+	self->broken = broken;
+	return self;
+}
+
+/*
+ * tc_fuzz_outcome_free:
+ * @self: (transfer full) (nullable): a `Outcome`
+ *
+ * Generated destructor: frees the owned fields, then @self.
+ */
+void
+tc_fuzz_outcome_free(
+	TcFuzzOutcome *self
+){
+	if (self == NULL)
+		return;
+	g_clear_pointer(&self->status, g_array_unref);
+	g_clear_pointer(&self->msg, g_free);
+	g_clear_pointer(&self->broken, g_free);
+	g_free(self);
+}
+
+/*
+ * tc_fuzz_fuzz_opts_new:
+ *
+ * Generated constructor for `FuzzOpts`; owned fields are taken over.
+ *
+ * Returns: (transfer full): a new `FuzzOpts`
+ */
+TcFuzzFuzzOpts *
+tc_fuzz_fuzz_opts_new(
+	gint64 runs,
+	guint64 seed,
+	gint64 max_len,
+	gint64 timeout,
+	gboolean tap,
+	gchar *file,
+	gchar *extra
+){
+	TcFuzzFuzzOpts *self;
+
+	self = g_new0(TcFuzzFuzzOpts, 1);
+	self->runs = runs;
+	self->seed = seed;
+	self->max_len = max_len;
+	self->timeout = timeout;
+	self->tap = tap;
+	self->file = file;
+	self->extra = extra;
+	return self;
+}
+
+/*
+ * tc_fuzz_fuzz_opts_free:
+ * @self: (transfer full) (nullable): a `FuzzOpts`
+ *
+ * Generated destructor: frees the owned fields, then @self.
+ */
+void
+tc_fuzz_fuzz_opts_free(
+	TcFuzzFuzzOpts *self
+){
+	if (self == NULL)
+		return;
+	g_clear_pointer(&self->file, g_free);
+	g_clear_pointer(&self->extra, g_free);
+	g_free(self);
+}
+
+/*
+ * tc_fuzz_fuzz_result_new:
+ *
+ * Generated constructor for `FuzzResult`; owned fields are taken over.
+ *
+ * Returns: (transfer full): a new `FuzzResult`
+ */
+TcFuzzFuzzResult *
+tc_fuzz_fuzz_result_new(
+	gchar *name,
+	gchar *verdict,
+	gint64 passed,
+	gint64 rejected,
+	gchar *detail,
+	gchar *call,
+	gchar *msg,
+	gint64 steps
+){
+	TcFuzzFuzzResult *self;
+
+	self = g_new0(TcFuzzFuzzResult, 1);
+	self->name = name;
+	self->verdict = verdict;
+	self->passed = passed;
+	self->rejected = rejected;
+	self->detail = detail;
+	self->call = call;
+	self->msg = msg;
+	self->steps = steps;
+	return self;
+}
+
+/*
+ * tc_fuzz_fuzz_result_free:
+ * @self: (transfer full) (nullable): a `FuzzResult`
+ *
+ * Generated destructor: frees the owned fields, then @self.
+ */
+void
+tc_fuzz_fuzz_result_free(
+	TcFuzzFuzzResult *self
+){
+	if (self == NULL)
+		return;
+	g_clear_pointer(&self->name, g_free);
+	g_clear_pointer(&self->verdict, g_free);
+	g_clear_pointer(&self->detail, g_free);
+	g_clear_pointer(&self->call, g_free);
+	g_clear_pointer(&self->msg, g_free);
 	g_free(self);
 }
 
@@ -19652,6 +21505,619 @@ tc_ide_edit_free(
 }
 
 /*
+ * tallow_fuzz_rng_new:
+ *
+ * Generated constructor for `Rng`; owned fields are taken over.
+ *
+ * Returns: (transfer full): a new `Rng`
+ */
+TallowFuzzRng *
+tallow_fuzz_rng_new(
+	guint64 s
+){
+	TallowFuzzRng *self;
+
+	self = g_new0(TallowFuzzRng, 1);
+	self->s = s;
+	return self;
+}
+
+/*
+ * tallow_fuzz_rng_free:
+ * @self: (transfer full) (nullable): a `Rng`
+ *
+ * Generated destructor: frees the owned fields, then @self.
+ */
+void
+tallow_fuzz_rng_free(
+	TallowFuzzRng *self
+){
+	if (self == NULL)
+		return;
+	g_free(self);
+}
+
+/*
+ * tallow_fuzz_dom_new_d_int:
+ *
+ * Generated constructor for `Dom.DInt`.
+ *
+ * Returns: (transfer full): a new `Dom`
+ */
+TallowFuzzDom *
+tallow_fuzz_dom_new_d_int(
+	gint64 lo,
+	gint64 hi,
+	gboolean umax
+){
+	TallowFuzzDom *self;
+
+	self = g_new0(TallowFuzzDom, 1);
+	self->tag = TALLOW_FUZZ_DOM_D_INT;
+	self->u.d_int.lo = lo;
+	self->u.d_int.hi = hi;
+	self->u.d_int.umax = umax;
+	return self;
+}
+
+/*
+ * tallow_fuzz_dom_new_d_bool:
+ *
+ * Generated constructor for `Dom.DBool`.
+ *
+ * Returns: (transfer full): a new `Dom`
+ */
+TallowFuzzDom *
+tallow_fuzz_dom_new_d_bool(
+	void
+){
+	TallowFuzzDom *self;
+
+	self = g_new0(TallowFuzzDom, 1);
+	self->tag = TALLOW_FUZZ_DOM_D_BOOL;
+	return self;
+}
+
+/*
+ * tallow_fuzz_dom_new_d_float:
+ *
+ * Generated constructor for `Dom.DFloat`.
+ *
+ * Returns: (transfer full): a new `Dom`
+ */
+TallowFuzzDom *
+tallow_fuzz_dom_new_d_float(
+	gdouble lo,
+	gdouble hi,
+	gboolean special
+){
+	TallowFuzzDom *self;
+
+	self = g_new0(TallowFuzzDom, 1);
+	self->tag = TALLOW_FUZZ_DOM_D_FLOAT;
+	self->u.d_float.lo = lo;
+	self->u.d_float.hi = hi;
+	self->u.d_float.special = special;
+	return self;
+}
+
+/*
+ * tallow_fuzz_dom_new_d_str:
+ *
+ * Generated constructor for `Dom.DStr`.
+ *
+ * Returns: (transfer full): a new `Dom`
+ */
+TallowFuzzDom *
+tallow_fuzz_dom_new_d_str(
+	gint64 min_len,
+	gint64 max_len
+){
+	TallowFuzzDom *self;
+
+	self = g_new0(TallowFuzzDom, 1);
+	self->tag = TALLOW_FUZZ_DOM_D_STR;
+	self->u.d_str.min_len = min_len;
+	self->u.d_str.max_len = max_len;
+	return self;
+}
+
+/*
+ * tallow_fuzz_dom_new_d_arr:
+ *
+ * Generated constructor for `Dom.DArr`.
+ *
+ * Returns: (transfer full): a new `Dom`
+ */
+TallowFuzzDom *
+tallow_fuzz_dom_new_d_arr(
+	TallowFuzzDom *elem,
+	gint64 min_len,
+	gint64 max_len
+){
+	TallowFuzzDom *self;
+
+	self = g_new0(TallowFuzzDom, 1);
+	self->tag = TALLOW_FUZZ_DOM_D_ARR;
+	self->u.d_arr.elem = elem;
+	self->u.d_arr.min_len = min_len;
+	self->u.d_arr.max_len = max_len;
+	return self;
+}
+
+/*
+ * tallow_fuzz_dom_new_d_opt:
+ *
+ * Generated constructor for `Dom.DOpt`.
+ *
+ * Returns: (transfer full): a new `Dom`
+ */
+TallowFuzzDom *
+tallow_fuzz_dom_new_d_opt(
+	TallowFuzzDom *inner
+){
+	TallowFuzzDom *self;
+
+	self = g_new0(TallowFuzzDom, 1);
+	self->tag = TALLOW_FUZZ_DOM_D_OPT;
+	self->u.d_opt.inner = inner;
+	return self;
+}
+
+/*
+ * tallow_fuzz_dom_new_d_ref:
+ *
+ * Generated constructor for `Dom.DRef`.
+ *
+ * Returns: (transfer full): a new `Dom`
+ */
+TallowFuzzDom *
+tallow_fuzz_dom_new_d_ref(
+	gint64 id
+){
+	TallowFuzzDom *self;
+
+	self = g_new0(TallowFuzzDom, 1);
+	self->tag = TALLOW_FUZZ_DOM_D_REF;
+	self->u.d_ref.id = id;
+	return self;
+}
+
+/*
+ * tallow_fuzz_dom_free:
+ * @self: (transfer full) (nullable): a `Dom`
+ *
+ * Generated destructor: frees the owned fields of the active variant.
+ */
+void
+tallow_fuzz_dom_free(
+	TallowFuzzDom *self
+){
+	if (self == NULL)
+		return;
+	switch (self->tag) {
+	case TALLOW_FUZZ_DOM_D_INT:
+		break;
+	case TALLOW_FUZZ_DOM_D_BOOL:
+		break;
+	case TALLOW_FUZZ_DOM_D_FLOAT:
+		break;
+	case TALLOW_FUZZ_DOM_D_STR:
+		break;
+	case TALLOW_FUZZ_DOM_D_ARR:
+		g_clear_pointer(&self->u.d_arr.elem, tallow_fuzz_dom_free);
+		break;
+	case TALLOW_FUZZ_DOM_D_OPT:
+		g_clear_pointer(&self->u.d_opt.inner, tallow_fuzz_dom_free);
+		break;
+	case TALLOW_FUZZ_DOM_D_REF:
+		break;
+	}
+	g_free(self);
+}
+
+/*
+ * tallow_fuzz_d_field_new:
+ *
+ * Generated constructor for `DField`; owned fields are taken over.
+ *
+ * Returns: (transfer full): a new `DField`
+ */
+TallowFuzzDField *
+tallow_fuzz_d_field_new(
+	gchar *name,
+	TallowFuzzDom *dom
+){
+	TallowFuzzDField *self;
+
+	self = g_new0(TallowFuzzDField, 1);
+	self->name = name;
+	self->dom = dom;
+	return self;
+}
+
+/*
+ * tallow_fuzz_d_field_free:
+ * @self: (transfer full) (nullable): a `DField`
+ *
+ * Generated destructor: frees the owned fields, then @self.
+ */
+void
+tallow_fuzz_d_field_free(
+	TallowFuzzDField *self
+){
+	if (self == NULL)
+		return;
+	g_clear_pointer(&self->name, g_free);
+	g_clear_pointer(&self->dom, tallow_fuzz_dom_free);
+	g_free(self);
+}
+
+/*
+ * tallow_fuzz_d_variant_new:
+ *
+ * Generated constructor for `DVariant`; owned fields are taken over.
+ *
+ * Returns: (transfer full): a new `DVariant`
+ */
+TallowFuzzDVariant *
+tallow_fuzz_d_variant_new(
+	gchar *name,
+	GPtrArray *fields
+){
+	TallowFuzzDVariant *self;
+
+	self = g_new0(TallowFuzzDVariant, 1);
+	self->name = name;
+	self->fields = fields;
+	return self;
+}
+
+/*
+ * tallow_fuzz_d_variant_free:
+ * @self: (transfer full) (nullable): a `DVariant`
+ *
+ * Generated destructor: frees the owned fields, then @self.
+ */
+void
+tallow_fuzz_d_variant_free(
+	TallowFuzzDVariant *self
+){
+	if (self == NULL)
+		return;
+	g_clear_pointer(&self->name, g_free);
+	g_clear_pointer(&self->fields, g_ptr_array_unref);
+	g_free(self);
+}
+
+/*
+ * tallow_fuzz_d_named_new:
+ *
+ * Generated constructor for `DNamed`; owned fields are taken over.
+ *
+ * Returns: (transfer full): a new `DNamed`
+ */
+TallowFuzzDNamed *
+tallow_fuzz_d_named_new(
+	gchar *name,
+	gboolean is_sum,
+	GPtrArray *fields,
+	GPtrArray *variants,
+	gchar *qual
+){
+	TallowFuzzDNamed *self;
+
+	self = g_new0(TallowFuzzDNamed, 1);
+	self->name = name;
+	self->is_sum = is_sum;
+	self->fields = fields;
+	self->variants = variants;
+	self->qual = qual;
+	return self;
+}
+
+/*
+ * tallow_fuzz_d_named_free:
+ * @self: (transfer full) (nullable): a `DNamed`
+ *
+ * Generated destructor: frees the owned fields, then @self.
+ */
+void
+tallow_fuzz_d_named_free(
+	TallowFuzzDNamed *self
+){
+	if (self == NULL)
+		return;
+	g_clear_pointer(&self->name, g_free);
+	g_clear_pointer(&self->fields, g_ptr_array_unref);
+	g_clear_pointer(&self->variants, g_ptr_array_unref);
+	g_clear_pointer(&self->qual, g_free);
+	g_free(self);
+}
+
+/*
+ * tallow_fuzz_val_new_v_int:
+ *
+ * Generated constructor for `Val.VInt`.
+ *
+ * Returns: (transfer full): a new `Val`
+ */
+TallowFuzzVal *
+tallow_fuzz_val_new_v_int(
+	gint64 i
+){
+	TallowFuzzVal *self;
+
+	self = g_new0(TallowFuzzVal, 1);
+	self->tag = TALLOW_FUZZ_VAL_V_INT;
+	self->u.v_int.i = i;
+	return self;
+}
+
+/*
+ * tallow_fuzz_val_new_v_bool:
+ *
+ * Generated constructor for `Val.VBool`.
+ *
+ * Returns: (transfer full): a new `Val`
+ */
+TallowFuzzVal *
+tallow_fuzz_val_new_v_bool(
+	gboolean b
+){
+	TallowFuzzVal *self;
+
+	self = g_new0(TallowFuzzVal, 1);
+	self->tag = TALLOW_FUZZ_VAL_V_BOOL;
+	self->u.v_bool.b = b;
+	return self;
+}
+
+/*
+ * tallow_fuzz_val_new_v_float:
+ *
+ * Generated constructor for `Val.VFloat`.
+ *
+ * Returns: (transfer full): a new `Val`
+ */
+TallowFuzzVal *
+tallow_fuzz_val_new_v_float(
+	gdouble f
+){
+	TallowFuzzVal *self;
+
+	self = g_new0(TallowFuzzVal, 1);
+	self->tag = TALLOW_FUZZ_VAL_V_FLOAT;
+	self->u.v_float.f = f;
+	return self;
+}
+
+/*
+ * tallow_fuzz_val_new_v_str:
+ *
+ * Generated constructor for `Val.VStr`.
+ *
+ * Returns: (transfer full): a new `Val`
+ */
+TallowFuzzVal *
+tallow_fuzz_val_new_v_str(
+	gchar *s
+){
+	TallowFuzzVal *self;
+
+	self = g_new0(TallowFuzzVal, 1);
+	self->tag = TALLOW_FUZZ_VAL_V_STR;
+	self->u.v_str.s = s;
+	return self;
+}
+
+/*
+ * tallow_fuzz_val_new_v_arr:
+ *
+ * Generated constructor for `Val.VArr`.
+ *
+ * Returns: (transfer full): a new `Val`
+ */
+TallowFuzzVal *
+tallow_fuzz_val_new_v_arr(
+	GPtrArray *elems
+){
+	TallowFuzzVal *self;
+
+	self = g_new0(TallowFuzzVal, 1);
+	self->tag = TALLOW_FUZZ_VAL_V_ARR;
+	self->u.v_arr.elems = elems;
+	return self;
+}
+
+/*
+ * tallow_fuzz_val_new_v_none:
+ *
+ * Generated constructor for `Val.VNone`.
+ *
+ * Returns: (transfer full): a new `Val`
+ */
+TallowFuzzVal *
+tallow_fuzz_val_new_v_none(
+	void
+){
+	TallowFuzzVal *self;
+
+	self = g_new0(TallowFuzzVal, 1);
+	self->tag = TALLOW_FUZZ_VAL_V_NONE;
+	return self;
+}
+
+/*
+ * tallow_fuzz_val_new_v_some:
+ *
+ * Generated constructor for `Val.VSome`.
+ *
+ * Returns: (transfer full): a new `Val`
+ */
+TallowFuzzVal *
+tallow_fuzz_val_new_v_some(
+	TallowFuzzVal *inner
+){
+	TallowFuzzVal *self;
+
+	self = g_new0(TallowFuzzVal, 1);
+	self->tag = TALLOW_FUZZ_VAL_V_SOME;
+	self->u.v_some.inner = inner;
+	return self;
+}
+
+/*
+ * tallow_fuzz_val_new_v_rec:
+ *
+ * Generated constructor for `Val.VRec`.
+ *
+ * Returns: (transfer full): a new `Val`
+ */
+TallowFuzzVal *
+tallow_fuzz_val_new_v_rec(
+	GPtrArray *fields
+){
+	TallowFuzzVal *self;
+
+	self = g_new0(TallowFuzzVal, 1);
+	self->tag = TALLOW_FUZZ_VAL_V_REC;
+	self->u.v_rec.fields = fields;
+	return self;
+}
+
+/*
+ * tallow_fuzz_val_new_v_var:
+ *
+ * Generated constructor for `Val.VVar`.
+ *
+ * Returns: (transfer full): a new `Val`
+ */
+TallowFuzzVal *
+tallow_fuzz_val_new_v_var(
+	gint64 tag,
+	GPtrArray *fields
+){
+	TallowFuzzVal *self;
+
+	self = g_new0(TallowFuzzVal, 1);
+	self->tag = TALLOW_FUZZ_VAL_V_VAR;
+	self->u.v_var.tag = tag;
+	self->u.v_var.fields = fields;
+	return self;
+}
+
+/*
+ * tallow_fuzz_val_free:
+ * @self: (transfer full) (nullable): a `Val`
+ *
+ * Generated destructor: frees the owned fields of the active variant.
+ */
+void
+tallow_fuzz_val_free(
+	TallowFuzzVal *self
+){
+	if (self == NULL)
+		return;
+	switch (self->tag) {
+	case TALLOW_FUZZ_VAL_V_INT:
+		break;
+	case TALLOW_FUZZ_VAL_V_BOOL:
+		break;
+	case TALLOW_FUZZ_VAL_V_FLOAT:
+		break;
+	case TALLOW_FUZZ_VAL_V_STR:
+		g_clear_pointer(&self->u.v_str.s, g_free);
+		break;
+	case TALLOW_FUZZ_VAL_V_ARR:
+		g_clear_pointer(&self->u.v_arr.elems, g_ptr_array_unref);
+		break;
+	case TALLOW_FUZZ_VAL_V_NONE:
+		break;
+	case TALLOW_FUZZ_VAL_V_SOME:
+		g_clear_pointer(&self->u.v_some.inner, tallow_fuzz_val_free);
+		break;
+	case TALLOW_FUZZ_VAL_V_REC:
+		g_clear_pointer(&self->u.v_rec.fields, g_ptr_array_unref);
+		break;
+	case TALLOW_FUZZ_VAL_V_VAR:
+		g_clear_pointer(&self->u.v_var.fields, g_ptr_array_unref);
+		break;
+	}
+	g_free(self);
+}
+
+/*
+ * tallow_fuzz_args_new:
+ *
+ * Generated constructor for `Args`; owned fields are taken over.
+ *
+ * Returns: (transfer full): a new `Args`
+ */
+TallowFuzzArgs *
+tallow_fuzz_args_new(
+	GPtrArray *vals
+){
+	TallowFuzzArgs *self;
+
+	self = g_new0(TallowFuzzArgs, 1);
+	self->vals = vals;
+	return self;
+}
+
+/*
+ * tallow_fuzz_args_free:
+ * @self: (transfer full) (nullable): a `Args`
+ *
+ * Generated destructor: frees the owned fields, then @self.
+ */
+void
+tallow_fuzz_args_free(
+	TallowFuzzArgs *self
+){
+	if (self == NULL)
+		return;
+	g_clear_pointer(&self->vals, g_ptr_array_unref);
+	g_free(self);
+}
+
+/*
+ * tallow_fuzz_fuzz_in_new:
+ *
+ * Generated constructor for `FuzzIn`; owned fields are taken over.
+ *
+ * Returns: (transfer full): a new `FuzzIn`
+ */
+TallowFuzzFuzzIn *
+tallow_fuzz_fuzz_in_new(
+	GPtrArray *w,
+	gint64 pos
+){
+	TallowFuzzFuzzIn *self;
+
+	self = g_new0(TallowFuzzFuzzIn, 1);
+	self->w = w;
+	self->pos = pos;
+	return self;
+}
+
+/*
+ * tallow_fuzz_fuzz_in_free:
+ * @self: (transfer full) (nullable): a `FuzzIn`
+ *
+ * Generated destructor: frees the owned fields, then @self.
+ */
+void
+tallow_fuzz_fuzz_in_free(
+	TallowFuzzFuzzIn *self
+){
+	if (self == NULL)
+		return;
+	g_clear_pointer(&self->w, g_ptr_array_unref);
+	g_free(self);
+}
+
+/*
  * tc_xml_x_node_new:
  *
  * Generated constructor for `XNode`; owned fields are taken over.
@@ -19735,7 +22201,7 @@ tc_xml_x_reader_free(
  * tc_main_cfg:
  * @name: (transfer none): a `str`
  *
- * Defined at main.tlw:37.
+ * Defined at main.tlw:39.
  *
  * Returns: (transfer full): a `str`
  */
@@ -19749,7 +22215,7 @@ tc_main_cfg(
 /*
  * tc_main_license_text:
  *
- * Defined at main.tlw:55.
+ * Defined at main.tlw:57.
  *
  * Returns: (transfer none): a `str`
  */
@@ -19763,7 +22229,7 @@ tc_main_license_text(
 /*
  * tc_main_usage:
  *
- * Defined at main.tlw:59.
+ * Defined at main.tlw:61.
  *
  * Returns: (transfer none): a `str`
  */
@@ -19771,14 +22237,14 @@ const gchar *
 tc_main_usage(
 	void
 ){
-	return "Usage:\n  tallow COMMAND [OPTION...] FILE.tlw\n  tallow build|run|test|check [OPTION...]   (the project of the nearest tallow.yaml)\n\nCommands:\n  render     render FILE.tlw (and its imports) to C (tallowc is tallow render)\n  check      type-check only\n  build      render, then compile with gcc against libtallow-rt\n  explain    show each item (or the one at -l LINE) beside the C it becomes;\n             `explain E0613` explains a diagnostic code\n  run        build into a cache and run FILE with the remaining arguments\n             (--backend=suet: on the bytecode VM instead, see tallow-suet --help)\n  repl       a read-eval-print loop on suet, the bytecode VM\n  test       build and run the `test` blocks of PATHS (files or directories)\n  fmt        print FILES formatted (-w: rewrite them, --check: list unformatted)\n  verify     prove the contracts of FILE with an SMT solver (z3 or cvc5)\n  lsp        a language server on stdin/stdout (also installed as tallow-lsp)\n  dap        a debug adapter (DAP) over gdb on stdin/stdout (also installed as tallow-dap)\n  new        scaffold the project NAME: tallow.yaml, src/, tests/, Makefile (--lib: a library)\n  list-packages  the Fedora packages the project of tallow.yaml needs, one per line\n  manifest   print tallow.yaml (or FILE) with every default filled in\n  version    print the version\n\nOptions:\n  -o FILE          output file (render: C, default stdout; build: executable)\n  -H FILE          also write a C header for the program's types and functions\n  --public-header FILE  also write the root module's API alone, with GTK-Doc (a library's installed header)\n  --gir FILE       also write a GIR description (FILE is Namespace-Version.gir)\n  -l LINE          explain: only the item containing LINE\n  --c-only         explain: print only the C\n  --rebuild        run, test: ignore the cache\n  --test           render, build: the test blocks and a GTest main\n  -p PATH, --tap   test: run one test path / TAP output\n  --no-overflow    verify: do not prove the absence of integer overflow\n  --timeout SECS   verify: solver time per obligation (default 10)\n  --no-counterexample  verify: do not print the solver's counterexamples\n  --caps           check: print the capabilities the program needs (YAML)\n  --watch          run: hot-reload FILE when it or an import changes (tallow-watch)\n  --reloadable     render, build, explain: calls through a table a host can repoint\n  -t TARGET        build, run, check, list-packages: only this tallow.yaml target\n  --lib            new: scaffold a library instead of a program\n  -I DIR           add DIR to the module search path (repeatable)\n  --std DIR        standard library directory\n  -g, --debug      render, build: a #line per statement; build at -O0 -g3 for gdb and tallow dap\n  --no-line        no #line directives\n  --no-prelude     do not load tallow.prelude\n  -v               show the gcc command (build)\n  -V, --version    print the version\n  --license        print the license (AGPLv3)\n  -h, --help       this help\n\nExamples:\n  tallow render hello.tlw -o hello.c\n  tallow build hello.tlw -o hello && ./hello\n  tallow build -g hello.tlw -o hello && gdb ./hello\n  tallow check -I src src/main.tlw\n  tallow check --caps tool.tlw\n  tallow explain shapes.tlw -l 12\n  tallow explain E0613\n  tallow run script.tlw --verbose input.txt\n  tallow run --watch app.tlw\n  tallow run --backend=suet --max-steps 1000000 script.tlw\n  tallow repl\n  tallow test src/ --tap\n  tallow test lib.tlw -p '/lib/split keeps empty fields'\n  tallow fmt -w src/*.tlw\n  tallow verify isqrt.tlw\n  tallow verify -o smt/ --timeout 30 proofs.tlw\n  tallow render lib.tlw -o lib.c -H lib.h --gir Lib-1.0.gir\n  tallow render lib.tlw -o lib.c --public-header lib.h --gir Lib-1.0.gir\n  tallowc hello.tlw > hello.c\n  tallow new greeter && cd greeter && tallow build && tallow test\n  tallow run -- --verbose input.txt\n  tallow list-packages\n\nTALLOW: Tallow Ain't Like Lame Obsolete Wrappers.";
+	return "Usage:\n  tallow COMMAND [OPTION...] FILE.tlw\n  tallow build|run|test|check [OPTION...]   (the project of the nearest tallow.yaml)\n\nCommands:\n  render     render FILE.tlw (and its imports) to C (tallowc is tallow render)\n  check      type-check only\n  build      render, then compile with gcc against libtallow-rt\n  explain    show each item (or the one at -l LINE) beside the C it becomes;\n             `explain E0613` explains a diagnostic code\n  run        build into a cache and run FILE with the remaining arguments\n             (--backend=suet: on the bytecode VM instead, see tallow-suet --help)\n  repl       a read-eval-print loop on suet, the bytecode VM\n  test       build and run the `test` blocks of PATHS (files or directories)\n  fmt        print FILES formatted (-w: rewrite them, --check: list unformatted)\n  verify     prove the contracts of FILE with an SMT solver (z3 or cvc5)\n  fuzz       generate inputs from each function's requires, check its ensures\n  lsp        a language server on stdin/stdout (also installed as tallow-lsp)\n  dap        a debug adapter (DAP) over gdb on stdin/stdout (also installed as tallow-dap)\n  new        scaffold the project NAME: tallow.yaml, src/, tests/, Makefile (--lib: a library)\n  list-packages  the Fedora packages the project of tallow.yaml needs, one per line\n  manifest   print tallow.yaml (or FILE) with every default filled in\n  version    print the version\n\nOptions:\n  -o FILE          output file (render: C, default stdout; build: executable; fuzz: the harness source)\n  -H FILE          also write a C header for the program's types and functions\n  --public-header FILE  also write the root module's API alone, with GTK-Doc (a library's installed header)\n  --gir FILE       also write a GIR description (FILE is Namespace-Version.gir)\n  -l LINE          explain: only the item containing LINE\n  --c-only         explain: print only the C\n  --rebuild        run, test: ignore the cache\n  --test           render, build: the test blocks and a GTest main\n  -p PATH, --tap   test: run one test path / TAP output\n  --no-overflow    verify: do not prove the absence of integer overflow\n  --timeout SECS   verify: solver time per obligation (default 10); fuzz: per input (default 5)\n  --no-counterexample  verify: do not print the solver's counterexamples\n  -f FN            fuzz: only the function FN (repeatable)\n  --runs N         fuzz: inputs per function that pass requires (default 100)\n  --seed S         fuzz: the seed (default: from the clock; printed)\n  --max-len N      fuzz: longest generated string or array (default 32)\n  --unproven       fuzz: only the functions tallow verify cannot prove\n  --tap            fuzz: TAP output\n  --caps           check: print the capabilities the program needs (YAML)\n  --watch          run: hot-reload FILE when it or an import changes (tallow-watch)\n  --reloadable     render, build, explain: calls through a table a host can repoint\n  -t TARGET        build, run, check, list-packages: only this tallow.yaml target\n  --lib            new: scaffold a library instead of a program\n  -I DIR           add DIR to the module search path (repeatable)\n  --std DIR        standard library directory\n  -g, --debug      render, build: a #line per statement; build at -O0 -g3 for gdb and tallow dap\n  --no-line        no #line directives\n  --no-prelude     do not load tallow.prelude\n  -v               show the gcc command (build)\n  -V, --version    print the version\n  --license        print the license (AGPLv3)\n  -h, --help       this help\n\nExamples:\n  tallow render hello.tlw -o hello.c\n  tallow build hello.tlw -o hello && ./hello\n  tallow build -g hello.tlw -o hello && gdb ./hello\n  tallow check -I src src/main.tlw\n  tallow check --caps tool.tlw\n  tallow explain shapes.tlw -l 12\n  tallow explain E0613\n  tallow run script.tlw --verbose input.txt\n  tallow run --watch app.tlw\n  tallow run --backend=suet --max-steps 1000000 script.tlw\n  tallow repl\n  tallow test src/ --tap\n  tallow test lib.tlw -p '/lib/split keeps empty fields'\n  tallow fmt -w src/*.tlw\n  tallow verify isqrt.tlw\n  tallow verify -o smt/ --timeout 30 proofs.tlw\n  tallow fuzz isqrt.tlw\n  tallow fuzz --seed 42 --runs 1000 -f isqrt isqrt.tlw\n  tallow fuzz --unproven --tap proofs.tlw\n  tallow render lib.tlw -o lib.c -H lib.h --gir Lib-1.0.gir\n  tallow render lib.tlw -o lib.c --public-header lib.h --gir Lib-1.0.gir\n  tallowc hello.tlw > hello.c\n  tallow new greeter && cd greeter && tallow build && tallow test\n  tallow run -- --verbose input.txt\n  tallow list-packages\n\nTALLOW: Tallow Ain't Like Lame Obsolete Wrappers.";
 }
 
 /*
  * tc_main_report:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at main.tlw:106.
+ * Defined at main.tlw:118.
  */
 void
 tc_main_report(
@@ -19807,7 +22273,7 @@ tc_main_report(
  * @c: (transfer none): a `Compiler`
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:119.
+ * Defined at main.tlw:131.
  *
  * Returns: a `bool`
  */
@@ -19863,7 +22329,7 @@ tc_main_front(
  * @c: (transfer none): a `Compiler`
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:146.
+ * Defined at main.tlw:158.
  *
  * Returns: a `bool`
  */
@@ -19980,7 +22446,7 @@ tc_main_write_extras(
  * @from: a `i64`
  * @to: a `i64`
  *
- * Defined at main.tlw:195.
+ * Defined at main.tlw:207.
  *
  * Returns: (transfer full): a `str`
  */
@@ -20009,7 +22475,7 @@ tc_main_source_lines(
  * tc_main_cmd_explain:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:211.
+ * Defined at main.tlw:223.
  *
  * Returns: a `int`
  */
@@ -20128,7 +22594,7 @@ tc_main_cmd_explain(
  * tc_main_cmd_render:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:271.
+ * Defined at main.tlw:283.
  *
  * Returns: a `int`
  */
@@ -20172,7 +22638,7 @@ tc_main_cmd_render(
  * tc_main_cmd_verify:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:299.
+ * Defined at main.tlw:311.
  *
  * Returns: a `int`
  */
@@ -20185,6 +22651,7 @@ tc_main_cmd_verify(
 		g_autoptr(TcTyCompiler) c = NULL;
 		gboolean keep = 0;
 		g_autofree gchar *dir = NULL;
+		gint64 secs = 0;
 		g_autoptr(TcVfyVReport) rep = NULL;
 		c = tc_ty_compiler_new_2();
 		keep = (tlw_str_len((o)->output) > 0);
@@ -20235,7 +22702,11 @@ tc_main_cmd_verify(
 				}
 			}
 		}
-		rep = tc_vfy_verify_program(c, dir, (!(o)->no_overflow), (o)->timeout, (!(o)->no_cex));
+		secs = (o)->timeout;
+		if ((secs < 0)) {
+			secs = 10;
+		}
+		rep = tc_vfy_verify_program(c, dir, (!(o)->no_overflow), secs, (!(o)->no_cex));
 		if ((!keep)) {
 			{
 				TlwCmd *tlw_cmd5 = NULL;
@@ -20256,10 +22727,321 @@ tc_main_cmd_verify(
 }
 
 /*
+ * tc_main_clock_seed:
+ *
+ * Defined at main.tlw:353.
+ *
+ * Returns: a `u64`
+ */
+guint64
+tc_main_clock_seed(
+	void
+){
+	return tlw_inline_c1();
+}
+
+/*
+ * tc_main_temp_dir:
+ * @stem: (transfer none): a `str`
+ *
+ * Defined at main.tlw:358.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tc_main_temp_dir(
+	const gchar *stem
+){
+	GError *tlw_err = NULL;
+	{
+		{
+			TlwCmd *tlw_cmd0 = NULL;
+			g_autofree gchar *tlw_t1 = NULL;
+			g_autofree gchar *tlw_out2 = NULL;
+			tlw_cmd0 = tlw_cmd_new();
+			tlw_cmd_word(tlw_cmd0, "mktemp");
+			tlw_cmd_word(tlw_cmd0, "-d");
+			tlw_cmd_word(tlw_cmd0, "-t");
+			tlw_cmd_word(tlw_cmd0, (tlw_t1 = g_strdup_printf("%s.XXXXXX", stem)));
+			tlw_out2 = tlw_cmd_output(tlw_cmd0, &tlw_err);
+			if ((tlw_err == NULL)) {
+				g_autofree gchar *d = NULL;
+				d = g_steal_pointer(&tlw_out2);
+				return g_steal_pointer(&d);
+			}
+			else {
+				g_clear_error(&tlw_err);
+				return g_strdup("");
+			}
+		}
+	}
+	tlw_unreachable();
+}
+
+/*
+ * tc_main_unproven_only:
+ * @c: (transfer none): a `Compiler`
+ * @ids: (transfer none): a `[i64]`
+ *
+ * Defined at main.tlw:370.
+ *
+ * Returns: (transfer full): a `[i64]`
+ */
+GArray *
+tc_main_unproven_only(
+	TcTyCompiler *c,
+	GArray *ids
+){
+	g_autoptr(GArray) out = NULL;
+	g_autofree gchar *slv = NULL;
+	g_autofree gchar *dir = NULL;
+	out = g_array_new(FALSE, TRUE, sizeof(gint64));
+	slv = tc_vfy_solver();
+	dir = tc_main_temp_dir("tallow-fuzz-verify");
+	if (((tlw_str_len(slv) == 0) || (tlw_str_len(dir) == 0))) {
+		tlw_printerr("tallow: fuzz --unproven: no SMT solver (z3 or cvc5), so nothing is proved; fuzzing every function");
+		{
+			guint tlw_i0 = 0;
+			gint64 id = 0;
+			for (tlw_i0 = 0; tlw_i0 < ids->len; tlw_i0++) {
+				id = g_array_index(ids, gint64, tlw_i0);
+				{
+					gint64 tlw_e1 = 0;
+					tlw_e1 = id;
+					g_array_append_vals(out, &tlw_e1, 1);
+				}
+			}
+		}
+		return g_steal_pointer(&out);
+	}
+	{
+		guint tlw_i2 = 0;
+		gint64 id_2 = 0;
+		for (tlw_i2 = 0; tlw_i2 < ids->len; tlw_i2++) {
+			g_autoptr(TcVfyVReport) rep = NULL;
+			id_2 = g_array_index(ids, gint64, tlw_i2);
+			rep = tc_vfy_v_report_new(tlw_buf_new(), 0, 0, 0, 0, 0);
+			tc_vfy_verify_fn(c, id_2, slv, dir, TRUE, 10, FALSE, rep);
+			if (((((rep)->failed > 0) || ((rep)->unknown > 0)) || ((rep)->skipped > 0))) {
+				{
+					gint64 tlw_e3 = 0;
+					tlw_e3 = id_2;
+					g_array_append_vals(out, &tlw_e3, 1);
+				}
+			}
+		}
+	}
+	{
+		TlwCmd *tlw_cmd4 = NULL;
+		g_autofree gchar *tlw_t5 = NULL;
+		tlw_cmd4 = tlw_cmd_new();
+		tlw_cmd_word(tlw_cmd4, "rm");
+		tlw_cmd_word(tlw_cmd4, "-rf");
+		tlw_cmd_word(tlw_cmd4, (tlw_t5 = g_strdup_printf("%s", dir)));
+		tlw_proc_free(tlw_cmd_run(tlw_cmd4));
+	}
+	return g_steal_pointer(&out);
+}
+
+/*
+ * tc_main_cmd_fuzz:
+ * @o: (transfer none): a `Opts`
+ *
+ * Defined at main.tlw:398.
+ *
+ * Returns: a `int`
+ */
+gint
+tc_main_cmd_fuzz(
+	TcMainOpts *o
+){
+	GError *tlw_err = NULL;
+	{
+		g_autoptr(TcTyCompiler) c = NULL;
+		g_autoptr(GArray) ids = NULL;
+		g_autoptr(GPtrArray) plans = NULL;
+		g_autofree gchar *harness = NULL;
+		g_autoptr(TcTyCompiler) hc = NULL;
+		g_autofree gchar *exe = NULL;
+		guint64 seed = 0;
+		gint64 secs = 0;
+		g_autofree gchar *extra = NULL;
+		g_autoptr(TcFuzzFuzzOpts) fo = NULL;
+		g_autoptr(GPtrArray) results = NULL;
+		g_autofree gchar *text = NULL;
+		gint64 status = 0;
+		c = tc_ty_compiler_new_2();
+		if ((!tc_main_front(c, o))) {
+			return 1;
+		}
+		ids = g_array_new(FALSE, TRUE, sizeof(gint64));
+		if ((((gint64)((o)->fuzz_fns)->len) > 0)) {
+			{
+				guint tlw_i0 = 0;
+				const gchar *n = NULL;
+				for (tlw_i0 = 0; tlw_i0 < (o)->fuzz_fns->len; tlw_i0++) {
+					gint64 id = 0;
+					n = (const gchar *)g_ptr_array_index((o)->fuzz_fns, tlw_i0);
+					id = tc_fuzz_find_fn(c, n);
+					if (((id < 0) && (o)->fuzz_project)) {
+						continue;
+					}
+					if ((id < 0)) {
+						{
+							g_autofree gchar *tlw_t1 = NULL;
+							tlw_printerr((tlw_t1 = g_strdup_printf("tallow: error[E1201]: %s has no function `%s` to fuzz", (o)->file, n)));
+						}
+						return 1;
+					}
+					{
+						gint64 tlw_e2 = 0;
+						tlw_e2 = id;
+						g_array_append_vals(ids, &tlw_e2, 1);
+					}
+				}
+			}
+		}
+		else {
+			{
+				GArray *tlw_n3 = NULL;
+				tlw_n3 = tc_fuzz_fuzz_candidates(c);
+				g_clear_pointer(&ids, g_array_unref);
+				ids = tlw_n3;
+			}
+		}
+		if (((((gint64)(ids)->len) == 0) && (o)->fuzz_project)) {
+			return 3;
+		}
+		if ((((gint64)(ids)->len) == 0)) {
+			{
+				g_autofree gchar *tlw_t4 = NULL;
+				tlw_printerr((tlw_t4 = g_strdup_printf("tallow: error[E1202]: %s has no function with a contract to fuzz (requires, ensures, decreases or a loop invariant); name one with -f", (o)->file)));
+			}
+			return 1;
+		}
+		if ((o)->unproven) {
+			{
+				GArray *tlw_n5 = NULL;
+				tlw_n5 = tc_main_unproven_only(c, ids);
+				g_clear_pointer(&ids, g_array_unref);
+				ids = tlw_n5;
+			}
+			if ((((gint64)(ids)->len) == 0)) {
+				{
+					g_autofree gchar *tlw_t6 = NULL;
+					tlw_print((tlw_t6 = g_strdup_printf("fuzz %s: tallow verify proves every function; nothing to fuzz (drop --unproven to fuzz them anyway)", (o)->file)));
+				}
+				return 0;
+			}
+		}
+		plans = g_ptr_array_new_with_free_func((GDestroyNotify)tc_fuzz_fuzz_plan_free);
+		{
+			guint tlw_i7 = 0;
+			gint64 id_2 = 0;
+			for (tlw_i7 = 0; tlw_i7 < ids->len; tlw_i7++) {
+				id_2 = g_array_index(ids, gint64, tlw_i7);
+				g_ptr_array_add(plans, tc_fuzz_plan_fn(c, id_2, (o)->max_len));
+			}
+		}
+		harness = tc_fuzz_harness_source(c, plans);
+		if ((tlw_str_len((o)->output) > 0)) {
+			tlw_file_write((o)->output, harness, &tlw_err);
+			if ((tlw_err == NULL)) {
+			}
+			else {
+				g_autoptr(GError) e = g_steal_pointer(&tlw_err);
+				{
+					g_autofree gchar *tlw_t8 = NULL;
+					tlw_printerr((tlw_t8 = g_strdup_printf("tallow: cannot write %s: %s", (o)->output, (e)->message)));
+				}
+				return 1;
+			}
+		}
+		hc = tc_ty_compiler_new_2();
+		tc_main_set_search(hc, o);
+		g_hash_table_replace((hc)->overrides, g_strdup((o)->file), g_strdup(harness));
+		if ((!tc_ty_compiler_load(hc, (o)->file, (!(o)->no_prelude)))) {
+			tc_main_report(hc);
+			return 1;
+		}
+		exe = tc_main_build_cached(hc, o, "fuzz");
+		if ((tlw_str_len(exe) == 0)) {
+			{
+				g_autofree gchar *tlw_t9 = NULL;
+				tlw_printerr((tlw_t9 = g_strdup_printf("tallow: the fuzz harness of %s did not build; `tallow fuzz -o harness.tlw %s` writes its source", (o)->file, (o)->file)));
+			}
+			return 1;
+		}
+		seed = tc_main_clock_seed();
+		if ((tlw_str_len((o)->seed) > 0)) {
+			{
+				TlwOptU64 tlw_c10 = tlw_opt_u64_none();
+				tlw_c10 = tlw_str_parse_u64_radix((o)->seed, 10);
+				seed = (tlw_c10.has ? tlw_c10.val : G_GUINT64_CONSTANT(0));
+			}
+		}
+		secs = (o)->timeout;
+		extra = g_strdup("");
+		{
+			guint tlw_i11 = 0;
+			const gchar *dir = NULL;
+			for (tlw_i11 = 0; tlw_i11 < (o)->includes->len; tlw_i11++) {
+				dir = (const gchar *)g_ptr_array_index((o)->includes, tlw_i11);
+				{
+					gchar *tlw_n12 = NULL;
+					tlw_n12 = g_strdup_printf("%s -I %s", extra, dir);
+					g_clear_pointer(&extra, g_free);
+					extra = tlw_n12;
+				}
+			}
+		}
+		if ((secs < 0)) {
+			secs = 5;
+		}
+		else {
+			{
+				gchar *tlw_n13 = NULL;
+				tlw_n13 = g_strdup_printf("%s --timeout %" G_GINT64_FORMAT, extra, (gint64)(secs));
+				g_clear_pointer(&extra, g_free);
+				extra = tlw_n13;
+			}
+		}
+		if (((o)->max_len != 32)) {
+			{
+				gchar *tlw_n14 = NULL;
+				tlw_n14 = g_strdup_printf("%s --max-len %" G_GINT64_FORMAT, extra, (gint64)((o)->max_len));
+				g_clear_pointer(&extra, g_free);
+				extra = tlw_n14;
+			}
+		}
+		fo = tc_fuzz_fuzz_opts_new((o)->runs, seed, (o)->max_len, secs, (o)->tap, g_strdup((o)->file), g_steal_pointer(&extra));
+		results = g_ptr_array_new_with_free_func((GDestroyNotify)tc_fuzz_fuzz_result_free);
+		{
+			guint tlw_i15 = 0;
+			gint64 k = 0;
+			TcFuzzFuzzPlan *p = NULL;
+			for (tlw_i15 = 0; tlw_i15 < plans->len; tlw_i15++) {
+				k = (gint64)tlw_i15;
+				p = (TcFuzzFuzzPlan *)g_ptr_array_index(plans, tlw_i15);
+				g_ptr_array_add(results, tc_fuzz_fuzz_plan(exe, p, k, fo));
+			}
+		}
+		{
+			TlwTuple2 tlw_d16 __attribute__((cleanup(tlw_tuple2_clear))) = tlw_tuple2_zero();
+			tlw_d16 = tc_fuzz_report_text(fo, plans, results);
+			text = g_steal_pointer(&tlw_d16.f0);
+			status = tlw_d16.f1;
+		}
+		tlw_write(text);
+		return ((gint)(status));
+	}
+}
+
+/*
  * tc_main_cmd_check:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:336.
+ * Defined at main.tlw:488.
  *
  * Returns: a `int`
  */
@@ -20282,7 +23064,7 @@ tc_main_cmd_check(
  * tc_main_cmd_fmt:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:352.
+ * Defined at main.tlw:504.
  *
  * Returns: a `int`
  */
@@ -20355,7 +23137,7 @@ tc_main_cmd_fmt(
  * tc_main_sha256:
  * @text: (transfer none): a `str`
  *
- * Defined at main.tlw:391.
+ * Defined at main.tlw:543.
  *
  * Returns: (transfer full): a `str`
  */
@@ -20363,13 +23145,13 @@ gchar *
 tc_main_sha256(
 	const gchar *text
 ){
-	return tlw_inline_c1(text);
+	return tlw_inline_c2(text);
 }
 
 /*
  * tc_main_user_cache_dir:
  *
- * Defined at main.tlw:396.
+ * Defined at main.tlw:548.
  *
  * Returns: (transfer full): a `str`
  */
@@ -20377,7 +23159,7 @@ gchar *
 tc_main_user_cache_dir(
 	void
 ){
-	return tlw_inline_c2();
+	return tlw_inline_c3();
 }
 
 /*
@@ -20385,7 +23167,7 @@ tc_main_user_cache_dir(
  * @c: (transfer none): a `Compiler`
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:401.
+ * Defined at main.tlw:553.
  */
 void
 tc_main_set_search(
@@ -20419,7 +23201,7 @@ tc_main_set_search(
 /*
  * tc_main_self_stamp:
  *
- * Defined at main.tlw:416.
+ * Defined at main.tlw:568.
  *
  * Returns: (transfer full): a `str`
  */
@@ -20427,7 +23209,7 @@ gchar *
 tc_main_self_stamp(
 	void
 ){
-	return tlw_inline_c3();
+	return tlw_inline_c4();
 }
 
 /*
@@ -20436,7 +23218,7 @@ tc_main_self_stamp(
  * @o: (transfer none): a `Opts`
  * @mode: (transfer none): a `str`
  *
- * Defined at main.tlw:437.
+ * Defined at main.tlw:589.
  *
  * Returns: (transfer full): a `str`
  */
@@ -20562,7 +23344,7 @@ tc_main_build_cached(
  * @args: (transfer none): a `[str]`
  * @what: (transfer none): a `str`
  *
- * Defined at main.tlw:492.
+ * Defined at main.tlw:644.
  *
  * Returns: a `int`
  */
@@ -20614,7 +23396,7 @@ tc_main_run_exe(
  * tc_main_exec_watch:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:511.
+ * Defined at main.tlw:663.
  *
  * Returns: a `int`
  */
@@ -20663,7 +23445,7 @@ tc_main_exec_watch(
  * @name: (transfer none): a `str`
  * @argv: (transfer none): a `[str]`
  *
- * Defined at main.tlw:533.
+ * Defined at main.tlw:685.
  *
  * Returns: a `int`
  */
@@ -20672,14 +23454,14 @@ tc_main_exec_helper(
 	const gchar *name,
 	GPtrArray *argv
 ){
-	return tlw_inline_c4(name, argv);
+	return tlw_inline_c5(name, argv);
 }
 
 /*
  * tc_main_cmd_run:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:566.
+ * Defined at main.tlw:718.
  *
  * Returns: a `int`
  */
@@ -20708,13 +23490,13 @@ tc_main_cmd_run(
 /*
  * tc_main_flush_stdout:
  *
- * Defined at main.tlw:583.
+ * Defined at main.tlw:735.
  */
 void
 tc_main_flush_stdout(
 	void
 ){
-	tlw_inline_c5();
+	tlw_inline_c6();
 	return;
 }
 
@@ -20722,7 +23504,7 @@ tc_main_flush_stdout(
  * tc_main_tlw_files_under:
  * @dir: (transfer none): a `str`
  *
- * Defined at main.tlw:588.
+ * Defined at main.tlw:740.
  *
  * Returns: (transfer full): a `str`
  */
@@ -20730,14 +23512,14 @@ gchar *
 tc_main_tlw_files_under(
 	const gchar *dir
 ){
-	return tlw_inline_c6(dir);
+	return tlw_inline_c7(dir);
 }
 
 /*
  * tc_main_has_tests:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at main.tlw:632.
+ * Defined at main.tlw:784.
  *
  * Returns: a `bool`
  */
@@ -20764,7 +23546,7 @@ tc_main_has_tests(
  * tc_main_cmd_test:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:646.
+ * Defined at main.tlw:798.
  *
  * Returns: a `int`
  */
@@ -20876,7 +23658,7 @@ tc_main_cmd_test(
  * tc_main_pkg_needs_shared_rt:
  * @p: (transfer none): a `str`
  *
- * Defined at main.tlw:708.
+ * Defined at main.tlw:860.
  *
  * Returns: a `bool`
  */
@@ -20891,7 +23673,7 @@ tc_main_pkg_needs_shared_rt(
  * tc_main_gcc_flags:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at main.tlw:713.
+ * Defined at main.tlw:865.
  *
  * Returns: (transfer full): a `str`
  */
@@ -21017,7 +23799,7 @@ tc_main_gcc_flags(
  * @c: (transfer none): a `Compiler`
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:759.
+ * Defined at main.tlw:911.
  *
  * Returns: a `bool`
  */
@@ -21040,7 +23822,7 @@ tc_main_has_main(
  * tc_main_cmd_build:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:767.
+ * Defined at main.tlw:919.
  *
  * Returns: a `int`
  */
@@ -21139,7 +23921,7 @@ tc_main_cmd_build(
 /*
  * tc_main_current_dir:
  *
- * Defined at main.tlw:815.
+ * Defined at main.tlw:967.
  *
  * Returns: (transfer full): a `str`
  */
@@ -21147,14 +23929,14 @@ gchar *
 tc_main_current_dir(
 	void
 ){
-	return tlw_inline_c7();
+	return tlw_inline_c8();
 }
 
 /*
  * tc_main_have_program:
  * @name: (transfer none): a `str`
  *
- * Defined at main.tlw:820.
+ * Defined at main.tlw:972.
  *
  * Returns: a `bool`
  */
@@ -21162,14 +23944,14 @@ gboolean
 tc_main_have_program(
 	const gchar *name
 ){
-	return tlw_inline_c8(name);
+	return tlw_inline_c9(name);
 }
 
 /*
  * tc_main_find_manifest:
  * @dir: (transfer none): a `str`
  *
- * Defined at main.tlw:827.
+ * Defined at main.tlw:979.
  *
  * Returns: (transfer full): a `str`
  */
@@ -21210,7 +23992,7 @@ tc_main_find_manifest(
  * @root: (transfer none): a `str`
  * @p: (transfer none): a `str`
  *
- * Defined at main.tlw:844.
+ * Defined at main.tlw:996.
  *
  * Returns: (transfer full): a `str`
  */
@@ -21230,7 +24012,7 @@ tc_main_under(
  * @root: (transfer none): a `str`
  * @p: (transfer none): a `str`
  *
- * Defined at main.tlw:852.
+ * Defined at main.tlw:1004.
  *
  * Returns: (transfer full): a `str`
  */
@@ -21254,7 +24036,7 @@ tc_main_shown(
  * @line: a `i64`
  * @col: a `i64`
  *
- * Defined at main.tlw:860.
+ * Defined at main.tlw:1012.
  *
  * Returns: a `i64`
  */
@@ -21281,7 +24063,7 @@ tc_main_offset_of(
  * tc_main_load_manifest:
  * @path: (transfer none): a `str`
  *
- * Defined at main.tlw:876.
+ * Defined at main.tlw:1028.
  *
  * Returns: (transfer full): a `Manifest`
  */
@@ -21351,7 +24133,7 @@ tc_main_load_manifest(
  * tc_main_is_project_call:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:905.
+ * Defined at main.tlw:1057.
  *
  * Returns: a `bool`
  */
@@ -21359,7 +24141,7 @@ gboolean
 tc_main_is_project_call(
 	TcMainOpts *o
 ){
-	if ((tlw_str_eq((o)->command, "build") || tlw_str_eq((o)->command, "check"))) {
+	if (((tlw_str_eq((o)->command, "build") || tlw_str_eq((o)->command, "check")) || tlw_str_eq((o)->command, "fuzz"))) {
 		return (tlw_str_len((o)->file) == 0);
 	}
 	if (tlw_str_eq((o)->command, "run")) {
@@ -21388,7 +24170,7 @@ tc_main_is_project_call(
  * @m: (transfer none): a `Manifest`
  * @root: (transfer none): a `str`
  *
- * Defined at main.tlw:928.
+ * Defined at main.tlw:1080.
  *
  * Returns: a `bool`
  */
@@ -21519,7 +24301,7 @@ tc_main_project_opts(
  * @o: (transfer none): a `Opts`
  * @m: (transfer none): a `Manifest`
  *
- * Defined at main.tlw:973.
+ * Defined at main.tlw:1125.
  *
  * Returns: (transfer full): a `[i64]`
  */
@@ -21573,7 +24355,7 @@ tc_main_chosen_targets(
  * @root: (transfer none): a `str`
  * @build: (transfer none): a `str`
  *
- * Defined at main.tlw:995.
+ * Defined at main.tlw:1147.
  *
  * Returns: a `int`
  */
@@ -21751,7 +24533,7 @@ tc_main_project_library(
  * @m: (transfer none): a `Manifest`
  * @root: (transfer none): a `str`
  *
- * Defined at main.tlw:1066.
+ * Defined at main.tlw:1218.
  *
  * Returns: a `int`
  */
@@ -21838,7 +24620,7 @@ tc_main_project_build(
  * @m: (transfer none): a `Manifest`
  * @root: (transfer none): a `str`
  *
- * Defined at main.tlw:1100.
+ * Defined at main.tlw:1252.
  *
  * Returns: a `int`
  */
@@ -21909,12 +24691,106 @@ tc_main_project_run(
 }
 
 /*
+ * tc_main_project_fuzz:
+ * @o: (transfer none): a `Opts`
+ * @m: (transfer none): a `Manifest`
+ * @root: (transfer none): a `str`
+ *
+ * Defined at main.tlw:1276.
+ *
+ * Returns: a `int`
+ */
+gint
+tc_main_project_fuzz(
+	TcMainOpts *o,
+	TcManManifest *m,
+	const gchar *root
+){
+	gint64 status = 0;
+	gboolean any = 0;
+	gint64 fuzzed = 0;
+	(o)->fuzz_project = TRUE;
+	status = 0;
+	any = FALSE;
+	fuzzed = 0;
+	{
+		guint tlw_i0 = 0;
+		const gchar *s = NULL;
+		for (tlw_i0 = 0; tlw_i0 < (m)->sources->len; tlw_i0++) {
+			g_autofree gchar *dir = NULL;
+			s = (const gchar *)g_ptr_array_index((m)->sources, tlw_i0);
+			dir = tc_main_under(root, s);
+			if ((!tlw_dir_exists(dir))) {
+				continue;
+			}
+			{
+				g_autofree gchar *tlw_t1 = NULL;
+				g_autoptr(GPtrArray) tlw_t2 = NULL;
+				GPtrArray *tlw_v3 = NULL;
+				guint tlw_i4 = 0;
+				const gchar *f = NULL;
+				tlw_v3 = (tlw_t2 = tlw_str_lines((tlw_t1 = tc_main_tlw_files_under(dir))));
+				for (tlw_i4 = 0; tlw_i4 < tlw_v3->len; tlw_i4++) {
+					gint st = 0;
+					f = (const gchar *)g_ptr_array_index(tlw_v3, tlw_i4);
+					if ((tlw_str_len(f) == 0)) {
+						continue;
+					}
+					any = TRUE;
+					{
+						gchar *tlw_n5 = NULL;
+						g_autofree gchar *tlw_t6 = NULL;
+						tlw_n5 = tc_main_shown((tlw_t6 = tc_main_current_dir()), f);
+						g_clear_pointer(&(o)->file, g_free);
+						(o)->file = tlw_n5;
+					}
+					st = tc_main_cmd_fuzz(o);
+					if ((st != 3)) {
+						fuzzed += 1;
+					}
+					if (((st != 0) && (st != 3))) {
+						status = 1;
+					}
+				}
+			}
+		}
+	}
+	if ((!any)) {
+		{
+			g_autofree gchar *tlw_t7 = NULL;
+			g_autofree gchar *tlw_t8 = NULL;
+			tlw_printerr((tlw_t8 = g_strdup_printf("tallow: no .tlw sources under %s", (tlw_t7 = tlw_str_join((m)->sources, ", ")))));
+		}
+		return 1;
+	}
+	if ((fuzzed == 0)) {
+		g_autofree gchar *what = NULL;
+		what = g_strdup("a function with a contract");
+		if ((((gint64)((o)->fuzz_fns)->len) > 0)) {
+			{
+				g_autofree gchar *tlw_t9 = NULL;
+				gchar *tlw_n10 = NULL;
+				tlw_n10 = g_strdup_printf("a function named %s", (tlw_t9 = tlw_str_join((o)->fuzz_fns, " or ")));
+				g_clear_pointer(&what, g_free);
+				what = tlw_n10;
+			}
+		}
+		{
+			g_autofree gchar *tlw_t11 = NULL;
+			tlw_printerr((tlw_t11 = g_strdup_printf("tallow: error[E1202]: no source of the project has %s to fuzz", what)));
+		}
+		return 1;
+	}
+	return ((gint)(status));
+}
+
+/*
  * tc_main_project_packages:
  * @o: (transfer none): a `Opts`
  * @m: (transfer none): a `Manifest`
  * @root: (transfer none): a `str`
  *
- * Defined at main.tlw:1121.
+ * Defined at main.tlw:1317.
  *
  * Returns: a `int`
  */
@@ -22026,7 +24902,7 @@ tc_main_project_packages(
  * tc_main_project_new:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:1167.
+ * Defined at main.tlw:1363.
  *
  * Returns: a `int`
  */
@@ -22149,7 +25025,7 @@ tc_main_project_new(
  * tc_main_cmd_project:
  * @o: (transfer none): a `Opts`
  *
- * Defined at main.tlw:1222.
+ * Defined at main.tlw:1418.
  *
  * Returns: a `int`
  */
@@ -22236,6 +25112,9 @@ tc_main_cmd_project(
 	if ((tlw_str_eq((o)->command, "test") && (((gint64)((o)->prog_args)->len) > 0))) {
 		return tc_main_cmd_test(o);
 	}
+	if (tlw_str_eq((o)->command, "fuzz")) {
+		return tc_main_project_fuzz(o, m, root);
+	}
 	if (tlw_str_eq((o)->command, "test")) {
 		{
 			guint tlw_i10 = 0;
@@ -22287,7 +25166,7 @@ tc_main_cmd_project(
  * tlw_user_main:
  * @args: (transfer none): a `[str]`
  *
- * Defined at main.tlw:1296.
+ * Defined at main.tlw:1495.
  *
  * Returns: a `int`
  */
@@ -22299,7 +25178,7 @@ tlw_user_main(
 	gint64 i = 0;
 	g_autofree gchar *invoked = NULL;
 	gboolean have_command = 0;
-	o = tc_main_opts_new(g_strdup("render"), g_strdup(""), g_strdup(""), g_ptr_array_new_with_free_func(g_free), g_strdup(""), FALSE, FALSE, FALSE, g_strdup(""), g_strdup(""), g_strdup(""), 0, FALSE, g_ptr_array_new_with_free_func(g_free), FALSE, g_ptr_array_new_with_free_func(g_free), FALSE, FALSE, FALSE, FALSE, 10, FALSE, FALSE, FALSE, g_strdup(""), g_strdup(""), FALSE, FALSE, FALSE);
+	o = tc_main_opts_new(g_strdup("render"), g_strdup(""), g_strdup(""), g_ptr_array_new_with_free_func(g_free), g_strdup(""), FALSE, FALSE, FALSE, g_strdup(""), g_strdup(""), g_strdup(""), 0, FALSE, g_ptr_array_new_with_free_func(g_free), FALSE, g_ptr_array_new_with_free_func(g_free), FALSE, FALSE, FALSE, FALSE, (-1), FALSE, FALSE, FALSE, g_strdup(""), g_strdup(""), FALSE, FALSE, FALSE, g_ptr_array_new_with_free_func(g_free), 100, g_strdup(""), 32, FALSE, FALSE, FALSE);
 	if (tc_backend_suet_requested(args)) {
 		return tc_backend_suet_handover(args);
 	}
@@ -22467,13 +25346,72 @@ tlw_user_main(
 		else if ((tlw_str_eq((o)->command, "verify") && tlw_str_eq(a, "--no-counterexample"))) {
 			(o)->no_cex = TRUE;
 		}
+		else if ((tlw_str_eq((o)->command, "fuzz") && (tlw_str_eq(a, "-f") || tlw_str_eq(a, "--function")))) {
+			i += 1;
+			if ((i < ((gint64)(args)->len))) {
+				g_ptr_array_add((o)->fuzz_fns, g_strdup(((gchar *)g_ptr_array_index(args, tlw_index(i, args->len)))));
+			}
+		}
+		else if ((tlw_str_eq((o)->command, "fuzz") && (((tlw_str_eq(a, "--runs") || tlw_str_eq(a, "--max-len")) || tlw_str_eq(a, "--seed")) || tlw_str_eq(a, "--timeout")))) {
+			gint64 n = 0;
+			i += 1;
+			if ((i >= ((gint64)(args)->len))) {
+				{
+					g_autofree gchar *tlw_t11 = NULL;
+					tlw_printerr((tlw_t11 = g_strdup_printf("tallow: %s needs a value (try --help)", a)));
+				}
+				return 2;
+			}
+			{
+				TlwOptI64 tlw_c12 = tlw_opt_i64_none();
+				tlw_c12 = tlw_str_parse_i64(((gchar *)g_ptr_array_index(args, tlw_index(i, args->len))));
+				n = (tlw_c12.has ? tlw_c12.val : (-1));
+			}
+			if (((n < 0) || (((n == 0) && (!tlw_str_eq(a, "--seed"))) && (!tlw_str_eq(a, "--max-len"))))) {
+				{
+					g_autofree gchar *tlw_t13 = NULL;
+					tlw_printerr((tlw_t13 = g_strdup_printf("tallow: %s takes a positive number, not `%s`", a, ((gchar *)g_ptr_array_index(args, tlw_index(i, args->len))))));
+				}
+				return 2;
+			}
+			if (tlw_str_eq(a, "--runs")) {
+				(o)->runs = n;
+			}
+			else if (tlw_str_eq(a, "--max-len")) {
+				(o)->max_len = n;
+			}
+			else if (tlw_str_eq(a, "--seed")) {
+				{
+					gchar *tlw_n14 = NULL;
+					tlw_n14 = g_strdup(((gchar *)g_ptr_array_index(args, tlw_index(i, args->len))));
+					g_clear_pointer(&(o)->seed, g_free);
+					(o)->seed = tlw_n14;
+				}
+			}
+			else {
+				(o)->timeout = n;
+			}
+		}
+		else if ((tlw_str_eq((o)->command, "fuzz") && tlw_str_eq(a, "--unproven"))) {
+			(o)->unproven = TRUE;
+		}
+		else if ((tlw_str_eq((o)->command, "fuzz") && tlw_str_eq(a, "--tap"))) {
+			(o)->tap = TRUE;
+		}
+		else if (((tlw_str_eq((o)->command, "fuzz") && tlw_str_starts_with(a, "--backend=")) && (!tlw_str_eq(a, "--backend=c")))) {
+			{
+				g_autofree gchar *tlw_t15 = NULL;
+				tlw_printerr((tlw_t15 = g_strdup_printf("tallow: fuzz runs its harness on the C backend only (%s)", a)));
+			}
+			return 2;
+		}
 		else if ((tlw_str_eq((o)->command, "verify") && tlw_str_eq(a, "--timeout"))) {
 			i += 1;
 			if ((i < ((gint64)(args)->len))) {
 				{
-					TlwOptI64 tlw_c11 = tlw_opt_i64_none();
-					tlw_c11 = tlw_str_parse_i64(((gchar *)g_ptr_array_index(args, tlw_index(i, args->len))));
-					(o)->timeout = (tlw_c11.has ? tlw_c11.val : 10);
+					TlwOptI64 tlw_c16 = tlw_opt_i64_none();
+					tlw_c16 = tlw_str_parse_i64(((gchar *)g_ptr_array_index(args, tlw_index(i, args->len))));
+					(o)->timeout = (tlw_c16.has ? tlw_c16.val : (-1));
 				}
 			}
 		}
@@ -22484,10 +25422,10 @@ tlw_user_main(
 			i += 1;
 			if ((i < ((gint64)(args)->len))) {
 				{
-					gchar *tlw_n12 = NULL;
-					tlw_n12 = g_strdup(((gchar *)g_ptr_array_index(args, tlw_index(i, args->len))));
+					gchar *tlw_n17 = NULL;
+					tlw_n17 = g_strdup(((gchar *)g_ptr_array_index(args, tlw_index(i, args->len))));
 					g_clear_pointer(&(o)->target, g_free);
-					(o)->target = tlw_n12;
+					(o)->target = tlw_n17;
 				}
 			}
 		}
@@ -22513,28 +25451,28 @@ tlw_user_main(
 		}
 		else if (tlw_str_eq(a, "--backend=c")) {
 		}
-		else if (((!have_command) && ((((((((((((tlw_str_eq(a, "render") || tlw_str_eq(a, "check")) || tlw_str_eq(a, "build")) || tlw_str_eq(a, "explain")) || tlw_str_eq(a, "run")) || tlw_str_eq(a, "test")) || tlw_str_eq(a, "fmt")) || tlw_str_eq(a, "lsp")) || tlw_str_eq(a, "dap")) || tlw_str_eq(a, "verify")) || tlw_str_eq(a, "new")) || tlw_str_eq(a, "list-packages")) || tlw_str_eq(a, "manifest")))) {
+		else if (((!have_command) && (((((((((((((tlw_str_eq(a, "render") || tlw_str_eq(a, "check")) || tlw_str_eq(a, "build")) || tlw_str_eq(a, "explain")) || tlw_str_eq(a, "run")) || tlw_str_eq(a, "test")) || tlw_str_eq(a, "fmt")) || tlw_str_eq(a, "lsp")) || tlw_str_eq(a, "dap")) || tlw_str_eq(a, "verify")) || tlw_str_eq(a, "fuzz")) || tlw_str_eq(a, "new")) || tlw_str_eq(a, "list-packages")) || tlw_str_eq(a, "manifest")))) {
 			{
-				gchar *tlw_n13 = NULL;
-				tlw_n13 = g_strdup(a);
+				gchar *tlw_n18 = NULL;
+				tlw_n18 = g_strdup(a);
 				g_clear_pointer(&(o)->command, g_free);
-				(o)->command = tlw_n13;
+				(o)->command = tlw_n18;
 			}
 			have_command = TRUE;
 		}
 		else if (tlw_str_starts_with(a, "-")) {
 			{
-				g_autofree gchar *tlw_t14 = NULL;
-				tlw_printerr((tlw_t14 = g_strdup_printf("tallow: unknown option %s (try --help)", a)));
+				g_autofree gchar *tlw_t19 = NULL;
+				tlw_printerr((tlw_t19 = g_strdup_printf("tallow: unknown option %s (try --help)", a)));
 			}
 			return 2;
 		}
 		else if ((tlw_str_len((o)->file) == 0)) {
 			{
-				gchar *tlw_n15 = NULL;
-				tlw_n15 = g_strdup(a);
+				gchar *tlw_n20 = NULL;
+				tlw_n20 = g_strdup(a);
 				g_clear_pointer(&(o)->file, g_free);
-				(o)->file = tlw_n15;
+				(o)->file = tlw_n20;
 			}
 			have_command = TRUE;
 		}
@@ -22560,15 +25498,15 @@ tlw_user_main(
 		tc_main_set_search(c, o);
 		docs = g_strdup("");
 		{
-			g_autofree gchar *tlw_t16 = NULL;
-			if (tlw_dir_exists((tlw_t16 = tc_main_cfg("dev_std")))) {
+			g_autofree gchar *tlw_t21 = NULL;
+			if (tlw_dir_exists((tlw_t21 = tc_main_cfg("dev_std")))) {
 				{
-					g_autofree gchar *tlw_t17 = NULL;
-					g_autofree gchar *tlw_t18 = NULL;
-					gchar *tlw_n19 = NULL;
-					tlw_n19 = tlw_str_path_join((tlw_t18 = tlw_str_dirname((tlw_t17 = tc_main_cfg("dev_std")))), "docs");
+					g_autofree gchar *tlw_t22 = NULL;
+					g_autofree gchar *tlw_t23 = NULL;
+					gchar *tlw_n24 = NULL;
+					tlw_n24 = tlw_str_path_join((tlw_t23 = tlw_str_dirname((tlw_t22 = tc_main_cfg("dev_std")))), "docs");
 					g_clear_pointer(&docs, g_free);
-					docs = tlw_n19;
+					docs = tlw_n24;
 				}
 			}
 		}
@@ -22595,6 +25533,9 @@ tlw_user_main(
 	}
 	if (tlw_str_eq((o)->command, "verify")) {
 		return tc_main_cmd_verify(o);
+	}
+	if (tlw_str_eq((o)->command, "fuzz")) {
+		return tc_main_cmd_fuzz(o);
 	}
 	if (tlw_str_eq((o)->command, "run")) {
 		return tc_main_cmd_run(o);
@@ -23364,6 +26305,8 @@ tc_diag_diag_codes(
 		g_ptr_array_add(tlw_a0, g_strdup("E1108 compound assignment would change the unit"));
 		g_ptr_array_add(tlw_a0, g_strdup("E1109 malformed unit"));
 		g_ptr_array_add(tlw_a0, g_strdup("E1110 unit defined in terms of itself"));
+		g_ptr_array_add(tlw_a0, g_strdup("E1201 tallow fuzz: no such function"));
+		g_ptr_array_add(tlw_a0, g_strdup("E1202 tallow fuzz: nothing to fuzz"));
 		g_ptr_array_add(tlw_a0, g_strdup("E1401 @state on something that is not a plain struct"));
 		g_ptr_array_add(tlw_a0, g_strdup("E1402 more than one @state struct"));
 		g_ptr_array_add(tlw_a0, g_strdup("E1403 @state struct without its init function"));
@@ -23381,7 +26324,7 @@ tc_diag_diag_codes(
  * tc_diag_is_diag_code:
  * @s: (transfer none): a `str`
  *
- * Defined at diag.tlw:310.
+ * Defined at diag.tlw:312.
  *
  * Returns: a `bool`
  */
@@ -23409,7 +26352,7 @@ tc_diag_is_diag_code(
  * tc_diag_diag_explain:
  * @code: (transfer none): a `str`
  *
- * Defined at diag.tlw:327.
+ * Defined at diag.tlw:329.
  *
  * Returns: (transfer full): a `str`
  */
@@ -23455,7 +26398,7 @@ tc_diag_diag_explain(
  * tc_diag_diag_explain_body:
  * @code: (transfer none): a `str`
  *
- * Defined at diag.tlw:344.
+ * Defined at diag.tlw:346.
  *
  * Returns: (transfer none): a `str`
  */
@@ -31397,7 +34340,7 @@ gchar *
 tc_chk_cfg_lua_pkg(
 	void
 ){
-	return tlw_inline_c9();
+	return tlw_inline_c10();
 }
 
 /*
@@ -59818,7 +62761,7 @@ tc_lsp_io_fill(
 	gint64 fd,
 	GString *b
 ){
-	return tlw_inline_c10(fd, b);
+	return tlw_inline_c11(fd, b);
 }
 
 /*
@@ -59833,7 +62776,7 @@ gchar *
 tc_lsp_io_take_frame(
 	GString *b
 ){
-	return tlw_inline_c11(b);
+	return tlw_inline_c12(b);
 }
 
 /*
@@ -59846,7 +62789,7 @@ void
 tc_lsp_lsp_write(
 	const gchar *body
 ){
-	tlw_inline_c12(body);
+	tlw_inline_c13(body);
 	return;
 }
 
@@ -59860,7 +62803,7 @@ void
 tc_lsp_lsp_write_raw(
 	const gchar *s
 ){
-	tlw_inline_c13(s);
+	tlw_inline_c14(s);
 	return;
 }
 
@@ -59878,7 +62821,7 @@ tc_lsp_io_poll(
 	GArray *fds,
 	gint64 ms
 ){
-	return tlw_inline_c14(fds, ms);
+	return tlw_inline_c15(fds, ms);
 }
 
 /*
@@ -59891,7 +62834,7 @@ void
 tc_lsp_sleep_ms(
 	gint64 ms
 ){
-	tlw_inline_c15(ms);
+	tlw_inline_c16(ms);
 	return;
 }
 
@@ -59906,7 +62849,7 @@ gint64
 tc_lsp_now_ms(
 	void
 ){
-	return tlw_inline_c16();
+	return tlw_inline_c17();
 }
 
 /*
@@ -59920,7 +62863,7 @@ gint64
 tc_lsp_job_fork(
 	void
 ){
-	return tlw_inline_c17();
+	return tlw_inline_c18();
 }
 
 /*
@@ -59935,7 +62878,7 @@ tc_lsp_job_child_exit(
 	gint64 fd,
 	const gchar *body
 ){
-	tlw_inline_c18(fd, body);
+	tlw_inline_c19(fd, body);
 	return;
 }
 
@@ -59951,7 +62894,7 @@ tc_lsp_job_kill(
 	gint64 pid,
 	gint64 fd
 ){
-	tlw_inline_c19(pid, fd);
+	tlw_inline_c20(pid, fd);
 	return;
 }
 
@@ -59967,7 +62910,7 @@ tc_lsp_job_reap(
 	gint64 pid,
 	gint64 fd
 ){
-	tlw_inline_c20(pid, fd);
+	tlw_inline_c21(pid, fd);
 	return;
 }
 
@@ -59982,7 +62925,7 @@ gchar *
 tc_lsp_self_exe(
 	void
 ){
-	return tlw_inline_c21();
+	return tlw_inline_c22();
 }
 
 /*
@@ -59999,7 +62942,7 @@ tc_lsp_run_capture(
 	GPtrArray *argv,
 	const gchar *cwd
 ){
-	return tlw_inline_c22(argv, cwd);
+	return tlw_inline_c23(argv, cwd);
 }
 
 /*
@@ -60016,7 +62959,7 @@ tc_lsp_tlw_files(
 	const gchar *dir,
 	gint64 max_
 ){
-	return tlw_inline_c23(dir, max_);
+	return tlw_inline_c24(dir, max_);
 }
 
 /*
@@ -60035,7 +62978,7 @@ tc_lsp_dir_listing(
 	const gchar *suffix,
 	gint64 max_
 ){
-	return tlw_inline_c24(dir, suffix, max_);
+	return tlw_inline_c25(dir, suffix, max_);
 }
 
 /*
@@ -60050,7 +62993,7 @@ gchar *
 tc_lsp_uri_path(
 	const gchar *uri
 ){
-	return tlw_inline_c25(uri);
+	return tlw_inline_c26(uri);
 }
 
 /*
@@ -60065,7 +63008,7 @@ gchar *
 tc_lsp_path_uri(
 	const gchar *path
 ){
-	return tlw_inline_c26(path);
+	return tlw_inline_c27(path);
 }
 
 /*
@@ -60082,7 +63025,7 @@ tc_lsp_abs_path(
 	const gchar *p,
 	const gchar *base
 ){
-	return tlw_inline_c27(p, base);
+	return tlw_inline_c28(p, base);
 }
 
 /*
@@ -67065,7 +70008,7 @@ gchar *
 tc_dap_dap_self_exe(
 	void
 ){
-	return tlw_inline_c28();
+	return tlw_inline_c29();
 }
 
 /*
@@ -67079,7 +70022,7 @@ gchar *
 tc_dap_dap_printers(
 	void
 ){
-	return tlw_inline_c29();
+	return tlw_inline_c30();
 }
 
 /*
@@ -67093,7 +70036,7 @@ gchar *
 tc_dap_dap_tmpdir(
 	void
 ){
-	return tlw_inline_c30();
+	return tlw_inline_c31();
 }
 
 /*
@@ -67106,7 +70049,7 @@ void
 tc_dap_dap_rmdir(
 	const gchar *dir
 ){
-	tlw_inline_c31(dir);
+	tlw_inline_c32(dir);
 	return;
 }
 
@@ -67124,7 +70067,7 @@ tc_dap_dap_run_capture(
 	GPtrArray *argv,
 	const gchar *cwd
 ){
-	return tlw_inline_c32(argv, cwd);
+	return tlw_inline_c33(argv, cwd);
 }
 
 /*
@@ -67141,7 +70084,7 @@ tc_dap_dap_spawn(
 	GPtrArray *argv,
 	const gchar *cwd
 ){
-	return tlw_inline_c33(argv, cwd);
+	return tlw_inline_c34(argv, cwd);
 }
 
 /*
@@ -67155,7 +70098,7 @@ gchar *
 tc_dap_dap_pty(
 	void
 ){
-	return tlw_inline_c34();
+	return tlw_inline_c35();
 }
 
 /*
@@ -67178,7 +70121,7 @@ tc_dap_dap_poll(
 	gint64 d,
 	gint64 ms
 ){
-	return tlw_inline_c35(a, b, c, d, ms);
+	return tlw_inline_c36(a, b, c, d, ms);
 }
 
 /*
@@ -67195,7 +70138,7 @@ tc_dap_dap_fill(
 	gint64 fd,
 	GString *b
 ){
-	return tlw_inline_c36(fd, b);
+	return tlw_inline_c37(fd, b);
 }
 
 /*
@@ -67210,7 +70153,7 @@ tc_dap_dap_write_fd(
 	gint64 fd,
 	const gchar *s
 ){
-	tlw_inline_c37(fd, s);
+	tlw_inline_c38(fd, s);
 	return;
 }
 
@@ -67226,7 +70169,7 @@ gchar *
 tc_dap_dap_take_line(
 	GString *b
 ){
-	return tlw_inline_c38(b);
+	return tlw_inline_c39(b);
 }
 
 /*
@@ -67241,7 +70184,7 @@ gchar *
 tc_dap_dap_take_frame(
 	GString *b
 ){
-	return tlw_inline_c39(b);
+	return tlw_inline_c40(b);
 }
 
 /*
@@ -67256,7 +70199,7 @@ gchar *
 tc_dap_dap_drain(
 	gint64 fd
 ){
-	return tlw_inline_c40(fd);
+	return tlw_inline_c41(fd);
 }
 
 /*
@@ -67269,7 +70212,7 @@ void
 tc_dap_dap_reap(
 	gint64 pid
 ){
-	tlw_inline_c41(pid);
+	tlw_inline_c42(pid);
 	return;
 }
 
@@ -67283,7 +70226,7 @@ void
 tc_dap_dap_close(
 	gint64 fd
 ){
-	tlw_inline_c42(fd);
+	tlw_inline_c43(fd);
 	return;
 }
 
@@ -68694,7 +71637,7 @@ gchar *
 tc_dap_dap_cwd(
 	void
 ){
-	return tlw_inline_c43();
+	return tlw_inline_c44();
 }
 
 /*
@@ -73095,6 +76038,2956 @@ tc_vfy_verify_program(
 }
 
 /*
+ * tc_fuzz_i64_max:
+ *
+ * Defined at fuzz.tlw:64.
+ *
+ * Returns: a `i64`
+ */
+gint64
+tc_fuzz_i64_max(
+	void
+){
+	return G_GINT64_CONSTANT(9223372036854775807);
+}
+
+/*
+ * tc_fuzz_i64_min:
+ *
+ * Defined at fuzz.tlw:68.
+ *
+ * Returns: a `i64`
+ */
+gint64
+tc_fuzz_i64_min(
+	void
+){
+	return ((-G_GINT64_CONSTANT(9223372036854775807)) - 1);
+}
+
+/*
+ * tc_fuzz_kind_lo:
+ * @k: a `TKind`
+ *
+ * Defined at fuzz.tlw:73.
+ *
+ * Returns: a `i64`
+ */
+gint64
+tc_fuzz_kind_lo(
+	TcTyTKind k
+){
+	{
+		gint64 tlw_m0 = 0;
+		if ((k == TC_TY_T_KIND_KI8)) {
+			tlw_m0 = (-128);
+		}
+		else if ((k == TC_TY_T_KIND_KI16)) {
+			tlw_m0 = (-32768);
+		}
+		else if ((k == TC_TY_T_KIND_KI32)) {
+			tlw_m0 = (-2147483648);
+		}
+		else if ((k == TC_TY_T_KIND_K_INT)) {
+			tlw_m0 = (-2147483648);
+		}
+		else if ((k == TC_TY_T_KIND_KI64)) {
+			tlw_m0 = tc_fuzz_i64_min();
+		}
+		else {
+			tlw_m0 = 0;
+		}
+		return tlw_m0;
+	}
+}
+
+/*
+ * tc_fuzz_kind_hi:
+ * @k: a `TKind`
+ *
+ * Defined at fuzz.tlw:79.
+ *
+ * Returns: a `i64`
+ */
+gint64
+tc_fuzz_kind_hi(
+	TcTyTKind k
+){
+	{
+		gint64 tlw_m0 = 0;
+		if ((k == TC_TY_T_KIND_KI8)) {
+			tlw_m0 = 127;
+		}
+		else if ((k == TC_TY_T_KIND_KI16)) {
+			tlw_m0 = 32767;
+		}
+		else if ((k == TC_TY_T_KIND_KI32)) {
+			tlw_m0 = 2147483647;
+		}
+		else if ((k == TC_TY_T_KIND_K_INT)) {
+			tlw_m0 = 2147483647;
+		}
+		else if ((k == TC_TY_T_KIND_KU8)) {
+			tlw_m0 = 255;
+		}
+		else if ((k == TC_TY_T_KIND_KU16)) {
+			tlw_m0 = 65535;
+		}
+		else if ((k == TC_TY_T_KIND_KU32)) {
+			tlw_m0 = G_GINT64_CONSTANT(4294967295);
+		}
+		else {
+			tlw_m0 = tc_fuzz_i64_max();
+		}
+		return tlw_m0;
+	}
+}
+
+/*
+ * tc_fuzz_in_root:
+ * @c: (transfer none): a `Compiler`
+ * @id: a `i64`
+ *
+ * Defined at fuzz.tlw:87.
+ *
+ * Returns: a `bool`
+ */
+gboolean
+tc_fuzz_in_root(
+	TcTyCompiler *c,
+	gint64 id
+){
+	return ((id >= 0) && ((id / tc_ty_ITEM_SHIFT) == (c)->root));
+}
+
+/*
+ * tc_fuzz_dom_of:
+ * @c: (transfer none): a `Compiler`
+ * @b: (transfer none): a `DomBuild`
+ * @t: a `i64`
+ * @nn: a `bool`
+ *
+ * Defined at fuzz.tlw:97.
+ *
+ * Returns: (transfer full): a `Dom`
+ */
+TallowFuzzDom *
+tc_fuzz_dom_of(
+	TcTyCompiler *c,
+	TcFuzzDomBuild *b,
+	gint64 t,
+	gboolean nn
+){
+	TcTyType *x = NULL;
+	TcTyTKind k = (TcTyTKind)0;
+	x = ((TcTyType *)g_ptr_array_index((c)->types, tlw_index(t, (c)->types->len)));
+	if (((x)->nullable && (!nn))) {
+		return tallow_fuzz_dom_new_d_opt(tc_fuzz_dom_of(c, b, t, TRUE));
+	}
+	k = (x)->kind;
+	if ((k == TC_TY_T_KIND_K_BOOL)) {
+		return tallow_fuzz_dom_new_d_bool();
+	}
+	if (tc_ty_is_int(c, t)) {
+		return tallow_fuzz_dom_new_d_int(tc_fuzz_kind_lo(k), tc_fuzz_kind_hi(k), (k == TC_TY_T_KIND_KU64));
+	}
+	if ((k == TC_TY_T_KIND_KF64)) {
+		return tallow_fuzz_dom_new_d_float((-1.7976931348623157e+308), 1.7976931348623157e+308, TRUE);
+	}
+	if ((k == TC_TY_T_KIND_KF32)) {
+		return tallow_fuzz_dom_new_d_float((-3.4028234663852886e+38), 3.4028234663852886e+38, TRUE);
+	}
+	if ((k == TC_TY_T_KIND_K_STR)) {
+		return tallow_fuzz_dom_new_d_str(0, (b)->max_len);
+	}
+	if ((k == TC_TY_T_KIND_K_ARRAY)) {
+		if ((tc_ty_is_pointer(c, (x)->elem) && (!(x)->elem_own))) {
+			tc_fuzz_unsupported(c, b, t);
+			return tallow_fuzz_dom_new_d_bool();
+		}
+		return tallow_fuzz_dom_new_d_arr(tc_fuzz_dom_of(c, b, (x)->elem, FALSE), 0, (b)->max_len);
+	}
+	if ((((k == TC_TY_T_KIND_K_STRUCT) || (k == TC_TY_T_KIND_K_SUM)) || (k == TC_TY_T_KIND_K_ENUM))) {
+		TcAstItem *it = NULL;
+		gint64 idx_2 = 0;
+		g_autofree gchar *qual = NULL;
+		it = tc_ty_item_of(c, (x)->item);
+		if ((((!tc_fuzz_in_root(c, (x)->item)) || (tlw_str_len((it)->gtype) > 0)) || (it)->is_generic)) {
+			tc_fuzz_unsupported(c, b, t);
+			return tallow_fuzz_dom_new_d_bool();
+		}
+		{
+			gint64 tlw_k0 = 0;
+			gpointer tlw_p1 = NULL;
+			TlwOptI64 tlw_v2 = tlw_opt_i64_none();
+			gint64 idx = 0;
+			tlw_k0 = (x)->item;
+			tlw_v2 = ((tlw_p1 = g_hash_table_lookup((b)->ids, &tlw_k0)) != NULL ? tlw_opt_i64_some(*(gint64 *)tlw_p1) : tlw_opt_i64_none());
+			if ((tlw_v2).has) {
+				idx = (tlw_v2).val;
+				return tallow_fuzz_dom_new_d_ref(idx);
+			}
+			else {
+			}
+		}
+		idx_2 = ((gint64)((b)->tab)->len);
+		{
+			gint64 tlw_e3 = 0;
+			tlw_e3 = idx_2;
+			g_hash_table_replace((b)->ids, tlw_box_i64((x)->item), g_memdup2(&tlw_e3, sizeof(tlw_e3)));
+		}
+		qual = g_strdup_printf("%s.", (it)->name);
+		if (((it)->generic_of >= 0)) {
+			{
+				gchar *tlw_n4 = NULL;
+				tlw_n4 = g_strdup("");
+				g_clear_pointer(&qual, g_free);
+				qual = tlw_n4;
+			}
+		}
+		g_ptr_array_add((b)->tab, tallow_fuzz_d_named_new(g_strdup((it)->name), (k != TC_TY_T_KIND_K_STRUCT), g_ptr_array_new_with_free_func((GDestroyNotify)tallow_fuzz_d_field_free), g_ptr_array_new_with_free_func((GDestroyNotify)tallow_fuzz_d_variant_free), g_steal_pointer(&qual)));
+		if ((k == TC_TY_T_KIND_K_STRUCT)) {
+			g_autoptr(GPtrArray) fs = NULL;
+			fs = g_ptr_array_new_with_free_func((GDestroyNotify)tallow_fuzz_d_field_free);
+			{
+				GPtrArray *tlw_v5 = NULL;
+				guint tlw_i6 = 0;
+				TcAstField *f = NULL;
+				tlw_v5 = tc_ty_item_fields(c, it);
+				for (tlw_i6 = 0; tlw_i6 < tlw_v5->len; tlw_i6++) {
+					f = (TcAstField *)g_ptr_array_index(tlw_v5, tlw_i6);
+					g_ptr_array_add(fs, tallow_fuzz_d_field_new(g_strdup((f)->name), tc_fuzz_dom_of(c, b, (f)->ty, FALSE)));
+				}
+			}
+			{
+				TallowFuzzDNamed *tlw_v7 = NULL;
+				GPtrArray *tlw_n8 = NULL;
+				tlw_v7 = ((TallowFuzzDNamed *)g_ptr_array_index((b)->tab, tlw_index(idx_2, (b)->tab->len)));
+				tlw_n8 = g_steal_pointer(&fs);
+				g_clear_pointer(&(tlw_v7)->fields, g_ptr_array_unref);
+				(tlw_v7)->fields = tlw_n8;
+			}
+		}
+		else {
+			g_autoptr(GPtrArray) vs = NULL;
+			vs = g_ptr_array_new_with_free_func((GDestroyNotify)tallow_fuzz_d_variant_free);
+			{
+				GPtrArray *tlw_v9 = NULL;
+				guint tlw_i10 = 0;
+				TcAstVariant *v = NULL;
+				tlw_v9 = tc_ty_item_variants(c, it);
+				for (tlw_i10 = 0; tlw_i10 < tlw_v9->len; tlw_i10++) {
+					g_autoptr(GPtrArray) fs_2 = NULL;
+					v = (TcAstVariant *)g_ptr_array_index(tlw_v9, tlw_i10);
+					fs_2 = g_ptr_array_new_with_free_func((GDestroyNotify)tallow_fuzz_d_field_free);
+					{
+						guint tlw_i11 = 0;
+						TcAstField *f_2 = NULL;
+						for (tlw_i11 = 0; tlw_i11 < (v)->fields->len; tlw_i11++) {
+							f_2 = (TcAstField *)g_ptr_array_index((v)->fields, tlw_i11);
+							g_ptr_array_add(fs_2, tallow_fuzz_d_field_new(g_strdup((f_2)->name), tc_fuzz_dom_of(c, b, (f_2)->ty, FALSE)));
+						}
+					}
+					g_ptr_array_add(vs, tallow_fuzz_d_variant_new(g_strdup((v)->name), g_steal_pointer(&fs_2)));
+				}
+			}
+			{
+				TallowFuzzDNamed *tlw_v12 = NULL;
+				GPtrArray *tlw_n13 = NULL;
+				tlw_v12 = ((TallowFuzzDNamed *)g_ptr_array_index((b)->tab, tlw_index(idx_2, (b)->tab->len)));
+				tlw_n13 = g_steal_pointer(&vs);
+				g_clear_pointer(&(tlw_v12)->variants, g_ptr_array_unref);
+				(tlw_v12)->variants = tlw_n13;
+			}
+		}
+		return tallow_fuzz_dom_new_d_ref(idx_2);
+	}
+	tc_fuzz_unsupported(c, b, t);
+	return tallow_fuzz_dom_new_d_bool();
+}
+
+/*
+ * tc_fuzz_unsupported:
+ * @c: (transfer none): a `Compiler`
+ * @b: (transfer none): a `DomBuild`
+ * @t: a `i64`
+ *
+ * Defined at fuzz.tlw:167.
+ */
+void
+tc_fuzz_unsupported(
+	TcTyCompiler *c,
+	TcFuzzDomBuild *b,
+	gint64 t
+){
+	if ((tlw_str_len((b)->why) == 0)) {
+		{
+			gchar *tlw_n0 = NULL;
+			g_autofree gchar *tlw_t1 = NULL;
+			tlw_n0 = g_strdup_printf("cannot generate a `%s`", (tlw_t1 = tc_ty_tname(c, t)));
+			g_clear_pointer(&(b)->why, g_free);
+			(b)->why = tlw_n0;
+		}
+	}
+}
+
+/*
+ * tc_fuzz_conjuncts:
+ * @e: (transfer none): a `Expr`
+ *
+ * Defined at fuzz.tlw:176.
+ *
+ * Returns: (transfer full): a `[borrow Expr]`
+ */
+GPtrArray *
+tc_fuzz_conjuncts(
+	TcAstExpr *e
+){
+	g_autoptr(GPtrArray) out = NULL;
+	out = g_ptr_array_new();
+	{
+		TcAstOp op = (TcAstOp)0;
+		TcAstExpr *lhs = NULL;
+		TcAstExpr *rhs = NULL;
+		if ((((e)->k)->tag == TC_AST_EXPR_K_E_BINARY)) {
+			op = ((e)->k)->u.e_binary.op;
+			lhs = ((e)->k)->u.e_binary.lhs;
+			rhs = ((e)->k)->u.e_binary.rhs;
+			if ((op == TC_AST_OP_OP_AND)) {
+				{
+					g_autoptr(GPtrArray) tlw_t0 = NULL;
+					GPtrArray *tlw_v1 = NULL;
+					guint tlw_i2 = 0;
+					TcAstExpr *x = NULL;
+					tlw_v1 = (tlw_t0 = tc_fuzz_conjuncts(lhs));
+					for (tlw_i2 = 0; tlw_i2 < tlw_v1->len; tlw_i2++) {
+						x = (TcAstExpr *)g_ptr_array_index(tlw_v1, tlw_i2);
+						g_ptr_array_add(out, (gpointer)x);
+					}
+				}
+				{
+					g_autoptr(GPtrArray) tlw_t3 = NULL;
+					GPtrArray *tlw_v4 = NULL;
+					guint tlw_i5 = 0;
+					TcAstExpr *x_2 = NULL;
+					tlw_v4 = (tlw_t3 = tc_fuzz_conjuncts(rhs));
+					for (tlw_i5 = 0; tlw_i5 < tlw_v4->len; tlw_i5++) {
+						x_2 = (TcAstExpr *)g_ptr_array_index(tlw_v4, tlw_i5);
+						g_ptr_array_add(out, (gpointer)x_2);
+					}
+				}
+				return g_steal_pointer(&out);
+			}
+		}
+		else {
+		}
+	}
+	g_ptr_array_add(out, (gpointer)e);
+	return g_steal_pointer(&out);
+}
+
+/*
+ * tc_fuzz_const_int:
+ * @c: (transfer none): a `Compiler`
+ * @e: (transfer none): a `Expr`
+ *
+ * Defined at fuzz.tlw:197.
+ *
+ * Returns: a `?i64`
+ */
+TlwOptI64
+tc_fuzz_const_int(
+	TcTyCompiler *c,
+	TcAstExpr *e
+){
+	tlw_tail:
+	{
+		{
+			{
+				gint64 ival = 0;
+				guint64 uval = 0;
+				gboolean uns = 0;
+				TcAstOp op = (TcAstOp)0;
+				TcAstExpr *operand = NULL;
+				TcAstExpr *operand_2 = NULL;
+				TcAstOp op_2 = (TcAstOp)0;
+				TcAstExpr *lhs = NULL;
+				TcAstExpr *rhs = NULL;
+				if ((((e)->k)->tag == TC_AST_EXPR_K_E_INT)) {
+					ival = ((e)->k)->u.e_int.ival;
+					uval = ((e)->k)->u.e_int.uval;
+					uns = ((e)->k)->u.e_int.uns;
+					if ((uns && (uval > G_GUINT64_CONSTANT(9223372036854775807)))) {
+						return tlw_opt_i64_none();
+					}
+					return tlw_opt_i64_some(ival);
+				}
+				else if ((((e)->k)->tag == TC_AST_EXPR_K_E_UNARY)) {
+					gint64 v = 0;
+					op = ((e)->k)->u.e_unary.op;
+					operand = ((e)->k)->u.e_unary.operand;
+					if ((op != TC_AST_OP_OP_NEG)) {
+						return tlw_opt_i64_none();
+					}
+					{
+						TlwOptI64 tlw_c0 = tlw_opt_i64_none();
+						tlw_c0 = tc_fuzz_const_int(c, operand);
+						v = (tlw_c0.has ? tlw_c0.val : 0);
+					}
+					if (((!(tc_fuzz_const_int(c, operand)).has) || (v == tc_fuzz_i64_min()))) {
+						return tlw_opt_i64_none();
+					}
+					return tlw_opt_i64_some((0 - v));
+				}
+				else if ((((e)->k)->tag == TC_AST_EXPR_K_E_CAST)) {
+					operand_2 = ((e)->k)->u.e_cast.operand;
+					{
+						TcTyCompiler * tlw_tc1 = c;
+						TcAstExpr * tlw_tc2 = operand_2;
+						c = tlw_tc1;
+						e = tlw_tc2;
+					}
+					goto tlw_tail;
+				}
+				else if ((((e)->k)->tag == TC_AST_EXPR_K_E_IDENT)) {
+					TcAstItem *it = NULL;
+					if ((((e)->sym < 0) || ((((TcTySym *)g_ptr_array_index((c)->syms, tlw_index((e)->sym, (c)->syms->len))))->kind != TC_TY_SYM_KIND_Y_ITEM))) {
+						return tlw_opt_i64_none();
+					}
+					it = tc_ty_item_of(c, (((TcTySym *)g_ptr_array_index((c)->syms, tlw_index((e)->sym, (c)->syms->len))))->item);
+					if ((((!tc_ty_item_is_const(it)) || ((it)->const_state != 2)) || (!tc_ty_is_int(c, (it)->ty)))) {
+						return tlw_opt_i64_none();
+					}
+					return tlw_opt_i64_some((it)->const_i);
+				}
+				else if ((((e)->k)->tag == TC_AST_EXPR_K_E_BINARY)) {
+					TlwOptI64 a = tlw_opt_i64_none();
+					TlwOptI64 b = tlw_opt_i64_none();
+					gint64 x = 0;
+					gint64 y = 0;
+					op_2 = ((e)->k)->u.e_binary.op;
+					lhs = ((e)->k)->u.e_binary.lhs;
+					rhs = ((e)->k)->u.e_binary.rhs;
+					a = tc_fuzz_const_int(c, lhs);
+					b = tc_fuzz_const_int(c, rhs);
+					if (((!(a).has) || (!(b).has))) {
+						return tlw_opt_i64_none();
+					}
+					{
+						TlwOptI64 tlw_c3 = tlw_opt_i64_none();
+						tlw_c3 = a;
+						x = (tlw_c3.has ? tlw_c3.val : 0);
+					}
+					{
+						TlwOptI64 tlw_c4 = tlw_opt_i64_none();
+						tlw_c4 = b;
+						y = (tlw_c4.has ? tlw_c4.val : 0);
+					}
+					if ((op_2 == TC_AST_OP_OP_ADD)) {
+						if ((((y > 0) && (x > (tc_fuzz_i64_max() - y))) || ((y < 0) && (x < (tc_fuzz_i64_min() - y))))) {
+							return tlw_opt_i64_none();
+						}
+						return tlw_opt_i64_some((x + y));
+					}
+					if ((op_2 == TC_AST_OP_OP_SUB)) {
+						if ((((y < 0) && (x > (tc_fuzz_i64_max() + y))) || ((y > 0) && (x < (tc_fuzz_i64_min() + y))))) {
+							return tlw_opt_i64_none();
+						}
+						return tlw_opt_i64_some((x - y));
+					}
+					if ((op_2 == TC_AST_OP_OP_MUL)) {
+						gint64 ax = 0;
+						gint64 ay = 0;
+						if (((x == 0) || (y == 0))) {
+							return tlw_opt_i64_some(0);
+						}
+						{
+							gint64 tlw_m5 = 0;
+							gboolean tlw_v6 = 0;
+							tlw_v6 = (x < 0);
+							if ((tlw_v6)) {
+								tlw_m5 = (0 - (x + 1));
+							}
+							else {
+								tlw_m5 = x;
+							}
+							ax = tlw_m5;
+						}
+						{
+							gint64 tlw_m7 = 0;
+							gboolean tlw_v8 = 0;
+							tlw_v8 = (y < 0);
+							if ((tlw_v8)) {
+								tlw_m7 = (0 - (y + 1));
+							}
+							else {
+								tlw_m7 = y;
+							}
+							ay = tlw_m7;
+						}
+						if (((ax > 2147483647) || (ay > 2147483647))) {
+							return tlw_opt_i64_none();
+						}
+						return tlw_opt_i64_some((x * y));
+					}
+					return tlw_opt_i64_none();
+				}
+				else {
+					return tlw_opt_i64_none();
+				}
+			}
+		}
+	}
+	tlw_unreachable();
+}
+
+/*
+ * tc_fuzz_const_float:
+ * @c: (transfer none): a `Compiler`
+ * @e: (transfer none): a `Expr`
+ *
+ * Defined at fuzz.tlw:264.
+ *
+ * Returns: a `?f64`
+ */
+TlwOptF64
+tc_fuzz_const_float(
+	TcTyCompiler *c,
+	TcAstExpr *e
+){
+	{
+		gdouble value = 0.0;
+		TcAstOp op = (TcAstOp)0;
+		TcAstExpr *operand = NULL;
+		if ((((e)->k)->tag == TC_AST_EXPR_K_E_FLOAT)) {
+			value = ((e)->k)->u.e_float.value;
+			return tlw_opt_f64_some(value);
+		}
+		else if ((((e)->k)->tag == TC_AST_EXPR_K_E_UNARY)) {
+			op = ((e)->k)->u.e_unary.op;
+			operand = ((e)->k)->u.e_unary.operand;
+			if (((op != TC_AST_OP_OP_NEG) || (!(tc_fuzz_const_float(c, operand)).has))) {
+				return tlw_opt_f64_none();
+			}
+			{
+				TlwOptF64 tlw_c0 = tlw_opt_f64_none();
+				tlw_c0 = tc_fuzz_const_float(c, operand);
+				return tlw_opt_f64_some((0.0 - (tlw_c0.has ? tlw_c0.val : 0.0)));
+			}
+		}
+		else {
+		}
+	}
+	{
+		TlwOptI64 tlw_v1 = tlw_opt_i64_none();
+		gint64 v = 0;
+		tlw_v1 = tc_fuzz_const_int(c, e);
+		if ((tlw_v1).has) {
+			v = (tlw_v1).val;
+			return tlw_opt_f64_some(((gdouble)(v)));
+		}
+		else {
+			return tlw_opt_f64_none();
+		}
+	}
+	tlw_unreachable();
+}
+
+/*
+ * tc_fuzz_param_of:
+ * @c: (transfer none): a `Compiler`
+ * @params: (transfer none): a `[Param]`
+ * @e: (transfer none): a `Expr`
+ *
+ * Defined at fuzz.tlw:282.
+ *
+ * Returns: a `i64`
+ */
+gint64
+tc_fuzz_param_of(
+	TcTyCompiler *c,
+	GPtrArray *params,
+	TcAstExpr *e
+){
+	(void)c;
+	{
+		if ((((e)->k)->tag == TC_AST_EXPR_K_E_IDENT)) {
+			{
+				guint tlw_i0 = 0;
+				gint64 i = 0;
+				TcAstParam *p = NULL;
+				for (tlw_i0 = 0; tlw_i0 < params->len; tlw_i0++) {
+					i = (gint64)tlw_i0;
+					p = (TcAstParam *)g_ptr_array_index(params, tlw_i0);
+					if ((((e)->sym >= 0) && ((e)->sym == (p)->sym))) {
+						return i;
+					}
+				}
+			}
+		}
+		else {
+		}
+		return (-1);
+	}
+}
+
+/*
+ * tc_fuzz_len_of:
+ * @c: (transfer none): a `Compiler`
+ * @params: (transfer none): a `[Param]`
+ * @e: (transfer none): a `Expr`
+ *
+ * Defined at fuzz.tlw:297.
+ *
+ * Returns: a `i64`
+ */
+gint64
+tc_fuzz_len_of(
+	TcTyCompiler *c,
+	GPtrArray *params,
+	TcAstExpr *e
+){
+	{
+		TcAstExpr *callee = NULL;
+		GPtrArray *args = NULL;
+		if ((((e)->k)->tag == TC_AST_EXPR_K_E_CALL)) {
+			callee = ((e)->k)->u.e_call.callee;
+			args = ((e)->k)->u.e_call.args;
+			if ((((gint64)(args)->len) > 0)) {
+				return (-1);
+			}
+			{
+				TcAstExpr *obj = NULL;
+				const gchar *name = NULL;
+				if ((((callee)->k)->tag == TC_AST_EXPR_K_E_FIELD)) {
+					obj = ((callee)->k)->u.e_field.obj;
+					name = ((callee)->k)->u.e_field.name;
+					if (tlw_str_eq(name, "len")) {
+						return tc_fuzz_param_of(c, params, obj);
+					}
+				}
+				else {
+				}
+			}
+		}
+		else {
+		}
+	}
+	return (-1);
+}
+
+/*
+ * tc_fuzz_flip:
+ * @op: a `Op`
+ *
+ * Defined at fuzz.tlw:318.
+ *
+ * Returns: a `Op`
+ */
+TcAstOp
+tc_fuzz_flip(
+	TcAstOp op
+){
+	{
+		TcAstOp tlw_m0 = (TcAstOp)0;
+		if ((op == TC_AST_OP_OP_LT)) {
+			tlw_m0 = TC_AST_OP_OP_GT;
+		}
+		else if ((op == TC_AST_OP_OP_LE)) {
+			tlw_m0 = TC_AST_OP_OP_GE;
+		}
+		else if ((op == TC_AST_OP_OP_GT)) {
+			tlw_m0 = TC_AST_OP_OP_LT;
+		}
+		else if ((op == TC_AST_OP_OP_GE)) {
+			tlw_m0 = TC_AST_OP_OP_LE;
+		}
+		else {
+			tlw_m0 = op;
+		}
+		return tlw_m0;
+	}
+}
+
+/*
+ * tc_fuzz_narrow_int:
+ * @lo: a `i64`
+ * @hi: a `i64`
+ * @op: a `Op`
+ * @v: a `i64`
+ *
+ * Defined at fuzz.tlw:325.
+ *
+ * Returns: a `(bool, i64, i64)`
+ */
+TlwTuple3
+tc_fuzz_narrow_int(
+	gint64 lo,
+	gint64 hi,
+	TcAstOp op,
+	gint64 v
+){
+	gint64 l = 0;
+	gint64 h = 0;
+	l = lo;
+	h = hi;
+	if ((op == TC_AST_OP_OP_LT)) {
+		if ((v == tc_fuzz_i64_min())) {
+			return tlw_tuple3_make(TRUE, 1, 0);
+		}
+		if (((v - 1) < h)) {
+			h = (v - 1);
+		}
+	}
+	else if ((op == TC_AST_OP_OP_LE)) {
+		if ((v < h)) {
+			h = v;
+		}
+	}
+	else if ((op == TC_AST_OP_OP_GT)) {
+		if ((v == tc_fuzz_i64_max())) {
+			return tlw_tuple3_make(TRUE, 1, 0);
+		}
+		if (((v + 1) > l)) {
+			l = (v + 1);
+		}
+	}
+	else if ((op == TC_AST_OP_OP_GE)) {
+		if ((v > l)) {
+			l = v;
+		}
+	}
+	else if ((op == TC_AST_OP_OP_EQ)) {
+		if ((v > l)) {
+			l = v;
+		}
+		if ((v < h)) {
+			h = v;
+		}
+	}
+	else {
+		return tlw_tuple3_make(FALSE, lo, hi);
+	}
+	return tlw_tuple3_make(TRUE, l, h);
+}
+
+/*
+ * tc_fuzz_apply_bound:
+ * @c: (transfer none): a `Compiler`
+ * @params: (transfer none): a `[Param]`
+ * @doms: (transfer none): a `[DField]`
+ * @e: (transfer none): a `Expr`
+ *
+ * Defined at fuzz.tlw:368.
+ *
+ * Returns: a `bool`
+ */
+gboolean
+tc_fuzz_apply_bound(
+	TcTyCompiler *c,
+	GPtrArray *params,
+	GPtrArray *doms,
+	TcAstExpr *e
+){
+	{
+		TcAstOp op = (TcAstOp)0;
+		TcAstExpr *lhs = NULL;
+		TcAstExpr *rhs = NULL;
+		if ((((e)->k)->tag == TC_AST_EXPR_K_E_BINARY)) {
+			gint64 pi = 0;
+			gint64 li = 0;
+			TcAstExpr *other = NULL;
+			TcAstOp o = (TcAstOp)0;
+			op = ((e)->k)->u.e_binary.op;
+			lhs = ((e)->k)->u.e_binary.lhs;
+			rhs = ((e)->k)->u.e_binary.rhs;
+			pi = tc_fuzz_param_of(c, params, lhs);
+			li = tc_fuzz_len_of(c, params, lhs);
+			other = rhs;
+			o = op;
+			if (((pi < 0) && (li < 0))) {
+				pi = tc_fuzz_param_of(c, params, rhs);
+				li = tc_fuzz_len_of(c, params, rhs);
+				other = lhs;
+				o = tc_fuzz_flip(op);
+			}
+			if ((pi >= 0)) {
+				return tc_fuzz_bound_value(c, doms, pi, o, other);
+			}
+			if ((li >= 0)) {
+				return tc_fuzz_bound_len(c, doms, li, o, other);
+			}
+		}
+		else {
+		}
+	}
+	return FALSE;
+}
+
+/*
+ * tc_fuzz_bound_value:
+ * @c: (transfer none): a `Compiler`
+ * @doms: (transfer none): a `[DField]`
+ * @pi: a `i64`
+ * @op: a `Op`
+ * @other: (transfer none): a `Expr`
+ *
+ * Defined at fuzz.tlw:394.
+ *
+ * Returns: a `bool`
+ */
+gboolean
+tc_fuzz_bound_value(
+	TcTyCompiler *c,
+	GPtrArray *doms,
+	gint64 pi,
+	TcAstOp op,
+	TcAstExpr *other
+){
+	{
+		TallowFuzzDom *tlw_v0 = NULL;
+		gint64 lo = 0;
+		gint64 hi = 0;
+		gboolean umax = 0;
+		gdouble lo_2 = 0.0;
+		gdouble hi_2 = 0.0;
+		tlw_v0 = (((TallowFuzzDField *)g_ptr_array_index(doms, tlw_index(pi, doms->len))))->dom;
+		if (((tlw_v0)->tag == TALLOW_FUZZ_DOM_D_INT)) {
+			lo = (tlw_v0)->u.d_int.lo;
+			hi = (tlw_v0)->u.d_int.hi;
+			umax = (tlw_v0)->u.d_int.umax;
+			{
+				TlwOptI64 tlw_v1 = tlw_opt_i64_none();
+				gint64 v = 0;
+				tlw_v1 = tc_fuzz_const_int(c, other);
+				if ((tlw_v1).has) {
+					gboolean ok = 0;
+					gint64 l = 0;
+					gint64 h = 0;
+					gboolean um = 0;
+					v = (tlw_v1).val;
+					{
+						TlwTuple3 tlw_d2 = tlw_tuple3_zero();
+						tlw_d2 = tc_fuzz_narrow_int(lo, hi, op, v);
+						ok = tlw_d2.f0;
+						l = tlw_d2.f1;
+						h = tlw_d2.f2;
+					}
+					if ((!ok)) {
+						return FALSE;
+					}
+					um = (umax && ((op == TC_AST_OP_OP_GT) || (op == TC_AST_OP_OP_GE)));
+					{
+						TallowFuzzDField *tlw_v3 = NULL;
+						TallowFuzzDom *tlw_n4 = NULL;
+						tlw_v3 = ((TallowFuzzDField *)g_ptr_array_index(doms, tlw_index(pi, doms->len)));
+						tlw_n4 = tallow_fuzz_dom_new_d_int(l, h, um);
+						g_clear_pointer(&(tlw_v3)->dom, tallow_fuzz_dom_free);
+						(tlw_v3)->dom = tlw_n4;
+					}
+					return TRUE;
+				}
+				else {
+					return FALSE;
+				}
+			}
+		}
+		else if (((tlw_v0)->tag == TALLOW_FUZZ_DOM_D_FLOAT)) {
+			lo_2 = (tlw_v0)->u.d_float.lo;
+			hi_2 = (tlw_v0)->u.d_float.hi;
+			{
+				TlwOptF64 tlw_v5 = tlw_opt_f64_none();
+				gdouble v_2 = 0.0;
+				tlw_v5 = tc_fuzz_const_float(c, other);
+				if ((tlw_v5).has) {
+					gdouble l_2 = 0.0;
+					gdouble h_2 = 0.0;
+					v_2 = (tlw_v5).val;
+					l_2 = lo_2;
+					h_2 = hi_2;
+					if (((op == TC_AST_OP_OP_LT) || (op == TC_AST_OP_OP_LE))) {
+						gdouble b = 0.0;
+						b = v_2;
+						if ((op == TC_AST_OP_OP_LT)) {
+							b = tc_fuzz_float_below(v_2);
+						}
+						if ((b < h_2)) {
+							h_2 = b;
+						}
+					}
+					else if (((op == TC_AST_OP_OP_GT) || (op == TC_AST_OP_OP_GE))) {
+						gdouble b_2 = 0.0;
+						b_2 = v_2;
+						if ((op == TC_AST_OP_OP_GT)) {
+							b_2 = (0.0 - tc_fuzz_float_below((0.0 - v_2)));
+						}
+						if ((b_2 > l_2)) {
+							l_2 = b_2;
+						}
+					}
+					else if ((op == TC_AST_OP_OP_EQ)) {
+						l_2 = v_2;
+						h_2 = v_2;
+					}
+					else {
+						return FALSE;
+					}
+					{
+						TallowFuzzDField *tlw_v6 = NULL;
+						TallowFuzzDom *tlw_n7 = NULL;
+						tlw_v6 = ((TallowFuzzDField *)g_ptr_array_index(doms, tlw_index(pi, doms->len)));
+						tlw_n7 = tallow_fuzz_dom_new_d_float(l_2, h_2, FALSE);
+						g_clear_pointer(&(tlw_v6)->dom, tallow_fuzz_dom_free);
+						(tlw_v6)->dom = tlw_n7;
+					}
+					return TRUE;
+				}
+				else {
+					return FALSE;
+				}
+			}
+		}
+		else {
+			return FALSE;
+		}
+	}
+	tlw_unreachable();
+}
+
+/*
+ * tc_fuzz_bound_len:
+ * @c: (transfer none): a `Compiler`
+ * @doms: (transfer none): a `[DField]`
+ * @li: a `i64`
+ * @op: a `Op`
+ * @other: (transfer none): a `Expr`
+ *
+ * Defined at fuzz.tlw:450.
+ *
+ * Returns: a `bool`
+ */
+gboolean
+tc_fuzz_bound_len(
+	TcTyCompiler *c,
+	GPtrArray *doms,
+	gint64 li,
+	TcAstOp op,
+	TcAstExpr *other
+){
+	gint64 v = 0;
+	{
+		TlwOptI64 tlw_c0 = tlw_opt_i64_none();
+		tlw_c0 = tc_fuzz_const_int(c, other);
+		v = (tlw_c0.has ? tlw_c0.val : (-1));
+	}
+	if ((!(tc_fuzz_const_int(c, other)).has)) {
+		return FALSE;
+	}
+	{
+		TallowFuzzDom *tlw_v1 = NULL;
+		gint64 min_len = 0;
+		gint64 max_len = 0;
+		TallowFuzzDom *elem = NULL;
+		gint64 min_len_2 = 0;
+		gint64 max_len_2 = 0;
+		tlw_v1 = (((TallowFuzzDField *)g_ptr_array_index(doms, tlw_index(li, doms->len))))->dom;
+		if (((tlw_v1)->tag == TALLOW_FUZZ_DOM_D_STR)) {
+			gboolean ok = 0;
+			gint64 l = 0;
+			gint64 h = 0;
+			gint64 top = 0;
+			min_len = (tlw_v1)->u.d_str.min_len;
+			max_len = (tlw_v1)->u.d_str.max_len;
+			{
+				TlwTuple3 tlw_d2 = tlw_tuple3_zero();
+				tlw_d2 = tc_fuzz_narrow_int(min_len, tc_fuzz_i64_max(), op, v);
+				ok = tlw_d2.f0;
+				l = tlw_d2.f1;
+				h = tlw_d2.f2;
+			}
+			if ((!ok)) {
+				return FALSE;
+			}
+			top = max_len;
+			if ((h < top)) {
+				top = h;
+			}
+			if (((l > top) && (h >= l))) {
+				top = l;
+			}
+			if ((top > h)) {
+				top = h;
+			}
+			{
+				TallowFuzzDField *tlw_v3 = NULL;
+				TallowFuzzDom *tlw_n4 = NULL;
+				tlw_v3 = ((TallowFuzzDField *)g_ptr_array_index(doms, tlw_index(li, doms->len)));
+				tlw_n4 = tallow_fuzz_dom_new_d_str(l, top);
+				g_clear_pointer(&(tlw_v3)->dom, tallow_fuzz_dom_free);
+				(tlw_v3)->dom = tlw_n4;
+			}
+			return TRUE;
+		}
+		else if (((tlw_v1)->tag == TALLOW_FUZZ_DOM_D_ARR)) {
+			gboolean ok_2 = 0;
+			gint64 l_2 = 0;
+			gint64 h_2 = 0;
+			gint64 top_2 = 0;
+			elem = (tlw_v1)->u.d_arr.elem;
+			min_len_2 = (tlw_v1)->u.d_arr.min_len;
+			max_len_2 = (tlw_v1)->u.d_arr.max_len;
+			{
+				TlwTuple3 tlw_d5 = tlw_tuple3_zero();
+				tlw_d5 = tc_fuzz_narrow_int(min_len_2, tc_fuzz_i64_max(), op, v);
+				ok_2 = tlw_d5.f0;
+				l_2 = tlw_d5.f1;
+				h_2 = tlw_d5.f2;
+			}
+			if ((!ok_2)) {
+				return FALSE;
+			}
+			top_2 = max_len_2;
+			if ((h_2 < top_2)) {
+				top_2 = h_2;
+			}
+			if (((l_2 > top_2) && (h_2 >= l_2))) {
+				top_2 = l_2;
+			}
+			if ((top_2 > h_2)) {
+				top_2 = h_2;
+			}
+			{
+				TallowFuzzDField *tlw_v6 = NULL;
+				TallowFuzzDom *tlw_n7 = NULL;
+				tlw_v6 = ((TallowFuzzDField *)g_ptr_array_index(doms, tlw_index(li, doms->len)));
+				tlw_n7 = tallow_fuzz_dom_new_d_arr(tallow_fuzz_dom_copy(elem), l_2, top_2);
+				g_clear_pointer(&(tlw_v6)->dom, tallow_fuzz_dom_free);
+				(tlw_v6)->dom = tlw_n7;
+			}
+			return TRUE;
+		}
+		else {
+			return FALSE;
+		}
+	}
+	tlw_unreachable();
+}
+
+/*
+ * tc_fuzz_float_below:
+ * @v: a `f64`
+ *
+ * Defined at fuzz.tlw:497.
+ *
+ * Returns: a `f64`
+ */
+gdouble
+tc_fuzz_float_below(
+	gdouble v
+){
+	gdouble m = 0.0;
+	gdouble below = 0.0;
+	if ((v == 0.0)) {
+		return 0.0;
+	}
+	m = v;
+	if ((m < 0.0)) {
+		m = (0.0 - m);
+	}
+	below = (v - (m * 2.2204460492503131e-16));
+	if ((below < v)) {
+		return below;
+	}
+	return (v - 0.0);
+}
+
+/*
+ * tc_fuzz_describe:
+ * @name: (transfer none): a `str`
+ * @d: (transfer none): a `Dom`
+ * @orig: (transfer none): a `Dom`
+ *
+ * Defined at fuzz.tlw:514.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tc_fuzz_describe(
+	const gchar *name,
+	TallowFuzzDom *d,
+	TallowFuzzDom *orig
+){
+	{
+		g_autofree gchar *tlw_m0 = NULL;
+		gint64 lo = 0;
+		gint64 hi = 0;
+		gdouble lo_2 = 0.0;
+		gdouble hi_2 = 0.0;
+		gboolean special = 0;
+		gint64 min_len = 0;
+		gint64 max_len = 0;
+		gint64 min_len_2 = 0;
+		gint64 max_len_2 = 0;
+		if (((d)->tag == TALLOW_FUZZ_DOM_D_INT)) {
+			g_autofree gchar *tlw_m1 = NULL;
+			gint64 l0 = 0;
+			gint64 h0 = 0;
+			lo = (d)->u.d_int.lo;
+			hi = (d)->u.d_int.hi;
+			if (((orig)->tag == TALLOW_FUZZ_DOM_D_INT)) {
+				g_autofree gchar *tlw_m2 = NULL;
+				gboolean tlw_v3 = 0;
+				l0 = (orig)->u.d_int.lo;
+				h0 = (orig)->u.d_int.hi;
+				tlw_v3 = ((lo == l0) && (hi == h0));
+				if ((tlw_v3)) {
+					tlw_m2 = g_strdup("");
+				}
+				else {
+					tlw_m2 = g_strdup_printf("%s in [%" G_GINT64_FORMAT ", %" G_GINT64_FORMAT "]", name, (gint64)(lo), (gint64)(hi));
+				}
+				tlw_m1 = g_steal_pointer(&tlw_m2);
+			}
+			else {
+				tlw_m1 = g_strdup("");
+			}
+			tlw_m0 = g_steal_pointer(&tlw_m1);
+		}
+		else if (((d)->tag == TALLOW_FUZZ_DOM_D_FLOAT)) {
+			g_autofree gchar *tlw_m4 = NULL;
+			lo_2 = (d)->u.d_float.lo;
+			hi_2 = (d)->u.d_float.hi;
+			special = (d)->u.d_float.special;
+			if ((special)) {
+				tlw_m4 = g_strdup("");
+			}
+			else {
+				g_autofree gchar *tlw_t5 = NULL;
+				g_autofree gchar *tlw_t6 = NULL;
+				tlw_m4 = g_strdup_printf("%s in [%s, %s]", name, (tlw_t5 = tallow_fuzz_float_literal(lo_2)), (tlw_t6 = tallow_fuzz_float_literal(hi_2)));
+			}
+			tlw_m0 = g_steal_pointer(&tlw_m4);
+		}
+		else if (((d)->tag == TALLOW_FUZZ_DOM_D_STR)) {
+			g_autofree gchar *tlw_m7 = NULL;
+			gint64 m0 = 0;
+			gint64 x0 = 0;
+			min_len = (d)->u.d_str.min_len;
+			max_len = (d)->u.d_str.max_len;
+			if (((orig)->tag == TALLOW_FUZZ_DOM_D_STR)) {
+				g_autofree gchar *tlw_m8 = NULL;
+				gboolean tlw_v9 = 0;
+				m0 = (orig)->u.d_str.min_len;
+				x0 = (orig)->u.d_str.max_len;
+				tlw_v9 = ((min_len == m0) && (max_len == x0));
+				if ((tlw_v9)) {
+					tlw_m8 = g_strdup("");
+				}
+				else {
+					tlw_m8 = g_strdup_printf("%s.len() in [%" G_GINT64_FORMAT ", %" G_GINT64_FORMAT "]", name, (gint64)(min_len), (gint64)(max_len));
+				}
+				tlw_m7 = g_steal_pointer(&tlw_m8);
+			}
+			else {
+				tlw_m7 = g_strdup("");
+			}
+			tlw_m0 = g_steal_pointer(&tlw_m7);
+		}
+		else if (((d)->tag == TALLOW_FUZZ_DOM_D_ARR)) {
+			g_autofree gchar *tlw_m10 = NULL;
+			gint64 m0_2 = 0;
+			gint64 x0_2 = 0;
+			min_len_2 = (d)->u.d_arr.min_len;
+			max_len_2 = (d)->u.d_arr.max_len;
+			if (((orig)->tag == TALLOW_FUZZ_DOM_D_ARR)) {
+				g_autofree gchar *tlw_m11 = NULL;
+				gboolean tlw_v12 = 0;
+				m0_2 = (orig)->u.d_arr.min_len;
+				x0_2 = (orig)->u.d_arr.max_len;
+				tlw_v12 = ((min_len_2 == m0_2) && (max_len_2 == x0_2));
+				if ((tlw_v12)) {
+					tlw_m11 = g_strdup("");
+				}
+				else {
+					tlw_m11 = g_strdup_printf("%s.len() in [%" G_GINT64_FORMAT ", %" G_GINT64_FORMAT "]", name, (gint64)(min_len_2), (gint64)(max_len_2));
+				}
+				tlw_m10 = g_steal_pointer(&tlw_m11);
+			}
+			else {
+				tlw_m10 = g_strdup("");
+			}
+			tlw_m0 = g_steal_pointer(&tlw_m10);
+		}
+		else {
+			tlw_m0 = g_strdup("");
+		}
+		return g_steal_pointer(&tlw_m0);
+	}
+}
+
+/*
+ * tc_fuzz_dom_empty:
+ * @d: (transfer none): a `Dom`
+ *
+ * Defined at fuzz.tlw:546.
+ *
+ * Returns: a `bool`
+ */
+gboolean
+tc_fuzz_dom_empty(
+	TallowFuzzDom *d
+){
+	{
+		gboolean tlw_m0 = 0;
+		gint64 lo = 0;
+		gint64 hi = 0;
+		gdouble lo_2 = 0.0;
+		gdouble hi_2 = 0.0;
+		gint64 min_len = 0;
+		gint64 max_len = 0;
+		gint64 min_len_2 = 0;
+		gint64 max_len_2 = 0;
+		if (((d)->tag == TALLOW_FUZZ_DOM_D_INT)) {
+			lo = (d)->u.d_int.lo;
+			hi = (d)->u.d_int.hi;
+			tlw_m0 = (lo > hi);
+		}
+		else if (((d)->tag == TALLOW_FUZZ_DOM_D_FLOAT)) {
+			lo_2 = (d)->u.d_float.lo;
+			hi_2 = (d)->u.d_float.hi;
+			tlw_m0 = (lo_2 > hi_2);
+		}
+		else if (((d)->tag == TALLOW_FUZZ_DOM_D_STR)) {
+			min_len = (d)->u.d_str.min_len;
+			max_len = (d)->u.d_str.max_len;
+			tlw_m0 = (min_len > max_len);
+		}
+		else if (((d)->tag == TALLOW_FUZZ_DOM_D_ARR)) {
+			min_len_2 = (d)->u.d_arr.min_len;
+			max_len_2 = (d)->u.d_arr.max_len;
+			tlw_m0 = (min_len_2 > max_len_2);
+		}
+		else {
+			tlw_m0 = FALSE;
+		}
+		return tlw_m0;
+	}
+}
+
+/*
+ * tc_fuzz_has_loop_contract:
+ * @b: (transfer none): a `Block`
+ *
+ * Defined at fuzz.tlw:557.
+ *
+ * Returns: a `bool`
+ */
+gboolean
+tc_fuzz_has_loop_contract(
+	TcAstBlock *b
+){
+	{
+		guint tlw_i0 = 0;
+		TcAstStmt *s = NULL;
+		for (tlw_i0 = 0; tlw_i0 < (b)->stmts->len; tlw_i0++) {
+			gboolean inner = 0;
+			s = (TcAstStmt *)g_ptr_array_index((b)->stmts, tlw_i0);
+			if ((((gint64)((s)->contracts)->len) > 0)) {
+				return TRUE;
+			}
+			{
+				gboolean tlw_m1 = 0;
+				TcAstBlock *body = NULL;
+				TcAstBlock *body_2 = NULL;
+				TcAstBlock *then_b = NULL;
+				TcAstStmt *else_s = NULL;
+				TcAstBlock *body_3 = NULL;
+				if ((((s)->k)->tag == TC_AST_STMT_K_S_WHILE)) {
+					body = ((s)->k)->u.s_while.body;
+					tlw_m1 = tc_fuzz_has_loop_contract(body);
+				}
+				else if ((((s)->k)->tag == TC_AST_STMT_K_S_BLOCK)) {
+					body_2 = ((s)->k)->u.s_block.body;
+					tlw_m1 = tc_fuzz_has_loop_contract(body_2);
+				}
+				else if ((((s)->k)->tag == TC_AST_STMT_K_S_IF)) {
+					gboolean tlw_m2 = 0;
+					TcAstStmt *e = NULL;
+					gboolean tlw_b3 = FALSE;
+					then_b = ((s)->k)->u.s_if.then_b;
+					else_s = ((s)->k)->u.s_if.else_s;
+					tlw_b3 = tc_fuzz_has_loop_contract(then_b);
+					if (!tlw_b3) {
+						if ((else_s != NULL)) {
+							e = else_s;
+							tlw_m2 = tc_fuzz_has_loop_contract_stmt(e);
+						}
+						else {
+							tlw_m2 = FALSE;
+						}
+						tlw_b3 = tlw_m2;
+					}
+					tlw_m1 = tlw_b3;
+				}
+				else if ((((s)->k)->tag == TC_AST_STMT_K_S_FOR)) {
+					body_3 = ((s)->k)->u.s_for.body;
+					tlw_m1 = tc_fuzz_has_loop_contract(body_3);
+				}
+				else {
+					tlw_m1 = FALSE;
+				}
+				inner = tlw_m1;
+			}
+			if (inner) {
+				return TRUE;
+			}
+		}
+	}
+	return FALSE;
+}
+
+/*
+ * tc_fuzz_has_loop_contract_stmt:
+ * @s: (transfer none): a `Stmt`
+ *
+ * Defined at fuzz.tlw:579.
+ *
+ * Returns: a `bool`
+ */
+gboolean
+tc_fuzz_has_loop_contract_stmt(
+	TcAstStmt *s
+){
+	if ((((gint64)((s)->contracts)->len) > 0)) {
+		return TRUE;
+	}
+	{
+		gboolean tlw_m0 = 0;
+		TcAstBlock *body = NULL;
+		TcAstBlock *body_2 = NULL;
+		TcAstBlock *then_b = NULL;
+		TcAstStmt *else_s = NULL;
+		if ((((s)->k)->tag == TC_AST_STMT_K_S_WHILE)) {
+			body = ((s)->k)->u.s_while.body;
+			tlw_m0 = tc_fuzz_has_loop_contract(body);
+		}
+		else if ((((s)->k)->tag == TC_AST_STMT_K_S_BLOCK)) {
+			body_2 = ((s)->k)->u.s_block.body;
+			tlw_m0 = tc_fuzz_has_loop_contract(body_2);
+		}
+		else if ((((s)->k)->tag == TC_AST_STMT_K_S_IF)) {
+			gboolean tlw_m1 = 0;
+			TcAstStmt *e = NULL;
+			gboolean tlw_b2 = FALSE;
+			then_b = ((s)->k)->u.s_if.then_b;
+			else_s = ((s)->k)->u.s_if.else_s;
+			tlw_b2 = tc_fuzz_has_loop_contract(then_b);
+			if (!tlw_b2) {
+				if ((else_s != NULL)) {
+					e = else_s;
+					tlw_m1 = tc_fuzz_has_loop_contract_stmt(e);
+				}
+				else {
+					tlw_m1 = FALSE;
+				}
+				tlw_b2 = tlw_m1;
+			}
+			tlw_m0 = tlw_b2;
+		}
+		else {
+			tlw_m0 = FALSE;
+		}
+		return tlw_m0;
+	}
+}
+
+/*
+ * tc_fuzz_fuzz_candidates:
+ * @c: (transfer none): a `Compiler`
+ *
+ * Defined at fuzz.tlw:595.
+ *
+ * Returns: (transfer full): a `[i64]`
+ */
+GArray *
+tc_fuzz_fuzz_candidates(
+	TcTyCompiler *c
+){
+	g_autoptr(GArray) out = NULL;
+	TcAstModule *md = NULL;
+	out = g_array_new(FALSE, TRUE, sizeof(gint64));
+	md = ((TcAstModule *)g_ptr_array_index((c)->modules, tlw_index((c)->root, (c)->modules->len)));
+	{
+		guint tlw_i0 = 0;
+		gint64 i = 0;
+		TcAstItem *it = NULL;
+		for (tlw_i0 = 0; tlw_i0 < (md)->items->len; tlw_i0++) {
+			i = (gint64)tlw_i0;
+			it = (TcAstItem *)g_ptr_array_index((md)->items, tlw_i0);
+			if ((((((it)->is_lambda || (it)->is_generic) || (it)->is_instance) || (tlw_str_len((it)->test_title) > 0)) || (it)->is_main)) {
+				continue;
+			}
+			{
+				TcAstBlock *body = NULL;
+				if ((((it)->k)->tag == TC_AST_ITEM_K_I_FN)) {
+					body = ((it)->k)->u.i_fn.body;
+					if (((((gint64)((it)->contracts)->len) > 0) || tc_fuzz_has_loop_contract(body))) {
+						{
+							gint64 tlw_e1 = 0;
+							tlw_e1 = (((c)->root * tc_ty_ITEM_SHIFT) + i);
+							g_array_append_vals(out, &tlw_e1, 1);
+						}
+					}
+				}
+				else {
+				}
+			}
+		}
+	}
+	return g_steal_pointer(&out);
+}
+
+/*
+ * tc_fuzz_find_fn:
+ * @c: (transfer none): a `Compiler`
+ * @name: (transfer none): a `str`
+ *
+ * Defined at fuzz.tlw:615.
+ *
+ * Returns: a `i64`
+ */
+gint64
+tc_fuzz_find_fn(
+	TcTyCompiler *c,
+	const gchar *name
+){
+	TcAstModule *md = NULL;
+	md = ((TcAstModule *)g_ptr_array_index((c)->modules, tlw_index((c)->root, (c)->modules->len)));
+	{
+		guint tlw_i0 = 0;
+		gint64 i = 0;
+		TcAstItem *it = NULL;
+		for (tlw_i0 = 0; tlw_i0 < (md)->items->len; tlw_i0++) {
+			i = (gint64)tlw_i0;
+			it = (TcAstItem *)g_ptr_array_index((md)->items, tlw_i0);
+			if ((((tlw_str_eq((it)->name, name) && (((it)->k)->tag == TC_AST_ITEM_K_I_FN)) && (!(it)->is_lambda)) && (tlw_str_len((it)->test_title) == 0))) {
+				return (((c)->root * tc_ty_ITEM_SHIFT) + i);
+			}
+		}
+	}
+	return (-1);
+}
+
+/*
+ * tc_fuzz_plan_fn:
+ * @c: (transfer none): a `Compiler`
+ * @id: a `i64`
+ * @max_len: a `i64`
+ *
+ * Defined at fuzz.tlw:626.
+ *
+ * Returns: (transfer full): a `FuzzPlan`
+ */
+TcFuzzFuzzPlan *
+tc_fuzz_plan_fn(
+	TcTyCompiler *c,
+	gint64 id,
+	gint64 max_len
+){
+	TcAstItem *f = NULL;
+	g_autoptr(TcFuzzFuzzPlan) p = NULL;
+	g_autoptr(TcFuzzDomBuild) b = NULL;
+	GPtrArray *params = NULL;
+	g_autoptr(GPtrArray) orig = NULL;
+	f = tc_ty_item_of(c, id);
+	p = tc_fuzz_fuzz_plan_new(id, g_strdup((f)->name), g_strdup(""), g_ptr_array_new_with_free_func((GDestroyNotify)tallow_fuzz_d_named_free), g_ptr_array_new_with_free_func((GDestroyNotify)tallow_fuzz_d_field_free), g_ptr_array_new_with_free_func(g_free), g_ptr_array_new_with_free_func(g_free), g_ptr_array_new_with_free_func(g_free));
+	if ((f)->is_async) {
+		{
+			gchar *tlw_n0 = NULL;
+			tlw_n0 = g_strdup("an async function");
+			g_clear_pointer(&(p)->skip, g_free);
+			(p)->skip = tlw_n0;
+		}
+		return g_steal_pointer(&p);
+	}
+	if ((tlw_str_len((f)->impl_self) > 0)) {
+		{
+			gchar *tlw_n1 = NULL;
+			tlw_n1 = g_strdup("a method");
+			g_clear_pointer(&(p)->skip, g_free);
+			(p)->skip = tlw_n1;
+		}
+		return g_steal_pointer(&p);
+	}
+	b = tc_fuzz_dom_build_new(g_ptr_array_new_with_free_func((GDestroyNotify)tallow_fuzz_d_named_free), tlw_i64_map_new(g_free), g_strdup(""), max_len);
+	params = tc_ty_item_params(c, f);
+	orig = g_ptr_array_new_with_free_func((GDestroyNotify)tallow_fuzz_d_field_free);
+	{
+		guint tlw_i2 = 0;
+		TcAstParam *prm = NULL;
+		for (tlw_i2 = 0; tlw_i2 < params->len; tlw_i2++) {
+			g_autoptr(TallowFuzzDom) d = NULL;
+			prm = (TcAstParam *)g_ptr_array_index(params, tlw_i2);
+			d = tc_fuzz_dom_of(c, b, (prm)->ty, FALSE);
+			if ((tlw_str_len((b)->why) > 0)) {
+				{
+					gchar *tlw_n3 = NULL;
+					tlw_n3 = g_strdup_printf("parameter `%s`: %s", (prm)->name, (b)->why);
+					g_clear_pointer(&(p)->skip, g_free);
+					(p)->skip = tlw_n3;
+				}
+				return g_steal_pointer(&p);
+			}
+			g_ptr_array_add(orig, tallow_fuzz_d_field_new(g_strdup((prm)->name), tallow_fuzz_dom_copy(d)));
+			g_ptr_array_add((p)->params, tallow_fuzz_d_field_new(g_strdup((prm)->name), g_steal_pointer(&d)));
+		}
+	}
+	{
+		guint tlw_i4 = 0;
+		TcAstContract *k = NULL;
+		for (tlw_i4 = 0; tlw_i4 < (f)->contracts->len; tlw_i4++) {
+			gboolean all = 0;
+			k = (TcAstContract *)g_ptr_array_index((f)->contracts, tlw_i4);
+			if ((!tlw_str_eq((k)->kind, "requires"))) {
+				continue;
+			}
+			all = TRUE;
+			{
+				g_autoptr(GPtrArray) tlw_t5 = NULL;
+				GPtrArray *tlw_v6 = NULL;
+				guint tlw_i7 = 0;
+				TcAstExpr *e = NULL;
+				tlw_v6 = (tlw_t5 = tc_fuzz_conjuncts((k)->cond));
+				for (tlw_i7 = 0; tlw_i7 < tlw_v6->len; tlw_i7++) {
+					e = (TcAstExpr *)g_ptr_array_index(tlw_v6, tlw_i7);
+					if ((!tc_fuzz_apply_bound(c, params, (p)->params, e))) {
+						all = FALSE;
+					}
+				}
+			}
+			if (all) {
+				g_ptr_array_add((p)->guided, g_strdup((k)->text));
+			}
+			else {
+				g_ptr_array_add((p)->filtered, g_strdup((k)->text));
+			}
+		}
+	}
+	{
+		guint tlw_i8 = 0;
+		gint64 i = 0;
+		TallowFuzzDField *d_2 = NULL;
+		for (tlw_i8 = 0; tlw_i8 < (p)->params->len; tlw_i8++) {
+			g_autofree gchar *s = NULL;
+			i = (gint64)tlw_i8;
+			d_2 = (TallowFuzzDField *)g_ptr_array_index((p)->params, tlw_i8);
+			if (tc_fuzz_dom_empty((d_2)->dom)) {
+				{
+					gchar *tlw_n9 = NULL;
+					tlw_n9 = g_strdup_printf("`requires` admits no value of `%s`", (d_2)->name);
+					g_clear_pointer(&(p)->skip, g_free);
+					(p)->skip = tlw_n9;
+				}
+				return g_steal_pointer(&p);
+			}
+			s = tc_fuzz_describe((d_2)->name, (d_2)->dom, (((TallowFuzzDField *)g_ptr_array_index(orig, tlw_index(i, orig->len))))->dom);
+			if ((tlw_str_len(s) > 0)) {
+				g_ptr_array_add((p)->bounds, g_steal_pointer(&s));
+			}
+		}
+	}
+	{
+		GPtrArray *tlw_n10 = NULL;
+		GPtrArray *tlw_n11 = NULL;
+		tlw_n11 = g_ptr_array_new_with_free_func((GDestroyNotify)tallow_fuzz_d_named_free);
+		tlw_n10 = ((GPtrArray *)tlw_replace_ptr(&((b)->tab), tlw_n11));
+		g_clear_pointer(&(p)->tab, g_ptr_array_unref);
+		(p)->tab = tlw_n10;
+	}
+	return g_steal_pointer(&p);
+}
+
+/*
+ * tc_fuzz_rt:
+ *
+ * Defined at fuzz.tlw:683.
+ *
+ * Returns: (transfer none): a `str`
+ */
+const gchar *
+tc_fuzz_rt(
+	void
+){
+	return "tlw_fuzz_rt";
+}
+
+/*
+ * tc_fuzz_read_expr:
+ * @c: (transfer none): a `Compiler`
+ * @t: a `i64`
+ * @nn: a `bool`
+ *
+ * Defined at fuzz.tlw:688.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tc_fuzz_read_expr(
+	TcTyCompiler *c,
+	gint64 t,
+	gboolean nn
+){
+	TcTyType *x = NULL;
+	TcTyTKind k = (TcTyTKind)0;
+	x = ((TcTyType *)g_ptr_array_index((c)->types, tlw_index(t, (c)->types->len)));
+	if (((x)->nullable && (!nn))) {
+		return g_strdup_printf("tlw_fuzz_read_%" G_GINT64_FORMAT "(tlw_fz_in)", (gint64)(t));
+	}
+	k = (x)->kind;
+	if ((k == TC_TY_T_KIND_K_BOOL)) {
+		return g_strdup_printf("%s.fuzz_bool(tlw_fz_in)", tc_fuzz_rt());
+	}
+	if ((k == TC_TY_T_KIND_KI64)) {
+		return g_strdup_printf("%s.fuzz_i64(tlw_fz_in)", tc_fuzz_rt());
+	}
+	if ((k == TC_TY_T_KIND_KU64)) {
+		return g_strdup_printf("%s.fuzz_u64(tlw_fz_in)", tc_fuzz_rt());
+	}
+	if (tc_ty_is_int(c, t)) {
+		return g_strdup_printf("(%s.fuzz_i64(tlw_fz_in) as %s)", tc_fuzz_rt(), tc_ty_prim_name(k));
+	}
+	if ((k == TC_TY_T_KIND_KF64)) {
+		return g_strdup_printf("%s.fuzz_f64(tlw_fz_in)", tc_fuzz_rt());
+	}
+	if ((k == TC_TY_T_KIND_KF32)) {
+		return g_strdup_printf("(%s.fuzz_f64(tlw_fz_in) as f32)", tc_fuzz_rt());
+	}
+	if ((k == TC_TY_T_KIND_K_STR)) {
+		return g_strdup_printf("%s.fuzz_str(tlw_fz_in)", tc_fuzz_rt());
+	}
+	{
+		const gchar *tlw_m0 = NULL;
+		if ((nn)) {
+			tlw_m0 = "n";
+		}
+		else {
+			tlw_m0 = "";
+		}
+		return g_strdup_printf("tlw_fuzz_read_%" G_GINT64_FORMAT "%s(tlw_fz_in)", (gint64)(t), tlw_m0);
+	}
+}
+
+/*
+ * tc_fuzz_readers_for:
+ * @c: (transfer none): a `Compiler`
+ * @t: a `i64`
+ * @nn: a `bool`
+ * @done: (transfer none): a `{str: bool}`
+ * @out: (transfer none): a `Buf`
+ *
+ * Defined at fuzz.tlw:720.
+ */
+void
+tc_fuzz_readers_for(
+	TcTyCompiler *c,
+	gint64 t,
+	gboolean nn,
+	GHashTable *done,
+	GString *out
+){
+	TcTyType *x = NULL;
+	g_autofree gchar *key = NULL;
+	gboolean opt = 0;
+	TcTyTKind k = (TcTyTKind)0;
+	g_autofree gchar *tn = NULL;
+	g_autofree gchar *own_kw = NULL;
+	GString *body __attribute__((cleanup(tlw_cleanup_GString))) = NULL;
+	x = ((TcTyType *)g_ptr_array_index((c)->types, tlw_index(t, (c)->types->len)));
+	{
+		const gchar *tlw_m0 = NULL;
+		if ((nn)) {
+			tlw_m0 = "n";
+		}
+		else {
+			tlw_m0 = "";
+		}
+		key = g_strdup_printf("%" G_GINT64_FORMAT "%s", (gint64)(t), tlw_m0);
+	}
+	opt = ((x)->nullable && (!nn));
+	k = (x)->kind;
+	if (((!opt) && (((((k == TC_TY_T_KIND_K_BOOL) || tc_ty_is_int(c, t)) || (k == TC_TY_T_KIND_KF64)) || (k == TC_TY_T_KIND_KF32)) || (k == TC_TY_T_KIND_K_STR)))) {
+		return;
+	}
+	if (g_hash_table_contains(done, key)) {
+		return;
+	}
+	{
+		gboolean tlw_e1 = 0;
+		tlw_e1 = TRUE;
+		g_hash_table_replace(done, g_strdup(key), g_memdup2(&tlw_e1, sizeof(tlw_e1)));
+	}
+	tn = tc_ty_tname(c, t);
+	if ((nn && tlw_str_starts_with(tn, "?"))) {
+		{
+			gchar *tlw_n2 = NULL;
+			tlw_n2 = tlw_str_slice_from(tn, 1);
+			g_clear_pointer(&tn, g_free);
+			tn = tlw_n2;
+		}
+	}
+	own_kw = g_strdup("");
+	if (tc_ty_is_pointer(c, t)) {
+		{
+			gchar *tlw_n3 = NULL;
+			tlw_n3 = g_strdup("own ");
+			g_clear_pointer(&own_kw, g_free);
+			own_kw = tlw_n3;
+		}
+	}
+	body = tlw_buf_new();
+	if (opt) {
+		tc_fuzz_readers_for(c, t, TRUE, done, out);
+		{
+			g_autofree gchar *tlw_t4 = NULL;
+			g_autofree gchar *tlw_t5 = NULL;
+			tlw_buf_push(body, (tlw_t5 = g_strdup_printf("\tif %s.fuzz_i64(tlw_fz_in) == 0 {\n\t\treturn none;\n\t}\n\tlet v = %s;\n\treturn some(v);\n", tc_fuzz_rt(), (tlw_t4 = tc_fuzz_read_expr(c, t, TRUE)))));
+		}
+	}
+	else if ((k == TC_TY_T_KIND_K_ARRAY)) {
+		tc_fuzz_readers_for(c, (x)->elem, FALSE, done, out);
+		{
+			g_autofree gchar *tlw_t6 = NULL;
+			g_autofree gchar *tlw_t7 = NULL;
+			g_autofree gchar *tlw_t8 = NULL;
+			tlw_buf_push(body, (tlw_t8 = g_strdup_printf("\tlet n = %s.fuzz_i64(tlw_fz_in);\n\tvar a: [%s] = [];\n\tfor _ in 0..n {\n\t\tlet e = %s;\n\t\ta.push(e);\n\t}\n\treturn a;\n", tc_fuzz_rt(), (tlw_t6 = tc_ty_tname(c, (x)->elem)), (tlw_t7 = tc_fuzz_read_expr(c, (x)->elem, FALSE)))));
+		}
+	}
+	else if ((k == TC_TY_T_KIND_K_STRUCT)) {
+		TcAstItem *it = NULL;
+		g_autoptr(GPtrArray) inits = NULL;
+		it = tc_ty_item_of(c, (x)->item);
+		inits = g_ptr_array_new_with_free_func(g_free);
+		{
+			GPtrArray *tlw_v9 = NULL;
+			guint tlw_i10 = 0;
+			gint64 i = 0;
+			TcAstField *f = NULL;
+			tlw_v9 = tc_ty_item_fields(c, it);
+			for (tlw_i10 = 0; tlw_i10 < tlw_v9->len; tlw_i10++) {
+				i = (gint64)tlw_i10;
+				f = (TcAstField *)g_ptr_array_index(tlw_v9, tlw_i10);
+				tc_fuzz_readers_for(c, (f)->ty, FALSE, done, out);
+				{
+					g_autofree gchar *tlw_t11 = NULL;
+					g_autofree gchar *tlw_t12 = NULL;
+					tlw_buf_push(body, (tlw_t12 = g_strdup_printf("\tlet f%" G_GINT64_FORMAT " = %s;\n", (gint64)(i), (tlw_t11 = tc_fuzz_read_expr(c, (f)->ty, FALSE)))));
+				}
+				g_ptr_array_add(inits, g_strdup_printf("%s = f%" G_GINT64_FORMAT, (f)->name, (gint64)(i)));
+			}
+		}
+		{
+			g_autofree gchar *tlw_t13 = NULL;
+			g_autofree gchar *tlw_t14 = NULL;
+			tlw_buf_push(body, (tlw_t14 = g_strdup_printf("\treturn %s { %s };\n", (it)->name, (tlw_t13 = tlw_str_join(inits, ", ")))));
+		}
+	}
+	else {
+		TcAstItem *it_2 = NULL;
+		g_autofree gchar *qual = NULL;
+		GPtrArray *vs = NULL;
+		it_2 = tc_ty_item_of(c, (x)->item);
+		qual = g_strdup_printf("%s.", (it_2)->name);
+		if (((it_2)->generic_of >= 0)) {
+			{
+				gchar *tlw_n15 = NULL;
+				tlw_n15 = g_strdup("");
+				g_clear_pointer(&qual, g_free);
+				qual = tlw_n15;
+			}
+		}
+		{
+			g_autofree gchar *tlw_t16 = NULL;
+			tlw_buf_push(body, (tlw_t16 = g_strdup_printf("\tlet tag = %s.fuzz_i64(tlw_fz_in);\n", tc_fuzz_rt())));
+		}
+		vs = tc_ty_item_variants(c, it_2);
+		{
+			guint tlw_i17 = 0;
+			gint64 vi = 0;
+			TcAstVariant *v = NULL;
+			for (tlw_i17 = 0; tlw_i17 < vs->len; tlw_i17++) {
+				GString *inner __attribute__((cleanup(tlw_cleanup_GString))) = NULL;
+				g_autoptr(GPtrArray) inits_2 = NULL;
+				g_autofree gchar *value = NULL;
+				vi = (gint64)tlw_i17;
+				v = (TcAstVariant *)g_ptr_array_index(vs, tlw_i17);
+				inner = tlw_buf_new();
+				inits_2 = g_ptr_array_new_with_free_func(g_free);
+				{
+					guint tlw_i18 = 0;
+					gint64 i_2 = 0;
+					TcAstField *f_2 = NULL;
+					for (tlw_i18 = 0; tlw_i18 < (v)->fields->len; tlw_i18++) {
+						i_2 = (gint64)tlw_i18;
+						f_2 = (TcAstField *)g_ptr_array_index((v)->fields, tlw_i18);
+						tc_fuzz_readers_for(c, (f_2)->ty, FALSE, done, out);
+						{
+							g_autofree gchar *tlw_t19 = NULL;
+							g_autofree gchar *tlw_t20 = NULL;
+							tlw_buf_push(inner, (tlw_t20 = g_strdup_printf("\t\tlet f%" G_GINT64_FORMAT " = %s;\n", (gint64)(i_2), (tlw_t19 = tc_fuzz_read_expr(c, (f_2)->ty, FALSE)))));
+						}
+						g_ptr_array_add(inits_2, g_strdup_printf("%s = f%" G_GINT64_FORMAT, (f_2)->name, (gint64)(i_2)));
+					}
+				}
+				{
+					g_autofree gchar *tlw_t21 = NULL;
+					value = g_strdup((tlw_t21 = g_strdup_printf("%s%s", qual, (v)->name)));
+				}
+				if ((((gint64)(inits_2)->len) > 0)) {
+					{
+						g_autofree gchar *tlw_t22 = NULL;
+						gchar *tlw_n23 = NULL;
+						tlw_n23 = g_strdup_printf("%s%s { %s }", qual, (v)->name, (tlw_t22 = tlw_str_join(inits_2, ", ")));
+						g_clear_pointer(&value, g_free);
+						value = tlw_n23;
+					}
+				}
+				if (((vi + 1) < ((gint64)(vs)->len))) {
+					{
+						g_autofree gchar *tlw_t24 = NULL;
+						tlw_buf_push(body, (tlw_t24 = g_strdup_printf("\tif tag == %" G_GINT64_FORMAT " {\n%s\t\treturn %s;\n\t}\n", (gint64)(vi), tlw_buf_str(inner), value)));
+					}
+				}
+				else {
+					{
+						g_autofree gchar *tlw_t25 = NULL;
+						g_autofree gchar *tlw_t26 = NULL;
+						tlw_buf_push(body, (tlw_t26 = g_strdup_printf("%s\treturn %s;\n", (tlw_t25 = tlw_str_replace(tlw_buf_str(inner), "\t\t", "\t")), value)));
+					}
+				}
+			}
+		}
+	}
+	{
+		g_autofree gchar *tlw_t27 = NULL;
+		tlw_buf_push(out, (tlw_t27 = g_strdup_printf("fn tlw_fuzz_read_%s(tlw_fz_in: %s.FuzzIn) -> %s%s {\n%s}\n\n", key, tc_fuzz_rt(), own_kw, tn, tlw_buf_str(body))));
+	}
+}
+
+/*
+ * tc_fuzz_case_source:
+ * @c: (transfer none): a `Compiler`
+ * @p: (transfer none): a `FuzzPlan`
+ * @k: a `i64`
+ *
+ * Defined at fuzz.tlw:787.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tc_fuzz_case_source(
+	TcTyCompiler *c,
+	TcFuzzFuzzPlan *p,
+	gint64 k
+){
+	TcAstItem *f = NULL;
+	GString *b __attribute__((cleanup(tlw_cleanup_GString))) = NULL;
+	g_autoptr(GPtrArray) args = NULL;
+	g_autofree gchar *call = NULL;
+	gboolean fallible = 0;
+	g_autofree gchar *stmt = NULL;
+	f = tc_ty_item_of(c, (p)->item);
+	b = tlw_buf_new();
+	{
+		g_autofree gchar *tlw_t0 = NULL;
+		tlw_buf_push(b, (tlw_t0 = g_strdup_printf("fn tlw_fuzz_case_%" G_GINT64_FORMAT "(tlw_fz_in: %s.FuzzIn) -> i64 {\n", (gint64)(k), tc_fuzz_rt())));
+	}
+	args = g_ptr_array_new_with_free_func(g_free);
+	{
+		GPtrArray *tlw_v1 = NULL;
+		guint tlw_i2 = 0;
+		TcAstParam *prm = NULL;
+		tlw_v1 = tc_ty_item_params(c, f);
+		for (tlw_i2 = 0; tlw_i2 < tlw_v1->len; tlw_i2++) {
+			prm = (TcAstParam *)g_ptr_array_index(tlw_v1, tlw_i2);
+			{
+				g_autofree gchar *tlw_t3 = NULL;
+				g_autofree gchar *tlw_t4 = NULL;
+				tlw_buf_push(b, (tlw_t4 = g_strdup_printf("\tlet %s = %s;\n", (prm)->name, (tlw_t3 = tc_fuzz_read_expr(c, (prm)->ty, FALSE)))));
+			}
+			g_ptr_array_add(args, g_strdup((prm)->name));
+		}
+	}
+	{
+		guint tlw_i5 = 0;
+		TcAstContract *kc = NULL;
+		for (tlw_i5 = 0; tlw_i5 < (f)->contracts->len; tlw_i5++) {
+			kc = (TcAstContract *)g_ptr_array_index((f)->contracts, tlw_i5);
+			if (tlw_str_eq((kc)->kind, "requires")) {
+				{
+					g_autofree gchar *tlw_t6 = NULL;
+					tlw_buf_push(b, (tlw_t6 = g_strdup_printf("\tif !(%s) {\n\t\treturn 1;\n\t}\n", (kc)->text)));
+				}
+			}
+		}
+	}
+	{
+		g_autofree gchar *tlw_t7 = NULL;
+		tlw_buf_push(b, (tlw_t7 = g_strdup_printf("\t%s.fuzz_mark(\"call\", 0);\n", tc_fuzz_rt())));
+	}
+	{
+		g_autofree gchar *tlw_t8 = NULL;
+		call = g_strdup_printf("%s(%s)", (f)->name, (tlw_t8 = tlw_str_join(args, ", ")));
+	}
+	fallible = FALSE;
+	{
+		gboolean fl = 0;
+		if ((((f)->k)->tag == TC_AST_ITEM_K_I_FN)) {
+			fl = ((f)->k)->u.i_fn.fallible;
+			fallible = fl;
+		}
+		else {
+		}
+	}
+	{
+		g_autofree gchar *tlw_t9 = NULL;
+		stmt = g_strdup((tlw_t9 = g_strdup_printf("%s;", call)));
+	}
+	if (fallible) {
+		{
+			gchar *tlw_n10 = NULL;
+			tlw_n10 = g_strdup_printf("match %s {\n\t\tok _ => {}\n\t\terr _ => {}\n\t}", call);
+			g_clear_pointer(&stmt, g_free);
+			stmt = tlw_n10;
+		}
+	}
+	if ((f)->is_unsafe) {
+		{
+			gchar *tlw_n11 = NULL;
+			tlw_n11 = g_strdup_printf("unsafe {\n\t\t%s\n\t}", stmt);
+			g_clear_pointer(&stmt, g_free);
+			stmt = tlw_n11;
+		}
+	}
+	{
+		g_autofree gchar *tlw_t12 = NULL;
+		tlw_buf_push(b, (tlw_t12 = g_strdup_printf("\t%s\n\treturn 0;\n}\n\n", stmt)));
+	}
+	return tlw_buf_take(b);
+}
+
+/*
+ * tc_fuzz_blank:
+ * @text: (transfer none): a `str`
+ * @from: a `i64`
+ * @to: a `i64`
+ *
+ * Defined at fuzz.tlw:822.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tc_fuzz_blank(
+	const gchar *text,
+	gint64 from,
+	gint64 to
+){
+	GString *b __attribute__((cleanup(tlw_cleanup_GString))) = NULL;
+	g_autoptr(GArray) bs = NULL;
+	if (((from < 0) || (to <= from))) {
+		return g_strdup(text);
+	}
+	b = tlw_buf_new();
+	{
+		g_autofree gchar *tlw_t0 = NULL;
+		tlw_buf_push(b, (tlw_t0 = tlw_str_slice(text, 0, from)));
+	}
+	bs = tlw_str_bytes(text);
+	{
+		gint64 i = 0;
+		gint64 tlw_end1 = 0;
+		tlw_end1 = to;
+		for (i = from; i < tlw_end1; i++) {
+			if ((g_array_index(bs, guint8, tlw_index(i, bs->len)) == 10)) {
+				tlw_buf_push(b, "\n");
+			}
+			else {
+				tlw_buf_push(b, " ");
+			}
+		}
+	}
+	{
+		g_autofree gchar *tlw_t2 = NULL;
+		tlw_buf_push(b, (tlw_t2 = tlw_str_slice_from(text, to)));
+	}
+	return tlw_buf_take(b);
+}
+
+/*
+ * tc_fuzz_harness_source:
+ * @c: (transfer none): a `Compiler`
+ * @plans: (transfer none): a `[FuzzPlan]`
+ *
+ * Defined at fuzz.tlw:845.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tc_fuzz_harness_source(
+	TcTyCompiler *c,
+	GPtrArray *plans
+){
+	TcAstModule *md = NULL;
+	g_autofree gchar *text = NULL;
+	GString *out __attribute__((cleanup(tlw_cleanup_GString))) = NULL;
+	g_autoptr(GHashTable) done = NULL;
+	GString *readers __attribute__((cleanup(tlw_cleanup_GString))) = NULL;
+	GString *cases __attribute__((cleanup(tlw_cleanup_GString))) = NULL;
+	GString *dispatch __attribute__((cleanup(tlw_cleanup_GString))) = NULL;
+	md = ((TcAstModule *)g_ptr_array_index((c)->modules, tlw_index((c)->root, (c)->modules->len)));
+	text = g_strdup((((TcDiagSource *)g_ptr_array_index(((c)->d)->sources, tlw_index((md)->src, ((c)->d)->sources->len))))->text);
+	if (((c)->main_item >= 0)) {
+		TcAstItem *m = NULL;
+		m = tc_ty_item_of(c, (c)->main_item);
+		{
+			gchar *tlw_n0 = NULL;
+			tlw_n0 = tc_fuzz_blank(text, (m)->src_off, (m)->src_end);
+			g_clear_pointer(&text, g_free);
+			text = tlw_n0;
+		}
+	}
+	out = tlw_buf_new();
+	tlw_buf_push(out, text);
+	{
+		g_autofree gchar *tlw_t1 = NULL;
+		tlw_buf_push(out, (tlw_t1 = g_strdup_printf("\n\n/* ---- tallow fuzz harness (generated) ---- */\n\nimport tallow.fuzz as %s;\n\n", tc_fuzz_rt())));
+	}
+	done = tlw_str_map_new(g_free);
+	readers = tlw_buf_new();
+	cases = tlw_buf_new();
+	dispatch = tlw_buf_new();
+	{
+		guint tlw_i2 = 0;
+		gint64 k = 0;
+		TcFuzzFuzzPlan *p = NULL;
+		for (tlw_i2 = 0; tlw_i2 < plans->len; tlw_i2++) {
+			k = (gint64)tlw_i2;
+			p = (TcFuzzFuzzPlan *)g_ptr_array_index(plans, tlw_i2);
+			if ((tlw_str_len((p)->skip) > 0)) {
+				continue;
+			}
+			{
+				GPtrArray *tlw_v3 = NULL;
+				guint tlw_i4 = 0;
+				TcAstParam *prm = NULL;
+				tlw_v3 = tc_ty_item_params(c, tc_ty_item_of(c, (p)->item));
+				for (tlw_i4 = 0; tlw_i4 < tlw_v3->len; tlw_i4++) {
+					prm = (TcAstParam *)g_ptr_array_index(tlw_v3, tlw_i4);
+					tc_fuzz_readers_for(c, (prm)->ty, FALSE, done, readers);
+				}
+			}
+			{
+				g_autofree gchar *tlw_t5 = NULL;
+				tlw_buf_push(cases, (tlw_t5 = tc_fuzz_case_source(c, p, k)));
+			}
+			{
+				g_autofree gchar *tlw_t6 = NULL;
+				tlw_buf_push(dispatch, (tlw_t6 = g_strdup_printf("\t\tif which == %" G_GINT64_FORMAT " {\n\t\t\tres = tlw_fuzz_case_%" G_GINT64_FORMAT "(tlw_fz_in);\n\t\t}\n", (gint64)(k), (gint64)(k))));
+			}
+		}
+	}
+	tlw_buf_push(out, tlw_buf_str(readers));
+	tlw_buf_push(out, tlw_buf_str(cases));
+	{
+		g_autofree gchar *tlw_t7 = NULL;
+		tlw_buf_push(out, (tlw_t7 = g_strdup_printf("fn main(args: [str]) -> int {\n\tvar secs = 0;\n\tif args.len() > 1 {\n\t\tsecs = args[1].parse_i64() ?\? 0;\n\t}\n\tvar text = \"\".dup();\n\tmatch read_stdin() {\n\t\tok t => {\n\t\t\ttext = t;\n\t\t}\n\t\terr _ => {}\n\t}\n\tvar k = 0;\n\tfor line in text.lines() {\n\t\tif line.len() == 0 {\n\t\t\tcontinue;\n\t\t}\n\t\tvar tlw_fz_in = %s.fuzz_input(line);\n\t\tlet which = %s.fuzz_i64(tlw_fz_in);\n\t\t%s.fuzz_mark(\"begin\", k);\n\t\t%s.fuzz_alarm(secs);\n\t\tvar res = 2;\n%s\t\t%s.fuzz_alarm(0);\n\t\tif res == 0 {\n\t\t\t%s.fuzz_mark(\"pass\", k);\n\t\t} else {\n\t\t\t%s.fuzz_mark(\"reject\", k);\n\t\t}\n\t\tk += 1;\n\t}\n\treturn 0;\n}\n", tc_fuzz_rt(), tc_fuzz_rt(), tc_fuzz_rt(), tc_fuzz_rt(), tlw_buf_str(dispatch), tc_fuzz_rt(), tc_fuzz_rt(), tc_fuzz_rt())));
+	}
+	return tlw_buf_take(out);
+}
+
+/*
+ * tc_fuzz_run_child:
+ * @argv: (transfer none): a `[str]`
+ * @input: (transfer none): a `str`
+ *
+ * Defined at fuzz.tlw:882.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tc_fuzz_run_child(
+	GPtrArray *argv,
+	const gchar *input
+){
+	return tlw_inline_c45(argv, input);
+}
+
+/*
+ * tc_fuzz_sig_name:
+ * @s: a `i64`
+ *
+ * Defined at fuzz.tlw:933.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tc_fuzz_sig_name(
+	gint64 s
+){
+	{
+		g_autofree gchar *tlw_m0 = NULL;
+		if ((s == 4)) {
+			tlw_m0 = g_strdup("SIGILL");
+		}
+		else if ((s == 6)) {
+			tlw_m0 = g_strdup("SIGABRT");
+		}
+		else if ((s == 7)) {
+			tlw_m0 = g_strdup("SIGBUS");
+		}
+		else if ((s == 8)) {
+			tlw_m0 = g_strdup("SIGFPE");
+		}
+		else if ((s == 9)) {
+			tlw_m0 = g_strdup("SIGKILL");
+		}
+		else if ((s == 11)) {
+			tlw_m0 = g_strdup("SIGSEGV");
+		}
+		else if ((s == 13)) {
+			tlw_m0 = g_strdup("SIGPIPE");
+		}
+		else if ((s == 14)) {
+			tlw_m0 = g_strdup("SIGALRM");
+		}
+		else if ((s == 15)) {
+			tlw_m0 = g_strdup("SIGTERM");
+		}
+		else {
+			tlw_m0 = g_strdup_printf("signal %" G_GINT64_FORMAT, (gint64)(s));
+		}
+		return g_steal_pointer(&tlw_m0);
+	}
+}
+
+/*
+ * tc_fuzz_read_run:
+ * @raw: (transfer none): a `str`
+ * @n: a `i64`
+ * @timeout_secs: a `i64`
+ *
+ * Defined at fuzz.tlw:946.
+ *
+ * Returns: (transfer full): a `Outcome`
+ */
+TcFuzzOutcome *
+tc_fuzz_read_run(
+	const gchar *raw,
+	gint64 n,
+	gint64 timeout_secs
+){
+	g_autoptr(TcFuzzOutcome) o = NULL;
+	g_autoptr(GPtrArray) lines = NULL;
+	const gchar *head = NULL;
+	gint64 open_ = 0;
+	gboolean called = 0;
+	g_autofree gchar *first = NULL;
+	gint64 code = 0;
+	g_autofree gchar *how = NULL;
+	o = tc_fuzz_outcome_new(g_array_new(FALSE, TRUE, sizeof(gint64)), (-1), g_strdup(""), FALSE, g_strdup(""));
+	{
+		gint64 _ = 0;
+		gint64 tlw_end0 = 0;
+		tlw_end0 = n;
+		for (_ = 0; _ < tlw_end0; _++) {
+			{
+				gint64 tlw_e1 = 0;
+				tlw_e1 = 3;
+				g_array_append_vals((o)->status, &tlw_e1, 1);
+			}
+		}
+	}
+	lines = tlw_str_split(raw, "\n");
+	head = ((gchar *)g_ptr_array_index(lines, tlw_index(0, lines->len)));
+	open_ = (-1);
+	called = FALSE;
+	first = g_strdup("");
+	{
+		guint tlw_i2 = 0;
+		gint64 i = 0;
+		const gchar *l = NULL;
+		for (tlw_i2 = 0; tlw_i2 < lines->len; tlw_i2++) {
+			i = (gint64)tlw_i2;
+			l = (const gchar *)g_ptr_array_index(lines, tlw_i2);
+			if ((i == 0)) {
+				continue;
+			}
+			if (tlw_str_starts_with(l, "@@tallow-fuzz ")) {
+				g_autoptr(GPtrArray) w = NULL;
+				gint64 idx = 0;
+				w = tlw_str_split(l, " ");
+				{
+					TlwOptI64 tlw_c3 = tlw_opt_i64_none();
+					tlw_c3 = tlw_str_parse_i64(((gchar *)g_ptr_array_index(w, tlw_index(2, w->len))));
+					idx = (tlw_c3.has ? tlw_c3.val : (-1));
+				}
+				if (tlw_str_eq(((gchar *)g_ptr_array_index(w, tlw_index(1, w->len))), "begin")) {
+					open_ = idx;
+					called = FALSE;
+					{
+						gchar *tlw_n4 = NULL;
+						tlw_n4 = g_strdup("");
+						g_clear_pointer(&first, g_free);
+						first = tlw_n4;
+					}
+				}
+				else if (tlw_str_eq(((gchar *)g_ptr_array_index(w, tlw_index(1, w->len))), "call")) {
+					called = TRUE;
+				}
+				else if (((idx >= 0) && (idx < n))) {
+					if (tlw_str_eq(((gchar *)g_ptr_array_index(w, tlw_index(1, w->len))), "pass")) {
+						g_array_index((o)->status, gint64, tlw_index(idx, (o)->status->len)) = 0;
+					}
+					else {
+						g_array_index((o)->status, gint64, tlw_index(idx, (o)->status->len)) = 1;
+					}
+					open_ = (-1);
+				}
+			}
+			else {
+				{
+					g_autofree gchar *tlw_t5 = NULL;
+					if ((((open_ >= 0) && (tlw_str_len(first) == 0)) && (tlw_str_len((tlw_t5 = tlw_str_trim(l))) > 0))) {
+						{
+							gchar *tlw_n6 = NULL;
+							tlw_n6 = tlw_str_trim(l);
+							g_clear_pointer(&first, g_free);
+							first = tlw_n6;
+						}
+					}
+				}
+			}
+		}
+	}
+	{
+		TlwOptI64 tlw_c7 = tlw_opt_i64_none();
+		g_autofree gchar *tlw_t8 = NULL;
+		tlw_c7 = tlw_str_parse_i64((tlw_t8 = tlw_str_slice_from(head, 2)));
+		code = (tlw_c7.has ? tlw_c7.val : 0);
+	}
+	if (tlw_str_starts_with(head, "X")) {
+		{
+			gchar *tlw_n9 = NULL;
+			tlw_n9 = g_strdup_printf("cannot run the harness: %s", ((gchar *)g_ptr_array_index(lines, tlw_index(1, lines->len))));
+			g_clear_pointer(&(o)->broken, g_free);
+			(o)->broken = tlw_n9;
+		}
+		return g_steal_pointer(&o);
+	}
+	how = g_strdup("");
+	if (tlw_str_starts_with(head, "S")) {
+		{
+			gchar *tlw_n10 = NULL;
+			tlw_n10 = tc_fuzz_sig_name(code);
+			g_clear_pointer(&how, g_free);
+			how = tlw_n10;
+		}
+		if ((code == 14)) {
+			(o)->timeout = TRUE;
+		}
+	}
+	else if ((code != 0)) {
+		{
+			gchar *tlw_n11 = NULL;
+			tlw_n11 = g_strdup_printf("exit status %" G_GINT64_FORMAT, (gint64)(code));
+			g_clear_pointer(&how, g_free);
+			how = tlw_n11;
+		}
+	}
+	if (((open_ >= 0) && (open_ < n))) {
+		if ((!called)) {
+			g_array_index((o)->status, gint64, tlw_index(open_, (o)->status->len)) = 1;
+			return g_steal_pointer(&o);
+		}
+		g_array_index((o)->status, gint64, tlw_index(open_, (o)->status->len)) = 2;
+		(o)->fail_at = open_;
+		if ((o)->timeout) {
+			{
+				gchar *tlw_n12 = NULL;
+				tlw_n12 = g_strdup_printf("timed out (more than %" G_GINT64_FORMAT " s)", (gint64)(timeout_secs));
+				g_clear_pointer(&(o)->msg, g_free);
+				(o)->msg = tlw_n12;
+			}
+		}
+		else if (((tlw_str_len(first) > 0) && (tlw_str_len(how) > 0))) {
+			{
+				gchar *tlw_n13 = NULL;
+				tlw_n13 = g_strdup_printf("%s (%s)", first, how);
+				g_clear_pointer(&(o)->msg, g_free);
+				(o)->msg = tlw_n13;
+			}
+		}
+		else if ((tlw_str_len(first) > 0)) {
+			{
+				gchar *tlw_n14 = NULL;
+				tlw_n14 = g_steal_pointer(&first);
+				g_clear_pointer(&(o)->msg, g_free);
+				(o)->msg = tlw_n14;
+			}
+		}
+		else if ((tlw_str_len(how) > 0)) {
+			{
+				gchar *tlw_n15 = NULL;
+				tlw_n15 = g_strdup_printf("crashed (%s)", how);
+				g_clear_pointer(&(o)->msg, g_free);
+				(o)->msg = tlw_n15;
+			}
+		}
+		else {
+			{
+				gchar *tlw_n16 = NULL;
+				tlw_n16 = g_strdup("returned out of the harness");
+				g_clear_pointer(&(o)->msg, g_free);
+				(o)->msg = tlw_n16;
+			}
+		}
+		return g_steal_pointer(&o);
+	}
+	if ((tlw_str_len(how) > 0)) {
+		g_autofree gchar *why = NULL;
+		why = g_strdup(how);
+		if ((tlw_str_len(first) > 0)) {
+			{
+				gchar *tlw_n17 = NULL;
+				tlw_n17 = g_strdup_printf("%s (%s)", first, how);
+				g_clear_pointer(&why, g_free);
+				why = tlw_n17;
+			}
+		}
+		{
+			gchar *tlw_n18 = NULL;
+			tlw_n18 = g_strdup_printf("the harness ended with %s outside any input", why);
+			g_clear_pointer(&(o)->broken, g_free);
+			(o)->broken = tlw_n18;
+		}
+	}
+	return g_steal_pointer(&o);
+}
+
+/*
+ * tc_fuzz_run_cases:
+ * @exe: (transfer none): a `str`
+ * @timeout_secs: a `i64`
+ * @lines: (transfer none): a `[str]`
+ *
+ * Defined at fuzz.tlw:1031.
+ *
+ * Returns: (transfer full): a `Outcome`
+ */
+TcFuzzOutcome *
+tc_fuzz_run_cases(
+	const gchar *exe,
+	gint64 timeout_secs,
+	GPtrArray *lines
+){
+	g_autoptr(TcFuzzOutcome) all = NULL;
+	gint64 start = 0;
+	all = tc_fuzz_outcome_new(g_array_new(FALSE, TRUE, sizeof(gint64)), (-1), g_strdup(""), FALSE, g_strdup(""));
+	start = 0;
+	while ((start < ((gint64)(lines)->len))) {
+		GString *input __attribute__((cleanup(tlw_cleanup_GString))) = NULL;
+		gint64 i = 0;
+		g_autofree gchar *raw = NULL;
+		g_autoptr(TcFuzzOutcome) o = NULL;
+		gint64 next = 0;
+		input = tlw_buf_new();
+		i = start;
+		while ((i < ((gint64)(lines)->len))) {
+			tlw_buf_push(input, ((gchar *)g_ptr_array_index(lines, tlw_index(i, lines->len))));
+			tlw_buf_push(input, "\n");
+			i += 1;
+		}
+		{
+			g_autoptr(GPtrArray) tlw_a0 = NULL;
+			tlw_a0 = g_ptr_array_new_with_free_func(g_free);
+			g_ptr_array_add(tlw_a0, g_strdup(exe));
+			g_ptr_array_add(tlw_a0, g_strdup_printf("%" G_GINT64_FORMAT, (gint64)(timeout_secs)));
+			raw = tc_fuzz_run_child(tlw_a0, tlw_buf_str(input));
+		}
+		o = tc_fuzz_read_run(raw, (((gint64)(lines)->len) - start), timeout_secs);
+		next = ((gint64)(lines)->len);
+		{
+			guint tlw_i1 = 0;
+			gint64 k = 0;
+			gint64 s = 0;
+			for (tlw_i1 = 0; tlw_i1 < (o)->status->len; tlw_i1++) {
+				k = (gint64)tlw_i1;
+				s = g_array_index((o)->status, gint64, tlw_i1);
+				{
+					gint64 tlw_e2 = 0;
+					tlw_e2 = s;
+					g_array_append_vals((all)->status, &tlw_e2, 1);
+				}
+				if (((s == 3) && (next == ((gint64)(lines)->len)))) {
+					next = (start + k);
+				}
+			}
+		}
+		if (((tlw_str_len((o)->broken) > 0) || ((o)->fail_at >= 0))) {
+			{
+				gchar *tlw_n3 = NULL;
+				tlw_n3 = g_strdup((o)->broken);
+				g_clear_pointer(&(all)->broken, g_free);
+				(all)->broken = tlw_n3;
+			}
+			if (((o)->fail_at >= 0)) {
+				(all)->fail_at = (start + (o)->fail_at);
+			}
+			{
+				gchar *tlw_n4 = NULL;
+				tlw_n4 = g_strdup((o)->msg);
+				g_clear_pointer(&(all)->msg, g_free);
+				(all)->msg = tlw_n4;
+			}
+			(all)->timeout = (o)->timeout;
+			while ((((gint64)((all)->status)->len) > ((gint64)(lines)->len))) {
+				{
+					gint64 tlw_e5 = 0;
+					tlw_e5 = g_array_index((all)->status, gint64, tlw_array_pop_check((all)->status->len));
+					g_array_set_size((all)->status, (all)->status->len - 1);
+					(void)(tlw_e5);
+				}
+			}
+			return g_steal_pointer(&all);
+		}
+		if ((next == ((gint64)(lines)->len))) {
+			break;
+		}
+		while ((((gint64)((all)->status)->len) > next)) {
+			{
+				gint64 tlw_e6 = 0;
+				tlw_e6 = g_array_index((all)->status, gint64, tlw_array_pop_check((all)->status->len));
+				g_array_set_size((all)->status, (all)->status->len - 1);
+				(void)(tlw_e6);
+			}
+		}
+		start = next;
+	}
+	return g_steal_pointer(&all);
+}
+
+/*
+ * tc_fuzz_input_lines:
+ * @p: (transfer none): a `FuzzPlan`
+ * @k: a `i64`
+ * @batch: (transfer none): a `[Args]`
+ *
+ * Defined at fuzz.tlw:1105.
+ *
+ * Returns: (transfer full): a `[str]`
+ */
+GPtrArray *
+tc_fuzz_input_lines(
+	TcFuzzFuzzPlan *p,
+	gint64 k,
+	GPtrArray *batch
+){
+	g_autoptr(GPtrArray) out = NULL;
+	out = g_ptr_array_new_with_free_func(g_free);
+	{
+		guint tlw_i0 = 0;
+		TallowFuzzArgs *a = NULL;
+		for (tlw_i0 = 0; tlw_i0 < batch->len; tlw_i0++) {
+			g_autofree gchar *w = NULL;
+			a = (TallowFuzzArgs *)g_ptr_array_index(batch, tlw_i0);
+			w = tallow_fuzz_encode_args((p)->tab, (p)->params, a);
+			g_ptr_array_add(out, g_strdup_printf("%" G_GINT64_FORMAT " %s", (gint64)(k), w));
+		}
+	}
+	return g_steal_pointer(&out);
+}
+
+/*
+ * tc_fuzz_depth_at:
+ * @size: a `i64`
+ *
+ * Defined at fuzz.tlw:1115.
+ *
+ * Returns: a `i64`
+ */
+gint64
+tc_fuzz_depth_at(
+	gint64 size
+){
+	return (1 + (size / 20));
+}
+
+/*
+ * tc_fuzz_shrink_failure:
+ * @exe: (transfer none): a `str`
+ * @p: (transfer none): a `FuzzPlan`
+ * @k: a `i64`
+ * @o: (transfer none): a `FuzzOpts`
+ * @start: (transfer full): a `Args`
+ * @msg: (transfer full): a `str`
+ * @timeout: a `bool`
+ *
+ * Defined at fuzz.tlw:1120.
+ *
+ * Returns: (transfer full): a `FuzzResult`
+ */
+TcFuzzFuzzResult *
+tc_fuzz_shrink_failure(
+	const gchar *exe,
+	TcFuzzFuzzPlan *p,
+	gint64 k,
+	TcFuzzFuzzOpts *o,
+	TallowFuzzArgs *start,
+	gchar *msg,
+	gboolean timeout
+){
+	g_autoptr(TallowFuzzArgs) start_owned = NULL;
+	g_autofree gchar *msg_owned = NULL;
+	start_owned = start;
+	msg_owned = msg;
+	{
+		g_autoptr(TallowFuzzArgs) cur = NULL;
+		g_autofree gchar *cur_msg = NULL;
+		gint64 steps = 0;
+		gint64 tries = 0;
+		cur = g_steal_pointer(&start_owned);
+		cur_msg = g_steal_pointer(&msg_owned);
+		steps = 0;
+		tries = 0;
+		while ((tries < 2000)) {
+			g_autoptr(GPtrArray) cands = NULL;
+			g_autoptr(GPtrArray) batch = NULL;
+			g_autoptr(TcFuzzOutcome) out = NULL;
+			cands = tallow_fuzz_shrink_args((p)->tab, (p)->params, cur);
+			if ((((gint64)(cands)->len) == 0)) {
+				break;
+			}
+			batch = g_ptr_array_new_with_free_func((GDestroyNotify)tallow_fuzz_args_free);
+			{
+				guint tlw_i0 = 0;
+				gint64 i = 0;
+				TallowFuzzArgs *cand = NULL;
+				for (tlw_i0 = 0; tlw_i0 < cands->len; tlw_i0++) {
+					i = (gint64)tlw_i0;
+					cand = (TallowFuzzArgs *)g_ptr_array_index(cands, tlw_i0);
+					if ((i >= 100)) {
+						break;
+					}
+					g_ptr_array_add(batch, tallow_fuzz_args_new(tallow_fuzz_vals_copy((cand)->vals)));
+				}
+			}
+			{
+				g_autoptr(GPtrArray) tlw_t1 = NULL;
+				out = tc_fuzz_run_cases(exe, (o)->timeout, (tlw_t1 = tc_fuzz_input_lines(p, k, batch)));
+			}
+			tries += ((gint64)(batch)->len);
+			if ((((out)->fail_at < 0) || ((out)->timeout != timeout))) {
+				break;
+			}
+			{
+				TallowFuzzArgs *tlw_n2 = NULL;
+				tlw_n2 = tallow_fuzz_args_new(tallow_fuzz_vals_copy((((TallowFuzzArgs *)g_ptr_array_index(batch, tlw_index((out)->fail_at, batch->len))))->vals));
+				g_clear_pointer(&cur, tallow_fuzz_args_free);
+				cur = tlw_n2;
+			}
+			{
+				gchar *tlw_n3 = NULL;
+				tlw_n3 = g_strdup((out)->msg);
+				g_clear_pointer(&cur_msg, g_free);
+				cur_msg = tlw_n3;
+			}
+			steps += 1;
+		}
+		return tc_fuzz_fuzz_result_new(g_strdup((p)->name), g_strdup("FAILED"), 0, 0, g_strdup(""), tallow_fuzz_show_call((p)->tab, (p)->name, (p)->params, cur), g_steal_pointer(&cur_msg), steps);
+	}
+}
+
+/*
+ * tc_fuzz_fuzz_plan:
+ * @exe: (transfer none): a `str`
+ * @p: (transfer none): a `FuzzPlan`
+ * @k: a `i64`
+ * @o: (transfer none): a `FuzzOpts`
+ *
+ * Defined at fuzz.tlw:1155.
+ *
+ * Returns: (transfer full): a `FuzzResult`
+ */
+TcFuzzFuzzResult *
+tc_fuzz_fuzz_plan(
+	const gchar *exe,
+	TcFuzzFuzzPlan *p,
+	gint64 k,
+	TcFuzzFuzzOpts *o
+){
+	g_autoptr(TcFuzzFuzzResult) res = NULL;
+	g_autoptr(TallowFuzzRng) r = NULL;
+	gint64 idx = 0;
+	gint64 limit = 0;
+	res = tc_fuzz_fuzz_result_new(g_strdup((p)->name), g_strdup("ok"), 0, 0, g_strdup(""), g_strdup(""), g_strdup(""), 0);
+	if ((tlw_str_len((p)->skip) > 0)) {
+		{
+			gchar *tlw_n0 = NULL;
+			tlw_n0 = g_strdup("skipped");
+			g_clear_pointer(&(res)->verdict, g_free);
+			(res)->verdict = tlw_n0;
+		}
+		{
+			gchar *tlw_n1 = NULL;
+			tlw_n1 = g_strdup((p)->skip);
+			g_clear_pointer(&(res)->detail, g_free);
+			(res)->detail = tlw_n1;
+		}
+		return g_steal_pointer(&res);
+	}
+	r = tallow_fuzz_rng_for((o)->seed, (p)->name);
+	idx = 0;
+	limit = (((o)->runs * 10) + 100);
+	while ((((res)->passed < (o)->runs) && (((res)->passed + (res)->rejected) < limit))) {
+		gint64 want = 0;
+		g_autoptr(GPtrArray) batch = NULL;
+		g_autoptr(TcFuzzOutcome) out = NULL;
+		want = ((o)->runs - (res)->passed);
+		if (((res)->rejected > 0)) {
+			want = (((want * ((res)->passed + (res)->rejected)) / ((res)->passed + 1)) + 1);
+		}
+		if ((want > ((limit - (res)->passed) - (res)->rejected))) {
+			want = ((limit - (res)->passed) - (res)->rejected);
+		}
+		batch = g_ptr_array_new_with_free_func((GDestroyNotify)tallow_fuzz_args_free);
+		{
+			gint64 _ = 0;
+			gint64 tlw_end2 = 0;
+			tlw_end2 = want;
+			for (_ = 0; _ < tlw_end2; _++) {
+				gint64 size = 0;
+				g_autoptr(TallowFuzzArgs) a = NULL;
+				g_autoptr(TallowFuzzRng) nx = NULL;
+				size = (idx % 100);
+				{
+					TlwTuple16 tlw_d3 __attribute__((cleanup(tlw_tuple16_clear))) = tlw_tuple16_zero();
+					tlw_d3 = tallow_fuzz_gen_args((p)->tab, (p)->params, size, tc_fuzz_depth_at(size), g_steal_pointer(&r));
+					a = g_steal_pointer(&tlw_d3.f0);
+					nx = g_steal_pointer(&tlw_d3.f1);
+				}
+				g_ptr_array_add(batch, g_steal_pointer(&a));
+				{
+					TallowFuzzRng *tlw_n4 = NULL;
+					tlw_n4 = g_steal_pointer(&nx);
+					g_clear_pointer(&r, tallow_fuzz_rng_free);
+					r = tlw_n4;
+				}
+				idx += 1;
+			}
+		}
+		{
+			g_autoptr(GPtrArray) tlw_t5 = NULL;
+			out = tc_fuzz_run_cases(exe, (o)->timeout, (tlw_t5 = tc_fuzz_input_lines(p, k, batch)));
+		}
+		{
+			guint tlw_i6 = 0;
+			gint64 s = 0;
+			for (tlw_i6 = 0; tlw_i6 < (out)->status->len; tlw_i6++) {
+				s = g_array_index((out)->status, gint64, tlw_i6);
+				if ((s == 0)) {
+					(res)->passed += 1;
+				}
+				else if ((s == 1)) {
+					(res)->rejected += 1;
+				}
+			}
+		}
+		if ((tlw_str_len((out)->broken) > 0)) {
+			{
+				gchar *tlw_n7 = NULL;
+				tlw_n7 = g_strdup("error");
+				g_clear_pointer(&(res)->verdict, g_free);
+				(res)->verdict = tlw_n7;
+			}
+			{
+				gchar *tlw_n8 = NULL;
+				tlw_n8 = g_strdup((out)->broken);
+				g_clear_pointer(&(res)->detail, g_free);
+				(res)->detail = tlw_n8;
+			}
+			return g_steal_pointer(&res);
+		}
+		if (((out)->fail_at >= 0)) {
+			g_autoptr(TallowFuzzArgs) start = NULL;
+			g_autoptr(TcFuzzFuzzResult) f = NULL;
+			start = tallow_fuzz_args_new(tallow_fuzz_vals_copy((((TallowFuzzArgs *)g_ptr_array_index(batch, tlw_index((out)->fail_at, batch->len))))->vals));
+			f = tc_fuzz_shrink_failure(exe, p, k, o, g_steal_pointer(&start), g_strdup((out)->msg), (out)->timeout);
+			(f)->passed = (res)->passed;
+			(f)->rejected = (res)->rejected;
+			return g_steal_pointer(&f);
+		}
+	}
+	if (((res)->passed < (o)->runs)) {
+		{
+			gchar *tlw_n9 = NULL;
+			tlw_n9 = g_strdup("gave up");
+			g_clear_pointer(&(res)->verdict, g_free);
+			(res)->verdict = tlw_n9;
+		}
+	}
+	else {
+		(res)->passed = (o)->runs;
+	}
+	return g_steal_pointer(&res);
+}
+
+/*
+ * tc_fuzz_percent:
+ * @part: a `i64`
+ * @whole: a `i64`
+ *
+ * Defined at fuzz.tlw:1213.
+ *
+ * Returns: a `i64`
+ */
+gint64
+tc_fuzz_percent(
+	gint64 part,
+	gint64 whole
+){
+	if ((whole == 0)) {
+		return 0;
+	}
+	return (((part * 100) + (whole / 2)) / whole);
+}
+
+/*
+ * tc_fuzz_guidance:
+ * @p: (transfer none): a `FuzzPlan`
+ * @rejected: a `i64`
+ * @total: a `i64`
+ *
+ * Defined at fuzz.tlw:1221.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tc_fuzz_guidance(
+	TcFuzzFuzzPlan *p,
+	gint64 rejected,
+	gint64 total
+){
+	g_autoptr(GPtrArray) parts = NULL;
+	parts = g_ptr_array_new_with_free_func(g_free);
+	if ((((gint64)((p)->bounds)->len) > 0)) {
+		{
+			g_autofree gchar *tlw_t0 = NULL;
+			g_ptr_array_add(parts, g_strdup_printf("requires-guided: %s", (tlw_t0 = tlw_str_join((p)->bounds, ", "))));
+		}
+	}
+	if ((((gint64)((p)->filtered)->len) > 0)) {
+		g_autoptr(GPtrArray) quoted = NULL;
+		quoted = g_ptr_array_new_with_free_func(g_free);
+		{
+			guint tlw_i1 = 0;
+			const gchar *t = NULL;
+			for (tlw_i1 = 0; tlw_i1 < (p)->filtered->len; tlw_i1++) {
+				t = (const gchar *)g_ptr_array_index((p)->filtered, tlw_i1);
+				g_ptr_array_add(quoted, g_strdup_printf("`%s`", t));
+			}
+		}
+		{
+			g_autofree gchar *tlw_t2 = NULL;
+			g_ptr_array_add(parts, g_strdup_printf("filtered by %s: %" G_GINT64_FORMAT "%% rejected", (tlw_t2 = tlw_str_join(quoted, ", ")), (gint64)(tc_fuzz_percent(rejected, total))));
+		}
+	}
+	else if ((rejected > 0)) {
+		g_ptr_array_add(parts, g_strdup_printf("%" G_GINT64_FORMAT "%% rejected", (gint64)(tc_fuzz_percent(rejected, total))));
+	}
+	return tlw_str_join(parts, "; ");
+}
+
+/*
+ * tc_fuzz_repro:
+ * @o: (transfer none): a `FuzzOpts`
+ * @name: (transfer none): a `str`
+ *
+ * Defined at fuzz.tlw:1239.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tc_fuzz_repro(
+	TcFuzzFuzzOpts *o,
+	const gchar *name
+){
+	return g_strdup_printf("tallow fuzz %s -f %s --seed %" G_GUINT64_FORMAT "%s", (o)->file, name, (guint64)((o)->seed), (o)->extra);
+}
+
+/*
+ * tc_fuzz_report_text:
+ * @o: (transfer none): a `FuzzOpts`
+ * @plans: (transfer none): a `[FuzzPlan]`
+ * @results: (transfer none): a `[FuzzResult]`
+ *
+ * Defined at fuzz.tlw:1244.
+ *
+ * Returns: a `(str, i64)`
+ */
+TlwTuple2
+tc_fuzz_report_text(
+	TcFuzzFuzzOpts *o,
+	GPtrArray *plans,
+	GPtrArray *results
+){
+	GString *b __attribute__((cleanup(tlw_cleanup_GString))) = NULL;
+	gint64 failed = 0;
+	gint64 passed = 0;
+	gint64 skipped = 0;
+	gint64 gave_up = 0;
+	gint64 status = 0;
+	b = tlw_buf_new();
+	failed = 0;
+	passed = 0;
+	skipped = 0;
+	gave_up = 0;
+	if ((o)->tap) {
+		{
+			g_autofree gchar *tlw_t0 = NULL;
+			tlw_buf_push(b, (tlw_t0 = g_strdup_printf("TAP version 13\n1..%" G_GINT64_FORMAT "\n", (gint64)(((gint64)(results)->len)))));
+		}
+	}
+	else {
+		{
+			g_autofree gchar *tlw_t1 = NULL;
+			tlw_buf_push(b, (tlw_t1 = g_strdup_printf("fuzz %s: seed %" G_GUINT64_FORMAT ", %" G_GINT64_FORMAT " runs per function\n", (o)->file, (guint64)((o)->seed), (gint64)((o)->runs))));
+		}
+	}
+	{
+		guint tlw_i2 = 0;
+		gint64 i = 0;
+		TcFuzzFuzzResult *r = NULL;
+		for (tlw_i2 = 0; tlw_i2 < results->len; tlw_i2++) {
+			TcFuzzFuzzPlan *p = NULL;
+			gint64 total = 0;
+			g_autofree gchar *g = NULL;
+			g_autofree gchar *gs = NULL;
+			i = (gint64)tlw_i2;
+			r = (TcFuzzFuzzResult *)g_ptr_array_index(results, tlw_i2);
+			p = ((TcFuzzFuzzPlan *)g_ptr_array_index(plans, tlw_index(i, plans->len)));
+			total = ((r)->passed + (r)->rejected);
+			g = tc_fuzz_guidance(p, (r)->rejected, total);
+			gs = g_strdup("");
+			if ((tlw_str_len(g) > 0)) {
+				{
+					gchar *tlw_n3 = NULL;
+					tlw_n3 = g_strdup_printf(" (%s)", g);
+					g_clear_pointer(&gs, g_free);
+					gs = tlw_n3;
+				}
+			}
+			if (tlw_str_eq((r)->verdict, "ok")) {
+				passed += 1;
+				if ((o)->tap) {
+					{
+						g_autofree gchar *tlw_t4 = NULL;
+						tlw_buf_push(b, (tlw_t4 = g_strdup_printf("ok %" G_GINT64_FORMAT " - %s # %" G_GINT64_FORMAT " runs%s\n", (gint64)((i + 1)), (r)->name, (gint64)((r)->passed), gs)));
+					}
+				}
+				else {
+					{
+						g_autofree gchar *tlw_t5 = NULL;
+						tlw_buf_push(b, (tlw_t5 = g_strdup_printf("%s: ok, %" G_GINT64_FORMAT " runs%s\n", (r)->name, (gint64)((r)->passed), gs)));
+					}
+				}
+			}
+			else if (tlw_str_eq((r)->verdict, "skipped")) {
+				skipped += 1;
+				if ((o)->tap) {
+					{
+						g_autofree gchar *tlw_t6 = NULL;
+						tlw_buf_push(b, (tlw_t6 = g_strdup_printf("ok %" G_GINT64_FORMAT " - %s # SKIP %s\n", (gint64)((i + 1)), (r)->name, (r)->detail)));
+					}
+				}
+				else {
+					{
+						g_autofree gchar *tlw_t7 = NULL;
+						tlw_buf_push(b, (tlw_t7 = g_strdup_printf("%s: skipped: %s\n", (r)->name, (r)->detail)));
+					}
+				}
+			}
+			else if (tlw_str_eq((r)->verdict, "gave up")) {
+				gave_up += 1;
+				if ((o)->tap) {
+					{
+						g_autofree gchar *tlw_t8 = NULL;
+						tlw_buf_push(b, (tlw_t8 = g_strdup_printf("ok %" G_GINT64_FORMAT " - %s # SKIP gave up: %" G_GINT64_FORMAT " of %" G_GINT64_FORMAT " inputs passed requires%s\n", (gint64)((i + 1)), (r)->name, (gint64)((r)->passed), (gint64)((o)->runs), gs)));
+					}
+				}
+				else {
+					{
+						g_autofree gchar *tlw_t9 = NULL;
+						tlw_buf_push(b, (tlw_t9 = g_strdup_printf("%s: gave up: only %" G_GINT64_FORMAT " of %" G_GINT64_FORMAT " inputs passed requires%s\n", (r)->name, (gint64)((r)->passed), (gint64)(total), gs)));
+					}
+				}
+			}
+			else if (tlw_str_eq((r)->verdict, "error")) {
+				failed += 1;
+				if ((o)->tap) {
+					{
+						g_autofree gchar *tlw_t10 = NULL;
+						tlw_buf_push(b, (tlw_t10 = g_strdup_printf("not ok %" G_GINT64_FORMAT " - %s\n  # %s\n", (gint64)((i + 1)), (r)->name, (r)->detail)));
+					}
+				}
+				else {
+					{
+						g_autofree gchar *tlw_t11 = NULL;
+						tlw_buf_push(b, (tlw_t11 = g_strdup_printf("%s: error: %s\n", (r)->name, (r)->detail)));
+					}
+				}
+			}
+			else {
+				const gchar *pl = NULL;
+				failed += 1;
+				pl = "s";
+				if (((r)->steps == 1)) {
+					pl = "";
+				}
+				if ((o)->tap) {
+					{
+						g_autofree gchar *tlw_t12 = NULL;
+						g_autofree gchar *tlw_t13 = NULL;
+						tlw_buf_push(b, (tlw_t13 = g_strdup_printf("not ok %" G_GINT64_FORMAT " - %s\n  # %s\n  # counterexample: %s\n  # reproduce: %s\n", (gint64)((i + 1)), (r)->name, (r)->msg, (r)->call, (tlw_t12 = tc_fuzz_repro(o, (r)->name)))));
+					}
+				}
+				else {
+					const gchar *rl = NULL;
+					rl = "s";
+					if (((r)->passed == 0)) {
+						rl = "";
+					}
+					{
+						g_autofree gchar *tlw_t14 = NULL;
+						g_autofree gchar *tlw_t15 = NULL;
+						tlw_buf_push(b, (tlw_t15 = g_strdup_printf("%s: FAILED after %" G_GINT64_FORMAT " run%s%s\n  %s\n  counterexample (shrunk in %" G_GINT64_FORMAT " step%s): %s\n  reproduce: %s\n", (r)->name, (gint64)(((r)->passed + 1)), rl, gs, (r)->msg, (gint64)((r)->steps), pl, (r)->call, (tlw_t14 = tc_fuzz_repro(o, (r)->name)))));
+					}
+				}
+			}
+		}
+	}
+	if ((!(o)->tap)) {
+		{
+			g_autofree gchar *tlw_t16 = NULL;
+			tlw_buf_push(b, (tlw_t16 = g_strdup_printf("fuzz: %" G_GINT64_FORMAT " functions, %" G_GINT64_FORMAT " passed, %" G_GINT64_FORMAT " failed, %" G_GINT64_FORMAT " skipped\n", (gint64)(((gint64)(results)->len)), (gint64)(passed), (gint64)(failed), (gint64)((skipped + gave_up)))));
+		}
+	}
+	status = 0;
+	if ((failed > 0)) {
+		status = 1;
+	}
+	return tlw_tuple2_make(tlw_buf_take(b), status);
+}
+
+/*
  * tc_yaml_yl:
  * @indent: a `i64`
  * @text: (transfer none): a `str`
@@ -73596,7 +79489,7 @@ tc_yaml_hex_at(
  *
  * Returns: a `(Yaml, i64)`
  */
-TlwTuple3
+TlwTuple4
 tc_yaml_quoted_at(
 	const gchar *t,
 	gint64 at,
@@ -73622,7 +79515,7 @@ tc_yaml_quoted_at(
 				i += 2;
 				continue;
 			}
-			return tlw_tuple3_make(tc_yaml_yaml_new_y_str(tlw_bytes_slice(out, 0, ((gint64)(out)->len)), TRUE, line, (col + at)), (i + 1));
+			return tlw_tuple4_make(tc_yaml_yaml_new_y_str(tlw_bytes_slice(out, 0, ((gint64)(out)->len)), TRUE, line, (col + at)), (i + 1));
 		}
 		if (((c == '\\') && (q == '"'))) {
 			guint8 e = 0;
@@ -73680,7 +79573,7 @@ tc_yaml_quoted_at(
 				{
 					g_autofree gchar *tlw_t6 = NULL;
 					g_autofree gchar *tlw_t7 = NULL;
-					return tlw_tuple3_make(tc_yaml_yerr("E0901", (tlw_t7 = g_strdup_printf("unknown escape `\\%s` in a double-quoted string", (tlw_t6 = tlw_str_from_byte(e)))), line, (col + i)), (-1));
+					return tlw_tuple4_make(tc_yaml_yerr("E0901", (tlw_t7 = g_strdup_printf("unknown escape `\\%s` in a double-quoted string", (tlw_t6 = tlw_str_from_byte(e)))), line, (col + i)), (-1));
 				}
 			}
 			if ((n > 0)) {
@@ -73690,7 +79583,7 @@ tc_yaml_quoted_at(
 					{
 						g_autofree gchar *tlw_t8 = NULL;
 						g_autofree gchar *tlw_t9 = NULL;
-						return tlw_tuple3_make(tc_yaml_yerr("E0901", (tlw_t9 = g_strdup_printf("`\\%s` needs %" G_GINT64_FORMAT " hex digits", (tlw_t8 = tlw_str_from_byte(e)), (gint64)(n))), line, (col + i)), (-1));
+						return tlw_tuple4_make(tc_yaml_yerr("E0901", (tlw_t9 = g_strdup_printf("`\\%s` needs %" G_GINT64_FORMAT " hex digits", (tlw_t8 = tlw_str_from_byte(e)), (gint64)(n))), line, (col + i)), (-1));
 					}
 				}
 				{
@@ -73719,7 +79612,7 @@ tc_yaml_quoted_at(
 		}
 		i += 1;
 	}
-	return tlw_tuple3_make(tc_yaml_yerr("E0901", "unterminated quoted string (a quoted scalar must end on its line)", line, (col + at)), (-1));
+	return tlw_tuple4_make(tc_yaml_yerr("E0901", "unterminated quoted string (a quoted scalar must end on its line)", line, (col + at)), (-1));
 }
 
 /*
@@ -73797,7 +79690,7 @@ tc_yaml_flow_seq(
 			g_autoptr(TcYamlYaml) v = NULL;
 			gint64 next = 0;
 			{
-				TlwTuple3 tlw_d0 __attribute__((cleanup(tlw_tuple3_clear))) = tlw_tuple3_zero();
+				TlwTuple4 tlw_d0 __attribute__((cleanup(tlw_tuple4_clear))) = tlw_tuple4_zero();
 				tlw_d0 = tc_yaml_quoted_at(t, i, line, col);
 				v = g_steal_pointer(&tlw_d0.f0);
 				next = tlw_d0.f1;
@@ -73884,7 +79777,7 @@ tc_yaml_yaml_inline(
 		g_autoptr(TcYamlYaml) v = NULL;
 		gint64 next = 0;
 		{
-			TlwTuple3 tlw_d4 __attribute__((cleanup(tlw_tuple3_clear))) = tlw_tuple3_zero();
+			TlwTuple4 tlw_d4 __attribute__((cleanup(tlw_tuple4_clear))) = tlw_tuple4_zero();
 			tlw_d4 = tc_yaml_quoted_at(t, 0, line, col);
 			v = g_steal_pointer(&tlw_d4.f0);
 			next = tlw_d4.f1;
@@ -73943,7 +79836,7 @@ tc_yaml_split_key(
 		gint64 next = 0;
 		gint64 j = 0;
 		{
-			TlwTuple3 tlw_d0 __attribute__((cleanup(tlw_tuple3_clear))) = tlw_tuple3_zero();
+			TlwTuple4 tlw_d0 __attribute__((cleanup(tlw_tuple4_clear))) = tlw_tuple4_zero();
 			tlw_d0 = tc_yaml_quoted_at(t, 0, line, col);
 			k = g_steal_pointer(&tlw_d0.f0);
 			next = tlw_d0.f1;
@@ -74041,7 +79934,7 @@ tc_yaml_deeper(
  *
  * Returns: a `(Yaml, i64)`
  */
-TlwTuple3
+TlwTuple4
 tc_yaml_yp_seq(
 	GPtrArray *ls,
 	gint64 start,
@@ -74061,7 +79954,7 @@ tc_yaml_yp_seq(
 			if (in_map) {
 				break;
 			}
-			return tlw_tuple3_make(tc_yaml_yerr("E0901", "expected a `- ` item: a list cannot continue with a mapping key", (((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->line, ((((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->indent + 1)), (-1));
+			return tlw_tuple4_make(tc_yaml_yerr("E0901", "expected a `- ` item: a list cannot continue with a mapping key", (((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->line, ((((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->indent + 1)), (-1));
 		}
 		dl = (((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->line;
 		dc = ((((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->indent + 1);
@@ -74070,13 +79963,13 @@ tc_yaml_yp_seq(
 			g_autoptr(TcYamlYaml) child = NULL;
 			gint64 next = 0;
 			{
-				TlwTuple3 tlw_d0 __attribute__((cleanup(tlw_tuple3_clear))) = tlw_tuple3_zero();
+				TlwTuple4 tlw_d0 __attribute__((cleanup(tlw_tuple4_clear))) = tlw_tuple4_zero();
 				tlw_d0 = tc_yaml_yp_block(ls, i, (((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->indent);
 				child = g_steal_pointer(&tlw_d0.f0);
 				next = tlw_d0.f1;
 			}
 			if ((next < 0)) {
-				return tlw_tuple3_make(g_steal_pointer(&child), (-1));
+				return tlw_tuple4_make(g_steal_pointer(&child), (-1));
 			}
 			g_ptr_array_add(items, g_steal_pointer(&child));
 			i = next;
@@ -74086,9 +79979,9 @@ tc_yaml_yp_seq(
 		}
 	}
 	if (tc_yaml_deeper(ls, i, ind)) {
-		return tlw_tuple3_make(tc_yaml_yerr("E0901", "inconsistent indentation", (((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->line, ((((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->indent + 1)), (-1));
+		return tlw_tuple4_make(tc_yaml_yerr("E0901", "inconsistent indentation", (((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->line, ((((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->indent + 1)), (-1));
 	}
-	return tlw_tuple3_make(tc_yaml_yaml_new_y_seq(g_steal_pointer(&items), line, (ind + 1)), i);
+	return tlw_tuple4_make(tc_yaml_yaml_new_y_seq(g_steal_pointer(&items), line, (ind + 1)), i);
 }
 
 /*
@@ -74101,7 +79994,7 @@ tc_yaml_yp_seq(
  *
  * Returns: a `(Yaml, i64)`
  */
-TlwTuple3
+TlwTuple4
 tc_yaml_yp_map(
 	GPtrArray *ls,
 	gint64 start,
@@ -74124,14 +80017,14 @@ tc_yaml_yp_map(
 		g_autoptr(TcYamlKeySplit) ks = NULL;
 		l = ((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len)));
 		if (tlw_str_eq((l)->text, "-")) {
-			return tlw_tuple3_make(tc_yaml_yerr("E0901", "a `- ` item inside a mapping (indent it under a key)", (l)->line, ((l)->indent + 1)), (-1));
+			return tlw_tuple4_make(tc_yaml_yerr("E0901", "a `- ` item inside a mapping (indent it under a key)", (l)->line, ((l)->indent + 1)), (-1));
 		}
 		ks = tc_yaml_split_key((l)->text, (l)->line, ((l)->indent + 1));
 		if ((!(ks)->is_key)) {
-			return tlw_tuple3_make(tc_yaml_yerr("E0901", "expected `key: value`", (l)->line, ((l)->indent + 1)), (-1));
+			return tlw_tuple4_make(tc_yaml_yerr("E0901", "expected `key: value`", (l)->line, ((l)->indent + 1)), (-1));
 		}
 		if ((((ks)->err)->tag == TC_YAML_YAML_Y_ERR)) {
-			return tlw_tuple3_make(tc_yaml_yerr(tc_yaml_errcode((ks)->err), tc_yaml_errmsg((ks)->err), tc_yaml_yaml_line((ks)->err), tc_yaml_yaml_col((ks)->err)), (-1));
+			return tlw_tuple4_make(tc_yaml_yerr(tc_yaml_errcode((ks)->err), tc_yaml_errmsg((ks)->err), tc_yaml_yaml_line((ks)->err), tc_yaml_yaml_col((ks)->err)), (-1));
 		}
 		{
 			guint tlw_i0 = 0;
@@ -74141,7 +80034,7 @@ tc_yaml_yp_map(
 				if (tlw_str_eq(k, (ks)->key)) {
 					{
 						g_autofree gchar *tlw_t1 = NULL;
-						return tlw_tuple3_make(tc_yaml_yerr("E0901", (tlw_t1 = g_strdup_printf("duplicate key `%s`", (ks)->key)), (l)->line, ((l)->indent + 1)), (-1));
+						return tlw_tuple4_make(tc_yaml_yerr("E0901", (tlw_t1 = g_strdup_printf("duplicate key `%s`", (ks)->key)), (l)->line, ((l)->indent + 1)), (-1));
 					}
 				}
 			}
@@ -74162,12 +80055,12 @@ tc_yaml_yp_map(
 			g_autoptr(TcYamlYaml) v = NULL;
 			v = tc_yaml_yaml_inline((ks)->rest, (l)->line, (((l)->indent + 1) + (ks)->rest_off));
 			if (((v)->tag == TC_YAML_YAML_Y_ERR)) {
-				return tlw_tuple3_make(g_steal_pointer(&v), (-1));
+				return tlw_tuple4_make(g_steal_pointer(&v), (-1));
 			}
 			if (tc_yaml_deeper(ls, i, ind)) {
 				{
 					g_autofree gchar *tlw_t4 = NULL;
-					return tlw_tuple3_make(tc_yaml_yerr("E0901", (tlw_t4 = g_strdup_printf("unexpected indentation: `%s` already has a value", (ks)->key)), (((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->line, ((((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->indent + 1)), (-1));
+					return tlw_tuple4_make(tc_yaml_yerr("E0901", (tlw_t4 = g_strdup_printf("unexpected indentation: `%s` already has a value", (ks)->key)), (((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->line, ((((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->indent + 1)), (-1));
 				}
 			}
 			g_ptr_array_add(vals, g_steal_pointer(&v));
@@ -74176,13 +80069,13 @@ tc_yaml_yp_map(
 			g_autoptr(TcYamlYaml) child = NULL;
 			gint64 next = 0;
 			{
-				TlwTuple3 tlw_d5 __attribute__((cleanup(tlw_tuple3_clear))) = tlw_tuple3_zero();
+				TlwTuple4 tlw_d5 __attribute__((cleanup(tlw_tuple4_clear))) = tlw_tuple4_zero();
 				tlw_d5 = tc_yaml_yp_block(ls, i, (((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->indent);
 				child = g_steal_pointer(&tlw_d5.f0);
 				next = tlw_d5.f1;
 			}
 			if ((next < 0)) {
-				return tlw_tuple3_make(g_steal_pointer(&child), (-1));
+				return tlw_tuple4_make(g_steal_pointer(&child), (-1));
 			}
 			g_ptr_array_add(vals, g_steal_pointer(&child));
 			i = next;
@@ -74191,13 +80084,13 @@ tc_yaml_yp_map(
 			g_autoptr(TcYamlYaml) child_2 = NULL;
 			gint64 next_2 = 0;
 			{
-				TlwTuple3 tlw_d6 __attribute__((cleanup(tlw_tuple3_clear))) = tlw_tuple3_zero();
+				TlwTuple4 tlw_d6 __attribute__((cleanup(tlw_tuple4_clear))) = tlw_tuple4_zero();
 				tlw_d6 = tc_yaml_yp_seq(ls, i, ind, TRUE);
 				child_2 = g_steal_pointer(&tlw_d6.f0);
 				next_2 = tlw_d6.f1;
 			}
 			if ((next_2 < 0)) {
-				return tlw_tuple3_make(g_steal_pointer(&child_2), (-1));
+				return tlw_tuple4_make(g_steal_pointer(&child_2), (-1));
 			}
 			g_ptr_array_add(vals, g_steal_pointer(&child_2));
 			i = next_2;
@@ -74207,9 +80100,9 @@ tc_yaml_yp_map(
 		}
 	}
 	if (tc_yaml_deeper(ls, i, ind)) {
-		return tlw_tuple3_make(tc_yaml_yerr("E0901", "inconsistent indentation", (((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->line, ((((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->indent + 1)), (-1));
+		return tlw_tuple4_make(tc_yaml_yerr("E0901", "inconsistent indentation", (((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->line, ((((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(i, ls->len))))->indent + 1)), (-1));
 	}
-	return tlw_tuple3_make(tc_yaml_yaml_new_y_map(g_steal_pointer(&keys), g_steal_pointer(&klines), g_steal_pointer(&kcols), g_steal_pointer(&vals), line, (ind + 1)), i);
+	return tlw_tuple4_make(tc_yaml_yaml_new_y_map(g_steal_pointer(&keys), g_steal_pointer(&klines), g_steal_pointer(&kcols), g_steal_pointer(&vals), line, (ind + 1)), i);
 }
 
 /*
@@ -74272,7 +80165,7 @@ tc_yaml_errmsg(
  *
  * Returns: a `(Yaml, i64)`
  */
-TlwTuple3
+TlwTuple4
 tc_yaml_yp_block(
 	GPtrArray *ls,
 	gint64 i,
@@ -74291,12 +80184,12 @@ tc_yaml_yp_block(
 	}
 	v = tc_yaml_yaml_inline((l)->text, (l)->line, ((l)->indent + 1));
 	if (((v)->tag == TC_YAML_YAML_Y_ERR)) {
-		return tlw_tuple3_make(g_steal_pointer(&v), (-1));
+		return tlw_tuple4_make(g_steal_pointer(&v), (-1));
 	}
 	if (tc_yaml_deeper(ls, (i + 1), ind)) {
-		return tlw_tuple3_make(tc_yaml_yerr("E0901", "unexpected indentation (multi-line plain scalars are not supported)", (((TcYamlYLine *)g_ptr_array_index(ls, tlw_index((i + 1), ls->len))))->line, ((((TcYamlYLine *)g_ptr_array_index(ls, tlw_index((i + 1), ls->len))))->indent + 1)), (-1));
+		return tlw_tuple4_make(tc_yaml_yerr("E0901", "unexpected indentation (multi-line plain scalars are not supported)", (((TcYamlYLine *)g_ptr_array_index(ls, tlw_index((i + 1), ls->len))))->line, ((((TcYamlYLine *)g_ptr_array_index(ls, tlw_index((i + 1), ls->len))))->indent + 1)), (-1));
 	}
-	return tlw_tuple3_make(g_steal_pointer(&v), (i + 1));
+	return tlw_tuple4_make(g_steal_pointer(&v), (i + 1));
 }
 
 /*
@@ -74329,7 +80222,7 @@ tc_yaml_yaml_parse(
 		return tc_yaml_yaml_new_y_null(1, 1);
 	}
 	{
-		TlwTuple3 tlw_d1 __attribute__((cleanup(tlw_tuple3_clear))) = tlw_tuple3_zero();
+		TlwTuple4 tlw_d1 __attribute__((cleanup(tlw_tuple4_clear))) = tlw_tuple4_zero();
 		tlw_d1 = tc_yaml_yp_block(ls, 0, (((TcYamlYLine *)g_ptr_array_index(ls, tlw_index(0, ls->len))))->indent);
 		v = g_steal_pointer(&tlw_d1.f0);
 		next = tlw_d1.f1;
@@ -74662,7 +80555,7 @@ tc_man_valid_gir(
  *
  * Returns: a `(str, [ManErr])`
  */
-TlwTuple4
+TlwTuple5
 tc_man_want_str(
 	TcYamlYaml *v,
 	const gchar *what
@@ -74673,14 +80566,14 @@ tc_man_want_str(
 		const gchar *s = NULL;
 		if (((v)->tag == TC_YAML_YAML_Y_STR)) {
 			s = (v)->u.y_str.s;
-			return tlw_tuple4_make(g_strdup(s), g_steal_pointer(&out));
+			return tlw_tuple5_make(g_strdup(s), g_steal_pointer(&out));
 		}
 		else {
 			{
 				g_autofree gchar *tlw_t0 = NULL;
 				g_ptr_array_add(out, tc_man_verr(v, (tlw_t0 = g_strdup_printf("`%s` must be a string, found %s", what, tc_yaml_yaml_kind(v)))));
 			}
-			return tlw_tuple4_make(g_strdup(""), g_steal_pointer(&out));
+			return tlw_tuple5_make(g_strdup(""), g_steal_pointer(&out));
 		}
 	}
 	tlw_unreachable();
@@ -74695,7 +80588,7 @@ tc_man_want_str(
  *
  * Returns: a `([str], [ManErr])`
  */
-TlwTuple5
+TlwTuple6
 tc_man_want_list(
 	TcYamlYaml *v,
 	const gchar *what
@@ -74743,7 +80636,7 @@ tc_man_want_list(
 			}
 		}
 	}
-	return tlw_tuple5_make(g_steal_pointer(&out), g_steal_pointer(&errs));
+	return tlw_tuple6_make(g_steal_pointer(&out), g_steal_pointer(&errs));
 }
 
 /*
@@ -74755,7 +80648,7 @@ tc_man_want_list(
  *
  * Returns: a `(bool, [ManErr])`
  */
-TlwTuple6
+TlwTuple7
 tc_man_want_bool(
 	TcYamlYaml *v,
 	const gchar *what
@@ -74765,16 +80658,16 @@ tc_man_want_bool(
 	errs = g_ptr_array_new_with_free_func((GDestroyNotify)tc_man_man_err_free);
 	s = tc_yaml_yaml_str(v);
 	if (((tlw_str_eq(s, "true") || tlw_str_eq(s, "True")) || tlw_str_eq(s, "TRUE"))) {
-		return tlw_tuple6_make(TRUE, g_steal_pointer(&errs));
+		return tlw_tuple7_make(TRUE, g_steal_pointer(&errs));
 	}
 	if (((tlw_str_eq(s, "false") || tlw_str_eq(s, "False")) || tlw_str_eq(s, "FALSE"))) {
-		return tlw_tuple6_make(FALSE, g_steal_pointer(&errs));
+		return tlw_tuple7_make(FALSE, g_steal_pointer(&errs));
 	}
 	{
 		g_autofree gchar *tlw_t0 = NULL;
 		g_ptr_array_add(errs, tc_man_verr(v, (tlw_t0 = g_strdup_printf("`%s` must be `true` or `false`", what))));
 	}
-	return tlw_tuple6_make(FALSE, g_steal_pointer(&errs));
+	return tlw_tuple7_make(FALSE, g_steal_pointer(&errs));
 }
 
 /*
@@ -74811,7 +80704,7 @@ tc_man_default_entry(
  *
  * Returns: a `(Target, [ManErr])`
  */
-TlwTuple7
+TlwTuple8
 tc_man_read_target(
 	const gchar *name,
 	gint64 nline,
@@ -74853,7 +80746,7 @@ tc_man_read_target(
 						g_autofree gchar *s = NULL;
 						g_autoptr(GPtrArray) es = NULL;
 						{
-							TlwTuple4 tlw_d2 __attribute__((cleanup(tlw_tuple4_clear))) = tlw_tuple4_zero();
+							TlwTuple5 tlw_d2 __attribute__((cleanup(tlw_tuple5_clear))) = tlw_tuple5_zero();
 							tlw_d2 = tc_man_want_str(val, "kind");
 							s = g_steal_pointer(&tlw_d2.f0);
 							es = g_steal_pointer(&tlw_d2.f1);
@@ -74885,7 +80778,7 @@ tc_man_read_target(
 						g_autofree gchar *s_2 = NULL;
 						g_autoptr(GPtrArray) es_2 = NULL;
 						{
-							TlwTuple4 tlw_d6 __attribute__((cleanup(tlw_tuple4_clear))) = tlw_tuple4_zero();
+							TlwTuple5 tlw_d6 __attribute__((cleanup(tlw_tuple5_clear))) = tlw_tuple5_zero();
 							tlw_d6 = tc_man_want_str(val, "entry");
 							s_2 = g_steal_pointer(&tlw_d6.f0);
 							es_2 = g_steal_pointer(&tlw_d6.f1);
@@ -74915,7 +80808,7 @@ tc_man_read_target(
 						gboolean b = 0;
 						g_autoptr(GPtrArray) es_3 = NULL;
 						{
-							TlwTuple6 tlw_d10 __attribute__((cleanup(tlw_tuple6_clear))) = tlw_tuple6_zero();
+							TlwTuple7 tlw_d10 __attribute__((cleanup(tlw_tuple7_clear))) = tlw_tuple7_zero();
 							tlw_d10 = tc_man_want_bool(val, "header");
 							b = tlw_d10.f0;
 							es_3 = g_steal_pointer(&tlw_d10.f1);
@@ -74934,7 +80827,7 @@ tc_man_read_target(
 						g_autofree gchar *s_3 = NULL;
 						g_autoptr(GPtrArray) es_4 = NULL;
 						{
-							TlwTuple4 tlw_d12 __attribute__((cleanup(tlw_tuple4_clear))) = tlw_tuple4_zero();
+							TlwTuple5 tlw_d12 __attribute__((cleanup(tlw_tuple5_clear))) = tlw_tuple5_zero();
 							tlw_d12 = tc_man_want_str(val, "gir");
 							s_3 = g_steal_pointer(&tlw_d12.f0);
 							es_4 = g_steal_pointer(&tlw_d12.f1);
@@ -74992,7 +80885,7 @@ tc_man_read_target(
 			(t)->entry = tlw_n21;
 		}
 	}
-	return tlw_tuple7_make(g_steal_pointer(&t), g_steal_pointer(&errs));
+	return tlw_tuple8_make(g_steal_pointer(&t), g_steal_pointer(&errs));
 }
 
 /*
@@ -75067,7 +80960,7 @@ tc_man_manifest_from_yaml(
 						g_autofree gchar *s = NULL;
 						g_autoptr(GPtrArray) es = NULL;
 						{
-							TlwTuple4 tlw_d1 __attribute__((cleanup(tlw_tuple4_clear))) = tlw_tuple4_zero();
+							TlwTuple5 tlw_d1 __attribute__((cleanup(tlw_tuple5_clear))) = tlw_tuple5_zero();
 							tlw_d1 = tc_man_want_str(v, k);
 							s = g_steal_pointer(&tlw_d1.f0);
 							es = g_steal_pointer(&tlw_d1.f1);
@@ -75139,7 +81032,7 @@ tc_man_manifest_from_yaml(
 						g_autoptr(GPtrArray) xs = NULL;
 						g_autoptr(GPtrArray) es_2 = NULL;
 						{
-							TlwTuple5 tlw_d10 __attribute__((cleanup(tlw_tuple5_clear))) = tlw_tuple5_zero();
+							TlwTuple6 tlw_d10 __attribute__((cleanup(tlw_tuple6_clear))) = tlw_tuple6_zero();
 							tlw_d10 = tc_man_want_list(v, k);
 							xs = g_steal_pointer(&tlw_d10.f0);
 							es_2 = g_steal_pointer(&tlw_d10.f1);
@@ -75207,7 +81100,7 @@ tc_man_manifest_from_yaml(
 										j = (gint64)tlw_i16;
 										tk = (const gchar *)g_ptr_array_index(tkeys, tlw_i16);
 										{
-											TlwTuple7 tlw_d17 __attribute__((cleanup(tlw_tuple7_clear))) = tlw_tuple7_zero();
+											TlwTuple8 tlw_d17 __attribute__((cleanup(tlw_tuple8_clear))) = tlw_tuple8_zero();
 											tlw_d17 = tc_man_read_target(tk, g_array_index(tlines, gint64, tlw_index(j, tlines->len)), g_array_index(tcols, gint64, tlw_index(j, tcols->len)), ((TcYamlYaml *)g_ptr_array_index(tvals, tlw_index(j, tvals->len))));
 											t = g_steal_pointer(&tlw_d17.f0);
 											es_3 = g_steal_pointer(&tlw_d17.f1);
@@ -75828,7 +81721,7 @@ gchar *
 tc_backend_self_dir(
 	void
 ){
-	return tlw_inline_c44();
+	return tlw_inline_c46();
 }
 
 /*
@@ -84623,7 +90516,7 @@ tc_gir_run_listing(
 	const gchar *dir,
 	const gchar *ns
 ){
-	return tlw_inline_c45(dir, ns);
+	return tlw_inline_c47(dir, ns);
 }
 
 /*
@@ -111593,6 +117486,2546 @@ tc_ide_import_run(
 		return tlw_tuple1_make((-1), (-1));
 	}
 	return tlw_tuple1_make(first, (last + 1));
+}
+
+/*
+ * tallow_fuzz_rng_new_2:
+ * @seed: a `u64`
+ *
+ * Defined at tallow/fuzz.tlw:34.
+ *
+ * Returns: (transfer full): a `Rng`
+ */
+TallowFuzzRng *
+tallow_fuzz_rng_new_2(
+	guint64 seed
+){
+	return tallow_fuzz_rng_new(seed);
+}
+
+/*
+ * tallow_fuzz_rng_next:
+ * @r: (transfer none): a `Rng`
+ *
+ * Defined at tallow/fuzz.tlw:39.
+ *
+ * Returns: a `(u64, Rng)`
+ */
+TlwTuple9
+tallow_fuzz_rng_next(
+	TallowFuzzRng *r
+){
+	guint64 s = 0;
+	guint64 z = 0;
+	s = ((r)->s + G_GUINT64_CONSTANT(11400714819323198485));
+	z = s;
+	z = ((z ^ (z >> G_GUINT64_CONSTANT(30))) * G_GUINT64_CONSTANT(13787848793156543929));
+	z = ((z ^ (z >> G_GUINT64_CONSTANT(27))) * G_GUINT64_CONSTANT(10723151780598845931));
+	return tlw_tuple9_make((z ^ (z >> G_GUINT64_CONSTANT(31))), tallow_fuzz_rng_new(s));
+}
+
+/*
+ * tallow_fuzz_rng_below:
+ * @r: (transfer none): a `Rng`
+ * @n: a `u64`
+ *
+ * Defined at tallow/fuzz.tlw:48.
+ *
+ * Returns: a `(u64, Rng)`
+ */
+TlwTuple9
+tallow_fuzz_rng_below(
+	TallowFuzzRng *r,
+	guint64 n
+){
+	guint64 x = 0;
+	g_autoptr(TallowFuzzRng) r2 = NULL;
+	{
+		TlwTuple9 tlw_d0 __attribute__((cleanup(tlw_tuple9_clear))) = tlw_tuple9_zero();
+		tlw_d0 = tallow_fuzz_rng_next(r);
+		x = tlw_d0.f0;
+		r2 = g_steal_pointer(&tlw_d0.f1);
+	}
+	if ((n == G_GUINT64_CONSTANT(0))) {
+		return tlw_tuple9_make(x, g_steal_pointer(&r2));
+	}
+	return tlw_tuple9_make((x % n), g_steal_pointer(&r2));
+}
+
+/*
+ * tallow_fuzz_rng_range:
+ * @r: (transfer none): a `Rng`
+ * @lo: a `i64`
+ * @hi: a `i64`
+ *
+ * Defined at tallow/fuzz.tlw:57.
+ *
+ * Returns: a `(i64, Rng)`
+ */
+TlwTuple10
+tallow_fuzz_rng_range(
+	TallowFuzzRng *r,
+	gint64 lo,
+	gint64 hi
+){
+	guint64 span = 0;
+	guint64 x = 0;
+	g_autoptr(TallowFuzzRng) r2 = NULL;
+	span = (((guint64)(hi)) - ((guint64)(lo)));
+	{
+		TlwTuple9 tlw_d0 __attribute__((cleanup(tlw_tuple9_clear))) = tlw_tuple9_zero();
+		tlw_d0 = tallow_fuzz_rng_next(r);
+		x = tlw_d0.f0;
+		r2 = g_steal_pointer(&tlw_d0.f1);
+	}
+	if ((span == G_GUINT64_CONSTANT(18446744073709551615))) {
+		return tlw_tuple10_make(((gint64)(x)), g_steal_pointer(&r2));
+	}
+	return tlw_tuple10_make(((gint64)((((guint64)(lo)) + (x % (span + G_GUINT64_CONSTANT(1)))))), g_steal_pointer(&r2));
+}
+
+/*
+ * tallow_fuzz_rng_unit:
+ * @r: (transfer none): a `Rng`
+ *
+ * Defined at tallow/fuzz.tlw:67.
+ *
+ * Returns: a `(f64, Rng)`
+ */
+TlwTuple11
+tallow_fuzz_rng_unit(
+	TallowFuzzRng *r
+){
+	guint64 x = 0;
+	g_autoptr(TallowFuzzRng) r2 = NULL;
+	{
+		TlwTuple9 tlw_d0 __attribute__((cleanup(tlw_tuple9_clear))) = tlw_tuple9_zero();
+		tlw_d0 = tallow_fuzz_rng_next(r);
+		x = tlw_d0.f0;
+		r2 = g_steal_pointer(&tlw_d0.f1);
+	}
+	return tlw_tuple11_make((((gdouble)((x >> G_GUINT64_CONSTANT(11)))) / 9007199254740992.0), g_steal_pointer(&r2));
+}
+
+/*
+ * tallow_fuzz_hash_str:
+ * @s: (transfer none): a `str`
+ *
+ * Defined at tallow/fuzz.tlw:73.
+ *
+ * Returns: a `u64`
+ */
+guint64
+tallow_fuzz_hash_str(
+	const gchar *s
+){
+	guint64 h = 0;
+	h = G_GUINT64_CONSTANT(14695981039346656037);
+	{
+		g_autoptr(GArray) tlw_t0 = NULL;
+		GArray *tlw_v1 = NULL;
+		guint tlw_i2 = 0;
+		guint8 b = 0;
+		tlw_v1 = (tlw_t0 = tlw_str_bytes(s));
+		for (tlw_i2 = 0; tlw_i2 < tlw_v1->len; tlw_i2++) {
+			b = g_array_index(tlw_v1, guint8, tlw_i2);
+			h = ((h ^ ((guint64)(b))) * G_GUINT64_CONSTANT(1099511628211));
+		}
+	}
+	return h;
+}
+
+/*
+ * tallow_fuzz_rng_for:
+ * @seed: a `u64`
+ * @name: (transfer none): a `str`
+ *
+ * Defined at tallow/fuzz.tlw:83.
+ *
+ * Returns: (transfer full): a `Rng`
+ */
+TallowFuzzRng *
+tallow_fuzz_rng_for(
+	guint64 seed,
+	const gchar *name
+){
+	guint64 x = 0;
+	{
+		TlwTuple9 tlw_d0 __attribute__((cleanup(tlw_tuple9_clear))) = tlw_tuple9_zero();
+		g_autoptr(TallowFuzzRng) tlw_t1 = NULL;
+		tlw_d0 = tallow_fuzz_rng_next((tlw_t1 = tallow_fuzz_rng_new((seed ^ tallow_fuzz_hash_str(name)))));
+		x = tlw_d0.f0;
+	}
+	return tallow_fuzz_rng_new(x);
+}
+
+/*
+ * tallow_fuzz_val_copy:
+ * @v: (transfer none): a `Val`
+ *
+ * Defined at tallow/fuzz.tlw:149.
+ *
+ * Returns: (transfer full): a `Val`
+ */
+TallowFuzzVal *
+tallow_fuzz_val_copy(
+	TallowFuzzVal *v
+){
+	{
+		g_autoptr(TallowFuzzVal) tlw_m0 = NULL;
+		gint64 i = 0;
+		gboolean b = 0;
+		gdouble f = 0.0;
+		const gchar *s = NULL;
+		GPtrArray *elems = NULL;
+		TallowFuzzVal *inner = NULL;
+		GPtrArray *fields = NULL;
+		gint64 tag = 0;
+		GPtrArray *fields_2 = NULL;
+		if (((v)->tag == TALLOW_FUZZ_VAL_V_INT)) {
+			i = (v)->u.v_int.i;
+			tlw_m0 = tallow_fuzz_val_new_v_int(i);
+		}
+		else if (((v)->tag == TALLOW_FUZZ_VAL_V_BOOL)) {
+			b = (v)->u.v_bool.b;
+			tlw_m0 = tallow_fuzz_val_new_v_bool(b);
+		}
+		else if (((v)->tag == TALLOW_FUZZ_VAL_V_FLOAT)) {
+			f = (v)->u.v_float.f;
+			tlw_m0 = tallow_fuzz_val_new_v_float(f);
+		}
+		else if (((v)->tag == TALLOW_FUZZ_VAL_V_STR)) {
+			s = (v)->u.v_str.s;
+			tlw_m0 = tallow_fuzz_val_new_v_str(g_strdup(s));
+		}
+		else if (((v)->tag == TALLOW_FUZZ_VAL_V_ARR)) {
+			elems = (v)->u.v_arr.elems;
+			tlw_m0 = tallow_fuzz_val_new_v_arr(tallow_fuzz_vals_copy(elems));
+		}
+		else if (((v)->tag == TALLOW_FUZZ_VAL_V_NONE)) {
+			tlw_m0 = tallow_fuzz_val_new_v_none();
+		}
+		else if (((v)->tag == TALLOW_FUZZ_VAL_V_SOME)) {
+			inner = (v)->u.v_some.inner;
+			tlw_m0 = tallow_fuzz_val_new_v_some(tallow_fuzz_val_copy(inner));
+		}
+		else if (((v)->tag == TALLOW_FUZZ_VAL_V_REC)) {
+			fields = (v)->u.v_rec.fields;
+			tlw_m0 = tallow_fuzz_val_new_v_rec(tallow_fuzz_vals_copy(fields));
+		}
+		else {
+			tag = (v)->u.v_var.tag;
+			fields_2 = (v)->u.v_var.fields;
+			tlw_m0 = tallow_fuzz_val_new_v_var(tag, tallow_fuzz_vals_copy(fields_2));
+		}
+		return g_steal_pointer(&tlw_m0);
+	}
+}
+
+/*
+ * tallow_fuzz_vals_copy:
+ * @vs: (transfer none): a `[Val]`
+ *
+ * Defined at tallow/fuzz.tlw:163.
+ *
+ * Returns: (transfer full): a `[Val]`
+ */
+GPtrArray *
+tallow_fuzz_vals_copy(
+	GPtrArray *vs
+){
+	g_autoptr(GPtrArray) out = NULL;
+	out = g_ptr_array_new_with_free_func((GDestroyNotify)tallow_fuzz_val_free);
+	{
+		guint tlw_i0 = 0;
+		TallowFuzzVal *v = NULL;
+		for (tlw_i0 = 0; tlw_i0 < vs->len; tlw_i0++) {
+			v = (TallowFuzzVal *)g_ptr_array_index(vs, tlw_i0);
+			g_ptr_array_add(out, tallow_fuzz_val_copy(v));
+		}
+	}
+	return g_steal_pointer(&out);
+}
+
+/*
+ * tallow_fuzz_dom_copy:
+ * @d: (transfer none): a `Dom`
+ *
+ * Defined at tallow/fuzz.tlw:171.
+ *
+ * Returns: (transfer full): a `Dom`
+ */
+TallowFuzzDom *
+tallow_fuzz_dom_copy(
+	TallowFuzzDom *d
+){
+	{
+		g_autoptr(TallowFuzzDom) tlw_m0 = NULL;
+		gint64 lo = 0;
+		gint64 hi = 0;
+		gboolean umax = 0;
+		gdouble lo_2 = 0.0;
+		gdouble hi_2 = 0.0;
+		gboolean special = 0;
+		gint64 min_len = 0;
+		gint64 max_len = 0;
+		TallowFuzzDom *elem = NULL;
+		gint64 min_len_2 = 0;
+		gint64 max_len_2 = 0;
+		TallowFuzzDom *inner = NULL;
+		gint64 id = 0;
+		if (((d)->tag == TALLOW_FUZZ_DOM_D_INT)) {
+			lo = (d)->u.d_int.lo;
+			hi = (d)->u.d_int.hi;
+			umax = (d)->u.d_int.umax;
+			tlw_m0 = tallow_fuzz_dom_new_d_int(lo, hi, umax);
+		}
+		else if (((d)->tag == TALLOW_FUZZ_DOM_D_BOOL)) {
+			tlw_m0 = tallow_fuzz_dom_new_d_bool();
+		}
+		else if (((d)->tag == TALLOW_FUZZ_DOM_D_FLOAT)) {
+			lo_2 = (d)->u.d_float.lo;
+			hi_2 = (d)->u.d_float.hi;
+			special = (d)->u.d_float.special;
+			tlw_m0 = tallow_fuzz_dom_new_d_float(lo_2, hi_2, special);
+		}
+		else if (((d)->tag == TALLOW_FUZZ_DOM_D_STR)) {
+			min_len = (d)->u.d_str.min_len;
+			max_len = (d)->u.d_str.max_len;
+			tlw_m0 = tallow_fuzz_dom_new_d_str(min_len, max_len);
+		}
+		else if (((d)->tag == TALLOW_FUZZ_DOM_D_ARR)) {
+			elem = (d)->u.d_arr.elem;
+			min_len_2 = (d)->u.d_arr.min_len;
+			max_len_2 = (d)->u.d_arr.max_len;
+			tlw_m0 = tallow_fuzz_dom_new_d_arr(tallow_fuzz_dom_copy(elem), min_len_2, max_len_2);
+		}
+		else if (((d)->tag == TALLOW_FUZZ_DOM_D_OPT)) {
+			inner = (d)->u.d_opt.inner;
+			tlw_m0 = tallow_fuzz_dom_new_d_opt(tallow_fuzz_dom_copy(inner));
+		}
+		else {
+			id = (d)->u.d_ref.id;
+			tlw_m0 = tallow_fuzz_dom_new_d_ref(id);
+		}
+		return g_steal_pointer(&tlw_m0);
+	}
+}
+
+/*
+ * tallow_fuzz_int_target:
+ * @lo: a `i64`
+ * @hi: a `i64`
+ *
+ * Defined at tallow/fuzz.tlw:187.
+ *
+ * Returns: a `i64`
+ */
+gint64
+tallow_fuzz_int_target(
+	gint64 lo,
+	gint64 hi
+){
+	if ((lo > 0)) {
+		return lo;
+	}
+	if ((hi < 0)) {
+		return hi;
+	}
+	return 0;
+}
+
+/*
+ * tallow_fuzz_int_offset:
+ * @t: a `i64`
+ * @d: a `i64`
+ * @lo: a `i64`
+ * @hi: a `i64`
+ *
+ * Defined at tallow/fuzz.tlw:198.
+ *
+ * Returns: a `i64`
+ */
+gint64
+tallow_fuzz_int_offset(
+	gint64 t,
+	gint64 d,
+	gint64 lo,
+	gint64 hi
+){
+	guint64 room_2 = 0;
+	guint64 mag = 0;
+	if ((d >= 0)) {
+		guint64 room = 0;
+		room = (((guint64)(hi)) - ((guint64)(t)));
+		if ((((guint64)(d)) > room)) {
+			return hi;
+		}
+		return ((gint64)((((guint64)(t)) + ((guint64)(d)))));
+	}
+	room_2 = (((guint64)(t)) - ((guint64)(lo)));
+	mag = (((guint64)((0 - (d + 1)))) + G_GUINT64_CONSTANT(1));
+	if ((mag > room_2)) {
+		return lo;
+	}
+	return ((gint64)((((guint64)(t)) - mag)));
+}
+
+/*
+ * tallow_fuzz_gen_int:
+ * @lo: a `i64`
+ * @hi: a `i64`
+ * @umax: a `bool`
+ * @size: a `i64`
+ * @r: (transfer full): a `Rng`
+ *
+ * Defined at tallow/fuzz.tlw:222.
+ *
+ * Returns: a `(i64, Rng)`
+ */
+TlwTuple10
+tallow_fuzz_gen_int(
+	gint64 lo,
+	gint64 hi,
+	gboolean umax,
+	gint64 size,
+	TallowFuzzRng *r
+){
+	g_autoptr(TallowFuzzRng) r_owned = NULL;
+	r_owned = r;
+	{
+		gint64 t = 0;
+		guint64 k = 0;
+		g_autoptr(TallowFuzzRng) r1 = NULL;
+		gint64 rad = 0;
+		t = tallow_fuzz_int_target(lo, hi);
+		{
+			TlwTuple9 tlw_d0 __attribute__((cleanup(tlw_tuple9_clear))) = tlw_tuple9_zero();
+			tlw_d0 = tallow_fuzz_rng_below(r_owned, G_GUINT64_CONSTANT(16));
+			k = tlw_d0.f0;
+			r1 = g_steal_pointer(&tlw_d0.f1);
+		}
+		if ((umax && (k == G_GUINT64_CONSTANT(15)))) {
+			return tlw_tuple10_make((-1), g_steal_pointer(&r1));
+		}
+		if ((k == G_GUINT64_CONSTANT(0))) {
+			guint64 w = 0;
+			g_autoptr(TallowFuzzRng) r2 = NULL;
+			gint64 v = 0;
+			{
+				TlwTuple9 tlw_d1 __attribute__((cleanup(tlw_tuple9_clear))) = tlw_tuple9_zero();
+				tlw_d1 = tallow_fuzz_rng_below(r1, G_GUINT64_CONSTANT(7));
+				w = tlw_d1.f0;
+				r2 = g_steal_pointer(&tlw_d1.f1);
+			}
+			{
+				gint64 tlw_m2 = 0;
+				if ((w == 0)) {
+					tlw_m2 = lo;
+				}
+				else if ((w == 1)) {
+					tlw_m2 = hi;
+				}
+				else if ((w == 2)) {
+					tlw_m2 = tallow_fuzz_int_offset(lo, 1, lo, hi);
+				}
+				else if ((w == 3)) {
+					tlw_m2 = tallow_fuzz_int_offset(hi, (-1), lo, hi);
+				}
+				else if ((w == 4)) {
+					tlw_m2 = tallow_fuzz_int_offset(t, 1, lo, hi);
+				}
+				else if ((w == 5)) {
+					tlw_m2 = tallow_fuzz_int_offset(t, (-1), lo, hi);
+				}
+				else {
+					tlw_m2 = t;
+				}
+				v = tlw_m2;
+			}
+			return tlw_tuple10_make(v, g_steal_pointer(&r2));
+		}
+		if ((k == G_GUINT64_CONSTANT(1))) {
+			return tallow_fuzz_rng_range(r1, lo, hi);
+		}
+		if ((k <= G_GUINT64_CONSTANT(4))) {
+			guint64 bits = 0;
+			g_autoptr(TallowFuzzRng) r2_2 = NULL;
+			guint64 x = 0;
+			g_autoptr(TallowFuzzRng) r3 = NULL;
+			gint64 m = 0;
+			guint64 neg = 0;
+			g_autoptr(TallowFuzzRng) r4 = NULL;
+			{
+				TlwTuple9 tlw_d3 __attribute__((cleanup(tlw_tuple9_clear))) = tlw_tuple9_zero();
+				tlw_d3 = tallow_fuzz_rng_below(r1, G_GUINT64_CONSTANT(63));
+				bits = tlw_d3.f0;
+				r2_2 = g_steal_pointer(&tlw_d3.f1);
+			}
+			{
+				TlwTuple9 tlw_d4 __attribute__((cleanup(tlw_tuple9_clear))) = tlw_tuple9_zero();
+				tlw_d4 = tallow_fuzz_rng_next(r2_2);
+				x = tlw_d4.f0;
+				r3 = g_steal_pointer(&tlw_d4.f1);
+			}
+			m = ((gint64)((x & ((G_GUINT64_CONSTANT(1) << (bits + G_GUINT64_CONSTANT(1))) - G_GUINT64_CONSTANT(1)))));
+			{
+				TlwTuple9 tlw_d5 __attribute__((cleanup(tlw_tuple9_clear))) = tlw_tuple9_zero();
+				tlw_d5 = tallow_fuzz_rng_below(r3, G_GUINT64_CONSTANT(2));
+				neg = tlw_d5.f0;
+				r4 = g_steal_pointer(&tlw_d5.f1);
+			}
+			if ((neg == G_GUINT64_CONSTANT(1))) {
+				return tlw_tuple10_make(tallow_fuzz_int_offset(t, (0 - m), lo, hi), g_steal_pointer(&r4));
+			}
+			return tlw_tuple10_make(tallow_fuzz_int_offset(t, m, lo, hi), g_steal_pointer(&r4));
+		}
+		rad = (((size * size) + size) + 1);
+		return tallow_fuzz_rng_range(r1, tallow_fuzz_int_offset(t, (0 - rad), lo, hi), tallow_fuzz_int_offset(t, rad, lo, hi));
+	}
+}
+
+/*
+ * tallow_fuzz_f64_nan:
+ *
+ * Defined at tallow/fuzz.tlw:261.
+ *
+ * Returns: a `f64`
+ */
+gdouble
+tallow_fuzz_f64_nan(
+	void
+){
+	{
+		TlwOptF64 tlw_c0 = tlw_opt_f64_none();
+		tlw_c0 = tlw_str_parse_f64("nan");
+		return (tlw_c0.has ? tlw_c0.val : 0.0);
+	}
+}
+
+/*
+ * tallow_fuzz_f64_inf:
+ *
+ * Defined at tallow/fuzz.tlw:265.
+ *
+ * Returns: a `f64`
+ */
+gdouble
+tallow_fuzz_f64_inf(
+	void
+){
+	{
+		TlwOptF64 tlw_c0 = tlw_opt_f64_none();
+		tlw_c0 = tlw_str_parse_f64("inf");
+		return (tlw_c0.has ? tlw_c0.val : 0.0);
+	}
+}
+
+/*
+ * tallow_fuzz_is_nan_f:
+ * @x: a `f64`
+ *
+ * Defined at tallow/fuzz.tlw:269.
+ *
+ * Returns: a `bool`
+ */
+gboolean
+tallow_fuzz_is_nan_f(
+	gdouble x
+){
+	return (x != x);
+}
+
+/*
+ * tallow_fuzz_clamp_f:
+ * @x: a `f64`
+ * @lo: a `f64`
+ * @hi: a `f64`
+ *
+ * Defined at tallow/fuzz.tlw:273.
+ *
+ * Returns: a `f64`
+ */
+gdouble
+tallow_fuzz_clamp_f(
+	gdouble x,
+	gdouble lo,
+	gdouble hi
+){
+	if ((tallow_fuzz_is_nan_f(x) || (x < lo))) {
+		return lo;
+	}
+	if ((x > hi)) {
+		return hi;
+	}
+	return x;
+}
+
+/*
+ * tallow_fuzz_float_target:
+ * @lo: a `f64`
+ * @hi: a `f64`
+ *
+ * Defined at tallow/fuzz.tlw:283.
+ *
+ * Returns: a `f64`
+ */
+gdouble
+tallow_fuzz_float_target(
+	gdouble lo,
+	gdouble hi
+){
+	return tallow_fuzz_clamp_f(0.0, lo, hi);
+}
+
+/*
+ * tallow_fuzz_gen_float:
+ * @lo: a `f64`
+ * @hi: a `f64`
+ * @special: a `bool`
+ * @size: a `i64`
+ * @r: (transfer full): a `Rng`
+ *
+ * Defined at tallow/fuzz.tlw:291.
+ *
+ * Returns: a `(f64, Rng)`
+ */
+TlwTuple11
+tallow_fuzz_gen_float(
+	gdouble lo,
+	gdouble hi,
+	gboolean special,
+	gint64 size,
+	TallowFuzzRng *r
+){
+	g_autoptr(TallowFuzzRng) r_owned = NULL;
+	r_owned = r;
+	{
+		gdouble t = 0.0;
+		guint64 k = 0;
+		g_autoptr(TallowFuzzRng) r1 = NULL;
+		gdouble u = 0.0;
+		g_autoptr(TallowFuzzRng) r2_3 = NULL;
+		gdouble rad = 0.0;
+		t = tallow_fuzz_float_target(lo, hi);
+		{
+			TlwTuple9 tlw_d0 __attribute__((cleanup(tlw_tuple9_clear))) = tlw_tuple9_zero();
+			tlw_d0 = tallow_fuzz_rng_below(r_owned, G_GUINT64_CONSTANT(16));
+			k = tlw_d0.f0;
+			r1 = g_steal_pointer(&tlw_d0.f1);
+		}
+		if ((special && (k == G_GUINT64_CONSTANT(0)))) {
+			guint64 w = 0;
+			g_autoptr(TallowFuzzRng) r2 = NULL;
+			gdouble v = 0.0;
+			{
+				TlwTuple9 tlw_d1 __attribute__((cleanup(tlw_tuple9_clear))) = tlw_tuple9_zero();
+				tlw_d1 = tallow_fuzz_rng_below(r1, G_GUINT64_CONSTANT(4));
+				w = tlw_d1.f0;
+				r2 = g_steal_pointer(&tlw_d1.f1);
+			}
+			{
+				gdouble tlw_m2 = 0.0;
+				if ((w == 0)) {
+					tlw_m2 = tallow_fuzz_f64_nan();
+				}
+				else if ((w == 1)) {
+					tlw_m2 = tallow_fuzz_f64_inf();
+				}
+				else if ((w == 2)) {
+					tlw_m2 = (0.0 - tallow_fuzz_f64_inf());
+				}
+				else {
+					tlw_m2 = 0.0;
+				}
+				v = tlw_m2;
+			}
+			return tlw_tuple11_make(v, g_steal_pointer(&r2));
+		}
+		if ((k == G_GUINT64_CONSTANT(1))) {
+			guint64 w_2 = 0;
+			g_autoptr(TallowFuzzRng) r2_2 = NULL;
+			gdouble v_2 = 0.0;
+			{
+				TlwTuple9 tlw_d3 __attribute__((cleanup(tlw_tuple9_clear))) = tlw_tuple9_zero();
+				tlw_d3 = tallow_fuzz_rng_below(r1, G_GUINT64_CONSTANT(6));
+				w_2 = tlw_d3.f0;
+				r2_2 = g_steal_pointer(&tlw_d3.f1);
+			}
+			{
+				gdouble tlw_m4 = 0.0;
+				if ((w_2 == 0)) {
+					tlw_m4 = lo;
+				}
+				else if ((w_2 == 1)) {
+					tlw_m4 = hi;
+				}
+				else if ((w_2 == 2)) {
+					tlw_m4 = tallow_fuzz_clamp_f(1.0, lo, hi);
+				}
+				else if ((w_2 == 3)) {
+					tlw_m4 = tallow_fuzz_clamp_f((-1.0), lo, hi);
+				}
+				else if ((w_2 == 4)) {
+					tlw_m4 = tallow_fuzz_clamp_f(0.5, lo, hi);
+				}
+				else {
+					tlw_m4 = t;
+				}
+				v_2 = tlw_m4;
+			}
+			return tlw_tuple11_make(v_2, g_steal_pointer(&r2_2));
+		}
+		{
+			TlwTuple11 tlw_d5 __attribute__((cleanup(tlw_tuple11_clear))) = tlw_tuple11_zero();
+			tlw_d5 = tallow_fuzz_rng_unit(r1);
+			u = tlw_d5.f0;
+			r2_3 = g_steal_pointer(&tlw_d5.f1);
+		}
+		if ((k == G_GUINT64_CONSTANT(2))) {
+			return tlw_tuple11_make(tallow_fuzz_clamp_f(((lo + (u * hi)) - (u * lo)), lo, hi), g_steal_pointer(&r2_3));
+		}
+		rad = ((gdouble)((size + 1)));
+		return tlw_tuple11_make(tallow_fuzz_clamp_f((t + (((u * 2.0) - 1.0) * rad)), lo, hi), g_steal_pointer(&r2_3));
+	}
+}
+
+/*
+ * tallow_fuzz_gen_len:
+ * @min_len: a `i64`
+ * @max_len: a `i64`
+ * @size: a `i64`
+ * @depth: a `i64`
+ * @r: (transfer full): a `Rng`
+ *
+ * Defined at tallow/fuzz.tlw:328.
+ *
+ * Returns: a `(i64, Rng)`
+ */
+TlwTuple10
+tallow_fuzz_gen_len(
+	gint64 min_len,
+	gint64 max_len,
+	gint64 size,
+	gint64 depth,
+	TallowFuzzRng *r
+){
+	g_autoptr(TallowFuzzRng) r_owned = NULL;
+	r_owned = r;
+	{
+		gint64 top = 0;
+		top = max_len;
+		if ((size < top)) {
+			top = size;
+		}
+		if (((depth <= 0) || (top < min_len))) {
+			top = min_len;
+		}
+		return tallow_fuzz_rng_range(r_owned, min_len, top);
+	}
+}
+
+/*
+ * tallow_fuzz_gen_char:
+ * @r: (transfer full): a `Rng`
+ *
+ * Defined at tallow/fuzz.tlw:340.
+ *
+ * Returns: a `(u8, Rng)`
+ */
+TlwTuple12
+tallow_fuzz_gen_char(
+	TallowFuzzRng *r
+){
+	g_autoptr(TallowFuzzRng) r_owned = NULL;
+	r_owned = r;
+	{
+		guint64 k = 0;
+		g_autoptr(TallowFuzzRng) r1 = NULL;
+		guint64 c = 0;
+		g_autoptr(TallowFuzzRng) r2 = NULL;
+		{
+			TlwTuple9 tlw_d0 __attribute__((cleanup(tlw_tuple9_clear))) = tlw_tuple9_zero();
+			tlw_d0 = tallow_fuzz_rng_below(r_owned, G_GUINT64_CONSTANT(24));
+			k = tlw_d0.f0;
+			r1 = g_steal_pointer(&tlw_d0.f1);
+		}
+		if ((k == G_GUINT64_CONSTANT(0))) {
+			return tlw_tuple12_make(((guint8)(10)), g_steal_pointer(&r1));
+		}
+		if ((k == G_GUINT64_CONSTANT(1))) {
+			return tlw_tuple12_make(((guint8)(9)), g_steal_pointer(&r1));
+		}
+		{
+			TlwTuple9 tlw_d1 __attribute__((cleanup(tlw_tuple9_clear))) = tlw_tuple9_zero();
+			tlw_d1 = tallow_fuzz_rng_below(r1, G_GUINT64_CONSTANT(95));
+			c = tlw_d1.f0;
+			r2 = g_steal_pointer(&tlw_d1.f1);
+		}
+		return tlw_tuple12_make(((guint8)((c + G_GUINT64_CONSTANT(32)))), g_steal_pointer(&r2));
+	}
+}
+
+/*
+ * tallow_fuzz_gen_str:
+ * @min_len: a `i64`
+ * @max_len: a `i64`
+ * @size: a `i64`
+ * @r: (transfer full): a `Rng`
+ *
+ * Defined at tallow/fuzz.tlw:352.
+ *
+ * Returns: a `(str, Rng)`
+ */
+TlwTuple13
+tallow_fuzz_gen_str(
+	gint64 min_len,
+	gint64 max_len,
+	gint64 size,
+	TallowFuzzRng *r
+){
+	g_autoptr(TallowFuzzRng) r_owned = NULL;
+	r_owned = r;
+	{
+		gint64 n = 0;
+		g_autoptr(TallowFuzzRng) r1 = NULL;
+		g_autoptr(TallowFuzzRng) cur = NULL;
+		GString *b __attribute__((cleanup(tlw_cleanup_GString))) = NULL;
+		{
+			TlwTuple10 tlw_d0 __attribute__((cleanup(tlw_tuple10_clear))) = tlw_tuple10_zero();
+			tlw_d0 = tallow_fuzz_gen_len(min_len, max_len, size, 1, g_steal_pointer(&r_owned));
+			n = tlw_d0.f0;
+			r1 = g_steal_pointer(&tlw_d0.f1);
+		}
+		cur = g_steal_pointer(&r1);
+		b = tlw_buf_new();
+		{
+			gint64 _ = 0;
+			gint64 tlw_end1 = 0;
+			tlw_end1 = n;
+			for (_ = 0; _ < tlw_end1; _++) {
+				guint8 ch = 0;
+				g_autoptr(TallowFuzzRng) nx = NULL;
+				{
+					TlwTuple12 tlw_d2 __attribute__((cleanup(tlw_tuple12_clear))) = tlw_tuple12_zero();
+					tlw_d2 = tallow_fuzz_gen_char(g_steal_pointer(&cur));
+					ch = tlw_d2.f0;
+					nx = g_steal_pointer(&tlw_d2.f1);
+				}
+				tlw_buf_push_byte(b, ch);
+				{
+					TallowFuzzRng *tlw_n3 = NULL;
+					tlw_n3 = g_steal_pointer(&nx);
+					g_clear_pointer(&cur, tallow_fuzz_rng_free);
+					cur = tlw_n3;
+				}
+			}
+		}
+		return tlw_tuple13_make(tlw_buf_take(b), g_steal_pointer(&cur));
+	}
+}
+
+/*
+ * tallow_fuzz_dom_nests:
+ * @d: (transfer none): a `Dom`
+ *
+ * Defined at tallow/fuzz.tlw:367.
+ *
+ * Returns: a `bool`
+ */
+gboolean
+tallow_fuzz_dom_nests(
+	TallowFuzzDom *d
+){
+	{
+		gboolean tlw_m0 = 0;
+		TallowFuzzDom *elem = NULL;
+		TallowFuzzDom *inner = NULL;
+		if (((d)->tag == TALLOW_FUZZ_DOM_D_REF)) {
+			tlw_m0 = TRUE;
+		}
+		else if (((d)->tag == TALLOW_FUZZ_DOM_D_ARR)) {
+			elem = (d)->u.d_arr.elem;
+			tlw_m0 = tallow_fuzz_dom_nests(elem);
+		}
+		else if (((d)->tag == TALLOW_FUZZ_DOM_D_OPT)) {
+			inner = (d)->u.d_opt.inner;
+			tlw_m0 = tallow_fuzz_dom_nests(inner);
+		}
+		else {
+			tlw_m0 = FALSE;
+		}
+		return tlw_m0;
+	}
+}
+
+/*
+ * tallow_fuzz_base_variants:
+ * @v: (transfer none): a `[DVariant]`
+ *
+ * Defined at tallow/fuzz.tlw:378.
+ *
+ * Returns: (transfer full): a `[i64]`
+ */
+GArray *
+tallow_fuzz_base_variants(
+	GPtrArray *v
+){
+	g_autoptr(GArray) out = NULL;
+	out = g_array_new(FALSE, TRUE, sizeof(gint64));
+	{
+		guint tlw_i0 = 0;
+		gint64 i = 0;
+		TallowFuzzDVariant *x = NULL;
+		for (tlw_i0 = 0; tlw_i0 < v->len; tlw_i0++) {
+			gboolean nests = 0;
+			i = (gint64)tlw_i0;
+			x = (TallowFuzzDVariant *)g_ptr_array_index(v, tlw_i0);
+			nests = FALSE;
+			{
+				guint tlw_i1 = 0;
+				TallowFuzzDField *f = NULL;
+				for (tlw_i1 = 0; tlw_i1 < (x)->fields->len; tlw_i1++) {
+					f = (TallowFuzzDField *)g_ptr_array_index((x)->fields, tlw_i1);
+					if (tallow_fuzz_dom_nests((f)->dom)) {
+						nests = TRUE;
+					}
+				}
+			}
+			if ((!nests)) {
+				{
+					gint64 tlw_e2 = 0;
+					tlw_e2 = i;
+					g_array_append_vals(out, &tlw_e2, 1);
+				}
+			}
+		}
+	}
+	if ((((gint64)(out)->len) == 0)) {
+		{
+			guint tlw_i3 = 0;
+			gint64 i_2 = 0;
+			for (tlw_i3 = 0; tlw_i3 < v->len; tlw_i3++) {
+				i_2 = (gint64)tlw_i3;
+				{
+					gint64 tlw_e4 = 0;
+					tlw_e4 = i_2;
+					g_array_append_vals(out, &tlw_e4, 1);
+				}
+			}
+		}
+	}
+	return g_steal_pointer(&out);
+}
+
+/*
+ * tallow_fuzz_gen_fields:
+ * @tab: (transfer none): a `[DNamed]`
+ * @fs: (transfer none): a `[DField]`
+ * @size: a `i64`
+ * @depth: a `i64`
+ * @r: (transfer full): a `Rng`
+ *
+ * Defined at tallow/fuzz.tlw:400.
+ *
+ * Returns: a `([Val], Rng)`
+ */
+TlwTuple14
+tallow_fuzz_gen_fields(
+	GPtrArray *tab,
+	GPtrArray *fs,
+	gint64 size,
+	gint64 depth,
+	TallowFuzzRng *r
+){
+	g_autoptr(TallowFuzzRng) r_owned = NULL;
+	r_owned = r;
+	{
+		g_autoptr(GPtrArray) out = NULL;
+		g_autoptr(TallowFuzzRng) cur = NULL;
+		out = g_ptr_array_new_with_free_func((GDestroyNotify)tallow_fuzz_val_free);
+		cur = g_steal_pointer(&r_owned);
+		{
+			guint tlw_i0 = 0;
+			TallowFuzzDField *f = NULL;
+			for (tlw_i0 = 0; tlw_i0 < fs->len; tlw_i0++) {
+				g_autoptr(TallowFuzzVal) v = NULL;
+				g_autoptr(TallowFuzzRng) nx = NULL;
+				f = (TallowFuzzDField *)g_ptr_array_index(fs, tlw_i0);
+				{
+					TlwTuple15 tlw_d1 __attribute__((cleanup(tlw_tuple15_clear))) = tlw_tuple15_zero();
+					tlw_d1 = tallow_fuzz_gen(tab, (f)->dom, size, depth, g_steal_pointer(&cur));
+					v = g_steal_pointer(&tlw_d1.f0);
+					nx = g_steal_pointer(&tlw_d1.f1);
+				}
+				g_ptr_array_add(out, g_steal_pointer(&v));
+				{
+					TallowFuzzRng *tlw_n2 = NULL;
+					tlw_n2 = g_steal_pointer(&nx);
+					g_clear_pointer(&cur, tallow_fuzz_rng_free);
+					cur = tlw_n2;
+				}
+			}
+		}
+		return tlw_tuple14_make(g_steal_pointer(&out), g_steal_pointer(&cur));
+	}
+}
+
+/*
+ * tallow_fuzz_gen:
+ * @tab: (transfer none): a `[DNamed]`
+ * @d: (transfer none): a `Dom`
+ * @size: a `i64`
+ * @depth: a `i64`
+ * @r: (transfer full): a `Rng`
+ *
+ * Defined at tallow/fuzz.tlw:416.
+ *
+ * Returns: a `(Val, Rng)`
+ */
+TlwTuple15
+tallow_fuzz_gen(
+	GPtrArray *tab,
+	TallowFuzzDom *d,
+	gint64 size,
+	gint64 depth,
+	TallowFuzzRng *r
+){
+	g_autoptr(TallowFuzzRng) r_owned = NULL;
+	r_owned = r;
+	{
+		{
+			gint64 lo = 0;
+			gint64 hi = 0;
+			gboolean umax = 0;
+			gdouble lo_2 = 0.0;
+			gdouble hi_2 = 0.0;
+			gboolean special = 0;
+			gint64 min_len = 0;
+			gint64 max_len = 0;
+			TallowFuzzDom *elem = NULL;
+			gint64 min_len_2 = 0;
+			gint64 max_len_2 = 0;
+			TallowFuzzDom *inner = NULL;
+			gint64 id = 0;
+			if (((d)->tag == TALLOW_FUZZ_DOM_D_INT)) {
+				gint64 i = 0;
+				g_autoptr(TallowFuzzRng) r1 = NULL;
+				lo = (d)->u.d_int.lo;
+				hi = (d)->u.d_int.hi;
+				umax = (d)->u.d_int.umax;
+				{
+					TlwTuple10 tlw_d0 __attribute__((cleanup(tlw_tuple10_clear))) = tlw_tuple10_zero();
+					tlw_d0 = tallow_fuzz_gen_int(lo, hi, umax, size, g_steal_pointer(&r_owned));
+					i = tlw_d0.f0;
+					r1 = g_steal_pointer(&tlw_d0.f1);
+				}
+				return tlw_tuple15_make(tallow_fuzz_val_new_v_int(i), g_steal_pointer(&r1));
+			}
+			else if (((d)->tag == TALLOW_FUZZ_DOM_D_BOOL)) {
+				guint64 x = 0;
+				g_autoptr(TallowFuzzRng) r1_2 = NULL;
+				{
+					TlwTuple9 tlw_d1 __attribute__((cleanup(tlw_tuple9_clear))) = tlw_tuple9_zero();
+					tlw_d1 = tallow_fuzz_rng_below(r_owned, G_GUINT64_CONSTANT(2));
+					x = tlw_d1.f0;
+					r1_2 = g_steal_pointer(&tlw_d1.f1);
+				}
+				return tlw_tuple15_make(tallow_fuzz_val_new_v_bool((x == G_GUINT64_CONSTANT(1))), g_steal_pointer(&r1_2));
+			}
+			else if (((d)->tag == TALLOW_FUZZ_DOM_D_FLOAT)) {
+				gdouble f = 0.0;
+				g_autoptr(TallowFuzzRng) r1_3 = NULL;
+				lo_2 = (d)->u.d_float.lo;
+				hi_2 = (d)->u.d_float.hi;
+				special = (d)->u.d_float.special;
+				{
+					TlwTuple11 tlw_d2 __attribute__((cleanup(tlw_tuple11_clear))) = tlw_tuple11_zero();
+					tlw_d2 = tallow_fuzz_gen_float(lo_2, hi_2, special, size, g_steal_pointer(&r_owned));
+					f = tlw_d2.f0;
+					r1_3 = g_steal_pointer(&tlw_d2.f1);
+				}
+				return tlw_tuple15_make(tallow_fuzz_val_new_v_float(f), g_steal_pointer(&r1_3));
+			}
+			else if (((d)->tag == TALLOW_FUZZ_DOM_D_STR)) {
+				g_autofree gchar *s = NULL;
+				g_autoptr(TallowFuzzRng) r1_4 = NULL;
+				min_len = (d)->u.d_str.min_len;
+				max_len = (d)->u.d_str.max_len;
+				{
+					TlwTuple13 tlw_d3 __attribute__((cleanup(tlw_tuple13_clear))) = tlw_tuple13_zero();
+					tlw_d3 = tallow_fuzz_gen_str(min_len, max_len, size, g_steal_pointer(&r_owned));
+					s = g_steal_pointer(&tlw_d3.f0);
+					r1_4 = g_steal_pointer(&tlw_d3.f1);
+				}
+				return tlw_tuple15_make(tallow_fuzz_val_new_v_str(g_steal_pointer(&s)), g_steal_pointer(&r1_4));
+			}
+			else if (((d)->tag == TALLOW_FUZZ_DOM_D_ARR)) {
+				gint64 n = 0;
+				g_autoptr(TallowFuzzRng) r1_5 = NULL;
+				g_autoptr(TallowFuzzRng) cur = NULL;
+				g_autoptr(GPtrArray) out = NULL;
+				elem = (d)->u.d_arr.elem;
+				min_len_2 = (d)->u.d_arr.min_len;
+				max_len_2 = (d)->u.d_arr.max_len;
+				{
+					TlwTuple10 tlw_d4 __attribute__((cleanup(tlw_tuple10_clear))) = tlw_tuple10_zero();
+					tlw_d4 = tallow_fuzz_gen_len(min_len_2, max_len_2, size, depth, g_steal_pointer(&r_owned));
+					n = tlw_d4.f0;
+					r1_5 = g_steal_pointer(&tlw_d4.f1);
+				}
+				cur = g_steal_pointer(&r1_5);
+				out = g_ptr_array_new_with_free_func((GDestroyNotify)tallow_fuzz_val_free);
+				{
+					gint64 _ = 0;
+					gint64 tlw_end5 = 0;
+					tlw_end5 = n;
+					for (_ = 0; _ < tlw_end5; _++) {
+						g_autoptr(TallowFuzzVal) v = NULL;
+						g_autoptr(TallowFuzzRng) nx = NULL;
+						{
+							TlwTuple15 tlw_d6 __attribute__((cleanup(tlw_tuple15_clear))) = tlw_tuple15_zero();
+							tlw_d6 = tallow_fuzz_gen(tab, elem, size, (depth - 1), g_steal_pointer(&cur));
+							v = g_steal_pointer(&tlw_d6.f0);
+							nx = g_steal_pointer(&tlw_d6.f1);
+						}
+						g_ptr_array_add(out, g_steal_pointer(&v));
+						{
+							TallowFuzzRng *tlw_n7 = NULL;
+							tlw_n7 = g_steal_pointer(&nx);
+							g_clear_pointer(&cur, tallow_fuzz_rng_free);
+							cur = tlw_n7;
+						}
+					}
+				}
+				return tlw_tuple15_make(tallow_fuzz_val_new_v_arr(g_steal_pointer(&out)), g_steal_pointer(&cur));
+			}
+			else if (((d)->tag == TALLOW_FUZZ_DOM_D_OPT)) {
+				guint64 k = 0;
+				g_autoptr(TallowFuzzRng) r1_6 = NULL;
+				g_autoptr(TallowFuzzVal) v_2 = NULL;
+				g_autoptr(TallowFuzzRng) r2 = NULL;
+				inner = (d)->u.d_opt.inner;
+				{
+					TlwTuple9 tlw_d8 __attribute__((cleanup(tlw_tuple9_clear))) = tlw_tuple9_zero();
+					tlw_d8 = tallow_fuzz_rng_below(r_owned, G_GUINT64_CONSTANT(4));
+					k = tlw_d8.f0;
+					r1_6 = g_steal_pointer(&tlw_d8.f1);
+				}
+				if (((depth <= 0) || (k == G_GUINT64_CONSTANT(0)))) {
+					return tlw_tuple15_make(tallow_fuzz_val_new_v_none(), g_steal_pointer(&r1_6));
+				}
+				{
+					TlwTuple15 tlw_d9 __attribute__((cleanup(tlw_tuple15_clear))) = tlw_tuple15_zero();
+					tlw_d9 = tallow_fuzz_gen(tab, inner, size, (depth - 1), g_steal_pointer(&r1_6));
+					v_2 = g_steal_pointer(&tlw_d9.f0);
+					r2 = g_steal_pointer(&tlw_d9.f1);
+				}
+				return tlw_tuple15_make(tallow_fuzz_val_new_v_some(g_steal_pointer(&v_2)), g_steal_pointer(&r2));
+			}
+			else {
+				TallowFuzzDNamed *nd = NULL;
+				g_autoptr(GArray) pick = NULL;
+				guint64 w = 0;
+				g_autoptr(TallowFuzzRng) r1_8 = NULL;
+				gint64 tag = 0;
+				g_autoptr(GPtrArray) fs_2 = NULL;
+				g_autoptr(TallowFuzzRng) r2_2 = NULL;
+				id = (d)->u.d_ref.id;
+				nd = ((TallowFuzzDNamed *)g_ptr_array_index(tab, tlw_index(id, tab->len)));
+				if ((!(nd)->is_sum)) {
+					g_autoptr(GPtrArray) fs = NULL;
+					g_autoptr(TallowFuzzRng) r1_7 = NULL;
+					{
+						TlwTuple14 tlw_d10 __attribute__((cleanup(tlw_tuple14_clear))) = tlw_tuple14_zero();
+						tlw_d10 = tallow_fuzz_gen_fields(tab, (nd)->fields, size, (depth - 1), g_steal_pointer(&r_owned));
+						fs = g_steal_pointer(&tlw_d10.f0);
+						r1_7 = g_steal_pointer(&tlw_d10.f1);
+					}
+					return tlw_tuple15_make(tallow_fuzz_val_new_v_rec(g_steal_pointer(&fs)), g_steal_pointer(&r1_7));
+				}
+				pick = g_array_new(FALSE, TRUE, sizeof(gint64));
+				if ((depth <= 0)) {
+					{
+						GArray *tlw_n11 = NULL;
+						tlw_n11 = tallow_fuzz_base_variants((nd)->variants);
+						g_clear_pointer(&pick, g_array_unref);
+						pick = tlw_n11;
+					}
+				}
+				else {
+					{
+						guint tlw_i12 = 0;
+						gint64 i_2 = 0;
+						for (tlw_i12 = 0; tlw_i12 < (nd)->variants->len; tlw_i12++) {
+							i_2 = (gint64)tlw_i12;
+							{
+								gint64 tlw_e13 = 0;
+								tlw_e13 = i_2;
+								g_array_append_vals(pick, &tlw_e13, 1);
+							}
+						}
+					}
+				}
+				{
+					TlwTuple9 tlw_d14 __attribute__((cleanup(tlw_tuple9_clear))) = tlw_tuple9_zero();
+					tlw_d14 = tallow_fuzz_rng_below(r_owned, ((guint64)(((gint64)(pick)->len))));
+					w = tlw_d14.f0;
+					r1_8 = g_steal_pointer(&tlw_d14.f1);
+				}
+				tag = g_array_index(pick, gint64, tlw_index(((gint64)(w)), pick->len));
+				{
+					TlwTuple14 tlw_d15 __attribute__((cleanup(tlw_tuple14_clear))) = tlw_tuple14_zero();
+					tlw_d15 = tallow_fuzz_gen_fields(tab, (((TallowFuzzDVariant *)g_ptr_array_index((nd)->variants, tlw_index(tag, (nd)->variants->len))))->fields, size, (depth - 1), g_steal_pointer(&r1_8));
+					fs_2 = g_steal_pointer(&tlw_d15.f0);
+					r2_2 = g_steal_pointer(&tlw_d15.f1);
+				}
+				return tlw_tuple15_make(tallow_fuzz_val_new_v_var(tag, g_steal_pointer(&fs_2)), g_steal_pointer(&r2_2));
+			}
+		}
+	}
+	tlw_unreachable();
+}
+
+/*
+ * tallow_fuzz_gen_args:
+ * @tab: (transfer none): a `[DNamed]`
+ * @params: (transfer none): a `[DField]`
+ * @size: a `i64`
+ * @depth: a `i64`
+ * @r: (transfer full): a `Rng`
+ *
+ * Defined at tallow/fuzz.tlw:476.
+ *
+ * Returns: a `(Args, Rng)`
+ */
+TlwTuple16
+tallow_fuzz_gen_args(
+	GPtrArray *tab,
+	GPtrArray *params,
+	gint64 size,
+	gint64 depth,
+	TallowFuzzRng *r
+){
+	g_autoptr(TallowFuzzRng) r_owned = NULL;
+	r_owned = r;
+	{
+		g_autoptr(GPtrArray) vs = NULL;
+		g_autoptr(TallowFuzzRng) r1 = NULL;
+		{
+			TlwTuple14 tlw_d0 __attribute__((cleanup(tlw_tuple14_clear))) = tlw_tuple14_zero();
+			tlw_d0 = tallow_fuzz_gen_fields(tab, params, size, depth, g_steal_pointer(&r_owned));
+			vs = g_steal_pointer(&tlw_d0.f0);
+			r1 = g_steal_pointer(&tlw_d0.f1);
+		}
+		return tlw_tuple16_make(tallow_fuzz_args_new(g_steal_pointer(&vs)), g_steal_pointer(&r1));
+	}
+}
+
+/*
+ * tallow_fuzz_minimal:
+ * @tab: (transfer none): a `[DNamed]`
+ * @d: (transfer none): a `Dom`
+ *
+ * Defined at tallow/fuzz.tlw:482.
+ *
+ * Returns: (transfer full): a `Val`
+ */
+TallowFuzzVal *
+tallow_fuzz_minimal(
+	GPtrArray *tab,
+	TallowFuzzDom *d
+){
+	g_autoptr(TallowFuzzVal) v = NULL;
+	{
+		TlwTuple15 tlw_d0 __attribute__((cleanup(tlw_tuple15_clear))) = tlw_tuple15_zero();
+		tlw_d0 = tallow_fuzz_gen_min(tab, d);
+		v = g_steal_pointer(&tlw_d0.f0);
+	}
+	return g_steal_pointer(&v);
+}
+
+/*
+ * tallow_fuzz_gen_min:
+ * @tab: (transfer none): a `[DNamed]`
+ * @d: (transfer none): a `Dom`
+ *
+ * Defined at tallow/fuzz.tlw:487.
+ *
+ * Returns: a `(Val, Rng)`
+ */
+TlwTuple15
+tallow_fuzz_gen_min(
+	GPtrArray *tab,
+	TallowFuzzDom *d
+){
+	{
+		TlwTuple15 tlw_m0 __attribute__((cleanup(tlw_tuple15_clear))) = tlw_tuple15_zero();
+		gint64 lo = 0;
+		gint64 hi = 0;
+		gdouble lo_2 = 0.0;
+		gdouble hi_2 = 0.0;
+		gint64 min_len = 0;
+		if (((d)->tag == TALLOW_FUZZ_DOM_D_INT)) {
+			lo = (d)->u.d_int.lo;
+			hi = (d)->u.d_int.hi;
+			tlw_m0 = tlw_tuple15_make(tallow_fuzz_val_new_v_int(tallow_fuzz_int_target(lo, hi)), tallow_fuzz_rng_new_2(G_GUINT64_CONSTANT(0)));
+		}
+		else if (((d)->tag == TALLOW_FUZZ_DOM_D_FLOAT)) {
+			lo_2 = (d)->u.d_float.lo;
+			hi_2 = (d)->u.d_float.hi;
+			tlw_m0 = tlw_tuple15_make(tallow_fuzz_val_new_v_float(tallow_fuzz_float_target(lo_2, hi_2)), tallow_fuzz_rng_new_2(G_GUINT64_CONSTANT(0)));
+		}
+		else if (((d)->tag == TALLOW_FUZZ_DOM_D_BOOL)) {
+			tlw_m0 = tlw_tuple15_make(tallow_fuzz_val_new_v_bool(FALSE), tallow_fuzz_rng_new_2(G_GUINT64_CONSTANT(0)));
+		}
+		else if (((d)->tag == TALLOW_FUZZ_DOM_D_STR)) {
+			min_len = (d)->u.d_str.min_len;
+			tlw_m0 = tlw_tuple15_make(tallow_fuzz_val_new_v_str(tlw_str_repeat("a", min_len)), tallow_fuzz_rng_new_2(G_GUINT64_CONSTANT(0)));
+		}
+		else {
+			tlw_m0 = tallow_fuzz_gen(tab, d, 0, 0, tallow_fuzz_rng_new_2(G_GUINT64_CONSTANT(0)));
+		}
+		return tlw_tuple15_steal(&tlw_m0);
+	}
+}
+
+/*
+ * tallow_fuzz_shrink:
+ * @tab: (transfer none): a `[DNamed]`
+ * @d: (transfer none): a `Dom`
+ * @v: (transfer none): a `Val`
+ *
+ * Defined at tallow/fuzz.tlw:505.
+ *
+ * Returns: (transfer full): a `[Val]`
+ */
+GPtrArray *
+tallow_fuzz_shrink(
+	GPtrArray *tab,
+	TallowFuzzDom *d,
+	TallowFuzzVal *v
+){
+	g_autoptr(GPtrArray) out = NULL;
+	out = g_ptr_array_new_with_free_func((GDestroyNotify)tallow_fuzz_val_free);
+	{
+		gint64 lo = 0;
+		gint64 hi = 0;
+		gboolean umax = 0;
+		gdouble lo_2 = 0.0;
+		gdouble hi_2 = 0.0;
+		gint64 min_len = 0;
+		TallowFuzzDom *elem = NULL;
+		gint64 min_len_2 = 0;
+		TallowFuzzDom *inner = NULL;
+		gint64 id = 0;
+		if (((d)->tag == TALLOW_FUZZ_DOM_D_INT)) {
+			lo = (d)->u.d_int.lo;
+			hi = (d)->u.d_int.hi;
+			umax = (d)->u.d_int.umax;
+			{
+				gint64 i = 0;
+				if (((v)->tag == TALLOW_FUZZ_VAL_V_INT)) {
+					gint64 t = 0;
+					gint64 half = 0;
+					gint64 step = 0;
+					i = (v)->u.v_int.i;
+					if ((umax && (i < 0))) {
+						g_ptr_array_add(out, tallow_fuzz_val_new_v_int(0));
+						g_ptr_array_add(out, tallow_fuzz_val_new_v_int(hi));
+						return g_steal_pointer(&out);
+					}
+					t = tallow_fuzz_int_target(lo, hi);
+					if ((i == t)) {
+						return g_steal_pointer(&out);
+					}
+					g_ptr_array_add(out, tallow_fuzz_val_new_v_int(t));
+					half = (t + ((i - t) / 2));
+					if (((half != t) && (half != i))) {
+						g_ptr_array_add(out, tallow_fuzz_val_new_v_int(half));
+					}
+					step = (i - 1);
+					if ((i < t)) {
+						step = (i + 1);
+					}
+					if (((step != t) && (step != half))) {
+						g_ptr_array_add(out, tallow_fuzz_val_new_v_int(step));
+					}
+				}
+				else {
+				}
+			}
+		}
+		else if (((d)->tag == TALLOW_FUZZ_DOM_D_BOOL)) {
+			{
+				gboolean b = 0;
+				if (((v)->tag == TALLOW_FUZZ_VAL_V_BOOL)) {
+					b = (v)->u.v_bool.b;
+					if (b) {
+						g_ptr_array_add(out, tallow_fuzz_val_new_v_bool(FALSE));
+					}
+				}
+				else {
+				}
+			}
+		}
+		else if (((d)->tag == TALLOW_FUZZ_DOM_D_FLOAT)) {
+			lo_2 = (d)->u.d_float.lo;
+			hi_2 = (d)->u.d_float.hi;
+			{
+				gdouble f = 0.0;
+				if (((v)->tag == TALLOW_FUZZ_VAL_V_FLOAT)) {
+					gdouble t_2 = 0.0;
+					f = (v)->u.v_float.f;
+					t_2 = tallow_fuzz_float_target(lo_2, hi_2);
+					if (((f == t_2) && (!tallow_fuzz_is_nan_f(f)))) {
+						return g_steal_pointer(&out);
+					}
+					g_ptr_array_add(out, tallow_fuzz_val_new_v_float(t_2));
+					if ((((!tallow_fuzz_is_nan_f(f)) && (f > (-9e+18))) && (f < 9e+18))) {
+						gdouble whole = 0.0;
+						gdouble half_2 = 0.0;
+						whole = ((gdouble)(((gint64)(f))));
+						if (((whole != f) && (whole != t_2))) {
+							g_ptr_array_add(out, tallow_fuzz_val_new_v_float(tallow_fuzz_clamp_f(whole, lo_2, hi_2)));
+						}
+						half_2 = (f / 2.0);
+						if ((((((half_2 != f) && (half_2 != t_2)) && ((half_2 > 9.9999999999999995e-07) || (half_2 < (-9.9999999999999995e-07)))) && (half_2 >= lo_2)) && (half_2 <= hi_2))) {
+							g_ptr_array_add(out, tallow_fuzz_val_new_v_float(half_2));
+						}
+					}
+				}
+				else {
+				}
+			}
+		}
+		else if (((d)->tag == TALLOW_FUZZ_DOM_D_STR)) {
+			min_len = (d)->u.d_str.min_len;
+			{
+				const gchar *s = NULL;
+				if (((v)->tag == TALLOW_FUZZ_VAL_V_STR)) {
+					gint64 n = 0;
+					g_autoptr(GArray) bs = NULL;
+					gint64 j = 0;
+					s = (v)->u.v_str.s;
+					n = tlw_str_len(s);
+					if ((n > min_len)) {
+						gint64 h = 0;
+						gint64 k = 0;
+						g_ptr_array_add(out, tallow_fuzz_val_new_v_str(tlw_str_slice(s, 0, min_len)));
+						h = ((n + min_len) / 2);
+						if (((h > min_len) && (h < n))) {
+							g_ptr_array_add(out, tallow_fuzz_val_new_v_str(tlw_str_slice(s, 0, h)));
+						}
+						k = 0;
+						while (((k < n) && (k < 16))) {
+							{
+								g_autofree gchar *tlw_t0 = NULL;
+								g_autofree gchar *tlw_t1 = NULL;
+								g_ptr_array_add(out, tallow_fuzz_val_new_v_str(g_strdup_printf("%s%s", (tlw_t0 = tlw_str_slice(s, 0, k)), (tlw_t1 = tlw_str_slice_from(s, (k + 1))))));
+							}
+							k += 1;
+						}
+					}
+					bs = tlw_str_bytes(s);
+					j = 0;
+					while ((j < ((gint64)(bs)->len))) {
+						if ((g_array_index(bs, guint8, tlw_index(j, bs->len)) != 97)) {
+							{
+								g_autofree gchar *tlw_t2 = NULL;
+								g_autofree gchar *tlw_t3 = NULL;
+								g_ptr_array_add(out, tallow_fuzz_val_new_v_str(g_strdup_printf("%sa%s", (tlw_t2 = tlw_str_slice(s, 0, j)), (tlw_t3 = tlw_str_slice_from(s, (j + 1))))));
+							}
+							break;
+						}
+						j += 1;
+					}
+				}
+				else {
+				}
+			}
+		}
+		else if (((d)->tag == TALLOW_FUZZ_DOM_D_ARR)) {
+			elem = (d)->u.d_arr.elem;
+			min_len_2 = (d)->u.d_arr.min_len;
+			{
+				GPtrArray *elems = NULL;
+				if (((v)->tag == TALLOW_FUZZ_VAL_V_ARR)) {
+					gint64 n_2 = 0;
+					elems = (v)->u.v_arr.elems;
+					n_2 = ((gint64)(elems)->len);
+					if ((n_2 > min_len_2)) {
+						gint64 h_2 = 0;
+						gint64 k_2 = 0;
+						g_ptr_array_add(out, tallow_fuzz_val_new_v_arr(tallow_fuzz_vals_copy_range(elems, 0, min_len_2)));
+						h_2 = ((n_2 + min_len_2) / 2);
+						if (((h_2 > min_len_2) && (h_2 < n_2))) {
+							g_ptr_array_add(out, tallow_fuzz_val_new_v_arr(tallow_fuzz_vals_copy_range(elems, 0, h_2)));
+						}
+						k_2 = 0;
+						while (((k_2 < n_2) && (k_2 < 16))) {
+							g_autoptr(GPtrArray) rest = NULL;
+							rest = tallow_fuzz_vals_copy_range(elems, 0, k_2);
+							{
+								g_autoptr(GPtrArray) tlw_t4 = NULL;
+								GPtrArray *tlw_v5 = NULL;
+								guint tlw_i6 = 0;
+								TallowFuzzVal *x = NULL;
+								tlw_v5 = (tlw_t4 = tallow_fuzz_vals_copy_range(elems, (k_2 + 1), n_2));
+								for (tlw_i6 = 0; tlw_i6 < tlw_v5->len; tlw_i6++) {
+									x = (TallowFuzzVal *)g_ptr_array_index(tlw_v5, tlw_i6);
+									g_ptr_array_add(rest, tallow_fuzz_val_copy(x));
+								}
+							}
+							g_ptr_array_add(out, tallow_fuzz_val_new_v_arr(g_steal_pointer(&rest)));
+							k_2 += 1;
+						}
+					}
+					{
+						guint tlw_i7 = 0;
+						gint64 i_2 = 0;
+						TallowFuzzVal *x_2 = NULL;
+						for (tlw_i7 = 0; tlw_i7 < elems->len; tlw_i7++) {
+							i_2 = (gint64)tlw_i7;
+							x_2 = (TallowFuzzVal *)g_ptr_array_index(elems, tlw_i7);
+							if ((i_2 >= 16)) {
+								break;
+							}
+							{
+								g_autoptr(GPtrArray) tlw_t8 = NULL;
+								GPtrArray *tlw_v9 = NULL;
+								guint tlw_i10 = 0;
+								TallowFuzzVal *cand = NULL;
+								tlw_v9 = (tlw_t8 = tallow_fuzz_shrink(tab, elem, x_2));
+								for (tlw_i10 = 0; tlw_i10 < tlw_v9->len; tlw_i10++) {
+									g_autoptr(GPtrArray) vs = NULL;
+									cand = (TallowFuzzVal *)g_ptr_array_index(tlw_v9, tlw_i10);
+									vs = tallow_fuzz_vals_copy(elems);
+									tlw_ptr_array_set(vs, i_2, tallow_fuzz_val_copy(cand));
+									g_ptr_array_add(out, tallow_fuzz_val_new_v_arr(g_steal_pointer(&vs)));
+								}
+							}
+						}
+					}
+				}
+				else {
+				}
+			}
+		}
+		else if (((d)->tag == TALLOW_FUZZ_DOM_D_OPT)) {
+			inner = (d)->u.d_opt.inner;
+			{
+				TallowFuzzVal *x_3 = NULL;
+				if (((v)->tag == TALLOW_FUZZ_VAL_V_SOME)) {
+					x_3 = (v)->u.v_some.inner;
+					g_ptr_array_add(out, tallow_fuzz_val_new_v_none());
+					{
+						g_autoptr(GPtrArray) tlw_t11 = NULL;
+						GPtrArray *tlw_v12 = NULL;
+						guint tlw_i13 = 0;
+						TallowFuzzVal *cand_2 = NULL;
+						tlw_v12 = (tlw_t11 = tallow_fuzz_shrink(tab, inner, x_3));
+						for (tlw_i13 = 0; tlw_i13 < tlw_v12->len; tlw_i13++) {
+							cand_2 = (TallowFuzzVal *)g_ptr_array_index(tlw_v12, tlw_i13);
+							g_ptr_array_add(out, tallow_fuzz_val_new_v_some(tallow_fuzz_val_copy(cand_2)));
+						}
+					}
+				}
+				else {
+				}
+			}
+		}
+		else {
+			TallowFuzzDNamed *nd = NULL;
+			id = (d)->u.d_ref.id;
+			nd = ((TallowFuzzDNamed *)g_ptr_array_index(tab, tlw_index(id, tab->len)));
+			{
+				GPtrArray *fields = NULL;
+				gint64 tag = 0;
+				GPtrArray *fields_2 = NULL;
+				if (((v)->tag == TALLOW_FUZZ_VAL_V_REC)) {
+					fields = (v)->u.v_rec.fields;
+					{
+						g_autoptr(GPtrArray) tlw_t14 = NULL;
+						GPtrArray *tlw_v15 = NULL;
+						guint tlw_i16 = 0;
+						TallowFuzzArgs *cand_3 = NULL;
+						tlw_v15 = (tlw_t14 = tallow_fuzz_shrink_fields(tab, (nd)->fields, fields));
+						for (tlw_i16 = 0; tlw_i16 < tlw_v15->len; tlw_i16++) {
+							cand_3 = (TallowFuzzArgs *)g_ptr_array_index(tlw_v15, tlw_i16);
+							g_ptr_array_add(out, tallow_fuzz_val_new_v_rec(tallow_fuzz_vals_copy((cand_3)->vals)));
+						}
+					}
+				}
+				else if (((v)->tag == TALLOW_FUZZ_VAL_V_VAR)) {
+					gint64 k_3 = 0;
+					tag = (v)->u.v_var.tag;
+					fields_2 = (v)->u.v_var.fields;
+					{
+						GPtrArray *tlw_v17 = NULL;
+						guint tlw_i18 = 0;
+						gint64 i_3 = 0;
+						TallowFuzzDField *f_2 = NULL;
+						tlw_v17 = (((TallowFuzzDVariant *)g_ptr_array_index((nd)->variants, tlw_index(tag, (nd)->variants->len))))->fields;
+						for (tlw_i18 = 0; tlw_i18 < tlw_v17->len; tlw_i18++) {
+							i_3 = (gint64)tlw_i18;
+							f_2 = (TallowFuzzDField *)g_ptr_array_index(tlw_v17, tlw_i18);
+							{
+								gint64 fid = 0;
+								if ((((f_2)->dom)->tag == TALLOW_FUZZ_DOM_D_REF)) {
+									fid = ((f_2)->dom)->u.d_ref.id;
+									if ((fid == id)) {
+										g_ptr_array_add(out, tallow_fuzz_val_copy(((TallowFuzzVal *)g_ptr_array_index(fields_2, tlw_index(i_3, fields_2->len)))));
+									}
+								}
+								else {
+								}
+							}
+						}
+					}
+					k_3 = 0;
+					while ((k_3 < tag)) {
+						g_autoptr(GArray) base = NULL;
+						gboolean ok = 0;
+						base = tallow_fuzz_base_variants((nd)->variants);
+						ok = FALSE;
+						{
+							guint tlw_i19 = 0;
+							gint64 b_2 = 0;
+							for (tlw_i19 = 0; tlw_i19 < base->len; tlw_i19++) {
+								b_2 = g_array_index(base, gint64, tlw_i19);
+								if ((b_2 == k_3)) {
+									ok = TRUE;
+								}
+							}
+						}
+						if (ok) {
+							g_autoptr(GPtrArray) fs = NULL;
+							fs = g_ptr_array_new_with_free_func((GDestroyNotify)tallow_fuzz_val_free);
+							{
+								GPtrArray *tlw_v20 = NULL;
+								guint tlw_i21 = 0;
+								TallowFuzzDField *f_3 = NULL;
+								tlw_v20 = (((TallowFuzzDVariant *)g_ptr_array_index((nd)->variants, tlw_index(k_3, (nd)->variants->len))))->fields;
+								for (tlw_i21 = 0; tlw_i21 < tlw_v20->len; tlw_i21++) {
+									f_3 = (TallowFuzzDField *)g_ptr_array_index(tlw_v20, tlw_i21);
+									g_ptr_array_add(fs, tallow_fuzz_minimal(tab, (f_3)->dom));
+								}
+							}
+							g_ptr_array_add(out, tallow_fuzz_val_new_v_var(k_3, g_steal_pointer(&fs)));
+						}
+						k_3 += 1;
+					}
+					{
+						g_autoptr(GPtrArray) tlw_t22 = NULL;
+						GPtrArray *tlw_v23 = NULL;
+						guint tlw_i24 = 0;
+						TallowFuzzArgs *cand_4 = NULL;
+						tlw_v23 = (tlw_t22 = tallow_fuzz_shrink_fields(tab, (((TallowFuzzDVariant *)g_ptr_array_index((nd)->variants, tlw_index(tag, (nd)->variants->len))))->fields, fields_2));
+						for (tlw_i24 = 0; tlw_i24 < tlw_v23->len; tlw_i24++) {
+							cand_4 = (TallowFuzzArgs *)g_ptr_array_index(tlw_v23, tlw_i24);
+							g_ptr_array_add(out, tallow_fuzz_val_new_v_var(tag, tallow_fuzz_vals_copy((cand_4)->vals)));
+						}
+					}
+				}
+				else {
+				}
+			}
+		}
+	}
+	return g_steal_pointer(&out);
+}
+
+/*
+ * tallow_fuzz_vals_copy_range:
+ * @vs: (transfer none): a `[Val]`
+ * @from: a `i64`
+ * @to: a `i64`
+ *
+ * Defined at tallow/fuzz.tlw:696.
+ *
+ * Returns: (transfer full): a `[Val]`
+ */
+GPtrArray *
+tallow_fuzz_vals_copy_range(
+	GPtrArray *vs,
+	gint64 from,
+	gint64 to
+){
+	g_autoptr(GPtrArray) out = NULL;
+	gint64 i = 0;
+	out = g_ptr_array_new_with_free_func((GDestroyNotify)tallow_fuzz_val_free);
+	i = from;
+	while (((i < to) && (i < ((gint64)(vs)->len)))) {
+		g_ptr_array_add(out, tallow_fuzz_val_copy(((TallowFuzzVal *)g_ptr_array_index(vs, tlw_index(i, vs->len)))));
+		i += 1;
+	}
+	return g_steal_pointer(&out);
+}
+
+/*
+ * tallow_fuzz_shrink_fields:
+ * @tab: (transfer none): a `[DNamed]`
+ * @fs: (transfer none): a `[DField]`
+ * @vs: (transfer none): a `[Val]`
+ *
+ * Defined at tallow/fuzz.tlw:707.
+ *
+ * Returns: (transfer full): a `[Args]`
+ */
+GPtrArray *
+tallow_fuzz_shrink_fields(
+	GPtrArray *tab,
+	GPtrArray *fs,
+	GPtrArray *vs
+){
+	g_autoptr(GPtrArray) out = NULL;
+	out = g_ptr_array_new_with_free_func((GDestroyNotify)tallow_fuzz_args_free);
+	{
+		guint tlw_i0 = 0;
+		gint64 i = 0;
+		TallowFuzzDField *f = NULL;
+		for (tlw_i0 = 0; tlw_i0 < fs->len; tlw_i0++) {
+			i = (gint64)tlw_i0;
+			f = (TallowFuzzDField *)g_ptr_array_index(fs, tlw_i0);
+			{
+				g_autoptr(GPtrArray) tlw_t1 = NULL;
+				GPtrArray *tlw_v2 = NULL;
+				guint tlw_i3 = 0;
+				TallowFuzzVal *cand = NULL;
+				tlw_v2 = (tlw_t1 = tallow_fuzz_shrink(tab, (f)->dom, ((TallowFuzzVal *)g_ptr_array_index(vs, tlw_index(i, vs->len)))));
+				for (tlw_i3 = 0; tlw_i3 < tlw_v2->len; tlw_i3++) {
+					g_autoptr(GPtrArray) nv = NULL;
+					cand = (TallowFuzzVal *)g_ptr_array_index(tlw_v2, tlw_i3);
+					nv = tallow_fuzz_vals_copy(vs);
+					tlw_ptr_array_set(nv, i, tallow_fuzz_val_copy(cand));
+					g_ptr_array_add(out, tallow_fuzz_args_new(g_steal_pointer(&nv)));
+				}
+			}
+		}
+	}
+	return g_steal_pointer(&out);
+}
+
+/*
+ * tallow_fuzz_shrink_args:
+ * @tab: (transfer none): a `[DNamed]`
+ * @params: (transfer none): a `[DField]`
+ * @a: (transfer none): a `Args`
+ *
+ * Defined at tallow/fuzz.tlw:720.
+ *
+ * Returns: (transfer full): a `[Args]`
+ */
+GPtrArray *
+tallow_fuzz_shrink_args(
+	GPtrArray *tab,
+	GPtrArray *params,
+	TallowFuzzArgs *a
+){
+	return tallow_fuzz_shrink_fields(tab, params, (a)->vals);
+}
+
+/*
+ * tallow_fuzz_hex_of:
+ * @s: (transfer none): a `str`
+ *
+ * Defined at tallow/fuzz.tlw:727.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tallow_fuzz_hex_of(
+	const gchar *s
+){
+	const gchar *digits = NULL;
+	GString *b __attribute__((cleanup(tlw_cleanup_GString))) = NULL;
+	digits = "0123456789abcdef";
+	b = tlw_buf_new();
+	tlw_buf_push(b, "x");
+	{
+		g_autoptr(GArray) tlw_t0 = NULL;
+		GArray *tlw_v1 = NULL;
+		guint tlw_i2 = 0;
+		guint8 c = 0;
+		tlw_v1 = (tlw_t0 = tlw_str_bytes(s));
+		for (tlw_i2 = 0; tlw_i2 < tlw_v1->len; tlw_i2++) {
+			gint64 hi = 0;
+			gint64 lo = 0;
+			c = g_array_index(tlw_v1, guint8, tlw_i2);
+			hi = ((gint64)(((guint8)(c >> 4))));
+			lo = ((gint64)(((guint8)(c & 15))));
+			{
+				g_autofree gchar *tlw_t3 = NULL;
+				tlw_buf_push(b, (tlw_t3 = tlw_str_slice(digits, hi, (hi + 1))));
+			}
+			{
+				g_autofree gchar *tlw_t4 = NULL;
+				tlw_buf_push(b, (tlw_t4 = tlw_str_slice(digits, lo, (lo + 1))));
+			}
+		}
+	}
+	return tlw_buf_take(b);
+}
+
+/*
+ * tallow_fuzz_encode:
+ * @tab: (transfer none): a `[DNamed]`
+ * @d: (transfer none): a `Dom`
+ * @v: (transfer none): a `Val`
+ *
+ * Defined at tallow/fuzz.tlw:747.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tallow_fuzz_encode(
+	GPtrArray *tab,
+	TallowFuzzDom *d,
+	TallowFuzzVal *v
+){
+	{
+		g_autofree gchar *tlw_m0 = NULL;
+		gint64 i = 0;
+		gboolean b = 0;
+		gdouble f = 0.0;
+		const gchar *s = NULL;
+		GPtrArray *elems = NULL;
+		TallowFuzzVal *inner = NULL;
+		GPtrArray *fields = NULL;
+		gint64 tag = 0;
+		GPtrArray *fields_2 = NULL;
+		if (((v)->tag == TALLOW_FUZZ_VAL_V_INT)) {
+			g_autofree gchar *tlw_m1 = NULL;
+			gboolean umax = 0;
+			i = (v)->u.v_int.i;
+			if (((d)->tag == TALLOW_FUZZ_DOM_D_INT)) {
+				g_autofree gchar *tlw_m2 = NULL;
+				umax = (d)->u.d_int.umax;
+				if ((umax)) {
+					tlw_m2 = g_strdup_printf("%" G_GUINT64_FORMAT, (guint64)(((guint64)(i))));
+				}
+				else {
+					tlw_m2 = g_strdup_printf("%" G_GINT64_FORMAT, (gint64)(i));
+				}
+				tlw_m1 = g_steal_pointer(&tlw_m2);
+			}
+			else {
+				tlw_m1 = g_strdup_printf("%" G_GINT64_FORMAT, (gint64)(i));
+			}
+			tlw_m0 = g_steal_pointer(&tlw_m1);
+		}
+		else if (((v)->tag == TALLOW_FUZZ_VAL_V_BOOL)) {
+			g_autofree gchar *tlw_m3 = NULL;
+			b = (v)->u.v_bool.b;
+			if ((b)) {
+				tlw_m3 = g_strdup("1");
+			}
+			else {
+				tlw_m3 = g_strdup("0");
+			}
+			tlw_m0 = g_steal_pointer(&tlw_m3);
+		}
+		else if (((v)->tag == TALLOW_FUZZ_VAL_V_FLOAT)) {
+			f = (v)->u.v_float.f;
+			tlw_m0 = tlw_str_from_f64(f);
+		}
+		else if (((v)->tag == TALLOW_FUZZ_VAL_V_STR)) {
+			s = (v)->u.v_str.s;
+			tlw_m0 = tallow_fuzz_hex_of(s);
+		}
+		else if (((v)->tag == TALLOW_FUZZ_VAL_V_ARR)) {
+			g_autoptr(GPtrArray) parts = NULL;
+			elems = (v)->u.v_arr.elems;
+			{
+				g_autoptr(GPtrArray) tlw_a4 = NULL;
+				tlw_a4 = g_ptr_array_new_with_free_func(g_free);
+				g_ptr_array_add(tlw_a4, g_strdup_printf("%" G_GINT64_FORMAT, (gint64)(((gint64)(elems)->len))));
+				parts = g_steal_pointer(&tlw_a4);
+			}
+			{
+				TallowFuzzDom *elem = NULL;
+				if (((d)->tag == TALLOW_FUZZ_DOM_D_ARR)) {
+					elem = (d)->u.d_arr.elem;
+					{
+						guint tlw_i5 = 0;
+						TallowFuzzVal *x = NULL;
+						for (tlw_i5 = 0; tlw_i5 < elems->len; tlw_i5++) {
+							x = (TallowFuzzVal *)g_ptr_array_index(elems, tlw_i5);
+							g_ptr_array_add(parts, tallow_fuzz_encode(tab, elem, x));
+						}
+					}
+				}
+				else {
+				}
+			}
+			tlw_m0 = tlw_str_join(parts, " ");
+		}
+		else if (((v)->tag == TALLOW_FUZZ_VAL_V_NONE)) {
+			tlw_m0 = g_strdup("0");
+		}
+		else if (((v)->tag == TALLOW_FUZZ_VAL_V_SOME)) {
+			g_autofree gchar *tlw_m6 = NULL;
+			TallowFuzzDom *id = NULL;
+			inner = (v)->u.v_some.inner;
+			if (((d)->tag == TALLOW_FUZZ_DOM_D_OPT)) {
+				g_autofree gchar *tlw_t7 = NULL;
+				id = (d)->u.d_opt.inner;
+				tlw_m6 = g_strdup_printf("1 %s", (tlw_t7 = tallow_fuzz_encode(tab, id, inner)));
+			}
+			else {
+				tlw_m6 = g_strdup("1");
+			}
+			tlw_m0 = g_steal_pointer(&tlw_m6);
+		}
+		else if (((v)->tag == TALLOW_FUZZ_VAL_V_REC)) {
+			g_autofree gchar *tlw_m8 = NULL;
+			gint64 id_2 = 0;
+			fields = (v)->u.v_rec.fields;
+			if (((d)->tag == TALLOW_FUZZ_DOM_D_REF)) {
+				id_2 = (d)->u.d_ref.id;
+				tlw_m8 = tallow_fuzz_encode_fields(tab, (((TallowFuzzDNamed *)g_ptr_array_index(tab, tlw_index(id_2, tab->len))))->fields, fields);
+			}
+			else {
+				tlw_m8 = g_strdup("");
+			}
+			tlw_m0 = g_steal_pointer(&tlw_m8);
+		}
+		else {
+			g_autofree gchar *tlw_m9 = NULL;
+			gint64 id_3 = 0;
+			tag = (v)->u.v_var.tag;
+			fields_2 = (v)->u.v_var.fields;
+			if (((d)->tag == TALLOW_FUZZ_DOM_D_REF)) {
+				g_autofree gchar *rest = NULL;
+				id_3 = (d)->u.d_ref.id;
+				{
+					GPtrArray *tlw_v10 = NULL;
+					tlw_v10 = (((TallowFuzzDNamed *)g_ptr_array_index(tab, tlw_index(id_3, tab->len))))->variants;
+					rest = tallow_fuzz_encode_fields(tab, (((TallowFuzzDVariant *)g_ptr_array_index(tlw_v10, tlw_index(tag, tlw_v10->len))))->fields, fields_2);
+				}
+				{
+					g_autofree gchar *tlw_m11 = NULL;
+					gboolean tlw_v12 = 0;
+					tlw_v12 = (tlw_str_len(rest) > 0);
+					if ((tlw_v12)) {
+						tlw_m11 = g_strdup_printf("%" G_GINT64_FORMAT " %s", (gint64)(tag), rest);
+					}
+					else {
+						tlw_m11 = g_strdup_printf("%" G_GINT64_FORMAT, (gint64)(tag));
+					}
+					tlw_m9 = g_steal_pointer(&tlw_m11);
+				}
+			}
+			else {
+				tlw_m9 = g_strdup_printf("%" G_GINT64_FORMAT, (gint64)(tag));
+			}
+			tlw_m0 = g_steal_pointer(&tlw_m9);
+		}
+		return g_steal_pointer(&tlw_m0);
+	}
+}
+
+/*
+ * tallow_fuzz_encode_fields:
+ * @tab: (transfer none): a `[DNamed]`
+ * @fs: (transfer none): a `[DField]`
+ * @vs: (transfer none): a `[Val]`
+ *
+ * Defined at tallow/fuzz.tlw:796.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tallow_fuzz_encode_fields(
+	GPtrArray *tab,
+	GPtrArray *fs,
+	GPtrArray *vs
+){
+	g_autoptr(GPtrArray) parts = NULL;
+	parts = g_ptr_array_new_with_free_func(g_free);
+	{
+		guint tlw_i0 = 0;
+		gint64 i = 0;
+		TallowFuzzDField *f = NULL;
+		for (tlw_i0 = 0; tlw_i0 < fs->len; tlw_i0++) {
+			i = (gint64)tlw_i0;
+			f = (TallowFuzzDField *)g_ptr_array_index(fs, tlw_i0);
+			g_ptr_array_add(parts, tallow_fuzz_encode(tab, (f)->dom, ((TallowFuzzVal *)g_ptr_array_index(vs, tlw_index(i, vs->len)))));
+		}
+	}
+	return tlw_str_join(parts, " ");
+}
+
+/*
+ * tallow_fuzz_encode_args:
+ * @tab: (transfer none): a `[DNamed]`
+ * @params: (transfer none): a `[DField]`
+ * @a: (transfer none): a `Args`
+ *
+ * Defined at tallow/fuzz.tlw:805.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tallow_fuzz_encode_args(
+	GPtrArray *tab,
+	GPtrArray *params,
+	TallowFuzzArgs *a
+){
+	return tallow_fuzz_encode_fields(tab, params, (a)->vals);
+}
+
+/*
+ * tallow_fuzz_str_literal:
+ * @s: (transfer none): a `str`
+ *
+ * Defined at tallow/fuzz.tlw:810.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tallow_fuzz_str_literal(
+	const gchar *s
+){
+	GString *b __attribute__((cleanup(tlw_cleanup_GString))) = NULL;
+	b = tlw_buf_new();
+	tlw_buf_push(b, "\"");
+	{
+		g_autoptr(GArray) tlw_t0 = NULL;
+		GArray *tlw_v1 = NULL;
+		guint tlw_i2 = 0;
+		guint8 c = 0;
+		tlw_v1 = (tlw_t0 = tlw_str_bytes(s));
+		for (tlw_i2 = 0; tlw_i2 < tlw_v1->len; tlw_i2++) {
+			c = g_array_index(tlw_v1, guint8, tlw_i2);
+			if ((c == 34)) {
+				tlw_buf_push(b, "\\\"");
+			}
+			else if ((c == 92)) {
+				tlw_buf_push(b, "\\\\");
+			}
+			else if ((c == 36)) {
+				tlw_buf_push(b, "\\$");
+			}
+			else if ((c == 10)) {
+				tlw_buf_push(b, "\\n");
+			}
+			else if ((c == 9)) {
+				tlw_buf_push(b, "\\t");
+			}
+			else {
+				tlw_buf_push_byte(b, c);
+			}
+		}
+	}
+	tlw_buf_push(b, "\"");
+	return tlw_buf_take(b);
+}
+
+/*
+ * tallow_fuzz_float_literal:
+ * @f: a `f64`
+ *
+ * Defined at tallow/fuzz.tlw:833.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tallow_fuzz_float_literal(
+	gdouble f
+){
+	g_autofree gchar *t = NULL;
+	if (tallow_fuzz_is_nan_f(f)) {
+		return g_strdup("(0.0 / 0.0)");
+	}
+	if ((f > 1.7976931348623157e+308)) {
+		return g_strdup("(1.0 / 0.0)");
+	}
+	if ((f < (-1.7976931348623157e+308))) {
+		return g_strdup("(-1.0 / 0.0)");
+	}
+	t = g_strdup_printf("%.15g", (gdouble)(f));
+	{
+		TlwOptF64 tlw_c0 = tlw_opt_f64_none();
+		tlw_c0 = tlw_str_parse_f64(t);
+		if (((tlw_c0.has ? tlw_c0.val : 0.0) != f)) {
+			{
+				gchar *tlw_n1 = NULL;
+				tlw_n1 = g_strdup_printf("%.16g", (gdouble)(f));
+				g_clear_pointer(&t, g_free);
+				t = tlw_n1;
+			}
+		}
+	}
+	{
+		TlwOptF64 tlw_c2 = tlw_opt_f64_none();
+		tlw_c2 = tlw_str_parse_f64(t);
+		if (((tlw_c2.has ? tlw_c2.val : 0.0) != f)) {
+			{
+				gchar *tlw_n3 = NULL;
+				tlw_n3 = tlw_str_from_f64(f);
+				g_clear_pointer(&t, g_free);
+				t = tlw_n3;
+			}
+		}
+	}
+	if (((!tlw_str_contains(t, ".")) && (!tlw_str_contains(t, "e")))) {
+		return g_strdup_printf("%s.0", t);
+	}
+	return g_steal_pointer(&t);
+}
+
+/*
+ * tallow_fuzz_show:
+ * @tab: (transfer none): a `[DNamed]`
+ * @d: (transfer none): a `Dom`
+ * @v: (transfer none): a `Val`
+ *
+ * Defined at tallow/fuzz.tlw:858.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tallow_fuzz_show(
+	GPtrArray *tab,
+	TallowFuzzDom *d,
+	TallowFuzzVal *v
+){
+	{
+		g_autofree gchar *tlw_m0 = NULL;
+		gint64 i = 0;
+		gboolean b = 0;
+		gdouble f = 0.0;
+		const gchar *s = NULL;
+		GPtrArray *elems = NULL;
+		TallowFuzzVal *inner = NULL;
+		GPtrArray *fields = NULL;
+		gint64 tag = 0;
+		GPtrArray *fields_2 = NULL;
+		if (((v)->tag == TALLOW_FUZZ_VAL_V_INT)) {
+			g_autofree gchar *tlw_m1 = NULL;
+			gboolean umax = 0;
+			i = (v)->u.v_int.i;
+			if (((d)->tag == TALLOW_FUZZ_DOM_D_INT)) {
+				g_autofree gchar *tlw_m2 = NULL;
+				gboolean tlw_v3 = 0;
+				umax = (d)->u.d_int.umax;
+				tlw_v3 = (umax && (i < 0));
+				if ((tlw_v3)) {
+					tlw_m2 = g_strdup_printf("%" G_GUINT64_FORMAT, (guint64)(((guint64)(i))));
+				}
+				else {
+					tlw_m2 = g_strdup_printf("%" G_GINT64_FORMAT, (gint64)(i));
+				}
+				tlw_m1 = g_steal_pointer(&tlw_m2);
+			}
+			else {
+				tlw_m1 = g_strdup_printf("%" G_GINT64_FORMAT, (gint64)(i));
+			}
+			tlw_m0 = g_steal_pointer(&tlw_m1);
+		}
+		else if (((v)->tag == TALLOW_FUZZ_VAL_V_BOOL)) {
+			g_autofree gchar *tlw_m4 = NULL;
+			b = (v)->u.v_bool.b;
+			if ((b)) {
+				tlw_m4 = g_strdup("true");
+			}
+			else {
+				tlw_m4 = g_strdup("false");
+			}
+			tlw_m0 = g_steal_pointer(&tlw_m4);
+		}
+		else if (((v)->tag == TALLOW_FUZZ_VAL_V_FLOAT)) {
+			f = (v)->u.v_float.f;
+			tlw_m0 = tallow_fuzz_float_literal(f);
+		}
+		else if (((v)->tag == TALLOW_FUZZ_VAL_V_STR)) {
+			s = (v)->u.v_str.s;
+			tlw_m0 = tallow_fuzz_str_literal(s);
+		}
+		else if (((v)->tag == TALLOW_FUZZ_VAL_V_ARR)) {
+			g_autoptr(GPtrArray) parts = NULL;
+			elems = (v)->u.v_arr.elems;
+			parts = g_ptr_array_new_with_free_func(g_free);
+			{
+				TallowFuzzDom *elem = NULL;
+				if (((d)->tag == TALLOW_FUZZ_DOM_D_ARR)) {
+					elem = (d)->u.d_arr.elem;
+					{
+						guint tlw_i5 = 0;
+						TallowFuzzVal *x = NULL;
+						for (tlw_i5 = 0; tlw_i5 < elems->len; tlw_i5++) {
+							x = (TallowFuzzVal *)g_ptr_array_index(elems, tlw_i5);
+							g_ptr_array_add(parts, tallow_fuzz_show(tab, elem, x));
+						}
+					}
+				}
+				else {
+				}
+			}
+			{
+				g_autofree gchar *tlw_t6 = NULL;
+				tlw_m0 = g_strdup_printf("[%s]", (tlw_t6 = tlw_str_join(parts, ", ")));
+			}
+		}
+		else if (((v)->tag == TALLOW_FUZZ_VAL_V_NONE)) {
+			tlw_m0 = g_strdup("none");
+		}
+		else if (((v)->tag == TALLOW_FUZZ_VAL_V_SOME)) {
+			g_autofree gchar *tlw_m7 = NULL;
+			TallowFuzzDom *id = NULL;
+			inner = (v)->u.v_some.inner;
+			if (((d)->tag == TALLOW_FUZZ_DOM_D_OPT)) {
+				id = (d)->u.d_opt.inner;
+				tlw_m7 = tallow_fuzz_show(tab, id, inner);
+			}
+			else {
+				tlw_m7 = g_strdup("some");
+			}
+			tlw_m0 = g_steal_pointer(&tlw_m7);
+		}
+		else if (((v)->tag == TALLOW_FUZZ_VAL_V_REC)) {
+			g_autofree gchar *tlw_m8 = NULL;
+			gint64 id_2 = 0;
+			fields = (v)->u.v_rec.fields;
+			if (((d)->tag == TALLOW_FUZZ_DOM_D_REF)) {
+				g_autofree gchar *tlw_t9 = NULL;
+				id_2 = (d)->u.d_ref.id;
+				tlw_m8 = g_strdup_printf("%s { %s }", (((TallowFuzzDNamed *)g_ptr_array_index(tab, tlw_index(id_2, tab->len))))->name, (tlw_t9 = tallow_fuzz_show_fields(tab, (((TallowFuzzDNamed *)g_ptr_array_index(tab, tlw_index(id_2, tab->len))))->fields, fields)));
+			}
+			else {
+				tlw_m8 = g_strdup("");
+			}
+			tlw_m0 = g_steal_pointer(&tlw_m8);
+		}
+		else {
+			g_autofree gchar *tlw_m10 = NULL;
+			gint64 id_3 = 0;
+			tag = (v)->u.v_var.tag;
+			fields_2 = (v)->u.v_var.fields;
+			if (((d)->tag == TALLOW_FUZZ_DOM_D_REF)) {
+				TallowFuzzDNamed *nd = NULL;
+				TallowFuzzDVariant *vr = NULL;
+				id_3 = (d)->u.d_ref.id;
+				nd = ((TallowFuzzDNamed *)g_ptr_array_index(tab, tlw_index(id_3, tab->len)));
+				vr = ((TallowFuzzDVariant *)g_ptr_array_index((nd)->variants, tlw_index(tag, (nd)->variants->len)));
+				{
+					g_autofree gchar *tlw_m11 = NULL;
+					gboolean tlw_v12 = 0;
+					tlw_v12 = (((gint64)((vr)->fields)->len) > 0);
+					if ((tlw_v12)) {
+						g_autofree gchar *tlw_t13 = NULL;
+						tlw_m11 = g_strdup_printf("%s%s { %s }", (nd)->qual, (vr)->name, (tlw_t13 = tallow_fuzz_show_fields(tab, (vr)->fields, fields_2)));
+					}
+					else {
+						tlw_m11 = g_strdup_printf("%s%s", (nd)->qual, (vr)->name);
+					}
+					tlw_m10 = g_steal_pointer(&tlw_m11);
+				}
+			}
+			else {
+				tlw_m10 = g_strdup("");
+			}
+			tlw_m0 = g_steal_pointer(&tlw_m10);
+		}
+		return g_steal_pointer(&tlw_m0);
+	}
+}
+
+/*
+ * tallow_fuzz_show_fields:
+ * @tab: (transfer none): a `[DNamed]`
+ * @fs: (transfer none): a `[DField]`
+ * @vs: (transfer none): a `[Val]`
+ *
+ * Defined at tallow/fuzz.tlw:908.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tallow_fuzz_show_fields(
+	GPtrArray *tab,
+	GPtrArray *fs,
+	GPtrArray *vs
+){
+	g_autoptr(GPtrArray) parts = NULL;
+	parts = g_ptr_array_new_with_free_func(g_free);
+	{
+		guint tlw_i0 = 0;
+		gint64 i = 0;
+		TallowFuzzDField *f = NULL;
+		for (tlw_i0 = 0; tlw_i0 < fs->len; tlw_i0++) {
+			i = (gint64)tlw_i0;
+			f = (TallowFuzzDField *)g_ptr_array_index(fs, tlw_i0);
+			{
+				g_autofree gchar *tlw_t1 = NULL;
+				g_ptr_array_add(parts, g_strdup_printf("%s = %s", (f)->name, (tlw_t1 = tallow_fuzz_show(tab, (f)->dom, ((TallowFuzzVal *)g_ptr_array_index(vs, tlw_index(i, vs->len)))))));
+			}
+		}
+	}
+	return tlw_str_join(parts, ", ");
+}
+
+/*
+ * tallow_fuzz_show_call:
+ * @tab: (transfer none): a `[DNamed]`
+ * @name: (transfer none): a `str`
+ * @params: (transfer none): a `[DField]`
+ * @a: (transfer none): a `Args`
+ *
+ * Defined at tallow/fuzz.tlw:917.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tallow_fuzz_show_call(
+	GPtrArray *tab,
+	const gchar *name,
+	GPtrArray *params,
+	TallowFuzzArgs *a
+){
+	g_autoptr(GPtrArray) parts = NULL;
+	parts = g_ptr_array_new_with_free_func(g_free);
+	{
+		guint tlw_i0 = 0;
+		gint64 i = 0;
+		TallowFuzzDField *p = NULL;
+		for (tlw_i0 = 0; tlw_i0 < params->len; tlw_i0++) {
+			i = (gint64)tlw_i0;
+			p = (TallowFuzzDField *)g_ptr_array_index(params, tlw_i0);
+			g_ptr_array_add(parts, tallow_fuzz_show(tab, (p)->dom, ((TallowFuzzVal *)g_ptr_array_index((a)->vals, tlw_index(i, (a)->vals->len)))));
+		}
+	}
+	{
+		g_autofree gchar *tlw_t1 = NULL;
+		return g_strdup_printf("%s(%s)", name, (tlw_t1 = tlw_str_join(parts, ", ")));
+	}
+}
+
+/*
+ * tallow_fuzz_fuzz_input:
+ * @line: (transfer none): a `str`
+ *
+ * Defined at tallow/fuzz.tlw:933.
+ *
+ * Returns: (transfer full): a `FuzzIn`
+ */
+TallowFuzzFuzzIn *
+tallow_fuzz_fuzz_input(
+	const gchar *line
+){
+	g_autoptr(GPtrArray) w = NULL;
+	w = g_ptr_array_new_with_free_func(g_free);
+	{
+		g_autoptr(GPtrArray) tlw_t0 = NULL;
+		GPtrArray *tlw_v1 = NULL;
+		guint tlw_i2 = 0;
+		const gchar *x = NULL;
+		tlw_v1 = (tlw_t0 = tlw_str_split(line, " "));
+		for (tlw_i2 = 0; tlw_i2 < tlw_v1->len; tlw_i2++) {
+			x = (const gchar *)g_ptr_array_index(tlw_v1, tlw_i2);
+			if ((tlw_str_len(x) > 0)) {
+				g_ptr_array_add(w, g_strdup(x));
+			}
+		}
+	}
+	return tallow_fuzz_fuzz_in_new(g_steal_pointer(&w), 0);
+}
+
+/*
+ * tallow_fuzz_fuzz_word:
+ * @r: (transfer none): a `FuzzIn`
+ *
+ * Defined at tallow/fuzz.tlw:944.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tallow_fuzz_fuzz_word(
+	TallowFuzzFuzzIn *r
+){
+	g_autofree gchar *x = NULL;
+	if (((r)->pos >= ((gint64)((r)->w)->len))) {
+		return g_strdup("0");
+	}
+	x = g_strdup(((gchar *)g_ptr_array_index((r)->w, tlw_index((r)->pos, (r)->w->len))));
+	(r)->pos += 1;
+	return g_steal_pointer(&x);
+}
+
+/*
+ * tallow_fuzz_fuzz_i64:
+ * @r: (transfer none): a `FuzzIn`
+ *
+ * Defined at tallow/fuzz.tlw:953.
+ *
+ * Returns: a `i64`
+ */
+gint64
+tallow_fuzz_fuzz_i64(
+	TallowFuzzFuzzIn *r
+){
+	{
+		TlwOptI64 tlw_c0 = tlw_opt_i64_none();
+		g_autofree gchar *tlw_t1 = NULL;
+		tlw_c0 = tlw_str_parse_i64((tlw_t1 = tallow_fuzz_fuzz_word(r)));
+		return (tlw_c0.has ? tlw_c0.val : 0);
+	}
+}
+
+/*
+ * tallow_fuzz_fuzz_u64:
+ * @r: (transfer none): a `FuzzIn`
+ *
+ * Defined at tallow/fuzz.tlw:957.
+ *
+ * Returns: a `u64`
+ */
+guint64
+tallow_fuzz_fuzz_u64(
+	TallowFuzzFuzzIn *r
+){
+	{
+		TlwOptU64 tlw_c0 = tlw_opt_u64_none();
+		g_autofree gchar *tlw_t1 = NULL;
+		tlw_c0 = tlw_str_parse_u64_radix((tlw_t1 = tallow_fuzz_fuzz_word(r)), 10);
+		return (tlw_c0.has ? tlw_c0.val : G_GUINT64_CONSTANT(0));
+	}
+}
+
+/*
+ * tallow_fuzz_fuzz_bool:
+ * @r: (transfer none): a `FuzzIn`
+ *
+ * Defined at tallow/fuzz.tlw:961.
+ *
+ * Returns: a `bool`
+ */
+gboolean
+tallow_fuzz_fuzz_bool(
+	TallowFuzzFuzzIn *r
+){
+	{
+		g_autofree gchar *tlw_t0 = NULL;
+		return tlw_str_eq((tlw_t0 = tallow_fuzz_fuzz_word(r)), "1");
+	}
+}
+
+/*
+ * tallow_fuzz_fuzz_f64:
+ * @r: (transfer none): a `FuzzIn`
+ *
+ * Defined at tallow/fuzz.tlw:965.
+ *
+ * Returns: a `f64`
+ */
+gdouble
+tallow_fuzz_fuzz_f64(
+	TallowFuzzFuzzIn *r
+){
+	{
+		TlwOptF64 tlw_c0 = tlw_opt_f64_none();
+		g_autofree gchar *tlw_t1 = NULL;
+		tlw_c0 = tlw_str_parse_f64((tlw_t1 = tallow_fuzz_fuzz_word(r)));
+		return (tlw_c0.has ? tlw_c0.val : 0.0);
+	}
+}
+
+/*
+ * tallow_fuzz_hex_digit:
+ * @c: a `u8`
+ *
+ * Defined at tallow/fuzz.tlw:970.
+ *
+ * Returns: a `i64`
+ */
+gint64
+tallow_fuzz_hex_digit(
+	guint8 c
+){
+	if (((c >= 48) && (c <= 57))) {
+		return ((gint64)(((guint8)(c - 48))));
+	}
+	if (((c >= 97) && (c <= 102))) {
+		return ((gint64)(((guint8)(c - 87))));
+	}
+	return 0;
+}
+
+/*
+ * tallow_fuzz_str_of_hex:
+ * @w: (transfer none): a `str`
+ *
+ * Defined at tallow/fuzz.tlw:981.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tallow_fuzz_str_of_hex(
+	const gchar *w
+){
+	g_autoptr(GArray) bs = NULL;
+	GString *b __attribute__((cleanup(tlw_cleanup_GString))) = NULL;
+	gint64 i = 0;
+	bs = tlw_str_bytes(w);
+	b = tlw_buf_new();
+	i = 1;
+	while (((i + 1) < ((gint64)(bs)->len))) {
+		tlw_buf_push_byte(b, ((guint8)(((tallow_fuzz_hex_digit(g_array_index(bs, guint8, tlw_index(i, bs->len))) << 4) | tallow_fuzz_hex_digit(g_array_index(bs, guint8, tlw_index((i + 1), bs->len)))))));
+		i += 2;
+	}
+	return tlw_buf_take(b);
+}
+
+/*
+ * tallow_fuzz_fuzz_str:
+ * @r: (transfer none): a `FuzzIn`
+ *
+ * Defined at tallow/fuzz.tlw:992.
+ *
+ * Returns: (transfer full): a `str`
+ */
+gchar *
+tallow_fuzz_fuzz_str(
+	TallowFuzzFuzzIn *r
+){
+	{
+		g_autofree gchar *tlw_t0 = NULL;
+		return tallow_fuzz_str_of_hex((tlw_t0 = tallow_fuzz_fuzz_word(r)));
+	}
+}
+
+/*
+ * tallow_fuzz_fuzz_alarm:
+ * @secs: a `i64`
+ *
+ * Defined at tallow/fuzz.tlw:998.
+ */
+void
+tallow_fuzz_fuzz_alarm(
+	gint64 secs
+){
+	tlw_inline_c48(secs);
+	return;
+}
+
+/*
+ * tallow_fuzz_fuzz_mark:
+ * @what: (transfer none): a `str`
+ * @k: a `i64`
+ *
+ * Defined at tallow/fuzz.tlw:1003.
+ */
+void
+tallow_fuzz_fuzz_mark(
+	const gchar *what,
+	gint64 k
+){
+	{
+		g_autofree gchar *tlw_t0 = NULL;
+		tlw_printerr((tlw_t0 = g_strdup_printf("@@tallow-fuzz %s %" G_GINT64_FORMAT, what, (gint64)(k))));
+	}
 }
 
 /*

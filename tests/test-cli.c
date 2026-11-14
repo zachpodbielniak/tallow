@@ -1012,6 +1012,127 @@ test_run_watch_migrate(
 	}
 }
 
+/*
+ * test_fuzz:
+ *
+ * tallow fuzz (0.31) where a golden cannot hold the output: an input that
+ * crashes the harness or hangs it past --timeout is a failure of that
+ * input, shrunk like any other (and the driver survives); -f naming no
+ * function is E1201, a file without contracts E1202; a project fuzzes its
+ * sources; --unproven; and the pure generator core's own test blocks
+ * (std/tallow/fuzz.tlw) pass under `tallow test`.
+ */
+static void
+test_fuzz(
+	void
+){
+	const TlwCompiler *list;
+	guint n;
+	guint i;
+
+	list = tlw_test_compilers(&n);
+	for (i = 0; i < n; i++) {
+		g_autofree gchar *dir = NULL;
+		g_autofree gchar *cache_env = NULL;
+		g_autofree gchar *crash = NULL;
+		g_autofree gchar *plain = NULL;
+		g_autofree gchar *proj = NULL;
+		g_autofree gchar *core = NULL;
+		const gchar *t;
+		TlwRun r;
+
+		if (!list[i].render_sub)
+			continue;
+		t = list[i].path;
+		dir = tlw_test_tmpdir("cli-fuzz");
+		cache_env = g_strdup_printf("XDG_CACHE_HOME=%s/cache", dir);
+		crash = g_build_filename(dir, "crash.tlw", NULL);
+		plain = g_build_filename(dir, "plain.tlw", NULL);
+		g_assert_true(g_file_set_contents(crash,
+			"extern include \"unistd.h\";\n\n"
+			"fn nap() = inline c () {\n\tsleep(30);\n}\n\n"
+			"fn segv() = inline c () {\n\tvolatile int *p = NULL;\n\n\t*p = 1;\n}\n\n"
+			"/* hangs above 3 */\nfn slow(n: i64) -> i64\n\trequires n >= 0 && n <= 6\n\tensures result >= 0\n{\n\tif n > 3 {\n\t\tnap();\n\t}\n\treturn n;\n}\n\n"
+			"/* dies on negatives */\nfn deref(n: i64) -> i64\n\tensures result >= 0\n{\n\tif n < 0 {\n\t\tsegv();\n\t}\n\treturn n;\n}\n\n"
+			"fn main() {\n}\n", -1, NULL));
+		g_assert_true(g_file_set_contents(plain,
+			"fn twice(n: i64) -> i64 {\n\treturn n * 2;\n}\n\nfn main() {\n\tprint(\"${twice(2)}\");\n}\n", -1, NULL));
+
+		/* a crash and a hang, each pinned to its input and shrunk */
+		run_in(t, dir, cache_env, &r, "fuzz", "--seed", "1", "--timeout", "1", "crash.tlw", NULL);
+		g_assert_cmpint(r.status, ==, 1);
+		g_assert_nonnull(strstr(r.out, "slow: FAILED"));
+		g_assert_nonnull(strstr(r.out, "timed out (more than 1 s)"));
+		g_assert_nonnull(strstr(r.out, "counterexample (shrunk in"));
+		g_assert_nonnull(strstr(r.out, "slow(4)"));
+		g_assert_nonnull(strstr(r.out, "deref: FAILED"));
+		g_assert_nonnull(strstr(r.out, "deref(-1)"));
+		g_assert_nonnull(strstr(r.out, "reproduce: tallow fuzz crash.tlw -f deref --seed 1 --timeout 1"));
+		g_assert_nonnull(strstr(r.out, "fuzz: 2 functions, 0 passed, 2 failed, 0 skipped"));
+		tlw_run_clear(&r);
+
+		/* TAP */
+		run_in(t, dir, cache_env, &r, "fuzz", "--tap", "--seed", "1", "-f", "deref", "crash.tlw", NULL);
+		g_assert_cmpint(r.status, ==, 1);
+		g_assert_true(g_str_has_prefix(r.out, "TAP version 13\n1..1\nnot ok 1 - deref\n"));
+		g_assert_nonnull(strstr(r.out, "# counterexample: deref(-1)"));
+		tlw_run_clear(&r);
+
+		/* E1201: -f names no function; E1202: nothing has a contract */
+		run_in(t, dir, cache_env, &r, "fuzz", "-f", "nope", "crash.tlw", NULL);
+		g_assert_cmpint(r.status, ==, 1);
+		g_assert_nonnull(strstr(r.err, "error[E1201]"));
+		tlw_run_clear(&r);
+		run_in(t, dir, cache_env, &r, "fuzz", "plain.tlw", NULL);
+		g_assert_cmpint(r.status, ==, 1);
+		g_assert_nonnull(strstr(r.err, "error[E1202]"));
+		tlw_run_clear(&r);
+		/* a function without a contract, named: still fuzzed (crash-only) */
+		run_in(t, dir, cache_env, &r, "fuzz", "--seed", "3", "-f", "twice", "plain.tlw", NULL);
+		g_assert_cmpint(r.status, ==, 0);
+		g_assert_nonnull(strstr(r.out, "twice: ok, 100 runs"));
+		tlw_run_clear(&r);
+		run_in(t, dir, cache_env, &r, "fuzz", "--runs", "0", "plain.tlw", NULL);
+		g_assert_cmpint(r.status, ==, 2);
+		tlw_run_clear(&r);
+
+		/* --unproven: deref is proved by no solver (it calls a C function) */
+		run_in(t, dir, cache_env, &r, "fuzz", "--unproven", "--seed", "1", "-f", "deref", "crash.tlw", NULL);
+		g_assert_cmpint(r.status, ==, 1);
+		g_assert_nonnull(strstr(r.out, "deref: FAILED"));
+		tlw_run_clear(&r);
+
+		/* a project: every source with a contract */
+		proj = g_build_filename(dir, "proj", NULL);
+		if (!g_file_test(proj, G_FILE_TEST_IS_DIR)) {
+			run_in(t, dir, cache_env, &r, "new", "proj", NULL);
+			g_assert_cmpint(r.status, ==, 0);
+			tlw_run_clear(&r);
+			{
+				g_autofree gchar *mod = g_build_filename(proj, "src", "proj.tlw", NULL);
+				g_autofree gchar *text = tlw_test_read(mod);
+				g_autofree gchar *more = g_strconcat(text,
+					"\nfn halve(n: i64) -> i64\n\trequires n >= 0 && n <= 1000\n\tensures result * 2 <= n\n{\n\treturn n / 2;\n}\n", NULL);
+
+				g_assert_true(g_file_set_contents(mod, more, -1, NULL));
+			}
+		}
+		run_in(t, proj, cache_env, &r, "fuzz", "--seed", "5", NULL);
+		g_assert_cmpint(r.status, ==, 0);
+		g_assert_nonnull(strstr(r.out, "halve: ok, 100 runs (requires-guided: n in [0, 1000])"));
+		tlw_run_clear(&r);
+
+		/* the pure core's test blocks */
+		core = g_build_filename(TLW_TEST_SRCDIR, "std", "tallow", "fuzz.tlw", NULL);
+		run_in(t, dir, cache_env, &r, "test", core, NULL);
+		if (r.status != 0)
+			g_test_message("%s%s", r.out, r.err);
+		g_assert_cmpint(r.status, ==, 0);
+		g_assert_nonnull(strstr(r.out, "encode and the harness readers agree"));
+		tlw_run_clear(&r);
+	}
+}
+
 int
 main(
 	int     argc,
@@ -1040,5 +1161,6 @@ main(
 	g_test_add_func("/cli/tallow/unit-algebra", test_unit_algebra);
 	g_test_add_func("/cli/tallow/check-caps", test_check_caps);
 	g_test_add_func("/cli/tallow/project", test_project);
+	g_test_add_func("/cli/tallow/fuzz", test_fuzz);
 	return g_test_run();
 }

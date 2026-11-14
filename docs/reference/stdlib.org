@@ -62,6 +62,7 @@ All of them are =pure= (tallow 0.25.0); the ones that change the buffer (=push*=
 | =tallow.lua= (=Lua=) | =LuaState= (=new=, =name=, =dostring= (needs =ffi=), =dofile= (=ffi=, =fs.read=), =has_function=, =remove=), =current_name=; with =@lua= exports ([[file:../language/inline-blocks.org::#lua-host][Lua host]]) | 0.16.0 |
 | =tallow.units= | the SI units of measure: base =m=, =kg=, =s=, =A=, =K=, =mol=, =cd=; derived =Hz= (=1/s=), =N= (=kg*m/s^2=), =Pa= (=N/m^2=), =J= (=N*m=), =W= (=J/s=), =C= (=A*s=), =V= (=W/A=), =ohm= (=V/A=) ([[file:../language/units.org][units]]) | 0.30.0 |
 | =tallow.list= (=L=) | =map=, =map_indexed=, =filter=, =fold=, =each=, =any=, =all=, =count=, =find=, =index_of=, =take=, =drop=, =reverse=, =range=, =sum= (see below) | 0.5.0 |
+| =tallow.fuzz= | the pure core of =tallow fuzz=: a seeded generator as a value, domains, generation, shrinking, the text forms of values, and the harness's readers (see below) | 0.31.0 |
 
 * tallow.list
 :PROPERTIES:
@@ -115,3 +116,38 @@ fn main() {
 }
 #+end_src
 
+* tallow.fuzz
+:PROPERTIES:
+:CUSTOM_ID: fuzz
+:END:
+=import tallow.fuzz;= (since 0.31). The core of [[file:../language/contracts.org::#fuzz][tallow fuzz]], usable for your own generators. Everything but the harness readers is =pure=: the generator state goes in and comes out, so a seed reproduces a run.
+
+| Name | What |
+|------+------|
+| =Rng=, =rng_new(seed)=, =rng_next(r) -> (u64, own Rng)= | splitmix64, a value: each draw returns the next state |
+| =rng_below(r, n)=, =rng_range(r, lo, hi)=, =rng_unit(r)= | a draw in =[0, n)=, in =[lo, hi]= (the whole =i64= range without overflow), in =[0, 1)= |
+| =rng_for(seed, name)=, =hash_str(s)= | the stream of one name (a function) under a seed |
+| =Dom= | a domain: =DInt { lo, hi, umax }=, =DBool=, =DFloat { lo, hi, special }=, =DStr { min_len, max_len }=, =DArr { elem, min_len, max_len }=, =DOpt { inner }=, =DRef { id }= (entry =id= of a =[DNamed]= table of structs and sums, so a type can refer to itself) |
+| =DField=, =DVariant=, =DNamed= | named fields and variants of the table's types (=qual= is how a variant is written: ="Shape."= or =""=) |
+| =Val=, =Args= | a value (=VInt= holds every integer type, a =u64= as its bits; =VStr=, =VArr=, =VNone=, =VSome=, =VRec=, =VVar { tag, fields }=, ...) and a call's arguments |
+| =gen(tab, d, size, depth, r) -> (own Val, own Rng)=, =gen_args=, =gen_int=, =gen_float=, =gen_str= | generation: =size= scales magnitudes and lengths, =depth= bounds nesting |
+| =shrink(tab, d, v) -> own [Val]=, =shrink_args=, =minimal= | smaller candidates, the most promising first; every one is closer to the least value, so greedy shrinking ends |
+| =encode(tab, d, v)=, =encode_args= | the words the harness reads back |
+| =show(tab, d, v)=, =show_call(tab, name, params, a)= | a value, or a call, as Tallow source |
+| =FuzzIn=, =fuzz_input=, =fuzz_i64=, =fuzz_u64=, =fuzz_bool=, =fuzz_f64=, =fuzz_str=, =fuzz_alarm(secs)=, =fuzz_mark= | the harness side: reading a line of words back, the per-input timer, the progress marks on stderr |
+
+#+begin_src tallow :tangle check
+import tallow.fuzz;
+
+fn main() {
+	let d = DInt { lo = 1, hi = 6, umax = false };
+	var r = rng_new(42);
+	for _ in 0..3 {
+		let (v, nx) = gen([], d, 10, 2, r);
+		print(show([], d, v));
+		r = nx;
+	}
+}
+#+end_src
+
+The module's own =test= blocks (=tallow test std/tallow/fuzz.tlw=) cover the generator, the bounds, shrinking and the round trip through =encode= and the readers.

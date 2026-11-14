@@ -295,6 +295,8 @@ diag_codes() = [
 	"E1108 compound assignment would change the unit",
 	"E1109 malformed unit",
 	"E1110 unit defined in terms of itself",
+	"E1201 tallow fuzz: no such function",
+	"E1202 tallow fuzz: nothing to fuzz",
 	"E1401 @state on something that is not a plain struct",
 	"E1402 more than one @state struct",
 	"E1403 @state struct without its init function",
