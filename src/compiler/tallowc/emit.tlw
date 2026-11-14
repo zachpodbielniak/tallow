@@ -2215,7 +2215,13 @@ fn emit_raw(em: Em, e: Expr) -> own CVal {
 			}
 			return emit_binary(em, op, lhs, rhs);
 		}
-		ECast { operand, .. } => return cv("((${ctype(em, e.ty, false)})(${emit_val(em, operand, WBorrow)}))", false),
+		ECast { operand, .. } => {
+			if is_unit_lit(e) {
+				/* `5.0<m>` (tallow 0.29): units are erased, the number stays */
+				return emit_raw(em, operand);
+			}
+			return cv("((${ctype(em, e.ty, false)})(${emit_val(em, operand, WBorrow)}))", false);
+		}
 		ETry { call } => {
 			let v = emit_fallible_call(em, call);
 			em.pre().push("if (tlw_err != NULL) {\ng_propagate_error(error, tlw_err);\nreturn ${fail_value(em)};\n}\n");

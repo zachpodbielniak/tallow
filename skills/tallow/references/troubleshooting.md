@@ -38,6 +38,10 @@ All codes: `docs/reference/diagnostics.org`. Format `file:line:col: error[CODE]:
 | E1003 | fn `uses` clause wider than the module's | add the capability to the module's `uses` first |
 | E1005 | `uses sandbox(deferred)` but a path of main returns/finishes without `sandbox_apply()` / `sandbox_decline(..)` | call one directly in main on every path (both if branches); constant `return`s nested in if/match are exempt |
 | E1006 | `sandbox(deferred)` outside main's module / main's clause | move it to the module that defines main |
+| E1101 / E1102 | units differ (0.29): `knots + psi`, `f64<m>` passed where `f64<s>` goes, a plain `5.0` where `f64<m>` goes | write literals with units (`5.0<m>`, `0.0<m>` in comparisons); convert with a function, never a cast |
+| E1105 / E1106 | unit value into a C/GIR `f64` / `as` from one unit to another | strip in the open: `sqrt(x as f64)`; `as` only adds or strips a unit |
+| E1107 / E1108 | `**`, bitwise ops on units / `x *= y` with a unit-carrying `y` | multiply (`x * x`) or strip with `as`; compute into a new variable |
+| E1103 / E1109 / E1110 | unknown unit / bad unit syntax (`1000*m`, `m^0`) / alias cycle | `unit x;` or `import tallow.units;`; units are names, `1`, `* / ( ) ^int` |
 | E0801 | bad `main` | `fn main()` / `fn main(args: [str]) -> int` (+ optional `! GError`) |
 | E0901/E0902 | tallow.yaml is malformed / uses YAML outside the subset | fix the line shown; write anchors, `|` scalars and flow maps as block maps/lists or one quoted line |
 | E0903/E0904 | unknown tallow.yaml key / wrong value | the message lists the valid keys; see `tallow manifest` for the resolved file |

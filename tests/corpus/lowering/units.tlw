@@ -1,0 +1,30 @@
+/* units of measure (0.29): checked at compile time, erased in the C */
+unit m;
+unit s;
+unit kg;
+unit N = kg*m/s^2;
+
+let G = 9.81<m/s^2>;
+
+struct Body {
+	mass: f64<kg>,
+	speed: f64<m/s>,
+}
+
+pure fn weight(b: Body) -> f64<N> = b.mass * G;
+
+pure fn twice<T>(x: T) -> T = x;
+
+fn main() {
+	let d = 100.0<m>;
+	let t = 9.58<s>;
+	let v = d / t;
+	let b = Body { mass = 80.0<kg>, speed = v };
+	var total = 0.0<m>;
+	total += d;
+	total *= 2.0;
+	let laps: [i64<m>] = [400<m>, 800<m>];
+	let raw = (v as f64) * 3.6;
+	let back = raw as f64<m/s>;
+	print("${weight(b)} ${total} ${laps[1]} ${raw > 37.0} ${back > v} ${twice(d)}");
+}

@@ -285,6 +285,16 @@ diag_codes() = [
 	"E1004 invalid capability argument",
 	"E1005 deferred sandbox never applied or declined",
 	"E1006 sandbox mode outside the program's main",
+	"E1101 operands with different units",
+	"E1102 value with the wrong unit",
+	"E1103 unknown unit",
+	"E1104 unit on a type that is not a number",
+	"E1105 unit-carrying value passed to a C function",
+	"E1106 cast between two different units",
+	"E1107 operator needs dimensionless operands",
+	"E1108 compound assignment would change the unit",
+	"E1109 malformed unit",
+	"E1110 unit defined in terms of itself",
 ]
 
 /* is `s` a diagnostic code like E0613? */

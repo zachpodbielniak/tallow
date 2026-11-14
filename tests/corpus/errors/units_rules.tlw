@@ -1,0 +1,31 @@
+/* E1103 - E1108, E1110: unknown units, units off numbers, the C boundary,
+ * relabelling casts, dimensionless-only operators, compound assignment
+ * and cycles */
+unit m;
+unit s;
+unit a = b;
+unit b = a;
+unit speed = m/furlong;
+
+extern fn c_sqrt(x: f64) -> f64 = "sqrt";
+
+struct Point {
+	x: f64,
+}
+
+fn main() {
+	let d = 4.0<m>;
+	let t = 2.0<s>;
+	let r = c_sqrt(d);
+	let q = d as f64<s>;
+	let p = d ** 2.0;
+	let k = 3<m> & 1<m>;
+	let z = ~(3<m>);
+	var acc = 1.0<m>;
+	acc *= t;
+	acc += t;
+	let label: str<m> = "x";
+	let u = 1.0<Point>;
+	let w = 1.0<parsec>;
+	print("${r} ${q} ${p} ${k} ${z} ${label} ${u} ${w}");
+}

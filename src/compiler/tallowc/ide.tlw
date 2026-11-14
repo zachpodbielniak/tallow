@@ -27,6 +27,7 @@ import tallowc.diag;
 import tallowc.lexer;
 import tallowc.ast;
 import tallowc.types;
+import tallowc.units;
 
 /* semantic token types, in the order of the legend tallowc.lsp sends */
 let TK_NAMESPACE = 0;
@@ -897,15 +898,37 @@ pure fn is_prim_name(n: str) -> bool {
 		n == "int" || n == "f32" || n == "f64" || n == "str" || n == "bool" || n == "GError" || n == "Self";
 }
 
+/* the unit names in `f64<m/s>` and `5.0<m>` (tallow 0.29): references to the unit items */
+@changes(o)
+pure fn walk_units(o: Occs, c: Compiler, b: [u8], m: i64, us: [UnitFactor]) {
+	for u in us {
+		var last = u.name.dup();
+		var at = u.loc.off;
+		match u.name.rfind(".") {
+			some dot => {
+				last = u.name[dot + 1..];
+				at = find_word(b, u.loc.off, last, 128);
+			}
+			none => {}
+		}
+		let id = lookup_type_name(c, m, u.name);
+		if id >= 0 && at >= 0 {
+			occ_item(o, c, b, at, id, false);
+		}
+	}
+}
+
 @changes(o)
 pure fn walk_te(o: Occs, c: Compiler, b: [u8], m: i64, te: TypeExpr) {
 	match te.kind {
 		TENamed => {
 			if te.name.len() == 0 {
+				walk_units(o, c, b, m, te.units);
 				return;
 			}
 			if is_prim_name(te.name) {
 				occ_at(o, b, te.loc.off, te.name, "", TK_TYPE, MOD_DEFAULTLIB, false);
+				walk_units(o, c, b, m, te.units);
 				return;
 			}
 			var base = te.name.dup();
@@ -1100,6 +1123,10 @@ pure fn walk_item(o: Occs, c: Compiler, b: [u8], m: i64, id: i64) {
 			}
 		}
 		IExternType { .. } => occ_item(o, c, b, it.loc.off, id, true),
+		IUnit { factors, .. } => {
+			occ_item(o, c, b, it.loc.off, id, true);
+			walk_units(o, c, b, m, factors);
+		}
 		IConst { texpr, value } => {
 			occ_item(o, c, b, it.loc.off, id, true);
 			match texpr {
@@ -1263,7 +1290,10 @@ pure fn te_text(te: TypeExpr) -> own str {
 		n = "?";
 	}
 	let body = match te.kind {
-		TENamed => te.name.dup(),
+		TENamed => match te.has_unit {
+			true => "${te.name}<${factors_text(te.units)}>",
+			false => te.name.dup(),
+		},
 		TEArray => match te.elem {
 			some x => "[${te_text(x)}]",
 			none => "[?]".dup(),
@@ -1299,6 +1329,22 @@ pure fn te_text(te: TypeExpr) -> own str {
 		},
 	};
 	return "${q}${n}${body}";
+}
+
+/* the factors of a unit as written (flattened): `kg*m*s^-2` */
+pure fn factors_text(us: [UnitFactor]) -> own str {
+	var parts: [str] = [];
+	for u in us {
+		if u.exp == 1 {
+			parts.push(u.name.dup());
+		} else {
+			parts.push("${u.name}^${u.exp}");
+		}
+	}
+	if parts.len() == 0 {
+		return "1".dup();
+	}
+	return parts.join("*");
 }
 
 /* `own T` / `borrow T` / `T` for a slot of type `t` */
@@ -1399,6 +1445,13 @@ pure fn item_detail(c: Compiler, id: i64) -> own str {
 		},
 		IExternType { cname, .. } => "type ${it.name} (${cname})",
 		IIface { methods } => "iface ${it.name} (${methods.len()} methods)",
+		IUnit { factors, alias } => match alias {
+			true => match it.unit_state == 2 {
+				true => "unit ${it.name} = ${unit_show(it.unit_key)}",
+				false => "unit ${it.name} = ${factors_text(factors)}",
+			},
+			false => "unit ${it.name}".dup(),
+		},
 		IConst { texpr, .. } => match it.ty >= 0 {
 			true => "let ${it.name}: ${tname(c, it.ty)}",
 			false => match texpr {
@@ -3138,6 +3191,10 @@ pure fn doc_symbols(c: Compiler, m: i64) -> own [DocSym] {
 				}
 			}
 			IConst { .. } => {
+				kind = SK_CONSTANT;
+				detail = item_detail(c, id);
+			}
+			IUnit { .. } => {
 				kind = SK_CONSTANT;
 				detail = item_detail(c, id);
 			}

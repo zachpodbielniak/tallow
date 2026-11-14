@@ -1411,6 +1411,63 @@ test_lsp_shutdown_bounded(
 	ws_clear(&ws);
 }
 
+/*
+ * test_lsp_units:
+ *
+ * units of measure (0.29): hover shows a value's unit and a unit's
+ * definition, and go-to-definition on a unit in a type finds its `unit`.
+ */
+static void
+test_lsp_units(
+	void
+){
+	static const gchar *const src =
+		"unit m;\n"
+		"unit s;\n"
+		"unit kg;\n"
+		"unit N = kg*m/s^2;\n"
+		"\n"
+		"fn main() {\n"
+		"\tlet v = 100.0<m> / 9.58<s>;\n"
+		"\tlet f: f64<N> = 80.0<kg> * 9.81<m/s^2>;\n"
+		"\tprint(\"${v} ${f}\");\n"
+		"}\n";
+	Ws ws;
+	g_autoptr(GString) in = g_string_new(NULL);
+	g_autofree gchar *out = NULL;
+	g_autofree gchar *r = NULL;
+	gint l;
+	gint c;
+
+	if (!have_tallow())
+		return;
+	ws_init(&ws, "lsp-units", src);
+	init_msg(in, &ws, TRUE, NULL);
+	open_msg(in, ws.main_uri, src);
+	pos_of(src, "let v", 0, 4, &l, &c);
+	at_msg(in, 1, "textDocument/hover", ws.main_uri, l, c, NULL);
+	pos_of(src, "f64<N>", 0, 4, &l, &c);
+	at_msg(in, 2, "textDocument/hover", ws.main_uri, l, c, NULL);
+	at_msg(in, 3, "textDocument/definition", ws.main_uri, l, c, NULL);
+	pos_of(src, "let f", 0, 4, &l, &c);
+	at_msg(in, 4, "textDocument/hover", ws.main_uri, l, c, NULL);
+	end_msgs(in);
+	out = run_session(in, ws.dir, NULL);
+
+	r = reply_to(out, 1);
+	has(r, "(let) v: f64<m/s>");
+	g_free(r);
+	r = reply_to(out, 2);
+	has(r, "unit N = kg*m/s^2");
+	g_free(r);
+	r = reply_to(out, 3);
+	has(r, "\"start\":{\"line\":3,\"character\":5}");
+	g_free(r);
+	r = reply_to(out, 4);
+	has(r, "(let) f: f64<kg*m/s^2>");
+	ws_clear(&ws);
+}
+
 int
 main(
 	int     argc,
@@ -1428,5 +1485,6 @@ main(
 	g_test_add_func("/lsp/watched", test_lsp_watched);
 	g_test_add_func("/lsp/imports", test_lsp_imports);
 	g_test_add_func("/lsp/shutdown-bounded", test_lsp_shutdown_bounded);
+	g_test_add_func("/lsp/units", test_lsp_units);
 	return g_test_run();
 }

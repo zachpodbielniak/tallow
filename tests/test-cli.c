@@ -394,6 +394,48 @@ test_test(
 	}
 }
 
+/*
+ * test_unit_algebra:
+ *
+ * units of measure (0.29): the test blocks of tallowc.units, the pure
+ * algebra the checker combines units with (normalized keys, `*`, `/`,
+ * powers, how units are shown and mangled).
+ */
+static void
+test_unit_algebra(
+	void
+){
+	const TlwCompiler *list;
+	guint n;
+	guint i;
+
+	list = tlw_test_compilers(&n);
+	for (i = 0; i < n; i++) {
+		g_autofree gchar *dir = NULL;
+		g_autofree gchar *cache_env = NULL;
+		g_autofree gchar *src = NULL;
+		const gchar *argv[6];
+		TlwRun r;
+
+		if (!list[i].render_sub)
+			continue;
+		dir = tlw_test_tmpdir("cli-units");
+		cache_env = g_strdup_printf("XDG_CACHE_HOME=%s/cache", dir);
+		src = g_build_filename(TLW_TEST_SRCDIR, "src", "compiler", "tallowc", "units.tlw", NULL);
+		argv[0] = "env";
+		argv[1] = cache_env;
+		argv[2] = list[i].path;
+		argv[3] = "test";
+		argv[4] = src;
+		argv[5] = NULL;
+		tlw_test_run(argv, NULL, NULL, 300, &r);
+		g_assert_cmpint(r.status, ==, 0);
+		g_assert_nonnull(strstr(r.out, "ok 2 /tallowc/units/multiplication and division"));
+		g_assert_null(strstr(r.out, "not ok"));
+		tlw_run_clear(&r);
+	}
+}
+
 /* run `tallow ARGS...` (NULL-terminated) in cwd with $XDG_CACHE_HOME set */
 static void
 run_in(
@@ -852,6 +894,7 @@ main(
 	g_test_add_func("/cli/tallow/run", test_run);
 	g_test_add_func("/cli/tallow/run-watch", test_run_watch);
 	g_test_add_func("/cli/tallow/test", test_test);
+	g_test_add_func("/cli/tallow/unit-algebra", test_unit_algebra);
 	g_test_add_func("/cli/tallow/check-caps", test_check_caps);
 	g_test_add_func("/cli/tallow/project", test_project);
 	return g_test_run();

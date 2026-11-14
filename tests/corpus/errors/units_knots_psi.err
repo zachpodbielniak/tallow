@@ -1,0 +1,13 @@
+units_knots_psi.tlw:12:19: error[E1102]: argument `target` of `set_autothrottle`: expected `f64<knots>`, found `f64<psi>`: the units `knots` and `psi` differ; units never convert implicitly: convert the value with a function that says how
+    12 | 	set_autothrottle(manifold);
+       | 	                 ^
+units_knots_psi.tlw:13:24: error[E1101]: cannot subtract `f64<knots>` and `f64<psi>`: the units `knots` and `psi` differ; units never convert implicitly: convert one side with a function that says how
+    13 | 	let margin = airspeed - manifold;
+       | 	                      ^
+units_knots_psi.tlw:14:14: error[E1101]: cannot compare `f64<knots>` and `f64<psi>`: the units `knots` and `psi` differ; units never convert implicitly: convert one side with a function that says how
+    14 | 	if airspeed > manifold {
+       | 	            ^
+units_knots_psi.tlw:17:26: error[E1102]: the initializer: expected `f64<knots>`, found `f64`: the units `knots` and `1` differ; give the number a unit (`1.0<knots>`) or add one with `as f64<knots>`
+    17 | 	let plain: f64<knots> = 120.0;
+       | 	                        ^
+tallow: 4 errors

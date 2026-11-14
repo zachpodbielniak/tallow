@@ -1,0 +1,213 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallowc.units - units of measure: the algebra of normalized units, as
+ * pure functions over their canonical keys (docs/language/units.org).
+ *
+ * A unit is a product of base units raised to nonzero integer exponents.
+ * Its canonical key lists the terms sorted by base name, each written
+ * `base^exp`, joined by `*`: `kg*m/s^2` is
+ * "std:kg^1*std:m^1*std:s^-2". A base's name is "<module>:<unit>", so
+ * two modules declaring `unit m;` declare two different units; it is
+ * shown without the module. The dimensionless unit `1` is the empty key:
+ * a plain `f64` is `f64<1>`. Two units are the same exactly when their
+ * keys are equal, so the checker compares units with `==`.
+ *
+ * Nothing here touches the compiler state: the checker resolves unit
+ * names to bases and calls these functions to combine them. The test
+ * blocks run with `tallow test src/compiler/tallowc/units.tlw`
+ * (tests/test-cli.c does).
+ */
+module tallowc.units prefix "tc_unit";
+
+/* the terms of a key, as a map base -> exponent */
+pure fn unit_terms(key: str) -> own {str: i64} {
+	var m: {str: i64} = {};
+	if key.len() == 0 {
+		return m;
+	}
+	for t in key.split("*") {
+		match t.rfind("^") {
+			some at => {
+				let base = t[0..at];
+				m[base] = (m[base] ?? 0) + (t[at + 1..].parse_i64() ?? 0);
+			}
+			none => {
+				m[t] = (m[t] ?? 0) + 1;
+			}
+		}
+	}
+	return m;
+}
+
+/* the canonical key of a term map: zero exponents dropped, bases sorted */
+pure fn unit_key_of(m: {str: i64}) -> own str {
+	var b = buf_new();
+	for k in m.keys() {
+		let e = m[k] ?? 0;
+		if e == 0 {
+			continue;
+		}
+		if b.len() > 0 {
+			b.push("*");
+		}
+		b.push("${k}^${e}");
+	}
+	return b.take();
+}
+
+/* the key of the base unit `name` declared in module `modname` */
+pure fn unit_base(modname: str, name: str) -> own str {
+	return "${modname}:${name}^1";
+}
+
+/* a * b */
+pure fn unit_mul(a: str, b: str) -> own str {
+	var m = unit_terms(a);
+	let n = unit_terms(b);
+	for k, v in n {
+		m[k] = (m[k] ?? 0) + v;
+	}
+	return unit_key_of(m);
+}
+
+/* a ^ n (n may be negative or zero) */
+pure fn unit_pow(a: str, n: i64) -> own str {
+	var m = unit_terms(a);
+	for k in m.keys() {
+		m[k] = (m[k] ?? 0) * n;
+	}
+	return unit_key_of(m);
+}
+
+/* a / b */
+pure fn unit_div(a: str, b: str) -> own str {
+	return unit_mul(a, unit_pow(b, -1));
+}
+
+/* normalize any key (unsorted, repeated or zero terms) */
+pure fn unit_norm(a: str) -> own str {
+	return unit_key_of(unit_terms(a));
+}
+
+/* the dimensionless unit `1` */
+pure fn unit_is_one(a: str) -> bool {
+	return a.len() == 0;
+}
+
+/* a base's name without its module: "std:m" -> "m" */
+pure fn unit_short(base: str) -> own str {
+	return match base.rfind(":") {
+		some at => base[at + 1..],
+		none => base.dup(),
+	};
+}
+
+/* one side of a shown unit: `kg*m`, `s^2` */
+pure fn unit_show_side(m: {str: i64}, sign: i64) -> own str {
+	var b = buf_new();
+	for k in m.keys() {
+		let e = (m[k] ?? 0) * sign;
+		if e <= 0 {
+			continue;
+		}
+		if b.len() > 0 {
+			b.push("*");
+		}
+		b.push(unit_short(k));
+		if e != 1 {
+			b.push("^${e}");
+		}
+	}
+	return b.take();
+}
+
+/* how many bases have an exponent of this sign */
+pure fn unit_count_side(m: {str: i64}, sign: i64) -> i64 {
+	var n = 0;
+	for k in m.keys() {
+		if (m[k] ?? 0) * sign > 0 {
+			n += 1;
+		}
+	}
+	return n;
+}
+
+/*
+ * unit_show: the Tallow spelling of a unit, for diagnostics, hover and
+ * the type's name: `1`, `m`, `m/s`, `kg*m/s^2`, `1/s`, `kg/(m*s^2)`.
+ */
+pure fn unit_show(key: str) -> own str {
+	if unit_is_one(key) {
+		return "1".dup();
+	}
+	let m = unit_terms(key);
+	var num = unit_show_side(m, 1);
+	if num.len() == 0 {
+		num = "1".dup();
+	}
+	let den = unit_show_side(m, -1);
+	if den.len() == 0 {
+		return num;
+	}
+	if unit_count_side(m, -1) > 1 {
+		return "${num}/(${den})";
+	}
+	return "${num}/${den}";
+}
+
+/*
+ * unit_mangle: a C-safe spelling of a unit for the names of generic
+ * instances (`id__f64_u_std_m_1_std_s_n1`): every byte that is not a
+ * letter or a digit becomes `_`, a minus sign `n`.
+ */
+pure fn unit_mangle(key: str) -> own str {
+	var b = buf_new();
+	for ch in key.bytes() {
+		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') {
+			b.push_byte(ch);
+		} else if ch == '-' {
+			b.push("n");
+		} else {
+			b.push("_");
+		}
+	}
+	return b.take();
+}
+
+test "keys are normalized" {
+	assert(unit_norm("b:s^1*a:m^1") == "a:m^1*b:s^1");
+	assert(unit_norm("a:m^1*a:m^1") == "a:m^2");
+	assert(unit_norm("a:m^1*a:m^-1") == "");
+	assert(unit_is_one(unit_norm("")));
+}
+
+test "multiplication and division" {
+	let m = unit_base("x", "m");
+	let s = unit_base("x", "s");
+	let v = unit_div(m, s);
+	assert(v == "x:m^1*x:s^-1");
+	assert(unit_mul(v, s) == m);
+	assert(unit_div(m, m) == "");
+	assert(unit_mul("", m) == m);
+	let acc = unit_div(v, s);
+	assert(acc == "x:m^1*x:s^-2");
+	assert(unit_pow(acc, 0) == "");
+	assert(unit_pow(s, -2) == "x:s^-2");
+}
+
+test "units are shown without their modules" {
+	let kg = unit_base("std", "kg");
+	let m = unit_base("std", "m");
+	let s = unit_base("std", "s");
+	let n = unit_div(unit_mul(kg, m), unit_pow(s, 2));
+	assert(unit_show(n) == "kg*m/s^2");
+	assert(unit_show("") == "1");
+	assert(unit_show(unit_pow(s, -1)) == "1/s");
+	assert(unit_show(unit_div(kg, unit_mul(m, unit_pow(s, 2)))) == "kg/(m*s^2)");
+	assert(unit_show(unit_base("main", "knots")) == "knots");
+}
+
+test "mangled units are C names" {
+	assert(unit_mangle("std:m^1*std:s^-1") == "std_m_1_std_s_n1");
+	assert(unit_mangle("a.b:m^2") == "a_b_m_2");
+}

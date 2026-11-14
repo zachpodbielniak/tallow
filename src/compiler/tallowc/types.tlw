@@ -16,6 +16,7 @@ import tallowc.lexer;
 import tallowc.ast;
 import tallowc.parser;
 import tallowc.gir;
+import tallowc.units;
 
 type TKind =
 	| KError | KUnit | KNever | KBool
@@ -39,6 +40,9 @@ struct Type {
 	/* KFn: a `pure fn(...)` type (tallow 0.17): it holds only pure
 	 * functions, so pure code may call it */
 	is_pure: bool,
+	/* a numeric type's unit of measure (tallow 0.29): its canonical key
+	 * (tallowc.units), "" for dimensionless; erased in the C */
+	unit: own str,
 }
 
 type SymKind = YLocal | YParam | YItem;
@@ -235,7 +239,7 @@ fn compiler_new() -> own Compiler {
 
 fn mk_type(c: Compiler, kind: TKind) -> i64 {
 	c.types.push(Type { kind = kind, nullable = false, elem = -1, key = -1, elem_own = false, item = -1, elems = [],
-		elems_own = [], tuple_id = -1, pname = "", is_pure = false });
+		elems_own = [], tuple_id = -1, pname = "", is_pure = false, unit = "" });
 	return c.types.len() - 1;
 }
 
@@ -256,7 +260,7 @@ fn ty_copy(c: Compiler, t: i64) -> i64 {
 		eo.push(s.elems_own[i]);
 	}
 	c.types.push(Type { kind = s.kind, nullable = s.nullable, elem = s.elem, key = s.key, elem_own = s.elem_own,
-		item = s.item, elems = es, elems_own = eo, tuple_id = s.tuple_id, pname = s.pname.dup(), is_pure = s.is_pure });
+		item = s.item, elems = es, elems_own = eo, tuple_id = s.tuple_id, pname = s.pname.dup(), is_pure = s.is_pure, unit = s.unit.dup() });
 	return c.types.len() - 1;
 }
 
@@ -329,7 +333,7 @@ pure fn ty_equal(c: Compiler, a: i64, b: i64) -> bool {
 	}
 	let x = c.types[a];
 	let y = c.types[b];
-	if x.kind != y.kind || x.nullable != y.nullable {
+	if x.kind != y.kind || x.nullable != y.nullable || x.unit != y.unit {
 		return false;
 	}
 	return match x.kind {
@@ -493,9 +497,57 @@ pure fn tname(c: Compiler, t: i64) -> own str {
 			}
 			s.push(")");
 		}
-		_ => s.push(prim_name(x.kind)),
+		_ => {
+			s.push(prim_name(x.kind));
+			if x.unit.len() > 0 {
+				s.push("<${unit_show(x.unit)}>");
+			}
+		}
 	}
 	return s.take();
+}
+
+/* ---- units of measure (tallow 0.29) ---- */
+
+/* the unit of a type: "" for dimensionless and for non-numeric types */
+pure fn tunit(c: Compiler, t: i64) -> str {
+	if t < 0 {
+		return "";
+	}
+	return c.types[t].unit;
+}
+
+/* a number type: the types a unit may go on */
+pure fn is_number(c: Compiler, t: i64) -> bool {
+	return t >= 0 && (is_int(c, t) || is_float(c, t));
+}
+
+/* t with unit `u` (t itself when it has it already) */
+fn with_unit(c: Compiler, t: i64, u: str) -> i64 {
+	if t < 0 || c.types[t].unit == u {
+		return t;
+	}
+	let n = ty_copy(c, t);
+	c.types[n].unit = u.dup();
+	return n;
+}
+
+/* t without its unit */
+fn strip_unit(c: Compiler, t: i64) -> i64 {
+	return with_unit(c, t, "");
+}
+
+/*
+ * unit_clash: two number types that differ only in their units (the
+ * check's unit diagnostics, E11xx, instead of a plain type mismatch)
+ */
+pure fn unit_clash(c: Compiler, a: i64, b: i64) -> bool {
+	if !is_number(c, a) || !is_number(c, b) {
+		return false;
+	}
+	let x = c.types[a];
+	let y = c.types[b];
+	return x.kind == y.kind && x.nullable == y.nullable && x.unit != y.unit;
 }
 
 /* ---- items ---- */

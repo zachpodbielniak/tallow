@@ -179,3 +179,15 @@ Arrays: `len is_empty push pop last remove clear`, `insert` (pointer elements on
 ## Prelude I/O
 
 `print printerr write write_err read_file write_file read_stdin file_exists dir_exists mkdir_p getenv run_command`; bytes: `s.bytes()` (`own [u8]`, O(1) indexing) and `bytes_slice(b, i, j)`.
+
+## Units of measure (tallow 0.29)
+
+```tallow
+import tallow.units;                     /* SI: m kg s A K mol cd, Hz N Pa J W C V ohm */
+unit knots;                              /* a base unit; `unit N = kg*m/s^2;` an alias (same type) */
+pure fn to_mps(v: f64<knots>) -> f64<m/s> = (v as f64) * 0.514444 as f64<m/s>;
+let v = 100.0<m> / 9.58<s>;              /* f64<m/s>; `<` touches the type/number */
+if v > 10.0<m/s> { .. }                  /* plain literals are dimensionless: `v > 10.0` is E1101 */
+```
+`*` `/` combine units; `+ - %`, comparisons, `+=` need equal units (E1101); slots need the exact unit (E1102); `**`, bitwise need dimensionless (E1107); `x *= k` needs plain `k` (E1108). `as` adds a unit to a plain number or strips one, never relabels (E1106). C/GIR plain-number params need an explicit strip `x as f64` (E1105). Units on numbers only (E1104); `${v}` prints the number. Erased in C (`gdouble`). No unit variables (`f64<u>`) or scale factors yet. docs/language/units.org.
+

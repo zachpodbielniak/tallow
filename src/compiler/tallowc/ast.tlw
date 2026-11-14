@@ -37,6 +37,18 @@ type Builtin =
 /* ---- syntactic types ---- */
 
 type OwnQ = QDefault | QOwn | QBorrow;
+
+/*
+ * one factor of a unit expression (tallow 0.29, docs/language/units.org):
+ * a unit name and its exponent. The parser flattens `kg*m/s^2` into
+ * kg^1, m^1, s^-2 (division negates, parentheses distribute, `1` adds
+ * nothing); the checker resolves the names to units.
+ */
+struct UnitFactor {
+	name: own str,
+	exp: i64,
+	loc: own Loc,
+}
 type TEKind = TENamed | TEArray | TEMap | TEUnit | TETuple | TEFn;
 
 struct TypeExpr {
@@ -51,6 +63,10 @@ struct TypeExpr {
 	elems: own [TypeExpr],
 	/* TEFn: `pure fn(...)` (tallow 0.17) */
 	is_pure: bool,
+	/* a unit of measure on a numeric type, `f64<m/s>` (tallow 0.29); a
+	 * unit literal `5.0<m>` is a cast to a TENamed with an empty name */
+	has_unit: bool,
+	units: own [UnitFactor],
 }
 
 /* ---- expressions ---- */
@@ -159,6 +175,14 @@ struct Expr {
 }
 
 /* every expression is built through here so annotations start unset */
+/* a unit literal `5.0<m>`: a cast of a number to its own type with a unit */
+pure fn is_unit_lit(e: Expr) -> bool {
+	return match e.k {
+		ECast { target, .. } => target.has_unit && target.name.len() == 0,
+		_ => false,
+	};
+}
+
 pure fn mk_expr(k: own ExprK, l: own Loc) -> own Expr {
 	return Expr { k = k, loc = l, ty = -1, mode = MValue, sym = -1, item = -1, is_method = false,
 		builtin = BNone, vitem = -1, vidx = -1, is_ctor = false, ctor_name = "", try_target = false,
@@ -315,7 +339,10 @@ type ItemK =
 	/* `inline c { .. }` at the top level (0.28): C definitions pasted after the declarations */
 	| ICBlock { raw: own str, raw_loc: own Loc }
 	| IIface { methods: own [IfaceMethod] }
-	| IImpl { iface_name: own str, target: own str, methods: own [str] };
+	| IImpl { iface_name: own str, target: own str, methods: own [str] }
+	/* `unit m;` / `unit N = kg*m/s^2;` (tallow 0.29): a base unit, or an
+	 * alias of the unit its factors make */
+	| IUnit { factors: own [UnitFactor], alias: bool };
 
 /* a method an `iface` requires: `fn name(self, ...) -> R;` */
 struct IfaceMethod {
@@ -477,6 +504,10 @@ struct Item {
 	/* the accessors of a @gtype class the module writes itself
 	 * (`get_NAME` / `set_NAME`, 0.27) */
 	accessors: own {str: bool},
+	/* a `unit` item (0.29): its canonical key (tallowc.units) once
+	 * resolved, and the resolution's state (0 not yet, 1 under way, 2 done) */
+	unit_key: own str,
+	unit_state: i64,
 }
 
 pure fn mk_item(k: own ItemK, l: own Loc, name: str) -> own Item {
@@ -489,7 +520,7 @@ pure fn mk_item(k: own ItemK, l: own Loc, name: str) -> own Item {
 		gtype = "", gtype_parent = "", signals = [], is_async = false, async_finish = "", gir_args = [], gir_outs = [], gir_ret = "", gir_sink = "", gir_prop = "",
 		async_args = [], test_title = "", tailrec = false, has_tail = false, changes = [], changes_loc = loc_none(), generic_of = -1, inst_base = "", contracts = [], is_prop = false, const_eval = false, const_check = 0, const_state = 0, const_i = 0,
 		const_val = "", lua_export = "", is_unsafe = false, ret_from = [], ret_from_loc = loc_none(), caps = [], has_caps = false, user_extern = false,
-		gtype_opts = [], is_internal = false, docs = {}, error_result = "", init_fn = "", raw_fields = false, accessors = {} };
+		gtype_opts = [], is_internal = false, docs = {}, error_result = "", init_fn = "", raw_fields = false, accessors = {}, unit_key = "", unit_state = 0 };
 }
 
 struct Import {
