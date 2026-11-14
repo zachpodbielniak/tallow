@@ -1,0 +1,1165 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallow.fuzz - the pure core of `tallow fuzz` (tallow 0.29), usable on its
+ * own: a seeded PRNG held as a value, domains (what values a parameter may
+ * take, as data), generation, shrinking, and the text forms of a value.
+ *
+ *   import tallow.fuzz;
+ *   let d = DInt { lo = 0, hi = 100, umax = false };
+ *   let (v, r) = gen([], d, 10, 4, rng_new(42));
+ *   print(show([], d, v));
+ *
+ * Everything here is `pure`: the generator state goes in and comes out
+ * (`(value, own Rng)`), so the same seed always gives the same values and
+ * a failure is reproduced by its seed alone. Structs and sums are named in
+ * a table (`[DNamed]`) that domains refer to by index (`DRef`), which lets
+ * a recursive type describe itself.
+ *
+ * The harness `tallow fuzz` builds reads the values back with the
+ * `fuzz_*` readers at the end of this module (one input per line, the
+ * words `encode` writes), and arms a per-input timer with `fuzz_alarm`.
+ * docs/language/contracts.org#fuzz
+ */
+module tallow.fuzz prefix "tallow_fuzz";
+
+extern include "unistd.h";
+
+/* ---- the generator: splitmix64, a value ---- */
+
+/* the PRNG state; every step returns the next one */
+struct Rng {
+	s: u64,
+}
+
+pure fn rng_new(seed: u64) -> own Rng {
+	return Rng { s = seed };
+}
+
+/* a raw 64-bit draw and the next state (splitmix64) */
+pure fn rng_next(r: Rng) -> (u64, own Rng) {
+	let s = r.s + 0x9E3779B97F4A7C15;
+	var z = s;
+	z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
+	z = (z ^ (z >> 27)) * 0x94D049BB133111EB;
+	return (z ^ (z >> 31), Rng { s = s });
+}
+
+/* a draw in [0, n) (n > 0) */
+pure fn rng_below(r: Rng, n: u64) -> (u64, own Rng) {
+	let (x, r2) = rng_next(r);
+	if n == 0 {
+		return (x, r2);
+	}
+	return (x % n, r2);
+}
+
+/* a draw in [lo, hi] (lo <= hi), over the whole i64 range without overflow */
+pure fn rng_range(r: Rng, lo: i64, hi: i64) -> (i64, own Rng) {
+	let span = (hi as u64) - (lo as u64);
+	let (x, r2) = rng_next(r);
+	if span == 0xFFFFFFFFFFFFFFFF {
+		return (x as i64, r2);
+	}
+	return (((lo as u64) + x % (span + 1)) as i64, r2);
+}
+
+/* a draw in [0, 1) */
+pure fn rng_unit(r: Rng) -> (f64, own Rng) {
+	let (x, r2) = rng_next(r);
+	return (((x >> 11) as f64) / 9007199254740992.0, r2);
+}
+
+/* FNV-1a of a string: mixes a name into a seed */
+pure fn hash_str(s: str) -> u64 {
+	var h: u64 = 0xCBF29CE484222325;
+	for b in s.bytes() {
+		h = (h ^ (b as u64)) * 0x100000001B3;
+	}
+	return h;
+}
+
+/* the generator of one named stream (a function) under a run's seed: the
+ * same seed and name give the same values whatever else is fuzzed */
+pure fn rng_for(seed: u64, name: str) -> own Rng {
+	let (x, _) = rng_next(Rng { s = seed ^ hash_str(name) });
+	return Rng { s = x };
+}
+
+/* ---- domains ---- */
+
+/*
+ * the values a parameter may take. DInt bounds are inclusive; for a u64
+ * they cover [0, i64 max] and `umax` adds u64 max (written -1). DFloat
+ * `special` allows NaN, the infinities and -0.0. DRef is entry `id` of
+ * the table of named types.
+ */
+type Dom =
+	| DInt { lo: i64, hi: i64, umax: bool }
+	| DBool
+	| DFloat { lo: f64, hi: f64, special: bool }
+	| DStr { min_len: i64, max_len: i64 }
+	| DArr { elem: own Dom, min_len: i64, max_len: i64 }
+	| DOpt { inner: own Dom }
+	| DRef { id: i64 };
+
+/* a named field (of a struct or a variant) or a parameter */
+struct DField {
+	name: own str,
+	dom: own Dom,
+}
+
+/* a variant of a sum; `fields` is empty for a bare variant */
+struct DVariant {
+	name: own str,
+	fields: own [DField],
+}
+
+/*
+ * a struct (`is_sum` false: `fields`) or a sum (`variants`). `qual` is
+ * how a variant is written in source: "Shape." for `Shape.Circle`, "" when
+ * the variant name stands alone (a generic sum's instance)
+ */
+struct DNamed {
+	name: own str,
+	is_sum: bool,
+	fields: own [DField],
+	variants: own [DVariant],
+	qual: own str,
+}
+
+/* ---- values ---- */
+
+/* a generated value; VInt holds every integer type (a u64 as its bits) */
+type Val =
+	| VInt { i: i64 }
+	| VBool { b: bool }
+	| VFloat { f: f64 }
+	| VStr { s: own str }
+	| VArr { elems: own [Val] }
+	| VNone
+	| VSome { inner: own Val }
+	| VRec { fields: own [Val] }
+	| VVar { tag: i64, fields: own [Val] };
+
+/* the arguments of one call */
+struct Args {
+	vals: own [Val],
+}
+
+pure fn val_copy(v: Val) -> own Val {
+	return match v {
+		VInt { i } => VInt { i = i },
+		VBool { b } => VBool { b = b },
+		VFloat { f } => VFloat { f = f },
+		VStr { s } => VStr { s = s.dup() },
+		VArr { elems } => VArr { elems = vals_copy(elems) },
+		VNone => VNone,
+		VSome { inner } => VSome { inner = val_copy(inner) },
+		VRec { fields } => VRec { fields = vals_copy(fields) },
+		VVar { tag, fields } => VVar { tag = tag, fields = vals_copy(fields) },
+	};
+}
+
+pure fn vals_copy(vs: [Val]) -> own [Val] {
+	var out: [Val] = [];
+	for v in vs {
+		out.push(val_copy(v));
+	}
+	return out;
+}
+
+pure fn dom_copy(d: Dom) -> own Dom {
+	return match d {
+		DInt { lo, hi, umax } => DInt { lo = lo, hi = hi, umax = umax },
+		DBool => DBool,
+		DFloat { lo, hi, special } => DFloat { lo = lo, hi = hi, special = special },
+		DStr { min_len, max_len } => DStr { min_len = min_len, max_len = max_len },
+		DArr { elem, min_len, max_len } => DArr { elem = dom_copy(elem), min_len = min_len, max_len = max_len },
+		DOpt { inner } => DOpt { inner = dom_copy(inner) },
+		DRef { id } => DRef { id = id },
+	};
+}
+
+/* ---- integers ---- */
+
+/* the value nearest 0 inside [lo, hi]: where generation centres and
+ * shrinking heads */
+pure fn int_target(lo: i64, hi: i64) -> i64 {
+	if lo > 0 {
+		return lo;
+	}
+	if hi < 0 {
+		return hi;
+	}
+	return 0;
+}
+
+/* t + d (d may be negative) kept inside [lo, hi], without overflow */
+pure fn int_offset(t: i64, d: i64, lo: i64, hi: i64) -> i64 {
+	if d >= 0 {
+		/* room above t, counted in u64 so it never overflows */
+		let room = (hi as u64) - (t as u64);
+		if (d as u64) > room {
+			return hi;
+		}
+		return ((t as u64) + (d as u64)) as i64;
+	}
+	let room = (t as u64) - (lo as u64);
+	/* |d| as u64: -(d + 1) + 1 never overflows */
+	let mag = ((0 - (d + 1)) as u64) + 1;
+	if mag > room {
+		return lo;
+	}
+	return ((t as u64) - mag) as i64;
+}
+
+/*
+ * an integer of [lo, hi]: mostly near the target with a radius that grows
+ * with `size`, sometimes a boundary (the bounds and their neighbours, 0,
+ * 1, -1), sometimes anywhere in the range, sometimes of a random bit
+ * length; u64 max when `umax`
+ */
+pure fn gen_int(lo: i64, hi: i64, umax: bool, size: i64, r: own Rng) -> (i64, own Rng) {
+	let t = int_target(lo, hi);
+	let (k, r1) = rng_below(r, 16);
+	if umax && k == 15 {
+		return (-1, r1);
+	}
+	if k == 0 {
+		let (w, r2) = rng_below(r1, 7);
+		let v = match w {
+			0 => lo,
+			1 => hi,
+			2 => int_offset(lo, 1, lo, hi),
+			3 => int_offset(hi, -1, lo, hi),
+			4 => int_offset(t, 1, lo, hi),
+			5 => int_offset(t, -1, lo, hi),
+			_ => t,
+		};
+		return (v, r2);
+	}
+	if k == 1 {
+		return rng_range(r1, lo, hi);
+	}
+	if k <= 4 {
+		/* a random bit length: small and huge magnitudes alike */
+		let (bits, r2) = rng_below(r1, 63);
+		let (x, r3) = rng_next(r2);
+		let m = (x & ((1 << (bits + 1)) - 1)) as i64;
+		let (neg, r4) = rng_below(r3, 2);
+		if neg == 1 {
+			return (int_offset(t, 0 - m, lo, hi), r4);
+		}
+		return (int_offset(t, m, lo, hi), r4);
+	}
+	let rad = size * size + size + 1;
+	return rng_range(r1, int_offset(t, 0 - rad, lo, hi), int_offset(t, rad, lo, hi));
+}
+
+/* ---- floats ---- */
+
+pure fn f64_nan() -> f64 {
+	return "nan".parse_f64() ?? 0.0;
+}
+
+pure fn f64_inf() -> f64 {
+	return "inf".parse_f64() ?? 0.0;
+}
+
+pure fn is_nan_f(x: f64) -> bool {
+	return x != x;
+}
+
+pure fn clamp_f(x: f64, lo: f64, hi: f64) -> f64 {
+	if is_nan_f(x) || x < lo {
+		return lo;
+	}
+	if x > hi {
+		return hi;
+	}
+	return x;
+}
+
+pure fn float_target(lo: f64, hi: f64) -> f64 {
+	return clamp_f(0.0, lo, hi);
+}
+
+/*
+ * a float of [lo, hi]: near the target (radius `size`), a boundary,
+ * anywhere in the range, or (when `special`) NaN, +-inf or -0.0
+ */
+pure fn gen_float(lo: f64, hi: f64, special: bool, size: i64, r: own Rng) -> (f64, own Rng) {
+	let t = float_target(lo, hi);
+	let (k, r1) = rng_below(r, 16);
+	if special && k == 0 {
+		let (w, r2) = rng_below(r1, 4);
+		let v = match w {
+			0 => f64_nan(),
+			1 => f64_inf(),
+			2 => 0.0 - f64_inf(),
+			_ => -0.0,
+		};
+		return (v, r2);
+	}
+	if k == 1 {
+		let (w, r2) = rng_below(r1, 6);
+		let v = match w {
+			0 => lo,
+			1 => hi,
+			2 => clamp_f(1.0, lo, hi),
+			3 => clamp_f(-1.0, lo, hi),
+			4 => clamp_f(0.5, lo, hi),
+			_ => t,
+		};
+		return (v, r2);
+	}
+	let (u, r2) = rng_unit(r1);
+	if k == 2 {
+		/* anywhere: lo + u * (hi - lo), written so it never overflows */
+		return (clamp_f(lo + u * hi - u * lo, lo, hi), r2);
+	}
+	let rad = (size + 1) as f64;
+	return (clamp_f(t + (u * 2.0 - 1.0) * rad, lo, hi), r2);
+}
+
+/* ---- strings and lengths ---- */
+
+/* a length of [min_len, max_len] that grows with size (min_len at depth 0) */
+pure fn gen_len(min_len: i64, max_len: i64, size: i64, depth: i64, r: own Rng) -> (i64, own Rng) {
+	var top = max_len;
+	if size < top {
+		top = size;
+	}
+	if depth <= 0 || top < min_len {
+		top = min_len;
+	}
+	return rng_range(r, min_len, top);
+}
+
+/* a byte for a generated string: printable ASCII, now and then a tab or a newline */
+pure fn gen_char(r: own Rng) -> (u8, own Rng) {
+	let (k, r1) = rng_below(r, 24);
+	if k == 0 {
+		return (10 as u8, r1);
+	}
+	if k == 1 {
+		return (9 as u8, r1);
+	}
+	let (c, r2) = rng_below(r1, 95);
+	return ((c + 32) as u8, r2);
+}
+
+pure fn gen_str(min_len: i64, max_len: i64, size: i64, r: own Rng) -> (own str, own Rng) {
+	let (n, r1) = gen_len(min_len, max_len, size, 1, r);
+	var cur = r1;
+	var b = buf_new();
+	for _ in 0..n {
+		let (ch, nx) = gen_char(cur);
+		b.push_byte(ch);
+		cur = nx;
+	}
+	return (b.take(), cur);
+}
+
+/* ---- generation ---- */
+
+/* does a domain hold a named type (so it can recurse)? */
+pure fn dom_nests(d: Dom) -> bool {
+	return match d {
+		DRef { .. } => true,
+		DArr { elem, .. } => dom_nests(elem),
+		DOpt { inner } => dom_nests(inner),
+		_ => false,
+	};
+}
+
+/* the variants worth taking when the depth budget is spent: those with
+ * no nesting field (all of them when none qualifies) */
+pure fn base_variants(v: [DVariant]) -> own [i64] {
+	var out: [i64] = [];
+	for i, x in v {
+		var nests = false;
+		for f in x.fields {
+			if dom_nests(f.dom) {
+				nests = true;
+			}
+		}
+		if !nests {
+			out.push(i);
+		}
+	}
+	if out.len() == 0 {
+		for i, _ in v {
+			out.push(i);
+		}
+	}
+	return out;
+}
+
+/* values for a list of fields, in order */
+pure fn gen_fields(tab: [DNamed], fs: [DField], size: i64, depth: i64, r: own Rng) -> (own [Val], own Rng) {
+	var out: [Val] = [];
+	var cur = r;
+	for f in fs {
+		let (v, nx) = gen(tab, f.dom, size, depth, cur);
+		out.push(v);
+		cur = nx;
+	}
+	return (out, cur);
+}
+
+/*
+ * gen: a value of domain d. `size` scales magnitudes and lengths; `depth`
+ * is how many more named types may nest (at 0 arrays take their least
+ * length, optionals are none and sums take a variant without nesting)
+ */
+pure fn gen(tab: [DNamed], d: Dom, size: i64, depth: i64, r: own Rng) -> (own Val, own Rng) {
+	match d {
+		DInt { lo, hi, umax } => {
+			let (i, r1) = gen_int(lo, hi, umax, size, r);
+			return (VInt { i = i }, r1);
+		}
+		DBool => {
+			let (x, r1) = rng_below(r, 2);
+			return (VBool { b = x == 1 }, r1);
+		}
+		DFloat { lo, hi, special } => {
+			let (f, r1) = gen_float(lo, hi, special, size, r);
+			return (VFloat { f = f }, r1);
+		}
+		DStr { min_len, max_len } => {
+			let (s, r1) = gen_str(min_len, max_len, size, r);
+			return (VStr { s = s }, r1);
+		}
+		DArr { elem, min_len, max_len } => {
+			let (n, r1) = gen_len(min_len, max_len, size, depth, r);
+			var cur = r1;
+			var out: [Val] = [];
+			for _ in 0..n {
+				let (v, nx) = gen(tab, elem, size, depth - 1, cur);
+				out.push(v);
+				cur = nx;
+			}
+			return (VArr { elems = out }, cur);
+		}
+		DOpt { inner } => {
+			let (k, r1) = rng_below(r, 4);
+			if depth <= 0 || k == 0 {
+				return (VNone, r1);
+			}
+			let (v, r2) = gen(tab, inner, size, depth - 1, r1);
+			return (VSome { inner = v }, r2);
+		}
+		DRef { id } => {
+			let nd = tab[id];
+			if !nd.is_sum {
+				let (fs, r1) = gen_fields(tab, nd.fields, size, depth - 1, r);
+				return (VRec { fields = fs }, r1);
+			}
+			var pick: [i64] = [];
+			if depth <= 0 {
+				pick = base_variants(nd.variants);
+			} else {
+				for i, _ in nd.variants {
+					pick.push(i);
+				}
+			}
+			let (w, r1) = rng_below(r, pick.len() as u64);
+			let tag = pick[w as i64];
+			let (fs, r2) = gen_fields(tab, nd.variants[tag].fields, size, depth - 1, r1);
+			return (VVar { tag = tag, fields = fs }, r2);
+		}
+	}
+}
+
+/* the arguments of one call: a value per parameter */
+pure fn gen_args(tab: [DNamed], params: [DField], size: i64, depth: i64, r: own Rng) -> (own Args, own Rng) {
+	let (vs, r1) = gen_fields(tab, params, size, depth, r);
+	return (Args { vals = vs }, r1);
+}
+
+/* the least value of a domain: what shrinking a sum's tag starts from */
+pure fn minimal(tab: [DNamed], d: Dom) -> own Val {
+	let (v, _) = gen_min(tab, d);
+	return v;
+}
+
+pure fn gen_min(tab: [DNamed], d: Dom) -> (own Val, own Rng) {
+	return match d {
+		DInt { lo, hi, .. } => (VInt { i = int_target(lo, hi) }, rng_new(0)),
+		DFloat { lo, hi, .. } => (VFloat { f = float_target(lo, hi) }, rng_new(0)),
+		DBool => (VBool { b = false }, rng_new(0)),
+		DStr { min_len, .. } => (VStr { s = "a".repeat(min_len) }, rng_new(0)),
+		_ => gen(tab, d, 0, 0, rng_new(0)),
+	};
+}
+
+/* ---- shrinking ---- */
+
+/*
+ * shrink: smaller values to try in place of v, the most promising first.
+ * Every candidate is closer to the domain's least value (integers and
+ * floats toward the target, shorter strings and arrays, `none`, earlier
+ * variants, a sum's own sub-value), so repeated shrinking ends.
+ */
+pure fn shrink(tab: [DNamed], d: Dom, v: Val) -> own [Val] {
+	var out: [Val] = [];
+	match d {
+		DInt { lo, hi, umax } => {
+			match v {
+				VInt { i } => {
+					if umax && i < 0 {
+						/* u64 values above i64 max: to 0, then to i64 max */
+						out.push(VInt { i = 0 });
+						out.push(VInt { i = hi });
+						return out;
+					}
+					let t = int_target(lo, hi);
+					if i == t {
+						return out;
+					}
+					out.push(VInt { i = t });
+					let half = t + (i - t) / 2;
+					if half != t && half != i {
+						out.push(VInt { i = half });
+					}
+					var step = i - 1;
+					if i < t {
+						step = i + 1;
+					}
+					if step != t && step != half {
+						out.push(VInt { i = step });
+					}
+				}
+				_ => {}
+			}
+		}
+		DBool => {
+			match v {
+				VBool { b } => {
+					if b {
+						out.push(VBool { b = false });
+					}
+				}
+				_ => {}
+			}
+		}
+		DFloat { lo, hi, .. } => {
+			match v {
+				VFloat { f } => {
+					let t = float_target(lo, hi);
+					if f == t && !is_nan_f(f) {
+						return out;
+					}
+					out.push(VFloat { f = t });
+					if !is_nan_f(f) && f > -9.0e18 && f < 9.0e18 {
+						let whole = (f as i64) as f64;
+						if whole != f && whole != t {
+							out.push(VFloat { f = clamp_f(whole, lo, hi) });
+						}
+						let half = f / 2.0;
+						if half != f && half != t && (half > 1.0e-6 || half < -1.0e-6) && half >= lo && half <= hi {
+							out.push(VFloat { f = half });
+						}
+					}
+				}
+				_ => {}
+			}
+		}
+		DStr { min_len, .. } => {
+			match v {
+				VStr { s } => {
+					let n = s.len();
+					if n > min_len {
+						out.push(VStr { s = s[0..min_len] });
+						let h = (n + min_len) / 2;
+						if h > min_len && h < n {
+							out.push(VStr { s = s[0..h] });
+						}
+						var k = 0;
+						while k < n && k < 16 {
+							out.push(VStr { s = "${s[0..k]}${s[k + 1..]}" });
+							k += 1;
+						}
+					}
+					/* simpler characters: the first that is not `a` becomes `a` */
+					let bs = s.bytes();
+					var j = 0;
+					while j < bs.len() {
+						if bs[j] != 97 {
+							out.push(VStr { s = "${s[0..j]}a${s[j + 1..]}" });
+							break;
+						}
+						j += 1;
+					}
+				}
+				_ => {}
+			}
+		}
+		DArr { elem, min_len, .. } => {
+			match v {
+				VArr { elems } => {
+					let n = elems.len();
+					if n > min_len {
+						out.push(VArr { elems = vals_copy_range(elems, 0, min_len) });
+						let h = (n + min_len) / 2;
+						if h > min_len && h < n {
+							out.push(VArr { elems = vals_copy_range(elems, 0, h) });
+						}
+						var k = 0;
+						while k < n && k < 16 {
+							var rest = vals_copy_range(elems, 0, k);
+							for x in vals_copy_range(elems, k + 1, n) {
+								rest.push(val_copy(x));
+							}
+							out.push(VArr { elems = rest });
+							k += 1;
+						}
+					}
+					/* each element shrunk in place */
+					for i, x in elems {
+						if i >= 16 {
+							break;
+						}
+						for cand in shrink(tab, elem, x) {
+							var vs = vals_copy(elems);
+							vs[i] = val_copy(cand);
+							out.push(VArr { elems = vs });
+						}
+					}
+				}
+				_ => {}
+			}
+		}
+		DOpt { inner } => {
+			match v {
+				VSome { inner = x } => {
+					out.push(VNone);
+					for cand in shrink(tab, inner, x) {
+						out.push(VSome { inner = val_copy(cand) });
+					}
+				}
+				_ => {}
+			}
+		}
+		DRef { id } => {
+			let nd = tab[id];
+			match v {
+				VRec { fields } => {
+					for cand in shrink_fields(tab, nd.fields, fields) {
+						out.push(VRec { fields = vals_copy(cand.vals) });
+					}
+				}
+				VVar { tag, fields } => {
+					/* a field of the same sum: the value's own part */
+					for i, f in nd.variants[tag].fields {
+						match f.dom {
+							DRef { id = fid } => {
+								if fid == id {
+									out.push(val_copy(fields[i]));
+								}
+							}
+							_ => {}
+						}
+					}
+					/* an earlier variant, at its least */
+					var k = 0;
+					while k < tag {
+						let base = base_variants(nd.variants);
+						var ok = false;
+						for b in base {
+							if b == k {
+								ok = true;
+							}
+						}
+						if ok {
+							var fs: [Val] = [];
+							for f in nd.variants[k].fields {
+								fs.push(minimal(tab, f.dom));
+							}
+							out.push(VVar { tag = k, fields = fs });
+						}
+						k += 1;
+					}
+					for cand in shrink_fields(tab, nd.variants[tag].fields, fields) {
+						out.push(VVar { tag = tag, fields = vals_copy(cand.vals) });
+					}
+				}
+				_ => {}
+			}
+		}
+	}
+	return out;
+}
+
+/* elements [from, to) of vs, copied */
+pure fn vals_copy_range(vs: [Val], from: i64, to: i64) -> own [Val] {
+	var out: [Val] = [];
+	var i = from;
+	while i < to && i < vs.len() {
+		out.push(val_copy(vs[i]));
+		i += 1;
+	}
+	return out;
+}
+
+/* each field shrunk in turn, the others kept */
+pure fn shrink_fields(tab: [DNamed], fs: [DField], vs: [Val]) -> own [Args] {
+	var out: [Args] = [];
+	for i, f in fs {
+		for cand in shrink(tab, f.dom, vs[i]) {
+			var nv = vals_copy(vs);
+			nv[i] = val_copy(cand);
+			out.push(Args { vals = nv });
+		}
+	}
+	return out;
+}
+
+/* the candidates for a call's arguments: one parameter shrunk at a time */
+pure fn shrink_args(tab: [DNamed], params: [DField], a: Args) -> own [Args] {
+	return shrink_fields(tab, params, a.vals);
+}
+
+/* ---- text forms ---- */
+
+/* a string as hex bytes behind `x` (`x` alone for ""): one word, any byte */
+pure fn hex_of(s: str) -> own str {
+	let digits = "0123456789abcdef";
+	var b = buf_new();
+	b.push("x");
+	for c in s.bytes() {
+		let hi = (c >> 4) as i64;
+		let lo = (c & 15) as i64;
+		b.push(digits[hi..hi + 1]);
+		b.push(digits[lo..lo + 1]);
+	}
+	return b.take();
+}
+
+/*
+ * encode: v as the words the harness reads back (space-separated):
+ * integers in decimal (a u64 as unsigned), bool 0/1, floats round-trip
+ * (`nan`, `inf`), strings hex, arrays their length then the elements,
+ * optionals 0 or 1 then the value, structs their fields, sums the tag
+ * then the fields
+ */
+pure fn encode(tab: [DNamed], d: Dom, v: Val) -> own str {
+	return match v {
+		VInt { i } => match d {
+			DInt { umax, .. } => match umax {
+				true => "${i as u64}",
+				false => "${i}",
+			},
+			_ => "${i}",
+		},
+		VBool { b } => match b {
+			true => "1".dup(),
+			false => "0".dup(),
+		},
+		VFloat { f } => str_from_f64(f),
+		VStr { s } => hex_of(s),
+		VArr { elems } => {
+			var parts: [str] = ["${elems.len()}"];
+			match d {
+				DArr { elem, .. } => {
+					for x in elems {
+						parts.push(encode(tab, elem, x));
+					}
+				}
+				_ => {}
+			}
+			parts.join(" ")
+		},
+		VNone => "0".dup(),
+		VSome { inner } => match d {
+			DOpt { inner = id } => "1 ${encode(tab, id, inner)}",
+			_ => "1",
+		},
+		VRec { fields } => match d {
+			DRef { id } => encode_fields(tab, tab[id].fields, fields),
+			_ => "".dup(),
+		},
+		VVar { tag, fields } => match d {
+			DRef { id } => {
+				let rest = encode_fields(tab, tab[id].variants[tag].fields, fields);
+				match rest.len() > 0 {
+					true => "${tag} ${rest}",
+					false => "${tag}",
+				}
+			},
+			_ => "${tag}",
+		},
+	};
+}
+
+pure fn encode_fields(tab: [DNamed], fs: [DField], vs: [Val]) -> own str {
+	var parts: [str] = [];
+	for i, f in fs {
+		parts.push(encode(tab, f.dom, vs[i]));
+	}
+	return parts.join(" ");
+}
+
+/* the words of a call's arguments */
+pure fn encode_args(tab: [DNamed], params: [DField], a: Args) -> own str {
+	return encode_fields(tab, params, a.vals);
+}
+
+/* a string as a Tallow literal */
+pure fn str_literal(s: str) -> own str {
+	var b = buf_new();
+	b.push("\"");
+	for c in s.bytes() {
+		if c == 34 {
+			b.push("\\\"");
+		} else if c == 92 {
+			b.push("\\\\");
+		} else if c == 36 {
+			b.push("\\$");
+		} else if c == 10 {
+			b.push("\\n");
+		} else if c == 9 {
+			b.push("\\t");
+		} else {
+			b.push_byte(c);
+		}
+	}
+	b.push("\"");
+	return b.take();
+}
+
+/* a float as Tallow source (NaN and the infinities as expressions) */
+pure fn float_literal(f: f64) -> own str {
+	if is_nan_f(f) {
+		return "(0.0 / 0.0)".dup();
+	}
+	if f > 1.7976931348623157e308 {
+		return "(1.0 / 0.0)".dup();
+	}
+	if f < -1.7976931348623157e308 {
+		return "(-1.0 / 0.0)".dup();
+	}
+	/* the shortest of 15, 16 or 17 digits that reads back as f */
+	var t = "${f:.15}";
+	if (t.parse_f64() ?? 0.0) != f {
+		t = "${f:.16}";
+	}
+	if (t.parse_f64() ?? 0.0) != f {
+		t = str_from_f64(f);
+	}
+	if !t.contains(".") && !t.contains("e") {
+		return "${t}.0";
+	}
+	return t;
+}
+
+/* show: v as a Tallow expression (`Point { x = 1, y = 2 }`, `[1, 2]`, `"a"`) */
+pure fn show(tab: [DNamed], d: Dom, v: Val) -> own str {
+	return match v {
+		VInt { i } => match d {
+			DInt { umax, .. } => match umax && i < 0 {
+				true => "${i as u64}",
+				false => "${i}",
+			},
+			_ => "${i}",
+		},
+		VBool { b } => match b {
+			true => "true".dup(),
+			false => "false".dup(),
+		},
+		VFloat { f } => float_literal(f),
+		VStr { s } => str_literal(s),
+		VArr { elems } => {
+			var parts: [str] = [];
+			match d {
+				DArr { elem, .. } => {
+					for x in elems {
+						parts.push(show(tab, elem, x));
+					}
+				}
+				_ => {}
+			}
+			"[${parts.join(", ")}]"
+		},
+		VNone => "none".dup(),
+		VSome { inner } => match d {
+			DOpt { inner = id } => show(tab, id, inner),
+			_ => "some",
+		},
+		VRec { fields } => match d {
+			DRef { id } => "${tab[id].name} { ${show_fields(tab, tab[id].fields, fields)} }",
+			_ => "".dup(),
+		},
+		VVar { tag, fields } => match d {
+			DRef { id } => {
+				let nd = tab[id];
+				let vr = nd.variants[tag];
+				match vr.fields.len() > 0 {
+					true => "${nd.qual}${vr.name} { ${show_fields(tab, vr.fields, fields)} }",
+					false => "${nd.qual}${vr.name}",
+				}
+			},
+			_ => "".dup(),
+		},
+	};
+}
+
+pure fn show_fields(tab: [DNamed], fs: [DField], vs: [Val]) -> own str {
+	var parts: [str] = [];
+	for i, f in fs {
+		parts.push("${f.name} = ${show(tab, f.dom, vs[i])}");
+	}
+	return parts.join(", ");
+}
+
+/* a call as Tallow source: `name(arg, ...)` */
+pure fn show_call(tab: [DNamed], name: str, params: [DField], a: Args) -> own str {
+	var parts: [str] = [];
+	for i, p in params {
+		parts.push(show(tab, p.dom, a.vals[i]));
+	}
+	return "${name}(${parts.join(", ")})";
+}
+
+/* ---- the harness side: reading inputs back, the per-input timer ---- */
+
+/* one input line being read: its words and the next one's index */
+struct FuzzIn {
+	w: own [str],
+	pos: i64,
+}
+
+pure fn fuzz_input(line: str) -> own FuzzIn {
+	var w: [str] = [];
+	for x in line.split(" ") {
+		if x.len() > 0 {
+			w.push(x.dup());
+		}
+	}
+	return FuzzIn { w = w, pos = 0 };
+}
+
+/* the next word ("0" past the end) */
+fn fuzz_word(r: FuzzIn) -> own str {
+	if r.pos >= r.w.len() {
+		return "0".dup();
+	}
+	let x = r.w[r.pos].dup();
+	r.pos += 1;
+	return x;
+}
+
+fn fuzz_i64(r: FuzzIn) -> i64 {
+	return fuzz_word(r).parse_i64() ?? 0;
+}
+
+fn fuzz_u64(r: FuzzIn) -> u64 {
+	return fuzz_word(r).parse_u64_radix(10) ?? 0;
+}
+
+fn fuzz_bool(r: FuzzIn) -> bool {
+	return fuzz_word(r) == "1";
+}
+
+fn fuzz_f64(r: FuzzIn) -> f64 {
+	return fuzz_word(r).parse_f64() ?? 0.0;
+}
+
+/* the value of a hex digit */
+pure fn hex_digit(c: u8) -> i64 {
+	if c >= 48 && c <= 57 {
+		return (c - 48) as i64;
+	}
+	if c >= 97 && c <= 102 {
+		return (c - 87) as i64;
+	}
+	return 0;
+}
+
+/* a string from `hex_of` */
+pure fn str_of_hex(w: str) -> own str {
+	let bs = w.bytes();
+	var b = buf_new();
+	var i = 1;
+	while i + 1 < bs.len() {
+		b.push_byte(((hex_digit(bs[i]) << 4) | hex_digit(bs[i + 1])) as u8);
+		i += 2;
+	}
+	return b.take();
+}
+
+fn fuzz_str(r: FuzzIn) -> own str {
+	return str_of_hex(fuzz_word(r));
+}
+
+/* SIGALRM after secs seconds (0 disarms): a hung input dies, and its
+ * death is the harness's report */
+fn fuzz_alarm(secs: i64) = inline c (secs) {
+	alarm((unsigned int)secs);
+}
+
+/* a progress line on stderr (unbuffered, so it survives a crash) */
+fn fuzz_mark(what: str, k: i64) {
+	printerr("@@tallow-fuzz ${what} ${k}");
+}
+
+/* ---- tests (tallow test std/tallow/fuzz.tlw) ---- */
+
+test "the generator is a value: one seed, one stream" {
+	let (a, r1) = rng_next(rng_new(42));
+	let (b, _) = rng_next(r1);
+	let (a2, _) = rng_next(rng_new(42));
+	assert(a == a2);
+	assert(a != b);
+	let (x, _) = rng_next(rng_for(7, "f"));
+	let (y, _) = rng_next(rng_for(7, "g"));
+	assert(x != y);
+}
+
+test "rng_range stays in its bounds, the whole i64 range too" {
+	var r = rng_new(1);
+	for _ in 0..2000 {
+		let (v, nx) = rng_range(r, -3, 5);
+		assert(v >= -3 && v <= 5);
+		let (w, nx2) = rng_range(nx, -9223372036854775807 - 1, 9223372036854775807);
+		assert(w <= 9223372036854775807);
+		r = nx2;
+	}
+}
+
+test "gen_int respects requires-derived bounds" {
+	var r = rng_new(3);
+	var seen_lo = false;
+	var seen_hi = false;
+	for k in 0..3000 {
+		let (v, nx) = gen_int(1000000000, 1000000000000, false, k % 100, r);
+		assert(v >= 1000000000 && v <= 1000000000000);
+		seen_lo = seen_lo || v == 1000000000;
+		seen_hi = seen_hi || v == 1000000000000;
+		r = nx;
+	}
+	assert(seen_lo && seen_hi);
+}
+
+test "gen_int near the edges of i64 does not overflow" {
+	var r = rng_new(5);
+	for k in 0..3000 {
+		let (v, nx) = gen_int(9223372036854775800, 9223372036854775807, false, k % 100, r);
+		assert(v >= 9223372036854775800);
+		let (w, nx2) = gen_int(-9223372036854775807 - 1, -9223372036854775800, false, k % 100, nx);
+		assert(w <= -9223372036854775800);
+		r = nx2;
+	}
+}
+
+test "gen_float stays finite and in range unless specials are allowed" {
+	var r = rng_new(9);
+	for k in 0..2000 {
+		let (v, nx) = gen_float(-2.5, 10.0, false, k % 100, r);
+		assert(v >= -2.5 && v <= 10.0);
+		r = nx;
+	}
+}
+
+test "strings and arrays keep their length bounds" {
+	let tab: [DNamed] = [];
+	let d = DArr { elem = DStr { min_len = 1, max_len = 3 }, min_len = 2, max_len = 4 };
+	var r = rng_new(11);
+	for k in 0..500 {
+		let (v, nx) = gen(tab, d, k % 50, 4, r);
+		match v {
+			VArr { elems } => {
+				assert(elems.len() >= 2 && elems.len() <= 4);
+				for e in elems {
+					match e {
+						VStr { s } => assert(s.len() >= 1 && s.len() <= 3),
+						_ => assert(false),
+					}
+				}
+			}
+			_ => assert(false),
+		}
+		r = nx;
+	}
+}
+
+test "integers shrink toward the target, inside the domain" {
+	let tab: [DNamed] = [];
+	let d = DInt { lo = 5, hi = 100, umax = false };
+	let c = shrink(tab, d, VInt { i = 40 });
+	assert(c.len() == 3);
+	match c[0] {
+		VInt { i } => assert(i == 5),
+		_ => assert(false),
+	}
+	match c[1] {
+		VInt { i } => assert(i == 22),
+		_ => assert(false),
+	}
+	assert(shrink(tab, d, VInt { i = 5 }).len() == 0);
+}
+
+test "a shrink sequence of integers ends at the smallest failing value" {
+	/* the property "v < 17" fails from 17 up: greedy shrinking finds 17 */
+	let tab: [DNamed] = [];
+	let d = DInt { lo = -9223372036854775807 - 1, hi = 9223372036854775807, umax = false };
+	var cur = 123456789;
+	var moved = true;
+	while moved {
+		moved = false;
+		for cand in shrink(tab, d, VInt { i = cur }) {
+			match cand {
+				VInt { i } => {
+					if i >= 17 {
+						cur = i;
+						moved = true;
+						break;
+					}
+				}
+				_ => {}
+			}
+		}
+	}
+	assert(cur == 17);
+}
+
+test "strings and arrays shrink shorter, sums to earlier variants" {
+	let pt = DNamed { name = "P", is_sum = false, fields = [DField { name = "x", dom = DInt { lo = 0, hi = 9, umax = false } }],
+		variants = [], qual = "" };
+	let tree = DNamed { name = "T", is_sum = true, fields = [], variants = [DVariant { name = "Leaf", fields = [] },
+		DVariant { name = "Node", fields = [DField { name = "l", dom = DRef { id = 1 } }, DField { name = "v", dom = DRef { id = 0 } }] }],
+		qual = "T." };
+	let tab = [pt, tree];
+	let s = shrink(tab, DStr { min_len = 0, max_len = 9 }, VStr { s = "hello" });
+	match s[0] {
+		VStr { s = x } => assert(x == ""),
+		_ => assert(false),
+	}
+	let node = VVar { tag = 1, fields = [VVar { tag = 0, fields = [] }, VRec { fields = [VInt { i = 4 }] }] };
+	let cs = shrink(tab, DRef { id = 1 }, node);
+	/* first its own sub-tree (Leaf), then Leaf as the earlier variant */
+	match cs[0] {
+		VVar { tag } => assert(tag == 0),
+		_ => assert(false),
+	}
+	assert(show(tab, DRef { id = 1 }, node) == "T.Node { l = T.Leaf, v = P { x = 4 } }");
+}
+
+test "encode and the harness readers agree" {
+	let tab: [DNamed] = [];
+	let ds = [DInt { lo = -5, hi = 5, umax = false }, DStr { min_len = 0, max_len = 9 }, DFloat { lo = -1.0, hi = 1.0, special = true },
+		DBool, DInt { lo = 0, hi = 9223372036854775807, umax = true }];
+	let a = Args { vals = [VInt { i = -3 }, VStr { s = "a b\n\"$" }, VFloat { f = 0.1 }, VBool { b = true }, VInt { i = -1 }] };
+	var params: [DField] = [];
+	for d in ds {
+		params.push(DField { name = "p", dom = dom_copy(d) });
+	}
+	var r = fuzz_input(encode_args(tab, params, a));
+	assert(fuzz_i64(r) == -3);
+	assert(fuzz_str(r) == "a b\n\"$");
+	assert(fuzz_f64(r) == 0.1);
+	assert(fuzz_bool(r));
+	assert(fuzz_u64(r) == 18446744073709551615);
+	assert(show_call(tab, "f", params, a) == "f(-3, \"a b\\n\\\"\\$\", 0.1, true, 18446744073709551615)");
+}
