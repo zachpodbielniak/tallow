@@ -121,7 +121,7 @@ Calling a local variable, a constant or an expression.
 Indexing or iterating a type that has no elements, or slicing a non-string.
 
 ** E0405 invalid operands
-The operator does not apply to those types (strings join with interpolation, not =+=).
+The operator does not apply to those types (strings join with interpolation, not =+=). Two optionals compare with ~==~ and ~!=~ only when their value types are the same and have the built-in ~==~ (since 0.32.3); they have no order, so =<= on a =?T= is this error with a hint to take the value out first.
 
 ** E0406 cannot infer type
 =[]=, ={}= or =none= with no type to adopt: annotate the binding or pass it where a type is expected.

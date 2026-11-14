@@ -1911,6 +1911,22 @@ fn emit_binary(em: Em, op: Op, l: Expr, r: Expr) -> own CVal {
 		}
 		return cv("((${xc}).has)", false);
 	}
+	if (op == OpEq || op == OpNe) && c.types[lt].nullable && !is_pointer(c, lt) {
+		/* two scalar optionals (0.32.3): the same `has`, and with a value
+		 * the same value; each side evaluated once (?str is a pointer:
+		 * tlw_str_eq below takes NULL) */
+		let a = emit_once(em, l);
+		let b = emit_once(em, r);
+		var veq = "(${a}).val == (${b}).val";
+		if c.types[lt].kind == KBool {
+			veq = "!(${a}).val == !(${b}).val";
+		}
+		let eq = "(!(${a}).has == !(${b}).has && (!(${a}).has || ${veq}))";
+		if op == OpEq {
+			return cv(eq, false);
+		}
+		return cv("(!${eq})", false);
+	}
 	let lc = emit_val(em, l, WBorrow);
 	let rc = emit_val(em, r, WBorrow);
 	if c.types[lt].kind == KStr {

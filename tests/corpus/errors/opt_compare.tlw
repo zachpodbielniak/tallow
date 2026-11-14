@@ -1,0 +1,21 @@
+/*
+ * optionals compare with == and != (0.32.3), but not when the value types
+ * differ or have no ==, and never with < <= > >=
+ */
+struct P {
+	v: i64,
+}
+
+fn main() {
+	let a: ?i64 = 1;
+	let b: ?i64 = 2;
+	let f: ?f64 = 1.0;
+	let s: ?str = "x";
+	let p: ?P = P { v = 1 };
+	let q: ?P = P { v = 1 };
+	print("${a < b}");
+	print("${a == f}");
+	print("${s == a}");
+	print("${p == q}");
+	print("${a >= 1}");
+}

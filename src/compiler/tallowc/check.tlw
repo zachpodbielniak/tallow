@@ -4812,6 +4812,32 @@ fn check_binary(c: Compiler, e: Expr, op: Op, l: Expr, r: Expr, expect: i64) {
 			set(c, e, TY_BOOL, MValue);
 			return;
 		}
+		/* optionals (0.32.3): equal when both are none, or both some with
+		 * equal values; a plain T beside a ?T is some(..), as in a slot */
+		let ln = c.types[lt].nullable;
+		let rn = c.types[rt].nullable;
+		if ln || rn {
+			var lb = lt;
+			if ln {
+				lb = strip_null(c, lt);
+			}
+			var rb = rt;
+			if rn {
+				rb = strip_null(c, rt);
+			}
+			if !ty_equal(c, lb, rb) || !(is_scalar(c, lb) || c.types[lb].kind == KStr) {
+				c.d.error(e.loc, "E0405", "cannot compare `${tname(c, lt)}` with `${tname(c, rt)}`");
+			} else if c.types[lb].kind == KStr {
+				/* ?str and str are the same pointer: no wrapping, which
+				 * would hide an owned operand's temporary */
+			} else if !ln {
+				wrap_some(c, l, rt);
+			} else if !rn {
+				wrap_some(c, r, lt);
+			}
+			set(c, e, TY_BOOL, MValue);
+			return;
+		}
 		if !ty_equal(c, lt, rt) || c.types[lt].nullable || !(is_scalar(c, lt) || c.types[lt].kind == KStr) {
 			c.d.error(e.loc, "E0405", "cannot compare `${tname(c, lt)}` with `${tname(c, rt)}`");
 		}
@@ -4821,7 +4847,11 @@ fn check_binary(c: Compiler, e: Expr, op: Op, l: Expr, r: Expr, expect: i64) {
 	if is_cmp(op) {
 		if !ty_equal(c, lt, rt) || c.types[lt].nullable ||
 		   !(is_int(c, lt) || is_float(c, lt) || c.types[lt].kind == KStr) {
-			c.d.error(e.loc, "E0405", "cannot order `${tname(c, lt)}` and `${tname(c, rt)}`");
+			var why = "".dup();
+			if c.types[lt].nullable || c.types[rt].nullable {
+				why = ": optionals have no order (only `==` and `!=`); take the value out first with `??` or `match`".dup();
+			}
+			c.d.error(e.loc, "E0405", "cannot order `${tname(c, lt)}` and `${tname(c, rt)}`${why}");
 		}
 		set(c, e, TY_BOOL, MValue);
 		return;
