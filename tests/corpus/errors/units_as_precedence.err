@@ -1,0 +1,10 @@
+units_as_precedence.tlw:9:47: error[E1102]: the return value: expected `i64<ms>`, found `i64<1/ms>`: the units `ms` and `1/ms` differ; `as` binds tighter than `*` and `/`: `a / b as T` is `a / (b as T)`, so parenthesize: `(a / b) as T`
+     9 | pure fn to_ms(t: i64) -> i64<ms> = (t as i64) / 1000 as i64<ms>;
+       |                                               ^
+units_as_precedence.tlw:12:21: error[E1102]: the initializer: expected `f64<ms>`, found `f64<1/ms>`: the units `ms` and `1/ms` differ; `as` binds tighter than `*` and `/`: `a / b as T` is `a / (b as T)`, so parenthesize: `(a / b) as T`
+    12 | 	let v: f64<ms> = t * 1000.0 as f64<1/ms>;
+       | 	                   ^
+units_as_precedence.tlw:16:38: error[E1102]: the return value: expected `f64<s>`, found `f64<m>`: the units `s` and `m` differ; units never convert implicitly: convert the value with a function that says how
+    16 | pure fn wrong(d: f64<m>) -> f64<s> = d;
+       |                                      ^
+tallow: 3 errors

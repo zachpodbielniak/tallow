@@ -489,6 +489,30 @@ pure fn unit_hint(c: Compiler, found: i64, want: i64) -> own str {
 	return "; units never convert implicitly: convert the value with a function that says how".dup();
 }
 
+/*
+ * E1102 on a value whose unit looks like a misplaced `as` (0.32.3): `a / b
+ * as T` is `a / (b as T)`, because `as` binds tighter than `*` and `/`, so
+ * the unit lands on one operand. Seen as a product or quotient whose right
+ * operand is an unparenthesized cast to a unit, or a unit that is the
+ * reciprocal of the expected one; "" otherwise.
+ */
+pure fn as_prec_hint(c: Compiler, e: Expr, want: i64) -> own str {
+	var shape = false;
+	match e.k {
+		EBinary { op, rhs, .. } => {
+			shape = (op == OpMul || op == OpDiv) && rhs.k is ECast && !rhs.paren && tunit(c, rhs.ty).len() > 0;
+		}
+		_ => {}
+	}
+	let fu = tunit(c, e.ty);
+	let wu = tunit(c, want);
+	let recip = fu.len() > 0 && wu.len() > 0 && unit_is_one(unit_mul(fu, wu));
+	if shape || recip {
+		return "; `as` binds tighter than `*` and `/`: `a / b as T` is `a / (b as T)`, so parenthesize: `(a / b) as T`".dup();
+	}
+	return "".dup();
+}
+
 pure fn unit_op_verb(op: Op) -> str {
 	return match op {
 		OpAdd => "add", OpSub => "subtract", OpMod => "take the remainder of", _ => "compare",
@@ -1146,7 +1170,11 @@ fn coerce_after(c: Compiler, e: Expr, ty: i64, ownp: bool, what: str) {
 			want = strip_null(c, ty);
 		}
 		if unit_clash(c, e.ty, want) {
-			c.d.error(e.loc, "E1102", "${what}: expected `${tname(c, ty)}`, found `${tname(c, e.ty)}`: the units `${unit_show(tunit(c, want))}` and `${unit_show(tunit(c, e.ty))}` differ${unit_hint(c, e.ty, want)}");
+			var hint = as_prec_hint(c, e, want);
+			if hint.len() == 0 {
+				hint = unit_hint(c, e.ty, want);
+			}
+			c.d.error(e.loc, "E1102", "${what}: expected `${tname(c, ty)}`, found `${tname(c, e.ty)}`: the units `${unit_show(tunit(c, want))}` and `${unit_show(tunit(c, e.ty))}` differ${hint}");
 			return;
 		}
 		c.d.error(e.loc, "E0401", "${what}: expected `${tname(c, ty)}`, found `${tname(c, e.ty)}`");
