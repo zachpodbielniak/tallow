@@ -158,7 +158,7 @@ Dictionary passing: one C fn with `const DescribeVtable *tlw_dict_a`; `x.describ
 
 ## Optionals
 
-`x ?? default`, `match x { some v => .., none => .. }`, `x.unwrap()` (panics), `x.is_some()`, `x == none`. `?T == ?T` / `!=` (0.32.3, T scalar/enum/str): both none, or both some and equal; `?T == T` means `== some(v)` (scalar side wrapped in check; `str` not wrapped, same pointer); `<` on optionals stays E0405 (hint: unwrap first). C: `(!(a).has == !(b).has && (!(a).has || (a).val == (b).val))`, `?str` → `tlw_str_eq` (NULL-safe); suet `copt_eq` (two tmp slots, is_none both, then compare). Maps index to optionals: `m[k] ?? 0`.
+`x ?? default`, `match x { some v => .., none => .. }`, `x.unwrap()` (panics), `x.is_some()`, `x == none`. `?T == ?T` / `!=` (0.32.3, T scalar/enum/str): both none, or both some and equal; `?T == T` means `== some(v)` (scalar side wrapped in check; `str` not wrapped, same pointer); `<` on optionals stays E0405 (hint: unwrap first). 0.34: also `?P == ?P` / `?P != P` for struct/sum/extern P with `impl Eq` or `impl Ord` (tallow.ops): C `((a == NULL || b == NULL) ? (a == b) : p_eq(a, b))`, suet tmp slots + is_none + call; without an impl E0405 names the needed impl. C: `(!(a).has == !(b).has && (!(a).has || (a).val == (b).val))`, `?str` → `tlw_str_eq` (NULL-safe); suet `copt_eq` (two tmp slots, is_none both, then compare). Maps index to optionals: `m[k] ?? 0`.
 
 ## Functions and methods
 

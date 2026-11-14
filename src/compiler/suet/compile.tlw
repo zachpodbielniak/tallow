@@ -886,6 +886,55 @@ pure fn cbinary(b_in: own Bc, e: Expr, op: Op, lhs: Expr, rhs: Expr) -> own Bc {
 		b = cx(b, rhs);
 		return patch(b, j);
 	}
+	if e.op_fn >= 0 && e.op_kind >= 10 {
+		/* optionals of an Eq / Ord type (0.34): none first, then the impl */
+		b = tmp(b);
+		let ta = b.r;
+		b = tmp(b);
+		let tb = b.r;
+		b = cx(b, lhs);
+		b = op1(b, OP_STORE, ta);
+		b = cx(b, rhs);
+		b = op1(b, OP_STORE, tb);
+		b = op1(b, OP_LOAD, ta);
+		b = op0(b, OP_IS_NONE);
+		b = jump(b, OP_JT);
+		let ja = b.r;
+		b = op1(b, OP_LOAD, tb);
+		b = op0(b, OP_IS_NONE);
+		b = jump(b, OP_JT);
+		let jb = b.r;
+		b = op1(b, OP_LOAD, ta);
+		b = op1(b, OP_LOAD, tb);
+		b = fn_ref(b, e.op_fn);
+		b = op2r(b, OP_CALL, 2);
+		if e.op_kind == 11 {
+			b = op1(b, OP_PUSH_INT, 0);
+			b = compare(b, op, TY_I64);
+		} else if e.op_kind == 12 {
+			b = op0(b, OP_NOT);
+		}
+		b = jump(b, OP_JMP);
+		let j1 = b.r;
+		/* the left is none: equal when the right is none too */
+		b = patch(b, ja);
+		b = op1(b, OP_LOAD, tb);
+		b = op0(b, OP_IS_NONE);
+		if op == OpNe {
+			b = op0(b, OP_NOT);
+		}
+		b = jump(b, OP_JMP);
+		let j2 = b.r;
+		/* some and none: unequal */
+		b = patch(b, jb);
+		var ne = 0;
+		if op == OpNe {
+			ne = 1;
+		}
+		b = op1(b, OP_PUSH_BOOL, ne);
+		b = patch(b, j1);
+		return patch(b, j2);
+	}
 	if e.op_fn >= 0 {
 		/* an operator from a tallow.ops impl: a direct call */
 		b = cx(b, lhs);

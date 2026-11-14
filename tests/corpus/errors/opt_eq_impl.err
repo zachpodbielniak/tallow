@@ -1,0 +1,4 @@
+opt_eq_impl.tlw:9:13: error[E0405]: cannot compare `?P` with `?P`: `P` needs `impl Eq for P` or `impl Ord for P` (interfaces in tallow.ops)
+     9 | 	print("${a == b}");
+       | 	           ^
+tallow: 1 error

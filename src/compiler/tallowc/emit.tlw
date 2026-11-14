@@ -1849,6 +1849,24 @@ fn emit_op_call(em: Em, e: Expr, op: Op, l: Expr, r: ?Expr) -> own CVal {
 	let c = em.c;
 	let f = item_of(c, e.op_fn);
 	let ps = item_params(c, f);
+	if e.op_kind >= 10 {
+		/* optionals (0.34): none first, then the impl on the two values */
+		match r {
+			some rr => {
+				let a = emit_once(em, l);
+				let b = emit_once(em, rr);
+				let call = "${f.c_name}(${upcast(em, l, ps[0].ty, a)}, ${upcast(em, rr, ps[1].ty, b)})";
+				var inner = call.dup();
+				if e.op_kind == 11 {
+					inner = "(${call} ${op_text(op)} 0)";
+				} else if e.op_kind == 12 {
+					inner = "(!${call})";
+				}
+				return cv("((${a} == NULL || ${b} == NULL) ? (${a} ${op_text(op)} ${b}) : ${inner})", false);
+			}
+			none => {}
+		}
+	}
 	var args: [str] = [];
 	args.push(upcast(em, l, ps[0].ty, emit_val(em, l, want_for(ps[0].ownp))));
 	match r {
