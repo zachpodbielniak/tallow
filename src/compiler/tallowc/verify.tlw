@@ -82,6 +82,8 @@ struct VCtx {
 	 * condition it is reached under and its value */
 	inl_stack: own [i64],
 	inl_rets: own [str],
+	/* callee clauses being evaluated (contract_term), 0.35.2 */
+	in_clause: i64,
 }
 
 /* the outcome of `tallow verify` over a program */
@@ -495,7 +497,9 @@ fn contract_term(v: VCtx, st: VState, f: Item, k: Contract, args: [str], result:
 	}
 	let saved = v.no_obs;
 	v.no_obs = true;
+	v.in_clause += 1;
 	let t = eval(v, cst, k.cond);
+	v.in_clause -= 1;
 	v.no_obs = saved;
 	return t;
 }
@@ -530,15 +534,22 @@ fn eval_call(v: VCtx, st: VState, e: Expr, callee: Expr, args: [Expr]) -> own st
 	if wt.len() > 0 {
 		return wt;
 	}
-	if f.contracts.len() == 0 {
+	/* inside a callee's clause, a contracted call is not unfolded into its
+	 * own clauses again (0.35.2): `ensures f(x) == result` made verify
+	 * recurse until it ran out of memory. As at run time (Eiffel's rule),
+	 * it is a plain pure function there: equal arguments, equal results. */
+	let nested = v.in_clause > 0 && f.contracts.len() > 0 && f.is_pure && !unit;
+	if f.contracts.len() == 0 || nested {
 		if !f.is_pure || unit {
 			vfail(v, "calls `${f.name}`, which has no contract and is not `pure` (line ${e.loc.line})");
 			return "".dup();
 		}
 		/* a small one (0.35.2): its body, with the arguments bound */
-		let it = inline_call(v, st, e.item, terms);
-		if it.len() > 0 {
-			return it;
+		if !nested {
+			let it = inline_call(v, st, e.item, terms);
+			if it.len() > 0 {
+				return it;
+			}
 		}
 		/* a pure function without a contract: equal arguments, equal results */
 		let uf = "uf_${f.c_name}";
@@ -1290,7 +1301,7 @@ pure fn model_value(out: str, name: str) -> own str {
 fn verify_fn(c: Compiler, id: i64, slv: str, dir: str, overflow: bool, timeout: i64, cex_on: bool, rep: VReport) {
 	let f = item_of(c, id);
 	var v = VCtx { c = c, fid = id, decls = buf_new(), declared = {}, axioms = [], obs = [], fresh = 0, fail = "",
-		no_obs = false, overflow = overflow, pnames = [], pshown = [], inl_stack = [], inl_rets = [] };
+		no_obs = false, overflow = overflow, pnames = [], pshown = [], inl_stack = [], inl_rets = [], in_clause = 0 };
 	var st = VState { env = {}, pc = "true", done = "false" };
 	/* the parameters, in range, with the requires assumed */
 	for prm in item_params(c, f) {
