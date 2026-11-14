@@ -61,7 +61,7 @@ fn main() {
 :PROPERTIES:
 :CUSTOM_ID: syntax
 :END:
-A unit is unit names (dotted paths allowed), =1=, =*=, =/=, parentheses and integer exponents with =^=: =m=, =m/s=, =kg*m/s^2=, =1/s=, =s^-1=, =(m/s)^2=, =physics.m=. Division and multiplication are left to right (=a/b*c= is =a*c/b=). Malformed units are E1109: a number other than =1= (=1000*m=: a scale factor is not a unit), an exponent of =0= or a missing exponent. Exponents stay within 1000000 in absolute value, whether written (=m^99999999999999999999=), reached by nested powers (=((m^1000)^1000)^1000=), through aliases or by =*= and =/=: E1501 (0.33.2; before, an exponent past =i64= became 1 and an overflowing power wrapped around to =1=).
+A unit is unit names (dotted paths allowed), =1=, =*=, =/=, parentheses and integer exponents with =^=: =m=, =m/s=, =kg*m/s^2=, =1/s=, =s^-1=, =(m/s)^2=, =physics.m=. Division and multiplication are left to right (=a/b*c= is =a*c/b=). Malformed units are E1109: a number other than =1= (=m*1000=: a scale factor is not a unit, but a [[#scaled][scaled unit]] can be declared with one), an exponent of =0= or a missing exponent. Exponents stay within 1000000 in absolute value, whether written (=m^99999999999999999999=), reached by nested powers (=((m^1000)^1000)^1000=), through aliases or by =*= and =/=: E1501 (0.35.1; before, an exponent past =i64= became 1 and an overflowing power wrapped around to =1=).
 
 It goes in angle brackets in two places:
 
@@ -84,7 +84,8 @@ A unit is a product of base units with integer exponents, kept normalized (sorte
 | =a + b=, =a - b=, =a % b= | equal units, else E1101 | that unit |
 | =a == b=, =<=, =<==, =>=, =>==, =!== | equal units, else E1101 | =bool= |
 | =-a= | any unit | that unit |
-| =a ** b=, =&=, =\vert=, =^=, =<<=, =>>=, =~a= | dimensionless operands, else E1107 | |
+| =a ** n= with =n= an integer literal (0.35) | any unit on =a= | =a='s unit to the =n=: =d ** 2= is =f64<m^2>=, =d ** -1= =f64<1/m>= |
+| any other =a ** b=, =&=, =\vert=, =^=, =<<=, =>>=, =~a= | dimensionless operands, else E1107 | |
 | =x += y=, =x -= y=, =x %= y= | equal units, else E1101 | |
 | =x *= k=, =x /= k= | =k= dimensionless, else E1108 (the target's unit cannot change) | |
 | assignment, initializer, argument, return, field, element | the slot's unit, else E1102 | |
@@ -96,14 +97,52 @@ A unit is a product of base units with integer exponents, kept normalized (sorte
 - *=as= binds tighter than =*= and =/=.* It is a postfix operator on a single operand (see [[file:../reference/grammar.org::#expressions][the grammar]]), so =a / b as i64<ms>= is =a / (b as i64<ms>)=: the unit lands on =b= alone and the quotient gets =1/ms=. Put the unit on the whole product or quotient with parentheses, =(a / b) as i64<ms>=. When a slot's unit is wrong because of this (an unparenthesized cast as the right operand of =*= or =/=, or a unit that is the expected one's reciprocal), E1102 says so: "=as= binds tighter than =*= and =/=: ... parenthesize: =(a / b) as T=". Changing the precedence would change the meaning of code that already compiles, so the rule stays and the diagnostic carries it.
 - *Plain literals are dimensionless.* =5.0= is an =f64<1>=, so =x + 5.0= with =x: f64<m>= is E1101 and =let d: f64<m> = 5.0;= is E1102: write =5.0<m>=. Multiplying or dividing by a plain number keeps the unit (=2.0 * d= is =f64<m>=), so scaling needs no ceremony while adding a bare number does. A literal still takes the other side's number type (=3<m>= next to an =i32<m>= is an =i32=), never its unit.
 - *Comparisons with zero need the unit too*: =h > 0.0<m>=. A special polymorphic zero was considered and left out (see [[file:../decisions.org::#units][decisions]]): =0.0<m>= is short and says what is meant.
-- *Match patterns are plain numbers*: =match n { 3 => .., _ => .. }= on an =i64<s>= compares with =3<s>=; a pattern cannot carry a different unit.
-- *Generics carry units*: a type variable bound to =f64<m>= is =f64<m>= in the instance, so =fn twice<T>(x: T) -> T= returns an =f64<m>= for an =f64<m>=, and =Box<f64<m>>= holds metres. Each distinct unit is its own instance, with the unit in its C name (=twice__f64_u__m_1=); the C bodies are the same.
+- *Match patterns*: =match n { 3<s> => .., _ => .. }= on an =i64<s>= writes the unit (0.35; =some 3<s>= and tuple patterns too); a pattern in another unit is E1101. A plain =3 =>= still matches as =3<s>=, as before.
+- *Generics carry units*: a type variable bound to =f64<m>= is =f64<m>= in the instance, so =fn twice<T>(x: T) -> T= returns an =f64<m>= for an =f64<m>=, and =Box<f64<m>>= holds metres. Each distinct unit is its own instance, with the unit in its C name (=twice__f64_u__m_1=); the C bodies are the same. Two modules' =m= are two units and get two instances (0.35 fixed them sharing one). To be generic over the unit alone, use a [[#unit-variables][unit variable]], which needs no instances.
+
+* Unit variables
+:PROPERTIES:
+:CUSTOM_ID: unit-variables
+:END:
+New in tallow 0.35. A function can be generic over units: its unit variables stand for any unit, and the units of the arguments decide them at every call.
+
+#+begin_src tallow :tangle check
+import tallow.units;
+
+pure fn sq<u>(x: f64<u>) -> f64<u^2> = x * x;
+
+pure fn clamp<unit u>(v: f64<u>, lo: f64<u>, hi: f64<u>) -> f64<u> {
+	if v < lo {
+		return lo;
+	}
+	if v > hi {
+		return hi;
+	}
+	return v;
+}
+
+pure fn ratio<a, b>(x: f64<a>, y: f64<b>) -> f64<a/b> = x / y;
+
+fn main() {
+	let area: f64<m^2> = sq(3.0<m>);
+	let t = clamp(12.0<s>, 0.0<s>, 10.0<s>);   /* f64<s> */
+	let v: f64<m/s> = ratio(100.0<m>, 9.58<s>);
+	print("${area} ${t} ${v}");
+}
+#+end_src
+
+- *Declaring one*: in the function's =<...>= list, either written =unit u= (=fn clamp<unit u>(..)=), or as a plain parameter the signature uses only inside units (=fn sq<u>(x: f64<u>)=). A parameter used both inside a unit and as a type (=fn f<u>(x: u, y: f64<u>)=) is E1111; so is =<unit u>= used as a type. =unit= is contextual here too: =<unit>= is still a type parameter named =unit=. Unit and type parameters mix in one list: =fn tagged<T, unit u>(t: T, x: f64<u>)=.
+- *Inside the body* a unit variable is a unit of its own that equals only itself, so the body is checked once for every unit it could be: =x * x= is =f64<u^2>=, =x + 1.0<m>= is E1101, and =0.0<u>= is a zero in whatever unit =u= is.
+- *At a call* each parameter and its argument make an equation over the exponents (=u^2= against =m^2=), solved over the integers: a variable alone in a parameter's unit is always decided (=sq(3.0<m>)= has =u = m=), and so is one that a set of parameters pins down together (=x: f64<a*b>, y: f64<a/b>=). The result's unit is the result type with the solution filled in. Units inside arrays, maps, tuples, optionals and function types take part (=fn total<u>(xs: [f64<u>]) -> f64<u>=).
+- *A contradicting argument* is checked against what the others decided: =clamp(1.0<m>, 0.0<s>, 2.0<m>)= is E1102 at =0.0<s>= (=u= is =m=). A plain literal is dimensionless, so =clamp(x, 0.0, 1.0)= with =x: f64<m>= is E1102 too: write =0.0<m>=.
+- *Undecided* (E1112): a variable only in the result (=fn zero<u>() -> f64<u>=) or only in a product with another (=fn f<a, b>(x: f64<a*b>)=) cannot be inferred, and there is no explicit =zero<m>()= yet. A *fractional exponent* (E1113): =fn root<u>(x: f64<u^2>) -> f64<u>= with an =f64<m^3>=.
+- *Compiled once*: units are erased, so a unit-generic function is one C function for every unit (=sq(3.0)=); only type parameters make instances. Unit variables are for functions; generic sums and structs take units through their type parameters (=Box<f64<m>>=). A unit-generic function used as a value keeps its variables open: call it directly. Interface-constrained functions (=fn f<T: I, u>=) need =@specialize= (E1111).
 
 * Conversions are explicit
 :PROPERTIES:
 :CUSTOM_ID: conversions
 :END:
-No unit ever converts to another implicitly, not even knots to metres per second. A conversion is a function that says how, which strips the unit, scales the number and adds the new one:
+No unit ever converts to another implicitly, not even kilometres to metres. A conversion is written: =.to<U>()= between [[#scaled][scaled units]] of one dimension, or a function that says how, which strips the unit, scales the number and adds the new one:
 
 #+begin_src tallow :tangle check
 import tallow.units;
@@ -119,7 +158,36 @@ fn main() {
 }
 #+end_src
 
-Declaring scale factors on units (=unit km = 1000 * m;= with a =convert= built-in) was weighed and left for later: it needs a rule for which units relate and an exact-arithmetic story for the factors, and a function is already explicit, testable and free.
+* Scaled units
+:PROPERTIES:
+:CUSTOM_ID: scaled
+:END:
+New in tallow 0.35. A scaled unit is declared with its factor in front of the unit it scales, and converted explicitly with =.to<U>()=:
+
+#+begin_src tallow :tangle check
+import tallow.units;
+
+unit km = 1000 * m;
+unit ms = 0.001 * s;
+unit h = 3600 * s;
+unit knot = 1852.0/3600.0 * m/s;
+
+fn main() {
+	let d = 1500.0<m>;
+	let k = d.to<km>();                 /* 1.5 km */
+	let v = 90.0<km/h>.to<m/s>();       /* 25 m/s */
+	let t: i64<ms> = 3<s>.to<ms>();     /* 3000 ms */
+	let kn = 10.0<knot>.to<m/s>();
+	print("${k} ${v} ${t} ${kn}");
+}
+#+end_src
+
+- *A scaled unit is a unit of its own*: =f64<km>= and =f64<m>= are different types, so a kilometre never goes where a metre is expected (E1102, which then suggests =.to<m>()=), and =as= never relabels one as the other (E1106, with the same hint). Aliases still work on top: =unit kmh = km/h;=.
+- *The factor* is number literals joined by =*= and =/=, then =*= and the unit: =1000 * m=, =0.001 * s=, =1/1000 * m=, =1852.0/3600.0 * m/s=, =0.01 * 1= (a dimensionless percent). It is kept as an exact ratio of 64-bit integers (=0.001= is 1/1000, =1852.0/3600.0= is 463/900); a factor that is not positive or does not fit is E1116. A factor's unit may itself be scaled (=unit Mm = 1000 * km;=).
+- *=x.to<U>()=* converts between units of one dimension: both are expanded into unscaled units (=km/h= is 5/18 of =m/s=) and the value is multiplied by the ratio of the two factors. Any unit expression goes in the brackets (=v.to<m/s>()=). Different dimensions are E1114 (=3.0<m>.to<s>()=; a plain number gets a unit with =as=, not =.to=). The =<= must touch =to= and =()= follow the =>=; such text was a comparison against =()= before, which never type-checked, so no program changes meaning. =.to= is a conversion only in that form: a method or field named =to= is unaffected.
+- *Integers* convert only by a whole factor: =3<km>.to<m>()= is =3000<m>=, but =1500<m>.to<km>()= would be 1.5 and is E1115; convert a float (=(x as f64<m>).to<km>()=) and round it the way you mean. Overflow is the integer type's, as with =*=.
+- *The C* is the number times or over the factor: =(d / 1000.0)=, =((v * 5.0) / 18.0)=, =(t * 1000)= ([[file:../reference/lowering.org::#units][lowering]]). A float factor that is not whole is applied as =x * num / den=, so =x.to<km>()= from metres is exactly =x / 1000.0=.
+- *Offset units are out*: degrees Celsius and Fahrenheit are not a factor times another unit (0 °C is not 0 K), so =unit degC = K + 273.15;= has no form. Keep temperatures in kelvin, or convert them with a function that says how. A scale factor is never implicit, either: there is no automatic conversion in arithmetic (=1.0<km> + 1.0<m>= is E1101).
 
 * The C boundary
 :PROPERTIES:
@@ -137,8 +205,9 @@ An =extern fn= may itself be declared with units (=extern fn c_speed() -> f64<kn
 - *Contracts*: =requires h > 0.0<m>= and =ensures result >= h= are checked like the body. =tallow verify= skips functions with float parameters, with or without units.
 - *Interpolation prints the number only*: ="${d}"= with =d = 100.0<m>= is =100=. Erasure means the running program does not know the unit; write it in the text (="${d} m"=).
 - *Run time*: nothing. The C is exactly the C without units ([[file:../reference/lowering.org::#units][lowering]]); suet runs the same program identically.
-- *Tooling*: diagnostics and hover spell types with their units normalized (=f64<kg*m/s^2>=, =f64<m/s>=); hover on a unit shows its definition (=unit N = kg*m/s^2=); go to definition, references and rename work on unit names; =tallow fmt= leaves units as written. In the C header (=-H=) the GTK-Doc of a parameter names its unit (=a `f64<m/s>`=).
-- *Not yet*: unit variables in generic signatures (=fn sq<u>(x: f64<u>) -> f64<u^2>=), units on =GValue= / GIR exports (a property's or parameter's unit does not appear in the =.gir=), scale factors between units.
+- *Tooling*: diagnostics and hover spell types with their units normalized (=f64<kg*m/s^2>=, =f64<m/s>=), and when two different units spell the same (two modules' =m=) a diagnostic names them with their module (=lib.a.m= and =lib.b.m=, 0.35); hover on a unit shows its definition (=unit N = kg*m/s^2=); go to definition, references and rename work on unit names; =tallow fmt= leaves units as written. In the C header (=-H=) the GTK-Doc of a parameter names its unit (=a `f64<m/s>`=).
+- *GIR*: a unit-carrying parameter, result or property is its plain number type in the =.gir=, with the unit in an =<attribute name="tallow.unit" value="m/s"/>= beside it (0.35), which the typelib keeps for tools; a C or GObject caller sees a plain =gdouble=. A =GValue= carries no unit.
+- *Not yet*: offset units (degrees Celsius); explicit unit arguments at a call (=zero<m>()=).
 
 * Diagnostics
 :PROPERTIES:
@@ -152,10 +221,16 @@ An =extern fn= may itself be declared with units (=extern fn c_speed() -> f64<kn
 | E1104 | a unit (or type arguments) on a type that is not a number |
 | E1105 | a unit-carrying value passed to a C function's plain number parameter |
 | E1106 | =as= between two different units |
-| E1107 | =**=, a bitwise operator or a shift on a unit-carrying number |
+| E1107 | =**= with a unit and an exponent that is not an integer literal, a bitwise operator or a shift on a unit-carrying number |
 | E1108 | =*== or =/== with a unit-carrying right side |
 | E1109 | malformed unit syntax |
 | E1110 | a unit defined in terms of itself |
-| E1501 | an exponent beyond 1000000 in absolute value, written or reached (0.33.2) |
+| E1111 | a unit variable used as a type, or on a constrained function without =@specialize= |
+| E1112 | a call whose arguments do not decide a unit variable |
+| E1113 | an argument whose unit would give a unit variable a fractional exponent |
+| E1114 | =.to<U>()= between different dimensions |
+| E1115 | =.to<U>()= on an integer by a factor that is not whole |
+| E1116 | a scale factor that is not a positive exact ratio of 64-bit integers |
+| E1501 | an exponent beyond 1000000 in absolute value, written or reached (0.35.1) |
 
 See [[file:../reference/diagnostics.org::#units][the diagnostics reference]].

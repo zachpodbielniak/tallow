@@ -401,6 +401,14 @@ fn resolve_unit(c: Compiler, factors: [UnitFactor]) -> own ?str {
 	var key = "".dup();
 	var ok = true;
 	for f in factors {
+		/* a unit variable of the function being declared or checked (0.35) */
+		match c.uvars[f.name] {
+			some vb => {
+				key = unit_mul(key, unit_pow("${vb}^1", f.exp));
+				continue;
+			}
+			none => {}
+		}
 		let id = lookup_path(c, f.name, some loc_copy(f.loc));
 		if id < 0 {
 			c.d.error(f.loc, "E1103", "unknown unit `${f.name}`; declare it (`unit ${f.name};`) or import the module that does (`import tallow.units;` has the SI units)");
@@ -461,14 +469,31 @@ fn unit_item_key(c: Compiler, id: i64) -> own ?str {
 	it.unit_state = 1;
 	var key: ?str = none;
 	match it.k {
-		IUnit { factors, alias } => {
+		IUnit { factors, alias, scale_text, scale_num, scale_den } => {
 			if alias {
 				let saved = c.cur_mod;
 				c.cur_mod = id / ITEM_SHIFT;
 				key = resolve_unit(c, factors);
 				c.cur_mod = saved;
 			} else {
-				key = some unit_base(c.modules[id / ITEM_SHIFT].name ?? "", it.name);
+				let modname = c.modules[id / ITEM_SHIFT].name ?? "";
+				key = some unit_base(modname, it.name);
+				if scale_text.len() > 0 {
+					/* a scaled unit (0.35): a base of its own whose factor
+					 * and definition `.to` expands */
+					let saved = c.cur_mod;
+					c.cur_mod = id / ITEM_SHIFT;
+					let def = resolve_unit(c, factors);
+					c.cur_mod = saved;
+					match def {
+						some d => {
+							c.unit_scales["${modname}:${it.name}"] = UnitScale { num = scale_num, den = scale_den, dim = d.dup(), err = 0 };
+						}
+						none => {
+							key = none;
+						}
+					}
+				}
 			}
 		}
 		_ => {}
@@ -498,6 +523,9 @@ pure fn unit_hint(c: Compiler, found: i64, want: i64) -> own str {
 	}
 	if wu.len() == 0 {
 		return "; strip the unit with `as ${prim_name(c.types[want].kind)}` if the plain number is meant".dup();
+	}
+	if unit_conversion(fu, wu, c.unit_scales).err == 0 {
+		return "; units never convert implicitly: convert it with `.to<${unit_show(wu)}>()`".dup();
 	}
 	return "; units never convert implicitly: convert the value with a function that says how".dup();
 }
@@ -538,11 +566,34 @@ pure fn unit_op_text(op: Op) -> str {
 	};
 }
 
+/* the exponent of `x ** n` when n is an integer literal (`2`, `-1`) */
+pure fn pow_literal(e: Expr) -> ?i64 {
+	match e.k {
+		EBinary { rhs, .. } => {
+			match rhs.k {
+				EInt { ival, .. } => return some ival,
+				EUnary { op, operand } => {
+					if op == OpNeg {
+						match operand.k {
+							EInt { ival, .. } => return some (0 - ival),
+							_ => {}
+						}
+					}
+				}
+				_ => {}
+			}
+		}
+		_ => {}
+	}
+	return none;
+}
+
 /*
  * check_unit_binary: a binary operator on numbers of one base type where
  * at least one side has a unit. `*` and `/` combine the units; `+`, `-`,
  * `%` and comparisons need equal units (E1101) and then are checked as
- * usual; `**` and the bitwise operators need dimensionless operands
+ * usual; `x ** n` with an integer literal n raises the unit to n (0.35);
+ * any other `**` and the bitwise operators need dimensionless operands
  * (E1107). FALSE: not decided here, the usual rules apply.
  */
 fn check_unit_binary(c: Compiler, e: Expr, op: Op, lt: i64, rt: i64) -> bool {
@@ -572,7 +623,7 @@ fn check_unit_binary(c: Compiler, e: Expr, op: Op, lt: i64, rt: i64) -> bool {
 		if lu.len() == 0 || ru.len() == 0 {
 			hint = "; give the plain number a unit (`2.0<m>`) or strip the other side's (`x as f64`)";
 		}
-		c.d.error(e.loc, "E1101", "cannot ${unit_op_verb(op)} `${tname(c, lt)}` and `${tname(c, rt)}`: the units `${unit_show(lu)}` and `${unit_show(ru)}` differ${hint}");
+		c.d.error(e.loc, "E1101", "cannot ${unit_op_verb(op)} `${tname(c, lt)}` and `${tname(c, rt)}`: the units `${unit_show_vs(lu, ru)}` and `${unit_show_vs(ru, lu)}` differ${hint}");
 		if is_cmp(op) {
 			set(c, e, TY_BOOL, MValue);
 		} else {
@@ -580,13 +631,130 @@ fn check_unit_binary(c: Compiler, e: Expr, op: Op, lt: i64, rt: i64) -> bool {
 		}
 		return true;
 	}
+	if op == OpPow && ru.len() == 0 {
+		/* `x ** 2` (0.35): an integer literal exponent raises the unit */
+		match pow_literal(e) {
+			some n => {
+				let pu = unit_pow(lu, n);
+				set(c, e, with_unit(c, strip_unit(c, lt), pu), MValue);
+				return true;
+			}
+			none => {}
+		}
+	}
+	if op == OpPow && ru.len() == 0 {
+		c.d.error(e.loc, "E1107", "`**` on `${tname(c, lt)}` needs an integer literal exponent, so the unit's power is known (`x ** 2` is `${unit_show(unit_pow(lu, 2))}`); otherwise strip the unit with `as`");
+		set(c, e, TY_ERROR, MValue);
+		return true;
+	}
 	var also = "";
 	if op == OpPow {
-		also = " (multiply instead: `x * x` has the unit squared)";
+		also = " (an integer literal exponent raises the unit: `x ** 2` is `m^2` for `x: f64<m>`)";
 	}
 	c.d.error(e.loc, "E1107", "`${unit_op_text(op)}` needs dimensionless operands, not `${tname(c, lt)}` and `${tname(c, rt)}`; strip the units with `as`${also}");
 	set(c, e, TY_ERROR, MValue);
 	return true;
+}
+
+/*
+ * check_convert: `x.to<U>()` (0.35): x a number with a unit, U a unit of
+ * the same dimension once scaled units are expanded (E1114 otherwise);
+ * an integer only by a whole factor (E1115). Sets e's type (x's number
+ * type with U) and returns the factor (err != 0: reported, e an error).
+ */
+fn check_convert(c: Compiler, e: Expr, x: Expr, target: TypeExpr) -> own UnitScale {
+	let bad = UnitScale { num = 1, den = 1, dim = "".dup(), err = 9 };
+	let t = x.ty;
+	if is_error(c, t) {
+		set(c, e, TY_ERROR, MValue);
+		return bad;
+	}
+	if !is_number(c, t) || c.types[t].nullable {
+		c.d.error(e.loc, "E1104", "`.to<..>()` converts a number with a unit, not `${tname(c, t)}`");
+		set(c, e, TY_ERROR, MValue);
+		return bad;
+	}
+	var to = "".dup();
+	match resolve_unit(c, target.units) {
+		some u => {
+			to = u.dup();
+		}
+		none => {
+			set(c, e, TY_ERROR, MValue);
+			return bad;
+		}
+	}
+	let from = tunit(c, t);
+	let r = unit_conversion(from, to, c.unit_scales);
+	if r.err == 1 {
+		var hint = "".dup();
+		if from.len() == 0 {
+			hint = "; a plain number gets a unit with `as`: `x as ${prim_name(c.types[t].kind)}<${unit_show(to)}>`";
+		}
+		c.d.error(e.loc, "E1114", "cannot convert `${tname(c, t)}` to `${unit_show_vs(to, from)}`: `${unit_show_vs(from, to)}` and `${unit_show_vs(to, from)}` are different dimensions, and `.to` only rescales within one (`km` to `m`, `km/h` to `m/s`)${hint}");
+		set(c, e, TY_ERROR, MValue);
+		return bad;
+	}
+	if r.err != 0 {
+		c.d.error(e.loc, "E1116", "the factor from `${unit_show(from)}` to `${unit_show(to)}` does not fit 64 bits as an exact ratio");
+		set(c, e, TY_ERROR, MValue);
+		return bad;
+	}
+	if is_int(c, t) && r.den != 1 {
+		c.d.error(e.loc, "E1115", "converting `${tname(c, t)}` to `${unit_show(to)}` multiplies by ${r.num}/${r.den}, which an integer cannot hold exactly; convert a float (`(x as f64<${unit_show(from)}>).to<${unit_show(to)}>()`) and round it the way you mean");
+		set(c, e, TY_ERROR, MValue);
+		return bad;
+	}
+	set(c, e, with_unit(c, t, to), MValue);
+	return r;
+}
+
+/* a number literal of type t: the integer n, or n as a float */
+fn conv_lit(c: Compiler, t: i64, n: i64, l: Loc) -> own Expr {
+	var x = mk_expr(EInt { ival = n, uval = n as u64, uns = false }, loc_copy(l));
+	if is_float(c, t) {
+		x = mk_expr(EFloat { value = n as f64 }, loc_copy(l));
+	}
+	x.ty = strip_unit(c, t);
+	x.mode = MValue;
+	return x;
+}
+
+/*
+ * the last factor of a rewritten conversion: the literal written as a
+ * unit literal carrying the target unit as written, so the tools still
+ * find `km` in `x.to<km>()` (references, rename); its C is the number
+ */
+fn conv_unit_lit(c: Compiler, t: i64, n: i64, l: Loc, us: own [UnitFactor]) -> own Expr {
+	let lit = conv_lit(c, t, n, l);
+	let te = TypeExpr { kind = TENamed, loc = loc_copy(l), q = QDefault, nullable = false, name = "", elem = none, key = none, elems = [], is_pure = false, has_unit = true, units = us };
+	var x = mk_expr(ECast { operand = lit, target = te }, loc_copy(l));
+	x.ty = strip_unit(c, t);
+	x.mode = MValue;
+	return x;
+}
+
+/*
+ * rewrite_convert: the checked `x.to<U>()` in place as plain arithmetic,
+ * so the backends never see a conversion: `x * num`, `x / den` or
+ * `x * num / den` (an integer only ever by a whole `num`). e keeps its
+ * type (x's number type with U).
+ */
+fn rewrite_convert(c: Compiler, e: Expr, x: own Expr, r: UnitScale, us: own [UnitFactor]) {
+	let t = x.ty;
+	let et = e.ty;
+	if r.den == 1 || is_int(c, t) {
+		e.k = EBinary { op = OpMul, lhs = x, rhs = conv_unit_lit(c, t, r.num, e.loc, us) };
+	} else if r.num == 1 {
+		e.k = EBinary { op = OpDiv, lhs = x, rhs = conv_unit_lit(c, t, r.den, e.loc, us) };
+	} else {
+		var m = mk_expr(EBinary { op = OpMul, lhs = x, rhs = conv_lit(c, t, r.num, e.loc) }, loc_copy(e.loc));
+		m.ty = t;
+		m.mode = MValue;
+		e.k = EBinary { op = OpDiv, lhs = m, rhs = conv_unit_lit(c, t, r.den, e.loc, us) };
+	}
+	e.ty = et;
+	e.mode = MValue;
 }
 
 /* ownership of a slot: explicit own/borrow, else the default */
@@ -618,6 +786,7 @@ fn declare_signatures(c: Compiler, m: i64) {
 	while idx < c.modules[m].items.len() {
 		let it = c.modules[m].items[idx];
 		idx += 1;
+		c.uvars = {};
 		match it.k {
 			IStruct { fields } => {
 				check_gtype_opts(c, it);
@@ -677,7 +846,16 @@ fn declare_signatures(c: Compiler, m: i64) {
 					some r => collect_tvars(c, r, it.tparams),
 					none => {}
 				}
+				/* unit variables (0.35): `<unit u>`, or a type parameter
+				 * used only inside units */
+				if !it.is_instance {
+					split_uparams(c, it, params, ret);
+				}
+				bind_uvars(c, it, m * ITEM_SHIFT + idx - 1);
 				if it.cons_iface.len() > 0 && !it.specialize && !it.is_instance {
+					if it.uparams.len() > 0 {
+						c.d.error(it.loc, "E1111", "`${it.name}` has interface constraints and unit variables; unit variables need `@specialize` on a constrained function");
+					}
 					declare_dict_fn(c, it, params, ret);
 					continue;
 				}
@@ -710,6 +888,7 @@ fn declare_signatures(c: Compiler, m: i64) {
 			_ => {}
 		}
 	}
+	c.uvars = {};
 }
 
 /*
@@ -787,7 +966,7 @@ fn instantiate_sum(c: Compiler, gid: i64, tys: [i64], l: Loc) -> i64 {
 			c.d.error(l, "E0209", "`${g.name}<${tname(c, t)}>` over a constrained type variable needs `@specialize` on the function");
 			return -1;
 		}
-		key.push("${tname(c, t)},");
+		key.push("${inst_key_part(c, t)},");
 		base.push("__${mangle_type(c, t)}");
 		if i > 0 {
 			shown.push(", ");
@@ -1126,6 +1305,18 @@ pure fn needs_some(c: Compiler, from: i64, to: i64) -> bool {
  * optional it really is. The inner node keeps every annotation of e.
  */
 fn wrap_some(c: Compiler, e: Expr, ty: i64) {
+	let inner = steal_expr(e);
+	e.k = ESome { inner = inner };
+	e.ty = ty;
+	note_opt_enum(c, ty);
+}
+
+/*
+ * steal_expr: the checked expression e moved into a new node with every
+ * annotation, e left an unannotated `none` for the caller to rebuild
+ * around it (wrap_some, unit conversions).
+ */
+fn steal_expr(e: Expr) -> own Expr {
 	var inner = mk_expr(replace(e.k, ENone), loc_copy(e.loc));
 	inner.ty = e.ty;
 	inner.mode = e.mode;
@@ -1145,8 +1336,6 @@ fn wrap_some(c: Compiler, e: Expr, ty: i64) {
 	inner.op_kind = e.op_kind;
 	inner.moved = e.moved;
 	inner.paren = e.paren;
-	e.k = ESome { inner = inner };
-	e.ty = ty;
 	e.mode = MValue;
 	e.sym = -1;
 	e.item = -1;
@@ -1162,7 +1351,7 @@ fn wrap_some(c: Compiler, e: Expr, ty: i64) {
 	e.op_kind = 0;
 	e.moved = false;
 	e.paren = false;
-	note_opt_enum(c, ty);
+	return inner;
 }
 
 /* coerce for an expression that is already checked */
@@ -1192,7 +1381,7 @@ fn coerce_after(c: Compiler, e: Expr, ty: i64, ownp: bool, what: str) {
 			if hint.len() == 0 {
 				hint = unit_hint(c, e.ty, want);
 			}
-			c.d.error(e.loc, "E1102", "${what}: expected `${tname(c, ty)}`, found `${tname(c, e.ty)}`: the units `${unit_show(tunit(c, want))}` and `${unit_show(tunit(c, e.ty))}` differ${hint}");
+			c.d.error(e.loc, "E1102", "${what}: expected `${tname(c, ty)}`, found `${tname(c, e.ty)}`: the units `${unit_show_vs(tunit(c, want), tunit(c, e.ty))}` and `${unit_show_vs(tunit(c, e.ty), tunit(c, want))}` differ${hint}");
 			return;
 		}
 		c.d.error(e.loc, "E0401", "${what}: expected `${tname(c, ty)}`, found `${tname(c, e.ty)}`");
@@ -1676,6 +1865,10 @@ fn check_args(c: Compiler, call: Expr, args: [Expr], fn_id: i64, recv: ?Expr) {
 		}
 		c.d.error(call.loc, "E0402", "`${it.name}` takes ${shown} argument${plural}, ${args.len()} given");
 	}
+	if it.uvar_keys.len() > 0 {
+		check_uvar_args(c, call, args, fn_id, recv);
+		return;
+	}
 	match recv {
 		some r => {
 			if params.len() > 0 {
@@ -2025,10 +2218,22 @@ fn finish_call(c: Compiler, e: Expr, fn_id: i64) {
 		set(c, e, future_type(c, it.ret_ty), MOwned);
 		return;
 	}
+	var rt = it.ret_ty;
+	if it.uvar_keys.len() > 0 {
+		/* a unit-generic function (0.35): the result with the call's
+		 * solution filled in */
+		if c.usol_fn == fn_id {
+			rt = subst_utype(c, rt, it.uvar_keys, c.usol);
+		}
+		if ty_mentions(c, rt, it.uvar_keys) {
+			rt = TY_ERROR;
+		}
+		c.usol_fn = -1;
+	}
 	if it.ret_own {
-		set(c, e, it.ret_ty, MOwned);
+		set(c, e, rt, MOwned);
 	} else {
-		set(c, e, it.ret_ty, MBorrowed);
+		set(c, e, rt, MBorrowed);
 	}
 	if e.fallible && !e.try_target {
 		c.d.error(e.loc, "E0416", "`${it.name}` can fail: propagate with `?` or handle it with `match ... { ok v => ..., err e => ... }`");
@@ -2945,6 +3150,383 @@ fn check_call(c: Compiler, e: Expr, callee: Expr, args: [Expr]) {
 	check_closure_call(c, e, callee, args);
 }
 
+/* ---- unit variables (tallow 0.35, docs/language/units.org#unit-variables) ---- */
+
+/* the unit names (written without a module) and the type names a type
+ * expression mentions */
+@changes(units, types)
+pure fn te_names(te: TypeExpr, units: [str], types: [str]) {
+	if te.kind == TENamed && te.name.len() > 0 {
+		types.push(te.name.dup());
+	}
+	if te.has_unit {
+		for f in te.units {
+			if !f.name.contains(".") {
+				units.push(f.name.dup());
+			}
+		}
+	}
+	match te.elem {
+		some e => te_names(e, units, types),
+		none => {}
+	}
+	match te.key {
+		some k => te_names(k, units, types),
+		none => {}
+	}
+	for e in te.elems {
+		te_names(e, units, types);
+	}
+}
+
+/*
+ * split_uparams: which of a function's parameters in `<...>` are unit
+ * variables: those written `unit u`, and type parameters its signature
+ * uses only inside units (`fn sq<u>(x: f64<u>)`). One used as both a
+ * unit and a type is E1111.
+ */
+fn split_uparams(c: Compiler, it: Item, params: [Param], ret: ?TypeExpr) {
+	var units: [str] = [];
+	var types: [str] = [];
+	for prm in params {
+		te_names(prm.texpr, units, types);
+	}
+	match ret {
+		some r => te_names(r, units, types),
+		none => {}
+	}
+	for u in it.uparams {
+		if has_name(types, u) || has_name(it.tparams, u) {
+			c.d.error(it.loc, "E1111", "`${u}` is a unit variable of `${it.name}` (`<unit ${u}>`), so it cannot also be a type; write it inside a unit: `f64<${u}>`");
+		}
+	}
+	var keep: [str] = [];
+	for tp in it.tparams {
+		if has_name(units, tp) && !has_name(it.uparams, tp) {
+			if has_name(types, tp) || has_name(it.cons_tvar, tp) {
+				c.d.error(it.loc, "E1111", "`${tp}` is used both as a type and inside a unit in `${it.name}`; a type parameter is one or the other (`<unit ${tp}>` declares a unit variable)");
+				keep.push(tp.dup());
+			} else {
+				it.uparams.push(tp.dup());
+			}
+		} else {
+			keep.push(tp.dup());
+		}
+	}
+	it.tparams = keep;
+}
+
+/* a function's unit variables, name -> base */
+pure fn uvars_of(it: Item) -> own {str: str} {
+	var m: {str: str} = {};
+	for i, u in it.uparams {
+		if i < it.uvar_keys.len() {
+			m[u] = it.uvar_keys[i].dup();
+		}
+	}
+	return m;
+}
+
+pure fn uvars_copy(m: {str: str}) -> own {str: str} {
+	var out: {str: str} = {};
+	for k, v in m {
+		out[k] = v.dup();
+	}
+	return out;
+}
+
+/*
+ * bind_uvars: put the unit variables of function `id` in scope. Each is
+ * a base of its own, named after the function and its item id (`sq'3:u`),
+ * so inside the body it is a unit like any other that only equals
+ * itself: the body is checked once for every unit, and compiled once.
+ */
+fn bind_uvars(c: Compiler, it: Item, id: i64) {
+	if it.uvar_keys.len() == 0 {
+		for u in it.uparams {
+			it.uvar_keys.push("${it.name}'${id}:${u}");
+		}
+	}
+	c.uvars = uvars_of(it);
+}
+
+/* does type t mention one of the unit variables (in a unit of any part) */
+pure fn ty_mentions(c: Compiler, t: i64, vars: [str]) -> bool {
+	if t < 0 {
+		return false;
+	}
+	let x = c.types[t];
+	if x.unit.len() > 0 && unit_mentions(x.unit, vars) {
+		return true;
+	}
+	if (x.kind == KArray || x.kind == KMap || x.kind == KFn || x.kind == KFuture) && ty_mentions(c, x.elem, vars) {
+		return true;
+	}
+	if x.kind == KMap && ty_mentions(c, x.key, vars) {
+		return true;
+	}
+	if x.kind == KTuple || x.kind == KFn {
+		for e in x.elems {
+			if ty_mentions(c, e, vars) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+/* t with the unit variables replaced by their solutions (a copy when it changes) */
+fn subst_utype(c: Compiler, t: i64, vars: [str], sol: [str]) -> i64 {
+	if !ty_mentions(c, t, vars) {
+		return t;
+	}
+	let k = c.types[t].kind;
+	let u = unit_subst(c.types[t].unit, vars, sol);
+	let n = ty_copy(c, t);
+	c.types[n].unit = u;
+	if k == KArray || k == KMap || k == KFn || k == KFuture {
+		let el = subst_utype(c, c.types[t].elem, vars, sol);
+		c.types[n].elem = el;
+	}
+	if k == KMap {
+		let ky = subst_utype(c, c.types[t].key, vars, sol);
+		c.types[n].key = ky;
+	}
+	if k == KTuple || k == KFn {
+		for i in 0..c.types[t].elems.len() {
+			let et = subst_utype(c, c.types[t].elems[i], vars, sol);
+			c.types[n].elems[i] = et;
+		}
+	}
+	return n;
+}
+
+/*
+ * uvar_slots: the equations a parameter of type pt and an argument of
+ * type at give: every number part of pt whose unit mentions a unit
+ * variable, beside the same part of at (ps / xs), and the argument's
+ * index (ks).
+ */
+@changes(ps, xs, ks)
+pure fn uvar_slots(c: Compiler, vars: [str], pt: i64, at: i64, k: i64, ps: [str], xs: [str], ks: [i64]) {
+	if pt < 0 || at < 0 || is_error(c, at) {
+		return;
+	}
+	let x = c.types[pt];
+	let y = c.types[at];
+	if is_number(c, pt) {
+		if is_number(c, at) && unit_mentions(x.unit, vars) {
+			ps.push(x.unit.dup());
+			xs.push(y.unit.dup());
+			ks.push(k);
+		}
+		return;
+	}
+	if x.kind != y.kind {
+		return;
+	}
+	if x.kind == KArray || x.kind == KMap || x.kind == KFn || x.kind == KFuture {
+		uvar_slots(c, vars, x.elem, y.elem, k, ps, xs, ks);
+	}
+	if x.kind == KMap {
+		uvar_slots(c, vars, x.key, y.key, k, ps, xs, ks);
+	}
+	if x.kind == KTuple || x.kind == KFn {
+		for i, e in x.elems {
+			if i < y.elems.len() {
+				uvar_slots(c, vars, e, y.elems[i], k, ps, xs, ks);
+			}
+		}
+	}
+}
+
+/*
+ * solve_uvars: the unit variables of a call to `it` from its arguments'
+ * types (tallowc.units unit_unify). An argument whose unit cannot fit
+ * (a fractional exponent) is E1113; a variable no argument decides
+ * (one that appears only in the result, or only as a product with
+ * another) is E1112. Returns one unit per variable; an unknown one is
+ * the variable itself, so what mentions it is skipped by the caller.
+ */
+fn solve_uvars(c: Compiler, e: Expr, it: Item, ptys: [i64], atys: [i64], args: [Expr], recv: ?Expr) -> own [str] {
+	let vars = it.uvar_keys;
+	var ps: [str] = [];
+	var xs: [str] = [];
+	var ks: [i64] = [];
+	for k, pt in ptys {
+		if k < atys.len() {
+			uvar_slots(c, vars, pt, atys[k], k, ps, xs, ks);
+		}
+	}
+	let r = unit_unify(vars, ps, xs);
+	var frac = false;
+	for j, d in r.drop {
+		if d == 2 {
+			frac = true;
+			let a = call_arg(args, recv, ks[j]);
+			c.d.error(a.loc, "E1113", "the unit `${unit_show(xs[j])}` cannot be `${unit_show(ps[j])}` for any unit `${uvar_names(it, ps[j])}` of `${it.name}`: it would need a fractional exponent");
+		}
+	}
+	var out: [str] = [];
+	var missing = buf_new();
+	var nmiss = 0;
+	for i, v in vars {
+		if r.known[i] {
+			out.push(r.sol[i].dup());
+			continue;
+		}
+		out.push("${v}^1");
+		if missing.len() > 0 {
+			missing.push(", ");
+		}
+		missing.push("`${unit_short(v)}`");
+		nmiss += 1;
+	}
+	if missing.len() > 0 && !frac {
+		/* only a variable some slot or the result needs is an error */
+		var needed = false;
+		for k, pt in ptys {
+			if ty_mentions(c, pt, vars) && k < atys.len() && !is_error(c, atys[k]) {
+				needed = true;
+			}
+		}
+		if ty_mentions(c, it.ret_ty, vars) {
+			needed = true;
+		}
+		if needed {
+			var plural = "";
+			if nmiss > 1 {
+				plural = "s";
+			}
+			c.d.error(e.loc, "E1112", "cannot infer the unit variable${plural} ${missing.str()} of `${it.name}` from these arguments; a unit variable must be decided by the arguments' units (one appearing alone in a parameter's unit always is)");
+		}
+	}
+	return out;
+}
+
+/* the unit variables a unit mentions, by name: `u` or `u, w` */
+pure fn uvar_names(it: Item, key: str) -> own str {
+	var b = buf_new();
+	for i, v in it.uvar_keys {
+		if unit_exp(key, v) != 0 && i < it.uparams.len() {
+			if b.len() > 0 {
+				b.push(", ");
+			}
+			b.push(it.uparams[i]);
+		}
+	}
+	return b.take();
+}
+
+/*
+ * check_uvar_args: the arguments of a call to a unit-generic function
+ * (0.35). Each is checked against its parameter with the unit variables
+ * left open (a number parameter as the plain number, so a literal is
+ * dimensionless unless it carries a unit; lambdas last, against what the
+ * others decided), the variables are solved from the arguments' units,
+ * and each argument is then checked against its parameter with the
+ * solution filled in: one whose unit contradicts the others is E1102
+ * there. finish_call gives the result the solution too.
+ */
+fn check_uvar_args(c: Compiler, call: Expr, args: [Expr], fn_id: i64, recv: ?Expr) {
+	let it = item_of(c, fn_id);
+	let params = item_params(c, it);
+	let vars = it.uvar_keys;
+	var off = 0;
+	if recv != none {
+		off = 1;
+	}
+	var n = args.len() + off;
+	if n > params.len() {
+		n = params.len();
+	}
+	var ptys: [i64] = [];
+	for k in 0..n {
+		ptys.push(params[k].ty);
+	}
+	/* plain arguments first, then lambdas against a partial solution */
+	for pass in 0..2 {
+		var atys: [i64] = [];
+		for k in 0..n {
+			atys.push(call_arg(args, recv, k).ty);
+		}
+		var partial: [str] = [];
+		if pass == 1 {
+			var ps: [str] = [];
+			var xs: [str] = [];
+			var ks: [i64] = [];
+			for k in 0..n {
+				uvar_slots(c, vars, ptys[k], atys[k], k, ps, xs, ks);
+			}
+			let r = unit_unify(vars, ps, xs);
+			for i, v in vars {
+				if r.known[i] {
+					partial.push(r.sol[i].dup());
+				} else {
+					partial.push("${v}^1");
+				}
+			}
+		}
+		for i, a in args {
+			let k = i + off;
+			if k >= n || (a.k is ELambda) != (pass == 1) || a.k is ENone {
+				continue;
+			}
+			var pt = params[k].ty;
+			if pass == 1 {
+				pt = subst_utype(c, pt, vars, partial);
+			}
+			var want = pt;
+			if ty_mentions(c, pt, vars) {
+				want = -1;
+				if is_number(c, pt) {
+					want = strip_unit(c, pt);
+				}
+			}
+			check_expr(c, a, arg_expect(c, it.is_pure, want), true);
+		}
+	}
+	for i in n - off..args.len() {
+		check_expr(c, args[i], -1, true);
+	}
+	/* `none` says nothing about a unit: checked against the solution */
+	var atys: [i64] = [];
+	for k in 0..n {
+		let a = call_arg(args, recv, k);
+		if a.k is ENone {
+			atys.push(-1);
+		} else {
+			atys.push(a.ty);
+		}
+	}
+	let sol = solve_uvars(c, call, it, ptys, atys, args, recv);
+	for i, a in args {
+		if i + off < n && a.k is ENone {
+			var pt = subst_utype(c, params[i + off].ty, vars, sol);
+			if ty_mentions(c, pt, vars) {
+				pt = -1;
+			}
+			check_expr(c, a, pt, true);
+		}
+	}
+	for k in 0..n {
+		let a = call_arg(args, recv, k);
+		let prm = params[k];
+		var what = "argument `${prm.name}` of `${it.name}`";
+		if recv != none && k == 0 {
+			what = "the receiver";
+		}
+		let pt = subst_utype(c, prm.ty, vars, sol);
+		if ty_mentions(c, pt, vars) {
+			continue;
+		}
+		coerce_after(c, a, pt, prm.ownp, what);
+		check_effect_arg(c, it.is_pure, pt, a, what);
+	}
+	c.usol = sol;
+	c.usol_fn = fn_id;
+}
+
 /* ---- generics ---- */
 
 /* collect the type variables a type expression mentions into `out` */
@@ -3102,7 +3684,7 @@ pure fn tvars_copy(m: {str: i64}) -> own {str: i64} {
 }
 
 /* resolve te under the bindings (in the generic's module), or -1 */
-fn resolve_bound(c: Compiler, te: TypeExpr, tps: [str], binds: {str: i64}, gm: i64) -> i64 {
+fn resolve_bound(c: Compiler, te: TypeExpr, tps: [str], binds: {str: i64}, gm: i64, uv: {str: str}) -> i64 {
 	if !te_bound(te, tps, binds) {
 		/* a function type whose result is still open: params decide, -1 result */
 		if te.kind == TEFn {
@@ -3113,7 +3695,9 @@ fn resolve_bound(c: Compiler, te: TypeExpr, tps: [str], binds: {str: i64}, gm: i
 			}
 			let saved = tvars_copy(c.tvars);
 			let saved_mod = c.cur_mod;
+			let saved_uv = uvars_copy(c.uvars);
 			c.tvars = tvars_copy(binds);
+			c.uvars = uvars_copy(uv);
 			c.cur_mod = gm;
 			var ptys: [i64] = [];
 			var pown: [bool] = [];
@@ -3123,6 +3707,7 @@ fn resolve_bound(c: Compiler, te: TypeExpr, tps: [str], binds: {str: i64}, gm: i
 				pown.push(e.q == QOwn && is_owner_type(c, et));
 			}
 			c.tvars = saved;
+			c.uvars = saved_uv;
 			c.cur_mod = saved_mod;
 			let ft = fn_type(c, ptys, pown, -1, false);
 			c.types[ft].is_pure = te.is_pure;
@@ -3132,10 +3717,13 @@ fn resolve_bound(c: Compiler, te: TypeExpr, tps: [str], binds: {str: i64}, gm: i
 	}
 	let saved = tvars_copy(c.tvars);
 	let saved_mod = c.cur_mod;
+	let saved_uv = uvars_copy(c.uvars);
 	c.tvars = tvars_copy(binds);
+	c.uvars = uvars_copy(uv);
 	c.cur_mod = gm;
 	let t = resolve_type(c, te);
 	c.tvars = saved;
+	c.uvars = saved_uv;
 	c.cur_mod = saved_mod;
 	return t;
 }
@@ -3181,7 +3769,7 @@ fn check_generic_call(c: Compiler, e: Expr, args: [Expr], recv: ?Expr, gid: i64)
 		if a.k is ELambda {
 			continue;
 		}
-		check_expr(c, a, arg_expect(c, g.is_pure, resolve_bound(c, params[k].texpr, g.tparams, binds, gm)), true);
+		check_expr(c, a, arg_expect(c, g.is_pure, resolve_bound(c, params[k].texpr, g.tparams, binds, gm, uvars_of(g))), true);
 		unify(c, params[k].texpr, a.ty, g.tparams, binds);
 	}
 	for k in 0..n {
@@ -3189,7 +3777,7 @@ fn check_generic_call(c: Compiler, e: Expr, args: [Expr], recv: ?Expr, gid: i64)
 		if !(a.k is ELambda) {
 			continue;
 		}
-		check_expr(c, a, arg_expect(c, g.is_pure, resolve_bound(c, params[k].texpr, g.tparams, binds, gm)), true);
+		check_expr(c, a, arg_expect(c, g.is_pure, resolve_bound(c, params[k].texpr, g.tparams, binds, gm, uvars_of(g))), true);
 		unify(c, params[k].texpr, a.ty, g.tparams, binds);
 	}
 	var missing = buf_new();
@@ -3220,6 +3808,18 @@ fn check_generic_call(c: Compiler, e: Expr, args: [Expr], recv: ?Expr, gid: i64)
 	}
 	let ip = item_params(c, item_of(c, inst));
 	let gp = item_params(c, g);
+	var usol: [str] = [];
+	if g.uvar_keys.len() > 0 {
+		var ptys: [i64] = [];
+		var atys: [i64] = [];
+		for k in 0..n {
+			if k < ip.len() {
+				ptys.push(ip[k].ty);
+				atys.push(call_arg(args, recv, k).ty);
+			}
+		}
+		usol = solve_uvars(c, e, item_of(c, inst), ptys, atys, args, recv);
+	}
 	for k in 0..n {
 		if k < ip.len() {
 			let a = call_arg(args, recv, k);
@@ -3228,12 +3828,23 @@ fn check_generic_call(c: Compiler, e: Expr, args: [Expr], recv: ?Expr, gid: i64)
 				what = "the receiver";
 			}
 			var pt = ip[k].ty;
+			if g.uvar_keys.len() > 0 {
+				/* a slot whose unit variable is unknown was reported (E1112) */
+				pt = subst_utype(c, pt, g.uvar_keys, usol);
+				if ty_mentions(c, pt, g.uvar_keys) {
+					continue;
+				}
+			}
 			if k < gp.len() && view_fits_param(c, g, gp[k], ip[k].ownp, a.ty, pt) {
 				pt = a.ty;
 			}
 			coerce_after(c, a, pt, ip[k].ownp, what);
 			check_effect_arg(c, g.is_pure, ip[k].ty, a, what);
 		}
+	}
+	if g.uvar_keys.len() > 0 {
+		c.usol = usol;
+		c.usol_fn = inst;
 	}
 	finish_call(c, e, inst);
 }
@@ -3253,7 +3864,7 @@ fn instantiate(c: Compiler, gid: i64, binds: {str: i64}) -> i64 {
 	for tp in g.tparams {
 		let t = binds[tp] ?? TY_ERROR;
 		tys.push(t);
-		key.push("${tname(c, t)},");
+		key.push("${inst_key_part(c, t)},");
 		suffix.push("__${mangle_type(c, t)}");
 	}
 	match c.instances[key.str()] {
@@ -3284,6 +3895,13 @@ fn instantiate(c: Compiler, gid: i64, binds: {str: i64}) -> i64 {
 			for tp in g.tparams {
 				it.tparams.push(tp.dup());
 			}
+			it.uparams.clear();
+			for up in g.uparams {
+				it.uparams.push(up.dup());
+			}
+			for uk in g.uvar_keys {
+				it.uvar_keys.push(uk.dup());
+			}
 			for t in tys {
 				it.inst_tys.push(t);
 			}
@@ -3302,7 +3920,9 @@ fn instantiate(c: Compiler, gid: i64, binds: {str: i64}) -> i64 {
 	let ii = item_of(c, inst);
 	let saved = tvars_copy(c.tvars);
 	let saved_mod = c.cur_mod;
+	let saved_uv = uvars_copy(c.uvars);
 	c.tvars = tvars_copy(binds);
+	c.uvars = uvars_of(ii);
 	c.cur_mod = m;
 	match ii.k {
 		IFn { params, ret, .. } => {
@@ -3312,6 +3932,7 @@ fn instantiate(c: Compiler, gid: i64, binds: {str: i64}) -> i64 {
 		_ => {}
 	}
 	c.tvars = saved;
+	c.uvars = saved_uv;
 	c.cur_mod = saved_mod;
 	return inst;
 }
@@ -3323,6 +3944,15 @@ pure fn sum_base_name(c: Compiler, id: i64) -> str {
 		return it.inst_base;
 	}
 	return it.name;
+}
+
+/*
+ * a type in an instance's key: its name, and its mangled spelling, which
+ * has every unit's full key (two modules' `m`, two functions' unit
+ * variable `u` spell the same; 0.35)
+ */
+fn inst_key_part(c: Compiler, t: i64) -> own str {
+	return "${tname(c, t)}|${mangle_type(c, t)}";
 }
 
 /* a C-safe spelling of a type for instance names: [i64] -> arr_i64 */
@@ -3631,7 +4261,7 @@ fn check_dict_call(c: Compiler, e: Expr, args: [Expr], recv: ?Expr, gid: i64) {
 	var binds: {str: i64} = {};
 	for k in 0..n {
 		let a = call_arg(args, recv, k);
-		check_expr(c, a, resolve_bound(c, params[k].texpr, g.tparams, binds, gm), true);
+		check_expr(c, a, resolve_bound(c, params[k].texpr, g.tparams, binds, gm, uvars_of(g)), true);
 		unify(c, params[k].texpr, a.ty, g.tparams, binds);
 	}
 	for ci, iname in g.cons_iface {
@@ -3654,7 +4284,7 @@ fn check_dict_call(c: Compiler, e: Expr, args: [Expr], recv: ?Expr, gid: i64) {
 	}
 	for k in 0..n {
 		let a = call_arg(args, recv, k);
-		let pt = resolve_bound(c, params[k].texpr, g.tparams, binds, gm);
+		let pt = resolve_bound(c, params[k].texpr, g.tparams, binds, gm, uvars_of(g));
 		if pt >= 0 {
 			var what = "argument `${params[k].name}` of `${g.name}`";
 			if recv != none && k == 0 {
@@ -3672,7 +4302,7 @@ fn check_dict_call(c: Compiler, e: Expr, args: [Expr], recv: ?Expr, gid: i64) {
 		IFn { ret, .. } => {
 			match ret {
 				some r => {
-					rt = resolve_bound(c, r, g.tparams, binds, gm);
+					rt = resolve_bound(c, r, g.tparams, binds, gm, uvars_of(g));
 				}
 				none => {}
 			}
@@ -4419,6 +5049,9 @@ fn check_ident(c: Compiler, e: Expr, name: str, expect: i64) {
 	if sid >= 0 {
 		c.syms[sid].used = true;
 		e.sym = sid;
+		if c.old_depth > 0 && sid >= c.old_floor && sid < c.old_ceil {
+			c.d.error(e.loc, "E0626", "`old(..)` is evaluated on entry, before `${name}` has a value; move `${name}` out of the `old(..)`");
+		}
 		if c.syms[sid].is_weak {
 			c.d.error(e.loc, "E0607", "`${name}` is a weak capture: read it with `${name}.upgrade()`, which is `none` once the object is gone");
 			set(c, e, TY_ERROR, MValue);
@@ -4805,6 +5438,41 @@ fn check_op_call(c: Compiler, e: Expr, op: Op, l: Expr, r: Expr) {
 	op_finish(c, e, fid, kind);
 }
 
+/*
+ * `a == b` / `a != b` where one side is `?P` and the other `?P` or `P`,
+ * P a struct, sum or extern type with `impl Eq` (or `impl Ord`) from
+ * tallow.ops (0.34): equal when both are none, or both some and the impl
+ * says so. op_kind is the plain operator's kind plus 10 (the emitters
+ * test for none first; P is a pointer, so `some` needs no wrapping).
+ */
+fn check_opt_op(c: Compiler, e: Expr, op: Op, lt: i64, rt: i64, base: i64) {
+	var fid = op_impl(c, "Eq", "eq", base);
+	var kind = 0;
+	if fid < 0 {
+		fid = op_impl(c, "Ord", "cmp", base);
+		kind = 1;
+	} else if op == OpNe {
+		kind = 2;
+	}
+	if fid < 0 {
+		c.d.error(e.loc, "E0405", "cannot compare `${tname(c, lt)}` with `${tname(c, rt)}`: `${tname(c, base)}` needs `impl Eq for ${tname(c, base)}` or `impl Ord for ${tname(c, base)}` (interfaces in tallow.ops)");
+		set(c, e, TY_BOOL, MValue);
+		return;
+	}
+	if op_fn_broken(c, fid) {
+		set(c, e, TY_BOOL, MValue);
+		return;
+	}
+	let ps = item_params(c, item_of(c, fid));
+	if ps.len() != 2 || !ty_equal(c, base, ps[1].ty) {
+		c.d.error(e.loc, "E0405", "cannot compare `${tname(c, lt)}` with `${tname(c, rt)}`: `${item_of(c, fid).name}` does not take two `${tname(c, base)}`");
+		set(c, e, TY_BOOL, MValue);
+		return;
+	}
+	op_finish(c, e, fid, kind + 10);
+	set(c, e, TY_BOOL, MValue);
+}
+
 fn check_op_neg(c: Compiler, e: Expr, operand: Expr) {
 	let fid = op_impl(c, "Neg", "neg", operand.ty);
 	if fid < 0 {
@@ -4878,6 +5546,11 @@ fn check_binary(c: Compiler, e: Expr, op: Op, l: Expr, r: Expr, expect: i64) {
 			var rb = rt;
 			if rn {
 				rb = strip_null(c, rt);
+			}
+			if ty_equal(c, lb, rb) && is_op_type(c, lb) {
+				/* optionals of a type with `impl Eq` or `impl Ord` (0.34) */
+				check_opt_op(c, e, op, lt, rt, lb);
+				return;
 			}
 			if !ty_equal(c, lb, rb) || !(is_scalar(c, lb) || c.types[lb].kind == KStr) {
 				c.d.error(e.loc, "E0405", "cannot compare `${tname(c, lt)}` with `${tname(c, rt)}`");
@@ -5218,9 +5891,26 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 			   !(ok_from && ok_to && !c.types[from].nullable && !c.types[to].nullable) {
 				c.d.error(e.loc, "E0414", "cannot cast `${tname(c, from)}` to `${tname(c, to)}`");
 			} else if !is_error(c, from) && !is_error(c, to) && tunit(c, from).len() > 0 && tunit(c, to).len() > 0 && tunit(c, from) != tunit(c, to) {
-				c.d.error(e.loc, "E1106", "cannot cast `${tname(c, from)}` to `${tname(c, to)}`: `as` adds a unit to a plain number or strips one, it never relabels one unit as another; convert with a function that says how");
+				var how = "convert with a function that says how".dup();
+				if unit_conversion(tunit(c, from), tunit(c, to), c.unit_scales).err == 0 {
+					how = "convert with `.to<${unit_show(tunit(c, to))}>()`".dup();
+				}
+				c.d.error(e.loc, "E1106", "cannot cast `${tname(c, from)}` to `${tname(c, to)}`: `as` adds a unit to a plain number or strips one, it never relabels one unit as another; ${how}");
 			}
 			set(c, e, to, MValue);
+		}
+		EConvert { operand, target } => {
+			check_expr(c, operand, -1, true);
+			var got: [Expr] = [];
+			var us: [UnitFactor] = [];
+			let r = check_convert(c, e, operand, target);
+			if r.err == 0 {
+				got.push(steal_expr(operand));
+				us = replace(target.units, []);
+			}
+			if got.len() > 0 {
+				rewrite_convert(c, e, got.pop(), r, us);
+			}
 		}
 		ETry { call } => {
 			if call.k is ECall || call.k is ECommand || call.k is EInline {
@@ -5400,6 +6090,8 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 				set(c, e, rt, MValue);
 			}
 		}
+		EOld { operand } => check_old(c, e, operand, expect),
+		EQuant { name, name2, iter, hi, range, body, .. } => check_quant(c, e, name, name2, iter, hi, range, body),
 		EHole => {
 			c.d.error(e.loc, "E0202", "`_` stands for a missing argument only inside a call: `f(a, _)`");
 			set(c, e, TY_ERROR, MValue);
@@ -5558,9 +6250,20 @@ fn check_pattern(c: Compiler, p: Pattern, ty: i64) {
 		PWild => {}
 		PTuple { .. } => c.d.error(p.loc, "E0503", "a tuple pattern needs a tuple scrutinee: `match (a, b) { ... }`"),
 		PBind { name } => bind_pattern(c, p, name, ty, false),
-		PInt { .. } => {
+		PInt { value, units } => {
 			if !is_error(c, ty) && (!is_int(c, ty) || c.types[ty].nullable) {
 				c.d.error(p.loc, "E0503", "an integer pattern cannot match `${tname(c, ty)}`");
+			} else if units.len() > 0 && !is_error(c, ty) {
+				/* `3<s>` (0.35): the pattern's unit is the scrutinee's */
+				match resolve_unit(c, units) {
+					some u => {
+						let su = tunit(c, ty);
+						if u != su {
+							c.d.error(p.loc, "E1101", "cannot match `${tname(c, ty)}` against `${value}<${unit_show_vs(u, su)}>`: the units `${unit_show_vs(su, u)}` and `${unit_show_vs(u, su)}` differ");
+						}
+					}
+					none => {}
+				}
 			}
 		}
 		PChar { .. } => {
@@ -6445,8 +7148,10 @@ fn check_assign(c: Compiler, s: Stmt, target: Expr, value: Expr, compound: bool,
 fn check_assign_k(c: Compiler, s: Stmt, target: Expr, value: Expr, compound: bool, op: Op) {
 	var is_name = false;
 	match target.k {
-		EIdent { name } => {
+		EIdent { name = name0 } => {
 			is_name = true;
+			/* a copy: checking the target may rewrite its node (a unit conversion) */
+			let name = name0.dup();
 			/* assigning to a moved local is not a use of it */
 			let tsid = lookup_local(c, name);
 			var prev = -1;
@@ -6473,24 +7178,29 @@ fn check_assign_k(c: Compiler, s: Stmt, target: Expr, value: Expr, compound: boo
 				}
 			}
 		}
-		EField { obj, .. } => {
+		EField { .. } => {
 			check_expr(c, target, -1, true);
-			if obj.ty >= 0 && c.types[obj.ty].kind == KGError {
-				c.d.error(target.loc, "E0207", "GError fields are read-only");
-			}
-			/* t.0 = v: the tuple must be a `var` local */
-			if obj.ty >= 0 && is_tuple(c, obj.ty) {
-				match obj.k {
-					EIdent { name } => {
-						if obj.sym >= 0 && !c.syms[obj.sym].mutable {
-							c.d.error(target.loc, "E0407", "`${name}` is immutable; declare it with `var`");
+			match target.k {
+				EField { obj, .. } => {
+					if obj.ty >= 0 && c.types[obj.ty].kind == KGError {
+						c.d.error(target.loc, "E0207", "GError fields are read-only");
+					}
+					/* t.0 = v: the tuple must be a `var` local */
+					if obj.ty >= 0 && is_tuple(c, obj.ty) {
+						match obj.k {
+							EIdent { name } => {
+								if obj.sym >= 0 && !c.syms[obj.sym].mutable {
+									c.d.error(target.loc, "E0407", "`${name}` is immutable; declare it with `var`");
+								}
+							}
+							_ => {
+								c.d.error(target.loc, "E0207", "assign to an element of a tuple held in a `var` local");
+								return;
+							}
 						}
 					}
-					_ => {
-						c.d.error(target.loc, "E0207", "assign to an element of a tuple held in a `var` local");
-						return;
-					}
 				}
+				_ => {}
 			}
 		}
 		EIndex { .. } => check_expr(c, target, -1, true),
@@ -6517,7 +7227,7 @@ fn check_assign_k(c: Compiler, s: Stmt, target: Expr, value: Expr, compound: boo
 	if compound && is_number(c, tt) && tunit(c, tt).len() > 0 {
 		check_expr(c, value, tt, true);
 		if unit_clash(c, value.ty, tt) && !is_error(c, value.ty) && op != OpMul && op != OpDiv {
-			c.d.error(value.loc, "E1101", "cannot ${unit_op_verb(op)} `${tname(c, value.ty)}` to `${tname(c, tt)}`: the units `${unit_show(tunit(c, value.ty))}` and `${unit_show(tunit(c, tt))}` differ${unit_hint(c, value.ty, tt)}");
+			c.d.error(value.loc, "E1101", "cannot ${unit_op_verb(op)} `${tname(c, value.ty)}` to `${tname(c, tt)}`: the units `${unit_show_vs(tunit(c, value.ty), tunit(c, tt))}` and `${unit_show_vs(tunit(c, tt), tunit(c, value.ty))}` differ${unit_hint(c, value.ty, tt)}");
 			return;
 		}
 	}
@@ -6819,6 +7529,8 @@ fn check_contracts(c: Compiler, it: Item) {
 			}
 		} else {
 			has_post = true;
+			c.in_ensures = true;
+			c.old_floor = c.syms.len();
 			push_scope(c);
 			if c.types[it.ret_ty].kind != KUnit {
 				k.sym = declare_local(c, "result", it.ret_ty, false, false, YLocal);
@@ -6827,16 +7539,136 @@ fn check_contracts(c: Compiler, it: Item) {
 			coerce(c, k.cond, TY_BOOL, false, "the `ensures` condition");
 			for prm in item_params(c, it) {
 				if prm.ownp && prm.sym >= 0 && expr_mentions(k.cond, prm.sym) {
-					c.d.error(k.cond.loc, "E0610", "`ensures` runs after the body, which takes the owned parameter `${prm.name}`; declare it `borrow` or leave it out of the condition");
+					c.d.error(k.cond.loc, "E0610", "`ensures` runs after the body, which takes the owned parameter `${prm.name}`; declare it `borrow`, read it through `old(..)` or leave it out of the condition");
 				}
 			}
 			pop_scope(c);
+			c.in_ensures = false;
 		}
 	}
 	c.in_contract = false;
 	if has_post && item_fallible(it) {
 		c.d.error(it.loc, "E0209", "`ensures` on a fallible function is not implemented in this tallow yet (use `requires`)");
 	}
+}
+
+/*
+ * `old(e)` (0.34): the value of `e` when the function was entered, for an
+ * `ensures`. The wrapper evaluates `e` before it calls the body and keeps
+ * a copy in a capture symbol (e.sym), so `e` must be cheap to copy and
+ * cannot change under the body: a number, `bool`, an enum or a `str`
+ * (copied), optional or not. A collection is captured through what is
+ * needed of it (`old(xs.len())`, `old(xs[0])`). `e` reads the parameters
+ * and constants only: not `result`, a quantified variable or another old.
+ */
+fn check_old(c: Compiler, e: Expr, operand: Expr, expect: i64) {
+	if !c.in_ensures {
+		c.d.error(e.loc, "E0624", "`old(..)` is only allowed in an `ensures` clause: `requires`, `invariant` and `decreases` see the values they are checked on");
+		check_expr(c, operand, expect, true);
+		set(c, e, TY_ERROR, MValue);
+		return;
+	}
+	if c.old_depth > 0 {
+		c.d.error(e.loc, "E0626", "`old(..)` inside `old(..)`: the inner one is already the entry value");
+	}
+	c.old_depth += 1;
+	let saved_ceil = c.old_ceil;
+	c.old_ceil = c.syms.len();
+	check_expr(c, operand, expect, true);
+	c.old_ceil = saved_ceil;
+	c.old_depth -= 1;
+	let t = operand.ty;
+	if is_error(c, t) {
+		set(c, e, TY_ERROR, MValue);
+		return;
+	}
+	if !old_capturable(c, t) {
+		c.d.error(operand.loc, "E0625", "`old(..)` keeps a copy of the entry value, so it takes a number, `bool`, an enum or a `str`, not `${tname(c, t)}`; capture what the clause needs, e.g. `old(xs.len())`");
+		set(c, e, TY_ERROR, MValue);
+		return;
+	}
+	let ownp = is_pointer(c, t);
+	push_scope(c);
+	e.sym = declare_local(c, "tlw_old", t, ownp, false, YLocal);
+	c.syms[e.sym].used = true;
+	pop_scope(c);
+	if ownp {
+		set(c, e, t, MBorrowed);
+	} else {
+		set(c, e, t, MValue);
+	}
+}
+
+/* a type `old(..)` can copy: numbers, bool, enums, str (optional too) */
+pure fn old_capturable(c: Compiler, t: i64) -> bool {
+	let k = c.types[t].kind;
+	if is_int(c, t) || k == KF64 || k == KF32 || k == KBool || k == KEnum || k == KStr {
+		return true;
+	}
+	return false;
+}
+
+/*
+ * a quantifier (0.34): `forall i in a..b: e` is true when `e` holds for
+ * every `i` from `a` up to (not including) `b`, `exists` when it holds
+ * for one; `forall x in xs: e` and `forall i, x in xs: e` range over an
+ * array's elements (and their indexes). The body is a `bool`; the
+ * variables are fresh, as a `for` loop's are.
+ */
+fn check_quant(c: Compiler, e: Expr, name: str, name2: ?str, iter: Expr, hi: ?Expr, range: bool, body: Expr) {
+	push_scope(c);
+	if range {
+		check_expr(c, iter, -1, true);
+		match hi {
+			some h => {
+				if iter.k is EInt {
+					check_expr(c, h, -1, true);
+					check_expr(c, iter, h.ty, true);
+				} else {
+					check_expr(c, h, iter.ty, true);
+				}
+				if !is_error(c, iter.ty) && (!is_int(c, iter.ty) || !ty_equal(c, iter.ty, h.ty)) {
+					c.d.error(e.loc, "E0627", "a quantifier's range needs two integers of the same type");
+				}
+			}
+			none => {}
+		}
+		e.sym = declare_local(c, name, iter.ty, false, false, YLocal);
+		match name2 {
+			some n2 => {
+				c.d.error(e.loc, "E0627", "a range quantifier takes one variable");
+				e.sym2 = declare_local(c, n2, TY_ERROR, false, false, YLocal);
+			}
+			none => {}
+		}
+	} else {
+		check_expr(c, iter, -1, true);
+		let it = iter.ty;
+		let n2 = name2 ?? "";
+		let has2 = name2 != none;
+		if is_error(c, it) {
+			e.sym = declare_local(c, name, TY_ERROR, false, false, YLocal);
+			if has2 {
+				e.sym2 = declare_local(c, n2, TY_ERROR, false, false, YLocal);
+			}
+		} else if c.types[it].kind == KArray && !c.types[it].nullable {
+			if has2 {
+				e.sym = declare_local(c, name, TY_I64, false, false, YLocal);
+				e.sym2 = declare_local(c, n2, c.types[it].elem, false, false, YLocal);
+			} else {
+				e.sym = declare_local(c, name, c.types[it].elem, false, false, YLocal);
+			}
+		} else {
+			c.d.error(iter.loc, "E0627", "a quantifier ranges over integers `a..b` or an array's elements, not a `${tname(c, it)}`");
+			e.sym = declare_local(c, name, TY_ERROR, false, false, YLocal);
+			if has2 {
+				e.sym2 = declare_local(c, n2, TY_ERROR, false, false, YLocal);
+			}
+		}
+	}
+	coerce(c, body, TY_BOOL, false, "a quantifier's body");
+	pop_scope(c);
+	set(c, e, TY_BOOL, MValue);
 }
 
 /* `invariant` (bool) and `decreases` (integer) on a while loop */
@@ -6887,6 +7719,24 @@ pure fn expr_mentions(e: Expr, sym: i64) -> bool {
 				}
 			}
 			return false;
+		}
+		EQuant { iter, hi, body, .. } => {
+			if expr_mentions(iter, sym) || expr_mentions(body, sym) {
+				return true;
+			}
+			return match hi {
+				some h => expr_mentions(h, sym),
+				none => false,
+			};
+		}
+		ESlice { obj, lo, hi } => {
+			if expr_mentions(obj, sym) || expr_mentions(lo, sym) {
+				return true;
+			}
+			return match hi {
+				some h => expr_mentions(h, sym),
+				none => false,
+			};
 		}
 		EStr { parts } => {
 			for pt in parts {
@@ -7141,6 +7991,7 @@ fn check_stmt(c: Compiler, s: Stmt) {
 fn check_fn(c: Compiler, id: i64) {
 	let it = item_of(c, id);
 	bind_self(c, it);
+	bind_uvars(c, it, id);
 	if it.is_dict {
 		for i, tp in it.tparams {
 			c.tvars[tp] = it.dict_tys[i];
@@ -7213,6 +8064,7 @@ fn check_fn(c: Compiler, id: i64) {
 	pop_scope(c);
 	c.cur_fn = -1;
 	c.tvars = {};
+	c.uvars = {};
 	c.unsafe_depth = 0;
 }
 

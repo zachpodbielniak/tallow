@@ -7,7 +7,7 @@ opt_compare.tlw:17:13: error[E0405]: cannot compare `?i64` with `?f64`
 opt_compare.tlw:18:13: error[E0405]: cannot compare `?str` with `?i64`
     18 | 	print("${s == a}");
        | 	           ^
-opt_compare.tlw:19:13: error[E0405]: cannot compare `?P` with `?P`
+opt_compare.tlw:19:13: error[E0405]: cannot compare `?P` with `?P`: `P` needs `impl Eq for P` or `impl Ord for P` (interfaces in tallow.ops)
     19 | 	print("${p == q}");
        | 	           ^
 opt_compare.tlw:20:13: error[E0405]: cannot order `?i64` and `i64`: optionals have no order (only `==` and `!=`); take the value out first with `??` or `match`

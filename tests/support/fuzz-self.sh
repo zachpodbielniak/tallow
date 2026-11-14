@@ -32,7 +32,7 @@ src/compiler/suet/bc.tlw op_arity op_name
 src/compiler/suet/trace.tlw hex16
 src/compiler/suet/rt.tlw parse_spec suet_trunc
 std/tallow/math.tlw
-std/tallow/fuzz.tlw int_target int_offset gen_int gen_len gen_char hex_of hex_digit
+std/tallow/fuzz.tlw int_target int_offset gen_int gen_len gen_char gen_cp utf8_len utf8_of hex_of hex_digit
 tests/fuzz/json_fuzz.tlw
 tests/fuzz/pos_fuzz.tlw
 tests/fuzz/manifest_fuzz.tlw

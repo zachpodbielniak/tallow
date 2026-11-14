@@ -1,0 +1,27 @@
+/* E1111 - E1113: unit variables (0.35) used as types, undecided, or
+ * needing a fractional exponent; a contradicting argument is E1102 */
+unit m;
+unit s;
+
+pure fn clamp<u>(v: f64<u>, lo: f64<u>, hi: f64<u>) -> f64<u> = v;
+pure fn root<u>(x: f64<u^2>) -> f64<u> = x as f64 as f64<u>;
+pure fn zero<u>() -> f64<u> = 0.0<u>;
+pure fn both<u>(x: u, y: f64<u>) -> f64<u> = y;
+pure fn prod<a, b>(x: f64<a*b>) -> f64<a> = 1.0<a>;
+pure fn bad<unit u>(x: u) -> i64 = 1;
+
+iface Named {
+	fn name(self) -> own str;
+}
+
+fn tag<T: Named, u>(t: T, x: f64<u>) -> f64<u> = x;
+
+fn main() {
+	let a = clamp(1.0<m>, 0.0<s>, 2.0<m>);
+	let b = root(8.0<m^3>);
+	let z = zero();
+	let p = prod(2.0<m>);
+	let q = clamp(1.0<m>, 0.0, 2.0<m>);
+	let r: f64<s> = clamp(1.0<m>, 0.0<m>, 2.0<m>);
+	print("${a} ${b} ${z} ${p} ${q} ${r}");
+}

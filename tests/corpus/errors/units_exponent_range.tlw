@@ -1,4 +1,4 @@
-/* E1501: a written unit exponent stays within 1000000; before 0.33.2 one
+/* E1501: a written unit exponent stays within 1000000; before 0.35.1 one
  * past i64 silently became 1 and a nested power wrapped to `1` */
 unit m;
 

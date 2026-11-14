@@ -1,0 +1,42 @@
+/* ?P == ?P and ?P != P through impl Eq / impl Ord (0.34), on both backends */
+import tallow.ops;
+
+struct P {
+	x: i64,
+	y: i64,
+}
+
+impl Eq for P {
+	fn eq(self, o: P) -> bool = self.x == o.x && self.y == o.y;
+}
+
+struct V {
+	n: i64,
+}
+
+impl Ord for V {
+	fn cmp(self, o: V) -> i64 = self.n - o.n;
+}
+
+fn find(ps: [P], x: i64) -> own ?P {
+	for p in ps {
+		if p.x == x {
+			return P { x = p.x, y = p.y };
+		}
+	}
+	return none;
+}
+
+fn main() {
+	let p: ?P = P { x = 1, y = 2 };
+	let q: ?P = P { x = 1, y = 2 };
+	let r: ?P = P { x = 3, y = 2 };
+	let n: ?P = none;
+	let m: ?P = none;
+	print("${p == q} ${p != q} ${p == r} ${p != r} ${p == n} ${n == p} ${n == m} ${n != m} ${p != n}");
+	let v: ?V = V { n = 4 };
+	let w: ?V = none;
+	print("${v == V { n = 4 }} ${v != V { n = 5 }} ${v == w} ${w != v} ${w == V { n = 4 }}");
+	let ps = [P { x = 1, y = 9 }, P { x = 2, y = 8 }];
+	print("${find(ps, 2) == find(ps, 2)} ${find(ps, 2) == find(ps, 1)} ${find(ps, 7) == find(ps, 8)}");
+}

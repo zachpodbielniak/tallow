@@ -1,0 +1,39 @@
+/* sizes grow over the run and unbounded integers stay within --max-int
+ * (0.34): a count requires leaves open no longer hangs; text is UTF-8 */
+pure fn repeat_len(s: str, n: i64) -> i64
+	requires n >= 0
+	ensures result == s.len() * n
+{
+	var t = 0;
+	var i = 0;
+	while i < n {
+		t += s.len();
+		i += 1;
+	}
+	return t;
+}
+
+/* a property that only multi-byte text breaks: found, and shrunk to one character */
+pure fn ascii_only(s: str) -> bool
+	ensures result
+{
+	for c in s {
+		if c >= 128 {
+			return false;
+		}
+	}
+	return true;
+}
+
+/* old(e) and quantifiers, checked by the harness's own wrappers; the
+ * elements are within --max-int of 0, so +1 stays above -1000000 */
+fn bump_all(xs: [i64]) -> i64
+	requires forall i in 0..xs.len(): i < 8
+	ensures result == old(xs.len())
+	ensures forall x in xs: x > -1000000
+{
+	for i in 0..xs.len() {
+		xs[i] = xs[i] + 1;
+	}
+	return xs.len();
+}

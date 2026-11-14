@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /*
  * tallowc.pos - positions in a source text for the language server
- * (tallow 0.33.2, out of tallowc.ide): byte offsets, 0-based lines, and
+ * (tallow 0.35.1, out of tallowc.ide): byte offsets, 0-based lines, and
  * columns in UTF-8 bytes or UTF-16 code units, converted both ways.
  *
  * Offsets into the text are plain i64 (bytes, like Loc.off). A column is

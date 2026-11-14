@@ -39,7 +39,8 @@ body        = block | '=' expr ( 'where' binds )* ';'? ;
 fclause     = ( 'requires' | 'ensures' | 'decreases' ) expr | 'uses' caps ;   (* between a fn's ret and body, or after a signature: 0.15, uses 0.18 *)
 signature   = 'pure'? IDENT '::' ( constraints '=>' )? type ( '->' type )* ( '!' 'GError' )? ;   [pure 0.5]
 constraints = IDENT IDENT | '(' IDENT IDENT ( ',' IDENT IDENT )* ')' ;      (* `Describe a`, 0.6 *)
-tparams     = '<' IDENT ( ':' IDENT )? ( ',' IDENT ( ':' IDENT )? )* '>' ;   (* after `fn name`, 0.5/0.6 *)
+tparams     = '<' tparam ( ',' tparam )* '>' ;            (* after `fn name`, 0.5/0.6 *)
+tparam      = 'unit' IDENT | IDENT ( ':' IDENT )? ;        (* `unit u`: a unit variable, 0.35; `unit` counts only before a name *)
 iface       = 'iface' IDENT '{' ( 'fn' IDENT '(' params ')' ( '->' type )? ';' )* '}' ;   [0.6]
 impl        = 'impl' path 'for' path '{' fn* '}' ;                                     [0.6]
 attribute   = '@' 'specialize' ( '(' path ( ',' path )* ')' )?
@@ -61,7 +62,8 @@ extern      = 'pure'? 'extern' 'fn' IDENT '(' params? ')' ret? ( '=' STRING )? (
             ;
 cblock      = 'inline' 'c' RAWBLOCK ;              (* a top-level item: C pasted after the declarations, 0.28 *)
 const       = 'let' IDENT ( ':' type )? '=' literal ';' ;   (* a literal may carry a unit: `let G = 9.81<m/s^2>;` 0.30 *)
-unitdecl    = 'unit' IDENT ( '=' unit )? ';' ;              (* `unit` counts only here: an item starting `unit NAME` 0.30 *)
+unitdecl    = 'unit' IDENT ( '=' scale? unit )? ';' ;       (* `unit` counts only here: an item starting `unit NAME` 0.30 *)
+scale       = NUMBER ( ( '*' | '/' ) NUMBER )* '*' ;        (* unit km = 1000 * m; a scaled unit, 0.35 *)
 test        = 'test' STRING block ;                       (* run by `tallow test`; 0.8 *)
 #+end_example
 
@@ -124,7 +126,7 @@ bitand      = shift ( '&' shift )* ;     shift  = add ( ( '<<' | '>>' ) add )* ;
 add         = mul ( ( '+' | '-' ) mul )* ;
 mul         = unary ( ( '*' | '/' | '%' ) unary )* ;
 unary       = ( '-' | '!' | '~' ) unary | postfix ( 'as' type | 'is' path )* ;   (* `as` binds tighter than `*` `/`: a / b as T is a / (b as T); write (a / b) as T *)
-postfix     = primary ( '(' args? ')' | '.' IDENT | '.' INT | '[' expr ']' | '[' expr? '..' expr? ']' | '?' )* ;   (* t.0: a tuple element, 0.5 *)
+postfix     = primary ( '(' args? ')' | '.' IDENT | '.' INT | '[' expr ']' | '[' expr? '..' expr? ']' | '?' | '.' 'to' '<' unit '>' '(' ')' )* ;   (* t.0: a tuple element, 0.5; x.to<km>(): a unit conversion, `<` touching `to`, 0.35 *)
 primary     = INT | FLOAT | STRING | CHAR | 'true' | 'false' | 'none'
             | ( INT | FLOAT ) '<' unit '>'             (* a unit literal 5.0<m/s>: `<` touches the number; 0.30 *)
             | 'some' unary                          (* `some x.f()` wraps the call *)
@@ -140,7 +142,13 @@ primary     = INT | FLOAT | STRING | CHAR | 'true' | 'false' | 'none'
             | '$(' command ')'                                                            [0.8]
             | HEREDOC | 'glob' STRING                                                   [0.8]
             | '.' IDENT                    (* enum / flags member where the type is known *) [0.3]
+            | 'old' '(' expr ')'           (* in a contract clause only: the entry value, ensures only (E0624); 0.34 *)
+            | quantifier                   (* in a contract clause only; 0.34 *)
             ;
+quantifier  = ( 'forall' | 'exists' ) IDENT ( ',' IDENT )? 'in' expr ( '..' expr )? ':' expr ;
+            (* `forall`, `exists` and `old` are not keywords: inside requires/ensures/decreases/invariant
+               `forall i in` / `exists x,` starts a quantifier and `old(e)` is old; elsewhere they are names.
+               The body reaches as far right as an expression goes. *)
 lambda      = ( '[' capture ( ',' capture )* ']' )? ( IDENT | '(' ( lparam ( ',' lparam )* )? ')' ) ( '->' expr | block ) ;
 capture     = IDENT ( '=' expr )? | 'move' IDENT | 'var' IDENT '=' expr | 'weak' IDENT ;
 lparam      = IDENT ( ':' type )? ;
@@ -153,7 +161,7 @@ arm         = pattern ( 'if' expr )? '=>' ( expr | block | 'break' | 'continue' 
 :CUSTOM_ID: patterns
 :END:
 #+begin_example
-pattern     = '_' | IDENT | '-'? INT | CHAR | STRING | 'true' | 'false'
+pattern     = '_' | IDENT | '-'? INT ( '<' unit '>' )? | CHAR | STRING | 'true' | 'false'   (* 3<s>: an integer in a unit, 0.35 *)
             | 'none' | 'some' pattern | 'ok' pattern | 'err' pattern
             | path ( '{' ( fpat ( ',' fpat )* ( ',' '..' )? | '..' ) '}' )?
             | '(' pattern ( ',' pattern )* ')'                  (* tuple; `(p)` is p *)

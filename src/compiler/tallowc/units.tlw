@@ -25,7 +25,7 @@ module tallowc.units prefix "tc_unit";
  * can overflow i64 (a product of two bounded exponents is at most 10^12);
  * the checker reports a unit that would exceed it (E1501) instead of
  * letting `(m^4294967296)^4294967296` wrap around to the dimensionless
- * `1` (tallow 0.33.2).
+ * `1` (tallow 0.35.1).
  */
 let UNIT_EXP_MAX = 1000000;
 
@@ -292,4 +292,526 @@ test "units are shown without their modules" {
 test "mangled units are C names" {
 	assert(unit_mangle("std:m^1*std:s^-1") == "std_m_1_std_s_n1");
 	assert(unit_mangle("a.b:m^2") == "a_b_m_2");
+}
+
+/* ---- unit variables (tallow 0.35): solving exponent equations ---- */
+
+/* |n| */
+pure fn unit_iabs(n: i64) -> i64 {
+	if n < 0 {
+		return 0 - n;
+	}
+	return n;
+}
+
+/* the greatest common divisor of |a| and |b| (gcd(0, 0) is 0) */
+pure fn unit_gcd(a0: i64, b0: i64) -> i64 {
+	var a = unit_iabs(a0);
+	var b = unit_iabs(b0);
+	while b != 0 {
+		let t = a % b;
+		a = b;
+		b = t;
+	}
+	return a;
+}
+
+/* the exponent of base `base` (a name without `^`) in key */
+pure fn unit_exp(key: str, base: str) -> i64 {
+	let m = unit_terms(key);
+	return m[base] ?? 0;
+}
+
+/* does key mention any of the bases */
+pure fn unit_mentions(key: str, bases: [str]) -> bool {
+	let m = unit_terms(key);
+	for b in bases {
+		if (m[b] ?? 0) != 0 {
+			return true;
+		}
+	}
+	return false;
+}
+
+/*
+ * unit_subst: key with every base from[i] replaced by the unit to[i]
+ * (simultaneously: a replacement is never replaced again). A unit
+ * variable's base is replaced by the unit it was solved to.
+ */
+pure fn unit_subst(key: str, from: [str], to: [str]) -> own str {
+	let m = unit_terms(key);
+	var out = "".dup();
+	for k, v in m {
+		var hit = -1;
+		for i, f in from {
+			if f == k {
+				hit = i;
+			}
+		}
+		if hit >= 0 {
+			out = unit_mul(out, unit_pow(to[hit], v));
+		} else {
+			out = unit_mul(out, "${k}^${v}");
+		}
+	}
+	return out;
+}
+
+/* key with every exponent divided by d, or none when one is not a multiple */
+pure fn unit_div_exact(key: str, d: i64) -> own ?str {
+	if d == 0 {
+		return none;
+	}
+	var m = unit_terms(key);
+	for k in m.keys() {
+		let e = m[k] ?? 0;
+		if e % d != 0 {
+			return none;
+		}
+		m[k] = e / d;
+	}
+	return some unit_key_of(m);
+}
+
+/* the gcd of every exponent of key (0 for the dimensionless unit) */
+pure fn unit_content(key: str) -> i64 {
+	var g = 0;
+	for k, v in unit_terms(key) {
+		g = unit_gcd(g, v);
+	}
+	return g;
+}
+
+/* the placeholder base of unknown number i while solving: no real base
+ * has one (a base always has a `:`) */
+pure fn unit_unknown(i: i64) -> own str {
+	return "#${i}";
+}
+
+/*
+ * UnitSolve: what unit_unify found. sol[i] is the unit of variable i
+ * (`""` for dimensionless) when known[i]; drop[k] says what happened to
+ * equation k: 0 used, 1 contradicts the equations before it (the slot's
+ * unit mismatch is reported by the caller), 2 would need a fractional
+ * exponent (`u^2` against `m^3`).
+ */
+struct UnitSolve {
+	sol: own [str],
+	known: own [bool],
+	drop: own [i64],
+}
+
+/*
+ * unit_solve_rows: solve rows (each a unit key that must be `1`, with
+ * the unknowns as bases "#i") by Gauss-Jordan elimination over the
+ * integers. Returns the solution, or status 1 (inconsistent) / 2 (no
+ * integer solution) in drop[0].
+ */
+pure fn unit_solve_rows(n: i64, rows0: [str]) -> own UnitSolve {
+	var rows: [str] = [];
+	for r in rows0 {
+		rows.push(r.dup());
+	}
+	var pivot_of: [i64] = [];
+	for i in 0..rows.len() {
+		pivot_of.push(-1);
+	}
+	for v in 0..n {
+		let x = unit_unknown(v);
+		var p = -1;
+		for i, r in rows {
+			if p < 0 && pivot_of[i] < 0 && unit_exp(r, x) != 0 {
+				p = i;
+			}
+		}
+		if p < 0 {
+			continue;
+		}
+		pivot_of[p] = v;
+		let a = unit_exp(rows[p], x);
+		for j in 0..rows.len() {
+			if j == p {
+				continue;
+			}
+			let b = unit_exp(rows[j], x);
+			if b == 0 {
+				continue;
+			}
+			let g = unit_gcd(a, b);
+			var nr = unit_mul(unit_pow(rows[j], a / g), unit_pow(rows[p], 0 - b / g));
+			let ct = unit_content(nr);
+			if ct > 1 {
+				nr = unit_div_exact(nr, ct) ?? nr.dup();
+			}
+			rows[j] = nr;
+		}
+	}
+	var unknowns: [str] = [];
+	for v in 0..n {
+		unknowns.push(unit_unknown(v));
+	}
+	var out = UnitSolve { sol = [], known = [], drop = [0] };
+	for v in 0..n {
+		out.sol.push("".dup());
+		out.known.push(false);
+	}
+	var bad = 0;
+	for i, r in rows {
+		let v = pivot_of[i];
+		if v < 0 {
+			if r.len() > 0 {
+				bad = 1;
+			}
+			continue;
+		}
+		let x = unit_unknown(v);
+		let a = unit_exp(r, x);
+		/* a*x + rest = 0; rest must not mention another unknown */
+		let rest = unit_mul(r, unit_pow("${x}^1", 0 - a));
+		if unit_mentions(rest, unknowns) {
+			continue;
+		}
+		match unit_div_exact(unit_pow(rest, -1), a) {
+			some s => {
+				out.sol[v] = s.dup();
+				out.known[v] = true;
+			}
+			none => {
+				if bad == 0 {
+					bad = 2;
+				}
+			}
+		}
+	}
+	out.drop[0] = bad;
+	return out;
+}
+
+/*
+ * unit_unify: solve unit variables from slots. vars are the variables'
+ * bases; params[k] is a slot's unit as declared (mentioning the
+ * variables), args[k] the unit of the value given for it. Each slot is
+ * one equation `params[k] == args[k]`; one that contradicts the slots
+ * before it, or has no integer solution with them, is dropped (and
+ * reported by drop[k]) so the rest still decide the variables. A
+ * variable no equation pins down stays unknown.
+ *
+ * The variables are renamed to placeholders first, so a value whose unit
+ * mentions the same variable (a generic calling itself) is a constant.
+ */
+pure fn unit_unify(vars: [str], params: [str], args: [str]) -> own UnitSolve {
+	var ph: [str] = [];
+	for i in 0..vars.len() {
+		ph.push("${unit_unknown(i)}^1");
+	}
+	var rows: [str] = [];
+	var drop: [i64] = [];
+	for k, p in params {
+		let row = unit_div(unit_subst(p, vars, ph), args[k]);
+		rows.push(row.dup());
+		let s = unit_solve_rows(vars.len(), rows);
+		if s.drop[0] != 0 {
+			drop.push(s.drop[0]);
+			rows.pop();
+		} else {
+			drop.push(0);
+		}
+	}
+	var out = unit_solve_rows(vars.len(), rows);
+	out.drop = drop;
+	return out;
+}
+
+/* ---- scaled units (tallow 0.35): `unit km = 1000 * m;` ---- */
+
+/*
+ * UnitScale: a positive exact ratio num/den (reduced) and a unit key:
+ * the factor of a scaled unit and its definition, or a unit expanded
+ * to its unscaled bases. err: 0 fine, 1 the dimensions differ (a
+ * conversion), 2 a factor does not fit 64 bits, 3 a factor is not a
+ * positive number.
+ */
+struct UnitScale {
+	num: i64,
+	den: i64,
+	dim: own str,
+	err: i64,
+}
+
+/* a ratio, reduced; zero or negative parts are err 3 */
+pure fn unit_ratio(num: i64, den: i64, dim: str) -> own UnitScale {
+	if num <= 0 || den <= 0 {
+		return UnitScale { num = 1, den = 1, dim = dim.dup(), err = 3 };
+	}
+	let g = unit_gcd(num, den);
+	return UnitScale { num = num / g, den = den / g, dim = dim.dup(), err = 0 };
+}
+
+/* a * b without overflow, or -1 (both non-negative) */
+pure fn unit_mul_ok(a: i64, b: i64) -> i64 {
+	if a == 0 || b == 0 {
+		return 0;
+	}
+	if a > 4611686018427387903 / b {
+		return -1;
+	}
+	return a * b;
+}
+
+/* (a.num/a.den) * (b.num/b.den), the dimensions multiplied too */
+pure fn unit_scale_mul(a: UnitScale, b: UnitScale) -> own UnitScale {
+	if a.err != 0 {
+		return UnitScale { num = a.num, den = a.den, dim = a.dim.dup(), err = a.err };
+	}
+	if b.err != 0 {
+		return UnitScale { num = b.num, den = b.den, dim = b.dim.dup(), err = b.err };
+	}
+	/* cross-reduce first so the products stay small */
+	let g1 = unit_gcd(a.num, b.den);
+	let g2 = unit_gcd(b.num, a.den);
+	let n = unit_mul_ok(a.num / g1, b.num / g2);
+	let d = unit_mul_ok(a.den / g2, b.den / g1);
+	let dim = unit_mul(a.dim, b.dim);
+	if n < 0 || d < 0 {
+		return UnitScale { num = 1, den = 1, dim = dim, err = 2 };
+	}
+	return unit_ratio(n, d, dim);
+}
+
+/* s ^ e (e may be negative: the ratio flips) */
+pure fn unit_scale_pow(s: UnitScale, e: i64) -> own UnitScale {
+	var r = UnitScale { num = 1, den = 1, dim = "".dup(), err = 0 };
+	var b = UnitScale { num = s.num, den = s.den, dim = s.dim.dup(), err = s.err };
+	if e < 0 {
+		b = UnitScale { num = s.den, den = s.num, dim = unit_pow(s.dim, -1), err = s.err };
+	}
+	for i in 0..unit_iabs(e) {
+		r = unit_scale_mul(r, b);
+	}
+	return r;
+}
+
+/*
+ * unit_ratio_text: the exact value of a number literal as a ratio:
+ * `1000` is 1000/1, `0.001` is 1/1000, `1852.0` is 1852/1, `2.5e-3` is
+ * 1/400. Underscores are ignored; err 2 when it has too many digits for
+ * 64 bits, 3 when it is not a positive decimal.
+ */
+pure fn unit_ratio_text(text: str) -> own UnitScale {
+	var t = text.replace("_", "");
+	var exp = 0;
+	match t.find("e") {
+		some at => {
+			exp = t[at + 1..].parse_i64() ?? 0;
+			t = t[0..at];
+		}
+		none => {}
+	}
+	match t.find("E") {
+		some at => {
+			exp = t[at + 1..].parse_i64() ?? 0;
+			t = t[0..at];
+		}
+		none => {}
+	}
+	if t.starts_with("0x") {
+		return unit_ratio((t[2..].parse_u64_radix(16) ?? 0) as i64, 1, "");
+	}
+	var digits = buf_new();
+	var frac = 0;
+	var seen_dot = false;
+	for ch in t.bytes() {
+		if ch == '.' {
+			seen_dot = true;
+		} else if ch >= '0' && ch <= '9' {
+			if digits.len() > 0 || ch != '0' {
+				digits.push_byte(ch);
+			}
+			if seen_dot {
+				frac += 1;
+			}
+		} else {
+			return UnitScale { num = 1, den = 1, dim = "".dup(), err = 3 };
+		}
+	}
+	if digits.len() > 18 {
+		return UnitScale { num = 1, den = 1, dim = "".dup(), err = 2 };
+	}
+	let n = digits.str().parse_i64() ?? 0;
+	var r = unit_ratio(n, 1, "");
+	let ten = UnitScale { num = 10, den = 1, dim = "".dup(), err = 0 };
+	r = unit_scale_mul(r, unit_scale_pow(ten, exp - frac));
+	return r;
+}
+
+/*
+ * unit_expand: a unit as a ratio of its unscaled bases. scales maps a
+ * scaled unit's base to its factor and definition (`km` -> 1000/1, the
+ * key of `m`); a definition may itself use scaled units. A base that is
+ * not scaled stays (factor 1). `km/h` with h = 3600 s is 1000/3600 = 5/18
+ * of `m/s`.
+ */
+pure fn unit_expand(key: str, scales: {str: UnitScale}) -> own UnitScale {
+	var r = UnitScale { num = 1, den = 1, dim = "".dup(), err = 0 };
+	for k, v in unit_terms(key) {
+		match scales[k] {
+			some s => {
+				let inner = unit_expand(s.dim, scales);
+				let one = unit_scale_mul(UnitScale { num = s.num, den = s.den, dim = "".dup(), err = s.err }, inner);
+				r = unit_scale_mul(r, unit_scale_pow(one, v));
+			}
+			none => {
+				r = unit_scale_mul(r, UnitScale { num = 1, den = 1, dim = "${k}^${v}", err = 0 });
+			}
+		}
+	}
+	return r;
+}
+
+/*
+ * unit_conversion: the factor a value in `from` is multiplied by to be
+ * the same quantity in `to`: km -> m is 1000/1, m -> km 1/1000. err 1
+ * when they are not the same dimension (dim then holds `from`'s
+ * expansion divided by `to`'s: what is left over).
+ */
+pure fn unit_conversion(from: str, to: str, scales: {str: UnitScale}) -> own UnitScale {
+	let a = unit_expand(from, scales);
+	let b = unit_expand(to, scales);
+	if a.err != 0 {
+		return a;
+	}
+	if b.err != 0 {
+		return b;
+	}
+	if a.dim != b.dim {
+		return UnitScale { num = 1, den = 1, dim = unit_div(a.dim, b.dim), err = 1 };
+	}
+	var r = unit_scale_mul(a, unit_scale_pow(b, -1));
+	r.dim = "".dup();
+	return r;
+}
+
+/* ---- qualified spellings (tallow 0.35) ---- */
+
+/* a base with its module (or, for a unit variable, its function):
+ * "std:m" -> "std.m", "sq'12:u" -> "sq.u" */
+pure fn unit_qual(base: str) -> own str {
+	match base.rfind(":") {
+		some at => {
+			var owner = base[0..at];
+			match owner.find("'") {
+				some q => {
+					owner = owner[0..q];
+				}
+				none => {}
+			}
+			return "${owner}.${base[at + 1..]}";
+		}
+		none => return base.dup(),
+	}
+}
+
+/* unit_show with every base qualified: `a.m/b.s` */
+pure fn unit_show_qual(key: str) -> own str {
+	var q = "".dup();
+	for k, v in unit_terms(key) {
+		/* a name unit_short leaves whole: the qualified one, dots kept */
+		q = unit_mul(q, "${unit_qual(k).replace(".", "\x01")}^${v}");
+	}
+	return unit_show(q).replace("\x01", ".");
+}
+
+/*
+ * unit_show_vs: how to show `key` beside `other` in a diagnostic: the
+ * short spelling, unless the two units differ but spell the same (two
+ * modules' `m`, two functions' `u`); then the qualified one.
+ */
+pure fn unit_show_vs(key: str, other: str) -> own str {
+	let a = unit_show(key);
+	if key != other && a == unit_show(other) {
+		return unit_show_qual(key);
+	}
+	return a;
+}
+
+test "unit variables solve exponent equations" {
+	let m = unit_base("x", "m");
+	let s = unit_base("x", "s");
+	let u = "f'1:u";
+	let w = "f'1:w";
+	let us = [u.dup()];
+	/* sq(x: f64<u>) with f64<m> */
+	let r1 = unit_unify(us, ["${u}^1"], [m.dup()]);
+	assert(r1.known[0] && r1.sol[0] == m);
+	/* sqrt(x: f64<u^2>) with m^2: u = m; with m^3: no integer root */
+	let r2 = unit_unify(us, ["${u}^2"], [unit_pow(m, 2)]);
+	assert(r2.known[0] && r2.sol[0] == m);
+	let r3 = unit_unify(us, ["${u}^2"], [unit_pow(m, 3)]);
+	assert(!r3.known[0] && r3.drop[0] == 2);
+	/* clamp(v, lo, hi) all f64<u>: the second one contradicts */
+	let r4 = unit_unify(us, ["${u}^1", "${u}^1", "${u}^1"], [m.dup(), s.dup(), m.dup()]);
+	assert(r4.sol[0] == m && r4.drop[0] == 0 && r4.drop[1] == 1 && r4.drop[2] == 0);
+	/* ratio<a, b>(x: f64<a>, y: f64<b>) */
+	let ab = [u.dup(), w.dup()];
+	let r5 = unit_unify(ab, ["${u}^1", "${w}^1"], [m.dup(), s.dup()]);
+	assert(r5.sol[0] == m && r5.sol[1] == s);
+	assert(unit_subst("${u}^1*${w}^-1", ab, r5.sol) == unit_div(m, s));
+	/* coupled: f(x: f64<u*w>, y: f64<u/w>) with m*s and m/s */
+	let r6 = unit_unify(ab, ["${u}^1*${w}^1", "${u}^1*${w}^-1"], [unit_mul(m, s), unit_div(m, s)]);
+	assert(r6.known[0] && r6.known[1] && r6.sol[0] == m && r6.sol[1] == s);
+	/* underdetermined: only u*w is known */
+	let r7 = unit_unify(ab, ["${u}^1*${w}^1"], [m.dup()]);
+	assert(!r7.known[0] && !r7.known[1]);
+	/* a constant part: f(x: f64<u*s>) with m*s */
+	let r8 = unit_unify(us, ["${u}^1*${s}"], [unit_mul(m, s)]);
+	assert(r8.sol[0] == m);
+	/* the variable itself as a constant (a generic calling itself) */
+	let r9 = unit_unify(us, ["${u}^1"], ["${u}^2"]);
+	assert(r9.sol[0] == "${u}^2");
+	/* dimensionless */
+	let r10 = unit_unify(us, ["${u}^1"], [""]);
+	assert(r10.known[0] && r10.sol[0] == "");
+}
+
+test "scale factors are exact ratios" {
+	let a = unit_ratio_text("0.001");
+	assert(a.num == 1 && a.den == 1000 && a.err == 0);
+	let b = unit_ratio_text("1852.0");
+	assert(b.num == 1852 && b.den == 1);
+	let c = unit_ratio_text("2.5e-3");
+	assert(c.num == 1 && c.den == 400);
+	let d = unit_ratio_text("1_000");
+	assert(d.num == 1000);
+	assert(unit_ratio_text("0").err == 3);
+	assert(unit_ratio_text("12345678901234567890").err == 2);
+	let m = unit_base("x", "m");
+	let s = unit_base("x", "s");
+	var sc: {str: UnitScale} = {};
+	sc["x:km"] = UnitScale { num = 1000, den = 1, dim = m.dup(), err = 0 };
+	sc["x:h"] = UnitScale { num = 3600, den = 1, dim = s.dup(), err = 0 };
+	sc["x:mm"] = UnitScale { num = 1, den = 1000, dim = m.dup(), err = 0 };
+	sc["x:Mm"] = UnitScale { num = 1000, den = 1, dim = "x:km^1", err = 0 };
+	let km = unit_base("x", "km");
+	let h = unit_base("x", "h");
+	let k1 = unit_conversion(km, m, sc);
+	assert(k1.err == 0 && k1.num == 1000 && k1.den == 1);
+	let k2 = unit_conversion(m, km, sc);
+	assert(k2.num == 1 && k2.den == 1000);
+	let k3 = unit_conversion(unit_div(km, h), unit_div(m, s), sc);
+	assert(k3.num == 5 && k3.den == 18);
+	let k4 = unit_conversion(unit_base("x", "Mm"), "x:mm^1", sc);
+	assert(k4.num == 1000000000 && k4.den == 1);
+	assert(unit_conversion(km, s, sc).err == 1);
+	let k5 = unit_conversion(unit_pow(km, 2), unit_pow(m, 2), sc);
+	assert(k5.num == 1000000);
+}
+
+test "qualified spellings tell same-named units apart" {
+	let am = unit_base("a", "m");
+	let bm = unit_base("b.c", "m");
+	assert(unit_show_vs(am, bm) == "a.m");
+	assert(unit_show_vs(bm, am) == "b.c.m");
+	assert(unit_show_vs(am, unit_base("a", "s")) == "m");
+	assert(unit_show_qual(unit_div(am, unit_base("a", "s"))) == "a.m/a.s");
+	assert(unit_qual("sq'12:u") == "sq.u");
 }

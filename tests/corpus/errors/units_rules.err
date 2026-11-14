@@ -10,7 +10,7 @@ units_rules.tlw:19:17: error[E1105]: argument `x` of `c_sqrt` is a C `f64` witho
 units_rules.tlw:20:12: error[E1106]: cannot cast `f64<m>` to `f64<s>`: `as` adds a unit to a plain number or strips one, it never relabels one unit as another; convert with a function that says how
     20 | 	let q = d as f64<s>;
        | 	          ^
-units_rules.tlw:21:12: error[E1107]: `**` needs dimensionless operands, not `f64<m>` and `f64`; strip the units with `as` (multiply instead: `x * x` has the unit squared)
+units_rules.tlw:21:12: error[E1107]: `**` on `f64<m>` needs an integer literal exponent, so the unit's power is known (`x ** 2` is `m^2`); otherwise strip the unit with `as`
     21 | 	let p = d ** 2.0;
        | 	          ^
 units_rules.tlw:22:15: error[E1107]: `&` needs dimensionless operands, not `i64<m>` and `i64<m>`; strip the units with `as`

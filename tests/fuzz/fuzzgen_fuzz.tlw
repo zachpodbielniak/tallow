@@ -64,7 +64,7 @@ pure fn str_shrink_smaller(s: str, min_len: i64) -> bool
 	if m > s.len() {
 		m = s.len();
 	}
-	let d = DStr { min_len = m, max_len = s.len() + 1 };
+	let d = DStr { min_len = m, max_len = s.len() + 1, ascii = true };
 	for c in shrink([], d, VStr { s = s.dup() }) {
 		match c {
 			VStr { s: x } => {
@@ -72,6 +72,73 @@ pure fn str_shrink_smaller(s: str, min_len: i64) -> bool
 					return false;
 				}
 				if x.len() == s.len() && x == s {
+					return false;
+				}
+			}
+			_ => return false,
+		}
+	}
+	return true;
+}
+
+/* is `s` well-formed UTF-8 (shortest forms, no surrogates, at most U+10FFFF) */
+pure fn utf8_ok(s: str) -> bool {
+	let b = s.bytes();
+	var i = 0;
+	while i < b.len() {
+		let c = b[i] as i64;
+		var n = 0;
+		var cp = 0;
+		if c < 0x80 {
+			i += 1;
+			continue;
+		} else if c >= 0xC2 && c < 0xE0 {
+			n = 1;
+			cp = c & 0x1F;
+		} else if c >= 0xE0 && c < 0xF0 {
+			n = 2;
+			cp = c & 0x0F;
+		} else if c >= 0xF0 && c < 0xF5 {
+			n = 3;
+			cp = c & 0x07;
+		} else {
+			return false;
+		}
+		if i + n >= b.len() {
+			return false;
+		}
+		for k in 1..n + 1 {
+			let d = b[i + k] as i64;
+			if d < 0x80 || d >= 0xC0 {
+				return false;
+			}
+			cp = cp * 64 + (d & 0x3F);
+		}
+		if (n == 2 && cp < 0x800) || (n == 3 && (cp < 0x10000 || cp > 0x10FFFF)) || (cp >= 0xD800 && cp < 0xE000) {
+			return false;
+		}
+		i += n + 1;
+	}
+	return true;
+}
+
+/*
+ * generated text (0.34, any UTF-8) is well-formed UTF-8 within its length
+ * bounds, and so is every shrink candidate of it
+ */
+pure fn text_stays_utf8(seed: u64, size: i64, min_len: i64, extra: i64) -> bool
+	requires size >= 0 && size <= 200 && min_len >= 0 && min_len <= 40 && extra >= 0 && extra <= 40
+	ensures result
+{
+	let (t, _) = gen_str(min_len, min_len + extra, false, size, rng_new(seed));
+	if !utf8_ok(t) || t.len() < min_len || t.len() > min_len + extra {
+		return false;
+	}
+	let d = DStr { min_len = min_len, max_len = min_len + extra, ascii = false };
+	for c in shrink([], d, VStr { s = t.dup() }) {
+		match c {
+			VStr { s: x } => {
+				if !utf8_ok(x) || x.len() < min_len || x.len() > t.len() || x == t {
 					return false;
 				}
 			}
@@ -128,7 +195,7 @@ fn str_reads_back(codes: [i64]) -> bool
 		b.push_byte(k as u8);
 	}
 	let s = b.take();
-	let w = encode([], DStr { min_len = 0, max_len = 64 }, VStr { s = s.dup() });
+	let w = encode([], DStr { min_len = 0, max_len = 64, ascii = false }, VStr { s = s.dup() });
 	if w.contains(" ") || w.contains("\n") {
 		return false;
 	}

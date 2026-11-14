@@ -1,0 +1,6 @@
+/* another module declaring its own, different `unit m;` */
+module lib.units_b;
+
+unit m;
+
+fn len_b() -> f64<m> = 2.5<m>;

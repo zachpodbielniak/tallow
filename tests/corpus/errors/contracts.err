@@ -1,4 +1,4 @@
-contracts.tlw:7:17: error[E0610]: `ensures` runs after the body, which takes the owned parameter `s`; declare it `borrow` or leave it out of the condition
+contracts.tlw:7:17: error[E0610]: `ensures` runs after the body, which takes the owned parameter `s`; declare it `borrow`, read it through `old(..)` or leave it out of the condition
      7 | 	ensures result == s.len()
        | 	               ^
 contracts.tlw:13:11: error[E0608]: a contract condition is checked like a `pure` function, so it cannot call `noisy`, which is not pure (mark it `pure fn` if it has no effects)

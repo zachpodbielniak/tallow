@@ -124,6 +124,9 @@ type ExprK =
 	| EUnary { op: Op, operand: own Expr }
 	| EBinary { op: Op, lhs: own Expr, rhs: own Expr }
 	| ECast { operand: own Expr, target: own TypeExpr }
+	/* `x.to<km>()` (0.35): a conversion between units of one dimension;
+	 * the checker rewrites it into `x * num / den` */
+	| EConvert { operand: own Expr, target: own TypeExpr }
 	| ETry { call: own Expr }
 	| ECoalesce { lhs: own Expr, rhs: own Expr }
 	| EConstruct { name: own str, fields: own [FieldInit] }
@@ -140,7 +143,13 @@ type ExprK =
 	| EAwait { operand: own Expr }
 	| ECommand { words: own [Expr], stage_ends: own [i64], redir_ops: own [str], redir_targets: own [Expr] }
 	| EGlob { pattern: own Expr }
-	| EHole;
+	| EHole
+	/* contracts (tallow 0.34): `old(e)` in an `ensures`, the value of `e`
+	 * on entry; the checker gives it a capture symbol (Expr.sym) */
+	| EOld { operand: own Expr }
+	/* contracts (tallow 0.34): `forall i in a..b: e`, `exists x in xs: e`,
+	 * `forall i, x in xs: e`; the variables are Expr.sym and Expr.sym2 */
+	| EQuant { all: bool, name: own str, name2: ?str, iter: own Expr, hi: ?Expr, range: bool, body: own Expr };
 
 struct Expr {
 	k: own ExprK,
@@ -172,6 +181,8 @@ struct Expr {
 	moved: bool,
 	/* written in parentheses: `(s.f)(x)` calls the field, never a method */
 	paren: bool,
+	/* EQuant: the second variable of `forall i, x in xs` (-1 otherwise) */
+	sym2: i64,
 }
 
 /* every expression is built through here so annotations start unset */
@@ -186,7 +197,7 @@ pure fn is_unit_lit(e: Expr) -> bool {
 pure fn mk_expr(k: own ExprK, l: own Loc) -> own Expr {
 	return Expr { k = k, loc = l, ty = -1, mode = MValue, sym = -1, item = -1, is_method = false,
 		builtin = BNone, vitem = -1, vidx = -1, is_ctor = false, ctor_name = "", try_target = false,
-		fallible = false, dicts = [], tail = false, op_fn = -1, op_kind = 0, moved = false, paren = false };
+		fallible = false, dicts = [], tail = false, op_fn = -1, op_kind = 0, moved = false, paren = false, sym2 = -1 };
 }
 
 /* ---- patterns ---- */
@@ -200,7 +211,8 @@ struct FieldPat {
 type PatK =
 	| PWild
 	| PBind { name: own str }
-	| PInt { value: i64 }
+	/* an integer, with the unit it is written in (`3<s>`, 0.35; none: []) */
+	| PInt { value: i64, units: own [UnitFactor] }
 	| PStr { value: own str }
 	| PChar { value: i64 }
 	| PBool { value: bool }
@@ -341,8 +353,10 @@ type ItemK =
 	| IIface { methods: own [IfaceMethod] }
 	| IImpl { iface_name: own str, target: own str, methods: own [str] }
 	/* `unit m;` / `unit N = kg*m/s^2;` (tallow 0.30): a base unit, or an
-	 * alias of the unit its factors make */
-	| IUnit { factors: own [UnitFactor], alias: bool };
+	 * alias of the unit its factors make; `unit km = 1000 * m;` (0.35) a
+	 * scaled unit: a base of its own, scale_num/scale_den of its factors
+	 * (scale_text as written; "" when not scaled) */
+	| IUnit { factors: own [UnitFactor], alias: bool, scale_text: own str, scale_num: i64, scale_den: i64 };
 
 /* a method an `iface` requires: `fn name(self, ...) -> R;` */
 struct IfaceMethod {
@@ -516,6 +530,11 @@ struct Item {
 	 * resolved, and the resolution's state (0 not yet, 1 under way, 2 done) */
 	unit_key: own str,
 	unit_state: i64,
+	/* unit variables (0.35): a function's `<unit u>` parameters (or type
+	 * parameters used only inside units), and the base each stands for
+	 * in its signature and body (tallowc.units: "fn'id:u") */
+	uparams: own [str],
+	uvar_keys: own [str],
 }
 
 pure fn mk_item(k: own ItemK, l: own Loc, name: str) -> own Item {
@@ -529,7 +548,8 @@ pure fn mk_item(k: own ItemK, l: own Loc, name: str) -> own Item {
 		async_args = [], test_title = "", tailrec = false, has_tail = false, changes = [], changes_loc = loc_none(), generic_of = -1, inst_base = "", contracts = [], is_prop = false, const_eval = false, const_check = 0, const_state = 0, const_i = 0,
 		const_val = "", lua_export = "", is_unsafe = false, ret_from = [], ret_from_loc = loc_none(), caps = [], has_caps = false, user_extern = false,
 		gtype_opts = [], is_internal = false, docs = {}, error_result = "", init_fn = "", raw_fields = false, accessors = {},
-		is_state = false, state_fn = "", migrate = false, unit_key = "", unit_state = 0 };
+		is_state = false, state_fn = "", migrate = false, unit_key = "", unit_state = 0,
+		uparams = [], uvar_keys = [] };
 }
 
 struct Import {

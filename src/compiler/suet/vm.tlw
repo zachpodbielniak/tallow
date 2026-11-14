@@ -1508,6 +1508,24 @@ pure fn run(vm_in: own Vm, budget: i64) -> own Vm {
 	return vm;
 }
 
+/*
+ * run, marking each instruction it executes in `hits` (by pc): line
+ * coverage for `tallow fuzz --backend=suet` (0.34)
+ */
+@changes(hits)
+pure fn run_cover(vm_in: own Vm, budget: i64, hits: [bool]) -> own Vm {
+	var vm = vm_in;
+	var n = 0;
+	while n < budget && vm.eff is Running {
+		if vm.pc >= 0 && vm.pc < hits.len() {
+			hits[vm.pc] = true;
+		}
+		vm = step(vm);
+		n += 1;
+	}
+	return vm;
+}
+
 /* ---- the driver's answers (pure: they only change the machine) ---- */
 
 /* pop the `nargs` arguments of an Extern request and push its result */

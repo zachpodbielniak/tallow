@@ -33,7 +33,7 @@ Authoritative table: `docs/reference/lowering.org`; every row is pinned by a gol
 | `inline c (x) -> u32 {..}` | `static inline guint32 tlw_inline_c0(guint64 x)` + `#line` |
 | top-level `inline c { defs }` (0.28) | the C pasted after the declarations, before the functions |
 | `@gtype(boxed, refcounted) struct T` (0.28) | `gint tlw_ref_count` member, `t_ref` / `t_unref` (+ `t_finalize` hook), `G_DEFINE_BOXED_TYPE(T, t, t_ref, t_unref)` |
-| `unit m;`, `f64<m/s>`, `5.0<m>` (0.30) | nothing / `gdouble` / `5.0`: units are erased; `v as f64` is `((gdouble)(v))`; generic instances get the unit in the name (`twice__f64_u__m_1`) |
+| `unit m;`, `f64<m/s>`, `5.0<m>` (0.30) | nothing / `gdouble` / `5.0`: units are erased; `v as f64` is `((gdouble)(v))`; generic instances get the unit in the name (`twice__f64_u__m_1`); a unit-generic `fn sq<u>(..)` (0.35) is one C function `sq` for every unit; `unit km = 1000 * m;` nothing, `d.to<km>()` `(d / 1000.0)` (0.35) |
 | `fn main(args: [str]) -> int` | `gint tlw_user_main(GPtrArray *args)` + C `main` |
 | clauses `f(P1) = a` / `f(P2) = b` | one fn; body `if (cond P1) { return a; } else if .. else { return b; }` |
 | guard `\| g = v` | arm guard `cond && (g)`; `otherwise` = unguarded arm |
@@ -44,8 +44,11 @@ Authoritative table: `docs/reference/lowering.org`; every row is pinned by a gol
 | `a ** b` (0.15) | `pow(a, b)` / `tlw_pow_i64(a, b)` |
 | `1 << 62`, `1000000 * 1000000` (i64 literals) | `((gint64)1 << 62)`: the left literal is widened so C does not compute in `int` |
 | `a + b` with `impl Add for T` (0.15) | `t_add(a, b)`; `a < b` → `(t_cmp(a, b) < 0)` |
-| `requires e` (0.15) | prologue `if (TLW_CONTRACTS && tlw_contract_begin() && !tlw_contract_end(e)) { tlw_contract_failed("requires", "f.tlw:3", "e"); }` (begin is FALSE inside another clause: calls a clause makes are unchecked, 0.32.3; a clause needing statements first, e.g. `??` or a call behind `&&`/`||`, runs them inside `if (TLW_CONTRACTS && tlw_contract_begin()) { pre; if (!tlw_contract_end(e)) .. }`, 0.33.2) |
+| `requires e` (0.15) | prologue `if (TLW_CONTRACTS && tlw_contract_begin() && !tlw_contract_end(e)) { tlw_contract_failed("requires", "f.tlw:3", "e"); }` (begin is FALSE inside another clause: calls a clause makes are unchecked, 0.32.3; a clause needing statements first, e.g. `??` or a call behind `&&`/`||`, runs them inside `if (TLW_CONTRACTS && tlw_contract_begin()) { decls; pre; if (!tlw_contract_end(e)) .. }`, 0.34) |
 | `ensures e` (0.15) | wrapper `f` around `static f__body`; `tlw_result` checked, returned; params only the clauses read get `(void)p;` in `f__body` (0.32.3) |
+| `?P == ?P` with `impl Eq`/`Ord` (0.34) | `((a == NULL \|\| b == NULL) ? (a == b) : p_eq(a, b))`; `!=` negates; Ord: `(v_cmp(a, b) == 0)` |
+| `old(e)` in `ensures` (0.34) | wrapper declares `tlw_old_` (str: `g_autofree`, `g_strdup`), fills it inside `if (TLW_CONTRACTS && tlw_contract_begin()) { ..; (void)tlw_contract_end(TRUE); }` after `requires`, before the body call |
+| `forall x in xs: p` / `exists i in a..b: p` (0.34, clauses only) | `gboolean tlw_qN` + a `for` loop that breaks at the deciding element, all inside `if (TLW_CONTRACTS && tlw_contract_begin()) { ..; if (!tlw_contract_end(tlw_qN)) tlw_contract_failed(..); }` |
 | `while c invariant i` (0.15) | `for (;;) { <check i>; if (!(c)) break; .. }` |
 | `unsafe { s }`, `unsafe fn f(..)` (0.17) | the same C as `{ s }` / `fn f(..)`: unsafe only switches off borrow errors; calling an `unsafe fn` needs an unsafe context (E0620) |
 | `-> borrow(a, b) T` (0.17) | the same C as `-> T`: names the parameters a borrowed result points into (checked only) |

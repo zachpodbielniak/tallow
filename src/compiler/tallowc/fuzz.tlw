@@ -59,6 +59,8 @@ struct DomBuild {
 	ids: own {i64: i64},
 	why: own str,
 	max_len: i64,
+	/* strings: ASCII only (--ascii, 0.34) */
+	ascii: bool,
 }
 
 pure fn i64_max() -> i64 {
@@ -113,7 +115,7 @@ pure fn dom_of(c: Compiler, b: DomBuild, t: i64, nn: bool) -> own Dom {
 		return DFloat { lo = -3.4028234663852886e38, hi = 3.4028234663852886e38, special = true };
 	}
 	if k == KStr {
-		return DStr { min_len = 0, max_len = b.max_len };
+		return DStr { min_len = 0, max_len = b.max_len, ascii = b.ascii };
 	}
 	if k == KArray {
 		if is_pointer(c, x.elem) && !x.elem_own {
@@ -453,7 +455,7 @@ pure fn bound_len(c: Compiler, doms: [DField], li: i64, op: Op, other: Expr) -> 
 		return false;
 	}
 	match doms[li].dom {
-		DStr { min_len, max_len } => {
+		DStr { min_len, max_len, ascii } => {
 			let (ok, l, h) = narrow_int(min_len, i64_max(), op, v);
 			if !ok {
 				return false;
@@ -468,7 +470,7 @@ pure fn bound_len(c: Compiler, doms: [DField], li: i64, op: Op, other: Expr) -> 
 			if top > h {
 				top = h;
 			}
-			doms[li].dom = DStr { min_len = l, max_len = top };
+			doms[li].dom = DStr { min_len = l, max_len = top, ascii = ascii };
 			return true;
 		}
 		DArr { elem, min_len, max_len } => {
@@ -510,7 +512,8 @@ pure fn float_below(v: f64) -> f64 {
 	return v - 4.9406564584124654e-324;
 }
 
-/* the domain of each parameter as the report shows it ("" when unbounded) */
+/* the domain of each parameter as the report shows it ("" when it is
+ * `orig`, unbounded; any other `orig`, such as DBool, always shows it) */
 pure fn describe(name: str, d: Dom, orig: Dom) -> own str {
 	return match d {
 		DInt { lo, hi, .. } => match orig {
@@ -518,25 +521,25 @@ pure fn describe(name: str, d: Dom, orig: Dom) -> own str {
 				true => "".dup(),
 				false => "${name} in [${lo}, ${hi}]",
 			},
-			_ => "".dup(),
+			_ => "${name} in [${lo}, ${hi}]",
 		},
 		DFloat { lo, hi, special } => match special {
 			true => "".dup(),
 			false => "${name} in [${float_literal(lo)}, ${float_literal(hi)}]",
 		},
-		DStr { min_len, max_len } => match orig {
-			DStr { min_len = m0, max_len = x0 } => match min_len == m0 && max_len == x0 {
+		DStr { min_len, max_len, .. } => match orig {
+			DStr { min_len = m0, max_len = x0, .. } => match min_len == m0 && max_len == x0 {
 				true => "".dup(),
 				false => "${name}.len() in [${min_len}, ${max_len}]",
 			},
-			_ => "".dup(),
+			_ => "${name}.len() in [${min_len}, ${max_len}]",
 		},
 		DArr { min_len, max_len, .. } => match orig {
 			DArr { min_len = m0, max_len = x0, .. } => match min_len == m0 && max_len == x0 {
 				true => "".dup(),
 				false => "${name}.len() in [${min_len}, ${max_len}]",
 			},
-			_ => "".dup(),
+			_ => "${name}.len() in [${min_len}, ${max_len}]",
 		},
 		_ => "".dup(),
 	};
@@ -547,7 +550,7 @@ pure fn dom_empty(d: Dom) -> bool {
 	return match d {
 		DInt { lo, hi, .. } => lo > hi,
 		DFloat { lo, hi, .. } => lo > hi,
-		DStr { min_len, max_len } => min_len > max_len,
+		DStr { min_len, max_len, .. } => min_len > max_len,
 		DArr { min_len, max_len, .. } => min_len > max_len,
 		_ => false,
 	};
@@ -622,8 +625,62 @@ pure fn find_fn(c: Compiler, name: str) -> i64 {
 	return -1;
 }
 
+/*
+ * the integer sides requires leaves open (still at the type's limit) kept
+ * within max_int of the target (0.34): an unbounded count is generated up
+ * to a million by default, not to 2^63, so a loop over it ends and an
+ * allocation of it fits. Sides requires bounds are kept as written;
+ * max_int <= 0 keeps the type's whole range (--full-range).
+ */
+pure fn cap_dom(d: Dom, orig: Dom, max_int: i64) -> own Dom {
+	if max_int <= 0 {
+		return dom_copy(d);
+	}
+	return match d {
+		DInt { lo, hi, umax } => match orig {
+			DInt { lo = l0, hi = h0, .. } => cap_int(lo, hi, umax, lo == l0, hi == h0, max_int),
+			_ => dom_copy(d),
+		},
+		DArr { elem, min_len, max_len } => DArr { elem = cap_dom(elem, elem, max_int), min_len = min_len, max_len = max_len },
+		DOpt { inner } => DOpt { inner = cap_dom(inner, inner, max_int) },
+		_ => dom_copy(d),
+	};
+}
+
+pure fn cap_int(lo: i64, hi: i64, umax: bool, open_lo: bool, open_hi: bool, m: i64) -> own Dom {
+	let t = int_target(lo, hi);
+	var l = lo;
+	var h = hi;
+	var u = umax;
+	if open_lo {
+		l = int_offset(t, 0 - m, lo, hi);
+	}
+	if open_hi {
+		h = int_offset(t, m, lo, hi);
+		u = false;
+	}
+	return DInt { lo = l, hi = h, umax = u };
+}
+
+/* the fields of every struct and variant of the table, capped */
+pure fn cap_fields(fs: [DField], max_int: i64) -> own [DField] {
+	var out: [DField] = [];
+	for f in fs {
+		out.push(DField { name = f.name.dup(), dom = cap_dom(f.dom, f.dom, max_int) });
+	}
+	return out;
+}
+
 /* plan_fn: the plan for one function (pure: the checked tree in, data out) */
 pure fn plan_fn(c: Compiler, id: i64, max_len: i64) -> own FuzzPlan {
+	return plan_fn_opts(c, id, max_len, false, 1000000);
+}
+
+/*
+ * plan_fn_opts: plan_fn with the 0.34 options: ASCII-only strings, and
+ * the bound on integers requires leaves open (<= 0: the type's range)
+ */
+pure fn plan_fn_opts(c: Compiler, id: i64, max_len: i64, ascii: bool, max_int: i64) -> own FuzzPlan {
 	let f = item_of(c, id);
 	var p = FuzzPlan { item = id, name = f.name.dup(), skip = "", tab = [], params = [], guided = [], filtered = [], bounds = [] };
 	if f.is_async {
@@ -639,7 +696,7 @@ pure fn plan_fn(c: Compiler, id: i64, max_len: i64) -> own FuzzPlan {
 		p.skip = "a generic function".dup();
 		return p;
 	}
-	var b = DomBuild { tab = [], ids = {}, why = "", max_len = max_len };
+	var b = DomBuild { tab = [], ids = {}, why = "", max_len = max_len, ascii = ascii };
 	let params = item_params(c, f);
 	var orig: [DField] = [];
 	for prm in params {
@@ -673,12 +730,26 @@ pure fn plan_fn(c: Compiler, id: i64, max_len: i64) -> own FuzzPlan {
 			p.skip = "`requires` admits no value of `${d.name}`";
 			return p;
 		}
-		let s = describe(d.name, d.dom, orig[i].dom);
-		if s.len() > 0 {
-			p.bounds.push(s);
-		}
 	}
-	p.tab = take(b.tab);
+	var capped: [DField] = [];
+	for i, d in p.params {
+		let cd = cap_dom(d.dom, orig[i].dom, max_int);
+		/* a parameter requires narrowed, shown as generated (capped) */
+		if describe(d.name, d.dom, orig[i].dom).len() > 0 {
+			p.bounds.push(describe(d.name, cd, DBool));
+		}
+		capped.push(DField { name = d.name.dup(), dom = cd });
+	}
+	p.params = capped;
+	var tab: [DNamed] = [];
+	for nd in b.tab {
+		var vs: [DVariant] = [];
+		for v in nd.variants {
+			vs.push(DVariant { name = v.name.dup(), fields = cap_fields(v.fields, max_int) });
+		}
+		tab.push(DNamed { name = nd.name.dup(), is_sum = nd.is_sum, fields = cap_fields(nd.fields, max_int), variants = vs, qual = nd.qual.dup() });
+	}
+	p.tab = tab;
 	return p;
 }
 
@@ -932,6 +1003,8 @@ struct Outcome {
 	timeout: bool,
 	/* the harness itself went wrong (not an input): its message */
 	broken: own str,
+	/* suet (0.34): the coverage files the runs wrote, concatenated */
+	cover: own str,
 }
 
 /* a signal's name */
@@ -949,7 +1022,7 @@ pure fn sig_name(s: i64) -> own str {
  * input is rejected and the rest are not run).
  */
 pure fn read_run(raw: str, n: i64, timeout_secs: i64) -> own Outcome {
-	var o = Outcome { status = [], fail_at = -1, msg = "", timeout = false, broken = "" };
+	var o = Outcome { status = [], fail_at = -1, msg = "", timeout = false, broken = "", cover = "" };
 	for _ in 0..n {
 		o.status.push(3);
 	}
@@ -1033,8 +1106,8 @@ pure fn read_run(raw: str, n: i64, timeout_secs: i64) -> own Outcome {
  * have run; a harness that dies in a requires clause is restarted after
  * that input
  */
-fn run_cases(exe: str, timeout_secs: i64, lines: [str]) -> own Outcome {
-	var all = Outcome { status = [], fail_at = -1, msg = "", timeout = false, broken = "" };
+fn run_cases(cmd: [str], cov_path: str, timeout_secs: i64, lines: [str]) -> own Outcome {
+	var all = Outcome { status = [], fail_at = -1, msg = "", timeout = false, broken = "", cover = "" };
 	var start = 0;
 	while start < lines.len() {
 		var input = buf_new();
@@ -1044,8 +1117,22 @@ fn run_cases(exe: str, timeout_secs: i64, lines: [str]) -> own Outcome {
 			input.push("\n");
 			i += 1;
 		}
-		let raw = run_child([exe.dup(), "${timeout_secs}"], input.str());
+		var argv: [str] = [];
+		for w in cmd {
+			argv.push(w.dup());
+		}
+		argv.push("${timeout_secs}");
+		let raw = run_child(argv, input.str());
 		let o = read_run(raw, lines.len() - start, timeout_secs);
+		if cov_path.len() > 0 && file_exists(cov_path) {
+			/* suet wrote the lines each function ran (when it ended normally) */
+			match read_file(cov_path) {
+				ok t => {
+					all.cover = "${all.cover}${t}";
+				}
+				err _ => {}
+			}
+		}
 		var next = lines.len();
 		for k, s in o.status {
 			all.status.push(s);
@@ -1087,6 +1174,12 @@ struct FuzzOpts {
 	max_len: i64,
 	timeout: i64,
 	tap: bool,
+	/* run on suet instead of the C build (0.34): the harness command
+	 * (tallow-suet run ... FILE, or the built executable) and where suet
+	 * writes its coverage ("" on the C backend) */
+	suet: bool,
+	cmd: own [str],
+	cov_path: own str,
 	/* how to reproduce: the file and the options beyond -f and --seed */
 	file: own str,
 	extra: own str,
@@ -1104,6 +1197,10 @@ struct FuzzResult {
 	call: own str,
 	msg: own str,
 	steps: i64,
+	/* suet (0.34): the function's lines with code and those its inputs ran
+	 * (0 and 0 when not measured) */
+	lines: i64,
+	covered: i64,
 }
 
 /* the harness lines of a batch of arguments for case k */
@@ -1122,7 +1219,7 @@ pure fn depth_at(size: i64) -> i64 {
 }
 
 /* shrink a failing call: greedy, the first failing candidate each round */
-fn shrink_failure(exe: str, p: FuzzPlan, k: i64, o: FuzzOpts, start: own Args, msg: own str, timeout: bool) -> own FuzzResult {
+fn shrink_failure(p: FuzzPlan, k: i64, o: FuzzOpts, start: own Args, msg: own str, timeout: bool) -> own FuzzResult {
 	var cur = start;
 	var cur_msg = msg;
 	var steps = 0;
@@ -1139,7 +1236,7 @@ fn shrink_failure(exe: str, p: FuzzPlan, k: i64, o: FuzzOpts, start: own Args, m
 			}
 			batch.push(Args { vals = vals_copy(cand.vals) });
 		}
-		let out = run_cases(exe, o.timeout, input_lines(p, k, batch));
+		let out = run_cases(o.cmd, "", o.timeout, input_lines(p, k, batch));
 		tries += batch.len();
 		/* only a failure of the same kind: a timeout does not stand in for a crash */
 		if out.fail_at < 0 || out.timeout != timeout {
@@ -1150,15 +1247,15 @@ fn shrink_failure(exe: str, p: FuzzPlan, k: i64, o: FuzzOpts, start: own Args, m
 		steps += 1;
 	}
 	return FuzzResult { name = p.name.dup(), verdict = "FAILED", passed = 0, rejected = 0, detail = "",
-		call = show_call(p.tab, p.name, p.params, cur), msg = cur_msg, steps = steps };
+		call = show_call(p.tab, p.name, p.params, cur), msg = cur_msg, steps = steps, lines = 0, covered = 0 };
 }
 
 /*
  * fuzz_plan: generate and run inputs for one function until `runs` of
  * them pass its requires and run, one fails, or too many are rejected
  */
-fn fuzz_plan(exe: str, p: FuzzPlan, k: i64, o: FuzzOpts) -> own FuzzResult {
-	var res = FuzzResult { name = p.name.dup(), verdict = "ok", passed = 0, rejected = 0, detail = "", call = "", msg = "", steps = 0 };
+fn fuzz_plan(p: FuzzPlan, k: i64, o: FuzzOpts) -> own FuzzResult {
+	var res = FuzzResult { name = p.name.dup(), verdict = "ok", passed = 0, rejected = 0, detail = "", call = "", msg = "", steps = 0, lines = 0, covered = 0 };
 	if p.skip.len() > 0 {
 		res.verdict = "skipped".dup();
 		res.detail = p.skip.dup();
@@ -1166,6 +1263,7 @@ fn fuzz_plan(exe: str, p: FuzzPlan, k: i64, o: FuzzOpts) -> own FuzzResult {
 	}
 	var r = rng_for(o.seed, p.name);
 	var idx = 0;
+	var cov = "".dup();
 	let limit = o.runs * 10 + 100;
 	while res.passed < o.runs && res.passed + res.rejected < limit {
 		/* a batch the size of what is missing, grown by the rejection rate */
@@ -1178,13 +1276,15 @@ fn fuzz_plan(exe: str, p: FuzzPlan, k: i64, o: FuzzOpts) -> own FuzzResult {
 		}
 		var batch: [Args] = [];
 		for _ in 0..want {
-			let size = idx % 100;
+			/* the size grows over the run (0.34): small inputs first */
+			let size = size_at(idx, o.runs);
 			let (a, nx) = gen_args(p.tab, p.params, size, depth_at(size), r);
 			batch.push(a);
 			r = nx;
 			idx += 1;
 		}
-		let out = run_cases(exe, o.timeout, input_lines(p, k, batch));
+		let out = run_cases(o.cmd, o.cov_path, o.timeout, input_lines(p, k, batch));
+		cov = "${cov}${out.cover}";
 		for s in out.status {
 			if s == 0 {
 				res.passed += 1;
@@ -1199,12 +1299,15 @@ fn fuzz_plan(exe: str, p: FuzzPlan, k: i64, o: FuzzOpts) -> own FuzzResult {
 		}
 		if out.fail_at >= 0 {
 			let start = Args { vals = vals_copy(batch[out.fail_at].vals) };
-			var f = shrink_failure(exe, p, k, o, start, out.msg.dup(), out.timeout);
+			var f = shrink_failure(p, k, o, start, out.msg.dup(), out.timeout);
 			f.passed = res.passed;
 			f.rejected = res.rejected;
 			return f;
 		}
 	}
+	let (nl, nc) = coverage_of(cov, p.name, o.file.basename());
+	res.lines = nl;
+	res.covered = nc;
 	if res.passed < o.runs {
 		res.verdict = "gave up".dup();
 	} else {
@@ -1212,6 +1315,39 @@ fn fuzz_plan(exe: str, p: FuzzPlan, k: i64, o: FuzzOpts) -> own FuzzResult {
 		res.passed = o.runs;
 	}
 	return res;
+}
+
+/*
+ * coverage_of (0.34): the lines with code of function `name` in `file`
+ * and how many of them ran, over suet's coverage records (`NAME TAB FILE
+ * TAB code lines TAB run lines`, one per function and run, merged)
+ */
+pure fn coverage_of(text: str, name: str, file: str) -> (i64, i64) {
+	var has: {i64: bool} = {};
+	var ran: {i64: bool} = {};
+	for line in text.lines() {
+		let w = line.split("\t");
+		if w.len() < 4 || w[0] != name || w[1].basename() != file {
+			continue;
+		}
+		for x in w[2].split(",") {
+			match x.parse_i64() {
+				some l => {
+					has[l] = true;
+				}
+				none => {}
+			}
+		}
+		for x in w[3].split(",") {
+			match x.parse_i64() {
+				some l => {
+					ran[l] = true;
+				}
+				none => {}
+			}
+		}
+	}
+	return (has.len(), ran.len());
 }
 
 /* the rejection rate, as the report gives it */
@@ -1265,12 +1401,16 @@ pure fn report_text(o: FuzzOpts, plans: [FuzzPlan], results: [FuzzResult]) -> (o
 		if g.len() > 0 {
 			gs = " (${g})";
 		}
+		var cv = "".dup();
+		if r.lines > 0 {
+			cv = ", ${r.covered}/${r.lines} lines covered";
+		}
 		if r.verdict == "ok" {
 			passed += 1;
 			if o.tap {
-				b.push("ok ${i + 1} - ${r.name} # ${r.passed} runs${gs}\n");
+				b.push("ok ${i + 1} - ${r.name} # ${r.passed} runs${cv}${gs}\n");
 			} else {
-				b.push("${r.name}: ok, ${r.passed} runs${gs}\n");
+				b.push("${r.name}: ok, ${r.passed} runs${cv}${gs}\n");
 			}
 		} else if r.verdict == "skipped" {
 			skipped += 1;

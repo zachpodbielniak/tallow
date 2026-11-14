@@ -1,0 +1,10 @@
+/* ?P == ?P needs impl Eq or impl Ord for P (0.34) */
+struct P {
+	x: i64,
+}
+
+fn main() {
+	let a: ?P = P { x = 1 };
+	let b: ?P = none;
+	print("${a == b}");
+}

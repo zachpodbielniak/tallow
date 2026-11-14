@@ -1,0 +1,27 @@
+/* optionals of a type with impl Eq / impl Ord compare through it (0.34) */
+import tallow.ops;
+
+struct P {
+	x: i64,
+	y: i64,
+}
+
+impl Eq for P {
+	fn eq(self, o: P) -> bool = self.x == o.x && self.y == o.y;
+}
+
+struct V {
+	n: i64,
+}
+
+impl Ord for V {
+	fn cmp(self, o: V) -> i64 = self.n - o.n;
+}
+
+fn same(a: ?P, b: ?P) -> bool = a == b;
+
+fn differ(a: ?V, b: V) -> bool = a != b;
+
+fn main() {
+	print("${same(P { x = 1, y = 2 }, none)} ${differ(none, V { n = 1 })}");
+}

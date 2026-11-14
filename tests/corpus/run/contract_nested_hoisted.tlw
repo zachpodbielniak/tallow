@@ -1,6 +1,6 @@
 /* a clause that calls its own function inside a short-circuit (its value
  * needs statements first) is evaluated with nested checks off: before
- * 0.33.2 the call ran before tlw_contract_begin and recursed until the
+ * 0.35.1 the call ran before tlw_contract_begin and recursed until the
  * stack overflowed */
 pure fn pick(n: i64, k: i64) -> ?i64
 	ensures (result ?? 0) >= 0

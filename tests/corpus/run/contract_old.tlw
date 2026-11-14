@@ -1,0 +1,53 @@
+/* old(e) and quantifiers (0.34) on both backends: every clause holds */
+fn push_one(xs: [i64], v: i64)
+	ensures xs.len() == old(xs.len()) + 1
+	ensures xs[xs.len() - 1] == v
+	ensures forall i in 0..old(xs.len()): xs[i] == old(xs.len()) - old(xs.len()) + xs[i]
+{
+	xs.push(v);
+}
+
+fn shout(s: own str) -> own str
+	ensures result.len() == old(s.len()) + 1
+	ensures result.starts_with(old(s))
+{
+	return "${s}!";
+}
+
+pure fn sorted(xs: [i64]) -> bool {
+	return forall_sorted(xs);
+}
+
+pure fn forall_sorted(xs: [i64]) -> bool
+	ensures result == (forall i in 1..xs.len(): xs[i - 1] <= xs[i])
+{
+	var i = 1;
+	while i < xs.len()
+		invariant i >= 1
+		invariant forall j in 1..i: xs[j - 1] <= xs[j]
+	{
+		if xs[i - 1] > xs[i] {
+			return false;
+		}
+		i += 1;
+	}
+	return true;
+}
+
+pure fn has_neg(xs: [i64]) -> bool
+	ensures result == (exists x in xs: x < 0)
+{
+	for x in xs {
+		if x < 0 {
+			return true;
+		}
+	}
+	return false;
+}
+
+fn main() {
+	var xs: [i64] = [1, 2];
+	push_one(xs, 7);
+	let n = xs.len();
+	print("${n} ${shout("ab".dup())} ${sorted(xs)} ${sorted([3, 1])} ${has_neg(xs)} ${has_neg([1, -1])}");
+}

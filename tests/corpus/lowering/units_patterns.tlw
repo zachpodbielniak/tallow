@@ -1,0 +1,12 @@
+/* unit patterns (0.35): `3<s> =>` compares the plain number */
+unit s;
+
+fn main() {
+	let t = 1<s>;
+	let w = match t {
+		0<s> => "now",
+		1<s> => "a second",
+		_ => "later",
+	};
+	print(w);
+}

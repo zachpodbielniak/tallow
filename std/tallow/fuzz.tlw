@@ -22,8 +22,6 @@
  */
 module tallow.fuzz prefix "tallow_fuzz";
 
-extern include "unistd.h";
-
 /* ---- the generator: splitmix64, a value ---- */
 
 /* the PRNG state; every step returns the next one */
@@ -90,14 +88,16 @@ pure fn rng_for(seed: u64, name: str) -> own Rng {
 /*
  * the values a parameter may take. DInt bounds are inclusive; for a u64
  * they cover [0, i64 max] and `umax` adds u64 max (written -1). DFloat
- * `special` allows NaN, the infinities and -0.0. DRef is entry `id` of
+ * `special` allows NaN, the infinities and -0.0. DStr lengths count
+ * bytes; its text is UTF-8 (multi-byte, wide and combining characters,
+ * control bytes, never NUL) unless `ascii` (0.34). DRef is entry `id` of
  * the table of named types.
  */
 type Dom =
 	| DInt { lo: i64, hi: i64, umax: bool }
 	| DBool
 	| DFloat { lo: f64, hi: f64, special: bool }
-	| DStr { min_len: i64, max_len: i64 }
+	| DStr { min_len: i64, max_len: i64, ascii: bool }
 	| DArr { elem: own Dom, min_len: i64, max_len: i64 }
 	| DOpt { inner: own Dom }
 	| DRef { id: i64 };
@@ -173,7 +173,7 @@ pure fn dom_copy(d: Dom) -> own Dom {
 		DInt { lo, hi, umax } => DInt { lo = lo, hi = hi, umax = umax },
 		DBool => DBool,
 		DFloat { lo, hi, special } => DFloat { lo = lo, hi = hi, special = special },
-		DStr { min_len, max_len } => DStr { min_len = min_len, max_len = max_len },
+		DStr { min_len, max_len, ascii } => DStr { min_len = min_len, max_len = max_len, ascii = ascii },
 		DArr { elem, min_len, max_len } => DArr { elem = dom_copy(elem), min_len = min_len, max_len = max_len },
 		DOpt { inner } => DOpt { inner = dom_copy(inner) },
 		DRef { id } => DRef { id = id },
@@ -222,11 +222,57 @@ pure fn int_offset(t: i64, d: i64, lo: i64, hi: i64) -> i64
 	return ((t as u64) - mag) as i64;
 }
 
+/* ---- sizes (0.34) ---- */
+
 /*
- * an integer of [lo, hi]: mostly near the target with a radius that grows
- * with `size`, sometimes a boundary (the bounds and their neighbours, 0,
- * 1, -1), sometimes anywhere in the range, sometimes of a random bit
- * length; u64 max when `umax`
+ * the size inputs grow to, QuickCheck's: a run starts with small values
+ * and short strings and reaches this size at its last input
+ */
+pure fn size_max() -> i64 {
+	return 100;
+}
+
+/* the size of input `idx` of a run of `runs`: 0 first, size_max() last */
+pure fn size_at(idx: i64, runs: i64) -> i64 {
+	if runs <= 1 || idx >= runs - 1 {
+		return size_max();
+	}
+	if idx <= 0 {
+		return 0;
+	}
+	return idx * size_max() / (runs - 1);
+}
+
+/* how far from the target an integer may go at a size: grows as size^3 */
+pure fn int_window(size: i64) -> i64 {
+	var s = size;
+	if s < 0 {
+		s = 0;
+	}
+	if s > 100000 {
+		s = 100000;
+	}
+	return s * s * s + s + 1;
+}
+
+/* the bit lengths an integer may have at a size: 1 at 0, all 63 at size_max() */
+pure fn int_bits(size: i64) -> i64 {
+	if size >= size_max() {
+		return 63;
+	}
+	if size <= 0 {
+		return 1;
+	}
+	return 1 + size * 62 / size_max();
+}
+
+/*
+ * an integer of [lo, hi]: a boundary of the domain now and then (the
+ * bounds and their neighbours, the target, +-1, and u64 max when `umax`)
+ * at every size; otherwise a value whose distance from the target grows
+ * with `size` (0.34): within int_window(size) of it, uniformly or near
+ * it, or of a random bit length up to int_bits(size). Small inputs
+ * first, the whole domain by size_max().
  */
 pure fn gen_int(lo: i64, hi: i64, umax: bool, size: i64, r: own Rng) -> (i64, own Rng)
 	requires lo <= hi
@@ -251,12 +297,13 @@ pure fn gen_int(lo: i64, hi: i64, umax: bool, size: i64, r: own Rng) -> (i64, ow
 		};
 		return (v, r2);
 	}
+	let win = int_window(size);
 	if k == 1 {
-		return rng_range(r1, lo, hi);
+		return rng_range(r1, int_offset(t, 0 - win, lo, hi), int_offset(t, win, lo, hi));
 	}
 	if k <= 4 {
-		/* a random bit length: small and huge magnitudes alike */
-		let (bits, r2) = rng_below(r1, 63);
+		/* a random bit length: small and large magnitudes alike */
+		let (bits, r2) = rng_below(r1, int_bits(size) as u64);
 		let (x, r3) = rng_next(r2);
 		let m = (x & ((1 << (bits + 1)) - 1)) as i64;
 		let (neg, r4) = rng_below(r3, 2);
@@ -337,14 +384,29 @@ pure fn gen_float(lo: f64, hi: f64, special: bool, size: i64, r: own Rng) -> (f6
 
 /* ---- strings and lengths ---- */
 
-/* a length of [min_len, max_len] that grows with size (min_len at depth 0) */
+/*
+ * a length of [min_len, max_len] that grows with size: up to min_len at
+ * size 0 (or depth 0), all of max_len at size_max() (0.34)
+ */
 pure fn gen_len(min_len: i64, max_len: i64, size: i64, depth: i64, r: own Rng) -> (i64, own Rng)
 	requires min_len >= 0 && min_len <= max_len
 	ensures result.0 >= min_len && result.0 <= max_len
 {
+	var s = size;
+	if s > size_max() {
+		s = size_max();
+	}
+	if s < 0 {
+		s = 0;
+	}
 	var top = max_len;
-	if size < top {
-		top = size;
+	if max_len <= 1000000000 {
+		top = (max_len * s + size_max() - 1) / size_max();
+	} else {
+		top = max_len / size_max() * s;
+	}
+	if top > max_len {
+		top = max_len;
 	}
 	if depth <= 0 || top < min_len {
 		top = min_len;
@@ -352,7 +414,7 @@ pure fn gen_len(min_len: i64, max_len: i64, size: i64, depth: i64, r: own Rng) -
 	return rng_range(r, min_len, top);
 }
 
-/* a byte for a generated string: printable ASCII, now and then a tab or a newline */
+/* a byte for a generated ASCII string: printable, now and then a tab or a newline */
 pure fn gen_char(r: own Rng) -> (u8, own Rng)
 	ensures result.0 == 9 || result.0 == 10 || (result.0 >= 32 && result.0 < 127)
 {
@@ -367,19 +429,192 @@ pure fn gen_char(r: own Rng) -> (u8, own Rng)
 	return ((c + 32) as u8, r2);
 }
 
-pure fn gen_str(min_len: i64, max_len: i64, size: i64, r: own Rng) -> (own str, own Rng)
+/* the UTF-8 length of a code point */
+pure fn utf8_len(cp: i64) -> i64
+	ensures result >= 1 && result <= 4
+{
+	if cp < 0x80 {
+		return 1;
+	}
+	if cp < 0x800 {
+		return 2;
+	}
+	if cp < 0x10000 {
+		return 3;
+	}
+	return 4;
+}
+
+/* the UTF-8 bytes of a code point (not a surrogate, at most U+10FFFF) */
+pure fn utf8_of(cp: i64) -> own [u8]
+	requires cp >= 0 && cp <= 0x10FFFF && (cp < 0xD800 || cp >= 0xE000)
+	ensures result.len() == utf8_len(cp)
+{
+	if cp < 0x80 {
+		return [cp as u8];
+	}
+	if cp < 0x800 {
+		return [(0xC0 | (cp >> 6)) as u8, (0x80 | (cp & 0x3F)) as u8];
+	}
+	if cp < 0x10000 {
+		return [(0xE0 | (cp >> 12)) as u8, (0x80 | ((cp >> 6) & 0x3F)) as u8, (0x80 | (cp & 0x3F)) as u8];
+	}
+	return [(0xF0 | (cp >> 18)) as u8, (0x80 | ((cp >> 12) & 0x3F)) as u8, (0x80 | ((cp >> 6) & 0x3F)) as u8,
+		(0x80 | (cp & 0x3F)) as u8];
+}
+
+/*
+ * a code point for generated text (0.34): mostly printable ASCII, and
+ * Latin and Greek letters (2 bytes), combining marks (U+0300..U+036F,
+ * which attach to the character before), CJK ideographs (3 bytes, two
+ * columns wide), other BMP characters, emoji and astral characters (4
+ * bytes), and control bytes (never NUL). `ascii`: gen_char's set only.
+ */
+pure fn gen_cp(ascii: bool, r: own Rng) -> (i64, own Rng)
+	ensures result.0 >= 1 && result.0 <= 0x10FFFF && (result.0 < 0xD800 || result.0 >= 0xE000)
+	ensures !ascii || result.0 == 9 || result.0 == 10 || (result.0 >= 32 && result.0 < 127)
+{
+	if ascii {
+		let (c, r1) = gen_char(r);
+		return (c as i64, r1);
+	}
+	let (k, r1) = rng_below(r, 32);
+	if k < 16 {
+		let (c, r2) = gen_char(r1);
+		return (c as i64, r2);
+	}
+	if k < 20 {
+		let (x, r2) = rng_range(r1, 0xA0, 0x3FF);
+		return (x, r2);
+	}
+	if k < 22 {
+		let (x, r2) = rng_range(r1, 0x300, 0x36F);
+		return (x, r2);
+	}
+	if k < 25 {
+		let (x, r2) = rng_range(r1, 0x4E00, 0x9FFF);
+		return (x, r2);
+	}
+	if k < 27 {
+		/* the rest of the BMP, around the surrogates */
+		let (x, r2) = rng_range(r1, 0x800, 0xFFFD - 0x800);
+		if x >= 0xD800 {
+			return (x + 0x800, r2);
+		}
+		return (x, r2);
+	}
+	if k < 29 {
+		let (x, r2) = rng_range(r1, 0x1F300, 0x1FAFF);
+		return (x, r2);
+	}
+	if k < 30 {
+		let (x, r2) = rng_range(r1, 0x10000, 0x10FFFF);
+		return (x, r2);
+	}
+	/* a control byte: 1..31 or DEL */
+	let (x, r2) = rng_range(r1, 1, 32);
+	if x == 32 {
+		return (127, r2);
+	}
+	return (x, r2);
+}
+
+/*
+ * a string of min_len..max_len bytes (the length grows with size) of
+ * whole UTF-8 characters: a character that does not fit the bytes left
+ * gives way to an ASCII one, so the length is exact
+ */
+pure fn gen_str(min_len: i64, max_len: i64, ascii: bool, size: i64, r: own Rng) -> (own str, own Rng)
 	requires min_len >= 0 && min_len <= max_len
 	ensures result.0.len() >= min_len && result.0.len() <= max_len
 {
 	let (n, r1) = gen_len(min_len, max_len, size, 1, r);
 	var cur = r1;
 	var b = buf_new();
-	for _ in 0..n {
-		let (ch, nx) = gen_char(cur);
-		b.push_byte(ch);
+	while b.len() < n {
+		let (cp, nx) = gen_cp(ascii, cur);
 		cur = nx;
+		if utf8_len(cp) > n - b.len() {
+			let (ch, nx2) = gen_char(cur);
+			b.push_byte(ch);
+			cur = nx2;
+		} else {
+			for byte in utf8_of(cp) {
+				b.push_byte(byte);
+			}
+		}
 	}
 	return (b.take(), cur);
+}
+
+/* is s well-formed UTF-8 (no overlongs, surrogates or code points past U+10FFFF)? */
+pure fn utf8_valid(s: str) -> bool {
+	let bs = s.bytes();
+	var i = 0;
+	while i < bs.len() {
+		let c = bs[i] as i64;
+		var n = 0;
+		var cp = 0;
+		if c < 0x80 {
+			i += 1;
+			continue;
+		} else if c >= 0xC2 && c <= 0xDF {
+			n = 1;
+			cp = c & 0x1F;
+		} else if c >= 0xE0 && c <= 0xEF {
+			n = 2;
+			cp = c & 0x0F;
+		} else if c >= 0xF0 && c <= 0xF4 {
+			n = 3;
+			cp = c & 0x07;
+		} else {
+			return false;
+		}
+		if i + n >= bs.len() {
+			return false;
+		}
+		for j in 1..n + 1 {
+			if !utf8_cont(bs[i + j]) {
+				return false;
+			}
+			cp = (cp << 6) | ((bs[i + j] as i64) & 0x3F);
+		}
+		if (n == 2 && cp < 0x800) || (n == 3 && cp < 0x10000) || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF) {
+			return false;
+		}
+		i += n + 1;
+	}
+	return true;
+}
+
+/* is byte c a UTF-8 continuation byte? */
+pure fn utf8_cont(c: u8) -> bool {
+	return (c & 0xC0) == 0x80;
+}
+
+/* the byte offsets where the characters of s start */
+pure fn char_starts(s: str) -> own [i64] {
+	var out: [i64] = [];
+	for i, c in s.bytes() {
+		if !utf8_cont(c) {
+			out.push(i);
+		}
+	}
+	return out;
+}
+
+/* the whole characters of s that fit n bytes, padded with `a` to n */
+pure fn utf8_prefix(s: str, n: i64) -> own str {
+	var cut = 0;
+	for st in char_starts(s) {
+		if st <= n {
+			cut = st;
+		}
+	}
+	if s.len() <= n {
+		cut = s.len();
+	}
+	return "${s[0..cut]}${"a".repeat(n - cut)}";
 }
 
 /* ---- generation ---- */
@@ -448,8 +683,8 @@ pure fn gen(tab: [DNamed], d: Dom, size: i64, depth: i64, r: own Rng) -> (own Va
 			let (f, r1) = gen_float(lo, hi, special, size, r);
 			return (VFloat { f = f }, r1);
 		}
-		DStr { min_len, max_len } => {
-			let (s, r1) = gen_str(min_len, max_len, size, r);
+		DStr { min_len, max_len, ascii } => {
+			let (s, r1) = gen_str(min_len, max_len, ascii, size, r);
 			return (VStr { s = s }, r1);
 		}
 		DArr { elem, min_len, max_len } => {
@@ -590,26 +825,54 @@ pure fn shrink(tab: [DNamed], d: Dom, v: Val) -> own [Val] {
 		DStr { min_len, .. } => {
 			match v {
 				VStr { s } => {
+					/* whole characters only, so a candidate stays UTF-8 */
 					let n = s.len();
+					let starts = char_starts(s);
 					if n > min_len {
-						out.push(VStr { s = s[0..min_len] });
+						out.push(VStr { s = utf8_prefix(s, min_len) });
 						let h = (n + min_len) / 2;
 						if h > min_len && h < n {
-							out.push(VStr { s = s[0..h] });
+							out.push(VStr { s = utf8_prefix(s, h) });
 						}
 						var k = 0;
-						while k < n && k < 16 {
-							out.push(VStr { s = "${s[0..k]}${s[k + 1..]}" });
+						while k < starts.len() && k < 16 {
+							var end = n;
+							if k + 1 < starts.len() {
+								end = starts[k + 1];
+							}
+							if n - (end - starts[k]) >= min_len {
+								out.push(VStr { s = "${s[0..starts[k]]}${s[end..]}" });
+							}
 							k += 1;
 						}
 					}
-					/* simpler characters: the first that is not `a` becomes `a` */
+					/* toward ASCII (0.34): the first character that is not
+					 * ASCII becomes `a` (padded back to min_len) */
 					let bs = s.bytes();
 					var j = 0;
-					while j < bs.len() {
+					var done = false;
+					while j < starts.len() && !done {
+						let st = starts[j];
+						if bs[st] >= 128 {
+							var end = n;
+							if j + 1 < starts.len() {
+								end = starts[j + 1];
+							}
+							var t = "${s[0..st]}a${s[end..]}";
+							if t.len() < min_len {
+								t = "${t}${"a".repeat(min_len - t.len())}";
+							}
+							out.push(VStr { s = t });
+							done = true;
+						}
+						j += 1;
+					}
+					/* simpler characters: the first that is not `a` becomes `a` */
+					j = 0;
+					while j < bs.len() && !done {
 						if bs[j] != 97 {
 							out.push(VStr { s = "${s[0..j]}a${s[j + 1..]}" });
-							break;
+							done = true;
 						}
 						j += 1;
 					}
@@ -845,6 +1108,12 @@ pure fn str_literal(s: str) -> own str {
 			b.push("\\n");
 		} else if c == 9 {
 			b.push("\\t");
+		} else if c < 32 || c == 127 {
+			/* other control bytes (0.34): an escape, not the raw byte */
+			let digits = "0123456789abcdef";
+			let hi = (c >> 4) as i64;
+			let lo = (c & 15) as i64;
+			b.push("\\x${digits[hi..hi + 1]}${digits[lo..lo + 1]}");
 		} else {
 			b.push_byte(c);
 		}
@@ -1021,9 +1290,9 @@ fn fuzz_str(r: FuzzIn) -> own str {
 
 /* SIGALRM after secs seconds (0 disarms): a hung input dies, and its
  * death is the harness's report */
-fn fuzz_alarm(secs: i64) = inline c (secs) {
-	alarm((unsigned int)secs);
-}
+/* arm the per-input timer: SIGALRM stops the harness after `secs` (0
+ * cancels); a runtime function, so the suet backend has it too (0.34) */
+extern fn fuzz_alarm(secs: i64) = "tlw_fuzz_alarm";
 
 /* a progress line on stderr (unbuffered, so it survives a crash) */
 fn fuzz_mark(what: str, k: i64) {
@@ -1090,7 +1359,7 @@ test "gen_float stays finite and in range unless specials are allowed" {
 
 test "strings and arrays keep their length bounds" {
 	let tab: [DNamed] = [];
-	let d = DArr { elem = DStr { min_len = 1, max_len = 3 }, min_len = 2, max_len = 4 };
+	let d = DArr { elem = DStr { min_len = 1, max_len = 3, ascii = false }, min_len = 2, max_len = 4 };
 	var r = rng_new(11);
 	for k in 0..500 {
 		let (v, nx) = gen(tab, d, k % 50, 4, r);
@@ -1157,7 +1426,7 @@ test "strings and arrays shrink shorter, sums to earlier variants" {
 		DVariant { name = "Node", fields = [DField { name = "l", dom = DRef { id = 1 } }, DField { name = "v", dom = DRef { id = 0 } }] }],
 		qual = "T." };
 	let tab = [pt, tree];
-	let s = shrink(tab, DStr { min_len = 0, max_len = 9 }, VStr { s = "hello" });
+	let s = shrink(tab, DStr { min_len = 0, max_len = 9, ascii = true }, VStr { s = "hello" });
 	match s[0] {
 		VStr { s = x } => assert(x == ""),
 		_ => assert(false),
@@ -1172,9 +1441,93 @@ test "strings and arrays shrink shorter, sums to earlier variants" {
 	assert(show(tab, DRef { id = 1 }, node) == "T.Node { l = T.Leaf, v = P { x = 4 } }");
 }
 
+test "sizes grow over a run: small first, the whole domain at the end" {
+	assert(size_at(0, 100) == 0);
+	assert(size_at(99, 100) == size_max());
+	assert(size_at(50, 101) == 50);
+	assert(size_at(0, 1) == size_max());
+	let full = DInt { lo = -9223372036854775807 - 1, hi = 9223372036854775807, umax = false };
+	var r = rng_new(3);
+	var big = false;
+	for _ in 0..2000 {
+		let (v, nx) = gen([], full, 0, 4, r);
+		r = nx;
+		match v {
+			VInt { i } => {
+				/* size 0: within the window, or a domain boundary */
+				assert((i >= -2 && i <= 2) || i == 9223372036854775807 || i == -9223372036854775807 - 1 || i == 9223372036854775806 || i == -9223372036854775807);
+			}
+			_ => assert(false),
+		}
+	}
+	for _ in 0..2000 {
+		let (v, nx) = gen_int(-9223372036854775807 - 1, 9223372036854775807, false, size_max(), r);
+		r = nx;
+		if v > 1000000000000 || v < -1000000000000 {
+			big = true;
+		}
+	}
+	assert(big);
+	let (n0, _) = gen_len(0, 32, 0, 4, rng_new(1));
+	assert(n0 == 0);
+}
+
+test "text is UTF-8 of the asked byte length, without NUL; ascii keeps to ASCII" {
+	var r = rng_new(17);
+	var multi = false;
+	for k in 0..600 {
+		let (s, nx) = gen_str(0, 24, false, k % 101, r);
+		r = nx;
+		assert(s.len() <= 24);
+		assert(utf8_valid(s));
+		for c in s.bytes() {
+			assert(c != 0);
+			if c >= 128 {
+				multi = true;
+			}
+		}
+		let (a, nx2) = gen_str(3, 9, true, k % 101, r);
+		r = nx2;
+		assert(a.len() >= 3 && a.len() <= 9);
+		for c in a.bytes() {
+			assert(c >= 9 && c < 127);
+		}
+	}
+	assert(multi);
+	assert(utf8_valid("aé中🎉"));
+	assert(!utf8_valid("\xc3"));
+	assert(utf8_len(0x4E2D) == 3 && utf8_len(0x1F389) == 4);
+}
+
+test "strings shrink by whole characters, toward ASCII" {
+	let tab: [DNamed] = [];
+	let d = DStr { min_len = 2, max_len = 32, ascii = false };
+	var cur = "中é🎉x".dup();
+	var steps = 0;
+	var moved = true;
+	while moved && steps < 100 {
+		moved = false;
+		for cand in shrink(tab, d, VStr { s = cur.dup() }) {
+			match cand {
+				VStr { s } => {
+					assert(utf8_valid(s));
+					assert(s.len() >= 2);
+					/* the "property": fails while the string has 2+ bytes */
+					cur = s.dup();
+					moved = true;
+				}
+				_ => {}
+			}
+			break;
+		}
+		steps += 1;
+	}
+	assert(cur == "aa");
+}
+
 test "encode and the harness readers agree" {
 	let tab: [DNamed] = [];
-	let ds = [DInt { lo = -5, hi = 5, umax = false }, DStr { min_len = 0, max_len = 9 }, DFloat { lo = -1.0, hi = 1.0, special = true },
+	let ds = [DInt { lo = -5, hi = 5, umax = false }, DStr { min_len = 0, max_len = 9, ascii = true }, DFloat { lo = -1.0, hi = 1.0, special = true },
 		DBool, DInt { lo = 0, hi = 9223372036854775807, umax = true }];
 	let a = Args { vals = [VInt { i = -3 }, VStr { s = "a b\n\"$" }, VFloat { f = 0.1 }, VBool { b = true }, VInt { i = -1 }] };
 	var params: [DField] = [];

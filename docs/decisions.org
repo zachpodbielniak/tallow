@@ -38,6 +38,8 @@
 | Capabilities | opt-in: nothing is checked or sandboxed until a module or function outside the standard library declares =uses= capabilities (=uses none;= declares an empty set); the compiler checks kinds (=fs.read=, =fs.write=, =net.connect=, =net.bind=, =exec=, =env=, =ffi=, =gui=), the sandbox enforces paths and ports; =main= applies its own grant through Landlock and a raw seccomp BPF filter (no libseccomp); function values are charged where they are made; unknown GIR namespaces and user =extern fn= need =ffi=; =gui= is coarse (reads the whole filesystem); E10xx codes (decided 2026-11-12 with 0.18; see [[#capabilities][why]]) |
 | C prefixes | types =Tlw*=, functions =tlw_*=, macros =TLW_*=; libtallow =Tallow*= / =tallow_*= |
 | Units of measure | part of a number's type (=f64<m/s>=), a normalized product of base units with integer exponents, compared by canonical key; checked by pure functions (=tallowc.units=) and erased in the C; plain literals are dimensionless and units are written =5.0<m>=; =*= and =/= combine, =+=, =-=, comparisons need equal units; conversions only through functions, =as= adds or strips a unit but never relabels; units stop at C/GIR parameters (explicit =as f64=); E11xx codes (decided 2026-11-13 with 0.30; see [[#units][why]]) |
+| Scaled units | =unit km = 1000 * m;= is a base of its own with an exact integer-ratio factor; =x.to<U>()= converts between units whose expansions match, multiplying by the ratio; integers only by whole factors (E1115); no offsets (decided 2026-11-14 with 0.35; see [[#scaled-units][why]]) |
+| Unit variables | =fn sq<u>(x: f64<u>) -> f64<u^2>=: a =<...>= name marked =unit= or used only inside units; a rigid base unit in the body, erased, so one C function for every unit; solved per call by integer Gauss-Jordan elimination over unit keys (=tallowc.units=, pure) (decided 2026-11-14 with 0.35; see [[#unit-variables][why]]) |
 
 * Why these
 :PROPERTIES:
@@ -225,11 +227,53 @@ The motivating bug is a pressure in psi passed where a speed in knots goes: both
 - *Normalized products with integer exponents, keyed by a string.* =kg*m/s^2= is the map ={kg: 1, m: 1, s: -2}=, stored as a sorted key (="std:kg^1*std:m^1*std:s^-2"=), so equality is string equality and the algebra is a handful of =pure= functions over keys in =tallowc.units=, with test blocks, outside the checker. Bases are named =module:unit=, so two modules' =unit m;= are different units, like two modules' =struct P=. Aliases (=unit N = kg*m/s^2;=) resolve to the key of their definition: an alias is the same unit, not a new one.
 - *Plain literals are dimensionless; the unit is written on the literal.* F# makes the same choice. Letting =5.0= adopt the other operand's unit in =x + 5.0= would make =airspeed + 5.0= mean knots silently, which is the class of bug the feature exists for. =5.0<m>= is short, reads like the type, and keeps =2.0 * x= (dimensionless scaling) free of ceremony. A polymorphic zero (=x > 0.0= for any unit) was considered and left out: one special literal is one more rule, and =0.0<m>= is clearer.
 - *The literal syntax is safe by construction.* =NUMBER<...>= with a plain =>= was always a type error before units (it orders a =bool=), and the =<= must touch the number, so no program that compiled changes meaning; =0<n=, =0 < n= and =0<n>>1= stay comparisons. The same touching rule on types fixes =x as f64 < y=, which the type-argument parser used to swallow.
-- *Conversions are functions, never casts.* =as= adds a unit to a plain number or strips one (both visible), and =f64<knots> as f64<psi>= is E1106: relabelling is the bug. Declared scale factors (=unit km = 1000 * m;= with =convert(x, km)=) were weighed and left for later: they need a rule for which units are related, exact factors (=1852/3600=) and a story for offsets (degrees Celsius); a function is explicit, testable and costs nothing.
+- *Conversions are functions, never casts.* =as= adds a unit to a plain number or strips one (both visible), and =f64<knots> as f64<psi>= is E1106: relabelling is the bug. Declared scale factors (=unit km = 1000 * m;= with =convert(x, km)=) were weighed and left for later: they need a rule for which units are related, exact factors (=1852/3600=) and a story for offsets (degrees Celsius); a function is explicit, testable and costs nothing. (Added in 0.35, [[#scaled-units][below]].)
 - *Explicit at the C boundary.* A unit-carrying value passed to an =extern fn= or GIR function's plain number is E1105 rather than stripped implicitly: the =as f64= marks exactly where the checking stops. Implicit stripping would be convenient for =sqrt= and =print= but would make every C call a hole the reader cannot see.
-- *Unit variables in generic signatures are left out.* =fn sq<u>(x: f64<u>) -> f64<u^2>= needs unit unification (solving exponent equations) in the generics machinery; ordinary type variables already carry units (=fn twice<T>(x: T) -> T= keeps =f64<m>=), which covers the common same-unit helpers. Each unit is its own instance, with the unit mangled into the C name, so instances never collide.
+- *Unit variables in generic signatures were left out of 0.30 (added in 0.35, [[#unit-variables][below]]).* =fn sq<u>(x: f64<u>) -> f64<u^2>= needs unit unification (solving exponent equations) in the generics machinery; ordinary type variables already carry units (=fn twice<T>(x: T) -> T= keeps =f64<m>=), which covers the common same-unit helpers. Each unit is its own instance, with the unit mangled into the C name, so instances never collide.
 - *=unit= is contextual*, like =uses=, =test= and =prop=: a new keyword would break every program with a variable named =unit=.
 - *E11xx codes*, a new family after the capabilities' E10xx.
+
+** Unit variables (0.35)
+:PROPERTIES:
+:CUSTOM_ID: unit-variables
+:END:
+=fn sq<u>(x: f64<u>) -> f64<u^2>=, =fn clamp<unit u>(..)=, =fn ratio<a, b>(..) -> f64<a/b>= ([[file:language/units.org::#unit-variables][units]]). The choices:
+- *Declared in the =<...>= list, marked or inferred.* =unit u= says it outright; a plain parameter the signature uses only inside units is one too, because that is what the examples people write look like and such a parameter meant nothing before (=f64<u>= was E1103 for an unknown unit). A parameter used both ways is E1111 rather than guessed. Names in units outside the list are never variables: a typo'd unit stays E1103 instead of silently becoming generic.
+- *A rigid unit inside the body, erased in the C: one function, no instances.* Each variable is a base unit of its own (=sq'3:u=, named after the function's item id), so the body is checked once by the ordinary unit rules and equals only itself; the C is the function with units deleted. Instances per unit would compile the same body again for nothing, since units never reach the C. Type parameters still make instances; mixing both instances per type only.
+- *Inference is integer linear algebra.* Units form a free abelian group, so a call's slots are linear equations over the variables' exponent vectors; =tallowc.units= solves them by Gauss-Jordan elimination over the integers with the unit keys themselves as the rows (=unit_unify=, pure, with test blocks). That covers a variable alone in a slot (=u = m=), roots (=u^2 = m^2=, and E1113 for =m^3=), and coupled variables (=a*b=, =a/b=). Variables are renamed to placeholders while solving, so a function calling itself with its own =u= is fine. Equations are added in argument order and one that contradicts the earlier ones is dropped, so the mismatch is reported as E1102 at that argument against what the others decided, which reads like the ordinary slot check.
+- *No explicit unit arguments yet.* =zero<m>()= would need call-site type arguments, which Tallow does not have for type parameters either; an undecided variable is E1112.
+- *Instance keys carry full unit keys.* Generic instances were keyed by the type's printed name, so two modules' =m= (or two functions' =u=) shared one instance and the second call was E1102 "=m= and =m= differ"; the key now adds the mangled type, which has the full unit keys.
+
+** Scaled units and =.to= (0.35)
+:PROPERTIES:
+:CUSTOM_ID: scaled-units
+:END:
+=unit km = 1000 * m;= and =x.to<km>()= ([[file:language/units.org::#scaled][units]]). The open questions of 0.30, answered:
+- *Which units relate: those of one dimension.* A scaled unit is a base unit of its own (so =f64<km>= is not =f64<m>=, and nothing converts silently) with a recorded factor and definition. Two units are related when expanding every scaled base into its definition, recursively, gives the same unscaled key; the factor is the ratio of the two expansions. That makes =km/h= to =m/s= work without declaring it, and keeps the type rules of 0.30 untouched: a scaled unit is just another base everywhere but in =.to=.
+- *Exact factors.* A factor is a ratio of 64-bit integers, read from the literals' text (=0.001= is 1/1000, not the nearest double), and every product is reduced as it goes, so a chain of scaled units composes exactly and an overflow is reported (E1116) rather than rounded. A float conversion is emitted as =x * num / den= (=x / 1000.0= for m to km) so it is correctly rounded where a single multiplication by an inexact factor would not be.
+- *Integers: whole factors only.* A conversion that would truncate (=1500<m>.to<km>()=) is E1115 rather than a silent truncation or a =.to_trunc= variant: rounding is a decision the program should state, and doing it through a float says which one. The whole-factor direction is exact.
+- *=x.to<U>()=, not =convert(x, km)=.* A unit is not a value, so it cannot be an argument; =.to<U>()= reuses the unit-in-angle-brackets syntax of types and literals with the same touching rule, so nothing that parsed before changes (the text was a comparison with =()=, never valid), and it chains (=d.to<km>() / t=).
+- *Rewritten by the checker.* After checking, =.to<U>()= becomes =x * num / den= in the tree (the last literal carrying the unit as written, so references and rename still see =U=), so neither backend, the borrow checker nor the tools know conversions exist.
+- *Offsets stay out.* An affine unit (Celsius) breaks =*= and =/= (twice 10 °C is not 20 °C), so it cannot be a scaled unit; temperatures stay in kelvin or go through functions.
+
+** Powers of units (0.35)
+:PROPERTIES:
+:CUSTOM_ID: unit-powers
+:END:
+=x ** n= on a unit-carrying =x= is allowed when =n= is an integer literal (optionally negated): the result's unit is =x='s to the =n=, decided by the text, so the type never depends on a run-time value. A non-literal exponent (a variable, a constant, =2.0=) stays E1107: a constant's value is known to the compiler, but making the type depend on it would make renaming or retyping a constant change types elsewhere; the literal is short and says what is meant.
+
+** Unit patterns and qualified unit names (0.35)
+:PROPERTIES:
+:CUSTOM_ID: unit-patterns
+:END:
+- *=3<s> =>= is allowed, not required.* A pattern is a comparison with the scrutinee, so its unit must be the scrutinee's (E1101 otherwise); a plain =3 =>= keeps matching as =3<s>= because 0.30 programs rely on it and the scrutinee already fixes the unit.
+- *Qualify only on a clash.* Diagnostics show units short (=m=), which reads best almost always; when the two units of a message are different but spell the same (two modules' =m=, two functions' unit variable =u=) both are shown with their module or function (=lib.a.m=). The checker never had a wrong answer here, only an unreadable one ("=m= and =m= differ").
+
+** Units in the GIR (0.35)
+:PROPERTIES:
+:CUSTOM_ID: unit-gir
+:END:
+GIR has no notion of a unit, and its consumers (PyGObject, gjs, C) see a =gdouble= either way. Every GIR element that describes a value may carry =<attribute name=".." value=".."/>= pairs, which =g-ir-compiler= stores in the typelib and =gi_base_info_get_attribute= returns, so the unit goes there as =tallow.unit= with its normalized spelling. Nothing a binding generates changes, and tools (a Tallow importer, documentation) can read the unit back. Reading the attribute when importing a Tallow-made GIR is left for later.
 
 ** tallow fuzz: contracts drive a fuzzer (0.31)
 :PROPERTIES:
@@ -278,7 +322,31 @@ suet's step is pure and every effect is a request the driver answers ([[#suet-fu
 - *The build commit lives in its own object.* Recompiling the 3 MB stage 2 C on every commit, or putting the hash into the generated C (which would make =bootstrap/tallowc.c= differ per commit), were the alternatives; a separately compiled =build-info.o= rewritten only when HEAD moves costs a relink.
 
 
-** Contracts on tallow's own pure core (0.33.2)
+** old(e) and quantifiers in contracts (0.34)
+:PROPERTIES:
+:CUSTOM_ID: old-quantifiers
+:END:
+- *=old(e)= captures a copy of a cheap value, not a snapshot of the heap.* Dafny's =old= reads the whole heap as it was, which needs a heap model; Eiffel's evaluates the expression on entry and keeps its value. Tallow does Eiffel's, and restricts =e= to numbers, =bool=, enums and =str= (E0625): a borrowed collection or struct may be changed by the body, and keeping it means copying it deep, which costs as much as the function. Capturing =old(xs.len())=, =old(xs[0])= or a quantifier over it states the same facts at the price of what the clause reads. A =str= is copied because the body may free or change what a borrowed one points at.
+- *=old= and the quantifiers are contextual, not keywords.* =forall=, =exists= and =old= are common identifiers; making them keywords would break programs. The parser reads them as operators only inside a contract clause, =old(e)= with one argument and a quantifier only as =forall NAME in= / =forall NAME,=, which is not valid expression syntax otherwise, so no program that compiled before changes meaning.
+- *The capture is out of line, not a walk of the clauses.* The C wrapper emits its =ensures= first; each =old(e)= met on the way appends its capture to a buffer that the wrapper places between the =requires= and the body call. suet's compiler threads one bytecode stream, so the entry jumps through a chain of captures compiled where each =old= is met (each ends with a jump the next one patches, the last back to the body). Neither needs a second traversal that would have to know every expression form.
+- *A quantifier is a loop inside the check, and a check's statements run inside its guard.* A condition with statements of its own (the quantifier's loop, a =match=) used to run them before =tlw_contract_begin()=: with contracts off they still ran, and calls they made were checked while the clause was being evaluated. They now run inside =if (TLW_CONTRACTS && tlw_contract_begin()) { ... }=, the same rule as the condition.
+- *verify encodes range quantifiers, honestly skips the rest.* An integer range maps straight to an SMT quantifier over a bounded =Int=. Arrays are outside the verified fragment, so an array quantifier is reported as a skip reason rather than approximated. A contracted call inside a body needs a result per bound value (a Skolem function with its =ensures= quantified), which is left for later; it is a skip too.
+
+
+** Fuzzing: sizes, text and the suet backend (0.34)
+:PROPERTIES:
+:CUSTOM_ID: fuzz-sizes
+:END:
+- *Sizes grow over the run, QuickCheck's way.* 0.31 cycled a size from 0 to 99 and drew a quarter of its integers anywhere in the type or of any bit length, so an unbounded =i64= count reached 2^60 within a few inputs: the function hung until the timeout, then the shrinker spent a timeout on every candidate, and allocations ran out of memory. Users (szzl) added =requires n <= MAX= only to make the fuzzer finish. Inputs now grow from size 0 at the first to 100 at the last, so small cases, where most bugs show and shrinks are short, come first, and the domain's bounds are mixed in at every size (Hypothesis's habit), which keeps the edge cases.
+- *An open side is a million from the centre, not the type's limit.* Growth alone would still reach 2^63 at the end of the run. The plan, which knows which integer sides =requires= bounded, keeps the open ones within =--max-int= (1,000,000) of the centre; a side =requires= states is kept as written, however far. A million is enough to exercise every loop and branch a count drives while a loop over it ends in milliseconds and an array of it fits in memory. =--full-range= restores the old behaviour for those who want the overflow edges; =tallow verify= is the tool that proves the absence of overflow anyway.
+- *Text is UTF-8 by default.* Programs handle names, paths and messages in every script, and the bugs (cutting a string in the middle of a character, counting bytes as columns, wide CJK cells, combining marks) only show with such text. Lengths stay in bytes, which is what =s.len()= and =requires s.len() <= 8= mean, and a character that does not fit the bytes left gives way to an ASCII one so the length is exact. NUL is never generated: a C string ends there. Shrinking removes whole characters and then turns the first non-ASCII one into =a=, so a counterexample comes back as plain as the failure allows. =--ascii= keeps 0.31's alphabet.
+- *DStr gained a field.* =ascii= is a property of the domain rather than an argument of =gen=, so every generator and shrinker sees it without changing their signatures; code constructing =DStr= adds =ascii = true= (0.x minors may break the standard library's API).
+- *The timer is a runtime function, not a step budget.* The harness's =alarm= was =inline c=, which suet cannot run. suet has a step budget, but =--max-steps= counts a whole run (a batch of inputs) and resets only on host calls; giving it a per-input reset would have meant a new VM request. =tlw_fuzz_alarm= in libtallow-rt is callable from both backends (suet reaches it through its dispatch table), keeps the same wall-clock meaning on both, and needs no change to the VM's semantics. Crash isolation stays the child process, as on C.
+- *Coverage is lines, from suet only.* The VM already maps every instruction to its line; marking executed pcs costs a store per step and only when asked (=--coverage=). Line coverage of the fuzzed function is what tells a user whether =requires= or the size limits keep inputs away from a branch. On the C backend it would need gcov instrumentation and a second build; left out.
+- *The harness parses quantifiers anywhere.* Its filter copies each =requires= clause's text into an =if=, outside any clause, where =forall= is an ordinary name. The harness is compiled with quantifiers allowed everywhere (=harness_syntax=, =--fuzz-harness= for tallow-suet): their shape, a name followed by another name and =in=, is never valid code otherwise, so nothing else in the program changes meaning.
+
+
+** Contracts on tallow's own pure core (0.35.1)
 :PROPERTIES:
 :CUSTOM_ID: dogfood-contracts
 :END:

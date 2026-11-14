@@ -1,0 +1,13 @@
+count:
+  proved   line 9: `invariant 0 <= i && i <= n` holds on entry
+  proved   line 10: `invariant forall j in 0..i: j < n` holds on entry
+  proved   line 12: no overflow in `+=` (`i64`)
+  proved   line 9: `invariant 0 <= i && i <= n` is kept by the body
+  proved   line 10: `invariant forall j in 0..i: j < n` is kept by the body
+  proved   line 14: `ensures result == old(n)` (line 4) at this return
+  proved   line 14: `ensures forall i in 0..result: i < n` (line 5) at this return
+above:
+  proved   line 21: no overflow in `+` (`i64`)
+  proved   line 21: `ensures exists k in 0..result + 1: k == n` (line 19) at this return
+sum_arr: skipped: it takes a `[i64]` (`xs`)
+verify: 3 functions, 9 proved, 0 failed, 0 unknown, 1 skipped

@@ -1,0 +1,13 @@
+contracts_quant.tlw:3:23: error[E0627]: a quantifier ranges over integers `a..b` or an array's elements, not a `{str: i64}`
+     3 | 	requires forall k in m: k.len() > 0
+       | 	                     ^
+contracts_quant.tlw:9:11: error[E0627]: a quantifier's range needs two integers of the same type
+     9 | 	requires forall i in 0..s: i > 0
+       | 	         ^
+contracts_quant.tlw:10:11: error[E0627]: a range quantifier takes one variable
+    10 | 	requires forall i, j in 0..n: i < j
+       | 	         ^
+contracts_quant.tlw:11:29: error[E0401]: a quantifier's body: expected `bool`, found `i64`
+    11 | 	requires exists i in 0..n: i
+       | 	                           ^
+tallow: 4 errors

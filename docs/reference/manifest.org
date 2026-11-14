@@ -159,4 +159,4 @@ Supported:
 
 Values stay strings; the schema decides what they mean (=true= / =false= for =header=, a version stays ="0.1"= rather than becoming a number). =~=, =null= and an empty value are null.
 
-Refused with E0902: anchors and aliases (=&a=, =*a=), tags (=!!str=), block scalars (=|=, =>=), flow mappings other than ={}=, nested flow collections (=[[a]]=), complex keys (=? =) and a second document (=---= after content). Refused with E0901: multi-line plain or quoted scalars, inconsistent indentation, a value followed by a deeper line, =key: a: b=, text after a closing quote or =]=, an unknown escape, a =\u= or =\U= escape naming a UTF-16 surrogate (U+D800..U+DFFF, 0.33.2).
+Refused with E0902: anchors and aliases (=&a=, =*a=), tags (=!!str=), block scalars (=|=, =>=), flow mappings other than ={}=, nested flow collections (=[[a]]=), complex keys (=? =) and a second document (=---= after content). Refused with E0901: multi-line plain or quoted scalars, inconsistent indentation, a value followed by a deeper line, =key: a: b=, text after a closing quote or =]=, an unknown escape, a =\u= or =\U= escape naming a UTF-16 surrogate (U+D800..U+DFFF, 0.35.1).

@@ -1,0 +1,28 @@
+/* old(e) is the entry value; integer-range quantifiers become SMT quantifiers (0.34) */
+pure fn count(n: i64) -> i64
+	requires n >= 0 && n < 1000
+	ensures result == old(n)
+	ensures forall i in 0..result: i < n
+{
+	var i = 0;
+	while i < n
+		invariant 0 <= i && i <= n
+		invariant forall j in 0..i: j < n
+	{
+		i += 1;
+	}
+	return i;
+}
+
+pure fn above(n: i64) -> i64
+	requires n >= 0 && n < 1000
+	ensures exists k in 0..result + 1: k == n
+{
+	return n + 1;
+}
+
+pure fn sum_arr(xs: [i64]) -> i64
+	requires forall x in xs: x >= 0
+{
+	return xs.len();
+}

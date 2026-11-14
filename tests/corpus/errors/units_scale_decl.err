@@ -1,0 +1,10 @@
+units_scale_decl.tlw:4:13: error[E1116]: the scale factor `0` must be a positive number that is an exact ratio of 64-bit integers
+     4 | unit zero = 0 * m;
+       |             ^
+units_scale_decl.tlw:5:13: error[E1116]: the scale factor `99999999999999999999` must be a positive number that is an exact ratio of 64-bit integers
+     5 | unit huge = 99999999999999999999 * m;
+       |             ^
+units_scale_decl.tlw:6:16: error[E1109]: a number in a unit can only be `1` (dimensionless), not `1000`; a scale factor is not a unit: declare a scaled one (`unit km = 1000 * m;`)
+     6 | unit odd = m * 1000;
+       |                ^
+tallow: 3 errors

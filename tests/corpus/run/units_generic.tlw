@@ -1,0 +1,83 @@
+/* unit variables (0.35): generic over units, solved from the arguments'
+ * units, checked and compiled once; generic instances keyed by the full
+ * unit, so two modules' `m` never share one */
+import tallow.units;
+import lib.units_a as ua;
+import lib.units_b as ub;
+
+pure fn sq<u>(x: f64<u>) -> f64<u^2> = x * x;
+
+pure fn clamp<unit u>(v: f64<u>, lo: f64<u>, hi: f64<u>) -> f64<u> {
+	if v < lo {
+		return lo;
+	}
+	if v > hi {
+		return hi;
+	}
+	return v;
+}
+
+pure fn ratio<a, b>(x: f64<a>, y: f64<b>) -> f64<a/b> = x / y;
+
+/* the variable inside a product, beside a fixed unit */
+pure fn per_second<u>(x: f64<u*s>) -> f64<u> = x / 1.0<s>;
+
+/* a square root: the exponent is solved by division */
+pure fn side<u>(area: f64<u^2>) -> f64<u> = sqrt_plain(area as f64) as f64<u>;
+
+pure fn sqrt_plain(x: f64) -> f64 {
+	var g = x;
+	for i in 0..30 {
+		g = (g + x / g) / 2.0;
+	}
+	return g;
+}
+
+pure fn total<u>(xs: [f64<u>]) -> f64<u> {
+	var t = 0.0<u>;
+	for x in xs {
+		t += x;
+	}
+	return t;
+}
+
+/* a unit-generic function calling itself and another one */
+pure fn pow4<u>(x: f64<u>) -> f64<u^4> = sq(sq(x));
+
+pure fn halve<u>(x: i64<u>, n: i64) -> i64<u> {
+	if n <= 0 {
+		return x;
+	}
+	return halve(x / 2, n - 1);
+}
+
+pure fn apply<u>(f: pure fn(f64<u>) -> f64<u>, x: f64<u>) -> f64<u> = f(x);
+
+pure fn first_or<u>(x: ?f64<u>, d: f64<u>) -> f64<u> = x ?? d;
+
+/* a type parameter and a unit variable together: one instance per type */
+fn tagged<T, unit u>(t: own T, x: f64<u>) -> (T, f64<u>) = (t, x);
+
+pure fn id<T>(x: T) -> T = x;
+
+fn main() {
+	let d = 3.0<m>;
+	let a: f64<m^2> = sq(d);
+	let t = clamp(12.0<s>, 0.0<s>, 10.0<s>);
+	let v: f64<m/s> = ratio(d, 2.0<s>);
+	let ps: f64<m> = per_second(6.0<m*s>);
+	let sd: f64<m> = side(16.0<m^2>);
+	let tot: f64<kg> = total([1.0<kg>, 2.5<kg>]);
+	let p: f64<m^4> = pow4(d);
+	let plain: f64 = sq(2.0);
+	let h: i64<m> = halve(64<m>, 3);
+	let ap: f64<s> = apply(\(x) -> x * 2.0, 3.0<s>);
+	let fo: f64<s> = first_or(none, 4.0<s>);
+	let tg = tagged(7, 2.0<J>);
+	let tj: f64<J> = tg.1;
+	print("${a} ${t} ${v} ${ps} ${sd} ${tot} ${p} ${plain} ${h} ${ap} ${fo} ${tg.0} ${tj}");
+	/* two modules' `m` are two units: each gets its own instance of id */
+	let la = id(ua.len_a());
+	let lb = id(ub.len_b());
+	print("${la} ${lb}");
+}

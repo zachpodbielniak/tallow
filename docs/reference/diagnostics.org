@@ -70,7 +70,7 @@ A match arm starts with something that is not a pattern; string patterns cannot 
 Only names, fields and index expressions can be assigned; GError fields are read-only, and so are GIR properties that are not writable or only set at construction (0.14). A tuple element is assigned through a =var= local.
 
 ** E0208 invalid format specification
-A format spec that does not apply to the value (a bool takes none), or (0.33.2) a width or precision above 2147483647, which printf cannot take: the native program's line vanished and suet padded without end.
+A format spec that does not apply to the value (a bool takes none), or (0.35.1) a width or precision above 2147483647, which printf cannot take: the native program's line vanished and suet padded without end.
 
 ** E0209 not implemented in this tallow yet
 A construct the language reserves but this tallow does not implement yet; the message names it. Among them: tuples as struct fields, written optional tuple types and nested tuples; fallible or generic functions used as function values; some =async= result types; =@prop= types other than =str=, =i64=, =int=, =u32=, =u64=, =bool=, =f32=, =f64=, enums, =[str]=, =@gtype= objects and boxed types; emitting GObject's =notify= (set the property); =@gtype(boxed)= fields that cannot be copied and boxed types with a parent; =@signal= or a parent type without =@gtype=; an interface method returning an owned =Self=; capturing some types in a lambda; a generic function mixing constrained and unconstrained type variables (add =@specialize=); a constrained function returning an owned type variable; an =async fn= declared =! GError= (it rejects its future instead); type parameters on a =type=; the unit value =()= as an expression. Rewrite with a supported form (a struct instead of a tuple, a lambda around a fallible call). The retired tallow0 also used this code for everything outside the stage-0 subset ([[file:../compiler/subset.org][subset]]).
@@ -121,7 +121,7 @@ Calling a local variable, a constant or an expression.
 Indexing or iterating a type that has no elements, or slicing a non-string.
 
 ** E0405 invalid operands
-The operator does not apply to those types (strings join with interpolation, not =+=). Two optionals compare with ~==~ and ~!=~ only when their value types are the same and have the built-in ~==~ (since 0.32.3); they have no order, so =<= on a =?T= is this error with a hint to take the value out first.
+The operator does not apply to those types (strings join with interpolation, not =+=). Two optionals compare with ~==~ and ~!=~ only when their value types are the same and have the built-in ~==~ (since 0.32.3) or, for a struct, sum or extern type, an =impl Eq= or =impl Ord= (since 0.34; without one the message names the impl it needs); they have no order, so =<= on a =?T= is this error with a hint to take the value out first.
 
 ** E0406 cannot infer type
 =[]=, ={}= or =none= with no type to adopt: annotate the binding or pass it where a type is expected.
@@ -262,6 +262,18 @@ Reserved. Tallow has no capture by reference (every capture copies, moves, owns 
 ** E0623 take of a type with no empty value
 (0.25.0) =take(p)= leaves the type's empty value in the place: =none= for =?T=, =""= for =str=, =[]= for arrays, ={}= for maps. Other types (structs, sums, GObjects, extern types) have none; use =replace(p, new_value)=. A struct whose fields all have empty values does not get one either ([[file:../language/ownership.org::#take][why]]): give it a named placeholder (=replace(p, idle())= with =pure fn idle() -> own State=) or make the slot =?T=. See [[file:../language/ownership.org::#take][take and replace]].
 
+** E0624 old outside an ensures clause
+(0.34.0) =old(e)= is the value =e= had when the function was entered, which only means something after the body has run: it is allowed in =ensures= clauses alone. In =requires=, a loop =invariant= or a =decreases= measure every value already is the one the clause is checked on: write =e=. Outside contract clauses =old= is an ordinary name. See [[file:../language/contracts.org::#old][old]].
+
+** E0625 old of a value that cannot be copied
+(0.34.0) The contract wrapper keeps a copy of =old(e)= from before the body runs, so =e= must be a number (any integer or float type, with or without a unit), =bool=, an enum or a =str= (copied), optional or not. A collection, struct, sum or GObject could be changed by the body through a borrow, and copying it whole would be expensive: capture what the clause needs instead, =old(xs.len())=, =old(xs[0])=, =old(p.x)=. See [[file:../language/contracts.org::#old][old]].
+
+** E0626 old reads a value that has none on entry
+(0.34.0) =old(e)= is evaluated before the body runs, so =e= may read the parameters and constants only: not =result=, not a quantified variable bound outside the =old(..)= (=forall i in 0..n: old(i) > 0=), and not another =old(..)= (=old(old(n))= is =old(n)=). Move those parts out of the =old(..)=: =forall i in 0..old(n): ...=. See [[file:../language/contracts.org::#old][old]].
+
+** E0627 quantifier over something that is not a range or an array
+(0.34.0) A quantifier ranges over the integers of =a..b= (two integers of the same type, one variable: =forall i in 0..n: ...=) or over an array's elements (=forall x in xs: ...=, with the index =forall i, x in xs: ...=). Maps, strings and optionals are rejected: quantify over =m.keys()=, or over the indexes =0..s.len()=. The body is a =bool= (E0401). See [[file:../language/contracts.org::#quantifiers][quantifiers]].
+
 ** E0620 unsafe fn used outside an unsafe context
 (0.17.0) An =unsafe fn= is called, or taken as a function value, outside =unsafe { }= and outside another =unsafe fn=. Its body is not borrow-checked, so the caller vouches for it in an unsafe context. =tallow explain E0620=; see [[file:../language/ownership.org::#unsafe][unsafe]].
 
@@ -338,7 +350,7 @@ The root file or an imported file could not be read.
 :PROPERTIES:
 :CUSTOM_ID: units
 :END:
-(0.30.0) =+=, =-=, =%=, a comparison, =+==, =-== or =%== on numbers whose units differ: =airspeed + manifold= with =f64<knots>= and =f64<psi>=. The message shows both units normalized. Units never convert implicitly; convert one side with a function that says how, and give a plain number its unit (=0.0<m>=, not =0.0=). See [[file:../language/units.org::#rules][units]].
+(0.30.0) =+=, =-=, =%=, a comparison, =+==, =-== or =%== on numbers whose units differ: =airspeed + manifold= with =f64<knots>= and =f64<psi>=. Also an integer pattern whose unit is not the scrutinee's (=3<m> =>= on an =i64<s>=, 0.35). The message shows both units normalized, and qualified with their module (=lib.a.m=, a unit variable with its function) when two different units would spell the same (0.35). Units never convert implicitly; convert one side with a function that says how, and give a plain number its unit (=0.0<m>=, not =0.0=). See [[file:../language/units.org::#rules][units]].
 
 ** E1102 value with the wrong unit
 (0.30.0) A value goes into a slot (an argument, initializer, assignment, return value, field, element) of the same number type with another unit, or with none: =set_speed(pressure)=, =let d: f64<m> = 5.0;=. Write the literal with its unit (=5.0<m>=), add a unit to a plain number with =as f64<m>=, strip one with =as f64=, or convert with a function. Since 0.32.3 the message says when the unit looks like a misplaced =as= (the right operand of =*= or =/= is an unparenthesized cast to a unit, or the unit is the expected one's reciprocal): =as= binds tighter than =*= and =/=, so =a / b as i64<ms>= is =a / (b as i64<ms>)=; write =(a / b) as i64<ms>=.
@@ -356,16 +368,34 @@ The root file or an imported file could not be read.
 (0.30.0) =x as f64<psi>= where =x= is an =f64<knots>=: =as= adds a unit to a plain number or strips one, but never relabels one unit as another, because that is exactly the mix-up units exist to catch. Convert with a function; if the relabelling is really meant, strip first: =(x as f64) as f64<psi>=.
 
 ** E1107 operator needs dimensionless operands
-(0.30.0) =**=, =&=, =|=, =^=, =<<=, =>>= and =~= on a unit-carrying number. A power's unit would depend on the exponent's value; multiply instead (=x * x= is =m^2=), or strip the units with =as=.
+(0.30.0) =**=, =&=, =|=, =^=, =<<=, =>>= and =~= on a unit-carrying number. A power's unit would depend on the exponent's value; since 0.35 an integer literal exponent is fine (=x ** 2= is =m^2=, =x ** -1= is =1/m=), and any other exponent (=x ** 2.0=, =x ** n=) is E1107: write the literal, multiply, or strip the units with =as=.
 
 ** E1108 compound assignment would change the unit
 (0.30.0) =x *= y= or =x /= y= where =y= has a unit: the result's unit differs from =x='s, and a variable's type cannot change. Multiply by a plain number, or compute =x * y= into a variable of the new unit.
 
 ** E1109 malformed unit
-(0.30.0) A unit is unit names, =1=, =*=, =/=, parentheses and =^= with a nonzero integer exponent. A number other than =1= (=1000*m=: a scale factor is not a unit; declare =unit km;= and convert with a function), an exponent of =0= or a missing exponent is rejected.
+(0.30.0) A unit is unit names, =1=, =*=, =/=, parentheses and =^= with a nonzero integer exponent. A number other than =1= (=m * 1000=: a scale factor is not a unit; declare a scaled unit, =unit km = 1000 * m;= (0.35), and convert with =.to<km>()=), an exponent of =0= or a missing exponent is rejected.
 
 ** E1110 unit defined in terms of itself
 (0.30.0) An alias that reaches itself: =unit a = b; unit b = a;=. Make one of them a base unit (=unit a;=).
+
+** E1111 unit variable used as a type
+(0.35.0) A function's unit variable is a unit and nothing else: =fn f<unit u>(x: u)=, or a type parameter used both inside a unit and as a type (=fn f<u>(x: u, y: f64<u>)=), or unit variables on a function with interface constraints (=fn f<T: I, u>=) without =@specialize=. See [[file:../language/units.org::#unit-variables][unit variables]].
+
+** E1112 unit variable not decided by the arguments
+(0.35.0) A call to a unit-generic function whose arguments' units do not decide every unit variable it needs: one that appears only in the result (=fn zero<u>() -> f64<u>=), or only in products with another (=fn f<a, b>(x: f64<a*b>)=). Give each variable a parameter where it stands alone, or write the function for the units meant.
+
+** E1113 unit variable would need a fractional exponent
+(0.35.0) An argument's unit is no integer power of what the parameter asks: =fn root<u>(x: f64<u^2>) -> f64<u>= called with an =f64<m^3>= (=u= would be =m^1.5=). Exponents are integers.
+
+** E1114 conversion between different dimensions
+(0.35.0) =x.to<U>()= where =U= is not the same dimension as =x='s unit once scaled units are expanded: =3.0<m>.to<s>()=, or a plain number (=2.0.to<m>()=: give it a unit with =as f64<m>=). =.to= only rescales (=km= to =m=, =km/h= to =m/s=). See [[file:../language/units.org::#scaled][scaled units]].
+
+** E1115 inexact integer conversion
+(0.35.0) Converting an integer by a factor that is not whole: =1500<m>.to<km>()= multiplies by 1/1000. Convert a float (=(x as f64<m>).to<km>()=) and round it the way you mean; the other direction (=3<km>.to<m>()=) is fine.
+
+** E1116 scale factor out of range
+(0.35.0) A scale factor in =unit NAME = FACTOR * UNIT;= that is not a positive number (=0 * m=), a literal or product of literals that does not fit 64 bits as an exact ratio, or a conversion whose combined factor does not.
 
 ** E1201 tallow fuzz: no such function
 (0.31.0) =tallow fuzz -f NAME FILE= names a function the root module of =FILE= does not define (a function of an imported module is fuzzed from its own file). Exit status 1. See [[file:../language/contracts.org::#fuzz][tallow fuzz]].
@@ -401,4 +431,4 @@ The root file or an imported file could not be read.
 (0.29) =@migrate= goes before a =pure fn=.
 
 ** E1501 unit exponent out of range
-(0.33.2) A unit's exponent, written or reached by =^=, aliases or =*= and =/=, is beyond 1000000 in absolute value: =m^99999999999999999999=, =(m^4294967296)^4294967296=, an alias of an alias raised again. Before 0.33.2 an exponent past =i64= silently became 1 and a product that overflowed wrapped around (=(m^4294967296)^4294967296= was the dimensionless =1=). No physical unit comes near the bound; write the unit with the exponents it means.
+(0.35.1) A unit's exponent, written or reached by =^=, aliases or =*= and =/=, is beyond 1000000 in absolute value: =m^99999999999999999999=, =(m^4294967296)^4294967296=, an alias of an alias raised again. Before 0.35.1 an exponent past =i64= silently became 1 and a product that overflowed wrapped around (=(m^4294967296)^4294967296= was the dimensionless =1=). No physical unit comes near the bound; write the unit with the exponents it means.
