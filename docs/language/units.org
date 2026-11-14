@@ -84,7 +84,8 @@ A unit is a product of base units with integer exponents, kept normalized (sorte
 | =a + b=, =a - b=, =a % b= | equal units, else E1101 | that unit |
 | =a == b=, =<=, =<==, =>=, =>==, =!== | equal units, else E1101 | =bool= |
 | =-a= | any unit | that unit |
-| =a ** b=, =&=, =\vert=, =^=, =<<=, =>>=, =~a= | dimensionless operands, else E1107 | |
+| =a ** n= with =n= an integer literal (0.34) | any unit on =a= | =a='s unit to the =n=: =d ** 2= is =f64<m^2>=, =d ** -1= =f64<1/m>= |
+| any other =a ** b=, =&=, =\vert=, =^=, =<<=, =>>=, =~a= | dimensionless operands, else E1107 | |
 | =x += y=, =x -= y=, =x %= y= | equal units, else E1101 | |
 | =x *= k=, =x /= k= | =k= dimensionless, else E1108 (the target's unit cannot change) | |
 | assignment, initializer, argument, return, field, element | the slot's unit, else E1102 | |
@@ -219,7 +220,7 @@ An =extern fn= may itself be declared with units (=extern fn c_speed() -> f64<kn
 | E1104 | a unit (or type arguments) on a type that is not a number |
 | E1105 | a unit-carrying value passed to a C function's plain number parameter |
 | E1106 | =as= between two different units |
-| E1107 | =**=, a bitwise operator or a shift on a unit-carrying number |
+| E1107 | =**= with a unit and an exponent that is not an integer literal, a bitwise operator or a shift on a unit-carrying number |
 | E1108 | =*== or =/== with a unit-carrying right side |
 | E1109 | malformed unit syntax |
 | E1110 | a unit defined in terms of itself |

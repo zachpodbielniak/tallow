@@ -1,0 +1,16 @@
+/* `x ** n` with an integer literal exponent raises the unit (0.34) */
+import tallow.units;
+
+pure fn cube<u>(x: f64<u>) -> f64<u^3> = x ** 3;
+
+fn main() {
+	let d = 3.0<m>;
+	let a: f64<m^2> = d ** 2;
+	let inv: f64<1/m> = d ** -1;
+	let one: f64 = d ** 0;
+	let n = 4<s>;
+	let n2: i64<s^2> = n ** 2;
+	let vol: f64<m^3> = cube(d);
+	let rate: f64<m^2/s^2> = (d / 2.0<s>) ** 2;
+	print("${a} ${inv > 0.3<1/m>} ${one} ${n2} ${vol} ${rate}");
+}

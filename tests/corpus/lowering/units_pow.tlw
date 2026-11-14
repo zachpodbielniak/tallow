@@ -1,0 +1,10 @@
+/* `x ** n` on a unit-carrying number (0.34): the C power, the unit raised */
+unit m;
+unit s;
+
+fn main() {
+	let d = 3.0<m>;
+	let a: f64<m^2> = d ** 2;
+	let n: i64<s^2> = 4<s> ** 2;
+	print("${a} ${n}");
+}

@@ -40,7 +40,7 @@ All codes: `docs/reference/diagnostics.org`. Format `file:line:col: error[CODE]:
 | E1006 | `sandbox(deferred)` outside main's module / main's clause | move it to the module that defines main |
 | E1101 / E1102 | units differ (0.30): `knots + psi`, `f64<m>` passed where `f64<s>` goes, a plain `5.0` where `f64<m>` goes | write literals with units (`5.0<m>`, `0.0<m>` in comparisons); convert with `.to<U>()` between scaled units (0.34) or a function, never a cast |
 | E1105 / E1106 | unit value into a C/GIR `f64` / `as` from one unit to another | strip in the open: `sqrt(x as f64)`; `as` only adds or strips a unit |
-| E1107 / E1108 | `**`, bitwise ops on units / `x *= y` with a unit-carrying `y` | multiply (`x * x`) or strip with `as`; compute into a new variable |
+| E1107 / E1108 | `**` with a non-literal exponent, bitwise ops on units / `x *= y` with a unit-carrying `y` | `x ** 2` (integer literal, 0.34), multiply, or strip with `as`; compute into a new variable |
 | E1103 / E1109 / E1110 | unknown unit / bad unit syntax (`1000*m`, `m^0`) / alias cycle | `unit x;` or `import tallow.units;`; units are names, `1`, `* / ( ) ^int` |
 | E1114 / E1115 / E1116 | `.to<U>()` (0.34) across dimensions / integer by a non-whole factor (`1500<m>.to<km>()`) / bad scale factor (`0 * m`, overflow) | `.to` only rescales one dimension; convert floats then round; factors are positive exact ratios |
 | E1111 / E1112 / E1113 | unit variable (0.34) used as a type / not decided by the arguments (`fn zero<u>() -> f64<u>`, `f64<a*b>`) / fractional exponent (`u^2` vs `m^3`) | keep `u` inside units (`f64<u>`); give each variable a parameter where it stands alone |

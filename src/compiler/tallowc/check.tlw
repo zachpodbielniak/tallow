@@ -553,11 +553,34 @@ pure fn unit_op_text(op: Op) -> str {
 	};
 }
 
+/* the exponent of `x ** n` when n is an integer literal (`2`, `-1`) */
+pure fn pow_literal(e: Expr) -> ?i64 {
+	match e.k {
+		EBinary { rhs, .. } => {
+			match rhs.k {
+				EInt { ival, .. } => return some ival,
+				EUnary { op, operand } => {
+					if op == OpNeg {
+						match operand.k {
+							EInt { ival, .. } => return some (0 - ival),
+							_ => {}
+						}
+					}
+				}
+				_ => {}
+			}
+		}
+		_ => {}
+	}
+	return none;
+}
+
 /*
  * check_unit_binary: a binary operator on numbers of one base type where
  * at least one side has a unit. `*` and `/` combine the units; `+`, `-`,
  * `%` and comparisons need equal units (E1101) and then are checked as
- * usual; `**` and the bitwise operators need dimensionless operands
+ * usual; `x ** n` with an integer literal n raises the unit to n (0.34);
+ * any other `**` and the bitwise operators need dimensionless operands
  * (E1107). FALSE: not decided here, the usual rules apply.
  */
 fn check_unit_binary(c: Compiler, e: Expr, op: Op, lt: i64, rt: i64) -> bool {
@@ -590,9 +613,25 @@ fn check_unit_binary(c: Compiler, e: Expr, op: Op, lt: i64, rt: i64) -> bool {
 		}
 		return true;
 	}
+	if op == OpPow && ru.len() == 0 {
+		/* `x ** 2` (0.34): an integer literal exponent raises the unit */
+		match pow_literal(e) {
+			some n => {
+				let pu = unit_pow(lu, n);
+				set(c, e, with_unit(c, strip_unit(c, lt), pu), MValue);
+				return true;
+			}
+			none => {}
+		}
+	}
+	if op == OpPow && ru.len() == 0 {
+		c.d.error(e.loc, "E1107", "`**` on `${tname(c, lt)}` needs an integer literal exponent, so the unit's power is known (`x ** 2` is `${unit_show(unit_pow(lu, 2))}`); otherwise strip the unit with `as`");
+		set(c, e, TY_ERROR, MValue);
+		return true;
+	}
 	var also = "";
 	if op == OpPow {
-		also = " (multiply instead: `x * x` has the unit squared)";
+		also = " (an integer literal exponent raises the unit: `x ** 2` is `m^2` for `x: f64<m>`)";
 	}
 	c.d.error(e.loc, "E1107", "`${unit_op_text(op)}` needs dimensionless operands, not `${tname(c, lt)}` and `${tname(c, rt)}`; strip the units with `as`${also}");
 	set(c, e, TY_ERROR, MValue);
