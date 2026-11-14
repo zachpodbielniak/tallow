@@ -316,7 +316,9 @@ struct Tl {
 
 /* a timeline starting at machine `vm` (snapshot 0), a snapshot every
  * `every` steps, at most `budget` of them */
-pure fn tl_new(vm: own Vm, every: i64, budget: i64) -> own Tl {
+pure fn tl_new(vm: own Vm, every: i64, budget: i64) -> own Tl
+	ensures tl_shape(result)
+{
 	var e = every;
 	if e < 1 {
 		e = 1;
@@ -329,6 +331,21 @@ pure fn tl_new(vm: own Vm, every: i64, budget: i64) -> own Tl {
 	let t0 = vm.steps;
 	return Tl { vm = vm, cursor = 0, emitted = 0, snaps = [first], snap_t = [t0], snap_cur = [0], every = e, budget = b,
 		snapping = true, need = false, stop_how = "", stop_msg = "", out = [], out_err = [], found = false };
+}
+
+/*
+ * tl_shape: the timeline's invariant, in O(1): while it takes snapshots,
+ * one step count and one trace position per snapshot, at least one and at most `budget` of them,
+ * the latest no later than the machine, a positive interval
+ */
+pure fn tl_shape(tl: Tl) -> bool {
+	let n = tl.snaps.len();
+	if !tl.snapping {
+		/* a probe (tl_backward) steps without snapshots of its own */
+		return tl.every >= 1 && tl.cursor >= 0;
+	}
+	return n >= 1 && n <= tl.budget && tl.snap_t.len() == n && tl.snap_cur.len() == n && tl.every >= 1 &&
+	       tl.snap_t[n - 1] >= tl.snap_t[0] && tl.snap_cur[n - 1] >= tl.snap_cur[0] && tl.cursor >= 0;
 }
 
 /* can the machine step: running, nothing pending, not stopped */
@@ -351,7 +368,10 @@ pure fn tl_ended(tl: Tl) -> bool {
 
 /* take a snapshot when the machine has gone `every` steps past the last
  * one; past the budget keep every other one and double the interval */
-pure fn tl_snap(tl_in: own Tl) -> own Tl {
+pure fn tl_snap(tl_in: own Tl) -> own Tl
+	requires tl_shape(tl_in)
+	ensures tl_shape(result)
+{
 	var tl = tl_in;
 	if !tl.snapping || !running(tl.vm) || tl.need {
 		return tl;
@@ -472,7 +492,11 @@ pure fn tl_live_stop(tl_in: own Tl, n: i64, how: str, msg: str) -> own Tl {
 
 /* the index of the last snapshot taken at or before step `t` (strictly
  * before when `strict`) */
-pure fn snap_before(tl: Tl, t: i64, strict: bool) -> i64 {
+pure fn snap_before(tl: Tl, t: i64, strict: bool) -> i64
+	ensures result >= -1 && result < tl.snap_t.len()
+	ensures result < 0 || tl.snap_t[result] < t || (!strict && tl.snap_t[result] == t)
+	ensures result + 1 >= tl.snap_t.len() || tl.snap_t[result + 1] > t || (strict && tl.snap_t[result + 1] == t)
+{
 	var k = tl.snap_t.len() - 1;
 	while k >= 0 {
 		let st = tl.snap_t[k];
@@ -486,7 +510,10 @@ pure fn snap_before(tl: Tl, t: i64, strict: bool) -> i64 {
 
 /* restore snapshot `k`: the machine, the trace position; the run is no
  * longer stopped (the stop lies ahead again) */
-pure fn tl_restore(tl_in: own Tl, k: i64) -> own Tl {
+pure fn tl_restore(tl_in: own Tl, k: i64) -> own Tl
+	requires k >= 0 && k < tl_in.snaps.len() && tl_shape(tl_in)
+	ensures result.cursor >= 0 && tl_shape(result)
+{
 	var tl = tl_in;
 	tl.vm = vm_copy(tl.snaps[k]);
 	tl.cursor = tl.snap_cur[k];
