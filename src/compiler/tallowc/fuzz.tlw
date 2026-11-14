@@ -55,6 +55,12 @@ struct FuzzPlan {
 	 * spells it ("" for none; 0.35.2): a counterexample is written
 	 * `f(3<ms>)` so it compiles */
 	units: own [str],
+	/* 0.35.2: bounds between parameters, the order parameters are drawn
+	 * in (each after those its bounds name), and the alternative domains
+	 * of a parameter `||` gives */
+	deps: own [DepBound],
+	order: own [i64],
+	alts: own [DAlt],
 }
 
 /* the domain table being built for one function */
@@ -236,6 +242,7 @@ pure fn const_int_at(c: Compiler, e: Expr, depth: i64) -> ?i64 {
 			}
 			return some(ival);
 		}
+		EChar { value } => return some(value),
 		EUnary { op, operand } => {
 			if op != OpNeg {
 				return none;
@@ -453,11 +460,121 @@ pure fn narrow_int(lo: i64, hi: i64, op: Op, v: i64) -> (bool, i64, i64) {
 }
 
 /*
- * apply one conjunct to the parameter domains: TRUE when it was read
- * completely (the harness still checks it, but no input breaks it)
+ * a bound of one integer parameter by another (0.35.2): `p OP q + k`, q
+ * being parameter `other`'s value, or its length when `len`. Generation
+ * draws `other` first and then p within the bound (`i < xs.len()`).
  */
-@changes(doms)
-pure fn apply_bound(c: Compiler, params: [Param], doms: [DField], e: Expr) -> bool {
+struct DepBound {
+	param: i64,
+	op: Op,
+	other: i64,
+	len: bool,
+	k: i64,
+	/* between two plain integers: either could be drawn first */
+	flex: bool,
+}
+
+/* the alternative domains of a parameter that `requires a || b` gives (0.35.2) */
+struct DAlt {
+	param: i64,
+	doms: own [Dom],
+}
+
+/* is op a comparison that bounds (not `!=`)? */
+pure fn is_bound_op(op: Op) -> bool {
+	return op == OpLt || op == OpLe || op == OpGt || op == OpGe || op == OpEq;
+}
+
+/*
+ * lin_of (0.35.2): a side of a comparison read as `X + k`: X a constant
+ * (kind 0, its value in k), a parameter's value (kind 1) or its length
+ * (kind 2), idx the parameter; kind -1 when it is none of these. Sums and
+ * differences with a constant fold into k (`i + 1`, `xs.len() - 1`).
+ */
+pure fn lin_of(c: Compiler, params: [Param], e: Expr) -> (i64, i64, i64) {
+	match const_int(c, e) {
+		some v => {
+			if v > 4611686018427387904 || v < -4611686018427387904 {
+				return (-1, -1, 0);
+			}
+			return (0, -1, v);
+		}
+		none => {}
+	}
+	let pi = param_of(c, params, e);
+	if pi >= 0 {
+		return (1, pi, 0);
+	}
+	let li = len_of(c, params, e);
+	if li >= 0 {
+		return (2, li, 0);
+	}
+	match e.k {
+		EBinary { op, lhs, rhs } => {
+			if op != OpAdd && op != OpSub {
+				return (-1, -1, 0);
+			}
+			let (ak, ai, av) = lin_of(c, params, lhs);
+			let (bk, bi, bv) = lin_of(c, params, rhs);
+			/* one side a constant, and never `c - x` */
+			if ak < 0 || bk < 0 || (ak > 0 && bk > 0) || (op == OpSub && bk > 0) {
+				return (-1, -1, 0);
+			}
+			/* both within 2^62 (lin_of's constants are), so this cannot overflow */
+			var v = av + bv;
+			if op == OpSub {
+				v = av - bv;
+			}
+			if v > 4611686018427387904 || v < -4611686018427387904 {
+				return (-1, -1, 0);
+			}
+			if ak > 0 {
+				return (ak, ai, v);
+			}
+			return (bk, bi, v);
+		}
+		_ => return (-1, -1, 0),
+	}
+}
+
+/* an integer domain that is not u64 (whose values above i64 max read as negative) */
+pure fn plain_int(d: Dom) -> bool {
+	return match d {
+		DInt { umax, .. } => !umax,
+		_ => false,
+	};
+}
+
+/* does parameter a depend on b, directly or through others? */
+pure fn depends_on(deps: [DepBound], a: i64, b: i64) -> bool {
+	var seen: {i64: bool} = {};
+	var todo: [i64] = [a];
+	while todo.len() > 0 {
+		let x = todo.pop();
+		if x == b {
+			return true;
+		}
+		if seen.has(x) {
+			continue;
+		}
+		seen[x] = true;
+		for d in deps {
+			if d.param == x {
+				todo.push(d.other);
+			}
+		}
+	}
+	return false;
+}
+
+/*
+ * apply one conjunct to the parameter domains: TRUE when it was read
+ * completely (the harness still checks it, but no input breaks it). A
+ * comparison of a parameter (or a length) with a constant narrows its
+ * domain; one between two parameters (0.35.2) becomes a DepBound.
+ */
+@changes(doms, deps)
+pure fn apply_bound(c: Compiler, params: [Param], doms: [DField], deps: [DepBound], e: Expr) -> bool {
 	match e.k {
 		EBinary { op, lhs, rhs } => {
 			var pi = param_of(c, params, lhs);
@@ -470,33 +587,315 @@ pure fn apply_bound(c: Compiler, params: [Param], doms: [DField], e: Expr) -> bo
 				other = lhs;
 				o = flip(op);
 			}
-			if pi >= 0 {
-				return bound_value(c, doms, pi, o, other);
+			if pi >= 0 && bound_value(c, doms, pi, o, other) {
+				return true;
 			}
-			if li >= 0 {
-				return bound_len(c, doms, li, o, other);
+			if pi < 0 && li >= 0 && bound_len(c, doms, li, o, other) {
+				return true;
 			}
+			if !is_bound_op(op) {
+				return false;
+			}
+			/* 0.35.2: `X + k OP Y + j` */
+			let (lk, lx, lv) = lin_of(c, params, lhs);
+			let (rk, rx, rv) = lin_of(c, params, rhs);
+			if lk < 0 || rk < 0 || (lk == 0 && rk == 0) {
+				return false;
+			}
+			if rk == 0 {
+				return bound_lin(doms, lk, lx, op, rv - lv);
+			}
+			if lk == 0 {
+				return bound_lin(doms, rk, rx, flip(op), lv - rv);
+			}
+			return add_dep(doms, deps, lk, lx, lv, op, rk, rx, rv);
 		}
 		_ => {}
 	}
 	return false;
 }
 
+/* parameter idx (kind 1: its value, 2: its length) narrowed by `OP v` */
+@changes(doms)
+pure fn bound_lin(doms: [DField], kind: i64, idx: i64, op: Op, v: i64) -> bool {
+	if kind == 1 {
+		return bound_int_v(doms, idx, op, v);
+	}
+	return bound_len_v(doms, idx, op, v);
+}
+
+/*
+ * add_dep: `L OP R` between two parameters as a DepBound of the one
+ * generated second. The dependent side is a plain integer's value (when
+ * both are, the later parameter); the other side is an integer or a
+ * length. A bound that would make two parameters wait for each other is
+ * left to the filter.
+ */
+@changes(deps)
+pure fn add_dep(doms: [DField], deps: [DepBound], lk: i64, lx: i64, lv: i64, op: Op, rk: i64, rx: i64, rv: i64) -> bool {
+	if lx == rx {
+		return false;
+	}
+	let left_ok = lk == 1 && plain_int(doms[lx].dom);
+	let right_ok = rk == 1 && plain_int(doms[rx].dom);
+	var use_left = left_ok;
+	if left_ok && right_ok {
+		use_left = lx > rx;
+	}
+	if !left_ok && !right_ok {
+		return false;
+	}
+	let flex = left_ok && right_ok;
+	var d = DepBound { param = lx, op = op, other = rx, len = rk == 2, k = rv - lv, flex = flex };
+	if !use_left {
+		d = DepBound { param = rx, op = flip(op), other = lx, len = lk == 2, k = lv - rv, flex = flex };
+	}
+	/* the other side: a plain integer, or a string's or an array's length */
+	let other_ok = match doms[d.other].dom {
+		DStr { .. } => d.len,
+		DArr { .. } => d.len,
+		DInt { umax, .. } => !d.len && !umax,
+		_ => false,
+	};
+	if !other_ok || depends_on(deps, d.other, d.param) {
+		return false;
+	}
+	deps.push(d);
+	return true;
+}
+
+/* does parameter i have a bound on something that is not a plain integer it could go before? */
+pure fn has_fixed(deps: [DepBound], i: i64) -> bool {
+	for d in deps {
+		if d.param == i && !d.flex {
+			return true;
+		}
+	}
+	return false;
+}
+
+/*
+ * orient_deps: a bound between two integers is drawn the other way round
+ * when only its dependent is held by something else: in `0 <= from &&
+ * from <= to && to <= xs.len()`, to waits for xs, so from is drawn after
+ * to (within [0, to]) instead of first and anywhere.
+ */
+pure fn orient_deps(deps: [DepBound]) -> own [DepBound] {
+	var out: [DepBound] = [];
+	for d in deps {
+		out.push(DepBound { param = d.param, op = d.op, other = d.other, len = d.len, k = d.k, flex = d.flex });
+	}
+	for i in 0..out.len() {
+		let d = out[i];
+		if !d.flex || !has_fixed(out, d.param) || has_fixed(out, d.other) {
+			continue;
+		}
+		let f = DepBound { param = d.other, op = flip(d.op), other = d.param, len = false, k = 0 - d.k, flex = true };
+		/* without d, would the flipped bound close a cycle? */
+		var rest: [DepBound] = [];
+		for j, x in out {
+			if j != i {
+				rest.push(DepBound { param = x.param, op = x.op, other = x.other, len = x.len, k = x.k, flex = x.flex });
+			}
+		}
+		if !depends_on(rest, f.other, f.param) {
+			out[i] = f;
+		}
+	}
+	return out;
+}
+
+/* a - b without overflow (held at the i64 limits) */
+pure fn sat_sub(a: i64, b: i64) -> i64 {
+	if b > 0 && a < i64_min() + b {
+		return i64_min();
+	}
+	if b < 0 && a > i64_max() + b {
+		return i64_max();
+	}
+	return a - b;
+}
+
+/*
+ * implied_bounds: what each DepBound says about its other side, given
+ * the bounds requires put on the dependent one: `0 <= i && i < xs.len()`
+ * needs xs.len() >= 1, so xs is never drawn empty (the dependent would
+ * have no value). Only a side requires bounds counts (an open side says
+ * nothing).
+ */
+@changes(doms)
+pure fn implied_bounds(doms: [DField], orig: [DField], deps: [DepBound]) {
+	for d in deps {
+		match doms[d.param].dom {
+			DInt { lo, hi, .. } => {
+				let (l0, h0) = match orig[d.param].dom {
+					DInt { lo = a, hi = b, .. } => (a, b),
+					_ => (lo, hi),
+				};
+				let kind = match d.len {
+					true => 2,
+					false => 1,
+				};
+				let low_set = lo != l0;
+				let high_set = hi != h0;
+				/* p < q + k: q > lo - k; p <= q + k: q >= lo - k */
+				if low_set && (d.op == OpLt || d.op == OpEq) {
+					bound_lin(doms, kind, d.other, OpGt, sat_sub(lo, d.k) - match d.op == OpEq { true => 1, false => 0 });
+				}
+				if low_set && d.op == OpLe {
+					bound_lin(doms, kind, d.other, OpGe, sat_sub(lo, d.k));
+				}
+				/* p > q + k: q < hi - k; p >= q + k: q <= hi - k */
+				if high_set && (d.op == OpGt || d.op == OpEq) {
+					bound_lin(doms, kind, d.other, OpLt, sat_sub(hi, d.k) + match d.op == OpEq { true => 1, false => 0 });
+				}
+				if high_set && d.op == OpGe {
+					bound_lin(doms, kind, d.other, OpLe, sat_sub(hi, d.k));
+				}
+			}
+			_ => {}
+		}
+	}
+}
+
+/* the parameter a conjunct bounds against constants only (by value), or -1 */
+pure fn const_bound_param(c: Compiler, params: [Param], e: Expr) -> i64 {
+	match e.k {
+		EBinary { op, lhs, rhs } => {
+			if !is_bound_op(op) {
+				return -1;
+			}
+			let pl = param_of(c, params, lhs);
+			let pr = param_of(c, params, rhs);
+			if pl >= 0 && pr < 0 && len_of(c, params, rhs) < 0 {
+				return pl;
+			}
+			if pr >= 0 && pl < 0 && len_of(c, params, lhs) < 0 {
+				return pr;
+			}
+			let (lk, lx, _) = lin_of(c, params, lhs);
+			let (rk, rx, _) = lin_of(c, params, rhs);
+			if lk == 1 && rk == 0 {
+				return lx;
+			}
+			if lk == 0 && rk == 1 {
+				return rx;
+			}
+		}
+		_ => {}
+	}
+	return -1;
+}
+
+/* the disjuncts of a condition: `a || b || c` -> [a, b, c] */
+pure fn disjuncts(e: Expr) -> own [borrow Expr] {
+	var out: [borrow Expr] = [];
+	match e.k {
+		EBinary { op, lhs, rhs } => {
+			if op == OpOr {
+				for x in disjuncts(lhs) {
+					out.push(x);
+				}
+				for x in disjuncts(rhs) {
+					out.push(x);
+				}
+				return out;
+			}
+		}
+		_ => {}
+	}
+	out.push(e);
+	return out;
+}
+
+/*
+ * read_disjunction (0.35.2): `(a <= x && x <= b) || (c <= x && x <= d)`,
+ * each disjunct bounding the same number parameter against constants, as
+ * that parameter's alternative domains (generation picks one, then a value
+ * in it). TRUE when read; anything else stays a filter.
+ */
+@changes(alts)
+pure fn read_disjunction(c: Compiler, params: [Param], doms: [DField], alts: [DAlt], e: Expr) -> bool {
+	let ds = disjuncts(e);
+	if ds.len() < 2 {
+		return false;
+	}
+	var pidx = -1;
+	var out: [Dom] = [];
+	for d in ds {
+		var tmp: [DField] = [];
+		for f in doms {
+			tmp.push(DField { name = f.name.dup(), dom = dom_copy(f.dom) });
+		}
+		var scratch: [DepBound] = [];
+		for x in conjuncts(d) {
+			let pi = const_bound_param(c, params, x);
+			if pi < 0 || (pidx >= 0 && pi != pidx) {
+				return false;
+			}
+			pidx = pi;
+			if !apply_bound(c, params, tmp, scratch, x) || scratch.len() > 0 {
+				return false;
+			}
+		}
+		out.push(dom_copy(tmp[pidx].dom));
+	}
+	if pidx < 0 {
+		return false;
+	}
+	let numeric = match doms[pidx].dom {
+		DInt { .. } => true,
+		DFloat { .. } => true,
+		_ => false,
+	};
+	if !numeric {
+		return false;
+	}
+	for a in alts {
+		if a.param == pidx {
+			return false;
+		}
+	}
+	alts.push(DAlt { param = pidx, doms = out });
+	return true;
+}
+
+/* two numeric domains' intersection (a's kind) */
+pure fn dom_meet(a: Dom, b: Dom) -> own Dom {
+	return match a {
+		DInt { lo, hi, umax } => match b {
+			DInt { lo = l2, hi = h2, umax = u2 } => DInt { lo = match lo > l2 { true => lo, false => l2 }, hi = match hi < h2 { true => hi, false => h2 }, umax = umax && u2 },
+			_ => dom_copy(a),
+		},
+		DFloat { lo, hi, special } => match b {
+			DFloat { lo = l2, hi = h2, special = s2 } => DFloat { lo = match lo > l2 { true => lo, false => l2 }, hi = match hi < h2 { true => hi, false => h2 }, special = special && s2 },
+			_ => dom_copy(a),
+		},
+		_ => dom_copy(a),
+	};
+}
+
+/* the least domain holding both (numeric) */
+pure fn dom_hull(a: Dom, b: Dom) -> own Dom {
+	return match a {
+		DInt { lo, hi, umax } => match b {
+			DInt { lo = l2, hi = h2, umax = u2 } => DInt { lo = match lo < l2 { true => lo, false => l2 }, hi = match hi > h2 { true => hi, false => h2 }, umax = umax || u2 },
+			_ => dom_copy(a),
+		},
+		DFloat { lo, hi, special } => match b {
+			DFloat { lo = l2, hi = h2, special = s2 } => DFloat { lo = match lo < l2 { true => lo, false => l2 }, hi = match hi > h2 { true => hi, false => h2 }, special = special || s2 },
+			_ => dom_copy(a),
+		},
+		_ => dom_copy(a),
+	};
+}
+
 @changes(doms)
 pure fn bound_value(c: Compiler, doms: [DField], pi: i64, op: Op, other: Expr) -> bool {
 	match doms[pi].dom {
-		DInt { lo, hi, umax } => {
+		DInt { .. } => {
 			match const_int(c, other) {
-				some v => {
-					let (ok, l, h) = narrow_int(lo, hi, op, v);
-					if !ok {
-						return false;
-					}
-					/* an upper bound below u64 max rules it out */
-					let um = umax && (op == OpGt || op == OpGe);
-					doms[pi].dom = DInt { lo = l, hi = h, umax = um };
-					return true;
-				}
+				some v => return bound_int_v(doms, pi, op, v),
 				none => return false,
 			}
 		}
@@ -538,12 +937,35 @@ pure fn bound_value(c: Compiler, doms: [DField], pi: i64, op: Op, other: Expr) -
 	}
 }
 
+/* an integer parameter's domain narrowed by `p OP v` */
+@changes(doms)
+pure fn bound_int_v(doms: [DField], pi: i64, op: Op, v: i64) -> bool {
+	match doms[pi].dom {
+		DInt { lo, hi, umax } => {
+			let (ok, l, h) = narrow_int(lo, hi, op, v);
+			if !ok {
+				return false;
+			}
+			/* an upper bound below u64 max rules it out */
+			let um = umax && (op == OpGt || op == OpGe);
+			doms[pi].dom = DInt { lo = l, hi = h, umax = um };
+			return true;
+		}
+		_ => return false,
+	}
+}
+
 @changes(doms)
 pure fn bound_len(c: Compiler, doms: [DField], li: i64, op: Op, other: Expr) -> bool {
-	let v = const_int(c, other) ?? -1;
-	if const_int(c, other) == none {
-		return false;
+	match const_int(c, other) {
+		some v => return bound_len_v(doms, li, op, v),
+		none => return false,
 	}
+}
+
+/* a string's or an array's length narrowed by `len OP v` */
+@changes(doms)
+pure fn bound_len_v(doms: [DField], li: i64, op: Op, v: i64) -> bool {
 	match doms[li].dom {
 		DStr { min_len, max_len, ascii } => {
 			let (ok, l, h) = narrow_int(min_len, i64_max(), op, v);
@@ -772,7 +1194,7 @@ pure fn plan_fn(c: Compiler, id: i64, max_len: i64) -> own FuzzPlan {
  */
 pure fn plan_fn_opts(c: Compiler, id: i64, max_len: i64, ascii: bool, max_int: i64) -> own FuzzPlan {
 	let f = item_of(c, id);
-	var p = FuzzPlan { item = id, name = f.name.dup(), skip = "", tab = [], params = [], guided = [], filtered = [], bounds = [], units = [] };
+	var p = FuzzPlan { item = id, name = f.name.dup(), skip = "", tab = [], params = [], guided = [], filtered = [], bounds = [], units = [], deps = [], order = [], alts = [] };
 	if f.is_async {
 		p.skip = "an async function".dup();
 		return p;
@@ -800,13 +1222,15 @@ pure fn plan_fn_opts(c: Compiler, id: i64, max_len: i64, ascii: bool, max_int: i
 		p.params.push(DField { name = prm.name.dup(), dom = d });
 	}
 	/* requires: each conjunct read into the domains, or left to the filter */
+	var deps: [DepBound] = [];
+	var alts: [DAlt] = [];
 	for k in f.contracts {
 		if k.kind != "requires" {
 			continue;
 		}
 		var all = true;
 		for e in conjuncts(k.cond) {
-			if !apply_bound(c, params, p.params, e) {
+			if !apply_bound(c, params, p.params, deps, e) && !read_disjunction(c, params, p.params, alts, e) {
 				all = false;
 			}
 		}
@@ -815,6 +1239,31 @@ pure fn plan_fn_opts(c: Compiler, id: i64, max_len: i64, ascii: bool, max_int: i
 		} else {
 			p.filtered.push(k.text.dup());
 		}
+	}
+	let deps2 = orient_deps(deps);
+	deps = deps2;
+	implied_bounds(p.params, orig, deps);
+	/* the alternatives within what the other clauses allow; the
+	 * parameter's own domain becomes their hull (for shrinking) */
+	var kept: [DAlt] = [];
+	for a in alts {
+		var ds: [Dom] = [];
+		for d in a.doms {
+			let m = dom_meet(d, p.params[a.param].dom);
+			if !dom_empty(m) {
+				ds.push(m);
+			}
+		}
+		if ds.len() == 0 {
+			p.skip = "`requires` admits no value of `${p.params[a.param].name}`";
+			return p;
+		}
+		var hull = dom_copy(ds[0]);
+		for d in ds {
+			hull = dom_hull(hull, d);
+		}
+		p.params[a.param].dom = hull;
+		kept.push(DAlt { param = a.param, doms = ds });
 	}
 	for i, d in p.params {
 		if dom_empty(d.dom) {
@@ -825,12 +1274,36 @@ pure fn plan_fn_opts(c: Compiler, id: i64, max_len: i64, ascii: bool, max_int: i
 	var capped: [DField] = [];
 	for i, d in p.params {
 		let cd = cap_dom(d.dom, orig[i].dom, max_int);
+		var shown = false;
+		for a in kept {
+			if a.param == i {
+				var parts: [str] = [];
+				for ad in a.doms {
+					parts.push(describe(d.name, cap_dom(ad, orig[i].dom, max_int), DBool));
+				}
+				/* `c in [48, 57] | [97, 102]` */
+				p.bounds.push(parts.join(" | ").replace(" | ${d.name} in ", " | "));
+				shown = true;
+			}
+		}
 		/* a parameter requires narrowed, shown as generated (capped) */
-		if describe(d.name, d.dom, orig[i].dom).len() > 0 {
+		if !shown && describe(d.name, d.dom, orig[i].dom).len() > 0 {
 			p.bounds.push(describe(d.name, cd, DBool));
 		}
 		capped.push(DField { name = d.name.dup(), dom = cd });
 	}
+	for a in kept {
+		var ds: [Dom] = [];
+		for ad in a.doms {
+			ds.push(cap_dom(ad, orig[a.param].dom, max_int));
+		}
+		p.alts.push(DAlt { param = a.param, doms = ds });
+	}
+	for d in deps {
+		p.bounds.push(dep_text(p.params, d));
+	}
+	p.order = gen_order(p.params.len(), deps);
+	p.deps = deps;
 	p.params = capped;
 	var tab: [DNamed] = [];
 	for nd in b.tab {
@@ -842,6 +1315,116 @@ pure fn plan_fn_opts(c: Compiler, id: i64, max_len: i64, ascii: bool, max_int: i
 	}
 	p.tab = tab;
 	return p;
+}
+
+/* a DepBound as the report shows it: `i < xs.len()`, `hi >= lo + 1` */
+pure fn dep_text(params: [DField], d: DepBound) -> own str {
+	let ops = match d.op {
+		OpLt => "<", OpLe => "<=", OpGt => ">", OpGe => ">=", _ => "==",
+	};
+	var q = params[d.other].name.dup();
+	if d.len {
+		q = "${q}.len()";
+	}
+	if d.k > 0 {
+		q = "${q} + ${d.k}";
+	} else if d.k < 0 {
+		q = "${q} - ${0 - d.k}";
+	}
+	return "${params[d.param].name} ${ops} ${q}";
+}
+
+/* the order to draw n parameters in: each after the ones its bounds name */
+pure fn gen_order(n: i64, deps: [DepBound]) -> own [i64] {
+	var out: [i64] = [];
+	var done: {i64: bool} = {};
+	while out.len() < n {
+		let before = out.len();
+		for i in 0..n {
+			if done.has(i) {
+				continue;
+			}
+			var ready = true;
+			for d in deps {
+				if d.param == i && !done.has(d.other) {
+					ready = false;
+				}
+			}
+			if ready {
+				done[i] = true;
+				out.push(i);
+			}
+		}
+		if out.len() == before {
+			/* a cycle (add_dep refuses them): the rest in order */
+			for i in 0..n {
+				if !done.has(i) {
+					done[i] = true;
+					out.push(i);
+				}
+			}
+		}
+	}
+	return out;
+}
+
+/*
+ * gen_plan (0.35.2): the arguments of one call. A plan without bounds
+ * between parameters or alternatives draws as tallow.fuzz's gen_args (so
+ * a seed draws what it drew before); otherwise the parameters are drawn
+ * in `order`, each from one of its alternatives (picked at random) and
+ * within its DepBounds of the values already drawn.
+ */
+pure fn gen_plan(p: FuzzPlan, size: i64, depth: i64, r: own Rng) -> (own Args, own Rng) {
+	if p.deps.len() == 0 && p.alts.len() == 0 {
+		return gen_args(p.tab, p.params, size, depth, r);
+	}
+	var vals: [Val] = [];
+	for _ in p.params {
+		vals.push(VNone);
+	}
+	var cur = r;
+	for i in p.order {
+		var d = dom_copy(p.params[i].dom);
+		for a in p.alts {
+			if a.param == i {
+				let (w, nx) = rng_below(cur, a.doms.len() as u64);
+				cur = nx;
+				d = dom_copy(a.doms[w as i64]);
+			}
+		}
+		for db in p.deps {
+			if db.param == i {
+				d = dep_narrow(d, db, vals[db.other]);
+			}
+		}
+		let (v, nx) = gen(p.tab, d, size, depth, cur);
+		vals[i] = v;
+		cur = nx;
+	}
+	return (Args { vals = vals }, cur);
+}
+
+/* d narrowed by `p OP q + k` for the drawn q; d itself when that leaves nothing */
+pure fn dep_narrow(d: Dom, db: DepBound, q: Val) -> own Dom {
+	let qv = match q {
+		VInt { i } => i,
+		VStr { s } => s.len(),
+		VArr { elems } => elems.len(),
+		_ => 0,
+	};
+	match d {
+		DInt { lo, hi, umax } => {
+			/* q + k, held at the limits */
+			let v = sat_sub(qv, 0 - db.k);
+			let (ok, l, h) = narrow_int(lo, hi, db.op, v);
+			if ok && l <= h {
+				return DInt { lo = l, hi = h, umax = umax };
+			}
+		}
+		_ => {}
+	}
+	return dom_copy(d);
 }
 
 /* ---- the harness ---- */
@@ -1550,7 +2133,7 @@ fn fuzz_plan(p: FuzzPlan, k: i64, o: FuzzOpts) -> own FuzzResult {
 		for _ in 0..want {
 			/* the size grows over the run (0.34): small inputs first */
 			let size = size_at(idx, o.runs);
-			let (a, nx) = gen_args(p.tab, p.params, size, depth_at(size), r);
+			let (a, nx) = gen_plan(p, size, depth_at(size), r);
 			batch.push(a);
 			r = nx;
 			idx += 1;

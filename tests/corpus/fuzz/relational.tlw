@@ -1,0 +1,53 @@
+/* bounds between parameters and alternatives joined with || (0.35.2) */
+pure fn at(xs: [i64], i: i64) -> i64
+	requires i >= 0 && i < xs.len()
+	ensures result == xs[i]
+{
+	return xs[i];
+}
+
+pure fn hx(c: u8) -> i64
+	requires (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+	ensures result >= 0 && result < 16
+{
+	if c <= '9' {
+		return (c - '0') as i64;
+	}
+	if c >= 'a' {
+		return (c - 'a') as i64 + 10;
+	}
+	return (c - 'A') as i64 + 10;
+}
+
+pure fn span(lo: i64, hi: i64) -> i64
+	requires lo <= hi && hi - lo <= 1000
+	requires lo >= -1000 && hi <= 1000
+	ensures result >= 0
+{
+	return hi - lo;
+}
+
+pure fn window(xs: [i64], from: i64, to: i64) -> i64
+	requires 0 <= from && from <= to && to <= xs.len()
+	ensures result == to - from
+{
+	var n = 0;
+	for i in from..to {
+		n += xs[i] - xs[i] + 1;
+	}
+	return n;
+}
+
+pure fn pick(xs: [i64], i: i64) -> i64
+	requires i + 1 <= xs.len() && i >= 1
+	ensures result == xs[i]
+{
+	return xs[i - 1];
+}
+
+pure fn band(x: f64) -> f64
+	requires (x >= -2.0 && x <= -1.0) || (x >= 1.0 && x <= 2.0)
+	ensures result >= 1.0
+{
+	return x * x;
+}
