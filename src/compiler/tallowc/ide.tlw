@@ -3964,9 +3964,13 @@ pure fn u16_offset(b: [u8], ls: [i64], line: i64, units: i64) -> i64 {
 		} else if ch >= 224 {
 			n += 1;
 			i += 3;
-		} else {
+		} else if ch >= 192 {
 			n += 1;
 			i += 2;
+		} else {
+			/* a stray continuation byte: one unit, as u16_units counts it */
+			n += 1;
+			i += 1;
 		}
 	}
 	if i > end {

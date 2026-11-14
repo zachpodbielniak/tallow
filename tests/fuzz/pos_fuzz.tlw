@@ -13,3 +13,11 @@ test "a huge client column is clamped to the line, not wrapped" {
 	assert(offset_at(b, ls, 1, 9223372036854775807) == 5);
 	assert(pos_offset(b, ls, 0, 9223372036854775807, true) == 2);
 }
+
+test "a stray continuation byte is one UTF-16 unit both ways" {
+	let b = "a\x80b\xc3\xa9c".bytes();
+	let ls = line_starts(b);
+	assert(col_of(b, ls, 2, false) == 2);
+	assert(pos_offset(b, ls, 0, 2, false) == 2);
+	assert(pos_offset(b, ls, 0, col_of(b, ls, 5, false), false) == 5);
+}
