@@ -71,8 +71,10 @@ fn hex4(r: JReader) -> i64 {
 	return v;
 }
 
-/* append a code point as UTF-8 */
-fn push_utf8(out: Buf, cp: i64) {
+/* append a code point (never a surrogate) as UTF-8 */
+fn push_utf8(out: Buf, cp: i64)
+	requires cp >= 0 && cp <= 0x10FFFF && (cp < 0xD800 || cp >= 0xE000)
+{
 	if cp < 0x80 {
 		out.push_byte(cp as u8);
 	} else if cp < 0x800 {
@@ -120,15 +122,27 @@ fn jr_string(r: JReader) -> own str {
 			out.push_byte(12);
 		} else if e == 'u' {
 			var cp = hex4(r);
-			if cp >= 0xD800 && cp < 0xDC00 && jr_word(r, "\\u") {
-				let lo = hex4(r);
-				if lo >= 0xDC00 && lo < 0xE000 {
-					cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
-				}
-			}
 			if cp < 0 {
 				r.err = "bad \\u escape".dup();
 				return out.take();
+			}
+			if cp >= 0xD800 && cp < 0xDC00 {
+				/* a high surrogate pairs with a following low one; alone it
+				 * is U+FFFD, and the escape after it is read on its own */
+				let save = r.pos;
+				var lo = -1;
+				if jr_word(r, "\\u") {
+					lo = hex4(r);
+				}
+				if lo >= 0xDC00 && lo < 0xE000 {
+					cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+				} else {
+					r.pos = save;
+					cp = 0xFFFD;
+				}
+			} else if cp >= 0xDC00 && cp < 0xE000 {
+				/* a low surrogate without its high one */
+				cp = 0xFFFD;
 			}
 			push_utf8(out, cp);
 		} else {

@@ -20,3 +20,10 @@ test "a \\u escape takes four hex digits" {
 	assert(reparsed("\"\\u00g1\"").starts_with("error"));
 	assert(reparsed("\"\\u00e9\\u0041\"") == "\"\xc3\xa9A\"");
 }
+
+test "a lone surrogate is U+FFFD and keeps the escape after it" {
+	assert(reparsed("\"\\ud83d\\ude00\"") == "\"\xf0\x9f\x98\x80\"");
+	assert(reparsed("\"\\ud800\\u0041\"") == "\"\xef\xbf\xbdA\"");
+	assert(reparsed("\"\\ud800x\"") == "\"\xef\xbf\xbdx\"");
+	assert(reparsed("\"\\udc00\"") == "\"\xef\xbf\xbd\"");
+}
