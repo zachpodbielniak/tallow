@@ -126,8 +126,10 @@ fn diag_source_line(d: Diag, l: Loc) {
 	d.out.push("^\n");
 }
 
-/* record an error */
-fn diag_error(d: Diag, l: Loc, code: str, msg: str) {
+/* record an error (with a code of the table: tests require each one documented and tested) */
+fn diag_error(d: Diag, l: Loc, code: str, msg: str)
+	requires diag_known(code)
+{
 	d.errors += 1;
 	if d.errors > d.limit {
 		return;
@@ -183,6 +185,7 @@ fn diag_note_at(d: Diag, l: Loc, msg: str) {
  * and docs/reference/diagnostics.org (tests compare them).
  */
 pure diag_codes :: () -> own [str]
+	ensures codes_ascending(result)
 diag_codes() = [
 	"E0101 unexpected character",
 	"E0102 unterminated string literal",
@@ -308,6 +311,31 @@ diag_codes() = [
 	"E1409 @migrate on something that is not a function",
 	"E1501 unit exponent out of range",
 ]
+
+/* is every line of the table "CODE title", the codes strictly ascending */
+pure fn codes_ascending(lines: [str]) -> bool {
+	var prev = "".dup();
+	for line in lines {
+		if line.len() < 7 || !is_diag_code(line[0..5]) || line[5] != ' ' || line[0..5].cmp(prev) <= 0 {
+			return false;
+		}
+		prev = line[0..5];
+	}
+	return true;
+}
+
+/* is `code` in the table */
+pure fn diag_known(code: str) -> bool {
+	if !is_diag_code(code) {
+		return false;
+	}
+	for line in diag_codes() {
+		if line.starts_with(code) && line[5] == ' ' {
+			return true;
+		}
+	}
+	return false;
+}
 
 /* is `s` a diagnostic code like E0613? */
 pure fn is_diag_code(s: str) -> bool {
