@@ -1,0 +1,15 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * Properties and regressions of the language server's positions: byte
+ * offsets, lines and columns in UTF-8 bytes or UTF-16 code units
+ * (`make fuzz-self` fuzzes the properties, `make tests` runs the tests).
+ */
+import tallowc.ide;
+
+test "a huge client column is clamped to the line, not wrapped" {
+	let b = "ab\ncd".bytes();
+	let ls = line_starts(b);
+	assert(offset_at(b, ls, 0, 9223372036854775807) == 2);
+	assert(offset_at(b, ls, 1, 9223372036854775807) == 5);
+	assert(pos_offset(b, ls, 0, 9223372036854775807, true) == 2);
+}

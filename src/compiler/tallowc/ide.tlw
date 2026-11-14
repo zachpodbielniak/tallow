@@ -97,14 +97,14 @@ pure fn offset_at(b: [u8], ls: [i64], line: i64, col: i64) -> i64 {
 	if line + 1 < ls.len() {
 		end = ls[line + 1] - 1;
 	}
-	var o = ls[line] + col;
 	if col < 0 {
-		o = ls[line];
+		return ls[line];
 	}
-	if o > end {
-		o = end;
+	/* compared before adding: a client's column may be near i64's limit */
+	if col > end - ls[line] {
+		return end;
 	}
-	return o;
+	return ls[line] + col;
 }
 
 /* the length of the identifier starting at `off` (0 if none) */
