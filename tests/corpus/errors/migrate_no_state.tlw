@@ -1,0 +1,18 @@
+/* a @migrate function needs a @state struct (0.29) */
+struct Old {
+	n: i64,
+}
+
+struct New {
+	n: i64,
+	m: i64,
+}
+
+@migrate
+pure fn migrate(old: own Old) -> own New {
+	return New { n = old.n, m = 0 };
+}
+
+fn main() {
+	print("${migrate(Old { n = 1 }).m}");
+}

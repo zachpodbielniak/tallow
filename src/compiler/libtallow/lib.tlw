@@ -25,8 +25,17 @@
  * loaded (frames, closures and class methods may still point into them)
  * until the module is finalized.
  *
- *   reload() -> build -> open -> layouts ok? -> pending generation + idle
- *            -> swap -> ::reloaded   (any failure: ::reload-failed)
+ *   reload() -> build -> open -> layouts ok? -> state plan ok? -> pending
+ *            generation + idle -> swap -> ::reloaded (any failure:
+ *            ::reload-failed)
+ *
+ * The reload state (0.29): a program's `@state` struct lives in a cell the
+ * module owns (every build's exported `tlw_state_cell` points at it). The
+ * swap keeps it when its layout is unchanged; otherwise it runs the new
+ * build's `@migrate` function for the running layout, first in a child
+ * process on a copy (a failure or crash there refuses the reload and keeps
+ * the old code and state), then on the state itself. Which one runs is a
+ * pure plan (libtallow.load.plan_state).
  *
  * Rendered with --public-header into src/libtallow/tallow-api.h (the
  * installed API; tallow.h includes it); the C edge is libtallow.native.
@@ -68,8 +77,10 @@ type CompilerError =
 	| Load
 	/** a cache file could not be written */
 	| Io
-	/** a hot reload was refused: the module was not built reloadable, or a
-	 * GType's layout changed (the running code is kept; since 0.21) */
+	/** a hot reload was refused: the module was not built reloadable, a
+	 * GType's layout changed, or the reload state's layout changed with no
+	 * `@migrate` function for it or one that failed (the running code and
+	 * state are kept; since 0.21) */
 	| Reload;
 
 /**
@@ -120,6 +131,9 @@ struct Module {
 	@prop(readonly) reloadable: bool,
 	/** How many reloads have been applied (since 0.21). */
 	@prop(readonly) generation: u32,
+	/* the program's reload state (`@state`, 0.29), shared by every
+	 * build; before gens, so finalize frees it while they are loaded */
+	state: own StateCell,
 	/* every build loaded, oldest first; the last one is current */
 	gens: own [Generation],
 	/* what a reload rebuilds */
@@ -153,6 +167,16 @@ struct Module {
 	 * A reload was refused; the running code is kept.
 	 */
 	@signal reload_failed(error: GError);
+	/**
+	 * @self: the module
+	 * @generation: the generation being swapped in
+	 * @migration: the name of the `@migrate` function that ran
+	 *
+	 * The reload state's layout changed and the new build's @migration
+	 * turned the running state into the new one; #TallowModule::reloaded
+	 * follows. Emitted from the module's main context (since 0.29).
+	 */
+	@signal state_migrated(generation: u32, migration: str);
 }
 
 /* ---- default locations ---- */
@@ -537,8 +561,11 @@ fn module_open(compiler: Compiler, path: str, source: ?str, b: Built) -> own Mod
 		}
 		none => {}
 	}
+	/* the build's @state (if any) lives in the module's cell */
+	let cell = state_cell_new();
+	state_attach(g.lib, cell);
 	let gens: [Generation] = [g];
-	return Module { path = b.so.dup(), from_cache = b.from_cache, reloadable = compiler.reloadable, generation = 0, gens = gens,
+	return Module { path = b.so.dup(), from_cache = b.from_cache, reloadable = compiler.reloadable, generation = 0, state = cell, gens = gens,
 		compiler = compiler.ref(), source_path = path.dup(), source_text = text, sources = sources,
 		context = GLib.MainContext.ref_thread_default(), pending = none, pending_sources = none, swap_source = none,
 		watching = false, monitors = [], debounce = none };
@@ -625,10 +652,53 @@ fn info_fns(i: ReloadInfo) -> own ([str], [str]) {
 }
 
 /*
- * The swap, at a safe point (an idle on the module's context): every slot
- * of every generation whose function the new build has with the same
- * signature now points at the new implementation. A slot whose function
- * was removed or changed its signature keeps its old code.
+ * The state plan of a reload to @next: the layout the module's state has,
+ * the declaration of that layout (from the newest loaded build that has
+ * it), and what @next declares and migrates from.
+ */
+@internal
+fn state_plan(self: Module, next: Generation) -> own StatePlan {
+	let now = match next.info {
+		some i => i,
+		none => return StateKeep,
+	};
+	let running = state_cell_layout(self.state);
+	var decl = "".dup();
+	var k = self.gens.len() - 1;
+	while k >= 0 && decl.len() == 0 && running.len() > 0 {
+		match self.gens[k].info {
+			some old => {
+				if info_has_state(old) && info_state_layout(old) == running {
+					decl = info_state_decl(old).dup();
+				}
+			}
+			none => {}
+		}
+		k -= 1;
+	}
+	if !info_has_state(now) {
+		return plan_state(running, decl, false, "", "", [], []);
+	}
+	var froms: [str] = [];
+	var names: [str] = [];
+	for j in 0..info_n_migrations(now) {
+		froms.push(info_migration_from(now, j).dup());
+		names.push(info_migration_name(now, j).dup());
+	}
+	return plan_state(running, decl, true, info_state_name(now), info_state_layout(now), froms, names);
+}
+
+/* how long the trial run of a migration may take */
+let MIGRATE_TRIAL_MS = 30000;
+
+/*
+ * The swap, at a safe point (an idle on the module's context): the reload
+ * state is kept or migrated (a migration first runs on a copy in a child
+ * process; a failure there emits ::reload-failed and keeps the old code
+ * and state), then every slot of every generation whose function the new
+ * build has with the same signature points at the new implementation. A
+ * slot whose function was removed or changed its signature keeps its old
+ * code.
  */
 @internal
 fn apply_pending(self: Module) {
@@ -641,10 +711,44 @@ fn apply_pending(self: Module) {
 		some i => i,
 		none => return,
 	};
+	/* the state, decided again now (it may have been made since reload()) */
+	var migration = -1;
+	var migration_name = "".dup();
+	match state_plan(self, next) {
+		StateKeep => {},
+		StateMigrate { index, name } => {
+			let why = state_migrate_trial(now, index, self.state, MIGRATE_TRIAL_MS);
+			if why.len() > 0 {
+				self.pending_sources = none;
+				self.reload_failed.emit(CompilerError.Reload.error("cannot reload ${self.source_path}: the @migrate function `${name}` failed on the running state: ${why}; the running code and state are kept"));
+				return;
+			}
+			migration = index;
+			migration_name = name.dup();
+		}
+		StateRefuse { why } => {
+			self.pending_sources = none;
+			self.reload_failed.emit(CompilerError.Reload.error("cannot reload ${self.source_path}: ${why}"));
+			return;
+		}
+	}
 	/* the new build adopts the GTypes earlier builds registered first */
 	for k in 0..info_n_types(now) {
 		if gtype_registered(info_type_name(now, k)) {
 			info_type_register(now, k);
+		}
+	}
+	/* a build that reopened an earlier shared object (the source went
+	 * back) gets its own slots back, before a migration runs its code */
+	for k in 0..info_n_fns(now) {
+		info_fn_repoint(now, k, now, k);
+	}
+	if migration >= 0 {
+		let why = state_migrate(now, migration, self.state);
+		if why.len() > 0 {
+			/* not after a trial that succeeded, short of memory: the state
+			 * is gone, the new build makes a fresh one */
+			self.reload_failed.emit(CompilerError.Reload.error("${self.source_path}: the @migrate function `${migration_name}` failed after its trial succeeded: ${why}; the state starts afresh"));
 		}
 	}
 	let (new_names, new_sigs) = info_fns(now);
@@ -661,8 +765,6 @@ fn apply_pending(self: Module) {
 			none => {}
 		}
 	}
-	/* a build that reopened an earlier shared object (the source went
-	 * back) gets its own slots back */
 	for k in 0..info_n_fns(now) {
 		info_fn_repoint(now, k, now, k);
 	}
@@ -673,6 +775,9 @@ fn apply_pending(self: Module) {
 		self.sources = take(self.pending_sources).unwrap();
 	}
 	self.generation = self.generation + 1;
+	if migration >= 0 {
+		self.state_migrated.emit(self.generation, migration_name);
+	}
 	self.reloaded.emit(self.generation);
 }
 
@@ -717,7 +822,14 @@ fn rebuild(self: Module, source: ?str) -> own (Generation, [str]) ! GError {
 	/* the new build: the given text, else the files on disk */
 	let b = compiler_build(self.compiler, self.source_path, source, true)?;
 	let next = generation_open(b.so, b.from_cache, true)?;
+	state_attach(next.lib, self.state);
 	layouts_compatible(self, next)?;
+	/* a reload state no @migrate function takes is refused now; the swap
+	 * decides again (the state may be made or changed before it runs) */
+	match state_plan(self, next) {
+		StateRefuse { why } => fail(CompilerError.Reload.error("cannot reload ${self.source_path}: ${why}")),
+		_ => {}
+	}
 	var sources: [str] = [];
 	for s in b.sources {
 		sources.push(s.dup());
@@ -741,6 +853,16 @@ fn rebuild(self: Module, source: ?str) -> own (Generation, [str]) ! GError {
  * the old code. Instances of `@gtype` classes keep their state when the
  * class's layout is unchanged. #TallowModule::reloaded is emitted after
  * the swap.
+ *
+ * The program's reload state (a `@state` struct, since 0.29) is kept when
+ * its layout is unchanged. When it changed, the new build's `@migrate`
+ * function that takes the running layout runs at the swap: first in a
+ * child process on a copy of the state, and only when that returns a
+ * state, on the state itself (#TallowModule::state-migrated is emitted).
+ * A reload whose new build has no migration for the running layout is
+ * refused here; one whose migration fails, panics or crashes in the child
+ * is refused at the swap with #TallowModule::reload-failed, and the old
+ * code and state keep running.
  *
  * Nothing is swapped, #TallowModule::reload-failed is emitted and %FALSE
  * returned when the module is not reloadable, the program has errors (the

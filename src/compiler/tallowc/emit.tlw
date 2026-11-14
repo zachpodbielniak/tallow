@@ -5726,7 +5726,7 @@ pure fn rl_table(protos: str, members: str, inits: [str]) -> own str {
 }
 
 /* tlw_reload_info(): the table's rows and the GTypes, for the host */
-pure fn rl_info(rows: str, n_fns: i64, types: str) -> own str {
+pure fn rl_info(rows: str, n_fns: i64, types: str, has_state: bool) -> own str {
 	var out = "/* ---- reload info (--reloadable) ---- */\n\n".dup();
 	var fr = "NULL";
 	if n_fns > 0 {
@@ -5740,8 +5740,102 @@ pure fn rl_info(rows: str, n_fns: i64, types: str) -> own str {
 		tr = "tlw_reload_type_rows";
 		n_types = types.split("\n").len() - 1;
 	}
-	let doc = "/*\n * tlw_reload_info:\n *\n * Returns: (transfer none): this build's function table and GTypes, for a\n *   host that hot-reloads it\n */\n";
-	return "${out}const TlwReloadInfo *\ntlw_reload_info(\nvoid\n);\n\n${doc}const TlwReloadInfo *\ntlw_reload_info(\nvoid\n){\nstatic const TlwReloadInfo info = { TLW_RELOAD_ABI, ${n_fns}, ${fr}, ${n_types}, ${tr} };\n\nreturn &info;\n}\n\n";
+	var sr = "NULL";
+	if has_state {
+		sr = "&tlw_reload_state";
+	}
+	let doc = "/*\n * tlw_reload_info:\n *\n * Returns: (transfer none): this build's function table, GTypes and\n *   reload state, for a host that hot-reloads it\n */\n";
+	return "${out}const TlwReloadInfo *\ntlw_reload_info(\nvoid\n);\n\n${doc}const TlwReloadInfo *\ntlw_reload_info(\nvoid\n){\nstatic const TlwReloadInfo info = { TLW_RELOAD_ABI, ${n_fns}, ${fr}, ${n_types}, ${tr}, ${sr} };\n\nreturn &info;\n}\n\n";
+}
+
+/* ---- the reload state (`@state`, 0.29) ---- */
+
+/* the C name of item `name` of module @m ("" when there is none) */
+fn state_cname(c: Compiler, m: i64, name: str) -> own str {
+	match c.modules[m].names[name] {
+		some idx => return c.modules[m].items[idx].c_name.dup(),
+		none => return "".dup(),
+	}
+}
+
+/* the accessors' prototypes and the exported cell */
+fn state_protos(em: Em, sid: i64) -> own str {
+	let c = em.c;
+	let st = item_of(c, sid);
+	let sn = snake_case(st.name);
+	let get = state_cname(c, st.mod_id, "${sn}_get");
+	let set = state_cname(c, st.mod_id, "${sn}_set");
+	return "extern TlwStateCell *tlw_state_cell;\n${st.c_name} *\n${get}(\nvoid\n);\nvoid\n${set}(\n${st.c_name} *value\n);\n";
+}
+
+/*
+ * state_defs: the cell the state lives in (this build's own, which a host
+ * such as libtallow replaces through the exported `tlw_state_cell` with one
+ * every build of the program shares), and the accessors: `get` makes the
+ * state with `<snake>_init()` the first time and checks the layout it finds.
+ */
+fn state_defs(em: Em, sid: i64) -> own str {
+	let c = em.c;
+	let st = item_of(c, sid);
+	let sn = snake_case(st.name);
+	let get = state_cname(c, st.mod_id, "${sn}_get");
+	let set = state_cname(c, st.mod_id, "${sn}_set");
+	let init = state_cname(c, st.mod_id, "${sn}_init");
+	let n = st.c_name;
+	let fr = "(GDestroyNotify)(void (*)(void))${st.c_snake}_free";
+	var b = buf_new();
+	b.push("/* the reload state `${st.name}` (@state): its layout and cell */\n");
+	b.push("static const gchar tlw_state_layout[] = ${c_string(state_layout(c, st.ty))};\n");
+	b.push("static TlwStateCell tlw_state_own = { NULL, NULL, NULL, FALSE };\nTlwStateCell *tlw_state_cell = &tlw_state_own;\n\n");
+	b.push("static gpointer\ntlw_state_init(\nvoid\n){\nreturn (gpointer)${init}();\n}\n\n");
+	b.push("/*\n * ${get}:\n *\n * Returns: (transfer none): the reload state, made by ${init}() the first\n *   time\n */\n");
+	b.push("${n} *\n${get}(\nvoid\n){\nreturn (${n} *)tlw_state_cell_get(tlw_state_cell, tlw_state_layout, tlw_state_init, ${fr});\n}\n\n");
+	b.push("/*\n * ${set}:\n * @value: (transfer full): the new reload state\n */\n");
+	b.push("void\n${set}(\n${n} *value\n){\ntlw_state_cell_set(tlw_state_cell, tlw_state_layout, value, sizeof(${n}), ${fr});\n}\n\n");
+	return b.take();
+}
+
+/*
+ * state_reload_row: what tlw_reload_info() says about the state of a
+ * reloadable build: its name, layout, declaration (quoted by a refusal),
+ * free function and the `@migrate` functions with the layouts they take.
+ * Each migration is called through a wrapper `gpointer (gpointer old,
+ * GError **)` on this build's implementation (not its table slot).
+ */
+fn state_reload_row(em: Em, sid: i64) -> own str {
+	let c = em.c;
+	let st = item_of(c, sid);
+	var wrappers = buf_new();
+	var rows = buf_new();
+	var n = 0;
+	for md in c.modules {
+		for f in md.items {
+			if !f.migrate || !(f.k is IFn) {
+				continue;
+			}
+			let ps = item_params(c, f);
+			let ct = ctype(em, ps[0].ty, true);
+			var call = "${f.c_name}__rl((${ct})old)";
+			var unused = "(void)error;\n";
+			if item_fallible(f) {
+				call = "${f.c_name}__rl((${ct})old, error)";
+				unused = "";
+			}
+			wrappers.push("static gpointer\ntlw_state_migrate${n}(\ngpointer old,\nGError **error\n){\n${unused}return (gpointer)${call};\n}\n\n");
+			rows.push("{ ${c_string(f.name)}, ${c_string(state_layout(c, ps[0].ty))}, tlw_state_migrate${n} },\n");
+			n += 1;
+		}
+	}
+	var b = buf_new();
+	b.push("/* ---- reload state (@state, --reloadable) ---- */\n\n");
+	b.push(wrappers.str());
+	var mr = "NULL";
+	if n > 0 {
+		b.push("static const TlwReloadMigration tlw_state_migrations[] = {\n${rows.str()}};\n\n");
+		mr = "tlw_state_migrations";
+	}
+	b.push("static const TlwReloadState tlw_reload_state = { ${c_string(st.name)}, tlw_state_layout, ${c_string(state_decl(c, st.ty))}, (GDestroyNotify)(void (*)(void))${st.c_snake}_free, ${n}, ${mr} };\n\n");
+	return b.take();
 }
 
 /*
@@ -6059,6 +6153,12 @@ fn emit_program(c: Compiler) -> own str {
 			}
 		}
 	}
+	/* the reload state (@state, 0.29): its cell and accessors */
+	let sid = state_item(c);
+	if sid >= 0 {
+		protos.push(state_protos(em, sid));
+		helpers.push(state_defs(em, sid));
+	}
 	var lprotos = buf_new();
 	var lhelpers = buf_new();
 	/* the header repeats the function prototypes with their gtk-doc
@@ -6211,7 +6311,10 @@ fn emit_program(c: Compiler) -> own str {
 	}
 
 	if rl {
-		out.push(rl_info(rl_rows.str(), rl_inits.len(), em.rl_types.str()));
+		if sid >= 0 {
+			out.push(state_reload_row(em, sid));
+		}
+		out.push(rl_info(rl_rows.str(), rl_inits.len(), em.rl_types.str(), sid >= 0));
 	}
 	out.push(lua_exports.str());
 	if c.test_mode {

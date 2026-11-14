@@ -1,0 +1,10 @@
+state_checks.tlw:4:8: error[E1401]: `@state` goes before a plain `struct` (not a `@gtype` class or boxed type): the reload state is moved between builds by layout
+     4 | struct Model {
+       |        ^
+state_checks.tlw:4:8: error[E1403]: the reload state `Model` needs `fn model_init() -> own Model` in its module: `model_get()` calls it the first time
+     4 | struct Model {
+       |        ^
+state_checks.tlw:9:8: error[E1402]: a program has one reload state; `Model` is already `@state`
+     9 | struct Second {
+       |        ^
+tallow: 3 errors

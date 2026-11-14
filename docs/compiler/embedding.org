@@ -71,13 +71,23 @@ The idle is the safe point: it runs between dispatches, so no callback of the pr
 
 Every generation stays open until the module is finalized: old frames, closures created by old code (a lambda body is not in the table) and class methods installed by the first build's =class_init= may point into any of them, and the cost is a few pages per reload.
 
+** The reload state
+:PROPERTIES:
+:CUSTOM_ID: reload-state
+:END:
+Since 0.29 ([[file:../language/reload-state.org][the language side]]). The emitter gives a program with a =@state= struct a cell (=TlwStateCell=, =tlw-reload.h=: value, interned layout, free function), exported as =TlwStateCell *tlw_state_cell=, and the accessors =<snake>_get= / =<snake>_set= over =tlw_state_cell_get= / =tlw_state_cell_set=. The accessors are extern-like items the parser adds beside the struct (=Item.state_fn=, like a GInterface dispatcher): the checker names them, the emitter writes their C, purity and capabilities treat them as trusted impure functions. =tallowc.types.state_layout= is the layout fingerprint (structural: field names, types and ownership, the program's own structs and sums inlined without their names, =#N= back references for recursive ones); the checker compares it between =@migrate= inputs (E1407, E1408) and the emitter writes it into the cell and the reload rows, with =state_decl= (the Tallow declarations a refusal quotes).
+
+With =--reloadable=, =TlwReloadInfo= (ABI 2) ends with a =TlwReloadState *=: name, layout, declaration, free function and one =TlwReloadMigration= row per =@migrate= function (its name, the layout it takes, and a wrapper =gpointer (gpointer old, GError **)= calling the function's implementation =f__rl=, not its slot).
+
+libtallow (=lib.tlw=): =module_open= makes the module's cell (=Module.state=, declared before =gens= so finalize frees the state while every build is still loaded) and attaches the first build; =rebuild= attaches the new one and refuses a =StateRefuse= plan. The plan is the pure =libtallow.load.plan_state= (running layout and declaration, the new build's layout and its migrations' input layouts → =StateKeep=, =StateMigrate { index, name }= or =StateRefuse { why }=); =state_plan= gathers its inputs from the cell and the loaded builds. =apply_pending= plans again, runs a =StateMigrate= first through =state_migrate_trial= (=libtallow.native=: =fork=; the child adopts the build's registered GTypes, resets the build's own slots, calls the wrapper on its copy and reports through a pipe; the parent polls with a deadline, kills and reaps), and only on success adopts the GTypes, resets the new build's own slots (so the migration's callees run its code even when the build reopened an earlier shared object), runs =state_migrate= on the cell, repoints the slots and emits =::state-migrated= and =::reloaded=.
+
 ** Watching
 =tallow_module_watch()= creates one =GFileMonitor= per source of the current build (=Outcome.sources=, every file the compile read) on the module's context. Events are debounced (150 ms) into one =reload(NULL)=; the monitors are re-armed on the new build's sources so an added import is watched too. =tallow-watch= (=src/watch/tallow-watch.tlw=, the host behind =tallow run --watch=) is a small Tallow program over that API, importing =Tallow-1.0= through the GIR tallow writes for =lib.tlw=: it links libtallow, so the program, libtallow and the runtime share one =libtallow-rt= (the =tallow= binary links the runtime statically and therefore execs the watcher instead of loading programs itself).
 
 ** Limits
 - One thread: the swap runs on the module's context; code of the program running on other threads is not paused.
 - A lambda created before the swap keeps its old body; =async= fibers already spawned finish in old code.
-- Program statics outside the GTypes (an =inline lua= state cache, =tlw_lua_calling=) start fresh in each generation.
+- Program statics outside the GTypes (an =inline lua= state cache, =tlw_lua_calling=) start fresh in each generation; the =@state= cell is the one static shared by every generation (0.29).
 - A registered GType's layout is fixed for the life of the process.
 
 * Caveats

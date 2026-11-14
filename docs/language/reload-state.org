@@ -1,0 +1,160 @@
+#+title: Reload state
+#+description: @state and @migrate: the program state a hot reload keeps, and the pure functions that carry it across a layout change
+#+authors: Zach Podbielniak
+#+categories: tallow docs language reload state migrate
+#+created: 2026-11-13T12:00:00-0500
+#+updated: 2026-11-13T12:00:00-0500
+#+version: 0.29.0
+
+* Overview
+:PROPERTIES:
+:CUSTOM_ID: overview
+:END:
+Since 0.29. A hot reload ([[file:../reference/libtallow.org::#reload][libtallow]], =tallow run --watch=) swaps a program's functions while it runs. Since 0.21 a reload keeps the instances of =@gtype= classes, but only while their layout stays the same: a GType cannot change once registered, so a new field refuses the reload until the process restarts.
+
+The *reload state* is the place for data that should survive reloads /and/ layout changes. A program marks one plain struct =@state=; its value lives in a cell the host keeps across builds. When a reload changes the struct's layout, the new build's =@migrate= function, a =pure= function from the old layout to the new one, turns the running value into the new one. Without a matching migration the reload is refused and the old code and state keep running.
+
+#+begin_src tallow :tangle check
+@state
+struct State {
+	count: i64,
+	names: own [str],
+}
+
+/* the first use of the state makes it */
+fn state_init() -> own State {
+	return State { count = 0, names = [] };
+}
+
+fn greet(who: str) {
+	let s = state_get();
+	s.count += 1;
+	s.names.push(who.dup());
+	print("hello ${who} (#${s.count})");
+}
+#+end_src
+
+* The state
+:PROPERTIES:
+:CUSTOM_ID: state
+:END:
+=@state= goes before a plain =struct= of the program (not a =@gtype= class or boxed type, E1401); a program has at most one (E1402). Its module must define =fn <snake>_init() -> own T=, named after the struct (=State= → =state_init=, =AppModel= → =app_model_init=; E1403). The compiler adds two functions to that module:
+
+| Function | Does |
+|----------+------|
+| =state_get() -> State= | the state, borrowed; the first call makes it with =state_init()= |
+| =state_set(value: own State)= | replaces the state with =value= |
+
+Both are ordinary (impure) functions: =pure= code cannot call them, which keeps the state an effect at the edge. The functional style is to compute the next state with a =pure= function and set it:
+
+#+begin_src tallow :tangle check
+@state
+struct Counter {
+	n: i64,
+}
+
+fn counter_init() -> own Counter {
+	return Counter { n = 0 };
+}
+
+type Msg = Add { k: i64 } | Reset;
+
+pure fn update(c: Counter, m: Msg) -> own Counter {
+	return match m {
+		Add { k } => Counter { n = c.n + k },
+		Reset => Counter { n = 0 },
+	};
+}
+
+fn send(m: Msg) {
+	counter_set(update(counter_get(), m));
+}
+#+end_src
+
+=state_set= keeps the state's address while the layout is the same: the new value's contents move into the existing state and the old contents are freed. So a =State= borrowed from an earlier =state_get()= still reads the current state; a field borrowed from it (=let ns = s.names;=) does not survive a =set= that replaces that field.
+
+The state works in every build, reloadable or not: in a plain program it is a static cell of the program, freed never (it lives as long as the process). Under libtallow (=TallowModule=) the module owns the cell, shared by every build of the program, and frees it with the module.
+
+* Migrations
+:PROPERTIES:
+:CUSTOM_ID: migrate
+:END:
+When an edit changes the state's layout (a field added, removed, renamed or retyped, or a struct the state holds changing), the running value no longer fits the new code. Declare the earlier layout again under another name and write a =@migrate= function from it:
+
+#+begin_src tallow :tangle check
+/* the state now */
+@state
+struct State {
+	total: i64,
+	note: own str,
+}
+
+/* the state as the running build declared it (`struct State { count: i64 }`) */
+struct StateV1 {
+	count: i64,
+}
+
+fn state_init() -> own State {
+	return State { total = 0, note = "fresh" };
+}
+
+@migrate
+pure fn migrate(old: own StateV1) -> own State {
+	return State { total = old.count * 100, note = "migrated from ${old.count}" };
+}
+#+end_src
+
+The rules, checked when the program is built:
+
+- the function is =pure= (E1404): a reload runs it twice, see [[#atomic][below]];
+- it takes one =own= parameter of a plain struct and returns the =@state= struct, owned, optionally =! GError= (E1405); not generic or async;
+- the program has a =@state= struct (E1406);
+- no two migrations take the same layout (E1407), and none takes the current one (E1408: it would never run);
+- =@migrate= goes before a function (E1409).
+
+A migration is chosen by *layout*, not by name. A layout is the struct's field names in order, each field's type and ownership, and, for the program's own structs and sums the state holds, their fields and variants (their names left out); classes, boxed, GIR and extern types count by name. So =StateV1 { count: i64 }= matches a running =State { count: i64 }=, and a nested struct that did not change can be used as it is (the old and new state may share =Entry=). Several migrations may coexist (=from_v1=, =from_v0=): the reload runs the one whose input matches what is running. A chain of edits that never ran in between needs only the migration from what is running.
+
+You do not have to work out the old layout: a refused reload quotes the running declaration, with the structs it holds, and the function to add:
+
+#+begin_example
+tallow: app.tlw not reloaded:
+cannot reload app.tlw: the layout of the reload state changed and no @migrate function of the new build takes the running one; the running code and state are kept
+  running: struct { count: i64; }
+  new:     struct { total: i64; note: own str; }
+The running state was declared as:
+
+	struct State {
+		count: i64,
+	}
+
+Declare it again under another name (say StateV1, and the structs it holds if they changed too) and add:
+
+	@migrate
+	pure fn migrate(old: own StateV1) -> own State {
+		return State { .. };
+	}
+#+end_example
+
+* Atomic swaps
+:PROPERTIES:
+:CUSTOM_ID: atomic
+:END:
+A reload with a migration either moves to the new code /and/ the migrated state, or keeps the old code /and/ the old state. Nothing is half migrated:
+
+1. At =reload()= the new build is checked; if its migrations do not take the running layout, the reload is refused at once (=FALSE=, =::reload-failed=).
+2. At the swap (an idle on the module's main context) the plan is made again from the state as it is then. The chosen migration first runs in a child process (=fork=) on that process's copy of the state, after the child has adopted the new build's GTypes and pointed its function table at its own code. If it fails (=fail=), panics, crashes or does not finish within 30 seconds, the reload is refused with =::reload-failed= and nothing changes in the host.
+3. Only then does it run on the state itself. It takes the old value (=own=), and because it is =pure= it computes the same result it computed in the child. The cell then holds the new value; =::state-migrated= and =::reloaded= follow.
+
+Ownership: the old state is consumed only on that last, already-proven path; the trial works on the child's copy-on-write copy. A migration that is pure but depends on memory running out could in principle fail only the second time; then the state is lost and the new build starts with =state_init()=, which =::reload-failed= reports.
+
+* Limits
+:PROPERTIES:
+:CUSTOM_ID: limits
+:END:
+- The state is one struct; =@gtype= instances the program holds elsewhere keep the 0.21 rule (same layout or no reload).
+- A closure made by an older build keeps its old body. If it reads the state after a migration it would see a value of the new layout through the old one: =state_get()= checks the layout it finds and panics instead (=the reload state was migrated to another layout=). Read the state in named functions, which the reload swaps.
+- A build without a =@state= struct leaves the cell alone; a later build with one picks the state up again (the same layout) or migrates it.
+- suet (=tallow run --backend=suet=, =tallow repl=) does not run programs that use the reload state: it reports them as unsupported. suet has no hot reload.
+- The migration's trial needs =fork= (Linux, every host libtallow runs on); a host process with other threads holding a lock the migration needs makes the child time out (refused, not hung).
+
+The C each piece becomes is in [[file:../reference/lowering.org::#functions][the lowering table]]; the libtallow side is in [[file:../compiler/embedding.org::#reload-state][embedding]]; the design record is [[file:../decisions.org::#reload-state][reload state and migrations]].

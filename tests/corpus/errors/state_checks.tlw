@@ -1,0 +1,19 @@
+/* the reload state: one plain struct with its init function (0.29) */
+@state
+@gtype(final)
+struct Model {
+	@prop count: i64,
+}
+
+@state
+struct Second {
+	n: i64,
+}
+
+fn second_init() -> own Second {
+	return Second { n = 0 };
+}
+
+fn main() {
+	print("${second_get().n}");
+}

@@ -1,0 +1,42 @@
+/* the reload state threaded through pure updates (0.29): get borrows it, set replaces it in place */
+@state
+struct Counter {
+	n: i64,
+	log: own [str],
+}
+
+fn counter_init() -> own Counter {
+	return Counter { n = 0, log = ["init".dup()] };
+}
+
+type Msg = Add { k: i64 } | Note { text: own str } | Reset;
+
+pure fn update(c: Counter, m: Msg) -> own Counter {
+	var log: [str] = [];
+	for l in c.log {
+		log.push(l.dup());
+	}
+	return match m {
+		Add { k } => Counter { n = c.n + k, log = log },
+		Note { text } => {
+			log.push(text.dup());
+			Counter { n = c.n, log = log }
+		}
+		Reset => Counter { n = 0, log = ["reset".dup()] },
+	};
+}
+
+fn send(m: Msg) {
+	counter_set(update(counter_get(), m));
+}
+
+fn main() {
+	let held = counter_get();
+	send(Add { k = 2 });
+	send(Note { text = "two" });
+	send(Add { k = 40 });
+	print("${counter_get().n} ${counter_get().log.join(" ")}");
+	print("held: ${held.n}");
+	send(Reset);
+	print("${counter_get().n} ${counter_get().log.join(" ")}");
+}

@@ -218,3 +218,190 @@ fn info_fn_signature(i: ReloadInfo, k: i64) -> str = inline c (i, k) -> str {
 fn info_fn_repoint(old: ReloadInfo, k: i64, now: ReloadInfo, j: i64) = inline c (old, k, now, j) -> () {
 	*old->fns[k].slot = now->fns[j].impl;
 }
+
+/* ---- the reload state (`@state`, 0.29) ---- */
+
+extern include "sys/wait.h";
+extern include "poll.h";
+extern include "signal.h";
+extern include "string.h";
+
+/* where a module keeps its program's state across builds (tlw-reload.h) */
+extern type StateCell = "TlwStateCell" free "tlw_state_cell_free";
+
+extern fn state_cell_new() -> own StateCell = "tlw_state_cell_new";
+
+/* points the build's exported `tlw_state_cell` at @cell (a build without
+ * a `@state` struct has none: nothing happens) */
+fn state_attach(lib: Library, cell: StateCell) = inline c (lib, cell) -> () {
+	gpointer sym = NULL;
+
+	if (g_module_symbol(lib, "tlw_state_cell", &sym) && sym != NULL)
+		*(TlwStateCell **)sym = cell;
+}
+
+/* the layout of the state @cell holds, "" when it holds none */
+fn state_cell_layout(cell: StateCell) -> own str = inline c (cell) -> own str {
+	return g_strdup(cell->value != NULL && cell->layout != NULL ? cell->layout : "");
+}
+
+/* does the build declare a reload state; its name, layout, declaration */
+fn info_has_state(i: ReloadInfo) -> bool = inline c (i) -> bool {
+	return i->state != NULL;
+}
+
+fn info_state_name(i: ReloadInfo) -> str = inline c (i) -> str {
+	return i->state->name;
+}
+
+fn info_state_layout(i: ReloadInfo) -> str = inline c (i) -> str {
+	return i->state->layout;
+}
+
+fn info_state_decl(i: ReloadInfo) -> str = inline c (i) -> str {
+	return i->state->decl;
+}
+
+/* its `@migrate` functions: name, and the layout each takes */
+fn info_n_migrations(i: ReloadInfo) -> i64 = inline c (i) -> i64 {
+	return (gint64)i->state->n_migrations;
+}
+
+fn info_migration_name(i: ReloadInfo, k: i64) -> str = inline c (i, k) -> str {
+	return i->state->migrations[k].name;
+}
+
+fn info_migration_from(i: ReloadInfo, k: i64) -> str = inline c (i, k) -> str {
+	return i->state->migrations[k].from;
+}
+
+/*
+ * Migration @k of build @i run on the state in @cell, in a child process
+ * (fork): the child adopts the build's registered GTypes, points the
+ * build's own table at its own code and calls the migration on its copy
+ * of the state. The parent's state is untouched whatever happens. Returns
+ * "" when the migration returned a state, else why not: its error, a
+ * crash or panic (the signal), or no answer within @timeout_ms.
+ */
+fn state_migrate_trial(i: ReloadInfo, k: i64, cell: StateCell, timeout_ms: i64) -> own str = inline c (i, k, cell, timeout_ms) -> own str {
+	gint fds[2];
+	pid_t pid;
+	GString *msg;
+	gchar buf[512];
+	gint status;
+	gint64 deadline;
+	gboolean timed_out;
+	ssize_t n;
+
+	if (pipe(fds) != 0)
+		return g_strdup_printf("cannot try it: pipe: %s", g_strerror(errno));
+	fflush(stdout);
+	fflush(stderr);
+	pid = fork();
+	if (pid < 0) {
+		close(fds[0]);
+		close(fds[1]);
+		return g_strdup_printf("cannot try it: fork: %s", g_strerror(errno));
+	}
+	if (pid == 0) {
+		GError *err = NULL;
+		gpointer out;
+		const gchar *why;
+		guint t;
+
+		close(fds[0]);
+		for (t = 0; t < i->n_types; t++)
+			if (g_type_from_name(i->types[t].name) != 0)
+				(void)i->types[t].get_type();
+		for (t = 0; t < i->n_fns; t++)
+			*i->fns[t].slot = i->fns[t].impl;
+		out = i->state->migrations[k].run(cell->value, &err);
+		if (out == NULL || err != NULL) {
+			why = err != NULL ? err->message : "it returned no state";
+			if (write(fds[1], why, strlen(why)) < 0)
+				_exit(2);
+			_exit(1);
+		}
+		_exit(0);
+	}
+	close(fds[1]);
+	/* the child's message, until it closes the pipe or time runs out */
+	msg = g_string_new(NULL);
+	deadline = g_get_monotonic_time() + (gint64)timeout_ms * 1000;
+	timed_out = FALSE;
+	for (;;) {
+		struct pollfd pfd;
+		gint64 left;
+
+		left = (deadline - g_get_monotonic_time()) / 1000;
+		if (left <= 0) {
+			timed_out = TRUE;
+			break;
+		}
+		pfd.fd = fds[0];
+		pfd.events = POLLIN;
+		pfd.revents = 0;
+		if (poll(&pfd, 1, (int)left) < 0) {
+			if (errno == EINTR)
+				continue;
+			break;
+		}
+		if (pfd.revents == 0)
+			continue;
+		n = read(fds[0], buf, sizeof buf);
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n <= 0)
+			break;
+		g_string_append_len(msg, buf, (gssize)n);
+	}
+	close(fds[0]);
+	if (timed_out)
+		kill(pid, SIGKILL);
+	status = 0;
+	while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
+		;
+	if (timed_out) {
+		g_string_free(msg, TRUE);
+		return g_strdup_printf("it did not finish within %" G_GINT64_FORMAT " ms", timeout_ms);
+	}
+	if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+		g_string_free(msg, TRUE);
+		return g_strdup("");
+	}
+	if (WIFSIGNALED(status)) {
+		g_string_free(msg, TRUE);
+		return g_strdup_printf("it crashed or panicked (signal %d, %s)", WTERMSIG(status), g_strsignal(WTERMSIG(status)));
+	}
+	if (msg->len == 0)
+		g_string_append(msg, "it failed");
+	return g_string_free(msg, FALSE);
+}
+
+/*
+ * Migration @k of build @i run on the state in @cell, for real: the cell
+ * then holds the new state (with the build's layout and free function).
+ * The old state is consumed either way; "" or the error (after a trial
+ * that succeeded, a pure migration does not fail).
+ */
+fn state_migrate(i: ReloadInfo, k: i64, cell: StateCell) -> own str = inline c (i, k, cell) -> own str {
+	GError *err = NULL;
+	gpointer old;
+	gpointer out;
+	gchar *why;
+
+	old = cell->value;
+	cell->value = NULL;
+	cell->layout = NULL;
+	cell->free = NULL;
+	out = i->state->migrations[k].run(old, &err);
+	if (out == NULL || err != NULL) {
+		why = g_strdup(err != NULL ? err->message : "it returned no state");
+		g_clear_error(&err);
+		return why;
+	}
+	cell->value = out;
+	cell->layout = g_intern_string(i->state->layout);
+	cell->free = i->state->free;
+	return g_strdup("");
+}

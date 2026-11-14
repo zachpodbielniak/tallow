@@ -1127,3 +1127,199 @@ pure fn prop_spec(c: Compiler, t: i64) -> own str {
 		_ => "".dup(),
 	};
 }
+
+/* ---- the reload state (`@state`, 0.29) ---- */
+
+/*
+ * state_item: the id of the program's `@state` struct, or -1 (the checker
+ * reports a second one, E1402; this is the first).
+ */
+pure fn state_item(c: Compiler) -> i64 {
+	for m, md in c.modules {
+		for i, it in md.items {
+			if it.is_state && it.k is IStruct {
+				return m * ITEM_SHIFT + i;
+			}
+		}
+	}
+	return -1;
+}
+
+/* is struct or sum item @it laid out by the program (not a class, a GIR
+ * record or a boxed type registered with GLib) */
+pure fn state_plain(c: Compiler, it: Item) -> bool {
+	return !c.modules[it.mod_id].is_gir && it.gtype.len() == 0;
+}
+
+/*
+ * One type of a reload state layout, appended to @b: containers by their
+ * shape, a plain struct or sum by its fields (names, ownership and layouts)
+ * the first time and by `#N` afterwards (recursive types end), any other
+ * type by its Tallow name. @order lists the plain structs and sums met.
+ */
+@changes(seen, order, b)
+pure fn state_layout_into(c: Compiler, t: i64, seen: {i64: i64}, order: [i64], b: Buf) {
+	if t < 0 {
+		b.push("?");
+		return;
+	}
+	let x = c.types[t];
+	if x.nullable {
+		b.push("?");
+	}
+	if x.kind == KArray || x.kind == KMap {
+		if x.kind == KArray {
+			b.push("[");
+		} else {
+			b.push("{");
+			state_layout_into(c, x.key, seen, order, b);
+			b.push(": ");
+		}
+		if is_pointer(c, x.elem) && !x.elem_own {
+			b.push("borrow ");
+		}
+		state_layout_into(c, x.elem, seen, order, b);
+		if x.kind == KArray {
+			b.push("]");
+		} else {
+			b.push("}");
+		}
+		return;
+	}
+	if x.kind == KTuple {
+		b.push("(");
+		for i, e in x.elems {
+			if i > 0 {
+				b.push(", ");
+			}
+			state_layout_into(c, e, seen, order, b);
+		}
+		b.push(")");
+		return;
+	}
+	if (x.kind == KStruct || x.kind == KSum || x.kind == KEnum) && x.item >= 0 && state_plain(c, item_of(c, x.item)) {
+		match seen[x.item] {
+			some k => {
+				b.push("#${k}");
+				return;
+			}
+			none => {}
+		}
+		seen[x.item] = order.len();
+		order.push(x.item);
+		let it = item_of(c, x.item);
+		if x.kind == KStruct {
+			b.push("struct {");
+			for f in item_fields(c, it) {
+				b.push(" ${f.name}: ");
+				if f.ownp && is_pointer(c, f.ty) {
+					b.push("own ");
+				}
+				state_layout_into(c, f.ty, seen, order, b);
+				b.push(";");
+			}
+			b.push(" }");
+			return;
+		}
+		if x.kind == KEnum {
+			b.push("enum {");
+		} else {
+			b.push("sum {");
+		}
+		for v in item_variants(c, it) {
+			b.push(" ${v.name}");
+			if v.fields.len() > 0 {
+				b.push("(");
+				for f in v.fields {
+					b.push("${f.name}: ");
+					if f.ownp && is_pointer(c, f.ty) {
+						b.push("own ");
+					}
+					state_layout_into(c, f.ty, seen, order, b);
+					b.push(", ");
+				}
+				b.push(")");
+			}
+			b.push(";");
+		}
+		b.push(" }");
+		return;
+	}
+	let n = tname(c, t);
+	if x.nullable && n.starts_with("?") {
+		b.push(n[1..]);
+	} else {
+		b.push(n);
+	}
+}
+
+/*
+ * state_layout: the layout fingerprint of a reload state type: what a
+ * value of it is in memory, by field names, their types and ownership, and
+ * variant names. The names of the program's own structs and sums are left
+ * out, so an earlier build's `State` matches a copy of it declared under
+ * another name (`StateV1`); classes, boxed, GIR and extern types count by
+ * name. Two types with the same fingerprint have the same C layout.
+ */
+pure fn state_layout(c: Compiler, t: i64) -> own str {
+	var seen: {i64: i64} = {};
+	var order: [i64] = [];
+	var b = buf_new();
+	state_layout_into(c, t, seen, order, b);
+	return b.take();
+}
+
+/* one field or variant field, as written in Tallow */
+pure fn state_field_decl(c: Compiler, f: Field) -> own str {
+	if f.ownp && is_pointer(c, f.ty) {
+		return "${f.name}: own ${tname(c, f.ty)}";
+	}
+	return "${f.name}: ${tname(c, f.ty)}";
+}
+
+/*
+ * state_decl: the Tallow declarations of a reload state type and of every
+ * plain struct and sum it holds, as a reload refusal quotes them (the user
+ * copies them under other names for a `@migrate` function).
+ */
+pure fn state_decl(c: Compiler, t: i64) -> own str {
+	var seen: {i64: i64} = {};
+	var order: [i64] = [];
+	var lay = buf_new();
+	state_layout_into(c, t, seen, order, lay);
+	var b = buf_new();
+	for id in order {
+		let it = item_of(c, id);
+		if b.len() > 0 {
+			b.push("\n");
+		}
+		match it.k {
+			IStruct { fields } => {
+				b.push("struct ${it.name} {\n");
+				for f in fields {
+					b.push("\t${state_field_decl(c, f)},\n");
+				}
+				b.push("}\n");
+			}
+			ISum { variants, .. } => {
+				b.push("type ${it.name} =");
+				for v in variants {
+					b.push("\n\t| ${v.name}");
+					if v.fields.len() > 0 {
+						b.push(" {");
+						for k, f in v.fields {
+							if k > 0 {
+								b.push(",");
+							}
+							b.push(" ${state_field_decl(c, f)}");
+						}
+						b.push(" }");
+					}
+				}
+				b.push(";\n");
+			}
+			_ => {}
+		}
+	}
+	return b.take();
+}

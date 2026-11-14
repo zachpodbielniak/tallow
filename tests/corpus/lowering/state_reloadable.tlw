@@ -1,0 +1,64 @@
+/* @state and @migrate with --reloadable (0.29): tlw_reload_info() carries the state's layout, declaration and free function, and a wrapper per @migrate function with the layout it takes */
+struct Entry {
+	key: own str,
+	hits: i64,
+}
+
+@state
+struct Cache {
+	entries: own [Entry],
+	limit: i64,
+}
+
+/* the layout an earlier build had */
+struct CacheV1 {
+	keys: own [str],
+}
+
+struct CacheV0 {
+	size: i64,
+}
+
+fn cache_init() -> own Cache {
+	return Cache { entries = [], limit = 8 };
+}
+
+@migrate
+pure fn from_v1(old: own CacheV1) -> own Cache {
+	var entries: [Entry] = [];
+	for k in old.keys {
+		entries.push(Entry { key = k.dup(), hits = 0 });
+	}
+	return Cache { entries = entries, limit = 8 };
+}
+
+@migrate
+pure fn from_v0(old: own CacheV0) -> own Cache ! GError {
+	if old.size < 0 {
+		fail("a negative size");
+	}
+	return Cache { entries = [], limit = old.size };
+}
+
+fn hit(key: str) -> i64 {
+	let c = cache_get();
+	for e in c.entries {
+		if e.key == key {
+			e.hits += 1;
+			return e.hits;
+		}
+	}
+	c.entries.push(Entry { key = key.dup(), hits = 1 });
+	return 1;
+}
+
+fn main() {
+	hit("a");
+	hit("b");
+	print("${hit("a")} ${cache_get().entries.len()} ${cache_get().limit}");
+	match from_v0(CacheV0 { size = 3 }) {
+		ok c => cache_set(c),
+		err e => print(e.message),
+	}
+	print("${cache_get().entries.len()} ${cache_get().limit}");
+}

@@ -207,7 +207,10 @@ fn declare_item_types(c: Compiler, m: i64, i: i64, it: Item, tp: str) {
 			}
 			IExternFn { cname, .. } => {
 				it.c_name = cname.dup();
-				if it.impl_self.len() > 0 && cname.len() == 0 {
+				if it.state_fn.len() > 0 {
+					/* a @state accessor (0.29), written by the emitter */
+					it.c_name = take_global(c, prefixed(c, m, it.name));
+				} else if it.impl_self.len() > 0 && cname.len() == 0 {
 					/* a GInterface method dispatcher, written by the emitter */
 					it.c_name = take_global(c, prefixed(c, m, it.name));
 				} else if !gir && !it.is_signal {
@@ -6843,6 +6846,103 @@ fn check_main(c: Compiler, id: i64) {
 	}
 }
 
+/* ---- the reload state (`@state`, `@migrate`; 0.29) ---- */
+
+/* is type @t the (non-optional) struct or sum of item @id */
+fn is_item_type(c: Compiler, t: i64, id: i64) -> bool {
+	return t >= 0 && (c.types[t].kind == KStruct || c.types[t].kind == KSum) && c.types[t].item == id && !c.types[t].nullable;
+}
+
+/* is type @t a plain struct of the program (not a class or boxed type) */
+fn plain_struct_type(c: Compiler, t: i64) -> bool {
+	if t < 0 || c.types[t].kind != KStruct || c.types[t].nullable || c.types[t].item < 0 {
+		return false;
+	}
+	let it = item_of(c, c.types[t].item);
+	return state_plain(c, it) && !it.is_state;
+}
+
+/*
+ * check_reload_state: at most one `@state` struct, a plain one, with its
+ * `<snake>_init() -> own T`; every `@migrate` function pure, of the shape
+ * `(old: own Old) -> own State [! GError]` with `Old` a plain struct whose
+ * layout differs from the state's and from every other migration's.
+ */
+fn check_reload_state(c: Compiler) {
+	var sid = -1;
+	for m, md in c.modules {
+		for i, it in md.items {
+			if !it.is_state {
+				continue;
+			}
+			if sid >= 0 {
+				c.d.error(it.loc, "E1402", "a program has one reload state; `${item_of(c, sid).name}` is already `@state`");
+				continue;
+			}
+			sid = m * ITEM_SHIFT + i;
+			if it.gtype.len() > 0 || it.is_generic || c.modules[m].is_gir {
+				c.d.error(it.loc, "E1401", "`@state` goes before a plain `struct` (not a `@gtype` class or boxed type): the reload state is moved between builds by layout");
+			}
+			let init = "${snake_case(it.name)}_init";
+			var ok = false;
+			match md.names[init] {
+				some idx => {
+					let f = md.items[idx];
+					ok = f.k is IFn && item_params(c, f).len() == 0 && is_item_type(c, f.ret_ty, sid) && f.ret_own && !item_fallible(f) &&
+						!f.is_async && !f.is_generic;
+				}
+				none => {}
+			}
+			if !ok {
+				c.d.error(it.loc, "E1403", "the reload state `${it.name}` needs `fn ${init}() -> own ${it.name}` in its module: `${snake_case(it.name)}_get()` calls it the first time");
+			}
+		}
+	}
+	/* the layouts the migrations take */
+	var froms: {str: str} = {};
+	var state_lay = "".dup();
+	if sid >= 0 {
+		state_lay = state_layout(c, item_of(c, sid).ty);
+	}
+	for md in c.modules {
+		for f in md.items {
+			if !f.migrate {
+				continue;
+			}
+			if sid < 0 {
+				c.d.error(f.loc, "E1406", "`@migrate` `${f.name}` has no reload state to migrate to: mark the program's state struct `@state`");
+				continue;
+			}
+			let st = item_of(c, sid);
+			if !f.is_pure {
+				c.d.error(f.loc, "E1404", "`@migrate` `${f.name}` must be `pure`: a reload runs it once on a copy to see that it succeeds, then on the state itself");
+			}
+			let ps = item_params(c, f);
+			var ok = f.k is IFn && ps.len() == 1 && !f.is_async && !f.is_generic && is_item_type(c, f.ret_ty, sid) && f.ret_own;
+			if ok {
+				ok = ps[0].ownp && plain_struct_type(c, ps[0].ty);
+			}
+			if !ok {
+				c.d.error(f.loc, "E1405", "`@migrate` `${f.name}` takes the earlier build's state and returns this one's: `pure fn ${f.name}(old: own ${st.name}V1) -> own ${st.name}` (optionally `! GError`), `${st.name}V1` a plain struct with the earlier fields");
+				continue;
+			}
+			let lay = state_layout(c, ps[0].ty);
+			if lay == state_lay {
+				c.d.error(f.loc, "E1408", "`@migrate` `${f.name}` takes `${tname(c, ps[0].ty)}`, laid out like the current `${st.name}`: a reload keeps such a state as it is, so this never runs");
+				continue;
+			}
+			match froms[lay] {
+				some other => {
+					c.d.error(f.loc, "E1407", "`@migrate` `${f.name}` takes the same layout as `${other}`: a reload could not tell which to run");
+				}
+				none => {
+					froms[lay] = f.name.dup();
+				}
+			}
+		}
+	}
+}
+
 /*
  * a constant used before its turn is checked on the spot (so `let A = B + 1;
  * let B = 2;` works); one that depends on itself is E0611
@@ -6988,6 +7088,8 @@ fn compiler_check(c: Compiler) -> bool {
 	if c.main_item >= 0 {
 		check_main(c, c.main_item);
 	}
+	/* the reload state and its migrations (0.29) */
+	check_reload_state(c);
 	/* the borrow checker (tallow 0.17): pure passes, reported here */
 	if c.d.errors == 0 && !c.analysis {
 		let bo = borrow_check(c, 10000000, getenv("TLW_BC_DUMP") ?? "");

@@ -1,0 +1,16 @@
+migrate_checks.tlw:27:4: error[E1404]: `@migrate` `impure` must be `pure`: a reload runs it once on a copy to see that it succeeds, then on the state itself
+    27 | fn impure(old: own StateV1) -> own State {
+       |    ^
+migrate_checks.tlw:33:9: error[E1405]: `@migrate` `borrows` takes the earlier build's state and returns this one's: `pure fn borrows(old: own StateV1) -> own State` (optionally `! GError`), `StateV1` a plain struct with the earlier fields
+    33 | pure fn borrows(old: StateV1) -> own State {
+       |         ^
+migrate_checks.tlw:39:9: error[E1405]: `@migrate` `wrong_result` takes the earlier build's state and returns this one's: `pure fn wrong_result(old: own StateV1) -> own State` (optionally `! GError`), `StateV1` a plain struct with the earlier fields
+    39 | pure fn wrong_result(old: own StateV1) -> i64 {
+       |         ^
+migrate_checks.tlw:45:9: error[E1407]: `@migrate` `twice` takes the same layout as `impure`: a reload could not tell which to run
+    45 | pure fn twice(old: own Again) -> own State {
+       |         ^
+migrate_checks.tlw:51:9: error[E1408]: `@migrate` `current` takes `Same`, laid out like the current `State`: a reload keeps such a state as it is, so this never runs
+    51 | pure fn current(old: own Same) -> own State {
+       |         ^
+tallow: 5 errors

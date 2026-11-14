@@ -1,0 +1,14 @@
+/* @state goes before a struct, @migrate before a function (0.29) */
+@state
+fn not_a_struct() -> i64 {
+	return 1;
+}
+
+@migrate
+struct NotAFunction {
+	n: i64,
+}
+
+fn main() {
+	print("${not_a_struct()}");
+}
