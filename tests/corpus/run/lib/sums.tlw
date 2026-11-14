@@ -1,0 +1,24 @@
+module lib.sums;
+
+/* sums, an enum, a generic sum and a struct, reached through an alias by alias_variants */
+type Val =
+	| VInt { i: i64 }
+	| VStr { s: own str }
+	| VNone;
+
+type Light = Red | Amber | Green;
+
+type Tree<a> = Leaf { v: a } | Empty;
+
+struct Pair {
+	a: i64,
+	b: i64,
+}
+
+fn describe(v: Val) -> own str {
+	return match v {
+		VInt { i } => "int ${i}",
+		VStr { s } => "str ${s}",
+		VNone => "none".dup(),
+	};
+}

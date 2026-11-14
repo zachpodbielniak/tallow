@@ -5,3 +5,6 @@ let GREETING = "hello";
 fn shout(s: str) -> own str {
 	return "${s.upper()}!";
 }
+
+/* a sum reached through the lower-case alias `tx` by alias_variants */
+type Mark = Plain | Bold { level: i64 };

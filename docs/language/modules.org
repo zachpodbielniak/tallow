@@ -18,6 +18,7 @@
 :END:
 - =import a.b;= — every item of =a.b= usable unqualified and as =b.name=.
 - =import a.b as X;= — only as =X.name=.
+- A qualifier (the last component =b= or the alias =X=, in either case) reaches everything a bare name does: types (=X.Val=, =X.Tree<i64>=), functions, constants, struct and variant construction (=X.VStr { s = "a" }=, =X.Val.VStr { .. }=, =X.VNone=), patterns (=X.VStr { s } =>=, =X.Red =>=) and =is X.VStr=. The full module path works too (=a.b.VStr { .. }=).
 - Two unqualified imports defining one name make that name ambiguous at its use (E0305).
 - Modules are searched in the root file's directory, then each =-I DIR=, then the standard library.
 

@@ -1,0 +1,52 @@
+/* variants, enum members, generic sums and structs through an import alias
+ * (upper and lower case), in constructors, patterns, `is` and type names */
+import lib.sums as S;
+import lib.text as tx;
+
+fn show(v: S.Val) -> own str {
+	return match v {
+		S.VInt { i } => "int ${i}",
+		S.VStr { s } => "str ${s}",
+		S.VNone => "none".dup(),
+	};
+}
+
+fn light(l: S.Light) -> str {
+	return match l {
+		S.Red => "stop",
+		S.Amber => "slow",
+		S.Green => "go",
+	};
+}
+
+fn leaf(t: S.Tree<i64>) -> i64 {
+	return match t {
+		S.Leaf { v } => v,
+		S.Empty => -1,
+	};
+}
+
+fn main() {
+	let a = S.VInt { i = 3 };
+	let b = S.VStr { s = "x" };
+	let n = S.VNone;
+	let vals: [S.Val] = [S.VInt { i = 4 }, S.VNone];
+	print("${show(a)} ${show(b)} ${show(n)} ${S.describe(vals[0])} ${vals.len()}");
+	let q = S.Val.VStr { s = "q" };
+	print("${a is S.VInt} ${b is S.VInt} ${q is S.VStr} ${show(q)}");
+	print("${light(S.Red)} ${light(S.Green)}");
+	let t: S.Tree<i64> = S.Leaf { v = 7 };
+	let e: S.Tree<i64> = S.Empty;
+	print("${leaf(t)} ${leaf(e)}");
+	let p = S.Pair { a = 1, b = 2 };
+	let bold = tx.Bold { level = 4 };
+	let plain = tx.Mark.Plain;
+	print("${p.a + p.b} ${weight(bold)} ${weight(plain)} ${weight(tx.Plain)} ${bold is tx.Bold}");
+}
+
+fn weight(m: tx.Mark) -> i64 {
+	return match m {
+		tx.Bold { level } => level,
+		tx.Plain => 0,
+	};
+}

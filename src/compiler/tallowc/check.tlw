@@ -1189,15 +1189,37 @@ pure fn variant_index(c: Compiler, id: i64, name: str) -> i64 {
 fn find_variant(c: Compiler, name: str, hint: i64, l: Loc) -> i64 {
 	match name.rfind(".") {
 		some dot => {
-			var id = lookup_path(c, name[0..dot], some loc_copy(l));
-			if id < 0 || !(item_of(c, id).k is ISum) {
+			let qual = name[0..dot];
+			let last = name[dot + 1..];
+			var id = lookup_path(c, qual, some loc_copy(l));
+			if id < 0 {
+				/* `F.VStr`: a variant of a sum in the module `F` (an `as`
+				 * alias or a module path) */
+				var m = lookup_module(c, c.cur_mod, qual);
+				if m < 0 {
+					m = c.by_name[qual] ?? -1;
+				}
+				if m < 0 {
+					return -1;
+				}
+				let r = search_variant(c, [m], last, l);
+				if r < 0 {
+					return r;
+				}
+				/* `F.Leaf` against an `F.Tree<i64>`: the instance's variant */
+				if hint >= 0 && c.types[hint].kind == KSum && item_of(c, c.types[hint].item).generic_of == r / 4096 {
+					return c.types[hint].item * 4096 + r % 4096;
+				}
+				return r;
+			}
+			if !(item_of(c, id).k is ISum) {
 				return -1;
 			}
 			/* `Tree.Leaf` against a `Tree<i64>`: the instance's variant */
 			if hint >= 0 && c.types[hint].kind == KSum && item_of(c, c.types[hint].item).generic_of == id {
 				id = c.types[hint].item;
 			}
-			let idx = variant_index(c, id, name[dot + 1..]);
+			let idx = variant_index(c, id, last);
 			if idx < 0 {
 				return -1;
 			}
@@ -1221,6 +1243,15 @@ fn find_variant(c: Compiler, name: str, hint: i64, l: Loc) -> i64 {
 	if c.prelude >= 0 {
 		mods.push(c.prelude);
 	}
+	return search_variant(c, mods, name, l);
+}
+
+/*
+ * search_variant: the variant `name` of a sum declared in one of the
+ * modules `mods` (item * 4096 + index), -1 if none; E0305 when two sums
+ * have it.
+ */
+fn search_variant(c: Compiler, mods: [i64], name: str, l: Loc) -> i64 {
 	var found = -1;
 	var found_idx = -1;
 	for m in mods {
@@ -4455,6 +4486,29 @@ fn check_field(c: Compiler, e: Expr, obj: Expr, name: str, expect: i64) {
 					check_construct(c, e, e.ctor_name, c.empty_inits, expect);
 					return;
 				}
+			}
+		}
+		EField { obj = inner, name = tyname } => {
+			/* module.Type.Variant, the module an `as` alias or a path */
+			match inner.k {
+				EIdent { name = qual } => {
+					if lookup_local(c, qual) < 0 && starts_upper(name) {
+						let m = lookup_module(c, c.cur_mod, qual);
+						if m >= 0 && !c.modules[m].is_gir {
+							let id = match c.modules[m].names[tyname] {
+								some idx => m * ITEM_SHIFT + idx,
+								none => -1,
+							};
+							if id >= 0 && item_of(c, id).k is ISum && variant_index(c, id, name) >= 0 {
+								e.is_ctor = true;
+								e.ctor_name = "${qual}.${tyname}.${name}";
+								check_construct(c, e, e.ctor_name, c.empty_inits, expect);
+								return;
+							}
+						}
+					}
+				}
+				_ => {}
 			}
 		}
 		_ => {}
