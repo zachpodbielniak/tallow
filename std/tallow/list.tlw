@@ -126,6 +126,8 @@ index_of(xs, p) {
 
 /* the first n elements (borrowed) */
 pure take :: [a] -> i64 -> own [borrow a]
+	ensures result.len() <= xs.len() && (n < 0 || result.len() == n || result.len() == xs.len())
+	ensures result.len() + drop(xs, n).len() == xs.len()
 take(xs, n) {
 	var out: [borrow a] = [];
 	for i, x in xs {
@@ -139,6 +141,7 @@ take(xs, n) {
 
 /* all but the first n elements (borrowed) */
 pure drop :: [a] -> i64 -> own [borrow a]
+	ensures result.len() <= xs.len() && (n < 0 || result.len() == xs.len() - n || result.len() == 0)
 drop(xs, n) {
 	var out: [borrow a] = [];
 	for i, x in xs {
@@ -151,6 +154,7 @@ drop(xs, n) {
 
 /* the elements in reverse order (borrowed) */
 pure reverse :: [a] -> own [borrow a]
+	ensures result.len() == xs.len()
 reverse(xs) {
 	var out: [borrow a] = [];
 	var i = xs.len() - 1;
@@ -163,6 +167,8 @@ reverse(xs) {
 
 /* lo, lo + 1, ..., hi - 1 */
 pure range :: i64 -> i64 -> own [i64]
+	ensures hi <= lo || (result.len() == hi - lo && result[0] == lo && result[result.len() - 1] == hi - 1)
+	ensures hi > lo || result.len() == 0
 range(lo, hi) {
 	var out: [i64] = [];
 	for i in lo..hi {
