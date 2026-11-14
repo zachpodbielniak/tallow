@@ -19,6 +19,9 @@
  */
 module libtallow.native prefix "tlwlib_native";
 
+/* milliseconds: the watch debounce and the migration trial's limit */
+unit ms;
+
 extern include "gmodule.h";
 extern include "glib/gstdio.h";
 extern include "errno.h";
@@ -283,7 +286,7 @@ fn info_migration_from(i: ReloadInfo, k: i64) -> str = inline c (i, k) -> str {
  * "" when the migration returned a state, else why not: its error, a
  * crash or panic (the signal), or no answer within @timeout_ms.
  */
-fn state_migrate_trial(i: ReloadInfo, k: i64, cell: StateCell, timeout_ms: i64) -> own str = inline c (i, k, cell, timeout_ms) -> own str {
+fn state_migrate_trial(i: ReloadInfo, k: i64, cell: StateCell, timeout_ms: i64<ms>) -> own str = inline c (i, k, cell, timeout_ms) -> own str {
 	gint fds[2];
 	pid_t pid;
 	GString *msg;

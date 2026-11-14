@@ -48,7 +48,7 @@ import libtallow.load;
 import libtallow.native;
 
 /* how long a watch waits for a burst of file events to settle */
-let WATCH_DEBOUNCE_MS = 150;
+let WATCH_DEBOUNCE_MS = 150<ms>;
 
 /**
  * How tallow_compiler_load_file() turns rendered C into a shared object.
@@ -689,7 +689,7 @@ fn state_plan(self: Module, next: Generation) -> own StatePlan {
 }
 
 /* how long the trial run of a migration may take */
-let MIGRATE_TRIAL_MS = 30000;
+let MIGRATE_TRIAL_MS = 30000<ms>;
 
 /*
  * The swap, at a safe point (an idle on the module's context): the reload
