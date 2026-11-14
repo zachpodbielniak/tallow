@@ -1018,8 +1018,9 @@ test_run_watch_migrate(
  * tallow fuzz (0.31) where a golden cannot hold the output: an input that
  * crashes the harness or hangs it past --timeout is a failure of that
  * input, shrunk like any other (and the driver survives); -f naming no
- * function is E1201, a file without contracts E1202; a project fuzzes its
- * sources; --unproven; and the pure generator core's own test blocks
+ * function is E1201, a file without contracts E1202; --c-include, --pkg,
+ * --cflags and --libs build a harness for code with C dependencies and
+ * appear in reproduce: (0.32.3); a project fuzzes its sources; --unproven; and the pure generator core's own test blocks
  * (std/tallow/fuzz.tlw) pass under `tallow test`.
  */
 static void
@@ -1095,6 +1096,48 @@ test_fuzz(
 		run_in(t, dir, cache_env, &r, "fuzz", "--runs", "0", "plain.tlw", NULL);
 		g_assert_cmpint(r.status, ==, 2);
 		tlw_run_clear(&r);
+
+		/* C dependencies (0.32.3): a harness for code calling C needs the
+		 * header's directory, the C source or library and its flags;
+		 * reproduce: repeats them */
+		{
+			g_autofree gchar *csrc = g_build_filename(dir, "csrc", NULL);
+			g_autofree gchar *h = g_build_filename(csrc, "twice.h", NULL);
+			g_autofree gchar *cf = g_build_filename(csrc, "twice.c", NULL);
+			g_autofree gchar *wrap = g_build_filename(dir, "wrap.tlw", NULL);
+
+			g_assert_cmpint(g_mkdir_with_parents(csrc, 0755), ==, 0);
+			g_assert_true(g_file_set_contents(h, "long c_twice(long n);\n", -1, NULL));
+			g_assert_true(g_file_set_contents(cf,
+				"long c_twice(long n) { return n == 7 ? 0 : n * TWICE_FACTOR; }\n", -1, NULL));
+			g_assert_true(g_file_set_contents(wrap,
+				"extern include \"twice.h\";\nextern fn c_twice(n: i64) -> i64 = \"c_twice\";\n\n"
+				"fn twice(n: i64) -> i64\n\trequires n >= 0 && n <= 20\n\tensures result == n * 2\n{\n\treturn c_twice(n);\n}\n\n"
+				"fn main() {\n}\n", -1, NULL));
+			run_in(t, dir, cache_env, &r, "fuzz", "--seed", "1", "wrap.tlw", NULL);
+			g_assert_cmpint(r.status, ==, 1);
+			g_assert_nonnull(strstr(r.err, "the fuzz harness of wrap.tlw did not build"));
+			tlw_run_clear(&r);
+			run_in(t, dir, cache_env, &r, "fuzz", "--seed", "1", "--c-include", "csrc", "--cflags", "-DTWICE_FACTOR=2",
+				"--libs", "csrc/twice.c", "--pkg", "glib-2.0", "wrap.tlw", NULL);
+			if (r.status != 1)
+				g_test_message("%s%s", r.out, r.err);
+			g_assert_cmpint(r.status, ==, 1);
+			g_assert_nonnull(strstr(r.out, "counterexample (shrunk in 0 steps): twice(7)"));
+			g_assert_nonnull(strstr(r.out, "reproduce: tallow fuzz wrap.tlw -f twice --seed 1 --c-include 'csrc' --pkg 'glib-2.0' "
+				"--cflags '-DTWICE_FACTOR=2' --libs 'csrc/twice.c'"));
+			tlw_run_clear(&r);
+			/* a missing package is named, with its Fedora package */
+			run_in(t, dir, cache_env, &r, "fuzz", "--pkg", "tallow-no-such-pkg", "wrap.tlw", NULL);
+			g_assert_cmpint(r.status, ==, 1);
+			g_assert_nonnull(strstr(r.err, "pkg-config package `tallow-no-such-pkg` (tallow.yaml `uses` or --pkg) is not installed"));
+			tlw_run_clear(&r);
+			/* the same options on build */
+			run_in(t, dir, cache_env, &r, "build", "--c-include", "csrc", "--cflags", "-DTWICE_FACTOR=2",
+				"--libs", "csrc/twice.c", "-o", "wrap", "wrap.tlw", NULL);
+			g_assert_cmpint(r.status, ==, 0);
+			tlw_run_clear(&r);
+		}
 
 		/* --unproven: deref is proved by no solver (it calls a C function) */
 		run_in(t, dir, cache_env, &r, "fuzz", "--unproven", "--seed", "1", "-f", "deref", "crash.tlw", NULL);
