@@ -1,0 +1,37 @@
+/* named constants in requires are bounds (0.35.2): a module's own, a
+ * qualified one (`M.PI`), unary minus and `0 - LIM`, std's I64_MIN */
+import tallow.math;
+import tallow.math as M;
+
+let LIM = 100;
+let NEG = -LIM;
+let SPAN: i64 = 2 * LIM / 4;
+let HALF_F = 0.5;
+
+pure fn f(n: i64) -> i64
+	requires n >= 0 - LIM && n <= LIM
+	ensures result >= 0
+{
+	return n * n;
+}
+
+pure fn g(n: i64) -> i64
+	requires n >= -LIM && n <= SPAN
+	ensures result >= 0
+{
+	return n * n;
+}
+
+pure fn h(n: i64) -> i64
+	requires n >= NEG && n < M.I64_MAX && n > I64_MIN
+	ensures result == n
+{
+	return n;
+}
+
+pure fn k(x: f64) -> f64
+	requires x >= 0.0 - HALF_F && x <= M.PI
+	ensures result <= 3.2
+{
+	return x;
+}

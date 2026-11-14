@@ -195,8 +195,35 @@ pure fn conjuncts(e: Expr) -> own [borrow Expr] {
 	return out;
 }
 
-/* a constant integer expression's value (literals, constants, + - * and casts) */
+/*
+ * a constant integer expression's value: literals, named constants (a
+ * module's own, an imported one's, qualified `M.LIM` too; one the checker
+ * folded gives its value, any other is read from its definition, 0.35.2),
+ * unary minus, + - * / % and casts (a unit literal `0<ms>` is a cast)
+ */
 pure fn const_int(c: Compiler, e: Expr) -> ?i64 {
+	return const_int_at(c, e, 0);
+}
+
+/* the value of the constant symbol `sym` (-1: none), `depth` definitions deep */
+pure fn const_sym_int(c: Compiler, sym: i64, depth: i64) -> ?i64 {
+	if sym < 0 || depth > 64 || c.syms[sym].kind != YItem {
+		return none;
+	}
+	let it = item_of(c, c.syms[sym].item);
+	if !item_is_const(it) || !is_int(c, it.ty) {
+		return none;
+	}
+	if it.const_state == 2 {
+		return some(it.const_i);
+	}
+	match it.k {
+		IConst { value, .. } => return const_int_at(c, value, depth + 1),
+		_ => return none,
+	}
+}
+
+pure fn const_int_at(c: Compiler, e: Expr, depth: i64) -> ?i64 {
 	match e.k {
 		EInt { ival, uval, uns } => {
 			if uns && uval > 9223372036854775807 {
@@ -208,26 +235,27 @@ pure fn const_int(c: Compiler, e: Expr) -> ?i64 {
 			if op != OpNeg {
 				return none;
 			}
-			let v = const_int(c, operand) ?? 0;
-			if const_int(c, operand) == none || v == i64_min() {
+			/* -9223372036854775808: the literal alone is past i64 */
+			match operand.k {
+				EInt { uval, uns, .. } => {
+					if uns && uval == 9223372036854775808 {
+						return some(i64_min());
+					}
+				}
+				_ => {}
+			}
+			let v = const_int_at(c, operand, depth) ?? 0;
+			if const_int_at(c, operand, depth) == none || v == i64_min() {
 				return none;
 			}
 			return some(0 - v);
 		}
-		ECast { operand, .. } => return const_int(c, operand),
-		EIdent { .. } => {
-			if e.sym < 0 || c.syms[e.sym].kind != YItem {
-				return none;
-			}
-			let it = item_of(c, c.syms[e.sym].item);
-			if !item_is_const(it) || it.const_state != 2 || !is_int(c, it.ty) {
-				return none;
-			}
-			return some(it.const_i);
-		}
+		ECast { operand, .. } => return const_int_at(c, operand, depth),
+		EIdent { .. } => return const_sym_int(c, e.sym, depth),
+		EField { .. } => return const_sym_int(c, e.sym, depth),
 		EBinary { op, lhs, rhs } => {
-			let a = const_int(c, lhs);
-			let b = const_int(c, rhs);
+			let a = const_int_at(c, lhs, depth);
+			let b = const_int_at(c, rhs, depth);
 			if a == none || b == none {
 				return none;
 			}
@@ -257,6 +285,15 @@ pure fn const_int(c: Compiler, e: Expr) -> ?i64 {
 				}
 				return some(x * y);
 			}
+			if op == OpDiv || op == OpMod {
+				if y == 0 || (x == i64_min() && y == -1) {
+					return none;
+				}
+				if op == OpDiv {
+					return some(x / y);
+				}
+				return some(x % y);
+			}
 			return none;
 		}
 		_ => return none,
@@ -264,17 +301,65 @@ pure fn const_int(c: Compiler, e: Expr) -> ?i64 {
 }
 
 pure fn const_float(c: Compiler, e: Expr) -> ?f64 {
+	return const_float_at(c, e, 0);
+}
+
+/* a float constant's value (0.35.2): read from its definition */
+pure fn const_sym_float(c: Compiler, sym: i64, depth: i64) -> ?f64 {
+	if sym < 0 || depth > 64 || c.syms[sym].kind != YItem {
+		return none;
+	}
+	let it = item_of(c, c.syms[sym].item);
+	if !item_is_const(it) || !is_float(c, it.ty) {
+		return none;
+	}
+	match it.k {
+		IConst { value, .. } => return const_float_at(c, value, depth + 1),
+		_ => return none,
+	}
+}
+
+pure fn const_float_at(c: Compiler, e: Expr, depth: i64) -> ?f64 {
 	match e.k {
 		EFloat { value } => return some(value),
 		EUnary { op, operand } => {
-			if op != OpNeg || const_float(c, operand) == none {
+			if op != OpNeg || const_float_at(c, operand, depth) == none {
 				return none;
 			}
-			return some(0.0 - (const_float(c, operand) ?? 0.0));
+			return some(0.0 - (const_float_at(c, operand, depth) ?? 0.0));
+		}
+		ECast { operand, .. } => return const_float_at(c, operand, depth),
+		EBinary { op, lhs, rhs } => {
+			let a = const_float_at(c, lhs, depth);
+			let b = const_float_at(c, rhs, depth);
+			if a != none && b != none && (op == OpAdd || op == OpSub || op == OpMul || op == OpDiv) {
+				let x = a ?? 0.0;
+				let y = b ?? 0.0;
+				return match op {
+					OpAdd => some(x + y),
+					OpSub => some(x - y),
+					OpMul => some(x * y),
+					_ => match y == 0.0 {
+						true => none,
+						false => some(x / y),
+					},
+				};
+			}
+			return none;
+		}
+		EIdent { .. } => {
+			if const_sym_float(c, e.sym, depth) != none {
+				return const_sym_float(c, e.sym, depth);
+			}
+		}
+		EField { .. } => {
+			if const_sym_float(c, e.sym, depth) != none {
+				return const_sym_float(c, e.sym, depth);
+			}
 		}
 		_ => {}
 	}
-	match const_int(c, e) {
+	match const_int_at(c, e, depth) {
 		some v => return some(v as f64),
 		none => return none,
 	}

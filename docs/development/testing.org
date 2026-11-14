@@ -134,11 +134,11 @@ Each fix landed with a regression (its own =fix(...)= commit, 0.35.1):
 ** What the tools cannot do yet
 Found while writing these contracts (re-checked on 0.35.1):
 - =tallow fuzz= cannot build a harness for a parameter with a unit (=t: i64<ms>=): it passes a plain number (E1101/E1102), so =tallowc.pos='s =offset_at= and =u16_offset= are fuzzed only through =pos_fuzz.tlw=.
-- A =requires= bound against a named constant (=n <= UNIT_EXP_MAX=), against another parameter (=line < ls.len()=) or joined with =||= (=xdigit_value='s three ranges) is only a filter; with 0.34's sizes a narrow one gives up (=xdigit_value=, =line_end=, =line_of= are left to verify or the property files).
+- A =requires= bound against another parameter (=line < ls.len()=) or joined with =||= (=xdigit_value='s three ranges) is only a filter; with 0.34's sizes a narrow one gives up (=xdigit_value=, =line_end=, =line_of= are left to verify or the property files).
 - Contracts on generic functions (=tallow.list=) are not fuzzed (reported skipped since 0.35.1; before, =-f= on one made the driver panic).
 - =tallow verify= treats a call of an uncontracted pure function as unknown and counts an =as u64= of a negative value as overflow even where the wrap is meant (=tallow.fuzz= runs with =--no-overflow=); there is no per-expression way to say so.
 - A contract violation inside =tallow dap= with the suet backend is invisible to its client (the adapter's stderr is not the program's), so a broken invariant in the timeline shows up as the adapter ending.
-- Fixed since: =old(e)= in =ensures= (0.34) states before/after properties; sized generation (0.34) keeps an unbounded count from hanging (=range(lo, hi)= with open bounds used to time out on every input and every shrink step).
+- Fixed since: a =requires= bound against a named constant (=n <= UNIT_EXP_MAX=, =-LIM=, =M.LIM=) is read as a bound (0.35.2; before it was only a filter); =old(e)= in =ensures= (0.34) states before/after properties; sized generation (0.34) keeps an unbounded count from hanging (=range(lo, hi)= with open bounds used to time out on every input and every shrink step).
 
 ** tallow verify
 =make verify-self= proves =tallow.math= (35 obligations, with a loop invariant and measure on =is_prime=), =xdigit_value=, =op_arity=, =utf8_width= and =u16_width=, and =tallow.fuzz='s =int_target=, =int_offset=, =hex_digit= and (0.34) its sizing helpers with =--no-overflow= (their =u64= casts wrap on purpose, which =verify= counts as overflow). Everything over strings, arrays, structs and the =Rng= is skipped by =verify= and stays checked at run time and fuzzed.
