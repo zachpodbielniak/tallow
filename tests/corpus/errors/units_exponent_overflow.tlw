@@ -1,0 +1,11 @@
+/* E1501: a unit reached through aliases or `*` stays within 1000000 too */
+unit m;
+unit big = m^1000000;
+unit bigger = big^2;
+
+fn main() {
+	let w: f64<bigger> = 4.0;
+	let a = 1.0<big>;
+	let b = a * a;
+	print("${w} ${b}");
+}

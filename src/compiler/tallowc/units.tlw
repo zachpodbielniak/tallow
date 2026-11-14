@@ -19,6 +19,16 @@
  */
 module tallowc.units prefix "tc_unit";
 
+/*
+ * The largest exponent (in absolute value) a unit may carry. The algebra
+ * below requires its inputs to stay within it, so no exponent arithmetic
+ * can overflow i64 (a product of two bounded exponents is at most 10^12);
+ * the checker reports a unit that would exceed it (E1501) instead of
+ * letting `(m^4294967296)^4294967296` wrap around to the dimensionless
+ * `1` (tallow 0.33.2).
+ */
+let UNIT_EXP_MAX = 1000000;
+
 /* the terms of a key, as a map base -> exponent */
 pure fn unit_terms(key: str) -> own {str: i64} {
 	var m: {str: i64} = {};
@@ -55,12 +65,44 @@ pure fn unit_key_of(m: {str: i64}) -> own str {
 	return b.take();
 }
 
+/*
+ * unit_max_exp: the largest absolute exponent in a key (0 for `1`). An
+ * exponent that does not fit i64 counts as 0, as unit_terms reads it.
+ */
+pure fn unit_max_exp(key: str) -> i64
+	ensures result >= 0
+{
+	var best = 0;
+	for k, v in unit_terms(key) {
+		/* -v of i64's minimum would overflow: it is above any bound anyway */
+		if v == -9223372036854775807 - 1 {
+			return 9223372036854775807;
+		}
+		var a = v;
+		if a < 0 {
+			a = 0 - a;
+		}
+		if a > best {
+			best = a;
+		}
+	}
+	return best;
+}
+
+/* is every exponent of `key` within UNIT_EXP_MAX */
+pure fn unit_in_range(key: str) -> bool {
+	return unit_max_exp(key) <= UNIT_EXP_MAX;
+}
+
 /* the key of the base unit `name` declared in module `modname` */
 pure fn unit_base(modname: str, name: str) -> own str {
 	return "${modname}:${name}^1";
 }
 
-/* a * b */
+/*
+ * a * b: commutative, and dividing by b gives a back (normalized); with
+ * both inputs in range the sum of two exponents cannot overflow.
+ */
 pure fn unit_mul(a: str, b: str) -> own str {
 	var m = unit_terms(a);
 	let n = unit_terms(b);
@@ -70,7 +112,10 @@ pure fn unit_mul(a: str, b: str) -> own str {
 	return unit_key_of(m);
 }
 
-/* a ^ n (n may be negative or zero) */
+/*
+ * a ^ n (n may be negative or zero): every exponent scaled by n, so the
+ * largest one by |n| exactly, and n = 0 is the dimensionless `1`.
+ */
 pure fn unit_pow(a: str, n: i64) -> own str {
 	var m = unit_terms(a);
 	for k in m.keys() {
@@ -79,12 +124,12 @@ pure fn unit_pow(a: str, n: i64) -> own str {
 	return unit_key_of(m);
 }
 
-/* a / b */
+/* a / b: multiplying by b gives a back (normalized) */
 pure fn unit_div(a: str, b: str) -> own str {
 	return unit_mul(a, unit_pow(b, -1));
 }
 
-/* normalize any key (unsorted, repeated or zero terms) */
+/* normalize any key (unsorted, repeated or zero terms); idempotent */
 pure fn unit_norm(a: str) -> own str {
 	return unit_key_of(unit_terms(a));
 }
@@ -153,6 +198,16 @@ pure fn unit_show(key: str) -> own str {
 		return "${num}/(${den})";
 	}
 	return "${num}/${den}";
+}
+
+/* is every byte of `s` a letter, a digit or `_` (a C identifier's tail) */
+pure fn c_name_bytes(s: str) -> bool {
+	for ch in s.bytes() {
+		if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_') {
+			return false;
+		}
+	}
+	return true;
 }
 
 /*

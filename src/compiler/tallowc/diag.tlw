@@ -306,6 +306,7 @@ diag_codes() = [
 	"E1407 two @migrate functions take the same layout",
 	"E1408 @migrate function takes the current layout",
 	"E1409 @migrate on something that is not a function",
+	"E1501 unit exponent out of range",
 ]
 
 /* is `s` a diagnostic code like E0613? */

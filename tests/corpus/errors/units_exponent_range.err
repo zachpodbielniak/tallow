@@ -1,0 +1,13 @@
+units_exponent_range.tlw:6:16: error[E1501]: a unit's exponent must be at most 1000000, not `4294967296`
+     6 | 	let x: f64<(m^4294967296)^4294967296> = 1.0;
+       | 	              ^
+units_exponent_range.tlw:6:28: error[E1501]: a unit's exponent must be at most 1000000, not `4294967296`
+     6 | 	let x: f64<(m^4294967296)^4294967296> = 1.0;
+       | 	                          ^
+units_exponent_range.tlw:7:24: error[E1501]: a unit's exponent must be at most 1000000, not `99999999999999999999`
+     7 | 	let y: f64<m> = 2.0<m^99999999999999999999>;
+       | 	                      ^
+units_exponent_range.tlw:8:13: error[E1501]: a unit's exponent must be at most 1000000; this power reaches 1000000000
+     8 | 	let z: f64<((m^1000)^1000)^1000> = 3.0;
+       | 	           ^
+tallow: 4 errors

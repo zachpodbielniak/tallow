@@ -42,6 +42,7 @@ All codes: `docs/reference/diagnostics.org`. Format `file:line:col: error[CODE]:
 | E1105 / E1106 | unit value into a C/GIR `f64` / `as` from one unit to another | strip in the open: `sqrt(x as f64)`; `as` only adds or strips a unit |
 | E1107 / E1108 | `**`, bitwise ops on units / `x *= y` with a unit-carrying `y` | multiply (`x * x`) or strip with `as`; compute into a new variable |
 | E1103 / E1109 / E1110 | unknown unit / bad unit syntax (`1000*m`, `m^0`) / alias cycle | `unit x;` or `import tallow.units;`; units are names, `1`, `* / ( ) ^int` |
+| E1501 | a unit exponent past ±1000000 (`m^4294967296`, nested powers, aliases) | write the exponents the unit means |
 | E0801 | bad `main` | `fn main()` / `fn main(args: [str]) -> int` (+ optional `! GError`) |
 | E0901/E0902 | tallow.yaml is malformed / uses YAML outside the subset | fix the line shown; write anchors, `|` scalars and flow maps as block maps/lists or one quoted line |
 | E0903/E0904 | unknown tallow.yaml key / wrong value | the message lists the valid keys; see `tallow manifest` for the resolved file |

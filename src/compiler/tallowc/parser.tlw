@@ -10,6 +10,7 @@ import tallowc.util;
 import tallowc.diag;
 import tallowc.lexer;
 import tallowc.ast;
+import tallowc.units;
 
 /* a `name :: ...` signature waiting for its definition */
 struct Sig {
@@ -1280,7 +1281,12 @@ fn parse_unit_term(p: Parser, out: [UnitFactor], sign: i64) {
 		let et = p.tok();
 		if et.kind == TInt {
 			p.advance();
-			e = et.text.parse_i64() ?? 1;
+			/* an exponent past i64 is out of range too, never silently 1 */
+			e = et.text.parse_i64() ?? (UNIT_EXP_MAX + 1);
+			if e > UNIT_EXP_MAX {
+				p.d.error(et.loc, "E1501", "a unit's exponent must be at most ${UNIT_EXP_MAX}, not `${et.text}`");
+				e = 1;
+			}
 			if neg {
 				e = 0 - e;
 			}
@@ -1295,8 +1301,27 @@ fn parse_unit_term(p: Parser, out: [UnitFactor], sign: i64) {
 			}
 		}
 	}
+	/* nested powers multiply: keep each product within UNIT_EXP_MAX (both
+	 * factors are, so the test cannot overflow) */
+	var ae = e;
+	if ae < 0 {
+		ae = 0 - ae;
+	}
+	var reported = false;
 	for k in start..out.len() {
-		out[k].exp = out[k].exp * e * sign;
+		var ax = out[k].exp;
+		if ax < 0 {
+			ax = 0 - ax;
+		}
+		if ax * ae > UNIT_EXP_MAX {
+			if !reported {
+				p.d.error(t.loc, "E1501", "a unit's exponent must be at most ${UNIT_EXP_MAX}; this power reaches ${ax * ae}");
+				reported = true;
+			}
+		} else {
+			out[k].exp = out[k].exp * e;
+		}
+		out[k].exp = out[k].exp * sign;
 	}
 }
 

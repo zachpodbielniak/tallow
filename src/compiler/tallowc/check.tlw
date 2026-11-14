@@ -414,7 +414,20 @@ fn resolve_unit(c: Compiler, factors: [UnitFactor]) -> own ?str {
 		}
 		match unit_item_key(c, id) {
 			some k => {
-				key = unit_mul(key, unit_pow(k, f.exp));
+				/* every key here is within UNIT_EXP_MAX (unit_pow and
+				 * unit_mul require it); a power or product past it is E1501 */
+				if unit_max_exp(k) * f.exp > UNIT_EXP_MAX || unit_max_exp(k) * f.exp < 0 - UNIT_EXP_MAX {
+					c.d.error(f.loc, "E1501", "the unit `${f.name}` raised to ${f.exp} has an exponent past ${UNIT_EXP_MAX}");
+					ok = false;
+					continue;
+				}
+				let next = unit_mul(key, unit_pow(k, f.exp));
+				if !unit_in_range(next) {
+					c.d.error(f.loc, "E1501", "this unit has an exponent past ${UNIT_EXP_MAX}");
+					ok = false;
+					continue;
+				}
+				key = next;
 			}
 			none => {
 				ok = false;
@@ -542,6 +555,11 @@ fn check_unit_binary(c: Compiler, e: Expr, op: Op, lt: i64, rt: i64) -> bool {
 		var u = unit_mul(lu, ru);
 		if op == OpDiv {
 			u = unit_div(lu, ru);
+		}
+		if !unit_in_range(u) {
+			c.d.error(e.loc, "E1501", "the unit of this product has an exponent past ${UNIT_EXP_MAX}: `${unit_show(u)}`");
+			set(c, e, TY_ERROR, MValue);
+			return true;
 		}
 		set(c, e, with_unit(c, strip_unit(c, lt), u), MValue);
 		return true;

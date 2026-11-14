@@ -399,3 +399,6 @@ The root file or an imported file could not be read.
 
 ** E1409 @migrate on something that is not a function
 (0.29) =@migrate= goes before a =pure fn=.
+
+** E1501 unit exponent out of range
+(0.33.2) A unit's exponent, written or reached by =^=, aliases or =*= and =/=, is beyond 1000000 in absolute value: =m^99999999999999999999=, =(m^4294967296)^4294967296=, an alias of an alias raised again. Before 0.33.2 an exponent past =i64= silently became 1 and a product that overflowed wrapped around (=(m^4294967296)^4294967296= was the dimensionless =1=). No physical unit comes near the bound; write the unit with the exponents it means.
