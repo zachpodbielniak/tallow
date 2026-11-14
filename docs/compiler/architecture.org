@@ -45,7 +45,8 @@ The whole program is compiled at once: the root file, every module it imports (t
 | =tallowc.json= | =json.tlw= | JSON reader / writer for the language server |
 | =tallowc.yaml= | =yaml.tlw= | the YAML-subset reader for =tallow.yaml= (pure; errors as the =YErr= node) (0.20) |
 | =tallowc.manifest= | =manifest.tlw= | the =tallow.yaml= schema, its canonical text, Fedora package names, the =tallow new= files (pure); the project commands are in =main.tlw= (0.20) |
-| =tallowc.ide= | =ide.tlw= | the language server's analysis (0.26), pure: the occurrence index, scopes, members, signatures, symbols, hierarchies, inlay hints, semantic tokens, positions |
+| =tallowc.ide= | =ide.tlw= | the language server's analysis (0.26), pure: the occurrence index, scopes, members, signatures, symbols, hierarchies, inlay hints, semantic tokens |
+| =tallowc.pos= | =pos.tlw= | (0.33.2) positions for the language server, pure: line starts, byte offsets, columns in UTF-8 bytes (=i64<byte>=) or UTF-16 units (=i64<utf16>=) converted both ways, with contracts stating the round trips |
 | =tallowc.lsp= | =lsp.tlw= | =tallow lsp=: the protocol shell, compiles, the forked diagnostics checks ([[file:lsp.org][lsp]]) |
 | =tallowc.main= | =main.tlw= | the =tallow= driver: subcommands, =run= cache, =test= runner, =gcc= invocation |
 | =libtallow.lib= | =src/compiler/libtallow/lib.tlw= | libtallow-1.0 itself (0.27): the GObject classes, loading, reload and watch, rendered with =--public-header= into the library and its header =src/libtallow/tallow-api.h= ([[file:embedding.org][embedding]]) |

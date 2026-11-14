@@ -34,6 +34,7 @@ import tallowc.json;
 import tallowc.yaml;
 import tallowc.manifest;
 import tallowc.ide;
+import tallowc.pos;
 import tallowc.gir;
 
 extern include "unistd.h";
@@ -762,7 +763,7 @@ fn diag_array(sv: Server, c: Compiler, path: str) -> own str {
 		if r.src != src {
 			continue;
 		}
-		let off = offset_at(b, ls, r.line - 1, r.col - 1);
+		let off = offset_at(b, ls, r.line - 1, (r.col - 1) as i64<byte>);
 		var n = ident_len(b, off);
 		if n == 0 {
 			n = 1;
@@ -772,7 +773,7 @@ fn diag_array(sv: Server, c: Compiler, path: str) -> own str {
 			if nt.src >= 0 && nt.src < c.d.sources.len() {
 				let ns = c.d.sources[nt.src];
 				let nls = line_starts(ns.bytes);
-				let no = offset_at(ns.bytes, nls, nt.line - 1, nt.col - 1);
+				let no = offset_at(ns.bytes, nls, nt.line - 1, (nt.col - 1) as i64<byte>);
 				var nl = ident_len(ns.bytes, no);
 				if nl == 0 {
 					nl = 1;
@@ -1255,7 +1256,7 @@ fn completion(sv: Server, id: str, params: ?Json) {
 				if c.root >= 0 {
 					let cb = root_bytes(c);
 					let cls = line_starts(cb);
-					let coff = offset_at(cb, cls, line, off - tls[line_of(tls, off)]);
+					let coff = offset_at(cb, cls, line, (off - tls[line_of(tls, off)]) as i64<byte>);
 					let binds = scope_at(c, c.root, coff);
 					if ws > 0 && tb[ws - 1] == '.' && !(ws > 1 && tb[ws - 2] == '.') {
 						let segs = chain_before(tb, ws - 1);
@@ -1349,7 +1350,7 @@ fn signature_help(sv: Server, id: str, params: ?Json) {
 			if c.root >= 0 {
 				let cb = root_bytes(c);
 				let cls = line_starts(cb);
-				let coff = offset_at(cb, cls, line, off - tls[line_of(tls, off)]);
+				let coff = offset_at(cb, cls, line, (off - tls[line_of(tls, off)]) as i64<byte>);
 				let binds = scope_at(c, c.root, coff);
 				let si = signature_of(c, c.root, binds, segs);
 				if si.label.len() > 0 {

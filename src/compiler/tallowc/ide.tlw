@@ -28,6 +28,7 @@ import tallowc.lexer;
 import tallowc.ast;
 import tallowc.types;
 import tallowc.units;
+import tallowc.pos;
 
 /* semantic token types, in the order of the legend tallowc.lsp sends */
 let TK_NAMESPACE = 0;
@@ -57,54 +58,6 @@ let MOD_DEFAULTLIB = 4;
 
 pure fn is_ident_byte(ch: u8) -> bool {
 	return is_alnum(ch) || ch == '_';
-}
-
-/* the offset each line starts at (line 0 at 0) */
-pure fn line_starts(b: [u8]) -> own [i64] {
-	var out: [i64] = [0];
-	for i in 0..b.len() {
-		if b[i] == '\n' {
-			out.push(i + 1);
-		}
-	}
-	return out;
-}
-
-/* the 0-based line of an offset */
-pure fn line_of(ls: [i64], off: i64) -> i64 {
-	var lo = 0;
-	var hi = ls.len() - 1;
-	while lo < hi {
-		let mid = (lo + hi + 1) / 2;
-		if ls[mid] <= off {
-			lo = mid;
-		} else {
-			hi = mid - 1;
-		}
-	}
-	return lo;
-}
-
-/* the offset of a 0-based line and byte column, clamped to the line */
-pure fn offset_at(b: [u8], ls: [i64], line: i64, col: i64) -> i64 {
-	if line < 0 {
-		return 0;
-	}
-	if line >= ls.len() {
-		return b.len();
-	}
-	var end = b.len();
-	if line + 1 < ls.len() {
-		end = ls[line + 1] - 1;
-	}
-	if col < 0 {
-		return ls[line];
-	}
-	/* compared before adding: a client's column may be near i64's limit */
-	if col > end - ls[line] {
-		return end;
-	}
-	return ls[line] + col;
 }
 
 /* the length of the identifier starting at `off` (0 if none) */
@@ -3910,92 +3863,6 @@ pure fn out_hint(out: [Hint], b: [u8], off: i64, name: str, label: str) {
 	out.push(Hint { off = off + n, label = label.dup(), kind = 1 });
 }
 
-/* ---- positions: UTF-8 bytes and UTF-16 code units ---- */
-
-/* how many UTF-16 units the bytes [from, to) of b take */
-pure fn u16_units(b: [u8], from: i64, to: i64) -> i64 {
-	var n = 0;
-	var i = from;
-	while i < to && i < b.len() {
-		let ch = b[i];
-		if ch < 128 {
-			n += 1;
-			i += 1;
-		} else if ch >= 240 {
-			n += 2;
-			i += 4;
-		} else if ch >= 224 {
-			n += 1;
-			i += 3;
-		} else if ch >= 192 {
-			n += 1;
-			i += 2;
-		} else {
-			/* a stray continuation byte */
-			n += 1;
-			i += 1;
-		}
-	}
-	return n;
-}
-
-/* the offset `units` UTF-16 units into line `line` (clamped to the line) */
-pure fn u16_offset(b: [u8], ls: [i64], line: i64, units: i64) -> i64 {
-	if line < 0 {
-		return 0;
-	}
-	if line >= ls.len() {
-		return b.len();
-	}
-	var end = b.len();
-	if line + 1 < ls.len() {
-		end = ls[line + 1] - 1;
-	}
-	var i = ls[line];
-	var n = 0;
-	while i < end && n < units {
-		let ch = b[i];
-		if ch < 128 {
-			n += 1;
-			i += 1;
-		} else if ch >= 240 {
-			n += 2;
-			i += 4;
-		} else if ch >= 224 {
-			n += 1;
-			i += 3;
-		} else if ch >= 192 {
-			n += 1;
-			i += 2;
-		} else {
-			/* a stray continuation byte: one unit, as u16_units counts it */
-			n += 1;
-			i += 1;
-		}
-	}
-	if i > end {
-		i = end;
-	}
-	return i;
-}
-
-/* the column of `off` in its line: bytes, or UTF-16 units */
-pure fn col_of(b: [u8], ls: [i64], off: i64, utf8: bool) -> i64 {
-	let l = line_of(ls, off);
-	if utf8 {
-		return off - ls[l];
-	}
-	return u16_units(b, ls[l], off);
-}
-
-/* the offset of a client position */
-pure fn pos_offset(b: [u8], ls: [i64], line: i64, ch: i64, utf8: bool) -> i64 {
-	if utf8 {
-		return offset_at(b, ls, line, ch);
-	}
-	return u16_offset(b, ls, line, ch);
-}
-
 /* ---- semantic tokens ---- */
 
 /* paint each byte with a token code (type * 8 + modifiers, -1 none) */
@@ -4111,7 +3978,7 @@ pure fn encode_tokens(b: [u8], ls: [i64], code: [i64], from: i64, to: i64, utf8:
 		let col = col_of(b, ls, i, utf8);
 		var len = z - i;
 		if !utf8 {
-			len = u16_units(b, i, z);
+			len = u16_units(b, i, z) as i64;
 		}
 		var dl = line - pline;
 		var dc = col;

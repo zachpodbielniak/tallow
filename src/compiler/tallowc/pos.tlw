@@ -1,0 +1,199 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallowc.pos - positions in a source text for the language server
+ * (tallow 0.33.2, out of tallowc.ide): byte offsets, 0-based lines, and
+ * columns in UTF-8 bytes or UTF-16 code units, converted both ways.
+ *
+ * Offsets into the text are plain i64 (bytes, like Loc.off). A column is
+ * a count, and the two ways of counting are units, so a UTF-16 column
+ * cannot be used as a byte column by mistake (docs/language/units.org):
+ *
+ *   i64<byte>    bytes of UTF-8: a column when the client speaks "utf-8"
+ *   i64<utf16>   UTF-16 code units: LSP's default column (a character
+ *                outside the BMP is two)
+ *
+ * The wire carries plain numbers: col_of and pos_offset strip and add the
+ * unit where the negotiated encoding decides which one a number is.
+ *
+ * Invalid UTF-8 (a stray continuation byte, a lead byte cut off by the
+ * end of a line) counts as one byte and one unit per byte, in both
+ * directions, so every offset reached from a column reads back as it.
+ * The contracts state the round trips; tests/fuzz/pos_fuzz.tlw fuzzes them.
+ */
+module tallowc.pos prefix "tc_pos";
+
+/* a UTF-8 byte offset or count */
+unit byte;
+/* a UTF-16 code unit count */
+unit utf16;
+
+/*
+ * utf8_width: how many bytes the character led by `ch` takes (1 for ASCII,
+ * a stray continuation byte or an invalid lead), at most `left`, the
+ * bytes the line has left from it
+ */
+pure fn utf8_width(ch: u8, left: i64) -> i64
+	requires left >= 1
+	ensures result >= 1 && result <= 4 && result <= left
+{
+	var n = 1;
+	if ch >= 240 && ch < 248 {
+		n = 4;
+	} else if ch >= 224 && ch < 240 {
+		n = 3;
+	} else if ch >= 192 && ch < 224 {
+		n = 2;
+	}
+	if n > left {
+		return 1;
+	}
+	return n;
+}
+
+/* the UTF-16 units of a character of `bytes` bytes: two only beyond the BMP */
+pure fn u16_width(bytes: i64) -> i64<utf16>
+	requires bytes >= 1 && bytes <= 4
+	ensures result >= 1<utf16> && result <= 2<utf16>
+{
+	if bytes == 4 {
+		return 2<utf16>;
+	}
+	return 1<utf16>;
+}
+
+/* the offset each line starts at (line 0 at 0) */
+pure fn line_starts(b: [u8]) -> own [i64]
+	ensures result.len() >= 1 && result[0] == 0
+{
+	var out: [i64] = [0];
+	for i in 0..b.len() {
+		if b[i] == '\n' {
+			out.push(i + 1);
+		}
+	}
+	return out;
+}
+
+/* the 0-based line of an offset (the last line starting at or before it) */
+pure fn line_of(ls: [i64], off: i64) -> i64
+	requires ls.len() >= 1 && ls[0] == 0
+	ensures result >= 0 && result < ls.len()
+	ensures off < 0 || ls[result] <= off
+	ensures result + 1 >= ls.len() || ls[result + 1] > off
+{
+	var lo = 0;
+	var hi = ls.len() - 1;
+	while lo < hi {
+		let mid = (lo + hi + 1) / 2;
+		if ls[mid] <= off {
+			lo = mid;
+		} else {
+			hi = mid - 1;
+		}
+	}
+	return lo;
+}
+
+/* where line `line` ends: its newline, or the end of the text */
+pure fn line_end(b: [u8], ls: [i64], line: i64) -> i64
+	requires line >= 0 && line < ls.len()
+	requires ls[line] >= 0 && ls[line] <= b.len()
+	requires line + 1 >= ls.len() || (ls[line + 1] > ls[line] && ls[line + 1] <= b.len())
+	ensures result >= ls[line] && result <= b.len()
+{
+	if line + 1 < ls.len() {
+		return ls[line + 1] - 1;
+	}
+	return b.len();
+}
+
+/* the offset of a 0-based line and byte column, clamped to the line */
+pure fn offset_at(b: [u8], ls: [i64], line: i64, col: i64<byte>) -> i64
+	ensures result >= 0 && result <= b.len()
+{
+	if line < 0 {
+		return 0;
+	}
+	if line >= ls.len() {
+		return b.len();
+	}
+	let end = line_end(b, ls, line);
+	if col < 0<byte> {
+		return ls[line];
+	}
+	/* compared before adding: a client's column may be near i64's limit */
+	if col as i64 > end - ls[line] {
+		return end;
+	}
+	return ls[line] + col as i64;
+}
+
+/* how many UTF-16 units the bytes [from, to) of b take */
+pure fn u16_units(b: [u8], from: i64, to: i64) -> i64<utf16>
+	requires from >= 0
+	ensures result >= 0<utf16>
+	ensures to <= from || result <= (to - from) as i64<utf16>
+{
+	var n = 0<utf16>;
+	var i = from;
+	var stop = to;
+	if stop > b.len() {
+		stop = b.len();
+	}
+	while i < stop {
+		let w = utf8_width(b[i], stop - i);
+		n += u16_width(w);
+		i += w;
+	}
+	return n;
+}
+
+/* the offset `units` UTF-16 units into line `line` (clamped to the line) */
+pure fn u16_offset(b: [u8], ls: [i64], line: i64, units: i64<utf16>) -> i64
+	ensures result >= 0 && result <= b.len()
+	ensures line < 0 || line >= ls.len() || (result >= ls[line] && result <= line_end(b, ls, line))
+{
+	if line < 0 {
+		return 0;
+	}
+	if line >= ls.len() {
+		return b.len();
+	}
+	let end = line_end(b, ls, line);
+	var i = ls[line];
+	var n = 0<utf16>;
+	while i < end && n < units {
+		let w = utf8_width(b[i], end - i);
+		n += u16_width(w);
+		i += w;
+	}
+	return i;
+}
+
+/*
+ * col_of: the column of `off` in its line as the wire carries it: bytes
+ * when the client speaks "utf-8", else UTF-16 units; pos_offset reads it
+ * back to `off` (an offset inside the text, at a character boundary)
+ */
+pure fn col_of(b: [u8], ls: [i64], off: i64, utf8: bool) -> i64
+	requires ls.len() >= 1 && ls[0] == 0
+	requires off >= 0 && off <= b.len()
+	ensures result >= 0
+	ensures !utf8 || pos_offset(b, ls, line_of(ls, off), result, utf8) == off
+{
+	let l = line_of(ls, off);
+	if utf8 {
+		return off - ls[l];
+	}
+	return u16_units(b, ls[l], off) as i64;
+}
+
+/* the offset of a client position: `ch` counts bytes or UTF-16 units */
+pure fn pos_offset(b: [u8], ls: [i64], line: i64, ch: i64, utf8: bool) -> i64
+	ensures result >= 0 && result <= b.len()
+{
+	if utf8 {
+		return offset_at(b, ls, line, ch as i64<byte>);
+	}
+	return u16_offset(b, ls, line, ch as i64<utf16>);
+}
