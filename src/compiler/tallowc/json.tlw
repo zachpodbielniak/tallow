@@ -240,8 +240,16 @@ fn jr_value(r: JReader) -> own Json {
 		r.err = "unexpected byte at ${r.pos}".dup();
 		return JNull;
 	}
+	/* a malformed number ("-", "1.2.3") or one past f64 ("1e999") is an
+	 * error, never a silent 0 */
 	let text = bytes_slice(r.b, start, r.pos);
-	return JNum { n = text.parse_f64() ?? 0.0 };
+	match text.parse_f64() {
+		some n => return JNum { n = n },
+		none => {
+			r.err = "bad number `${text}` at byte ${start}".dup();
+			return JNull;
+		}
+	}
 }
 
 /*
@@ -371,7 +379,13 @@ fn json_text(v: Json) -> own str {
 			return "false".dup();
 		}
 		JNum { n } => {
-			if n == ((n as i64) as f64) {
+			/* JSON has no NaN or infinity ("1e999" reads as one): null */
+			if n != n || n > 1.7976931348623157e308 || n < -1.7976931348623157e308 {
+				return "null".dup();
+			}
+			/* only a number within i64 may be cast to one (C leaves the
+			 * rest undefined); 2^53 keeps every such integer exact */
+			if n > -9007199254740992.0 && n < 9007199254740992.0 && n == ((n as i64) as f64) {
 				return "${n as i64}";
 			}
 			return str_from_f64(n);
