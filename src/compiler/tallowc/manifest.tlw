@@ -365,7 +365,9 @@ pure fn manifest_from_yaml(doc: Yaml) -> own Manifest {
 }
 
 /* a scalar for the canonical text: quoted when plain YAML would misread it */
-pure fn yq(s: str) -> own str {
+pure fn yq(s: str) -> own str
+	ensures yaml_str(yaml_inline(result, 1, 1)) == s
+{
 	var plain_ok = s.len() > 0 && s.trim() == s && s != "~" && s != "null" && s != "true" && s != "false";
 	if plain_ok {
 		let c = s[0];
@@ -379,6 +381,11 @@ pure fn yq(s: str) -> own str {
 	}
 	for i in 0..s.len() {
 		if s[i] < 0x20 || s[i] == 0x7F {
+			plain_ok = false;
+		}
+		/* the reader takes a quote after a blank or `[` for the start of
+		 * a quoted scalar, which can swallow what follows on the line */
+		if (s[i] == '"' || s[i] == '\'') && i > 0 && (s[i - 1] == ' ' || s[i - 1] == '\t' || s[i - 1] == '[') {
 			plain_ok = false;
 		}
 	}

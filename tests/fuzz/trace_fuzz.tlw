@@ -1,0 +1,70 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * Properties of suet's run traces (`--record` / `--replay`, `make
+ * fuzz-self`): what trace_text writes, trace_parse reads back as the same
+ * trace, whatever the strings and integers it holds.
+ */
+import suet.trace;
+
+/* a string from generated numbers: quotes, escapes, line breaks, UTF-8 */
+pure fn text_of(codes: [i64]) -> own str {
+	let words = ["a", "\"", "\\", "\n", "\r", "\t", "\x01", "\xc3\xa9", "\xe2\x80\xa8", " ", "{", "}", "end", "\\u0041", "\x7f"];
+	var b = buf_new();
+	for c in codes {
+		var k = c % words.len();
+		if k < 0 {
+			k = 0 - k;
+		}
+		b.push(words[k]);
+	}
+	return b.take();
+}
+
+/* a reply of every kind, chosen by k */
+pure fn reply_of_kind(k: i64, s: str, n: i64, xs: [i64]) -> own Reply {
+	var kk = k % 6;
+	if kk < 0 {
+		kk = 0 - kk;
+	}
+	var ss: [str] = [s.dup(), "", s.dup()];
+	var ns: [i64] = [];
+	for x in xs {
+		ns.push(x);
+	}
+	return match kk {
+		0 => RVal { t = kk + 3, v = n },
+		1 => RStr { s = s.dup() },
+		2 => RStrs { xs = ss },
+		3 => RInts { xs = ns },
+		4 => RErr { msg = s.dup(), code = n, domain = 0 - n },
+		_ => RStop { how = "denied", msg = s.dup() },
+	};
+}
+
+/* the trace built from generated parts, written and read back */
+fn trace_round_trip(codes: [i64], nums: [i64], args: [i64], end_code: i64) -> bool
+	ensures result
+{
+	let s = text_of(codes);
+	var a: [str] = ["prog", s.dup(), text_of(args)];
+	var tr = Trace { version = 1, program = "0123456789abcdef", file = s.dup(), args = a, enums = [], max_steps = end_code,
+		max_mem = 0 - end_code, max_depth = 100000, caps = ["fs", s.dup()], events = [], end_how = "", end_code = 0 };
+	for i, n in nums {
+		tr.enums.push(n);
+		tr.events.push(Event { step = n, ext = "tlw_${s}", nargs = i, args = s.dup(), h = 0 - n,
+			reply = reply_of_kind(i + n % 7, s, n, nums) });
+	}
+	if end_code % 2 == 0 {
+		tr.end_how = "exit".dup();
+		tr.end_code = end_code;
+	}
+	let t = trace_text(tr);
+	match trace_parse(t) {
+		ok back => return trace_text(back) == t,
+		err e => return false,
+	}
+}
+
+test "a trace with every kind of reply reads back" {
+	assert(trace_round_trip([0, 1, 2, 3, 4, 8], [0, -1, 9223372036854775807, -9223372036854775807 - 1, 5, 6], [3], 4));
+}

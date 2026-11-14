@@ -44,6 +44,7 @@ All codes: `docs/reference/diagnostics.org`. Format `file:line:col: error[CODE]:
 | E1103 / E1109 / E1110 | unknown unit / bad unit syntax (`1000*m`, `m^0`) / alias cycle | `unit x;` or `import tallow.units;`; units are names, `1`, `* / ( ) ^int` |
 | E1114 / E1115 / E1116 | `.to<U>()` (0.35) across dimensions / integer by a non-whole factor (`1500<m>.to<km>()`) / bad scale factor (`0 * m`, overflow) | `.to` only rescales one dimension; convert floats then round; factors are positive exact ratios |
 | E1111 / E1112 / E1113 | unit variable (0.35) used as a type / not decided by the arguments (`fn zero<u>() -> f64<u>`, `f64<a*b>`) / fractional exponent (`u^2` vs `m^3`) | keep `u` inside units (`f64<u>`); give each variable a parameter where it stands alone |
+| E1501 | a unit exponent past ±1000000 (`m^4294967296`, nested powers, aliases) | write the exponents the unit means |
 | E0801 | bad `main` | `fn main()` / `fn main(args: [str]) -> int` (+ optional `! GError`) |
 | E0901/E0902 | tallow.yaml is malformed / uses YAML outside the subset | fix the line shown; write anchors, `|` scalars and flow maps as block maps/lists or one quoted line |
 | E0903/E0904 | unknown tallow.yaml key / wrong value | the message lists the valid keys; see `tallow manifest` for the resolved file |

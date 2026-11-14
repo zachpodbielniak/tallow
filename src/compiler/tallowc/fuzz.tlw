@@ -691,6 +691,11 @@ pure fn plan_fn_opts(c: Compiler, id: i64, max_len: i64, ascii: bool, max_int: i
 		p.skip = "a method".dup();
 		return p;
 	}
+	if f.is_generic {
+		/* its parameters' types are variables: nothing to generate */
+		p.skip = "a generic function".dup();
+		return p;
+	}
 	var b = DomBuild { tab = [], ids = {}, why = "", max_len = max_len, ascii = ascii };
 	let params = item_params(c, f);
 	var orig: [DField] = [];

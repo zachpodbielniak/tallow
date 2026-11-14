@@ -25,6 +25,7 @@ import suet.driver;
 import suet.rt;
 import tallowc.json;
 import tallowc.ide;
+import tallowc.pos;
 
 extern include "errno.h";
 extern include "fcntl.h";

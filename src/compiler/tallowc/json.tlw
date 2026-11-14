@@ -62,18 +62,19 @@ fn hex4(r: JReader) -> i64 {
 		if r.pos >= r.b.len() {
 			return -1;
 		}
-		let d = xdigit_value(r.b[r.pos]);
-		if d < 0 {
+		if !is_xdigit(r.b[r.pos]) {
 			return -1;
 		}
-		v = v * 16 + d;
+		v = v * 16 + xdigit_value(r.b[r.pos]);
 		r.pos += 1;
 	}
 	return v;
 }
 
-/* append a code point as UTF-8 */
-fn push_utf8(out: Buf, cp: i64) {
+/* append a code point (never a surrogate) as UTF-8 */
+fn push_utf8(out: Buf, cp: i64)
+	requires cp >= 0 && cp <= 0x10FFFF && (cp < 0xD800 || cp >= 0xE000)
+{
 	if cp < 0x80 {
 		out.push_byte(cp as u8);
 	} else if cp < 0x800 {
@@ -121,15 +122,27 @@ fn jr_string(r: JReader) -> own str {
 			out.push_byte(12);
 		} else if e == 'u' {
 			var cp = hex4(r);
-			if cp >= 0xD800 && cp < 0xDC00 && jr_word(r, "\\u") {
-				let lo = hex4(r);
-				if lo >= 0xDC00 && lo < 0xE000 {
-					cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
-				}
-			}
 			if cp < 0 {
 				r.err = "bad \\u escape".dup();
 				return out.take();
+			}
+			if cp >= 0xD800 && cp < 0xDC00 {
+				/* a high surrogate pairs with a following low one; alone it
+				 * is U+FFFD, and the escape after it is read on its own */
+				let save = r.pos;
+				var lo = -1;
+				if jr_word(r, "\\u") {
+					lo = hex4(r);
+				}
+				if lo >= 0xDC00 && lo < 0xE000 {
+					cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+				} else {
+					r.pos = save;
+					cp = 0xFFFD;
+				}
+			} else if cp >= 0xDC00 && cp < 0xE000 {
+				/* a low surrogate without its high one */
+				cp = 0xFFFD;
 			}
 			push_utf8(out, cp);
 		} else {
@@ -227,8 +240,16 @@ fn jr_value(r: JReader) -> own Json {
 		r.err = "unexpected byte at ${r.pos}".dup();
 		return JNull;
 	}
+	/* a malformed number ("-", "1.2.3") or one past f64 ("1e999") is an
+	 * error, never a silent 0 */
 	let text = bytes_slice(r.b, start, r.pos);
-	return JNum { n = text.parse_f64() ?? 0.0 };
+	match text.parse_f64() {
+		some n => return JNum { n = n },
+		none => {
+			r.err = "bad number `${text}` at byte ${start}".dup();
+			return JNull;
+		}
+	}
 }
 
 /*
@@ -358,7 +379,13 @@ fn json_text(v: Json) -> own str {
 			return "false".dup();
 		}
 		JNum { n } => {
-			if n == ((n as i64) as f64) {
+			/* JSON has no NaN or infinity ("1e999" reads as one): null */
+			if n != n || n > 1.7976931348623157e308 || n < -1.7976931348623157e308 {
+				return "null".dup();
+			}
+			/* only a number within i64 may be cast to one (C leaves the
+			 * rest undefined); 2^53 keeps every such integer exact */
+			if n > -9007199254740992.0 && n < 9007199254740992.0 && n == ((n as i64) as f64) {
 				return "${n as i64}";
 			}
 			return str_from_f64(n);

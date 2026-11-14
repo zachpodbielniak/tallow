@@ -1,0 +1,116 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * Properties and regressions of the language server's positions: byte
+ * offsets, lines and columns in UTF-8 bytes or UTF-16 code units
+ * (`make fuzz-self` fuzzes the properties, `make tests` runs the tests).
+ */
+import tallowc.pos;
+
+/*
+ * text_of: a text from generated numbers, with what printable ASCII lacks:
+ * newlines, UTF-8 of every length and bytes that are not UTF-8 at all
+ */
+pure fn text_of(codes: [i64]) -> own str {
+	var b = buf_new();
+	for c in codes {
+		var k = c % 9;
+		if k < 0 {
+			k = 0 - k;
+		}
+		match k {
+			0 => b.push("\n"),
+			1 => b.push("\xc3\xa9"),
+			2 => b.push("\xe2\x82\xac"),
+			3 => b.push("\xf0\x9f\x98\x80"),
+			4 => b.push("\x80"),
+			5 => b.push("\xf0\x9f"),
+			6 => b.push("\r\n"),
+			_ => b.push_byte((97 + k) as u8),
+		}
+	}
+	return b.take();
+}
+
+/* the character boundaries of valid UTF-8 in b (every offset a token can start at) */
+pure fn boundaries(b: [u8]) -> own [i64] {
+	var out: [i64] = [];
+	var i = 0;
+	while i <= b.len() {
+		out.push(i);
+		if i == b.len() {
+			break;
+		}
+		var left = b.len() - i;
+		/* stop a character at its line's end, as the conversions do */
+		var j = i;
+		while j < b.len() && b[j] != '\n' {
+			j += 1;
+		}
+		if j > i {
+			left = j - i;
+		}
+		i += utf8_width(b[i], left);
+	}
+	return out;
+}
+
+/*
+ * every boundary reads back from its line and column, in bytes and in
+ * UTF-16 units: the number of boundaries that do
+ */
+pure fn columns_round_trip(codes: [i64]) -> i64
+	ensures result == boundaries(text_of(codes).bytes()).len()
+{
+	let t = text_of(codes);
+	let b = t.bytes();
+	let ls = line_starts(b);
+	var n = 0;
+	for off in boundaries(b) {
+		let l = line_of(ls, off);
+		if pos_offset(b, ls, l, col_of(b, ls, off, true), true) == off &&
+		   pos_offset(b, ls, l, col_of(b, ls, off, false), false) == off {
+			n += 1;
+		}
+	}
+	return n;
+}
+
+/* a UTF-16 column never exceeds the byte column, and is equal on ASCII */
+pure fn u16_never_wider(codes: [i64]) -> bool
+	ensures result
+{
+	let t = text_of(codes);
+	let b = t.bytes();
+	let ls = line_starts(b);
+	for off in boundaries(b) {
+		if col_of(b, ls, off, false) > col_of(b, ls, off, true) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/* any client position lands inside the text, on its line */
+pure fn any_position_lands(codes: [i64], line: i64, ch: i64, utf8: bool) -> i64
+	ensures result >= 0 && result <= text_of(codes).len()
+{
+	let t = text_of(codes);
+	let b = t.bytes();
+	return pos_offset(b, line_starts(b), line, ch, utf8);
+}
+
+test "a huge client column is clamped to the line, not wrapped" {
+	let b = "ab\ncd".bytes();
+	let ls = line_starts(b);
+	assert(offset_at(b, ls, 0, 9223372036854775807<byte>) == 2);
+	assert(offset_at(b, ls, 1, 9223372036854775807<byte>) == 5);
+	assert(pos_offset(b, ls, 0, 9223372036854775807, true) == 2);
+}
+
+test "a stray continuation byte is one UTF-16 unit both ways" {
+	let b = "a\x80b\xc3\xa9c".bytes();
+	let ls = line_starts(b);
+	assert(col_of(b, ls, 2, false) == 2);
+	assert(pos_offset(b, ls, 0, 2, false) == 2);
+	assert(pos_offset(b, ls, 0, col_of(b, ls, 5, false), false) == 5);
+}

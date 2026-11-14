@@ -1,0 +1,9 @@
+/* a 0 flag pads NaN and the infinities with blanks, as printf does; suet
+ * padded them with zeros (`-00000inf`) before 0.35.1 (check-suet.sh runs
+ * this case on both backends) */
+fn main() {
+	let inf = 1.0 / 0.0;
+	let ninf = -1.0 / 0.0;
+	let x = 2.5;
+	print("[${inf:08.2}] [${ninf:010.3}] [${x:08.2}] [${ninf:<9}]");
+}

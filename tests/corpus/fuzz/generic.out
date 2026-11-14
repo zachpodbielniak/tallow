@@ -1,0 +1,4 @@
+fuzz generic.tlw: seed 7, 100 runs per function
+first_n: skipped: a generic function
+plain: ok, 100 runs (requires-guided: n in [0, 100])
+fuzz: 2 functions, 1 passed, 0 failed, 1 skipped

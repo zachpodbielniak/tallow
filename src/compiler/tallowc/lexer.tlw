@@ -135,8 +135,10 @@ pure fn lexer_peek(lx: Lexer, ahead: i64) -> u8 {
 	return lx.b[i];
 }
 
-/* advance one byte, keeping line/column in step */
-fn lexer_bump(lx: Lexer) {
+/* advance one byte, keeping line/column in step (never past the end) */
+fn lexer_bump(lx: Lexer)
+	ensures lx.pos <= lx.end && lx.line >= 1 && lx.col >= 1
+{
 	if lx.pos >= lx.end {
 		return;
 	}
@@ -153,7 +155,10 @@ pure fn lexer_here(lx: Lexer) -> own Loc {
 	return loc_new(lx.src, lx.line, lx.col, lx.pos);
 }
 
-fn lexer_push(lx: Lexer, kind: TokKind, l: Loc, text: str) {
+/* a token's span starts where it was opened and ends at the cursor */
+fn lexer_push(lx: Lexer, kind: TokKind, l: Loc, text: str)
+	requires l.off <= lx.pos && lx.pos <= lx.end
+{
 	lx.toks.push(Token { kind = kind, loc = loc_copy(l), text = text.dup(), len = lx.pos - l.off });
 }
 
@@ -529,11 +534,37 @@ fn lexer_punct(lx: Lexer) -> bool {
 }
 
 /*
+ * tokens_in_order: the shape lex_range promises: at least the final TEof,
+ * every span inside [start, end), and spans that start in source order
+ * with lines and columns that never go back (one pass over the tokens).
+ */
+pure fn tokens_in_order(toks: [Token], start: i64, end: i64) -> bool {
+	if toks.len() == 0 || toks[toks.len() - 1].kind != TEof {
+		return false;
+	}
+	var off = start;
+	var line = 0;
+	for t in toks {
+		if t.loc.off < off || t.len < 0 || t.loc.off + t.len > end || t.loc.line < line || t.loc.col < 1 {
+			return false;
+		}
+		off = t.loc.off;
+		line = t.loc.line;
+	}
+	return true;
+}
+
+/*
  * lex_range :: borrow Diag -> borrow {str: TokKind} -> i64 -> i64 -> i64 -> i64 -> i64 -> own [Token]
  * Tokenize bytes [start, end) of source `src`, whose first byte sits at
  * line/col. The result always ends in a TEof token.
  */
-fn lex_range(d: Diag, kw: {str: TokKind}, src: i64, start: i64, end: i64, line: i64, col: i64) -> own [Token] {
+fn lex_range(d: Diag, kw: {str: TokKind}, src: i64, start: i64, end: i64, line: i64, col: i64) -> own [Token]
+	requires src >= 0 && src < d.sources.len()
+	requires 0 <= start && start <= end && end <= d.sources[src].bytes.len()
+	requires line >= 1 && col >= 1
+	ensures tokens_in_order(result, start, end)
+{
 	let b = d.sources[src].bytes;
 	var toks: [Token] = [];
 	var lx = Lexer { b = b, src = src, pos = start, end = end, line = line, col = col, toks = toks,

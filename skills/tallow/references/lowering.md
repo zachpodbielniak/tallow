@@ -44,7 +44,7 @@ Authoritative table: `docs/reference/lowering.org`; every row is pinned by a gol
 | `a ** b` (0.15) | `pow(a, b)` / `tlw_pow_i64(a, b)` |
 | `1 << 62`, `1000000 * 1000000` (i64 literals) | `((gint64)1 << 62)`: the left literal is widened so C does not compute in `int` |
 | `a + b` with `impl Add for T` (0.15) | `t_add(a, b)`; `a < b` → `(t_cmp(a, b) < 0)` |
-| `requires e` (0.15) | prologue `if (TLW_CONTRACTS && tlw_contract_begin() && !tlw_contract_end(e)) { tlw_contract_failed("requires", "f.tlw:3", "e"); }` (begin is FALSE inside another clause: calls a clause makes are unchecked, 0.32.3) |
+| `requires e` (0.15) | prologue `if (TLW_CONTRACTS && tlw_contract_begin() && !tlw_contract_end(e)) { tlw_contract_failed("requires", "f.tlw:3", "e"); }` (begin is FALSE inside another clause: calls a clause makes are unchecked, 0.32.3; a clause needing statements first, e.g. `??` or a call behind `&&`/`||`, runs them inside `if (TLW_CONTRACTS && tlw_contract_begin()) { decls; pre; if (!tlw_contract_end(e)) .. }`, 0.34) |
 | `ensures e` (0.15) | wrapper `f` around `static f__body`; `tlw_result` checked, returned; params only the clauses read get `(void)p;` in `f__body` (0.32.3) |
 | `?P == ?P` with `impl Eq`/`Ord` (0.34) | `((a == NULL \|\| b == NULL) ? (a == b) : p_eq(a, b))`; `!=` negates; Ord: `(v_cmp(a, b) == 0)` |
 | `old(e)` in `ensures` (0.34) | wrapper declares `tlw_old_` (str: `g_autofree`, `g_strdup`), fills it inside `if (TLW_CONTRACTS && tlw_contract_begin()) { ..; (void)tlw_contract_end(TRUE); }` after `requires`, before the body call |

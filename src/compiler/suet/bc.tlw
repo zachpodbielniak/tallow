@@ -157,7 +157,9 @@ let OP_CHK_END = 111;
 let OP_LAST = 112;
 
 /* the number of operand words after each opcode */
-pure fn op_arity(op: i64) -> i64 {
+pure fn op_arity(op: i64) -> i64
+	ensures result >= 0 && result <= 3
+{
 	if op == OP_PUSH_INT || op == OP_PUSH_BOOL || op == OP_PUSH_FLOAT || op == OP_PUSH_STR || op == OP_PUSH_FN ||
 	   op == OP_LOAD || op == OP_STORE || op == OP_LOAD_CAP || op == OP_STORE_CAP || op == OP_JMP || op == OP_JF ||
 	   op == OP_JT || op == OP_CALLV || op == OP_CAT || op == OP_STR_SLICE || op == OP_NEW_ARR || op == OP_GETF ||
@@ -175,7 +177,10 @@ pure fn op_arity(op: i64) -> i64 {
 }
 
 /* the mnemonic of an opcode, for `tallow-suet --disasm` and traps */
-pure fn op_name(op: i64) -> own str {
+/* (every opcode below OP_LAST has its name: the table cannot fall behind) */
+pure fn op_name(op: i64) -> own str
+	ensures (op >= 0 && op < OP_LAST) == (result != "?")
+{
 	let names = ["nop", "push_unit", "push_int", "push_bool", "push_float", "push_str", "push_none", "push_fn",
 		"load", "store", "load_cap", "store_cap", "pop", "dup", "add", "sub", "mul", "div", "mod", "divu", "modu",
 		"fadd", "fsub", "fmul", "fdiv", "powi", "powu", "powf", "neg", "fneg", "not", "bnot", "band", "bor", "bxor",

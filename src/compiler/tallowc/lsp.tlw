@@ -34,6 +34,7 @@ import tallowc.json;
 import tallowc.yaml;
 import tallowc.manifest;
 import tallowc.ide;
+import tallowc.pos;
 import tallowc.gir;
 
 extern include "unistd.h";
@@ -42,12 +43,21 @@ extern include "sys/wait.h";
 extern include "sys/stat.h";
 extern include "errno.h";
 
+/*
+ * milliseconds of the monotonic clock: every time the server keeps is an
+ * i64<ms>, so a time cannot be mixed up with a version, a count or a
+ * byte offset; the unit is stripped where it reaches C (g_usleep, poll)
+ */
+unit ms;
+
 /* quiet time after an edit before the full check starts */
-let DEBOUNCE_MS = 250;
+let DEBOUNCE_MS = 250<ms>;
 /* a check running this long reports progress */
-let PROGRESS_MS = 400;
+let PROGRESS_MS = 400<ms>;
 /* shutdown waits this long for running checks, then kills them */
-let FLUSH_MS = 10000;
+let FLUSH_MS = 10000<ms>;
+/* and this long for running commands */
+let CMD_FLUSH_MS = 5000<ms>;
 /* bounds on workspace scans */
 let MAX_FILES = 2000;
 
@@ -132,12 +142,12 @@ fn io_poll(fds: [i64], ms: i64) -> i64 = inline c (fds, ms) -> i64 {
 	return ready;
 }
 
-fn sleep_ms(ms: i64) = inline c (ms) {
+fn sleep_ms(ms: i64<ms>) = inline c (ms) {
 	if (ms > 0)
 		g_usleep((gulong)ms * 1000);
 }
 
-fn now_ms() -> i64 = inline c () -> i64 {
+fn now_ms() -> i64<ms> = inline c () -> i64<ms> {
 	return g_get_monotonic_time() / 1000;
 }
 
@@ -333,8 +343,8 @@ fn abs_path(p: str, base: str) -> own str = inline c (p, base) -> own str {
 }
 
 /* a duration from the environment, or the default */
-fn env_ms(name: str, dflt: i64) -> i64 {
-	return (getenv(name) ?? "").parse_i64() ?? dflt;
+fn env_ms(name: str, dflt: i64<ms>) -> i64<ms> {
+	return ((getenv(name) ?? "").parse_i64() ?? dflt as i64) as i64<ms>;
 }
 
 /* ---- the server's state ---- */
@@ -347,7 +357,7 @@ struct Job {
 	kind: own str,
 	uri: own str,
 	version: i64,
-	started: i64,
+	started: i64<ms>,
 	/* the progress token once progress began ("" before) */
 	token: own str,
 }
@@ -372,7 +382,7 @@ struct Server {
 	hint_names: bool,
 	shutdown: bool,
 	/* documents waiting for a full check: uri -> time of the last edit */
-	dirty: own {str: i64},
+	dirty: own {str: i64<ms>},
 	jobs: own [Job],
 	seq: i64,
 	/* analysis compiles: key uri + "\n" + variant -> compile, and its text */
@@ -392,10 +402,10 @@ struct Server {
 	ws_index: own [str],
 	ws_built: bool,
 	/* DEBOUNCE_MS and PROGRESS_MS, or TALLOW_LSP_DEBOUNCE_MS / TALLOW_LSP_PROGRESS_MS */
-	debounce_ms: i64,
-	progress_ms: i64,
+	debounce_ms: i64<ms>,
+	progress_ms: i64<ms>,
 	/* how long shutdown waits for running checks: FLUSH_MS or TALLOW_LSP_FLUSH_MS */
-	flush_ms: i64,
+	flush_ms: i64<ms>,
 }
 
 /* ---- JSON helpers ---- */
@@ -762,7 +772,7 @@ fn diag_array(sv: Server, c: Compiler, path: str) -> own str {
 		if r.src != src {
 			continue;
 		}
-		let off = offset_at(b, ls, r.line - 1, r.col - 1);
+		let off = offset_at(b, ls, r.line - 1, (r.col - 1) as i64<byte>);
 		var n = ident_len(b, off);
 		if n == 0 {
 			n = 1;
@@ -772,7 +782,7 @@ fn diag_array(sv: Server, c: Compiler, path: str) -> own str {
 			if nt.src >= 0 && nt.src < c.d.sources.len() {
 				let ns = c.d.sources[nt.src];
 				let nls = line_starts(ns.bytes);
-				let no = offset_at(ns.bytes, nls, nt.line - 1, nt.col - 1);
+				let no = offset_at(ns.bytes, nls, nt.line - 1, (nt.col - 1) as i64<byte>);
 				var nl = ident_len(ns.bytes, no);
 				if nl == 0 {
 					nl = 1;
@@ -842,7 +852,7 @@ fn start_check(sv: Server, uri: str) {
 	}
 	if r < 0 {
 		/* the child: check, hand the JSON back, exit (TALLOW_LSP_TEST_CHECK_MS: a slow check, for the tests) */
-		sleep_ms(env_ms("TALLOW_LSP_TEST_CHECK_MS", 0));
+		sleep_ms(env_ms("TALLOW_LSP_TEST_CHECK_MS", 0<ms>));
 		let arr = diagnostics_now(sv, uri);
 		job_child_exit(-r - 1, arr);
 		return;
@@ -921,15 +931,15 @@ fn begin_progress(sv: Server) {
 }
 
 /* how long to wait for input before the next tick (-1: until input) */
-fn wait_ms(sv: Server) -> i64 {
+fn wait_ms(sv: Server) -> i64<ms> {
 	let now = now_ms();
-	var ms = -1;
+	var ms = -1<ms>;
 	for _, t in sv.dirty {
 		var left = t + sv.debounce_ms - now;
-		if left < 0 {
-			left = 0;
+		if left < 0<ms> {
+			left = 0<ms>;
 		}
-		if ms < 0 || left < ms {
+		if ms < 0<ms> || left < ms {
 			ms = left;
 		}
 	}
@@ -937,10 +947,10 @@ fn wait_ms(sv: Server) -> i64 {
 		for j in sv.jobs {
 			if j.kind == "diag" && j.token.len() == 0 {
 				var left = j.started + sv.progress_ms - now;
-				if left < 0 {
-					left = 0;
+				if left < 0<ms> {
+					left = 0<ms>;
 				}
-				if ms < 0 || left < ms {
+				if ms < 0<ms> || left < ms {
 					ms = left;
 				}
 			}
@@ -950,7 +960,7 @@ fn wait_ms(sv: Server) -> i64 {
 }
 
 /* read finished jobs' output (waiting up to ms); returns whether stdin is ready */
-fn pump(sv: Server, ms: i64, with_stdin: bool) -> bool {
+fn pump(sv: Server, ms: i64<ms>, with_stdin: bool) -> bool {
 	var fds: [i64] = [];
 	if with_stdin {
 		fds.push(0);
@@ -960,7 +970,7 @@ fn pump(sv: Server, ms: i64, with_stdin: bool) -> bool {
 	for j in sv.jobs {
 		fds.push(j.fd);
 	}
-	let ready = io_poll(fds, ms);
+	let ready = io_poll(fds, ms as i64);
 	var done: [i64] = [];
 	for i, j in sv.jobs {
 		if (ready >> (i + 1)) & 1 == 1 {
@@ -996,7 +1006,7 @@ fn flush_checks(sv: Server) {
 	 * second) a few more; whatever still runs then is killed, so a check
 	 * that does not end never keeps shutdown from answering
 	 */
-	let deadline = now_ms() + 5000;
+	let deadline = now_ms() + CMD_FLUSH_MS;
 	let diag_deadline = now_ms() + sv.flush_ms;
 	var guard = 0;
 	while guard < 100000 {
@@ -1011,7 +1021,7 @@ fn flush_checks(sv: Server) {
 			break;
 		}
 		begin_progress(sv);
-		pump(sv, 100, false);
+		pump(sv, 100<ms>, false);
 	}
 	for j in sv.jobs {
 		job_kill(j.pid, j.fd);
@@ -1255,7 +1265,7 @@ fn completion(sv: Server, id: str, params: ?Json) {
 				if c.root >= 0 {
 					let cb = root_bytes(c);
 					let cls = line_starts(cb);
-					let coff = offset_at(cb, cls, line, off - tls[line_of(tls, off)]);
+					let coff = offset_at(cb, cls, line, (off - tls[line_of(tls, off)]) as i64<byte>);
 					let binds = scope_at(c, c.root, coff);
 					if ws > 0 && tb[ws - 1] == '.' && !(ws > 1 && tb[ws - 2] == '.') {
 						let segs = chain_before(tb, ws - 1);
@@ -1349,7 +1359,7 @@ fn signature_help(sv: Server, id: str, params: ?Json) {
 			if c.root >= 0 {
 				let cb = root_bytes(c);
 				let cls = line_starts(cb);
-				let coff = offset_at(cb, cls, line, off - tls[line_of(tls, off)]);
+				let coff = offset_at(cb, cls, line, (off - tls[line_of(tls, off)]) as i64<byte>);
 				let binds = scope_at(c, c.root, coff);
 				let si = signature_of(c, c.root, binds, segs);
 				if si.label.len() > 0 {
@@ -3263,7 +3273,7 @@ fn lsp_serve(includes: [str], std: str, docs_dir: str) -> int {
 			}
 		}
 		/* finished jobs, then checks of documents gone quiet */
-		pump(sv, 0, false);
+		pump(sv, 0<ms>, false);
 		tick(sv, inbuf);
 	}
 	for j in sv.jobs {

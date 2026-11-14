@@ -1,0 +1,7 @@
+units_exponent_overflow.tlw:4:15: error[E1501]: the unit `big` raised to 2 has an exponent past 1000000
+     4 | unit bigger = big^2;
+       |               ^
+units_exponent_overflow.tlw:9:12: error[E1501]: the unit of this product has an exponent past 1000000: `m^2000000`
+     9 | 	let b = a * a;
+       | 	          ^
+tallow: 2 errors

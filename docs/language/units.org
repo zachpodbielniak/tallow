@@ -61,7 +61,7 @@ fn main() {
 :PROPERTIES:
 :CUSTOM_ID: syntax
 :END:
-A unit is unit names (dotted paths allowed), =1=, =*=, =/=, parentheses and integer exponents with =^=: =m=, =m/s=, =kg*m/s^2=, =1/s=, =s^-1=, =(m/s)^2=, =physics.m=. Division and multiplication are left to right (=a/b*c= is =a*c/b=). Malformed units are E1109: a number other than =1= (=m*1000=: a scale factor is not a unit, but a [[#scaled][scaled unit]] can be declared with one), an exponent of =0= or a missing exponent.
+A unit is unit names (dotted paths allowed), =1=, =*=, =/=, parentheses and integer exponents with =^=: =m=, =m/s=, =kg*m/s^2=, =1/s=, =s^-1=, =(m/s)^2=, =physics.m=. Division and multiplication are left to right (=a/b*c= is =a*c/b=). Malformed units are E1109: a number other than =1= (=m*1000=: a scale factor is not a unit, but a [[#scaled][scaled unit]] can be declared with one), an exponent of =0= or a missing exponent. Exponents stay within 1000000 in absolute value, whether written (=m^99999999999999999999=), reached by nested powers (=((m^1000)^1000)^1000=), through aliases or by =*= and =/=: E1501 (0.35.1; before, an exponent past =i64= became 1 and an overflowing power wrapped around to =1=).
 
 It goes in angle brackets in two places:
 
@@ -231,5 +231,6 @@ An =extern fn= may itself be declared with units (=extern fn c_speed() -> f64<kn
 | E1114 | =.to<U>()= between different dimensions |
 | E1115 | =.to<U>()= on an integer by a factor that is not whole |
 | E1116 | a scale factor that is not a positive exact ratio of 64-bit integers |
+| E1501 | an exponent beyond 1000000 in absolute value, written or reached (0.35.1) |
 
 See [[file:../reference/diagnostics.org::#units][the diagnostics reference]].

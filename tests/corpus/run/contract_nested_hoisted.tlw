@@ -1,0 +1,17 @@
+/* a clause that calls its own function inside a short-circuit (its value
+ * needs statements first) is evaluated with nested checks off: before
+ * 0.35.1 the call ran before tlw_contract_begin and recursed until the
+ * stack overflowed */
+pure fn pick(n: i64, k: i64) -> ?i64
+	ensures (result ?? 0) >= 0
+	ensures k < 0 || k > n || (result ?? -1) == (pick(n, n - k) ?? -1)
+{
+	if k < 0 || k > n {
+		return some 0;
+	}
+	return some (k * (n - k) + 1);
+}
+
+fn main() {
+	print("${pick(0, 0) ?? -1} ${pick(5, 2) ?? -1} ${pick(3, 9) ?? -1}");
+}

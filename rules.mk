@@ -411,6 +411,8 @@ tests: all $(TEST_BINS) $(TESTS_GIR)
 	$(Q)if [ "$(HAVE_FFI)" = "1" ]; then bash tests/support/check-suet.sh $(TALLOW) $(OUTDIR); fi
 	$(Q)bash tests/support/check-skill.sh
 	$(Q)$(MAKE) --no-print-directory test-emacs
+	$(Q)$(MAKE) --no-print-directory test-self
+	$(Q)$(MAKE) --no-print-directory fuzz-self
 	$(Q)if [ -n "$(TALLOWC_SRCS)" ]; then $(MAKE) --no-print-directory bootstrap-check; fi
 	@echo "  all tests passed"
 
@@ -430,6 +432,18 @@ test-emacs: all
 		echo "  SKIP    test-emacs: '$(EMACS)' not found (EMACS=... names another)"; \
 	fi
 
+# The test blocks of the property files under tests/fuzz/ (regressions of
+# the compiler's own pure core: JSON, YAML, positions, ...), against the
+# compiler's sources; `make fuzz-self` fuzzes their properties.
+SELF_TEST_SRCS := $(wildcard tests/fuzz/*.tlw)
+
+test-self: all
+	@echo "  TEST    tests/fuzz (tallow test)"
+	$(Q)set -e; for f in $(SELF_TEST_SRCS); do \
+		$(TEST_ENV) XDG_CACHE_HOME=$(CURDIR)/$(OUTDIR)/cache $(TALLOW) test -I src/compiler --std std $$f > $(OUTDIR)/test-self.log 2>&1 \
+			|| { cat $(OUTDIR)/test-self.log; exit 1; }; \
+	done
+
 tests-sanitize:
 	$(MAKE) DEBUG=1 SANITIZE=1 tests
 
@@ -440,6 +454,22 @@ test-valgrind: all $(TEST_BINS)
 
 fuzz: $(TALLOW)
 	$(Q)bash tests/support/fuzz.sh $(TALLOW)
+
+# tallow fuzz over tallow's own contracts (the pure core of src/compiler/
+# and std/, and the properties in tests/fuzz/): a fixed seed, roots in
+# parallel; FUZZ_SELF_SEED=random for a fresh one, FUZZ_SELF_RUNS for more
+FUZZ_SELF_SEED ?= 20261114
+FUZZ_SELF_RUNS ?= 200
+FUZZ_SELF_JOBS ?= 4
+
+fuzz-self: all
+	$(Q)XDG_CACHE_HOME=$(CURDIR)/$(OUTDIR)/cache bash tests/support/fuzz-self.sh $(TALLOW) $(OUTDIR)/fuzz-self \
+		$(FUZZ_SELF_SEED) $(FUZZ_SELF_RUNS) $(FUZZ_SELF_JOBS)
+
+# tallow verify on the contracts inside its fragment (integers and
+# booleans); needs z3 or cvc5. Reports in $(OUTDIR)/verify-self/.
+verify-self: all
+	$(Q)bash tests/support/verify-self.sh $(TALLOW) $(OUTDIR)/verify-self
 
 coverage:
 	$(MAKE) clean

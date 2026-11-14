@@ -32,6 +32,7 @@ Hermetic (no network, no host changes), zero warnings, and required before any t
 | suet | =tests/support/check-suet.sh= (0.22.0, built with libffi) | the run corpus, the headless GIR corpus and the headless examples through both backends (=tallow run= and =tallow run --backend=suet=) with stdout, stderr and status diffed; =tests/corpus/suet-skip.txt= (what suet cannot run yet, printed with the coverage); =tests/corpus/suet/= goldens for limits, the sandbox and a REPL transcript (=NAME.flags=, =NAME.repl=); =tests/libtallow-suet/test-suet.c= tests the pure step state by state and the =TallowSuet= API |
 | Skill | =tests/support/check-skill.sh= | frontmatter, links, sizes, install round trip into a temp =HOME= |
 | Emacs | =make test-emacs= (0.33.0; =editors/emacs/test/*.el=) | =tallow-mode= and =ob-tallow= under ERT in batch Emacs against the tallow just built: syntax (nested interpolation, heredocs, characters, lambdas), font-lock, indentation equal to =tallow fmt= over the whole tree and its corpus, imenu, the =compilation-mode= rules, eglot registration, Org blocks run on suet, byte-compile with warnings as errors and checkdoc; skipped with a message without =emacs= (=EMACS=...= names another) |
+| Self | =make test-self=, =make fuzz-self= (0.35.1; =tests/fuzz/*.tlw=, =tests/support/fuzz-self.sh=) | the =test= blocks of the property files of the compiler's own pure core, run by =tallow test= against =src/compiler/= and =std/=, then =tallow fuzz= with a fixed seed over the contracted modules and the property files; see [[#self][contracts on tallow itself]] |
 | Shell | =shellcheck tests/support/*.sh= | |
 
 * The corpus
@@ -70,6 +71,77 @@ A first-line comment containing =@needs gtk= skips a case unless =TLW_TEST_GTK=1
 - =make coverage= — gcov/lcov line coverage of the runtime and the test programs' own objects (=build/*/obj=), target ≥ 85%, reported, not gated. The stage binaries (the compiler's generated C) are built outside =obj/= and are not measured yet.
 - =make test-valgrind= — the suite under valgrind.
 - =TLW_ROBUST_ITERS=1000 build/release/tests/test-robustness= — a longer mutation run; =--seed= reproduces one.
+
+* Contracts on tallow itself
+:PROPERTIES:
+:CUSTOM_ID: self
+:END:
+Since 0.35.1 tallow's own pure core states its rules as contracts ([[file:../language/contracts.org][contracts]]): =requires= and =ensures= between a function's signature and its body. Every clause is a run-time check of the compiler that =make= builds (=TLW_CONTRACTS= stays 1 in the release build, see [[file:../decisions.org::#dogfood-contracts][decisions]]), so every stage-2 render of the compiler itself, every corpus case and every test checks them; =tallow fuzz= turns them into tests and =tallow verify= proves the integer ones.
+
+#+begin_src sh
+make test-self                               # the test blocks of tests/fuzz/*.tlw (part of make tests)
+make fuzz-self                               # tallow fuzz over the roots below, seed 20261114, 200 runs (part of make tests)
+make fuzz-self FUZZ_SELF_RUNS=5000 FUZZ_SELF_SEED=random   # a longer hunt
+make verify-self                             # tallow verify on the integer ones (needs z3 or cvc5; opt-in)
+cat build/release/fuzz-self/tests_fuzz_json_fuzz.log
+#+end_src
+
+=make fuzz-self= takes a few seconds once the harnesses are in =build/release/cache= (about 5 s wall from an empty cache with ccache, 19 s of CPU), which is why =make tests= runs it. A failing root prints the shrunk counterexample and its =reproduce:= line; run it with =-I src/compiler --std std= from the top of the tree.
+
+** What is checked
+| Where | Contract | What it says |
+|-------+----------+--------------|
+| =tallowc.units= | =unit_mul=, =unit_div=, =unit_pow=, =unit_norm=, =unit_base=, =unit_mangle= | the unit algebra: =*= commutes and =/= undoes it, a power scales the largest exponent by =\vert n \vert=, normalizing is idempotent, a mangled unit is a C identifier's tail; every key stays within =UNIT_EXP_MAX= (the checker reports E1501 past it) |
+| =tallowc.lexer= | =lexer_bump=, =lexer_push=, =lex_range= | the cursor never passes the end; every token span lies in the range, starts in source order, with lines that never go back (one pass per lex) |
+| =tallowc.pos= | =utf8_width=, =u16_width=, =line_of=, =offset_at=, =u16_offset=, =col_of=, =pos_offset= | LSP positions: widths 1..4 bytes and 1..2 UTF-16 units, every converted offset inside the text and its line, a byte column reads back to its offset; columns carry the units =byte= and =utf16= |
+| =tallowc.util=, =tallowc.json=, =tallowc.yaml= | =xdigit_value=, =push_utf8=, =utf8_bytes= | a hex digit's value is 0..15 (and only a hex digit has one); UTF-8 is written only for scalar values, never surrogates |
+| =tallowc.manifest= | =yq= | a scalar =tallow manifest= prints reads back as the same string |
+| =tallowc.diag= | =diag_error=, =diag_codes= | every emitted code is in the table; the table's codes ascend strictly |
+| =suet.rt=, =suet.bc=, =suet.trace=, =suet.timeline= | =parse_spec=, =suet_trunc=, =pad=, =min_digits=, =op_name=, =op_arity=, =hex16=, =tl_new=, =tl_snap=, =snap_before=, =tl_restore= | spec numbers are never negative, narrowing is idempotent, padding reaches the width; every opcode has its name; a hash reads back from its hex; the timeline's shape (one step and trace position per snapshot, at most the budget) in O(1) |
+| =tallow.math= | =abs=, =lcm=, =min=, =max=, =clamp=, =signum=, =is_prime=, =choose= | sign, bounds, multiples, symmetry of =choose= |
+| =tallow.list= | =take=, =drop=, =reverse=, =range= | lengths: =take= and =drop= split an array |
+| =tallow.fuzz= | =int_target=, =int_offset=, =gen_int=, =gen_len=, =gen_char=, =gen_cp=, =utf8_len=, =utf8_of=, =gen_str=, =hex_of=, =hex_digit= | generated values stay in their domain; a generated code point is a scalar value (never a surrogate or NUL) and ASCII when asked; =utf8_of= writes =utf8_len= bytes; =hex_of= reads back |
+
+Nothing on a per-character or per-node path got more than O(1): =lexer_bump= compares three integers, =lexer_push= two; =lex_range='s pass over its tokens is as long as the lexing; the units algebra runs only for unit-carrying operands; =diag_error= scans the code table once per reported error. Measured on the compiler rendering itself (the minimum of 8 interleaved runs, on a loaded machine, so within a percent or two of noise): 6.53 s of CPU before, 6.61 s with the contracts (+1.2%), 6.42 s with =-DTLW_CONTRACTS=0=; the generated compiler C grew 1.2% (3.20 to 3.24 MB) and gcc compiles it in the same 18 s; the corpus took 35.9 s against 35.4 s. =-DTLW_CONTRACTS=0= in =CFLAGS_BUILD= removes every check, including the statements a clause needs before its value (0.35.1).
+
+** The property files
+Some rules need inputs the fuzzer does not draw (it generates integers, floats, printable ASCII, arrays, optionals and the root module's own types; not other modules' types, consistent line tables, maps or a =Diag=), so =tests/fuzz/= builds them from generated ones. Each file is also a set of =test= blocks, the regressions of the bugs below, which =make test-self= runs.
+
+| File | Properties |
+|------+------------|
+| =json_fuzz.tlw= | =json_quote= reads back as any bytes; a document built from generated keys, integers, floats and flags writes, reads and writes the same text; any text that parses is a fixpoint once written (random text and a JSON vocabulary) |
+| =pos_fuzz.tlw= | every character boundary reads back from its line and column in bytes and in UTF-16 units, on text with every UTF-8 length, CRLF, stray and cut-off bytes; a UTF-16 column never exceeds the byte column; any client position lands in the text |
+| =manifest_fuzz.tlw= | =tallow manifest='s text reads back as the same manifest whatever its strings hold (YAML's special characters included); the YAML reader answers on a line of the text for YAML-ish input |
+| =fuzzgen_fuzz.tlw= | =tallow.fuzz= itself: integer shrink candidates are in the domain and strictly closer to the target, string candidates shorter or simpler, generated UTF-8 text (0.34) and every shrink candidate of it well-formed UTF-8 within its length bounds, floats in their domain, and integers, strings with any bytes and floats (NaN, infinities, -0.0) read back from =encode= |
+| =suet_fuzz.tlw= | suet's arithmetic (+ - * wrap, / % truncate, unsigned operations and shifts, narrowing, double to integer) and =${v:spec}= formatting of integers, doubles and strings agree with the native backend's C |
+| =trace_fuzz.tlw= | a trace with every kind of reply, strings with quotes, escapes and line breaks and the extreme i64s reads back to the same text |
+
+** What it found
+Each fix landed with a regression (its own =fix(...)= commit, 0.35.1):
+- =f64<(m^4294967296)^4294967296>= wrapped to the dimensionless =1= and an exponent past i64 silently became 1 (writing =unit_pow='s contract; now E1501).
+- The JSON reader took =\uzzzz= for a code point: =xdigit_value= never returned the -1 =hex4= tested for (writing =xdigit_value='s contract).
+- A lone surrogate escape dropped the escape after it and wrote invalid UTF-8 (=push_utf8='s contract).
+- =1e999=, =-= and =1.2.3= read as 0 without an error, and =json_text= cast numbers past i64 (=json_fuzz=).
+- A client column near i64's limit overflowed =offset_at= into a negative offset (=offset_at='s contract).
+- A stray UTF-8 continuation byte counted differently in the two directions of the UTF-16 conversion (the column round trip).
+- A contract clause whose C needs statements first (=??=, a call behind =&&=) ran them before =tlw_contract_begin()=: a clause calling its own function recursed until the stack overflowed (=tallow.math.choose='s contract). 0.34 fixed the same lowering for quantifiers and =match= in parallel; the merged emitter is 0.34's, and =run/contract_nested_hoisted= stays as the regression for the =??= case.
+- =tallow fuzz -f= on a generic function panicked (fuzzing =tallow.list=).
+- The YAML reader turned =\ud800= into invalid UTF-8 (=utf8_bytes='s contract).
+- =tallow manifest= printed a scalar with a quote after a blank plainly, and in a flow list the reader then swallowed the next item (=manifest_fuzz=).
+- suet padded NaN and the infinities with zeros under a =0= flag (=suet_fuzz=).
+- =${v:99999999999999999999}= made the native line vanish and suet pad without end (=parse_spec='s contract; now E0208).
+
+** What the tools cannot do yet
+Found while writing these contracts (re-checked on 0.35.1):
+- =tallow fuzz= cannot build a harness for a parameter with a unit (=t: i64<ms>=): it passes a plain number (E1101/E1102), so =tallowc.pos='s =offset_at= and =u16_offset= are fuzzed only through =pos_fuzz.tlw=.
+- A =requires= bound against a named constant (=n <= UNIT_EXP_MAX=), against another parameter (=line < ls.len()=) or joined with =||= (=xdigit_value='s three ranges) is only a filter; with 0.34's sizes a narrow one gives up (=xdigit_value=, =line_end=, =line_of= are left to verify or the property files).
+- Contracts on generic functions (=tallow.list=) are not fuzzed (reported skipped since 0.35.1; before, =-f= on one made the driver panic).
+- =tallow verify= treats a call of an uncontracted pure function as unknown and counts an =as u64= of a negative value as overflow even where the wrap is meant (=tallow.fuzz= runs with =--no-overflow=); there is no per-expression way to say so.
+- A contract violation inside =tallow dap= with the suet backend is invisible to its client (the adapter's stderr is not the program's), so a broken invariant in the timeline shows up as the adapter ending.
+- Fixed since: =old(e)= in =ensures= (0.34) states before/after properties; sized generation (0.34) keeps an unbounded count from hanging (=range(lo, hi)= with open bounds used to time out on every input and every shrink step).
+
+** tallow verify
+=make verify-self= proves =tallow.math= (35 obligations, with a loop invariant and measure on =is_prime=), =xdigit_value=, =op_arity=, =utf8_width= and =u16_width=, and =tallow.fuzz='s =int_target=, =int_offset=, =hex_digit= and (0.34) its sizing helpers with =--no-overflow= (their =u64= casts wrap on purpose, which =verify= counts as overflow). Everything over strings, arrays, structs and the =Rng= is skipped by =verify= and stays checked at run time and fuzzed.
 
 * Regressions
 :PROPERTIES:

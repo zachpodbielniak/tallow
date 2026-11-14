@@ -1,0 +1,130 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * Properties of suet's run-time arithmetic and formatting (`make
+ * fuzz-self`): the VM must compute exactly what the C the native backend
+ * renders computes. The harness itself runs on the C backend, so each
+ * property compares suet.rt with the same operation compiled to C.
+ */
+import suet.rt;
+import suet.bc;
+import tallow.math as M;
+
+/* + - * wrap in two's complement, as on the native backend's u64 words */
+pure fn ring_ops_agree(a: i64, b: i64) -> bool
+	ensures result
+{
+	return suet_arith(OP_ADD, a, b) == M.wrapping_add(a, b) && suet_arith(OP_SUB, a, b) == M.wrapping_sub(a, b) &&
+	       suet_arith(OP_MUL, a, b) == M.wrapping_mul(a, b);
+}
+
+/* / and % truncate as C does; the one overflowing case wraps */
+pure fn div_agrees(a: i64, b: i64) -> bool
+	requires b != 0
+	ensures result
+{
+	let q = suet_arith(OP_DIV, a, b);
+	let r = suet_arith(OP_MOD, a, b);
+	match M.checked_div(a, b) {
+		some c => return q == c && r == a - c * b,
+		none => return q == a && r == 0,
+	}
+}
+
+/* unsigned division, comparisons and shifts, as C does them on u64 words */
+pure fn unsigned_ops_agree(a: i64, b: i64) -> bool
+	ensures result
+{
+	let ua = a as u64;
+	let ub = b as u64;
+	let sh = ub & 63;
+	if b != 0 && (suet_arith(OP_DIVU, a, b) != (ua / ub) as i64 || suet_arith(OP_MODU, a, b) != (ua % ub) as i64) {
+		return false;
+	}
+	if suet_cmpu(0, a, b) != (ua < ub) || suet_cmpu(3, a, b) != (ua >= ub) {
+		return false;
+	}
+	return suet_arith(OP_SHL, a, b) == (ua << sh) as i64 && suet_arith(OP_SHRU, a, b) == (ua >> sh) as i64 &&
+	       suet_arith(OP_SHR, a, b) == a >> (sh as i64) && suet_arith(OP_BXOR, a, b) == a ^ b;
+}
+
+/* storing into a narrower type wraps and sign- or zero-extends, as C's casts */
+pure fn trunc_agrees(v: i64) -> bool
+	ensures result
+{
+	return suet_trunc(v, 8, 1) == (v as i8) as i64 && suet_trunc(v, 8, 0) == (v as u8) as i64 &&
+	       suet_trunc(v, 16, 1) == (v as i16) as i64 && suet_trunc(v, 16, 0) == (v as u16) as i64 &&
+	       suet_trunc(v, 32, 1) == (v as i32) as i64 && suet_trunc(v, 32, 0) == (v as u32) as i64;
+}
+
+/* a double converts to an integer as C's cast does wherever C defines it */
+pure fn f2i_agrees(v: f64) -> bool
+	ensures result
+{
+	if v > -9.2e18 && v < 9.2e18 {
+		return suet_f2i(v, false) == v as i64;
+	}
+	return true;
+}
+
+/* `${v:spec}` of an i64: suet's formatting against the native printf */
+pure fn fmt_int_agrees(v: i64, which: i64) -> bool
+	ensures result
+{
+	var k = which % 10;
+	if k < 0 {
+		k = 0 - k;
+	}
+	return match k {
+		0 => suet_fmt_int(v, 3, "08") == "${v:08}",
+		1 => suet_fmt_int(v, 3, "<12") == "${v:<12}",
+		2 => suet_fmt_int(v, 3, "x") == "${v:x}",
+		3 => suet_fmt_int(v, 3, "016X") == "${v:016X}",
+		4 => suet_fmt_int(v, 3, ".5") == "${v:.5}",
+		5 => suet_fmt_int(v, 3, "10.3") == "${v:10.3}",
+		6 => suet_fmt_int(v, 3, "o") == "${v:o}",
+		7 => suet_fmt_int(v, 3, "") == "${v}",
+		8 => suet_fmt_int(v, 3, ">3") == "${v:>3}",
+		_ => suet_fmt_int(v, 3, "020") == "${v:020}",
+	};
+}
+
+/* `${f:spec}` of a double, NaN and the infinities included */
+pure fn fmt_f64_agrees(f: f64, which: i64) -> bool
+	ensures result
+{
+	var k = which % 6;
+	if k < 0 {
+		k = 0 - k;
+	}
+	return match k {
+		0 => suet_fmt_f64(f, ".2") == "${f:.2}",
+		1 => suet_fmt_f64(f, "10.3f") == "${f:10.3f}",
+		2 => suet_fmt_f64(f, "e") == "${f:e}",
+		3 => suet_fmt_f64(f, "<12g") == "${f:<12g}",
+		4 => suet_fmt_f64(f, "012.4") == "${f:012.4}",
+		_ => suet_fmt_f64(f, ".0f") == "${f:.0f}",
+	};
+}
+
+/* `${s:spec}` of a string */
+pure fn fmt_str_agrees(s: str, which: i64) -> bool
+	ensures result
+{
+	var k = which % 4;
+	if k < 0 {
+		k = 0 - k;
+	}
+	return match k {
+		0 => suet_fmt_str(s, "10") == "${s:10}",
+		1 => suet_fmt_str(s, "<10") == "${s:<10}",
+		2 => suet_fmt_str(s, ".3") == "${s:.3}",
+		_ => suet_fmt_str(s, "8.2") == "${s:8.2}",
+	};
+}
+
+test "the formatting properties hold at the edges" {
+	assert(fmt_int_agrees(-9223372036854775807 - 1, 0));
+	assert(fmt_int_agrees(-1, 2));
+	assert(trunc_agrees(-129));
+	assert(div_agrees(-9223372036854775807 - 1, -1));
+}

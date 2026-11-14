@@ -114,7 +114,9 @@ pure fn fnv_str(h: i64, s: str) -> i64 {
 }
 
 /* sixteen lower-case hex digits */
-pure fn hex16(h: i64) -> own str {
+pure fn hex16(h: i64) -> own str
+	ensures result.len() == 16 && (result.parse_u64_radix(16) ?? 0) == h as u64
+{
 	let digits = "0123456789abcdef".bytes();
 	var out = buf_new();
 	var k = 60;
