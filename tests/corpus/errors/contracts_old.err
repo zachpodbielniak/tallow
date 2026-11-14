@@ -1,0 +1,19 @@
+contracts_old.tlw:3:11: error[E0624]: `old(..)` is only allowed in an `ensures` clause: `requires`, `invariant` and `decreases` see the values they are checked on
+     3 | 	requires old(n) > 0
+       | 	         ^
+contracts_old.tlw:9:24: error[E0625]: `old(..)` keeps a copy of the entry value, so it takes a number, `bool`, an enum or a `str`, not `[i64]`; capture what the clause needs, e.g. `old(xs.len())`
+     9 | 	ensures result == old(xs).len()
+       | 	                      ^
+contracts_old.tlw:15:14: error[E0626]: `old(..)` is evaluated on entry, before `result` has a value; move `result` out of the `old(..)`
+    15 | 	ensures old(result) == n
+       | 	            ^
+contracts_old.tlw:16:14: error[E0626]: `old(..)` inside `old(..)`: the inner one is already the entry value
+    16 | 	ensures old(old(n)) == n
+       | 	            ^
+contracts_old.tlw:17:32: error[E0626]: `old(..)` is evaluated on entry, before `i` has a value; move `i` out of the `old(..)`
+    17 | 	ensures forall i in 0..n: old(i) >= 0
+       | 	                              ^
+contracts_old.tlw:25:13: error[E0624]: `old(..)` is only allowed in an `ensures` clause: `requires`, `invariant` and `decreases` see the values they are checked on
+    25 | 		invariant old(i) <= n
+       | 		          ^
+tallow: 6 errors

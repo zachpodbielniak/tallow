@@ -289,6 +289,9 @@ How it works (=src/compiler/suet/repl.tlw=, =repl_json_main=): the session is a 
 | =inline c=, =inline lua=, =inline bash= | =run/caps_sandbox_exec_net=, =run/caps_sandbox_fs=, =examples/gst-tone=, =examples/calc=, =examples/lua-host= | inline C needs a C compiler, which suet exists to avoid; Lua and bash blocks are not wired to the driver yet. The two capability cases observe the kernel sandbox from C; suet applies the same sandbox, and =run/caps_sandbox_prelude= and =run/caps_sandbox_io= show it on both backends |
 | =async fn=, =await=, =block()= | =examples/catalog=, =examples/http-hello= | futures need the libdex main loop driven from the VM |
 
+** Line coverage of a run
+Since 0.34 =tallow-suet run --coverage FILE prog.tlw= marks every instruction the run executes (=run_cover= in =suet.vm=, a =[bool]= by pc that the driver passes in place of =run=) and, when the run ends normally, writes one line per function to FILE: its name, its source file, the lines that have code (the =Program.lines= of the pcs from its entry to the next function's) and the lines whose code ran, tab-separated, the line lists comma-separated (=coverage_text= in =suet.driver=, pure). =tallow fuzz --backend=suet= passes it (with =--fuzz-harness=, which lets the harness's filter hold quantifiers) and merges the files of its batches into the =N/M lines covered= of its report. A run that crashes or is stopped by a signal writes nothing.
+
 Also not supported, with no corpus case: interface dictionaries (constrained generics without =@specialize=; =@specialize= works), weak captures, =GApplication.run=. A program using any of these is refused before it runs with the list of what and where (status 2), never run halfway.
 
 * Host bindings

@@ -1,0 +1,19 @@
+/* old(e) in an ensures (0.34): the wrapper captures e before the body runs */
+fn push_one(xs: [i64], v: i64)
+	ensures xs.len() == old(xs.len()) + 1
+{
+	xs.push(v);
+}
+
+fn shout(s: str) -> own str
+	ensures result.len() == old(s.len()) + 1
+	ensures old(s) == s
+{
+	return "${s}!";
+}
+
+fn main() {
+	var xs: [i64] = [];
+	push_one(xs, 3);
+	print("${xs.len()} ${shout("hi")}");
+}

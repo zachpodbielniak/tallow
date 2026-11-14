@@ -52,6 +52,10 @@ struct Bc {
 	/* `ensures`: the result slot and the returns that jump to the checks */
 	ens_slot: i64,
 	ens_jumps: own [i64],
+	/* `old(e)` (0.34): the jump word that ends the entry's chain of
+	 * captures (-1 without `ensures`); the body starts at old_back */
+	old_link: i64,
+	old_back: i64,
 	unsupported: own [str],
 	/* REPL: compile main's top-level statements with their pcs and keep
 	 * the frame at the end instead of returning */
@@ -882,6 +886,55 @@ pure fn cbinary(b_in: own Bc, e: Expr, op: Op, lhs: Expr, rhs: Expr) -> own Bc {
 		b = cx(b, rhs);
 		return patch(b, j);
 	}
+	if e.op_fn >= 0 && e.op_kind >= 10 {
+		/* optionals of an Eq / Ord type (0.34): none first, then the impl */
+		b = tmp(b);
+		let ta = b.r;
+		b = tmp(b);
+		let tb = b.r;
+		b = cx(b, lhs);
+		b = op1(b, OP_STORE, ta);
+		b = cx(b, rhs);
+		b = op1(b, OP_STORE, tb);
+		b = op1(b, OP_LOAD, ta);
+		b = op0(b, OP_IS_NONE);
+		b = jump(b, OP_JT);
+		let ja = b.r;
+		b = op1(b, OP_LOAD, tb);
+		b = op0(b, OP_IS_NONE);
+		b = jump(b, OP_JT);
+		let jb = b.r;
+		b = op1(b, OP_LOAD, ta);
+		b = op1(b, OP_LOAD, tb);
+		b = fn_ref(b, e.op_fn);
+		b = op2r(b, OP_CALL, 2);
+		if e.op_kind == 11 {
+			b = op1(b, OP_PUSH_INT, 0);
+			b = compare(b, op, TY_I64);
+		} else if e.op_kind == 12 {
+			b = op0(b, OP_NOT);
+		}
+		b = jump(b, OP_JMP);
+		let j1 = b.r;
+		/* the left is none: equal when the right is none too */
+		b = patch(b, ja);
+		b = op1(b, OP_LOAD, tb);
+		b = op0(b, OP_IS_NONE);
+		if op == OpNe {
+			b = op0(b, OP_NOT);
+		}
+		b = jump(b, OP_JMP);
+		let j2 = b.r;
+		/* some and none: unequal */
+		b = patch(b, jb);
+		var ne = 0;
+		if op == OpNe {
+			ne = 1;
+		}
+		b = op1(b, OP_PUSH_BOOL, ne);
+		b = patch(b, j1);
+		return patch(b, j2);
+	}
 	if e.op_fn >= 0 {
 		/* an operator from a tallow.ops impl: a direct call */
 		b = cx(b, lhs);
@@ -1458,7 +1511,131 @@ pure fn cx(b_in: own Bc, e: Expr) -> own Bc {
 			return callxr(b, 1);
 		}
 		EHole => return unsup(b, e.loc, "`_` outside a call"),
+		EOld { operand } => return cold(b, e, operand),
+		EQuant { all, iter, hi, range, body, .. } => return cquant(b, e, all, iter, hi, range, body),
 	}
+}
+
+/*
+ * `old(e)` (0.34): the value is read from the capture's slot; the capture
+ * itself is compiled here, out of line, and linked into the chain the
+ * function's entry jumps through before its body (Bc.old_link): skipped
+ * while another clause is evaluated, as the clauses are
+ */
+pure fn cold(b_in: own Bc, e: Expr, operand: Expr) -> own Bc {
+	var b = b_in;
+	b = slot(b, e.sym);
+	let s = b.r;
+	if b.old_link < 0 {
+		return unsup(b, e.loc, "`old(..)` outside an `ensures`");
+	}
+	b = jump(b, OP_JMP);
+	let over = b.r;
+	let link = b.old_link;
+	b.code[link] = b.code.len();
+	b = op0(b, OP_CHK_BEGIN);
+	b = jump(b, OP_JF);
+	let skip = b.r;
+	b = cx(b, operand);
+	b = op1(b, OP_STORE, s);
+	b = op0(b, OP_CHK_END);
+	b = patch(b, skip);
+	b = jump(b, OP_JMP);
+	b.old_link = b.r;
+	b = patch(b, over);
+	return op1(b, OP_LOAD, s);
+}
+
+/*
+ * a quantifier (0.34): a loop over the range or the array that stops at
+ * the first element deciding it, leaving the answer on the stack
+ */
+pure fn cquant(b_in: own Bc, e: Expr, all: bool, iter: Expr, hi: ?Expr, range: bool, body: Expr) -> own Bc {
+	var b = b_in;
+	b = tmp(b);
+	let ta = b.r;
+	b = tmp(b);
+	let ti = b.r;
+	b = tmp(b);
+	let tn = b.r;
+	b = tmp(b);
+	let tq = b.r;
+	var unsigned = false;
+	if range {
+		b = cx(b, iter);
+		b = op1(b, OP_STORE, ti);
+		match hi {
+			some h => {
+				b = cx(b, h);
+			}
+			none => {
+				b = op1(b, OP_PUSH_INT, 0);
+			}
+		}
+		b = op1(b, OP_STORE, tn);
+		unsigned = is_unsigned(kind(b, iter.ty));
+	} else {
+		b = cx(b, iter);
+		b = op0(b, OP_DUP);
+		b = op1(b, OP_STORE, ta);
+		b = op0(b, OP_ALEN);
+		b = op1(b, OP_STORE, tn);
+		b = op1(b, OP_PUSH_INT, 0);
+		b = op1(b, OP_STORE, ti);
+	}
+	var init = 0;
+	if all {
+		init = 1;
+	}
+	b = op1(b, OP_PUSH_BOOL, init);
+	b = op1(b, OP_STORE, tq);
+	let top = b.code.len();
+	b = op1(b, OP_LOAD, ti);
+	b = op1(b, OP_LOAD, tn);
+	if unsigned {
+		b = op0(b, OP_LTU);
+	} else {
+		b = op0(b, OP_LT);
+	}
+	b = jump(b, OP_JF);
+	let jend = b.r;
+	if range {
+		b = op1(b, OP_LOAD, ti);
+		b = store_sym(b, e.sym);
+	} else if e.sym2 >= 0 {
+		b = op1(b, OP_LOAD, ti);
+		b = store_sym(b, e.sym);
+		b = op1(b, OP_LOAD, ta);
+		b = op1(b, OP_LOAD, ti);
+		b = op0(b, OP_AGET);
+		b = store_sym(b, e.sym2);
+	} else {
+		b = op1(b, OP_LOAD, ta);
+		b = op1(b, OP_LOAD, ti);
+		b = op0(b, OP_AGET);
+		b = store_sym(b, e.sym);
+	}
+	b = cx(b, body);
+	/* forall: a false body decides; exists: a true one */
+	if all {
+		b = jump(b, OP_JT);
+	} else {
+		b = jump(b, OP_JF);
+	}
+	let jnext = b.r;
+	b = op1(b, OP_PUSH_BOOL, 1 - init);
+	b = op1(b, OP_STORE, tq);
+	b = jump(b, OP_JMP);
+	let jdone = b.r;
+	b = patch(b, jnext);
+	b = op1(b, OP_LOAD, ti);
+	b = op1(b, OP_PUSH_INT, 1);
+	b = op0(b, OP_ADD);
+	b = op1(b, OP_STORE, ti);
+	b = op1(b, OP_JMP, top);
+	b = patch(b, jend);
+	b = patch(b, jdone);
+	return op1(b, OP_LOAD, tq);
 }
 
 /* a named function used as a value */
@@ -2117,6 +2294,7 @@ pure fn cfn(b_in: own Bc, fidx: i64) -> own Bc {
 	b.nslots = 0;
 	b.ens_slot = -1;
 	b.ens_jumps.clear();
+	b.old_link = -1;
 	b.caps.clear();
 	match b.lam_caps[id] {
 		some cs_ => {
@@ -2147,6 +2325,11 @@ pure fn cfn(b_in: own Bc, fidx: i64) -> own Bc {
 		}
 	}
 	if has_ens {
+		/* the entry jumps through the `old(e)` captures (cold), if any */
+		b = jump(b, OP_JMP);
+		b.old_link = b.r;
+		b.old_back = b.code.len();
+		b.code[b.old_link] = b.old_back;
 		b = tmp(b);
 		b.ens_slot = b.r;
 		for k in it.contracts {
@@ -2195,6 +2378,10 @@ pure fn cfn(b_in: own Bc, fidx: i64) -> own Bc {
 		let es = b.ens_slot;
 		b = op1(b, OP_LOAD, es);
 		b = op0(b, OP_RET);
+		/* the last capture goes on to the body */
+		let link = b.old_link;
+		b.code[link] = b.old_back;
+		b.old_link = -1;
 	}
 	b.fns[fidx].nlocals = b.nslots;
 	return b;
@@ -2232,7 +2419,7 @@ pure fn compile_program_host(c: Compiler, repl: bool, host: [str], entries: bool
 	}
 	var b = Bc { c = c, code = [], lines = [], line = 0, fns = [], fn_of = {}, queue = [], strs = [], str_of = {},
 		exts = [], ext_of = {}, enums = [], enum_of = {}, slots = {}, nslots = 0, cur = -1, lam_caps = {}, caps = [],
-		brk = [], cont = [], fails = [], ens_slot = -1, ens_jumps = [], unsupported = [], repl = repl, stmt_pcs = [],
+		brk = [], cont = [], fails = [], ens_slot = -1, ens_jumps = [], old_link = -1, old_back = 0, unsupported = [], repl = repl, stmt_pcs = [],
 		bind_names = [], bind_slots = [], host = hs_, tys = [], ty_of = {}, fidx = -1, dbg_fn = [], dbg_slot = [],
 		dbg_name = [], dbg_type = [], r = 0 };
 	/* top-level `inline c` (0.28): C the VM cannot run */

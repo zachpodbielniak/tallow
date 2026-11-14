@@ -121,7 +121,7 @@ Calling a local variable, a constant or an expression.
 Indexing or iterating a type that has no elements, or slicing a non-string.
 
 ** E0405 invalid operands
-The operator does not apply to those types (strings join with interpolation, not =+=). Two optionals compare with ~==~ and ~!=~ only when their value types are the same and have the built-in ~==~ (since 0.32.3); they have no order, so =<= on a =?T= is this error with a hint to take the value out first.
+The operator does not apply to those types (strings join with interpolation, not =+=). Two optionals compare with ~==~ and ~!=~ only when their value types are the same and have the built-in ~==~ (since 0.32.3) or, for a struct, sum or extern type, an =impl Eq= or =impl Ord= (since 0.34; without one the message names the impl it needs); they have no order, so =<= on a =?T= is this error with a hint to take the value out first.
 
 ** E0406 cannot infer type
 =[]=, ={}= or =none= with no type to adopt: annotate the binding or pass it where a type is expected.
@@ -261,6 +261,18 @@ Reserved. Tallow has no capture by reference (every capture copies, moves, owns 
 
 ** E0623 take of a type with no empty value
 (0.25.0) =take(p)= leaves the type's empty value in the place: =none= for =?T=, =""= for =str=, =[]= for arrays, ={}= for maps. Other types (structs, sums, GObjects, extern types) have none; use =replace(p, new_value)=. A struct whose fields all have empty values does not get one either ([[file:../language/ownership.org::#take][why]]): give it a named placeholder (=replace(p, idle())= with =pure fn idle() -> own State=) or make the slot =?T=. See [[file:../language/ownership.org::#take][take and replace]].
+
+** E0624 old outside an ensures clause
+(0.34.0) =old(e)= is the value =e= had when the function was entered, which only means something after the body has run: it is allowed in =ensures= clauses alone. In =requires=, a loop =invariant= or a =decreases= measure every value already is the one the clause is checked on: write =e=. Outside contract clauses =old= is an ordinary name. See [[file:../language/contracts.org::#old][old]].
+
+** E0625 old of a value that cannot be copied
+(0.34.0) The contract wrapper keeps a copy of =old(e)= from before the body runs, so =e= must be a number (any integer or float type, with or without a unit), =bool=, an enum or a =str= (copied), optional or not. A collection, struct, sum or GObject could be changed by the body through a borrow, and copying it whole would be expensive: capture what the clause needs instead, =old(xs.len())=, =old(xs[0])=, =old(p.x)=. See [[file:../language/contracts.org::#old][old]].
+
+** E0626 old reads a value that has none on entry
+(0.34.0) =old(e)= is evaluated before the body runs, so =e= may read the parameters and constants only: not =result=, not a quantified variable bound outside the =old(..)= (=forall i in 0..n: old(i) > 0=), and not another =old(..)= (=old(old(n))= is =old(n)=). Move those parts out of the =old(..)=: =forall i in 0..old(n): ...=. See [[file:../language/contracts.org::#old][old]].
+
+** E0627 quantifier over something that is not a range or an array
+(0.34.0) A quantifier ranges over the integers of =a..b= (two integers of the same type, one variable: =forall i in 0..n: ...=) or over an array's elements (=forall x in xs: ...=, with the index =forall i, x in xs: ...=). Maps, strings and optionals are rejected: quantify over =m.keys()=, or over the indexes =0..s.len()=. The body is a =bool= (E0401). See [[file:../language/contracts.org::#quantifiers][quantifiers]].
 
 ** E0620 unsafe fn used outside an unsafe context
 (0.17.0) An =unsafe fn= is called, or taken as a function value, outside =unsafe { }= and outside another =unsafe fn=. Its body is not borrow-checked, so the caller vouches for it in an unsafe context. =tallow explain E0620=; see [[file:../language/ownership.org::#unsafe][unsafe]].

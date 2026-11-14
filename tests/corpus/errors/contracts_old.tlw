@@ -1,0 +1,34 @@
+/* old(e) only in an ensures, on copyable values, reading entry values (0.34) */
+fn a(n: i64) -> i64
+	requires old(n) > 0
+{
+	return n;
+}
+
+fn b(xs: [i64]) -> i64
+	ensures result == old(xs).len()
+{
+	return xs.len();
+}
+
+fn c(n: i64) -> i64
+	ensures old(result) == n
+	ensures old(old(n)) == n
+	ensures forall i in 0..n: old(i) >= 0
+{
+	return n;
+}
+
+fn d(n: i64) -> i64 {
+	var i = 0;
+	while i < n
+		invariant old(i) <= n
+	{
+		i += 1;
+	}
+	return i;
+}
+
+fn main() {
+	print("${a(1)} ${b([])} ${c(1)} ${d(1)}");
+}

@@ -84,6 +84,13 @@ struct Parser {
 	/* `borrow(a, b) T`: the source parameters of the last such type (0.17) */
 	borrow_from: own [str],
 	borrow_from_loc: own Loc,
+	/* parsing a contract clause (0.34): `old(e)` and the quantifiers
+	 * `forall` / `exists` count here and nowhere else */
+	in_clause: bool,
+	/* the `tallow fuzz` harness (0.34): quantifiers everywhere, so the
+	 * requires clauses it copies into its filter still parse (their
+	 * shape is never valid code otherwise) */
+	quant_anywhere: bool,
 }
 
 /* ---- token helpers ---- */
@@ -631,7 +638,7 @@ fn parse_sub_expr(p: Parser, start: i64, end: i64, l: Loc) -> own Expr {
 		toks = lex_range(p.d, p.kw, l.src, start, end, l.line, l.col), pos = 0, no_struct = false,
 		err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false, no_pipe = false, lambdas = [],
 		lambda_count = 0, attr_specialize = false, attr_tailrec = false, attr_lua = "", attr_changes = [], attr_changes_loc = loc_none(), attr_gtype = "", attr_gtype_opts = [], pending_defaults = [], attr_internal = false, attr_error_result = "", attr_state = false, attr_state_loc = loc_none(), attr_migrate = false, attr_migrate_loc = loc_none(),
-		pending_signals = [], borrow_from = [], borrow_from_loc = loc_none() };
+		pending_signals = [], borrow_from = [], borrow_from_loc = loc_none(), in_clause = false, quant_anywhere = false };
 	if sub.toks.len() == 1 {
 		p.d.error(l, "E0108", "empty interpolation `\${}`");
 		return mk_expr(EBool { value = false }, loc_copy(l));
@@ -1685,6 +1692,11 @@ fn parse_primary(p: Parser) -> own Expr {
 		KwMatch => return parse_match(p),
 		KwInline => return parse_inline(p),
 		TIdent => {
+			/* a quantifier in a contract clause (0.34): `forall i in a..b: e` */
+			if (p.in_clause || p.quant_anywhere) && (t.text == "forall" || t.text == "exists") && p.tok_at(1).kind == TIdent
+					&& (p.tok_at(2).kind == KwIn || p.tok_at(2).kind == Comma) {
+				return parse_quantifier(p);
+			}
 			/* glob"pattern": the matching paths */
 			if t.text == "glob" && p.tok_at(1).kind == TString && p.tok_at(1).loc.off == t.loc.off + 4 {
 				p.advance();
@@ -1752,6 +1764,43 @@ fn parse_primary(p: Parser) -> own Expr {
 	}
 }
 
+/* is e the bare name `name`? */
+pure fn is_ident_named(e: Expr, name: str) -> bool {
+	return match e.k {
+		EIdent { name = n } => n == name,
+		_ => false,
+	};
+}
+
+/*
+ * a quantifier (0.34, contract clauses only): `forall i in a..b: e`,
+ * `exists x in xs: e`, `forall i, x in xs: e`. The body reaches as far
+ * right as an expression goes, as a lambda's does.
+ */
+fn parse_quantifier(p: Parser) -> own Expr {
+	let l = p.here();
+	let all = p.advance().text == "forall";
+	let name = loop_var(p, "a quantified variable");
+	var name2: ?str = none;
+	if p.accept(Comma) {
+		name2 = some loop_var(p, "a second quantified variable");
+	}
+	p.expect(KwIn, "in a quantifier");
+	let saved = p.no_struct;
+	p.no_struct = true;
+	let iter = parse_expr(p);
+	var hi: ?Expr = none;
+	var range = false;
+	if p.accept(DotDot) {
+		range = true;
+		hi = some parse_expr(p);
+	}
+	p.no_struct = saved;
+	p.expect(Colon, "after a quantifier's range");
+	let body = parse_expr(p);
+	return mk_expr(EQuant { all = all, name = name, name2 = name2, iter = iter, hi = hi, range = range, body = body }, l);
+}
+
 fn parse_postfix(p: Parser) -> own Expr {
 	var e = parse_primary(p);
 	while true {
@@ -1768,6 +1817,10 @@ fn parse_postfix(p: Parser) -> own Expr {
 			}
 			if holes {
 				e = parse_partial(p, e, args, el);
+			} else if p.in_clause && args.len() == 1 && is_ident_named(e, "old") {
+				/* `old(e)` in a contract clause (0.34): the value on entry */
+				var a = args;
+				e = mk_expr(EOld { operand = a.pop() }, el);
 			} else {
 				e = mk_expr(ECall { callee = e, args = args }, el);
 			}
@@ -2417,7 +2470,9 @@ fn parse_contracts(p: Parser, out: [Contract], caps: [CapUse], is_loop: bool) {
 		let start = p.tok().loc.off;
 		let saved = p.no_struct;
 		p.no_struct = true;
+		p.in_clause = true;
 		let cond = parse_expr(p);
+		p.in_clause = false;
 		p.no_struct = saved;
 		let src = p.d.sources[p.src].text;
 		var stop = p.tok().loc.off;
@@ -3275,7 +3330,7 @@ fn parse_fragment(d: Diag, kw: {str: TokKind}, src: i64, start: i64, end: i64, l
 	var p = Parser { d = d, kw = kw, src = src, toks = lex_range(d, kw, src, start, end, line, col), pos = 0,
 		no_struct = false, err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false, no_pipe = false, lambdas = [],
 		lambda_count = lambda_base, attr_specialize = false, attr_tailrec = false, attr_lua = "", attr_changes = [], attr_changes_loc = loc_none(), attr_gtype = "", attr_gtype_opts = [], pending_defaults = [], attr_internal = false, attr_error_result = "", attr_state = false, attr_state_loc = loc_none(), attr_migrate = false, attr_migrate_loc = loc_none(),
-		pending_signals = [], borrow_from = [], borrow_from_loc = loc_none() };
+		pending_signals = [], borrow_from = [], borrow_from_loc = loc_none(), in_clause = false, quant_anywhere = false };
 	var m = Module { name = none, prefix = none, type_prefix = "", src = src, imports = [], items = [],
 		names = {}, loc = p.here(), is_prelude = false, is_gir = false, c_includes = [], packages = [], lambda_next = 0, uses_lua = false, caps = [], has_caps = false };
 	parse_items(p, m);
@@ -3886,11 +3941,16 @@ fn defaults_fn(p: Parser, st: Item) -> own Item {
 }
 
 fn parse_module(d: Diag, kw: {str: TokKind}, src: i64) -> own Module {
+	return parse_module_q(d, kw, src, false);
+}
+
+/* parse_module, with quantifiers allowed outside contract clauses (the fuzz harness) */
+fn parse_module_q(d: Diag, kw: {str: TokKind}, src: i64, quant_anywhere: bool) -> own Module {
 	let n = d.sources[src].bytes.len();
 	var p = Parser { d = d, kw = kw, src = src, toks = lex_range(d, kw, src, 0, n, 1, 1), pos = 0,
 		no_struct = false, err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false, no_pipe = false, lambdas = [],
 		lambda_count = 0, attr_specialize = false, attr_tailrec = false, attr_lua = "", attr_changes = [], attr_changes_loc = loc_none(), attr_gtype = "", attr_gtype_opts = [], pending_defaults = [], attr_internal = false, attr_error_result = "", attr_state = false, attr_state_loc = loc_none(), attr_migrate = false, attr_migrate_loc = loc_none(),
-		pending_signals = [], borrow_from = [], borrow_from_loc = loc_none() };
+		pending_signals = [], borrow_from = [], borrow_from_loc = loc_none(), in_clause = false, quant_anywhere = quant_anywhere };
 	var m = Module { name = none, prefix = none, type_prefix = "", src = src, imports = [], items = [],
 		names = {}, loc = p.here(), is_prelude = false, is_gir = false, c_includes = [], packages = [], lambda_next = 0, uses_lua = false, caps = [], has_caps = false };
 	if p.at(KwModule) {

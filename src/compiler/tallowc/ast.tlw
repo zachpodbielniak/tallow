@@ -140,7 +140,13 @@ type ExprK =
 	| EAwait { operand: own Expr }
 	| ECommand { words: own [Expr], stage_ends: own [i64], redir_ops: own [str], redir_targets: own [Expr] }
 	| EGlob { pattern: own Expr }
-	| EHole;
+	| EHole
+	/* contracts (tallow 0.34): `old(e)` in an `ensures`, the value of `e`
+	 * on entry; the checker gives it a capture symbol (Expr.sym) */
+	| EOld { operand: own Expr }
+	/* contracts (tallow 0.34): `forall i in a..b: e`, `exists x in xs: e`,
+	 * `forall i, x in xs: e`; the variables are Expr.sym and Expr.sym2 */
+	| EQuant { all: bool, name: own str, name2: ?str, iter: own Expr, hi: ?Expr, range: bool, body: own Expr };
 
 struct Expr {
 	k: own ExprK,
@@ -172,6 +178,8 @@ struct Expr {
 	moved: bool,
 	/* written in parentheses: `(s.f)(x)` calls the field, never a method */
 	paren: bool,
+	/* EQuant: the second variable of `forall i, x in xs` (-1 otherwise) */
+	sym2: i64,
 }
 
 /* every expression is built through here so annotations start unset */
@@ -186,7 +194,7 @@ pure fn is_unit_lit(e: Expr) -> bool {
 pure fn mk_expr(k: own ExprK, l: own Loc) -> own Expr {
 	return Expr { k = k, loc = l, ty = -1, mode = MValue, sym = -1, item = -1, is_method = false,
 		builtin = BNone, vitem = -1, vidx = -1, is_ctor = false, ctor_name = "", try_target = false,
-		fallible = false, dicts = [], tail = false, op_fn = -1, op_kind = 0, moved = false, paren = false };
+		fallible = false, dicts = [], tail = false, op_fn = -1, op_kind = 0, moved = false, paren = false, sym2 = -1 };
 }
 
 /* ---- patterns ---- */

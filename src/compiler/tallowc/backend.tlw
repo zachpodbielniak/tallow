@@ -45,7 +45,7 @@ pure fn suet_requested(args: [str]) -> bool {
 /* an option of `run` (tallow's or tallow-suet's) followed by its value */
 pure fn takes_value(a: str) -> bool {
 	return a == "-I" || a == "--std" || a == "-o" || a == "-t" || a == "--max-steps" || a == "--max-mem" ||
-		a == "--max-depth" || a == "--allow" || a == "--gir" || a == "--record" || a == "--replay";
+		a == "--max-depth" || a == "--allow" || a == "--gir" || a == "--record" || a == "--replay" || a == "--coverage";
 }
 
 /* the directory of the running executable */

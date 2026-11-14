@@ -1,0 +1,18 @@
+/* quantifiers range over integers or an array's elements (0.34) */
+fn a(m: {str: i64}) -> i64
+	requires forall k in m: k.len() > 0
+{
+	return 0;
+}
+
+fn b(n: i64, s: str) -> i64
+	requires forall i in 0..s: i > 0
+	requires forall i, j in 0..n: i < j
+	requires exists i in 0..n: i
+{
+	return n;
+}
+
+fn main() {
+	print("${a({})} ${b(1, "")}");
+}

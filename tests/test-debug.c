@@ -555,6 +555,94 @@ test_dap_errors(
 	tlw_run_clear(&r);
 }
 
+/*
+ * test_dap_cdeps:
+ *
+ * a program calling C builds under `tallow dap` with its C dependencies
+ * (0.34): from the command line (--c-include, --cflags), from the launch
+ * request ("include", "cflags", "libs"), and not without them
+ */
+static gchar *
+dap_batch(
+	const gchar    *dir,
+	const gchar    *launch_args,
+	const gchar    *opt1,
+	const gchar    *opt2,
+	const gchar    *opt3,
+	const gchar    *opt4
+){
+	g_autoptr(GString) in = g_string_new(NULL);
+	g_autofree gchar *launch = NULL;
+	const gchar *bodies[3];
+	const gchar *argv[8];
+	gchar *out;
+	guint i;
+	TlwRun r;
+
+	launch = g_strdup_printf("{\"seq\":2,\"type\":\"request\",\"command\":\"launch\",\"arguments\":%s}", launch_args);
+	bodies[0] = "{\"seq\":1,\"type\":\"request\",\"command\":\"initialize\",\"arguments\":{}}";
+	bodies[1] = launch;
+	bodies[2] = "{\"seq\":3,\"type\":\"request\",\"command\":\"disconnect\",\"arguments\":{}}";
+	for (i = 0; i < 3; i++)
+		g_string_append_printf(in, "Content-Length: %u\r\n\r\n%s", (guint)strlen(bodies[i]), bodies[i]);
+	argv[0] = tallow_path();
+	argv[1] = "dap";
+	argv[2] = opt1;
+	argv[3] = opt2;
+	argv[4] = opt3;
+	argv[5] = opt4;
+	argv[6] = NULL;
+	tlw_test_run(argv, dir, in->str, 120, &r);
+	out = g_strdup(r.out);
+	tlw_run_clear(&r);
+	return out;
+}
+
+static void
+test_dap_cdeps(
+	void
+){
+	g_autofree gchar *dir = tlw_test_tmpdir("debug-dap-cdeps");
+	g_autofree gchar *csrc = g_build_filename(dir, "csrc", NULL);
+	g_autofree gchar *h = g_build_filename(csrc, "twice.h", NULL);
+	g_autofree gchar *cf = g_build_filename(csrc, "twice.c", NULL);
+	g_autofree gchar *wrap = g_build_filename(dir, "wrap.tlw", NULL);
+	g_autofree gchar *plain = NULL;
+	g_autofree gchar *cli = NULL;
+	g_autofree gchar *full = NULL;
+	g_autofree gchar *none_out = NULL;
+	g_autofree gchar *cli_out = NULL;
+	g_autofree gchar *full_out = NULL;
+
+	if (!have_gdb())
+		return;
+	g_assert_cmpint(g_mkdir_with_parents(csrc, 0755), ==, 0);
+	g_assert_true(g_file_set_contents(h, "long c_twice(long n);\n", -1, NULL));
+	g_assert_true(g_file_set_contents(cf, "long c_twice(long n) { return n * TWICE_FACTOR; }\n", -1, NULL));
+	g_assert_true(g_file_set_contents(wrap,
+		"extern include \"twice.h\";\nextern fn c_twice(n: i64) -> i64 = \"c_twice\";\n\n"
+		"fn main() {\n\tprint(\"${c_twice(21)}\");\n}\n", -1, NULL));
+	plain = g_strdup_printf("{\"program\":\"wrap.tlw\",\"cwd\":\"%s\"}", dir);
+	cli = g_strdup_printf("{\"program\":\"wrap.tlw\",\"cwd\":\"%s\",\"libs\":\"csrc/twice.c\"}", dir);
+	full = g_strdup_printf("{\"program\":\"wrap.tlw\",\"cwd\":\"%s\",\"include\":[\"csrc\"],"
+		"\"cflags\":\"-DTWICE_FACTOR=2\",\"libs\":\"csrc/twice.c\"}", dir);
+
+	/* without them the build fails, and the launch says so */
+	none_out = dap_batch(dir, plain, NULL, NULL, NULL, NULL);
+	g_assert_nonnull(strstr(none_out, "\"request_seq\":2,\"success\":false"));
+	g_assert_nonnull(strstr(none_out, "tallow build -g wrap.tlw failed"));
+	/* the command line's and the launch's together */
+	cli_out = dap_batch(dir, cli, "--c-include", "csrc", "--cflags", "-DTWICE_FACTOR=2");
+	if (strstr(cli_out, "\"request_seq\":2,\"success\":true") == NULL)
+		g_test_message("%s", cli_out);
+	g_assert_nonnull(strstr(cli_out, "\"request_seq\":2,\"success\":true"));
+	/* the launch's alone */
+	full_out = dap_batch(dir, full, NULL, NULL, NULL, NULL);
+	if (strstr(full_out, "\"request_seq\":2,\"success\":true") == NULL)
+		g_test_message("%s", full_out);
+	g_assert_nonnull(strstr(full_out, "\"request_seq\":2,\"success\":true"));
+}
+
 /* ---- the suet debugger: time travel (0.32) ---- */
 
 /* tallow-suet beside the tallow under test, else the test is skipped */
@@ -1069,6 +1157,7 @@ main(
 	g_test_add_func("/debug/autoload", test_autoload);
 	g_test_add_func("/debug/dap", test_dap);
 	g_test_add_func("/debug/dap-errors", test_dap_errors);
+	g_test_add_func("/debug/dap-cdeps", test_dap_cdeps);
 	g_test_add_func("/debug/dap-extras", test_dap_extras);
 	g_test_add_func("/debug/dap-suet", test_dap_suet);
 	g_test_add_func("/debug/dap-suet-replay", test_dap_suet_replay);

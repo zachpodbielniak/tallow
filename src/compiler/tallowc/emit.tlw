@@ -57,6 +57,10 @@ struct Em {
 	 * `{ name, layout }` rows of tlw_reload_info() */
 	rl_impl: bool,
 	rl_types: own Buf,
+	/* the `old(e)` captures of the contract wrapper being emitted (0.34):
+	 * their declarations and the code that fills them on entry */
+	old_decls: own Buf,
+	old_caps: own Buf,
 }
 
 pure fn cv(code: own str, owner: bool) -> own CVal {
@@ -1845,6 +1849,24 @@ fn emit_op_call(em: Em, e: Expr, op: Op, l: Expr, r: ?Expr) -> own CVal {
 	let c = em.c;
 	let f = item_of(c, e.op_fn);
 	let ps = item_params(c, f);
+	if e.op_kind >= 10 {
+		/* optionals (0.34): none first, then the impl on the two values */
+		match r {
+			some rr => {
+				let a = emit_once(em, l);
+				let b = emit_once(em, rr);
+				let call = "${f.c_name}(${upcast(em, l, ps[0].ty, a)}, ${upcast(em, rr, ps[1].ty, b)})";
+				var inner = call.dup();
+				if e.op_kind == 11 {
+					inner = "(${call} ${op_text(op)} 0)";
+				} else if e.op_kind == 12 {
+					inner = "(!${call})";
+				}
+				return cv("((${a} == NULL || ${b} == NULL) ? (${a} ${op_text(op)} ${b}) : ${inner})", false);
+			}
+			none => {}
+		}
+	}
 	var args: [str] = [];
 	args.push(upcast(em, l, ps[0].ty, emit_val(em, l, want_for(ps[0].ownp))));
 	match r {
@@ -2281,6 +2303,8 @@ fn emit_raw(em: Em, e: Expr) -> own CVal {
 		}
 		EGlob { pattern } => return cv("tlw_glob(${emit_val(em, pattern, WBorrow)})", false),
 		EHole => return cv("".dup(), false),
+		EOld { operand } => return emit_old(em, e, operand),
+		EQuant { all, iter, hi, range, body, .. } => return emit_quant(em, e, all, iter, hi, range, body),
 		ETuple { elems } => {
 			/* a tuple value (a tuple scrutinee is lowered by emit_match) */
 			let x = c.types[e.ty];
@@ -4849,9 +4873,16 @@ fn contract_check(em: Em, k: Contract) -> own str {
 	if k.kind == "decreases" {
 		text = "${k.text} >= 0";
 	}
-	var out = buf_new();
-	stmt_end(em, "if (TLW_CONTRACTS && tlw_contract_begin() && !tlw_contract_end(${v})) {\ntlw_contract_failed(\"${k.kind}\", \"${path}:${k.loc.line}\", ${c_string(text)});\n}\n", out);
-	return out.take();
+	let fail = "tlw_contract_failed(\"${k.kind}\", \"${path}:${k.loc.line}\", ${c_string(text)});\n";
+	let pre = em.pres.pop();
+	let decls = em.decls.pop();
+	if pre.len() == 0 && decls.len() == 0 {
+		return "if (TLW_CONTRACTS && tlw_contract_begin() && !tlw_contract_end(${v})) {\n${fail}}\n";
+	}
+	/* a condition with statements of its own (a quantifier's loop, a
+	 * match, 0.34): they run inside the check, so they too are skipped
+	 * when contracts are off or another clause is being evaluated */
+	return "if (TLW_CONTRACTS && tlw_contract_begin()) {\n${decls.str()}${pre.str()}if (!tlw_contract_end(${v})) {\n${fail}}\n}\n";
 }
 
 pure fn has_contract(f: Item, kind: str) -> bool {
@@ -4884,32 +4915,150 @@ fn emit_contract_wrapper(em: Em, f: Item, out: Buf) {
 	let unit = c.types[f.ret_ty].kind == KUnit;
 	var b = buf_new();
 	em.decls.push(buf_new());
+	/* the ensures first: their `old(e)` fill em.old_caps */
+	em.old_decls = buf_new();
+	em.old_caps = buf_new();
+	var post = buf_new();
+	for k in f.contracts {
+		if k.kind == "ensures" {
+			if k.sym >= 0 {
+				c.syms[k.sym].c_name = "tlw_result".dup();
+			}
+			post.push(contract_check(em, k));
+		}
+	}
 	if !unit {
 		b.push("${ctype(em, f.ret_ty, f.ret_own)} tlw_result;\n");
 	}
+	b.push(em.old_decls.str());
 	for k in f.contracts {
 		if k.kind != "ensures" {
 			b.push(contract_check(em, k));
 		}
+	}
+	if em.old_caps.len() > 0 {
+		/* old(e): the entry values, unless contracts are off or this call
+		 * is inside another clause (whose nested checks are skipped) */
+		b.push("if (TLW_CONTRACTS && tlw_contract_begin()) {\n${em.old_caps.str()}(void)tlw_contract_end(TRUE);\n}\n");
 	}
 	if unit {
 		b.push("${orig}__body(${args.join(", ")});\n");
 	} else {
 		b.push("tlw_result = ${orig}__body(${args.join(", ")});\n");
 	}
-	for k in f.contracts {
-		if k.kind == "ensures" {
-			if k.sym >= 0 {
-				c.syms[k.sym].c_name = "tlw_result".dup();
-			}
-			b.push(contract_check(em, k));
-		}
-	}
+	b.push(post.str());
 	if !unit {
 		b.push("return tlw_result;\n");
 	}
 	em.decls.pop();
+	em.old_decls = buf_new();
+	em.old_caps = buf_new();
 	out.push("${b.str()}}\n\n");
+}
+
+/*
+ * `old(e)` (0.34): the capture symbol, declared in the contract wrapper
+ * and filled from `e` before the body is called (em.old_caps); `e` is
+ * emitted in a statement context of its own
+ */
+fn emit_old(em: Em, e: Expr, operand: Expr) -> own CVal {
+	let c = em.c;
+	let sym = c.syms[e.sym];
+	em.pres.push(buf_new());
+	em.decls.push(buf_new());
+	var v = "".dup();
+	if sym.ownp && operand.mode != MOwned {
+		/* a string the body may free or change: a copy */
+		v = "g_strdup(${emit_val(em, operand, WBorrow)})";
+	} else {
+		v = emit_val(em, operand, want_for(sym.ownp));
+	}
+	let pre = em.pres.pop();
+	let decls = em.decls.pop();
+	em.old_decls.push("${decl_line(em, sym.ty, sym.ownp, sym.c_name)}\n");
+	if decls.len() > 0 || pre.len() > 0 {
+		em.old_caps.push("{\n${decls.str()}${pre.str()}${sym.c_name} = ${v};\n}\n");
+	} else {
+		em.old_caps.push("${sym.c_name} = ${v};\n");
+	}
+	return cv(sym.c_name.dup(), false);
+}
+
+/*
+ * a quantifier (0.34): a loop in the statement's pre code that stops at
+ * the first element deciding it. `forall`: tlw_q = TRUE, and FALSE at the
+ * first body that is false; `exists`: FALSE, and TRUE at the first true
+ * one. The body has its own statement context inside the loop.
+ */
+fn emit_quant(em: Em, e: Expr, all: bool, iter: Expr, hi: ?Expr, range: bool, body: Expr) -> own CVal {
+	let c = em.c;
+	var init = "FALSE";
+	var flip = "TRUE";
+	var neg = "";
+	if all {
+		init = "TRUE";
+		flip = "FALSE";
+		neg = "!";
+	}
+	let q = stmt_tmp_raw(em, "gboolean", init, "q");
+	var lp = buf_new();
+	var decls = buf_new();
+	var pro = buf_new();
+	var head = "".dup();
+	let sym = c.syms[e.sym];
+	if range {
+		decls.push("${decl_line(em, sym.ty, false, sym.c_name)}\n");
+		let lo = emit_val(em, iter, WBorrow);
+		let end = new_tmp(em, "end");
+		decls.push("${decl_line(em, sym.ty, false, end)}\n");
+		match hi {
+			some h => pro.push("${end} = ${emit_val(em, h, WBorrow)};\n"),
+			none => {}
+		}
+		head = "for (${sym.c_name} = ${lo}; ${sym.c_name} < ${end}; ${sym.c_name}++)";
+	} else {
+		let x = c.types[iter.ty];
+		let a = emit_once(em, iter);
+		let i = new_tmp(em, "i");
+		decls.push("guint ${i} = 0;\n");
+		var xs = e.sym;
+		var into = "".dup();
+		if e.sym2 >= 0 {
+			xs = e.sym2;
+			let isym = c.syms[e.sym];
+			if isym.used {
+				decls.push("${decl_line(em, isym.ty, false, isym.c_name)}\n");
+				into = "${isym.c_name} = (gint64)${i};\n";
+			}
+		}
+		let xn = c.syms[xs].c_name;
+		if c.syms[xs].used {
+			decls.push("${decl_line(em, c.syms[xs].ty, false, xn)}\n");
+			if is_pointer(c, x.elem) {
+				into = "${into}${xn} = (${ctype(em, x.elem, false)})g_ptr_array_index(${a}, ${i});\n";
+			} else {
+				into = "${into}${xn} = g_array_index(${a}, ${ctype(em, x.elem, false)}, ${i});\n";
+			}
+		}
+		head = "for (${i} = 0; ${i} < ${a}->len; ${i}++)";
+		/* the element is read at the top of each round */
+		em.pres.push(buf_new());
+		em.decls.push(buf_new());
+		let bv = emit_val(em, body, WBorrow);
+		let bpre = em.pres.pop();
+		let bdecls = em.decls.pop();
+		lp.push("{\n${decls.str()}${pro.str()}${head} {\n${bdecls.str()}${into}${bpre.str()}if (${neg}(${bv})) {\n${q} = ${flip};\nbreak;\n}\n}\n}\n");
+		em.pre().push(lp.str());
+		return cv(q, false);
+	}
+	em.pres.push(buf_new());
+	em.decls.push(buf_new());
+	let bv = emit_val(em, body, WBorrow);
+	let bpre = em.pres.pop();
+	let bdecls = em.decls.pop();
+	lp.push("{\n${decls.str()}${pro.str()}${head} {\n${bdecls.str()}${bpre.str()}if (${neg}(${bv})) {\n${q} = ${flip};\nbreak;\n}\n}\n}\n");
+	em.pre().push(lp.str());
+	return cv(q, false);
 }
 
 fn emit_fn(em: Em, id: i64, out: Buf) {
@@ -6095,7 +6244,7 @@ fn emit_program(c: Compiler) -> own str {
 	var em = Em { c = c, fn_id = -1, tail_params = [], tmp = 0, pres = [buf_new()], decls = [buf_new()], block_decls = [buf_new()],
 		uses_err = false, inline_fns = buf_new(), inline_count = 0, cleanups = {}, cleanup_defs = buf_new(),
 		trampolines = {}, late_defs = buf_new(), sig_tramps = {}, used_tuples = {}, lua_host = lua_host_used(c),
-		rl_impl = false, rl_types = buf_new() };
+		rl_impl = false, rl_types = buf_new(), old_decls = buf_new(), old_caps = buf_new() };
 	var enums = buf_new();
 	var types = buf_new();
 	var protos = buf_new();
@@ -6924,7 +7073,7 @@ fn emit_gir(c: Compiler, ns: str, version: str, header: str) -> own str {
 	var em = Em { c = c, fn_id = -1, tail_params = [], tmp = 0, pres = [buf_new()], decls = [buf_new()], block_decls = [buf_new()],
 		uses_err = false, inline_fns = buf_new(), inline_count = 0, cleanups = {}, cleanup_defs = buf_new(),
 		trampolines = {}, late_defs = buf_new(), sig_tramps = {}, used_tuples = {}, lua_host = false,
-		rl_impl = false, rl_types = buf_new() };
+		rl_impl = false, rl_types = buf_new(), old_decls = buf_new(), old_caps = buf_new() };
 	let md = c.modules[c.root];
 	var pfx = snake_case(md.name ?? ns);
 	match md.prefix {
