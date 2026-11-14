@@ -7,6 +7,7 @@
  *   tallow-suet run [OPTION...] FILE.tlw [ARG...]   (tallow run --backend=suet)
  *   tallow-suet repl [OPTION...]                     (tallow repl)
  *   tallow-suet disasm FILE.tlw                      the bytecode listing
+ *   tallow-suet dap                                  (tallow dap, "backend": "suet")
  *
  * `tallow` hands these commands to this program (found beside itself), so
  * the self-hosted compiler's own bootstrap needs neither libffi nor
@@ -23,6 +24,8 @@ import suet.compile;
 import suet.vm;
 import suet.driver;
 import suet.repl;
+import suet.trace;
+import suet.dap;
 
 /* build-time configuration (the Makefile's -D macros) */
 fn cfg(name: str) -> own str = inline c (name) -> own str {
@@ -36,7 +39,7 @@ fn cfg(name: str) -> own str = inline c (name) -> own str {
 }
 
 pure fn usage() -> str {
-	return "Usage:\n  tallow run --backend=suet [OPTION...] FILE.tlw [ARG...]\n  tallow repl [OPTION...]\n  tallow-suet run|repl|disasm [OPTION...] [FILE.tlw [ARG...]]\n\nRun Tallow on suet, the bytecode VM: no C compiler, every effect through one\nsandboxed driver.\n\nOptions:\n  -I DIR               add DIR to the module search path (repeatable)\n  --std DIR            standard library directory\n  --max-steps N        stop after N instructions\n  --max-mem BYTES      stop when the heap grows past BYTES (estimated)\n  --max-depth N        stop past N nested calls (default 100000)\n  --sandbox            grant no capabilities and no foreign C calls\n  --allow CAP          grant a capability, as `uses` writes it: fs[:DIR],\n                       fs.read[:DIR], fs.write[:DIR], net[:PORT],\n                       net.connect[:PORT], net.bind[:PORT], exec[:PATH],\n                       env[:NAME], ffi, gui (repeatable; implies --sandbox;\n                       narrows a program's own `uses`, never widens it)\n  --gir PATTERN        allow GIR calls matching Ns, Ns.* or Ns.function\n                       (repeatable; without any every namespace is allowed)\n  --no-gir             allow only the GIR calls --gir lists (none without one)\n  --no-c               refuse C functions outside the standard library\n  -h, --help           this help\n  --license            print the license (AGPLv3)\n\nExamples:\n  tallow run --backend=suet hello.tlw\n  tallow run --backend=suet --max-steps 1000000 --sandbox --allow fs.read:/tmp script.tlw\n  tallow run --backend=suet --gir GLib --gir Gio.File.* app.tlw\n  tallow run --backend=suet --sandbox --no-gir plugin.tlw\n  tallow repl\n  tallow-suet disasm hello.tlw";
+	return "Usage:\n  tallow run --backend=suet [OPTION...] FILE.tlw [ARG...]\n  tallow repl [OPTION...]\n  tallow-suet run|repl|disasm [OPTION...] [FILE.tlw [ARG...]]\n  tallow-suet dap [-I DIR] [--std DIR]   (a launch with \"backend\": \"suet\" in tallow dap)\n\nRun Tallow on suet, the bytecode VM: no C compiler, every effect through one\nsandboxed driver.\n\nOptions:\n  -I DIR               add DIR to the module search path (repeatable)\n  --std DIR            standard library directory\n  --max-steps N        stop after N instructions\n  --max-mem BYTES      stop when the heap grows past BYTES (estimated)\n  --max-depth N        stop past N nested calls (default 100000)\n  --sandbox            grant no capabilities and no foreign C calls\n  --allow CAP          grant a capability, as `uses` writes it: fs[:DIR],\n                       fs.read[:DIR], fs.write[:DIR], net[:PORT],\n                       net.connect[:PORT], net.bind[:PORT], exec[:PATH],\n                       env[:NAME], ffi, gui (repeatable; implies --sandbox;\n                       narrows a program's own `uses`, never widens it)\n  --gir PATTERN        allow GIR calls matching Ns, Ns.* or Ns.function\n                       (repeatable; without any every namespace is allowed)\n  --no-gir             allow only the GIR calls --gir lists (none without one)\n  --no-c               refuse C functions outside the standard library\n  --record TRACE       write every request and its answer to TRACE (JSON Lines)\n  --replay TRACE       run again on TRACE's answers: nothing is performed but\n                       the output; the arguments are the recorded ones and\n                       FILE.tlw may be left out (the trace names it)\n  -h, --help           this help\n  --license            print the license (AGPLv3)\n\nExamples:\n  tallow run --backend=suet hello.tlw\n  tallow run --backend=suet --max-steps 1000000 --sandbox --allow fs.read:/tmp script.tlw\n  tallow run --backend=suet --gir GLib --gir Gio.File.* app.tlw\n  tallow run --backend=suet --sandbox --no-gir plugin.tlw\n  tallow run --backend=suet --record run.trace app.tlw input.txt\n  tallow run --backend=suet --replay run.trace\n  tallow repl\n  tallow-suet disasm hello.tlw";
 }
 
 pure fn license_text() -> str {
@@ -50,6 +53,13 @@ struct Opts {
 	includes: own [str],
 	std: own str,
 	pol: own Policy,
+	/* --record FILE / --replay FILE (0.29) */
+	record: own str,
+	replay: own str,
+	/* dap: the handed-over state of `tallow dap` (0.29) */
+	dap_seq: i64,
+	dap_request: own str,
+	dap_pending: own str,
 }
 
 fn std_dir(o: Opts) -> own str {
@@ -63,6 +73,9 @@ fn std_dir(o: Opts) -> own str {
 }
 
 fn cmd_run(o: Opts) -> int {
+	if o.replay.len() > 0 {
+		return cmd_replay(o);
+	}
 	match compile_file(o.file, none, std_dir(o), o.includes, false) {
 		some p => {
 			if p.unsupported.len() > 0 {
@@ -75,6 +88,13 @@ fn cmd_run(o: Opts) -> int {
 			var args: [str] = [o.file.dup()];
 			for a in o.args {
 				args.push(a.dup());
+			}
+			/* --record: the trace file is opened before the program's
+			 * sandbox could forbid it */
+			var d = driver_new(policy_open(), true);
+			if o.record.len() > 0 && !record_to(d, p, o.record, o.file, args) {
+				printerr("tallow-suet: cannot write the trace ${o.record}");
+				return 2;
 			}
 			/*
 			 * a program that declares capabilities confines this process
@@ -90,8 +110,99 @@ fn cmd_run(o: Opts) -> int {
 			} else if p.caps_sandbox {
 				kernel = suet_caps_apply(p.caps);
 			}
-			let pol = policy_for(o.pol, p, kernel);
-			let out = run_program(p, args, pol, o.file.basename().strip_suffix(".tlw"), true);
+			d.pol = policy_for(o.pol, p, kernel);
+			d.trace.caps = caps_text(o.pol.caps);
+			let out = run_with(d, p, args, o.file.basename().strip_suffix(".tlw"));
+			return out.code as int;
+		}
+		none => return 1,
+	}
+}
+
+/* the host's grant as `uses` strings, for a trace's header */
+pure fn caps_text(k: Caps) -> own [str] {
+	var out: [str] = [];
+	if k.all {
+		out.push("all");
+		return out;
+	}
+	for x in k.fs_read {
+		out.push("fs.read:${x}");
+	}
+	for x in k.fs_write {
+		out.push("fs.write:${x}");
+	}
+	if k.net_connect {
+		out.push("net.connect");
+	}
+	if k.net_bind {
+		out.push("net.bind");
+	}
+	if k.exec {
+		out.push("exec");
+	}
+	for x in k.env {
+		out.push("env:${x}");
+	}
+	if k.ffi {
+		out.push("ffi");
+	}
+	if k.gui {
+		out.push("gui");
+	}
+	return out;
+}
+
+/*
+ * --replay FILE: run the program again on the recorded answers, with the
+ * recorded arguments; nothing is performed but the output, nothing is
+ * confined (nothing reaches the kernel)
+ */
+fn cmd_replay(o: Opts) -> int {
+	var text = "".dup();
+	match read_file(o.replay) {
+		ok t => {
+			text = t;
+		}
+		err e => {
+			printerr("tallow-suet: ${e.message}");
+			return 2;
+		}
+	}
+	var tr = no_trace();
+	match trace_parse(text) {
+		ok t => {
+			tr = t;
+		}
+		err e => {
+			printerr("tallow-suet: ${o.replay}: ${e.message}");
+			return 2;
+		}
+	}
+	var file = o.file.dup();
+	if file.len() == 0 {
+		file = tr.file.dup();
+	}
+	match compile_file(file, none, std_dir(o), o.includes, false) {
+		some p => {
+			if p.unsupported.len() > 0 {
+				printerr("tallow: suet cannot run ${file} yet:");
+				for u in p.unsupported {
+					printerr("  ${u}");
+				}
+				return 2;
+			}
+			var args: [str] = [];
+			for a in tr.args {
+				args.push(a.dup());
+			}
+			var d = driver_new(policy_open(), true);
+			let why = replay_from(d, p, tr);
+			if why.len() > 0 {
+				printerr("tallow-suet: ${o.replay}: ${why}");
+				return 2;
+			}
+			let out = run_with(d, p, args, file.basename().strip_suffix(".tlw"));
 			return out.code as int;
 		}
 		none => return 1,
@@ -129,7 +240,8 @@ fn grant(o: Opts, cap: str) -> bool {
 }
 
 fn main(argv: [str]) -> int {
-	var o = Opts { command = "", file = "", args = [], includes = [], std = "", pol = policy_open() };
+	var o = Opts { command = "", file = "", args = [], includes = [], std = "", pol = policy_open(), record = "",
+		replay = "", dap_seq = 0, dap_request = "", dap_pending = "" };
 	var i = 1;
 	while i < argv.len() {
 		let a = argv[i];
@@ -144,7 +256,8 @@ fn main(argv: [str]) -> int {
 		} else if a == "--backend=suet" {
 			/* the default here */
 		} else if a == "-I" || a == "--std" || a == "--max-steps" || a == "--max-mem" || a == "--max-depth" ||
-		          a == "--allow" || a == "--gir" {
+		          a == "--allow" || a == "--gir" || a == "--record" || a == "--replay" || a == "--dap-seq" ||
+		          a == "--dap-request" || a == "--dap-pending" {
 			i += 1;
 			if i >= argv.len() {
 				printerr("tallow-suet: ${a} needs a value");
@@ -163,6 +276,16 @@ fn main(argv: [str]) -> int {
 				o.pol.max_depth = v.parse_i64() ?? 100000;
 			} else if a == "--gir" {
 				o.pol.gir_allow.push(v.dup());
+			} else if a == "--record" {
+				o.record = v.dup();
+			} else if a == "--replay" {
+				o.replay = v.dup();
+			} else if a == "--dap-seq" {
+				o.dap_seq = v.parse_i64() ?? 0;
+			} else if a == "--dap-request" {
+				o.dap_request = v.dup();
+			} else if a == "--dap-pending" {
+				o.dap_pending = v.dup();
 			} else if !grant(o, v) {
 				return 2;
 			}
@@ -175,7 +298,7 @@ fn main(argv: [str]) -> int {
 			o.pol.gir_restrict = true;
 		} else if a == "--no-c" {
 			o.pol.c_allow = false;
-		} else if o.command.len() == 0 && (a == "run" || a == "repl" || a == "disasm") {
+		} else if o.command.len() == 0 && (a == "run" || a == "repl" || a == "disasm" || a == "dap") {
 			o.command = a.dup();
 		} else if a.starts_with("-") && o.file.len() == 0 {
 			printerr("tallow-suet: unknown option `${a}`\n${usage()}");
@@ -192,7 +315,14 @@ fn main(argv: [str]) -> int {
 	if o.command == "repl" {
 		return repl_main(std_dir(o), o.includes, o.pol) as int;
 	}
-	if o.file.len() == 0 {
+	if o.command == "dap" {
+		return suet_dap_serve(std_dir(o), o.includes, o.dap_seq, o.dap_request, o.dap_pending) as int;
+	}
+	if o.record.len() > 0 && o.replay.len() > 0 {
+		printerr("tallow-suet: --record and --replay exclude each other");
+		return 2;
+	}
+	if o.file.len() == 0 && !(o.command != "disasm" && o.replay.len() > 0) {
 		printerr(usage());
 		return 2;
 	}

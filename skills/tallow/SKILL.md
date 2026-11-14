@@ -49,12 +49,12 @@ Which features work depends on the version (see the roadmap table in [references
 | `async`/`await` (0.7), `$(...)`, globs, heredocs, scripts, `test` blocks (0.8) | [references/async-bash-scripts.md](references/async-bash-scripts.md) |
 | `inline c` / `lua` / `bash` | [references/inline.md](references/inline.md) |
 | Capabilities: `uses fs/net/exec/env`, the sandbox, `sandbox(deferred)` + `sandbox_apply()`, `check --caps` (0.18, 0.24) | [references/language.md](references/language.md#capabilities-tallow-018) |
-| Debugging: `build -g`, gdb pretty-printers, `tallow dap` / Emacs dape (0.19) | [references/debugging.md](references/debugging.md) |
+| Debugging: `build -g`, gdb pretty-printers, `tallow dap` / Emacs dape (0.19); time travel on suet (`"backend": "suet"`, stepBack, reverseContinue, post-mortem `"replay"`, 0.29) | [references/debugging.md](references/debugging.md) |
 | Projects: `tallow.yaml`, `tallow new`, `tallow build`/`run`/`test` without a file, `list-packages` (0.20) | [references/cli.md](references/cli.md#projects-tallowyaml-020) |
 | Editor support: `tallow lsp` (completion, navigation, rename, semantic tokens, quick fixes), eglot / Neovim setup, include dirs (0.26) | [references/cli.md](references/cli.md#language-server-026) |
 | Hot reload: `--reloadable`, `tallow run --watch`, `TallowModule` reload/watch (0.21) | [references/embedding.md](references/embedding.md) and [references/cli.md](references/cli.md) |
 | Embedding the compiler in a host (libtallow, `TallowCompiler`, load + run in process) | [references/embedding.md](references/embedding.md) |
-| Running without gcc: the suet bytecode VM, `--backend=suet`, `tallow repl`, the sandbox, libtallow-suet; plugin hosts (host modules and functions, `tallow_suet_call`, `TallowSuetValue`, 0.23) in [references/embedding.md](references/embedding.md) | [references/suet.md](references/suet.md) |
+| Running without gcc: the suet bytecode VM, `--backend=suet`, `tallow repl`, `--record`/`--replay` traces (0.29), the sandbox, libtallow-suet; plugin hosts (host modules and functions, `tallow_suet_call`, `TallowSuetValue`, 0.23) in [references/embedding.md](references/embedding.md) | [references/suet.md](references/suet.md) |
 | What tallow0 accepted (historical) | [references/subset.md](references/subset.md) |
 
 For complete, tested programs against real libraries (GTK 4, libadwaita, GIO, libsoup, json-glib, GStreamer, GObject classes, Lua, scripts) read `examples/` in the tallow tree; `examples/README.org` lists them and the GIR gaps they work around.

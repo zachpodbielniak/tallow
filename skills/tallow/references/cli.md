@@ -22,6 +22,7 @@ Exit 0 ok, 1 compile errors (stderr), 2 usage; `run`/`test` return the program's
 | `tallow new NAME [--lib]` (tallow.yaml, src/, tests/, .gitignore, three-file Makefile calling tallow) | 0.20 |
 | `tallow list-packages [-t NAME]` (Fedora packages, sorted, one per line) / `tallow manifest [FILE]` (resolved manifest) | 0.20 |
 | `tallow run --backend=suet [SANDBOX OPTS] FILE [ARGS...]` (bytecode VM, no gcc; see suet.md) | 0.22 |
+| `tallow run --backend=suet --record TRACE FILE [ARGS]`, `--replay TRACE [FILE]` (record a run, replay it exactly; suet.md) | 0.29 |
 | `tallow repl [SANDBOX OPTS]` (statements, expressions printed, items kept) | 0.22 |
 | `tallow lsp` (also `tallow-lsp`): the language server; see "Language server" below | 0.9, complete 0.26 |
 | `tallow dap` (also `tallow-dap`): Debug Adapter Protocol over gdb; see [debugging.md](debugging.md) | 0.19 |
@@ -58,7 +59,7 @@ targets:                        # default: one program named `name`, entry src/m
 
 ## tallow-suet (0.22)
 
-What `tallow run --backend=suet` and `tallow repl` hand over to (installed beside `tallow`). `tallow-suet run|repl|disasm [OPTS] [FILE [ARGS]]`. Sandbox options: `--max-steps N`, `--max-mem BYTES`, `--max-depth N` (default 100000), `--sandbox` (no capabilities, no foreign C), `--allow CAP` with `uses`' runtime strings: `fs[:DIR]` (rw), `fs.read[:DIR]`, `fs.write[:DIR]`, `net[:PORT]`, `net.connect[:PORT]`, `net.bind[:PORT]`, `exec[:PATH]`, `env`/`env:NAME`, `ffi`, `gui` (repeatable, implies `--sandbox`; intersected with the program's own `uses`, never widens it), `--gir Ns|Ns.*|Ns.fn` (repeatable allowlist; none given = every namespace), `--no-gir` (0.25.1: only what `--gir` lists, so none without one), `--no-c`. Exit: the program's status; 1 for `tallow: suet: limit reached: ...` / `sandbox: denied ...`; 2 for `tallow: suet cannot run FILE yet:` (list follows). Panics abort exactly like native (134).
+What `tallow run --backend=suet` and `tallow repl` hand over to (installed beside `tallow`). `tallow-suet run|repl|disasm [OPTS] [FILE [ARGS]]`. Sandbox options: `--max-steps N`, `--max-mem BYTES`, `--max-depth N` (default 100000), `--sandbox` (no capabilities, no foreign C), `--allow CAP` with `uses`' runtime strings: `fs[:DIR]` (rw), `fs.read[:DIR]`, `fs.write[:DIR]`, `net[:PORT]`, `net.connect[:PORT]`, `net.bind[:PORT]`, `exec[:PATH]`, `env`/`env:NAME`, `ffi`, `gui` (repeatable, implies `--sandbox`; intersected with the program's own `uses`, never widens it), `--gir Ns|Ns.*|Ns.fn` (repeatable allowlist; none given = every namespace), `--no-gir` (0.25.1: only what `--gir` lists, so none without one), `--no-c`, `--record TRACE` / `--replay TRACE` (0.29; replay: recorded args, FILE optional, divergence `tallow: suet: replay diverged at event N (step S): ...` status 1, another program's trace or no trace status 2). `tallow-suet dap` (0.29): the suet debugger `tallow dap` hands `"backend": "suet"` launches to. Exit: the program's status; 1 for `tallow: suet: limit reached: ...` / `sandbox: denied ...`; 2 for `tallow: suet cannot run FILE yet:` (list follows). Panics abort exactly like native (134).
 
 ## Building rendered C by hand
 

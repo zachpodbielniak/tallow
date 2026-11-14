@@ -32,6 +32,10 @@ It is built as a functional core and an imperative shell ([[file:../decisions.or
 | host table | =src/compiler/suet/host.tlw= (=suet.host=) | impure edge | =SuetHost= (a =@gtype= class, 0.28): bound symbols, the library's callbacks as closures, the staged =GValue=s (a =GArray= read and written by small =inline c= blocks), a GVariant builder stack and readers (GLib's GIR) |
 | arithmetic and terminal | =src/compiler/suet/rt.tlw= (=suet.rt=) | =pure= core | wrapping integer arithmetic on =u64= words, unsigned comparison, truncation, float conversions and =${v:spec}= formatting for =step= (0.28); reading a line, the sandbox paths and =tlw_caps_apply= for =tallow-suet=; C only for a double's bits, printf with a run-time precision and stdio |
 | REPL | =src/compiler/suet/repl.tlw= (=suet.repl=) | impure | =tallow repl= |
+| traces | =src/compiler/suet/trace.tlw= (=suet.trace=) | =pure= | (0.29) a run as data: =Trace=, =Event=, =Reply=; observing the driver's answer, applying it again, divergence, the JSON Lines file ([[#record-replay][record and replay]]) |
+| timeline | =src/compiler/suet/timeline.tlw= (=suet.timeline=) | =pure= | (0.29) snapshots, seeking to a step, searching forwards and backwards ([[#time-travel][time travel]]) |
+| debug model | =src/compiler/suet/debug.tlw= (=suet.debug=) | =pure= | (0.29) frames, locals, values and their parts, path evaluation |
+| debugger | =src/compiler/suet/dap.tlw= (=suet.dap=) | impure shell | (0.29) =tallow-suet dap=, the Debug Adapter Protocol over the timeline ([[file:debugging.org::#suet][the suet debugger]]) |
 | foreign calls | =src/suet/suet-rt.c= | C | =SuetFfi=: libffi calls, the handle table, GIR symbols and enums (libgirepository, =GIArgument=s), GObject properties through =GValue=s (the dispatch table's =suet_prop_*=) |
 | dispatch table | =src/suet/gen-dispatch.sh= | generated C | every =extern fn= of =tallow.prelude= and =tallow.math= (and the runtime functions the compiler emits calls to) by name |
 | program | =src/compiler/suet/main.tlw= | | =tallow-suet= (=run=, =repl=, =disasm=) |
@@ -239,6 +243,53 @@ libtallow-suet's plugin API ([[file:../reference/libtallow-suet.org::#host-bindi
 - *Calls.* =plugin_call= idles the machine (=vm_idle=: empty stack and frames, heap and roots kept), converts the staged arguments by the entry's =ptys=, enters the function with =vm_call= (which zeroes the step count), drives it under the policy of the moment and stages the result in the form the caller asked for. Values made from GVariants are built on the stack (=pack=), where the collector sees them; no collection runs while marshalling.
 
 Host modules are source overrides at =<host>/NAME.tlw=, found on the search path by =find_module_file= (=tallowc.types=), which accepts an override without a file; =tallowc.caps= does not ask =ffi= for their =extern fn=s.
+
+* Record and replay
+:PROPERTIES:
+:CUSTOM_ID: record-replay
+:END:
+A run on suet is decided by two things: the program and the answers the driver gives to its requests (=step= is pure; time, randomness, files, the environment, commands, GIR and FFI results, host functions all arrive as answers). Recording keeps the answers; replaying feeds them back instead of performing anything (0.29, [[file:../decisions.org::#suet-time-travel][decision]]).
+
+#+begin_src sh
+tallow run --backend=suet --record run.trace app.tlw input.txt   # run, and write run.trace
+tallow run --backend=suet --replay run.trace                      # the same run again, from the trace
+tallow run --backend=suet --replay run.trace app.tlw              # naming the program (the trace names it too)
+#+end_src
+
+- *Recording* happens at the effect edge only: =perform= (=suet.driver=) in =MODE_RECORD= performs each request as usual, then appends an =Event=: the C symbol, the argument count, a hash of the arguments, the step it was asked at, the driver's handle count after it and the answer. The answer is read back from the machine (=reply_of=): a string, an array of strings or integers and an error are exactly what =reply_str=, =reply_strs=, =reply_ints= and =reply_err= built, anything else is the plain tag and value =reply= pushed (a handle is a number). A request that ended the run without an answer (denied, a call that could not be made, a contract failure) is recorded as a =stop=. The trace file is opened before the program's own sandbox confines the process and written at the end (or just before a call that does not return, such as a contract failure's abort).
+- *Replaying* (=MODE_REPLAY=) performs nothing: for request /i/ the driver checks it against event /i/ (=diverges=: the same function, argument count, step and argument hash) and applies the recorded answer with the same =reply_*= function (=apply_reply=), so the replayed machine is the recorded one heap index for heap index. The program's arguments, the GIR enum values looked up before the run and the limits come from the trace; no capability set is applied (nothing reaches the kernel); handles are not released (there are none). The only effect is output: =print=, =printerr=, =write= and =write_err= requests are written again (and a contract failure prints and aborts as recorded), so a replay prints what the recorded run printed and exits the same.
+- *Divergence* is an error with its place: =tallow: suet: replay diverged at event 3 (step 1207): tlw_file_read is called with other arguments than recorded= (status 1). A trace of another program is refused before anything runs (=the trace was recorded from another program=, status 2); so is a file that is not a trace, or of another format version.
+- *Not repeated*: output written by a child process (=$(...)= inheriting stdout, =run_command=) or by foreign code itself (the runtime's sandbox warnings, a GIR function printing) is not an answer, so a replay does not write it again; =tests/corpus/suet-replay-skip.txt= lists the corpus programs that do this. Results of libtallow-suet host functions that are structured values (a record built from a GVariant) cannot be recorded: =--record= stops with an error rather than write a trace that would replay wrongly (recording is reached from the command line and the debugger, which have no host functions).
+
+** The trace file
+:PROPERTIES:
+:CUSTOM_ID: trace-format
+:END:
+JSON Lines, UTF-8, version 1 (the header's ="suet-trace"=; a reader refuses another version). Every 64-bit integer is a JSON string of decimal digits, as a JSON number is a double; small counts (=n=, =t=) are numbers.
+
+| Line | Members |
+|------+---------|
+| header (first) | ="suet-trace": 1=, ="program"=: the program's hash (FNV-1a 64 over its code, constant strings, functions and external symbols; not its line table, so a comment does not make a trace stale), ="file"=, ="args"= (main's arguments, the program's path first), ="enums"= (the C values of its GIR enum members), ="limits"= (max steps, max memory, max depth), ="caps"= (the command line's grant, informational) |
+| event (one per request) | ="step"=, ="ext"= (the C symbol), ="n"= (arguments), ="args"= (FNV-1a 64 of their canonical text, nested values four levels deep), ="h"= (handles), ="r"= the answer's kind with its members: =val= (=t= tag, =v= value), =str= (=s=), =strs= (=xs=), =ints= (=xs=), =err= (=msg=, =code=, =domain=), =stop= (=how=, =msg=) |
+| end (last, when the run finished) | ="end"=: how it ended (=exit=, =panic=, =failed=, =limit=, =denied=, ...), ="code"=: the exit status |
+
+#+begin_example
+{"suet-trace":1,"program":"3510b7fc99fa0606","file":"args.tlw","args":["args.tlw","x","y"],"enums":[],"limits":["0","0","100000"],"caps":["all"]}
+{"step":"6","ext":"tlw_print","n":1,"args":"3045bf85acb07e42","h":"0","r":"val","t":0,"v":"0"}
+{"end":"exit","code":"2"}
+#+end_example
+
+* Time travel
+:PROPERTIES:
+:CUSTOM_ID: time-travel
+:END:
+=tallow dap= with ="backend": "suet"= runs the program in process on the VM, recording ([[file:debugging.org::#suet][the suet debugger]]). Every moment of the run can be reached again, because a moment is a function of an earlier one and the recorded answers; =suet.timeline= is that machinery, as pure functions of a =Tl= value:
+
+- *Time* is the machine's step count. A moment is always one with no request pending: the step that asks is answered (from the trace, or live past its end) before the moment is looked at. Only a request past the end of the trace needs the world; the timeline then sets =need= and the debugger performs it through the recording driver.
+- *Snapshots* are copies of the machine (=vm_copy=) taken every =snapshotInterval= steps (default 10000), at most =snapshotBudget= of them (default 64); past the budget every other one is dropped and the interval doubles, so they always cover the whole run, more sparsely as it grows, in bounded memory.
+- *Seeking* to step /t/ restores the last snapshot at or before /t/ and replays forward on the trace; the state reached is the state the run had (the tests compare =vm_digest= of both).
+- *Searching backwards* (=stepBack=, =reverseContinue=) replays the interval before the current step from its snapshot, remembering the last moment that matches, then the interval before that, and so on; none found is the start of the run. Each search costs at most a replay of the intervals it looks through and never needs the world.
+- *Where stepping stops* (=hit=): a /statement/ is the first instruction of a source line (a function's entry, an instruction whose line differs from the one before it, a jump's target). =stepIn= stops at the next statement of another line or frame; =next= at the next one in this frame or an outer one; =stepOut= when this frame has returned; =continue= at a breakpoint (the first statement of its line); =stepBack= at the last statement of another line in this frame or an outer one; =reverseContinue= at the last breakpoint passed.
 
 * Performance
 :PROPERTIES:

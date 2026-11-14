@@ -27,8 +27,12 @@ import suet.vm;
 import suet.marshal;
 import suet.host;
 import suet.rt;
+import suet.trace;
 
 extern include "suet-rt.h";
+extern include "errno.h";
+extern include "fcntl.h";
+extern include "unistd.h";
 
 /*
  * a capability set, the shape of 0.18's `uses` list and of the runtime
@@ -598,11 +602,35 @@ struct Driver {
 	host: own Host,
 	/* the program called sandbox_decline() (a deferred sandbox) */
 	declined: bool,
+	/*
+	 * record and replay (0.29): MODE_LIVE performs requests; MODE_RECORD
+	 * performs them and appends each with its answer to `trace`;
+	 * MODE_REPLAY performs none, answering request `cursor` from `trace`
+	 * (output requests at or past `emitted` are written again)
+	 */
+	mode: i64,
+	trace: own Trace,
+	cursor: i64,
+	emitted: i64,
+	/* MODE_RECORD: the open trace file (-1: none), written at the end or
+	 * before a call that does not return */
+	trace_fd: i64,
+}
+
+let MODE_LIVE = 0;
+let MODE_RECORD = 1;
+let MODE_REPLAY = 2;
+
+/* an empty trace, for a driver that neither records nor replays */
+pure fn no_trace() -> own Trace {
+	return Trace { version = TRACE_VERSION, program = "", file = "", args = [], enums = [], max_steps = 0, max_mem = 0,
+		max_depth = 100000, caps = [], events = [], end_how = "", end_code = 0 };
 }
 
 fn driver_new(pol: own Policy, abort_on_panic: bool) -> own Driver {
 	return Driver { ffi = suet_ffi_new(), pol = pol, abort_on_panic = abort_on_panic, stop = "", stop_msg = "",
-		gir_kinds = {}, host = suet_host_new(), declined = false };
+		gir_kinds = {}, host = suet_host_new(), declined = false, mode = MODE_LIVE, trace = no_trace(), cursor = 0,
+		emitted = 0, trace_fd = -1 };
 }
 
 /* the directory host modules (libtallow-suet's add_module_source) live
@@ -805,8 +833,130 @@ fn take_result(d: Driver, vm: own Vm, x: ExtInfo, nargs: i64) -> own Vm {
 	return reply(m, nargs, T_INT, suet_ffi_ret_int(f));
 }
 
-/* perform the Extern request on top of the machine */
+/*
+ * perform the Extern request on top of the machine: live, recorded (the
+ * request and the answer the driver gave appended to the trace) or
+ * replayed (the recorded answer, nothing performed but output)
+ */
 fn perform(d: Driver, vm: own Vm, p: Program, ext: i64, nargs: i64) -> own Vm {
+	if d.mode == MODE_REPLAY {
+		return replay_perform(d, vm, p, ext, nargs);
+	}
+	if d.mode != MODE_RECORD {
+		return perform_live(d, vm, p, ext, nargs);
+	}
+	let x = p.exts[ext];
+	let step = vm.steps;
+	let key = args_key(vm, nargs);
+	if x.cname == "tlw_contract_failed" && d.abort_on_panic {
+		/* the call aborts the process: the trace is written first */
+		let why = "contract violated: ${sarg(vm, nargs, 0)} ${sarg(vm, nargs, 2)} (${sarg(vm, nargs, 1)})";
+		d.trace.events.push(Event { step = step, ext = x.cname.dup(), nargs = nargs, args = key.dup(), h = vm.h_count,
+			reply = RStop { how = "panic", msg = why } });
+		d.trace.end_how = "panic".dup();
+		d.trace.end_code = 134;
+		trace_flush(d);
+	}
+	var m = perform_live(d, vm, p, ext, nargs);
+	if d.stop.len() > 0 {
+		d.trace.events.push(Event { step = step, ext = x.cname.dup(), nargs = nargs, args = key.dup(), h = m.h_count,
+			reply = RStop { how = d.stop.dup(), msg = d.stop_msg.dup() } });
+		return m;
+	}
+	let r = reply_of(m);
+	if !reply_replayable(r) {
+		d.stop = "error".dup();
+		d.stop_msg = "suet: --record cannot capture the result of ${x.name} (a host function's structured value)";
+		return m;
+	}
+	d.trace.events.push(Event { step = step, ext = x.cname.dup(), nargs = nargs, args = key, h = m.h_count, reply = r });
+	d.cursor = d.trace.events.len();
+	d.emitted = d.cursor;
+	return m;
+}
+
+/* MODE_REPLAY: answer the request from the trace, after checking it is
+ * the request recorded */
+fn replay_perform(d: Driver, vm: own Vm, p: Program, ext: i64, nargs: i64) -> own Vm {
+	var m = vm;
+	match diverges(d.trace, d.cursor, m, p, ext, nargs) {
+		some why => {
+			d.stop = "diverged".dup();
+			d.stop_msg = why.dup();
+			return m;
+		}
+		none => {}
+	}
+	let i = d.cursor;
+	d.cursor += 1;
+	let x = p.exts[ext];
+	if x.cname == "tlw_contract_failed" && d.abort_on_panic {
+		/* the runtime's report and abort: output and the end, as recorded */
+		return perform_live(d, m, p, ext, nargs);
+	}
+	if is_output_fn(x.cname) && i >= d.emitted {
+		let text = output_text(m, x.cname, nargs);
+		if output_is_err(x.cname) {
+			write_err(text);
+		} else {
+			write(text);
+		}
+		d.emitted = i + 1;
+	}
+	let e = d.trace.events[i];
+	match e.reply {
+		RStop { how, msg } => {
+			d.stop = how.dup();
+			d.stop_msg = msg.dup();
+			return m;
+		}
+		_ => {}
+	}
+	m = apply_reply(m, nargs, e.reply);
+	m.h_count = e.h;
+	return m;
+}
+
+/* MODE_RECORD: write the trace to its open file (truncating what an
+ * earlier flush wrote) */
+fn trace_flush(d: Driver) {
+	if d.trace_fd >= 0 {
+		fd_rewrite(d.trace_fd, trace_text(d.trace));
+	}
+}
+
+/* replace the contents of an open file with `text` */
+fn fd_rewrite(fd: i64, text: str) -> bool = inline c (fd, text) -> bool {
+	gsize len = strlen(text);
+	gsize done = 0;
+
+	if (ftruncate((int)fd, 0) != 0 || lseek((int)fd, 0, SEEK_SET) != 0)
+		return FALSE;
+	while (done < len) {
+		ssize_t n = write((int)fd, text + done, len - done);
+
+		if (n < 0) {
+			if (errno == EINTR)
+				continue;
+			return FALSE;
+		}
+		done += (gsize)n;
+	}
+	return TRUE;
+}
+
+/* open (create, truncate) a trace file for writing: its descriptor, or -1 */
+fn fd_create(path: str) -> i64 = inline c (path) -> i64 {
+	return (gint64)open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+}
+
+fn fd_close_(fd: i64) = inline c (fd) {
+	if (fd >= 0)
+		close((int)fd);
+}
+
+/* perform the Extern request on top of the machine, for real */
+fn perform_live(d: Driver, vm: own Vm, p: Program, ext: i64, nargs: i64) -> own Vm {
 	var m = vm;
 	let x = p.exts[ext];
 	if x.host && suet_host_bound(d.host, x.cname) {
@@ -907,7 +1057,7 @@ fn drive(d: Driver, vm: own Vm, p: Program) -> own Vm {
 	var gcs = m.gcs;
 	while true {
 		m = run(m, 65536);
-		if m.gcs != gcs {
+		if m.gcs != gcs && d.mode != MODE_REPLAY {
 			/* the collector listed the handles still referred to */
 			gcs = m.gcs;
 			var live: [i64] = [];
@@ -954,13 +1104,35 @@ fn outcome(d: Driver, vm: Vm, p: Program) -> own Outcome {
 	}
 }
 
-/* a fresh machine for a program under a driver's policy */
+/* a fresh machine for a program under a driver's policy (replaying: the
+ * recorded enum values and limits) */
 fn machine(d: Driver, p: Program) -> own Vm {
 	var m = vm_new(p);
+	if d.mode == MODE_REPLAY {
+		var ev: [i64] = [];
+		for v in d.trace.enums {
+			ev.push(v);
+		}
+		m.enum_vals = ev;
+		m.max_steps = d.trace.max_steps;
+		m.max_mem = d.trace.max_mem;
+		m.max_depth = d.trace.max_depth;
+		return m;
+	}
 	m.enum_vals = resolve_enums(d, p);
 	m.max_steps = d.pol.max_steps;
 	m.max_mem = d.pol.max_mem;
 	m.max_depth = d.pol.max_depth;
+	if d.mode == MODE_RECORD {
+		var ev: [i64] = [];
+		for v in m.enum_vals {
+			ev.push(v);
+		}
+		d.trace.enums = ev;
+		d.trace.max_steps = m.max_steps;
+		d.trace.max_mem = m.max_mem;
+		d.trace.max_depth = m.max_depth;
+	}
 	return m;
 }
 
@@ -971,12 +1143,27 @@ fn machine(d: Driver, p: Program) -> own Vm {
  */
 fn run_program(p: Program, args: [str], pol: own Policy, prog: str, abort_on_panic: bool) -> own Outcome {
 	var d = driver_new(pol, abort_on_panic);
+	return run_with(d, p, args, prog);
+}
+
+/*
+ * the same under a driver made by the caller (recording or replaying);
+ * a recording's trace is completed and written before a panic aborts
+ */
+fn run_with(d: Driver, p: Program, args: [str], prog: str) -> own Outcome {
 	var m = machine(d, p);
 	m = vm_start(m, p.main_fn, p.main_args, args);
 	m = drive(d, m, p);
 	let o = outcome(d, m, p);
 	suet_flush();
-	if o.how == "panic" && abort_on_panic {
+	if d.mode == MODE_RECORD {
+		d.trace.end_how = o.how.dup();
+		d.trace.end_code = o.code;
+		trace_flush(d);
+		fd_close_(d.trace_fd);
+		d.trace_fd = -1;
+	}
+	if o.how == "panic" && d.abort_on_panic {
 		suet_abort_panic(o.msg);
 	}
 	if o.how == "failed" {
@@ -985,10 +1172,38 @@ fn run_program(p: Program, args: [str], pol: own Policy, prog: str, abort_on_pan
 		printerr("tallow: suet: ${o.msg}");
 	} else if o.how == "denied" {
 		printerr("tallow: suet: sandbox: denied ${o.msg}");
+	} else if o.how == "diverged" {
+		printerr("tallow: suet: ${o.msg}");
 	} else if o.how == "panic" {
 		printerr("tallow: panic: ${o.msg}");
 	}
 	return o;
+}
+
+/* start recording to `path`: the file is opened now (before a program's
+ * own sandbox could forbid it); false when it cannot be */
+fn record_to(d: Driver, p: Program, path: str, file: str, args: [str]) -> bool {
+	let fd = fd_create(path);
+	if fd < 0 {
+		return false;
+	}
+	d.mode = MODE_RECORD;
+	d.trace = trace_new(p, file, args);
+	d.trace_fd = fd;
+	return true;
+}
+
+/* replay `tr` (whose program must be `p`): an error message, or "" */
+fn replay_from(d: Driver, p: Program, tr: own Trace) -> own str {
+	let h = program_hash(p);
+	if tr.program != h {
+		return "the trace was recorded from another program (${tr.program}, this one is ${h}): rebuild the trace or replay the program it came from".dup();
+	}
+	d.mode = MODE_REPLAY;
+	d.trace = tr;
+	d.cursor = 0;
+	d.emitted = 0;
+	return "".dup();
 }
 
 /* ---- loading ---- */

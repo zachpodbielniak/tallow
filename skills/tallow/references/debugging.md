@@ -40,4 +40,18 @@ Emacs (dape):
                       :program dape-buffer-default :args [] :stopOnEntry nil))
 ```
 
-Tests: `tests/test-debug.c` on `tests/debug/` (printers golden `tests/debug/printers.out`, a scripted DAP session); skipped without gdb.
+### suet mode: time travel (0.29)
+
+`launch {backend: "suet", program, args, cwd, stopOnEntry, record: "out.trace", snapshotInterval: 10000, snapshotBudget: 64}` or `{replay: "run.trace"}` (post-mortem, program optional). `tallow dap` execs `tallow-suet dap`; no gcc, no gdb. Adds `stepBack` (last statement of another line, this frame or outer) and `reverseContinue` (last breakpoint, else start: reason `entry`); `capabilities` event `supportsStepBack` after launch. End of run = a stop (`exited`/`exception`), continuing from it ends the session; output shown once. Locals from bytecode debug tables (Tallow names/types, `x (shadowed)`), structs/sums/tuples/arrays/maps expand; `evaluate` = paths only (`x.f`, `x.0`, `x[1]`, `m["k"]`); no conditions. Docs: `docs/compiler/debugging.org#suet`.
+
+```elisp
+(add-to-list 'dape-configs
+             `(tallow-suet modes (tallow-mode) command "tallow" command-args ("dap")
+                           :type "tallow" :request "launch" :backend "suet" :cwd dape-cwd
+                           :program dape-buffer-default :args [] :record "/tmp/last.trace"))
+(add-to-list 'dape-configs
+             `(tallow-replay modes (tallow-mode) command "tallow" command-args ("dap")
+                             :type "tallow" :request "launch" :cwd dape-cwd :replay "/tmp/last.trace"))
+```
+
+Tests: `tests/test-debug.c` on `tests/debug/` (printers golden `tests/debug/printers.out`, a scripted DAP session; skipped without gdb) and `/debug/dap-suet`, `/debug/dap-suet-replay` (suet time travel; skipped without tallow-suet).

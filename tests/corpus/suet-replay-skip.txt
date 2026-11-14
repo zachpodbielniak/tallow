@@ -1,0 +1,9 @@
+# suet-replay-skip.txt - programs suet runs whose replay (tallow run
+# --backend=suet --replay, tests/support/check-suet.sh) cannot print what the
+# recorded run printed, one "path: reason" per line: their output is written
+# by a child process or foreign code, not by print/write, and a replay
+# performs nothing but those (docs/compiler/suet.org#record-replay).
+tests/corpus/run/caps_deferred_apply.tlw: the runtime's sandbox functions write their warnings themselves
+tests/corpus/run/caps_deferred_decline.tlw: the runtime's sandbox functions write their warnings themselves
+tests/corpus/run/command_order.tlw: a child process writes part of the output
+tests/corpus/run/run_command.tlw: a child process writes part of the output

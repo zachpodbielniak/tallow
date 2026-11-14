@@ -1,0 +1,335 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * suet.debug - what a debugger shows of a suet machine (tallow 0.29):
+ * frames, locals and values, as pure functions of a Vm and its Program.
+ *
+ * TALLOW: Tallow Ain't Like Lame Obsolete Wrappers.
+ *
+ * The frames are the running function and the saved ones (suet.vm keeps
+ * them in parallel arrays); the locals of a frame are the named slots the
+ * bytecode compiler recorded (Program.dbg_*); a value is shown by its tag
+ * and heap object, records with the labels and field names the compiler
+ * recorded. The DAP shell (suet.dap) only turns these into JSON.
+ */
+module suet.debug prefix "suet_dbg";
+
+import suet.bc;
+import suet.vm;
+import suet.rt;
+import suet.timeline;
+
+/* one frame: its function, pc (the next instruction, or the call it
+ * waits on), frame base and source position */
+struct Frame {
+	fnx: i64,
+	pc: i64,
+	bp: i64,
+	line: i64,
+	name: own str,
+	file: own str,
+}
+
+/* the frames of a machine, the running one first */
+pure fn frames(vm: Vm, p: Program, dbg: Dbg) -> own [Frame] {
+	var out: [Frame] = [];
+	if vm.fnx >= 0 {
+		out.push(frame_of(p, dbg, vm.fnx, vm.pc, vm.bp, true));
+	}
+	var i = vm.f_fn.len() - 1;
+	while i >= 0 {
+		out.push(frame_of(p, dbg, vm.f_fn[i], vm.f_pc[i], vm.f_bp[i], false));
+		i -= 1;
+	}
+	return out;
+}
+
+/* a frame; a saved one waits on the call just before its pc */
+pure fn frame_of(p: Program, dbg: Dbg, fnx: i64, pc: i64, bp: i64, top: bool) -> own Frame {
+	var at = pc;
+	if !top && pc > 0 {
+		at = pc - 1;
+	}
+	if at >= p.code.len() && p.code.len() > 0 {
+		at = p.code.len() - 1;
+	}
+	var name = "?".dup();
+	if fnx >= 0 && fnx < p.fns.len() {
+		name = p.fns[fnx].name.dup();
+	}
+	var file = "".dup();
+	if fnx >= 0 && fnx < p.dbg_files.len() {
+		file = p.dbg_files[fnx].dup();
+	}
+	return Frame { fnx = fnx, pc = at, bp = bp, line = line_at(p, at), name = name, file = file };
+}
+
+/* one variable: its name, Tallow type and value */
+struct Var {
+	name: own str,
+	ty: own str,
+	t: i64,
+	v: i64,
+}
+
+/*
+ * the named locals of frame `f`: the slots of its function the compiler
+ * recorded, in slot order; one not yet assigned (still unit while its
+ * type is not) is left out; of two locals with the same name the earlier
+ * one shows as "x (shadowed)"
+ */
+pure fn frame_vars(vm: Vm, p: Program, f: Frame) -> own [Var] {
+	var out: [Var] = [];
+	var last: {str: i64} = {};
+	for i, fi in p.dbg_fn {
+		if fi == f.fnx {
+			let k = f.bp + p.dbg_slot[i];
+			if k >= 0 && k < vm.st.len() && !(vm.tg[k] == T_UNIT && p.dbg_type[i] != "()") {
+				last[p.dbg_name[i]] = i;
+			}
+		}
+	}
+	for i, fi in p.dbg_fn {
+		if fi == f.fnx {
+			let k = f.bp + p.dbg_slot[i];
+			if k >= 0 && k < vm.st.len() && !(vm.tg[k] == T_UNIT && p.dbg_type[i] != "()") {
+				var name = p.dbg_name[i].dup();
+				if (last[name] ?? i) != i {
+					name = "${name} (shadowed)";
+				}
+				out.push(Var { name = name, ty = p.dbg_type[i].dup(), t = vm.tg[k], v = vm.st[k] });
+			}
+		}
+	}
+	return out;
+}
+
+/* a string as a Tallow literal */
+pure fn quoted(s: str) -> own str {
+	return "\"${s.c_escape()}\"";
+}
+
+/* the label of a record kind and variant ("" when unknown) */
+pure fn rec_label(p: Program, kind: i64, variant: i64) -> own str {
+	return (p.dbg_rec_names[kind * REC_KEY + variant] ?? "").dup();
+}
+
+/* a value in one line: scalars as Tallow writes them, strings quoted,
+ * collections by size, records by label, tuples by their elements */
+pure fn show(vm: Vm, p: Program, t: i64, v: i64) -> own str {
+	return show_d(vm, p, t, v, 2);
+}
+
+pure fn show_d(vm: Vm, p: Program, t: i64, v: i64, depth: i64) -> own str {
+	if t == T_UNIT {
+		return "()".dup();
+	}
+	if t == T_BOOL {
+		if v != 0 {
+			return "true".dup();
+		}
+		return "false".dup();
+	}
+	if t == T_INT {
+		return "${v}";
+	}
+	if t == T_FLOAT {
+		return suet_fmt_f64(suet_bits_f64(v), "");
+	}
+	if t == T_NONE {
+		return "none".dup();
+	}
+	if t == T_FN {
+		let f = v % FN_GEN;
+		if f >= 0 && f < p.fns.len() {
+			return "<fn ${p.fns[f].name}>";
+		}
+		return "<fn>".dup();
+	}
+	if t == T_HANDLE {
+		return "<handle ${v}>";
+	}
+	if v < 0 || v >= vm.heap.len() {
+		return "?".dup();
+	}
+	if t == T_ERR {
+		return "error: ${err_message(vm, v)}";
+	}
+	match vm.heap[v] {
+		OStr { s } => return quoted(s),
+		OArr { t = ts, .. } => {
+			if ts.len() == 1 {
+				return "1 item".dup();
+			}
+			return "${ts.len()} items";
+		}
+		OMapS { t = ts, .. } => return "${ts.len()} entries",
+		OMapI { t = ts, .. } => return "${ts.len()} entries",
+		ORec { kind, variant, t = ts, v = vs } => {
+			if kind == K_TUPLE {
+				if depth <= 0 {
+					return "(...)".dup();
+				}
+				var parts: [str] = [];
+				for i, x in vs {
+					parts.push(show_d(vm, p, ts[i], x, depth - 1));
+				}
+				return "(${parts.join(", ")})";
+			}
+			if kind == K_CLOSURE {
+				if variant >= 0 && variant < p.fns.len() {
+					return "<closure ${p.fns[variant].name}>";
+				}
+				return "<closure>".dup();
+			}
+			if kind == K_ERROR {
+				return "error: ${err_message(vm, v)}";
+			}
+			let l = rec_label(p, kind, variant);
+			if l.len() > 0 {
+				return l;
+			}
+			return "<record>".dup();
+		}
+		OFree => return "<freed>".dup(),
+	}
+}
+
+/* can the value be expanded */
+pure fn has_children(vm: Vm, t: i64, v: i64) -> bool {
+	if (t != T_REF && t != T_ERR) || v < 0 || v >= vm.heap.len() {
+		return false;
+	}
+	return match vm.heap[v] {
+		OArr { t = ts, .. } => ts.len() > 0,
+		OMapS { t = ts, .. } => ts.len() > 0,
+		OMapI { t = ts, .. } => ts.len() > 0,
+		ORec { t = ts, .. } => ts.len() > 0,
+		_ => false,
+	};
+}
+
+/* the parts of a value: elements `[i]`, map entries `[key]`, fields by
+ * name (the compiler's), tuple elements `0`, `1`, ..., closure captures */
+pure fn children(vm: Vm, p: Program, t: i64, v: i64) -> own [Var] {
+	var out: [Var] = [];
+	if (t != T_REF && t != T_ERR) || v < 0 || v >= vm.heap.len() {
+		return out;
+	}
+	match vm.heap[v] {
+		OArr { t = ts, v = vs } => {
+			for i, x in vs {
+				out.push(Var { name = "[${i}]", ty = "", t = ts[i], v = x });
+			}
+		}
+		OMapS { t = ts, v = vs } => {
+			for k in vs.keys() {
+				out.push(Var { name = "[${quoted(k)}]", ty = "", t = ts[k] ?? 0, v = vs[k] ?? 0 });
+			}
+		}
+		OMapI { t = ts, v = vs } => {
+			for k in vs.keys() {
+				out.push(Var { name = "[${k}]", ty = "", t = ts[k] ?? 0, v = vs[k] ?? 0 });
+			}
+		}
+		ORec { kind, variant, t = ts, v = vs } => {
+			var names: [str] = [];
+			if kind == K_ERROR {
+				names = ["message", "code", "domain"];
+			} else if kind >= 0 {
+				match p.dbg_rec_fields[kind * REC_KEY + variant] {
+					some fs => {
+						for f in fs {
+							names.push(f.dup());
+						}
+					}
+					none => {}
+				}
+			}
+			for i, x in vs {
+				var name = "${i}".dup();
+				if i < names.len() {
+					name = names[i].dup();
+				}
+				out.push(Var { name = name, ty = "", t = ts[i], v = x });
+			}
+		}
+		_ => {}
+	}
+	return out;
+}
+
+/*
+ * evaluate a path in frame `f`: a local, then `.field`, `.N` (a tuple
+ * element) or `[index]` / `["key"]` steps; the variable, or none
+ */
+pure fn eval_path(vm: Vm, p: Program, f: Frame, expr: str) -> own ?Var {
+	let e = expr.trim();
+	let b = e.bytes();
+	var i = 0;
+	while i < b.len() && (is_ident_byte(b[i])) {
+		i += 1;
+	}
+	if i == 0 {
+		return none;
+	}
+	let head = e[0..i];
+	var cur: ?Var = none;
+	for x in frame_vars(vm, p, f) {
+		if x.name == head {
+			cur = some Var { name = x.name.dup(), ty = x.ty.dup(), t = x.t, v = x.v };
+		}
+	}
+	var t = 0;
+	var v = 0;
+	var ty = "".dup();
+	match cur {
+		some x => {
+			t = x.t;
+			v = x.v;
+			ty = x.ty.dup();
+		}
+		none => return none,
+	}
+	while i < b.len() {
+		var key = "".dup();
+		if b[i] == '.' {
+			var j = i + 1;
+			while j < b.len() && is_ident_byte(b[j]) {
+				j += 1;
+			}
+			key = e[i + 1..j];
+			i = j;
+		} else if b[i] == '[' {
+			var j = i + 1;
+			while j < b.len() && b[j] != ']' {
+				j += 1;
+			}
+			key = "[${e[i + 1..j].trim()}]";
+			i = j + 1;
+		} else {
+			return none;
+		}
+		/* `[k]` on a map with str keys means `["k"]` */
+		var alt = key.dup();
+		if key.starts_with("[") && !key.starts_with("[\"") {
+			alt = "[${quoted(key[1..key.len() - 1])}]";
+		}
+		var next = false;
+		for c in children(vm, p, t, v) {
+			if !next && (c.name == key || c.name == alt) {
+				t = c.t;
+				v = c.v;
+				next = true;
+			}
+		}
+		if !next {
+			return none;
+		}
+		ty = "".dup();
+	}
+	return some Var { name = e.dup(), ty = ty, t = t, v = v };
+}
+
+pure fn is_ident_byte(c: u8) -> bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+}

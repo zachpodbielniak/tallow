@@ -1,0 +1,25 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* travel.tlw - a program for the suet debugger's tests (tests/test-debug.c):
+ * a loop, a call, output, a tuple and a struct to look at */
+
+struct Point {
+	x: i64,
+	label: own str,
+}
+
+fn square(n: i64) -> i64 {
+	let r = n * n;
+	return r;
+}
+
+fn main() {
+	var total = 0;
+	let names: [str] = ["a", "b"];
+	let origin = Point { x = 7, label = "origin" };
+	for i in 0..3 {
+		total += square(i);
+		print("step ${i}: ${total}");
+	}
+	let pair = (total, "done");
+	print("total ${pair.0} ${names.len()} ${origin.label}");
+}
