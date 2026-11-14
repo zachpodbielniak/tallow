@@ -62,7 +62,8 @@ extern      = 'pure'? 'extern' 'fn' IDENT '(' params? ')' ret? ( '=' STRING )? (
             ;
 cblock      = 'inline' 'c' RAWBLOCK ;              (* a top-level item: C pasted after the declarations, 0.28 *)
 const       = 'let' IDENT ( ':' type )? '=' literal ';' ;   (* a literal may carry a unit: `let G = 9.81<m/s^2>;` 0.30 *)
-unitdecl    = 'unit' IDENT ( '=' unit )? ';' ;              (* `unit` counts only here: an item starting `unit NAME` 0.30 *)
+unitdecl    = 'unit' IDENT ( '=' scale? unit )? ';' ;       (* `unit` counts only here: an item starting `unit NAME` 0.30 *)
+scale       = NUMBER ( ( '*' | '/' ) NUMBER )* '*' ;        (* unit km = 1000 * m; a scaled unit, 0.34 *)
 test        = 'test' STRING block ;                       (* run by `tallow test`; 0.8 *)
 #+end_example
 
@@ -125,7 +126,7 @@ bitand      = shift ( '&' shift )* ;     shift  = add ( ( '<<' | '>>' ) add )* ;
 add         = mul ( ( '+' | '-' ) mul )* ;
 mul         = unary ( ( '*' | '/' | '%' ) unary )* ;
 unary       = ( '-' | '!' | '~' ) unary | postfix ( 'as' type | 'is' path )* ;   (* `as` binds tighter than `*` `/`: a / b as T is a / (b as T); write (a / b) as T *)
-postfix     = primary ( '(' args? ')' | '.' IDENT | '.' INT | '[' expr ']' | '[' expr? '..' expr? ']' | '?' )* ;   (* t.0: a tuple element, 0.5 *)
+postfix     = primary ( '(' args? ')' | '.' IDENT | '.' INT | '[' expr ']' | '[' expr? '..' expr? ']' | '?' | '.' 'to' '<' unit '>' '(' ')' )* ;   (* t.0: a tuple element, 0.5; x.to<km>(): a unit conversion, `<` touching `to`, 0.34 *)
 primary     = INT | FLOAT | STRING | CHAR | 'true' | 'false' | 'none'
             | ( INT | FLOAT ) '<' unit '>'             (* a unit literal 5.0<m/s>: `<` touches the number; 0.30 *)
             | 'some' unary                          (* `some x.f()` wraps the call *)

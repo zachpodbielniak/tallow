@@ -1445,12 +1445,15 @@ pure fn item_detail(c: Compiler, id: i64) -> own str {
 		},
 		IExternType { cname, .. } => "type ${it.name} (${cname})",
 		IIface { methods } => "iface ${it.name} (${methods.len()} methods)",
-		IUnit { factors, alias } => match alias {
+		IUnit { factors, alias, scale_text, .. } => match alias {
 			true => match it.unit_state == 2 {
 				true => "unit ${it.name} = ${unit_show(it.unit_key)}",
 				false => "unit ${it.name} = ${factors_text(factors)}",
 			},
-			false => "unit ${it.name}".dup(),
+			false => match scale_text.len() > 0 {
+				true => "unit ${it.name} = ${scale_text} * ${factors_text(factors)}",
+				false => "unit ${it.name}".dup(),
+			},
 		},
 		IConst { texpr, .. } => match it.ty >= 0 {
 			true => "let ${it.name}: ${tname(c, it.ty)}",

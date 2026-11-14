@@ -287,3 +287,5 @@ Units of measure (tallow 0.30) are checked by the compiler and erased: the C of 
 | =v as f64= (strip), =raw as f64<m/s>= (add) | a cast to the number type: =((gdouble)(v))= | units |
 | =twice(d)= with =fn twice<T>(x: T) -> T=, =d: f64<m>= | one instance per distinct unit, the unit mangled into its name: =twice__f64_u__m_1(d)= | units |
 | =fn sq<u>(x: f64<u>) -> f64<u^2>=, =fn tagged<T, unit u>(..)=, =sq(3.0<m>)= (0.34) | one C function for every unit (=sq(3.0)=): a unit variable is erased like any unit; a type parameter beside it still makes one instance per type (=tagged__i64=) | units_generic |
+| =unit km = 1000 * m;= (0.34) | nothing | units_scale |
+| =d.to<km>()=, =v.to<m/s>()= with =v: f64<km/h>=, =n.to<m>()= with =n: i64<km>= (0.34) | the number times or over the exact factor: =(d / 1000.0)=, =((v * 5.0) / 18.0)=, =(n * 1000)= | units_scale |

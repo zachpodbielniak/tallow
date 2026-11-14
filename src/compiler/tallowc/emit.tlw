@@ -2236,6 +2236,10 @@ fn emit_raw(em: Em, e: Expr) -> own CVal {
 			}
 			return emit_binary(em, op, lhs, rhs);
 		}
+		EConvert { operand, .. } => {
+			/* the checker rewrote every checked `.to<U>()` into arithmetic */
+			return emit_raw(em, operand);
+		}
 		ECast { operand, .. } => {
 			if is_unit_lit(e) {
 				/* `5.0<m>` (tallow 0.30): units are erased, the number stays */

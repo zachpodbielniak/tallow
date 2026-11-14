@@ -124,6 +124,9 @@ type ExprK =
 	| EUnary { op: Op, operand: own Expr }
 	| EBinary { op: Op, lhs: own Expr, rhs: own Expr }
 	| ECast { operand: own Expr, target: own TypeExpr }
+	/* `x.to<km>()` (0.34): a conversion between units of one dimension;
+	 * the checker rewrites it into `x * num / den` */
+	| EConvert { operand: own Expr, target: own TypeExpr }
 	| ETry { call: own Expr }
 	| ECoalesce { lhs: own Expr, rhs: own Expr }
 	| EConstruct { name: own str, fields: own [FieldInit] }
@@ -341,8 +344,10 @@ type ItemK =
 	| IIface { methods: own [IfaceMethod] }
 	| IImpl { iface_name: own str, target: own str, methods: own [str] }
 	/* `unit m;` / `unit N = kg*m/s^2;` (tallow 0.30): a base unit, or an
-	 * alias of the unit its factors make */
-	| IUnit { factors: own [UnitFactor], alias: bool };
+	 * alias of the unit its factors make; `unit km = 1000 * m;` (0.34) a
+	 * scaled unit: a base of its own, scale_num/scale_den of its factors
+	 * (scale_text as written; "" when not scaled) */
+	| IUnit { factors: own [UnitFactor], alias: bool, scale_text: own str, scale_num: i64, scale_den: i64 };
 
 /* a method an `iface` requires: `fn name(self, ...) -> R;` */
 struct IfaceMethod {

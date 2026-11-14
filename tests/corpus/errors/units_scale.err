@@ -1,0 +1,25 @@
+units_scale.tlw:7:6: error[E1110]: the unit `loop` is defined in terms of itself
+     7 | unit loop = 10 * loop;
+       |      ^
+units_scale.tlw:14:17: error[E1114]: cannot convert `f64<m>` to `s`: `m` and `s` are different dimensions, and `.to` only rescales within one (`km` to `m`, `km/h` to `m/s`)
+    14 | 	let a = 3.0<m>.to<s>();
+       | 	               ^
+units_scale.tlw:15:18: error[E1115]: converting `i64<m>` to `km` multiplies by 1/1000, which an integer cannot hold exactly; convert a float (`(x as f64<m>).to<km>()`) and round it the way you mean
+    15 | 	let b = 1500<m>.to<km>();
+       | 	                ^
+units_scale.tlw:16:14: error[E1104]: `.to<..>()` converts a number with a unit, not `str`
+    16 | 	let c = "x".to<km>();
+       | 	            ^
+units_scale.tlw:17:14: error[E1114]: cannot convert `f64` to `m`: `1` and `m` are different dimensions, and `.to` only rescales within one (`km` to `m`, `km/h` to `m/s`); a plain number gets a unit with `as`: `x as f64<m>`
+    17 | 	let d = 2.0.to<m>();
+       | 	            ^
+units_scale.tlw:18:22: error[E1116]: the factor from `bigger` to `m` does not fit 64 bits as an exact ratio
+    18 | 	let e = 1.0<bigger>.to<m>();
+       | 	                    ^
+units_scale.tlw:19:17: error[E1106]: cannot cast `f64<m>` to `f64<km>`: `as` adds a unit to a plain number or strips one, it never relabels one unit as another; convert with `.to<km>()`
+    19 | 	let f = 2.0<m> as f64<km>;
+       | 	               ^
+units_scale.tlw:20:15: error[E1102]: argument `d` of `walk`: expected `f64<m>`, found `f64<km>`: the units `m` and `km` differ; units never convert implicitly: convert it with `.to<m>()`
+    20 | 	let g = walk(2.0<km>);
+       | 	             ^
+tallow: 8 errors

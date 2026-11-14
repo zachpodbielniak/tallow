@@ -1378,6 +1378,8 @@ pure fn cx(b_in: own Bc, e: Expr) -> own Bc {
 		}
 		EBinary { op, lhs, rhs } => return cbinary(b, e, op, lhs, rhs),
 		ECast { operand, .. } => return ccast(b, e, operand),
+		/* the checker rewrote every checked `.to<U>()` into arithmetic */
+		EConvert { operand, .. } => return cx(b, operand),
 		ETry { call } => {
 			b = cx(b, call);
 			return op0(b, OP_TRY);

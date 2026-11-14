@@ -362,7 +362,7 @@ The root file or an imported file could not be read.
 (0.30.0) =x *= y= or =x /= y= where =y= has a unit: the result's unit differs from =x='s, and a variable's type cannot change. Multiply by a plain number, or compute =x * y= into a variable of the new unit.
 
 ** E1109 malformed unit
-(0.30.0) A unit is unit names, =1=, =*=, =/=, parentheses and =^= with a nonzero integer exponent. A number other than =1= (=1000*m=: a scale factor is not a unit; declare =unit km;= and convert with a function), an exponent of =0= or a missing exponent is rejected.
+(0.30.0) A unit is unit names, =1=, =*=, =/=, parentheses and =^= with a nonzero integer exponent. A number other than =1= (=m * 1000=: a scale factor is not a unit; declare a scaled unit, =unit km = 1000 * m;= (0.34), and convert with =.to<km>()=), an exponent of =0= or a missing exponent is rejected.
 
 ** E1110 unit defined in terms of itself
 (0.30.0) An alias that reaches itself: =unit a = b; unit b = a;=. Make one of them a base unit (=unit a;=).
@@ -375,6 +375,15 @@ The root file or an imported file could not be read.
 
 ** E1113 unit variable would need a fractional exponent
 (0.34.0) An argument's unit is no integer power of what the parameter asks: =fn root<u>(x: f64<u^2>) -> f64<u>= called with an =f64<m^3>= (=u= would be =m^1.5=). Exponents are integers.
+
+** E1114 conversion between different dimensions
+(0.34.0) =x.to<U>()= where =U= is not the same dimension as =x='s unit once scaled units are expanded: =3.0<m>.to<s>()=, or a plain number (=2.0.to<m>()=: give it a unit with =as f64<m>=). =.to= only rescales (=km= to =m=, =km/h= to =m/s=). See [[file:../language/units.org::#scaled][scaled units]].
+
+** E1115 inexact integer conversion
+(0.34.0) Converting an integer by a factor that is not whole: =1500<m>.to<km>()= multiplies by 1/1000. Convert a float (=(x as f64<m>).to<km>()=) and round it the way you mean; the other direction (=3<km>.to<m>()=) is fine.
+
+** E1116 scale factor out of range
+(0.34.0) A scale factor in =unit NAME = FACTOR * UNIT;= that is not a positive number (=0 * m=), a literal or product of literals that does not fit 64 bits as an exact ratio, or a conversion whose combined factor does not.
 
 ** E1201 tallow fuzz: no such function
 (0.31.0) =tallow fuzz -f NAME FILE= names a function the root module of =FILE= does not define (a function of an imported module is fuzzed from its own file). Exit status 1. See [[file:../language/contracts.org::#fuzz][tallow fuzz]].

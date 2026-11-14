@@ -456,14 +456,31 @@ fn unit_item_key(c: Compiler, id: i64) -> own ?str {
 	it.unit_state = 1;
 	var key: ?str = none;
 	match it.k {
-		IUnit { factors, alias } => {
+		IUnit { factors, alias, scale_text, scale_num, scale_den } => {
 			if alias {
 				let saved = c.cur_mod;
 				c.cur_mod = id / ITEM_SHIFT;
 				key = resolve_unit(c, factors);
 				c.cur_mod = saved;
 			} else {
-				key = some unit_base(c.modules[id / ITEM_SHIFT].name ?? "", it.name);
+				let modname = c.modules[id / ITEM_SHIFT].name ?? "";
+				key = some unit_base(modname, it.name);
+				if scale_text.len() > 0 {
+					/* a scaled unit (0.34): a base of its own whose factor
+					 * and definition `.to` expands */
+					let saved = c.cur_mod;
+					c.cur_mod = id / ITEM_SHIFT;
+					let def = resolve_unit(c, factors);
+					c.cur_mod = saved;
+					match def {
+						some d => {
+							c.unit_scales["${modname}:${it.name}"] = UnitScale { num = scale_num, den = scale_den, dim = d.dup(), err = 0 };
+						}
+						none => {
+							key = none;
+						}
+					}
+				}
 			}
 		}
 		_ => {}
@@ -493,6 +510,9 @@ pure fn unit_hint(c: Compiler, found: i64, want: i64) -> own str {
 	}
 	if wu.len() == 0 {
 		return "; strip the unit with `as ${prim_name(c.types[want].kind)}` if the plain number is meant".dup();
+	}
+	if unit_conversion(fu, wu, c.unit_scales).err == 0 {
+		return "; units never convert implicitly: convert it with `.to<${unit_show(wu)}>()`".dup();
 	}
 	return "; units never convert implicitly: convert the value with a function that says how".dup();
 }
@@ -577,6 +597,107 @@ fn check_unit_binary(c: Compiler, e: Expr, op: Op, lt: i64, rt: i64) -> bool {
 	c.d.error(e.loc, "E1107", "`${unit_op_text(op)}` needs dimensionless operands, not `${tname(c, lt)}` and `${tname(c, rt)}`; strip the units with `as`${also}");
 	set(c, e, TY_ERROR, MValue);
 	return true;
+}
+
+/*
+ * check_convert: `x.to<U>()` (0.34): x a number with a unit, U a unit of
+ * the same dimension once scaled units are expanded (E1114 otherwise);
+ * an integer only by a whole factor (E1115). Sets e's type (x's number
+ * type with U) and returns the factor (err != 0: reported, e an error).
+ */
+fn check_convert(c: Compiler, e: Expr, x: Expr, target: TypeExpr) -> own UnitScale {
+	let bad = UnitScale { num = 1, den = 1, dim = "".dup(), err = 9 };
+	let t = x.ty;
+	if is_error(c, t) {
+		set(c, e, TY_ERROR, MValue);
+		return bad;
+	}
+	if !is_number(c, t) || c.types[t].nullable {
+		c.d.error(e.loc, "E1104", "`.to<..>()` converts a number with a unit, not `${tname(c, t)}`");
+		set(c, e, TY_ERROR, MValue);
+		return bad;
+	}
+	var to = "".dup();
+	match resolve_unit(c, target.units) {
+		some u => {
+			to = u.dup();
+		}
+		none => {
+			set(c, e, TY_ERROR, MValue);
+			return bad;
+		}
+	}
+	let from = tunit(c, t);
+	let r = unit_conversion(from, to, c.unit_scales);
+	if r.err == 1 {
+		var hint = "".dup();
+		if from.len() == 0 {
+			hint = "; a plain number gets a unit with `as`: `x as ${prim_name(c.types[t].kind)}<${unit_show(to)}>`";
+		}
+		c.d.error(e.loc, "E1114", "cannot convert `${tname(c, t)}` to `${unit_show_vs(to, from)}`: `${unit_show_vs(from, to)}` and `${unit_show_vs(to, from)}` are different dimensions, and `.to` only rescales within one (`km` to `m`, `km/h` to `m/s`)${hint}");
+		set(c, e, TY_ERROR, MValue);
+		return bad;
+	}
+	if r.err != 0 {
+		c.d.error(e.loc, "E1116", "the factor from `${unit_show(from)}` to `${unit_show(to)}` does not fit 64 bits as an exact ratio");
+		set(c, e, TY_ERROR, MValue);
+		return bad;
+	}
+	if is_int(c, t) && r.den != 1 {
+		c.d.error(e.loc, "E1115", "converting `${tname(c, t)}` to `${unit_show(to)}` multiplies by ${r.num}/${r.den}, which an integer cannot hold exactly; convert a float (`(x as f64<${unit_show(from)}>).to<${unit_show(to)}>()`) and round it the way you mean");
+		set(c, e, TY_ERROR, MValue);
+		return bad;
+	}
+	set(c, e, with_unit(c, t, to), MValue);
+	return r;
+}
+
+/* a number literal of type t: the integer n, or n as a float */
+fn conv_lit(c: Compiler, t: i64, n: i64, l: Loc) -> own Expr {
+	var x = mk_expr(EInt { ival = n, uval = n as u64, uns = false }, loc_copy(l));
+	if is_float(c, t) {
+		x = mk_expr(EFloat { value = n as f64 }, loc_copy(l));
+	}
+	x.ty = strip_unit(c, t);
+	x.mode = MValue;
+	return x;
+}
+
+/*
+ * the last factor of a rewritten conversion: the literal written as a
+ * unit literal carrying the target unit as written, so the tools still
+ * find `km` in `x.to<km>()` (references, rename); its C is the number
+ */
+fn conv_unit_lit(c: Compiler, t: i64, n: i64, l: Loc, us: own [UnitFactor]) -> own Expr {
+	let lit = conv_lit(c, t, n, l);
+	let te = TypeExpr { kind = TENamed, loc = loc_copy(l), q = QDefault, nullable = false, name = "", elem = none, key = none, elems = [], is_pure = false, has_unit = true, units = us };
+	var x = mk_expr(ECast { operand = lit, target = te }, loc_copy(l));
+	x.ty = strip_unit(c, t);
+	x.mode = MValue;
+	return x;
+}
+
+/*
+ * rewrite_convert: the checked `x.to<U>()` in place as plain arithmetic,
+ * so the backends never see a conversion: `x * num`, `x / den` or
+ * `x * num / den` (an integer only ever by a whole `num`). e keeps its
+ * type (x's number type with U).
+ */
+fn rewrite_convert(c: Compiler, e: Expr, x: own Expr, r: UnitScale, us: own [UnitFactor]) {
+	let t = x.ty;
+	let et = e.ty;
+	if r.den == 1 || is_int(c, t) {
+		e.k = EBinary { op = OpMul, lhs = x, rhs = conv_unit_lit(c, t, r.num, e.loc, us) };
+	} else if r.num == 1 {
+		e.k = EBinary { op = OpDiv, lhs = x, rhs = conv_unit_lit(c, t, r.den, e.loc, us) };
+	} else {
+		var m = mk_expr(EBinary { op = OpMul, lhs = x, rhs = conv_lit(c, t, r.num, e.loc) }, loc_copy(e.loc));
+		m.ty = t;
+		m.mode = MValue;
+		e.k = EBinary { op = OpDiv, lhs = m, rhs = conv_unit_lit(c, t, r.den, e.loc, us) };
+	}
+	e.ty = et;
+	e.mode = MValue;
 }
 
 /* ownership of a slot: explicit own/borrow, else the default */
@@ -1127,6 +1248,18 @@ pure fn needs_some(c: Compiler, from: i64, to: i64) -> bool {
  * optional it really is. The inner node keeps every annotation of e.
  */
 fn wrap_some(c: Compiler, e: Expr, ty: i64) {
+	let inner = steal_expr(e);
+	e.k = ESome { inner = inner };
+	e.ty = ty;
+	note_opt_enum(c, ty);
+}
+
+/*
+ * steal_expr: the checked expression e moved into a new node with every
+ * annotation, e left an unannotated `none` for the caller to rebuild
+ * around it (wrap_some, unit conversions).
+ */
+fn steal_expr(e: Expr) -> own Expr {
 	var inner = mk_expr(replace(e.k, ENone), loc_copy(e.loc));
 	inner.ty = e.ty;
 	inner.mode = e.mode;
@@ -1146,8 +1279,6 @@ fn wrap_some(c: Compiler, e: Expr, ty: i64) {
 	inner.op_kind = e.op_kind;
 	inner.moved = e.moved;
 	inner.paren = e.paren;
-	e.k = ESome { inner = inner };
-	e.ty = ty;
 	e.mode = MValue;
 	e.sym = -1;
 	e.item = -1;
@@ -1163,7 +1294,7 @@ fn wrap_some(c: Compiler, e: Expr, ty: i64) {
 	e.op_kind = 0;
 	e.moved = false;
 	e.paren = false;
-	note_opt_enum(c, ty);
+	return inner;
 }
 
 /* coerce for an expression that is already checked */
@@ -5652,9 +5783,26 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 			   !(ok_from && ok_to && !c.types[from].nullable && !c.types[to].nullable) {
 				c.d.error(e.loc, "E0414", "cannot cast `${tname(c, from)}` to `${tname(c, to)}`");
 			} else if !is_error(c, from) && !is_error(c, to) && tunit(c, from).len() > 0 && tunit(c, to).len() > 0 && tunit(c, from) != tunit(c, to) {
-				c.d.error(e.loc, "E1106", "cannot cast `${tname(c, from)}` to `${tname(c, to)}`: `as` adds a unit to a plain number or strips one, it never relabels one unit as another; convert with a function that says how");
+				var how = "convert with a function that says how".dup();
+				if unit_conversion(tunit(c, from), tunit(c, to), c.unit_scales).err == 0 {
+					how = "convert with `.to<${unit_show(tunit(c, to))}>()`".dup();
+				}
+				c.d.error(e.loc, "E1106", "cannot cast `${tname(c, from)}` to `${tname(c, to)}`: `as` adds a unit to a plain number or strips one, it never relabels one unit as another; ${how}");
 			}
 			set(c, e, to, MValue);
+		}
+		EConvert { operand, target } => {
+			check_expr(c, operand, -1, true);
+			var got: [Expr] = [];
+			var us: [UnitFactor] = [];
+			let r = check_convert(c, e, operand, target);
+			if r.err == 0 {
+				got.push(steal_expr(operand));
+				us = replace(target.units, []);
+			}
+			if got.len() > 0 {
+				rewrite_convert(c, e, got.pop(), r, us);
+			}
 		}
 		ETry { call } => {
 			if call.k is ECall || call.k is ECommand || call.k is EInline {
@@ -6879,8 +7027,10 @@ fn check_assign(c: Compiler, s: Stmt, target: Expr, value: Expr, compound: bool,
 fn check_assign_k(c: Compiler, s: Stmt, target: Expr, value: Expr, compound: bool, op: Op) {
 	var is_name = false;
 	match target.k {
-		EIdent { name } => {
+		EIdent { name = name0 } => {
 			is_name = true;
+			/* a copy: checking the target may rewrite its node (a unit conversion) */
+			let name = name0.dup();
 			/* assigning to a moved local is not a use of it */
 			let tsid = lookup_local(c, name);
 			var prev = -1;
@@ -6907,24 +7057,29 @@ fn check_assign_k(c: Compiler, s: Stmt, target: Expr, value: Expr, compound: boo
 				}
 			}
 		}
-		EField { obj, .. } => {
+		EField { .. } => {
 			check_expr(c, target, -1, true);
-			if obj.ty >= 0 && c.types[obj.ty].kind == KGError {
-				c.d.error(target.loc, "E0207", "GError fields are read-only");
-			}
-			/* t.0 = v: the tuple must be a `var` local */
-			if obj.ty >= 0 && is_tuple(c, obj.ty) {
-				match obj.k {
-					EIdent { name } => {
-						if obj.sym >= 0 && !c.syms[obj.sym].mutable {
-							c.d.error(target.loc, "E0407", "`${name}` is immutable; declare it with `var`");
+			match target.k {
+				EField { obj, .. } => {
+					if obj.ty >= 0 && c.types[obj.ty].kind == KGError {
+						c.d.error(target.loc, "E0207", "GError fields are read-only");
+					}
+					/* t.0 = v: the tuple must be a `var` local */
+					if obj.ty >= 0 && is_tuple(c, obj.ty) {
+						match obj.k {
+							EIdent { name } => {
+								if obj.sym >= 0 && !c.syms[obj.sym].mutable {
+									c.d.error(target.loc, "E0407", "`${name}` is immutable; declare it with `var`");
+								}
+							}
+							_ => {
+								c.d.error(target.loc, "E0207", "assign to an element of a tuple held in a `var` local");
+								return;
+							}
 						}
 					}
-					_ => {
-						c.d.error(target.loc, "E0207", "assign to an element of a tuple held in a `var` local");
-						return;
-					}
 				}
+				_ => {}
 			}
 		}
 		EIndex { .. } => check_expr(c, target, -1, true),
