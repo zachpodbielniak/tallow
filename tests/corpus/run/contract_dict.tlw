@@ -1,0 +1,27 @@
+/* a constrained generic (dictionary passing) with ensures: the contract
+ * wrapper passes the vtables on to the body (0.35.2: gcc rejected it) */
+iface Area {
+	fn area(self) -> i64;
+}
+
+struct Sq {
+	s: i64,
+}
+
+impl Area for Sq {
+	fn area(self) -> i64 = self.s * self.s;
+}
+
+fn total<T: Area>(xs: [T]) -> i64
+	ensures result >= 0
+{
+	var n = 0;
+	for x in xs {
+		n += x.area();
+	}
+	return n;
+}
+
+fn main() {
+	print("${total([Sq { s = 2 }, Sq { s = 3 }])}");
+}
