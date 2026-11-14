@@ -272,7 +272,9 @@ pure fn suet_fmt_f64(v: f64, spec: str) -> own str {
 	if sp.prec >= 0 {
 		prec = sp.prec;
 	}
-	return pad(printf_f64(sp.conv, prec, v), sp, true);
+	/* printf pads NaN and the infinities with blanks even with a 0 flag */
+	let finite = v == v && v <= 1.7976931348623157e308 && v >= -1.7976931348623157e308;
+	return pad(printf_f64(sp.conv, prec, v), sp, finite);
 }
 
 /* `${s:spec}`: @s padded (and cut to a precision) as printf's %s */
