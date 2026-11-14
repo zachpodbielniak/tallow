@@ -4849,8 +4849,20 @@ fn contract_check(em: Em, k: Contract) -> own str {
 	if k.kind == "decreases" {
 		text = "${k.text} >= 0";
 	}
+	let fail = "tlw_contract_failed(\"${k.kind}\", \"${path}:${k.loc.line}\", ${c_string(text)});\n";
 	var out = buf_new();
-	stmt_end(em, "if (TLW_CONTRACTS && tlw_contract_begin() && !tlw_contract_end(${v})) {\ntlw_contract_failed(\"${k.kind}\", \"${path}:${k.loc.line}\", ${c_string(text)});\n}\n", out);
+	if em.pres.len() > 0 && em.pres[em.pres.len() - 1].len() > 0 {
+		/* the clause needs statements before its value (an optional, a
+		 * short-circuit around a call): they are part of the evaluation,
+		 * so they run inside begin/end too, or a call there would check
+		 * its own contracts again (0.33.2), and not at all when
+		 * TLW_CONTRACTS is 0 */
+		let pre = em.pres.pop();
+		let decls = em.decls.pop();
+		out.push("{\n${decls.str()}if (TLW_CONTRACTS && tlw_contract_begin()) {\n${pre.str()}if (!tlw_contract_end(${v})) {\n${fail}}\n}\n}\n");
+		return out.take();
+	}
+	stmt_end(em, "if (TLW_CONTRACTS && tlw_contract_begin() && !tlw_contract_end(${v})) {\n${fail}}\n", out);
 	return out.take();
 }
 
