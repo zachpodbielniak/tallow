@@ -1,0 +1,138 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * Properties of tallow.yaml's reader and writer (`make fuzz-self`): what
+ * `tallow manifest` prints (manifest_text) reads back (yaml_parse,
+ * manifest_from_yaml) as the same manifest, whatever its strings hold;
+ * the reader never fails without an error on text from a YAML-ish
+ * vocabulary, and every node it reports lies on a line of the text.
+ */
+import tallowc.yaml;
+import tallowc.manifest;
+
+/* a scalar from generated numbers: what YAML treats specially included */
+pure fn text_of(codes: [i64]) -> own str {
+	let words = ["a", "b1", " ", ":", ": ", "#", " #", "-", "- ", "[", "]", ",", "{", "}", "\"", "'", "\\", "\t", "\r", "\x01", "\x7f",
+		"~", "null", "true", "false", "&", "*", "!", "|", ">", "?", "@", "`", "%", "\xc3\xa9", "---", "...", "x.y", "/"];
+	var b = buf_new();
+	for c in codes {
+		var k = c % words.len();
+		if k < 0 {
+			k = 0 - k;
+		}
+		b.push(words[k]);
+	}
+	return b.take();
+}
+
+/* the manifest as printed, read back */
+pure fn reread(m: Manifest) -> own Manifest = manifest_from_yaml(yaml_parse(manifest_text(m)));
+
+pure fn same_list(a: [str], b: [str]) -> bool {
+	if a.len() != b.len() {
+		return false;
+	}
+	for i, x in a {
+		if x != b[i] {
+			return false;
+		}
+	}
+	return true;
+}
+
+/*
+ * any description, sources, include, uses, cflags and libs survive the
+ * round trip (the name stays a valid one, which the schema checks): the
+ * problems the reader found, "" when none
+ */
+pure fn manifest_round_trip(desc: [i64], srcs: [i64], incs: [i64], flags: [i64]) -> own str
+	ensures result == ""
+{
+	var m = empty_manifest();
+	m.name = "demo".dup();
+	m.description = text_of(desc);
+	m.sources = [text_of(srcs), "src"];
+	m.include = [text_of(incs)];
+	m.uses = [text_of(flags), text_of(srcs)];
+	m.cflags = text_of(flags);
+	m.libs = text_of(incs);
+	m.version = text_of(srcs);
+	/* empty strings are left out (the schema's defaults fill them) */
+	if m.version.len() == 0 {
+		m.version = "0.1.0".dup();
+	}
+	let back = reread(m);
+	if back.errs.len() > 0 {
+		return "${back.errs[0].code} ${back.errs[0].msg} in:\n${manifest_text(m)}";
+	}
+	if back.description != m.description || back.cflags != m.cflags || back.libs != m.libs || back.version != m.version {
+		return "a scalar changed in:\n${manifest_text(m)}";
+	}
+	if !same_list(back.sources, m.sources) || !same_list(back.include, m.include) || !same_list(back.uses, m.uses) {
+		return "a list changed in:\n${manifest_text(m)}";
+	}
+	/* the defaults filled in (a target), what it prints is a fixpoint */
+	if manifest_text(reread(back)) != manifest_text(back) {
+		return "the text is no fixpoint";
+	}
+	return "".dup();
+}
+
+/* every node's line, and the end of the document */
+pure fn lines_ok(v: Yaml, n: i64) -> bool {
+	let l = yaml_line(v);
+	if l < 1 || l > n {
+		return false;
+	}
+	return match v {
+		YSeq { items, .. } => {
+			for it in items {
+				if !lines_ok(it, n) {
+					return false;
+				}
+			}
+			true
+		}
+		YMap { vals, .. } => {
+			for it in vals {
+				if !lines_ok(it, n) {
+					return false;
+				}
+			}
+			true
+		}
+		_ => true,
+	};
+}
+
+/* YAML-ish text from a vocabulary: the reader answers on a line of it */
+pure fn parse_lines_ok(toks: [i64]) -> bool
+	ensures result
+{
+	let words = ["a", "b: ", "c:", "\n", "\n  ", "\n    ", "- ", "-", "[", "]", ", ", "\"x\\n\"", "'y''z'", "# c", " #d", "---\n", "...", "&a", "*a",
+		"!t", "|", "{}", "\t", "\"\\u00e9\"", "\"\\ud800\"", "~", "? k", "1", "x: y: z"];
+	var b = buf_new();
+	for t in toks {
+		var k = t % words.len();
+		if k < 0 {
+			k = 0 - k;
+		}
+		b.push(words[k]);
+	}
+	let text = b.take();
+	return lines_ok(yaml_parse(text), text.split("\n").len() + 1);
+}
+
+test "printed manifests read back" {
+	assert(manifest_round_trip([0, 3, 14], [1], [16], [17]) == "");
+}
+
+test "a list item with a quote after a space reads back" {
+	var m = empty_manifest();
+	m.name = "demo".dup();
+	m.uses = ["a \"", "- #", "it 's", "b"];
+	m.sources = ["x [y", "src"];
+	let back = reread(m);
+	assert(back.errs.len() == 0);
+	assert(same_list(back.uses, m.uses));
+	assert(same_list(back.sources, m.sources));
+}
