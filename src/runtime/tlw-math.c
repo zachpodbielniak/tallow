@@ -91,6 +91,42 @@ tlw_checked_mul_i64(
 }
 
 TlwOptI64
+tlw_mul_div_i64(
+	gint64    a,
+	gint64    b,
+	gint64    d
+){
+	__int128 wide;
+	__int128 q;
+
+	/* the product is exact in 128 bits (|a*b| < 2^126); the quotient
+	 * truncates toward zero like `/` and must fit back in an i64 */
+	if (d == 0)
+		return opt_i64(FALSE, 0);
+	wide = (__int128)a * (__int128)b;
+	q = wide / (__int128)d;
+	if (q > (__int128)G_MAXINT64 || q < (__int128)G_MININT64)
+		return opt_i64(FALSE, 0);
+	return opt_i64(TRUE, (gint64)q);
+}
+
+TlwOptI64
+tlw_mul_mod_i64(
+	gint64    a,
+	gint64    b,
+	gint64    d
+){
+	__int128 wide;
+
+	/* the remainder of the exact product, the sign of the dividend like
+	 * `%`; |r| < |d| so it always fits */
+	if (d == 0)
+		return opt_i64(FALSE, 0);
+	wide = (__int128)a * (__int128)b;
+	return opt_i64(TRUE, (gint64)(wide % (__int128)d));
+}
+
+TlwOptI64
 tlw_checked_pow_i64(
 	gint64    base,
 	gint64    exp

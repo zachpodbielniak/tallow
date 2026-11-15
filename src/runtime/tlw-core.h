@@ -77,14 +77,74 @@ tlw_unreachable(
  * @where: "file.tlw:line", the clause's position
  * @text: the condition's source text
  *
- * Prints "tallow: contract violated: @kind @text (@where)" to stderr and
- * aborts.
+ * Calls this thread's handler (tlw_contract_set_handler(), 0.35.4) when
+ * one is set; otherwise, or if it returns, prints "tallow: contract
+ * violated: @kind @text (@where)" to stderr and aborts.
  */
 G_GNUC_NORETURN void
 tlw_contract_failed(
 	const gchar    *kind,
 	const gchar    *where,
 	const gchar    *text
+);
+
+/**
+ * TlwContractHandler:
+ * @kind: "requires", "ensures", "invariant" or "decreases"
+ * @where: "file.tlw:line", the clause's position
+ * @text: the condition's source text
+ * @user_data: the data given to tlw_contract_set_handler()
+ *
+ * Called by tlw_contract_failed() instead of printing and aborting
+ * (tallow 0.35.4). It must not return normally: it leaves with a
+ * `longjmp()` to a point its host set up before calling into Tallow, or
+ * exits. If it returns, tlw_contract_failed() prints and aborts as
+ * though no handler were set.
+ */
+typedef void (*TlwContractHandler)(
+	const gchar    *kind,
+	const gchar    *where,
+	const gchar    *text,
+	gpointer        user_data
+);
+
+/**
+ * tlw_contract_set_handler: (skip)
+ * @handler: (nullable): the handler, or %NULL for the default (abort)
+ * @user_data: data passed to @handler
+ *
+ * Sets this thread's contract-violation handler (tallow 0.35.4). A host
+ * that calls compiled Tallow on behalf of something it does not trust
+ * (a plugin's arguments) installs one around the call and turns a
+ * violated `requires` into an error instead of an abort:
+ *
+ * |[<!-- language="C" -->
+ * static __thread sigjmp_buf *jump;
+ * static void on_violation(const gchar *k, const gchar *w, const gchar *t, gpointer d)
+ * { siglongjmp(*jump, 1); }
+ * ]|
+ *
+ * Nothing the violated function allocated after the check is freed:
+ * a `requires` is checked before the body runs, an `ensures` after it.
+ * The handler is per thread, so a host restores the old one (from
+ * tlw_contract_get_handler()) when the call returns.
+ */
+void
+tlw_contract_set_handler(
+	TlwContractHandler    handler,
+	gpointer              user_data
+);
+
+/**
+ * tlw_contract_get_handler: (skip)
+ * @user_data: (out) (optional): where to store the handler's data
+ *
+ * Returns: (nullable): this thread's contract-violation handler, %NULL
+ *   for the default
+ */
+TlwContractHandler
+tlw_contract_get_handler(
+	gpointer    *user_data
 );
 
 /**

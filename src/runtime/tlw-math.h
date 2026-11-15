@@ -95,6 +95,44 @@ tlw_checked_mul_i64(
 );
 
 /**
+ * tlw_mul_div_i64: (skip)
+ * @a: a factor
+ * @b: a factor
+ * @d: the divisor
+ *
+ * `a * b / d` with the product exact in 128 bits (tallow 0.35.4), so a
+ * scale-by-ratio does not overflow in the middle. The quotient truncates
+ * toward zero, like `/`.
+ *
+ * Returns: the quotient, or none when @d is 0 or it does not fit an i64
+ */
+TlwOptI64
+tlw_mul_div_i64(
+	gint64    a,
+	gint64    b,
+	gint64    d
+);
+
+/**
+ * tlw_mul_mod_i64: (skip)
+ * @a: a factor
+ * @b: a factor
+ * @d: the divisor
+ *
+ * The remainder of `a * b / d` with the product exact in 128 bits
+ * (tallow 0.35.4); it has the sign of `a * b`, like `%`. With
+ * tlw_mul_div_i64() it gives any rounding of a ratio exactly.
+ *
+ * Returns: the remainder, or none when @d is 0
+ */
+TlwOptI64
+tlw_mul_mod_i64(
+	gint64    a,
+	gint64    b,
+	gint64    d
+);
+
+/**
  * tlw_checked_pow_i64: (skip)
  * @base: the base
  * @exp: the exponent

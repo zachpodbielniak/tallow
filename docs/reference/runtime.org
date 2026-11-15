@@ -22,6 +22,8 @@ The runtime comes as =libtallow-rt-1.0.a= and =libtallow-rt-1.0.so=. A process m
 - =tallow build= / =tallow run= link the static runtime of a source tree for speed, except for a program that imports the GIR of =Tallow-1.0= or =TallowSuet-1.0= (their GIRs name the =tallow-1.0= / =tallow-suet-1.0= packages since 0.25.1): it is linked against the tree's shared runtime with an rpath, and the tree's packages come from its =-uninstalled.pc= files ([[file:../development/building.org::#uninstalled][building against the tree]]). An installed =tallow= always links the shared runtime (=-ltallow-rt-1.0=).
 - Linking =libtallow-rt-1.0.a= by hand into a program that also links libtallow-suet or libtallow is the mistake: each copy of the runtime announces itself when it starts (a constructor in =tlw-gdb.c=, the object every program links), and the second one warns =libtallow-rt is loaded twice in this process ...= on stderr. =tests/support/check-build.sh= checks both that warning and its absence for hosts built through =pkg-config=.
 
+- A fully static host (0.35.4) is the other correct shape: it links =libtallow-suet-1.0.a= and =libtallow-rt-1.0.a= and no shared copy of either, with the runtime inside =-Wl,--whole-archive= and the program linked =-rdynamic= (=-Wl,--export-dynamic=), so the VM's =dlsym= finds the runtime and the standard library's C in the executable as =tallow-suet= itself does. Its own compiled Tallow code links the same static runtime: still one copy.
+
 Resolving the runtime's symbols from the program instead (a libtallow-suet without its own runtime) was considered and not done: it would need every host to export the whole static runtime (=-rdynamic= and =--whole-archive=, as =tallow-suet= itself does), it breaks loading the library from GObject Introspection (Python, GJS), and the shared runtime already gives one copy.
 
 * API
@@ -43,6 +45,25 @@ Resolving the runtime's symbols from the program instead (a libtallow-suet witho
 | =tlw-caps.h= | =tlw_caps_apply= (Landlock + seccomp from a capability set; called by a sandboxed =main=, 0.18), =tlw_caps_landlock_abi=, =tlw_caps_active=, =tlw_caps_inhibit= (for hosts running =main= in process); =tlw_caps_defer=, =tlw_caps_sandbox_apply=, =tlw_caps_sandbox_decline= (the deferred sandbox, 0.24: the prologue records, the prelude's =sandbox_apply= / =sandbox_decline= decide; =TLW_CAPS_QUIET=1= silences the decline notice); =TLW_CAPS_DEBUG=1= prints the rules; see [[file:../language/capabilities.org::#sandbox][the sandbox]] |
 
 Every function is documented with GTK-Doc / GIR annotations in its header.
+
+* Contract violations
+:PROPERTIES:
+:CUSTOM_ID: contract-handler
+:END:
+A violated =requires=, =ensures=, loop =invariant= or =decreases= calls =tlw_contract_failed(kind, where, text)=, which prints =tallow: contract violated: KIND TEXT (WHERE)= and aborts. Since 0.35.4 a host can catch it instead: =tlw_contract_set_handler(handler, user_data)= sets this thread's =TlwContractHandler=, which =tlw_contract_failed= calls first. The handler must not return; it leaves with =siglongjmp= to a point the host set before calling into compiled Tallow (or exits). One that returns falls through to the default. It is cleared while it runs, so a violation inside it aborts, and a host restores the previous one (=tlw_contract_get_handler(&data)=) after its call.
+
+The use is a host calling compiled Tallow on behalf of input it does not trust, such as an application exposing pure Tallow functions to plugins: a =requires= is checked before the body runs, so leaving through the handler frees nothing that was not already the host's, and the plugin gets an error rather than ending the process. An =ensures= violation is a bug in the function itself; leaving it the same way may leak what the body allocated.
+
+#+begin_src c
+static __thread sigjmp_buf *guard;
+
+static void
+on_violation(const gchar *kind, const gchar *where, const gchar *text, gpointer data)
+{
+	g_set_error((GError **)data, MY_ERROR, MY_ERROR_CONTRACT, "%s %s (%s)", kind, text, where);
+	siglongjmp(*guard, 1);
+}
+#+end_src
 
 * Panics
 :PROPERTIES:
