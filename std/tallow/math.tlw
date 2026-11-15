@@ -63,6 +63,9 @@ pure extern fn checked_sub(a: i64, b: i64) -> ?i64 = "tlw_checked_sub_i64";
 pure extern fn checked_mul(a: i64, b: i64) -> ?i64 = "tlw_checked_mul_i64";
 pure extern fn checked_div(a: i64, b: i64) -> ?i64 = "tlw_checked_div_i64";
 pure extern fn checked_pow(base: i64, exp: i64) -> ?i64 = "tlw_checked_pow_i64";
+/* a * b / d with the product exact in 128 bits, truncating; the remainder (0.35.4) */
+pure extern fn mul_div(a: i64, b: i64, d: i64) -> ?i64 = "tlw_mul_div_i64";
+pure extern fn mul_mod(a: i64, b: i64, d: i64) -> ?i64 = "tlw_mul_mod_i64";
 pure extern fn wrapping_add(a: i64, b: i64) -> i64 = "tlw_wrapping_add_i64";
 pure extern fn wrapping_sub(a: i64, b: i64) -> i64 = "tlw_wrapping_sub_i64";
 pure extern fn wrapping_mul(a: i64, b: i64) -> i64 = "tlw_wrapping_mul_i64";

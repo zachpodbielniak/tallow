@@ -85,10 +85,11 @@ SUETLIB_API_H := src/libtallow-suet/tallow-suet-api.h
 SUETLIB_HDRS  := src/libtallow-suet/tallow-suet.h $(SUETLIB_API_H) src/libtallow-suet/tallow-suet-abi.h
 SUETLIB_OBJS  := $(OBJDIR)/libtallow-suet/tlwsuet.o $(OBJDIR)/src/suet/suet-rt.o $(OBJDIR)/suet/suet-dispatch.o
 SUETLIB_SHARED := $(OUTDIR)/lib$(SUETLIB_NAME).so
+SUETLIB_STATIC := $(OUTDIR)/lib$(SUETLIB_NAME).a
 SUETLIB_PC    := $(OUTDIR)/$(SUETLIB_NAME).pc
 SUETLIB_PC_UNINST := $(OUTDIR)/$(SUETLIB_NAME)-uninstalled.pc
 ifeq ($(HAVE_FFI),1)
-SUET_TARGETS  := $(SUET) $(SUETLIB_SHARED) $(SUETLIB_PC) $(SUETLIB_PC_UNINST)
+SUET_TARGETS  := $(SUET) $(SUETLIB_SHARED) $(SUETLIB_STATIC) $(SUETLIB_PC) $(SUETLIB_PC_UNINST)
 endif
 
 # the self-hosted compiler: Tallow sources under src/compiler/

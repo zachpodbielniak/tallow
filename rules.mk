@@ -233,6 +233,15 @@ $(SUETLIB_SHARED): $(SUETLIB_OBJS) $(RT_SHARED) src/libtallow-suet/libtallow-sue
 		$(LDFLAGS) -o $@ $(SUETLIB_OBJS) -L$(OUTDIR) -l$(RT_NAME) $(RPATH_ORIGIN) $(LDFLAGS_DEPS) $(SUET_LDFLAGS)
 	$(Q)ln -sf lib$(SUETLIB_NAME).so $(OUTDIR)/lib$(SUETLIB_NAME).so.0
 
+# the static archive (0.35.4), for a host that links every dependency
+# statically: it links libtallow-rt-1.0.a itself (one runtime per process,
+# here the static one) with --whole-archive and -rdynamic, so the VM's
+# dlsym finds the runtime and the standard library's C
+$(SUETLIB_STATIC): $(SUETLIB_OBJS)
+	@echo "  AR      $@"
+	$(Q)rm -f $@
+	$(Q)$(AR) rcs $@ $(SUETLIB_OBJS)
+
 $(SUETLIB_PC): Makefile config.mk rules.mk
 	@$(MKDIR_P) $(dir $@)
 	@echo "  GEN     $@"
@@ -544,6 +553,7 @@ install: all
 		$(INSTALL) -m 644 $(wildcard $(OUTDIR)/*-$(API_VERSION).typelib) $(DESTDIR)$(TYPELIBDIR)/; fi
 	if [ -f $(SUET) ]; then $(INSTALL) -m 755 $(SUET) $(DESTDIR)$(BINDIR)/tallow-suet; \
 		$(INSTALL) -m 755 $(SUETLIB_SHARED) $(DESTDIR)$(LIBDIR)/lib$(SUETLIB_NAME).so.0; \
+		$(INSTALL) -m 644 $(SUETLIB_STATIC) $(DESTDIR)$(LIBDIR)/; \
 		ln -sf lib$(SUETLIB_NAME).so.0 $(DESTDIR)$(LIBDIR)/lib$(SUETLIB_NAME).so; \
 		$(INSTALL) -m 644 $(SUETLIB_PC) $(DESTDIR)$(PKGCONFIGDIR)/; \
 		$(INSTALL) -m 644 $(SUETLIB_HDRS) $(DESTDIR)$(LIBINCLUDEDIR)/; fi

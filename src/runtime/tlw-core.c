@@ -198,12 +198,48 @@ tlw_report_error(
 	fprintf(stderr, "%s: error: %s\n", base, error != NULL ? error->message : "unknown error");
 }
 
+/* this thread's contract-violation handler (0.35.4); NULL: abort */
+static __thread TlwContractHandler tlw_contract_handler = NULL;
+static __thread gpointer tlw_contract_handler_data = NULL;
+
+void
+tlw_contract_set_handler(
+	TlwContractHandler    handler,
+	gpointer              user_data
+){
+	tlw_contract_handler = handler;
+	tlw_contract_handler_data = handler != NULL ? user_data : NULL;
+}
+
+TlwContractHandler
+tlw_contract_get_handler(
+	gpointer    *user_data
+){
+	if (user_data != NULL)
+		*user_data = tlw_contract_handler_data;
+	return tlw_contract_handler;
+}
+
 void
 tlw_contract_failed(
 	const gchar    *kind,
 	const gchar    *where,
 	const gchar    *text
 ){
+	TlwContractHandler handler;
+
+	/* a host's handler leaves with a longjmp (or exits); one that returns
+	 * falls through to the default. It is cleared first so a violation
+	 * inside the handler aborts instead of recursing */
+	handler = tlw_contract_handler;
+	if (handler != NULL) {
+		gpointer data;
+
+		data = tlw_contract_handler_data;
+		tlw_contract_handler = NULL;
+		tlw_contract_handler_data = NULL;
+		handler(kind, where, text, data);
+	}
 	/* like tlw_panic: flush what the program printed, then abort */
 	fflush(stdout);
 	fprintf(stderr, "tallow: contract violated: %s %s (%s)\n", kind, text, where);

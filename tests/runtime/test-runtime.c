@@ -9,6 +9,7 @@
 #include "tlw-test.h"
 
 #include <string.h>
+#include <setjmp.h>
 #include <glib/gstdio.h>
 
 static void
@@ -601,6 +602,86 @@ test_glob(
 	}
 }
 
+/* the jump the contract handler below leaves through */
+static sigjmp_buf contract_jump;
+static gchar *contract_seen = NULL;
+
+static void
+on_contract(
+	const gchar    *kind,
+	const gchar    *where,
+	const gchar    *text,
+	gpointer        user_data
+){
+	g_free(contract_seen);
+	contract_seen = g_strdup_printf("%s|%s|%s|%s", kind, where, text, (const gchar *)user_data);
+	siglongjmp(contract_jump, 1);
+}
+
+static void
+test_contract_handler(
+	void
+){
+	gpointer data;
+	volatile gint reached;
+
+	/* the default is no handler */
+	g_assert_null(tlw_contract_get_handler(NULL));
+	tlw_contract_set_handler(on_contract, (gpointer)"host");
+	g_assert_true(tlw_contract_get_handler(&data) == on_contract);
+	g_assert_cmpstr((const gchar *)data, ==, "host");
+
+	/* a violation reaches the handler, which leaves by longjmp */
+	reached = 0;
+	if (sigsetjmp(contract_jump, 0) == 0) {
+		tlw_contract_failed("requires", "k.tlw:3", "n > 0");
+		reached = 1;
+	}
+	g_assert_cmpint(reached, ==, 0);
+	g_assert_cmpstr(contract_seen, ==, "requires|k.tlw:3|n > 0|host");
+	/* the handler is cleared while it runs, so a host reinstalls it */
+	g_assert_null(tlw_contract_get_handler(NULL));
+	g_clear_pointer(&contract_seen, g_free);
+
+	/* with none set again, a violation aborts (in a subprocess) */
+	if (g_test_subprocess()) {
+		tlw_contract_failed("ensures", "k.tlw:9", "result >= 0");
+		return;
+	}
+	g_test_trap_subprocess(NULL, 0, G_TEST_SUBPROCESS_DEFAULT);
+	g_test_trap_assert_failed();
+	g_test_trap_assert_stderr("*contract violated: ensures result >= 0 (k.tlw:9)*");
+}
+
+static void
+test_mul_div(
+	void
+){
+	TlwOptI64 o;
+
+	/* the product overflows i64 but the quotient fits */
+	o = tlw_mul_div_i64(G_MAXINT64, 3, 4);
+	g_assert_true(o.has);
+	g_assert_cmpint(o.val, ==, G_GINT64_CONSTANT(6917529027641081855));
+	o = tlw_mul_mod_i64(G_MAXINT64, 3, 4);
+	g_assert_true(o.has);
+	g_assert_cmpint(o.val, ==, 1);
+	/* truncation toward zero, remainder with the dividend's sign */
+	o = tlw_mul_div_i64(-7, 3, 2);
+	g_assert_cmpint(o.val, ==, -10);
+	o = tlw_mul_mod_i64(-7, 3, 2);
+	g_assert_cmpint(o.val, ==, -1);
+	/* G_MININT64 * -1 / 1 does not fit */
+	o = tlw_mul_div_i64(G_MININT64, -1, 1);
+	g_assert_false(o.has);
+	o = tlw_mul_div_i64(G_MININT64, -1, -1);
+	g_assert_true(o.has);
+	g_assert_cmpint(o.val, ==, G_MININT64);
+	/* division by zero */
+	g_assert_false(tlw_mul_div_i64(1, 1, 0).has);
+	g_assert_false(tlw_mul_mod_i64(1, 1, 0).has);
+}
+
 int
 main(
 	int     argc,
@@ -622,5 +703,7 @@ main(
 	g_test_add_func("/runtime/reload-types", test_reload_types);
 	g_test_add_func("/runtime/sh", test_sh);
 	g_test_add_func("/runtime/glob", test_glob);
+	g_test_add_func("/runtime/contract-handler", test_contract_handler);
+	g_test_add_func("/runtime/mul-div", test_mul_div);
 	return g_test_run();
 }
