@@ -1,0 +1,11 @@
+/* suet: under --sandbox a program's own `extern fn` naming a standard
+ * library C symbol is a foreign call: the prelude's `str_len` works, but
+ * re-declaring its symbol with an i64 for the pointer (an arbitrary
+ * read) is refused instead of dereferencing the integer */
+extern fn raw_len(p: i64) -> i64 = "tlw_str_len";
+
+fn main() {
+	print("str_len: ${"abc".len()}");
+	print("raw_len: ${raw_len(4096)}");
+	print("never printed");
+}

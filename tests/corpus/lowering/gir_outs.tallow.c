@@ -92,39 +92,39 @@ typedef struct
 {
 	GArray *f0;
 	gchar *f1;
-} TlwTuple22;
+} TlwTuple21;
 
-static inline TlwTuple22
-tlw_tuple22_make(
+static inline TlwTuple21
+tlw_tuple21_make(
 	GArray *a0,
 	gchar *a1
 ){
-	TlwTuple22 t;
+	TlwTuple21 t;
 
 	t.f0 = a0;
 	t.f1 = a1;
 	return t;
 }
 
-static inline TlwTuple22
-tlw_tuple22_zero(
+static inline TlwTuple21
+tlw_tuple21_zero(
 	void
 ){
-	TlwTuple22 t;
+	TlwTuple21 t;
 
 	t.f0 = NULL;
 	t.f1 = NULL;
 	return t;
 }
 
-static inline TlwTuple22
-tlw_tuple22_steal(
-	TlwTuple22 *t
+static inline TlwTuple21
+tlw_tuple21_steal(
+	TlwTuple21 *t
 ){
-	TlwTuple22 r;
+	TlwTuple21 r;
 
 	r = *t;
-	*t = tlw_tuple22_zero();
+	*t = tlw_tuple21_zero();
 	return r;
 }
 
@@ -139,8 +139,8 @@ tlw_user_main(
 /* ---- tuple helpers that free ---- */
 
 static inline void
-tlw_tuple22_clear(
-	TlwTuple22 *t
+tlw_tuple21_clear(
+	TlwTuple21 *t
 ){
 	if (t->f0 != NULL) {
 		g_array_unref(t->f0);
@@ -153,10 +153,10 @@ tlw_tuple22_clear(
 }
 
 static inline void
-tlw_tuple22_free(
-	TlwTuple22 *t
+tlw_tuple21_free(
+	TlwTuple21 *t
 ){
-	tlw_tuple22_clear(t);
+	tlw_tuple21_clear(t);
 	g_free(t);
 }
 
@@ -271,10 +271,10 @@ tlw_user_main(
 			char*tlw_o19 = NULL;
 			gsize tlw_o20 = 0;
 			char*tlw_o21 = NULL;
-			TlwTuple22 tlw_r22 __attribute__((cleanup(tlw_tuple22_clear))) = tlw_tuple22_zero();
+			TlwTuple21 tlw_r22 __attribute__((cleanup(tlw_tuple21_clear))) = tlw_tuple21_zero();
 			g_file_load_contents(f, NULL, &tlw_o19, &tlw_o20, &tlw_o21, &tlw_err);
 			if (tlw_err == NULL) {
-				tlw_r22 = tlw_tuple22_make(tlw_carray_to_garray((gpointer)tlw_o19, (gsize)(gssize)tlw_o20, sizeof(guint8), TRUE), ((gchar *)tlw_o21));
+				tlw_r22 = tlw_tuple21_make(tlw_carray_to_garray((gpointer)tlw_o19, (gsize)(gssize)tlw_o20, sizeof(guint8), TRUE), ((gchar *)tlw_o21));
 			}
 			if ((tlw_err == NULL)) {
 				g_autoptr(GArray) contents = NULL;
