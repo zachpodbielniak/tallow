@@ -1,0 +1,1 @@
+tallow: suet: sandbox: denied calling the C function tlw_str_len (foreign C calls are off)

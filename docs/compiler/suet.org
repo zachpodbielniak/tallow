@@ -169,7 +169,7 @@ A =Policy= (=suet.driver=) is the sandbox, checked for every request in =policy_
 | =CExec= (the program when visible) | =run_command= (its =argv[0]=), =$(...)=, pipelines, =.proc()= | =exec= |
 | =CEnv= (a name) | =getenv= | =env= |
 | =CGir= (kinds) | a GIR function: what =gir_cap_table= says (=Gio= file I/O =fs=, sockets and D-Bus =net.connect=, listeners =net.bind=, =GSubprocess= =exec=, =Gtk= and friends =gui=, an unknown namespace =ffi=); property reads and writes need nothing | the table's kinds |
-| =CForeign= | a user =extern fn= | =ffi= |
+| =CForeign= | a user =extern fn=, including one that names a dispatch-table symbol (0.35.5): only the standard library's own declarations of those symbols (modules under the std dir, the last search directory, and the calls the compiler emits) count as =CNone=, because a program re-declaring =tlw_str_len= or =tlw_buf_str= with an =i64= for the pointer would otherwise read and write arbitrary memory with no capability | =ffi= |
 
 Paths are made absolute before they are compared (=suet_abs_path=: =~= is the home directory, a relative path is taken from the working directory, =.= and =..= are removed textually; symbolic links are not followed). A path is allowed when it is the granted directory or beneath it.
 

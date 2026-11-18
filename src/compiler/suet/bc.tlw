@@ -247,6 +247,12 @@ struct ExtInfo {
 	host: bool,
 	ptys: own [i64],
 	rty: i64,
+	/* declared by the standard library (a module under the std dir, the
+	 * last search directory) or emitted by the lowering itself. Only such
+	 * a declaration may call a dispatch-table symbol without the `ffi`
+	 * capability: the same symbol re-declared by a program, with types
+	 * of its own choosing, is a foreign call like any other */
+	std: bool,
 }
 
 /*

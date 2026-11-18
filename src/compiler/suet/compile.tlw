@@ -504,10 +504,39 @@ pure fn ext_item(b_in: own Bc, id: i64) -> own Bc {
 	}
 	b.exts.push(ExtInfo { name = name, cname = cname, ns = ns.dup(), version = gir_version(c, m), params = params, ret = ret,
 		fallible = fallible, free_fn = free_fn, sink = it.gir_sink.len() > 0, cap = "", layout = layout, host = host,
-		ptys = ptys, rty = rty });
+		ptys = ptys, rty = rty, std = module_in_std(c, m) });
 	b.r = b.exts.len() - 1;
 	b.ext_of[key] = b.r;
 	return b;
+}
+
+/*
+ * whether module `m` is part of the standard library: its file lies under
+ * the std dir, which every suet entry point pushes last on the search
+ * path. A path with a `.` or `..` component is never std, so a module
+ * cannot reach it by climbing out of another directory.
+ */
+pure fn module_in_std(c: Compiler, m: i64) -> bool {
+	if c.search.len() == 0 || m < 0 || m >= c.modules.len() {
+		return false;
+	}
+	let src = c.modules[m].src;
+	if src < 0 || src >= c.d.sources.len() {
+		return false;
+	}
+	let dir = c.search[c.search.len() - 1];
+	if dir.len() == 0 {
+		return false;
+	}
+	var prefix = dir.dup();
+	if !prefix.ends_with("/") {
+		prefix = "${prefix}/";
+	}
+	let path = c.d.sources[src].path;
+	if path.contains("/../") || path.contains("/./") {
+		return false;
+	}
+	return path.starts_with(prefix);
 }
 
 /* a runtime function the lowering calls that no Tallow item declares: r */
@@ -525,7 +554,8 @@ pure fn ext_rt(b_in: own Bc, cname: str, params: [str], ret: str, fallible: bool
 		ps.push(p.dup());
 	}
 	b.exts.push(ExtInfo { name = cname.dup(), cname = cname.dup(), ns = "", version = "", params = ps, ret = ret.dup(),
-		fallible = fallible, free_fn = free_fn.dup(), sink = false, cap = "", layout = [], host = false, ptys = [], rty = -1 });
+		fallible = fallible, free_fn = free_fn.dup(), sink = false, cap = "", layout = [], host = false, ptys = [], rty = -1,
+		std = true });
 	b.r = b.exts.len() - 1;
 	b.ext_of[cname] = b.r;
 	return b;
@@ -608,7 +638,7 @@ pure fn ext_prop(b_in: own Bc, id: i64, get: bool) -> own Bc {
 	}
 	b.exts.push(ExtInfo { name = "${ns}.${it.name.replace("_:prop:", ":")}", cname = "suet_prop_${what}_${pk}", ns = ns.dup(),
 		version = gir_version(c, m), params = params, ret = ret, fallible = false, free_fn = "g_object_unref", sink = false,
-		cap = pname, layout = [], host = false, ptys = [], rty = -1 });
+		cap = pname, layout = [], host = false, ptys = [], rty = -1, std = true });
 	b.r = b.exts.len() - 1;
 	b.ext_of[key] = b.r;
 	return b;
@@ -2493,7 +2523,7 @@ pure fn compile_program_host(c: Compiler, repl: bool, host: [str], entries: bool
 		}
 		exts.push(ExtInfo { name = x.name.dup(), cname = x.cname.dup(), ns = x.ns.dup(), version = x.version.dup(),
 			params = ps, ret = x.ret.dup(), fallible = x.fallible, free_fn = x.free_fn.dup(), sink = x.sink, cap = x.cap.dup(),
-			layout = strs_copy(x.layout), host = x.host, ptys = ints_copy(x.ptys), rty = x.rty });
+			layout = strs_copy(x.layout), host = x.host, ptys = ints_copy(x.ptys), rty = x.rty, std = x.std });
 	}
 	var enums: [EnumRef] = [];
 	for en in b.enums {

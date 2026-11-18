@@ -554,7 +554,10 @@ pure fn classify(vm: Vm, x: ExtInfo, nargs: i64, known: bool, gir_kinds: [i64]) 
 	if x.ns.len() > 0 {
 		return CGir { name = x.name.dup(), cname = n.dup(), kinds = ints_copy(gir_kinds) };
 	}
-	if !known {
+	/* a dispatch-table symbol is safe only as the standard library
+	 * declares it; a program's own `extern fn` naming it chooses its own
+	 * types (an i64 for a pointer) and is a foreign call */
+	if !known || !x.std {
 		return CForeign { name = n.dup() };
 	}
 	return CNone;
