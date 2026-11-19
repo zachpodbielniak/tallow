@@ -3,7 +3,7 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs reference
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-11T18:00:00-0500
+#+updated: 2026-11-19T12:00:00-0500
 #+version: 0.14.0
 
 GIR is Tallow's module system for C libraries: =import Gio from gir;= makes a GObject library usable with no hand-written bindings, and =--gir= describes a Tallow library so other languages can use it. Both directions are implemented by =tallow= since 0.3.0.
@@ -59,7 +59,7 @@ The XML is read at compile time by =tallowc.xml=, a small reader written in Tall
 | =GHashTable= with =utf8= keys (0.14) | ={str: str}= / ={str: T}= | the Tallow map as a parameter; =tlw_hash_to_map= for a result |
 | =GArray= of scalars (0.14) | =[T]= | the Tallow array (results only with =transfer full=) |
 | =<property>= (0.14) | =obj.name= reads (=g_object_get=; strings and objects come back owned and =?T=), =obj.name = v= writes (=g_object_set=); dashes become underscores; read-only and construct-only properties are E0207 on assignment | =g_object_get(obj, "name", &tmp, NULL)= |
-| =shadows="f"= (0.14) | the function takes the name it shadows (=g_idle_add_full= is =GLib.idle_add=) | |
+| =shadows="f"= (0.14) | the function takes the name it shadows (=g_idle_add_full= is =GLib.idle_add=); also where a later release added the annotation (0.35.6, see *Late shadows* below) | |
 | a length-counted =gchar= array (0.14) | =str= (its length is =strlen=) | |
 | =utf8=, =filename= | =str= | =gchar *= |
 | =GLib.PtrArray= of =utf8= (0.12) | =[str]=: borrowed as a parameter, =own [str]= as a =transfer full= result | =GPtrArray *= |
@@ -101,6 +101,7 @@ Gst.init();                                  /* optional inout argc/argv: NULL *
 - *Lengths.* A parameter named by an array's =length= attribute is not a Tallow parameter: an input array passes its own length, an output length is read back to size the array. A length out that GIR does not link to its array is an ordinary (optional) out value.
 - *Input arrays.* =[str]= for a string array: lent for the call as a fresh =NULL=-terminated vector (=tlw_strv_borrow=, freed after the call) or, with a length, as =pdata=. =[T]= for a scalar array with a length: =arr->data= and =arr->len=; an empty array passes a valid pointer to nothing with length 0, never =NULL= (0.25.1: a C function may assert its data is not =NULL=, as =g_convert= does). Only =none= for a nullable array is =NULL=. suet does not pass C arrays to GIR calls yet (such a program is reported unsupported). An array argument may be =none= when GIR marks it nullable. An array the function takes over (=transfer full=) is not imported.
 - *Counted text.* A =gchar= array with a length (=g_regex_replace_eval='s =string=) is a =str=; its length is passed from it (=strlen=, =0= for =none=). GLib 2.90 dropped that =(array length=...)= annotation, leaving a plain =utf8= =in= parameter followed by a =gssize= named after it (=string= / =string_len=, =text= / =text_len=, =haystack= / =haystack_len=, also =_length=); the importer reads such a pair as the same counted =str=, so the binding is one argument on old and new GIRs alike.
+- *Late shadows* (0.35.6). GLib 2.80 split =GLibUnix= out of =GLib= without carrying the =shadows= annotations over, and 2.86 restored them: on 2.80 to 2.84 =g_unix_signal_add_full= is a plain =signal_add_full= beside an uncallable (=introspectable="0"=) =signal_add=. The importer keeps a short table of annotations a later release added (=gir_late_shadows= in =src/compiler/tallowc/gir.tlw=) and applies them to repositories that lack them, so =GLibUnix.signal_add(priority, signum, \() { .. })= is the binding on every GLib. It is a table rather than a rule on names because many =X_full= functions are meant to keep their suffix (=g_mkstemp_full=, =g_hash_table_new_full=). The test suite's =tests/fixtures/gir/GLibUnix-2.0.gir= is the 2.80 shape, so the corpus always exercises the old repository.
 - *Optional parameters.* An optional =inout= parameter (=gst_init='s =argc= and =argv=) is passed as =NULL= and is not a Tallow parameter. Since 0.14 a function with a real C result passes its optional =out= parameters that are not array lengths as =NULL= too (=v.get_string()= is a =str=, not =(str, u64)=); a void function, or a throwing =gboolean= one, keeps them all, since they are its results (=gtk_widget_measure=, =g_file_load_contents=).
 - *Failure.* For a throwing function the out values are converted only when the call succeeded; on failure the result is empty and the =GError= propagates or reaches the =err= arm.
 

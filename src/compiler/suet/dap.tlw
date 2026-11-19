@@ -214,16 +214,18 @@ suet_dap_fault_send(
 	const gchar    *body
 ){
 	g_autofree gchar *msg = NULL;
-	g_autofree gchar *head = NULL;
+	g_autofree gchar *frame = NULL;
 	gsize left;
 	const gchar *p;
 
 	suet_dap_fault_seq_n++;
 	msg = g_strdup_printf("{\"seq\":%" G_GINT64_FORMAT ",\"type\":\"event\",%s}", suet_dap_fault_seq_n, body);
-	head = g_strdup_printf("Content-Length: %" G_GSIZE_FORMAT "\r\n\r\n", strlen(msg));
-	(void)write(suet_dap_fault_out, head, strlen(head));
-	p = msg;
-	left = strlen(msg);
+	/* header and body in one buffer through one checked loop: a bare
+	 * write() of the header is -Wunused-result under _FORTIFY_SOURCE
+	 * (Ubuntu's default), and a (void) cast does not silence it */
+	frame = g_strdup_printf("Content-Length: %" G_GSIZE_FORMAT "\r\n\r\n%s", strlen(msg), msg);
+	p = frame;
+	left = strlen(frame);
 	while (left > 0) {
 		gssize n = write(suet_dap_fault_out, p, left);
 

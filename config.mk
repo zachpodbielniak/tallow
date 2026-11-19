@@ -14,7 +14,7 @@
 PROJECT_NAME  := tallow
 VERSION_MAJOR := 0
 VERSION_MINOR := 35
-VERSION_MICRO := 5
+VERSION_MICRO := 6
 VERSION       := $(VERSION_MAJOR).$(VERSION_MINOR).$(VERSION_MICRO)
 API_VERSION   := 1.0
 RT_NAME       := tallow-rt-$(API_VERSION)
@@ -93,7 +93,7 @@ MKDIR_P      := mkdir -p
 # `make list-packages` prints the full list.
 # ---------------------------------------------------------------------------
 
-DEPS_CORE := glib-2.0 gobject-2.0 gio-2.0 gmodule-2.0
+DEPS_CORE := glib-2.0 gobject-2.0 gio-2.0 gio-unix-2.0 gmodule-2.0
 DEPS_DEX  := libdex-1
 
 define check_dep
