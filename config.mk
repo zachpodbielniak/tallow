@@ -93,7 +93,7 @@ MKDIR_P      := mkdir -p
 # `make list-packages` prints the full list.
 # ---------------------------------------------------------------------------
 
-DEPS_CORE := glib-2.0 gobject-2.0 gio-2.0 gmodule-2.0
+DEPS_CORE := glib-2.0 gobject-2.0 gio-2.0 gio-unix-2.0 gmodule-2.0
 DEPS_DEX  := libdex-1
 
 define check_dep

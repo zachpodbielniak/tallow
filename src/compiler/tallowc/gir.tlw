@@ -978,14 +978,38 @@ pure fn callback_te(g: GirConv, spec: str) -> own TypeExpr {
 		elems = elems, is_pure = false, has_unit = false, units = [] };
 }
 
+/*
+ * gir_late_shadows: the `shadows` annotation a later release of a library
+ * added to @scope.@name ("" when none). Older repositories bind the
+ * function under its own name and newer ones under the shadowed one, so
+ * without this a program could only be written for one of them. GLib 2.80
+ * to 2.84 split GLibUnix out of GLib without carrying `shadows` over (2.86
+ * restored it): g_unix_signal_add_full is GLibUnix.signal_add on every GLib.
+ * Only annotations upstream actually added belong here: guessing from names
+ * (`X_full` for `X`) would rename functions meant to keep their suffix
+ * (g_mkstemp_full, g_hash_table_new_full).
+ */
+pure fn gir_late_shadows(scope: str, name: str) -> own str {
+	let q = "${scope}.${name}";
+	if q == "GLibUnix.signal_add_full" {
+		return "signal_add".dup();
+	}
+	return "".dup();
+}
+
 /* the name bindings use: a function that `shadows` another takes its name
- * (g_idle_add_full is GLib.idle_add) */
-pure fn gir_name(k: XNode) -> str {
+ * (g_idle_add_full is GLib.idle_add); @scope is the namespace, or
+ * Namespace.Type for a type's members, for gir_late_shadows */
+pure fn gir_name(k: XNode, scope: str) -> own str {
 	let sh = xattr(k, "shadows");
 	if sh.len() > 0 {
-		return sh;
+		return sh.dup();
 	}
-	return xattr(k, "name");
+	let late = gir_late_shadows(scope, xattr(k, "name"));
+	if late.len() > 0 {
+		return late.dup();
+	}
+	return xattr(k, "name").dup();
 }
 
 /*
@@ -1386,7 +1410,7 @@ fn conv_type_members(c: Compiler, g: GirConv, n: XNode) {
 	let name = xattr(n, "name");
 	let prefix = snake_case(name);
 	for k in n.kids {
-		let kn = gir_name(k);
+		let kn = gir_name(k, "${g.ns}.${name}");
 		if k.name == "method" && kn.ends_with("_async") {
 			/* foo_async + foo_finish: a method returning a future */
 			let base = kn[0..kn.len() - 6];
@@ -1706,7 +1730,7 @@ fn gir_convert(c: Compiler, ns: str, path: str, root: XNode, l: Loc) -> i64 {
 						conv_type_members(c, g, k);
 					}
 				} else if kind == "function" {
-					conv_callable(c, g, k, gir_name(k), "");
+					conv_callable(c, g, k, gir_name(k, g.ns), "");
 				}
 			}
 		}

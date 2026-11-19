@@ -3,7 +3,7 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs reference lowering contract
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-13T14:00:00-0500
+#+updated: 2026-11-19T12:00:00-0500
 #+version: 0.21.0
 
 * The contract
@@ -249,6 +249,7 @@ GIR rows were =tallow=-only while tallow0 existed. See [[file:gir.org][GIR refer
 | a throwing GIR function with a scalar result, =kf.get_integer(g, k)?= | =tlw_r0 = g_key_file_get_integer(kf, g, k, &tlw_err);= then the error check (Tallow's own scalar =! GError= functions use an out parameter instead) | gir/scalar_throws |
 | a GIR function with out parameters, =let (y, m, d) = t.get_ymd();= (0.13.4) | a temporary per out value (=gint tlw_o0 = 0;=), the call as a statement (=g_date_time_get_ymd(t, &tlw_o0, &tlw_o1, &tlw_o2);=), then the values converted into the result: =tlw_r3 = tlw_tuple0_make(((gint)tlw_o0), ((gint)tlw_o1), ((gint)tlw_o2));= (guarded by =if (tlw_err == NULL)= when the function throws); a function with a real C result passes its optional outs that are not array lengths as =NULL= (0.14: =kf.get_groups()= is an =own [str]=) | gir_outs |
 | a C array result with an out length, =b.get_data()= | =tlw_cr1 = g_bytes_get_data(b, &tlw_o0); tlw_r2 = tlw_carray_to_garray((gpointer)tlw_cr1, (gsize)(gssize)tlw_o0, sizeof(guint8), FALSE);= | gir_outs |
+| =GLibUnix.signal_add(0, sig, \() { .. })= on GLib 2.80 to 2.84, whose GIR lacks the =shadows= annotation 2.86 added (0.35.6) | =g_unix_signal_add_full(0, sig, (GSourceFunc)(GCallback)tlw_gircb_tramp0, .., tlw_gir_closure_free)=, as on 2.86 and later (=gir_late_shadows=) | gir_late_shadows |
 | a =[str]= / =[T]= argument for a C array, =GLib.Variant.new_strv(xs)= | with a length: =tlw_a0 = xs;= then =(tlw_a0 != NULL ? tlw_carray_data((gpointer)tlw_a0->pdata) : NULL), (tlw_a0 != NULL ? tlw_a0->len : 0)= (=tlw_carray_data= gives an empty array a valid pointer to nothing instead of GLib's =NULL= data, so =g_convert= and the like accept ="".bytes()=; tallow 0.25.1, =gir/empty_carray=); =NULL=-terminated: =tlw_sv0 = tlw_strv_borrow(xs);= passed, =g_free(tlw_sv0);= after the call | gir_outs |
 | a caller-allocated out record, =buf.get_bounds()= | =GtkTextIter tlw_o0;= passed as =&tlw_o0=, copied out with =gtk_text_iter_copy(&tlw_o0)= (or =g_boxed_copy(get_type(), &tmp)=) | gir/text_iter |
 | an optional inout parameter, =ctx.parse()= (=g_option_context_parse=), =Gst.init()= | =g_option_context_parse(ctx, NULL, NULL, &tlw_err)= | gir/out_params |

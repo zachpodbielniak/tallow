@@ -1107,6 +1107,9 @@ suet_ffi_release_unmarked(
 	}
 }
 
+#ifdef SUET_HAVE_GIREPOSITORY
+/* only the GIR enum lookup below compares names; without libgirepository
+ * the function would be unused (-Wunused-function) */
 /* "DirectoryType" vs a GIR value name "directory_type": equal ignoring _ and case */
 static gboolean
 names_match(
@@ -1129,6 +1132,7 @@ names_match(
 	}
 	return TRUE;
 }
+#endif
 
 /**
  * suet_ffi_enum_lookup:

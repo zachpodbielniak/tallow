@@ -1,0 +1,10 @@
+/* @needs tallow: GLibUnix.signal_add is g_unix_signal_add_full on every GLib, including 2.80 to 2.84, whose GIR lacks the `shadows` annotation (gir_late_shadows) */
+import GLib, GLibUnix from gir;
+
+fn main() {
+	let id = GLibUnix.signal_add(0, 10, \() {
+		return false;
+	});
+	print("${id > 0}");
+	GLib.Source.remove(id);
+}
