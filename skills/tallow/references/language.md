@@ -150,7 +150,7 @@ impl Describe for Entry { fn describe(self) -> own str = match self { .. }; }   
 describe_all :: Describe a => [a] -> own [str]      /* or fn f<T: Describe>(xs: [T]) */
 @specialize                                          /* per-type copies instead of a vtable */
 ```
-Dictionary passing: one C fn with `const DescribeVtable *tlw_dict_a`; `x.describe()` → `tlw_dict_a->describe(x)`; caller passes `&entry_describe_vtable`. Constrained values are borrowed; all type vars must be constrained (else @specialize). E0310 no impl, E0311 impl mismatch. Methods only via `x.m()`.
+Dictionary passing: one C fn with `const DescribeVtable *tlw_dict_a`; `x.describe()` → `tlw_dict_a->describe(x)`; caller passes `&entry_describe_vtable`. Constrained values are borrowed; all type vars must be constrained (else @specialize). E0310 no impl, E0311 impl mismatch (a mistyped lowercase param type is a type var, so it shows as E0311). Methods only via `x.m()`.
 
 ## Generics (tallow 0.5)
 

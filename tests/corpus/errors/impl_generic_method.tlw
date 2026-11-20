@@ -1,0 +1,26 @@
+/* E0311: an impl method whose parameter names a type variable (a mistyped
+ * type) does not match its interface; instantiating it at a call must not
+ * re-declare its sibling methods (it panicked with an index of -1) */
+struct Point {
+	x: i64,
+}
+
+iface Measure {
+	fn label(self) -> own str;
+	fn weight(self, scale: i64) -> i64;
+}
+
+impl Measure for Point {
+	fn label(self) -> own str {
+		return "(${self.x})";
+	}
+	fn weight(self, scale: i64i64) -> i64 {
+		return self.x * scale;
+	}
+}
+
+fn main() {
+	let p = Point { x = 2 };
+	print(p.label());
+	print("${p.weight(3)}");
+}

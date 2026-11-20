@@ -1,0 +1,4 @@
+impl_generic_method.tlw:17:5: error[E0311]: `Point.weight` does not match `Measure.weight`
+    17 | 	fn weight(self, scale: i64i64) -> i64 {
+       | 	   ^
+tallow: 1 error

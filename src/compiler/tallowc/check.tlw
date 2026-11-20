@@ -3764,6 +3764,13 @@ fn check_generic_call(c: Compiler, e: Expr, args: [Expr], recv: ?Expr, gid: i64)
 	}
 	let gm = gid / ITEM_SHIFT;
 	var binds: {str: i64} = {};
+	/* a generic impl method: `self` is the impl's type, not a variable */
+	if g.impl_self.len() > 0 {
+		let sid = lookup_path(c, g.impl_self, none);
+		if sid >= 0 && item_is_type(item_of(c, sid)) && item_of(c, sid).ty >= 0 {
+			binds["Self"] = item_of(c, sid).ty;
+		}
+	}
 	for k in 0..n {
 		let a = call_arg(args, recv, k);
 		if a.k is ELambda {
@@ -3886,6 +3893,12 @@ fn instantiate(c: Compiler, gid: i64, binds: {str: i64}) -> i64 {
 		if it.k is IInclude || it.k is ICBlock {
 			continue;
 		}
+		/* an impl method's range is the whole impl block: its siblings
+		 * parse again here, and are already declared; only the generic
+		 * itself and the lambdas in it are new */
+		if it.k is IFn && !it.is_lambda && (it.name != g.name || inst >= 0) {
+			continue;
+		}
 		let idx = md.items.len();
 		if it.name == g.name && inst < 0 && it.k is IFn {
 			it.name = inst_name.dup();
@@ -3924,6 +3937,8 @@ fn instantiate(c: Compiler, gid: i64, binds: {str: i64}) -> i64 {
 	c.tvars = tvars_copy(binds);
 	c.uvars = uvars_of(ii);
 	c.cur_mod = m;
+	/* an impl method's `self` is the impl's type */
+	bind_self(c, ii);
 	match ii.k {
 		IFn { params, ret, .. } => {
 			declare_params(c, params);
