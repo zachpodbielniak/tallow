@@ -106,7 +106,7 @@ The struct or variant has no such field; read a sum's fields through =match=.
 (0.6.0) A constrained type variable (=Describe a => ...=, =fn f<T: Describe>=) was bound to a type with no =impl Describe for T=. Add the impl, or pass a type that has one.
 
 ** E0311 impl does not match its interface
-(0.6.0) An =impl= is missing a method of its interface, has a method the interface does not declare, or a method whose parameters, result or ownership differ from the interface's (with =Self= meaning the implementing type); or the type already implements that interface.
+(0.6.0) An =impl= is missing a method of its interface, has a method the interface does not declare, or a method whose parameters, result or ownership differ from the interface's (with =Self= meaning the implementing type); or the type already implements that interface. A lowercase name that is not a type is a type variable, so a mistyped parameter type (=scale: i64i64=) makes the method generic and reports this mismatch, once.
 
 ** E0401 type mismatch
 The value's type is not the one the slot needs. The message shows both.
