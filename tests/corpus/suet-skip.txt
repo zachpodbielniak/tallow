@@ -20,3 +20,4 @@ examples/http-hello/http-hello.tlw: async functions, block() and GObject signal 
 tests/corpus/run/state_update.tlw: the reload state (`@state`; the C backend keeps it across hot reloads, suet has no hot reload)
 tests/corpus/run/bash_int_range.tlw: inline bash blocks
 tests/corpus/run/contract_dict.tlw: interface dictionaries (constrained generics without @specialize)
+tests/corpus/run/extras_tui.tlw: inline c blocks (tallow.extras.tui.term and text keep their C there)

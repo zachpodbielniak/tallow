@@ -1,0 +1,20 @@
+/* tallow.extras.tui: text by display width, frames dumped as text, key bytes decoded; the terminal module compiles (no tty in tests) */
+import tallow.extras.tui.input as IN;
+import tallow.extras.tui.screen as SC;
+import tallow.extras.tui.term as TERM;
+import tallow.extras.tui.text as TX;
+
+fn main() {
+	print("${TX.pad("ab", 4, true)}|${TX.pad_left("ab", 4, true)}|");
+	print("${TX.width("日本")} ${TX.width(TX.fit("abcdefgh", 5, true))}");
+	let s = SC.new(10, 2);
+	var f = SC.canvas(s, 0, 0);
+	f = SC.text(f, 1, 0, 8, "hello", 1, 0, 0);
+	f = SC.fill(f, 0, 1, 10, 1, "-", 1, 0);
+	print(SC.dump(f));
+	let a = SC.text(SC.canvas(SC.new(6, 1), 0, 0), 0, 0, 6, "abc", 1, 0, 0);
+	let b = SC.text(SC.canvas(SC.new(6, 1), 0, 0), 0, 0, 6, "abd", 1, 0, 0);
+	print("${SC.diff(a, b, false).contains("d")} ${SC.diff(a, a, false).contains("d")}");
+	print(IN.decode("j\x1b[A\x04").join(","));
+	print("tty ${TERM.is_tty()}");
+}

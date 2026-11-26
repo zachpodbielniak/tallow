@@ -1,0 +1,269 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallow.extras.tui.screen - frames of terminal cells, and the screen that shows
+ * them as the difference from the last one.
+ *
+ * A Frame is a value: every cell is a character (one grapheme, "" for
+ * the right half of a wide character), a 24-bit foreground and
+ * background (-1: the terminal's default) and attributes (bold 1, dim 2,
+ * italic 4, underline 8, reverse 16). The drawing functions (put, text,
+ * fill, paint, clear) are pure: they take the Frame `own` and return it
+ * changed, so widgets thread one Frame through and the whole frame is a
+ * pure function of the application's state.
+ *
+ * The Screen is the shell's side: the Frame the terminal shows now. show()
+ * returns the escape sequences that turn it into a new Frame (a still
+ * screen costs nothing, a moving visualizer only rewrites its own cells)
+ * and keeps the new one.
+ */
+module tallow.extras.tui.screen;
+
+import tallow.extras.tui.text as TX;
+
+let BOLD = 1;
+let DIM = 2;
+let ITALIC = 4;
+let UNDERLINE = 8;
+let REVERSE = 16;
+
+/* one frame of cells */
+struct Frame {
+	w: i64,
+	h: i64,
+	/* draw Unicode symbols, or ASCII stand-ins */
+	unicode: bool,
+	ch: own [str],
+	fg: own [i64],
+	bg: own [i64],
+	attr: own [i64],
+	/* the cells the last text() used (widgets advance x by it) */
+	last: i64,
+}
+
+/* what the terminal shows */
+struct Screen {
+	w: i64,
+	h: i64,
+	shown: own Frame,
+	/* repaint everything at the next show (resize, theme change) */
+	full: bool,
+	unicode: bool,
+}
+
+/* a w x h frame of spaces in fg on bg */
+pure blank :: i64 -> i64 -> bool -> i64 -> i64 -> own Frame
+blank(w, h, unicode, fg, bg) {
+	var ch: [str] = [];
+	var fgs: [i64] = [];
+	var bgs: [i64] = [];
+	var at: [i64] = [];
+	for i in 0..w * h {
+		ch.push(" ".dup());
+		fgs.push(fg);
+		bgs.push(bg);
+		at.push(0);
+	}
+	return Frame { w = w, h = h, unicode = unicode, ch = ch, fg = fgs, bg = bgs, attr = at, last = 0 };
+}
+
+/* a frame that matches nothing a terminal shows (the start, and after a resize) */
+pure fn unknown(w: i64, h: i64, unicode: bool) -> own Frame {
+	var f = blank(w, h, unicode, -2, -2);
+	for i in 0..w * h {
+		f.ch[i] = "".dup();
+		f.attr[i] = -1;
+	}
+	return f;
+}
+
+pure new :: i64 -> i64 -> own Screen
+new(w, h) = Screen { w = w, h = h, shown = unknown(w, h, true), full = true, unicode = true }
+
+/* new dimensions: the next show repaints everything */
+@changes(s)
+pure resize :: Screen -> i64 -> i64 -> ()
+resize(s, w, h) {
+	s.w = w;
+	s.h = h;
+	s.shown = unknown(w, h, s.unicode);
+	s.full = true;
+}
+
+/* a blank frame the size of the screen, in fg on bg */
+pure canvas :: Screen -> i64 -> i64 -> own Frame
+canvas(s, fg, bg) = blank(s.w, s.h, s.unicode, fg, bg)
+
+/* blank the frame with one background */
+pure clear :: own Frame -> i64 -> i64 -> own Frame
+clear(f, fg, bg) {
+	for i in 0..f.w * f.h {
+		f.ch[i] = " ".dup();
+		f.fg[i] = fg;
+		f.bg[i] = bg;
+		f.attr[i] = 0;
+	}
+	return f;
+}
+
+/* one cell */
+pure put :: own Frame -> i64 -> i64 -> str -> i64 -> i64 -> i64 -> own Frame
+put(f, x, y, c, fg, bg, attr) {
+	if x < 0 || y < 0 || x >= f.w || y >= f.h {
+		return f;
+	}
+	let i = y * f.w + x;
+	f.ch[i] = c.dup();
+	f.fg[i] = fg;
+	f.bg[i] = bg;
+	f.attr[i] = attr;
+	return f;
+}
+
+/* recolour a cell, keeping its character */
+pure paint :: own Frame -> i64 -> i64 -> i64 -> i64 -> own Frame
+paint(f, x, y, fg, bg) {
+	if x < 0 || y < 0 || x >= f.w || y >= f.h {
+		return f;
+	}
+	let i = y * f.w + x;
+	f.fg[i] = fg;
+	f.bg[i] = bg;
+	return f;
+}
+
+/* text at (x, y), clipped to max_w cells; f.last is the cells used */
+pure text :: own Frame -> i64 -> i64 -> i64 -> str -> i64 -> i64 -> i64 -> own Frame
+text(f, x, y, max_w, t, fg, bg, attr) {
+	f.last = 0;
+	if y < 0 || y >= f.h {
+		return f;
+	}
+	let shown = TX.fit(t, max_w, f.unicode);
+	var cx = x;
+	for c in TX.cells(shown) {
+		if cx >= x + max_w || cx >= f.w {
+			break;
+		}
+		f = put(f, cx, y, c, fg, bg, attr);
+		cx += 1;
+	}
+	f.last = cx - x;
+	return f;
+}
+
+/* a rectangle of one character */
+pure fill :: own Frame -> i64 -> i64 -> i64 -> i64 -> str -> i64 -> i64 -> own Frame
+fill(f, x, y, w, h, c, fg, bg) {
+	for yy in y..y + h {
+		for xx in x..x + w {
+			f = put(f, xx, yy, c, fg, bg, 0);
+		}
+	}
+	return f;
+}
+
+/* an SGR sequence for one cell's colours and attributes */
+pure fn sgr(fg: i64, bg: i64, attr: i64) -> own str {
+	let b = buf_new();
+	b.push("\x1b[0");
+	if attr & BOLD != 0 {
+		b.push(";1");
+	}
+	if attr & DIM != 0 {
+		b.push(";2");
+	}
+	if attr & ITALIC != 0 {
+		b.push(";3");
+	}
+	if attr & UNDERLINE != 0 {
+		b.push(";4");
+	}
+	if attr & REVERSE != 0 {
+		b.push(";7");
+	}
+	if fg >= 0 {
+		b.push(";38;2;${(fg >> 16) & 255};${(fg >> 8) & 255};${fg & 255}");
+	}
+	if bg >= 0 {
+		b.push(";48;2;${(bg >> 16) & 255};${(bg >> 8) & 255};${bg & 255}");
+	}
+	b.push("m");
+	return b.take();
+}
+
+/*
+ * diff: the escape sequences that turn the terminal's frame `old` into
+ * `new` (everything when `full`). Unchanged cells are skipped; the cursor
+ * is moved only where a run of changes starts, and colours are re-sent
+ * only when they differ.
+ */
+pure diff :: Frame -> Frame -> bool -> own str
+diff(old, f, full) {
+	let b = buf_new();
+	var cur_fg = -3;
+	var cur_bg = -3;
+	var cur_attr = -1;
+	var cx = -1;
+	var cy = -1;
+	let same_size = old.w == f.w && old.h == f.h;
+	if full || !same_size {
+		b.push("\x1b[0m\x1b[2J");
+	}
+	for y in 0..f.h {
+		for x in 0..f.w {
+			let i = y * f.w + x;
+			let c = f.ch[i];
+			if c.len() == 0 {
+				/* the right half of a wide character: drawn with it */
+				continue;
+			}
+			let same = !full && same_size && old.ch[i] == c && old.fg[i] == f.fg[i] && old.bg[i] == f.bg[i] && old.attr[i] == f.attr[i];
+			if same {
+				continue;
+			}
+			if cx != x || cy != y {
+				b.push("\x1b[${y + 1};${x + 1}H");
+			}
+			if f.fg[i] != cur_fg || f.bg[i] != cur_bg || f.attr[i] != cur_attr {
+				b.push(sgr(f.fg[i], f.bg[i], f.attr[i]));
+				cur_fg = f.fg[i];
+				cur_bg = f.bg[i];
+				cur_attr = f.attr[i];
+			}
+			b.push(c.dup());
+			cx = x + 1;
+			cy = y;
+			/* a wide character moves the cursor two cells */
+			if x + 1 < f.w && f.ch[i + 1].len() == 0 {
+				cx = x + 2;
+			}
+		}
+	}
+	if b.len() > 0 {
+		b.push("\x1b[0m");
+	}
+	return b.take();
+}
+
+/* show frame f: the escape sequences to write, and f is what the terminal shows from now on */
+@changes(s)
+pure show :: Screen -> own Frame -> own str
+show(s, f) {
+	let out = diff(s.shown, f, s.full);
+	s.shown = f;
+	s.full = false;
+	return out;
+}
+
+/* a frame as plain text, one line per row (the UI tests) */
+pure dump :: Frame -> own str
+dump(f) {
+	let b = buf_new();
+	for y in 0..f.h {
+		for x in 0..f.w {
+			b.push(f.ch[y * f.w + x].dup());
+		}
+		b.push("\n");
+	}
+	return b.take();
+}

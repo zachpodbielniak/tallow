@@ -96,6 +96,8 @@ endif
 TALLOWC_SRCS := $(sort $(wildcard src/compiler/tallowc/*.tlw src/compiler/tallowc/*/*.tlw))
 TALLOWC_MAIN := src/compiler/tallowc/main.tlw
 STD_SRCS     := $(sort $(wildcard std/tallow/*.tlw))
+# tallow.extras.*: libraries beyond the core, installed under std/tallow/extras/
+EXTRAS_TUI_SRCS := $(sort $(wildcard std/tallow/extras/tui/*.tlw))
 STAGE1_C     := $(OUTDIR)/stage1/tallowc.c
 STAGE1       := $(OUTDIR)/stage1/tallow
 STAGE2_C     := $(OUTDIR)/stage2/tallowc.c

@@ -541,6 +541,8 @@ install: all
 	$(INSTALL) -m 644 $(RT_PC) $(DESTDIR)$(PKGCONFIGDIR)/
 	$(INSTALL) -m 644 $(RT_HDRS) $(DESTDIR)$(RTINCLUDEDIR)/
 	$(INSTALL) -m 644 $(STD_SRCS) $(DESTDIR)$(STDDIR)/tallow/
+	$(INSTALL) -d $(DESTDIR)$(STDDIR)/tallow/extras/tui
+	$(INSTALL) -m 644 $(EXTRAS_TUI_SRCS) $(DESTDIR)$(STDDIR)/tallow/extras/tui/
 	$(INSTALL) -d $(DESTDIR)$(LIBINCLUDEDIR)
 	$(INSTALL) -m 755 $(LIB_SHARED) $(DESTDIR)$(LIBDIR)/lib$(LIB_NAME).so.0
 	ln -sf lib$(LIB_NAME).so.0 $(DESTDIR)$(LIBDIR)/lib$(LIB_NAME).so
