@@ -1,0 +1,238 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallow.extras.tui.text - text measured in terminal cells.
+ *
+ * Tallow strings index bytes; the screen needs characters and their
+ * width (East Asian wide characters take two cells, combining marks
+ * none). GLib's Unicode tables do the work in src/its top-level inline c block
+ * (docs/development/tallow-gaps.org: there is no code-point iteration in
+ * the Tallow prelude); they have no effects, so they are declared
+ * `pure extern fn` and everything here is pure.
+ */
+module tallow.extras.tui.text;
+
+/* the C this module needs that an inline c block in a function cannot be: file-scope state, signal handlers, the atexit hook (term) or the pure width functions (text) */
+inline c {
+/*
+ * Terminal cells and widths of UTF-8 text.
+ *
+ * The screen needs characters and their width in cells (East Asian wide
+ * characters take two, combining marks none). GLib's Unicode tables have
+ * the answers and the Tallow prelude has no code-point iteration, so
+ * these two functions stay C. They have no effects, so tallow.extras.tui.text
+ * declares them `pure extern fn`, and every widget that measures text can
+ * be pure (an `inline c` block never can be).
+ * docs/development/tallow-gaps.org explains why it exists.
+ */
+
+#include <glib.h>
+#include <string.h>
+
+/**
+ * ttui_text_cells:
+ * @s: UTF-8 text (anything else is read as Latin-1)
+ *
+ * Split @s into screen cells. A wide character is followed by an empty
+ * string (the cell it covers); combining marks join the character before
+ * them; control characters become "?".
+ *
+ * Returns: (transfer full) (element-type utf8): the cells
+ */
+static GPtrArray *
+ttui_text_cells(
+	const gchar    *s
+){
+	GPtrArray *out;
+	const gchar *p;
+	g_autofree gchar *fixed = NULL;
+
+	out = g_ptr_array_new_with_free_func(g_free);
+	p = s;
+	/* not UTF-8: show the bytes as Latin-1 so nothing is lost */
+	if (!g_utf8_validate(s, -1, NULL)) {
+		fixed = g_convert(s, -1, "UTF-8", "ISO-8859-1", NULL, NULL, NULL);
+		if (fixed == NULL)
+			return out;
+		p = fixed;
+	}
+	while (*p != '\0') {
+		gunichar c = g_utf8_get_char(p);
+		const gchar *next = g_utf8_next_char(p);
+
+		if (g_unichar_iszerowidth(c) && out->len > 0) {
+			/* a combining mark joins the last visible cell */
+			guint last = out->len - 1;
+			gchar *joined;
+
+			while (last > 0 && ((gchar *)g_ptr_array_index(out, last))[0] == '\0')
+				last--;
+			joined = g_strdup_printf("%s%.*s", (gchar *)g_ptr_array_index(out, last), (int)(next - p), p);
+			g_free(g_ptr_array_index(out, last));
+			g_ptr_array_index(out, last) = joined;
+		} else if (c < 0x20 || c == 0x7f) {
+			g_ptr_array_add(out, g_strdup("?"));
+		} else {
+			g_ptr_array_add(out, g_strndup(p, next - p));
+			if (g_unichar_iswide(c))
+				g_ptr_array_add(out, g_strdup(""));
+		}
+		p = next;
+	}
+	return out;
+}
+
+/**
+ * ttui_text_width:
+ * @s: UTF-8 text (anything else counts one cell per byte)
+ *
+ * Returns: the width of @s in terminal cells
+ */
+static gint64
+ttui_text_width(
+	const gchar    *s
+){
+	const gchar *p;
+	gint64 w;
+
+	p = s;
+	w = 0;
+	if (!g_utf8_validate(s, -1, NULL))
+		return (gint64)strlen(s);
+	while (*p != '\0') {
+		gunichar c = g_utf8_get_char(p);
+
+		if (!g_unichar_iszerowidth(c))
+			w += g_unichar_iswide(c) ? 2 : 1;
+		p = g_utf8_next_char(p);
+	}
+	return w;
+}
+
+/**
+ * ttui_text_braille:
+ * @dots: the eight dots of a braille cell as bits, Unicode's order
+ *   (0x01 0x08 / 0x02 0x10 / 0x04 0x20 / 0x40 0x80, top to bottom, left
+ *   and right column)
+ *
+ * The graphs draw two samples by four levels per cell with these.
+ *
+ * Returns: (transfer full): the character U+2800 + @dots
+ */
+static inline gchar *
+ttui_text_braille(
+	gint64          dots
+){
+	gchar buf[8];
+	gint n;
+
+	n = g_unichar_to_utf8((gunichar)(0x2800 + (dots & 0xff)), buf);
+	buf[n] = '\0';
+	return g_strdup(buf);
+}
+}
+
+/*
+ * cells: s split into screen cells. A wide character is followed by an
+ * empty string (the cell it covers); combining marks join the character
+ * before them; control characters become "?".
+ */
+pure extern fn cells(s: str) -> own [str] = "ttui_text_cells";
+
+/* the width of s in cells */
+pure extern fn width(s: str) -> i64 = "ttui_text_width";
+
+/* the braille cell with these dots (bits in Unicode's order: 1 2 3 = 0x01 0x02 0x04 left, 0x08 0x10 0x20 right, 0x40 0x80 the bottom row) */
+pure extern fn braille(dots: i64) -> own str = "ttui_text_braille";
+
+/*
+ * the widest a terminal gets: its size is an unsigned short (struct
+ * winsize). Padding is never asked for more.
+ */
+let MAX_CELLS = 65535;
+
+/* s cut to at most n cells, ending in "…" (or "~" when ascii) if cut */
+pure fit :: str -> i64 -> bool -> own str
+	ensures width(result) <= n || (n <= 0 && result.len() == 0)
+fit(s, n, unicode) {
+	if n <= 0 {
+		return "".dup();
+	}
+	if width(s) <= n {
+		return s.dup();
+	}
+	let cs = cells(s);
+	let b = buf_new();
+	var w = 0;
+	var i = 0;
+	while i < cs.len() {
+		/* a wide character and its spacer (the empty cell after it) are two cells that go together */
+		var cw = 1;
+		if i + 1 < cs.len() && cs[i + 1].len() == 0 {
+			cw = 2;
+		}
+		if w + cw > n - 1 {
+			break;
+		}
+		b.push(cs[i].dup());
+		w += cw;
+		i += cw;
+	}
+	if unicode {
+		b.push("…");
+	} else {
+		b.push("~");
+	}
+	return b.take();
+}
+
+/* s padded with spaces (or cut) to exactly n cells */
+pure pad :: str -> i64 -> bool -> own str
+	requires n <= MAX_CELLS
+	ensures width(result) == n || (n <= 0 && result.len() == 0)
+pad(s, n, unicode) {
+	let f = fit(s, n, unicode);
+	let w = width(f);
+	if w >= n {
+		return f;
+	}
+	return "${f}${" ".repeat(n - w)}";
+}
+
+/* s right-aligned in n cells */
+pure pad_left :: str -> i64 -> bool -> own str
+	requires n <= MAX_CELLS
+	ensures width(result) == n || (n <= 0 && result.len() == 0)
+pad_left(s, n, unicode) {
+	let f = fit(s, n, unicode);
+	let w = width(f);
+	if w >= n {
+		return f;
+	}
+	return "${" ".repeat(n - w)}${f}";
+}
+
+/* s centred in n cells */
+pure center :: str -> i64 -> bool -> own str
+	requires n <= MAX_CELLS
+	ensures width(result) == n || (n <= 0 && result.len() == 0)
+center(s, n, unicode) {
+	let f = fit(s, n, unicode);
+	let w = width(f);
+	if w >= n {
+		return f;
+	}
+	let left = (n - w) / 2;
+	return "${" ".repeat(left)}${f}${" ".repeat(n - w - left)}";
+}
+
+/* does `hay` contain every whitespace-separated word of `needle`, any case */
+pure matches :: str -> str -> bool
+matches(hay, needle) {
+	let h = hay.lower();
+	for w in needle.lower().split(" ") {
+		if w.len() > 0 && !h.contains(w) {
+			return false;
+		}
+	}
+	return true;
+}

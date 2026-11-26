@@ -62,6 +62,7 @@ All of them are =pure= (tallow 0.25.0); the ones that change the buffer (=push*=
 | =tallow.lua= (=Lua=) | =LuaState= (=new=, =name=, =dostring= (needs =ffi=), =dofile= (=ffi=, =fs.read=), =has_function=, =remove=), =current_name=; with =@lua= exports ([[file:../language/inline-blocks.org::#lua-host][Lua host]]) | 0.16.0 |
 | =tallow.units= | the SI units of measure: base =m=, =kg=, =s=, =A=, =K=, =mol=, =cd=; derived =Hz= (=1/s=), =N= (=kg*m/s^2=), =Pa= (=N/m^2=), =J= (=N*m=), =W= (=J/s=), =C= (=A*s=), =V= (=W/A=), =ohm= (=V/A=) ([[file:../language/units.org][units]]) | 0.30.0 |
 | =tallow.list= (=L=) | =map=, =map_indexed=, =filter=, =fold=, =each=, =any=, =all=, =count=, =find=, =index_of=, =take=, =drop=, =reverse=, =range=, =sum= (see below) | 0.5.0 |
+| =tallow.extras.tui.*= | terminal UIs: =term=, =screen=, =text=, =input= ([[#extras][extras]]) | 0.36.0 |
 | =tallow.fuzz= | the pure core of =tallow fuzz=: a seeded generator as a value, domains, generation, shrinking, the text forms of values, and the harness's readers (see below) | 0.31.0 |
 
 * tallow.list
@@ -153,3 +154,29 @@ fn main() {
 #+end_src
 
 The module's own =test= blocks (=tallow test std/tallow/fuzz.tlw=) cover the generator, the bounds, shrinking and the round trip through =encode= and the readers.
+
+* tallow.extras
+:PROPERTIES:
+:CUSTOM_ID: extras
+:END:
+=std/tallow/extras/= holds libraries that are not part of the language's core but that more than one program wants: useful, tested, versioned with tallow, installed with it (=$(STDDIR)/tallow/extras/=) and imported like any std module. A module that needs C the language cannot express keeps it in a top-level =inline c= block of its own, so using it needs no header and no extra flags. New extras land like the rest of std: tests in =tests/corpus/run/=, a row here and the skill's reference.
+
+** tallow.extras.tui
+The terminal layer of szzl and smokepoint, shared (0.36.0). Everything but =term= is pure, so an application's frames are tested as text.
+| Module | Pure | What |
+|--------+------+------|
+| =tallow.extras.tui.term= (=TERM=) | no | the terminal: =is_tty=, =enter(mouse)= (raw mode, the alternate screen, mouse reporting), =leave=, =cols=, =rows=, =read_input= (the bytes waiting on stdin), =write_out=, =watch_signals=, =take_signal= (SIGINT, SIGTERM, SIGHUP set a flag), =take_resize= (SIGWINCH). The saved termios, the signal handlers and an =atexit= hook live in its =inline c= block, so a crash or =exit= restores the terminal |
+| =tallow.extras.tui.screen= (=SC=) | yes | a =Screen= (size, unicode) and =Frame=s of cells (text, colours, attributes): =new=, =resize=, =canvas=, =clear=, =put=, =paint=, =text=, =fill=, =diff= (the escape sequences that turn one frame into the next, only for changed cells), =show=, =dump= (a frame as plain text, for tests) |
+| =tallow.extras.tui.text= (=TX=) | yes | display width: =width=, =cells= (a wide character then =""=), =fit= (cut with =…=), =pad=, =pad_left=, =center=, =matches= (case-insensitive contains), =braille= (a braille cell from a dot mask); the width functions are =pure extern fn=s over GLib's Unicode tables |
+| =tallow.extras.tui.input= (=IN=) | mostly | =decode= (bytes to key names: =j=, =C-d=, =up=, =S-tab=, =wheel-down=, =mouse-1@x,y=), =mouse_name=, =mouse_at=, =typed= |
+
+#+begin_src tallow
+import tallow.extras.tui.screen as SC;
+import tallow.extras.tui.text as TX;
+
+fn main() {
+	var f = SC.canvas(SC.new(20, 1), 0, 0);
+	f = SC.text(f, 0, 0, 20, TX.pad("hello", 8, true), 1, 0, 0);
+	print(SC.dump(f));
+}
+#+end_src

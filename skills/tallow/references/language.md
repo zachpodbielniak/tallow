@@ -154,7 +154,7 @@ Dictionary passing: one C fn with `const DescribeVtable *tlw_dict_a`; `x.describ
 
 ## Generics (tallow 0.5)
 
-`map :: [a] -> (fn(a) -> b) -> own [b]` (lowercase non-type names are type variables) or `fn first<T>(xs: [T], d: T) -> T`. Bound per call from arguments (lambdas last); E0406 if not inferable. One C function per binding: `map__i64__str`. Errors in an instance point at the generic's lines. `std`: `import tallow.list as L;` — map, map_indexed, filter, fold, each, any, all, count, find, index_of, take, drop, reverse, range, sum (selection results are `[borrow a]`).
+`map :: [a] -> (fn(a) -> b) -> own [b]` (lowercase non-type names are type variables) or `fn first<T>(xs: [T], d: T) -> T`. Bound per call from arguments (lambdas last); E0406 if not inferable. One C function per binding: `map__i64__str`. Errors in an instance point at the generic's lines. `std`: extras live under `tallow.extras.*` (0.36.0): `tallow.extras.tui.{term,screen,text,input}` for terminal UIs (raw mode, frames with diffs, display width, key decoding; see docs/reference/stdlib.org#extras). `import tallow.list as L;` — map, map_indexed, filter, fold, each, any, all, count, find, index_of, take, drop, reverse, range, sum (selection results are `[borrow a]`).
 
 ## Optionals
 

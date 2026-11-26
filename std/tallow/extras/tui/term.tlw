@@ -1,0 +1,263 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallow.extras.tui.term - the terminal itself: raw mode, the alternate screen,
+ * its size, reading key bytes and writing frames.
+ *
+ * Tallow has no termios or ioctl, so these are `inline c` over the state
+ * in its top-level inline c block (docs/reference/stdlib.org). The restore
+ * also runs from an atexit hook and the fatal-signal handlers, so a crash
+ * never leaves the shell in raw mode.
+ *
+ * Signals: SIGINT/SIGTERM/SIGHUP only set a flag the frame timer reads
+ * (take_signal); SIGWINCH sets the resize flag (take_resize). Raw mode
+ * turns Ctrl+C into a key (0x03), so SIGINT normally comes from `kill`.
+ */
+module tallow.extras.tui.term;
+
+/* the C this module needs that an inline c block in a function cannot be: file-scope state, signal handlers, the atexit hook (term) or the pure width functions (text) */
+inline c {
+/*
+ * The terminal state tallow.extras.tui.term needs at file scope.
+ *
+ * Tallow's `inline c` blocks are function bodies, and a signal handler or
+ * an atexit hook needs a C function with a fixed address and global state
+ * it can reach. This header holds exactly that and nothing else; its user is
+ * rendered to a single C file, so `static` keeps it private to it.
+ * docs/development/tallow-gaps.org explains why it exists.
+ */
+
+#include <errno.h>
+#include <signal.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <termios.h>
+#include <unistd.h>
+
+/* the termios to restore, and whether raw mode is on */
+static struct termios ttui_term_saved;
+static volatile sig_atomic_t ttui_term_raw = 0;
+/* the last quit signal (SIGINT, SIGTERM, SIGHUP) and a pending resize */
+static volatile sig_atomic_t ttui_term_signal = 0;
+static volatile sig_atomic_t ttui_term_winch = 0;
+
+/*
+ * ttui_term_restore:
+ *
+ * Leave raw mode: show the cursor, end mouse reporting and bracketed paste, leave the
+ * alternate screen and restore the saved termios. Async-signal-safe and
+ * idempotent, so the atexit hook, the fatal-signal handler and a normal
+ * quit can all call it.
+ */
+static void
+ttui_term_restore(
+	void
+){
+	static const char seq[] = "\033[0m\033[?1006l\033[?1000l\033[?2004l\033[?25h\033[?1049l";
+	ssize_t n;
+
+	if (!ttui_term_raw)
+		return;
+	ttui_term_raw = 0;
+	n = write(STDOUT_FILENO, seq, sizeof seq - 1);
+	(void)n;
+	tcsetattr(STDIN_FILENO, TCSAFLUSH, &ttui_term_saved);
+}
+
+/* SIGINT, SIGTERM, SIGHUP: remember it for the frame timer */
+static void
+ttui_term_on_quit(
+	int sig
+){
+	ttui_term_signal = sig;
+}
+
+/* SIGWINCH: redraw at the next frame */
+static void
+ttui_term_on_winch(
+	int sig
+){
+	(void)sig;
+	ttui_term_winch = 1;
+}
+
+/* SIGSEGV, SIGABRT, ...: put the terminal back, then die as before */
+static void
+ttui_term_on_fatal(
+	int sig
+){
+	ttui_term_restore();
+	signal(sig, SIG_DFL);
+	raise(sig);
+}
+
+/*
+ * ttui_term_install_signals:
+ *
+ * The quit flags, the resize flag and the fatal handlers. Safe to call
+ * more than once.
+ */
+static void
+ttui_term_install_signals(
+	void
+){
+	struct sigaction sa;
+
+	memset(&sa, 0, sizeof sa);
+	sigemptyset(&sa.sa_mask);
+	sa.sa_handler = ttui_term_on_quit;
+	sigaction(SIGINT, &sa, NULL);
+	sigaction(SIGTERM, &sa, NULL);
+	sigaction(SIGHUP, &sa, NULL);
+	sa.sa_handler = ttui_term_on_winch;
+	sa.sa_flags = SA_RESTART;
+	sigaction(SIGWINCH, &sa, NULL);
+	sa.sa_handler = ttui_term_on_fatal;
+	sa.sa_flags = SA_RESETHAND;
+	sigaction(SIGSEGV, &sa, NULL);
+	sigaction(SIGABRT, &sa, NULL);
+	sigaction(SIGBUS, &sa, NULL);
+	sigaction(SIGFPE, &sa, NULL);
+	/* a closed pipe is an error return, not a death */
+	signal(SIGPIPE, SIG_IGN);
+}
+}
+
+/* are stdin and stdout terminals (the TUI needs both) */
+is_tty :: () -> bool
+is_tty() = inline c () -> bool {
+	return isatty(STDIN_FILENO) && isatty(STDOUT_FILENO);
+}
+
+/*
+ * enter: raw mode, the alternate screen, hidden cursor and bracketed
+ * paste, with the restore installed. False when stdin is not a terminal.
+ */
+enter :: bool -> bool
+enter(mouse) = inline c (mouse) -> bool {
+	struct termios raw;
+	static const char seq[] = "\033[?1049h\033[?25l\033[?2004h\033[2J\033[H";
+	/* button presses and the wheel, in SGR form (no motion reports) */
+	static const char mouse_on[] = "\033[?1000h\033[?1006h";
+	ssize_t n;
+
+	if (!isatty(STDIN_FILENO))
+		return FALSE;
+	if (tcgetattr(STDIN_FILENO, &ttui_term_saved) != 0)
+		return FALSE;
+	raw = ttui_term_saved;
+	raw.c_iflag &= ~(tcflag_t)(BRKINT | ICRNL | INPCK | ISTRIP | IXON);
+	raw.c_oflag &= ~(tcflag_t)(OPOST);
+	raw.c_cflag |= CS8;
+	raw.c_lflag &= ~(tcflag_t)(ECHO | ICANON | IEXTEN | ISIG);
+	raw.c_cc[VMIN] = 0;
+	raw.c_cc[VTIME] = 0;
+	if (tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw) != 0)
+		return FALSE;
+	ttui_term_raw = 1;
+	atexit(ttui_term_restore);
+	ttui_term_install_signals();
+	n = write(STDOUT_FILENO, seq, sizeof seq - 1);
+	if (mouse)
+		n = write(STDOUT_FILENO, mouse_on, sizeof mouse_on - 1);
+	(void)n;
+	return TRUE;
+}
+
+/* leave: the terminal as it was (safe to call twice) */
+leave :: () -> ()
+leave() = inline c () -> () {
+	ttui_term_restore();
+}
+
+/* the number of columns (80 when unknown) */
+cols :: () -> i64
+cols() = inline c () -> i64 {
+	struct winsize ws;
+
+	if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0)
+		return (gint64)ws.ws_col;
+	return 80;
+}
+
+/* the number of rows (24 when unknown) */
+rows :: () -> i64
+rows() = inline c () -> i64 {
+	struct winsize ws;
+
+	if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_row > 0)
+		return (gint64)ws.ws_row;
+	return 24;
+}
+
+/* what is waiting on stdin (never blocks; "" when nothing). NUL bytes
+ * (Ctrl+Space) would end the string, so they arrive as 0x80. */
+read_input :: () -> own str
+read_input() = inline c () -> own str {
+	GString *s = g_string_new(NULL);
+	char buf[4096];
+
+	for (;;) {
+		ssize_t n = read(STDIN_FILENO, buf, sizeof buf);
+
+		if (n > 0) {
+			ssize_t i;
+
+			for (i = 0; i < n; i++)
+				g_string_append_c(s, buf[i] == '\0' ? (char)0x80 : buf[i]);
+			if ((size_t)n < sizeof buf)
+				break;
+		} else if (n < 0 && errno == EINTR) {
+			continue;
+		} else {
+			break;
+		}
+	}
+	return g_string_free(s, FALSE);
+}
+
+/* write a frame to stdout, all of it */
+write_out :: str -> ()
+write_out(s) = inline c (s) -> () {
+	size_t len = strlen(s);
+	size_t done = 0;
+
+	while (done < len) {
+		ssize_t n = write(STDOUT_FILENO, s + done, len - done);
+
+		if (n < 0) {
+			if (errno == EINTR || errno == EAGAIN)
+				continue;
+			break;
+		}
+		done += (size_t)n;
+	}
+}
+
+/* the quit signal that arrived since the last call: 0, or its number */
+take_signal :: () -> i64
+take_signal() = inline c () -> i64 {
+	gint64 s = (gint64)ttui_term_signal;
+
+	ttui_term_signal = 0;
+	return s;
+}
+
+/* did the window change size since the last call */
+take_resize :: () -> bool
+take_resize() = inline c () -> bool {
+	gboolean r = ttui_term_winch != 0;
+
+	ttui_term_winch = 0;
+	return r;
+}
+
+/* the quit and resize flags without raw mode (daemon mode) */
+watch_signals :: () -> ()
+watch_signals() = inline c () -> () {
+	ttui_term_install_signals();
+}
+
+/* the bell, for errors when ui has no room for a message */
+bell :: () -> ()
+bell() = write_out("\x07")

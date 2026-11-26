@@ -1,0 +1,298 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallow.extras.tui.input - terminal bytes to key names.
+ *
+ * Key names are what the keymap (config `keys:`) and plugins
+ * (an application's bind command) use:
+ *
+ *   a  A  1  ?  /  :          printable characters as themselves
+ *   space enter tab backspace esc delete insert
+ *   up down left right home end pgup pgdn  f1 .. f12
+ *   C-a .. C-z                Control + letter
+ *   M-x                       Alt + key (ESC prefix)
+ *   S-left S-right S-up S-down  C-left ...   modified arrows (CSI 1;N)
+ *   S-tab                     back tab
+ *   paste:TEXT                bracketed paste, delivered as one event
+ *   mouse-left:X:Y  mouse-middle:X:Y  mouse-right:X:Y
+ *                             a button pressed at column X, row Y (from 0;
+ *                             SGR mouse reporting, ui.mouse)
+ *   wheel-up  wheel-down      the mouse wheel
+ *
+ * decode() is pure (bytes in, names out) so it is tested directly.
+ */
+module tallow.extras.tui.input;
+
+/* the name of a control byte, "" when it is not one */
+fn ctrl_name(b: u8) -> own str {
+	if b == 13 || b == 10 {
+		return "enter".dup();
+	}
+	if b == 9 {
+		return "tab".dup();
+	}
+	if b == 127 || b == 8 {
+		return "backspace".dup();
+	}
+	if b == 0x80 {
+		return "C-space".dup();
+	}
+	if b >= 1 && b <= 26 {
+		let letter = inline c (b) -> own str {
+			return g_strdup_printf("C-%c", (int)('a' + b - 1));
+		};
+		return letter;
+	}
+	return "".dup();
+}
+
+/* CSI modifier parameter (1;N) -> "S-", "M-", "C-" prefixes */
+pure fn mod_prefix(m: i64) -> own str {
+	let bits = m - 1;
+	var p = "".dup();
+	if bits & 4 != 0 {
+		p = "${p}C-";
+	}
+	if bits & 2 != 0 {
+		p = "${p}M-";
+	}
+	if bits & 1 != 0 {
+		p = "${p}S-";
+	}
+	return p;
+}
+
+/* the key of a final CSI / SS3 byte */
+pure fn final_name(f: u8) -> own str {
+	return match f {
+		'A' => "up".dup(),
+		'B' => "down".dup(),
+		'C' => "right".dup(),
+		'D' => "left".dup(),
+		'H' => "home".dup(),
+		'F' => "end".dup(),
+		'P' => "f1".dup(),
+		'Q' => "f2".dup(),
+		'R' => "f3".dup(),
+		'S' => "f4".dup(),
+		'Z' => "S-tab".dup(),
+		_ => "".dup(),
+	};
+}
+
+/* the key of a CSI N~ sequence */
+pure fn tilde_name(n: i64) -> own str {
+	return match n {
+		1 => "home".dup(),
+		2 => "insert".dup(),
+		3 => "delete".dup(),
+		4 => "end".dup(),
+		5 => "pgup".dup(),
+		6 => "pgdn".dup(),
+		7 => "home".dup(),
+		8 => "end".dup(),
+		15 => "f5".dup(),
+		17 => "f6".dup(),
+		18 => "f7".dup(),
+		19 => "f8".dup(),
+		20 => "f9".dup(),
+		21 => "f10".dup(),
+		23 => "f11".dup(),
+		24 => "f12".dup(),
+		_ => "".dup(),
+	};
+}
+
+/* the length of the UTF-8 sequence starting with byte b */
+pure fn utf8_len(b: u8) -> i64 {
+	if b < 0x80 {
+		return 1;
+	}
+	if b >= 0xf0 {
+		return 4;
+	}
+	if b >= 0xe0 {
+		return 3;
+	}
+	if b >= 0xc0 {
+		return 2;
+	}
+	return 1;
+}
+
+/*
+ * the key of an SGR mouse report's fields (button code, column and row
+ * from 1, pressed or released): presses and the wheel, "" for the rest
+ * (releases, motion)
+ */
+pure mouse_name :: i64 -> i64 -> i64 -> bool -> own str
+mouse_name(code, x, y, press) {
+	if !press || code & 32 != 0 {
+		return "".dup();
+	}
+	if code & 64 != 0 {
+		return match code & 1 { 0 => "wheel-up".dup(), _ => "wheel-down".dup() };
+	}
+	let b = code & 3;
+	var name = "".dup();
+	if b == 0 {
+		name = "mouse-left".dup();
+	} else if b == 1 {
+		name = "mouse-middle".dup();
+	} else if b == 2 {
+		name = "mouse-right".dup();
+	} else {
+		return "".dup();
+	}
+	return "${name}:${x - 1}:${y - 1}";
+}
+
+/* where a mouse key was pressed: (column, row) from 0, or (-1, -1) for other keys */
+pure mouse_at :: str -> (i64, i64)
+mouse_at(key) {
+	if !key.starts_with("mouse-") {
+		return (-1, -1);
+	}
+	let parts = key.split(":");
+	if parts.len() != 3 {
+		return (-1, -1);
+	}
+	return (parts[1].parse_i64() ?? -1, parts[2].parse_i64() ?? -1);
+}
+
+/*
+ * decode: the keys in a chunk of input. A lone ESC is "esc"; ESC
+ * followed by a key is that key with "M-". Unknown sequences are
+ * dropped rather than typed into prompts.
+ */
+decode :: str -> own [str]
+decode(s) {
+	var out: [str] = [];
+	let n = s.len();
+	var i = 0;
+	while i < n {
+		let b = s[i];
+		/* bracketed paste: ESC [ 200 ~ ... ESC [ 201 ~ */
+		if s[i..].starts_with("\x1b[200~") {
+			let rest = s[i + 6..];
+			let end = rest.find("\x1b[201~") ?? rest.len();
+			out.push("paste:${rest[0..end]}");
+			i += 6 + end + 6;
+			continue;
+		}
+		/* SGR mouse: ESC [ < code ; x ; y M (press) or m (release) */
+		if s[i..].starts_with("\x1b[<") {
+			var j = i + 3;
+			while j < n && ((s[j] >= '0' && s[j] <= '9') || s[j] == ';') {
+				j += 1;
+			}
+			if j >= n {
+				i = n;
+				continue;
+			}
+			let ps = s[i + 3..j].split(";");
+			if ps.len() == 3 {
+				let name = mouse_name(ps[0].parse_i64() ?? 3, ps[1].parse_i64() ?? 0, ps[2].parse_i64() ?? 0, s[j] == 'M');
+				if name.len() > 0 {
+					out.push(name);
+				}
+			}
+			i = j + 1;
+			continue;
+		}
+		if b == 27 {
+			if i + 1 >= n {
+				out.push("esc".dup());
+				i += 1;
+				continue;
+			}
+			let nb = s[i + 1];
+			if nb == '[' || nb == 'O' {
+				/* CSI or SS3: parameters, then a final byte */
+				var j = i + 2;
+				var params = "".dup();
+				while j < n && ((s[j] >= '0' && s[j] <= '9') || s[j] == ';') {
+					j += 1;
+				}
+				params = s[i + 2..j];
+				if j >= n {
+					i = n;
+					continue;
+				}
+				let fin = s[j];
+				var name = "".dup();
+				if fin == '~' {
+					let ps = params.split(";");
+					var first = 0;
+					if ps.len() > 0 {
+						first = ps[0].parse_i64() ?? 0;
+					}
+					name = tilde_name(first);
+				} else {
+					name = final_name(fin);
+				}
+				if name.len() > 0 && params.contains(";") {
+					let ps = params.split(";");
+					var m = 1;
+					if ps.len() > 1 {
+						m = ps[1].parse_i64() ?? 1;
+					}
+					name = "${mod_prefix(m)}${name}";
+				}
+				if name.len() > 0 {
+					out.push(name);
+				}
+				i = j + 1;
+				continue;
+			}
+			if nb == 27 {
+				out.push("esc".dup());
+				i += 1;
+				continue;
+			}
+			/* Alt + key */
+			let inner = decode(s[i + 1..i + 1 + utf8_len(nb)]);
+			if inner.len() > 0 {
+				out.push("M-${inner[0]}");
+			}
+			i += 1 + utf8_len(nb);
+			continue;
+		}
+		let c = ctrl_name(b);
+		if c.len() > 0 {
+			out.push(c);
+			i += 1;
+			continue;
+		}
+		if b == ' ' {
+			out.push("space".dup());
+			i += 1;
+			continue;
+		}
+		let l = utf8_len(b);
+		var e = i + l;
+		if e > n {
+			e = n;
+		}
+		out.push(s[i..e]);
+		i = e;
+	}
+	return out;
+}
+
+/* the text a key types into a prompt ("" for non-printing keys) */
+pure typed :: str -> own str
+typed(key) {
+	if key == "space" {
+		return " ".dup();
+	}
+	if key.starts_with("paste:") {
+		return key[6..].replace("\n", " ").replace("\r", "");
+	}
+	if key.len() == 1 && key[0] >= 32 {
+		return key.dup();
+	}
+	if key.len() > 1 && key[0] >= 0xc0 {
+		return key.dup();
+	}
+	return "".dup();
+}
