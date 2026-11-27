@@ -24,6 +24,7 @@ Imported into every module. All functions are =extern= bindings to [[file:runtim
 | =getenv(name)= | =-> ?str=; needs =env= |
 | =run_command(argv)= | =-> i64 ! GError= — run a program (inherited stdio), return its exit status; needs =exec= |
 | =sandbox_apply()= | =-> bool= — apply the set recorded by =uses sandbox(deferred);= now; =true= when the whole set was applied; idempotent; refused after =sandbox_decline=; needs nothing (0.24, [[file:../language/capabilities.org::#deferred][the deferred sandbox]]) |
+| =sandbox_apply_within(caps)= | =[str] -> bool= — apply only =caps=, a run-time part of the deferred set (="fs:DIR"=, ="net"=, ...); an entry the declared set does not cover is left out with a warning and makes it =false=; otherwise as =sandbox_apply()=; needs nothing (0.37, [[file:../language/capabilities.org::#deferred][the deferred sandbox]]) |
 | =sandbox_decline(reason)= | run deliberately unsandboxed: one notice on stderr (=TLW_CAPS_QUIET=1= silences it), later =sandbox_apply()= refused; needs nothing (0.24) |
 | =sandbox_active()= | =-> bool= — whether the process is confined by a capability sandbox (0.24) |
 | =str_bytes(s)= | =-> own [u8]= — the bytes of a string, O(1) indexing |

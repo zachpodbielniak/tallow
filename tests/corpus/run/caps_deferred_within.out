@@ -1,0 +1,5 @@
+whole: true
+active: true
+inside: written
+beside it in /tmp: denied
+idempotent: true

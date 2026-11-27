@@ -36,7 +36,7 @@ All codes: `docs/reference/diagnostics.org`. Format `file:line:col: error[CODE]:
 | E1001 / E1004 | unknown capability / wrong argument in `uses` | names: `fs fs.read fs.write net net.connect net.bind exec env ffi gui none`; paths for fs/exec, port numbers for net |
 | E1002 | a fn reaches a capability its grant lacks (notes show the call chain) | add it to the module's `uses` (or the fn's clause), or move the effect out; `tallow check --caps` lists needs |
 | E1003 | fn `uses` clause wider than the module's | add the capability to the module's `uses` first |
-| E1005 | `uses sandbox(deferred)` but a path of main returns/finishes without `sandbox_apply()` / `sandbox_decline(..)` | call one directly in main on every path (both if branches); constant `return`s nested in if/match are exempt |
+| E1005 | `uses sandbox(deferred)` but a path of main returns/finishes without `sandbox_apply()` / `sandbox_apply_within(..)` / `sandbox_decline(..)` | call one directly in main on every path (both if branches); constant `return`s nested in if/match are exempt |
 | E1006 | `sandbox(deferred)` outside main's module / main's clause | move it to the module that defines main |
 | E1101 / E1102 | units differ (0.30): `knots + psi`, `f64<m>` passed where `f64<s>` goes, a plain `5.0` where `f64<m>` goes | write literals with units (`5.0<m>`, `0.0<m>` in comparisons); convert with `.to<U>()` between scaled units (0.35) or a function, never a cast |
 | E1105 / E1106 | unit value into a C/GIR `f64` / `as` from one unit to another | strip in the open: `sqrt(x as f64)`; `as` only adds or strips a unit |

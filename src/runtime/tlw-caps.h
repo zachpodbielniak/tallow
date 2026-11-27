@@ -97,6 +97,50 @@ tlw_caps_sandbox_apply(
 );
 
 /**
+ * tlw_caps_covers:
+ * @granted: (array zero-terminated=1): a capability set, as for tlw_caps_apply()
+ * @cap: one capability ("fs.write:~/.config/app", "net.connect:443", "exec")
+ *
+ * Whether @granted already allows everything @cap allows: a path under a
+ * granted path of the same or a wider kind (`fs` covers `fs.read` and
+ * `fs.write`), `net` covering `net.connect` and `net.bind` and a kind
+ * without a port covering it with one, `exec` covering `exec:PATH`, and
+ * `env`, `ffi`, `gui` themselves. "~" and relative paths are resolved as
+ * tlw_caps_apply() resolves them. Pure; for tlw_caps_sandbox_apply_within().
+ *
+ * Returns: %TRUE when @cap is within @granted
+ */
+gboolean
+tlw_caps_covers(
+	const gchar *const    *granted,
+	const gchar           *cap
+);
+
+/**
+ * tlw_caps_sandbox_apply_within:
+ * @caps: (element-type utf8): the part of the deferred set to apply
+ *
+ * Like tlw_caps_sandbox_apply(), but applies only @caps, which must lie
+ * within the set recorded by tlw_caps_defer(): the prelude's
+ * `sandbox_apply_within(caps)`. A program that learns at run time which
+ * directories it writes to or whether it needs the network (from its
+ * configuration) applies that, narrower than its compile-time `uses`
+ * list. An entry the recorded set does not cover is left out with a
+ * warning (`tallow: sandbox: X is not in the declared set; left out`) and
+ * the result is %FALSE; the sandbox is still applied with the rest, so a
+ * mistake narrows, never widens. The same rules as tlw_caps_sandbox_apply()
+ * otherwise: idempotent (later calls of either return the first result),
+ * refused after a decline, honours tlw_caps_inhibit(). Without a recorded
+ * set it changes nothing and reports tlw_caps_active().
+ *
+ * Returns: %TRUE when every entry of @caps was covered and applied whole
+ */
+gboolean
+tlw_caps_sandbox_apply_within(
+	GPtrArray      *caps
+);
+
+/**
  * tlw_caps_sandbox_decline:
  * @reason: why the program runs without its sandbox, for the notice
  *

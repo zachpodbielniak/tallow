@@ -183,6 +183,93 @@ test_caps_inactive(
 	g_assert_cmpint(tlw_caps_landlock_abi(), >=, 0);
 }
 
+/* tlw_caps_covers: what a declared set already allows (pure, no sandbox) */
+static void
+test_caps_covers(
+	void
+){
+	static const gchar *const set[] = { "fs.read:/", "fs:~", "net.connect:443", "exec:/usr/bin", "env", NULL };
+	static const gchar *const all_net[] = { "net", "exec", NULL };
+	static const gchar *const port_net[] = { "net:8080", NULL };
+
+	/* a path under a granted one, fs covering read and write */
+	g_assert_true(tlw_caps_covers(set, "fs.write:~/.config/app"));
+	g_assert_true(tlw_caps_covers(set, "fs:~/.local/share/app"));
+	g_assert_true(tlw_caps_covers(set, "fs.write:~/.config/app/../app"));
+	g_assert_true(tlw_caps_covers(set, "fs.read:/etc"));
+	g_assert_false(tlw_caps_covers(set, "fs.write:/etc"));
+	g_assert_false(tlw_caps_covers(set, "fs:/tmp"));
+	/* a sibling that only shares a prefix is not under it */
+	g_assert_false(tlw_caps_covers((const gchar *const []){ "fs:/tmp/a", NULL }, "fs:/tmp/ab"));
+	g_assert_true(tlw_caps_covers((const gchar *const []){ "fs:/tmp/a", NULL }, "fs:/tmp/a/b"));
+	/* ".." cannot climb out of a granted directory */
+	g_assert_false(tlw_caps_covers(set, "fs.write:~/../../etc"));
+	/* ports: one granted port covers itself only; net covers every right */
+	g_assert_true(tlw_caps_covers(set, "net.connect:443"));
+	g_assert_false(tlw_caps_covers(set, "net.connect:80"));
+	g_assert_false(tlw_caps_covers(set, "net.connect"));
+	g_assert_false(tlw_caps_covers(set, "net"));
+	g_assert_true(tlw_caps_covers(all_net, "net.bind:22"));
+	g_assert_true(tlw_caps_covers(all_net, "net"));
+	g_assert_true(tlw_caps_covers(port_net, "net.connect:8080"));
+	g_assert_true(tlw_caps_covers(port_net, "net:8080"));
+	g_assert_false(tlw_caps_covers(port_net, "net.bind:8081"));
+	/* exec: all programs covers a directory of them, a directory not all */
+	g_assert_true(tlw_caps_covers(all_net, "exec:/usr/bin"));
+	g_assert_true(tlw_caps_covers(set, "exec:/usr/bin/sub"));
+	g_assert_false(tlw_caps_covers(set, "exec"));
+	/* the plain kinds */
+	g_assert_true(tlw_caps_covers(set, "env"));
+	g_assert_false(tlw_caps_covers(set, "ffi"));
+	g_assert_false(tlw_caps_covers(set, "gui"));
+	g_assert_false(tlw_caps_covers(set, NULL));
+	g_assert_false(tlw_caps_covers(NULL, "env"));
+}
+
+/* tlw_caps_sandbox_apply_within: only the covered part applies; the rest is left out */
+static void
+test_caps_apply_within(
+	void
+){
+	if (tlw_caps_landlock_abi() < 1) {
+		g_test_skip("the kernel has no Landlock");
+		return;
+	}
+	if (g_test_subprocess()) {
+		static const gchar *const set[] = { "fs:/tmp", NULL };
+		/* named after the parent, which removes it: the child may write in it, not delete it from /tmp */
+		g_autofree gchar *dir = g_strdup_printf("/tmp/tlw-test-within-%d", (gint)getppid());
+		g_autofree gchar *inside = g_build_filename(dir, "f", NULL);
+		g_autofree gchar *outside = g_strdup_printf("/tmp/tlw-test-within-out-%d", (gint)getpid());
+		g_autofree gchar *cap = g_strdup_printf("fs:%s", dir);
+		g_autoptr(GPtrArray) want = g_ptr_array_new();
+
+		g_assert_cmpint(g_mkdir_with_parents(dir, 0700), ==, 0);
+		tlw_caps_defer(set);
+		g_assert_false(tlw_caps_active());
+		g_ptr_array_add(want, cap);
+		g_ptr_array_add(want, (gpointer)"fs:/var/tmp");
+		/* /var/tmp is not declared: left out, so not whole */
+		g_assert_false(tlw_caps_sandbox_apply_within(want));
+		g_assert_true(tlw_caps_active());
+		g_assert_cmpint(open_errno(inside, O_WRONLY | O_CREAT), ==, 0);
+		g_assert_cmpint(open_errno(outside, O_WRONLY | O_CREAT), ==, EACCES);
+		g_assert_cmpint(open_errno("/var/tmp/tlw-test-within", O_WRONLY | O_CREAT), ==, EACCES);
+		/* idempotent, and sandbox_apply() now returns the same */
+		g_assert_false(tlw_caps_sandbox_apply());
+		g_assert_cmpint(unlink(inside), ==, 0);
+		return;
+	}
+	g_test_trap_subprocess(NULL, 0, G_TEST_SUBPROCESS_DEFAULT);
+	{
+		g_autofree gchar *dir = g_strdup_printf("/tmp/tlw-test-within-%d", (gint)getpid());
+
+		(void)rmdir(dir);
+	}
+	g_test_trap_assert_passed();
+	g_test_trap_assert_stderr("*fs:/var/tmp is not in the declared set; left out*");
+}
+
 int
 main(
 	int     argc,
@@ -196,5 +283,7 @@ main(
 	g_test_add_func("/caps/exec-net-granted", test_caps_exec_net_granted);
 	g_test_add_func("/caps/unknown", test_caps_unknown);
 	g_test_add_func("/caps/inhibit", test_caps_inhibit);
+	g_test_add_func("/caps/covers", test_caps_covers);
+	g_test_add_func("/caps/apply-within", test_caps_apply_within);
 	return g_test_run();
 }

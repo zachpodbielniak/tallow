@@ -637,6 +637,153 @@ tlw_caps_sandbox_apply(
 	return sandbox_full;
 }
 
+/* a capability path as tlw_caps_apply() resolves it ("~", relative), canonical */
+static gchar *
+covers_path(
+	const gchar    *path
+){
+	g_autofree gchar *abs = NULL;
+
+	if (path == NULL || path[0] == '\0')
+		path = "/";
+	if (path[0] == '~' && (path[1] == '\0' || path[1] == '/'))
+		abs = g_build_filename(g_get_home_dir(), path + 1, NULL);
+	else if (!g_path_is_absolute(path)) {
+		g_autofree gchar *cwd = g_get_current_dir();
+
+		abs = g_build_filename(cwd, path, NULL);
+	} else
+		abs = g_strdup(path);
+	return g_canonicalize_filename(abs, NULL);
+}
+
+/* is `inner` the directory `outer` or under it */
+static gboolean
+covers_under(
+	const gchar    *inner,
+	const gchar    *outer
+){
+	g_autofree gchar *i = covers_path(inner);
+	g_autofree gchar *o = covers_path(outer);
+	gsize n;
+
+	if (g_strcmp0(o, "/") == 0)
+		return TRUE;
+	n = strlen(o);
+	return strncmp(i, o, n) == 0 && (i[n] == '\0' || i[n] == '/');
+}
+
+/* does the single granted entry `g` allow everything `cap` allows */
+static gboolean
+covers_one(
+	const gchar    *g,
+	const gchar    *cap
+){
+	g_autofree gchar *gname = NULL;
+	g_autofree gchar *cname = NULL;
+	const gchar *gcolon;
+	const gchar *ccolon;
+	const gchar *garg;
+	const gchar *carg;
+
+	gcolon = strchr(g, ':');
+	ccolon = strchr(cap, ':');
+	gname = gcolon != NULL ? g_strndup(g, gcolon - g) : g_strdup(g);
+	cname = ccolon != NULL ? g_strndup(cap, ccolon - cap) : g_strdup(cap);
+	garg = gcolon != NULL ? gcolon + 1 : NULL;
+	carg = ccolon != NULL ? ccolon + 1 : NULL;
+
+	/* filesystem: a path under a granted one, `fs` covering read and write */
+	if (g_str_has_prefix(cname, "fs")) {
+		if (g_strcmp0(gname, "fs") != 0 && g_strcmp0(gname, cname) != 0)
+			return FALSE;
+		return covers_under(carg != NULL ? carg : "/", garg != NULL ? garg : "/");
+	}
+
+	/* network: `net` covers both rights; a right without a port covers it with one */
+	if (g_str_has_prefix(cname, "net")) {
+		if (g_strcmp0(gname, "net") == 0) {
+			if (garg == NULL)
+				return TRUE;
+			/* "net:N" grants port N each way: only that port is covered */
+			return carg != NULL && g_ascii_strtoull(carg, NULL, 10) == g_ascii_strtoull(garg, NULL, 10);
+		}
+		if (g_strcmp0(gname, cname) != 0)
+			return FALSE;
+		if (garg == NULL)
+			return TRUE;
+		return carg != NULL && g_ascii_strtoull(carg, NULL, 10) == g_ascii_strtoull(garg, NULL, 10);
+	}
+
+	/* exec: all programs covers one directory of them */
+	if (g_strcmp0(cname, "exec") == 0) {
+		if (g_strcmp0(gname, "exec") != 0)
+			return FALSE;
+		if (garg == NULL)
+			return TRUE;
+		return carg != NULL && covers_under(carg, garg);
+	}
+
+	/* env, ffi, gui: themselves */
+	return g_strcmp0(gname, cname) == 0 && carg == NULL;
+}
+
+gboolean
+tlw_caps_covers(
+	const gchar *const    *granted,
+	const gchar           *cap
+){
+	guint i;
+
+	if (cap == NULL)
+		return FALSE;
+	for (i = 0; granted != NULL && granted[i] != NULL; i++) {
+		if (covers_one(granted[i], cap))
+			return TRUE;
+	}
+	return FALSE;
+}
+
+gboolean
+tlw_caps_sandbox_apply_within(
+	GPtrArray      *caps
+){
+	g_autoptr(GPtrArray) subset = NULL;
+	gboolean covered;
+	guint i;
+
+	/* the same gates as tlw_caps_sandbox_apply(): a decline is final, the first call decides */
+	if (sandbox_state == TLW_SANDBOX_DECLINED) {
+		caps_warn("sandbox_apply_within() after sandbox_decline() refused; the program runs without the sandbox");
+		return FALSE;
+	}
+	if (sandbox_state == TLW_SANDBOX_APPLIED)
+		return sandbox_full;
+	if (caps_deferred == NULL)
+		return caps_active;
+
+	/* only what the declared set covers: a mistake narrows, never widens */
+	subset = g_ptr_array_new();
+	covered = TRUE;
+	for (i = 0; caps != NULL && i < caps->len; i++) {
+		const gchar *cap = (const gchar *)g_ptr_array_index(caps, i);
+
+		if (tlw_caps_covers((const gchar *const *)caps_deferred, cap))
+			g_ptr_array_add(subset, (gpointer)cap);
+		else {
+			g_autofree gchar *msg = g_strdup_printf("%s is not in the declared set; left out", cap != NULL ? cap : "(null)");
+
+			caps_warn(msg);
+			covered = FALSE;
+		}
+	}
+	g_ptr_array_add(subset, NULL);
+
+	sandbox_state = TLW_SANDBOX_APPLIED;
+	sandbox_full = tlw_caps_apply((const gchar *const *)subset->pdata) && covered;
+	return sandbox_full;
+}
+
 void
 tlw_caps_sandbox_decline(
 	const gchar    *reason

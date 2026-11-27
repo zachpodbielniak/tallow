@@ -1,0 +1,26 @@
+/* @needs landlock: `uses sandbox(deferred)`: sandbox_apply_within applies a run-time part of the declared set, narrower than it (0.37) */
+uses fs("/tmp"), sandbox(deferred);
+
+fn try_write(path: str) -> own str {
+	return match write_file(path, "x\n") {
+		ok _ => "written".dup(),
+		err e => match e.message.contains("Permission denied") {
+			true => "denied".dup(),
+			false => e.message.dup(),
+		},
+	};
+}
+
+fn main() -> int ! GError {
+	/* known only at run time: the one directory this run writes to */
+	let dir = "/tmp/tallow-caps-within";
+	mkdir_p(dir)?;
+	/* main decides with apply_within, which satisfies E1005 like sandbox_apply() */
+	let whole = sandbox_apply_within(["fs:${dir}"]);
+	print("whole: ${whole}");
+	print("active: ${sandbox_active()}");
+	print("inside: ${try_write("${dir}/f.txt")}");
+	print("beside it in /tmp: ${try_write("/tmp/tallow-caps-within-beside.txt")}");
+	print("idempotent: ${sandbox_apply() == whole}");
+	return 0;
+}

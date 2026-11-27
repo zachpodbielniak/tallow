@@ -1046,7 +1046,9 @@ fn perform_live(d: Driver, vm: own Vm, p: Program, ext: i64, nargs: i64) -> own 
 	if p.caps_sandbox && p.caps_deferred && d.pol.prog.all {
 		if x.cname == "tlw_caps_sandbox_decline" {
 			d.declined = true;
-		} else if x.cname == "tlw_caps_sandbox_apply" && !d.declined {
+		} else if (x.cname == "tlw_caps_sandbox_apply" || x.cname == "tlw_caps_sandbox_apply_within") && !d.declined {
+			/* apply_within: the kernel holds the narrower set the call applied; the
+			 * VM's own policy stays the declared set, which covers it */
 			d.pol.prog = caps_resolve(caps_of(p.caps));
 			d.pol.prog.kernel = suet_caps_kernel();
 		}
