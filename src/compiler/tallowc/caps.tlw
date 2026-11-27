@@ -1008,7 +1008,7 @@ struct SdState {
 	bad: own [Loc],
 }
 
-/* is `e` a call of the prelude's sandbox_apply or sandbox_decline */
+/* is `e` a call of the prelude's sandbox_apply, sandbox_apply_within or sandbox_decline */
 pure fn sd_is_call(c: Compiler, e: Expr) -> bool {
 	if !(e.k is ECall) || e.item < 0 || e.builtin != BNone {
 		return false;
@@ -1017,7 +1017,7 @@ pure fn sd_is_call(c: Compiler, e: Expr) -> bool {
 	if !c.modules[e.item / ITEM_SHIFT].is_prelude {
 		return false;
 	}
-	return it.name == "sandbox_apply" || it.name == "sandbox_decline";
+	return it.name == "sandbox_apply" || it.name == "sandbox_apply_within" || it.name == "sandbox_decline";
 }
 
 /* an early exit's value: a constant, nothing that does the main work */

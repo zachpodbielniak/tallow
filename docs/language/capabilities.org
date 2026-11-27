@@ -4,7 +4,7 @@
 #+categories: tallow docs language capabilities security
 #+created: 2026-11-12T18:00:00-0500
 #+updated: 2026-11-12T23:00:00-0500
-#+version: 0.24.0
+#+version: 0.37.0
 
 * Overview
 :PROPERTIES:
@@ -197,6 +197,24 @@ fn main() -> int {
 
 - *The prologue records instead of applying.* =main= starts with =tlw_caps_defer(tlw_caps);=: the same set, kept for later. Nothing is confined until the program decides.
 - *=sandbox_apply() -> bool=* applies the recorded set exactly as the prologue would have (=tlw_caps_apply=: Landlock, seccomp, the same baseline and the same =tallow: sandbox: ...= warnings on a kernel that lacks a piece) and returns =true= when the whole set was applied. It is idempotent: later calls return what the first one did. After =sandbox_decline= it is refused: a warning, and =false=.
+- *=sandbox_apply_within(caps: [str]) -> bool=* (0.37) applies only =caps=, a part of the recorded set the program works out at run time: the directories its configuration names, the network only when a feature that needs it is on. Each entry is a capability string as the prologue records them (="fs:/path"=, ="fs.write:~/.local/state/app"=, ="net.connect:443"=, ="net"=, ="exec"=, ="exec:/usr/bin"=, ="env"=) and must lie within the declared set: a path under a declared path of the same or a wider kind (=fs= covers =fs.read= and =fs.write=; ="~"=, relative paths and =..= are resolved first, so =~/../../etc= is not under =~=), =net= covering =net.connect= and =net.bind=, a right without a port covering it with one, =exec= covering =exec:DIR=, and =env=, =ffi=, =gui= themselves. An entry the set does not cover is left out with a warning, =tallow: sandbox: X is not in the declared set; left out=, and the result is =false=; the sandbox is still applied with the rest, so a mistake narrows the sandbox and never widens it. The baseline (libraries, locale, =/proc/self=) is kept as always. Otherwise it is =sandbox_apply()=: idempotent with it (whichever runs first decides, and later calls of either return its result), refused after =sandbox_decline=, honouring =tlw_caps_inhibit()=, and it counts for E1005. The compile-time check is still against the declared set: =sandbox_apply_within= narrows what the kernel allows, not what the compiler allowed. On suet the kernel holds the narrower set and the VM's own policy the declared one.
+
+#+begin_src tallow
+uses fs.read("/"), fs("~"), net, sandbox(deferred);
+
+fn main() -> int {
+	/* from the configuration: where this run writes, and whether it posts webhooks */
+	var caps: [str] = ["fs.read:/".dup(), "fs:~/.config/app".dup(), "fs:~/.local/state/app".dup()];
+	if webhooks_enabled() {
+		caps.push("net".dup());
+	}
+	if !sandbox_apply_within(caps) {
+		printerr("app: the sandbox is only partly enforced");
+	}
+	return 0;
+}
+#+end_src
+
 - *=sandbox_decline(reason: str)=* records that the program deliberately runs without its sandbox and prints one notice on stderr, =tallow: sandbox: declined (REASON); running without the sandbox=, unless =TLW_CAPS_QUIET=1= is set. A later =sandbox_apply()= is refused. After the sandbox was applied it changes nothing (a sandbox cannot be lifted) and warns.
 - *=sandbox_active() -> bool=* says whether the process is confined (=tlw_caps_active=), in either mode, for a program that reports its status.
 - *Checking is unchanged.* Only the run-time enforcement waits. Every function, =main= included and the code that runs before =sandbox_apply()= (reading the configuration), is still checked against the declared set at compile time (E1002): a deferred program cannot reach anything its =uses= list does not grant, sandboxed or not. Declining loses the kernel's enforcement of paths and ports, not the static check of kinds.

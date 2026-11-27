@@ -34,6 +34,7 @@ extern fn run_command(argv: [str]) -> i64 ! GError = "tlw_run_command" uses exec
  * docs/language/capabilities.org#deferred */
 
 extern fn sandbox_apply() -> bool = "tlw_caps_sandbox_apply";
+extern fn sandbox_apply_within(caps: [str]) -> bool = "tlw_caps_sandbox_apply_within";
 extern fn sandbox_decline(reason: str) = "tlw_caps_sandbox_decline";
 extern fn sandbox_active() -> bool = "tlw_caps_active";
 
