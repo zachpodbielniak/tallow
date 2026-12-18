@@ -29,6 +29,7 @@ cap         = 'none' | IDENT ( '.' IDENT )* ( '(' ( STRING | INT ) ')' )? ;   (*
 item        = fn | signature | definition | struct | sum | extern | const
             | attribute item | iface | impl | test | cblock                    [0.5+; cblock 0.28]
             | unitdecl                                                        [0.30]
+            | newtype                                                         [0.39]
             ;
 fn          = ( 'pure' | 'async' )? 'unsafe'? 'fn' IDENT tparams? '(' params? ')' ret? body ;    [pure, tparams 0.5; async 0.7; unsafe 0.17]
             (* `unsafe fn`, `pure unsafe fn`; `unsafe` is a keyword from 0.17 *)
@@ -63,6 +64,7 @@ extern      = 'pure'? 'extern' 'fn' IDENT '(' params? ')' ret? ( '=' STRING )? (
 cblock      = 'inline' 'c' RAWBLOCK ;              (* a top-level item: C pasted after the declarations, 0.28 *)
 const       = 'let' IDENT ( ':' type )? '=' literal ';' ;   (* a literal may carry a unit: `let G = 9.81<m/s^2>;` 0.30 *)
 unitdecl    = 'unit' IDENT ( '=' scale? unit )? ';' ;       (* `unit` counts only here: an item starting `unit NAME` 0.30 *)
+newtype     = 'newtype' IDENT '=' type ';' ;              (* counts only here: an item starting `newtype NAME` 0.39 *)
 scale       = NUMBER ( ( '*' | '/' ) NUMBER )* '*' ;        (* unit km = 1000 * m; a scaled unit, 0.35 *)
 test        = 'test' STRING block ;                       (* run by `tallow test`; 0.8 *)
 #+end_example

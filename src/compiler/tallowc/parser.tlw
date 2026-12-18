@@ -1477,6 +1477,17 @@ fn parse_unit_decl(p: Parser) -> own Item {
 	return mk_item(IUnit { factors = factors, alias = alias, scale_text = text.take(), scale_num = num, scale_den = den }, l, name);
 }
 
+/* `newtype Email = str;` (0.39) */
+fn parse_newtype(p: Parser) -> own Item {
+	p.advance();
+	let l = p.here();
+	let name = p.expect_ident("a type name");
+	p.expect(Assign, "after the newtype's name");
+	let base = parse_type(p);
+	p.expect(Semi, "after the newtype");
+	return mk_item(INewtype { base = base }, l, name);
+}
+
 /* `! GError` after a return type */
 fn parse_fallible(p: Parser) -> bool {
 	if !p.at(Bang) {
@@ -3882,6 +3893,9 @@ fn parse_items(p: Parser, m: Module) {
 				} else if t.text == "unit" && nk == TIdent {
 					/* unit m; unit N = kg*m/s^2; (tallow 0.30) */
 					m.items.push(parse_unit_decl(p));
+				} else if t.text == "newtype" && nk == TIdent {
+					/* newtype Email = str; (0.39) */
+					m.items.push(parse_newtype(p));
 				} else if nk == ColonColon {
 					parse_signature(p);
 				} else if nk == LParen {

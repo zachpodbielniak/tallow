@@ -295,3 +295,16 @@ Units of measure (tallow 0.30) are checked by the compiler and erased: the C of 
 | =d ** 2= with =d: f64<m>=, =n ** 2= with =n: i64<s>= (0.35) | the C power as without units: =pow(d, 2.0)=, =tlw_pow_i64(n, 2)=; the type is =f64<m^2>= | units_pow |
 | =match t { 1<s> => .. }= (0.35) | the plain comparison: =if ((t == 1))= | units_patterns |
 | =d.to<km>()=, =v.to<m/s>()= with =v: f64<km/h>=, =n.to<m>()= with =n: i64<km>= (0.35) | the number times or over the exact factor: =(d / 1000.0)=, =((v * 5.0) / 18.0)=, =(n * 1000)= | units_scale |
+
+* Newtypes
+:PROPERTIES:
+:CUSTOM_ID: newtypes
+:END:
+Newtypes (tallow 0.39) are checked by the compiler and erased: the C is the C of the program with every newtype replaced by its base. See [[file:../language/newtypes.org][newtypes]].
+| Tallow | C | Golden |
+|--------+---+--------|
+| =newtype Email = str;= | nothing | newtypes |
+| =id: AccountId=, =email: Email= | the base type's C, with its ownership: =gint64 id;=, =gchar *email;= freed with =g_free= | newtypes |
+| =AccountId(7)=, =Email(address)=, =e.raw()= | the value itself: =7=, =address=, =e= | newtypes |
+| =a == b= on two =AccountId=, two =Email= | the base type's comparison: =(a == b)=, =tlw_str_eq(a, b)= | newtypes |
+| =same(a.id)= with =fn same<T>(x: T) -> T= | one instance per newtype, its name mangled in: =same__account_id(a->id)= | newtypes |

@@ -1933,7 +1933,7 @@ fn hier_item(sv: Server, c: Compiler, item: i64, uri: str) -> own str {
 		kind = SK_INTERFACE;
 	} else if it.k is IStruct {
 		kind = SK_STRUCT;
-	} else if it.k is IExternType {
+	} else if it.k is IExternType || it.k is INewtype {
 		kind = SK_CLASS;
 	} else if it.k is ISum {
 		kind = SK_ENUM;

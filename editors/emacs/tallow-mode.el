@@ -138,7 +138,8 @@ For example (\"--max-steps\" \"10000000\" \"--sandbox\")."
 
 (defconst tallow-contextual-keywords
   '("ok" "err" "free" "prefix" "where" "otherwise" "test" "weak" "uses"
-    "glob" "requires" "ensures" "decreases" "invariant" "from" "gir")
+    "glob" "requires" "ensures" "decreases" "invariant" "from" "gir"
+    "newtype")
   "Words that are keywords only in some places and stay usable as names.")
 
 (defconst tallow-ownership-keywords '("own" "borrow" "move")
@@ -333,7 +334,7 @@ of \"::\" and is followed by format characters only."
     ;; `ok v =>`, `where`, `uses fs`
     (,(rx line-start (* blank)
           (group (or "requires" "ensures" "decreases" "invariant" "where"
-                     "otherwise" "uses" "test"))
+                     "otherwise" "uses" "test" "newtype"))
           symbol-end)
      1 'font-lock-keyword-face)
     (,(rx symbol-start (group (or "ok" "err")) (+ blank) (any "a-z_") (* (any "A-Za-z0-9_"))
@@ -353,7 +354,7 @@ of \"::\" and is followed by format characters only."
           (group (any "a-z_") (* (any "A-Za-z0-9_"))) (* blank) "::" (not (any ":")))
      1 'font-lock-function-name-face)
     ;; the name a struct, type, iface, impl or extern type declares
-    (,(rx symbol-start (or "struct" "type" "iface") (+ blank)
+    (,(rx symbol-start (or "struct" "type" "newtype" "iface") (+ blank)
           (group (any "A-Za-z_") (* (any "A-Za-z0-9_"))))
      1 'font-lock-type-face)
     ;; the variants of a sum type: `| Name {`, `| Name`, `= Name |`
@@ -642,7 +643,7 @@ was inside it."
      1)
     ("Types" ,(rx line-start (* blank) (? "@" (+ (any "a-z_(),| ")) (+ space))
                   (? "extern" (+ blank))
-                  (or "struct" "type" "iface") (+ blank)
+                  (or "struct" "type" "newtype" "iface") (+ blank)
                   (group (any "A-Za-z_") (* (any "A-Za-z0-9_"))))
      1)
     (nil ,(rx line-start (* blank) (* (or "pure" "async" "unsafe" "extern") (+ blank))

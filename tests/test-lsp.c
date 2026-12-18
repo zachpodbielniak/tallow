@@ -1412,6 +1412,63 @@ test_lsp_shutdown_bounded(
 }
 
 /*
+ * test_lsp_newtypes:
+ *
+ * newtypes (0.39): hover names a value's newtype, and go-to-definition,
+ * references and rename find the name where it is used as a constructor
+ * (the checker rewrites `Email(x)` to x, the tools must not lose it).
+ */
+static void
+test_lsp_newtypes(
+	void
+){
+	static const gchar *const src =
+		"newtype Email = str;\n"
+		"\n"
+		"fn send(to: Email) {\n"
+		"\tprint(\"${to}\");\n"
+		"}\n"
+		"\n"
+		"fn main() {\n"
+		"\tlet e = Email(\"a@b\".dup());\n"
+		"\tsend(e);\n"
+		"}\n";
+	Ws ws;
+	g_autoptr(GString) in = g_string_new(NULL);
+	g_autofree gchar *out = NULL;
+	g_autofree gchar *r = NULL;
+	gint l;
+	gint c;
+
+	if (!have_tallow())
+		return;
+	ws_init(&ws, "lsp-newtypes", src);
+	init_msg(in, &ws, TRUE, NULL);
+	open_msg(in, ws.main_uri, src);
+	pos_of(src, "let e", 0, 4, &l, &c);
+	at_msg(in, 1, "textDocument/hover", ws.main_uri, l, c, NULL);
+	pos_of(src, "= Email(", 0, 3, &l, &c);
+	at_msg(in, 2, "textDocument/definition", ws.main_uri, l, c, NULL);
+	at_msg(in, 3, "textDocument/hover", ws.main_uri, l, c, NULL);
+	at_msg(in, 4, "textDocument/rename", ws.main_uri, l, c, ",\"newName\":\"Address\"");
+	end_msgs(in);
+	out = run_session(in, ws.dir, NULL);
+
+	r = reply_to(out, 1);
+	has(r, "(let) e: own Email");
+	g_free(r);
+	r = reply_to(out, 2);
+	has(r, "\"start\":{\"line\":0,\"character\":8}");
+	g_free(r);
+	r = reply_to(out, 3);
+	has(r, "newtype Email = str");
+	g_free(r);
+	r = reply_to(out, 4);
+	g_assert_cmpuint(count(r, "\"newText\":\"Address\""), ==, 3);
+	ws_clear(&ws);
+}
+
+/*
  * test_lsp_units:
  *
  * units of measure (0.30): hover shows a value's unit and a unit's
@@ -1555,6 +1612,7 @@ main(
 	g_test_add_func("/lsp/imports", test_lsp_imports);
 	g_test_add_func("/lsp/shutdown-bounded", test_lsp_shutdown_bounded);
 	g_test_add_func("/lsp/units", test_lsp_units);
+	g_test_add_func("/lsp/newtypes", test_lsp_newtypes);
 	g_test_add_func("/lsp/alias-variants", test_lsp_alias_variants);
 	return g_test_run();
 }

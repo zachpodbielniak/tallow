@@ -1,0 +1,76 @@
+newtypes.tlw:5:9: error[E1602]: the newtype `Loop` is defined in terms of itself
+     5 | newtype Loop = Loop2;
+       |         ^
+newtypes.tlw:7:15: error[E1601]: a newtype cannot stand for `?i64`; its base is a number, `bool`, `str`, an array, a map, or a struct, sum, extern type or newtype (write `?Opt` where the value may be missing)
+     7 | newtype Opt = ?i64;
+       |               ^
+newtypes.tlw:8:16: error[E1601]: a newtype cannot stand for `(i64, i64)`; its base is a number, `bool`, `str`, an array, a map, or a struct, sum, extern type or newtype (write `?Pair` where the value may be missing)
+     8 | newtype Pair = (i64, i64);
+       |                ^
+newtypes.tlw:22:7: error[E0401]: argument `i` of `want`: expected `Id`, found `i64`; make one with `Id(..)`
+    22 | 	want(5);
+       | 	     ^
+newtypes.tlw:23:7: error[E0401]: argument `i` of `want`: expected `Id`, found `Other`
+    23 | 	want(b);
+       | 	     ^
+newtypes.tlw:24:9: error[E0401]: argument `i` of `want`: expected `Id`, found `i64`; make one with `Id(..)`
+    24 | 	want(a.raw());
+       | 	       ^
+newtypes.tlw:25:15: error[E0401]: the initializer: expected `i64`, found `Id`; take the value out with `.raw()`
+    25 | 	let n: i64 = a;
+       | 	             ^
+newtypes.tlw:26:8: error[E0401]: argument `s` of `print`: expected `str`, found `Email`; take the value out with `.raw()`
+    26 | 	print(e);
+       | 	      ^
+newtypes.tlw:27:9: error[E0401]: argument `to` of `c_send`: expected `str`, found `Email`; take the value out with `.raw()`
+    27 | 	c_send(e);
+       | 	       ^
+newtypes.tlw:28:13: error[E0405]: invalid operands `Id` and `Id`: a newtype has only `==`, `!=` and, over a number or `str`, the orderings, between two of the same one; work on the value with `.raw()`
+    28 | 	print("${a + a}");
+       | 	           ^
+newtypes.tlw:29:13: error[E0405]: cannot compare `Id` with `Other`: a newtype has only `==`, `!=` and, over a number or `str`, the orderings, between two of the same one; work on the value with `.raw()`
+    29 | 	print("${a == b}");
+       | 	           ^
+newtypes.tlw:30:13: error[E0405]: cannot order `Id` and `i64`: a newtype has only `==`, `!=` and, over a number or `str`, the orderings, between two of the same one; work on the value with `.raw()`
+    30 | 	print("${a < 5}");
+       | 	           ^
+newtypes.tlw:31:11: error[E0405]: invalid operand `Id`
+    31 | 	print("${-a}");
+       | 	         ^
+newtypes.tlw:32:13: error[E0414]: cannot cast `Id` to `i64`; take the value out with `.raw()`
+    32 | 	print("${a as i64}");
+       | 	           ^
+newtypes.tlw:33:13: error[E0414]: cannot cast `i64` to `Id`; make one with `Id(..)`
+    33 | 	print("${5 as Id}");
+       | 	           ^
+newtypes.tlw:34:13: error[E0308]: type `Email` has no method `len`
+    34 | 	print("${e.len()}");
+       | 	           ^
+newtypes.tlw:35:12: error[E0404]: cannot index a value of type `Email`
+    35 | 	print("${e[0]}");
+       | 	          ^
+newtypes.tlw:36:12: error[E0404]: only strings can be sliced, not `Email`
+    36 | 	print("${e[0..1]}");
+       | 	          ^
+newtypes.tlw:37:13: error[E0401]: the value of `Id`: expected `i64`, found `str`
+    37 | 	let x = Id("five");
+       | 	           ^
+newtypes.tlw:38:10: error[E0402]: `Id` takes 1 argument, 0 given
+    38 | 	let y = Id();
+       | 	        ^
+newtypes.tlw:40:13: error[E0307]: type `P` has no field `x`
+    40 | 	print("${p.x}");
+       | 	           ^
+newtypes.tlw:42:3: error[E0503]: an integer pattern cannot match `Id`
+    42 | 		5 => print("five"),
+       | 		^
+newtypes.tlw:45:11: error[E0404]: cannot iterate a value of type `Email`
+    45 | 	for c in e {
+       | 	         ^
+newtypes.tlw:49:7: error[E0401]: the right-hand side: expected `Id`, found `i64`; make one with `Id(..)`
+    49 | 	m += 1;
+       | 	     ^
+newtypes.tlw:49:4: error[E0405]: compound assignment needs a number, not `Id`
+    49 | 	m += 1;
+       | 	  ^
+tallow: 25 errors

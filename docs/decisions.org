@@ -40,6 +40,7 @@
 | Units of measure | part of a number's type (=f64<m/s>=), a normalized product of base units with integer exponents, compared by canonical key; checked by pure functions (=tallowc.units=) and erased in the C; plain literals are dimensionless and units are written =5.0<m>=; =*= and =/= combine, =+=, =-=, comparisons need equal units; conversions only through functions, =as= adds or strips a unit but never relabels; units stop at C/GIR parameters (explicit =as f64=); E11xx codes (decided 2026-11-13 with 0.30; see [[#units][why]]) |
 | Scaled units | =unit km = 1000 * m;= is a base of its own with an exact integer-ratio factor; =x.to<U>()= converts between units whose expansions match, multiplying by the ratio; integers only by whole factors (E1115); no offsets (decided 2026-11-14 with 0.35; see [[#scaled-units][why]]) |
 | Unit variables | =fn sq<u>(x: f64<u>) -> f64<u^2>=: a =<...>= name marked =unit= or used only inside units; a rigid base unit in the body, erased, so one C function for every unit; solved per call by integer Gauss-Jordan elimination over unit keys (=tallowc.units=, pure) (decided 2026-11-14 with 0.35; see [[#unit-variables][why]]) |
+| Newtypes | =newtype Email = str;= is a type of its own while the program is checked (nothing of the base type applies unless listed) and is erased from the type table after the checks, so no backend knows newtypes; in with =Email(x)=, out with =.raw()=, no implicit conversion and no =as= (decided 2026-12-18 with 0.39; see [[file:language/newtypes.org][newtypes]]) |
 
 * Why these
 :PROPERTIES:

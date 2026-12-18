@@ -206,6 +206,14 @@ fn declare_item_types(c: Compiler, m: i64, i: i64, it: Item, tp: str) {
 				it.c_name = cname.dup();
 				it.c_snake = snake_case(cname);
 			}
+			INewtype { .. } => {
+				/* no C of its own (0.39): its names only key instances and methods */
+				it.ty = mk_type(c, KNew);
+				c.types[it.ty].item = id;
+				c.types[it.ty].brand = id;
+				it.c_name = "${tp}${it.name}";
+				it.c_snake = prefixed(c, m, snake_case(it.name));
+			}
 			IExternFn { cname, .. } => {
 				it.c_name = cname.dup();
 				if it.state_fn.len() > 0 {
@@ -221,6 +229,192 @@ fn declare_item_types(c: Compiler, m: i64, i: i64, it: Item, tp: str) {
 			_ => {}
 		}
 	}
+}
+
+/* ---- newtypes (tallow 0.39, docs/language/newtypes.org) ---- */
+
+/*
+ * resolve_newtype: the base type of newtype item `id`, resolved in its own
+ * module; -1 after reporting a base it cannot have (E1601) or a cycle
+ * (E1602). A base is one value held the way its C type is: no optional,
+ * tuple, function, future or `()`.
+ */
+fn resolve_newtype(c: Compiler, id: i64) -> i64 {
+	let it = item_of(c, id);
+	if it.nt_state == 2 {
+		return it.nt_base;
+	}
+	if it.nt_state == 1 {
+		c.d.error(it.loc, "E1602", "the newtype `${it.name}` is defined in terms of itself");
+		it.nt_state = 2;
+		return -1;
+	}
+	it.nt_state = 1;
+	let saved = c.cur_mod;
+	c.cur_mod = id / ITEM_SHIFT;
+	var t = -1;
+	match it.k {
+		INewtype { base } => {
+			t = resolve_type(c, base);
+			if !is_error(c, t) && c.types[t].kind == KNew && !c.types[t].nullable {
+				/* a newtype of a newtype: its base first, so cycles show */
+				if resolve_newtype(c, c.types[t].item) < 0 {
+					t = -1;
+				}
+			}
+			if t >= 0 && !is_error(c, t) {
+				let k = c.types[t].kind;
+				let generic = c.types[t].item >= 0 && item_of(c, c.types[t].item).is_generic;
+				if c.types[t].nullable || k == KTuple || k == KFn || k == KFuture || k == KUnit || k == KGError || k == KParam || generic {
+					c.d.error(base.loc, "E1601", "a newtype cannot stand for `${tname(c, t)}`; its base is a number, `bool`, `str`, an array, a map, or a struct, sum, extern type or newtype (write `?${it.name}` where the value may be missing)");
+					t = -1;
+				}
+			} else {
+				t = -1;
+			}
+		}
+		_ => {}
+	}
+	c.cur_mod = saved;
+	if it.nt_state != 2 {
+		it.nt_base = t;
+	}
+	it.nt_state = 2;
+	return it.nt_base;
+}
+
+/*
+ * erase_newtypes: after the checks every newtype in the type table becomes
+ * the type it stands for (keeping `?` and its name), so the borrow checker,
+ * the C emitter and suet see only types they know.
+ */
+fn erase_newtypes(c: Compiler) {
+	for t in 0..c.types.len() {
+		if c.types[t].kind != KNew {
+			continue;
+		}
+		let r = nt_root(c, t);
+		let x = c.types[t];
+		if r == t {
+			x.kind = KError;
+			continue;
+		}
+		let b = c.types[r];
+		var es: [i64] = [];
+		var eo: [bool] = [];
+		for i, el in b.elems {
+			es.push(el);
+			eo.push(b.elems_own[i]);
+		}
+		x.elems = es;
+		x.elems_own = eo;
+		x.elem = b.elem;
+		x.key = b.key;
+		x.elem_own = b.elem_own;
+		x.item = b.item;
+		x.tuple_id = b.tuple_id;
+		x.unit = b.unit.dup();
+		x.kind = b.kind;
+		note_opt_enum(c, t);
+	}
+}
+
+/* why a newtype does not go where its base does, or the other way round */
+pure fn newtype_hint(c: Compiler, from: i64, to: i64) -> own str {
+	if from < 0 || to < 0 {
+		return "".dup();
+	}
+	let f = c.types[from];
+	let t = c.types[to];
+	if f.kind == KNew && !f.nullable && ty_equal_base(c, item_of(c, f.item).nt_base, to) {
+		return "; take the value out with `.raw()`".dup();
+	}
+	if t.kind == KNew && !f.nullable && ty_equal_base(c, item_of(c, t.item).nt_base, from) {
+		return "; make one with `${item_of(c, t.item).name}(..)`".dup();
+	}
+	return "".dup();
+}
+
+/* is newtype base `b` the type `t`, optional or not */
+pure fn ty_equal_base(c: Compiler, b: i64, t: i64) -> bool {
+	return b >= 0 && t >= 0 && c.types[b].kind == c.types[t].kind && c.types[b].item == c.types[t].item && c.types[b].unit == c.types[t].unit;
+}
+
+/* `Email(x)`: x held to the base type; rewrite_newtype then leaves only x */
+fn check_newtype_ctor(c: Compiler, e: Expr, args: [Expr], id: i64, at: Loc) {
+	let it = item_of(c, id);
+	expect_args(c, e, args, 1, it.name);
+	if args.len() != 1 || it.nt_base < 0 {
+		check_all(c, args);
+		set(c, e, TY_ERROR, MValue);
+		return;
+	}
+	c.nt_refs.push(NtRef { item = id, loc = loc_copy(at) });
+	coerce(c, args[0], it.nt_base, false, "the value of `${it.name}`");
+	if is_error(c, args[0].ty) || !assignable(c, args[0].ty, it.nt_base) {
+		set(c, e, TY_ERROR, MValue);
+		return;
+	}
+	e.builtin = BNewWrap;
+	set(c, e, it.ty, args[0].mode);
+}
+
+/*
+ * rewrite_newtype: `Email(x)` and `e.raw()` are the value itself under
+ * another type, so the checked call is replaced by its operand; ownership
+ * goes with it (an owned str makes an owned Email).
+ */
+fn rewrite_newtype(e: Expr) {
+	let wrap = e.builtin == BNewWrap;
+	let ty = e.ty;
+	var got: [Expr] = [];
+	match e.k {
+		ECall { callee, args } => {
+			if wrap {
+				got.push(steal_expr(args[0]));
+			} else {
+				match callee.k {
+					EField { obj, .. } => got.push(steal_expr(obj)),
+					_ => {}
+				}
+			}
+		}
+		_ => {}
+	}
+	if got.len() == 0 {
+		return;
+	}
+	var x = got.pop();
+	e.k = replace(x.k, ENone);
+	e.ty = ty;
+	e.mode = x.mode;
+	e.sym = x.sym;
+	e.item = x.item;
+	e.is_method = x.is_method;
+	e.builtin = x.builtin;
+	e.vitem = x.vitem;
+	e.vidx = x.vidx;
+	e.is_ctor = x.is_ctor;
+	e.ctor_name = replace(x.ctor_name, "".dup());
+	e.try_target = x.try_target;
+	e.fallible = x.fallible;
+	e.dicts = replace(x.dicts, []);
+	e.tail = x.tail;
+	e.op_fn = x.op_fn;
+	e.op_kind = x.op_kind;
+	e.moved = x.moved;
+}
+
+/* can two values of type t be compared with `==` (a newtype: as its base) */
+pure fn is_eq_type(c: Compiler, t: i64) -> bool {
+	let r = nt_root(c, t);
+	return is_scalar(c, r) || c.types[r].kind == KStr;
+}
+
+/* can they be ordered with `<` */
+pure fn is_ord_type(c: Compiler, t: i64) -> bool {
+	let r = nt_root(c, t);
+	return is_int(c, r) || is_float(c, r) || c.types[r].kind == KStr;
 }
 
 /* ---- syntactic types ---- */
@@ -310,7 +504,7 @@ fn resolve_type(c: Compiler, te: TypeExpr) -> i64 {
 				}
 				none => {}
 			}
-			let kk = c.types[c.types[t].key].kind;
+			let kk = root_kind(c, c.types[t].key);
 			if kk != KStr && kk != KI64 && kk != KError {
 				match te.key {
 					some k => c.d.error(k.loc, "E0401", "map keys must be `str` or `i64`, not `${tname(c, c.types[t].key)}`"),
@@ -1384,7 +1578,7 @@ fn coerce_after(c: Compiler, e: Expr, ty: i64, ownp: bool, what: str) {
 			c.d.error(e.loc, "E1102", "${what}: expected `${tname(c, ty)}`, found `${tname(c, e.ty)}`: the units `${unit_show_vs(tunit(c, want), tunit(c, e.ty))}` and `${unit_show_vs(tunit(c, e.ty), tunit(c, want))}` differ${hint}");
 			return;
 		}
-		c.d.error(e.loc, "E0401", "${what}: expected `${tname(c, ty)}`, found `${tname(c, e.ty)}`");
+		c.d.error(e.loc, "E0401", "${what}: expected `${tname(c, ty)}`, found `${tname(c, e.ty)}`${newtype_hint(c, e.ty, ty)}");
 		return;
 	}
 	if needs_some(c, e.ty, ty) {
@@ -1711,8 +1905,9 @@ pure fn interpolable(c: Compiler, t: i64) -> bool {
 	if c.types[t].nullable {
 		return false;
 	}
-	let k = c.types[t].kind;
-	return k == KStr || is_int(c, t) || is_float(c, t) || k == KBool || k == KError;
+	let r = nt_root(c, t);
+	let k = c.types[r].kind;
+	return k == KStr || is_int(c, r) || is_float(c, r) || k == KBool || k == KError;
 }
 
 fn check_string(c: Compiler, e: Expr, parts: [StrPart]) {
@@ -1729,7 +1924,7 @@ fn check_string(c: Compiler, e: Expr, parts: [StrPart]) {
 					}
 					c.d.error(pe.loc, "E0410", "cannot interpolate a value of type `${tname(c, pe.ty)}`${hint}");
 				}
-				if part.spec != none && c.types[pe.ty].kind == KBool {
+				if part.spec != none && root_kind(c, pe.ty) == KBool {
 					c.d.error(part.loc, "E0208", "a bool takes no format specification");
 				}
 				match part.spec {
@@ -1769,6 +1964,7 @@ fn method_prefix(c: Compiler, t: i64) -> own str {
 		KSum => snake_case(method_type_name(c, x.item)),
 		KEnum => snake_case(item_of(c, x.item).name),
 		KExtern => snake_case(item_of(c, x.item).name),
+		KNew => snake_case(item_of(c, x.item).name),
 		_ => match is_int(c, t) || is_float(c, t) || x.kind == KBool {
 			true => prim_name(x.kind).dup(),
 			false => "".dup(),
@@ -1783,6 +1979,7 @@ pure fn method_module(c: Compiler, t: i64) -> i64 {
 		KSum => x.item / ITEM_SHIFT,
 		KEnum => x.item / ITEM_SHIFT,
 		KExtern => x.item / ITEM_SHIFT,
+		KNew => x.item / ITEM_SHIFT,
 		_ => -1,
 	};
 }
@@ -2265,10 +2462,11 @@ pure fn is_gobject_item(it: Item) -> bool {
 fn check_builtin_method(c: Compiler, e: Expr, args: [Expr], recv: Expr, m: str) -> bool {
 	let t = recv.ty;
 	let x = c.types[t];
-	if m == "dup" && x.kind == KStr && !x.nullable {
+	if m == "dup" && root_kind(c, t) == KStr && !x.nullable {
+		/* a copy of a newtype of str is that newtype */
 		expect_args(c, e, args, 0, "dup");
 		e.builtin = BDup;
-		set(c, e, TY_STR, MOwned);
+		set(c, e, t, MOwned);
 		return true;
 	}
 	/* `obj.ref()`: a new owning reference to a GObject (g_object_ref) */
@@ -2324,6 +2522,18 @@ fn check_builtin_method(c: Compiler, e: Expr, args: [Expr], recv: Expr, m: str) 
 	}
 	if x.nullable {
 		return false;
+	}
+	if x.kind == KNew && m == "raw" {
+		/* out of a newtype (0.39): the value itself, held the same way */
+		expect_args(c, e, args, 0, m);
+		let b = item_of(c, x.item).nt_base;
+		if b < 0 {
+			set(c, e, TY_ERROR, MValue);
+			return true;
+		}
+		e.builtin = BNewRaw;
+		set(c, e, b, recv.mode);
+		return true;
 	}
 	if x.kind == KArray {
 		if m == "len" {
@@ -2855,8 +3065,15 @@ fn check_take(c: Compiler, e: Expr, args: [Expr], is_take: bool) {
 		set(c, e, TY_ERROR, MValue);
 		return;
 	}
+	/* `e.raw()` is checked into `e` itself, which must not be emptied as its base */
+	let call = args[0].k is ECall;
 	check_expr(c, args[0], -1, true);
 	let t = args[0].ty;
+	if call && !(args[0].k is ECall) && !is_error(c, t) {
+		c.d.error(args[0].loc, "E0622", "`${n}` cannot take from the result of `.raw()` or a newtype's constructor; take the newtype itself with `replace`");
+		set(c, e, TY_ERROR, MValue);
+		return;
+	}
 	if is_error(c, t) {
 		if !is_take {
 			check_expr(c, args[1], -1, true);
@@ -2926,6 +3143,10 @@ fn check_call(c: Compiler, e: Expr, callee: Expr, args: [Expr]) {
 			if id >= 0 && item_is_fn(item_of(c, id)) {
 				check_args(c, e, args, id, none);
 				finish_call(c, e, id);
+				return;
+			}
+			if id >= 0 && item_of(c, id).k is INewtype {
+				check_newtype_ctor(c, e, args, id, callee.loc);
 				return;
 			}
 			if is_builtin_fn(name) {
@@ -3021,6 +3242,10 @@ fn check_call(c: Compiler, e: Expr, callee: Expr, args: [Expr]) {
 									id = m * ITEM_SHIFT + idx;
 								}
 								none => {}
+							}
+							if id >= 0 && item_of(c, id).k is INewtype {
+								check_newtype_ctor(c, e, args, id, obj.loc);
+								return;
 							}
 							if id < 0 || !item_is_fn(item_of(c, id)) {
 								c.d.error(callee.loc, "E0301", "module `${qual}` has no function `${name}`");
@@ -4000,6 +4225,7 @@ fn mangle_type(c: Compiler, t: i64) -> own str {
 		KSum => s.push(snake_case(sum_base_name(c, x.item))),
 		KEnum => s.push(snake_case(item_of(c, x.item).name)),
 		KExtern => s.push(snake_case(item_of(c, x.item).name)),
+		KNew => s.push(item_of(c, x.item).c_snake),
 		_ => {
 			s.push(prim_name(x.kind));
 			if x.unit.len() > 0 {
@@ -5502,6 +5728,14 @@ fn check_op_neg(c: Compiler, e: Expr, operand: Expr) {
 	op_finish(c, e, fid, 0);
 }
 
+/* what to do about an operator a newtype does not have */
+pure fn newtype_op_hint(c: Compiler, lt: i64, rt: i64) -> own str {
+	if c.types[lt].kind == KNew || c.types[rt].kind == KNew {
+		return ": a newtype has only `==`, `!=` and, over a number or `str`, the orderings, between two of the same one; work on the value with `.raw()`".dup();
+	}
+	return "".dup();
+}
+
 fn check_binary(c: Compiler, e: Expr, op: Op, l: Expr, r: Expr, expect: i64) {
 	if op == OpAnd || op == OpOr {
 		coerce(c, l, TY_BOOL, false, "the left operand");
@@ -5567,9 +5801,9 @@ fn check_binary(c: Compiler, e: Expr, op: Op, l: Expr, r: Expr, expect: i64) {
 				check_opt_op(c, e, op, lt, rt, lb);
 				return;
 			}
-			if !ty_equal(c, lb, rb) || !(is_scalar(c, lb) || c.types[lb].kind == KStr) {
+			if !ty_equal(c, lb, rb) || !is_eq_type(c, lb) {
 				c.d.error(e.loc, "E0405", "cannot compare `${tname(c, lt)}` with `${tname(c, rt)}`");
-			} else if c.types[lb].kind == KStr {
+			} else if root_kind(c, lb) == KStr {
 				/* ?str and str are the same pointer: no wrapping, which
 				 * would hide an owned operand's temporary */
 			} else if !ln {
@@ -5580,16 +5814,15 @@ fn check_binary(c: Compiler, e: Expr, op: Op, l: Expr, r: Expr, expect: i64) {
 			set(c, e, TY_BOOL, MValue);
 			return;
 		}
-		if !ty_equal(c, lt, rt) || c.types[lt].nullable || !(is_scalar(c, lt) || c.types[lt].kind == KStr) {
-			c.d.error(e.loc, "E0405", "cannot compare `${tname(c, lt)}` with `${tname(c, rt)}`");
+		if !ty_equal(c, lt, rt) || c.types[lt].nullable || !is_eq_type(c, lt) {
+			c.d.error(e.loc, "E0405", "cannot compare `${tname(c, lt)}` with `${tname(c, rt)}`${newtype_op_hint(c, lt, rt)}");
 		}
 		set(c, e, TY_BOOL, MValue);
 		return;
 	}
 	if is_cmp(op) {
-		if !ty_equal(c, lt, rt) || c.types[lt].nullable ||
-		   !(is_int(c, lt) || is_float(c, lt) || c.types[lt].kind == KStr) {
-			var why = "".dup();
+		if !ty_equal(c, lt, rt) || c.types[lt].nullable || !is_ord_type(c, lt) {
+			var why = newtype_op_hint(c, lt, rt);
 			if c.types[lt].nullable || c.types[rt].nullable {
 				why = ": optionals have no order (only `==` and `!=`); take the value out first with `??` or `match`".dup();
 			}
@@ -5601,9 +5834,9 @@ fn check_binary(c: Compiler, e: Expr, op: Op, l: Expr, r: Expr, expect: i64) {
 	let arith = op == OpAdd || op == OpSub || op == OpMul || op == OpDiv || op == OpMod || op == OpPow;
 	if arith {
 		if !ty_equal(c, lt, rt) || c.types[lt].nullable || !(is_int(c, lt) || (is_float(c, lt) && op != OpMod)) {
-			var hint = "";
-			if c.types[lt].kind == KStr {
-				hint = " (join strings with interpolation: \"\${a}\${b}\")";
+			var hint = newtype_op_hint(c, lt, rt);
+			if c.types[lt].kind == KStr && hint.len() == 0 {
+				hint = " (join strings with interpolation: \"\${a}\${b}\")".dup();
 			}
 			c.d.error(e.loc, "E0405", "invalid operands `${tname(c, lt)}` and `${tname(c, rt)}`${hint}");
 			set(c, e, TY_ERROR, MValue);
@@ -5766,6 +5999,10 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 	if e.ty >= 0 && !(e.k is EInt) && !(e.k is EFloat) && !(e.k is ENone) && !is_unit_lit(e) {
 		return;
 	}
+	if e.ty >= 0 && c.types[e.ty].kind == KNew {
+		/* the literal of `UserId(5)`: no hint re-types it */
+		return;
+	}
 	match e.k {
 		EInt { ival, uns, .. } => check_int(c, e, ival, uns, expect),
 		EFloat { .. } => {
@@ -5904,7 +6141,7 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 			let ok_to = is_int(c, to) || is_float(c, to);
 			if !is_error(c, from) && !is_error(c, to) &&
 			   !(ok_from && ok_to && !c.types[from].nullable && !c.types[to].nullable) {
-				c.d.error(e.loc, "E0414", "cannot cast `${tname(c, from)}` to `${tname(c, to)}`");
+				c.d.error(e.loc, "E0414", "cannot cast `${tname(c, from)}` to `${tname(c, to)}`${newtype_hint(c, from, to)}");
 			} else if !is_error(c, from) && !is_error(c, to) && tunit(c, from).len() > 0 && tunit(c, to).len() > 0 && tunit(c, from) != tunit(c, to) {
 				var how = "convert with a function that says how".dup();
 				if unit_conversion(tunit(c, from), tunit(c, to), c.unit_scales).err == 0 {
@@ -5980,7 +6217,7 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 				c.types[mt].key = TY_ERROR;
 				c.types[mt].elem = TY_ERROR;
 			}
-			let kk = c.types[c.types[mt].key].kind;
+			let kk = root_kind(c, c.types[mt].key);
 			if kk != KStr && kk != KI64 && kk != KError {
 				c.d.error(e.loc, "E0401", "map keys must be `str` or `i64`");
 			}
@@ -6154,6 +6391,9 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 			}
 			pop_scope(c);
 		}
+	}
+	if e.builtin == BNewWrap || e.builtin == BNewRaw {
+		rewrite_newtype(e);
 	}
 	if e.ty < 0 {
 		set(c, e, TY_ERROR, MValue);
@@ -8336,6 +8576,10 @@ fn check_const(c: Compiler, it: Item, texpr: ?TypeExpr, value: Expr) {
 	if value.k is EStr && value.mode == MLiteral {
 		lit = true;
 	}
+	if c.types[value.ty].kind == KNew && (value.k is EInt || value.k is EFloat || value.k is EBool || is_unit_lit(value)) {
+		/* `let ROOT: AccountId = AccountId(1);` (0.39) */
+		lit = true;
+	}
 	if ty >= 0 && !is_error(c, ty) && c.types[ty].nullable && !is_pointer(c, ty) {
 		/* a `{ has, val }` optional has no C constant initializer */
 		c.d.error(value.loc, "E0401", "a constant cannot have the optional type `${tname(c, ty)}`; declare it as `${tname(c, strip_null(c, ty))}`");
@@ -8349,7 +8593,8 @@ fn check_const(c: Compiler, it: Item, texpr: ?TypeExpr, value: Expr) {
 			true => ty,
 			false => value.ty,
 		};
-		if !is_error(c, vt) && !c.types[vt].nullable && (is_int(c, vt) || c.types[vt].kind == KBool) {
+		let vr = nt_root(c, vt);
+		if !is_error(c, vt) && !c.types[vt].nullable && (is_int(c, vr) || c.types[vr].kind == KBool) {
 			it.const_eval = true;
 		} else if !is_error(c, vt) {
 			c.d.error(value.loc, "E0401", "a constant must be a literal (number, bool, character or plain string), or an integer or bool computed from pure functions");
@@ -8377,6 +8622,13 @@ fn compiler_check(c: Compiler) -> bool {
 	for m in 0..c.modules.len() {
 		c.cur_mod = m;
 		declare_items(c, m);
+	}
+	for m in 0..c.modules.len() {
+		for i in 0..c.modules[m].items.len() {
+			if c.modules[m].items[i].k is INewtype {
+				resolve_newtype(c, m * ITEM_SHIFT + i);
+			}
+		}
 	}
 	resolve_gir_hierarchy(c);
 	for m in 0..c.modules.len() {
@@ -8422,6 +8674,9 @@ fn compiler_check(c: Compiler) -> bool {
 	}
 	/* the reload state and its migrations (0.29) */
 	check_reload_state(c);
+	if c.d.errors == 0 && !c.analysis {
+		erase_newtypes(c);
+	}
 	/* the borrow checker (tallow 0.17): pure passes, reported here */
 	if c.d.errors == 0 && !c.analysis {
 		let bo = borrow_check(c, 10000000, getenv("TLW_BC_DUMP") ?? "");

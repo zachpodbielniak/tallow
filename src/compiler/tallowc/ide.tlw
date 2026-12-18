@@ -284,7 +284,7 @@ pure fn item_kind_fn(it: Item) -> bool {
 }
 
 pure fn item_kind_type(it: Item) -> bool {
-	return it.k is IStruct || it.k is ISum || it.k is IExternType || it.k is IIface;
+	return it.k is IStruct || it.k is ISum || it.k is IExternType || it.k is IIface || it.k is INewtype;
 }
 
 /* an item a user sees by name (not a lambda, instance, signal, property, impl) */
@@ -1092,6 +1092,10 @@ pure fn walk_item(o: Occs, c: Compiler, b: [u8], m: i64, id: i64) {
 			}
 		}
 		IExternType { .. } => occ_item(o, c, b, it.loc.off, id, true),
+		INewtype { base } => {
+			occ_item(o, c, b, it.loc.off, id, true);
+			walk_te(o, c, b, m, base);
+		}
 		IUnit { factors, .. } => {
 			occ_item(o, c, b, it.loc.off, id, true);
 			walk_units(o, c, b, m, factors);
@@ -1156,6 +1160,12 @@ pure fn module_occs(c: Compiler, m: i64) -> own Occs {
 	}
 	for i in 0..md.items.len() {
 		walk_item(o, c, b, m, m * ITEM_SHIFT + i);
+	}
+	/* `Email(x)`: the checker left only x (0.39) */
+	for r in c.nt_refs {
+		if r.loc.src == md.src {
+			occ_item(o, c, b, find_word(b, r.loc.off, item_of(c, r.item).name, 256), r.item, false);
+		}
 	}
 	return o;
 }
@@ -1413,6 +1423,7 @@ pure fn item_detail(c: Compiler, id: i64) -> own str {
 			false => "type ${it.name} (${variants.len()} variants)",
 		},
 		IExternType { cname, .. } => "type ${it.name} (${cname})",
+		INewtype { base } => "newtype ${it.name} = ${te_text(base)}",
 		IIface { methods } => "iface ${it.name} (${methods.len()} methods)",
 		IUnit { factors, alias, scale_text, .. } => match alias {
 			true => match it.unit_state == 2 {
@@ -1971,6 +1982,9 @@ pure fn builtin_result(c: Compiler, t: i64, name: str) -> i64 {
 	if name == "dup" || name == "ref" {
 		return nonnull(c, t);
 	}
+	if name == "raw" && x.kind == KNew && !x.nullable {
+		return item_of(c, x.item).nt_base;
+	}
 	if name == "unwrap" {
 		return nonnull(c, t);
 	}
@@ -2194,6 +2208,7 @@ pure fn item_ckind(c: Compiler, id: i64) -> i64 {
 		IStruct { .. } => CK_STRUCT,
 		ISum { .. } => CK_ENUM,
 		IExternType { .. } => CK_CLASS,
+		INewtype { .. } => CK_CLASS,
 		IIface { .. } => CK_INTERFACE,
 		IConst { .. } => CK_CONSTANT,
 		_ => CK_VARIABLE,
@@ -2314,7 +2329,15 @@ pure fn value_members(c: Compiler, m: i64, t: i64) -> own [Cand] {
 		return out;
 	}
 	let k = x.kind;
-	if k == KStr {
+	if k == KNew {
+		/* a newtype (0.39): the way out, and its own methods below */
+		builtin(out, "raw", "raw() -> ${tname(c, item_of(c, x.item).nt_base)}");
+		seen["raw"] = true;
+		if root_kind(c, t) == KStr {
+			builtin(out, "dup", "dup() -> own ${tname(c, t)}");
+			seen["dup"] = true;
+		}
+	} else if k == KStr {
 		builtin(out, "dup", "dup() -> own str");
 		seen["dup"] = true;
 	} else if k == KArray {
@@ -3158,6 +3181,10 @@ pure fn doc_symbols(c: Compiler, m: i64) -> own [DocSym] {
 			IExternType { cname, .. } => {
 				kind = SK_CLASS;
 				detail = cname.dup();
+			}
+			INewtype { base } => {
+				kind = SK_CLASS;
+				detail = te_text(base);
 			}
 			IIface { methods } => {
 				kind = SK_INTERFACE;

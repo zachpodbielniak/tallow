@@ -1,0 +1,26 @@
+/* newtypes (0.39) are erased: the C is the C of the base types */
+newtype AccountId = i64;
+newtype Email = str;
+
+let ROOT: AccountId = AccountId(1);
+
+struct Account {
+	id: AccountId,
+	email: Email,
+}
+
+pure fn same<T>(x: T) -> T = x;
+
+fn open_account(id: i64, address: own str) -> own Account {
+	return Account { id = AccountId(id), email = Email(address) };
+}
+
+pure fn is_root(id: AccountId) -> bool {
+	return id == ROOT || id.raw() < 0;
+}
+
+fn main() {
+	let a = open_account(7, "ann@example.org".dup());
+	let copy = a.email.dup();
+	print("${a.id} ${copy} ${a.email.raw().len()} ${is_root(same(a.id))}");
+}

@@ -122,6 +122,11 @@ pure fn dom_of(c: Compiler, b: DomBuild, t: i64, nn: bool) -> own Dom {
 		return DOpt { inner = dom_of(c, b, t, true) };
 	}
 	let k = x.kind;
+	if x.brand >= 0 {
+		/* a newtype (0.39): only its own code makes one */
+		unsupported(c, b, t);
+		return DBool;
+	}
 	if k == KBool {
 		return DBool;
 	}
