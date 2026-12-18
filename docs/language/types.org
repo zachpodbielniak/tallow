@@ -24,7 +24,7 @@ Arithmetic needs both operands of one type; convert with =as= (=n as i64=, =c as
 :PROPERTIES:
 :CUSTOM_ID: uuid
 :END:
-=uuid= is a 128-bit UUID ([[https://www.rfc-editor.org/rfc/rfc9562][RFC 9562]]), a value like a number: in C a =TlwUuid= of 16 bytes, passed and copied by value, nothing to free. A =uuid"017f22e2-79b0-7cc3-98c4-dc0c0c07398f"= literal is checked as it is read: 36 bytes, hyphens at offsets 8, 13, 18 and 23, a hex digit of either case at every other offset; anything else is E0109, naming the first byte out of place. A =uuid= with no value given is the nil UUID, all zero. A top-level =let A6 = uuid"...";= is a constant (a C =const TlwUuid= with its 16 bytes).
+=uuid= is a 128-bit UUID ([[https://www.rfc-editor.org/rfc/rfc9562][RFC 9562]]), a value like a number: in C a =TlwUuid= of 16 bytes, passed and copied by value, nothing to free. A =uuid"017f22e2-79b0-7cc3-98c4-dc0c0c07398f"= literal is checked as it is read: 36 bytes, hyphens at offsets 8, 13, 18 and 23, a hex digit of either case at every other offset; anything else is E0109, naming the first byte out of place. Every binding is given a value (E0201), so a =uuid= is never nil by default; the nil UUID, all zero (RFC 9562 section 5.9), is written =uuid"00000000-0000-0000-0000-000000000000"=. A top-level =let A6 = uuid"...";= is a constant (a C =const TlwUuid= with its 16 bytes).
 
 - ~==~ and ~!=~ compare the 16 bytes; =<=, =<==, =>=, =>== order them as unsigned bytes, which is also the order of their text.
 - =${id}= is always the 36 lowercase characters (=017f22e2-79b0-7cc3-98c4-dc0c0c07398f=); a format spec is E0208.
