@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs reference embedding suet
 #+created: 2026-11-12T13:30:00-0500
-#+updated: 2026-11-13T12:00:00-0500
-#+version: 0.28.0
+#+updated: 2026-12-18T12:00:00-0500
+#+version: 0.38.0
 
 * Overview
 :PROPERTIES:
@@ -54,6 +54,8 @@ A final GObject. A new one has no limits and grants every capability, like the C
 | =tallow_suet_has_function(self, name)= / =tallow_suet_list_functions(self)= | (0.23) the functions a host can call |
 | =tallow_suet_get_function_signature(self, name, &param_names, &param_types, &result_type, &fallible, &error)= | (0.25.1) a callable function's parameter names, their Tallow types, its result type and whether it is =! GError= ([[#signatures][signatures]]) |
 | =tallow_suet_call(self, name, args, n_args, &result, &error)= | (0.23) call one function with arguments |
+| =tallow_suet_begin_call(self, name, args, n_args, &error)= | (0.38) start a call that runs in slices: a =TallowSuetTask= ([[#tasks][tasks]]) |
+| =tallow_suet_host_yield(self)= | (0.38) from a host function inside a task's slice: suspend the program until the host resumes it with the function's result ([[#yield][yielding]]) |
 
 ** Signals
 | Signal | Arguments | Emitted |
@@ -75,7 +77,8 @@ A final GObject. A new one has no limits and grants every capability, like the C
 | =NOT_LOADED= (0.23) | =tallow_suet_call()= with no program loaded; a =TallowSuetValue= of a program loaded before the current one | why |
 | =NOT_FOUND= (0.23) | the loaded program has no callable function of that name | =the program has no function `f`= |
 | =ARGS= (0.23) | an argument or the result of =tallow_suet_call()= could not be marshalled: the wrong count, the wrong type, a value of another =TallowSuet= or an earlier program | which argument and why |
-| =BUSY= (0.23) | the =TallowSuet= is running a program: a host function called back into the machine that called it | why |
+| =BUSY= (0.23) | the =TallowSuet= is running a program: a host function called back into the machine that called it; (0.38) a =TallowSuetTask= that has not ended holds the loaded program's machine (=call=, =begin_call=, =load_*=, =value_new_from_variant=) | why |
+| =CANCELLED= (0.38) | the task was cancelled (=tallow_suet_task_cancel=, the last reference dropped, =tallow_suet_unload=) | =the task was cancelled= |
 
 A host function that fails in a call the program cannot handle (its extern is not =! GError=) ends the run with the host function's own =GError=, domain and code as it set them. A call whose function returns an error value fails with =FAILED=, or with the error's own domain and code when the program got it from a host function or a GIR call.
 
@@ -225,6 +228,103 @@ if (!tallow_suet_get_function_signature(vm, "on_event", &names, &types, &result,
     || g_strv_length(types) != 2 || g_strcmp0(types[1], "str") != 0 || g_strcmp0(result, types[0]) != 0)
 	g_warning("plugin: on_event must be fn on_event(state: own S, ev: str) -> own S");
 #+end_src
+
+** Tasks: calls in slices
+:PROPERTIES:
+:CUSTOM_ID: tasks
+:END:
+A =TallowSuetTask= (0.38) is a call of the loaded program that the host runs a little at a time: an in-game computer running a player's program a few thousand instructions every tick, say. The machine is plain data ([[file:../compiler/suet.org::#step][the step]]), so a call can stop between any two instructions and go on later with nothing to unwind.
+
+#+begin_src c
+TallowSuetTask *tallow_suet_begin_call(TallowSuet *self, const gchar *name, const GValue *args, guint n_args, GError **error);
+TallowSuetTaskStatus tallow_suet_task_resume(TallowSuetTask *task, guint64 max_steps, GError **error);
+void tallow_suet_task_set_resume_value(TallowSuetTask *task, const GValue *value);
+gboolean tallow_suet_task_get_result(TallowSuetTask *task, GValue *result, GError **error);
+TallowSuetTaskStatus tallow_suet_task_get_status(TallowSuetTask *task);
+gint64 tallow_suet_task_get_steps(TallowSuetTask *task);
+TallowSuet *tallow_suet_task_get_suet(TallowSuetTask *task);
+void tallow_suet_task_cancel(TallowSuetTask *task);
+TallowSuetTask *tallow_suet_task_ref(TallowSuetTask *task);
+void tallow_suet_task_unref(TallowSuetTask *task);
+gboolean tallow_suet_host_yield(TallowSuet *self);
+#+end_src
+
+- =begin_call= marshals the arguments as =call= does and enters the function; nothing runs yet. It fails as =call= would before running (=NOT_LOADED=, =NOT_FOUND=, =ARGS=, =BUSY=). The task holds a reference to its =TallowSuet=; it is a refcounted boxed type (=TALLOW_TYPE_SUET_TASK=, =g_autoptr(TallowSuetTask)=).
+- =task_resume(task, max_steps, &error)= runs one slice of at most =max_steps= instructions (=0=: no budget, until the call returns, fails or yields) and says what the task is doing now:
+
+| =TallowSuetTaskStatus= | Means | Then |
+|------------------------+-------+------|
+| =TALLOW_SUET_TASK_STATUS_RUNNING= | the slice's budget was spent; the call is kept where it stopped | resume again, now or later, on any thread |
+| =TALLOW_SUET_TASK_STATUS_YIELDED= | a host function called =tallow_suet_host_yield()= ([[#yield][yielding]]) | =task_set_resume_value()=, then resume |
+| =TALLOW_SUET_TASK_STATUS_DONE= | the function returned | =task_get_result()= |
+| =TALLOW_SUET_TASK_STATUS_FAILED= | the call ended with =error= set: everything =call= can fail with (=PANIC=, =LIMIT=, =DENIED=, =FAILED= or the error value's own domain, a host function's error, =CALL=), =ARGS= for a resume value that does not fit, =CANCELLED= | the task is over |
+
+- *Limits and sandbox* are those of the moment the task begins (settings changed meanwhile take effect for the next call or task). =max-steps= is one hard limit over the whole call: the count starts at =begin_call= and goes on across slices and yields (=task_get_steps= reads it), so a slice budget never resets it. =max-memory= and =max-depth= apply as in a call. The capability sandbox, the GIR allowlist and the program's =uses= are checked on every request, in whichever slice it comes.
+- *Ending*: a task that returned or failed answers =resume= with its status again (a failed one with its error again, a copy). It leaves the heap and every =TallowSuetValue= as a call does; the =TallowSuet= is free for the next call or task.
+- *Result*: =task_get_result(task, &result, &error)= gives the result as =call= gives it to an unset =GValue= (plain values for scalars, strings, enums and =[str]=, a =TallowSuetValue= otherwise); initialised to =G_TYPE_VARIANT= it gets the GVariant form; to another =GType=, the value transformed. The task keeps it, so it can be read again. =ARGS= before the task is =DONE=.
+- *Cancelling*: =task_cancel(task)= ends the call wherever it is (running between slices, waiting after a yield): its frames are dropped, the values only they held are collected by the next collection (and their handles released then), the heap and the roots are kept. The task is then =FAILED= with =CANCELLED=. Dropping the last reference to a task that has not ended cancels it, and =tallow_suet_unload= cancels the task of the program it forgets. Called from a host function during the task's own slice it stops the slice as soon as the host function returns (the call is suspended there, then ended), so a game can switch a computer off from any host function.
+- *One task per =TallowSuet=*: the loaded program has one machine, and a task holds its frames from =begin_call= until it ends. Meanwhile =call=, another =begin_call=, =load_*= and =value_new_from_variant= fail with =BUSY=; reading =TallowSuetValue=s (=to_variant=, =get_child=, =get_length=, =dup_variant_name=), releasing them, =run_*= and =eval= (which use machines of their own) work. Run several programs at once with one =TallowSuet= each.
+- *Threads*: nothing in a task or its =TallowSuet= belongs to a thread (no main context, no thread-local state; the C foreign-call engine keeps its handles in the =TallowSuet=). Slices of one task may run on different threads, one at a time: the library does not lock, so the host must not use a =TallowSuet= (or its tasks and values) from two threads at once. Host functions run on the thread of the slice that calls them. A GIR call the program makes is the exception: it runs on that thread too, and a GObject library with thread affinity (GTK) still needs its own thread.
+- =tallow_suet_call= is =begin_call= and one slice with no budget, under the same code path; its behaviour is unchanged (its step count starts at zero for every call, and a host function cannot yield in it).
+
+** Yielding: blocking host functions
+:PROPERTIES:
+:CUSTOM_ID: yield
+:END:
+A host function that has no answer yet (=pull_event()= waiting for a game event, =sleep(ticks)=) calls =tallow_suet_host_yield(self)= and returns =TRUE=. True suspension inside a host function is not possible (it is C, on the host's stack), so the VM suspends /right after/ it: the program's request stays pending with its arguments on the stack, whatever the function returned (a result, or =FALSE= and an error) is dropped, and =task_resume= returns =YIELDED=. When the host resumes, the value set with =tallow_suet_task_set_resume_value(task, value)= becomes that call's result, marshalled by the extern's result type exactly like a host function's result (a plain =GValue=, a =GVariant=, a =TallowSuetValue=; =NULL= or unset for =()= and =none=); the program goes on as if the host function had just returned it. The value is copied and used once. One that does not fit the result type fails the task with =ARGS= (=the resume value: ...=). There is no way to resume with an error: a host that wants the program to see one returns a sum or an optional.
+
+=tallow_suet_host_yield= returns =FALSE= when the call cannot be suspended: outside a task's slice (=call=, =run_*=, =eval=). The host function must then answer itself, with a result or an error (a host can offer a blocking call to tasks and a polling one to plain calls with the same binding).
+
+#+begin_src c
+/* the game's pull_event(): suspends until the computer has an event */
+static gboolean
+pull_event(TallowSuet *self, const GValue *args, guint n_args, GValue *result, gpointer user_data, GError **error)
+{
+	Computer *pc = user_data;
+
+	if (pc->events->length > 0) {
+		g_value_init(result, G_TYPE_STRING);
+		g_value_take_string(result, g_queue_pop_head(pc->events));
+		return TRUE;
+	}
+	if (tallow_suet_host_yield(self)) {
+		pc->waiting = TRUE;
+		return TRUE;
+	}
+	g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_WOULD_BLOCK, "no event");
+	return FALSE;
+}
+
+/* every game tick */
+static void
+computer_tick(Computer *pc)
+{
+	g_autoptr(GError) error = NULL;
+	GValue ev = G_VALUE_INIT;
+
+	if (pc->waiting) {
+		if (pc->events->length == 0)
+			return;
+		g_value_init(&ev, G_TYPE_STRING);
+		g_value_take_string(&ev, g_queue_pop_head(pc->events));
+		tallow_suet_task_set_resume_value(pc->task, &ev);
+		g_value_unset(&ev);
+		pc->waiting = FALSE;
+	}
+	switch (tallow_suet_task_resume(pc->task, 2000, &error)) {
+	case TALLOW_SUET_TASK_STATUS_RUNNING:
+	case TALLOW_SUET_TASK_STATUS_YIELDED:
+		break;
+	case TALLOW_SUET_TASK_STATUS_DONE:
+	case TALLOW_SUET_TASK_STATUS_FAILED:
+		computer_halt(pc, error);
+		g_clear_pointer(&pc->task, tallow_suet_task_unref);
+		break;
+	}
+}
+#+end_src
+
+=tests/libtallow-suet/test-task.c= covers slices against a single call, yields and resume values (strings, integers, =()=, values that do not fit), the step limit across slices and yields, cancelling in every state (the heap back to what it was), the sandbox inside a task and slices on different threads.
 
 ** Values
 :PROPERTIES:
@@ -405,6 +505,7 @@ Build with =gcc -std=gnu89 host.c $(pkg-config --cflags --libs tallow-suet-1.0)=
 :PROPERTIES:
 :CUSTOM_ID: not-yet
 :END:
+- More than one =TallowSuetTask= at a time on one =TallowSuet= (each holds the loaded program's one machine), and resuming a yielded host call with an error rather than a value (0.38).
 - A host function calling back into the =TallowSuet= that called it (=BUSY=), and GObject or =extern type= handles as host-function arguments or results (pass them inside a =TallowSuetValue=).
 - Stepping the machine from the host: =step= is internal (tested in =tests/libtallow-suet/test-suet.c=).
 - Confining the host process with a program's =uses= set: a host is never confined (a sandbox cannot be lifted), so the driver checks the program's paths itself instead ([[file:../compiler/suet.org::#sandbox][suet's sandbox]]).

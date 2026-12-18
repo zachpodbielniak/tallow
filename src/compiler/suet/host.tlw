@@ -54,6 +54,12 @@ struct Host {
 	root_type: i64 = -1,
 	/* the last host function's error */
 	error: ?GError = none,
+	/* resumable calls (0.38): a host function may suspend the program
+	 * (libtallow-suet's tallow_suet_host_yield) while `can_yield`, which
+	 * only a task's slice sets; `yielded` is its request, read and cleared
+	 * by the driver right after the host function returns */
+	can_yield: bool = false,
+	yielded: bool = false,
 	/* building a GVariant: the open builders, and the finished value */
 	builders: own [GLib.VariantBuilder] = [],
 	built: ?GLib.Variant = none,

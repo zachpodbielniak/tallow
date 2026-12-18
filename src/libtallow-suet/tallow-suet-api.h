@@ -28,7 +28,10 @@ G_BEGIN_DECLS
  * @TALLOW_SUET_ERROR_ARGS: arguments or a result could not be marshalled
  *   (wrong count, wrong type, a value of another #TallowSuet); since 0.23
  * @TALLOW_SUET_ERROR_BUSY: the #TallowSuet is running (a host function
- *   called back into the machine that called it); since 0.23
+ *   called back into the machine that called it; since 0.23), or a
+ *   #TallowSuetTask that has not ended holds its machine (since 0.38)
+ * @TALLOW_SUET_ERROR_CANCELLED: the #TallowSuetTask was cancelled
+ *   (tallow_suet_task_cancel(), or its program was unloaded); since 0.38
  *
  * Errors of #TallowSuet.
  */
@@ -45,7 +48,8 @@ typedef enum
 	TALLOW_SUET_ERROR_NOT_LOADED,
 	TALLOW_SUET_ERROR_NOT_FOUND,
 	TALLOW_SUET_ERROR_ARGS,
-	TALLOW_SUET_ERROR_BUSY
+	TALLOW_SUET_ERROR_BUSY,
+	TALLOW_SUET_ERROR_CANCELLED
 } TallowSuetError;
 
 #define TALLOW_SUET_ERROR (tallow_suet_error_quark())
@@ -53,6 +57,35 @@ GQuark
 tallow_suet_error_quark(
 	void
 );
+
+/**
+ * TallowSuetTaskStatus:
+ * @TALLOW_SUET_TASK_STATUS_RUNNING: the slice's step budget was spent: the call
+ *   is kept where it stopped; resume it again
+ * @TALLOW_SUET_TASK_STATUS_YIELDED: a host function suspended the program with
+ *   tallow_suet_host_yield(): resume it (after
+ *   tallow_suet_task_set_resume_value()) when the host has the
+ *   function's result
+ * @TALLOW_SUET_TASK_STATUS_DONE: the function returned: tallow_suet_task_get_result()
+ * @TALLOW_SUET_TASK_STATUS_FAILED: the call ended with an error (a panic, a limit,
+ *   a denied request, an error value, cancelled): the task is over
+ *
+ * What tallow_suet_task_resume() left a #TallowSuetTask doing. Since 0.38.
+ */
+/* SuetTaskStatus (api.tlw:87) */
+typedef enum
+{
+	TALLOW_SUET_TASK_STATUS_RUNNING,
+	TALLOW_SUET_TASK_STATUS_YIELDED,
+	TALLOW_SUET_TASK_STATUS_DONE,
+	TALLOW_SUET_TASK_STATUS_FAILED
+} TallowSuetTaskStatus;
+
+GType
+tallow_suet_task_status_get_type(
+	void
+);
+#define TALLOW_TYPE_SUET_TASK_STATUS (tallow_suet_task_status_get_type())
 
 G_DECLARE_FINAL_TYPE(TallowSuet, tallow_suet, TALLOW, SUET, GObject)
 #define TALLOW_TYPE_SUET (tallow_suet_get_type())
@@ -65,6 +98,18 @@ typedef struct _TallowSuetValue TallowSuetValue;
  * while any reference is alive. It belongs to the #TallowSuet that made it
  * (and keeps it alive) and to the program loaded then: after another
  * tallow_suet_load_file() it can no longer be used. Since 0.23.
+ */
+typedef struct _TallowSuetTask TallowSuetTask;
+/**
+ * TallowSuetTask:
+ *
+ * A call of the loaded program's function that runs in slices
+ * (tallow_suet_begin_call(), tallow_suet_task_resume()): the machine's
+ * frames stay in its #TallowSuet between slices, the task names them.
+ * Refcounted; it keeps its #TallowSuet alive. Nothing in it belongs to a
+ * thread: slices may run on different threads, one at a time (the
+ * #TallowSuet is not locked). Dropping the last reference to a task that
+ * has not ended cancels it. Since 0.38.
  */
 
 /**
@@ -142,6 +187,35 @@ G_DEFINE_AUTOPTR_CLEANUP_FUNC(TallowSuetValue, tallow_suet_value_unref)
 #define TALLOW_TYPE_SUET_VALUE (tallow_suet_value_get_type())
 GType
 tallow_suet_value_get_type(
+	void
+);
+/**
+ * tallow_suet_task_ref:
+ * @task: a #TallowSuetTask
+ *
+ * Takes a reference.
+ *
+ * Returns: (transfer full): @task
+ */
+TallowSuetTask *
+tallow_suet_task_ref(
+	TallowSuetTask *task
+);
+/**
+ * tallow_suet_task_unref:
+ * @task: (transfer full): a #TallowSuetTask
+ *
+ * Drops a reference; the last one frees @task.
+ */
+void
+tallow_suet_task_unref(
+	TallowSuetTask *task
+);
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(TallowSuetTask, tallow_suet_task_unref)
+
+#define TALLOW_TYPE_SUET_TASK (tallow_suet_task_get_type())
+GType
+tallow_suet_task_get_type(
 	void
 );
 /**
@@ -401,8 +475,9 @@ tallow_suet_add_module_source(
  * @self: a #TallowSuet
  *
  * Forgets the program loaded with tallow_suet_load_file() and its heap.
- * #TallowSuetValue<!-- -->s of it can no longer be used. Does nothing
- * while a program runs.
+ * #TallowSuetValue<!-- -->s of it can no longer be used, and a
+ * #TallowSuetTask still running on it is cancelled. Does nothing while a
+ * program runs.
  *
  * Since: 0.23
  */
@@ -481,6 +556,94 @@ gboolean
 tallow_suet_has_function(
 	TallowSuet *self,
 	const gchar *name
+);
+/**
+ * tallow_suet_host_yield:
+ * @self: a #TallowSuet
+ *
+ * Asks for the program to be suspended: called by a host function (a
+ * #TallowSuetHostFunc) while a #TallowSuetTask runs a slice, it makes the
+ * host function's call wait. The host function then returns %TRUE as
+ * usual (its result, if it set one, is dropped), the program stops right
+ * there with its request pending, and tallow_suet_task_resume() returns
+ * %TALLOW_SUET_TASK_STATUS_YIELDED. The next resume gives the program
+ * the value set with tallow_suet_task_set_resume_value() as that host
+ * function's result, marshalled by the extern's result type, and the
+ * program goes on as if the host function had just returned it. Once
+ * it has yielded, what the host function returns (a result, or %FALSE
+ * and an error) is dropped.
+ *
+ * This is how a blocking call is written: `pull_event()` yields until
+ * the host has an event, and the event is the resume value.
+ *
+ * Returns: %TRUE when the call will be suspended; %FALSE when it cannot
+ *   be: no task is running a slice on @self (tallow_suet_call(),
+ *   tallow_suet_run_file(), tallow_suet_eval()). The host function must
+ *   then return a result (or an error) itself.
+ *
+ * Since: 0.38
+ */
+gboolean
+tallow_suet_host_yield(
+	TallowSuet *self
+);
+/**
+ * tallow_suet_task_get_status:
+ * @task: a #TallowSuetTask
+ *
+ * Returns: what the last tallow_suet_task_resume() left the task doing
+ *   (%TALLOW_SUET_TASK_STATUS_RUNNING for a task not resumed yet)
+ *
+ * Since: 0.38
+ */
+TallowSuetTaskStatus
+tallow_suet_task_get_status(
+	TallowSuetTask *task
+);
+/**
+ * tallow_suet_task_get_suet:
+ * @task: a #TallowSuetTask
+ *
+ * Returns: (transfer none): the #TallowSuet it runs on
+ *
+ * Since: 0.38
+ */
+TallowSuet *
+tallow_suet_task_get_suet(
+	TallowSuetTask *task
+);
+/**
+ * tallow_suet_task_get_steps:
+ * @task: a #TallowSuetTask
+ *
+ * The instructions the call has run so far, over every slice: what
+ * #TallowSuet:max-steps is compared with.
+ *
+ * Returns: the instruction count
+ *
+ * Since: 0.38
+ */
+gint64
+tallow_suet_task_get_steps(
+	TallowSuetTask *task
+);
+/**
+ * tallow_suet_task_cancel:
+ * @task: a #TallowSuetTask
+ *
+ * Ends the call wherever it is: its frames are dropped (the values only
+ * they held are collected later, their handles released then), the heap
+ * and every #TallowSuetValue are kept, and the #TallowSuet can call or
+ * begin again. The task is then %TALLOW_SUET_TASK_STATUS_FAILED with
+ * %TALLOW_SUET_ERROR_CANCELLED. Called by a host function during the
+ * task's own slice, the slice ends when the host function returns. Does
+ * nothing to a task that has ended.
+ *
+ * Since: 0.38
+ */
+void
+tallow_suet_task_cancel(
+	TallowSuetTask *task
 );
 /**
  * tallow_suet_value_get_suet:

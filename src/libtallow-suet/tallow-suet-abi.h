@@ -30,7 +30,9 @@ G_BEGIN_DECLS
  *
  * A host function bound to an `extern fn` symbol. It runs on the thread
  * that called into @self, which is busy meanwhile: calling back into @self
- * fails with %TALLOW_SUET_ERROR_BUSY. Since 0.23.
+ * fails with %TALLOW_SUET_ERROR_BUSY. Inside a #TallowSuetTask's slice it
+ * may suspend the program instead of answering now:
+ * tallow_suet_host_yield() (since 0.38). Since 0.23.
  *
  * Returns: %FALSE (with @error set) when it failed: a `! GError` extern
  *   returns @error to the program as an error value, any other ends the
@@ -164,7 +166,10 @@ gboolean     tallow_suet_get_function_signature(TallowSuet *self, const gchar *n
  * or the original domain and code when the error came from a host
  * function or a GIR call) leaves the heap and every #TallowSuetValue as
  * they were. Calling back from a host function fails with
- * %TALLOW_SUET_ERROR_BUSY.
+ * %TALLOW_SUET_ERROR_BUSY, and so does a call while a #TallowSuetTask runs
+ * on @self. The call runs to its end; tallow_suet_begin_call() runs one in
+ * slices. A host function cannot suspend it (tallow_suet_host_yield()
+ * returns %FALSE).
  *
  * Returns: %TRUE when the function returned
  *
@@ -172,6 +177,112 @@ gboolean     tallow_suet_get_function_signature(TallowSuet *self, const gchar *n
  */
 gboolean     tallow_suet_call(TallowSuet *self, const gchar *name, const GValue *args, guint n_args, GValue *result,
                               GError **error);
+
+/**
+ * tallow_suet_begin_call:
+ * @self: a #TallowSuet with a program loaded
+ * @name: a function of the loaded program
+ * @args: (array length=n_args) (nullable): its arguments
+ * @n_args: how many
+ * @error: return location for a #TallowSuetError
+ *
+ * Starts a call like tallow_suet_call() without running it: the
+ * arguments are marshalled the same way and the function is entered, and
+ * nothing runs until tallow_suet_task_resume(). The call then runs in
+ * slices of as many instructions as each resume allows, and may be
+ * suspended by a host function (tallow_suet_host_yield()) until the host
+ * has that function's result: a sandboxed program run a little every
+ * game tick, say.
+ *
+ * The task's limits and sandbox are those of the moment it begins:
+ * #TallowSuet:max-steps counts every instruction of the call over all its
+ * slices (a hard limit, %TALLOW_SUET_ERROR_LIMIT), memory and call depth
+ * apply as in a call. A #TallowSuet runs one task at a time: until the
+ * task has ended (returned, failed or been cancelled), tallow_suet_call(),
+ * another tallow_suet_begin_call(), tallow_suet_load_file() and
+ * tallow_suet_value_new_from_variant() fail with
+ * %TALLOW_SUET_ERROR_BUSY; reading #TallowSuetValue<!-- -->s, running
+ * other programs (tallow_suet_run_file()) and the REPL work meanwhile.
+ *
+ * Returns: (transfer full) (nullable): the task, or %NULL with @error
+ *   set (no program loaded, no such function, wrong arguments, busy)
+ *
+ * Since: 0.38
+ */
+TallowSuetTask *tallow_suet_begin_call(TallowSuet *self, const gchar *name, const GValue *args, guint n_args,
+                                       GError **error);
+
+/**
+ * tallow_suet_task_resume:
+ * @task: a #TallowSuetTask
+ * @max_steps: the most instructions this slice may run (0: no budget,
+ *   run until the call returns, fails or yields)
+ * @error: return location for a #TallowSuetError
+ *
+ * Runs one slice of the call. What it returns:
+ *
+ * - %TALLOW_SUET_TASK_STATUS_RUNNING: @max_steps instructions ran; the
+ *   call is kept where it stopped, resume it again (on any thread, one
+ *   at a time);
+ * - %TALLOW_SUET_TASK_STATUS_YIELDED: a host function called
+ *   tallow_suet_host_yield(); the next resume gives it the value of
+ *   tallow_suet_task_set_resume_value() as its result;
+ * - %TALLOW_SUET_TASK_STATUS_DONE: the function returned:
+ *   tallow_suet_task_get_result();
+ * - %TALLOW_SUET_TASK_STATUS_FAILED, with @error set: the call ended as
+ *   tallow_suet_call() would have failed (a panic, a limit, a denied
+ *   request, an error value, a resume value that does not fit the host
+ *   function's result type: %TALLOW_SUET_ERROR_ARGS), or it was cancelled
+ *   (%TALLOW_SUET_ERROR_CANCELLED). The task is over: the heap and every
+ *   #TallowSuetValue are kept, the #TallowSuet can call again.
+ *
+ * Resuming a task that has ended returns its status again (the error
+ * again for a failed one). Called from a host function of the same
+ * #TallowSuet it returns %TALLOW_SUET_TASK_STATUS_FAILED with
+ * %TALLOW_SUET_ERROR_BUSY and leaves the task as it was.
+ *
+ * Returns: the task's status
+ *
+ * Since: 0.38
+ */
+TallowSuetTaskStatus tallow_suet_task_resume(TallowSuetTask *task, guint64 max_steps, GError **error);
+
+/**
+ * tallow_suet_task_set_resume_value:
+ * @task: a #TallowSuetTask
+ * @value: (nullable): the result of the host function that yielded, as a
+ *   host function would set it (a plain #GValue, a #GVariant, a
+ *   #TallowSuetValue); %NULL or unset for `()` and `none`
+ *
+ * Sets what the next tallow_suet_task_resume() of a
+ * %TALLOW_SUET_TASK_STATUS_YIELDED task gives the suspended host call
+ * (copied; used once). It is marshalled by the extern's result type when
+ * the task resumes; one that does not fit fails the task with
+ * %TALLOW_SUET_ERROR_ARGS.
+ *
+ * Since: 0.38
+ */
+void         tallow_suet_task_set_resume_value(TallowSuetTask *task, const GValue *value);
+
+/**
+ * tallow_suet_task_get_result:
+ * @task: a #TallowSuetTask that returned (%TALLOW_SUET_TASK_STATUS_DONE)
+ * @result: (out caller-allocates): receives the result
+ * @error: return location for a #TallowSuetError
+ *
+ * The function's result, as tallow_suet_call() gives it: an unset @result
+ * gets the plain #GValue for scalars, strings and `[str]` and a
+ * #TallowSuetValue for anything else; initialised to %G_TYPE_VARIANT it
+ * gets the GVariant form; to another type, the value transformed. A `()`
+ * or `none` result leaves @result unset. The task keeps its result: it
+ * can be read again.
+ *
+ * Returns: %TRUE when @result was set (%TALLOW_SUET_ERROR_ARGS when the
+ *   task has not returned or the result does not convert)
+ *
+ * Since: 0.38
+ */
+gboolean     tallow_suet_task_get_result(TallowSuetTask *task, GValue *result, GError **error);
 
 G_END_DECLS
 

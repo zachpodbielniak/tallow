@@ -73,8 +73,31 @@ type SuetError =
 	 * (wrong count, wrong type, a value of another #TallowSuet); since 0.23 */
 	| Args
 	/** the #TallowSuet is running (a host function
-	 * called back into the machine that called it); since 0.23 */
-	| Busy;
+	 * called back into the machine that called it; since 0.23), or a
+	 * #TallowSuetTask that has not ended holds its machine (since 0.38) */
+	| Busy
+	/** the #TallowSuetTask was cancelled
+	 * (tallow_suet_task_cancel(), or its program was unloaded); since 0.38 */
+	| Cancelled;
+
+/**
+ * What tallow_suet_task_resume() left a #TallowSuetTask doing. Since 0.38.
+ */
+@gtype
+type SuetTaskStatus =
+	/** the slice's step budget was spent: the call
+	 * is kept where it stopped; resume it again */
+	| Running
+	/** a host function suspended the program with
+	 * tallow_suet_host_yield(): resume it (after
+	 * tallow_suet_task_set_resume_value()) when the host has the
+	 * function's result */
+	| Yielded
+	/** the function returned: tallow_suet_task_get_result() */
+	| Done
+	/** the call ended with an error (a panic, a limit,
+	 * a denied request, an error value, cancelled): the task is over */
+	| Failed;
 
 @gtype(final, opaque)
 struct Suet {
@@ -125,6 +148,13 @@ struct Suet {
 	 * session once it is done */
 	busy: bool = false,
 	session_stale: bool = false,
+	/* the resumable call (0.38): at most one TallowSuetTask holds the
+	 * loaded program's machine mid-call; `task_serial` names it (a task
+	 * whose serial is not the live one has ended), `task_cancel` asks the
+	 * slice now running to end it */
+	task_serial: u64 = 0,
+	task_live: bool = false,
+	task_cancel: bool = false,
 	/**
 	 * @self: the #TallowSuet
 	 * @text: what the program wrote, with print()'s newline
@@ -151,6 +181,33 @@ struct SuetValue {
 	type_index: i64,
 	generation: u64,
 	type_name: own str,
+}
+
+/**
+ * A call of the loaded program's function that runs in slices
+ * (tallow_suet_begin_call(), tallow_suet_task_resume()): the machine's
+ * frames stay in its #TallowSuet between slices, the task names them.
+ * Refcounted; it keeps its #TallowSuet alive. Nothing in it belongs to a
+ * thread: slices may run on different threads, one at a time (the
+ * #TallowSuet is not locked). Dropping the last reference to a task that
+ * has not ended cancels it. Since 0.38.
+ */
+@gtype(boxed, refcounted, opaque)
+struct SuetTask {
+	owner: own Suet,
+	serial: u64,
+	generation: u64,
+	status: SuetTaskStatus,
+	/* why it failed (Failed) */
+	error: ?GError,
+	/* the result, staged when it returned (Done): one GValue, unset for
+	 * `()` and `none` */
+	result: own Vals,
+	/* the value the next resume gives a suspended host call (empty: an
+	 * unset GValue) */
+	resume_with: own Vals,
+	/* the instructions the call has run, kept when it ends */
+	steps: i64,
 }
 
 /* ---- defaults, the session, the roots ---- */
@@ -212,6 +269,16 @@ pure fn value_new(self: Suet, root: i64, type_index: i64, type_name: str) -> own
 pure fn check_idle(self: Suet) ! GError {
 	if self.busy {
 		fail(SuetError.Busy.error("the TallowSuet is running a program (a host function cannot call back into it)"));
+	}
+}
+
+/* refuse what needs the loaded program's machine idle while a task holds
+ * it mid-call (between slices) */
+@internal
+pure fn check_no_task(self: Suet) ! GError {
+	check_idle(self)?;
+	if self.task_live {
+		fail(SuetError.Busy.error("a TallowSuetTask is running on this TallowSuet (finish or cancel it first)"));
 	}
 }
 
@@ -676,8 +743,9 @@ fn abi_bind(self: Suet, symbol: str, f: own fn(Suet, str, Vals) -> own ?GError) 
  * @self: a #TallowSuet
  *
  * Forgets the program loaded with tallow_suet_load_file() and its heap.
- * #TallowSuetValue<!-- -->s of it can no longer be used. Does nothing
- * while a program runs.
+ * #TallowSuetValue<!-- -->s of it can no longer be used, and a
+ * #TallowSuetTask still running on it is cancelled. Does nothing while a
+ * program runs.
  *
  * Since: 0.23
  */
@@ -685,6 +753,7 @@ fn suet_unload(self: Suet) {
 	if self.busy {
 		return;
 	}
+	task_end(self);
 	self.plugin = none;
 	self.pmachine = none;
 	self.released.clear();
@@ -693,7 +762,7 @@ fn suet_unload(self: Suet) {
 
 @internal
 fn load(self: Suet, path: str, source: ?str) ! GError {
-	check_idle(self)?;
+	check_no_task(self)?;
 	suet_unload(self);
 	let h = host_of(self);
 	self.busy = true;
@@ -861,7 +930,7 @@ fn call_error(self: Suet, pl: Plugin) -> own GError {
  * the staging area emptied for the arguments */
 @internal
 fn abi_call_begin(self: Suet) -> Vals ! GError {
-	check_idle(self)?;
+	check_no_task(self)?;
 	if self.plugin == none {
 		fail(SuetError.NotLoaded.error("no program is loaded (tallow_suet_load_file)"));
 	}
@@ -887,6 +956,287 @@ fn abi_call(self: Suet, name: str, want: str) ! GError {
 	if pl.how != "ok" {
 		suet_host_clear(self.host);
 		fail(call_error(self, pl));
+	}
+}
+
+/* ---- TallowSuetTask: calls in slices (0.38) ---- */
+
+/* the call the live task holds ends wherever it is: the machine idle, the
+ * heap and the roots kept */
+@internal
+fn task_end(self: Suet) {
+	self.task_cancel = false;
+	if !self.task_live {
+		return;
+	}
+	self.task_live = false;
+	match self.plugin {
+		some pl => {
+			if self.pmachine != none {
+				self.pmachine = some plugin_abandon(pl, take(self.pmachine).unwrap());
+			}
+		}
+		none => {}
+	}
+	flush_released(self);
+}
+
+/* is @task the call its TallowSuet holds now */
+@internal
+pure fn task_is_live(task: SuetTask) -> bool {
+	let self = task.owner;
+	return self.task_live && self.task_serial == task.serial && self.generation == task.generation;
+}
+
+/* @task is over with @e */
+@internal
+fn task_fail(task: SuetTask, e: own GError) -> SuetTaskStatus {
+	task.status = SuetTaskStatus.Failed;
+	task.error = some e;
+	return SuetTaskStatus.Failed;
+}
+
+/* the instructions the machine has run in the current call */
+@internal
+pure fn machine_steps(self: Suet) -> i64 {
+	return match self.pmachine {
+		some m => m.steps,
+		none => 0,
+	};
+}
+
+/* tallow_suet_begin_call (the C edge), after abi_call_begin staged the
+ * arguments: the call begun, nothing run; its result will be staged in its
+ * natural form */
+@internal
+fn abi_task_begin(self: Suet, name: str) -> own SuetTask ! GError {
+	suet_host_set_want(self.host, "natural");
+	let pol = policy_now(self);
+	let pl = self.plugin.unwrap();
+	self.busy = true;
+	self.pmachine = some plugin_begin(pl, take(self.pmachine).unwrap(), name, pol);
+	self.busy = false;
+	if self.session_stale {
+		drop_session(self);
+	}
+	if pl.how != "ok" {
+		suet_host_clear(self.host);
+		fail(call_error(self, pl));
+	}
+	self.task_serial = self.task_serial + 1;
+	self.task_live = true;
+	self.task_cancel = false;
+	return SuetTask { owner = self.ref(), serial = self.task_serial, generation = self.generation,
+		status = SuetTaskStatus.Running, error = none, result = vals_new(), resume_with = vals_new(), steps = 0 };
+}
+
+/* the staging areas the C edge fills and reads */
+@internal
+pure fn abi_task_result_vals(task: SuetTask) -> Vals {
+	return task.result;
+}
+
+@internal
+pure fn abi_task_resume_vals(task: SuetTask) -> Vals {
+	return task.resume_with;
+}
+
+/* the error of a failed task, a copy each time (none otherwise) */
+@internal
+fn abi_task_error(task: SuetTask) -> own ?GError {
+	return match task.error {
+		some e => some error_copy(e),
+		none => none,
+	};
+}
+
+/*
+ * tallow_suet_task_resume (the C edge): one slice of at most @budget
+ * instructions (0: to the end). A task that has ended answers its status
+ * again. While the host runs (a host function resuming a task of its own
+ * TallowSuet) the answer is Failed with abi_task_error() none, and the C
+ * edge reports Busy without touching the task.
+ */
+@internal
+fn abi_task_resume(task: SuetTask, budget: i64) -> SuetTaskStatus {
+	let self = task.owner;
+	if task.status == SuetTaskStatus.Done || task.status == SuetTaskStatus.Failed {
+		return task.status;
+	}
+	if self.busy {
+		return SuetTaskStatus.Failed;
+	}
+	if !task_is_live(task) || self.plugin == none {
+		return task_fail(task, SuetError.Cancelled.error("the task was cancelled (its program was unloaded)"));
+	}
+	let pl = self.plugin.unwrap();
+	let h = host_of(self);
+	flush_released(self);
+	suet_host_clear(h);
+	if task.status == SuetTaskStatus.Yielded {
+		/* the suspended host call's result: the resume value, used once */
+		vals_move(task.resume_with, h.vals);
+		if suet_host_count(h) == 0 {
+			suet_host_put_null(h);
+		}
+	}
+	task.status = SuetTaskStatus.Running;
+	h.can_yield = true;
+	self.busy = true;
+	self.pmachine = some plugin_slice(pl, take(self.pmachine).unwrap(), budget);
+	self.busy = false;
+	h.can_yield = false;
+	h.yielded = false;
+	task.steps = machine_steps(self);
+	if self.session_stale {
+		drop_session(self);
+	}
+	if self.task_cancel {
+		/* tallow_suet_task_cancel() from a host function during the slice */
+		suet_host_clear(h);
+		task_end(self);
+		return task_fail(task, SuetError.Cancelled.error("the task was cancelled"));
+	}
+	let how = pl.how.dup();
+	if how == "running" {
+		flush_released(self);
+		return SuetTaskStatus.Running;
+	}
+	if how == "yield" {
+		task.status = SuetTaskStatus.Yielded;
+		flush_released(self);
+		return SuetTaskStatus.Yielded;
+	}
+	self.task_live = false;
+	if how == "ok" {
+		vals_move(h.vals, task.result);
+		task.status = SuetTaskStatus.Done;
+		flush_released(self);
+		return SuetTaskStatus.Done;
+	}
+	suet_host_clear(h);
+	let e = call_error(self, pl);
+	flush_released(self);
+	return task_fail(task, e);
+}
+
+/**
+ * @self: a #TallowSuet
+ *
+ * Asks for the program to be suspended: called by a host function (a
+ * #TallowSuetHostFunc) while a #TallowSuetTask runs a slice, it makes the
+ * host function's call wait. The host function then returns %TRUE as
+ * usual (its result, if it set one, is dropped), the program stops right
+ * there with its request pending, and tallow_suet_task_resume() returns
+ * %TALLOW_SUET_TASK_STATUS_YIELDED. The next resume gives the program
+ * the value set with tallow_suet_task_set_resume_value() as that host
+ * function's result, marshalled by the extern's result type, and the
+ * program goes on as if the host function had just returned it. Once
+ * it has yielded, what the host function returns (a result, or %FALSE
+ * and an error) is dropped.
+ *
+ * This is how a blocking call is written: `pull_event()` yields until
+ * the host has an event, and the event is the resume value.
+ *
+ * Returns: %TRUE when the call will be suspended; %FALSE when it cannot
+ *   be: no task is running a slice on @self (tallow_suet_call(),
+ *   tallow_suet_run_file(), tallow_suet_eval()). The host function must
+ *   then return a result (or an error) itself.
+ *
+ * Since: 0.38
+ */
+fn suet_host_yield(self: Suet) -> bool {
+	let h = self.host;
+	if !self.busy || !h.can_yield {
+		return false;
+	}
+	h.yielded = true;
+	return true;
+}
+
+/**
+ * @task: a #TallowSuetTask
+ *
+ * Returns: what the last tallow_suet_task_resume() left the task doing
+ *   (%TALLOW_SUET_TASK_STATUS_RUNNING for a task not resumed yet)
+ *
+ * Since: 0.38
+ */
+pure fn suet_task_get_status(task: SuetTask) -> SuetTaskStatus {
+	return task.status;
+}
+
+/**
+ * @task: a #TallowSuetTask
+ *
+ * Returns: (transfer none): the #TallowSuet it runs on
+ *
+ * Since: 0.38
+ */
+pure fn suet_task_get_suet(task: SuetTask) -> Suet {
+	return task.owner;
+}
+
+/**
+ * @task: a #TallowSuetTask
+ *
+ * The instructions the call has run so far, over every slice: what
+ * #TallowSuet:max-steps is compared with.
+ *
+ * Returns: the instruction count
+ *
+ * Since: 0.38
+ */
+pure fn suet_task_get_steps(task: SuetTask) -> i64 {
+	return task.steps;
+}
+
+/**
+ * @task: a #TallowSuetTask
+ *
+ * Ends the call wherever it is: its frames are dropped (the values only
+ * they held are collected later, their handles released then), the heap
+ * and every #TallowSuetValue are kept, and the #TallowSuet can call or
+ * begin again. The task is then %TALLOW_SUET_TASK_STATUS_FAILED with
+ * %TALLOW_SUET_ERROR_CANCELLED. Called by a host function during the
+ * task's own slice, the slice ends when the host function returns. Does
+ * nothing to a task that has ended.
+ *
+ * Since: 0.38
+ */
+fn suet_task_cancel(task: SuetTask) {
+	if task.status == SuetTaskStatus.Done || task.status == SuetTaskStatus.Failed {
+		return;
+	}
+	let self = task.owner;
+	if !task_is_live(task) {
+		task_fail(task, SuetError.Cancelled.error("the task was cancelled (its program was unloaded)"));
+		return;
+	}
+	if self.busy && self.host.can_yield {
+		/* from a host function of the slice running now: the slice stops
+		 * when the host function returns (a yield), then ends the task */
+		self.task_cancel = true;
+		self.host.yielded = true;
+		return;
+	}
+	/* idle, or busy with another program (run, eval) that does not use
+	 * the loaded program's machine */
+	task_end(self);
+	task_fail(task, SuetError.Cancelled.error("the task was cancelled"));
+}
+
+/* the last reference to a task: one that has not ended is cancelled */
+@internal
+fn suet_task_finalize(task: SuetTask) {
+	let self = task.owner;
+	if task_is_live(task) {
+		if self.busy && self.host.can_yield {
+			self.task_cancel = true;
+			self.host.yielded = true;
+		} else {
+			task_end(self);
+		}
 	}
 }
 
@@ -1055,7 +1405,7 @@ fn suet_value_dup_variant_name(value: SuetValue) -> own str ! GError {
  */
 fn suet_value_new_from_variant(self: Suet, type_name: str, variant: GLib.Variant) -> own SuetValue ! GError {
 	let v = variant.ref_sink();
-	check_idle(self)?;
+	check_no_task(self)?;
 	let pl = self.plugin ?? fail(SuetError.NotLoaded.error("no program is loaded (tallow_suet_load_file)"));
 	flush_released(self);
 	self.pmachine = some plugin_from_variant(pl, take(self.pmachine).unwrap(), type_name, v);
@@ -1151,6 +1501,26 @@ fn vals_put_value(vals: Vals, v: SuetValue) = inline c (vals, v) -> () {
 	s = &g_array_index(vals, GValue, vals->len - 1);
 	g_value_init(s, tallow_suet_value_get_type());
 	g_value_set_boxed(s, v);
+}
+
+/* a copy of an error */
+@internal
+fn error_copy(e: GError) -> own GError = inline c (e) -> own GError {
+	return g_error_copy(e);
+}
+
+/* move the staged values of @from to the end of @to (@from left empty) */
+@internal
+fn vals_move(from: Vals, to: Vals) = inline c (from, to) -> () {
+	GValue unset = G_VALUE_INIT;
+	guint i;
+
+	for (i = 0; i < from->len; i++) {
+		g_array_set_size(to, to->len + 1);
+		g_array_index(to, GValue, to->len - 1) = g_array_index(from, GValue, i);
+		g_array_index(from, GValue, i) = unset;
+	}
+	g_array_set_size(from, 0);
 }
 
 /* ---- the C edge: the API whose C signatures Tallow cannot write ---- */
@@ -1438,6 +1808,141 @@ tallow_suet_call(
 	g_set_error(error, TALLOW_SUET_ERROR, TALLOW_SUET_ERROR_ARGS, "the result of `%s` is a %s, not a %s", name,
 		G_VALUE_TYPE_NAME(&out), G_VALUE_TYPE_NAME(result));
 	g_value_unset(&out);
+	return FALSE;
+}
+
+/* the arguments, copied into the staging area (an unset one stays unset) */
+static void
+tallow_abi_stage_args(
+	GArray         *vals,
+	const GValue   *args,
+	guint           n_args
+){
+	GValue *slot;
+	guint i;
+
+	for (i = 0; i < n_args; i++) {
+		g_array_set_size(vals, vals->len + 1);
+		slot = &g_array_index(vals, GValue, vals->len - 1);
+		if (G_IS_VALUE(&args[i])) {
+			g_value_init(slot, G_VALUE_TYPE(&args[i]));
+			g_value_copy(&args[i], slot);
+		}
+	}
+}
+
+TallowSuetTask *
+tallow_suet_begin_call(
+	TallowSuet     *self,
+	const gchar    *name,
+	const GValue   *args,
+	guint           n_args,
+	GError        **error
+){
+	GArray *vals;
+
+	g_return_val_if_fail(TALLOW_IS_SUET(self), NULL);
+	g_return_val_if_fail(name != NULL, NULL);
+	g_return_val_if_fail(args != NULL || n_args == 0, NULL);
+	g_return_val_if_fail(error == NULL || *error == NULL, NULL);
+	vals = tallow_abi_call_begin(self, error);
+	if (vals == NULL)
+		return NULL;
+	tallow_abi_stage_args(vals, args, n_args);
+	return tallow_abi_task_begin(self, name, error);
+}
+
+TallowSuetTaskStatus
+tallow_suet_task_resume(
+	TallowSuetTask *task,
+	guint64         max_steps,
+	GError        **error
+){
+	TallowSuetTaskStatus status;
+	GError *e;
+
+	g_return_val_if_fail(task != NULL, TALLOW_SUET_TASK_STATUS_FAILED);
+	g_return_val_if_fail(error == NULL || *error == NULL, TALLOW_SUET_TASK_STATUS_FAILED);
+
+	/* a budget past what an i64 counts is no budget at all */
+	if (max_steps > (guint64)G_MAXINT64)
+		max_steps = 0;
+	status = tallow_abi_task_resume(task, (gint64)max_steps);
+	if (status != TALLOW_SUET_TASK_STATUS_FAILED)
+		return status;
+	e = tallow_abi_task_error(task);
+	if (e == NULL)
+		e = g_error_new_literal(TALLOW_SUET_ERROR, TALLOW_SUET_ERROR_BUSY,
+			"the TallowSuet is running a program (a host function cannot resume a task of it)");
+	g_propagate_error(error, e);
+	return TALLOW_SUET_TASK_STATUS_FAILED;
+}
+
+void
+tallow_suet_task_set_resume_value(
+	TallowSuetTask *task,
+	const GValue   *value
+){
+	GArray *vals;
+
+	g_return_if_fail(task != NULL);
+	vals = tallow_abi_task_resume_vals(task);
+	g_array_set_size(vals, 0);
+	if (value != NULL && G_IS_VALUE(value))
+		tallow_abi_stage_args(vals, value, 1);
+}
+
+gboolean
+tallow_suet_task_get_result(
+	TallowSuetTask *task,
+	GValue         *result,
+	GError        **error
+){
+	GArray *vals;
+	const GValue *out;
+	GVariant *v;
+
+	g_return_val_if_fail(task != NULL, FALSE);
+	g_return_val_if_fail(result != NULL, FALSE);
+	g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
+	if (tallow_suet_task_get_status(task) != TALLOW_SUET_TASK_STATUS_DONE) {
+		g_set_error_literal(error, TALLOW_SUET_ERROR, TALLOW_SUET_ERROR_ARGS, "the task has not returned");
+		return FALSE;
+	}
+	vals = tallow_abi_task_result_vals(task);
+	out = NULL;
+	if (vals->len > 0 && G_IS_VALUE(&g_array_index(vals, GValue, 0)))
+		out = &g_array_index(vals, GValue, 0);
+
+	/* `()` and `none`: nothing */
+	if (out == NULL) {
+		if (G_IS_VALUE(result))
+			g_value_unset(result);
+		return TRUE;
+	}
+	/* unset: the natural form, copied (the task keeps its own) */
+	if (!G_IS_VALUE(result)) {
+		g_value_init(result, G_VALUE_TYPE(out));
+		g_value_copy(out, result);
+		return TRUE;
+	}
+	if (G_VALUE_TYPE(out) == G_VALUE_TYPE(result)) {
+		g_value_copy(out, result);
+		return TRUE;
+	}
+	/* a structured value asked for as its GVariant form */
+	if (G_VALUE_HOLDS_VARIANT(result) && G_VALUE_HOLDS(out, tallow_suet_value_get_type())
+			&& g_value_get_boxed(out) != NULL) {
+		v = tallow_suet_value_to_variant((TallowSuetValue *)g_value_get_boxed(out), error);
+		if (v == NULL)
+			return FALSE;
+		g_value_take_variant(result, v);
+		return TRUE;
+	}
+	if (g_value_type_transformable(G_VALUE_TYPE(out), G_VALUE_TYPE(result)) && g_value_transform(out, result))
+		return TRUE;
+	g_set_error(error, TALLOW_SUET_ERROR, TALLOW_SUET_ERROR_ARGS, "the result is a %s, not a %s",
+		G_VALUE_TYPE_NAME(out), G_VALUE_TYPE_NAME(result));
 	return FALSE;
 }
 

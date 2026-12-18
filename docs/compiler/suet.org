@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs compiler suet
 #+created: 2026-11-12T13:30:00-0500
-#+updated: 2026-11-14T00:30:00-0500
-#+version: 0.33.0
+#+updated: 2026-12-18T12:00:00-0500
+#+version: 0.38.0
 
 * Overview
 :PROPERTIES:
@@ -61,6 +61,8 @@ type Effect =
 #+end_src
 
 The driver (=drive=) calls the pure =run(vm, 65536)= (=step= until a request or the slice ends), then performs what was asked: for =Extern= it classifies the call (=classify=), asks the policy (=policy_check=), marshals the arguments for libffi, calls, and hands the result back with a pure =reply=, =reply_str=, =reply_strs=, =reply_ints= or =reply_err=. That is the only place effects happen, so it is the only place the sandbox has to look. A pure prelude function is still a request: the step does not call C.
+
+=drive_budget(d, vm, p, budget)= (0.38) is the same loop with a budget: it runs at most =budget= more instructions (in chunks of at most 65536, the last one cut to what is left) and returns with =vm.eff= still =Running= and no =d.stop= when the budget is spent. Nothing has to be unwound, since the machine is data between two steps; the next call goes on where it stopped. =vm.steps= is not reset between slices, so =max_steps= stays one limit over the whole call ([[#resumable][resumable calls]]).
 
 Because the step is a function of the state, it is tested state by state (=tests/libtallow-suet/test-suet.c=: feed a state, compare the next one; two machines fed the same program stay identical step for step), and the corpus diff between the backends is deterministic.
 
@@ -307,6 +309,17 @@ libtallow-suet's plugin API ([[file:../reference/libtallow-suet.org::#host-bindi
 - *Calls.* =plugin_call= idles the machine (=vm_idle=: empty stack and frames, heap and roots kept), converts the staged arguments by the entry's =ptys=, enters the function with =vm_call= (which zeroes the step count), drives it under the policy of the moment and stages the result in the form the caller asked for. Values made from GVariants are built on the stack (=pack=), where the collector sees them; no collection runs while marshalling.
 
 Host modules are source overrides at =<host>/NAME.tlw=, found on the search path by =find_module_file= (=tallowc.types=), which accepts an override without a file; =tallowc.caps= does not ask =ffi= for their =extern fn=s.
+
+* Resumable calls
+:PROPERTIES:
+:CUSTOM_ID: resumable
+:END:
+libtallow-suet's tasks (0.38, [[file:../reference/libtallow-suet.org::#tasks][reference]]) run a call of a loaded program in slices, for a host that gives a sandboxed program a little time every frame or game tick. They needed no change to the step, only to how the driver and the plugin layer stop and start:
+
+- *Slices.* =plugin_call= is split into =plugin_begin= (unstage the arguments, set the policy and limits, =vm_call=, which zeroes the step count once) and =plugin_slice(pl, vm, budget)= (=drive_budget=, then the outcome). =pl.how= gains ="running"= (budget spent, machine kept mid-call) and ="yield"=. =plugin_call= is =plugin_begin= then =plugin_slice= with no budget, so =tallow_suet_call= runs the same code as before.
+- *Yield.* A host function cannot be suspended in the middle (it is C, on the host's stack), so the VM suspends right after it. =tallow_suet_host_yield= sets =Host.yielded=, which only a task's slice allows (=Host.can_yield=). =host_call= checks it after the host function returns: it drops what the function returned, leaves the request pending (its arguments on the stack, =vm.eff= still =Extern=) and stops the drive with ="yield"=; =plugin_slice= records the pending extern and its argument count. The next slice first answers that request with =host_reply= on the host's resume value (staged at index 0), the same unstaging a host function's result gets, and then drives on. To the program, the host function simply returned that value.
+- *Ownership.* A =TallowSuet= holds the loaded program's one machine (=pmachine=); a live task holds its frames there between slices (=Suet.task_live=, =task_serial=), which is why there is one task at a time and why =call=, =load= and =value_new_from_variant= (which idles the machine) are =BUSY= meanwhile. Reading values does not touch the frames and stays allowed; the collector marks the suspended frames' stack like any other, so nothing they hold is freed under them.
+- *Cancelling* is =plugin_abandon=: =vm_idle= on the machine (stack and frames dropped, heap and roots kept), the pending request forgotten. The values only those frames held become garbage for the next collection, which also releases their handles (=suet_ffi_release_unmarked=). From a host function of the task's own slice it sets =Host.yielded= too, so the slice stops as soon as that host function returns and the task is ended after it.
 
 * Record and replay
 :PROPERTIES:

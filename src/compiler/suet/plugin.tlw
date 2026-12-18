@@ -45,6 +45,17 @@ struct Plugin {
 	msg: own str,
 	code: i64,
 	domain: i64,
+	/*
+	 * the call begun by plugin_begin and driven slice by slice by
+	 * plugin_slice (0.38): its entry, result type and how its result is
+	 * wanted; and, while a host function has suspended it, the pending
+	 * request (the extern and its argument count, -1: none)
+	 */
+	cur_name: own str,
+	cur_rty: i64,
+	cur_want: own str,
+	pend_ext: i64,
+	pend_nargs: i64,
 }
 
 /* how a load went: "ok" with the plugin, else "compile" or "unsupported"
@@ -84,7 +95,7 @@ fn plugin_load(path: str, source: str, use_source: bool, std: str, includes: [st
 	var d = driver_new(policy_open(), false);
 	d.host = suet_host_ref(host);
 	return Loaded { how = "ok", msg = "", report = "", plugin = some Plugin { p = p, d = d, how = "ok", msg = "", code = 0,
-		domain = 0 } };
+		domain = 0, cur_name = "", cur_rty = -1, cur_want = "natural", pend_ext = -1, pend_nargs = 0 } };
 }
 
 /* a fresh machine for the plugin's program (its GIR enums looked up) */
@@ -152,10 +163,12 @@ pure fn plugin_fallible(pl: Plugin, name: str) -> bool {
 	return f >= 0 && pl.p.fns[f].fallible;
 }
 
-/* a failed call: how and why, the machine idle again */
+/* a failed call: how and why, the machine idle again (and no request
+ * pending) */
 fn call_failed(pl: Plugin, m: own Vm, how: str, msg: str) -> own Vm {
 	pl.how = how.dup();
 	pl.msg = msg.dup();
+	pl.pend_ext = -1;
 	suet_host_clear(pl.d.host);
 	return vm_idle(m);
 }
@@ -165,20 +178,38 @@ fn call_failed(pl: Plugin, m: own Vm, how: str, msg: str) -> own Vm {
  * Calls entry `name` with the staged arguments under `pol` (the host's
  * limits and capabilities now, narrowed by the program's `uses`). On
  * success pl.how is "ok" and the result is staged as suet_host_want()
- * says; otherwise pl.how and pl.msg say what went wrong.
+ * says; otherwise pl.how and pl.msg say what went wrong. It is
+ * plugin_begin and one plugin_slice with no budget.
  */
 fn plugin_call(pl: Plugin, vm: own Vm, name: str, pol: own Policy) -> own Vm {
+	let m = plugin_begin(pl, vm, name, pol);
+	if pl.how != "ok" {
+		return m;
+	}
+	return plugin_slice(pl, m, 0);
+}
+
+/*
+ * plugin_begin :: Plugin -> own Vm -> str -> own Policy -> own Vm
+ * Starts a call of entry `name` without running it (0.38): the staged
+ * arguments converted by the entry's parameter types, the policy and the
+ * limits of `pol` set (the step count starts at zero here, once per
+ * call), the function entered. pl.how is "ok" and the machine is ready
+ * for plugin_slice, or a failure ("notfound", "args") with the machine
+ * idle. The result will be staged as suet_host_want() says now.
+ */
+fn plugin_begin(pl: Plugin, vm: own Vm, name: str, pol: own Policy) -> own Vm {
 	var m = vm_idle(vm);
 	pl.how = "ok".dup();
 	pl.msg = "".dup();
 	pl.code = 0;
 	pl.domain = 0;
+	pl.pend_ext = -1;
 	let f = pl.p.entries[name] ?? -1;
 	if f < 0 {
 		return call_failed(pl, m, "notfound", "the program has no function `${name}`");
 	}
 	let ptys = ints_copy(pl.p.fns[f].ptys);
-	let rty = pl.p.fns[f].rty;
 	let n = ptys.len();
 	let given = suet_host_count(pl.d.host);
 	if given != n {
@@ -195,7 +226,9 @@ fn plugin_call(pl: Plugin, vm: own Vm, name: str, pol: own Policy) -> own Vm {
 			return call_failed(pl, m, "args", "argument ${i + 1} of `${name}`: ${pr.msg}");
 		}
 	}
-	let want = suet_host_want(pl.d.host).dup();
+	pl.cur_name = name.dup();
+	pl.cur_rty = pl.p.fns[f].rty;
+	pl.cur_want = suet_host_want(pl.d.host).dup();
 	suet_host_clear(pl.d.host);
 	pl.d.pol = policy_for(pol, pl.p, false);
 	pl.d.stop = "".dup();
@@ -203,12 +236,65 @@ fn plugin_call(pl: Plugin, vm: own Vm, name: str, pol: own Policy) -> own Vm {
 	m.max_steps = pl.d.pol.max_steps;
 	m.max_mem = pl.d.pol.max_mem;
 	m.max_depth = pl.d.pol.max_depth;
-	m = vm_call(m, f, n);
-	m = drive(pl.d, m, pl.p);
+	return vm_call(m, f, n);
+}
+
+/*
+ * plugin_slice :: Plugin -> own Vm -> i64 -> own Vm
+ * Runs the call plugin_begin started for at most `budget` instructions
+ * (0: to its end) (0.38). When a host function suspended it in the slice
+ * before, the value staged at index 0 is first given to the program as
+ * that host function's result. pl.how is then:
+ *   - "ok": the function returned, its result staged, the machine idle;
+ *   - "running": the budget was spent, the machine kept mid-call;
+ *   - "yield": a host function suspended it (pl.msg names the function),
+ *     its request kept pending until the next slice;
+ *   - a failure as plugin_call reports one, the machine idle.
+ */
+fn plugin_slice(pl: Plugin, vm: own Vm, budget: i64) -> own Vm {
+	var m = vm;
+	let name = pl.cur_name.dup();
+	pl.how = "ok".dup();
+	pl.msg = "".dup();
+	pl.code = 0;
+	pl.domain = 0;
+	pl.d.stop = "".dup();
+	pl.d.stop_msg = "".dup();
+	if pl.pend_ext >= 0 {
+		/* the suspended host call returns the resume value */
+		let ext = pl.pend_ext;
+		pl.pend_ext = -1;
+		let x = pl.p.exts[ext];
+		m = host_reply(pl.d, m, pl.p, x, pl.pend_nargs);
+		if pl.d.stop.len() > 0 {
+			let msg = pl.d.stop_msg.dup();
+			return call_failed(pl, m, "args", "the resume value: ${msg}");
+		}
+	}
+	m = drive_budget(pl.d, m, pl.p, budget);
+	if pl.d.stop == "yield" {
+		/* drive left the host call's request on the machine */
+		match m.eff {
+			Extern { ext, nargs } => {
+				pl.pend_ext = ext;
+				pl.pend_nargs = nargs;
+			}
+			_ => {}
+		}
+		pl.how = "yield".dup();
+		pl.msg = pl.d.stop_msg.dup();
+		pl.d.stop = "".dup();
+		pl.d.stop_msg = "".dup();
+		return m;
+	}
 	if pl.d.stop.len() > 0 {
 		let how = pl.d.stop.dup();
 		let msg = pl.d.stop_msg.dup();
 		return call_failed(pl, m, how, msg);
+	}
+	if m.eff is Running {
+		pl.how = "running".dup();
+		return m;
 	}
 	if m.eff is Halt {
 		let t = top_t(m);
@@ -219,7 +305,8 @@ fn plugin_call(pl: Plugin, vm: own Vm, name: str, pol: own Policy) -> own Vm {
 			let msg = err_message(m, v).dup();
 			return call_failed(pl, m, "failed", msg);
 		}
-		m = stage(m, pl.p, pl.d.host, rty, t, v, want, "value", pr);
+		var pr = problem_new();
+		m = stage(m, pl.p, pl.d.host, pl.cur_rty, t, v, pl.cur_want, "value", pr);
 		if pr.msg.len() > 0 {
 			return call_failed(pl, m, "error", "the result of `${name}`: ${pr.msg}");
 		}
@@ -230,6 +317,17 @@ fn plugin_call(pl: Plugin, vm: own Vm, name: str, pol: own Policy) -> own Vm {
 		return call_failed(pl, m, "exit", "`${name}` called exit(${o.code})");
 	}
 	return call_failed(pl, m, o.how, o.msg);
+}
+
+/* end the current call wherever it is (a task cancelled): the machine
+ * idle, no request pending, the heap and the roots kept; values the
+ * dropped frames held are collected later. The host's staging area is
+ * left alone: another program of the host may be mid-call. */
+fn plugin_abandon(pl: Plugin, vm: own Vm) -> own Vm {
+	pl.pend_ext = -1;
+	pl.d.stop = "".dup();
+	pl.d.stop_msg = "".dup();
+	return vm_idle(vm);
 }
 
 /* the host let go of these roots */
