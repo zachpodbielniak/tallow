@@ -1,0 +1,35 @@
+/* @private types (0.39): outside the module a value is read, passed and stored, never made */
+import lib.vault as V;
+
+struct Offer {
+	off: V.Percent,
+}
+
+pure fn price(full: i64, off: V.Percent) -> i64 = full - full * off.raw() / 100;
+
+fn main() -> int ! GError {
+	match V.percent_parse(25) {
+		some p => {
+			let o = Offer { off = p };
+			print("${price(200, o.off)} ${p}");
+		}
+		none => print("no"),
+	}
+	print("${V.percent_parse(101) == none}");
+	let a = V.account_open("ann")?;
+	a.deposit(30);
+	print("${a.name} ${a.balance} ${a.tags.len()}");
+	match V.account_open("") {
+		ok b => print("made ${b.name}"),
+		err e => print(e.message),
+	}
+	match V.level_custom(7) {
+		Basic => print("basic"),
+		Custom { limit } => print("custom ${limit}"),
+	}
+	match V.pick(3) {
+		Nothing => print("nothing"),
+		Chosen { item } => print("chosen ${item}"),
+	}
+	return 0;
+}

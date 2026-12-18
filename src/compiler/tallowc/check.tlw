@@ -276,6 +276,10 @@ fn resolve_newtype(c: Compiler, id: i64) -> i64 {
 		_ => {}
 	}
 	c.cur_mod = saved;
+	if t >= 0 && it.is_private && changes_in_place(c, t) {
+		c.d.error(it.loc, "E1601", "a `@private` newtype cannot stand for `${tname(c, t)}`: `.raw()` would let other modules change the value in place; use a `@private struct` with that field");
+		t = -1;
+	}
 	if it.nt_state != 2 {
 		it.nt_base = t;
 	}
@@ -330,6 +334,9 @@ pure fn newtype_hint(c: Compiler, from: i64, to: i64) -> own str {
 		return "; take the value out with `.raw()`".dup();
 	}
 	if t.kind == KNew && !f.nullable && ty_equal_base(c, item_of(c, t.item).nt_base, from) {
+		if made_elsewhere(c, t.item) {
+			return "; only the functions of `${item_of(c, t.item).name}`'s module make one".dup();
+		}
 		return "; make one with `${item_of(c, t.item).name}(..)`".dup();
 	}
 	return "".dup();
@@ -338,6 +345,41 @@ pure fn newtype_hint(c: Compiler, from: i64, to: i64) -> own str {
 /* is newtype base `b` the type `t`, optional or not */
 pure fn ty_equal_base(c: Compiler, b: i64, t: i64) -> bool {
 	return b >= 0 && t >= 0 && c.types[b].kind == c.types[t].kind && c.types[b].item == c.types[t].item && c.types[b].unit == c.types[t].unit;
+}
+
+/*
+ * check_private: report (E1603) making or changing a value of the private
+ * type `id` outside its module; `how` says what the code does
+ */
+fn check_private(c: Compiler, id: i64, l: Loc, how: str) {
+	if !made_elsewhere(c, id) {
+		return;
+	}
+	let md = c.modules[id / ITEM_SHIFT];
+	c.d.error(l, "E1603", "${how} outside its module: `${item_of(c, id).name}` is `@private`, so only `${md.name ?? "its module"}` makes one; call a function of that module");
+}
+
+/* can a value of this type be changed in place through a borrow of it */
+pure fn changes_in_place(c: Compiler, t: i64) -> bool {
+	let k = root_kind(c, t);
+	return k == KArray || k == KMap || k == KStruct || k == KExtern || k == KSum;
+}
+
+/*
+ * check_private_write: a write reaches `place`; no private struct of
+ * another module may be on the way to it (`u.email = ..`, `u.tags.push(..)`)
+ */
+fn check_private_write(c: Compiler, place: Expr) {
+	match place.k {
+		EField { obj, name } => {
+			if obj.ty >= 0 && c.types[obj.ty].kind == KStruct {
+				check_private(c, c.types[obj.ty].item, place.loc, "field `${name}` is changed");
+			}
+			check_private_write(c, obj);
+		}
+		EIndex { obj, .. } => check_private_write(c, obj),
+		_ => {}
+	}
 }
 
 /* `Email(x)`: x held to the base type; rewrite_newtype then leaves only x */
@@ -349,6 +391,7 @@ fn check_newtype_ctor(c: Compiler, e: Expr, args: [Expr], id: i64, at: Loc) {
 		set(c, e, TY_ERROR, MValue);
 		return;
 	}
+	check_private(c, id, at, "`${it.name}(..)` is used");
 	c.nt_refs.push(NtRef { item = id, loc = loc_copy(at) });
 	coerce(c, args[0], it.nt_base, false, "the value of `${it.name}`");
 	if is_error(c, args[0].ty) || !assignable(c, args[0].ty, it.nt_base) {
@@ -1837,6 +1880,7 @@ fn check_construct(c: Compiler, e: Expr, name: str, inits: [FieldInit], hint: i6
 		e.vidx = vidx;
 		set(c, e, item_of(c, fields_item).ty, MOwned);
 	}
+	check_private(c, fields_item, e.loc, "a value is built");
 	let it = item_of(c, fields_item);
 	var shown = it.name.dup();
 	if vidx >= 0 {
@@ -3081,6 +3125,7 @@ fn check_take(c: Compiler, e: Expr, args: [Expr], is_take: bool) {
 		set(c, e, TY_ERROR, MValue);
 		return;
 	}
+	check_private_write(c, args[0]);
 	let why = take_slot(c, args[0]);
 	if why.len() > 0 {
 		c.d.error(args[0].loc, "E0622", "`${n}` cannot take from this: ${why}");
@@ -3318,6 +3363,10 @@ fn check_call(c: Compiler, e: Expr, callee: Expr, args: [Expr]) {
 			}
 			if check_builtin_method(c, e, args, obj, name) {
 				let b = e.builtin;
+				if b == BArrayPush || b == BArrayPop || b == BArrayInsert || b == BArrayRemove || b == BArrayClear ||
+					b == BArraySort || b == BMapRemove {
+					check_private_write(c, obj);
+				}
 				if in_pure(c) &&
 				   (b == BArrayPush || b == BArrayPop || b == BArrayInsert || b == BArrayRemove || b == BArrayClear ||
 					b == BArraySort || b == BMapRemove) {
@@ -7392,6 +7441,7 @@ pure fn find_struct_field(c: Compiler, t: i64, name: str) -> i64 {
 
 fn check_assign(c: Compiler, s: Stmt, target: Expr, value: Expr, compound: bool, op: Op) {
 	check_assign_k(c, s, target, value, compound, op);
+	check_private_write(c, target);
 	if in_pure(c) {
 		let guard = pure_write(c, target, true);
 		if guard.len() > 0 {

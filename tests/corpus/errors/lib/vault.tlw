@@ -1,0 +1,48 @@
+/* @private types (0.39): values come only from this module's functions */
+module lib.vault;
+
+@private newtype Percent = i64;
+
+@private struct Account {
+	name: str,
+	tags: [str],
+	balance: i64,
+}
+
+@private type Level =
+	| Basic
+	| Custom { limit: i64 };
+
+@private type Pick<T> =
+	| Nothing
+	| Chosen { item: T };
+
+pure fn percent_parse(n: i64) -> ?Percent {
+	if n < 0 || n > 100 {
+		return none;
+	}
+	return Percent(n);
+}
+
+pure fn account_open(name: str) -> own Account ! GError {
+	if name.len() == 0 {
+		fail("an account needs a name");
+	}
+	return Account { name = name.dup(), tags = [], balance = 0 };
+}
+
+fn account_deposit(a: Account, n: i64) {
+	a.balance += n;
+	a.tags.push("deposit".dup());
+}
+
+pure fn level_custom(limit: i64) -> own Level {
+	if limit <= 0 {
+		return Basic;
+	}
+	return Custom { limit = limit };
+}
+
+pure fn pick(n: i64) -> own Pick<i64> {
+	return Chosen { item = n };
+}

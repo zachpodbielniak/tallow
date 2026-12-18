@@ -322,6 +322,8 @@ diag_codes() = [
 	"E1501 unit exponent out of range",
 	"E1601 newtype over a type it cannot stand for",
 	"E1602 newtype defined in terms of itself",
+	"E1603 private constructor used outside its module",
+	"E1604 @private on something without a constructor",
 ]
 
 /* is every line of the table "CODE title", the codes strictly ascending */

@@ -763,6 +763,19 @@ pure fn item_is_type(it: Item) -> bool {
 	};
 }
 
+/*
+ * made_elsewhere: item `id` is `@private` (0.39) and the code being checked
+ * is not its module's, so it may read the value but not make or change one
+ */
+pure fn made_elsewhere(c: Compiler, id: i64) -> bool {
+	if id < 0 {
+		return false;
+	}
+	let it = item_of(c, id);
+	let priv = it.is_private || (it.generic_of >= 0 && item_of(c, it.generic_of).is_private);
+	return priv && id / ITEM_SHIFT != c.cur_mod;
+}
+
 pure fn item_is_const(it: Item) -> bool {
 	return it.k is IConst;
 }

@@ -308,3 +308,4 @@ Newtypes (tallow 0.39) are checked by the compiler and erased: the C is the C of
 | =AccountId(7)=, =Email(address)=, =e.raw()= | the value itself: =7=, =address=, =e= | newtypes |
 | =a == b= on two =AccountId=, two =Email= | the base type's comparison: =(a == b)=, =tlw_str_eq(a, b)= | newtypes |
 | =same(a.id)= with =fn same<T>(x: T) -> T= | one instance per newtype, its name mangled in: =same__account_id(a->id)= | newtypes |
+| =@private newtype=, =@private struct=, =@private type= | nothing: the rule is checked, the C is the C without it | private_types |

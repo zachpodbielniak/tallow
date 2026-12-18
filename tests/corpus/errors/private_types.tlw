@@ -1,0 +1,23 @@
+/* @private types (0.39): no way around the module's own functions */
+import lib.vault as V;
+import lib.vault;
+
+@private newtype List = [str];
+@private newtype Held = Shape;
+type Shape = Dot | Line { points: [i64] };
+
+fn main() -> int ! GError {
+	let p = V.Percent(250);
+	let q = Percent(250);
+	let a = V.Account { name = "x".dup(), tags = [], balance = 5 };
+	let l: own Level = Custom { limit = -1 };
+	let m: own V.Pick<i64> = V.Chosen { item = 3 };
+	let c = V.account_open("ann")?;
+	c.balance = 1000;
+	c.balance += 1;
+	c.tags.push("admin".dup());
+	c.tags[0] = "admin".dup();
+	let t = take(c.name);
+	print("${p} ${q} ${a.name} ${t} ${l is Basic} ${m is Nothing}");
+	return 0;
+}

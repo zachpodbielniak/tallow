@@ -96,6 +96,47 @@ fn main() {
 }
 #+end_src
 
+* Types only their module makes: =@private=
+:PROPERTIES:
+:CUSTOM_ID: private
+:END:
+A newtype is worth more when having one proves something. =@private= before a =newtype=, a =struct= or a =type= keeps the constructor to the module that declares it, so every other module gets its values from that module's functions. When the only such function checks its input, every value has passed the check: parse once at the edge, and let the types carry the result.
+
+#+begin_src tallow :tangle check
+@private newtype Percent = i64;
+
+pure fn percent_parse(n: i64) -> ?Percent {
+	if n < 0 || n > 100 {
+		return none;
+	}
+	return Percent(n);
+}
+
+/* no check needed: there is no Percent outside 0..100 */
+pure fn discount(price: i64, off: Percent) -> i64 = price - price * off.raw() / 100;
+
+fn main() {
+	match percent_parse(25) {
+		some p => print("${discount(200, p)}"),
+		none => print("not a percentage"),
+	}
+}
+#+end_src
+
+Outside the declaring module:
+
+- *Making one is E1603*: =Percent(250)=, =Account { .. }=, a variant of a private sum (=Custom { limit = 3 }=).
+- *So is changing one in place*: assigning a field (=a.balance = 5=), a write to a container in a field (=a.tags.push(..)=, =a.tags[0] = ..=), =take= and =replace= of a field.
+- *Reading is open*: =p.raw()=, fields, =match=, interpolation. Values are passed, stored, returned and compared like any other.
+
+Limits, so that the proof is worth what it says:
+
+- A =@private newtype= stands for a value that cannot change in place: a number, =bool=, =str=, an enum or another such newtype. Over an array, map, struct, sum with fields or extern type it is E1601, because =.raw()= would hand out something to change. Use a =@private struct= with that field.
+- A container inside a private struct can still be changed through another name for it (=let t = a.tags; t.push(..);=) or by a function it is passed to. Keep what the proof rests on in numbers and strings, or hand out copies.
+- =tallow fuzz= does not generate private types, in their own module either. Fuzz the parse function.
+- The rule binds Tallow code. =inline c= and C callers of a library see ordinary C; for a =@gtype= type add =private_new= or =opaque= ([[file:gobject.org][GObject]]) to keep the constructor out of the header.
+- =@private= on anything else is E1604.
+
 * The C
 :PROPERTIES:
 :CUSTOM_ID: lowering
@@ -114,5 +155,7 @@ A newtype has no C of its own: no typedef, no wrapper, no call. =AccountId(7)= i
 |------+---------|
 | E1601 | a base a newtype cannot stand for |
 | E1602 | a newtype defined in terms of itself |
+| E1603 | making or changing a =@private= type's value outside its module |
+| E1604 | =@private= on something without a constructor |
 | E0401 | the base type where the newtype goes, or the reverse; the message says which form to write |
 | E0405 | an operator the newtype does not have |

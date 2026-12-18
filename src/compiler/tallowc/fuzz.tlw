@@ -151,7 +151,7 @@ pure fn dom_of(c: Compiler, b: DomBuild, t: i64, nn: bool) -> own Dom {
 	}
 	if k == KStruct || k == KSum || k == KEnum {
 		let it = item_of(c, x.item);
-		if !in_root(c, x.item) || it.gtype.len() > 0 || it.is_generic {
+		if !in_root(c, x.item) || it.gtype.len() > 0 || it.is_generic || it.is_private {
 			unsupported(c, b, t);
 			return DBool;
 		}

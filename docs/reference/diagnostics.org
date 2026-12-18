@@ -441,3 +441,9 @@ The root file or an imported file could not be read.
 
 ** E1602 newtype defined in terms of itself
 (0.39.0) The chain of bases comes back to the start: =newtype A = B; newtype B = A;=. One of them needs a real type.
+
+** E1603 private constructor used outside its module
+(0.39.0) The type is declared =@private= and this code, in another module, makes a value of it (=Email("x")=, =Account { .. }=, a variant) or changes one in place (a field assignment, =push= on a field). Call the module's own function (its parse function, usually); if there is none for what you need, it belongs in that module. See [[file:../language/newtypes.org::#private][@private]].
+
+** E1604 @private on something without a constructor
+(0.39.0) =@private= goes before a =newtype=, a =struct= or a =type=. To keep a function out of the C header and the GIR, use =@internal=.

@@ -15,3 +15,12 @@ pure fn email_domain(e: Email) -> own str { .. }   /* methods: e.domain() */
 let ROOT: AccountId = AccountId(1);      /* constants work; M.Email(x) through a module */
 ```
 Ownership passes through both ways (`Email(owned)` is owned and takes the string). Allowed on a newtype: `==`/`!=` (number, bool, str, enum base), `<` etc. (number, str base), `"${a}"`, `.dup()` (str base), map key, optionals, arrays, generics (an instance per newtype). Everything else needs `.raw()`: arithmetic, fields, indexing, `for`, literal patterns, base methods. Erased in C and suet: an `Email` is a `gchar *`. `tallow fuzz` and `prop` parameters cannot be newtypes: take the base and construct in the body.
+
+## `@private`: types only their module makes
+
+```tallow
+module app.percent;
+@private newtype Percent = i64;          /* also @private struct / @private type */
+pure fn percent_parse(n: i64) -> ?Percent { if n < 0 || n > 100 { return none; } return Percent(n); }
+```
+In another module `Percent(250)`, `Account { .. }`, a private sum's variant, `a.field = v`, `a.tags.push(..)`, `take(a.name)` are E1603; `.raw()`, fields, `match` and passing values around are fine. A `@private newtype` needs an immutable base (number, bool, str, enum): array/map/struct/sum/extern is E1601 (use a `@private struct`). `@private fn` is E1604 (`@internal` is for functions). Aliased containers (`let t = a.tags; t.push(..)`) are not caught. Pattern: one parse function per checked type.
