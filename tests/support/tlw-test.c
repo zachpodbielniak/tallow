@@ -16,6 +16,20 @@ tlw_run_clear(
 	g_clear_pointer(&r->err, g_free);
 }
 
+/* a NUL-terminated copy of what a child wrote (which need not be UTF-8) */
+static gchar *
+bytes_text(
+	GBytes *b
+){
+	gsize n = 0;
+	const gchar *data;
+
+	if (b == NULL)
+		return g_strdup("");
+	data = (const gchar *)g_bytes_get_data(b, &n);
+	return g_strndup(data != NULL ? data : "", n);
+}
+
 /*
  * tlw_test_run:
  * Spawn @argv under coreutils `timeout` (a hung compiler is a failed
@@ -35,9 +49,10 @@ tlw_test_run(
 	g_autoptr(GError) error = NULL;
 	g_autoptr(GPtrArray) full = NULL;
 	g_autofree gchar *secs = NULL;
+	g_autoptr(GBytes) in = NULL;
+	g_autoptr(GBytes) out = NULL;
+	g_autoptr(GBytes) err = NULL;
 	guint i;
-	gchar *out;
-	gchar *err;
 
 	memset(r, 0, sizeof(*r));
 	secs = g_strdup_printf("%u", timeout_s);
@@ -60,18 +75,17 @@ tlw_test_run(
 		r->err = g_strdup(error->message);
 		return;
 	}
-	out = NULL;
-	err = NULL;
-	if (!g_subprocess_communicate_utf8(proc, stdin_text != NULL ? stdin_text : "", NULL,
-	                                   &out, &err, &error)) {
+	/* bytes, not UTF-8: a diagnostic quotes the source line as it is, and a
+	 * mutant (test-robustness) may have cut a character in two */
+	in = g_bytes_new(stdin_text != NULL ? stdin_text : "", stdin_text != NULL ? strlen(stdin_text) : 0);
+	if (!g_subprocess_communicate(proc, in, NULL, &out, &err, &error)) {
 		r->status = -1;
-		r->out = out != NULL ? out : g_strdup("");
-		r->err = g_strdup_printf("%s\n(communicate failed: %s)", err != NULL ? err : "", error->message);
-		g_free(err);
+		r->out = bytes_text(out);
+		r->err = g_strdup_printf("(communicate failed: %s)", error->message);
 		return;
 	}
-	r->out = out != NULL ? out : g_strdup("");
-	r->err = err != NULL ? err : g_strdup("");
+	r->out = bytes_text(out);
+	r->err = bytes_text(err);
 	if (g_subprocess_get_if_exited(proc))
 		r->status = g_subprocess_get_exit_status(proc);
 	else if (g_subprocess_get_if_signaled(proc))
