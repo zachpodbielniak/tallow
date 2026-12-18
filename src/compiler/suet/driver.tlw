@@ -680,7 +680,25 @@ fn host_call(d: Driver, vm: own Vm, p: Program, x: ExtInfo, nargs: i64) -> own V
 			return m;
 		}
 	}
-	if !suet_host_invoke(d.host, x.cname) {
+	let ok = suet_host_invoke(d.host, x.cname);
+	if d.host.yielded {
+		/*
+		 * the host function suspended the program (a task's slice only;
+		 * also how a task cancelled from a host function stops at once):
+		 * the request stays pending, its arguments on the stack and
+		 * vm.eff still Extern, so the machine is exactly where it asked.
+		 * Whatever the function returned, a result or an error, is
+		 * dropped; the host's resume value becomes the call's result
+		 * (host_reply) when the task is resumed.
+		 */
+		d.host.yielded = false;
+		d.host.error = none;
+		suet_host_clear(d.host);
+		d.stop = "yield".dup();
+		d.stop_msg = x.name.dup();
+		return m;
+	}
+	if !ok {
 		if x.fallible {
 			return reply_err(m, nargs, suet_host_err_message(d.host), suet_host_err_code(d.host),
 				suet_host_err_domain(d.host));
@@ -689,6 +707,18 @@ fn host_call(d: Driver, vm: own Vm, p: Program, x: ExtInfo, nargs: i64) -> own V
 		d.stop_msg = "${x.name}: ${suet_host_err_message(d.host)}";
 		return m;
 	}
+	return host_reply(d, m, p, x, nargs);
+}
+
+/*
+ * answer a host call with the value staged at index 0 (the host
+ * function's result, or the resume value of a task that yielded),
+ * marshalled back by the extern's result type; a value that does not fit
+ * stops the run ("error")
+ */
+fn host_reply(d: Driver, vm: own Vm, p: Program, x: ExtInfo, nargs: i64) -> own Vm {
+	var m = vm;
+	var pr = problem_new();
 	let rd = p.tys[x.rty];
 	if rd.k == "unit" && !rd.nullable {
 		suet_host_clear(d.host);
@@ -1061,13 +1091,36 @@ fn perform_live(d: Driver, vm: own Vm, p: Program, ext: i64, nargs: i64) -> own 
  * denied something; the outcome says which
  */
 fn drive(d: Driver, vm: own Vm, p: Program) -> own Vm {
+	return drive_budget(d, vm, p, 0);
+}
+
+/*
+ * drive_budget (0.38): drive for at most `budget` more instructions (0:
+ * no budget, as drive). A machine that comes back with vm.eff Running
+ * and no d.stop spent the budget and can be driven again later: it is
+ * plain data, so a slice ends between two instructions with nothing to
+ * unwind. vm.steps keeps counting across slices, so max_steps stays one
+ * limit over the whole call.
+ */
+fn drive_budget(d: Driver, vm: own Vm, p: Program, budget: i64) -> own Vm {
 	var m = vm;
 	var gcs = m.gcs;
+	let target = m.steps + budget;
 	while true {
+		var chunk = 65536;
+		if budget > 0 {
+			let left = target - m.steps;
+			if left <= 0 {
+				return m;
+			}
+			if left < chunk {
+				chunk = left;
+			}
+		}
 		if d.cover {
-			m = run_cover(m, 65536, d.hits);
+			m = run_cover(m, chunk, d.hits);
 		} else {
-			m = run(m, 65536);
+			m = run(m, chunk);
 		}
 		if m.gcs != gcs && d.mode != MODE_REPLAY {
 			/* the collector listed the handles still referred to */
