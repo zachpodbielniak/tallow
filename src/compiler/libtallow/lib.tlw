@@ -706,7 +706,7 @@ fn apply_pending(self: Module) {
 	if self.pending == none {
 		return;
 	}
-	let next = take(self.pending).unwrap();
+	let next = take(self.pending).expect("tested just above");
 	let now = match next.info {
 		some i => i,
 		none => return,
@@ -772,7 +772,7 @@ fn apply_pending(self: Module) {
 	self.from_cache = next.from_cache;
 	self.gens.push(next);
 	if self.pending_sources != none {
-		self.sources = take(self.pending_sources).unwrap();
+		self.sources = take(self.pending_sources).expect("tested just above");
 	}
 	self.generation = self.generation + 1;
 	if migration >= 0 {

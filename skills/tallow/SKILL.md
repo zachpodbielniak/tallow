@@ -67,7 +67,7 @@ Start new files from [templates/](templates/): `hello.tlw.template`, `module.tlw
 Core rules that prevent most errors:
 - `let` is immutable, `var` mutable; every binding is initialised; no ternary — `match` is an expression.
 - Pointer params/results **borrow** unless written `own`; fields and container elements **own**. Copy borrowed strings with `.dup()`.
-- `?T` must be handled (`??`, `match some/none`, `.unwrap()`, `== none`) before use. A plain `T` goes into any `?T` slot as an implicit `some` (`fn f(n: i64) -> ?i64 { return n; }`); no top-level constant of a scalar `?T` (E0401).
+- `?T` must be handled (`??`, `match some/none`, `.expect("why")`, `== none`) before use. A plain `T` goes into any `?T` slot as an implicit `some` (`fn f(n: i64) -> ?i64 { return n; }`); no top-level constant of a scalar `?T` (E0401).
 - A `! GError` call needs `?` (inside a `! GError` function) or `match f() { ok v => .., err e => .. }`.
 - `match` must be exhaustive; arms are `pat => expr,` or `pat => { stmts; value }`.
 - Comments are `/* */` only; indentation is tabs.

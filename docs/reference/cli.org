@@ -12,7 +12,7 @@
 :END:
 The self-hosted compiler and driver. =tallowc= is a symlink that behaves as =tallow render=. (The stage-0 compiler =tallow0= and its CLI were retired in 0.11.0.)
 
-Exit status: 0 success, 1 compile errors (diagnostics on stderr), 2 usage error; =run= and =test= return the program's status.
+Exit status: 0 success (also with [[file:diagnostics.org::#warnings][warnings]], 0.39), 1 compile errors (diagnostics on stderr), 2 usage error; =run= and =test= return the program's status.
 
 | Subcommand | Does | Since |
 |------------+------+-------|

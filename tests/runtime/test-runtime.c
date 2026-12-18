@@ -721,6 +721,28 @@ test_secret(
 	}
 }
 
+/*
+ * test_expect:
+ *
+ * `x.expect("why")` (0.39) hands the pointer through, and on NULL aborts
+ * with the reason in the message.
+ */
+static void
+test_expect(
+	void
+){
+	const gchar *s = "there";
+
+	if (g_test_subprocess()) {
+		tlw_expect(NULL, "checked \"above\", 100%");
+		return;
+	}
+	g_assert_true(tlw_expect(s, "set above") == (gpointer)s);
+	g_test_trap_subprocess(NULL, 0, G_TEST_SUBPROCESS_DEFAULT);
+	g_test_trap_assert_failed();
+	g_test_trap_assert_stderr("*panic: none, but expected: checked \"above\", 100%*");
+}
+
 int
 main(
 	int     argc,
@@ -745,5 +767,6 @@ main(
 	g_test_add_func("/runtime/contract-handler", test_contract_handler);
 	g_test_add_func("/runtime/mul-div", test_mul_div);
 	g_test_add_func("/runtime/secret", test_secret);
+	g_test_add_func("/runtime/expect", test_expect);
 	return g_test_run();
 }

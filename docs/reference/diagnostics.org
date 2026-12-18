@@ -17,6 +17,20 @@ file.tlw:12:9: error[E0501]: non-exhaustive match: missing Blue
 tallow: 1 error
 #+end_example
 
+** Warnings
+:PROPERTIES:
+:CUSTOM_ID: warnings
+:END:
+Since 0.39 a code starting with =W= is a warning: the program is accepted and compiles, and the exit status is as without it.
+#+begin_example
+file.tlw:8:20: warning[W1701]: `.unwrap()` aborts the program on `none` and does not say why ...
+     8 | 	let at = s.find(":").unwrap();
+       | 	                     ^
+tallow: 1 warning
+#+end_example
+
+Each place is reported once, however many instances a generic has. =tallow run= prints them when it compiles, not when it starts the cached program. The language server shows them with severity 2.
+
 Codes are stable: the hundreds digit names the stage (1 lexer, 2 parser, 3 names, 4 types, 5 match, 6 ownership, 7 inline blocks, 8 program, 9 the project manifest =tallow.yaml=, 10 capabilities, 11 units of measure). The table lives in =src/compiler/tallowc/diag.tlw=; =tests/support/check-diagnostics.sh= fails the build if this page and the compiler disagree, or if a code the compiler emits has no test in =tests/corpus/errors/=, =tests/corpus/manifest/= or =tests/*.c= (=tests/test-check.c= holds one small case per lexer, parser and checker code).
 Codes are stable: the hundreds digit names the stage (1 lexer, 2 parser, 3 names, 4 types, 5 match, 6 ownership, 7 inline blocks, 8 program, 9 the project manifest =tallow.yaml=, 10 capabilities, 12 =tallow fuzz=). The table lives in =src/compiler/tallowc/diag.tlw=; =tests/support/check-diagnostics.sh= fails the build if this page and the compiler disagree, or if a code the compiler emits has no test in =tests/corpus/errors/=, =tests/corpus/manifest/= or =tests/*.c= (=tests/test-check.c= holds one small case per lexer, parser and checker code).
 
@@ -173,6 +187,9 @@ A =@gtype= struct registers a GType under its own name, and GLib refuses names s
 
 ** E0421 self call not in tail position
 A function marked =@tailrec= calls itself where the call cannot become a jump: the call is not returned directly (=n * f(n - 1)=), or an argument for a borrowed pointer parameter borrows from a local the jump frees (bind nothing new: pass a parameter, a field or element of one, or a literal; or make the parameter =own=). Lambdas, =async=, fallible and dictionary-passing functions cannot be =@tailrec= at all. See [[file:../language/functions.org::#tail-calls][tail calls]].
+
+** E0422 expect without a reason
+(0.39.0) =x.expect(..)= takes a plain string literal that says why the value is there; a variable, an interpolated string and =""= are refused, because the reason has to be readable where the call is. See [[file:../language/types.org::#expect][expect]].
 
 ** E0501 non-exhaustive match
 Some values have no arm; the message lists them (variants, =true=/=false=, =some=/=none=, =ok=/=err=, or =_=).
@@ -453,3 +470,6 @@ The root file or an imported file could not be read.
 
 ** E1606 @secret on something that is not a newtype
 (0.39.0) =@secret= goes before a =newtype= over =str= or =[u8]=. To protect a field of a struct, give the field a secret type.
+
+** W1701 unwrap without a reason
+(0.39.0) =x.unwrap()= outside a =test= or =prop= block: on =none= the program aborts with "unwrap of none", and nothing in the source says why that cannot happen. Write =x.expect("why")=, or handle =none= with =??=, =match= or =x ?? fail("..")=. See [[file:../language/types.org::#expect][expect]].

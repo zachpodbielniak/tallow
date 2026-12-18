@@ -1038,7 +1038,7 @@ pure fn b_builtin_method(b0: own BB, c: Compiler, e: Expr, r: Expr, args: [Expr]
 	}
 	let k = c.types[rt].kind;
 	if k != KArray && k != KMap {
-		if bi == BOptUnwrap {
+		if bi == BOptUnwrap || bi == BOptExpect {
 			return b_set(b, rv, rp);
 		}
 		return b_none(b);

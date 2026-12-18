@@ -1621,7 +1621,7 @@ fn coerce_after(c: Compiler, e: Expr, ty: i64, ownp: bool, what: str) {
 			return;
 		}
 		if c.types[e.ty].nullable && !c.types[ty].nullable && ty_equal(c, strip_null(c, e.ty), ty) {
-			c.d.error(e.loc, "E0408", "${what} may be `none` (type `${tname(c, e.ty)}`); handle it with `??`, `match` or `.unwrap()`");
+			c.d.error(e.loc, "E0408", "${what} may be `none` (type `${tname(c, e.ty)}`); handle it with `??`, `match` or `.expect(\"why\")`");
 			return;
 		}
 		var want = ty;
@@ -2562,10 +2562,23 @@ fn check_builtin_method(c: Compiler, e: Expr, args: [Expr], recv: Expr, m: str) 
 		set(c, e, TY_BOOL, MValue);
 		return true;
 	}
-	if x.nullable && (m == "unwrap" || m == "is_some" || m == "is_none") {
-		expect_args(c, e, args, 0, m);
-		if m == "unwrap" {
+	if x.nullable && (m == "unwrap" || m == "expect" || m == "is_some" || m == "is_none") {
+		if m == "expect" {
+			expect_args(c, e, args, 1, m);
+		} else {
+			expect_args(c, e, args, 0, m);
+		}
+		if m == "unwrap" || m == "expect" {
 			e.builtin = BOptUnwrap;
+			if m == "expect" && args.len() == 1 {
+				e.builtin = BOptExpect;
+				check_expr(c, args[0], TY_STR, true);
+				if !is_error(c, args[0].ty) && (!(args[0].k is EStr) || args[0].mode != MLiteral || str_literal(args[0]).trim().len() == 0) {
+					c.d.error(args[0].loc, "E0422", "`expect` takes a string literal that says why the value is there: `.expect(\"checked by read() above\")`");
+				}
+			} else if m == "unwrap" && !c.in_test {
+				diag_warn(c.d, e.loc, "W1701", "`.unwrap()` aborts the program on `none` and does not say why that cannot happen; write `.expect(\"why\")`, or handle `none` with `??`, `match` or `fail`");
+			}
 			if recv.mode == MOwned {
 				set(c, e, strip_null(c, t), MOwned);
 			} else {
@@ -8362,6 +8375,7 @@ fn check_fn(c: Compiler, id: i64) {
 	c.cnames["out_result"] = true;
 	c.moved = {};
 	c.unsafe_depth = 0;
+	c.in_test = it.test_title.len() > 0;
 	if it.is_unsafe {
 		c.unsafe_depth = 1;
 	}

@@ -1,0 +1,16 @@
+expect.tlw:5:13: error[E0402]: `expect` takes 1 argument, 0 given
+     5 | 	print("${a.expect()}");
+       | 	           ^
+expect.tlw:6:20: error[E0422]: `expect` takes a string literal that says why the value is there: `.expect("checked by read() above")`
+     6 | 	print("${a.expect("")}");
+       | 	                  ^
+expect.tlw:7:20: error[E0422]: `expect` takes a string literal that says why the value is there: `.expect("checked by read() above")`
+     7 | 	print("${a.expect("  ")}");
+       | 	                  ^
+expect.tlw:8:20: error[E0422]: `expect` takes a string literal that says why the value is there: `.expect("checked by read() above")`
+     8 | 	print("${a.expect(why)}");
+       | 	                  ^
+expect.tlw:9:20: error[E0422]: `expect` takes a string literal that says why the value is there: `.expect("checked by read() above")`
+     9 | 	print("${a.expect("not ${why}")}");
+       | 	                  ^
+tallow: 5 errors

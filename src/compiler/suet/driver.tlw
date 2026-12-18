@@ -1367,6 +1367,7 @@ fn compile_file_h(path: str, source: ?str, std: str, includes: [str], repl: bool
 		printerr("tallow: ${c.d.errors} error${pl}");
 		return none;
 	}
+	diag_print_warnings(c.d);
 	if c.main_item < 0 {
 		printerr("tallow: ${path} has no `fn main()`; `run` and `build` need one (`check` and `render` also take libraries)");
 		return none;

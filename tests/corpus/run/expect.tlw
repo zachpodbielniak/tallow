@@ -1,0 +1,21 @@
+/* x.expect("why") (0.39): unwrap that says why it cannot fail */
+struct Slot { name: ?str }
+
+pure fn first(xs: [i64]) -> i64 {
+	let m: ?i64 = xs[0];
+	return m.expect("just wrapped");
+}
+
+type Color = Red | Green;
+
+fn main() {
+	let a: ?str = some "abc".dup();
+	print(a.expect("set above"));
+	print("${first([4])} ${"12".parse_i64().expect("a literal number")}");
+	var s = Slot { name = some "q".dup() };
+	print(s.name.expect("made with one"));
+	let t: own str = take(s.name).expect("still there");
+	let c: ?Color = some Green;
+	print("${t} ${s.name == none} ${c.expect("set above") == Green}");
+	print(s.name.expect("a name, \"always\": 100% sure"));
+}

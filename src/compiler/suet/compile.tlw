@@ -1160,6 +1160,11 @@ pure fn cbuiltin(b_in: own Bc, e: Expr, callee: Expr, args: [Expr]) -> own Bc {
 		b = crecv(b, callee);
 		return op0(b, OP_UNWRAP);
 	}
+	if bi == BOptExpect {
+		b = crecv(b, callee);
+		b = sconst(b, str_literal(args[0]));
+		return op1r(b, OP_EXPECT);
+	}
 	if bi == BOptIsSome || bi == BOptIsNone {
 		b = crecv(b, callee);
 		b = op0(b, OP_IS_NONE);

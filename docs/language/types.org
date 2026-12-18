@@ -30,7 +30,31 @@ Arithmetic needs both operands of one type; convert with =as= (=n as i64=, =c as
 :PROPERTIES:
 :CUSTOM_ID: optionals
 :END:
-=?T= adds =none=. Pointer optionals are nullable pointers; scalar optionals are =TlwOptI64= style structs (={ has, val }=). A =?T= cannot be used as a =T= until handled: =??=, =match= (=some x= / =none=), =.unwrap()=, =.is_some()=, =x == none=. Two optionals compare with ~==~ and ~!=~ when their value type does (a number, =bool=, an enum or =str=; 0.32.3): equal when both are =none=, or both are =some= with equal values, and a plain =T= beside a =?T= means =some= of it, so =find(xs, 7) == 1= is true exactly when =find= returned =some 1=. Since 0.34 the same holds for a struct, sum or extern type with =impl Eq= or =impl Ord= from =tallow.ops= ([[file:interfaces.org][interfaces]]): =?P == ?P= and =?P != P= test =none= first and call the impl on two values. Optionals have no order: =<=, =<==, =>=, =>== on one is an error (E0405); take the value out first. The other way is free: a plain =T= goes wherever a =?T= is expected (a =return=, a =let= with a type, an argument, a field, an array or map element, a tuple element, a lambda's result, a match arm) and means =some= of it, on both backends: =fn half(n: i64) -> ?i64 { return n / 2; }=. A scalar optional has no C constant, so a top-level =let= constant of a scalar =?T= type is an error (E0401); a =?str= constant is fine.
+=?T= adds =none=. Pointer optionals are nullable pointers; scalar optionals are =TlwOptI64= style structs (={ has, val }=). A =?T= cannot be used as a =T= until handled: =??=, =match= (=some x= / =none=), [[#expect][=.expect("why")=]], =.is_some()=, =x == none=. Two optionals compare with ~==~ and ~!=~ when their value type does (a number, =bool=, an enum or =str=; 0.32.3): equal when both are =none=, or both are =some= with equal values, and a plain =T= beside a =?T= means =some= of it, so =find(xs, 7) == 1= is true exactly when =find= returned =some 1=. Since 0.34 the same holds for a struct, sum or extern type with =impl Eq= or =impl Ord= from =tallow.ops= ([[file:interfaces.org][interfaces]]): =?P == ?P= and =?P != P= test =none= first and call the impl on two values. Optionals have no order: =<=, =<==, =>=, =>== on one is an error (E0405); take the value out first. The other way is free: a plain =T= goes wherever a =?T= is expected (a =return=, a =let= with a type, an argument, a field, an array or map element, a tuple element, a lambda's result, a match arm) and means =some= of it, on both backends: =fn half(n: i64) -> ?i64 { return n / 2; }=. A scalar optional has no C constant, so a top-level =let= constant of a scalar =?T= type is an error (E0401); a =?str= constant is fine.
+
+** =.expect("why")= and =.unwrap()=
+:PROPERTIES:
+:CUSTOM_ID: expect
+:END:
+Sometimes the program knows a value is there and the types do not: a pattern was tested two lines above, a constant parses. =x.expect("why")= (0.39) gives the value, and aborts with the reason if the program was wrong about it:
+
+#+begin_src tallow :tangle check
+pure fn after_colon(s: str) -> own str {
+	if !s.contains(":") {
+		return "".dup();
+	}
+	let at = s.find(":").expect("contains() found one");
+	return s[at + 1..];
+}
+
+fn main() {
+	print(after_colon("host:80"));
+}
+#+end_src
+
+- *The reason is a plain string literal*, not empty (E0422). It is written for whoever reads the code in review, and it is what the abort prints: =tallow: panic: none, but expected: contains() found one=.
+- *=.unwrap()= has no reason*, so outside =test= and =prop= blocks it is the [[file:../reference/diagnostics.org::#warnings][warning]] W1701 (0.39). In a test a =none= is the failure being tested for, and no reason is asked.
+- A value that can really be missing is not a case for either: use =??=, =match=, or =x ?? fail("..")= in a =! GError= function.
 
 * Containers
 :PROPERTIES:

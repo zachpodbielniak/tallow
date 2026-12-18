@@ -205,7 +205,7 @@ fn main(args: [str]) -> int {
 	if loaded == none {
 		return 1;
 	}
-	let prog = loaded.unwrap();
+	let prog = loaded.expect("tested just above");
 	let w = Watch { file = file.dup(), verbose = o.verbose, wait = none, reloaded = false };
 	prog.reloaded.connect(\[w = w.ref()](m, generation) {
 		if w.verbose {

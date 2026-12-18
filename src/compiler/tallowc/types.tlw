@@ -236,6 +236,8 @@ struct Compiler {
 	usol: own [str],
 	usol_fn: i64,
 	unit_scales: own {str: UnitScale},
+	/* checking a `test` or `prop` block, where `.unwrap()` is fine (0.39) */
+	in_test: bool,
 	/* where a newtype's name was used as its constructor (0.39): the
 	 * checker rewrites `Email(x)` away, the tools still find the name */
 	nt_refs: own [NtRef],
@@ -256,7 +258,7 @@ fn compiler_new() -> own Compiler {
 		loop_first_sym = [], arg_reads = [], arg_moves = [], tuples = [], scope_floor = 0, tvars = {}, instances = {}, impls = {}, uses_async = false, test_mode = false, reloadable = false, overrides = {},
 		uses_lua = false, lua_exports = [], lua_export_names = {}, gir_alias = {}, gir_copy = {}, gir_gtype = {}, gir_callbacks = {}, unsafe_depth = 0,
 		caps_report = false, caps_yaml = "", caps_sandbox = false, caps_runtime = [], caps_deferred = false, analysis = false, load_errs = 0,
-		uvars = {}, usol = [], usol_fn = -1, unit_scales = {}, nt_refs = [] };
+		uvars = {}, usol = [], usol_fn = -1, unit_scales = {}, in_test = false, nt_refs = [] };
 	/* the prebuilt types, in TY_* order */
 	mk_type(c, KError);
 	mk_type(c, KUnit);

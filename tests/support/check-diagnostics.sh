@@ -24,8 +24,8 @@ check_diagnostics () {
 
 	local code_list
 	local doc_list
-	code_list="$(grep -oE '^	"E[0-9]{4} ' "${table}" | grep -oE 'E[0-9]{4}' | sort -u)"
-	doc_list="$(grep -oE '^\*\* E[0-9]{4}' "${doc}" | grep -oE 'E[0-9]{4}' | sort -u)"
+	code_list="$(grep -oE '^	"[EW][0-9]{4} ' "${table}" | grep -oE '[EW][0-9]{4}' | sort -u)"
+	doc_list="$(grep -oE '^\*\* [EW][0-9]{4}' "${doc}" | grep -oE '[EW][0-9]{4}' | sort -u)"
 
 	local missing_doc
 	local missing_code
@@ -49,7 +49,7 @@ check_diagnostics () {
 	# every code the compiler emits is tested somewhere, except the few that
 	# depend on the machine (a missing Lua) or cannot be provoked from a file
 	local used
-	used="$(grep -ohE '"E[0-9]{4}"' "${root}"/src/compiler/tallowc/*.tlw | tr -d '"' | sort -u)"
+	used="$(grep -ohE '"[EW][0-9]{4}"' "${root}"/src/compiler/tallowc/*.tlw | tr -d '"' | sort -u)"
 	local exempt=" E0807 E0802 "
 	local code
 	for code in ${used}

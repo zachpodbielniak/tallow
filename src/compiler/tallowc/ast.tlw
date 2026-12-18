@@ -34,7 +34,9 @@ type Builtin =
 	| BTake | BReplace
 	| BErrorNew | BErrorMatches | BNotify
 	/* `Email(x)` and `e.raw()` (0.39): rewritten to the value itself once checked */
-	| BNewWrap | BNewRaw;
+	| BNewWrap | BNewRaw
+	/* `x.expect("why")` (0.39): unwrap whose panic says why it cannot happen */
+	| BOptExpect;
 
 /* ---- syntactic types ---- */
 
@@ -185,6 +187,20 @@ struct Expr {
 	paren: bool,
 	/* EQuant: the second variable of `forall i, x in xs` (-1 otherwise) */
 	sym2: i64,
+}
+
+/* the text of a plain string literal */
+pure fn str_literal(e: Expr) -> own str {
+	var b = buf_new();
+	match e.k {
+		EStr { parts } => {
+			for p in parts {
+				b.push(p.text ?? "");
+			}
+		}
+		_ => {}
+	}
+	return b.take();
 }
 
 /* every expression is built through here so annotations start unset */

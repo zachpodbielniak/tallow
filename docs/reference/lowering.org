@@ -102,6 +102,7 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 | =a ?? b= (pointer) | =(a != NULL ? a : b)= (=a= evaluated once) | values |
 | =a ?? b= (scalar) | =tlw_c0 = a;= then =(tlw_c0.has ? tlw_c0.val : b)= | values |
 | ~a == b~ / ~a != b~ on two =?T= (0.32.3; =T= a scalar or =str=) | scalar: each side once (a temporary unless an identifier or field), =(!(a).has == !(b).has && (!(a).has \vert{}\vert{} (a).val == (b).val))=, ~!=~ its negation (=?bool= compares =!(a).val == !(b).val=); =?str=: =tlw_str_eq(a, b)= (=NULL= equals only =NULL=). A plain =T= beside a =?T= is =some= of it (=tlw_opt_f64_some(b)=); a =str= beside a =?str= is not wrapped. suet: both sides into temporaries, =is_none= of each, then the values | opt_eq |
+| =x.expect("why")= on a =?T= (0.39) | pointer: =tlw_expect(x, "why")= (cast to the type); scalar: =(x.has ? x.val : (tlw_expect(NULL, "why"), x.val))=; =.unwrap()= is the same with =tlw_unwrap= / =tlw_panic("unwrap of none")= | expect |
 | =s[i..j]= | =tlw_str_slice(s, i, j)= | values |
 | =s[i]= | =tlw_str_at(s, i)= (checks against =strnlen(s, i + 1)=: O(i); the full length only for the panic message, 0.25.0) | values |
 | =xs[i]= | =g_ptr_array_index(xs, tlw_index(i, xs->len))= | loops |

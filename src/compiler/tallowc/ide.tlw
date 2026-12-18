@@ -1985,7 +1985,7 @@ pure fn builtin_result(c: Compiler, t: i64, name: str) -> i64 {
 	if (name == "raw" || name == "expose") && x.kind == KNew && !x.nullable {
 		return item_of(c, x.item).nt_base;
 	}
-	if name == "unwrap" {
+	if name == "unwrap" || name == "expect" {
 		return nonnull(c, t);
 	}
 	if name == "is_some" || name == "is_none" || name == "is_empty" || name == "has" {
@@ -2323,6 +2323,7 @@ pure fn value_members(c: Compiler, m: i64, t: i64) -> own [Cand] {
 	let x = c.types[t];
 	if x.nullable {
 		let inner = nonnull(c, t);
+		builtin(out, "expect", "expect(why: str) -> ${tname(c, inner)}  (panics on none, saying why)");
 		builtin(out, "unwrap", "unwrap() -> ${tname(c, inner)}  (panics on none)");
 		builtin(out, "is_some", "is_some() -> bool");
 		builtin(out, "is_none", "is_none() -> bool");

@@ -136,6 +136,10 @@ fn report(c: Compiler) {
 	if c.d.errors == 1 {
 		pl = "";
 	}
+	if c.d.warnings > 0 {
+		printerr("tallow: ${c.d.errors} error${pl}, ${diag_warning_count(c.d)}");
+		return;
+	}
 	printerr("tallow: ${c.d.errors} error${pl}");
 }
 
@@ -163,6 +167,7 @@ fn front(c: Compiler, o: Opts) -> bool {
 		report(c);
 		return false;
 	}
+	diag_print_warnings(c.d);
 	return true;
 }
 
@@ -729,6 +734,7 @@ fn build_cached(c: Compiler, o: Opts, mode: str) -> own str {
 		report(c);
 		return "".dup();
 	}
+	diag_print_warnings(c.d);
 	if mode == "run" && !has_main(c, o) {
 		return "".dup();
 	}

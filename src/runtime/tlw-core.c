@@ -186,6 +186,19 @@ tlw_unwrap(
 	return (gpointer)p;
 }
 
+gpointer
+tlw_expect(
+	gconstpointer   p,
+	const gchar    *why
+){
+	if (p == NULL) {
+		g_autofree gchar *msg = g_strconcat("none, but expected: ", why, NULL);
+
+		tlw_panic(msg);
+	}
+	return (gpointer)p;
+}
+
 void
 tlw_report_error(
 	const gchar    *prog,

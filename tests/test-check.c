@@ -87,6 +87,60 @@ expect_ok(
 	tlw_run_clear(&r);
 }
 
+/* a program that is accepted (exit 0) with exactly @n warnings of @code */
+static void
+expect_warnings(
+	const gchar    *tag,
+	const gchar    *src,
+	const gchar    *code,
+	guint           n
+){
+	g_autofree gchar *want = g_strdup_printf("warning[%s]", code);
+	const gchar *p;
+	guint got = 0;
+	TlwRun r;
+
+	check_files(&r, tag, "main.tlw", src, NULL);
+	for (p = strstr(r.err, want); p != NULL; p = strstr(p + 1, want))
+		got++;
+	if (r.status != 0 || got != n)
+		g_error("%s: expected %u of %s and exit 0, got %u and exit %d:\n%s", tag, n, code, got, r.status, r.err);
+	tlw_run_clear(&r);
+}
+
+/*
+ * test_warnings:
+ *
+ * warnings (0.39) leave the exit status alone; W1701 marks `.unwrap()`
+ * outside test code, once per place even in several generic instances.
+ */
+static void
+test_warnings(
+	void
+){
+	TlwRun r;
+
+	expect_warnings("warn-unwrap", "fn main() { let a: ?i64 = 1; print(\"${a.unwrap()}\"); }", "W1701", 1);
+	expect_warnings("warn-unwrap-lambda",
+		"fn f(g: fn() -> i64) -> i64 { return g(); }\n"
+		"fn main() { print(\"${f(\\() { let a: ?i64 = 1; return a.unwrap(); })}\"); }", "W1701", 1);
+	expect_warnings("warn-unwrap-generic",
+		"pure fn g<T>(x: T) -> i64 { let a: ?i64 = 1; return a.unwrap(); }\n"
+		"fn main() { print(\"${g(1)} ${g(true)} ${g(\"s\")}\"); }", "W1701", 1);
+	expect_warnings("warn-unwrap-test",
+		"test \"t\" { let a: ?i64 = 1; assert(a.unwrap() == 1); }\n"
+		"prop \"p\" (n: i64) { let a: ?i64 = n; assert(a.unwrap() == n); }\n"
+		"fn main() { }", "W1701", 0);
+	expect_warnings("warn-expect", "fn main() { let a: ?i64 = 1; print(\"${a.expect(\"set\")}\"); }", "W1701", 0);
+
+	/* beside errors, both are counted */
+	check_files(&r, "warn-and-error", "main.tlw",
+		"fn main() { let a: ?i64 = 1; print(\"${a.unwrap()}\"); print(nope); }", NULL);
+	g_assert_cmpint(r.status, ==, 1);
+	g_assert_nonnull(strstr(r.err, "tallow: 1 error, 1 warning"));
+	tlw_run_clear(&r);
+}
+
 static void
 test_names(
 	void
@@ -300,5 +354,6 @@ main(
 	g_test_add_func("/check/control", test_control);
 	g_test_add_func("/check/syntax", test_syntax);
 	g_test_add_func("/check/codes", test_codes);
+	g_test_add_func("/check/warnings", test_warnings);
 	return g_test_run();
 }

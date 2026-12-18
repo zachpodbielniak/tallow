@@ -80,10 +80,15 @@ struct Diag {
 	errors: i64,
 	limit: i64,
 	recs: own [DiagRec],
+	/* warnings (0.39), kept apart: `recs` holds errors only */
+	warnings: i64,
+	warns: own [DiagRec],
+	/* "src:off:CODE" of each, so a generic's instances report one once */
+	warned: own {str: bool},
 }
 
 pure fn diag_new() -> own Diag {
-	return Diag { sources = [], out = buf_new(), errors = 0, limit = 50, recs = [] };
+	return Diag { sources = [], out = buf_new(), errors = 0, limit = 50, recs = [], warnings = 0, warns = [], warned = {} };
 }
 
 /* register a source and return its index */
@@ -141,6 +146,52 @@ fn diag_error(d: Diag, l: Loc, code: str, msg: str)
 		diag_source_line(d, l);
 	} else {
 		d.out.push("tallow: error[${code}]: ${msg}\n");
+	}
+}
+
+/*
+ * diag_warn (0.39): report code the compiler accepts but that should not
+ * stay as it is. It stops nothing: the exit status and `errors` are as
+ * without it. One per place and code.
+ */
+fn diag_warn(d: Diag, l: Loc, code: str, msg: str)
+	requires diag_known(code)
+{
+	let key = "${l.src}:${l.off}:${code}";
+	if d.warned.has(key) {
+		return;
+	}
+	d.warned[key] = true;
+	d.warnings += 1;
+	if d.warnings > d.limit {
+		return;
+	}
+	d.warns.push(DiagRec { src = l.src, line = l.line, col = l.col, code = code.dup(), msg = msg.dup(), notes = [] });
+	if l.src >= 0 && l.src < d.sources.len() {
+		let path = d.sources[l.src].path;
+		d.out.push("${path}:${l.line}:${l.col}: warning[${code}]: ${msg}\n");
+		diag_source_line(d, l);
+	} else {
+		d.out.push("tallow: warning[${code}]: ${msg}\n");
+	}
+}
+
+/* "2 warnings", for the line after the diagnostics; "" for none */
+pure fn diag_warning_count(d: Diag) -> own str {
+	if d.warnings == 0 {
+		return "".dup();
+	}
+	if d.warnings == 1 {
+		return "1 warning".dup();
+	}
+	return "${d.warnings} warnings";
+}
+
+/* print what there is to say about a program that compiled: its warnings */
+fn diag_print_warnings(d: Diag) {
+	if d.warnings > 0 {
+		write_err(d.out.str());
+		printerr("tallow: ${diag_warning_count(d)}");
 	}
 }
 
@@ -236,6 +287,7 @@ diag_codes() = [
 	"E0419 unit value used as a value",
 	"E0420 invalid GType name",
 	"E0421 self call not in tail position",
+	"E0422 expect without a reason",
 	"E0501 non-exhaustive match",
 	"E0502 unreachable match arm",
 	"E0503 pattern does not match the scrutinee type",
@@ -326,6 +378,7 @@ diag_codes() = [
 	"E1604 @private on something without a constructor",
 	"E1605 secret value would be shown or compared",
 	"E1606 @secret on something that is not a newtype",
+	"W1701 unwrap without a reason",
 ]
 
 /* is every line of the table "CODE title", the codes strictly ascending */
@@ -353,9 +406,9 @@ pure fn diag_known(code: str) -> bool {
 	return false;
 }
 
-/* is `s` a diagnostic code like E0613? */
+/* is `s` a diagnostic code like E0613 (an error) or W1701 (a warning)? */
 pure fn is_diag_code(s: str) -> bool {
-	if s.len() != 5 || !s.starts_with("E") {
+	if s.len() != 5 || !(s.starts_with("E") || s.starts_with("W")) {
 		return false;
 	}
 	for i in 1..5 {

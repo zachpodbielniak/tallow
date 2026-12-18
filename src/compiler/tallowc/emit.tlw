@@ -1211,6 +1211,17 @@ fn emit_builtin_method(em: Em, e: Expr, recv: Expr, args: [Expr]) -> own CVal {
 		let d = item_of(c, c.types[args[0].ty].item);
 		return cv("g_error_matches(${emit_val(em, recv, WBorrow)}, ${d.c_snake}_quark(), (gint)(${emit_val(em, args[0], WBorrow)}))", false);
 	}
+	if b == BOptExpect {
+		let why = emit_val(em, args[0], WBorrow);
+		if is_pointer(c, rt) {
+			if recv.mode == MOwned {
+				return cv("((${ctype(em, e.ty, true)})tlw_expect(${emit_val(em, recv, WOwn)}, ${why}))", false);
+			}
+			return cv("((${ctype(em, e.ty, false)})tlw_expect(${emit_val(em, recv, WBorrow)}, ${why}))", false);
+		}
+		let a0 = emit_once(em, recv);
+		return cv("(${a0}.has ? ${a0}.val : (tlw_expect(NULL, ${why}), ${a0}.val))", false);
+	}
 	if b == BOptUnwrap {
 		if is_pointer(c, rt) {
 			if recv.mode == MOwned {

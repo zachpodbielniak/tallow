@@ -33,3 +33,7 @@ let k = ApiKey(line);                    /* move the string in: a .dup()'s origi
 send("Bearer ${k.expose()}");            /* the only way out; borrows; not on a temporary */
 ```
 E1605: `"${k}"` (generics too), `k == j`, `{ApiKey: V}`, `k.raw()`. Wiped with `explicit_bzero` before every free (`tlw_secret_free`); on suet checked but not wiped. Combines with `@private`. `grep -n 'expose()'` is the audit.
+
+## `.expect("why")` and warnings
+
+`x.expect("checked by read() above")` takes the value of a `?T`; on `none` it panics with the reason. The reason is a non-empty plain literal (E0422). `.unwrap()` outside `test`/`prop` blocks is the warning W1701. A `W` code never changes the exit status (`tallow: 1 warning` on stderr); `test-check.c`'s `expect_warnings()` tests them. Prefer `??`, `match`, `x ?? fail("..")` where `none` can really happen.

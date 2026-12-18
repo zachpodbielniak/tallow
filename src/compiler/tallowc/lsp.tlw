@@ -799,6 +799,18 @@ fn diag_array(sv: Server, c: Compiler, path: str) -> own str {
 		}
 		items.push("{\"range\":${range_json(b, ls, off, off + n, sv.utf8)},\"severity\":1,\"code\":${json_quote(r.code)},\"source\":\"tallow\",\"message\":${json_quote(r.msg)}${extra}}");
 	}
+	/* warnings (0.39) */
+	for r in c.d.warns {
+		if r.src != src {
+			continue;
+		}
+		let off = offset_at(b, ls, r.line - 1, (r.col - 1) as i64<byte>);
+		var n = ident_len(b, off);
+		if n == 0 {
+			n = 1;
+		}
+		items.push("{\"range\":${range_json(b, ls, off, off + n, sv.utf8)},\"severity\":2,\"code\":${json_quote(r.code)},\"source\":\"tallow\",\"message\":${json_quote(r.msg)}}");
+	}
 	/* unused locals, as hints, when the program checks */
 	if c.d.errors == 0 && c.root >= 0 && c.modules[c.root].src == src {
 		let o = module_occs(c, c.root);
@@ -2783,7 +2795,7 @@ fn fixes_for(sv: Server, uri: str, c: Compiler, d: Json, out: [str]) {
 			}
 			let t = bytes_slice(b, ls[l], e);
 			if t.starts_with("uses ") && t.trim().ends_with(";") {
-				let semi = ls[l] + t.rfind(";").unwrap();
+				let semi = ls[l] + t.rfind(";").expect("the line ends in a semicolon");
 				out.push(action_json("Grant `${cap}` to the module", uri, edit_json(b, ls, semi, semi, ", ${cap}", u8), dj, true));
 				return;
 			}

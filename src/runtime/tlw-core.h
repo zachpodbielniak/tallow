@@ -304,6 +304,21 @@ tlw_unwrap(
 );
 
 /**
+ * tlw_expect:
+ * @p: (nullable): a pointer from an optional
+ * @why: why it cannot be %NULL
+ *
+ * `x.expect("why")`: panics on %NULL with @why in the message.
+ *
+ * Returns: (transfer none): @p
+ */
+gpointer
+tlw_expect(
+	gconstpointer   p,
+	const gchar    *why
+);
+
+/**
  * tlw_report_error:
  * @prog: argv[0]
  * @error: the error a fallible `main` returned

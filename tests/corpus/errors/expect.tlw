@@ -1,0 +1,10 @@
+/* .expect needs its reason written down (0.39) */
+fn main() {
+	let a: ?i64 = 1;
+	let why = "because";
+	print("${a.expect()}");
+	print("${a.expect("")}");
+	print("${a.expect("  ")}");
+	print("${a.expect(why)}");
+	print("${a.expect("not ${why}")}");
+}
