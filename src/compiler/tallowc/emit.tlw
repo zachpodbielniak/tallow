@@ -6412,7 +6412,7 @@ fn emit_program(c: Compiler) -> own str {
 						/* a file-scope initializer takes no call: the bytes themselves */
 						match value.k {
 							EUuid { text } => consts.push("const TlwUuid ${it.c_name} = ${uuid_initializer(text)};\n"),
-							_ => consts.push("const TlwUuid ${it.c_name} = ${v.code};\n"),
+							_ => panic("a uuid constant that is not a uuid\"...\" literal: check_const lets no other through"),
 						}
 					} else {
 						consts.push("const ${ctype(em, it.ty, false)} ${it.c_name} = ${v.code};\n");
