@@ -323,20 +323,19 @@ pure fn spec_fits(s: str) -> bool {
 }
 
 /*
- * the first fault of the text of uuid"..." (0.38), read as RFC 9562 section 4
- * and tlw_uuid_parse read it: -1 when it is not 36 bytes long, else the
- * offset of the first byte out of place, or 36 when it is a UUID
+ * the offset of the first byte out of place in the 36 bytes of a
+ * uuid"..." (0.38), read as RFC 9562 section 4 and tlw_uuid_parse read
+ * them; none when they are a UUID
  */
-pure fn uuid_text_fault(b: [u8]) -> i64 {
-	if b.len() != 36 {
-		return -1;
-	}
+pure fn first_misplaced_uuid_byte(b: [u8]) -> ?i64
+	requires b.len() == 36
+{
 	for i in 0..36 {
 		if is_uuid_hyphen_offset(i) != (b[i] == '-') || (b[i] != '-' && !is_xdigit(b[i])) {
 			return i;
 		}
 	}
-	return 36;
+	return none;
 }
 
 pure fn is_uuid_hyphen_offset(i: i64) -> bool {
@@ -352,10 +351,7 @@ pure fn uuid_shown_byte(c: u8) -> own str {
 	return "'\\x${str_from_byte(hex[(c / 16) as i64])}${str_from_byte(hex[(c % 16) as i64])}'";
 }
 
-pure fn uuid_fault_message(b: [u8], at: i64) -> own str {
-	if at < 0 {
-		return "invalid uuid literal: 36 bytes expected, got ${b.len()}";
-	}
+pure fn uuid_misplaced_byte_message(b: [u8], at: i64) -> own str {
 	if is_uuid_hyphen_offset(at) {
 		return "invalid uuid literal: '-' expected at offset ${at}, found ${uuid_shown_byte(b[at])}";
 	}
@@ -368,15 +364,14 @@ pure fn uuid_fault_message(b: [u8], at: i64) -> own str {
 /* E0109 at the `uuid` of a literal of the wrong length, else at the byte out of place */
 fn check_uuid_literal(p: Parser, word: Loc, st: Token) {
 	let b = st.text.bytes();
-	let at = uuid_text_fault(b);
-	if at == 36 {
+	if b.len() != 36 {
+		p.d.error(word, "E0109", "invalid uuid literal: 36 bytes expected, got ${b.len()}");
 		return;
 	}
-	if at < 0 {
-		p.d.error(word, "E0109", uuid_fault_message(b, at));
-		return;
+	match first_misplaced_uuid_byte(b) {
+		none => {}
+		some at => p.d.error(loc_at_offset(p.d, st.loc, st.loc.off + 1 + at), "E0109", uuid_misplaced_byte_message(b, at)),
 	}
-	p.d.error(loc_at_offset(p.d, st.loc, st.loc.off + 1 + at), "E0109", uuid_fault_message(b, at));
 }
 
 /* split a string token into literal parts and ${expr[:spec]} parts */
