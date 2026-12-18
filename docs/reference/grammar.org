@@ -45,6 +45,7 @@ tparam      = 'unit' IDENT | IDENT ( ':' IDENT )? ;        (* `unit u`: a unit v
 iface       = 'iface' IDENT '{' ( 'fn' IDENT '(' params ')' ( '->' type )? ';' )* '}' ;   [0.6]
 impl        = 'impl' path 'for' path '{' fn* '}' ;                                     [0.6]
 attribute   = '@' 'private'                                (* before a newtype, struct or type; 0.39 *)
+            | '@' 'secret'                                 (* before a newtype; 0.39 *)
             | '@' 'specialize' ( '(' path ( ',' path )* ')' )?
             | '@' 'gtype' ( '(' ( 'final' | 'derivable' | 'boxed' ) ( ',' ( 'opaque' | 'private_new' | 'refcounted' ) )* ')' )?   [0.6; options 0.27; refcounted 0.28]
             | '@' 'gerror' | '@' 'internal' | '@' 'error_result' '(' '-'? ( INT | 'true' | 'false' ) ')' ;   [0.27; @gtype and @gerror also before an enum `type`]

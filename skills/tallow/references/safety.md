@@ -24,3 +24,12 @@ module app.percent;
 pure fn percent_parse(n: i64) -> ?Percent { if n < 0 || n > 100 { return none; } return Percent(n); }
 ```
 In another module `Percent(250)`, `Account { .. }`, a private sum's variant, `a.field = v`, `a.tags.push(..)`, `take(a.name)` are E1603; `.raw()`, fields, `match` and passing values around are fine. A `@private newtype` needs an immutable base (number, bool, str, enum): array/map/struct/sum/extern is E1601 (use a `@private struct`). `@private fn` is E1604 (`@internal` is for functions). Aliased containers (`let t = a.tags; t.push(..)`) are not caught. Pattern: one parse function per checked type.
+
+## `@secret`: values that do not leak
+
+```tallow
+@secret newtype ApiKey = str;            /* base str or [u8] only (E1601) */
+let k = ApiKey(line);                    /* move the string in: a .dup()'s original is not wiped */
+send("Bearer ${k.expose()}");            /* the only way out; borrows; not on a temporary */
+```
+E1605: `"${k}"` (generics too), `k == j`, `{ApiKey: V}`, `k.raw()`. Wiped with `explicit_bzero` before every free (`tlw_secret_free`); on suet checked but not wiped. Combines with `@private`. `grep -n 'expose()'` is the audit.

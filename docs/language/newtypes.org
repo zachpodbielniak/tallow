@@ -137,6 +137,45 @@ Limits, so that the proof is worth what it says:
 - The rule binds Tallow code. =inline c= and C callers of a library see ordinary C; for a =@gtype= type add =private_new= or =opaque= ([[file:gobject.org][GObject]]) to keep the constructor out of the header.
 - =@private= on anything else is E1604.
 
+* Values that must not leak: =@secret=
+:PROPERTIES:
+:CUSTOM_ID: secret
+:END:
+A token in a log line is the usual way a token leaks, and it happens by accident. =@secret= before a =newtype= over =str= or =[u8]= makes the accident a compile error:
+
+#+begin_src tallow :tangle check
+@secret newtype ApiKey = str;
+
+struct Client {
+	host: str,
+	key: ApiKey,
+}
+
+pure fn auth_header(c: Client) -> own str {
+	return "Authorization: Bearer ${c.key.expose()}";
+}
+
+fn main() {
+	let c = Client { host = "api.example.org".dup(), key = ApiKey("k-123".dup()) };
+	print("calling ${c.host}, header of ${auth_header(c).len()} bytes");
+	/* print("client key ${c.key}");   error[E1605]: `ApiKey` is `@secret` */
+}
+#+end_src
+
+- *It does not print.* Interpolation is E1605, also inside a generic function instantiated with it. =print=, a JSON value or any other =str= parameter does not take it (E0401).
+- *It comes out only through =.expose()=*, which borrows: the secret keeps its memory and wipes it. =.raw()= is E1605, so a search for =expose()= finds every use. =.expose()= of a temporary is E1605 too: bind the secret first.
+- *It is not compared with an operator* (E1605): the time a string comparison takes tells how many leading bytes were right. Compare the exposed values in constant time.
+- *It is not a map key* (E1605).
+- *It is wiped when freed*: the generated C releases it with =tlw_secret_free= (=explicit_bzero=, then =g_free=) wherever it is owned, in locals, fields, arrays and optionals. The base is =str= or =[u8]= because those have memory to wipe; anything else is E1601.
+
+=.dup()= copies a secret into a new secret. =@private= and =@secret= combine (=@private @secret newtype Token = str;=), in either order.
+
+What it does not do:
+
+- A string the secret was copied from (=ApiKey(s.dup())=) is an ordinary string and is not wiped. Move the original in: =ApiKey(s)=.
+- What =.expose()= is copied into (the header above) is an ordinary string.
+- =inline c= and a debugger see the memory. On suet the checks are the same, but strings live in the VM's heap and are not wiped.
+
 * The C
 :PROPERTIES:
 :CUSTOM_ID: lowering
@@ -157,5 +196,7 @@ A newtype has no C of its own: no typedef, no wrapper, no call. =AccountId(7)= i
 | E1602 | a newtype defined in terms of itself |
 | E1603 | making or changing a =@private= type's value outside its module |
 | E1604 | =@private= on something without a constructor |
+| E1605 | a =@secret= value interpolated, compared, used as a key, or read without =.expose()= |
+| E1606 | =@secret= on something that is not a newtype |
 | E0401 | the base type where the newtype goes, or the reverse; the message says which form to write |
 | E0405 | an operator the newtype does not have |

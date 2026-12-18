@@ -181,6 +181,10 @@ fn cdecl_var(em: Em, t: i64, ownp: bool, name: str) -> own str {
 pure fn free_fn(em: Em, t: i64) -> own str {
 	let c = em.c;
 	let x = c.types[t];
+	if is_secret(c, t) {
+		/* wiped first (0.39) */
+		return match x.kind { KStr => "tlw_secret_free".dup(), _ => "tlw_secret_bytes_free".dup() };
+	}
 	return match x.kind {
 		KStr => "g_free".dup(),
 		KArray => match is_pointer(c, x.elem) { true => "g_ptr_array_unref".dup(), false => "g_array_unref".dup() },
@@ -238,6 +242,12 @@ fn decl_line(em: Em, t: i64, ownp: bool, name: str) -> own str {
 		return "TlwTuple${x.tuple_id} ${name} __attribute__((cleanup(tlw_tuple${x.tuple_id}_clear))) = tlw_tuple${x.tuple_id}_zero();";
 	}
 	if ownp && is_pointer(c, t) {
+		if is_secret(c, t) {
+			return match x.kind {
+				KStr => "gchar *${name} __attribute__((cleanup(tlw_secret_cleanup))) = NULL;",
+				_ => "GArray *${name} __attribute__((cleanup(tlw_secret_bytes_cleanup))) = NULL;",
+			};
+		}
 		match x.kind {
 			KStr => return "g_autofree gchar *${name} = NULL;",
 			KArray => {

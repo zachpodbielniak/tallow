@@ -447,3 +447,9 @@ The root file or an imported file could not be read.
 
 ** E1604 @private on something without a constructor
 (0.39.0) =@private= goes before a =newtype=, a =struct= or a =type=. To keep a function out of the C header and the GIR, use =@internal=.
+
+** E1605 secret value would be shown or compared
+(0.39.0) The value's type is a =@secret= newtype and the code would put it somewhere it can leak: an interpolation, a comparison operator (its time depends on the content), a map key, =.raw()=, or =.expose()= of a temporary nobody would wipe. Where the value really has to go out, write =.expose()= on a secret held in a variable or field. See [[file:../language/newtypes.org::#secret][@secret]].
+
+** E1606 @secret on something that is not a newtype
+(0.39.0) =@secret= goes before a =newtype= over =str= or =[u8]=. To protect a field of a struct, give the field a secret type.

@@ -309,3 +309,5 @@ Newtypes (tallow 0.39) are checked by the compiler and erased: the C is the C of
 | =a == b= on two =AccountId=, two =Email= | the base type's comparison: =(a == b)=, =tlw_str_eq(a, b)= | newtypes |
 | =same(a.id)= with =fn same<T>(x: T) -> T= | one instance per newtype, its name mangled in: =same__account_id(a->id)= | newtypes |
 | =@private newtype=, =@private struct=, =@private type= | nothing: the rule is checked, the C is the C without it | private_types |
+| =@secret newtype ApiKey = str;=, an owned =ApiKey= (0.39) | the base type, released by wiping it: =gchar *k __attribute__((cleanup(tlw_secret_cleanup))) = NULL;=, =g_clear_pointer(&self->key, tlw_secret_free)=, =(GDestroyNotify)tlw_secret_free= for elements; =[u8]= with =tlw_secret_bytes_cleanup= / =tlw_secret_bytes_free= | secret |
+| =k.expose()= | the value itself, borrowed: =k= | secret |

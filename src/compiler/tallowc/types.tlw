@@ -340,6 +340,24 @@ pure fn nt_root(c: Compiler, t: i64) -> i64 {
 	return r;
 }
 
+/*
+ * is_secret: t is a `@secret` newtype (0.39) or a newtype of one; also
+ * after erase_newtypes, for the emitter's free functions
+ */
+pure fn is_secret(c: Compiler, t: i64) -> bool {
+	var r = t;
+	var guard = 0;
+	while r >= 0 && c.types[r].brand >= 0 && guard < 1000 {
+		let it = item_of(c, c.types[r].brand);
+		if it.is_secret {
+			return true;
+		}
+		r = it.nt_base;
+		guard += 1;
+	}
+	return false;
+}
+
 /* the kind a value of type t has in the C: a newtype's is its base's */
 pure fn root_kind(c: Compiler, t: i64) -> TKind {
 	return c.types[nt_root(c, t)].kind;

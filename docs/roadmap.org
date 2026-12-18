@@ -55,7 +55,7 @@ Each milestone's completion sets the minor version below (see [[file:development
 | 0.36.0 | Extras: tallow.extras.tui | =std/tallow/extras/=, a home for libraries beyond the core that ship and version with tallow; its first, =tallow.extras.tui= (=term=, =screen=, =text=, =input=): the terminal layer szzl wrote and smokepoint copied, with its C in top-level =inline c= blocks so it needs no header ([[file:reference/stdlib.org::#extras][extras]]) |
 | 0.37.0 | A narrower deferred sandbox | =sandbox_apply_within(caps)=: a deferred program applies a run-time part of its declared set (the directories its configuration names, the network only when it is needed); entries outside the set are left out with a warning, never granted; =tlw_caps_covers= decides; E1005 and suet know it ([[file:language/capabilities.org::#deferred][the deferred sandbox]]) |
 | 0.38.0 | Resumable suet calls | =tallow_suet_begin_call()= and =TallowSuetTask=: run a call in step-budgeted slices (=tallow_suet_task_resume()=: RUNNING, YIELDED, DONE, FAILED) across threads, one at a time; host functions suspend the program with =tallow_suet_host_yield()= and the next resume's value becomes their result; one hard step limit across slices; cancel anywhere ([[file:reference/libtallow-suet.org][libtallow-suet]]) |
-| 0.39.0 | Safe by default | newtypes (=newtype Email = str;=, =Email(x)=, =.raw()=); =@private= types only their module makes ([[file:language/newtypes.org][newtypes]]) |
+| 0.39.0 | Safe by default | newtypes (=newtype Email = str;=, =Email(x)=, =.raw()=); =@private= types only their module makes; =@secret= values that do not print and are wiped when freed ([[file:language/newtypes.org][newtypes]]) |
 | 1.0.0 | — | only on the maintainer's call |
 
 * Backlog after 0.12

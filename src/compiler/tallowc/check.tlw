@@ -280,6 +280,14 @@ fn resolve_newtype(c: Compiler, id: i64) -> i64 {
 		c.d.error(it.loc, "E1601", "a `@private` newtype cannot stand for `${tname(c, t)}`: `.raw()` would let other modules change the value in place; use a `@private struct` with that field");
 		t = -1;
 	}
+	if t >= 0 && it.is_secret {
+		let r = nt_root(c, t);
+		let bytes = c.types[r].kind == KArray && c.types[r].elem >= 0 && c.types[c.types[r].elem].kind == KU8 && !c.types[c.types[r].elem].nullable;
+		if c.types[r].kind != KStr && !bytes {
+			c.d.error(it.loc, "E1601", "a `@secret` newtype stands for `str` or `[u8]`, whose memory can be wiped, not `${tname(c, t)}`");
+			t = -1;
+		}
+	}
 	if it.nt_state != 2 {
 		it.nt_base = t;
 	}
@@ -331,6 +339,9 @@ pure fn newtype_hint(c: Compiler, from: i64, to: i64) -> own str {
 	let f = c.types[from];
 	let t = c.types[to];
 	if f.kind == KNew && !f.nullable && ty_equal_base(c, item_of(c, f.item).nt_base, to) {
+		if is_secret(c, from) {
+			return "; a `@secret` value comes out only with `.expose()`".dup();
+		}
 		return "; take the value out with `.raw()`".dup();
 	}
 	if t.kind == KNew && !f.nullable && ty_equal_base(c, item_of(c, t.item).nt_base, from) {
@@ -410,6 +421,7 @@ fn check_newtype_ctor(c: Compiler, e: Expr, args: [Expr], id: i64, at: Loc) {
 fn rewrite_newtype(e: Expr) {
 	let wrap = e.builtin == BNewWrap;
 	let ty = e.ty;
+	let held = e.mode;
 	var got: [Expr] = [];
 	match e.k {
 		ECall { callee, args } => {
@@ -430,7 +442,7 @@ fn rewrite_newtype(e: Expr) {
 	var x = got.pop();
 	e.k = replace(x.k, ENone);
 	e.ty = ty;
-	e.mode = x.mode;
+	e.mode = held;
 	e.sym = x.sym;
 	e.item = x.item;
 	e.is_method = x.is_method;
@@ -548,6 +560,9 @@ fn resolve_type(c: Compiler, te: TypeExpr) -> i64 {
 				none => {}
 			}
 			let kk = root_kind(c, c.types[t].key);
+			if is_secret(c, c.types[t].key) {
+				c.d.error(te.loc, "E1605", "a `@secret` value cannot be a map key: the table compares keys and keeps copies");
+			}
 			if kk != KStr && kk != KI64 && kk != KError {
 				match te.key {
 					some k => c.d.error(k.loc, "E0401", "map keys must be `str` or `i64`, not `${tname(c, c.types[t].key)}`"),
@@ -1961,7 +1976,9 @@ fn check_string(c: Compiler, e: Expr, parts: [StrPart]) {
 			some pe => {
 				interp = true;
 				check_expr(c, pe, -1, true);
-				if !interpolable(c, pe.ty) {
+				if !c.types[pe.ty].nullable && is_secret(c, pe.ty) {
+					c.d.error(pe.loc, "E1605", "a `${tname(c, pe.ty)}` is `@secret` and cannot be interpolated; `.expose()` gives the value where it has to go");
+				} else if !interpolable(c, pe.ty) {
 					var hint = "";
 					if c.types[pe.ty].nullable {
 						hint = "; handle `none` first (`?? \"...\"`)";
@@ -2566,6 +2583,29 @@ fn check_builtin_method(c: Compiler, e: Expr, args: [Expr], recv: Expr, m: str) 
 	}
 	if x.nullable {
 		return false;
+	}
+	if x.kind == KNew && m == "raw" && item_of(c, x.item).is_secret {
+		expect_args(c, e, args, 0, m);
+		c.d.error(e.loc, "E1605", "a `${tname(c, t)}` is `@secret`: read it with `.expose()`, so every place that does can be found");
+		set(c, e, TY_ERROR, MValue);
+		return true;
+	}
+	if x.kind == KNew && m == "expose" && item_of(c, x.item).is_secret {
+		/* the value of a secret (0.39), borrowed only: the owner wipes it */
+		expect_args(c, e, args, 0, m);
+		let b = item_of(c, x.item).nt_base;
+		if b < 0 {
+			set(c, e, TY_ERROR, MValue);
+			return true;
+		}
+		if recv.mode == MOwned {
+			c.d.error(recv.loc, "E1605", "`.expose()` of a temporary `${tname(c, t)}` would leave a copy that is not wiped; bind it with `let` first");
+			set(c, e, TY_ERROR, MValue);
+			return true;
+		}
+		e.builtin = BNewRaw;
+		set(c, e, b, MBorrowed);
+		return true;
 	}
 	if x.kind == KNew && m == "raw" {
 		/* out of a newtype (0.39): the value itself, held the same way */
@@ -5817,6 +5857,11 @@ fn check_binary(c: Compiler, e: Expr, op: Op, l: Expr, r: Expr, expect: i64) {
 	}
 	let lt = l.ty;
 	let rt = r.ty;
+	if (is_secret(c, lt) || is_secret(c, rt)) && !(l.k is ENone) && !(r.k is ENone) {
+		c.d.error(e.loc, "E1605", "a `@secret` value is not compared with an operator: how long `==` takes tells how much of it was right; expose both and compare them in constant time");
+		set(c, e, TY_BOOL, MValue);
+		return;
+	}
 	if is_op_type(c, lt) && !(l.k is ENone) && !(r.k is ENone) {
 		check_op_call(c, e, op, l, r);
 		return;

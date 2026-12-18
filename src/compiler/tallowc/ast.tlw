@@ -546,6 +546,8 @@ struct Item {
 	/* `@private` (0.39): only the declaring module makes values of this
 	 * newtype, struct or sum, or assigns the struct's fields */
 	is_private: bool,
+	/* `@secret newtype` (0.39): never printed or compared, wiped when freed */
+	is_secret: bool,
 }
 
 pure fn mk_item(k: own ItemK, l: own Loc, name: str) -> own Item {
@@ -560,7 +562,7 @@ pure fn mk_item(k: own ItemK, l: own Loc, name: str) -> own Item {
 		const_val = "", lua_export = "", is_unsafe = false, ret_from = [], ret_from_loc = loc_none(), caps = [], has_caps = false, user_extern = false,
 		gtype_opts = [], is_internal = false, docs = {}, error_result = "", init_fn = "", raw_fields = false, accessors = {},
 		is_state = false, state_fn = "", migrate = false, unit_key = "", unit_state = 0,
-		uparams = [], uvar_keys = [], nt_base = -1, nt_state = 0, is_private = false };
+		uparams = [], uvar_keys = [], nt_base = -1, nt_state = 0, is_private = false, is_secret = false };
 }
 
 struct Import {

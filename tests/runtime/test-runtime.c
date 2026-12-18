@@ -682,6 +682,45 @@ test_mul_div(
 	g_assert_false(tlw_mul_mod_i64(1, 1, 0).has);
 }
 
+/*
+ * test_secret:
+ *
+ * the wipe behind `@secret` newtypes (0.39) clears every byte in place, and
+ * the free functions and cleanup handlers take NULL.
+ */
+static void
+test_secret(
+	void
+){
+	gchar text[] = "hunter2";
+	guint8 bytes[] = { 1, 2, 3, 0, 5 };
+	GArray *a;
+	guint i;
+
+	tlw_secret_wipe(text);
+	for (i = 0; i < sizeof(text); i++)
+		g_assert_cmpint(text[i], ==, 0);
+	a = g_array_new(FALSE, FALSE, sizeof(guint8));
+	g_array_append_vals(a, bytes, G_N_ELEMENTS(bytes));
+	tlw_secret_bytes_wipe(a);
+	g_assert_cmpuint(a->len, ==, G_N_ELEMENTS(bytes));
+	for (i = 0; i < a->len; i++)
+		g_assert_cmpuint(g_array_index(a, guint8, i), ==, 0);
+	tlw_secret_bytes_free(a);
+	tlw_secret_bytes_free(NULL);
+	tlw_secret_bytes_wipe(NULL);
+	tlw_secret_wipe(NULL);
+	tlw_secret_free(NULL);
+	tlw_secret_free(g_strdup("gone"));
+	{
+		gchar *s __attribute__((cleanup(tlw_secret_cleanup))) = g_strdup("x");
+		GArray *b __attribute__((cleanup(tlw_secret_bytes_cleanup))) = NULL;
+
+		g_assert_cmpstr(s, ==, "x");
+		g_assert_null(b);
+	}
+}
+
 int
 main(
 	int     argc,
@@ -705,5 +744,6 @@ main(
 	g_test_add_func("/runtime/glob", test_glob);
 	g_test_add_func("/runtime/contract-handler", test_contract_handler);
 	g_test_add_func("/runtime/mul-div", test_mul_div);
+	g_test_add_func("/runtime/secret", test_secret);
 	return g_test_run();
 }

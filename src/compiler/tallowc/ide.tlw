@@ -1982,7 +1982,7 @@ pure fn builtin_result(c: Compiler, t: i64, name: str) -> i64 {
 	if name == "dup" || name == "ref" {
 		return nonnull(c, t);
 	}
-	if name == "raw" && x.kind == KNew && !x.nullable {
+	if (name == "raw" || name == "expose") && x.kind == KNew && !x.nullable {
 		return item_of(c, x.item).nt_base;
 	}
 	if name == "unwrap" {
@@ -2331,8 +2331,9 @@ pure fn value_members(c: Compiler, m: i64, t: i64) -> own [Cand] {
 	let k = x.kind;
 	if k == KNew {
 		/* a newtype (0.39): the way out, and its own methods below */
-		builtin(out, "raw", "raw() -> ${tname(c, item_of(c, x.item).nt_base)}");
-		seen["raw"] = true;
+		let out_by = match item_of(c, x.item).is_secret { true => "expose", false => "raw" };
+		builtin(out, out_by, "${out_by}() -> ${tname(c, item_of(c, x.item).nt_base)}");
+		seen[out_by] = true;
 		if root_kind(c, t) == KStr {
 			builtin(out, "dup", "dup() -> own ${tname(c, t)}");
 			seen["dup"] = true;
