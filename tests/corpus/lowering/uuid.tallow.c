@@ -98,7 +98,7 @@ tlw_user_main(
 	TlwUuid id = tlw_uuid_nil();
 	g_autoptr(GHashTable) seen = NULL;
 	TlwUuid fresh = tlw_uuid_nil();
-	id = tlw_uuid_literal("017F22E2-79B0-7CC3-98C4-DC0C0C07398F");
+	id = (TlwUuid){ { 0x01, 0x7f, 0x22, 0xe2, 0x79, 0xb0, 0x7c, 0xc3, 0x98, 0xc4, 0xdc, 0x0c, 0x0c, 0x07, 0x39, 0x8f } };
 	seen = tlw_uuid_map_new(g_free);
 	g_hash_table_replace(seen, tlw_uuid_box(id), g_strdup("a6"));
 	{

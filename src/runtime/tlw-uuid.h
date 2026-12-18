@@ -139,10 +139,12 @@ tlw_uuid_parse(
 
 /**
  * tlw_uuid_literal:
- * @text: canonical text the compiler has already checked
+ * @text: canonical text already known to be a UUID
  *
- * The value of a `uuid"..."` literal. Panics if @text is not a UUID,
- * which the compiler rules out.
+ * The UUID of text known to be one, such as a `uuid` on suet, which
+ * holds the text of a checked literal or of a formatted UUID. (On C a
+ * `uuid"..."` literal is its 16 bytes, read at compile time.) Panics if
+ * @text is not a UUID.
  *
  * Returns: the UUID
  */

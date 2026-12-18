@@ -2353,7 +2353,7 @@ fn emit_raw(em: Em, e: Expr) -> own CVal {
 			return cv("tlw_cmd_status(${cmd})", false);
 		}
 		EGlob { pattern } => return cv("tlw_glob(${emit_val(em, pattern, WBorrow)})", false),
-		EUuid { text } => return cv("tlw_uuid_literal(${c_string(text)})", false),
+		EUuid { text } => return cv("(TlwUuid)${uuid_initializer(text)}", false),
 		EHole => return cv("".dup(), false),
 		EOld { operand } => return emit_old(em, e, operand),
 		EQuant { all, iter, hi, range, body, .. } => return emit_quant(em, e, all, iter, hi, range, body),
