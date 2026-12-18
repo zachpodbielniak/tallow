@@ -37,6 +37,7 @@
 #include "tlw-caps.h"
 #include "tlw-gdb.h"
 #include "tlw-reload.h"
+#include "tlw-uuid.h"
 
 #undef TALLOW_RT_INSIDE
 
