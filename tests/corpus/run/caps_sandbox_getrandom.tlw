@@ -1,0 +1,14 @@
+/* @needs landlock: getrandom(2) is not in the seccomp filter, so a program granted nothing the kernel sees (`ffi` is checked by the compiler only) still gets random bytes on both backends, while an internet socket is refused */
+uses ffi;
+
+extern include "sys/random.h";
+extern include "sys/socket.h";
+
+extern fn sys_getrandom(buf: str, len: i64, flags: i64) -> i64 = "getrandom";
+extern fn sys_socket(domain: i64, kind: i64, proto: i64) -> i64 = "socket";
+
+fn main() {
+	let buf = "0123456789abcdef".dup();
+	print("inet socket: ${sys_socket(2, 1, 0)}");
+	print("getrandom: ${sys_getrandom(buf, 16, 0)}");
+}
