@@ -4,11 +4,15 @@ uses ffi;
 extern include "sys/random.h";
 extern include "sys/socket.h";
 
-extern fn sys_getrandom(buf: str, len: i64, flags: i64) -> i64 = "getrandom";
+/* a byte buffer C writes into, owned and freed like any extern type */
+extern type RandomBuf = "guint8" free "g_free";
+
+extern fn random_buf_new(len: i64) -> own RandomBuf = "g_malloc0";
+extern fn sys_getrandom(buf: RandomBuf, len: i64, flags: i64) -> i64 = "getrandom";
 extern fn sys_socket(domain: i64, kind: i64, proto: i64) -> i64 = "socket";
 
 fn main() {
-	let buf = "0123456789abcdef".dup();
+	let buf = random_buf_new(16);
 	print("inet socket: ${sys_socket(2, 1, 0)}");
 	print("getrandom: ${sys_getrandom(buf, 16, 0)}");
 }
