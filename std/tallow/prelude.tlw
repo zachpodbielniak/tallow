@@ -117,3 +117,15 @@ extern fn uuid_new() -> uuid = "tlw_uuid_v7";
 extern fn uuid_v7() -> uuid = "tlw_uuid_v7";
 pure extern fn uuid_version(u: uuid) -> i64 = "tlw_uuid_version";
 pure extern fn uuid_variant(u: uuid) -> i64 = "tlw_uuid_variant";
+
+/*
+ * uuid_parse reads RFC 9562 text as strictly as a uuid"..." literal;
+ * uuid_v7_from builds a version 7 UUID from its millisecond and 10 bytes
+ * (bytes 6 to 15, the version and variant bits then set) and panics on a
+ * millisecond outside 0 to 2^48 - 1 or another number of bytes.
+ * u.unix_ts_ms() is none unless u is a version 7 UUID of the RFC variant.
+ */
+pure extern fn uuid_parse(s: str) -> uuid ! GError = "tlw_uuid_parse";
+pure extern fn uuid_v7_from(unix_ts_ms: i64, rand: [u8]) -> uuid = "tlw_uuid_v7_from";
+pure extern fn uuid_bytes(u: uuid) -> own [u8] = "tlw_uuid_bytes";
+pure extern fn uuid_unix_ts_ms(u: uuid) -> ?i64 = "tlw_uuid_unix_ts_ms";

@@ -80,6 +80,10 @@ void      suet_prop_set_obj(GObject *o, const gchar *name, GObject *value);
 gchar    *suet_uuid_v7(void);
 gint64    suet_uuid_version(const gchar *text);
 gint64    suet_uuid_variant(const gchar *text);
+gchar    *suet_uuid_parse(const gchar *text, GError **error);
+gchar    *suet_uuid_v7_from(gint64 unix_ts_ms, GArray *rand);
+GArray   *suet_uuid_bytes(const gchar *text);
+TlwOptI64 suet_uuid_unix_ts_ms(const gchar *text);
 
 G_END_DECLS
 
