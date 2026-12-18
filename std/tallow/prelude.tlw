@@ -105,3 +105,15 @@ extern type Proc = "TlwProc" free "tlw_proc_free";
 extern fn proc_status(p: Proc) -> i64 = "tlw_proc_status";
 extern fn proc_stdout(p: Proc) -> str = "tlw_proc_stdout";
 extern fn proc_stderr(p: Proc) -> str = "tlw_proc_stderr";
+
+/*
+ * ---- uuid (tallow 0.38): RFC 9562 UUIDs ----
+ *
+ * uuid_new() makes a version 7 UUID and always will; uuid_v7() is the
+ * explicit form of the same call. A v7 UUID carries the millisecond it
+ * was made in its first 48 bits. Both need no capability.
+ */
+extern fn uuid_new() -> uuid = "tlw_uuid_v7";
+extern fn uuid_v7() -> uuid = "tlw_uuid_v7";
+pure extern fn uuid_version(u: uuid) -> i64 = "tlw_uuid_version";
+pure extern fn uuid_variant(u: uuid) -> i64 = "tlw_uuid_variant";

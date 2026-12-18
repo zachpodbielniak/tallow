@@ -32,7 +32,11 @@ Arithmetic needs both operands of one type; convert with =as= (=n as i64=, =c as
 - =[uuid]= is a =GArray= of =TlwUuid=; a struct field of type =uuid= is held inline.
 - ={uuid: V}= is a map keyed by the bytes (=tlw_uuid_map_new=); two equal UUIDs are one key, whatever the case of their text, and =m.keys()= is in byte order.
 
-On suet a =uuid= is its lowercase text, so both backends compare, order, print and key maps alike.
+=uuid_new()= makes a new UUID: a version 7 UUID (RFC 9562 section 5.7), and always version 7, whatever versions are added later; =uuid_v7()= is the explicit form of the same call, and any other version gets only its explicit name (=uuid_v4()=, ...). Neither needs a capability. Successive UUIDs from one process are in increasing order, even within one millisecond. =id.version()= and =id.variant()= read the version and variant fields (=7= and =2= for a v7 UUID).
+
+A v7 UUID shows when it was made: its first 48 bits are the Unix time in milliseconds, readable by anyone who sees the UUID. That suits database keys and log ids, which it keeps in creation order; a value that must not reveal a time, such as a public token, wants a UUID with no timestamp, version 4, once it exists.
+
+On suet a =uuid= is its lowercase text, so both backends compare, order, print and key maps alike; =uuid_new()= and the other prelude =uuid= functions reach the runtime through =suet_uuid_*= stand-ins that take and return that text.
 
 * Pointer types and ownership
 :PROPERTIES:

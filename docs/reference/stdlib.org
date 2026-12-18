@@ -27,6 +27,8 @@ Imported into every module. All functions are =extern= bindings to [[file:runtim
 | =sandbox_apply_within(caps)= | =[str] -> bool= — apply only =caps=, a run-time part of the deferred set (="fs:DIR"=, ="net"=, ...); an entry the declared set does not cover is left out with a warning and makes it =false=; otherwise as =sandbox_apply()=; needs nothing (0.37, [[file:../language/capabilities.org::#deferred][the deferred sandbox]]) |
 | =sandbox_decline(reason)= | run deliberately unsandboxed: one notice on stderr (=TLW_CAPS_QUIET=1= silences it), later =sandbox_apply()= refused; needs nothing (0.24) |
 | =sandbox_active()= | =-> bool= — whether the process is confined by a capability sandbox (0.24) |
+| =uuid_new()=, =uuid_v7()= | =-> uuid= — a new version 7 UUID (RFC 9562, Method 2: increasing within the process); =uuid_new()= is always v7, =uuid_v7()= its explicit name; a v7 UUID shows its creation time (0.38, [[file:../language/types.org::#uuid][UUIDs]]) |
+| =uuid_version(u)=, =uuid_variant(u)= | =-> i64= — the version and variant fields; also as methods =u.version()=, =u.variant()= (0.38) |
 | =str_bytes(s)= | =-> own [u8]= — the bytes of a string, O(1) indexing |
 | =bytes_slice(b, i, j)= | =-> own str= — bytes [i, j) of a =[u8]= as a string |
 | =str_from_f64(v)= | =-> own str= — shortest round-trip text |

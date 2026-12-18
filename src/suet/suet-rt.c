@@ -1477,3 +1477,43 @@ suet_prop_set_obj(
 	prop_write(o, name, &v);
 	g_value_unset(&v);
 }
+
+/**
+ * suet_uuid_v7:
+ *
+ * tlw_uuid_v7() for suet, which holds a uuid as its text.
+ *
+ * Returns: (transfer full): a new version 7 UUID, 36 lowercase characters
+ */
+gchar *
+suet_uuid_v7(
+	void
+){
+	return tlw_uuid_to_str(tlw_uuid_v7());
+}
+
+/**
+ * suet_uuid_version:
+ * @text: a uuid as suet holds it, its canonical text
+ *
+ * Returns: tlw_uuid_version() of it
+ */
+gint64
+suet_uuid_version(
+	const gchar    *text
+){
+	return tlw_uuid_version(tlw_uuid_literal(text));
+}
+
+/**
+ * suet_uuid_variant:
+ * @text: a uuid as suet holds it, its canonical text
+ *
+ * Returns: tlw_uuid_variant() of it
+ */
+gint64
+suet_uuid_variant(
+	const gchar    *text
+){
+	return tlw_uuid_variant(tlw_uuid_literal(text));
+}

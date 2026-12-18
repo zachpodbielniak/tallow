@@ -494,6 +494,25 @@ pure fn ext_item(b_in: own Bc, id: i64) -> own Bc {
 		name = "${ns}.${it.name}";
 	}
 	var ret = mkind(c, it.ret_ty, it.ret_own);
+	/* a uuid crosses as its text (see kind): suet_uuid_* in suet-rt.c take
+	 * and return that text for the runtime tlw_uuid_* functions */
+	if ns.len() == 0 && cname.starts_with("tlw_uuid_") && module_in_std(c, m) {
+		var uses_uuid = it.ret_ty >= 0 && c.types[it.ret_ty].kind == KUuid;
+		var pi = 0;
+		for prm in item_params(c, it) {
+			if prm.ty >= 0 && c.types[prm.ty].kind == KUuid {
+				params[pi] = "str".dup();
+				uses_uuid = true;
+			}
+			pi += 1;
+		}
+		if uses_uuid {
+			if it.ret_ty >= 0 && c.types[it.ret_ty].kind == KUuid {
+				ret = "ostr".dup();
+			}
+			cname = "suet_uuid_${cname[9..]}";
+		}
+	}
 	var free_fn = "".dup();
 	if it.ret_ty >= 0 {
 		free_fn = free_of(c, it.ret_ty);

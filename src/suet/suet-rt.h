@@ -75,6 +75,12 @@ void      suet_prop_set_f64(GObject *o, const gchar *name, gdouble value);
 void      suet_prop_set_str(GObject *o, const gchar *name, const gchar *value);
 void      suet_prop_set_obj(GObject *o, const gchar *name, GObject *value);
 
+/* ---- uuid: a uuid is its canonical text on suet ---- */
+
+gchar    *suet_uuid_v7(void);
+gint64    suet_uuid_version(const gchar *text);
+gint64    suet_uuid_variant(const gchar *text);
+
 G_END_DECLS
 
 #endif /* SUET_RT_H */

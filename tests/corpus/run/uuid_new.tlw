@@ -1,0 +1,10 @@
+/* uuid_new() is uuid_v7(): a version 7 UUID of the RFC 9562 variant, needing no capability, each one after the last */
+fn main() {
+	let id = uuid_new();
+	let v7 = uuid_v7();
+	print("uuid_new: version ${id.version()}, variant ${id.variant()}");
+	print("uuid_v7: version ${v7.version()}, variant ${v7.variant()}");
+	print("increasing: ${id < v7} ${v7 < uuid_new()}");
+	let text = "${id}";
+	print("text: ${text.len()} ${text == text.lower()}");
+}

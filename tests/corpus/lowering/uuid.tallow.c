@@ -36,7 +36,7 @@ const TlwUuid A6 = { { 0x01, 0x7f, 0x22, 0xe2, 0x79, 0xb0, 0x7c, 0xc3, 0x98, 0xc
  * @a: a `uuid`
  * @b: a `uuid`
  *
- * Defined at uuid.tlw:7.
+ * Defined at uuid.tlw:8.
  *
  * Returns: a `bool`
  */
@@ -53,7 +53,7 @@ same(
  * @a: a `uuid`
  * @b: a `uuid`
  *
- * Defined at uuid.tlw:11.
+ * Defined at uuid.tlw:12.
  *
  * Returns: a `bool`
  */
@@ -70,7 +70,7 @@ before(
  * @a: a `?uuid`
  * @b: a `uuid`
  *
- * Defined at uuid.tlw:15.
+ * Defined at uuid.tlw:16.
  *
  * Returns: a `bool`
  */
@@ -89,7 +89,7 @@ maybe_same(
 /*
  * tlw_user_main:
  *
- * Defined at uuid.tlw:19.
+ * Defined at uuid.tlw:20.
  */
 void
 tlw_user_main(
@@ -97,6 +97,7 @@ tlw_user_main(
 ){
 	TlwUuid id = tlw_uuid_nil();
 	g_autoptr(GHashTable) seen = NULL;
+	TlwUuid fresh = tlw_uuid_nil();
 	id = tlw_uuid_literal("017F22E2-79B0-7CC3-98C4-DC0C0C07398F");
 	seen = tlw_uuid_map_new(g_free);
 	g_hash_table_replace(seen, tlw_uuid_box(id), g_strdup("a6"));
@@ -108,6 +109,11 @@ tlw_user_main(
 		tlw_k1 = id;
 		tlw_c2 = ((const gchar *)g_hash_table_lookup(seen, &tlw_k1));
 		tlw_print((tlw_t3 = g_strdup_printf("%s %s %s %s %s", (tlw_u0 = tlw_uuid_to_str(id)), tlw_bool_str(same(id, A6)), tlw_bool_str(before(id, id)), tlw_bool_str(maybe_same(tlw_opt_uuid_none(), id)), (tlw_c2 != NULL ? tlw_c2 : ""))));
+	}
+	fresh = tlw_uuid_v7();
+	{
+		g_autofree gchar *tlw_t4 = NULL;
+		tlw_print((tlw_t4 = g_strdup_printf("%" G_GINT64_FORMAT " %" G_GINT64_FORMAT, (gint64)(tlw_uuid_version(fresh)), (gint64)(tlw_uuid_variant(fresh)))));
 	}
 }
 

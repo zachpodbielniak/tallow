@@ -1768,6 +1768,7 @@ fn method_prefix(c: Compiler, t: i64) -> own str {
 	let x = c.types[t];
 	return match x.kind {
 		KStr => "str".dup(),
+		KUuid => "uuid".dup(),
 		KStruct => snake_case(item_of(c, x.item).name),
 		KSum => snake_case(method_type_name(c, x.item)),
 		KEnum => snake_case(item_of(c, x.item).name),
