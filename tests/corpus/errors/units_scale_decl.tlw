@@ -3,6 +3,9 @@
 unit m;
 unit zero = 0 * m;
 unit huge = 99999999999999999999 * m;
+unit far = 9999e999999999999999 * m;
+unit past = 1e99999999999999999999 * m;
+unit tiny = 1e-400 * m;
 unit odd = m * 1000;
 
 fn main() {
