@@ -338,6 +338,13 @@ tlw_uuid_v7_from(
 
 		tlw_panic(message);
 	}
+	if (rand && g_array_get_element_size(rand) != 1) {
+		g_autofree gchar *message = g_strdup_printf(
+			"uuid_v7_from: an array of bytes expected, its elements are %u bytes",
+			g_array_get_element_size(rand));
+
+		tlw_panic(message);
+	}
 	got = rand ? rand->len : 0;
 	if (got != TLW_UUID_V7_RAND_BYTES) {
 		g_autofree gchar *message = g_strdup_printf(
@@ -390,8 +397,11 @@ tlw_uuid_v7_next(
 
 	if (!state->seeded || now_ms > state->unix_ts_ms)
 		start_counter(state, now_ms, random);
-	else if (!step_counter(state, random))
+	else if (!step_counter(state, random)) {
+		if (state->unix_ts_ms + 1 >= UNIX_TS_MS_LIMIT)
+			tlw_panic("uuid_v7: the counter is full at the last millisecond, 2^48 - 1");
 		start_counter(state, state->unix_ts_ms + 1, random);
+	}
 	put_unix_ts_ms(&u, state->unix_ts_ms);
 	u.bytes[6] = (guint8)(state->rand_a >> 8);
 	u.bytes[7] = (guint8)state->rand_a;
@@ -460,8 +470,15 @@ static void
 install_v7_fork_handlers(
 	void
 ){
-	pthread_atfork(lock_v7_generator_before_fork, unlock_v7_generator_in_parent,
-		clear_v7_generator_in_child);
+	int failed = pthread_atfork(lock_v7_generator_before_fork,
+		unlock_v7_generator_in_parent, clear_v7_generator_in_child);
+
+	if (failed) {
+		g_autofree gchar *message = g_strdup_printf(
+			"uuid_v7: pthread_atfork: %s", g_strerror(failed));
+
+		tlw_panic(message);
+	}
 }
 
 TlwUuid
@@ -472,8 +489,8 @@ tlw_uuid_v7(
 	TlwUuid u;
 
 	pthread_once(&v7_fork_handlers_once, install_v7_fork_handlers);
-	pthread_mutex_lock(&v7_generator.lock);
 	fill_random(random, sizeof random);
+	pthread_mutex_lock(&v7_generator.lock);
 	u = tlw_uuid_v7_next(&v7_generator.state, g_get_real_time() / 1000, random);
 	pthread_mutex_unlock(&v7_generator.lock);
 	return u;

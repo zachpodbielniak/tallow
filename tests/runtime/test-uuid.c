@@ -221,19 +221,27 @@ test_uuid_v7_from_refuses(
 			ms = TWO_POW_48;
 		else if (g_strcmp0(which, "short") == 0)
 			len = TLW_UUID_V7_RAND_BYTES - 1;
-		else
+		else if (g_strcmp0(which, "long") == 0)
 			len = TLW_UUID_V7_RAND_BYTES + 1;
-		rand = byte_array(zeros, len);
+		if (g_strcmp0(which, "wide") == 0) {
+			static const guint32 words[TLW_UUID_V7_RAND_BYTES] = { 0 };
+
+			rand = g_array_new(FALSE, FALSE, sizeof (guint32));
+			g_array_append_vals(rand, words, G_N_ELEMENTS(words));
+		} else {
+			rand = byte_array(zeros, len);
+		}
 		(void)tlw_uuid_v7_from(ms, rand);
 		return;
 	}
 	{
-		static const gchar *const cases[] = { "negative", "too-late", "short", "long" };
+		static const gchar *const cases[] = { "negative", "too-late", "short", "long", "wide" };
 		static const gchar *const said[] = {
 			"*tallow: panic: uuid_v7_from: unix_ts_ms -1 is outside 0 to 2^48 - 1*",
 			"*tallow: panic: uuid_v7_from: unix_ts_ms 281474976710656 is outside 0 to 2^48 - 1*",
 			"*tallow: panic: uuid_v7_from: 10 random bytes expected, got 9*",
 			"*tallow: panic: uuid_v7_from: 10 random bytes expected, got 11*",
+			"*tallow: panic: uuid_v7_from: an array of bytes expected, its elements are 4 bytes*",
 		};
 		guint i;
 
@@ -832,6 +840,28 @@ test_uuid_v7_next_overflow_moves_a_millisecond_ahead(
 }
 
 static void
+test_uuid_v7_next_overflow_at_the_last_millisecond_panics(
+	void
+){
+	if (g_test_subprocess()) {
+		TlwUuidV7State state;
+		guint8 random[TLW_UUID_V7_RANDOM_BYTES];
+
+		memset(&state, 0, sizeof state);
+		fill(random, 0x00, 0);
+		(void)tlw_uuid_v7_next(&state, TWO_POW_48 - 1, random);
+		state.rand_a = 0xfff;
+		state.rand_b = TWO_POW_62 - 1;
+		(void)tlw_uuid_v7_next(&state, TWO_POW_48 - 1, random);
+		return;
+	}
+	g_test_trap_subprocess(NULL, 0, G_TEST_SUBPROCESS_DEFAULT);
+	g_test_trap_assert_failed();
+	g_test_trap_assert_stderr(
+		"*tallow: panic: uuid_v7: the counter is full at the last millisecond, 2^48 - 1*");
+}
+
+static void
 test_uuid_v7_increases(
 	void
 ){
@@ -1020,6 +1050,8 @@ main(
 		test_uuid_v7_next_keeps_order_when_the_clock_goes_back);
 	g_test_add_func("/uuid/v7-next/new-millisecond", test_uuid_v7_next_reseeds_at_a_new_millisecond);
 	g_test_add_func("/uuid/v7-next/overflow", test_uuid_v7_next_overflow_moves_a_millisecond_ahead);
+	g_test_add_func("/uuid/v7-next/overflow-at-the-last-millisecond",
+		test_uuid_v7_next_overflow_at_the_last_millisecond_panics);
 	g_test_add_func("/uuid/v7/increases", test_uuid_v7_increases);
 	g_test_add_func("/uuid/v7/threads", test_uuid_v7_threads);
 	g_test_add_func("/uuid/v7/fork", test_uuid_v7_fork);

@@ -330,8 +330,8 @@ tlw_uuid_unix_ts_ms(
  * A version 7 UUID from given parts, deterministically: @unix_ts_ms
  * big-endian in bytes 0 to 5, @rand in bytes 6 to 15, then the version
  * (the high 4 bits of byte 6) set to 7 and the variant (the high 2 bits
- * of byte 8) to 0b10. Panics when @unix_ts_ms is out of range or @rand
- * does not hold TLW_UUID_V7_RAND_BYTES bytes.
+ * of byte 8) to 0b10. Panics when @unix_ts_ms is out of range, or @rand
+ * is not an array of bytes or does not hold TLW_UUID_V7_RAND_BYTES of them.
  *
  * Returns: the UUID
  */
@@ -378,7 +378,9 @@ typedef struct {
  * millisecond, or a clock that went back) the timestamp stays and the
  * counter grows by a random step from 1 to 2^32. A counter that would
  * pass 74 bits moves the timestamp one millisecond ahead and starts
- * afresh. Every result orders strictly after the one before.
+ * afresh; at the last millisecond, 2^48 - 1, there is none ahead, and it
+ * panics rather than wrap to 0. Every result orders strictly after the one
+ * before.
  *
  * Returns: the next UUID
  */
