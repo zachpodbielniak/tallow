@@ -1,0 +1,24 @@
+/* uuid (0.38): a 16-byte TlwUuid passed by value; the literal is checked by
+ * the compiler, == and < compare the bytes, interpolation writes the text,
+ * a {uuid: V} map hashes the bytes, and a top-level constant is a brace
+ * initializer of the 16 bytes */
+let A6 = uuid"017f22e2-79b0-7cc3-98c4-dc0c0c07398f";
+
+pure fn same(a: uuid, b: uuid) -> bool {
+	return a == b;
+}
+
+pure fn before(a: uuid, b: uuid) -> bool {
+	return a < b;
+}
+
+pure fn maybe_same(a: ?uuid, b: uuid) -> bool {
+	return a == b;
+}
+
+fn main() {
+	let id = uuid"017F22E2-79B0-7CC3-98C4-DC0C0C07398F";
+	var seen: {uuid: str} = {};
+	seen[id] = "a6";
+	print("${id} ${same(id, A6)} ${before(id, id)} ${maybe_same(none, id)} ${seen[id] ?? ""}");
+}

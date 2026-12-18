@@ -229,6 +229,43 @@ tlw_uuid_box(
 );
 
 /**
+ * tlw_uuid_nil:
+ *
+ * Returns: the nil UUID (RFC 9562 section 5.9), all 128 bits zero; the
+ *   value of a `uuid` that has not been given one
+ */
+TlwUuid
+tlw_uuid_nil(
+	void
+);
+
+/**
+ * tlw_uuid_map_new:
+ * @value_free: (nullable): frees a value, or %NULL
+ *
+ * A `{uuid: V}` map: the keys are #TlwUuid boxes (tlw_uuid_box()), owned
+ * by the map.
+ *
+ * Returns: (transfer full) (element-type TlwUuid gpointer): a new, empty map
+ */
+GHashTable *
+tlw_uuid_map_new(
+	GDestroyNotify    value_free
+);
+
+/**
+ * tlw_map_uuid_keys_sorted:
+ * @map: (element-type TlwUuid gpointer): a map made by tlw_uuid_map_new()
+ *
+ * Returns: (transfer full) (element-type TlwUuid): the keys of @map, in
+ *   ascending byte order
+ */
+GArray *
+tlw_map_uuid_keys_sorted(
+	GHashTable    *map
+);
+
+/**
  * tlw_uuid_version:
  * @u: a UUID
  *

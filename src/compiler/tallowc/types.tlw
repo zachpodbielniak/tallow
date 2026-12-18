@@ -21,7 +21,7 @@ import tallowc.units;
 type TKind =
 	| KError | KUnit | KNever | KBool
 	| KI8 | KI16 | KI32 | KI64 | KU8 | KU16 | KU32 | KU64 | KInt
-	| KF32 | KF64 | KStr | KArray | KMap | KStruct | KSum | KEnum | KExtern | KGError | KTuple | KFn | KParam | KFuture;
+	| KF32 | KF64 | KStr | KArray | KMap | KStruct | KSum | KEnum | KExtern | KGError | KTuple | KFn | KParam | KFuture | KUuid;
 
 struct Type {
 	kind: TKind,
@@ -85,6 +85,7 @@ let TY_INT = 6;
 let TY_F64 = 7;
 let TY_STR = 8;
 let TY_GERROR = 9;
+let TY_UUID = 10;
 
 let ITEM_SHIFT = 65536;
 
@@ -253,6 +254,7 @@ fn compiler_new() -> own Compiler {
 	mk_type(c, KF64);
 	mk_type(c, KStr);
 	mk_type(c, KGError);
+	mk_type(c, KUuid);
 	return c;
 }
 
@@ -449,7 +451,7 @@ pure fn prim_name(k: TKind) -> str {
 	return match k {
 		KError => "<error>", KUnit => "()", KNever => "never", KBool => "bool", KI8 => "i8", KI16 => "i16",
 		KI32 => "i32", KI64 => "i64", KU8 => "u8", KU16 => "u16", KU32 => "u32", KU64 => "u64",
-		KInt => "int", KF32 => "f32", KF64 => "f64", KStr => "str", KGError => "GError", _ => "?",
+		KInt => "int", KF32 => "f32", KF64 => "f64", KStr => "str", KGError => "GError", KUuid => "uuid", _ => "?",
 	};
 }
 

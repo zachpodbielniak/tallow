@@ -519,6 +519,53 @@ test_uuid_order_is_unsigned_bytes(
 	}
 }
 
+static void
+test_uuid_nil_is_all_zero(
+	void
+){
+	TlwUuid nil = tlw_uuid_nil();
+	TlwUuid parsed_nil = parsed("00000000-0000-0000-0000-000000000000");
+
+	g_assert_true(tlw_uuid_eq(nil, parsed_nil));
+	g_assert_cmpint(tlw_uuid_variant(nil), ==, 0);
+}
+
+static void
+test_uuid_map_new_holds_one_value_per_uuid(
+	void
+){
+	g_autoptr(GHashTable) map = tlw_uuid_map_new(g_free);
+	TlwUuid a = parsed("017f22e2-79b0-7cc3-98c4-dc0c0c07398f");
+	TlwUuid same_as_a = parsed("017F22E2-79B0-7CC3-98C4-DC0C0C07398F");
+
+	g_hash_table_replace(map, tlw_uuid_box(a), g_strdup("first"));
+	g_hash_table_replace(map, tlw_uuid_box(same_as_a), g_strdup("second"));
+	g_assert_cmpuint(g_hash_table_size(map), ==, 1);
+	g_assert_cmpstr(g_hash_table_lookup(map, &a), ==, "second");
+	g_assert_true(g_hash_table_remove(map, &same_as_a));
+	g_assert_cmpuint(g_hash_table_size(map), ==, 0);
+}
+
+static void
+test_uuid_map_keys_sorted_in_byte_order(
+	void
+){
+	g_autoptr(GHashTable) map = tlw_uuid_map_new(NULL);
+	g_autoptr(GArray) keys = NULL;
+	guint n;
+	guint i;
+
+	for (n = 0; n < 1000; n++)
+		g_hash_table_add(map, tlw_uuid_box(random_uuid()));
+	keys = tlw_map_uuid_keys_sorted(map);
+	g_assert_cmpuint(keys->len, ==, g_hash_table_size(map));
+	for (i = 1; i < keys->len; i++)
+		g_assert_cmpint(tlw_uuid_cmp(g_array_index(keys, TlwUuid, i - 1),
+			g_array_index(keys, TlwUuid, i)), <, 0);
+	for (i = 0; i < keys->len; i++)
+		g_assert_true(g_hash_table_contains(map, &g_array_index(keys, TlwUuid, i)));
+}
+
 static GHashTable *
 uuid_set_new(
 	void
@@ -960,6 +1007,10 @@ main(
 	g_test_add_func("/uuid/map/equal-uuids-one-key", test_uuid_equal_uuids_are_one_key);
 	g_test_add_func("/uuid/map/same-millisecond-distinct-keys",
 		test_uuid_same_millisecond_are_distinct_keys);
+	g_test_add_func("/uuid/map/new-holds-one-value-per-uuid",
+		test_uuid_map_new_holds_one_value_per_uuid);
+	g_test_add_func("/uuid/map/keys-sorted-in-byte-order", test_uuid_map_keys_sorted_in_byte_order);
+	g_test_add_func("/uuid/nil", test_uuid_nil_is_all_zero);
 	g_test_add_func("/uuid/boxed-type", test_uuid_boxed_type);
 	g_test_add_func("/uuid/opt", test_uuid_opt);
 	g_test_add_func("/uuid/literal", test_uuid_literal);

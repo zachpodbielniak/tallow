@@ -48,6 +48,9 @@ An =inline c (...) {= body with no matching =}=.
 ** E0108 invalid interpolation
 =${}= is empty, unterminated, or contains more than one expression.
 
+** E0109 invalid uuid literal
+The text of =uuid"..."= is not a UUID in the RFC 9562 section 4 form: 36 bytes, hyphens at offsets 8, 13, 18 and 23, and a hex digit (either case) at every other offset. The message names the first fault, the one parsing the text at run time reports: a wrong length (counted in bytes, so =é= is two), a byte other than =-= where a hyphen goes, a =-= where a hex digit goes, or a byte that is not a hex digit. A byte outside printable ASCII is shown as =\xhh=.
+
 ** E0201 unexpected token
 The parser expected something else; the message names it. A repeated "expected" error at the same token is suppressed, but one mistake can still cause a few follow-on errors further on; fix the first one first.
 
@@ -70,7 +73,7 @@ A match arm starts with something that is not a pattern; string patterns cannot 
 Only names, fields and index expressions can be assigned; GError fields are read-only, and so are GIR properties that are not writable or only set at construction (0.14). A tuple element is assigned through a =var= local.
 
 ** E0208 invalid format specification
-A format spec that does not apply to the value (a bool takes none), or (0.35.1) a width or precision above 2147483647, which printf cannot take: the native program's line vanished and suet padded without end.
+A format spec that does not apply to the value (a bool takes none, nor (0.38) does a uuid), or (0.35.1) a width or precision above 2147483647, which printf cannot take: the native program's line vanished and suet padded without end.
 
 ** E0209 not implemented in this tallow yet
 A construct the language reserves but this tallow does not implement yet; the message names it. Among them: tuples as struct fields, written optional tuple types and nested tuples; fallible or generic functions used as function values; some =async= result types; =@prop= types other than =str=, =i64=, =int=, =u32=, =u64=, =bool=, =f32=, =f64=, enums, =[str]=, =@gtype= objects and boxed types; emitting GObject's =notify= (set the property); =@gtype(boxed)= fields that cannot be copied and boxed types with a parent; =@signal= or a parent type without =@gtype=; an interface method returning an owned =Self=; capturing some types in a lambda; a generic function mixing constrained and unconstrained type variables (add =@specialize=); a constrained function returning an owned type variable; an =async fn= declared =! GError= (it rejects its future instead); type parameters on a =type=; the unit value =()= as an expression. Rewrite with a supported form (a struct instead of a tuple, a lambda around a fallible call). The retired tallow0 also used this code for everything outside the stage-0 subset ([[file:../compiler/subset.org][subset]]).

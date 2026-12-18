@@ -207,6 +207,47 @@ tlw_uuid_box(
 	return tlw_uuid_copy(&u);
 }
 
+TlwUuid
+tlw_uuid_nil(
+	void
+){
+	TlwUuid nil;
+
+	memset(&nil, 0, sizeof nil);
+	return nil;
+}
+
+GHashTable *
+tlw_uuid_map_new(
+	GDestroyNotify    value_free
+){
+	return g_hash_table_new_full(tlw_uuid_hash, tlw_uuid_equal, (GDestroyNotify)tlw_uuid_free, value_free);
+}
+
+static gint
+compare_uuid_keys(
+	gconstpointer    a,
+	gconstpointer    b
+){
+	return memcmp(((const TlwUuid *)a)->bytes, ((const TlwUuid *)b)->bytes, 16);
+}
+
+GArray *
+tlw_map_uuid_keys_sorted(
+	GHashTable    *map
+){
+	GArray *keys;
+	GHashTableIter it;
+	gpointer k;
+
+	keys = g_array_sized_new(FALSE, FALSE, sizeof(TlwUuid), g_hash_table_size(map));
+	g_hash_table_iter_init(&it, map);
+	while (g_hash_table_iter_next(&it, &k, NULL))
+		g_array_append_val(keys, *(TlwUuid *)k);
+	g_array_sort(keys, compare_uuid_keys);
+	return keys;
+}
+
 gint64
 tlw_uuid_version(
 	TlwUuid    u

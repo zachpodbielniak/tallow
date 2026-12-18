@@ -229,7 +229,7 @@ pure fn prim_kind(name: str) -> ?TKind {
 	return match name {
 		"bool" => some KBool, "i8" => some KI8, "i16" => some KI16, "i32" => some KI32, "i64" => some KI64,
 		"u8" => some KU8, "u16" => some KU16, "u32" => some KU32, "u64" => some KU64, "int" => some KInt,
-		"f32" => some KF32, "f64" => some KF64, "str" => some KStr, "GError" => some KGError,
+		"f32" => some KF32, "f64" => some KF64, "str" => some KStr, "GError" => some KGError, "uuid" => some KUuid,
 		_ => none,
 	};
 }
@@ -311,9 +311,9 @@ fn resolve_type(c: Compiler, te: TypeExpr) -> i64 {
 				none => {}
 			}
 			let kk = c.types[c.types[t].key].kind;
-			if kk != KStr && kk != KI64 && kk != KError {
+			if kk != KStr && kk != KI64 && kk != KUuid && kk != KError {
 				match te.key {
-					some k => c.d.error(k.loc, "E0401", "map keys must be `str` or `i64`, not `${tname(c, c.types[t].key)}`"),
+					some k => c.d.error(k.loc, "E0401", "map keys must be `str`, `i64` or `uuid`, not `${tname(c, c.types[t].key)}`"),
 					none => {}
 				}
 			}
@@ -1712,7 +1712,7 @@ pure fn interpolable(c: Compiler, t: i64) -> bool {
 		return false;
 	}
 	let k = c.types[t].kind;
-	return k == KStr || is_int(c, t) || is_float(c, t) || k == KBool || k == KError;
+	return k == KStr || is_int(c, t) || is_float(c, t) || k == KBool || k == KUuid || k == KError;
 }
 
 fn check_string(c: Compiler, e: Expr, parts: [StrPart]) {
@@ -1731,6 +1731,9 @@ fn check_string(c: Compiler, e: Expr, parts: [StrPart]) {
 				}
 				if part.spec != none && c.types[pe.ty].kind == KBool {
 					c.d.error(part.loc, "E0208", "a bool takes no format specification");
+				}
+				if part.spec != none && c.types[pe.ty].kind == KUuid {
+					c.d.error(part.loc, "E0208", "a uuid takes no format specification; it is always its 36 lowercase characters");
 				}
 				match part.spec {
 					some sp => {
@@ -5567,7 +5570,7 @@ fn check_binary(c: Compiler, e: Expr, op: Op, l: Expr, r: Expr, expect: i64) {
 				check_opt_op(c, e, op, lt, rt, lb);
 				return;
 			}
-			if !ty_equal(c, lb, rb) || !(is_scalar(c, lb) || c.types[lb].kind == KStr) {
+			if !ty_equal(c, lb, rb) || !(is_scalar(c, lb) || c.types[lb].kind == KStr || c.types[lb].kind == KUuid) {
 				c.d.error(e.loc, "E0405", "cannot compare `${tname(c, lt)}` with `${tname(c, rt)}`");
 			} else if c.types[lb].kind == KStr {
 				/* ?str and str are the same pointer: no wrapping, which
@@ -5580,7 +5583,7 @@ fn check_binary(c: Compiler, e: Expr, op: Op, l: Expr, r: Expr, expect: i64) {
 			set(c, e, TY_BOOL, MValue);
 			return;
 		}
-		if !ty_equal(c, lt, rt) || c.types[lt].nullable || !(is_scalar(c, lt) || c.types[lt].kind == KStr) {
+		if !ty_equal(c, lt, rt) || c.types[lt].nullable || !(is_scalar(c, lt) || c.types[lt].kind == KStr || c.types[lt].kind == KUuid) {
 			c.d.error(e.loc, "E0405", "cannot compare `${tname(c, lt)}` with `${tname(c, rt)}`");
 		}
 		set(c, e, TY_BOOL, MValue);
@@ -5588,7 +5591,7 @@ fn check_binary(c: Compiler, e: Expr, op: Op, l: Expr, r: Expr, expect: i64) {
 	}
 	if is_cmp(op) {
 		if !ty_equal(c, lt, rt) || c.types[lt].nullable ||
-		   !(is_int(c, lt) || is_float(c, lt) || c.types[lt].kind == KStr) {
+		   !(is_int(c, lt) || is_float(c, lt) || c.types[lt].kind == KStr || c.types[lt].kind == KUuid) {
 			var why = "".dup();
 			if c.types[lt].nullable || c.types[rt].nullable {
 				why = ": optionals have no order (only `==` and `!=`); take the value out first with `??` or `match`".dup();
@@ -5981,8 +5984,8 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 				c.types[mt].elem = TY_ERROR;
 			}
 			let kk = c.types[c.types[mt].key].kind;
-			if kk != KStr && kk != KI64 && kk != KError {
-				c.d.error(e.loc, "E0401", "map keys must be `str` or `i64`");
+			if kk != KStr && kk != KI64 && kk != KUuid && kk != KError {
+				c.d.error(e.loc, "E0401", "map keys must be `str`, `i64` or `uuid`");
 			}
 			for i, k in keys {
 				coerce(c, k, c.types[mt].key, false, "a map key");
@@ -6072,6 +6075,7 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 		ETuple { elems } => check_tuple_value(c, e, elems, expect),
 		ELambda { name, caps, holes } => check_lambda(c, e, name, caps, holes, expect),
 		ECommand { words, redir_targets, .. } => check_command(c, e, words, redir_targets, expect),
+		EUuid { .. } => set(c, e, TY_UUID, MValue),
 		EGlob { pattern } => {
 			coerce(c, pattern, TY_STR, false, "the glob pattern");
 			if in_pure(c) {
@@ -8319,6 +8323,7 @@ fn check_const(c: Compiler, it: Item, texpr: ?TypeExpr, value: Expr) {
 		EFloat { .. } => true,
 		EBool { .. } => true,
 		EChar { .. } => true,
+		EUuid { .. } => true,
 		_ => false,
 	};
 	match value.k {
@@ -8352,7 +8357,7 @@ fn check_const(c: Compiler, it: Item, texpr: ?TypeExpr, value: Expr) {
 		if !is_error(c, vt) && !c.types[vt].nullable && (is_int(c, vt) || c.types[vt].kind == KBool) {
 			it.const_eval = true;
 		} else if !is_error(c, vt) {
-			c.d.error(value.loc, "E0401", "a constant must be a literal (number, bool, character or plain string), or an integer or bool computed from pure functions");
+			c.d.error(value.loc, "E0401", "a constant must be a literal (number, bool, character, plain string or uuid), or an integer or bool computed from pure functions");
 		}
 	}
 	if it.const_check == 1 {

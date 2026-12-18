@@ -55,7 +55,9 @@ host() { return "h".dup(); }
 
 ## Types
 
-`i8..i64 u8..u64 int f32 f64 bool str ?T [T] {str: V} {i64: V}`, structs, sums, extern types, `GError`. Pointer types: `str`, arrays, maps, structs, sums with payloads, externs, `GError`. Qualifiers: `own T`, `borrow T`, `?T` (any order). No implicit numeric conversion: `n as i64`. Literals adopt the context's type (default `i64`).
+`i8..i64 u8..u64 int f32 f64 bool str uuid ?T [T] {str: V} {i64: V} {uuid: V}`, structs, sums, extern types, `GError`. Pointer types: `str`, arrays, maps, structs, sums with payloads, externs, `GError`. Qualifiers: `own T`, `borrow T`, `?T` (any order). No implicit numeric conversion: `n as i64`. Literals adopt the context's type (default `i64`).
+
+`uuid` (0.38): RFC 9562, 16 bytes by value (C `TlwUuid`, nothing to free; unset = nil, all zero). Literal `uuid"017f22e2-79b0-7cc3-98c4-dc0c0c07398f"` checked at compile time (36 bytes, `-` at 8/13/18/23, hex either case; else E0109 naming the first bad byte, non-ASCII as `\xhh`). `== != < <= > >=` by unsigned bytes (= text order); `${id}` always lowercase canonical (a spec is E0208); `?uuid` = `TlwOptUuid`; `[uuid]`, struct fields, `{uuid: V}` (equal bytes = one key, `keys()` byte order). suet holds it as its lowercase text. Docs: docs/language/types.org#uuid.
 
 ## Statements
 

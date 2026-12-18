@@ -257,9 +257,17 @@ pure fn unsup(b_in: own Bc, l: Loc, what: str) -> own Bc {
 
 /* ---- types ---- */
 
+/*
+ * kind: what the VM holds a value of type t as. A uuid (0.38) is its
+ * canonical text, 36 lowercase bytes, so it compares, orders, formats and
+ * keys a map as that string does, in the same order as its 16 bytes
+ */
 pure fn kind(b: Bc, t: i64) -> TKind {
 	if t < 0 {
 		return KError;
+	}
+	if b.c.types[t].kind == KUuid {
+		return KStr;
 	}
 	return b.c.types[t].kind;
 }
@@ -1537,6 +1545,7 @@ pure fn cx(b_in: own Bc, e: Expr) -> own Bc {
 		}
 		EAwait { .. } => return unsup(b, e.loc, "async functions and block()"),
 		ECommand { .. } => return ccommand(b, e),
+		EUuid { text } => return push_str(b, text.lower()),
 		EGlob { pattern } => {
 			b = cx(b, pattern);
 			b = ext_rt(b, "tlw_glob", ["str"], "ostrv", false, "");
@@ -2731,7 +2740,7 @@ pure fn tydesc(b_in: own Bc, t: i64) -> own Bc {
 		b = tydesc(b, x.elem);
 		let e = b.r;
 		d.sub.push(e);
-		if c.types[x.key].kind == KStr {
+		if kind(b, x.key) == KStr {
 			d.k = "smap".dup();
 			d.name = "{str: ${b.tys[e].name}}";
 			d.gv = gv_all("a{s", [b.tys[e].gv.dup()], "}");
