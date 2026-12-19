@@ -337,3 +337,75 @@ fn main() {
 - It is no cryptography library. Passwords need a slow hash (Argon2, scrypt), and encryption and public keys are not here.
 
 The vectors of FIPS 180-4 and RFC 4231 are in =tests/corpus/run/crypto.tlw= and the module's =test= block.
+
+* tallow.json
+:PROPERTIES:
+:CUSTOM_ID: json
+:END:
+JSON by RFC 8259 (0.39), all =pure=, so code that decides something from a JSON text can be pure too. (json-glib through GIR is not.)
+
+#+begin_src tallow :tangle check
+import tallow.json;
+
+pure fn total(text: str) -> i64 ! GError {
+	let doc = json_parse(text)?;
+	let lines = doc.get("lines") ?? fail("no `lines`");
+	var sum = 0;
+	for i in 0..lines.len() {
+		let line = lines.at(i).expect("i is below len()");
+		sum += match line.get("cents") {
+			some c => c.as_i64() ?? fail("`cents` is not a whole number"),
+			none => 0,
+		};
+	}
+	return sum;
+}
+
+fn main() -> int ! GError {
+	print("${total("{\"lines\": [{\"cents\": 1250}, {\"cents\": 99}]}")?}");
+	var o = json_object();
+	o.set("say", json_text("\"hi\""));
+	o.set("n", json_int(3));
+	print(o.to_str());                       /* {"say":"\"hi\"","n":3} */
+	return 0;
+}
+#+end_src
+
+** The value
+:PROPERTIES:
+:CUSTOM_ID: json-value
+:END:
+=Json= is a sum: =Null=, =Bool { b }=, =Int { n }=, =Number { text }=, =Text { s }=, =Array { items }=, =Object { keys, vals }=. Match on it anywhere; it is [[file:../language/newtypes.org::#private][=@private=]], so values are made with the functions below, and every value there is can be written.
+
+*Numbers are exact.* An integer that fits =i64= is =Int=. Every other number (=1.50=, =1e400=, =-0=, a longer integer) is a =Number= with the text as it was written, and is written back as that text. Nothing becomes a float unless the program calls =as_f64()=.
+
+| Function | Type |
+|----------+------|
+| =json_parse(text)= | =str -> own Json ! GError= |
+| =json_to_str(v)=, =json_to_lines(v)= | =Json -> own str= — on one line without blanks; over several, indented with tabs |
+| =json_get(v, key)=, =json_at(v, i)=, =json_len(v)= | =?Json=, =?Json=, =i64= — =none= and 0 when =v= is no object or array; a key with =null= gives =some= of =Null= |
+| =json_as_i64(v)=, =json_as_bool(v)=, =json_as_text(v)=, =json_as_f64(v)=, =json_is_null(v)= | the value when it is of that kind; =1.0= is no =i64= |
+| =json_null()=, =json_bool(b)=, =json_int(n)=, =json_text(s)=, =json_array(items)=, =json_object()= | =-> own Json= |
+| =json_number(text)=, =json_float(x)= | =-> own ?Json= — a number from its text, or from an =f64= by the shortest text that reads back as it; =none= for what is no JSON number (=NaN= too) |
+| =json_set(o, key, v)= | =-> bool= — replace the value at a key or add it at the end; false when =o= is no object |
+| =json_quote(s)= | =str -> own str= — a string as a JSON string, for text put together by hand |
+
+With =import tallow.json;= those that take a =Json= first are methods: =doc.get("id")=, =v.to_str()=. A =@secret= value is no =str=, so =json_text= does not take it.
+
+** What is refused
+:PROPERTIES:
+:CUSTOM_ID: json-errors
+:END:
+The message names the place (=JSON, line 2, column 12 (offset 15): `}` where `true` goes on=), the =JsonError= code the fault:
+
+| Code | Meaning |
+|------+---------|
+| =Syntax= | a character the grammar has no place for: a comma before =]=, a comment, a key without quotes, a byte order mark |
+| =End= | the text ends inside a value |
+| =Trailing= | something after the value |
+| =BadNumber= | =01=, =1.=, =1e=, =-= |
+| =BadString= | an unknown escape, half a surrogate pair, a raw control character, bytes that are not UTF-8, and =\u0000=, which a =str= cannot hold |
+| =DuplicateKey= | a key twice in one object. RFC 8259 leaves the meaning open, and two readers that choose differently are a known way past a check |
+| =Depth= | more than 512 arrays and objects inside each other, so hostile input cannot exhaust the stack |
+
+In writing, a byte of a =str= that is not part of a UTF-8 character becomes =\ufffd=. Mapping a struct to and from JSON is not here yet.

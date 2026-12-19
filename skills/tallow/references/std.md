@@ -32,3 +32,15 @@ Integers convert only to a finer unit. No time zones, no leap seconds. `to_str` 
 ## tallow.crypto (FIPS 180-4, RFC 2104)
 
 `sha256([u8]) -> own [u8]`, `hmac_sha256(key, msg) -> own [u8]`, `hmac_sha256_ok(key, msg, mac) -> bool` (use this to check a signature), `constant_time_eq(a, b) -> bool`. Digests are 32 bytes: `Enc.hex_encode(sha256(s.bytes()))`. Written in Tallow without data-dependent branches; the compare is `tlw_constant_time_eq` in C. No password hashing, encryption or public keys.
+
+## tallow.json (RFC 8259)
+
+```tallow
+import tallow.json;
+let doc = json_parse(text)?;             /* JsonError.Syntax / End / Trailing / BadNumber / BadString / DuplicateKey / Depth; message has line, column, offset */
+let id = (doc.get("id") ?? json_null()).as_i64() ?? fail("no id");
+for i in 0..doc.len() { .. doc.at(i) .. }                /* ?Json */
+match doc { Object { keys, vals } => .., Int { n } => .., Number { text } => .., _ => .. }
+var o = json_object(); o.set("say", json_text(s)); print(o.to_str());   /* to_lines(): pretty */
+```
+All pure. `Json` is `@private`: match freely, make with `json_null/bool/int/text/array/object/number/float`. Integers within i64 are `Int`; any other number keeps its text; `as_f64()` is the only way to a float. Nesting limit 512.

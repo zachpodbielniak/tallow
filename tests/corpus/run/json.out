@@ -1,0 +1,109 @@
+null -> null
+ true  -> true
+false -> false
+0 -> 0
+-0 -> -0
+-12 -> -12
+9223372036854775807 -> 9223372036854775807
+-9223372036854775808 -> -9223372036854775808
+9223372036854775808 -> 9223372036854775808
+1.50 -> 1.50
+0.1 -> 0.1
+1e3 -> 1e3
+1E+400 -> 1E+400
+-1.5e-7 -> -1.5e-7
+"" -> ""
+"a\"b\\c\/d\b\f\n\r\t" -> "a\"b\\c/d\b\f\n\r\t"
+"\u00e9\u20AC\ud83d\ude00" -> "é€😀"
+"é€😀" -> "é€😀"
+[] -> []
+[ ] -> []
+[1,[2,[3]],{}] -> [1,[2,[3]],{}]
+{} -> {}
+{"a":1,"b":[true,null],"":{"a":2}} -> {"a":1,"b":[true,null],"":{"a":2}}
+	[1 ,
+2 ]
+ -> [1,2]
+"\u007f" -> ""
+
+ -> End: JSON, line 1, column 1 (offset 0): the text ends where a value goes
+  -> End: JSON, line 1, column 2 (offset 1): the text ends where a value goes
+nul -> End: JSON, line 1, column 4 (offset 3): the text ends inside `null`
+nulL -> Syntax: JSON, line 1, column 4 (offset 3): `L` where `null` goes on
+True -> Syntax: JSON, line 1, column 1 (offset 0): `T` where a value goes
+undefined -> Syntax: JSON, line 1, column 1 (offset 0): `u` where a value goes
+'a' -> Syntax: JSON, line 1, column 1 (offset 0): `'` where a value goes
+[1,] -> Syntax: JSON, line 1, column 4 (offset 3): `]` where a value goes
+[,1] -> Syntax: JSON, line 1, column 2 (offset 1): `,` where a value goes
+[1 2] -> Syntax: JSON, line 1, column 4 (offset 3): `2` where `,` or `]` goes
+[1 -> End: JSON, line 1, column 3 (offset 2): the text ends before a closing `]`
+[1, -> End: JSON, line 1, column 4 (offset 3): the text ends where a value goes
+{"a"} -> Syntax: JSON, line 1, column 5 (offset 4): `}` where the `:` after a key goes
+{"a":} -> Syntax: JSON, line 1, column 6 (offset 5): `}` where a value goes
+{"a":1,} -> Syntax: JSON, line 1, column 8 (offset 7): `}` where a key in double quotes goes
+{a:1} -> Syntax: JSON, line 1, column 2 (offset 1): `a` where a key in double quotes goes
+{"a":1 -> End: JSON, line 1, column 7 (offset 6): the text ends before a closing `}`
+{"a" 1} -> Syntax: JSON, line 1, column 6 (offset 5): `1` where the `:` after a key goes
+{"a":1,"a":2} -> DuplicateKey: JSON, line 1, column 8 (offset 7): the key `a` is already in this object
+{"a":1,"\u0061":2} -> DuplicateKey: JSON, line 1, column 8 (offset 7): the key `a` is already in this object
+1 2 -> Trailing: JSON, line 1, column 3 (offset 2): `2` after the value
+[] [] -> Trailing: JSON, line 1, column 4 (offset 3): `[` after the value
+{}} -> Trailing: JSON, line 1, column 3 (offset 2): `}` after the value
+// c
+1 -> Syntax: JSON, line 1, column 1 (offset 0): `/` where a value goes
+01 -> BadNumber: JSON, line 1, column 2 (offset 1): a number does not start with a zero and go on
+- -> BadNumber: JSON, line 1, column 2 (offset 1): a digit must follow the minus sign
+-01 -> BadNumber: JSON, line 1, column 3 (offset 2): a number does not start with a zero and go on
++1 -> Syntax: JSON, line 1, column 1 (offset 0): `+` where a value goes
+.5 -> Syntax: JSON, line 1, column 1 (offset 0): `.` where a value goes
+1. -> BadNumber: JSON, line 1, column 3 (offset 2): a digit must follow the decimal point
+1.e3 -> BadNumber: JSON, line 1, column 3 (offset 2): a digit must follow the decimal point
+1e -> BadNumber: JSON, line 1, column 3 (offset 2): a digit must follow the exponent's mark
+1e+ -> BadNumber: JSON, line 1, column 4 (offset 3): a digit must follow the exponent's mark
+0x10 -> Trailing: JSON, line 1, column 2 (offset 1): `x` after the value
+NaN -> Syntax: JSON, line 1, column 1 (offset 0): `N` where a value goes
+-Infinity -> BadNumber: JSON, line 1, column 2 (offset 1): a digit must follow the minus sign
+1_000 -> Trailing: JSON, line 1, column 2 (offset 1): `_` after the value
+"abc -> End: JSON, line 1, column 5 (offset 4): the text ends inside a string
+"a\x" -> BadString: JSON, line 1, column 4 (offset 3): `x` after a backslash is no escape
+"\u12" -> BadString: JSON, line 1, column 6 (offset 5): `"` in a \u escape, which has four hexadecimal digits
+"\u12g4" -> BadString: JSON, line 1, column 6 (offset 5): `g` in a \u escape, which has four hexadecimal digits
+"\ud800" -> BadString: JSON, line 1, column 8 (offset 7): half of a surrogate pair
+"\ud800\u0041" -> BadString: JSON, line 1, column 14 (offset 13): half of a surrogate pair
+"\udc00" -> BadString: JSON, line 1, column 8 (offset 7): half of a surrogate pair
+"\u0000" -> BadString: JSON, line 1, column 8 (offset 7): \u0000: a string here cannot hold a zero character
+"a	b" -> BadString: JSON, line 1, column 3 (offset 2): the byte 09 in a string: control characters are written as escapes
+"\ -> End: JSON, line 1, column 3 (offset 2): the text ends inside a string
+JSON, line 2, column 12 (offset 15): `}` where `true` goes on
+BadString
+fine
+Depth: JSON, line 1, column 513 (offset 512): more than 512 arrays and objects inside each other
+Depth: JSON, line 1, column 2561 (offset 2560): more than 512 arrays and objects inside each other
+null | no i64 | no f64
+bool true | no i64 | no f64
+int 12 | 12 | 12
+number 1.0 | no i64 | 1
+number 1e3 | no i64 | 1000
+number 123456789012345678901234567890 | no i64 | 1.23457e+29
+number 0.1 | no i64 | 0.1
+text x | no i64 | no f64
+array of 1 | no i64 | no f64
+object with k | no i64 | no f64
+true true true
+7 Ann true true true
+{"id":6,"say":"\"hi\"\n\u0001 é","price":12.50,"list":[null,false,{},[]]}
+{
+	"id": 6,
+	"say": "\"hi\"\n\u0001 é",
+	"price": 12.50,
+	"list": [
+		null,
+		false,
+		{},
+		[]
+	]
+}
+true true false
+true true true true
+0.33333333333333331 true true true
+"tab\there" "a\ufffdb"

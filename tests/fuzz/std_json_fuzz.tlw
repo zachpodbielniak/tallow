@@ -1,0 +1,75 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * Properties of tallow.json (`make fuzz-self`): whatever it writes it
+ * reads back, what it reads it writes the same way twice, and no text
+ * makes the reader do anything but answer.
+ */
+import tallow.json;
+
+/* the text a value has after a round trip, or why there is none */
+pure fn again(t: str) -> own str {
+	return match json_parse(t) { ok v => v.to_str(), err e => "refused: ${e.message}" };
+}
+
+/* a value from generated parts, through every kind */
+pure fn value_of(ns: [i64], s: str, depth: i64) -> own Json {
+	var items: [Json] = [];
+	var o = json_object();
+	for i, n in ns {
+		items.push(match n % 5 {
+			0 => json_int(n),
+			1 => json_text(s),
+			2 => json_bool(n > 10),
+			3 => json_null(),
+			_ => json_float(n as f64 / 7.0) ?? json_null(),
+		});
+		o.set("${s}${i % 3}", json_int(n));
+	}
+	if depth > 0 {
+		items.push(value_of(ns, s, depth - 1));
+		o.set(s, value_of([depth], s, depth - 1));
+	}
+	items.push(o);
+	return json_array(items);
+}
+
+pure fn round_trips(ns: [i64], s: str, depth: i64) -> bool
+	requires depth >= 0 && depth <= 3
+	ensures result
+{
+	let v = value_of(ns, s, depth);
+	let t = v.to_str();
+	return again(t) == t && again(v.to_lines()) == t;
+}
+
+/* text made of JSON's own characters, which mutate into each other best */
+pure fn jsonish(ns: [i64]) -> own str {
+	let parts = ["{", "}", "[", "]", ":", ",", "\"", "\"a\"", "1", "-0", "0", ".5", "e9", "true", "null", " ", "\\u00e9", "\\", "\n", "\"b\":"];
+	var b = buf_new();
+	for n in ns {
+		let k = n % parts.len();
+		b.push(parts[match k < 0 { true => -k, false => k }]);
+	}
+	return b.take();
+}
+
+pure fn settles(ns: [i64], s: str) -> bool
+	ensures result
+{
+	return settled(jsonish(ns)) && settled(s);
+}
+
+/* refused, or written the same way ever after */
+pure fn settled(t: str) -> bool {
+	let once = again(t);
+	return once.starts_with("refused: JSON, line ") || again(once) == once;
+}
+
+test "a long flat array reads back" {
+	var items: [Json] = [];
+	for i in 0..20000 {
+		items.push(json_int(i));
+	}
+	let t = json_array(items).to_str();
+	assert(json_parse(t)?.len() == 20000);
+}

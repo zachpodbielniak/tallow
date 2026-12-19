@@ -1,0 +1,10 @@
+json_private.tlw:7:10: error[E1603]: a value is built outside its module: `Json` is `@private`, so only `tallow.json` makes one; call a function of that module
+     7 | 	let n = Number { text = "1.2.3".dup() };
+       | 	        ^
+json_private.tlw:8:10: error[E1603]: a value is built outside its module: `Json` is `@private`, so only `tallow.json` makes one; call a function of that module
+     8 | 	let o = Object { keys = ["a"], vals = [] };
+       | 	        ^
+json_private.tlw:9:20: error[E0401]: argument `s` of `json_text`: expected `str`, found `Token`; a `@secret` value comes out only with `.expose()`
+     9 | 	let t = json_text(Token("t".dup()));
+       | 	                  ^
+tallow: 3 errors

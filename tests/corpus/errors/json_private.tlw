@@ -1,0 +1,11 @@
+/* tallow.json (0.39): a Json is made by the module's functions, so it can always be written */
+import tallow.json;
+
+@secret newtype Token = str;
+
+fn main() {
+	let n = Number { text = "1.2.3".dup() };
+	let o = Object { keys = ["a"], vals = [] };
+	let t = json_text(Token("t".dup()));
+	print("${n.to_str()} ${o.to_str()} ${t.to_str()}");
+}

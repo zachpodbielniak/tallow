@@ -1,0 +1,635 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallow.json - JSON by RFC 8259 (tallow 0.39), all `pure`.
+ *
+ *   import tallow.json;
+ *   let v = json_parse("{\"id\": 7, \"tags\": [\"a\"]}")?;
+ *   let id = (v.get("id") ?? json_null()).as_i64() ?? -1;
+ *   match v { Object { keys, .. } => print("${keys.len()} keys"), _ => {} }
+ *   print(v.to_str());
+ *
+ * Reading is strict: what the grammar does not allow is refused with the
+ * line, the column and a JsonError code, and so are a key that comes twice
+ * and nesting deeper than 512. Numbers stay exact: an integer that fits is
+ * an i64, any other number keeps its text, and nothing becomes a float
+ * until the program says as_f64().
+ *
+ * `Json` is `@private`: other modules match on it freely and make values
+ * with the functions here, so every value there is can be written, and
+ * json_to_str() always writes JSON. An object keeps its keys in order.
+ */
+module tallow.json prefix "tlw_json";
+
+import tallow.encoding as Enc;
+
+@private
+type Json =
+	| Null
+	| Bool { b: bool }
+	/* an integer that fits i64 */
+	| Int { n: i64 }
+	/* any other number, as it was written: `1.50`, `1e400`, `-0` */
+	| Number { text: own str }
+	| Text { s: own str }
+	| Array { items: own [Json] }
+	/* vals[i] belongs to keys[i]; no key twice */
+	| Object { keys: own [str], vals: own [Json] };
+
+/* what is wrong with a text that is not JSON */
+@gerror
+type JsonError =
+	/* a character the grammar has no place for */
+	| Syntax
+	/* the text ends inside a value */
+	| End
+	/* something after the value */
+	| Trailing
+	/* a malformed number: `01`, `1.`, `+1`, `.5` */
+	| BadNumber
+	/* a bad escape, half a surrogate pair, a raw control character, bytes
+	 * that are no UTF-8, or \u0000, which a `str` cannot hold */
+	| BadString
+	| DuplicateKey
+	/* more than MAX_DEPTH arrays and objects inside each other */
+	| Depth;
+
+let MAX_DEPTH = 512;
+
+/* ---- reading ---- */
+
+struct Reader {
+	b: borrow [u8],
+	pos: i64,
+	depth: i64,
+}
+
+/* "line 2, column 7 (offset 12)": columns count bytes */
+pure fn place(b: [u8], pos: i64) -> own str {
+	var line = 1;
+	var col = 1;
+	for i in 0..pos {
+		if i < b.len() && b[i] == '\n' {
+			line += 1;
+			col = 1;
+		} else {
+			col += 1;
+		}
+	}
+	return "line ${line}, column ${col} (offset ${pos})";
+}
+
+pure fn problem(r: Reader, code: JsonError, what: str) -> own GError {
+	return code.error("JSON, ${place(r.b, r.pos)}: ${what}");
+}
+
+/* what stands at the cursor, for a message */
+pure fn shown(r: Reader) -> own str {
+	let c = r.b[r.pos];
+	if c > ' ' && c < 0x7F {
+		return "`${str_from_byte(c)}`";
+	}
+	return "the byte ${c:02x}";
+}
+
+@changes(r)
+pure fn skip_space(r: Reader) {
+	while r.pos < r.b.len() && (r.b[r.pos] == ' ' || r.b[r.pos] == '\t' || r.b[r.pos] == '\n' || r.b[r.pos] == '\r') {
+		r.pos += 1;
+	}
+}
+
+/* step over `ch` when it is next */
+@changes(r)
+pure fn took(r: Reader, ch: u8) -> bool {
+	if r.pos < r.b.len() && r.b[r.pos] == ch {
+		r.pos += 1;
+		return true;
+	}
+	return false;
+}
+
+pure fn digit_at(r: Reader) -> bool {
+	return r.pos < r.b.len() && r.b[r.pos] >= '0' && r.b[r.pos] <= '9';
+}
+
+@changes(r)
+pure fn read_word(r: Reader, word: str, v: own Json) -> own Json ! GError {
+	let w = word.bytes();
+	for i, ch in w {
+		if r.pos >= r.b.len() {
+			fail(problem(r, JsonError.End, "the text ends inside `${word}`"));
+		}
+		if r.b[r.pos] != ch {
+			fail(problem(r, JsonError.Syntax, "${shown(r)} where `${word}` goes on"));
+		}
+		r.pos += 1;
+	}
+	return v;
+}
+
+/* one or more digits, or a problem */
+@changes(r)
+pure fn read_digits(r: Reader, after: str) ! GError {
+	if !digit_at(r) {
+		fail(problem(r, JsonError.BadNumber, "a digit must follow ${after}"));
+	}
+	while digit_at(r) {
+		r.pos += 1;
+	}
+}
+
+@changes(r)
+pure fn read_number(r: Reader) -> own Json ! GError {
+	let start = r.pos;
+	let minus = took(r, '-');
+	var whole = true;
+	if took(r, '0') {
+		if digit_at(r) {
+			fail(problem(r, JsonError.BadNumber, "a number does not start with a zero and go on"));
+		}
+	} else {
+		read_digits(r, "the minus sign")?;
+	}
+	if took(r, '.') {
+		whole = false;
+		read_digits(r, "the decimal point")?;
+	}
+	if took(r, 'e') || took(r, 'E') {
+		whole = false;
+		if !took(r, '+') {
+			took(r, '-');
+		}
+		read_digits(r, "the exponent's mark")?;
+	}
+	let text = bytes_slice(r.b, start, r.pos);
+	if whole && text != "-0" {
+		match text.parse_i64() {
+			some n => return Int { n = n },
+			none => {}
+		}
+	}
+	return Number { text = text };
+}
+
+/* the four digits after \u */
+@changes(r)
+pure fn read_hex4(r: Reader) -> i64 ! GError {
+	var v = 0;
+	for i in 0..4 {
+		if r.pos >= r.b.len() {
+			fail(problem(r, JsonError.End, "the text ends inside a \\u escape"));
+		}
+		let d = Enc.hex_value(r.b[r.pos]);
+		if d < 0 {
+			fail(problem(r, JsonError.BadString, "${shown(r)} in a \\u escape, which has four hexadecimal digits"));
+		}
+		v = v * 16 + d;
+		r.pos += 1;
+	}
+	return v;
+}
+
+/* a code point as UTF-8; never a surrogate */
+@changes(out)
+pure fn push_code_point(out: Buf, cp: i64)
+	requires cp > 0 && cp <= 0x10FFFF && (cp < 0xD800 || cp > 0xDFFF)
+{
+	if cp < 0x80 {
+		out.push_byte(cp as u8);
+	} else if cp < 0x800 {
+		out.push_byte((0xC0 | (cp >> 6)) as u8);
+		out.push_byte((0x80 | (cp & 0x3F)) as u8);
+	} else if cp < 0x10000 {
+		out.push_byte((0xE0 | (cp >> 12)) as u8);
+		out.push_byte((0x80 | ((cp >> 6) & 0x3F)) as u8);
+		out.push_byte((0x80 | (cp & 0x3F)) as u8);
+	} else {
+		out.push_byte((0xF0 | (cp >> 18)) as u8);
+		out.push_byte((0x80 | ((cp >> 12) & 0x3F)) as u8);
+		out.push_byte((0x80 | ((cp >> 6) & 0x3F)) as u8);
+		out.push_byte((0x80 | (cp & 0x3F)) as u8);
+	}
+}
+
+/* the rest of an escape, after the backslash */
+@changes(r, out)
+pure fn read_escape(r: Reader, out: Buf) ! GError {
+	if r.pos >= r.b.len() {
+		fail(problem(r, JsonError.End, "the text ends inside a string"));
+	}
+	let c = r.b[r.pos];
+	if c == 'u' {
+		r.pos += 1;
+		let hi = read_hex4(r)?;
+		if hi == 0 {
+			fail(problem(r, JsonError.BadString, "\\u0000: a string here cannot hold a zero character"));
+		}
+		if hi < 0xD800 || hi > 0xDFFF {
+			push_code_point(out, hi);
+			return;
+		}
+		/* a pair: the high half, then \u and the low one */
+		if hi > 0xDBFF || !took(r, '\\') || !took(r, 'u') {
+			fail(problem(r, JsonError.BadString, "half of a surrogate pair"));
+		}
+		let lo = read_hex4(r)?;
+		if lo < 0xDC00 || lo > 0xDFFF {
+			fail(problem(r, JsonError.BadString, "half of a surrogate pair"));
+		}
+		push_code_point(out, 0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00));
+		return;
+	}
+	if c == '"' || c == '\\' || c == '/' {
+		out.push_byte(c);
+	} else if c == 'b' {
+		out.push_byte(8);
+	} else if c == 'f' {
+		out.push_byte(12);
+	} else if c == 'n' {
+		out.push_byte(10);
+	} else if c == 'r' {
+		out.push_byte(13);
+	} else if c == 't' {
+		out.push_byte(9);
+	} else {
+		fail(problem(r, JsonError.BadString, "${shown(r)} after a backslash is no escape"));
+	}
+	r.pos += 1;
+}
+
+/* a string, the cursor after its opening quote */
+@changes(r)
+pure fn read_string(r: Reader) -> own str ! GError {
+	var out = buf_new();
+	while r.pos < r.b.len() {
+		let c = r.b[r.pos];
+		if c == '"' {
+			r.pos += 1;
+			return out.take();
+		}
+		if c == '\\' {
+			r.pos += 1;
+			read_escape(r, out)?;
+			continue;
+		}
+		if c < 0x20 {
+			fail(problem(r, JsonError.BadString, "${shown(r)} in a string: control characters are written as escapes"));
+		}
+		let n = Enc.utf8_len_at(r.b, r.pos);
+		if n == 0 {
+			fail(problem(r, JsonError.BadString, "${shown(r)} is not part of a UTF-8 character"));
+		}
+		for k in 0..n {
+			out.push_byte(r.b[r.pos]);
+			r.pos += 1;
+		}
+	}
+	return fail(problem(r, JsonError.End, "the text ends inside a string"));
+}
+
+/* one level deeper, or a problem */
+@changes(r)
+pure fn enter(r: Reader) ! GError {
+	if r.depth >= MAX_DEPTH {
+		fail(problem(r, JsonError.Depth, "more than ${MAX_DEPTH} arrays and objects inside each other"));
+	}
+	r.depth += 1;
+	r.pos += 1;
+	skip_space(r);
+}
+
+/* after an element: a comma (true) or the closing bracket (false) */
+@changes(r)
+pure fn another(r: Reader, close: u8) -> bool ! GError {
+	skip_space(r);
+	if took(r, ',') {
+		skip_space(r);
+		return true;
+	}
+	if took(r, close) {
+		r.depth -= 1;
+		return false;
+	}
+	if r.pos >= r.b.len() {
+		fail(problem(r, JsonError.End, "the text ends before a closing `${str_from_byte(close)}`"));
+	}
+	return fail(problem(r, JsonError.Syntax, "${shown(r)} where `,` or `${str_from_byte(close)}` goes"));
+}
+
+@changes(r)
+pure fn read_array(r: Reader) -> own Json ! GError {
+	enter(r)?;
+	var items: [Json] = [];
+	if took(r, ']') {
+		r.depth -= 1;
+		return Array { items = items };
+	}
+	var more = true;
+	while more {
+		items.push(read_value(r)?);
+		more = another(r, ']')?;
+	}
+	return Array { items = items };
+}
+
+@changes(r)
+pure fn read_object(r: Reader) -> own Json ! GError {
+	enter(r)?;
+	var keys: [str] = [];
+	var vals: [Json] = [];
+	if took(r, '}') {
+		r.depth -= 1;
+		return Object { keys = keys, vals = vals };
+	}
+	var seen: {str: bool} = {};
+	var more = true;
+	while more {
+		if r.pos >= r.b.len() {
+			fail(problem(r, JsonError.End, "the text ends inside an object"));
+		}
+		if r.b[r.pos] != '"' {
+			fail(problem(r, JsonError.Syntax, "${shown(r)} where a key in double quotes goes"));
+		}
+		let at = r.pos;
+		r.pos += 1;
+		let key = read_string(r)?;
+		if seen.has(key) {
+			r.pos = at;
+			fail(problem(r, JsonError.DuplicateKey, "the key `${key}` is already in this object"));
+		}
+		seen[key] = true;
+		skip_space(r);
+		if !took(r, ':') {
+			if r.pos >= r.b.len() {
+				fail(problem(r, JsonError.End, "the text ends after a key"));
+			}
+			fail(problem(r, JsonError.Syntax, "${shown(r)} where the `:` after a key goes"));
+		}
+		skip_space(r);
+		keys.push(key);
+		vals.push(read_value(r)?);
+		more = another(r, '}')?;
+	}
+	return Object { keys = keys, vals = vals };
+}
+
+@changes(r)
+pure fn read_value(r: Reader) -> own Json ! GError {
+	if r.pos >= r.b.len() {
+		fail(problem(r, JsonError.End, "the text ends where a value goes"));
+	}
+	let c = r.b[r.pos];
+	if c == '{' {
+		return read_object(r)?;
+	}
+	if c == '[' {
+		return read_array(r)?;
+	}
+	if c == '"' {
+		r.pos += 1;
+		return Text { s = read_string(r)? };
+	}
+	if c == 't' {
+		return read_word(r, "true", Bool { b = true })?;
+	}
+	if c == 'f' {
+		return read_word(r, "false", Bool { b = false })?;
+	}
+	if c == 'n' {
+		return read_word(r, "null", Null)?;
+	}
+	if c == '-' || digit_at(r) {
+		return read_number(r)?;
+	}
+	return fail(problem(r, JsonError.Syntax, "${shown(r)} where a value goes"));
+}
+
+/* the one value `text` holds, blanks around it allowed */
+pure fn json_parse(text: str) -> own Json ! GError {
+	let b = text.bytes();
+	var r = Reader { b = b, pos = 0, depth = 0 };
+	skip_space(r);
+	let v = read_value(r)?;
+	skip_space(r);
+	if r.pos < b.len() {
+		fail(problem(r, JsonError.Trailing, "${shown(r)} after the value"));
+	}
+	return v;
+}
+
+/* ---- making values ---- */
+
+pure fn json_null() -> own Json = Null;
+pure fn json_bool(b: bool) -> own Json = Bool { b = b };
+pure fn json_int(n: i64) -> own Json = Int { n = n };
+pure fn json_text(s: str) -> own Json = Text { s = s.dup() };
+pure fn json_array(items: own [Json]) -> own Json = Array { items = items };
+pure fn json_object() -> own Json = Object { keys = [], vals = [] };
+
+/* a number from its text (`"12.50"`), kept as it is; none when the text is no JSON number */
+pure fn json_number(text: str) -> own ?Json {
+	if text.trim() != text {
+		return none;
+	}
+	match json_parse(text) {
+		ok v => return match v is Int || v is Number { true => some v, false => none },
+		err _ => return none,
+	}
+}
+
+/* the shortest text that reads back as `x`; none for NaN and the infinities, which JSON lacks */
+pure fn json_float(x: f64) -> own ?Json = json_number(str_from_f64(x));
+
+/*
+ * put `v` at `key`: in place of the value there, or at the end. Not on an
+ * object, it does nothing and says false.
+ */
+@changes(o)
+pure fn json_set(o: Json, key: str, v: own Json) -> bool {
+	match o {
+		Object { keys, vals } => {
+			for i, k in keys {
+				if k == key {
+					vals[i] = v;
+					return true;
+				}
+			}
+			keys.push(key.dup());
+			vals.push(v);
+			return true;
+		}
+		_ => return false,
+	}
+}
+
+/* ---- looking inside ---- */
+
+/* the value at `key` of an object; none when there is none, or no object */
+pure fn json_get(v: Json, key: str) -> borrow(v) ?Json {
+	match v {
+		Object { keys, vals } => {
+			for i, k in keys {
+				if k == key {
+					return vals[i];
+				}
+			}
+			return none;
+		}
+		_ => return none,
+	}
+}
+
+/* the i-th element of an array */
+pure fn json_at(v: Json, i: i64) -> ?Json {
+	match v {
+		Array { items } => {
+			if i < 0 || i >= items.len() {
+				return none;
+			}
+			return items[i];
+		}
+		_ => return none,
+	}
+}
+
+/* how many elements or keys; 0 for anything else */
+pure fn json_len(v: Json) -> i64 {
+	return match v { Array { items } => items.len(), Object { keys, .. } => keys.len(), _ => 0 };
+}
+
+pure fn json_is_null(v: Json) -> bool = v is Null;
+
+pure fn json_as_bool(v: Json) -> ?bool {
+	return match v { Bool { b } => some b, _ => none };
+}
+
+/* an integer written as one and within i64; `1.0` and `1e3` are not */
+pure fn json_as_i64(v: Json) -> ?i64 {
+	return match v { Int { n } => some n, _ => none };
+}
+
+/* the nearest double, for a program that wants one; none when it is out of range */
+pure fn json_as_f64(v: Json) -> ?f64 {
+	return match v { Int { n } => some n as f64, Number { text } => text.parse_f64(), _ => none };
+}
+
+pure fn json_as_text(v: Json) -> ?str {
+	match v {
+		Text { s } => return s,
+		_ => return none,
+	}
+}
+
+/* ---- writing ---- */
+
+/* `s` as a JSON string, quotes included */
+pure fn json_quote(s: str) -> own str {
+	var out = buf_new();
+	push_quoted(out, s);
+	return out.take();
+}
+
+@changes(out)
+pure fn push_quoted(out: Buf, s: str) {
+	let b = s.bytes();
+	out.push("\"");
+	var i = 0;
+	while i < b.len() {
+		let c = b[i];
+		if c == '"' {
+			out.push("\\\"");
+		} else if c == '\\' {
+			out.push("\\\\");
+		} else if c == 10 {
+			out.push("\\n");
+		} else if c == 13 {
+			out.push("\\r");
+		} else if c == 9 {
+			out.push("\\t");
+		} else if c == 8 {
+			out.push("\\b");
+		} else if c == 12 {
+			out.push("\\f");
+		} else if c < 0x20 {
+			out.push("\\u${c:04x}");
+		} else {
+			let n = Enc.utf8_len_at(b, i);
+			if n == 0 {
+				/* a byte that is no character: JSON has to be UTF-8 */
+				out.push("\\ufffd");
+			}
+			for k in 0..n {
+				out.push_byte(b[i + k]);
+			}
+			if n > 1 {
+				i += n - 1;
+			}
+		}
+		i += 1;
+	}
+	out.push("\"");
+}
+
+/* a line break and `depth` tabs when pretty, nothing when not */
+@changes(out)
+pure fn push_break(out: Buf, pretty: bool, depth: i64) {
+	if pretty {
+		out.push("\n");
+		out.push_indent(depth);
+	}
+}
+
+@changes(out)
+pure fn push_json(out: Buf, v: Json, pretty: bool, depth: i64) {
+	match v {
+		Null => out.push("null"),
+		Bool { b } => out.push(match b { true => "true", false => "false" }),
+		Int { n } => out.push_i64(n),
+		Number { text } => out.push(text),
+		Text { s } => push_quoted(out, s),
+		Array { items } => {
+			out.push("[");
+			for i, it in items {
+				if i > 0 {
+					out.push(",");
+				}
+				push_break(out, pretty, depth + 1);
+				push_json(out, it, pretty, depth + 1);
+			}
+			if items.len() > 0 {
+				push_break(out, pretty, depth);
+			}
+			out.push("]");
+		}
+		Object { keys, vals } => {
+			out.push("{");
+			for i, k in keys {
+				if i > 0 {
+					out.push(",");
+				}
+				push_break(out, pretty, depth + 1);
+				push_quoted(out, k);
+				out.push(match pretty { true => ": ", false => ":" });
+				push_json(out, vals[i], pretty, depth + 1);
+			}
+			if keys.len() > 0 {
+				push_break(out, pretty, depth);
+			}
+			out.push("}");
+		}
+	}
+}
+
+/* the value as JSON on one line, without blanks */
+pure fn json_to_str(v: Json) -> own str {
+	var out = buf_new();
+	push_json(out, v, false, 0);
+	return out.take();
+}
+
+/* the same over several lines, indented with tabs */
+pure fn json_to_lines(v: Json) -> own str {
+	var out = buf_new();
+	push_json(out, v, true, 0);
+	return out.take();
+}
