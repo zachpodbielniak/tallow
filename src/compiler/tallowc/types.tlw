@@ -189,7 +189,7 @@ struct Compiler {
 	/* --reloadable (0.21): calls go through a function table a host can
 	 * repoint, GTypes are adopted from an earlier build (docs/compiler/embedding.org) */
 	reloadable: bool,
-	/* --export-imports (0.40.1): the C of the modules the root imports
+	/* --export-imports (0.41.0): the C of the modules the root imports
 	 * keeps external linkage, for a C caller of their functions (the
 	 * libtallow-suet build); without it that C is static */
 	export_imports: bool,

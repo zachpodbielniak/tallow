@@ -4842,7 +4842,7 @@ fn fn_ret_ctype(em: Em, f: Item) -> own str {
 }
 
 /*
- * module_c_is_static (0.40.1): the C of module @m is static when the root
+ * module_c_is_static (0.41.0): the C of module @m is static when the root
  * only imports it, so two renders that import one module link into one
  * program. GIR modules have no C of their own; a --reloadable build keeps
  * its table of external functions; --export-imports keeps it external for

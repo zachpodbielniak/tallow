@@ -1,5 +1,5 @@
 /* an @internal function with ensures: its wrapper and the body the
- * wrapper calls are static once each (before 0.40.1 both were rendered
+ * wrapper calls are static once each (before 0.41.0 both were rendered
  * `static static`, which gcc rejects) */
 @internal
 fn twice(x: i64) -> i64

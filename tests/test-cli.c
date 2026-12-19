@@ -154,7 +154,7 @@ test_build(
  * test_imported_modules_link_twice:
  *
  * Two renders that import the same modules link into one program
- * (0.40.1): the C of every imported module
+ * (0.41.0): the C of every imported module
  * (tallow.math's functions and constants, tallow.money's Money and
  * MoneyError; a shared module's constants,
  * struct and sum helpers, impl vtable, GError quark and GEnum type) is

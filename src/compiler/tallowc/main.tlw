@@ -104,7 +104,7 @@ struct Opts {
 	lib: bool,
 	/* render, build, explain: --reloadable; run: --watch (0.21) */
 	reloadable: bool,
-	/* render, build, explain: --export-imports (0.40.1) */
+	/* render, build, explain: --export-imports (0.41.0) */
 	export_imports: bool,
 	watch: bool,
 	/* fuzz (0.31): -f FN, --runs, --seed ("" from the clock), --max-len,
