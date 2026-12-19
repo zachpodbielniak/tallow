@@ -1,0 +1,13 @@
+/* an @internal function with ensures: its wrapper and the body the
+ * wrapper calls are static once each (before 0.40.1 both were rendered
+ * `static static`, which gcc rejects) */
+@internal
+fn twice(x: i64) -> i64
+	ensures result == x + x
+{
+	return x + x;
+}
+
+fn main() {
+	print("${twice(4)}");
+}

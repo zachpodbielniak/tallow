@@ -4857,6 +4857,20 @@ pure fn param_cname(c: Compiler, prm: Param) -> own str {
 	return prm.name.dup();
 }
 
+/* does fn_signature start with `static` */
+pure fn fn_signature_is_static(c: Compiler, f: Item) -> bool {
+	return f.is_lambda || (f.is_internal && !c.reloadable);
+}
+
+/* the signature of the static body an `ensures` wrapper calls; an
+ * @internal function's signature is static already */
+fn contract_body_signature(em: Em, f: Item, proto: bool) -> own str {
+	if fn_signature_is_static(em.c, f) {
+		return fn_signature(em, f, proto);
+	}
+	return "static ${fn_signature(em, f, proto)}";
+}
+
 fn fn_signature(em: Em, f: Item, proto: bool) -> own str {
 	let c = em.c;
 	let params = item_params(c, f);
@@ -5042,7 +5056,7 @@ fn emit_contract_wrapper(em: Em, f: Item, out: Buf) {
 	}
 	let orig = f.c_name.dup();
 	f.c_name = "${orig}__body";
-	out.push("static ${fn_signature(em, f, true)}\n");
+	out.push("${contract_body_signature(em, f, true)}\n");
 	f.c_name = orig.dup();
 	out.push(fn_doc(em, f));
 	out.push(fn_signature(em, f, false));
@@ -5225,7 +5239,7 @@ fn emit_fn(em: Em, id: i64, out: Buf) {
 		out.push(fn_signature(em, f, false));
 	} else if wrapped {
 		out.push(line_mark(c, f.loc));
-		out.push("static ${fn_signature(em, f, false)}");
+		out.push(contract_body_signature(em, f, false));
 	} else {
 		out.push(fn_doc(em, f));
 		out.push(line_mark(c, f.loc));
