@@ -40,7 +40,7 @@ pure fn same_list(a: [str], b: [str]) -> bool {
 }
 
 /*
- * any description, sources, include, uses, cflags and libs survive the
+ * any description, sources, include, uses, cflags, libs and strict survive the
  * round trip (the name stays a valid one, which the schema checks): the
  * problems the reader found, "" when none
  */
@@ -56,6 +56,7 @@ pure fn manifest_round_trip(desc: [i64], srcs: [i64], incs: [i64], flags: [i64])
 	m.cflags = text_of(flags);
 	m.libs = text_of(incs);
 	m.version = text_of(srcs);
+	m.strict = desc.len() % 2 == 0;
 	/* empty strings are left out (the schema's defaults fill them) */
 	if m.version.len() == 0 {
 		m.version = "0.1.0".dup();
@@ -64,7 +65,7 @@ pure fn manifest_round_trip(desc: [i64], srcs: [i64], incs: [i64], flags: [i64])
 	if back.errs.len() > 0 {
 		return "${back.errs[0].code} ${back.errs[0].msg} in:\n${manifest_text(m)}";
 	}
-	if back.description != m.description || back.cflags != m.cflags || back.libs != m.libs || back.version != m.version {
+	if back.description != m.description || back.cflags != m.cflags || back.libs != m.libs || back.version != m.version || back.strict != m.strict {
 		return "a scalar changed in:\n${manifest_text(m)}";
 	}
 	if !same_list(back.sources, m.sources) || !same_list(back.include, m.include) || !same_list(back.uses, m.uses) {

@@ -86,6 +86,9 @@ struct Parser {
 	/* @secret (0.39) before a newtype */
 	attr_secret: bool,
 	attr_secret_loc: own Loc,
+	/* @critical (0.39) before a function with a contract */
+	attr_critical: bool,
+	attr_critical_loc: own Loc,
 	attr_migrate: bool,
 	attr_migrate_loc: own Loc,
 	/* `borrow(a, b) T`: the source parameters of the last such type (0.17) */
@@ -663,7 +666,7 @@ fn parse_sub_expr(p: Parser, start: i64, end: i64, l: Loc) -> own Expr {
 	var sub = Parser { d = p.d, kw = p.kw, src = p.src,
 		toks = lex_range(p.d, p.kw, l.src, start, end, l.line, l.col), pos = 0, no_struct = false,
 		err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false, no_pipe = false, lambdas = [],
-		lambda_count = 0, attr_specialize = false, attr_tailrec = false, attr_lua = "", attr_changes = [], attr_changes_loc = loc_none(), attr_gtype = "", attr_gtype_opts = [], pending_defaults = [], attr_internal = false, attr_error_result = "", attr_state = false, attr_state_loc = loc_none(), attr_migrate = false, attr_migrate_loc = loc_none(), attr_secret = false, attr_secret_loc = loc_none(), attr_private = false, attr_private_loc = loc_none(),
+		lambda_count = 0, attr_specialize = false, attr_tailrec = false, attr_lua = "", attr_changes = [], attr_changes_loc = loc_none(), attr_gtype = "", attr_gtype_opts = [], pending_defaults = [], attr_internal = false, attr_error_result = "", attr_state = false, attr_state_loc = loc_none(), attr_migrate = false, attr_migrate_loc = loc_none(), attr_critical = false, attr_critical_loc = loc_none(), attr_secret = false, attr_secret_loc = loc_none(), attr_private = false, attr_private_loc = loc_none(),
 		pending_signals = [], borrow_from = [], borrow_from_loc = loc_none(), in_clause = false, quant_anywhere = false };
 	if sub.toks.len() == 1 {
 		p.d.error(l, "E0108", "empty interpolation `\${}`");
@@ -3522,7 +3525,7 @@ fn parse_fragment(d: Diag, kw: {str: TokKind}, src: i64, start: i64, end: i64, l
 		lambda_base: i64) -> own Module {
 	var p = Parser { d = d, kw = kw, src = src, toks = lex_range(d, kw, src, start, end, line, col), pos = 0,
 		no_struct = false, err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false, no_pipe = false, lambdas = [],
-		lambda_count = lambda_base, attr_specialize = false, attr_tailrec = false, attr_lua = "", attr_changes = [], attr_changes_loc = loc_none(), attr_gtype = "", attr_gtype_opts = [], pending_defaults = [], attr_internal = false, attr_error_result = "", attr_state = false, attr_state_loc = loc_none(), attr_migrate = false, attr_migrate_loc = loc_none(), attr_secret = false, attr_secret_loc = loc_none(), attr_private = false, attr_private_loc = loc_none(),
+		lambda_count = lambda_base, attr_specialize = false, attr_tailrec = false, attr_lua = "", attr_changes = [], attr_changes_loc = loc_none(), attr_gtype = "", attr_gtype_opts = [], pending_defaults = [], attr_internal = false, attr_error_result = "", attr_state = false, attr_state_loc = loc_none(), attr_migrate = false, attr_migrate_loc = loc_none(), attr_critical = false, attr_critical_loc = loc_none(), attr_secret = false, attr_secret_loc = loc_none(), attr_private = false, attr_private_loc = loc_none(),
 		pending_signals = [], borrow_from = [], borrow_from_loc = loc_none(), in_clause = false, quant_anywhere = false };
 	var m = Module { name = none, prefix = none, type_prefix = "", src = src, imports = [], items = [],
 		names = {}, loc = p.here(), is_prelude = false, is_gir = false, c_includes = [], packages = [], lambda_next = 0, uses_lua = false, caps = [], has_caps = false };
@@ -3850,13 +3853,18 @@ fn parse_items(p: Parser, m: Module) {
 					p.advance();
 					p.attr_private = true;
 					p.attr_private_loc = loc_copy(an.loc);
+				} else if an.kind == TIdent && an.text == "critical" {
+					/* @critical fn: strict builds prove its contract (0.39) */
+					p.advance();
+					p.attr_critical = true;
+					p.attr_critical_loc = loc_copy(an.loc);
 				} else if an.kind == TIdent && an.text == "secret" {
 					/* @secret newtype: not printed, not compared, wiped (0.39) */
 					p.advance();
 					p.attr_secret = true;
 					p.attr_secret_loc = loc_copy(an.loc);
 				} else {
-					p.d.error(an.loc, "E0201", "unknown attribute `@${an.text}` (@changes, @error_result, @gerror, @gtype, @internal, @lua, @migrate, @private, @secret, @specialize, @state, @tailrec, and @prop / @signal inside a struct)");
+					p.d.error(an.loc, "E0201", "unknown attribute `@${an.text}` (@changes, @critical, @error_result, @gerror, @gtype, @internal, @lua, @migrate, @private, @secret, @specialize, @state, @tailrec, and @prop / @signal inside a struct)");
 					p.advance();
 				}
 			}
@@ -3965,6 +3973,19 @@ fn parse_items(p: Parser, m: Module) {
 		if pushed {
 			p.attr_internal = false;
 			p.attr_error_result = "".dup();
+			if p.attr_critical {
+				var took = false;
+				for k in first_item..m.items.len() {
+					if m.items[k].k is IFn && !m.items[k].is_lambda {
+						m.items[k].is_critical = true;
+						took = true;
+					}
+				}
+				if !took {
+					p.d.error(p.attr_critical_loc, "E1703", "`@critical` goes before a function with a contract: a strict build proves it with `tallow verify`");
+				}
+				p.attr_critical = false;
+			}
 			if p.attr_secret {
 				var took = false;
 				for k in first_item..m.items.len() {
@@ -4181,7 +4202,7 @@ fn parse_module_q(d: Diag, kw: {str: TokKind}, src: i64, quant_anywhere: bool) -
 	let n = d.sources[src].bytes.len();
 	var p = Parser { d = d, kw = kw, src = src, toks = lex_range(d, kw, src, 0, n, 1, 1), pos = 0,
 		no_struct = false, err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false, no_pipe = false, lambdas = [],
-		lambda_count = 0, attr_specialize = false, attr_tailrec = false, attr_lua = "", attr_changes = [], attr_changes_loc = loc_none(), attr_gtype = "", attr_gtype_opts = [], pending_defaults = [], attr_internal = false, attr_error_result = "", attr_state = false, attr_state_loc = loc_none(), attr_migrate = false, attr_migrate_loc = loc_none(), attr_secret = false, attr_secret_loc = loc_none(), attr_private = false, attr_private_loc = loc_none(),
+		lambda_count = 0, attr_specialize = false, attr_tailrec = false, attr_lua = "", attr_changes = [], attr_changes_loc = loc_none(), attr_gtype = "", attr_gtype_opts = [], pending_defaults = [], attr_internal = false, attr_error_result = "", attr_state = false, attr_state_loc = loc_none(), attr_migrate = false, attr_migrate_loc = loc_none(), attr_critical = false, attr_critical_loc = loc_none(), attr_secret = false, attr_secret_loc = loc_none(), attr_private = false, attr_private_loc = loc_none(),
 		pending_signals = [], borrow_from = [], borrow_from_loc = loc_none(), in_clause = false, quant_anywhere = quant_anywhere };
 	var m = Module { name = none, prefix = none, type_prefix = "", src = src, imports = [], items = [],
 		names = {}, loc = p.here(), is_prelude = false, is_gir = false, c_includes = [], packages = [], lambda_next = 0, uses_lua = false, caps = [], has_caps = false };

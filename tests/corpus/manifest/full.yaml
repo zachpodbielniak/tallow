@@ -8,6 +8,7 @@ include:
   - include
   - /usr/include/extra
 uses: [gio-2.0, libsoup-3.0, json-glib-1.0]
+strict: true
 cflags: -DWEATHER_DEBUG=1
 libs: -lm
 tests:

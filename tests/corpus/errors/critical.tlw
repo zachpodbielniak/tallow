@@ -1,0 +1,22 @@
+/* @critical (0.39) needs a contract the verifier can read */
+@critical
+pure fn plain(n: i64) -> i64 = n + 1;
+
+@critical
+pure fn same<T>(x: T, n: i64) -> i64
+	ensures result == n
+{
+	return n;
+}
+
+@critical
+pure fn fine(n: i64) -> i64
+	requires n < 10
+	ensures result > n
+{
+	return n + 1;
+}
+
+fn main() {
+	print("${plain(1)} ${same(true, 2)} ${fine(3)}");
+}

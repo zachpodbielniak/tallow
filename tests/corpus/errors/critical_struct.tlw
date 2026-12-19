@@ -1,0 +1,8 @@
+/* @critical (0.39) is for functions */
+@critical
+struct Account {
+	balance: i64,
+}
+
+fn main() {
+}

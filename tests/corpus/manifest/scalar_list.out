@@ -4,6 +4,7 @@ license: AGPL-3.0-or-later
 sources: [code]
 include: []
 uses: []
+strict: false
 tests: []
 targets:
   one:

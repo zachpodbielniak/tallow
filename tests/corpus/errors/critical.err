@@ -1,0 +1,7 @@
+critical.tlw:3:9: error[E1703]: `@critical` needs a function with a contract that `tallow verify` can prove: `requires` or `ensures` on a function that is neither generic nor async
+     3 | pure fn plain(n: i64) -> i64 = n + 1;
+       |         ^
+critical.tlw:6:9: error[E1703]: `@critical` needs a function with a contract that `tallow verify` can prove: `requires` or `ensures` on a function that is neither generic nor async
+     6 | pure fn same<T>(x: T, n: i64) -> i64
+       |         ^
+tallow: 2 errors

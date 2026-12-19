@@ -246,6 +246,32 @@ struct Compiler {
 	/* where a newtype's name was used as its constructor (0.39): the
 	 * checker rewrites `Email(x)` away, the tools still find the name */
 	nt_refs: own [NtRef],
+	risks: own [Risk],
+	risk_seen: own {str: bool},
+}
+
+/*
+ * a place where the code steps past a check and says so (0.39): `kind` is
+ * one of risk_kinds(), `what` names the function or type involved
+ */
+struct Risk {
+	kind: own str,
+	what: own str,
+	loc: own Loc,
+}
+
+/* the kinds `tallow check --unsafe-report` counts, in its order */
+pure fn risk_kinds() -> own [str] = ["inline c", "inline lua", "inline bash", "extern fn", "unsafe", "wrapping", "unwrap",
+	"expect", "expose"];
+
+/* record one, once per place (a generic's instances share it) */
+fn note_risk(c: Compiler, kind: str, what: str, l: Loc) {
+	let key = "${l.src}:${l.off}:${kind}";
+	if c.risk_seen.has(key) {
+		return;
+	}
+	c.risk_seen[key] = true;
+	c.risks.push(Risk { kind = kind.dup(), what = what.dup(), loc = loc_copy(l) });
 }
 
 /* a use of newtype item `item` at `loc` */
@@ -263,7 +289,7 @@ fn compiler_new() -> own Compiler {
 		loop_first_sym = [], arg_reads = [], arg_moves = [], tuples = [], scope_floor = 0, tvars = {}, instances = {}, impls = {}, uses_async = false, test_mode = false, reloadable = false, overrides = {},
 		uses_lua = false, lua_exports = [], lua_export_names = {}, gir_alias = {}, gir_copy = {}, gir_gtype = {}, gir_callbacks = {}, unsafe_depth = 0,
 		caps_report = false, caps_yaml = "", caps_sandbox = false, caps_runtime = [], caps_deferred = false, analysis = false, load_errs = 0,
-		uvars = {}, usol = [], usol_fn = -1, unit_scales = {}, trap_overflow = false, wrap_overflow = false, in_test = false, nt_refs = [] };
+		uvars = {}, usol = [], usol_fn = -1, unit_scales = {}, trap_overflow = false, wrap_overflow = false, in_test = false, nt_refs = [], risks = [], risk_seen = {} };
 	/* the prebuilt types, in TY_* order */
 	mk_type(c, KError);
 	mk_type(c, KUnit);

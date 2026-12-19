@@ -209,6 +209,37 @@ The exit status is 0 when every obligation is proved, 1 when one failed or the s
 ** What it skips
 A function using anything outside this fragment is reported =skipped= with the reason, and its runtime checks still apply: values other than integers and =bool= (strings, structs, sums, arrays, optionals, floats), quantifiers over arrays and quantifier bodies that call a function with a contract, =for= loops (write a =while= with an invariant), =break=, =continue=, method calls, calls of functions that are neither =pure= nor contracted, fallible calls, tuples, bitwise operators and powers other than a literal exponent from 0 to 16. Skipped functions do not change the exit status.
 
+** =@critical=: proofs a build depends on
+:PROPERTIES:
+:CUSTOM_ID: critical
+:END:
+=tallow verify= is a command somebody has to run. =@critical= (0.39) before a function makes its proof part of a strict build ([[file:../reference/manifest.org::#strict][strict mode]]):
+
+#+begin_src tallow :tangle check
+@critical
+pure fn midpoint(lo: i64, hi: i64) -> i64
+	requires lo >= 0 && lo <= hi
+	ensures result >= lo && result <= hi
+{
+	return lo + (hi - lo) / 2;
+}
+
+fn main() {
+	print("${midpoint(10, 20)}");
+}
+#+end_src
+
+With =(lo + hi) / 2= instead, =tallow check --strict= says:
+
+#+begin_example
+mid.tlw:2:9: error[E1704]: `midpoint` is `@critical`, and `tallow verify` does not prove its contract
+mid.tlw:2:9: note: FAILED   line 6: no overflow in `+` (`i64`) (counterexample: lo = 1, hi = 9223372036854775807)
+#+end_example
+
+- Every obligation counts: the =ensures=, the absence of overflow and of division by zero, and loop invariants. An obligation the solver gives up on, or a function outside the fragment it reads, is an error too.
+- The function needs a =requires= or =ensures= and is neither generic nor async (E1703).
+- Without strict mode =@critical= changes nothing but that check; the contracts are tested at run time as always.
+
 * tallow fuzz
 :PROPERTIES:
 :CUSTOM_ID: fuzz

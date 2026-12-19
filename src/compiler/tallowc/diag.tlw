@@ -83,12 +83,14 @@ struct Diag {
 	/* warnings (0.39), kept apart: `recs` holds errors only */
 	warnings: i64,
 	warns: own [DiagRec],
+	/* strict mode (0.39): a warning is an error */
+	strict: bool,
 	/* "src:off:CODE" of each, so a generic's instances report one once */
 	warned: own {str: bool},
 }
 
 pure fn diag_new() -> own Diag {
-	return Diag { sources = [], out = buf_new(), errors = 0, limit = 50, recs = [], warnings = 0, warns = [], warned = {} };
+	return Diag { sources = [], out = buf_new(), errors = 0, limit = 50, recs = [], warnings = 0, warns = [], strict = false, warned = {} };
 }
 
 /* register a source and return its index */
@@ -162,6 +164,10 @@ fn diag_warn(d: Diag, l: Loc, code: str, msg: str)
 		return;
 	}
 	d.warned[key] = true;
+	if d.strict {
+		diag_error(d, l, code, "${msg} (an error in strict mode)");
+		return;
+	}
 	d.warnings += 1;
 	if d.warnings > d.limit {
 		return;
@@ -378,6 +384,8 @@ diag_codes() = [
 	"E1604 @private on something without a constructor",
 	"E1605 secret value would be shown or compared",
 	"E1606 @secret on something that is not a newtype",
+	"E1703 @critical on something that cannot be proved",
+	"E1704 critical contract not proved",
 	"W1701 unwrap without a reason",
 	"W1702 bare number for a measured value",
 ]

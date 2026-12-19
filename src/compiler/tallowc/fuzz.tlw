@@ -2627,7 +2627,7 @@ pure fn harness_source(c: Compiler, plans: [FuzzPlan]) -> own str {
 	}
 	out.push(readers.str());
 	out.push(cases.str());
-	out.push("fn main(args: [str]) -> int {\n\tvar secs = 0;\n\tif args.len() > 1 {\n\t\tsecs = args[1].parse_i64() ?? 0;\n\t}\n\tvar text = \"\".dup();\n\tmatch read_stdin() {\n\t\tok t => {\n\t\t\ttext = t;\n\t\t}\n\t\terr _ => {}\n\t}\n\tvar k = 0;\n\tfor line in text.lines() {\n\t\tif line.len() == 0 {\n\t\t\tcontinue;\n\t\t}\n\t\tvar tlw_fz_in = ${rt()}.fuzz_input(line);\n\t\tlet which = ${rt()}.fuzz_i64(tlw_fz_in);\n\t\t${rt()}.fuzz_mark(\"begin\", k);\n\t\t${rt()}.fuzz_alarm(secs);\n\t\tvar res = 2;\n${dispatch.str()}\t\t${rt()}.fuzz_alarm(0);\n\t\tif res == 0 {\n\t\t\t${rt()}.fuzz_mark(\"pass\", k);\n\t\t} else {\n\t\t\t${rt()}.fuzz_mark(\"reject\", k);\n\t\t}\n\t\tk += 1;\n\t}\n\treturn 0;\n}\n");
+	out.push("fn main(args: [str]) -> int {\n\tvar per_input = 0;\n\tif args.len() > 1 {\n\t\tper_input = args[1].parse_i64() ?? 0;\n\t}\n\tvar text = \"\".dup();\n\tmatch read_stdin() {\n\t\tok t => {\n\t\t\ttext = t;\n\t\t}\n\t\terr _ => {}\n\t}\n\tvar k = 0;\n\tfor line in text.lines() {\n\t\tif line.len() == 0 {\n\t\t\tcontinue;\n\t\t}\n\t\tvar tlw_fz_in = ${rt()}.fuzz_input(line);\n\t\tlet which = ${rt()}.fuzz_i64(tlw_fz_in);\n\t\t${rt()}.fuzz_mark(\"begin\", k);\n\t\t${rt()}.fuzz_alarm(per_input);\n\t\tvar res = 2;\n${dispatch.str()}\t\t${rt()}.fuzz_alarm(0);\n\t\tif res == 0 {\n\t\t\t${rt()}.fuzz_mark(\"pass\", k);\n\t\t} else {\n\t\t\t${rt()}.fuzz_mark(\"reject\", k);\n\t\t}\n\t\tk += 1;\n\t}\n\treturn 0;\n}\n");
 	return out.take();
 }
 

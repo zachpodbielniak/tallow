@@ -524,6 +524,18 @@ fn search_for(sv: Server, path: str) -> own [str] {
 	return out;
 }
 
+/* does the document's project say `strict: true` (0.39)? */
+fn project_strict(path: str) -> bool {
+	let man = find_manifest_from(path.dirname());
+	if man.len() == 0 {
+		return false;
+	}
+	match read_file(man) {
+		ok text => return manifest_from_yaml(yaml_parse(text)).strict,
+		err _ => return false,
+	}
+}
+
 /* where `import a.b` looks for a document's modules: its directory first (as the command line), then search_for */
 fn module_roots(sv: Server, path: str) -> own [str] {
 	var out: [str] = [path.dirname()];
@@ -551,6 +563,7 @@ fn compile_text(sv: Server, uri: str, text: str, full: bool) -> own Compiler {
 		c.overrides[uri_path(u)] = t.dup();
 	}
 	c.overrides[path] = text.dup();
+	c.d.strict = project_strict(path);
 	let loaded = compiler_load(c, path, true);
 	c.load_errs = c.d.errors;
 	if c.root >= 0 && (loaded || !full) {

@@ -41,3 +41,9 @@ E1605: `"${k}"` (generics too), `k == j`, `{ApiKey: V}`, `k.raw()`. Wiped with `
 ## Integer overflow
 
 Signed `+ - * **` and unary `-` panic when the result does not fit (`tallow: panic: integer overflow: A + B (f.tlw:3)`) in `build`, `run`, `test`, `fuzz`, libtallow loads (`overflow-checks` property) and suet. `--overflow=wrap`: two's complement (`-fwrapv`). `tallow render`/`tallowc` write the plain C operators unless `--overflow=trap`. Unsigned types are modulo 2^n. Meant to wrap: `M.wrapping_add` / `_sub` / `_mul`; may fail: `M.checked_add(a, b) ?? ..`. C: `tlw_trap_add_i64(a, b, "f.tlw:3")`, `tlw_trap_add_to_i64(&x, e, ..)` in `tlw-math.h`; suet ops `tadd tsub tmul tpow tneg`. Casts are not checked.
+
+## Strict mode and the unsafe report
+
+`strict: true` in `tallow.yaml`, or `--strict`: every `W` code is an error, `--overflow=wrap` is refused, and each `@critical` function's contract must be proved by z3/cvc5 (E1704, with the failed obligations as notes; no solver is an error too). `@critical` needs `requires`/`ensures` on a non-generic, non-async function (E1703).
+
+`tallow check --unsafe-report [FILE]` prints YAML: `total`, `counts` per kind (`inline c/lua/bash`, `extern fn`, `unsafe`, `wrapping`, `unwrap`, `expect`, `expose`), `places` with `file`, `line`, `kind`, `what`. Own modules only. New warning: `diag_warn()` + `W17xx` in `diag.tlw`, docs, an `expect_warnings()` test; new named risk: `note_risk()` + `risk_kinds()`.

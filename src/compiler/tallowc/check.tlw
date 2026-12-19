@@ -2507,6 +2507,10 @@ fn check_unsafe_use(c: Compiler, l: Loc, it: Item, how: str) {
 }
 
 fn finish_call(c: Compiler, e: Expr, fn_id: i64) {
+	let callee = item_of(c, fn_id).name;
+	if (callee.starts_with("wrapping_") || callee.starts_with("wrap_")) && (c.modules[fn_id / ITEM_SHIFT].name ?? "") == "tallow.math" {
+		note_risk(c, "wrapping", callee, e.loc);
+	}
 	let it = item_of(c, fn_id);
 	if in_pure(c) && !it.is_pure {
 		pure_error(c, e.loc, "call `${it.name}`, which is not pure (mark it `pure fn` if it has no effects)");
@@ -2622,7 +2626,9 @@ fn check_builtin_method(c: Compiler, e: Expr, args: [Expr], recv: Expr, m: str) 
 				if !is_error(c, args[0].ty) && (!(args[0].k is EStr) || args[0].mode != MLiteral || str_literal(args[0]).trim().len() == 0) {
 					c.d.error(args[0].loc, "E0422", "`expect` takes a string literal that says why the value is there: `.expect(\"checked by read() above\")`");
 				}
+				note_risk(c, "expect", "", e.loc);
 			} else if m == "unwrap" && !c.in_test {
+				note_risk(c, "unwrap", "", e.loc);
 				diag_warn(c.d, e.loc, "W1701", "`.unwrap()` aborts the program on `none` and does not say why that cannot happen; write `.expect(\"why\")`, or handle `none` with `??`, `match` or `fail`");
 			}
 			if recv.mode == MOwned {
@@ -2652,6 +2658,7 @@ fn check_builtin_method(c: Compiler, e: Expr, args: [Expr], recv: Expr, m: str) 
 	if x.kind == KNew && m == "expose" && item_of(c, x.item).is_secret {
 		/* the value of a secret (0.39), borrowed only: the owner wipes it */
 		expect_args(c, e, args, 0, m);
+		note_risk(c, "expose", item_of(c, x.item).name, e.loc);
 		let b = item_of(c, x.item).nt_base;
 		if b < 0 {
 			set(c, e, TY_ERROR, MValue);
@@ -6405,6 +6412,7 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 			}
 		}
 		EInline { lang, binds, result, in_state, .. } => {
+			note_risk(c, "inline ${lang}", here_name(c), e.loc);
 			if in_pure(c) {
 				pure_error(c, e.loc, "contain an `inline` block");
 			}
@@ -8390,6 +8398,7 @@ fn check_stmt(c: Compiler, s: Stmt) {
 		}
 		SBlock { body } => {
 			if s.is_unsafe {
+				note_risk(c, "unsafe", here_name(c), s.loc);
 				c.unsafe_depth += 1;
 			}
 			push_scope(c);
@@ -8483,6 +8492,23 @@ fn check_fn(c: Compiler, id: i64) {
 	c.tvars = {};
 	c.uvars = {};
 	c.unsafe_depth = 0;
+}
+
+/* the function being checked, for the report of --unsafe-report ("" for a lambda or test) */
+pure fn here_name(c: Compiler) -> str {
+	if c.cur_fn < 0 || item_of(c, c.cur_fn).is_lambda || item_of(c, c.cur_fn).test_title.len() > 0 {
+		return "";
+	}
+	return item_of(c, c.cur_fn).name;
+}
+
+pure fn has_clause(it: Item, kind: str) -> bool {
+	for k in it.contracts {
+		if k.kind == kind {
+			return true;
+		}
+	}
+	return false;
 }
 
 /* a Lua name for @lua: identifiers joined by dots (`app.notify`) */
@@ -8828,6 +8854,13 @@ fn compiler_check(c: Compiler) -> bool {
 					unit_item_key(c, m * ITEM_SHIFT + ci - 1);
 				}
 				_ => {}
+			}
+		}
+	}
+	for md in c.modules {
+		for it in md.items {
+			if it.is_critical && (it.is_generic || it.is_instance || it.is_async || !(has_clause(it, "ensures") || has_clause(it, "requires"))) {
+				c.d.error(it.loc, "E1703", "`@critical` needs a function with a contract that `tallow verify` can prove: `requires` or `ensures` on a function that is neither generic nor async");
 			}
 		}
 	}

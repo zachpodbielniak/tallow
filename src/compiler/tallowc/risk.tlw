@@ -1,0 +1,102 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallowc.risk - `tallow check --unsafe-report` (tallow 0.39): where a
+ * program steps past the compiler's checks, as YAML with a count per kind.
+ *
+ * The checker records the places inside functions as it meets them
+ * (note_risk); this adds the items that are one by themselves (extern
+ * functions, top-level C, unsafe functions), leaves out the standard
+ * library, and orders the rest by file and line.
+ */
+module tallowc.risk prefix "tc_risk";
+
+import tallowc.util;
+import tallowc.diag;
+import tallowc.ast;
+import tallowc.types;
+import tallowc.manifest;
+
+/* is module m the program's own: not the prelude, a GIR or the standard library */
+pure fn own_module(c: Compiler, m: i64, std: str) -> bool {
+	let md = c.modules[m];
+	if md.is_prelude || md.is_gir || md.src < 0 {
+		return false;
+	}
+	return std.len() == 0 || !c.d.sources[md.src].path.starts_with("${std.strip_suffix("/")}/");
+}
+
+pure fn risk_at(kind: str, what: str, l: Loc) -> own Risk {
+	return Risk { kind = kind.dup(), what = what.dup(), loc = loc_copy(l) };
+}
+
+/* every place of the program's own modules, by source and offset */
+pure fn risk_list(c: Compiler, std: str) -> own [Risk] {
+	var out: [Risk] = [];
+	for m, md in c.modules {
+		if !own_module(c, m, std) {
+			continue;
+		}
+		var here: [Risk] = [];
+		for it in md.items {
+			match it.k {
+				ICBlock { .. } => here.push(risk_at("inline c", "", it.loc)),
+				IExternFn { cname, .. } => {
+					if it.user_extern {
+						here.push(risk_at("extern fn", cname, it.loc));
+					}
+				}
+				_ => {
+					if it.is_unsafe {
+						here.push(risk_at("unsafe", it.name, it.loc));
+					}
+				}
+			}
+		}
+		for r in c.risks {
+			if r.loc.src == md.src {
+				here.push(risk_at(r.kind, r.what, r.loc));
+			}
+		}
+		/* in the order of the text: the lists are short, so insertion sorts them */
+		var sorted: [Risk] = [];
+		for r in here {
+			var at = sorted.len();
+			while at > 0 && sorted[at - 1].loc.off > r.loc.off {
+				at -= 1;
+			}
+			sorted.insert(at, risk_at(r.kind, r.what, r.loc));
+		}
+		for r in sorted {
+			out.push(risk_at(r.kind, r.what, r.loc));
+		}
+	}
+	return out;
+}
+
+/* the report: a total, a count for every kind, then each place */
+pure fn risk_report(c: Compiler, std: str) -> own str {
+	let rs = risk_list(c, std);
+	var b = buf_new();
+	b.push("program: ${yq(c.d.sources[c.modules[c.root].src].path)}\ntotal: ${rs.len()}\ncounts:\n");
+	for k in risk_kinds() {
+		var n = 0;
+		for r in rs {
+			if r.kind == k {
+				n += 1;
+			}
+		}
+		b.push("  ${k}: ${n}\n");
+	}
+	if rs.len() == 0 {
+		b.push("places: []\n");
+		return b.take();
+	}
+	b.push("places:\n");
+	for r in rs {
+		b.push("  - file: ${yq(c.d.sources[r.loc.src].path)}\n    line: ${r.loc.line}\n    kind: ${r.kind}\n");
+		if r.what.len() > 0 {
+			b.push("    what: ${yq(r.what)}\n");
+		}
+	}
+	return b.take();
+}
