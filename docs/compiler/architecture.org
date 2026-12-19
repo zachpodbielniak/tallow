@@ -15,7 +15,7 @@
                                                                                 └─ (0.12, libtallow) libgccjit or gcc -shared ─ GModule in-process
 #+end_example
 
-The whole program is compiled at once: the root file, every module it imports (transitively, found on the search path) and the prelude become one C translation unit. Function prototypes are emitted first, so modules may call each other freely.
+The whole program is compiled at once: the root file, every module it imports (transitively, found on the search path) and the prelude become one C translation unit. Only the root module's functions are external: the C of every imported module is =static= (0.41.0; =--export-imports= keeps it external), so two programs that import one module link together. Function prototypes are emitted first, so modules may call each other freely.
 
 * The compiler and its bootstrap
 :PROPERTIES:

@@ -1,0 +1,6 @@
+/* a module the root imports (0.41.0): tallow.math's functions and constants are static, so two renders that import it link into one program; main stays external */
+import tallow.math;
+
+fn main() {
+	print("${abs(-3)} ${PI > 3.0}");
+}

@@ -2583,7 +2583,7 @@ fn emit_impl_vtable(em: Em, m: i64, it: Item, iface_name: str, target: str) -> o
 		}
 		_ => {}
 	}
-	b.push("/* impl ${ifc.name} for ${target} */\nconst ${ifc.c_name}Vtable ${stem}_vtable = {\n${slots.str()}\n};\n\n");
+	b.push("/* impl ${ifc.name} for ${target} */\n${imported_storage_class(c, it)}const ${ifc.c_name}Vtable ${stem}_vtable = {\n${slots.str()}\n};\n\n");
 	return b.take();
 }
 
@@ -2846,7 +2846,7 @@ fn emit_gtype_helpers(em: Em, it: Item, protos: Buf, defs: Buf, header: Buf) {
 	if private_new {
 		protos.push("static G_GNUC_UNUSED ${sig.str()});\n");
 	} else {
-		protos.push("${sig.str()});\n");
+		protos.push("${imported_storage_class(c, it)}${sig.str()});\n");
 		header.push("${sig.str()});\n");
 	}
 	var nprops = 0;
@@ -4841,6 +4841,43 @@ fn fn_ret_ctype(em: Em, f: Item) -> own str {
 	return ctype(em, f.ret_ty, f.ret_own);
 }
 
+/*
+ * module_c_is_static (0.41.0): the C of module @m is static when the root
+ * only imports it, so two renders that import one module link into one
+ * program. GIR modules have no C of their own; a --reloadable build keeps
+ * its table of external functions; --export-imports keeps it external for
+ * a C caller.
+ */
+pure fn module_c_is_static(c: Compiler, m: i64) -> bool {
+	return !c.export_imports && !c.reloadable && m != c.root && !c.modules[m].is_gir;
+}
+
+/*
+ * imported_storage_class: what goes before a generated prototype, constant
+ * or vtable of @it. A function needs it on its prototype only: the
+ * definition after a static prototype is static too.
+ */
+pure fn imported_storage_class(c: Compiler, it: Item) -> own str {
+	if module_c_is_static(c, it.mod_id) {
+		return "static G_GNUC_UNUSED ".dup();
+	}
+	return "".dup();
+}
+
+/* every function of a module whose C is static is @internal */
+fn make_imported_functions_internal(c: Compiler) {
+	for m, md in c.modules {
+		if !module_c_is_static(c, m) {
+			continue;
+		}
+		for it in md.items {
+			if it.k is IFn && !it.is_main {
+				it.is_internal = true;
+			}
+		}
+	}
+}
+
 pure fn has_out_result(c: Compiler, f: Item) -> bool {
 	return item_fallible(f) && !is_pointer(c, f.ret_ty) && c.types[f.ret_ty].kind != KUnit && f.error_result.len() == 0;
 }
@@ -4855,6 +4892,20 @@ pure fn param_cname(c: Compiler, prm: Param) -> own str {
 		return cn.dup();
 	}
 	return prm.name.dup();
+}
+
+/* does fn_signature start with `static` */
+pure fn fn_signature_is_static(c: Compiler, f: Item) -> bool {
+	return f.is_lambda || (f.is_internal && !c.reloadable);
+}
+
+/* the signature of the static body an `ensures` wrapper calls; an
+ * @internal function's signature is static already */
+fn contract_body_signature(em: Em, f: Item, proto: bool) -> own str {
+	if fn_signature_is_static(em.c, f) {
+		return fn_signature(em, f, proto);
+	}
+	return "static ${fn_signature(em, f, proto)}";
 }
 
 fn fn_signature(em: Em, f: Item, proto: bool) -> own str {
@@ -5042,7 +5093,7 @@ fn emit_contract_wrapper(em: Em, f: Item, out: Buf) {
 	}
 	let orig = f.c_name.dup();
 	f.c_name = "${orig}__body";
-	out.push("static ${fn_signature(em, f, true)}\n");
+	out.push("${contract_body_signature(em, f, true)}\n");
 	f.c_name = orig.dup();
 	out.push(fn_doc(em, f));
 	out.push(fn_signature(em, f, false));
@@ -5225,7 +5276,7 @@ fn emit_fn(em: Em, id: i64, out: Buf) {
 		out.push(fn_signature(em, f, false));
 	} else if wrapped {
 		out.push(line_mark(c, f.loc));
-		out.push("static ${fn_signature(em, f, false)}");
+		out.push(contract_body_signature(em, f, false));
 	} else {
 		out.push(fn_doc(em, f));
 		out.push(line_mark(c, f.loc));
@@ -5351,7 +5402,7 @@ fn emit_struct_helpers(em: Em, it: Item, protos: Buf, defs: Buf, header: Buf) {
 		protos.push("static G_GNUC_UNUSED ${sig.str()});\n");
 		st = "static ";
 	} else {
-		protos.push("${sig.str()});\n");
+		protos.push("${imported_storage_class(c, it)}${sig.str()});\n");
 		header.push("${sig.str()});\n");
 	}
 	defs.push("/*\n * ${ctor}:\n *\n * Generated constructor for `${it.name}`; owned fields are taken over.\n *\n * Returns: (transfer full): a new `${it.name}`\n */\n${st}${sig.str()}){\n${it.c_name} *self;\n\nself = g_new0(${it.c_name}, 1);\n");
@@ -5368,7 +5419,7 @@ fn emit_struct_helpers(em: Em, it: Item, protos: Buf, defs: Buf, header: Buf) {
 		return;
 	}
 	let freep = "void\n${it.c_snake}_free(\n${it.c_name} *self\n);\n";
-	protos.push(freep);
+	protos.push("${imported_storage_class(c, it)}${freep}");
 	header.push(gtkdoc("${it.c_snake}_free", "@self: (transfer full) (nullable): a #${it.c_name}\n\nFrees @self and the fields it owns."));
 	header.push(freep);
 	defs.push("/*\n * ${it.c_snake}_free:\n * @self: (transfer full) (nullable): a `${it.name}`\n *\n * Generated destructor: frees the owned fields, then @self.\n */\nvoid\n${it.c_snake}_free(\n${it.c_name} *self\n){\nif (self == NULL)\nreturn;\n");
@@ -5446,7 +5497,7 @@ fn emit_sum_helpers(em: Em, it: Item, protos: Buf, defs: Buf) {
 			}
 			sig.push("${cdecl_var(em, f.ty, f.ownp, member(em, f.name))}${comma}\n");
 		}
-		protos.push("${sig.str()});\n");
+		protos.push("${imported_storage_class(c, it)}${sig.str()});\n");
 		defs.push("/*\n * ${it.c_snake}_new_${vs}:\n *\n * Generated constructor for `${it.name}.${v.name}`.\n *\n * Returns: (transfer full): a new `${it.name}`\n */\n${sig.str()}){\n${it.c_name} *self;\n\nself = g_new0(${it.c_name}, 1);\nself->tag = ${it.c_upper}_${upper_ascii(vs)};\n");
 		let mv = member(em, vs);
 		for f in v.fields {
@@ -5455,7 +5506,7 @@ fn emit_sum_helpers(em: Em, it: Item, protos: Buf, defs: Buf) {
 		}
 		defs.push("return self;\n}\n\n");
 	}
-	protos.push("void\n${it.c_snake}_free(\n${it.c_name} *self\n);\n");
+	protos.push("${imported_storage_class(c, it)}void\n${it.c_snake}_free(\n${it.c_name} *self\n);\n");
 	defs.push("/*\n * ${it.c_snake}_free:\n * @self: (transfer full) (nullable): a `${it.name}`\n *\n * Generated destructor: frees the owned fields of the active variant.\n */\nvoid\n${it.c_snake}_free(\n${it.c_name} *self\n){\nif (self == NULL)\nreturn;\nswitch (self->tag) {\n");
 	for v in variants {
 		let vs = snake_case(v.name);
@@ -5548,10 +5599,10 @@ fn emit_types(em: Em, enums: Buf, types: Buf, henums: Buf, htypes: Buf) {
 						if it.gtype == "enum" {
 							/* a GEnum (0.27) */
 							let (mp, op) = gtype_macro_parts(c, it);
-							e = "${e}GType\n${it.c_snake}_get_type(\nvoid\n);\n#define ${mp}_TYPE_${op} (${it.c_snake}_get_type())\n\n";
+							e = "${e}${imported_storage_class(c, it)}GType\n${it.c_snake}_get_type(\nvoid\n);\n#define ${mp}_TYPE_${op} (${it.c_snake}_get_type())\n\n";
 						} else if it.gtype == "error" {
 							/* a GError domain (0.27) */
-							e = "${e}#define ${it.c_upper} (${it.c_snake}_quark())\nGQuark\n${it.c_snake}_quark(\nvoid\n);\n\n";
+							e = "${e}#define ${it.c_upper} (${it.c_snake}_quark())\n${imported_storage_class(c, it)}GQuark\n${it.c_snake}_quark(\nvoid\n);\n\n";
 						}
 						enums.push(e);
 						if root {
@@ -6392,6 +6443,7 @@ fn emit_program(c: Compiler) -> own str {
 	var henums = buf_new();
 	var htypes = buf_new();
 	var hprotos = buf_new();
+	make_imported_functions_internal(c);
 	emit_types(em, enums, types, henums, htypes);
 	/* @lua wrappers, before emit_fn renames a contract-wrapped function's body */
 	var lua_exports = buf_new();
@@ -6482,15 +6534,15 @@ fn emit_program(c: Compiler) -> own str {
 						v = cv(it.const_val.dup(), false);
 					}
 					if c.types[it.ty].kind == KStr {
-						consts.push("const gchar *const ${it.c_name} = ${v.code};\n");
+						consts.push("${imported_storage_class(c, it)}const gchar *const ${it.c_name} = ${v.code};\n");
 					} else if c.types[it.ty].kind == KUuid {
 						/* a file-scope initializer takes no call: the bytes themselves */
 						match value.k {
-							EUuid { text } => consts.push("const TlwUuid ${it.c_name} = ${uuid_initializer(text)};\n"),
+							EUuid { text } => consts.push("${imported_storage_class(c, it)}const TlwUuid ${it.c_name} = ${uuid_initializer(text)};\n"),
 							_ => panic("a uuid constant that is not a uuid\"...\" literal: check_const lets no other through"),
 						}
 					} else {
-						consts.push("const ${ctype(em, it.ty, false)} ${it.c_name} = ${v.code};\n");
+						consts.push("${imported_storage_class(c, it)}const ${ctype(em, it.ty, false)} ${it.c_name} = ${v.code};\n");
 					}
 				}
 				_ => {}
@@ -6716,13 +6768,18 @@ fn emit_program(c: Compiler) -> own str {
 /*
  * drop_static_protos: the -H header without the prototypes of static
  * functions (private constructors, static setters, @internal functions,
- * defaults initialisers): no other file defines them, and a consumer's
- * -Wunused-function would flag each
+ * defaults initialisers, every function of an imported module): no other file defines them, and a consumer's
+ * -Wunused-function would flag each. The G_DEFINE_AUTOPTR_CLEANUP_FUNC
+ * and `#define X (f())` lines that call one go too
  */
 pure fn drop_static_protos(text: str) -> own str {
+	let static_names = static_function_names(text);
 	var out = buf_new();
 	var skipping = false;
 	for l in text.split("\n") {
+		if !skipping && calls_static_function(l, static_names) {
+			continue;
+		}
 		if !skipping && l.starts_with("static G_GNUC_UNUSED ") {
 			skipping = !l.ends_with(";");
 			continue;
@@ -6741,6 +6798,32 @@ pure fn drop_static_protos(text: str) -> own str {
 		t = t[0..t.len() - 1];
 	}
 	return t;
+}
+
+/* the names of the functions whose prototype starts `static G_GNUC_UNUSED` */
+pure fn static_function_names(text: str) -> own {str: bool} {
+	var names: {str: bool} = {};
+	var after_static_line = false;
+	for l in text.split("\n") {
+		if after_static_line && l.ends_with("(") {
+			names[l[0..l.len() - 1].dup()] = true;
+		}
+		after_static_line = l.starts_with("static G_GNUC_UNUSED ") && !l.ends_with(";");
+	}
+	return names;
+}
+
+/* is @line a G_DEFINE_AUTOPTR_CLEANUP_FUNC or a `#define X (f())` that calls one of @names */
+pure fn calls_static_function(line: str, names: {str: bool}) -> bool {
+	if !line.starts_with("G_DEFINE_AUTOPTR_CLEANUP_FUNC(") && !line.starts_with("#define ") {
+		return false;
+	}
+	for name in names.keys() {
+		if line.ends_with(", ${name})") || line.ends_with("(${name}())") {
+			return true;
+		}
+	}
+	return false;
 }
 
 /* the headers the --public-header file includes: the root module's own
