@@ -128,6 +128,25 @@ test_file(
 	}
 }
 
+/* a diagnostic quotes the source line as it is: a mutant that splits a
+ * UTF-8 sequence makes stderr that is not UTF-8, which is still a
+ * diagnostic, not a failed run */
+static void
+test_output_not_utf8(
+	void
+){
+	static const gchar *const argv[] = {
+		"sh", "-c", "printf 'x\\303,\\251' >&2; printf '\\377'", NULL
+	};
+	TlwRun r;
+
+	tlw_test_run(argv, NULL, NULL, 30, &r);
+	g_assert_cmpint(r.status, ==, 0);
+	g_assert_cmpstr(r.err, ==, "x\303,\251");
+	g_assert_cmpstr(r.out, ==, "\377");
+	tlw_run_clear(&r);
+}
+
 int
 main(
 	int     argc,
@@ -138,6 +157,7 @@ main(
 	gsize k;
 
 	g_test_init(&argc, &argv, NULL);
+	g_test_add_func("/robustness/harness/output-not-utf8", test_output_not_utf8);
 	files = g_ptr_array_new_with_free_func(g_free);
 	for (k = 0; k < G_N_ELEMENTS(kinds); k++) {
 		g_autofree gchar *dir = g_build_filename(TLW_TEST_SRCDIR, "tests", "corpus", kinds[k], NULL);

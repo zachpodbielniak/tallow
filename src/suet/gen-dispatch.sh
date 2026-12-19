@@ -15,7 +15,9 @@ set -euo pipefail
 EXTRA=(tlw_cmd_new tlw_cmd_word tlw_cmd_pipe tlw_cmd_redirect tlw_cmd_status tlw_cmd_check
        tlw_cmd_output tlw_cmd_run tlw_cmd_free tlw_proc_free tlw_glob tlw_contract_failed tlw_fuzz_alarm
        suet_prop_get_int suet_prop_get_bool suet_prop_get_f64 suet_prop_get_str suet_prop_get_obj
-       suet_prop_set_int suet_prop_set_bool suet_prop_set_f64 suet_prop_set_str suet_prop_set_obj)
+       suet_prop_set_int suet_prop_set_bool suet_prop_set_f64 suet_prop_set_str suet_prop_set_obj
+       suet_uuid_v7 suet_uuid_version suet_uuid_variant suet_uuid_parse suet_uuid_v7_from
+       suet_uuid_bytes suet_uuid_unix_ts_ms)
 
 gen_dispatch () {
 	if [[ $# -lt 1 ]]

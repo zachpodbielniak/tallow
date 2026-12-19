@@ -1,0 +1,67 @@
+/* the uuid type (0.39): a literal checked at compile time, in either case;
+ * the same bytes are equal and order as unsigned numbers; text is lower
+ * case; a uuid is a map key, an optional, an array element and a field */
+struct Row {
+	id: uuid,
+	name: own str,
+}
+
+pure fn newer(a: uuid, b: uuid) -> uuid {
+	if a < b {
+		return b;
+	}
+	return a;
+}
+
+pure fn first_or_none(ids: [uuid]) -> ?uuid {
+	if ids.len() == 0 {
+		return none;
+	}
+	return ids[0];
+}
+
+fn main() {
+	let a6 = uuid"017F22E2-79B0-7CC3-98C4-DC0C0C07398F";
+	let same = uuid"017f22e2-79b0-7cc3-98c4-dc0c0c07398f";
+	let nil = uuid"00000000-0000-0000-0000-000000000000";
+	let max = uuid"FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF";
+	let below = uuid"7fffffff-ffff-ffff-ffff-ffffffffffff";
+	let above = uuid"80000000-0000-0000-0000-000000000000";
+	print("${a6}");
+	print("${max}");
+	print("equal: ${a6 == same} ${a6 != same} ${a6 == nil}");
+	print("order: ${nil < a6} ${a6 < max} ${below < above} ${above <= below} ${max >= a6} ${a6 > same}");
+	print("newer: ${newer(a6, max)} ${newer(above, below)}");
+
+	var seen: {uuid: i64} = {};
+	seen[a6] = 1;
+	seen[same] = 2;
+	seen[max] = 3;
+	seen[nil] = 4;
+	print("keys: ${seen.len()} ${seen.has(a6)} ${seen.has(above)}");
+	print("a6 -> ${seen[a6] ?? 0}, above -> ${seen[above] ?? 0}");
+	seen.remove(max);
+	for k in seen.keys() {
+		print("key ${k} -> ${seen[k] ?? 0}");
+	}
+	var total = 0;
+	for _, v in seen {
+		total = total + v;
+	}
+	print("total ${total}");
+	let names: {uuid: str} = { a6: "a6", nil: "nil" };
+	print("${names[same] ?? "?"} ${names[nil] ?? "?"} ${names[max] ?? "?"}");
+
+	var ids: [uuid] = [max, a6];
+	ids.push(nil);
+	print("ids: ${ids.len()} ${ids[1]}");
+	let empty: [uuid] = [];
+	print("first: ${first_or_none(ids) == max} ${first_or_none(empty) == none}");
+	let maybe: ?uuid = same;
+	match maybe {
+		some u => print("some ${u}"),
+		none => print("none"),
+	}
+	let r = Row { id = a6, name = "a6" };
+	print("row ${r.name} ${r.id} ${r.id == same}");
+}

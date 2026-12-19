@@ -27,6 +27,11 @@ Imported into every module. All functions are =extern= bindings to [[file:runtim
 | =sandbox_apply_within(caps)= | =[str] -> bool= — apply only =caps=, a run-time part of the deferred set (="fs:DIR"=, ="net"=, ...); an entry the declared set does not cover is left out with a warning and makes it =false=; otherwise as =sandbox_apply()=; needs nothing (0.37, [[file:../language/capabilities.org::#deferred][the deferred sandbox]]) |
 | =sandbox_decline(reason)= | run deliberately unsandboxed: one notice on stderr (=TLW_CAPS_QUIET=1= silences it), later =sandbox_apply()= refused; needs nothing (0.24) |
 | =sandbox_active()= | =-> bool= — whether the process is confined by a capability sandbox (0.24) |
+| =uuid_new()=, =uuid_v7()= | =-> uuid= — a new version 7 UUID (RFC 9562, Method 2: increasing within the process); =uuid_new()= is always v7, =uuid_v7()= its explicit name; a v7 UUID shows its creation time (0.39, [[file:../language/types.org::#uuid][UUIDs]]) |
+| =uuid_version(u)=, =uuid_variant(u)= | =-> i64= — the version and variant fields; also as methods =u.version()=, =u.variant()= (0.39) |
+| =uuid_parse(s)= | =-> uuid ! GError= — RFC 9562 text read as strictly as a =uuid"..."= literal, either case; otherwise an error in =TLW_UUID_ERROR= naming the offset and the byte (0.39) |
+| =uuid_v7_from(unix_ts_ms, rand)= | =(i64, [u8]) -> uuid= — a version 7 UUID from its millisecond (0 to 2^48 - 1) and 10 bytes for bytes 6 to 15, the version and variant bits then set; panics on anything else; deterministic, for tests and imports (0.39) |
+| =uuid_bytes(u)=, =uuid_unix_ts_ms(u)= | =-> own [u8]= — the 16 bytes; =-> ?i64= — the millisecond of a version 7 UUID of the RFC variant, none for any other; also as methods =u.bytes()=, =u.unix_ts_ms()= (0.39) |
 | =str_bytes(s)= | =-> own [u8]= — the bytes of a string, O(1) indexing |
 | =bytes_slice(b, i, j)= | =-> own str= — bytes [i, j) of a =[u8]= as a string |
 | =str_from_f64(v)= | =-> own str= — shortest round-trip text |

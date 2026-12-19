@@ -1,0 +1,15 @@
+017f22e2-79b0-7cc3-98c4-dc0c0c07398f
+ffffffff-ffff-ffff-ffff-ffffffffffff
+equal: true false false
+order: true true true false true false
+newer: ffffffff-ffff-ffff-ffff-ffffffffffff 80000000-0000-0000-0000-000000000000
+keys: 3 true false
+a6 -> 2, above -> 0
+key 00000000-0000-0000-0000-000000000000 -> 4
+key 017f22e2-79b0-7cc3-98c4-dc0c0c07398f -> 2
+total 6
+a6 nil ?
+ids: 3 017f22e2-79b0-7cc3-98c4-dc0c0c07398f
+first: true true
+some 017f22e2-79b0-7cc3-98c4-dc0c0c07398f
+row a6 017f22e2-79b0-7cc3-98c4-dc0c0c07398f true

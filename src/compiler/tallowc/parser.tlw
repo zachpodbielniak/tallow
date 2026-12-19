@@ -322,6 +322,58 @@ pure fn spec_fits(s: str) -> bool {
 	return true;
 }
 
+/*
+ * the offset of the first byte out of place in the 36 bytes of a
+ * uuid"..." (0.39), read as RFC 9562 section 4 and tlw_uuid_parse read
+ * them; none when they are a UUID
+ */
+pure fn first_misplaced_uuid_byte(b: [u8]) -> ?i64
+	requires b.len() == 36
+{
+	for i in 0..36 {
+		if is_uuid_hyphen_offset(i) != (b[i] == '-') || (b[i] != '-' && !is_xdigit(b[i])) {
+			return i;
+		}
+	}
+	return none;
+}
+
+pure fn is_uuid_hyphen_offset(i: i64) -> bool {
+	return i == 8 || i == 13 || i == 18 || i == 23;
+}
+
+/* a byte as a uuid message shows it: quoted, and \xhh unless printable ASCII */
+pure fn uuid_shown_byte(c: u8) -> own str {
+	if c >= ' ' && c <= '~' {
+		return "'${str_from_byte(c)}'";
+	}
+	let hex = "0123456789abcdef".bytes();
+	return "'\\x${str_from_byte(hex[(c / 16) as i64])}${str_from_byte(hex[(c % 16) as i64])}'";
+}
+
+pure fn uuid_misplaced_byte_message(b: [u8], at: i64) -> own str {
+	if is_uuid_hyphen_offset(at) {
+		return "invalid uuid literal: '-' expected at offset ${at}, found ${uuid_shown_byte(b[at])}";
+	}
+	if b[at] == '-' {
+		return "invalid uuid literal: '-' at offset ${at}, where a hex digit belongs (hyphens go at offsets 8, 13, 18, 23)";
+	}
+	return "invalid uuid literal: hex digit expected at offset ${at}, found ${uuid_shown_byte(b[at])}";
+}
+
+/* E0109 at the `uuid` of a literal of the wrong length, else at the byte out of place */
+fn check_uuid_literal(p: Parser, word: Loc, st: Token) {
+	let b = st.text.bytes();
+	if b.len() != 36 {
+		p.d.error(word, "E0109", "invalid uuid literal: 36 bytes expected, got ${b.len()}");
+		return;
+	}
+	match first_misplaced_uuid_byte(b) {
+		none => {}
+		some at => p.d.error(loc_at_offset(p.d, st.loc, st.loc.off + 1 + at), "E0109", uuid_misplaced_byte_message(b, at)),
+	}
+}
+
 /* split a string token into literal parts and ${expr[:spec]} parts */
 fn parser_string(p: Parser, t: Token) -> own Expr {
 	var parts: [StrPart] = [];
@@ -1843,6 +1895,13 @@ fn parse_primary(p: Parser) -> own Expr {
 				let st = p.advance();
 				let pat = parser_string(p, st);
 				return mk_expr(EGlob { pattern = pat }, l);
+			}
+			/* uuid"text" (0.39): RFC 9562 text, checked as it is read */
+			if t.text == "uuid" && p.tok_at(1).kind == TString && p.tok_at(1).loc.off == t.loc.off + 4 {
+				p.advance();
+				let st = p.advance();
+				check_uuid_literal(p, t.loc, st);
+				return mk_expr(EUuid { text = st.text.dup() }, l);
 			}
 			p.advance();
 			if starts_upper(t.text) && p.at(LBrace) && !p.no_struct {

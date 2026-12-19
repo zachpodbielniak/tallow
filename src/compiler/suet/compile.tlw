@@ -257,9 +257,17 @@ pure fn unsup(b_in: own Bc, l: Loc, what: str) -> own Bc {
 
 /* ---- types ---- */
 
+/*
+ * kind: what the VM holds a value of type t as. A uuid (0.39) is its
+ * canonical text, 36 lowercase bytes, so it compares, orders, formats and
+ * keys a map as that string does, in the same order as its 16 bytes
+ */
 pure fn kind(b: Bc, t: i64) -> TKind {
 	if t < 0 {
 		return KError;
+	}
+	if b.c.types[t].kind == KUuid {
+		return KStr;
 	}
 	return b.c.types[t].kind;
 }
@@ -486,6 +494,25 @@ pure fn ext_item(b_in: own Bc, id: i64) -> own Bc {
 		name = "${ns}.${it.name}";
 	}
 	var ret = mkind(c, it.ret_ty, it.ret_own);
+	/* a uuid crosses as its text (see kind): suet_uuid_* in suet-rt.c take
+	 * and return that text for the runtime tlw_uuid_* functions */
+	if ns.len() == 0 && cname.starts_with("tlw_uuid_") && module_in_std(c, m) {
+		var uses_uuid = it.ret_ty >= 0 && c.types[it.ret_ty].kind == KUuid;
+		var pi = 0;
+		for prm in item_params(c, it) {
+			if prm.ty >= 0 && c.types[prm.ty].kind == KUuid {
+				params[pi] = "str".dup();
+				uses_uuid = true;
+			}
+			pi += 1;
+		}
+		if uses_uuid {
+			if it.ret_ty >= 0 && c.types[it.ret_ty].kind == KUuid {
+				ret = "ostr".dup();
+			}
+			cname = "suet_uuid_${cname[9..]}";
+		}
+	}
 	var free_fn = "".dup();
 	if it.ret_ty >= 0 {
 		free_fn = free_of(c, it.ret_ty);
@@ -1537,6 +1564,7 @@ pure fn cx(b_in: own Bc, e: Expr) -> own Bc {
 		}
 		EAwait { .. } => return unsup(b, e.loc, "async functions and block()"),
 		ECommand { .. } => return ccommand(b, e),
+		EUuid { text } => return push_str(b, text.lower()),
 		EGlob { pattern } => {
 			b = cx(b, pattern);
 			b = ext_rt(b, "tlw_glob", ["str"], "ostrv", false, "");
@@ -2731,7 +2759,7 @@ pure fn tydesc(b_in: own Bc, t: i64) -> own Bc {
 		b = tydesc(b, x.elem);
 		let e = b.r;
 		d.sub.push(e);
-		if c.types[x.key].kind == KStr {
+		if kind(b, x.key) == KStr {
 			d.k = "smap".dup();
 			d.name = "{str: ${b.tys[e].name}}";
 			d.gv = gv_all("a{s", [b.tys[e].gv.dup()], "}");

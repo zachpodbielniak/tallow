@@ -22,6 +22,7 @@ Source of truth: `docs/language/*.org` in the tallow tree. Versions: features ma
 | 0.21.0 | hot reload: `--reloadable`, `TallowModule` reload, `tallow run --watch` |
 | 0.22.0 | suet: the bytecode VM (`tallow run --backend=suet`, `tallow repl`, `libtallow-suet`; see suet.md), held to a program's `uses`; borrowck: `own` params holding borrows hand them on and count in elision, `-> borrow(a, b) own T` |
 | 0.37.0 | `sandbox_apply_within(caps: [str]) -> bool`: apply a run-time part of the deferred set |
+| 0.39.0 | `uuid`: by-value type, `uuid"..."` literal (E0109), `uuid_new()` / `uuid_v7()`, `uuid_parse()`, `uuid_v7_from()`, `{uuid: V}` |
 | 0.24.0 | deferred sandbox: `uses sandbox(deferred);` + `sandbox_apply()` / `sandbox_decline(r)` / `sandbox_active()` (E1005, E1006) |
 | 0.27.0 | library APIs from `@gtype` (gir.md): `@gtype` enums, `@gerror` domains, `opaque` / `private_new`, field defaults, `@prop(readonly)`, accessor overrides, `notify.emit("p")`, `@internal`, `@error_result(v)`, doc comments, `--public-header` |
 | 0.28.0 | `@gtype(boxed, refcounted)` (ref/unref, finalize hook; gir.md), top-level `inline c { .. }` (inline.md); libtallow-suet written in Tallow |
@@ -55,7 +56,9 @@ host() { return "h".dup(); }
 
 ## Types
 
-`i8..i64 u8..u64 int f32 f64 bool str ?T [T] {str: V} {i64: V}`, structs, sums, extern types, `GError`. Pointer types: `str`, arrays, maps, structs, sums with payloads, externs, `GError`. Qualifiers: `own T`, `borrow T`, `?T` (any order). No implicit numeric conversion: `n as i64`. Literals adopt the context's type (default `i64`).
+`i8..i64 u8..u64 int f32 f64 bool str uuid ?T [T] {str: V} {i64: V} {uuid: V}`, structs, sums, extern types, `GError`. Pointer types: `str`, arrays, maps, structs, sums with payloads, externs, `GError`. Qualifiers: `own T`, `borrow T`, `?T` (any order). No implicit numeric conversion: `n as i64`. Literals adopt the context's type (default `i64`).
+
+`uuid` (0.39): RFC 9562, 16 bytes by value (C `TlwUuid`, nothing to free; nil is `uuid"00000000-0000-0000-0000-000000000000"`; every binding has a value, so never nil by default). Literal `uuid"017f22e2-79b0-7cc3-98c4-dc0c0c07398f"` checked at compile time (36 bytes, `-` at 8/13/18/23, hex either case; else E0109 naming the first bad byte, non-ASCII as `\xhh`). `== != < <= > >=` by unsigned bytes (= text order); `${id}` always lowercase canonical (a spec is E0208); `?uuid` = `TlwOptUuid`; `[uuid]`, struct fields, `{uuid: V}` (equal bytes = one key, `keys()` byte order). suet holds it as its lowercase text. `uuid_new()` makes a version 7 UUID and always will; `uuid_v7()` is the explicit name (later versions get only theirs: `uuid_v4()`, ...). No capability; increasing within a process. `id.version()`, `id.variant()` (7 and 2 for v7), `id.bytes()` (`own [u8]`, 16), `id.unix_ts_ms()` (`?i64`, none unless v7). `uuid_parse(s) -> uuid ! GError` (strict, as a literal; `TLW_UUID_ERROR` codes 0 length, 1 hyphen, 2 digit). `uuid_v7_from(unix_ts_ms, rand: [u8])`: deterministic v7 from a ms (0 to 2^48 - 1) and 10 bytes, version/variant bits set; else panics (RFC 9562 A.6). A v7 id shows when it was made (48-bit Unix ms up front): fine for keys and log ids, but a value that must not reveal a time (a public token) should use v4 once it exists. Not yet (E0209): `@prop`, `@gtype(boxed)` field, `async fn` result, `prop` parameter of type `uuid`; `tallow fuzz`/`verify` skip functions taking one; no arithmetic or `as`; on suet a user `extern fn` cannot take one. Docs: docs/language/types.org#uuid.
 
 ## Statements
 

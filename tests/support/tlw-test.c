@@ -16,6 +16,20 @@ tlw_run_clear(
 	g_clear_pointer(&r->err, g_free);
 }
 
+/* the bytes of a pipe as a string; "" for none */
+static gchar *
+bytes_text(
+	GBytes *b
+){
+	gsize len;
+	const gchar *data;
+
+	if (b == NULL)
+		return g_strdup("");
+	data = g_bytes_get_data(b, &len);
+	return g_strndup(data != NULL ? data : "", len);
+}
+
 /*
  * tlw_test_run:
  * Spawn @argv under coreutils `timeout` (a hung compiler is a failed
@@ -35,8 +49,10 @@ tlw_test_run(
 	g_autoptr(GError) error = NULL;
 	g_autoptr(GPtrArray) full = NULL;
 	g_autofree gchar *secs = NULL;
+	g_autoptr(GBytes) in_bytes = NULL;
+	g_autoptr(GBytes) out_bytes = NULL;
+	g_autoptr(GBytes) err_bytes = NULL;
 	guint i;
-	gchar *out;
 	gchar *err;
 
 	memset(r, 0, sizeof(*r));
@@ -60,18 +76,19 @@ tlw_test_run(
 		r->err = g_strdup(error->message);
 		return;
 	}
-	out = NULL;
-	err = NULL;
-	if (!g_subprocess_communicate_utf8(proc, stdin_text != NULL ? stdin_text : "", NULL,
-	                                   &out, &err, &error)) {
+	/* bytes, not UTF-8: a diagnostic quotes source lines as they are */
+	in_bytes = g_bytes_new_static(stdin_text != NULL ? stdin_text : "",
+		stdin_text != NULL ? strlen(stdin_text) : 0);
+	if (!g_subprocess_communicate(proc, in_bytes, NULL, &out_bytes, &err_bytes, &error)) {
 		r->status = -1;
-		r->out = out != NULL ? out : g_strdup("");
-		r->err = g_strdup_printf("%s\n(communicate failed: %s)", err != NULL ? err : "", error->message);
+		r->out = bytes_text(out_bytes);
+		err = bytes_text(err_bytes);
+		r->err = g_strdup_printf("%s\n(communicate failed: %s)", err, error->message);
 		g_free(err);
 		return;
 	}
-	r->out = out != NULL ? out : g_strdup("");
-	r->err = err != NULL ? err : g_strdup("");
+	r->out = bytes_text(out_bytes);
+	r->err = bytes_text(err_bytes);
 	if (g_subprocess_get_if_exited(proc))
 		r->status = g_subprocess_get_exit_status(proc);
 	else if (g_subprocess_get_if_signaled(proc))

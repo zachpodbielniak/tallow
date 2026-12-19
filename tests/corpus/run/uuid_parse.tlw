@@ -1,0 +1,30 @@
+/* uuid_parse (0.39): RFC 9562 text read as strictly as a uuid"..." literal, in either case; text that is not a UUID is an error naming the offset and the byte out of place */
+pure fn parsed_or_nil(text: str) -> uuid {
+	return match uuid_parse(text) {
+		ok u => u,
+		err _ => uuid"00000000-0000-0000-0000-000000000000",
+	};
+}
+
+fn main() {
+	let texts = [
+		"017F22E2-79B0-7CC3-98C4-DC0C0C07398F",
+		"017f22e2-79b0-7cc3-98c4-dc0c0c07398",
+		"017f22e2_79b0-7cc3-98c4-dc0c0c07398f",
+		"017f22e2-79b0-7cc3-98c4-dc0c0c07398g",
+		"017f22e-279b0-7cc3-98c4-dc0c0c07398f",
+		"017f22e2-79b0-7cc3-98c4-dc0c0c0739é",
+	];
+	for text in texts {
+		match uuid_parse(text) {
+			ok u => print("ok ${u}"),
+			err e => print("err ${e.code}: ${e.message}"),
+		}
+	}
+	let want = uuid"017f22e2-79b0-7cc3-98c4-dc0c0c07398f";
+	let upper = parsed_or_nil("017F22E2-79B0-7CC3-98C4-DC0C0C07398F");
+	print("the literal: ${upper == want}");
+	let id = uuid_new();
+	let text = "${id}";
+	print("round trip: ${parsed_or_nil(text) == id}");
+}

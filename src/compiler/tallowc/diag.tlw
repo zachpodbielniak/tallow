@@ -195,6 +195,7 @@ diag_codes() = [
 	"E0106 invalid character literal",
 	"E0107 unterminated inline block",
 	"E0108 invalid interpolation",
+	"E0109 invalid uuid literal",
 	"E0201 unexpected token",
 	"E0202 expected an expression",
 	"E0203 expected a type",

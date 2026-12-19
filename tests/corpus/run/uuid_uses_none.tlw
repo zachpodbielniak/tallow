@@ -1,0 +1,9 @@
+/* @needs landlock: uuid_v7() needs no capability: under `uses none;`, the whole sandbox, it still reads the clock and getrandom(2) */
+uses none;
+
+fn main() {
+	let a = uuid_v7();
+	let b = uuid_new();
+	print("sandboxed: ${sandbox_active()}");
+	print("version ${a.version()} ${b.version()}, increasing ${a < b}");
+}

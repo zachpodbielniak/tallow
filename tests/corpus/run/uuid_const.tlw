@@ -1,0 +1,19 @@
+/* a top-level uuid constant (0.39): a C file-scope constant, so its 16
+ * bytes are a brace initializer, not a call; typed and untyped, in either
+ * case of hex, read from functions, compared and used as a map key */
+let A6 = uuid"017F22E2-79B0-7CC3-98C4-DC0C0C07398F";
+let MAX: uuid = uuid"ffffffff-ffff-ffff-ffff-ffffffffffff";
+let NIL = uuid"00000000-0000-0000-0000-000000000000";
+
+pure fn is_a6(id: uuid) -> bool {
+	return id == A6;
+}
+
+fn main() {
+	print("${A6}");
+	print("${MAX}");
+	print("${NIL < A6} ${A6 < MAX} ${is_a6(uuid"017f22e2-79b0-7cc3-98c4-dc0c0c07398f")} ${is_a6(MAX)}");
+	var names: {uuid: str} = {};
+	names[A6] = "a6";
+	print("${names[uuid"017f22e2-79b0-7cc3-98c4-dc0c0c07398f"] ?? "?"} ${names[NIL] ?? "?"}");
+}

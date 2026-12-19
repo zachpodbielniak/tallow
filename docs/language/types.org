@@ -20,6 +20,28 @@
 
 Arithmetic needs both operands of one type; convert with =as= (=n as i64=, =c as i64=, =color as i64=). An untyped literal takes the other operand's or the slot's type.
 
+* UUIDs (tallow 0.39)
+:PROPERTIES:
+:CUSTOM_ID: uuid
+:END:
+=uuid= is a 128-bit UUID ([[https://www.rfc-editor.org/rfc/rfc9562][RFC 9562]]), a value like a number: in C a =TlwUuid= of 16 bytes, passed and copied by value, nothing to free. A =uuid"017f22e2-79b0-7cc3-98c4-dc0c0c07398f"= literal is checked as it is read: 36 bytes, hyphens at offsets 8, 13, 18 and 23, a hex digit of either case at every other offset; anything else is E0109, naming the first byte out of place. Every binding is given a value (E0201), so a =uuid= is never nil by default; the nil UUID, all zero (RFC 9562 section 5.9), is written =uuid"00000000-0000-0000-0000-000000000000"=. A top-level =let A6 = uuid"...";= is a constant (a C =const TlwUuid= with its 16 bytes).
+
+- ~==~ and ~!=~ compare the 16 bytes; =<=, =<==, =>=, =>== order them as unsigned bytes, which is also the order of their text.
+- =${id}= is always the 36 lowercase characters (=017f22e2-79b0-7cc3-98c4-dc0c0c07398f=); a format spec is E0208.
+- =?uuid= is a =TlwOptUuid= (={ has, val }=), compared like the other scalar optionals.
+- =[uuid]= is a =GArray= of =TlwUuid=; a struct field of type =uuid= is held inline.
+- ={uuid: V}= is a map keyed by the bytes (=tlw_uuid_map_new=); two equal UUIDs are one key, whatever the case of their text, and =m.keys()= is in byte order.
+
+=uuid_new()= makes a new UUID: a version 7 UUID (RFC 9562 section 5.7), and always version 7, whatever versions are added later; =uuid_v7()= is the explicit form of the same call, and any other version gets only its explicit name (=uuid_v4()=, ...). Neither needs a capability. Successive UUIDs from one process are in increasing order, even within one millisecond. =id.version()= and =id.variant()= read the version and variant fields (=7= and =2= for a v7 UUID), =id.bytes()= is its 16 bytes as an =own [u8]=, and =id.unix_ts_ms()= its millisecond, a =?i64= that is none unless it is a version 7 UUID of the RFC variant.
+
+=uuid_parse(s)= reads text at run time exactly as a literal is read at compile time, either case, and returns =uuid ! GError=: an error in =TLW_UUID_ERROR= (code 0 for the length, 1 for a hyphen, 2 for a hex digit) whose message names the offset and the byte. =uuid_v7_from(unix_ts_ms, rand)= builds a v7 UUID from given parts, deterministically: the millisecond (0 to 2^48 - 1) in the first 6 bytes, the 10 bytes of =rand= in the rest, then the version and variant bits set, as RFC 9562 appendix A.6 builds its example; any other millisecond or number of bytes panics.
+
+A v7 UUID shows when it was made: its first 48 bits are the Unix time in milliseconds, readable by anyone who sees the UUID. That suits database keys and log ids, which it keeps in creation order; a value that must not reveal a time, such as a public token, wants a UUID with no timestamp, version 4, once it exists.
+
+What a =uuid= is not yet: it has no arithmetic and no =as= cast (E0405, E0414); a =@prop= property, a field of a =@gtype(boxed)= struct, an =async fn= result and a =prop= test parameter of type =uuid= are E0209 (store the text, ="${id}"=, there); =tallow fuzz= and =tallow verify= skip a function that takes one; and on suet only the standard library's =extern fn= declarations can take or return one.
+
+On suet a =uuid= is its lowercase text, so both backends compare, order, print and key maps alike; =uuid_new()= and the other prelude =uuid= functions reach the runtime through =suet_uuid_*= stand-ins that take and return that text.
+
 * Pointer types and ownership
 :PROPERTIES:
 :CUSTOM_ID: pointers
@@ -37,7 +59,7 @@ Arithmetic needs both operands of one type; convert with =as= (=n as i64=, =c as
 :CUSTOM_ID: containers
 :END:
 - =[T]= — =GPtrArray *= for pointer elements (with the element free function when owning), =GArray *= for scalars. =[borrow str]= holds borrowed strings.
-- ={K: V}= — =GHashTable *=. Keys are =str= (copied in) or =i64= (boxed). Scalar values are boxed.
+- ={K: V}= — =GHashTable *=. Keys are =str= (copied in), =i64= or =uuid= (boxed). Scalar values are boxed.
 
 See [[file:collections.org][collections]].
 

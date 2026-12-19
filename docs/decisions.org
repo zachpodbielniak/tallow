@@ -388,3 +388,13 @@ A game runs a sandboxed player program on an in-game computer a little every tic
 - *A yield is a request, not a return code.* A sentinel result would need a value of every result type, or a special GValue the host could confuse with data; a call on the =TallowSuet= is unambiguous, and returning =FALSE= outside a task tells a host function it must answer itself (one binding serves tasks and plain calls).
 - *One task per =TallowSuet=.* The loaded program has one machine with one stack; two live tasks would need a stack per task and the collector marking all of them. A game runs one program per computer, so one =TallowSuet= per computer is the natural shape, and the rule keeps every existing invariant (=vm_idle= before a call, roots, generations). Operations that would idle the machine under a live task are =BUSY=; reading values is not.
 - *No locking.* A =TallowSuet= is already single-threaded at a time; a task adds no thread state, so slices may move between threads as long as the host serialises them. A lock would only hide a host bug and cost every slice.
+
+** The uuid type (0.39)
+:PROPERTIES:
+:CUSTOM_ID: uuid
+:END:
+A UUID is a key in most programs that talk to a database or a log, and as a =str= nothing stops it being empty, misspelt or in another case ([[file:language/types.org::#uuid][UUIDs]]).
+- *A value, not a pointer.* 16 bytes held inline: nothing to free, no null, and an array of them is one block. A literal is checked by the compiler, so it is emitted as its bytes and cannot fail at run time.
+- *=uuid_new()= is version 7.* Keys made in order keep a B-tree index compact. The cost is that a v7 UUID shows when it was made, which the docs say; another version gets only its explicit name, so the meaning of =uuid_new()= never changes.
+- *Increasing within a process.* RFC 9562 section 6.2, Method 2: =rand_a= and =rand_b= are one 74-bit counter with a random start each millisecond and a random step. A fork clears the child's state, so parent and child never continue one sequence.
+- *Text on suet.* The VM has no 16-byte value. The canonical lowercase text compares, orders and hashes as the bytes do, so nothing in the machine changes; =suet_uuid_*= functions convert at the runtime's edge.
