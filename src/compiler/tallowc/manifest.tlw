@@ -48,7 +48,7 @@ struct Manifest {
 	uses: own [str],
 	cflags: own str,
 	libs: own str,
-	/* every warning is an error, @critical contracts are proved (0.39) */
+	/* every warning is an error, @critical contracts are proved (0.40) */
 	strict: bool,
 	/* what `tallow test` runs */
 	tests: own [str],

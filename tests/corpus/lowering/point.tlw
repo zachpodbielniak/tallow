@@ -1,4 +1,4 @@
-/* @point newtypes (0.39): the base type's operators */
+/* @point newtypes (0.40): the base type's operators */
 @point
 newtype Seat = i64;
 

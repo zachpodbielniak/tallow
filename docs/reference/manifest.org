@@ -73,7 +73,7 @@ Paths are relative to the directory holding =tallow.yaml= (absolute paths are ta
 | =uses= | list of pkg-config names | =[]= | =$(pkg-config --cflags --libs ...)= on every =gcc= command; checked with =pkg-config --exists= first; =list-packages= maps them to Fedora packages |
 | =cflags= | string | none | appended to every =gcc= command |
 | =libs= | string | none | appended after the C file (=-lm=, =-L...=) |
-| =strict= (0.39) | =true= or =false= | =false= | [[#strict][strict mode]] for every command on the project, and for its files in the language server |
+| =strict= (0.40) | =true= or =false= | =false= | [[#strict][strict mode]] for every command on the project, and for its files in the language server |
 | =tests= | list of files or directories | =sources= plus =tests= | what =tallow test= runs (paths that do not exist are skipped) |
 | =targets= | mapping of target names | one =program= named =name= with entry =src/main.tlw= | what =tallow build= builds |
 
@@ -148,7 +148,7 @@ The scaffolded Makefile keeps the three-file pattern working: =make= runs =tallo
 :PROPERTIES:
 :CUSTOM_ID: strict
 :END:
-New in tallow 0.39. =strict: true= is one switch for a project that wants nothing risky to pass unseen. On a single file it is =--strict= (check, build, run, test, fuzz, render). It turns these into errors:
+New in tallow 0.40. =strict: true= is one switch for a project that wants nothing risky to pass unseen. On a single file it is =--strict= (check, build, run, test, fuzz, render). It turns these into errors:
 
 | What | Without strict |
 |------+----------------|

@@ -1,4 +1,4 @@
-/* tallow.crypto (0.39): FIPS 180-4 and RFC 4231 vectors */
+/* tallow.crypto (0.40): FIPS 180-4 and RFC 4231 vectors */
 import tallow.crypto;
 import tallow.encoding as Enc;
 

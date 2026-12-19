@@ -1,4 +1,4 @@
-/* @point newtypes (0.39): what adds and what does not */
+/* @point newtypes (0.40): what adds and what does not */
 import tallow.time;
 
 @point

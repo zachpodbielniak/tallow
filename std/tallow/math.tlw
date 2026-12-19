@@ -11,7 +11,7 @@
  * `checked_*` (an optional, `none` on overflow), `wrapping_*` (two's
  * complement; `wrap_u64` / `wrap_i64` and `wrapping_*_u64` for casts and
  * u64, 0.35.2) and `saturating_*` (clamped). Plain signed
- * `+ - *` panic on overflow in what tallow compiles (0.39); in the C of
+ * `+ - *` panic on overflow in what tallow compiles (0.40); in the C of
  * `tallow render` they are C arithmetic, where it is undefined. Everything here
  * is `pure`.
  */

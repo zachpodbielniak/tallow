@@ -112,7 +112,7 @@ struct Compiler {
 	@prop reloadable: bool = false,
 	/** Whether loaded programs panic on signed integer overflow (the
 	 * default) instead of wrapping; renders always write the plain
-	 * operators (since 0.39). */
+	 * operators (since 0.40). */
 	@prop overflow_checks: bool = true,
 	/** How loading compiles C to a shared object. */
 	@prop backend: Backend = .auto,

@@ -785,7 +785,7 @@ test "scale factors are exact ratios" {
 	assert(d.num == 1000);
 	assert(unit_ratio_text("0").err == 3);
 	assert(unit_ratio_text("12345678901234567890").err == 2);
-	/* far exponents are refused at once, not multiplied out (0.39) */
+	/* far exponents are refused at once, not multiplied out (0.40) */
 	assert(unit_ratio_text("9999e999999999999999").err == 2);
 	assert(unit_ratio_text("1e99999999999999999999").err == 2);
 	assert(unit_ratio_text("1E-400").err == 2);

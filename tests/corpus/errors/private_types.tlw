@@ -1,4 +1,4 @@
-/* @private types (0.39): no way around the module's own functions */
+/* @private types (0.40): no way around the module's own functions */
 import lib.vault as V;
 import lib.vault;
 

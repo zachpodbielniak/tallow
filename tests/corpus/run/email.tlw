@@ -1,4 +1,4 @@
-/* tallow.email (0.39): the addresses people have, and nothing else */
+/* tallow.email (0.40): the addresses people have, and nothing else */
 import tallow.email;
 
 fn code(e: GError) -> str {

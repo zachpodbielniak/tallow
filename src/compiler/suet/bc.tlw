@@ -154,16 +154,16 @@ let OP_MVALS = 109;
  * (no other clause is being evaluated), chk_end ends it */
 let OP_CHK_BEGIN = 110;
 let OP_CHK_END = 111;
-/* x.expect("why") (0.39): the operand is the reason's string */
+/* x.expect("why") (0.40): the operand is the reason's string */
 let OP_EXPECT = 112;
-/* checked signed arithmetic (0.39): `+ - * **` and `-` that panic when the
+/* checked signed arithmetic (0.40): `+ - * **` and `-` that panic when the
  * result does not fit the operand's bits (8, 16, 32 or 64) */
 let OP_TADD = 113;
 let OP_TSUB = 114;
 let OP_TMUL = 115;
 let OP_TPOW = 116;
 let OP_TNEG = 117;
-/* an error value from its message, code and domain (a @gerror type, 0.39) */
+/* an error value from its message, code and domain (a @gerror type, 0.40) */
 let OP_NEW_ERR = 118;
 let OP_LAST = 119;
 

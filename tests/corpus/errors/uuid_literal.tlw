@@ -1,0 +1,9 @@
+/* E0109: a uuid literal must be RFC 9562 text; each fault is named where it is */
+fn main() {
+	let short = uuid"017f22e2-79b0-7cc3-98c4-dc0c0c07398";
+	let hyphen = uuid"017f22e2_79b0-7cc3-98c4-dc0c0c07398f";
+	let digit = uuid"017f22e2-79b0-7cc3-98c4-dc0c0c07398g";
+	let misplaced = uuid"017f22e-279b0-7cc3-98c4-dc0c0c07398f";
+	let wide = uuid"017f22e2-79b0-7cc3-98c4-dc0c0c0739é";
+	print("${short} ${hyphen} ${digit} ${misplaced} ${wide}");
+}

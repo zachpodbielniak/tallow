@@ -1477,3 +1477,108 @@ suet_prop_set_obj(
 	prop_write(o, name, &v);
 	g_value_unset(&v);
 }
+
+/**
+ * suet_uuid_v7:
+ *
+ * tlw_uuid_v7() for suet, which holds a uuid as its text.
+ *
+ * Returns: (transfer full): a new version 7 UUID, 36 lowercase characters
+ */
+gchar *
+suet_uuid_v7(
+	void
+){
+	return tlw_uuid_to_str(tlw_uuid_v7());
+}
+
+/**
+ * suet_uuid_version:
+ * @text: a uuid as suet holds it, its canonical text
+ *
+ * Returns: tlw_uuid_version() of it
+ */
+gint64
+suet_uuid_version(
+	const gchar    *text
+){
+	return tlw_uuid_version(tlw_uuid_literal(text));
+}
+
+/**
+ * suet_uuid_variant:
+ * @text: a uuid as suet holds it, its canonical text
+ *
+ * Returns: tlw_uuid_variant() of it
+ */
+gint64
+suet_uuid_variant(
+	const gchar    *text
+){
+	return tlw_uuid_variant(tlw_uuid_literal(text));
+}
+
+/**
+ * suet_uuid_parse:
+ * @text: text that may be a UUID, in either case
+ * @error: return location for a #GError in #TLW_UUID_ERROR
+ *
+ * tlw_uuid_parse() for suet.
+ *
+ * Returns: (transfer full) (nullable): the UUID as suet holds it, 36
+ *   lowercase characters, or %NULL with @error set
+ */
+gchar *
+suet_uuid_parse(
+	const gchar    *text,
+	GError        **error
+){
+	TlwUuid u;
+
+	if (!tlw_uuid_parse(text, &u, error))
+		return NULL;
+	return tlw_uuid_to_str(u);
+}
+
+/**
+ * suet_uuid_v7_from:
+ * @unix_ts_ms: milliseconds since the Unix epoch, 0 to 2^48 - 1
+ * @rand: (element-type guint8): TLW_UUID_V7_RAND_BYTES bytes
+ *
+ * tlw_uuid_v7_from() for suet.
+ *
+ * Returns: (transfer full): the UUID, 36 lowercase characters
+ */
+gchar *
+suet_uuid_v7_from(
+	gint64     unix_ts_ms,
+	GArray    *rand
+){
+	return tlw_uuid_to_str(tlw_uuid_v7_from(unix_ts_ms, rand));
+}
+
+/**
+ * suet_uuid_bytes:
+ * @text: a uuid as suet holds it, its canonical text
+ *
+ * Returns: (transfer full) (element-type guint8): tlw_uuid_bytes() of it
+ */
+GArray *
+suet_uuid_bytes(
+	const gchar    *text
+){
+	return tlw_uuid_bytes(tlw_uuid_literal(text));
+}
+
+/**
+ * suet_uuid_unix_ts_ms: (skip)
+ * @text: a uuid as suet holds it, its canonical text
+ *
+ * Returns: tlw_uuid_unix_ts_ms() of it
+ */
+TlwOptI64
+suet_uuid_unix_ts_ms(
+	const gchar    *text
+){
+	return tlw_uuid_unix_ts_ms(tlw_uuid_literal(text));
+}

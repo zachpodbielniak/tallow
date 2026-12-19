@@ -1,0 +1,29 @@
+/* what a uuid is not yet (0.39): no arithmetic, cast or condition (E0405,
+ * E0414, E0401, E0411), no property, boxed field or async result (E0209); and
+ * uuid_new() has an effect, so pure code cannot call it (E0608) */
+@gtype
+struct Item {
+	@prop id: uuid,
+}
+
+@gtype(boxed)
+struct Key {
+	id: uuid,
+}
+
+async fn fetch() -> uuid {
+	return uuid"017f22e2-79b0-7cc3-98c4-dc0c0c07398f";
+}
+
+pure fn fresh() -> uuid {
+	return uuid_new();
+}
+
+fn main() {
+	let a = fresh();
+	let n = a as i64;
+	let s = a + a;
+	if a {
+		print("${n} ${s}");
+	}
+}

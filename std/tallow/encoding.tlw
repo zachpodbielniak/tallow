@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /*
- * tallow.encoding - bytes as text (tallow 0.39): base64, base64url,
+ * tallow.encoding - bytes as text (tallow 0.40): base64, base64url,
  * base32, base32hex and hex by RFC 4648, all `pure`.
  *
  *   import tallow.encoding as Enc;

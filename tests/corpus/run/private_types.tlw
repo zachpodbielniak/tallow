@@ -1,4 +1,4 @@
-/* @private types (0.39): outside the module a value is read, passed and stored, never made */
+/* @private types (0.40): outside the module a value is read, passed and stored, never made */
 import lib.vault as V;
 
 struct Offer {

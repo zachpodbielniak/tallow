@@ -90,7 +90,7 @@ pure fn suet_arith(op: i64, a: i64, b: i64) -> i64 {
 	return 0;
 }
 
-/* a checked operation (0.39) in 64 bits; none when it overflows */
+/* a checked operation (0.40) in 64 bits; none when it overflows */
 pure fn suet_checked(op: i64, a: i64, b: i64) -> ?i64 {
 	if op == OP_TADD {
 		return M.checked_add(a, b);

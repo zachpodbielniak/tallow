@@ -1,4 +1,4 @@
-/* @critical (0.39) is for functions */
+/* @critical (0.40) is for functions */
 @critical
 struct Account {
 	balance: i64,

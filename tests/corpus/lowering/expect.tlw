@@ -1,4 +1,4 @@
-/* x.expect("why") (0.39): the reason goes into the panic */
+/* x.expect("why") (0.40): the reason goes into the panic */
 pure fn port(text: str) -> i64 {
 	return text.parse_i64().expect("a number, checked by the caller");
 }

@@ -864,7 +864,7 @@ pure fn walk_pat(o: Occs, c: Compiler, b: [u8], m: i64, p: Pattern) {
 
 pure fn is_prim_name(n: str) -> bool {
 	return n == "i8" || n == "i16" || n == "i32" || n == "i64" || n == "u8" || n == "u16" || n == "u32" || n == "u64" ||
-		n == "int" || n == "f32" || n == "f64" || n == "str" || n == "bool" || n == "GError" || n == "Self";
+		n == "int" || n == "f32" || n == "f64" || n == "str" || n == "bool" || n == "GError" || n == "uuid" || n == "Self";
 }
 
 /* the unit names in `f64<m/s>` and `5.0<m>` (tallow 0.30): references to the unit items */
@@ -1161,7 +1161,7 @@ pure fn module_occs(c: Compiler, m: i64) -> own Occs {
 	for i in 0..md.items.len() {
 		walk_item(o, c, b, m, m * ITEM_SHIFT + i);
 	}
-	/* `Email(x)`: the checker left only x (0.39) */
+	/* `Email(x)`: the checker left only x (0.40) */
 	for r in c.nt_refs {
 		if r.loc.src == md.src {
 			occ_item(o, c, b, find_word(b, r.loc.off, item_of(c, r.item).name, 256), r.item, false);
@@ -2331,7 +2331,7 @@ pure fn value_members(c: Compiler, m: i64, t: i64) -> own [Cand] {
 	}
 	let k = x.kind;
 	if k == KNew {
-		/* a newtype (0.39): the way out, and its own methods below */
+		/* a newtype (0.40): the way out, and its own methods below */
 		let out_by = match item_of(c, x.item).is_secret { true => "expose", false => "raw" };
 		builtin(out, out_by, "${out_by}() -> ${tname(c, item_of(c, x.item).nt_base)}");
 		seen[out_by] = true;
@@ -2475,7 +2475,7 @@ pure fn keyword_list() -> own [str] = ["module", "import", "as", "extern", "fn",
 	"uses", "requires", "ensures", "decreases", "invariant", "self", "ok", "err"];
 
 pure fn prim_list() -> own [str] = ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "int", "f32", "f64", "str",
-	"bool", "GError"];
+	"bool", "GError", "uuid"];
 
 pure fn builtin_fn_list() -> own [str] = ["panic", "exit", "assert", "fail", "block", "take", "replace"];
 

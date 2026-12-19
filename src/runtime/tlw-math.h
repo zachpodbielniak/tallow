@@ -355,7 +355,7 @@ tlw_trap_pow_i64(
 );
 
 /*
- * tlw_trap_OP_TYPE (0.39): signed `+ - *` that panic when the result does
+ * tlw_trap_OP_TYPE (0.40): signed `+ - *` that panic when the result does
  * not fit the type, and tlw_trap_OP_to_TYPE for `x += e`. `tallow build`,
  * run, test and fuzz write these for the plain operators; see
  * docs/language/math.org#overflow.

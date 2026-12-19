@@ -1,4 +1,4 @@
-/* .expect needs its reason written down (0.39) */
+/* .expect needs its reason written down (0.40) */
 fn main() {
 	let a: ?i64 = 1;
 	let why = "because";

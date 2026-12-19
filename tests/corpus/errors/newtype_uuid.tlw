@@ -1,0 +1,18 @@
+/* a newtype over uuid is not a uuid, nor another newtype over it (0.40),
+ * and a uuid takes no format specification through it either */
+newtype AccountId = uuid;
+newtype OrderId = uuid;
+
+fn load(id: AccountId) {
+	print("${id}");
+}
+
+fn main() {
+	let u = uuid"017f22e2-79b0-7cc3-98c4-dc0c0c07398f";
+	let order = OrderId(u);
+	load(u);
+	load(order);
+	print("${order == AccountId(u)}");
+	print("${order:>40}");
+	print("${order.version()}");
+}

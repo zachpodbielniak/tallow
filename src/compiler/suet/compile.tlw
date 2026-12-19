@@ -257,13 +257,16 @@ pure fn unsup(b_in: own Bc, l: Loc, what: str) -> own Bc {
 
 /* ---- types ---- */
 
+/*
+ * kind: what the VM holds a value of type t as. A uuid (0.39) is its
+ * canonical text, 36 lowercase bytes, so it compares, orders, formats and
+ * keys a map as that string does, in the same order as its 16 bytes
+ */
 pure fn kind(b: Bc, t: i64) -> TKind {
 	if t < 0 {
 		return KError;
 	}
 	if b.c.types[t].kind == KUuid {
-		/* a uuid is its canonical text here (0.39): equal and ordered the
-		 * same; the runtime's `_s` functions take and give text */
 		return KStr;
 	}
 	return b.c.types[t].kind;
@@ -329,7 +332,7 @@ pure fn mkind(c: Compiler, t: i64, ownp: bool) -> own str {
 		return "x:an unknown type".dup();
 	}
 	let x = c.types[t];
-	let k = match x.kind { KUuid => KStr, o => o };
+	let k = x.kind;
 	var q = "";
 	if x.nullable {
 		q = "?";
@@ -452,19 +455,14 @@ pure fn ext_item(b_in: own Bc, id: i64) -> own Bc {
 	let it = item_of(c, id);
 	let m = id / ITEM_SHIFT;
 	var params: [str] = [];
-	var texts = it.ret_ty >= 0 && c.types[it.ret_ty].kind == KUuid;
 	for prm in item_params(c, it) {
 		params.push(mkind(c, prm.ty, prm.ownp));
-		texts = texts || (prm.ty >= 0 && c.types[prm.ty].kind == KUuid);
 	}
 	var cname = "".dup();
 	var fallible = false;
 	match it.k {
 		IExternFn { cname = cn, fallible = fl, .. } => {
 			cname = cn.dup();
-			if texts {
-				cname = "${cn}_s";
-			}
 			fallible = fl;
 		}
 		_ => {}
@@ -495,8 +493,26 @@ pure fn ext_item(b_in: own Bc, id: i64) -> own Bc {
 	if ns.len() > 0 {
 		name = "${ns}.${it.name}";
 	}
-	/* the text of a uuid result is ours to free */
-	var ret = mkind(c, it.ret_ty, it.ret_own || (it.ret_ty >= 0 && c.types[it.ret_ty].kind == KUuid));
+	var ret = mkind(c, it.ret_ty, it.ret_own);
+	/* a uuid crosses as its text (see kind): suet_uuid_* in suet-rt.c take
+	 * and return that text for the runtime tlw_uuid_* functions */
+	if ns.len() == 0 && cname.starts_with("tlw_uuid_") && module_in_std(c, m) {
+		var uses_uuid = it.ret_ty >= 0 && c.types[it.ret_ty].kind == KUuid;
+		var pi = 0;
+		for prm in item_params(c, it) {
+			if prm.ty >= 0 && c.types[prm.ty].kind == KUuid {
+				params[pi] = "str".dup();
+				uses_uuid = true;
+			}
+			pi += 1;
+		}
+		if uses_uuid {
+			if it.ret_ty >= 0 && c.types[it.ret_ty].kind == KUuid {
+				ret = "ostr".dup();
+			}
+			cname = "suet_uuid_${cname[9..]}";
+		}
+	}
 	var free_fn = "".dup();
 	if it.ret_ty >= 0 {
 		free_fn = free_of(c, it.ret_ty);
@@ -855,7 +871,7 @@ pure fn arith(b_in: own Bc, op: Op, t: i64) -> own Bc {
 	}
 	let u = is_unsigned(k);
 	if !u && !b.c.wrap_overflow && (op == OpAdd || op == OpSub || op == OpMul || op == OpPow) {
-		/* checked (0.39), as in what `tallow build` compiles */
+		/* checked (0.40), as in what `tallow build` compiles */
 		let w = match int_bits(k) { 0 => 64, n => n };
 		return match op {
 			OpAdd => op1(b, OP_TADD, w),
@@ -1191,7 +1207,7 @@ pure fn cbuiltin(b_in: own Bc, e: Expr, callee: Expr, args: [Expr]) -> own Bc {
 		return op0(b, OP_UNWRAP);
 	}
 	if bi == BErrorNew {
-		/* Domain.Code.error(msg): as g_error_new_literal (0.39) */
+		/* Domain.Code.error(msg): as g_error_new_literal (0.40) */
 		b = cx(b, args[0]);
 		b = crecv(b, callee);
 		b = error_domain(b, recv_ty(callee));
@@ -1604,6 +1620,7 @@ pure fn cx(b_in: own Bc, e: Expr) -> own Bc {
 		}
 		EAwait { .. } => return unsup(b, e.loc, "async functions and block()"),
 		ECommand { .. } => return ccommand(b, e),
+		EUuid { text } => return push_str(b, text.lower()),
 		EGlob { pattern } => {
 			b = cx(b, pattern);
 			b = ext_rt(b, "tlw_glob", ["str"], "ostrv", false, "");
@@ -2798,7 +2815,7 @@ pure fn tydesc(b_in: own Bc, t: i64) -> own Bc {
 		b = tydesc(b, x.elem);
 		let e = b.r;
 		d.sub.push(e);
-		if c.types[x.key].kind == KStr {
+		if kind(b, x.key) == KStr {
 			d.k = "smap".dup();
 			d.name = "{str: ${b.tys[e].name}}";
 			d.gv = gv_all("a{s", [b.tys[e].gv.dup()], "}");

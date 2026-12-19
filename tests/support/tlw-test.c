@@ -16,18 +16,18 @@ tlw_run_clear(
 	g_clear_pointer(&r->err, g_free);
 }
 
-/* a NUL-terminated copy of what a child wrote (which need not be UTF-8) */
+/* the bytes of a pipe as a string; "" for none */
 static gchar *
 bytes_text(
 	GBytes *b
 ){
-	gsize n = 0;
+	gsize len;
 	const gchar *data;
 
 	if (b == NULL)
 		return g_strdup("");
-	data = (const gchar *)g_bytes_get_data(b, &n);
-	return g_strndup(data != NULL ? data : "", n);
+	data = g_bytes_get_data(b, &len);
+	return g_strndup(data != NULL ? data : "", len);
 }
 
 /*
@@ -49,10 +49,11 @@ tlw_test_run(
 	g_autoptr(GError) error = NULL;
 	g_autoptr(GPtrArray) full = NULL;
 	g_autofree gchar *secs = NULL;
-	g_autoptr(GBytes) in = NULL;
-	g_autoptr(GBytes) out = NULL;
-	g_autoptr(GBytes) err = NULL;
+	g_autoptr(GBytes) in_bytes = NULL;
+	g_autoptr(GBytes) out_bytes = NULL;
+	g_autoptr(GBytes) err_bytes = NULL;
 	guint i;
+	gchar *err;
 
 	memset(r, 0, sizeof(*r));
 	secs = g_strdup_printf("%u", timeout_s);
@@ -75,17 +76,19 @@ tlw_test_run(
 		r->err = g_strdup(error->message);
 		return;
 	}
-	/* bytes, not UTF-8: a diagnostic quotes the source line as it is, and a
-	 * mutant (test-robustness) may have cut a character in two */
-	in = g_bytes_new(stdin_text != NULL ? stdin_text : "", stdin_text != NULL ? strlen(stdin_text) : 0);
-	if (!g_subprocess_communicate(proc, in, NULL, &out, &err, &error)) {
+	/* bytes, not UTF-8: a diagnostic quotes source lines as they are */
+	in_bytes = g_bytes_new_static(stdin_text != NULL ? stdin_text : "",
+		stdin_text != NULL ? strlen(stdin_text) : 0);
+	if (!g_subprocess_communicate(proc, in_bytes, NULL, &out_bytes, &err_bytes, &error)) {
 		r->status = -1;
-		r->out = bytes_text(out);
-		r->err = g_strdup_printf("(communicate failed: %s)", error->message);
+		r->out = bytes_text(out_bytes);
+		err = bytes_text(err_bytes);
+		r->err = g_strdup_printf("%s\n(communicate failed: %s)", err, error->message);
+		g_free(err);
 		return;
 	}
-	r->out = bytes_text(out);
-	r->err = bytes_text(err);
+	r->out = bytes_text(out_bytes);
+	r->err = bytes_text(err_bytes);
 	if (g_subprocess_get_if_exited(proc))
 		r->status = g_subprocess_get_exit_status(proc);
 	else if (g_subprocess_get_if_signaled(proc))

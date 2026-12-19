@@ -1414,7 +1414,7 @@ test_lsp_shutdown_bounded(
 /*
  * test_lsp_newtypes:
  *
- * newtypes (0.39): hover names a value's newtype, and go-to-definition,
+ * newtypes (0.40): hover names a value's newtype, and go-to-definition,
  * references and rename find the name where it is used as a constructor
  * (the checker rewrites `Email(x)` to x, the tools must not lose it).
  */

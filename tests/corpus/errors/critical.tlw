@@ -1,4 +1,4 @@
-/* @critical (0.39) needs a contract the verifier can read */
+/* @critical (0.40) needs a contract the verifier can read */
 @critical
 pure fn plain(n: i64) -> i64 = n + 1;
 

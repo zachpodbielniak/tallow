@@ -524,7 +524,7 @@ fn search_for(sv: Server, path: str) -> own [str] {
 	return out;
 }
 
-/* does the document's project say `strict: true` (0.39)? */
+/* does the document's project say `strict: true` (0.40)? */
 fn project_strict(path: str) -> bool {
 	let man = find_manifest_from(path.dirname());
 	if man.len() == 0 {
@@ -812,7 +812,7 @@ fn diag_array(sv: Server, c: Compiler, path: str) -> own str {
 		}
 		items.push("{\"range\":${range_json(b, ls, off, off + n, sv.utf8)},\"severity\":1,\"code\":${json_quote(r.code)},\"source\":\"tallow\",\"message\":${json_quote(r.msg)}${extra}}");
 	}
-	/* warnings (0.39) */
+	/* warnings (0.40) */
 	for r in c.d.warns {
 		if r.src != src {
 			continue;

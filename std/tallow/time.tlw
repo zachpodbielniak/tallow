@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /*
- * tallow.time - moments and durations (tallow 0.39).
+ * tallow.time - moments and durations (tallow 0.40).
  *
  *   import tallow.time;
  *   let t = timestamp_parse("1996-12-19T16:39:57-08:00")?;

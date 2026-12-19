@@ -327,7 +327,7 @@ run_in(
 /*
  * test_strict:
  *
- * strict mode (0.39): a project's `strict: true` (or --strict) makes every
+ * strict mode (0.40): a project's `strict: true` (or --strict) makes every
  * warning an error, refuses --overflow=wrap and, with a solver, proves the
  * contracts of `@critical` functions (E1704); check --unsafe-report prints
  * where the program steps past the checks.
@@ -451,7 +451,7 @@ test_strict(
 /*
  * test_overflow:
  *
- * signed overflow (0.39) is a panic with the place and the operands in what
+ * signed overflow (0.40) is a panic with the place and the operands in what
  * `run` compiles, two's complement with --overflow=wrap, and the plain C
  * operator in `render`; suet panics too, and unsigned arithmetic is modulo
  * 2^n everywhere.
@@ -729,8 +729,8 @@ test_test(
  * units of measure (0.30): the test blocks of tallowc.units, the pure
  * algebra the checker combines units with (normalized keys, `*`, `/`,
  * powers, how units are shown and mangled), and those of
- * tallowc.measure (0.39), which names say they measure something, and
- * of tallow.crypto (0.39), the long vector of SHA-256.
+ * tallowc.measure (0.40), which names say they measure something, and
+ * of tallow.crypto (0.40), the long vector of SHA-256.
  */
 static void
 test_unit_algebra(

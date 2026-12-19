@@ -1,4 +1,4 @@
-/* tallow.json (0.39): a Json is made by the module's functions, so it can always be written */
+/* tallow.json (0.40): a Json is made by the module's functions, so it can always be written */
 import tallow.json;
 
 @secret newtype Token = str;

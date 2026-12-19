@@ -1,4 +1,4 @@
-/* x.expect("why") (0.39): unwrap that says why it cannot fail */
+/* x.expect("why") (0.40): unwrap that says why it cannot fail */
 struct Slot { name: ?str }
 
 pure fn first(xs: [i64]) -> i64 {

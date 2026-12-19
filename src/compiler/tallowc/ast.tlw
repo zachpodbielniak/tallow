@@ -33,9 +33,9 @@ type Builtin =
 	| BCallClosure | BFnValue | BSignalConnect | BWeakUpgrade | BAppRun | BDictCall | BSignalEmit | BBlock | BProc | BProp
 	| BTake | BReplace
 	| BErrorNew | BErrorMatches | BNotify
-	/* `Email(x)` and `e.raw()` (0.39): rewritten to the value itself once checked */
+	/* `Email(x)` and `e.raw()` (0.40): rewritten to the value itself once checked */
 	| BNewWrap | BNewRaw
-	/* `x.expect("why")` (0.39): unwrap whose panic says why it cannot happen */
+	/* `x.expect("why")` (0.40): unwrap whose panic says why it cannot happen */
 	| BOptExpect;
 
 /* ---- syntactic types ---- */
@@ -147,6 +147,8 @@ type ExprK =
 	| EAwait { operand: own Expr }
 	| ECommand { words: own [Expr], stage_ends: own [i64], redir_ops: own [str], redir_targets: own [Expr] }
 	| EGlob { pattern: own Expr }
+	/* uuid"text" (0.39): the text as written, checked by the parser */
+	| EUuid { text: own str }
 	| EHole
 	/* contracts (tallow 0.34): `old(e)` in an `ensures`, the value of `e`
 	 * on entry; the checker gives it a capture symbol (Expr.sym) */
@@ -375,7 +377,7 @@ type ItemK =
 	 * scaled unit: a base of its own, scale_num/scale_den of its factors
 	 * (scale_text as written; "" when not scaled) */
 	| IUnit { factors: own [UnitFactor], alias: bool, scale_text: own str, scale_num: i64, scale_den: i64 }
-	/* `newtype Email = str;` (0.39): a type of its own with the C of its base */
+	/* `newtype Email = str;` (0.40): a type of its own with the C of its base */
 	| INewtype { base: own TypeExpr };
 
 /* a method an `iface` requires: `fn name(self, ...) -> R;` */
@@ -555,19 +557,19 @@ struct Item {
 	 * in its signature and body (tallowc.units: "fn'id:u") */
 	uparams: own [str],
 	uvar_keys: own [str],
-	/* a newtype (0.39): its base type once resolved, and the resolution's
+	/* a newtype (0.40): its base type once resolved, and the resolution's
 	 * state (0 not yet, 1 under way, 2 done) */
 	nt_base: i64,
 	nt_state: i64,
-	/* `@private` (0.39): only the declaring module makes values of this
+	/* `@private` (0.40): only the declaring module makes values of this
 	 * newtype, struct or sum, or assigns the struct's fields */
 	is_private: bool,
-	/* `@secret newtype` (0.39): never printed or compared, wiped when freed */
+	/* `@secret newtype` (0.40): never printed or compared, wiped when freed */
 	is_secret: bool,
-	/* `@point newtype` (0.39): two subtract to the base, and the base
+	/* `@point newtype` (0.40): two subtract to the base, and the base
 	 * shifts one; they do not add */
 	is_point: bool,
-	/* `@critical fn` (0.39): a strict build proves its contract */
+	/* `@critical fn` (0.40): a strict build proves its contract */
 	is_critical: bool,
 }
 

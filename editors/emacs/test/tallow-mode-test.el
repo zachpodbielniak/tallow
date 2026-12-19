@@ -170,6 +170,13 @@ mode's."
 
 ;;;; Font-lock
 
+;; uuid (0.39) is a primitive type, in an annotation and before its literal
+(ert-deftest tallow-mode-test-uuid ()
+  "The uuid type has the face of the other primitive types."
+  (should (member "uuid" tallow-primitive-types))
+  (tallow-mode-test-with-buffer "struct Row {\n\tid: uuid,\n}\n"
+    (should (eq (tallow-mode-test-face-at "uuid") 'font-lock-type-face))))
+
 (ert-deftest tallow-mode-test-font-lock ()
   "Keywords, ownership, pure, signatures, variants, numbers and types."
   (tallow-mode-test-with-buffer

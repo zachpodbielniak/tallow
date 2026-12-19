@@ -1,4 +1,4 @@
-/* tallow.email (0.39): an Email comes from email_parse, and is no str */
+/* tallow.email (0.40): an Email comes from email_parse, and is no str */
 import tallow.email;
 
 fn send(to: Email) {

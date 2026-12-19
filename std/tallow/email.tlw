@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /*
- * tallow.email - email addresses as people have them (tallow 0.39),
+ * tallow.email - email addresses as people have them (tallow 0.40),
  * all `pure`.
  *
  *   import tallow.email;

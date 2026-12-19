@@ -1,4 +1,4 @@
-/* newtypes (0.39) are erased: the C is the C of the base types */
+/* newtypes (0.40) are erased: the C is the C of the base types */
 newtype AccountId = i64;
 newtype Email = str;
 

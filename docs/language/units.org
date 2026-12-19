@@ -193,7 +193,7 @@ fn main() {
 :PROPERTIES:
 :CUSTOM_ID: lint
 :END:
-Units help only where they are written, and =let timeout: i64 = 5000;= is a perfectly good declaration of five thousand of something. Since 0.39 the compiler warns (W1702) in three places where a number is measured and its type does not say in what:
+Units help only where they are written, and =let timeout: i64 = 5000;= is a perfectly good declaration of five thousand of something. Since 0.40 the compiler warns (W1702) in three places where a number is measured and its type does not say in what:
 
 | Code | Write |
 |------+-------|
@@ -264,7 +264,7 @@ An =extern fn= may itself be declared with units (=extern fn c_speed() -> f64<kn
 | E1114 | =.to<U>()= between different dimensions |
 | E1115 | =.to<U>()= on an integer by a factor that is not whole |
 | E1116 | a scale factor that is not a positive exact ratio of 64-bit integers |
-| W1702 | a bare number whose name or use says it is measured (0.39) |
+| W1702 | a bare number whose name or use says it is measured (0.40) |
 | E1501 | an exponent beyond 1000000 in absolute value, written or reached (0.35.1) |
 
 See [[file:../reference/diagnostics.org::#units][the diagnostics reference]].

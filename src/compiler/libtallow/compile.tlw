@@ -46,7 +46,7 @@ struct Outcome {
  * standard library directory and @includes the extra module search path.
  * @render also emits C (and the header); otherwise this only checks.
  * @reloadable renders the --reloadable form a host can hot-reload. @trap
- * renders signed arithmetic that panics on overflow (0.39).
+ * renders signed arithmetic that panics on overflow (0.40).
  */
 fn compile(path: str, source: str, use_source: bool, std: str, includes: [str], no_line: bool,
 		no_prelude: bool, render: bool, reloadable: bool, trap: bool) -> own Outcome {

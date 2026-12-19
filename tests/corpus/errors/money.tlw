@@ -1,4 +1,4 @@
-/* tallow.money (0.39): no operators, no silent rounding, no Money without its module */
+/* tallow.money (0.40): no operators, no silent rounding, no Money without its module */
 import tallow.money;
 
 unit eur;

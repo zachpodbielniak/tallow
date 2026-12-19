@@ -127,11 +127,11 @@ struct Opts {
 	pkgs: own [str],
 	c_cflags: own str,
 	c_libs: own str,
-	/* --overflow=trap|wrap (0.39), "" for the command's default */
+	/* --overflow=trap|wrap (0.40), "" for the command's default */
 	overflow: own str,
-	/* --strict, or `strict: true` in tallow.yaml (0.39) */
+	/* --strict, or `strict: true` in tallow.yaml (0.40) */
 	strict: bool,
-	/* check --unsafe-report (0.39) */
+	/* check --unsafe-report (0.40) */
 	unsafe_report: bool,
 }
 
@@ -182,7 +182,7 @@ fn front(c: Compiler, o: Opts) -> bool {
 }
 
 /*
- * check_all_of: the checker, and in strict mode (0.39) the proof of every
+ * check_all_of: the checker, and in strict mode (0.40) the proof of every
  * `@critical` function
  */
 fn check_all_of(c: Compiler, o: Opts) -> bool {
@@ -1092,7 +1092,7 @@ fn gcc_flags(c: Compiler) -> own str {
 }
 
 /*
- * set_overflow (0.39): what tallow compiles itself checks signed integer
+ * set_overflow (0.40): what tallow compiles itself checks signed integer
  * arithmetic unless --overflow=wrap; --overflow=trap asks `render` for it
  */
 fn set_overflow(c: Compiler, o: Opts) {

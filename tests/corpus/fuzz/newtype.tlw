@@ -1,4 +1,4 @@
-/* a newtype is not generated (0.39): only its own code makes one */
+/* a newtype is not generated (0.40): only its own code makes one */
 newtype Id = i64;
 
 pure fn bump(x: Id) -> i64

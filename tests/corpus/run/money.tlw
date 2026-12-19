@@ -1,4 +1,4 @@
-/* tallow.money (0.39): currencies, exact amounts, explicit rounding, shares that add up */
+/* tallow.money (0.40): currencies, exact amounts, explicit rounding, shares that add up */
 import tallow.money;
 
 unit eur;

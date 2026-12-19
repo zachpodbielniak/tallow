@@ -1,4 +1,4 @@
-/* tallow.uri (0.39): RFC 3986: its examples, what it refuses, resolution and the normal form */
+/* tallow.uri (0.40): RFC 3986: its examples, what it refuses, resolution and the normal form */
 import tallow.uri;
 
 fn code(e: GError) -> str {

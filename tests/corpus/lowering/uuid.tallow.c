@@ -3,35 +3,21 @@
 
 #include <tallow-rt.h>
 
-/* ---- enums, tags and forward declarations ---- */
-
-typedef struct _Row Row;
-
-/* ---- types ---- */
-
-/* Row (uuid.tlw:4) */
-struct _Row
-{
-	TlwUuid id;
-	TlwOptUuid parent;
-};
-
 /* ---- prototypes ---- */
 
-Row *
-row_new(
-	TlwUuid id,
-	TlwOptUuid parent
-);
-void
-row_free(
-	Row *self
-);
-G_DEFINE_AUTOPTR_CLEANUP_FUNC(Row, row_free)
-
 gboolean
-newer(
+same(
 	TlwUuid a,
+	TlwUuid b
+);
+gboolean
+before(
+	TlwUuid a,
+	TlwUuid b
+);
+gboolean
+maybe_same(
+	TlwOptUuid a,
 	TlwUuid b
 );
 void
@@ -39,94 +25,95 @@ tlw_user_main(
 	void
 );
 
-/* ---- generated helpers ---- */
+/* ---- constants ---- */
 
-/*
- * row_new:
- *
- * Generated constructor for `Row`; owned fields are taken over.
- *
- * Returns: (transfer full): a new `Row`
- */
-Row *
-row_new(
-	TlwUuid id,
-	TlwOptUuid parent
-){
-	Row *self;
-
-	self = g_new0(Row, 1);
-	self->id = id;
-	self->parent = parent;
-	return self;
-}
-
-/*
- * row_free:
- * @self: (transfer full) (nullable): a `Row`
- *
- * Generated destructor: frees the owned fields, then @self.
- */
-void
-row_free(
-	Row *self
-){
-	if (self == NULL)
-		return;
-	g_free(self);
-}
+const TlwUuid A6 = { { 0x01, 0x7f, 0x22, 0xe2, 0x79, 0xb0, 0x7c, 0xc3, 0x98, 0xc4, 0xdc, 0x0c, 0x0c, 0x07, 0x39, 0x8f } };
 
 /* ---- functions ---- */
 
 /*
- * newer:
+ * same:
  * @a: a `uuid`
  * @b: a `uuid`
  *
- * Defined at uuid.tlw:9.
+ * Defined at uuid.tlw:8.
  *
  * Returns: a `bool`
  */
 gboolean
-newer(
+same(
 	TlwUuid a,
 	TlwUuid b
 ){
-	return (a > b);
+	return tlw_uuid_eq(a, b);
+}
+
+/*
+ * before:
+ * @a: a `uuid`
+ * @b: a `uuid`
+ *
+ * Defined at uuid.tlw:12.
+ *
+ * Returns: a `bool`
+ */
+gboolean
+before(
+	TlwUuid a,
+	TlwUuid b
+){
+	return (tlw_uuid_cmp(a, b) < 0);
+}
+
+/*
+ * maybe_same:
+ * @a: a `?uuid`
+ * @b: a `uuid`
+ *
+ * Defined at uuid.tlw:16.
+ *
+ * Returns: a `bool`
+ */
+gboolean
+maybe_same(
+	TlwOptUuid a,
+	TlwUuid b
+){
+	{
+		TlwOptUuid tlw_v0 = tlw_opt_uuid_none();
+		tlw_v0 = tlw_opt_uuid_some(b);
+		return (!(a).has == !(tlw_v0).has && (!(a).has || tlw_uuid_eq((a).val, (tlw_v0).val)));
+	}
 }
 
 /*
  * tlw_user_main:
  *
- * Defined at uuid.tlw:11.
+ * Defined at uuid.tlw:20.
  */
 void
 tlw_user_main(
 	void
 ){
-	TlwUuid a = 0;
-	g_autoptr(Row) r = NULL;
-	g_autoptr(GArray) ids = NULL;
-	a = tlw_uuid_from_u64s(G_GUINT64_CONSTANT(1), G_GUINT64_CONSTANT(2));
-	r = row_new(a, tlw_opt_uuid_none());
+	TlwUuid id = tlw_uuid_nil();
+	g_autoptr(GHashTable) seen = NULL;
+	TlwUuid fresh = tlw_uuid_nil();
+	id = (TlwUuid){ { 0x01, 0x7f, 0x22, 0xe2, 0x79, 0xb0, 0x7c, 0xc3, 0x98, 0xc4, 0xdc, 0x0c, 0x0c, 0x07, 0x39, 0x8f } };
+	seen = tlw_uuid_map_new(g_free);
+	g_hash_table_replace(seen, tlw_uuid_box(id), g_strdup("a6"));
 	{
-		g_autoptr(GArray) tlw_a0 = NULL;
-		TlwUuid tlw_e1 = 0;
-		TlwUuid tlw_e2 = 0;
-		tlw_a0 = g_array_new(FALSE, TRUE, sizeof(TlwUuid));
-		tlw_e1 = a;
-		g_array_append_vals(tlw_a0, &tlw_e1, 1);
-		tlw_e2 = tlw_uuid_from_u64s(G_GUINT64_CONSTANT(3), G_GUINT64_CONSTANT(4));
-		g_array_append_vals(tlw_a0, &tlw_e2, 1);
-		ids = g_steal_pointer(&tlw_a0);
+		g_autofree gchar *tlw_u0 = NULL;
+		TlwUuid tlw_k1 = tlw_uuid_nil();
+		const gchar *tlw_c2 = NULL;
+		g_autofree gchar *tlw_t3 = NULL;
+		tlw_k1 = id;
+		tlw_c2 = ((const gchar *)g_hash_table_lookup(seen, &tlw_k1));
+		tlw_print((tlw_t3 = g_strdup_printf("%s %s %s %s %s", (tlw_u0 = tlw_uuid_to_str(id)), tlw_bool_str(same(id, A6)), tlw_bool_str(before(id, id)), tlw_bool_str(maybe_same(tlw_opt_uuid_none(), id)), (tlw_c2 != NULL ? tlw_c2 : ""))));
 	}
+	fresh = tlw_uuid_v7();
 	{
-		TlwOptUuid tlw_c3 = tlw_opt_uuid_none();
-		g_autofree gchar *tlw_u4 = NULL;
-		g_autofree gchar *tlw_t5 = NULL;
-		tlw_c3 = (r)->parent;
-		tlw_u4 = tlw_uuid_to_str((tlw_c3.has ? tlw_c3.val : a));
-		tlw_print((tlw_t5 = g_strdup_printf("%s %s %s", tlw_bool_str(newer(g_array_index(ids, TlwUuid, tlw_index(1, ids->len)), (r)->id)), tlw_bool_str((a == g_array_index(ids, TlwUuid, tlw_index(0, ids->len)))), tlw_u4)));
+		g_autofree gchar *tlw_t4 = NULL;
+		tlw_print((tlw_t4 = g_strdup_printf("%" G_GINT64_FORMAT " %" G_GINT64_FORMAT, (gint64)(tlw_uuid_version(fresh)), (gint64)(tlw_uuid_variant(fresh)))));
 	}
 }
 

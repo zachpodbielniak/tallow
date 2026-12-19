@@ -191,7 +191,7 @@ test_render(
 /*
  * test_overflow_checks:
  *
- * a loaded program panics on signed overflow (0.39) unless the compiler's
+ * a loaded program panics on signed overflow (0.40) unless the compiler's
  * overflow-checks is off, where it wraps; the rendered C has neither.
  */
 static void

@@ -1,4 +1,4 @@
-/* --overflow=trap (0.39), what `tallow build` compiles: signed + - * ** panic */
+/* --overflow=trap (0.40), what `tallow build` compiles: signed + - * ** panic */
 struct Tally { n: i64, level: i8 }
 
 pure fn area(w: i64, h: i64) -> i64 = w * h;

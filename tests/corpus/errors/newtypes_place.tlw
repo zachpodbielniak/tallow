@@ -1,4 +1,4 @@
-/* newtypes (0.39): `.raw()` is not a place */
+/* newtypes (0.40): `.raw()` is not a place */
 newtype Email = str;
 newtype N = i64;
 

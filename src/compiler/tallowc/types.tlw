@@ -22,10 +22,9 @@ type TKind =
 	| KError | KUnit | KNever | KBool
 	| KI8 | KI16 | KI32 | KI64 | KU8 | KU16 | KU32 | KU64 | KInt
 	| KF32 | KF64 | KStr | KArray | KMap | KStruct | KSum | KEnum | KExtern | KGError | KTuple | KFn | KParam | KFuture
-	/* a newtype (0.39), only until the checks are done: erase_newtypes then
+	/* a newtype (0.40), only until the checks are done: erase_newtypes then
 	 * turns the type into its base, so the backends never see one */
 	| KNew
-	/* the built-in `uuid` (0.39): a 16-byte scalar, TlwUuid in C */
 	| KUuid;
 
 struct Type {
@@ -93,6 +92,7 @@ let TY_INT = 6;
 let TY_F64 = 7;
 let TY_STR = 8;
 let TY_GERROR = 9;
+let TY_UUID = 10;
 
 let ITEM_SHIFT = 65536;
 
@@ -238,14 +238,14 @@ struct Compiler {
 	usol: own [str],
 	usol_fn: i64,
 	unit_scales: own {str: UnitScale},
-	/* integer overflow (0.39): trap_overflow makes the emitted C check
+	/* integer overflow (0.40): trap_overflow makes the emitted C check
 	 * signed `+ - * **` and panic (what tallow compiles itself; `render`
 	 * writes the plain operators); wrap_overflow is --overflow=wrap */
 	trap_overflow: bool,
 	wrap_overflow: bool,
-	/* checking a `test` or `prop` block, where `.unwrap()` is fine (0.39) */
+	/* checking a `test` or `prop` block, where `.unwrap()` is fine (0.40) */
 	in_test: bool,
-	/* where a newtype's name was used as its constructor (0.39): the
+	/* where a newtype's name was used as its constructor (0.40): the
 	 * checker rewrites `Email(x)` away, the tools still find the name */
 	nt_refs: own [NtRef],
 	risks: own [Risk],
@@ -253,7 +253,7 @@ struct Compiler {
 }
 
 /*
- * a place where the code steps past a check and says so (0.39): `kind` is
+ * a place where the code steps past a check and says so (0.40): `kind` is
  * one of risk_kinds(), `what` names the function or type involved
  */
 struct Risk {
@@ -303,6 +303,7 @@ fn compiler_new() -> own Compiler {
 	mk_type(c, KF64);
 	mk_type(c, KStr);
 	mk_type(c, KGError);
+	mk_type(c, KUuid);
 	return c;
 }
 
@@ -376,7 +377,7 @@ pure fn nt_root(c: Compiler, t: i64) -> i64 {
 }
 
 /*
- * is_secret: t is a `@secret` newtype (0.39) or a newtype of one; also
+ * is_secret: t is a `@secret` newtype (0.40) or a newtype of one; also
  * after erase_newtypes, for the emitter's free functions
  */
 pure fn is_secret(c: Compiler, t: i64) -> bool {
@@ -393,7 +394,7 @@ pure fn is_secret(c: Compiler, t: i64) -> bool {
 	return false;
 }
 
-/* is t a `@point` newtype (0.39)? */
+/* is t a `@point` newtype (0.40)? */
 pure fn is_point(c: Compiler, t: i64) -> bool {
 	return t >= 0 && c.types[t].kind == KNew && !c.types[t].nullable && item_of(c, c.types[t].item).is_point;
 }
@@ -404,7 +405,7 @@ pure fn root_kind(c: Compiler, t: i64) -> TKind {
 }
 
 pure fn is_scalar(c: Compiler, t: i64) -> bool {
-	return is_int(c, t) || is_float(c, t) || c.types[t].kind == KBool || c.types[t].kind == KEnum || c.types[t].kind == KUuid;
+	return is_int(c, t) || is_float(c, t) || c.types[t].kind == KBool || c.types[t].kind == KEnum;
 }
 
 pure fn is_error(c: Compiler, t: i64) -> bool {
@@ -822,7 +823,7 @@ pure fn item_is_type(it: Item) -> bool {
 }
 
 /*
- * made_elsewhere: item `id` is `@private` (0.39) and the code being checked
+ * made_elsewhere: item `id` is `@private` (0.40) and the code being checked
  * is not its module's, so it may read the value but not make or change one
  */
 pure fn made_elsewhere(c: Compiler, id: i64) -> bool {

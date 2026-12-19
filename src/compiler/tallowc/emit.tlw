@@ -118,16 +118,16 @@ pure fn c_string(s: str) -> own str {
 pure fn scalar_ctype(k: TKind) -> str {
 	return match k {
 		KBool => "gboolean", KI8 => "gint8", KI16 => "gint16", KI32 => "gint32", KI64 => "gint64",
-		KU8 => "guint8", KU16 => "guint16", KU32 => "guint32", KU64 => "guint64", KInt => "gint", KUuid => "TlwUuid",
-		KF32 => "gfloat", KF64 => "gdouble", _ => "void",
+		KU8 => "guint8", KU16 => "guint16", KU32 => "guint32", KU64 => "guint64", KInt => "gint",
+		KF32 => "gfloat", KF64 => "gdouble", KUuid => "TlwUuid", _ => "void",
 	};
 }
 
 pure fn opt_stem(k: TKind) -> str {
 	return match k {
 		KBool => "Bool", KI8 => "I8", KI16 => "I16", KI32 => "I32", KI64 => "I64", KU8 => "U8",
-		KU16 => "U16", KU32 => "U32", KU64 => "U64", KInt => "Int", KF32 => "F32", KF64 => "F64", KUuid => "Uuid",
-		_ => "?",
+		KU16 => "U16", KU32 => "U32", KU64 => "U64", KInt => "Int", KF32 => "F32", KF64 => "F64",
+		KUuid => "Uuid", _ => "?",
 	};
 }
 
@@ -182,7 +182,7 @@ pure fn free_fn(em: Em, t: i64) -> own str {
 	let c = em.c;
 	let x = c.types[t];
 	if is_secret(c, t) {
-		/* wiped first (0.39) */
+		/* wiped first (0.40) */
 		return match x.kind { KStr => "tlw_secret_free".dup(), _ => "tlw_secret_bytes_free".dup() };
 	}
 	return match x.kind {
@@ -229,6 +229,9 @@ fn zero_of(em: Em, t: i64) -> own str {
 	}
 	if is_float(c, t) {
 		return "0.0".dup();
+	}
+	if x.kind == KUuid {
+		return "tlw_uuid_nil()".dup();
 	}
 	return "0".dup();
 }
@@ -432,15 +435,13 @@ fn format_piece(em: Em, e: Expr, spec_opt: ?str, f: Buf, args: Buf) {
 	if k == KStr {
 		f.push("${fl}s");
 		args.push(", ${code}");
-	} else if k == KUuid {
-		/* its text in a temporary (0.39) */
-		let s = stmt_tmp(em, TY_STR, true, "u");
-		em.pre().push("${s} = tlw_uuid_to_str(${code});\n");
-		f.push("${fl}s");
-		args.push(", ${s}");
 	} else if k == KBool {
 		f.push("${fl}s");
 		args.push(", tlw_bool_str(${code})");
+	} else if k == KUuid {
+		let text = stmt_tmp(em, TY_STR, true, "u");
+		f.push("${fl}s");
+		args.push(", (${text} = tlw_uuid_to_str(${code}))");
 	} else if is_float(c, t) {
 		var cc: u8 = 'g';
 		if conv == 'e' || conv == 'f' || conv == 'g' {
@@ -1335,6 +1336,9 @@ fn emit_builtin_method(em: Em, e: Expr, recv: Expr, args: [Expr]) -> own CVal {
 		if c.types[x.key].kind == KI64 {
 			return cv("tlw_map_i64_keys_sorted(${emit_val(em, recv, WBorrow)})", false);
 		}
+		if c.types[x.key].kind == KUuid {
+			return cv("tlw_map_uuid_keys_sorted(${emit_val(em, recv, WBorrow)})", false);
+		}
 		return cv("tlw_map_keys_sorted(${emit_val(em, recv, WBorrow)})", false);
 	}
 	return cv("0".dup(), false);
@@ -1343,8 +1347,9 @@ fn emit_builtin_method(em: Em, e: Expr, recv: Expr, args: [Expr]) -> own CVal {
 fn map_key_call(em: Em, f: str, recv: Expr, key: Expr) -> own CVal {
 	let a0 = emit_val(em, recv, WBorrow);
 	let k = emit_val(em, key, WBorrow);
-	if em.c.types[em.c.types[recv.ty].key].kind == KI64 {
-		let t = stmt_tmp_raw(em, "gint64", "0", "k");
+	let kk = em.c.types[em.c.types[recv.ty].key].kind;
+	if kk == KI64 || kk == KUuid {
+		let t = stmt_tmp(em, em.c.types[recv.ty].key, false, "k");
 		em.pre().push("${t} = ${k};\n");
 		return cv("${f}(${a0}, &${t})", false);
 	}
@@ -1806,8 +1811,8 @@ fn emit_index(em: Em, e: Expr, obj: Expr, index: Expr) -> own CVal {
 	/* map lookup */
 	let a = emit_val(em, obj, WBorrow);
 	var i = emit_val(em, index, WBorrow);
-	if c.types[x.key].kind == KI64 {
-		let k = stmt_tmp_raw(em, "gint64", "0", "k");
+	if c.types[x.key].kind == KI64 || c.types[x.key].kind == KUuid {
+		let k = stmt_tmp(em, x.key, false, "k");
 		em.pre().push("${k} = ${i};\n");
 		i = "&${k}";
 	}
@@ -1842,7 +1847,7 @@ pure fn is_narrow(k: TKind) -> bool {
 }
 
 /*
- * traps: is arithmetic on type t checked for overflow (0.39)? Signed
+ * traps: is arithmetic on type t checked for overflow (0.40)? Signed
  * integers, when the program is compiled by tallow itself; unsigned
  * arithmetic is modulo 2^n in C and stays so.
  */
@@ -2015,6 +2020,9 @@ fn emit_binary(em: Em, op: Op, l: Expr, r: Expr, at: Loc) -> own CVal {
 		if c.types[lt].kind == KBool {
 			veq = "!(${a}).val == !(${b}).val";
 		}
+		if c.types[lt].kind == KUuid {
+			veq = "tlw_uuid_eq((${a}).val, (${b}).val)";
+		}
 		let eq = "(!(${a}).has == !(${b}).has && (!(${a}).has || ${veq}))";
 		if op == OpEq {
 			return cv(eq, false);
@@ -2031,6 +2039,15 @@ fn emit_binary(em: Em, op: Op, l: Expr, r: Expr, at: Loc) -> own CVal {
 			return cv("(!tlw_str_eq(${lc}, ${rc}))", false);
 		}
 		return cv("(tlw_str_cmp(${lc}, ${rc}) ${op_text(op)} 0)", false);
+	}
+	if c.types[lt].kind == KUuid {
+		if op == OpEq {
+			return cv("tlw_uuid_eq(${lc}, ${rc})", false);
+		}
+		if op == OpNe {
+			return cv("(!tlw_uuid_eq(${lc}, ${rc}))", false);
+		}
+		return cv("(tlw_uuid_cmp(${lc}, ${rc}) ${op_text(op)} 0)", false);
 	}
 	if op == OpPow {
 		return emit_pow(em, lt, lc, rc, at);
@@ -2201,7 +2218,27 @@ fn map_key_code(em: Em, key: i64, k: Expr) -> own str {
 	if em.c.types[key].kind == KI64 {
 		return "tlw_box_i64(${emit_val(em, k, WBorrow)})";
 	}
+	if em.c.types[key].kind == KUuid {
+		return "tlw_uuid_box(${emit_val(em, k, WBorrow)})";
+	}
 	return "g_strdup(${emit_val(em, k, WBorrow)})";
+}
+
+/* the C initializer of the text of a checked uuid"..." literal: `{ { 0x01, 0x7f, .. } }` */
+pure fn uuid_initializer(text: str) -> own str {
+	var bytes: [str] = [];
+	let low = text.lower();
+	let b = low.bytes();
+	var i = 0;
+	while i + 1 < b.len() {
+		if b[i] == '-' {
+			i += 1;
+			continue;
+		}
+		bytes.push("0x${str_from_byte(b[i])}${str_from_byte(b[i + 1])}");
+		i += 2;
+	}
+	return "{ { ${bytes.join(", ")} } }";
 }
 
 fn emit_map_lit(em: Em, e: Expr, keys: [Expr], vals: [Expr]) -> own CVal {
@@ -2210,6 +2247,9 @@ fn emit_map_lit(em: Em, e: Expr, keys: [Expr], vals: [Expr]) -> own CVal {
 	var mk = "tlw_str_map_new";
 	if c.types[x.key].kind == KI64 {
 		mk = "tlw_i64_map_new";
+	}
+	if c.types[x.key].kind == KUuid {
+		mk = "tlw_uuid_map_new";
 	}
 	let create = "${mk}(${elem_free(em, x.elem, x.elem_own)})";
 	if keys.len() == 0 {
@@ -2384,6 +2424,7 @@ fn emit_raw(em: Em, e: Expr) -> own CVal {
 			return cv("tlw_cmd_status(${cmd})", false);
 		}
 		EGlob { pattern } => return cv("tlw_glob(${emit_val(em, pattern, WBorrow)})", false),
+		EUuid { text } => return cv("(TlwUuid)${uuid_initializer(text)}", false),
 		EHole => return cv("".dup(), false),
 		EOld { operand } => return emit_old(em, e, operand),
 		EQuant { all, iter, hi, range, body, .. } => return emit_quant(em, e, all, iter, hi, range, body),
@@ -4591,6 +4632,8 @@ fn emit_for(em: Em, s: Stmt, iter: Expr, hi: ?Expr, range: bool, body: Block, ou
 			em.decls().push("${decl_line(em, c.syms[s.sym].ty, false, kn)}\n");
 			if c.types[x.key].kind == KI64 {
 				pro.push("${kn} = *(gint64 *)${k};\n");
+			} else if c.types[x.key].kind == KUuid {
+				pro.push("${kn} = *(const TlwUuid *)${k};\n");
 			} else {
 				pro.push("${kn} = (const gchar *)${k};\n");
 			}
@@ -6440,6 +6483,12 @@ fn emit_program(c: Compiler) -> own str {
 					}
 					if c.types[it.ty].kind == KStr {
 						consts.push("const gchar *const ${it.c_name} = ${v.code};\n");
+					} else if c.types[it.ty].kind == KUuid {
+						/* a file-scope initializer takes no call: the bytes themselves */
+						match value.k {
+							EUuid { text } => consts.push("const TlwUuid ${it.c_name} = ${uuid_initializer(text)};\n"),
+							_ => panic("a uuid constant that is not a uuid\"...\" literal: check_const lets no other through"),
+						}
 					} else {
 						consts.push("const ${ctype(em, it.ty, false)} ${it.c_name} = ${v.code};\n");
 					}

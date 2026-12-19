@@ -1,0 +1,8 @@
+ok 017f22e2-79b0-7cc3-98c4-dc0c0c07398f
+err 0: uuid: 36 bytes expected, got 35
+err 1: uuid: '-' expected at offset 8, found '_'
+err 2: uuid: hex digit expected at offset 35, found 'g'
+err 1: uuid: '-' at offset 7, where a hex digit belongs (hyphens go at offsets 8, 13, 18, 23)
+err 2: uuid: hex digit expected at offset 34, found '\xc3'
+the literal: true
+round trip: true

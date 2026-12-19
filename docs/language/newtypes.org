@@ -4,9 +4,9 @@
 #+categories: tallow docs language types newtype
 #+created: 2026-12-18T19:00:00-0500
 #+updated: 2026-12-18T19:00:00-0500
-#+version: 0.39.0
+#+version: 0.40.0
 
-Everything on this page is new in tallow 0.39.
+Everything on this page is new in tallow 0.40.
 
 * Why
 :PROPERTIES:
@@ -70,7 +70,7 @@ Nothing of the base type comes along except what is listed here. Arithmetic, fie
 | Operation | Rule |
 |-----------+------|
 | =a == b=, =a != b= | two of the same newtype, over a number, =bool=, =str= or an enum |
-| =a < b= and the other orderings | two of the same newtype, over a number or =str= |
+| =a < b= and the other orderings | two of the same newtype, over a number, =str= or =uuid= |
 | ="${a}"= | prints the base value, as with units |
 | =a.dup()= | over =str=: a new owned one |
 | ={Email: i64}= | a map key, over =str= or =i64= |

@@ -1,4 +1,4 @@
-/* @point (0.39) is for newtypes */
+/* @point (0.40) is for newtypes */
 @point
 struct Place {
 	x: i64,

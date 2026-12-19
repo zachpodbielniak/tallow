@@ -1,4 +1,4 @@
-/* tallow.encoding (0.39): the vectors of RFC 4648 section 10, and what strict decoding refuses */
+/* tallow.encoding (0.40): the vectors of RFC 4648 section 10, and what strict decoding refuses */
 import tallow.encoding as Enc;
 
 fn line(name: str, plain: str, got: str, back: [u8]) {

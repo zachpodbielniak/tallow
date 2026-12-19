@@ -1,4 +1,4 @@
-/* @private (0.39) is checked, not lowered: the C is the C without it */
+/* @private (0.40) is checked, not lowered: the C is the C without it */
 @private newtype Percent = i64;
 
 @private struct Span {

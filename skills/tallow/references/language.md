@@ -5,8 +5,7 @@ Source of truth: `docs/language/*.org` in the tallow tree. Versions: features ma
 | Release | Adds |
 |---------|------|
 | 0.1.0, 0.2.0 | the core language (built by tallow0, retired in 0.11); self-hosted `tallow` in 0.2 |
-| 0.3.0 | GIR imports, `.h`/`.gir` emission, `tallow explain` |
-| 0.4.0 | flow ownership (`move`, use-after-move) |
+| 0.3.0, 0.4.0 | GIR imports, `.h`/`.gir` emission, `tallow explain`; flow ownership (`move`, use-after-move) |
 | 0.5.0 | clauses, guards, `where`, lambdas, `|>`, `_` partials, tuples, generics, `pure fn` |
 | 0.6.0 | `iface`/`impl`, `@gtype`, `@prop`, `@signal`, `@specialize` |
 | 0.7.0 | `async`/`await`, `block` |
@@ -22,12 +21,13 @@ Source of truth: `docs/language/*.org` in the tallow tree. Versions: features ma
 | 0.21.0 | hot reload: `--reloadable`, `TallowModule` reload, `tallow run --watch` |
 | 0.22.0 | suet: the bytecode VM (`tallow run --backend=suet`, `tallow repl`, `libtallow-suet`; see suet.md), held to a program's `uses`; borrowck: `own` params holding borrows hand them on and count in elision, `-> borrow(a, b) own T` |
 | 0.37.0 | `sandbox_apply_within(caps: [str]) -> bool`: apply a run-time part of the deferred set |
+| 0.39.0 | `uuid`: by-value type, `uuid"..."` literal (E0109), `uuid_new()` / `uuid_v7()`, `uuid_parse()`, `uuid_v7_from()`, `{uuid: V}` |
 | 0.24.0 | deferred sandbox: `uses sandbox(deferred);` + `sandbox_apply()` / `sandbox_decline(r)` / `sandbox_active()` (E1005, E1006) |
 | 0.27.0 | library APIs from `@gtype` (gir.md): `@gtype` enums, `@gerror` domains, `opaque` / `private_new`, field defaults, `@prop(readonly)`, accessor overrides, `notify.emit("p")`, `@internal`, `@error_result(v)`, doc comments, `--public-header` |
 | 0.28.0 | `@gtype(boxed, refcounted)` (ref/unref, finalize hook; gir.md), top-level `inline c { .. }` (inline.md); libtallow-suet written in Tallow |
 | 0.29.0 | reload state: `@state struct` + `<snake>_get()` / `<snake>_set(v)` (needs `fn <snake>_init() -> own T`), `@migrate pure fn m(old: own StateV1) -> own State` run by a hot reload when the state's layout changed (E1401–E1409) |
 | 0.30.0 | units of measure: `unit m;`, `f64<m/s>`, `5.0<m>`, `tallow.units` (E1101–E1110) |
-| 0.39.0 | safe by default: newtypes, `@private` / `@secret` / `@point`, `.expect("why")`, W17xx warnings, overflow panics, `--strict`, `@critical` ([safety.md](safety.md)); `uuid` and tallow.uuid, time, encoding, crypto, json, uri, email, money ([std.md](std.md)) |
+| 0.40.0 | safe by default: newtypes, `@private` / `@secret` / `@point`, `.expect("why")`, W17xx warnings, overflow panics, `--strict`, `@critical` ([safety.md](safety.md)); tallow.time, encoding, crypto, json, uri, email, money ([std.md](std.md)) |
 | 0.25.0 | purity follows bindings into params (match/for/let), GObjects read-only in pure code unless made there; `own` params assignable; `@changes(b)`; pure `Buf`; `take(p)` / `replace(p, v)`; `move t` of owning tuples; `s[i]` O(i) |
 
 ## Lexical
@@ -56,7 +56,9 @@ host() { return "h".dup(); }
 
 ## Types
 
-`i8..i64 u8..u64 int f32 f64 bool str ?T [T] {str: V} {i64: V}`, structs, sums, extern types, `GError`. Pointer types: `str`, arrays, maps, structs, sums with payloads, externs, `GError`. Qualifiers: `own T`, `borrow T`, `?T` (any order). No implicit numeric conversion: `n as i64`. Literals adopt the context's type (default `i64`).
+`i8..i64 u8..u64 int f32 f64 bool str uuid ?T [T] {str: V} {i64: V} {uuid: V}`, structs, sums, extern types, `GError`. Pointer types: `str`, arrays, maps, structs, sums with payloads, externs, `GError`. Qualifiers: `own T`, `borrow T`, `?T` (any order). No implicit numeric conversion: `n as i64`. Literals adopt the context's type (default `i64`).
+
+`uuid` (0.39): RFC 9562, 16 bytes by value (C `TlwUuid`, nothing to free; nil is `uuid"00000000-0000-0000-0000-000000000000"`; every binding has a value, so never nil by default). Literal `uuid"017f22e2-79b0-7cc3-98c4-dc0c0c07398f"` checked at compile time (36 bytes, `-` at 8/13/18/23, hex either case; else E0109 naming the first bad byte, non-ASCII as `\xhh`). `== != < <= > >=` by unsigned bytes (= text order); `${id}` always lowercase canonical (a spec is E0208); `?uuid` = `TlwOptUuid`; `[uuid]`, struct fields, `{uuid: V}` (equal bytes = one key, `keys()` byte order). suet holds it as its lowercase text. `uuid_new()` makes a version 7 UUID and always will; `uuid_v7()` is the explicit name (later versions get only theirs: `uuid_v4()`, ...). No capability; increasing within a process. `id.version()`, `id.variant()` (7 and 2 for v7), `id.bytes()` (`own [u8]`, 16), `id.unix_ts_ms()` (`?i64`, none unless v7). `uuid_parse(s) -> uuid ! GError` (strict, as a literal; `TLW_UUID_ERROR` codes 0 length, 1 hyphen, 2 digit). `uuid_v7_from(unix_ts_ms, rand: [u8])`: deterministic v7 from a ms (0 to 2^48 - 1) and 10 bytes, version/variant bits set; else panics (RFC 9562 A.6). A v7 id shows when it was made (48-bit Unix ms up front): fine for keys and log ids, but a value that must not reveal a time (a public token) should use v4 once it exists. Not yet (E0209): `@prop`, `@gtype(boxed)` field, `async fn` result, `prop` parameter of type `uuid`; `tallow fuzz`/`verify` skip functions taking one; no arithmetic or `as`; on suet a user `extern fn` cannot take one. Docs: docs/language/types.org#uuid.
 
 ## Statements
 
@@ -160,7 +162,7 @@ Dictionary passing: one C fn with `const DescribeVtable *tlw_dict_a`; `x.describ
 
 ## Optionals
 
-`x ?? default`, `match x { some v => .., none => .. }`, `x.expect("why")` (0.39; panics with the reason; `.unwrap()` warns W1701 outside tests), `x.is_some()`, `x == none`. `?T == ?T` / `!=` (0.32.3, T scalar/enum/str): both none, or both some and equal; `?T == T` means `== some(v)` (scalar side wrapped in check; `str` not wrapped, same pointer); `<` on optionals stays E0405 (hint: unwrap first). 0.34: also `?P == ?P` / `?P != P` for struct/sum/extern P with `impl Eq` or `impl Ord` (tallow.ops): C `((a == NULL || b == NULL) ? (a == b) : p_eq(a, b))`, suet tmp slots + is_none + call; without an impl E0405 names the needed impl. C: `(!(a).has == !(b).has && (!(a).has || (a).val == (b).val))`, `?str` → `tlw_str_eq` (NULL-safe); suet `copt_eq` (two tmp slots, is_none both, then compare). Maps index to optionals: `m[k] ?? 0`.
+`x ?? default`, `match x { some v => .., none => .. }`, `x.expect("why")` (0.40; panics with the reason; `.unwrap()` warns W1701 outside tests), `x.is_some()`, `x == none`. `?T == ?T` / `!=` (0.32.3, T scalar/enum/str): both none, or both some and equal; `?T == T` means `== some(v)` (scalar side wrapped in check; `str` not wrapped, same pointer); `<` on optionals stays E0405 (hint: unwrap first). 0.34: also `?P == ?P` / `?P != P` for struct/sum/extern P with `impl Eq` or `impl Ord` (tallow.ops): C `((a == NULL || b == NULL) ? (a == b) : p_eq(a, b))`, suet tmp slots + is_none + call; without an impl E0405 names the needed impl. C: `(!(a).has == !(b).has && (!(a).has || (a).val == (b).val))`, `?str` → `tlw_str_eq` (NULL-safe); suet `copt_eq` (two tmp slots, is_none both, then compare). Maps index to optionals: `m[k] ?? 0`.
 
 ## Functions and methods
 

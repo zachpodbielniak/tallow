@@ -208,7 +208,7 @@ tallow_compiler_set_overflow_checks(
  *
  * Whether loaded programs panic on signed integer overflow (the
  * default) instead of wrapping; renders always write the plain
- * operators (since 0.39).
+ * operators (since 0.40).
  */
 /**
  * tallow_compiler_get_backend:

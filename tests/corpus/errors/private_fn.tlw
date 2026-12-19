@@ -1,4 +1,4 @@
-/* @private (0.39) is for types: a function has no constructor to keep */
+/* @private (0.40) is for types: a function has no constructor to keep */
 @private fn helper() {
 }
 

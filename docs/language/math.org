@@ -83,13 +83,13 @@ These functions are for overflow the program expects. What a plain =+=, =-=, =*=
 :PROPERTIES:
 :CUSTOM_ID: overflow
 :END:
-New in tallow 0.39. A result that does not fit its signed type stops the program, with the place and the operands:
+New in tallow 0.40. A result that does not fit its signed type stops the program, with the place and the operands:
 
 #+begin_example
 tallow: panic: integer overflow: 9223372036854775807 + 1 (ledger.tlw:41)
 #+end_example
 
-In C signed overflow is undefined behaviour: the optimizer may assume it never happens, so a wrong total or a removed bounds check are both possible outcomes. Before 0.39 tallow's operators were those of C.
+In C signed overflow is undefined behaviour: the optimizer may assume it never happens, so a wrong total or a removed bounds check are both possible outcomes. Before 0.40 tallow's operators were those of C.
 
 | Where | Signed =+ - * **=, unary =-= |
 |-------+---------------------------|

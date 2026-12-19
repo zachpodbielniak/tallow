@@ -30,7 +30,7 @@ It is built as a functional core and an imperative shell ([[file:../decisions.or
 | marshalling | =src/compiler/suet/marshal.tlw= (=suet.marshal=) | impure edge | VM values to and from the host's =GValue=s and GVariants, by type ([[#host][host bindings]]) |
 | plugins | =src/compiler/suet/plugin.tlw= (=suet.plugin=) | impure | a program loaded for a host, its functions called by name |
 | host table | =src/compiler/suet/host.tlw= (=suet.host=) | impure edge | =SuetHost= (a =@gtype= class, 0.28): bound symbols, the library's callbacks as closures, the staged =GValue=s (a =GArray= read and written by small =inline c= blocks), a GVariant builder stack and readers (GLib's GIR) |
-| arithmetic and terminal | =src/compiler/suet/rt.tlw= (=suet.rt=) | =pure= core | wrapping integer arithmetic on =u64= words and its checked forms (0.39), unsigned comparison, truncation, float conversions and =${v:spec}= formatting for =step= (0.28); reading a line, the sandbox paths and =tlw_caps_apply= for =tallow-suet=; C only for a double's bits, printf with a run-time precision and stdio |
+| arithmetic and terminal | =src/compiler/suet/rt.tlw= (=suet.rt=) | =pure= core | wrapping integer arithmetic on =u64= words and its checked forms (0.40), unsigned comparison, truncation, float conversions and =${v:spec}= formatting for =step= (0.28); reading a line, the sandbox paths and =tlw_caps_apply= for =tallow-suet=; C only for a double's bits, printf with a run-time precision and stdio |
 | REPL | =src/compiler/suet/repl.tlw= (=suet.repl=) | impure | =tallow repl= |
 | traces | =src/compiler/suet/trace.tlw= (=suet.trace=) | =pure= | (0.32) a run as data: =Trace=, =Event=, =Reply=; observing the driver's answer, applying it again, divergence, the JSON Lines file ([[#record-replay][record and replay]]) |
 | timeline | =src/compiler/suet/timeline.tlw= (=suet.timeline=) | =pure= | (0.32) snapshots, seeking to a step, searching forwards and backwards ([[#time-travel][time travel]]) |
@@ -107,7 +107,7 @@ Grouped as the step dispatches them (=OP_*= in =suet.bc=; =tallow-suet disasm= p
 |-------+---------|
 | constants | =push_unit=, =push_int v=, =push_bool v=, =push_float bits=, =push_str k=, =push_none=, =push_fn f=, =push_enum k= |
 | slots | =load s=, =store s=, =load_cap i=, =store_cap i= (a closure's captures), =pop=, =dup=, =swap= |
-| integers | =add sub mul div mod divu modu powi powu neg band bor bxor shl shr shru bnot=, =trunc bits signed= (wrap to a narrow type); =new_err= (an error value from message, code and domain: a =@gerror= type, 0.39), =tadd tsub tmul tpow tneg=, each with the operand's bits (0.39): signed arithmetic that panics when the result does not fit |
+| integers | =add sub mul div mod divu modu powi powu neg band bor bxor shl shr shru bnot=, =trunc bits signed= (wrap to a narrow type); =new_err= (an error value from message, code and domain: a =@gerror= type, 0.40), =tadd tsub tmul tpow tneg=, each with the operand's bits (0.40): signed arithmetic that panics when the result does not fit |
 | floats | =fadd fsub fmul fdiv powf fneg= |
 | compare | =eq ne lt le gt ge=, unsigned =ltu leu gtu geu=, =feq= ... =fge=, =scmp op= (strings), =not= |
 | convert | =i2f u2f f2i f2u= |
@@ -127,6 +127,7 @@ Integer arithmetic is done on unsigned words in C helpers (=suet_arith=) so it w
 - Contracts: =requires= and =decreases= at entry (again on each tail-call round), =ensures= around every =return=, loop invariants at the head of every round, each between =chk_begin= and =chk_end= (contract evaluation does not re-check contracts); a failure calls =tlw_contract_failed= (aborting like native) or, embedded, is a panic.
 - =$(...)=: =tlw_cmd_new=, =tlw_cmd_word=, =tlw_cmd_pipe=, =tlw_cmd_redirect= and the run function (status, output, check, =.proc()=) as =callx= requests, so commands are subject to the =exec= capability.
 - GIR properties: =obj.prop= and =obj.prop = v= call =suet_prop_get_*= / =suet_prop_set_*= (=g_object_get_property= / =g_object_set_property= through a =GValue=).
+- =uuid= (0.39): the VM holds a uuid as its lowercase text, so a standard-library =extern fn= bound to a =tlw_uuid_*= function with a =uuid= parameter or result calls the =suet_uuid_*= stand-in of the same name instead (=suet_uuid_v7=, =suet_uuid_version=, =suet_uuid_variant=, =suet_uuid_parse=, =suet_uuid_v7_from=, =suet_uuid_bytes=, =suet_uuid_unix_ts_ms=), which takes and returns that text (=str= / =ostr=).
 
 * Marshalling
 :PROPERTIES:

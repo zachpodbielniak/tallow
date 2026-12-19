@@ -21,7 +21,7 @@ tallow: 1 error
 :PROPERTIES:
 :CUSTOM_ID: warnings
 :END:
-Since 0.39 a code starting with =W= is a warning: the program is accepted and compiles, and the exit status is as without it.
+Since 0.40 a code starting with =W= is a warning: the program is accepted and compiles, and the exit status is as without it.
 #+begin_example
 file.tlw:8:20: warning[W1701]: `.unwrap()` aborts the program on `none` and does not say why ...
      8 | 	let at = s.find(":").unwrap();
@@ -62,6 +62,9 @@ An =inline c (...) {= body with no matching =}=.
 ** E0108 invalid interpolation
 =${}= is empty, unterminated, or contains more than one expression.
 
+** E0109 invalid uuid literal
+The text of =uuid"..."= is not a UUID in the RFC 9562 section 4 form: 36 bytes, hyphens at offsets 8, 13, 18 and 23, and a hex digit (either case) at every other offset. The message names the first fault, the one parsing the text at run time reports: a wrong length (counted in bytes, so =é= is two), a byte other than =-= where a hyphen goes, a =-= where a hex digit goes, or a byte that is not a hex digit. A byte outside printable ASCII is shown as =\xhh=.
+
 ** E0201 unexpected token
 The parser expected something else; the message names it. A repeated "expected" error at the same token is suppressed, but one mistake can still cause a few follow-on errors further on; fix the first one first.
 
@@ -84,7 +87,7 @@ A match arm starts with something that is not a pattern; string patterns cannot 
 Only names, fields and index expressions can be assigned; GError fields are read-only, and so are GIR properties that are not writable or only set at construction (0.14). A tuple element is assigned through a =var= local.
 
 ** E0208 invalid format specification
-A format spec that does not apply to the value (a bool takes none), or (0.35.1) a width or precision above 2147483647, which printf cannot take: the native program's line vanished and suet padded without end.
+A format spec that does not apply to the value (a bool takes none, nor (0.39) does a uuid), or (0.35.1) a width or precision above 2147483647, which printf cannot take: the native program's line vanished and suet padded without end.
 
 ** E0209 not implemented in this tallow yet
 A construct the language reserves but this tallow does not implement yet; the message names it. Among them: tuples as struct fields, written optional tuple types and nested tuples; fallible or generic functions used as function values; some =async= result types; =@prop= types other than =str=, =i64=, =int=, =u32=, =u64=, =bool=, =f32=, =f64=, enums, =[str]=, =@gtype= objects and boxed types; emitting GObject's =notify= (set the property); =@gtype(boxed)= fields that cannot be copied and boxed types with a parent; =@signal= or a parent type without =@gtype=; an interface method returning an owned =Self=; capturing some types in a lambda; a generic function mixing constrained and unconstrained type variables (add =@specialize=); a constrained function returning an owned type variable; an =async fn= declared =! GError= (it rejects its future instead); type parameters on a =type=; the unit value =()= as an expression. Rewrite with a supported form (a struct instead of a tuple, a lambda around a fallible call). The retired tallow0 also used this code for everything outside the stage-0 subset ([[file:../compiler/subset.org][subset]]).
@@ -189,7 +192,7 @@ A =@gtype= struct registers a GType under its own name, and GLib refuses names s
 A function marked =@tailrec= calls itself where the call cannot become a jump: the call is not returned directly (=n * f(n - 1)=), or an argument for a borrowed pointer parameter borrows from a local the jump frees (bind nothing new: pass a parameter, a field or element of one, or a literal; or make the parameter =own=). Lambdas, =async=, fallible and dictionary-passing functions cannot be =@tailrec= at all. See [[file:../language/functions.org::#tail-calls][tail calls]].
 
 ** E0422 expect without a reason
-(0.39.0) =x.expect(..)= takes a plain string literal that says why the value is there; a variable, an interpolated string and =""= are refused, because the reason has to be readable where the call is. See [[file:../language/types.org::#expect][expect]].
+(0.40.0) =x.expect(..)= takes a plain string literal that says why the value is there; a variable, an interpolated string and =""= are refused, because the reason has to be readable where the call is. See [[file:../language/types.org::#expect][expect]].
 
 ** E0501 non-exhaustive match
 Some values have no arm; the message lists them (variants, =true=/=false=, =some=/=none=, =ok=/=err=, or =_=).
@@ -454,34 +457,34 @@ The root file or an imported file could not be read.
 :PROPERTIES:
 :CUSTOM_ID: newtypes
 :END:
-(0.39.0) A newtype's base is one value with a plain C type: a number, =bool=, =str=, an array, a map, or a struct, sum, extern type or newtype. An optional (=newtype A = ?i64;=), a tuple, a function type, a future or =()= is not. Put the =?= where the newtype is used (=?A=), and use a struct for several values. See [[file:../language/newtypes.org::#declaring][newtypes]].
+(0.40.0) A newtype's base is one value with a plain C type: a number, =bool=, =str=, an array, a map, or a struct, sum, extern type or newtype. An optional (=newtype A = ?i64;=), a tuple, a function type, a future or =()= is not. Put the =?= where the newtype is used (=?A=), and use a struct for several values. See [[file:../language/newtypes.org::#declaring][newtypes]].
 
 ** E1602 newtype defined in terms of itself
-(0.39.0) The chain of bases comes back to the start: =newtype A = B; newtype B = A;=. One of them needs a real type.
+(0.40.0) The chain of bases comes back to the start: =newtype A = B; newtype B = A;=. One of them needs a real type.
 
 ** E1603 private constructor used outside its module
-(0.39.0) The type is declared =@private= and this code, in another module, makes a value of it (=Email("x")=, =Account { .. }=, a variant) or changes one in place (a field assignment, =push= on a field). Call the module's own function (its parse function, usually); if there is none for what you need, it belongs in that module. See [[file:../language/newtypes.org::#private][@private]].
+(0.40.0) The type is declared =@private= and this code, in another module, makes a value of it (=Email("x")=, =Account { .. }=, a variant) or changes one in place (a field assignment, =push= on a field). Call the module's own function (its parse function, usually); if there is none for what you need, it belongs in that module. See [[file:../language/newtypes.org::#private][@private]].
 
 ** E1604 @private on something without a constructor
-(0.39.0) =@private= goes before a =newtype=, a =struct= or a =type=. To keep a function out of the C header and the GIR, use =@internal=.
+(0.40.0) =@private= goes before a =newtype=, a =struct= or a =type=. To keep a function out of the C header and the GIR, use =@internal=.
 
 ** E1605 secret value would be shown or compared
-(0.39.0) The value's type is a =@secret= newtype and the code would put it somewhere it can leak: an interpolation, a comparison operator (its time depends on the content), a map key, =.raw()=, or =.expose()= of a temporary nobody would wipe. Where the value really has to go out, write =.expose()= on a secret held in a variable or field. See [[file:../language/newtypes.org::#secret][@secret]].
+(0.40.0) The value's type is a =@secret= newtype and the code would put it somewhere it can leak: an interpolation, a comparison operator (its time depends on the content), a map key, =.raw()=, or =.expose()= of a temporary nobody would wipe. Where the value really has to go out, write =.expose()= on a secret held in a variable or field. See [[file:../language/newtypes.org::#secret][@secret]].
 
 ** E1606 @secret on something that is not a newtype
-(0.39.0) =@secret= goes before a =newtype= over =str= or =[u8]=. To protect a field of a struct, give the field a secret type.
+(0.40.0) =@secret= goes before a =newtype= over =str= or =[u8]=. To protect a field of a struct, give the field a secret type.
 
 ** E1607 @point on something that is not a newtype over a number
-(0.39.0) =@point= gives a newtype the arithmetic of positions (two subtract to a distance, a distance moves one), so its base has to be a number, with or without a unit. See [[file:../language/newtypes.org::#point][@point]].
+(0.40.0) =@point= gives a newtype the arithmetic of positions (two subtract to a distance, a distance moves one), so its base has to be a number, with or without a unit. See [[file:../language/newtypes.org::#point][@point]].
 
 ** E1703 @critical on something that cannot be proved
-(0.39.0) =@critical= goes before a function with a =requires= or =ensures=, because that is what a strict build proves. A generic or async function is not supported by the verifier, and neither a struct nor a type has a contract. See [[file:../language/contracts.org::#critical][@critical]].
+(0.40.0) =@critical= goes before a function with a =requires= or =ensures=, because that is what a strict build proves. A generic or async function is not supported by the verifier, and neither a struct nor a type has a contract. See [[file:../language/contracts.org::#critical][@critical]].
 
 ** E1704 critical contract not proved
-(0.39.0) In strict mode (=strict: true= in =tallow.yaml=, or =--strict=) =tallow verify= did not prove every obligation of a =@critical= function. The notes list what is left, with a counterexample when the solver found one. Fix the code or its contract, give the solver more time (=--timeout=), or take =@critical= off. Also reported when there is no solver: install z3 or cvc5 (Fedora: =z3=, =cvc5=).
+(0.40.0) In strict mode (=strict: true= in =tallow.yaml=, or =--strict=) =tallow verify= did not prove every obligation of a =@critical= function. The notes list what is left, with a counterexample when the solver found one. Fix the code or its contract, give the solver more time (=--timeout=), or take =@critical= off. Also reported when there is no solver: install z3 or cvc5 (Fedora: =z3=, =cvc5=).
 
 ** W1701 unwrap without a reason
-(0.39.0) =x.unwrap()= outside a =test= or =prop= block: on =none= the program aborts with "unwrap of none", and nothing in the source says why that cannot happen. Write =x.expect("why")=, or handle =none= with =??=, =match= or =x ?? fail("..")=. See [[file:../language/types.org::#expect][expect]].
+(0.40.0) =x.unwrap()= outside a =test= or =prop= block: on =none= the program aborts with "unwrap of none", and nothing in the source says why that cannot happen. Write =x.expect("why")=, or handle =none= with =??=, =match= or =x ?? fail("..")=. See [[file:../language/types.org::#expect][expect]].
 
 ** W1702 bare number for a measured value
-(0.39.0) A declaration whose name says it measures something has a number type without a unit (=timeout_ms: i64=, =let delay = 30;=), a bare variable is cast to a unit right in the call that needs one (=wait(n as i64<ms>)=), or a unit is stripped just where =+=, =-= or a comparison would check it (=(t as i64) + 5=). Give the number its unit (=timeout: i64<ms>=, =30<s>=), or rename it when it is a count. See [[file:../language/units.org::#lint][the lint for bare numbers]].
+(0.40.0) A declaration whose name says it measures something has a number type without a unit (=timeout_ms: i64=, =let delay = 30;=), a bare variable is cast to a unit right in the call that needs one (=wait(n as i64<ms>)=), or a unit is stripped just where =+=, =-= or a comparison would check it (=(t as i64) + 5=). Give the number its unit (=timeout: i64<ms>=, =30<s>=), or rename it when it is a count. See [[file:../language/units.org::#lint][the lint for bare numbers]].

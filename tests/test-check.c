@@ -111,7 +111,7 @@ expect_warnings(
 /*
  * test_warnings:
  *
- * warnings (0.39) leave the exit status alone; W1701 marks `.unwrap()`
+ * warnings (0.40) leave the exit status alone; W1701 marks `.unwrap()`
  * outside test code, once per place even in several generic instances.
  */
 static void

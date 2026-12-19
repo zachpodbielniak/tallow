@@ -1,4 +1,4 @@
-/* tallow.time (0.39): moments, durations and RFC 3339 */
+/* tallow.time (0.40): moments, durations and RFC 3339 */
 import tallow.time;
 import tallow.units;
 

@@ -35,12 +35,6 @@ TLW_DEFINE_OPT(TlwOptF32, gfloat);
 TLW_DEFINE_OPT(TlwOptF64, gdouble);
 TLW_DEFINE_OPT(TlwOptBool, gboolean);
 
-#ifndef __GI_SCANNER__
-/* a `uuid` (0.39, tlw-uuid.h): 16 bytes by value */
-__extension__ typedef unsigned __int128 TlwUuid;
-TLW_DEFINE_OPT(TlwOptUuid, TlwUuid);
-#endif
-
 /*
  * TLW_SOME / TLW_NONE build an optional value of the given struct type as
  * an expression. gnu89 has no compound literals in strict mode, so these
@@ -62,9 +56,6 @@ TLW_DEFINE_OPT_CTORS(TlwOptInt, gint, opt_int)
 TLW_DEFINE_OPT_CTORS(TlwOptF32, gfloat, opt_f32)
 TLW_DEFINE_OPT_CTORS(TlwOptF64, gdouble, opt_f64)
 TLW_DEFINE_OPT_CTORS(TlwOptBool, gboolean, opt_bool)
-#ifndef __GI_SCANNER__
-TLW_DEFINE_OPT_CTORS(TlwOptUuid, TlwUuid, opt_uuid)
-#endif
 
 G_END_DECLS
 

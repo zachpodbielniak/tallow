@@ -80,10 +80,10 @@ struct Diag {
 	errors: i64,
 	limit: i64,
 	recs: own [DiagRec],
-	/* warnings (0.39), kept apart: `recs` holds errors only */
+	/* warnings (0.40), kept apart: `recs` holds errors only */
 	warnings: i64,
 	warns: own [DiagRec],
-	/* strict mode (0.39): a warning is an error */
+	/* strict mode (0.40): a warning is an error */
 	strict: bool,
 	/* "src:off:CODE" of each, so a generic's instances report one once */
 	warned: own {str: bool},
@@ -152,7 +152,7 @@ fn diag_error(d: Diag, l: Loc, code: str, msg: str)
 }
 
 /*
- * diag_warn (0.39): report code the compiler accepts but that should not
+ * diag_warn (0.40): report code the compiler accepts but that should not
  * stay as it is. It stops nothing: the exit status and `errors` are as
  * without it. One per place and code.
  */
@@ -252,6 +252,7 @@ diag_codes() = [
 	"E0106 invalid character literal",
 	"E0107 unterminated inline block",
 	"E0108 invalid interpolation",
+	"E0109 invalid uuid literal",
 	"E0201 unexpected token",
 	"E0202 expected an expression",
 	"E0203 expected a type",

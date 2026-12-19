@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /*
- * tallow.uri - URIs by RFC 3986 (tallow 0.39), all `pure`.
+ * tallow.uri - URIs by RFC 3986 (tallow 0.40), all `pure`.
  *
  *   import tallow.uri;
  *   let base = uri_parse("https://example.org/docs/a.html")?;

@@ -27,6 +27,11 @@ Imported into every module. All functions are =extern= bindings to [[file:runtim
 | =sandbox_apply_within(caps)= | =[str] -> bool= — apply only =caps=, a run-time part of the deferred set (="fs:DIR"=, ="net"=, ...); an entry the declared set does not cover is left out with a warning and makes it =false=; otherwise as =sandbox_apply()=; needs nothing (0.37, [[file:../language/capabilities.org::#deferred][the deferred sandbox]]) |
 | =sandbox_decline(reason)= | run deliberately unsandboxed: one notice on stderr (=TLW_CAPS_QUIET=1= silences it), later =sandbox_apply()= refused; needs nothing (0.24) |
 | =sandbox_active()= | =-> bool= — whether the process is confined by a capability sandbox (0.24) |
+| =uuid_new()=, =uuid_v7()= | =-> uuid= — a new version 7 UUID (RFC 9562, Method 2: increasing within the process); =uuid_new()= is always v7, =uuid_v7()= its explicit name; a v7 UUID shows its creation time (0.39, [[file:../language/types.org::#uuid][UUIDs]]) |
+| =uuid_version(u)=, =uuid_variant(u)= | =-> i64= — the version and variant fields; also as methods =u.version()=, =u.variant()= (0.39) |
+| =uuid_parse(s)= | =-> uuid ! GError= — RFC 9562 text read as strictly as a =uuid"..."= literal, either case; otherwise an error in =TLW_UUID_ERROR= naming the offset and the byte (0.39) |
+| =uuid_v7_from(unix_ts_ms, rand)= | =(i64, [u8]) -> uuid= — a version 7 UUID from its millisecond (0 to 2^48 - 1) and 10 bytes for bytes 6 to 15, the version and variant bits then set; panics on anything else; deterministic, for tests and imports (0.39) |
+| =uuid_bytes(u)=, =uuid_unix_ts_ms(u)= | =-> own [u8]= — the 16 bytes; =-> ?i64= — the millisecond of a version 7 UUID of the RFC variant, none for any other; also as methods =u.bytes()=, =u.unix_ts_ms()= (0.39) |
 | =str_bytes(s)= | =-> own [u8]= — the bytes of a string, O(1) indexing |
 | =bytes_slice(b, i, j)= | =-> own str= — bytes [i, j) of a =[u8]= as a string |
 | =str_from_f64(v)= | =-> own str= — shortest round-trip text |
@@ -182,37 +187,11 @@ fn main() {
 }
 #+end_src
 
-* tallow.uuid
-:PROPERTIES:
-:CUSTOM_ID: uuid
-:END:
-UUIDs as RFC 9562 defines them (0.39), on the built-in type [[file:../language/types.org::#uuid][=uuid=]]. Everything is =pure= except the four generators. With =import tallow.uuid;= the functions that take a uuid are methods too: =id.version()=, =id.to_str()=.
-
-| Function | Type |
-|----------+------|
-| =uuid_v7()= | =-> uuid= — version 7, the one to use: milliseconds, a 12-bit counter and 62 random bits. Each is greater than the last one this process made, within a millisecond and when the clock steps back (section 6.2) |
-| =uuid_v4()= | =-> uuid= — 122 random bits |
-| =uuid_v6()=, =uuid_v1()= | =-> uuid= — 100 ns ticks with a random clock sequence and node; ascending like version 7 (version 1's order does not show in its bytes) |
-| =uuid_v5(ns, name)=, =uuid_v3(ns, name)= | =(uuid, str) -> uuid= — from a name: SHA-1, and MD5 for what already uses it |
-| =uuid_v8(hi, lo)= | =(u64, u64) -> uuid= — your own 122 bits |
-| =uuid_v7_of(at, rand_a, rand_b)= | =(Timestamp, u64, u64) -> uuid= — version 7 from given parts; =at= is a [[#time][=Timestamp=]] from 1970 on |
-| =uuid_v1_of(ticks, clock_seq, node)=, =uuid_v6_of(..)= | =(u64, u64, u64) -> uuid= |
-| =uuid_parse(s)= | =str -> uuid ! GError= — the text form of section 4 and nothing else: 36 characters, hyphens at 8, 13, 18 and 23, digits in either case. A =UuidError=: =Length=, =Hyphen= or =Digit= |
-| =uuid_to_str(u)= | =uuid -> own str= — lower case; what ="${u}"= prints |
-| =uuid_bytes(u)=, =uuid_from_bytes(b)= | =uuid -> own [u8]=, =[u8] -> ?uuid= — the 16 bytes in network order; =none= for any other number of bytes |
-| =uuid_hi(u)=, =uuid_lo(u)=, =uuid_from_u64s(hi, lo)= | the halves |
-| =uuid_version(u)=, =uuid_variant(u)= | =uuid -> i64=, =uuid -> UuidVariant= (=Ncs=, =Rfc9562=, =Microsoft=, =Reserved=) |
-| =uuid_time(u)= | =uuid -> ?Timestamp= — when a version 7, 6 or 1 uuid was made |
-| =uuid_nil()=, =uuid_max()= | the two special values |
-| =uuid_ns_dns()=, =uuid_ns_url()=, =uuid_ns_oid()=, =uuid_ns_x500()= | the namespaces of section 6.6 |
-
-The random bits are =getrandom(2)='s; without it the program panics rather than falling back to something weaker. The vectors of the RFC's appendices A and B are in =tests/corpus/run/uuid.tlw=.
-
 * tallow.time
 :PROPERTIES:
 :CUSTOM_ID: time
 :END:
-Moments and durations (0.39), by value and =pure= but for the clock.
+Moments and durations (0.40), by value and =pure= but for the clock.
 
 #+begin_src tallow :tangle check
 import tallow.time;
@@ -259,7 +238,7 @@ A leap second (=1990-12-31T23:59:60Z=) is the second after it.
 :PROPERTIES:
 :CUSTOM_ID: encoding
 :END:
-Bytes as text and back by RFC 4648 (0.39), all =pure=. The names are general, so import it with an alias.
+Bytes as text and back by RFC 4648 (0.40), all =pure=. The names are general, so import it with an alias.
 
 #+begin_src tallow :tangle check
 import tallow.encoding as Enc;
@@ -301,7 +280,7 @@ Decoding is strict, so no two texts give the same bytes (but for the case of hex
 :PROPERTIES:
 :CUSTOM_ID: crypto
 :END:
-What checking a signature needs (0.39), =pure=: SHA-256 by FIPS 180-4, HMAC by RFC 2104, and a comparison that does not leak.
+What checking a signature needs (0.40), =pure=: SHA-256 by FIPS 180-4, HMAC by RFC 2104, and a comparison that does not leak.
 
 #+begin_src tallow :tangle check
 import tallow.crypto;
@@ -342,7 +321,7 @@ The vectors of FIPS 180-4 and RFC 4231 are in =tests/corpus/run/crypto.tlw= and 
 :PROPERTIES:
 :CUSTOM_ID: json
 :END:
-JSON by RFC 8259 (0.39), all =pure=, so code that decides something from a JSON text can be pure too. (json-glib through GIR is not.)
+JSON by RFC 8259 (0.40), all =pure=, so code that decides something from a JSON text can be pure too. (json-glib through GIR is not.)
 
 #+begin_src tallow :tangle check
 import tallow.json;
@@ -414,7 +393,7 @@ In writing, a byte of a =str= that is not part of a UTF-8 character becomes =\uf
 :PROPERTIES:
 :CUSTOM_ID: uri
 :END:
-URIs by RFC 3986 (0.39), all =pure=.
+URIs by RFC 3986 (0.40), all =pure=.
 
 #+begin_src tallow :tangle check
 import tallow.uri;
@@ -463,7 +442,7 @@ A =+= in a query stays a =+=: that it can mean a blank is a rule of HTML forms.
 :PROPERTIES:
 :CUSTOM_ID: email
 :END:
-Email addresses as people have them (0.39), all =pure=.
+Email addresses as people have them (0.40), all =pure=.
 
 #+begin_src tallow :tangle check
 import tallow.email;
@@ -508,7 +487,7 @@ Passing says that the text has the form of an address. Whether anyone reads mail
 :PROPERTIES:
 :CUSTOM_ID: money
 :END:
-An amount and its currency as one value (0.39), all =pure=, without floating point.
+An amount and its currency as one value (0.40), all =pure=, without floating point.
 
 #+begin_src tallow :tangle check
 import tallow.money;

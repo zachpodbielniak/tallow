@@ -1,0 +1,62 @@
+/* a uuid wherever a scalar goes (0.39): a tuple, a sum payload, a lambda's
+ * capture and argument, a type variable, a contract, a map's tuple value
+ * and an optional; the same output on C and suet */
+import tallow.list as L;
+
+type Event = Made { id: uuid, n: i64 } | Nothing;
+
+pure fn show(e: Event) -> own str {
+	return match e {
+		Made { id, n } => "made ${id} ${n}",
+		Nothing => "nothing".dup(),
+	};
+}
+
+pure fn same<T>(x: T) -> T {
+	return x;
+}
+
+pure fn older(a: uuid, b: uuid) -> uuid
+	requires a != b
+	ensures result == a || result == b
+{
+	if a < b {
+		return a;
+	}
+	return b;
+}
+
+pure fn maybe(yes: bool) -> ?uuid {
+	if yes {
+		return uuid"017f22e2-79b0-7cc3-98c4-dc0c0c07398f";
+	}
+	return none;
+}
+
+pure fn pair() -> (uuid, i64) {
+	return (uuid"017f22e2-79b0-7cc3-98c4-dc0c0c07398f", 3);
+}
+
+fn main() {
+	let a = uuid"017f22e2-79b0-7cc3-98c4-dc0c0c07398f";
+	let b = uuid"ffffffff-79b0-7cc3-98c4-dc0c0c07398f";
+	let (u, n) = pair();
+	print("${u} ${n}");
+	print(show(Made { id = a, n = 2 }));
+	print(show(Nothing));
+	print("${same(a)}");
+	print("${older(b, a)}");
+
+	let ids: [uuid] = [b, a];
+	let kept = L.filter(ids, \[a](x) -> x == a);
+	print("${kept.len()} ${kept[0]}");
+	print(L.map(ids, \x -> "${x}").join(","));
+
+	let rows: {uuid: (i64, str)} = { a: (1, "one") };
+	match rows[a] {
+		some r => print("${r.0} ${r.1}"),
+		none => print("no row"),
+	}
+	print("${maybe(true) ?? b} ${maybe(false) ?? b}");
+	print("${maybe(true) == a} ${maybe(false) == maybe(true)} ${maybe(false) != none}");
+}

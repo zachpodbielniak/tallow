@@ -208,7 +208,7 @@ fn declare_item_types(c: Compiler, m: i64, i: i64, it: Item, tp: str) {
 				it.c_snake = snake_case(cname);
 			}
 			INewtype { .. } => {
-				/* no C of its own (0.39): its names only key instances and methods */
+				/* no C of its own (0.40): its names only key instances and methods */
 				it.ty = mk_type(c, KNew);
 				c.types[it.ty].item = id;
 				c.types[it.ty].brand = id;
@@ -232,7 +232,7 @@ fn declare_item_types(c: Compiler, m: i64, i: i64, it: Item, tp: str) {
 	}
 }
 
-/* ---- newtypes (tallow 0.39, docs/language/newtypes.org) ---- */
+/* ---- newtypes (tallow 0.40, docs/language/newtypes.org) ---- */
 
 /*
  * resolve_newtype: the base type of newtype item `id`, resolved in its own
@@ -468,7 +468,7 @@ fn rewrite_newtype(e: Expr) {
 /* can two values of type t be compared with `==` (a newtype: as its base) */
 pure fn is_eq_type(c: Compiler, t: i64) -> bool {
 	let r = nt_root(c, t);
-	return is_scalar(c, r) || c.types[r].kind == KStr;
+	return is_scalar(c, r) || c.types[r].kind == KStr || c.types[r].kind == KUuid;
 }
 
 /* can they be ordered with `<` */
@@ -568,9 +568,9 @@ fn resolve_type(c: Compiler, te: TypeExpr) -> i64 {
 			if is_secret(c, c.types[t].key) {
 				c.d.error(te.loc, "E1605", "a `@secret` value cannot be a map key: the table compares keys and keeps copies");
 			}
-			if kk != KStr && kk != KI64 && kk != KError {
+			if kk != KStr && kk != KI64 && kk != KUuid && kk != KError {
 				match te.key {
-					some k => c.d.error(k.loc, "E0401", "map keys must be `str` or `i64`, not `${tname(c, c.types[t].key)}`"),
+					some k => c.d.error(k.loc, "E0401", "map keys must be `str`, `i64` or `uuid`, not `${tname(c, c.types[t].key)}`"),
 					none => {}
 				}
 			}
@@ -1196,7 +1196,7 @@ pure fn fn_changes(c: Compiler, id: i64, name: str) -> bool {
 
 /* the field types of a sum's variants */
 /*
- * lint_measure (W1702, 0.39): `name` is declared with the bare number type
+ * lint_measure (W1702, 0.40): `name` is declared with the bare number type
  * t, and says in its name that it measures something
  */
 fn lint_measure(c: Compiler, name: str, t: i64, l: Loc) {
@@ -2035,6 +2035,9 @@ fn check_string(c: Compiler, e: Expr, parts: [StrPart]) {
 				if part.spec != none && root_kind(c, pe.ty) == KBool {
 					c.d.error(part.loc, "E0208", "a bool takes no format specification");
 				}
+				if part.spec != none && root_kind(c, pe.ty) == KUuid {
+					c.d.error(part.loc, "E0208", "a uuid takes no format specification; it is always its 36 lowercase characters");
+				}
 				match part.spec {
 					some sp => {
 						if !spec_fits(sp) {
@@ -2068,12 +2071,13 @@ fn method_prefix(c: Compiler, t: i64) -> own str {
 	let x = c.types[t];
 	return match x.kind {
 		KStr => "str".dup(),
+		KUuid => "uuid".dup(),
 		KStruct => snake_case(item_of(c, x.item).name),
 		KSum => snake_case(method_type_name(c, x.item)),
 		KEnum => snake_case(item_of(c, x.item).name),
 		KExtern => snake_case(item_of(c, x.item).name),
 		KNew => snake_case(item_of(c, x.item).name),
-		_ => match is_int(c, t) || is_float(c, t) || x.kind == KBool || x.kind == KUuid {
+		_ => match is_int(c, t) || is_float(c, t) || x.kind == KBool {
 			true => prim_name(x.kind).dup(),
 			false => "".dup(),
 		},
@@ -2660,7 +2664,7 @@ fn check_builtin_method(c: Compiler, e: Expr, args: [Expr], recv: Expr, m: str) 
 		return true;
 	}
 	if x.kind == KNew && m == "expose" && item_of(c, x.item).is_secret {
-		/* the value of a secret (0.39), borrowed only: the owner wipes it */
+		/* the value of a secret (0.40), borrowed only: the owner wipes it */
 		expect_args(c, e, args, 0, m);
 		note_risk(c, "expose", item_of(c, x.item).name, e.loc);
 		let b = item_of(c, x.item).nt_base;
@@ -2678,7 +2682,7 @@ fn check_builtin_method(c: Compiler, e: Expr, args: [Expr], recv: Expr, m: str) 
 		return true;
 	}
 	if x.kind == KNew && m == "raw" {
-		/* out of a newtype (0.39): the value itself, held the same way */
+		/* out of a newtype (0.40): the value itself, held the same way */
 		expect_args(c, e, args, 0, m);
 		let b = item_of(c, x.item).nt_base;
 		if b < 0 {
@@ -5888,7 +5892,7 @@ fn check_op_neg(c: Compiler, e: Expr, operand: Expr) {
 }
 
 /*
- * check_point_op: `+` and `-` on a `@point` newtype (0.39), a place on a
+ * check_point_op: `+` and `-` on a `@point` newtype (0.40), a place on a
  * line such as a time: two of one subtract to a base value, a base value
  * moves one, and two do not add. FALSE when neither operand is one.
  */
@@ -5924,7 +5928,7 @@ fn check_point_op(c: Compiler, e: Expr, op: Op, lt: i64, rt: i64) -> bool {
 /* what to do about an operator a newtype does not have */
 pure fn newtype_op_hint(c: Compiler, lt: i64, rt: i64) -> own str {
 	if c.types[lt].kind == KNew || c.types[rt].kind == KNew {
-		return ": a newtype has only `==`, `!=` and, over a number or `str`, the orderings, between two of the same one; work on the value with `.raw()`".dup();
+		return ": a newtype has only `==`, `!=` and, over a number, `str` or `uuid`, the orderings, between two of the same one; work on the value with `.raw()`".dup();
 	}
 	return "".dup();
 }
@@ -6423,8 +6427,8 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 				c.types[mt].elem = TY_ERROR;
 			}
 			let kk = root_kind(c, c.types[mt].key);
-			if kk != KStr && kk != KI64 && kk != KError {
-				c.d.error(e.loc, "E0401", "map keys must be `str` or `i64`");
+			if kk != KStr && kk != KI64 && kk != KUuid && kk != KError {
+				c.d.error(e.loc, "E0401", "map keys must be `str`, `i64` or `uuid`");
 			}
 			for i, k in keys {
 				coerce(c, k, c.types[mt].key, false, "a map key");
@@ -6515,6 +6519,7 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 		ETuple { elems } => check_tuple_value(c, e, elems, expect),
 		ELambda { name, caps, holes } => check_lambda(c, e, name, caps, holes, expect),
 		ECommand { words, redir_targets, .. } => check_command(c, e, words, redir_targets, expect),
+		EUuid { .. } => set(c, e, TY_UUID, MValue),
 		EGlob { pattern } => {
 			coerce(c, pattern, TY_STR, false, "the glob pattern");
 			if in_pure(c) {
@@ -7694,7 +7699,7 @@ fn check_assign_k(c: Compiler, s: Stmt, target: Expr, value: Expr, compound: boo
 		}
 	}
 	if compound && is_point(c, tt) && (op == OpAdd || op == OpSub) {
-		/* a point moves by a value of its base (0.39) */
+		/* a point moves by a value of its base (0.40) */
 		coerce(c, value, item_of(c, c.types[tt].item).nt_base, false, "the right-hand side");
 		return;
 	}
@@ -8793,6 +8798,7 @@ fn check_const(c: Compiler, it: Item, texpr: ?TypeExpr, value: Expr) {
 		EFloat { .. } => true,
 		EBool { .. } => true,
 		EChar { .. } => true,
+		EUuid { .. } => true,
 		_ => false,
 	};
 	match value.k {
@@ -8811,7 +8817,7 @@ fn check_const(c: Compiler, it: Item, texpr: ?TypeExpr, value: Expr) {
 		lit = true;
 	}
 	if c.types[value.ty].kind == KNew && (value.k is EInt || value.k is EFloat || value.k is EBool || is_unit_lit(value)) {
-		/* `let ROOT: AccountId = AccountId(1);` (0.39) */
+		/* `let ROOT: AccountId = AccountId(1);` (0.40) */
 		lit = true;
 	}
 	if ty >= 0 && !is_error(c, ty) && c.types[ty].nullable && !is_pointer(c, ty) {
@@ -8831,7 +8837,7 @@ fn check_const(c: Compiler, it: Item, texpr: ?TypeExpr, value: Expr) {
 		if !is_error(c, vt) && !c.types[vt].nullable && (is_int(c, vr) || c.types[vr].kind == KBool) {
 			it.const_eval = true;
 		} else if !is_error(c, vt) {
-			c.d.error(value.loc, "E0401", "a constant must be a literal (number, bool, character or plain string), or an integer or bool computed from pure functions");
+			c.d.error(value.loc, "E0401", "a constant must be a literal (number, bool, character, plain string or uuid), or an integer or bool computed from pure functions");
 		}
 	}
 	if it.const_check == 1 {

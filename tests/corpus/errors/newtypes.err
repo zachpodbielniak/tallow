@@ -25,13 +25,13 @@ newtypes.tlw:26:8: error[E0401]: argument `s` of `print`: expected `str`, found 
 newtypes.tlw:27:9: error[E0401]: argument `to` of `c_send`: expected `str`, found `Email`; take the value out with `.raw()`
     27 | 	c_send(e);
        | 	       ^
-newtypes.tlw:28:13: error[E0405]: invalid operands `Id` and `Id`: a newtype has only `==`, `!=` and, over a number or `str`, the orderings, between two of the same one; work on the value with `.raw()`
+newtypes.tlw:28:13: error[E0405]: invalid operands `Id` and `Id`: a newtype has only `==`, `!=` and, over a number, `str` or `uuid`, the orderings, between two of the same one; work on the value with `.raw()`
     28 | 	print("${a + a}");
        | 	           ^
-newtypes.tlw:29:13: error[E0405]: cannot compare `Id` with `Other`: a newtype has only `==`, `!=` and, over a number or `str`, the orderings, between two of the same one; work on the value with `.raw()`
+newtypes.tlw:29:13: error[E0405]: cannot compare `Id` with `Other`: a newtype has only `==`, `!=` and, over a number, `str` or `uuid`, the orderings, between two of the same one; work on the value with `.raw()`
     29 | 	print("${a == b}");
        | 	           ^
-newtypes.tlw:30:13: error[E0405]: cannot order `Id` and `i64`: a newtype has only `==`, `!=` and, over a number or `str`, the orderings, between two of the same one; work on the value with `.raw()`
+newtypes.tlw:30:13: error[E0405]: cannot order `Id` and `i64`: a newtype has only `==`, `!=` and, over a number, `str` or `uuid`, the orderings, between two of the same one; work on the value with `.raw()`
     30 | 	print("${a < 5}");
        | 	           ^
 newtypes.tlw:31:11: error[E0405]: invalid operand `Id`

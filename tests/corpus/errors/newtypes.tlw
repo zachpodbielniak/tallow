@@ -1,4 +1,4 @@
-/* newtypes (0.39): no implicit way in or out, no operators of the base */
+/* newtypes (0.40): no implicit way in or out, no operators of the base */
 newtype Id = i64;
 newtype Other = i64;
 newtype Email = str;

@@ -1,0 +1,10 @@
+/* E0208: a uuid is always its 36 lowercase characters (0.39); no width,
+ * precision or radix applies to it. E0401: a map keyed by a float is
+ * still refused, now naming uuid among the keys a map takes */
+fn main() {
+	let id = uuid"017f22e2-79b0-7cc3-98c4-dc0c0c07398f";
+	print("${id:x}");
+	print("${id:>40}");
+	let m: {f64: i64} = {};
+	print("${m.len()}");
+}

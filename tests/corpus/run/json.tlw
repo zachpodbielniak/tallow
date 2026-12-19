@@ -1,4 +1,4 @@
-/* tallow.json (0.39): what RFC 8259 allows and what it does not, exact numbers, and writing */
+/* tallow.json (0.40): what RFC 8259 allows and what it does not, exact numbers, and writing */
 import tallow.json;
 
 fn code(e: GError) -> str {

@@ -1,0 +1,13 @@
+uuid_format_spec.tlw:6:11: error[E0208]: a uuid takes no format specification; it is always its 36 lowercase characters
+     6 | 	print("${id:x}");
+       | 	         ^
+uuid_format_spec.tlw:7:11: error[E0208]: a uuid takes no format specification; it is always its 36 lowercase characters
+     7 | 	print("${id:>40}");
+       | 	         ^
+uuid_format_spec.tlw:8:10: error[E0401]: map keys must be `str`, `i64` or `uuid`, not `f64`
+     8 | 	let m: {f64: i64} = {};
+       | 	        ^
+uuid_format_spec.tlw:8:22: error[E0401]: map keys must be `str`, `i64` or `uuid`
+     8 | 	let m: {f64: i64} = {};
+       | 	                    ^
+tallow: 4 errors

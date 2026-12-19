@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /*
- * tallowc.measure - does a name say it measures something (tallow 0.39)?
+ * tallowc.measure - does a name say it measures something (tallow 0.40)?
  *
  * The lint behind W1702 (docs/language/units.org#lint): `timeout_ms: i64`
  * says milliseconds in its name and nothing in its type, so the compiler

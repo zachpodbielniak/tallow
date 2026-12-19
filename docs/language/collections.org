@@ -45,7 +45,7 @@ For =map=, =filter=, =fold=, =each=, =any=, =all=, =find=, =take=, =drop=, =reve
 :PROPERTIES:
 :CUSTOM_ID: maps
 :END:
-={K: V}= is a =GHashTable=; keys are =str= or =i64=. Values may be tuples (0.14): ={str: (i64, str)}= stores each one boxed, and =m[k]= is then =?(i64, str)=, a view into the map. Arrays of tuples (=[(i64, str)]=) work the same way, with =xs[i]= a borrowed view.
+={K: V}= is a =GHashTable=; keys are =str=, =i64= or (0.39) =uuid=. Values may be tuples (0.14): ={str: (i64, str)}= stores each one boxed, and =m[k]= is then =?(i64, str)=, a view into the map. Arrays of tuples (=[(i64, str)]=) work the same way, with =xs[i]= a borrowed view.
 
 #+begin_src tallow :tangle check
 fn main() {

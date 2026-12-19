@@ -124,7 +124,7 @@ pure fn dom_of(c: Compiler, b: DomBuild, t: i64, nn: bool) -> own Dom {
 	}
 	let k = x.kind;
 	if x.brand >= 0 {
-		/* a newtype (0.39): only its own code makes one */
+		/* a newtype (0.40): only its own code makes one */
 		unsupported(c, b, t);
 		return DBool;
 	}

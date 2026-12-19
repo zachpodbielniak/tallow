@@ -1,0 +1,16 @@
+uuid_literal.tlw:3:14: error[E0109]: invalid uuid literal: 36 bytes expected, got 35
+     3 | 	let short = uuid"017f22e2-79b0-7cc3-98c4-dc0c0c07398";
+       | 	            ^
+uuid_literal.tlw:4:28: error[E0109]: invalid uuid literal: '-' expected at offset 8, found '_'
+     4 | 	let hyphen = uuid"017f22e2_79b0-7cc3-98c4-dc0c0c07398f";
+       | 	                          ^
+uuid_literal.tlw:5:54: error[E0109]: invalid uuid literal: hex digit expected at offset 35, found 'g'
+     5 | 	let digit = uuid"017f22e2-79b0-7cc3-98c4-dc0c0c07398g";
+       | 	                                                    ^
+uuid_literal.tlw:6:30: error[E0109]: invalid uuid literal: '-' at offset 7, where a hex digit belongs (hyphens go at offsets 8, 13, 18, 23)
+     6 | 	let misplaced = uuid"017f22e-279b0-7cc3-98c4-dc0c0c07398f";
+       | 	                            ^
+uuid_literal.tlw:7:52: error[E0109]: invalid uuid literal: hex digit expected at offset 34, found '\xc3'
+     7 | 	let wide = uuid"017f22e2-79b0-7cc3-98c4-dc0c0c0739é";
+       | 	                                                  ^
+tallow: 5 errors

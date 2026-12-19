@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /*
- * tallowc.risk - `tallow check --unsafe-report` (tallow 0.39): where a
+ * tallowc.risk - `tallow check --unsafe-report` (tallow 0.40): where a
  * program steps past the compiler's checks, as YAML with a count per kind.
  *
  * The checker records the places inside functions as it meets them

@@ -13,7 +13,7 @@ point.tlw:18:17: error[E0405]: invalid operands `i64<us>` and `Timestamp`: `Time
 point.tlw:19:13: error[E0405]: invalid operands `Timestamp` and `i64<ms>`: `Timestamp` is a `@point`, so `Timestamp - Timestamp` is a `i64<us>`, `Timestamp + i64<us>` and `Timestamp - i64<us>` are a `Timestamp`, and nothing else adds or subtracts
     19 | 	print("${t + 5<ms>}");
        | 	           ^
-point.tlw:20:13: error[E0405]: invalid operands `Timestamp` and `i64`: a newtype has only `==`, `!=` and, over a number or `str`, the orderings, between two of the same one; work on the value with `.raw()`
+point.tlw:20:13: error[E0405]: invalid operands `Timestamp` and `i64`: a newtype has only `==`, `!=` and, over a number, `str` or `uuid`, the orderings, between two of the same one; work on the value with `.raw()`
     20 | 	print("${t * 2}");
        | 	           ^
 point.tlw:21:11: error[E0405]: invalid operand `Timestamp`
@@ -22,7 +22,7 @@ point.tlw:21:11: error[E0405]: invalid operand `Timestamp`
 point.tlw:22:13: error[E0405]: invalid operands `Seat` and `Row`: `Seat` is a `@point`, so `Seat - Seat` is a `i64`, `Seat + i64` and `Seat - i64` are a `Seat`, and nothing else adds or subtracts
     22 | 	print("${a - Row(1)}");
        | 	           ^
-point.tlw:23:13: error[E0405]: cannot order `Seat` and `Row`: a newtype has only `==`, `!=` and, over a number or `str`, the orderings, between two of the same one; work on the value with `.raw()`
+point.tlw:23:13: error[E0405]: cannot order `Seat` and `Row`: a newtype has only `==`, `!=` and, over a number, `str` or `uuid`, the orderings, between two of the same one; work on the value with `.raw()`
     23 | 	print("${a < Row(1)}");
        | 	           ^
 point.tlw:25:7: error[E0401]: the right-hand side: expected `i64`, found `Seat`; take the value out with `.raw()`

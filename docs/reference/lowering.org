@@ -25,7 +25,6 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 | =i8= .. =i64=, =u8= .. =u64= | =gint8= .. =gint64=, =guint8= .. =guint64= | narrow arithmetic is cast back: =((guint8)(a + b))= | values |
 | =1 << 62=, =1000000 * 1000000= (=i64= literals) | an integer literal that fits 32 bits is a plain C constant, so an =i64= operation on two of them (or a shift of one) widens the left operand: =((gint64)1 << 62)=, =((gint64)1000000 * 1000000)= | int_literal_width |
 | =int=, =f32=, =f64=, =bool= | =gint=, =gfloat=, =gdouble=, =gboolean= | | values |
-| =uuid= (0.39) | =TlwUuid=, an unsigned 128-bit integer by value; =?uuid= is =TlwOptUuid=, =[uuid]= a =GArray *=; =a == b= and =a > b= the C operators; ="${u}"= formats a temporary from =tlw_uuid_to_str(u)= | | uuid |
 | =own str= / =borrow str= | =gchar *= declared =g_autofree= / =const gchar *= | | ownership |
 | ="literal"= | =const gchar *= literal | =g_strdup= only where an owned string is needed | ownership |
 | =?T= (pointer) | nullable =T *= | =none= is =NULL= | values |
@@ -103,8 +102,8 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 | =a ?? b= (pointer) | =(a != NULL ? a : b)= (=a= evaluated once) | values |
 | =a ?? b= (scalar) | =tlw_c0 = a;= then =(tlw_c0.has ? tlw_c0.val : b)= | values |
 | ~a == b~ / ~a != b~ on two =?T= (0.32.3; =T= a scalar or =str=) | scalar: each side once (a temporary unless an identifier or field), =(!(a).has == !(b).has && (!(a).has \vert{}\vert{} (a).val == (b).val))=, ~!=~ its negation (=?bool= compares =!(a).val == !(b).val=); =?str=: =tlw_str_eq(a, b)= (=NULL= equals only =NULL=). A plain =T= beside a =?T= is =some= of it (=tlw_opt_f64_some(b)=); a =str= beside a =?str= is not wrapped. suet: both sides into temporaries, =is_none= of each, then the values | opt_eq |
-| =x.expect("why")= on a =?T= (0.39) | pointer: =tlw_expect(x, "why")= (cast to the type); scalar: =(x.has ? x.val : (tlw_expect(NULL, "why"), x.val))=; =.unwrap()= is the same with =tlw_unwrap= / =tlw_panic("unwrap of none")= | expect |
-| signed =a + b=, =a - b=, =a * b= with =--overflow=trap= (0.39; what =tallow build=, =run=, =test= and =fuzz= compile) | =tlw_trap_add_i64(a, b, "f.tlw:3")= (=_i8=, =_i16=, =_i32= for the others; =int= is =_i32=): an inline =__builtin_add_overflow= that panics | overflow |
+| =x.expect("why")= on a =?T= (0.40) | pointer: =tlw_expect(x, "why")= (cast to the type); scalar: =(x.has ? x.val : (tlw_expect(NULL, "why"), x.val))=; =.unwrap()= is the same with =tlw_unwrap= / =tlw_panic("unwrap of none")= | expect |
+| signed =a + b=, =a - b=, =a * b= with =--overflow=trap= (0.40; what =tallow build=, =run=, =test= and =fuzz= compile) | =tlw_trap_add_i64(a, b, "f.tlw:3")= (=_i8=, =_i16=, =_i32= for the others; =int= is =_i32=): an inline =__builtin_add_overflow= that panics | overflow |
 | =x += e=, =x -= e=, =x *= e= with it | =tlw_trap_add_to_i64(&x, e, "f.tlw:3")=, so =x= is evaluated once | overflow |
 | =-a=, =a ** b= with it | =tlw_trap_sub_i64(0, a, ..)=, =tlw_trap_pow_i64(a, b, G_MININT64, G_MAXINT64, ..)= | overflow |
 | =s[i..j]= | =tlw_str_slice(s, i, j)= | values |
@@ -201,6 +200,7 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 | =$(true)?;= | =tlw_ok0 = tlw_cmd_check(tlw_cmd0, &tlw_err);= | commands |
 | =$(..).proc()= | =tlw_cmd_run(tlw_cmd0)= (a =TlwProc *=) | leaks/commands |
 | =glob"${d}/**/*.org"= | =tlw_glob(pattern)= (=GPtrArray *= of paths) | leaks/commands |
+| =uuid"017f22e2-79b0-7cc3-98c4-dc0c0c07398f"= (0.39) | =(TlwUuid){ { 0x01, 0x7f, .. } }=, a =TlwUuid= compound literal of its 16 bytes (by value; the text is checked and read at compile time, E0109); =a == b= / =a < b= are =tlw_uuid_eq(a, b)= / =(tlw_uuid_cmp(a, b) < 0)=; =${id}= is =%s= of a =tlw_uuid_to_str(id)= temporary; =?uuid= is =TlwOptUuid=; ={uuid: V}= is =tlw_uuid_map_new(..)= with =tlw_uuid_box(k)= keys, a lookup passes =&k=, =m.keys()= is =tlw_map_uuid_keys_sorted(m)=; a =uuid= not yet given a value is =tlw_uuid_nil()=; a top-level =let A6 = uuid".."= is =const TlwUuid A6 = { { 0x01, 0x7f, .. } };=; =uuid_new()= / =uuid_v7()= are =tlw_uuid_v7()=, and =id.version()= is the prelude's =uuid_version(id)=, =tlw_uuid_version(id)= | uuid |
 | ="""= heredoc | a string literal with the margin removed at compile time | leaks/commands |
 | =test "t" { .. }= (tallow 0.8) | with =--test= / =tallow test=: =gboolean tlw_test0(GError **error)= (an =assert= sets =TLW_ERROR_TEST= and returns), a case =tlw_testcase0= calling it and =g_test_fail()= on error, and =main= registering =/module/t=; otherwise nothing | run/test_blocks |
 | =prop "t" (a: i64, xs: [i64]) { .. }= (tallow 0.15) | with =--test=: =gboolean tlw_test0(gint64 a, GArray *xs, GError **error)=, a =static const TlwPropSpec tlw_testcase0_specs[]= (={ TLW_PROP_INT, G_MININT64, G_MAXINT64, "a" }, ..=), a thunk =tlw_testcase0_thunk(const TlwPropVal *a, GError **error)= calling =tlw_test0((gint64)a[0].i, (GArray *)a[1].a, error)=, and a case calling =tlw_prop_run("t", specs, 2, thunk, &error)=; otherwise nothing | run/props |
@@ -305,7 +305,7 @@ Units of measure (tallow 0.30) are checked by the compiler and erased: the C of 
 :PROPERTIES:
 :CUSTOM_ID: newtypes
 :END:
-Newtypes (tallow 0.39) are checked by the compiler and erased: the C is the C of the program with every newtype replaced by its base. See [[file:../language/newtypes.org][newtypes]].
+Newtypes (tallow 0.40) are checked by the compiler and erased: the C is the C of the program with every newtype replaced by its base. See [[file:../language/newtypes.org][newtypes]].
 | Tallow | C | Golden |
 |--------+---+--------|
 | =newtype Email = str;= | nothing | newtypes |
@@ -314,6 +314,6 @@ Newtypes (tallow 0.39) are checked by the compiler and erased: the C is the C of
 | =a == b= on two =AccountId=, two =Email= | the base type's comparison: =(a == b)=, =tlw_str_eq(a, b)= | newtypes |
 | =same(a.id)= with =fn same<T>(x: T) -> T= | one instance per newtype, its name mangled in: =same__account_id(a->id)= | newtypes |
 | =@private newtype=, =@private struct=, =@private type= | nothing: the rule is checked, the C is the C without it | private_types |
-| =@secret newtype ApiKey = str;=, an owned =ApiKey= (0.39) | the base type, released by wiping it: =gchar *k __attribute__((cleanup(tlw_secret_cleanup))) = NULL;=, =g_clear_pointer(&self->key, tlw_secret_free)=, =(GDestroyNotify)tlw_secret_free= for elements; =[u8]= with =tlw_secret_bytes_cleanup= / =tlw_secret_bytes_free= | secret |
+| =@secret newtype ApiKey = str;=, an owned =ApiKey= (0.40) | the base type, released by wiping it: =gchar *k __attribute__((cleanup(tlw_secret_cleanup))) = NULL;=, =g_clear_pointer(&self->key, tlw_secret_free)=, =(GDestroyNotify)tlw_secret_free= for elements; =[u8]= with =tlw_secret_bytes_cleanup= / =tlw_secret_bytes_free= | secret |
 | =k.expose()= | the value itself, borrowed: =k= | secret |
-| =@point newtype Seat = i64;=, =b - a=, =s + 4=, =s += 4= (0.39) | the base type's operators: =(b - a)=, =(s + 4)=, =s += 4;= | point |
+| =@point newtype Seat = i64;=, =b - a=, =s + 4=, =s += 4= (0.40) | the base type's operators: =(b - a)=, =(s + 4)=, =s += 4;= | point |

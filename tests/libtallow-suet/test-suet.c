@@ -51,7 +51,7 @@ top_tag(
 
 /* step: one instruction at a time, the state after each is what the
  * instruction says; `return 2 + 3` in an `int` function is push, push,
- * tadd (checked to fit 32 bits, 0.39), ret */
+ * tadd (checked to fit 32 bits, 0.40), ret */
 static void
 test_step_arith(
 	void

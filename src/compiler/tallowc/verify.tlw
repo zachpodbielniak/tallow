@@ -1459,7 +1459,7 @@ pure fn has_invariant(b: Block) -> bool {
 }
 
 /*
- * critical_functions: the `@critical` functions (0.39) of every module of
+ * critical_functions: the `@critical` functions (0.40) of every module of
  * the program, whose contracts a strict build proves
  */
 pure fn critical_functions(c: Compiler) -> own [i64] {

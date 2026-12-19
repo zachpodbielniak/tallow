@@ -1,4 +1,4 @@
-# Safety features (tallow 0.39)
+# Safety features (tallow 0.40)
 
 The rule: the safe form is the short one; the risky form has a name you can grep for. Overview, the table of names and the known gaps: `docs/language/safety.org`.
 

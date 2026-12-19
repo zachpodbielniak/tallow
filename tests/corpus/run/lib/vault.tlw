@@ -1,4 +1,4 @@
-/* @private types (0.39): values come only from this module's functions */
+/* @private types (0.40): values come only from this module's functions */
 module lib.vault;
 
 @private newtype Percent = i64;
