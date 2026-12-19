@@ -61,3 +61,22 @@ tlw_secret_bytes_cleanup(
 ){
 	tlw_secret_bytes_free(*a);
 }
+
+gboolean
+tlw_constant_time_eq(
+	GArray         *a,
+	GArray         *b
+){
+	/* volatile: every byte is read and every difference kept, whatever the
+	 * optimizer could work out about the result */
+	const volatile guint8 *x = (const volatile guint8 *)a->data;
+	const volatile guint8 *y = (const volatile guint8 *)b->data;
+	volatile guint8 diff = 0;
+	guint i;
+
+	if (a->len != b->len)
+		return FALSE;
+	for (i = 0; i < a->len; i++)
+		diff |= x[i] ^ y[i];
+	return diff == 0;
+}

@@ -1,0 +1,66 @@
+/* tallow.crypto (0.39): FIPS 180-4 and RFC 4231 vectors */
+import tallow.crypto;
+import tallow.encoding as Enc;
+
+@secret newtype Key = [u8];
+
+fn verdict(what: str, got: str, want: str) {
+	if got == want {
+		print("${what}: ok");
+	} else {
+		print("${what}: got ${got}, want ${want}");
+	}
+}
+
+fn hash(what: str, b: [u8], want: str) {
+	let got = Enc.hex_encode(sha256(b));
+	verdict(what, got, want);
+}
+
+/* key and data in hex; `want` may be cut short (case 5) */
+fn mac(what: str, key: str, data: str, want: str) ! GError {
+	let k = Enc.hex_decode(key)?;
+	let d = Enc.hex_decode(data)?;
+	let got = Enc.hex_encode(hmac_sha256(k, d));
+	verdict(what, got[0..want.len()], want);
+}
+
+fn main() -> int ! GError {
+	hash("empty", [], "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+	hash("abc", "abc".bytes(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+	hash("448 bits", "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq".bytes(),
+		"248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
+	hash("896 bits", "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu".bytes(),
+		"cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1");
+	/* every length around the block and padding boundaries: a hash of hashes */
+	var all: [u8] = [];
+	for n in 0..130 {
+		for x in sha256("a".repeat(n).bytes()) {
+			all.push(x);
+		}
+	}
+	print("lengths 0 to 129: ${Enc.hex_encode(sha256(all))}");
+
+	/* RFC 4231 section 4 */
+	mac("case 1", "0b".repeat(20), "4869205468657265", "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7")?;
+	mac("case 2", "4a656665", "7768617420646f2079612077616e7420666f72206e6f7468696e673f",
+		"5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843")?;
+	mac("case 3", "aa".repeat(20), "dd".repeat(50), "773ea91e36800e46854db8ebd09181a72959098b3ef8c122d9635514ced565fe")?;
+	mac("case 4", "0102030405060708090a0b0c0d0e0f10111213141516171819", "cd".repeat(50),
+		"82558a389a443c0ea4cc819899f2083a85f0faa3e578f8077a2e3ff46729665b")?;
+	mac("case 5", "0c".repeat(20), Enc.hex_encode("Test With Truncation".bytes()), "a3b6167473100ee06e0c796c2955552b")?;
+	mac("case 6", "aa".repeat(131), Enc.hex_encode("Test Using Larger Than Block-Size Key - Hash Key First".bytes()),
+		"60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54")?;
+	mac("case 7", "aa".repeat(131), Enc.hex_encode("This is a test using a larger than block-size key and a larger than block-size data. The key needs to be hashed before being used by the HMAC algorithm.".bytes()),
+		"9b09ffa71b942fcb27635fbcd5b0e944bfdc63644f0713938a7f51535c3a35e2")?;
+
+	/* a signed message, as a webhook has it */
+	let key = Key("It's a Secret to Everybody".bytes());
+	let body = "Hello, World!".bytes();
+	let good = Enc.hex_decode("757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17")?;
+	var bad = Enc.hex_decode("757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17")?;
+	bad[31] = bad[31] ^ 1;
+	print("${hmac_sha256_ok(key.expose(), body, good)} ${hmac_sha256_ok(key.expose(), body, bad)} ${hmac_sha256_ok(key.expose(), body, [])}");
+	print("${constant_time_eq([], [])} ${constant_time_eq([1, 2], [1, 2])} ${constant_time_eq([1, 2], [1, 3])} ${constant_time_eq([1], [1, 2])}");
+	return 0;
+}

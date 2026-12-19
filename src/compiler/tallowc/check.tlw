@@ -5962,7 +5962,7 @@ fn check_binary(c: Compiler, e: Expr, op: Op, l: Expr, r: Expr, expect: i64) {
 	let lt = l.ty;
 	let rt = r.ty;
 	if (is_secret(c, lt) || is_secret(c, rt)) && !(l.k is ENone) && !(r.k is ENone) {
-		c.d.error(e.loc, "E1605", "a `@secret` value is not compared with an operator: how long `==` takes tells how much of it was right; expose both and compare them in constant time");
+		c.d.error(e.loc, "E1605", "a `@secret` value is not compared with an operator: how long `==` takes tells how much of it was right; expose both and compare the bytes with `constant_time_eq` of tallow.crypto");
 		set(c, e, TY_BOOL, MValue);
 		return;
 	}

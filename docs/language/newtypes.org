@@ -164,7 +164,7 @@ fn main() {
 
 - *It does not print.* Interpolation is E1605, also inside a generic function instantiated with it. =print=, a JSON value or any other =str= parameter does not take it (E0401).
 - *It comes out only through =.expose()=*, which borrows: the secret keeps its memory and wipes it. =.raw()= is E1605, so a search for =expose()= finds every use. =.expose()= of a temporary is E1605 too: bind the secret first.
-- *It is not compared with an operator* (E1605): the time a string comparison takes tells how many leading bytes were right. Compare the exposed values in constant time.
+- *It is not compared with an operator* (E1605): the time a string comparison takes tells how many leading bytes were right. Compare the exposed bytes with [[file:../reference/stdlib.org::#crypto][tallow.crypto]]'s =constant_time_eq=.
 - *It is not a map key* (E1605).
 - *It is wiped when freed*: the generated C releases it with =tlw_secret_free= (=explicit_bzero=, then =g_free=) wherever it is owned, in locals, fields, arrays and optionals. The base is =str= or =[u8]= because those have memory to wipe; anything else is E1601.
 

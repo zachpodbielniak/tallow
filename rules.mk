@@ -172,7 +172,7 @@ SUET_CFLAGS  = $(shell $(PKG_CONFIG) --cflags $(SUET_PKGS) 2>/dev/null) $(SUET_D
 SUET_LDFLAGS = $(shell $(PKG_CONFIG) --libs $(SUET_PKGS) 2>/dev/null)
 
 # the std modules whose C functions suet can call without looking them up
-SUET_STD := std/tallow/prelude.tlw std/tallow/math.tlw std/tallow/uuid.tlw
+SUET_STD := std/tallow/prelude.tlw std/tallow/math.tlw std/tallow/uuid.tlw std/tallow/crypto.tlw
 
 $(SUET_DISPATCH): src/suet/gen-dispatch.sh $(SUET_STD)
 	@$(MKDIR_P) $(dir $@)

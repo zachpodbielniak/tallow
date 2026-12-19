@@ -84,6 +84,22 @@ tlw_secret_bytes_cleanup(
 	GArray        **a
 );
 
+/**
+ * tlw_constant_time_eq:
+ * @a: (element-type guint8): bytes
+ * @b: (element-type guint8): bytes
+ *
+ * Compares without stopping at the first difference, so the time taken
+ * says nothing about where one is. Only the lengths are not hidden.
+ *
+ * Returns: whether the bytes are the same
+ */
+gboolean
+tlw_constant_time_eq(
+	GArray         *a,
+	GArray         *b
+);
+
 G_END_DECLS
 
 #endif /* TLW_SECRET_H */

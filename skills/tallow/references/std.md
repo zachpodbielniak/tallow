@@ -28,3 +28,7 @@ Integers convert only to a finer unit. No time zones, no leap seconds. `to_str` 
 ## tallow.encoding (RFC 4648)
 
 `import tallow.encoding as Enc;` `Enc.base64_encode([u8]) -> own str`, `Enc.base64_decode(str)? -> own [u8]`; also `base64url_` (no padding), `base32_`, `base32hex_`, `hex_` (writes lower, reads either). `Enc.text_from_bytes(b)?` checks UTF-8 and refuses a zero byte. Strict: `EncodingError.Character` (whitespace too) / `Padding` / `Length` / `TrailingBits` / `NotText`. String to bytes: `s.bytes()`.
+
+## tallow.crypto (FIPS 180-4, RFC 2104)
+
+`sha256([u8]) -> own [u8]`, `hmac_sha256(key, msg) -> own [u8]`, `hmac_sha256_ok(key, msg, mac) -> bool` (use this to check a signature), `constant_time_eq(a, b) -> bool`. Digests are 32 bytes: `Enc.hex_encode(sha256(s.bytes()))`. Written in Tallow without data-dependent branches; the compare is `tlw_constant_time_eq` in C. No password hashing, encryption or public keys.

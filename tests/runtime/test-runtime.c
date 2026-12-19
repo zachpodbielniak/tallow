@@ -706,6 +706,22 @@ test_secret(
 	g_assert_cmpuint(a->len, ==, G_N_ELEMENTS(bytes));
 	for (i = 0; i < a->len; i++)
 		g_assert_cmpuint(g_array_index(a, guint8, i), ==, 0);
+	{
+		GArray *c = g_array_new(FALSE, FALSE, sizeof(guint8));
+		guint8 one = 1;
+
+		g_assert_false(tlw_constant_time_eq(a, c));
+		g_assert_true(tlw_constant_time_eq(c, c));
+		g_array_append_vals(c, a->data, a->len);
+		g_assert_true(tlw_constant_time_eq(a, c));
+		/* a difference anywhere counts */
+		for (i = 0; i < c->len; i++) {
+			g_array_index(c, guint8, i) ^= one;
+			g_assert_false(tlw_constant_time_eq(a, c));
+			g_array_index(c, guint8, i) ^= one;
+		}
+		g_array_unref(c);
+	}
 	tlw_secret_bytes_free(a);
 	tlw_secret_bytes_free(NULL);
 	tlw_secret_bytes_wipe(NULL);

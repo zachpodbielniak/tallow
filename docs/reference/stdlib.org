@@ -296,3 +296,44 @@ Decoding is strict, so no two texts give the same bytes (but for the case of hex
 | =Length= | a number of characters that stands for no whole number of bytes |
 | =TrailingBits= | the last character has bits set that belong to no byte (~Zh==~ where an encoder writes ~Zg==~) |
 | =NotText= | =text_from_bytes=: not UTF-8, or a zero byte |
+
+* tallow.crypto
+:PROPERTIES:
+:CUSTOM_ID: crypto
+:END:
+What checking a signature needs (0.39), =pure=: SHA-256 by FIPS 180-4, HMAC by RFC 2104, and a comparison that does not leak.
+
+#+begin_src tallow :tangle check
+import tallow.crypto;
+import tallow.encoding as Enc;
+
+@secret newtype WebhookKey = str;
+
+/* is the body signed with our key? `header` is the signature in hex */
+pure fn signed_by_us(key: WebhookKey, body: str, header: str) -> bool {
+	return match Enc.hex_decode(header) {
+		ok mac => hmac_sha256_ok(key.expose().bytes(), body.bytes(), mac),
+		err e => false,
+	};
+}
+
+fn main() {
+	let key = WebhookKey("It's a Secret to Everybody".dup());
+	print("${signed_by_us(key, "Hello, World!", "757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17")}");
+}
+#+end_src
+
+| Function | Type |
+|----------+------|
+| =sha256(b)= | =[u8] -> own [u8]= — the 32 bytes of the digest; =Enc.hex_encode= writes them |
+| =hmac_sha256(key, message)= | =([u8], [u8]) -> own [u8]= — 32 bytes; a key of any length |
+| =hmac_sha256_ok(key, message, mac)= | =-> bool= — is =mac= the whole code, compared in constant time |
+| =constant_time_eq(a, b)= | =([u8], [u8]) -> bool= — reads all of both whatever it finds; only the lengths show in the time |
+
+- *Use =hmac_sha256_ok=*, not ~==~ on two hex strings: the time a string comparison takes tells how many leading characters were right. A [[file:../language/newtypes.org::#secret][=@secret=]] value refuses ~==~ for the same reason.
+- The digest is written in Tallow. No branch and no table index depends on the data, so its time tells only the length.
+- On suet the functions are the same, but the interpreter is not meant to run in constant time.
+- The key is copied into two blocks inside =hmac_sha256=, and these copies are not wiped.
+- It is no cryptography library. Passwords need a slow hash (Argon2, scrypt), and encryption and public keys are not here.
+
+The vectors of FIPS 180-4 and RFC 4231 are in =tests/corpus/run/crypto.tlw= and the module's =test= block.
