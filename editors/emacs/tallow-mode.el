@@ -153,7 +153,7 @@ For example (\"--max-steps\" \"10000000\" \"--sandbox\")."
 
 (defconst tallow-primitive-types
   '("i8" "i16" "i32" "i64" "u8" "u16" "u32" "u64" "int" "uint" "f32" "f64"
-    "str" "bool" "char" "usize" "isize")
+    "str" "bool" "char" "usize" "isize" "uuid")
   "The primitive type names of Tallow.")
 
 (defconst tallow--ident (rx (any "A-Za-z_") (* (any "A-Za-z0-9_")))

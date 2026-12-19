@@ -1,4 +1,4 @@
-/* uuid (0.38): a 16-byte TlwUuid passed by value; the literal is checked by
+/* uuid (0.39): a 16-byte TlwUuid passed by value; the literal is checked by
  * the compiler, == and < compare the bytes, interpolation writes the text,
  * a {uuid: V} map hashes the bytes, a top-level constant is a brace
  * initializer of the 16 bytes, uuid_new() is tlw_uuid_v7() and

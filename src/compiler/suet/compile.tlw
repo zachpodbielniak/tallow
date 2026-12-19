@@ -258,7 +258,7 @@ pure fn unsup(b_in: own Bc, l: Loc, what: str) -> own Bc {
 /* ---- types ---- */
 
 /*
- * kind: what the VM holds a value of type t as. A uuid (0.38) is its
+ * kind: what the VM holds a value of type t as. A uuid (0.39) is its
  * canonical text, 36 lowercase bytes, so it compares, orders, formats and
  * keys a map as that string does, in the same order as its 16 bytes
  */

@@ -125,7 +125,7 @@ Integer arithmetic is done on unsigned words in C helpers (=suet_arith=) so it w
 - Contracts: =requires= and =decreases= at entry (again on each tail-call round), =ensures= around every =return=, loop invariants at the head of every round, each between =chk_begin= and =chk_end= (contract evaluation does not re-check contracts); a failure calls =tlw_contract_failed= (aborting like native) or, embedded, is a panic.
 - =$(...)=: =tlw_cmd_new=, =tlw_cmd_word=, =tlw_cmd_pipe=, =tlw_cmd_redirect= and the run function (status, output, check, =.proc()=) as =callx= requests, so commands are subject to the =exec= capability.
 - GIR properties: =obj.prop= and =obj.prop = v= call =suet_prop_get_*= / =suet_prop_set_*= (=g_object_get_property= / =g_object_set_property= through a =GValue=).
-- =uuid= (0.38): the VM holds a uuid as its lowercase text, so a standard-library =extern fn= bound to a =tlw_uuid_*= function with a =uuid= parameter or result calls the =suet_uuid_*= stand-in of the same name instead (=suet_uuid_v7=, =suet_uuid_version=, =suet_uuid_variant=, =suet_uuid_parse=, =suet_uuid_v7_from=, =suet_uuid_bytes=, =suet_uuid_unix_ts_ms=), which takes and returns that text (=str= / =ostr=).
+- =uuid= (0.39): the VM holds a uuid as its lowercase text, so a standard-library =extern fn= bound to a =tlw_uuid_*= function with a =uuid= parameter or result calls the =suet_uuid_*= stand-in of the same name instead (=suet_uuid_v7=, =suet_uuid_version=, =suet_uuid_variant=, =suet_uuid_parse=, =suet_uuid_v7_from=, =suet_uuid_bytes=, =suet_uuid_unix_ts_ms=), which takes and returns that text (=str= / =ostr=).
 
 * Marshalling
 :PROPERTIES:

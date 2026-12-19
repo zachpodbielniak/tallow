@@ -324,7 +324,7 @@ pure fn spec_fits(s: str) -> bool {
 
 /*
  * the offset of the first byte out of place in the 36 bytes of a
- * uuid"..." (0.38), read as RFC 9562 section 4 and tlw_uuid_parse read
+ * uuid"..." (0.39), read as RFC 9562 section 4 and tlw_uuid_parse read
  * them; none when they are a UUID
  */
 pure fn first_misplaced_uuid_byte(b: [u8]) -> ?i64
@@ -1896,7 +1896,7 @@ fn parse_primary(p: Parser) -> own Expr {
 				let pat = parser_string(p, st);
 				return mk_expr(EGlob { pattern = pat }, l);
 			}
-			/* uuid"text" (0.38): RFC 9562 text, checked as it is read */
+			/* uuid"text" (0.39): RFC 9562 text, checked as it is read */
 			if t.text == "uuid" && p.tok_at(1).kind == TString && p.tok_at(1).loc.off == t.loc.off + 4 {
 				p.advance();
 				let st = p.advance();

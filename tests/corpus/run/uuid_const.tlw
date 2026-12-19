@@ -1,4 +1,4 @@
-/* a top-level uuid constant (0.38): a C file-scope constant, so its 16
+/* a top-level uuid constant (0.39): a C file-scope constant, so its 16
  * bytes are a brace initializer, not a call; typed and untyped, in either
  * case of hex, read from functions, compared and used as a map key */
 let A6 = uuid"017F22E2-79B0-7CC3-98C4-DC0C0C07398F";

@@ -1,0 +1,25 @@
+uuid_unsupported.tlw:6:8: error[E0209]: a property of type `uuid` is not implemented in this tallow yet (str, i64, int, u32, u64, bool, f32, f64, an enum, [str], a @gtype object or a boxed type)
+     6 | 	@prop id: uuid,
+       | 	      ^
+uuid_unsupported.tlw:11:2: error[E0209]: a @gtype(boxed) struct copies its fields; `uuid` cannot be copied yet (scalars and str only)
+    11 | 	id: uuid,
+       | 	^
+uuid_unsupported.tlw:14:10: error[E0209]: an async fn returning `uuid` is not implemented in this tallow yet (bool, int, i64, u64, f64, str, GObjects, boxed types or nothing)
+    14 | async fn fetch() -> uuid {
+       |          ^
+uuid_unsupported.tlw:19:9: error[E0608]: `fresh` is `pure`, so it cannot call `uuid_new`, which is not pure (mark it `pure fn` if it has no effects)
+    19 | 	return uuid_new();
+       | 	       ^
+uuid_unsupported.tlw:24:12: error[E0414]: cannot cast `uuid` to `i64`
+    24 | 	let n = a as i64;
+       | 	          ^
+uuid_unsupported.tlw:25:12: error[E0405]: invalid operands `uuid` and `uuid`
+    25 | 	let s = a + a;
+       | 	          ^
+uuid_unsupported.tlw:26:5: error[E0401]: the condition: expected `bool`, found `uuid`
+    26 | 	if a {
+       | 	   ^
+uuid_unsupported.tlw:26:5: error[E0411]: the condition is not `bool`
+    26 | 	if a {
+       | 	   ^
+tallow: 8 errors

@@ -1,4 +1,4 @@
-/* uuid_parse (0.38): RFC 9562 text read as strictly as a uuid"..." literal, in either case; text that is not a UUID is an error naming the offset and the byte out of place */
+/* uuid_parse (0.39): RFC 9562 text read as strictly as a uuid"..." literal, in either case; text that is not a UUID is an error naming the offset and the byte out of place */
 pure fn parsed_or_nil(text: str) -> uuid {
 	return match uuid_parse(text) {
 		ok u => u,

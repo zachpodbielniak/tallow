@@ -1,4 +1,4 @@
-/* the uuid type (0.38): a literal checked at compile time, in either case;
+/* the uuid type (0.39): a literal checked at compile time, in either case;
  * the same bytes are equal and order as unsigned numbers; text is lower
  * case; a uuid is a map key, an optional, an array element and a field */
 struct Row {

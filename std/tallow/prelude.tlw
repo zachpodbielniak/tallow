@@ -107,7 +107,7 @@ extern fn proc_stdout(p: Proc) -> str = "tlw_proc_stdout";
 extern fn proc_stderr(p: Proc) -> str = "tlw_proc_stderr";
 
 /*
- * ---- uuid (tallow 0.38): RFC 9562 UUIDs ----
+ * ---- uuid (tallow 0.39): RFC 9562 UUIDs ----
  *
  * uuid_new() makes a version 7 UUID and always will; uuid_v7() is the
  * explicit form of the same call. A v7 UUID carries the millisecond it

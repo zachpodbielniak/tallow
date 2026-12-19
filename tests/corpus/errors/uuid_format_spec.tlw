@@ -1,4 +1,4 @@
-/* E0208: a uuid is always its 36 lowercase characters (0.38); no width,
+/* E0208: a uuid is always its 36 lowercase characters (0.39); no width,
  * precision or radix applies to it. E0401: a map keyed by a float is
  * still refused, now naming uuid among the keys a map takes */
 fn main() {
