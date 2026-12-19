@@ -4,7 +4,16 @@ units_scale_decl.tlw:4:13: error[E1116]: the scale factor `0` must be a positive
 units_scale_decl.tlw:5:13: error[E1116]: the scale factor `99999999999999999999` must be a positive number that is an exact ratio of 64-bit integers
      5 | unit huge = 99999999999999999999 * m;
        |             ^
-units_scale_decl.tlw:6:16: error[E1109]: a number in a unit can only be `1` (dimensionless), not `1000`; a scale factor is not a unit: declare a scaled one (`unit km = 1000 * m;`)
-     6 | unit odd = m * 1000;
+units_scale_decl.tlw:6:12: error[E1116]: the scale factor `9999e999999999999999` must be a positive number that is an exact ratio of 64-bit integers
+     6 | unit far = 9999e999999999999999 * m;
+       |            ^
+units_scale_decl.tlw:7:13: error[E1116]: the scale factor `1e99999999999999999999` must be a positive number that is an exact ratio of 64-bit integers
+     7 | unit past = 1e99999999999999999999 * m;
+       |             ^
+units_scale_decl.tlw:8:13: error[E1116]: the scale factor `1e-400` must be a positive number that is an exact ratio of 64-bit integers
+     8 | unit tiny = 1e-400 * m;
+       |             ^
+units_scale_decl.tlw:9:16: error[E1109]: a number in a unit can only be `1` (dimensionless), not `1000`; a scale factor is not a unit: declare a scaled one (`unit km = 1000 * m;`)
+     9 | unit odd = m * 1000;
        |                ^
-tallow: 3 errors
+tallow: 6 errors

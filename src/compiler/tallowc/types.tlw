@@ -21,7 +21,11 @@ import tallowc.units;
 type TKind =
 	| KError | KUnit | KNever | KBool
 	| KI8 | KI16 | KI32 | KI64 | KU8 | KU16 | KU32 | KU64 | KInt
-	| KF32 | KF64 | KStr | KArray | KMap | KStruct | KSum | KEnum | KExtern | KGError | KTuple | KFn | KParam | KFuture | KUuid;
+	| KF32 | KF64 | KStr | KArray | KMap | KStruct | KSum | KEnum | KExtern | KGError | KTuple | KFn | KParam | KFuture
+	/* a newtype (0.40), only until the checks are done: erase_newtypes then
+	 * turns the type into its base, so the backends never see one */
+	| KNew
+	| KUuid;
 
 struct Type {
 	kind: TKind,
@@ -43,6 +47,9 @@ struct Type {
 	/* a numeric type's unit of measure (tallow 0.30): its canonical key
 	 * (tallowc.units), "" for dimensionless; erased in the C */
 	unit: own str,
+	/* the newtype this is (or was, before erase_newtypes), or -1: names the
+	 * type in diagnostics and documentation */
+	brand: i64,
 }
 
 type SymKind = YLocal | YParam | YItem;
@@ -231,6 +238,48 @@ struct Compiler {
 	usol: own [str],
 	usol_fn: i64,
 	unit_scales: own {str: UnitScale},
+	/* integer overflow (0.40): trap_overflow makes the emitted C check
+	 * signed `+ - * **` and panic (what tallow compiles itself; `render`
+	 * writes the plain operators); wrap_overflow is --overflow=wrap */
+	trap_overflow: bool,
+	wrap_overflow: bool,
+	/* checking a `test` or `prop` block, where `.unwrap()` is fine (0.40) */
+	in_test: bool,
+	/* where a newtype's name was used as its constructor (0.40): the
+	 * checker rewrites `Email(x)` away, the tools still find the name */
+	nt_refs: own [NtRef],
+	risks: own [Risk],
+	risk_seen: own {str: bool},
+}
+
+/*
+ * a place where the code steps past a check and says so (0.40): `kind` is
+ * one of risk_kinds(), `what` names the function or type involved
+ */
+struct Risk {
+	kind: own str,
+	what: own str,
+	loc: own Loc,
+}
+
+/* the kinds `tallow check --unsafe-report` counts, in its order */
+pure fn risk_kinds() -> own [str] = ["inline c", "inline lua", "inline bash", "extern fn", "unsafe", "wrapping", "unwrap",
+	"expect", "expose"];
+
+/* record one, once per place (a generic's instances share it) */
+fn note_risk(c: Compiler, kind: str, what: str, l: Loc) {
+	let key = "${l.src}:${l.off}:${kind}";
+	if c.risk_seen.has(key) {
+		return;
+	}
+	c.risk_seen[key] = true;
+	c.risks.push(Risk { kind = kind.dup(), what = what.dup(), loc = loc_copy(l) });
+}
+
+/* a use of newtype item `item` at `loc` */
+struct NtRef {
+	item: i64,
+	loc: own Loc,
 }
 
 fn compiler_new() -> own Compiler {
@@ -242,7 +291,7 @@ fn compiler_new() -> own Compiler {
 		loop_first_sym = [], arg_reads = [], arg_moves = [], tuples = [], scope_floor = 0, tvars = {}, instances = {}, impls = {}, uses_async = false, test_mode = false, reloadable = false, overrides = {},
 		uses_lua = false, lua_exports = [], lua_export_names = {}, gir_alias = {}, gir_copy = {}, gir_gtype = {}, gir_callbacks = {}, unsafe_depth = 0,
 		caps_report = false, caps_yaml = "", caps_sandbox = false, caps_runtime = [], caps_deferred = false, analysis = false, load_errs = 0,
-		uvars = {}, usol = [], usol_fn = -1, unit_scales = {} };
+		uvars = {}, usol = [], usol_fn = -1, unit_scales = {}, trap_overflow = false, wrap_overflow = false, in_test = false, nt_refs = [], risks = [], risk_seen = {} };
 	/* the prebuilt types, in TY_* order */
 	mk_type(c, KError);
 	mk_type(c, KUnit);
@@ -262,7 +311,7 @@ fn compiler_new() -> own Compiler {
 
 fn mk_type(c: Compiler, kind: TKind) -> i64 {
 	c.types.push(Type { kind = kind, nullable = false, elem = -1, key = -1, elem_own = false, item = -1, elems = [],
-		elems_own = [], tuple_id = -1, pname = "", is_pure = false, unit = "" });
+		elems_own = [], tuple_id = -1, pname = "", is_pure = false, unit = "", brand = -1 });
 	return c.types.len() - 1;
 }
 
@@ -283,7 +332,7 @@ fn ty_copy(c: Compiler, t: i64) -> i64 {
 		eo.push(s.elems_own[i]);
 	}
 	c.types.push(Type { kind = s.kind, nullable = s.nullable, elem = s.elem, key = s.key, elem_own = s.elem_own,
-		item = s.item, elems = es, elems_own = eo, tuple_id = s.tuple_id, pname = s.pname.dup(), is_pure = s.is_pure, unit = s.unit.dup() });
+		item = s.item, elems = es, elems_own = eo, tuple_id = s.tuple_id, pname = s.pname.dup(), is_pure = s.is_pure, unit = s.unit.dup(), brand = s.brand });
 	return c.types.len() - 1;
 }
 
@@ -303,8 +352,56 @@ pure fn is_pointer(c: Compiler, t: i64) -> bool {
 		KGError => true, KFn => true, KParam => true, KFuture => true,
 		/* `?(A, B)` (a map lookup) is a borrowed pointer to the stored tuple */
 		KTuple => c.types[t].nullable,
+		/* a newtype is held as its base is */
+		KNew => nt_root(c, t) != t && is_pointer(c, nt_root(c, t)),
 		_ => false,
 	};
+}
+
+/*
+ * nt_root: the type a newtype finally stands for, through newtypes of
+ * newtypes; t itself when it is not one (or its base is not resolved)
+ */
+pure fn nt_root(c: Compiler, t: i64) -> i64 {
+	var r = t;
+	var guard = 0;
+	while r >= 0 && c.types[r].kind == KNew && guard < 1000 {
+		let b = item_of(c, c.types[r].item).nt_base;
+		if b < 0 {
+			return t;
+		}
+		r = b;
+		guard += 1;
+	}
+	return r;
+}
+
+/*
+ * is_secret: t is a `@secret` newtype (0.40) or a newtype of one; also
+ * after erase_newtypes, for the emitter's free functions
+ */
+pure fn is_secret(c: Compiler, t: i64) -> bool {
+	var r = t;
+	var guard = 0;
+	while r >= 0 && c.types[r].brand >= 0 && guard < 1000 {
+		let it = item_of(c, c.types[r].brand);
+		if it.is_secret {
+			return true;
+		}
+		r = it.nt_base;
+		guard += 1;
+	}
+	return false;
+}
+
+/* is t a `@point` newtype (0.40)? */
+pure fn is_point(c: Compiler, t: i64) -> bool {
+	return t >= 0 && c.types[t].kind == KNew && !c.types[t].nullable && item_of(c, c.types[t].item).is_point;
+}
+
+/* the kind a value of type t has in the C: a newtype's is its base's */
+pure fn root_kind(c: Compiler, t: i64) -> TKind {
+	return c.types[nt_root(c, t)].kind;
 }
 
 pure fn is_scalar(c: Compiler, t: i64) -> bool {
@@ -366,6 +463,7 @@ pure fn ty_equal(c: Compiler, a: i64, b: i64) -> bool {
 		KSum => x.item == y.item,
 		KEnum => x.item == y.item,
 		KExtern => x.item == y.item,
+		KNew => x.item == y.item,
 		KTuple => tuple_equal(c, x, y),
 		KParam => x.item == y.item,
 		KFuture => ty_equal(c, x.elem, y.elem),
@@ -465,6 +563,10 @@ pure fn tname(c: Compiler, t: i64) -> own str {
 	var s = buf_new();
 	if x.nullable {
 		s.push("?");
+	}
+	if x.brand >= 0 {
+		s.push(item_of(c, x.brand).name);
+		return s.take();
 	}
 	match x.kind {
 		KArray => {
@@ -715,9 +817,26 @@ pure fn item_is_type(it: Item) -> bool {
 		IStruct { .. } => true,
 		ISum { .. } => true,
 		IExternType { .. } => true,
+		INewtype { .. } => true,
 		_ => false,
 	};
 }
+
+/*
+ * made_elsewhere: item `id` is `@private` (0.40) and the code being checked
+ * is not its module's, so it may read the value but not make or change one
+ */
+pure fn made_elsewhere(c: Compiler, id: i64) -> bool {
+	if id < 0 {
+		return false;
+	}
+	let it = item_of(c, id);
+	let priv = it.is_private || (it.generic_of >= 0 && item_of(c, it.generic_of).is_private);
+	return priv && id / ITEM_SHIFT != c.cur_mod;
+}
+
+/* the string of a @gerror type's GQuark: "app-parse-error-quark" */
+pure fn error_domain_name(it: Item) -> own str = "${it.c_snake.replace("_", "-")}-quark";
 
 pure fn item_is_const(it: Item) -> bool {
 	return it.k is IConst;

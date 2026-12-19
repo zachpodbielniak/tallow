@@ -11,7 +11,9 @@
  */
 import Json from gir "Json-1.0";
 
-fn money(cents: i64) -> own str = "${cents / 100}.${cents % 100:02}"
+unit cents;
+
+fn money(amount: i64<cents>) -> own str = "${amount / 100}.${amount % 100<cents>:02}"
 
 fn main(args: [str]) -> int ! GError {
 	var path = "orders.json".dup();
@@ -32,20 +34,21 @@ fn main(args: [str]) -> int ! GError {
 
 	var count: {str: i64} = {};
 	var items: {str: i64} = {};
-	var cents: {str: i64} = {};
+	var spent: {str: i64<cents>} = {};
 	for i in 0..orders.get_length() as i64 {
 		let o = orders.get_object_element(i as u32);
 		let who = o.get_string_member("customer");
 		let qty = o.get_int_member("qty");
 		count[who] = (count[who] ?? 0) + 1;
 		items[who] = (items[who] ?? 0) + qty;
-		cents[who] = (cents[who] ?? 0) + qty * o.get_int_member("cents");
+		let price = o.get_int_member("cents") as i64<cents>;
+		spent[who] = (spent[who] ?? 0<cents>) + qty * price;
 	}
 
 	/* a text report ... */
-	var grand = 0;
-	for who in cents.keys() {
-		let c = cents[who] ?? 0;
+	var grand = 0<cents>;
+	for who in spent.keys() {
+		let c = spent[who] ?? 0<cents>;
 		grand += c;
 		print("${who:<6} ${count[who] ?? 0} orders ${items[who] ?? 0:>3} items ${money(c):>9}");
 	}
@@ -54,12 +57,12 @@ fn main(args: [str]) -> int ! GError {
 	/* ... and the same numbers as JSON */
 	let b = Json.Builder.new();
 	b.begin_object();
-	for who in cents.keys() {
+	for who in spent.keys() {
 		b.set_member_name(who);
-		b.add_int_value(cents[who] ?? 0);
+		b.add_int_value((spent[who] ?? 0<cents>) as i64);
 	}
 	b.set_member_name("total");
-	b.add_int_value(grand);
+	b.add_int_value(grand as i64);
 	b.end_object();
 	match b.get_root() {
 		some node => print(Json.to_string(node, false)),

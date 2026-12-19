@@ -32,7 +32,11 @@ type Builtin =
 	| BOptUnwrap | BOptIsSome | BOptIsNone | BDup | BRef
 	| BCallClosure | BFnValue | BSignalConnect | BWeakUpgrade | BAppRun | BDictCall | BSignalEmit | BBlock | BProc | BProp
 	| BTake | BReplace
-	| BErrorNew | BErrorMatches | BNotify;
+	| BErrorNew | BErrorMatches | BNotify
+	/* `Email(x)` and `e.raw()` (0.40): rewritten to the value itself once checked */
+	| BNewWrap | BNewRaw
+	/* `x.expect("why")` (0.40): unwrap whose panic says why it cannot happen */
+	| BOptExpect;
 
 /* ---- syntactic types ---- */
 
@@ -185,6 +189,20 @@ struct Expr {
 	paren: bool,
 	/* EQuant: the second variable of `forall i, x in xs` (-1 otherwise) */
 	sym2: i64,
+}
+
+/* the text of a plain string literal */
+pure fn str_literal(e: Expr) -> own str {
+	var b = buf_new();
+	match e.k {
+		EStr { parts } => {
+			for p in parts {
+				b.push(p.text ?? "");
+			}
+		}
+		_ => {}
+	}
+	return b.take();
 }
 
 /* every expression is built through here so annotations start unset */
@@ -358,7 +376,9 @@ type ItemK =
 	 * alias of the unit its factors make; `unit km = 1000 * m;` (0.35) a
 	 * scaled unit: a base of its own, scale_num/scale_den of its factors
 	 * (scale_text as written; "" when not scaled) */
-	| IUnit { factors: own [UnitFactor], alias: bool, scale_text: own str, scale_num: i64, scale_den: i64 };
+	| IUnit { factors: own [UnitFactor], alias: bool, scale_text: own str, scale_num: i64, scale_den: i64 }
+	/* `newtype Email = str;` (0.40): a type of its own with the C of its base */
+	| INewtype { base: own TypeExpr };
 
 /* a method an `iface` requires: `fn name(self, ...) -> R;` */
 struct IfaceMethod {
@@ -537,6 +557,20 @@ struct Item {
 	 * in its signature and body (tallowc.units: "fn'id:u") */
 	uparams: own [str],
 	uvar_keys: own [str],
+	/* a newtype (0.40): its base type once resolved, and the resolution's
+	 * state (0 not yet, 1 under way, 2 done) */
+	nt_base: i64,
+	nt_state: i64,
+	/* `@private` (0.40): only the declaring module makes values of this
+	 * newtype, struct or sum, or assigns the struct's fields */
+	is_private: bool,
+	/* `@secret newtype` (0.40): never printed or compared, wiped when freed */
+	is_secret: bool,
+	/* `@point newtype` (0.40): two subtract to the base, and the base
+	 * shifts one; they do not add */
+	is_point: bool,
+	/* `@critical fn` (0.40): a strict build proves its contract */
+	is_critical: bool,
 }
 
 pure fn mk_item(k: own ItemK, l: own Loc, name: str) -> own Item {
@@ -551,7 +585,7 @@ pure fn mk_item(k: own ItemK, l: own Loc, name: str) -> own Item {
 		const_val = "", lua_export = "", is_unsafe = false, ret_from = [], ret_from_loc = loc_none(), caps = [], has_caps = false, user_extern = false,
 		gtype_opts = [], is_internal = false, docs = {}, error_result = "", init_fn = "", raw_fields = false, accessors = {},
 		is_state = false, state_fn = "", migrate = false, unit_key = "", unit_state = 0,
-		uparams = [], uvar_keys = [] };
+		uparams = [], uvar_keys = [], nt_base = -1, nt_state = 0, is_private = false, is_secret = false, is_point = false, is_critical = false };
 }
 
 struct Import {

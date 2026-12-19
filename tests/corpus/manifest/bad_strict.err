@@ -1,0 +1,4 @@
+bad_strict.yaml:2:9: error[E0904]: `strict` must be `true` or `false`
+     2 | strict: yes
+       |         ^
+tallow: 1 error in bad_strict.yaml

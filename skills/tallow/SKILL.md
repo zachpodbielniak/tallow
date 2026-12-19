@@ -45,6 +45,8 @@ Which features work depends on the version (see the roadmap table in [references
 | What C a construct becomes | [references/lowering.md](references/lowering.md) |
 | GIR imports and `.gir` output (0.3), `@gtype` (0.6) | [references/gir.md](references/gir.md) |
 | Units of measure: `unit m;`, `f64<m/s>`, `5.0<m>`, `tallow.units`, E11xx (0.30) | [references/units.md](references/units.md) |
+| Value modules: `tallow.time`, `tallow.encoding`, `tallow.crypto`, `tallow.json`, `tallow.uri`, `tallow.email`, `tallow.money` (0.40) | [references/std.md](references/std.md) |
+| Safety features (0.40): newtypes `newtype Email = str;`, `Email(x)`, `.raw()`; `@private` constructors; `@secret`; `.expect`, overflow, strict mode, `--unsafe-report` | [references/safety.md](references/safety.md) |
 | Lambdas, captures, pipelines (0.5) | [references/closures.md](references/closures.md) |
 | `pure fn`, pure function types `pure fn(a) -> b`, `own` params in pure code (0.5, 0.17) | [references/language.md](references/language.md#pure-functions-tallow-05-017) |
 | `async`/`await` (0.7), `$(...)`, globs, heredocs, scripts, `test` blocks (0.8) | [references/async-bash-scripts.md](references/async-bash-scripts.md) |
@@ -66,7 +68,7 @@ Start new files from [templates/](templates/): `hello.tlw.template`, `module.tlw
 Core rules that prevent most errors:
 - `let` is immutable, `var` mutable; every binding is initialised; no ternary — `match` is an expression.
 - Pointer params/results **borrow** unless written `own`; fields and container elements **own**. Copy borrowed strings with `.dup()`.
-- `?T` must be handled (`??`, `match some/none`, `.unwrap()`, `== none`) before use. A plain `T` goes into any `?T` slot as an implicit `some` (`fn f(n: i64) -> ?i64 { return n; }`); no top-level constant of a scalar `?T` (E0401).
+- `?T` must be handled (`??`, `match some/none`, `.expect("why")`, `== none`) before use. A plain `T` goes into any `?T` slot as an implicit `some` (`fn f(n: i64) -> ?i64 { return n; }`); no top-level constant of a scalar `?T` (E0401).
 - A `! GError` call needs `?` (inside a `! GError` function) or `match f() { ok v => .., err e => .. }`.
 - `match` must be exhaustive; arms are `pat => expr,` or `pat => { stmts; value }`.
 - Comments are `/* */` only; indentation is tabs.

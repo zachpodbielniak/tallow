@@ -10,6 +10,7 @@
 #ifndef TALLOW_RT_COMPILATION
 #define TALLOW_RT_COMPILATION
 #endif
+#include <stdlib.h>
 #include "tallow-rt.h"
 
 /* build an optional i64 */
@@ -306,4 +307,36 @@ tlw_f64_is_finite(
 	gdouble    x
 ){
 	return isfinite(x) ? TRUE : FALSE;
+}
+
+void
+tlw_overflow_panic(
+	const gchar    *op,
+	gint64          a,
+	gint64          b,
+	const gchar    *where
+){
+	g_autofree gchar *msg = g_strdup_printf("integer overflow: %" G_GINT64_FORMAT " %s %" G_GINT64_FORMAT
+	                                        " (%s)", a, op, b, where);
+
+	tlw_panic(msg);
+	abort();
+}
+
+gint64
+tlw_trap_pow_i64(
+	gint64          base,
+	gint64          exp,
+	gint64          lo,
+	gint64          hi,
+	const gchar    *where
+){
+	TlwOptI64 r;
+
+	if (exp < 0)
+		return tlw_pow_i64(base, exp);
+	r = tlw_checked_pow_i64(base, exp);
+	if (!r.has || r.val < lo || r.val > hi)
+		tlw_overflow_panic("**", base, exp, where);
+	return r.val;
 }

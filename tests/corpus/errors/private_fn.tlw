@@ -1,0 +1,7 @@
+/* @private (0.40) is for types: a function has no constructor to keep */
+@private fn helper() {
+}
+
+fn main() {
+	helper();
+}

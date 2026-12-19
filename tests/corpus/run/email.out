@@ -1,0 +1,60 @@
+ann@example.org  local <ann> domain <example.org>
+ann.lee+news@mail.example.co.uk  local <ann.lee+news> domain <mail.example.co.uk>
+!#$%&'*+-/=?^_`{|}~@example.org  local <!#$%&'*+-/=?^_`{|}~> domain <example.org>
+x@a.io  local <x> domain <a.io>
+1@2.example  local <1> domain <2.example>
+Ann@Example.ORG  local <Ann> domain <Example.ORG>
+a@xn--bcher-kva.example  local <a> domain <xn--bcher-kva.example>
+a@a-b.example  local <a> domain <a-b.example>
+customer/department=shipping@example.com  local <customer/department=shipping> domain <example.com>
+a@1.2.3.4a  local <a> domain <1.2.3.4a>
+
+  NoAt: an email address has an `@`
+ann  NoAt: an email address has an `@`
+@  Local: an email address has something before its `@`
+@example.org  Local: an email address has something before its `@`
+ann@  Domain: the domain needs a dot: `example.org`
+.ann@example.org  Local: a dot in front of the `@` stands between two words, not at offset 0
+ann.@example.org  Local: a dot in front of the `@` stands between two words, not at offset 3
+ann..lee@example.org  Local: a dot in front of the `@` stands between two words, not at offset 4
+ann lee@example.org  Local: the character at offset 3 cannot stand before the `@`
+ ann@example.org  Local: the character at offset 0 cannot stand before the `@`
+ann@example.org   Domain: a label of the domain has a character other than letters, digits and `-`
+ann@b@example.org  Local: the character at offset 3 cannot stand before the `@`
+"ann lee"@example.org  Local: the character at offset 0 cannot stand before the `@`
+ann(home)@example.org  Local: the character at offset 3 cannot stand before the `@`
+Ann <ann@example.org>  Local: the character at offset 3 cannot stand before the `@`
+ann@example.org
+  Domain: a label of the domain has a character other than letters, digits and `-`
+a,b@example.org  Local: the character at offset 1 cannot stand before the `@`
+a:b@example.org  Local: the character at offset 1 cannot stand before the `@`
+a\b@example.org  Local: the character at offset 1 cannot stand before the `@`
+ann@localhost  Domain: the domain needs a dot: `example.org`
+ann@.example.org  Domain: the domain has an empty label (two dots, or one at an end)
+ann@example.org.  Domain: the domain has an empty label (two dots, or one at an end)
+ann@example..org  Domain: the domain has an empty label (two dots, or one at an end)
+ann@-a.example  Domain: a label of the domain starts or ends with `-`
+ann@a-.example  Domain: a label of the domain starts or ends with `-`
+ann@exa_mple.org  Domain: a label of the domain has a character other than letters, digits and `-`
+ann@exam ple.org  Domain: a label of the domain has a character other than letters, digits and `-`
+ann@[192.0.2.1]  Domain: a label of the domain has a character other than letters, digits and `-`
+ann@192.0.2.1  Domain: the last label of the domain is a number
+änn@example.org  NotAscii: the character at offset 0 is not ASCII
+ann@bücher.example  NotAscii: the domain is not ASCII; its `xn--` form is
+
+fine, 76 bytes
+Length: the part before the `@` is longer than 64 bytes
+fine, 69 bytes
+Length: a label of the domain is longer than 63 bytes
+fine, 254 bytes
+Length: an email address is at most 254 bytes long
+Length: the domain is longer than 255 bytes
+
+änn@example.org
+ann@bücher.example
+用户@例子.广告
+ann@example.org
+Local: the character at offset 1 cannot stand before the `@`
+Local: the character at offset 1 cannot stand before the `@`
+false true Ann@example.org
+Example.ORG

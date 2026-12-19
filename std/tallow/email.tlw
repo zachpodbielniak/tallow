@@ -1,0 +1,198 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallow.email - email addresses as people have them (tallow 0.40),
+ * all `pure`.
+ *
+ *   import tallow.email;
+ *   let to = email_parse("ann.lee+news@example.org")?;
+ *   print("${to} at ${to.domain()}");
+ *
+ * An `Email` is the addr-spec of RFC 5322 without what is hardly ever
+ * wanted: no comments, no quoted strings (`"a b"@example.org`), no
+ * addresses in brackets (`a@[192.0.2.1]`), no blanks, no obsolete forms.
+ * What is left is `local@domain`: words of the local part joined by dots,
+ * and a host name of two labels or more. The type is `@private`, so
+ * email_parse() is the only way to one and having one proves the check.
+ *
+ * It says that the text has the form of an address, not that mail to it
+ * arrives: only sending a message finds that out.
+ */
+module tallow.email prefix "tlw_email";
+
+import tallow.encoding as Enc;
+
+/* the address as it was written */
+@private
+newtype Email = str;
+
+/* what is wrong with a text that is no address */
+@gerror
+type EmailError =
+	/* no `@` */
+	| NoAt
+	/* the part before the `@` */
+	| Local
+	/* the part after it */
+	| Domain
+	/* longer than a mail server has to take (RFC 5321 section 4.5.3.1) */
+	| Length
+	/* a character beyond ASCII: email_parse_utf8() takes those */
+	| NotAscii;
+
+/* RFC 5322 section 3.2.3: what a word of the local part is made of */
+pure fn is_atext(c: u8) -> bool {
+	if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+		return true;
+	}
+	for x in "!#$%&'*+-/=?^_`{|}~".bytes() {
+		if x == c {
+			return true;
+		}
+	}
+	return false;
+}
+
+pure fn is_label_char(c: u8) -> bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-';
+}
+
+/*
+ * the length of the character at b[i] beyond ASCII, 0 when it is not one
+ * that may stand in an address: malformed UTF-8 or a control character
+ * (U+0080 to U+009F)
+ */
+pure fn wide_char(b: [u8], i: i64) -> i64
+	requires i >= 0 && i < b.len()
+{
+	let n = Enc.utf8_len_at(b, i);
+	if n < 2 || (b[i] == 0xC2 && b[i + 1] < 0xA0) {
+		return 0;
+	}
+	return n;
+}
+
+/* dot-atom (section 3.2.3): words of atext, a single dot between two */
+pure fn check_local(s: str, wide: bool) ! GError {
+	let b = s.bytes();
+	if b.len() == 0 {
+		fail(EmailError.Local.error("an email address has something before its `@`"));
+	}
+	if b.len() > 64 {
+		fail(EmailError.Length.error("the part before the `@` is longer than 64 bytes"));
+	}
+	var i = 0;
+	var word = 0;
+	while i < b.len() {
+		if b[i] == '.' {
+			if word == 0 || i == b.len() - 1 {
+				fail(EmailError.Local.error("a dot in front of the `@` stands between two words, not at offset ${i}"));
+			}
+			word = 0;
+			i += 1;
+			continue;
+		}
+		var n = 1;
+		if b[i] >= 0x80 {
+			n = wide_char(b, i);
+			if !wide && n > 0 {
+				fail(EmailError.NotAscii.error("the character at offset ${i} is not ASCII"));
+			}
+		} else if !is_atext(b[i]) {
+			n = 0;
+		}
+		if n == 0 {
+			fail(EmailError.Local.error("the character at offset ${i} cannot stand before the `@`"));
+		}
+		word += n;
+		i += n;
+	}
+}
+
+/* a host name (RFC 5321 section 4.1.2, RFC 1123): labels of letters, digits and inner hyphens */
+pure fn check_domain(s: str, wide: bool) ! GError {
+	if s.len() > 255 {
+		fail(EmailError.Length.error("the domain is longer than 255 bytes"));
+	}
+	let labels = s.split(".");
+	if labels.len() < 2 {
+		fail(EmailError.Domain.error("the domain needs a dot: `example.org`"));
+	}
+	var numeric = false;
+	for l in labels {
+		let b = l.bytes();
+		if b.len() == 0 {
+			fail(EmailError.Domain.error("the domain has an empty label (two dots, or one at an end)"));
+		}
+		if b.len() > 63 {
+			fail(EmailError.Length.error("a label of the domain is longer than 63 bytes"));
+		}
+		if b[0] == '-' || b[b.len() - 1] == '-' {
+			fail(EmailError.Domain.error("a label of the domain starts or ends with `-`"));
+		}
+		numeric = true;
+		var i = 0;
+		while i < b.len() {
+			var n = 1;
+			if b[i] >= 0x80 {
+				n = wide_char(b, i);
+				if !wide && n > 0 {
+					fail(EmailError.NotAscii.error("the domain is not ASCII; its `xn--` form is"));
+				}
+			} else if !is_label_char(b[i]) {
+				n = 0;
+			}
+			if n == 0 {
+				fail(EmailError.Domain.error("a label of the domain has a character other than letters, digits and `-`"));
+			}
+			numeric = numeric && b[i] >= '0' && b[i] <= '9';
+			i += n;
+		}
+	}
+	if numeric {
+		/* 192.0.2.1 is no name (RFC 3696 section 2) */
+		fail(EmailError.Domain.error("the last label of the domain is a number"));
+	}
+}
+
+pure fn read(text: str, wide: bool) -> own Email ! GError {
+	let at = text.rfind("@") ?? fail(EmailError.NoAt.error("an email address has an `@`"));
+	check_local(text[0..at], wide)?;
+	check_domain(text[at + 1..], wide)?;
+	if text.len() > 254 {
+		fail(EmailError.Length.error("an email address is at most 254 bytes long"));
+	}
+	return Email(text.dup());
+}
+
+/* the address `text` is, all of it: nothing around it is trimmed */
+pure fn email_parse(text: str) -> own Email ! GError {
+	return read(text, false)?;
+}
+
+/*
+ * email_parse, with characters beyond ASCII on both sides of the `@` (RFC
+ * 6531). Mail to such an address needs servers that know SMTPUTF8.
+ */
+pure fn email_parse_utf8(text: str) -> own Email ! GError {
+	return read(text, true)?;
+}
+
+/* the part before the `@`, as written: what it means is up to the domain */
+pure fn email_local(e: Email) -> own str {
+	let s = e.raw();
+	return s[0..s.rfind("@").expect("an Email has one")];
+}
+
+/* the part after the `@`, as written */
+pure fn email_domain(e: Email) -> own str {
+	let s = e.raw();
+	return s[s.rfind("@").expect("an Email has one") + 1..];
+}
+
+/*
+ * the address with its domain in lower case, for comparing: `Ann@Example.ORG`
+ * and `Ann@example.org` are one mailbox, `ann@example.org` may be another
+ */
+pure fn email_normalise(e: Email) -> own Email {
+	return Email("${e.local()}@${e.domain().lower()}");
+}

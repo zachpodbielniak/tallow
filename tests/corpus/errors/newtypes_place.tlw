@@ -1,0 +1,11 @@
+/* newtypes (0.40): `.raw()` is not a place */
+newtype Email = str;
+newtype N = i64;
+
+fn main() {
+	var e = Email("x".dup());
+	let s = take(e.raw());
+	let r = replace(e.raw(), "y".dup());
+	var n = N(5);
+	print("${s} ${r} ${n}");
+}

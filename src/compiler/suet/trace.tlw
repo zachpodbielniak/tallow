@@ -467,7 +467,7 @@ pure fn event_of(o: Json) -> own ?Event {
 		return none;
 	}
 	return some Event { step = jnum(o, "step"), ext = json_str(o, "ext").dup(), nargs = json_int(o, "n"),
-		args = json_str(o, "args").dup(), h = jnum(o, "h"), reply = take(rep).unwrap() };
+		args = json_str(o, "args").dup(), h = jnum(o, "h"), reply = take(rep).expect("tested just above") };
 }
 
 /*
@@ -511,7 +511,7 @@ fn trace_parse(text: str) -> own Trace ! GError {
 		if eo == none {
 			fail("suet trace line ${i + 1}: an event without a known reply kind");
 		}
-		tr.events.push(take(eo).unwrap());
+		tr.events.push(take(eo).expect("tested just above"));
 	}
 	return tr;
 }

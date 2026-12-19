@@ -5,8 +5,7 @@ Source of truth: `docs/language/*.org` in the tallow tree. Versions: features ma
 | Release | Adds |
 |---------|------|
 | 0.1.0, 0.2.0 | the core language (built by tallow0, retired in 0.11); self-hosted `tallow` in 0.2 |
-| 0.3.0 | GIR imports, `.h`/`.gir` emission, `tallow explain` |
-| 0.4.0 | flow ownership (`move`, use-after-move) |
+| 0.3.0, 0.4.0 | GIR imports, `.h`/`.gir` emission, `tallow explain`; flow ownership (`move`, use-after-move) |
 | 0.5.0 | clauses, guards, `where`, lambdas, `|>`, `_` partials, tuples, generics, `pure fn` |
 | 0.6.0 | `iface`/`impl`, `@gtype`, `@prop`, `@signal`, `@specialize` |
 | 0.7.0 | `async`/`await`, `block` |
@@ -28,6 +27,7 @@ Source of truth: `docs/language/*.org` in the tallow tree. Versions: features ma
 | 0.28.0 | `@gtype(boxed, refcounted)` (ref/unref, finalize hook; gir.md), top-level `inline c { .. }` (inline.md); libtallow-suet written in Tallow |
 | 0.29.0 | reload state: `@state struct` + `<snake>_get()` / `<snake>_set(v)` (needs `fn <snake>_init() -> own T`), `@migrate pure fn m(old: own StateV1) -> own State` run by a hot reload when the state's layout changed (E1401–E1409) |
 | 0.30.0 | units of measure: `unit m;`, `f64<m/s>`, `5.0<m>`, `tallow.units` (E1101–E1110) |
+| 0.40.0 | safe by default: newtypes, `@private` / `@secret` / `@point`, `.expect("why")`, W17xx warnings, overflow panics, `--strict`, `@critical` ([safety.md](safety.md)); tallow.time, encoding, crypto, json, uri, email, money ([std.md](std.md)) |
 | 0.25.0 | purity follows bindings into params (match/for/let), GObjects read-only in pure code unless made there; `own` params assignable; `@changes(b)`; pure `Buf`; `take(p)` / `replace(p, v)`; `move t` of owning tuples; `s[i]` O(i) |
 
 ## Lexical
@@ -138,7 +138,7 @@ Top-level `let X = fib(50);` / `let N = 1 << 7;` / `let OK = A > B;`: integer/bo
 
 ## Math (tallow 0.15)
 
-`a ** b`: tighter than `*` and prefix `-` (`-x ** 2` = `-(x ** 2)`), right-assoc, rhs may be negated; f64 → `pow`, ints → `tlw_pow_i64` (wraps, negative exp panics). Operators on structs/sums/externs via `import tallow.ops;` impls: Add Sub Mul Div Rem Pow(`exp: i64`) Neg (`-> own Self`), Eq (`eq -> bool`), Ord (`cmp -> i64`; `<` = `cmp(a,b) < 0`; `==` falls back to Ord). Static direct calls; missing impl E0405. `own Self` iface returns allowed; calling one through a dict is E0209. `import tallow.math as M`: libm (`sqrt sin ln ...`), `PI E I64_MAX`, `checked_add/sub/mul/div/pow -> ?i64`, `wrapping_*`, `saturating_*`, `mul_div(a,b,d)`/`mul_mod(a,b,d) -> ?i64` (0.35.4: product exact in 128 bits, truncating; none on d == 0 or overflow), `div_floor mod_floor gcd lcm isqrt is_prime factorial choose`. `import tallow.num as N` (GMP/MPFR): `N.big(5)`, `N.big_parse(s, 10)`, `N.big_factorial(n)`, `N.rational(1, 3)`, `N.big_float(2.0, 256)`, `N.big_pi(prec)`; operators work; `x.to_str()` (`BigFloat.to_str(digits)`). `uses pkg "name";` links a pkg-config package.
+`a ** b`: tighter than `*` and prefix `-` (`-x ** 2` = `-(x ** 2)`), right-assoc, rhs may be negated; f64 → `pow`, ints → `tlw_pow_i64` (negative exp panics). Operators on structs/sums/externs via `import tallow.ops;` impls: Add Sub Mul Div Rem Pow(`exp: i64`) Neg (`-> own Self`), Eq (`eq -> bool`), Ord (`cmp -> i64`; `<` = `cmp(a,b) < 0`; `==` falls back to Ord). Static direct calls; missing impl E0405. `own Self` iface returns allowed; calling one through a dict is E0209. `import tallow.math as M`: libm (`sqrt sin ln ...`), `PI E I64_MAX`, `checked_add/sub/mul/div/pow -> ?i64`, `wrapping_*`, `saturating_*`, `mul_div(a,b,d)`/`mul_mod(a,b,d) -> ?i64` (0.35.4: product exact in 128 bits, truncating; none on d == 0 or overflow), `div_floor mod_floor gcd lcm isqrt is_prime factorial choose`. `import tallow.num as N` (GMP/MPFR): `N.big(5)`, `N.big_parse(s, 10)`, `N.big_factorial(n)`, `N.rational(1, 3)`, `N.big_float(2.0, 256)`, `N.big_pi(prec)`; operators work; `x.to_str()` (`BigFloat.to_str(digits)`). `uses pkg "name";` links a pkg-config package.
 
 ## Capabilities (tallow 0.18)
 
@@ -162,7 +162,7 @@ Dictionary passing: one C fn with `const DescribeVtable *tlw_dict_a`; `x.describ
 
 ## Optionals
 
-`x ?? default`, `match x { some v => .., none => .. }`, `x.unwrap()` (panics), `x.is_some()`, `x == none`. `?T == ?T` / `!=` (0.32.3, T scalar/enum/str): both none, or both some and equal; `?T == T` means `== some(v)` (scalar side wrapped in check; `str` not wrapped, same pointer); `<` on optionals stays E0405 (hint: unwrap first). 0.34: also `?P == ?P` / `?P != P` for struct/sum/extern P with `impl Eq` or `impl Ord` (tallow.ops): C `((a == NULL || b == NULL) ? (a == b) : p_eq(a, b))`, suet tmp slots + is_none + call; without an impl E0405 names the needed impl. C: `(!(a).has == !(b).has && (!(a).has || (a).val == (b).val))`, `?str` → `tlw_str_eq` (NULL-safe); suet `copt_eq` (two tmp slots, is_none both, then compare). Maps index to optionals: `m[k] ?? 0`.
+`x ?? default`, `match x { some v => .., none => .. }`, `x.expect("why")` (0.40; panics with the reason; `.unwrap()` warns W1701 outside tests), `x.is_some()`, `x == none`. `?T == ?T` / `!=` (0.32.3, T scalar/enum/str): both none, or both some and equal; `?T == T` means `== some(v)` (scalar side wrapped in check; `str` not wrapped, same pointer); `<` on optionals stays E0405 (hint: unwrap first). 0.34: also `?P == ?P` / `?P != P` for struct/sum/extern P with `impl Eq` or `impl Ord` (tallow.ops): C `((a == NULL || b == NULL) ? (a == b) : p_eq(a, b))`, suet tmp slots + is_none + call; without an impl E0405 names the needed impl. C: `(!(a).has == !(b).has && (!(a).has || (a).val == (b).val))`, `?str` → `tlw_str_eq` (NULL-safe); suet `copt_eq` (two tmp slots, is_none both, then compare). Maps index to optionals: `m[k] ?? 0`.
 
 ## Functions and methods
 

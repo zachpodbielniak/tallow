@@ -13,6 +13,7 @@
 		tallow_compiler_get_diagnostics;
 		tallow_compiler_get_header;
 		tallow_compiler_get_line_directives;
+		tallow_compiler_get_overflow_checks;
 		tallow_compiler_get_reloadable;
 		tallow_compiler_get_report;
 		tallow_compiler_get_std_dir;
@@ -26,6 +27,7 @@
 		tallow_compiler_set_backend;
 		tallow_compiler_set_cache_dir;
 		tallow_compiler_set_line_directives;
+		tallow_compiler_set_overflow_checks;
 		tallow_compiler_set_reloadable;
 		tallow_compiler_set_std_dir;
 		tallow_diagnostic_copy;

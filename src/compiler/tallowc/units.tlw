@@ -599,23 +599,24 @@ pure fn unit_scale_pow(s: UnitScale, e: i64) -> own UnitScale {
  */
 pure fn unit_ratio_text(text: str) -> own UnitScale {
 	var t = text.replace("_", "");
-	var exp = 0;
-	match t.find("e") {
-		some at => {
-			exp = t[at + 1..].parse_i64() ?? 0;
-			t = t[0..at];
-		}
-		none => {}
-	}
-	match t.find("E") {
-		some at => {
-			exp = t[at + 1..].parse_i64() ?? 0;
-			t = t[0..at];
-		}
-		none => {}
-	}
 	if t.starts_with("0x") {
+		/* before the exponent: `e` is a hex digit */
 		return unit_ratio((t[2..].parse_u64_radix(16) ?? 0) as i64, 1, "");
+	}
+	var exp = 0;
+	match t.replace("E", "e").find("e") {
+		some at => {
+			/* an exponent out of range is refused here: 18 digits and a power
+			 * of ten past 36 never make a ratio of 64-bit integers, and the
+			 * power is taken one factor at a time */
+			let sign = match t[at + 1..].starts_with("+") { true => 1, false => 0 };
+			exp = t[at + 1 + sign..].parse_i64() ?? 1000;
+			if exp > 36 || exp < -36 {
+				return UnitScale { num = 1, den = 1, dim = "".dup(), err = 2 };
+			}
+			t = t[0..at];
+		}
+		none => {}
 	}
 	var digits = buf_new();
 	var frac = 0;
@@ -784,6 +785,13 @@ test "scale factors are exact ratios" {
 	assert(d.num == 1000);
 	assert(unit_ratio_text("0").err == 3);
 	assert(unit_ratio_text("12345678901234567890").err == 2);
+	/* far exponents are refused at once, not multiplied out (0.40) */
+	assert(unit_ratio_text("9999e999999999999999").err == 2);
+	assert(unit_ratio_text("1e99999999999999999999").err == 2);
+	assert(unit_ratio_text("1E-400").err == 2);
+	let f = unit_ratio_text("1.5E+3");
+	assert(f.num == 1500 && f.den == 1);
+	assert(unit_ratio_text("0x1e").num == 30);
 	let m = unit_base("x", "m");
 	let s = unit_base("x", "s");
 	var sc: {str: UnitScale} = {};

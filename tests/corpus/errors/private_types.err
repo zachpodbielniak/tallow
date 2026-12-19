@@ -1,0 +1,37 @@
+private_types.tlw:5:18: error[E1601]: a `@private` newtype cannot stand for `[str]`: `.raw()` would let other modules change the value in place; use a `@private struct` with that field
+     5 | @private newtype List = [str];
+       |                  ^
+private_types.tlw:6:18: error[E1601]: a `@private` newtype cannot stand for `Shape`: `.raw()` would let other modules change the value in place; use a `@private struct` with that field
+     6 | @private newtype Held = Shape;
+       |                  ^
+private_types.tlw:10:10: error[E1603]: `Percent(..)` is used outside its module: `Percent` is `@private`, so only `lib.vault` makes one; call a function of that module
+    10 | 	let p = V.Percent(250);
+       | 	        ^
+private_types.tlw:11:10: error[E1603]: `Percent(..)` is used outside its module: `Percent` is `@private`, so only `lib.vault` makes one; call a function of that module
+    11 | 	let q = Percent(250);
+       | 	        ^
+private_types.tlw:12:10: error[E1603]: a value is built outside its module: `Account` is `@private`, so only `lib.vault` makes one; call a function of that module
+    12 | 	let a = V.Account { name = "x".dup(), tags = [], balance = 5 };
+       | 	        ^
+private_types.tlw:13:21: error[E1603]: a value is built outside its module: `Level` is `@private`, so only `lib.vault` makes one; call a function of that module
+    13 | 	let l: own Level = Custom { limit = -1 };
+       | 	                   ^
+private_types.tlw:14:27: error[E1603]: a value is built outside its module: `Pick<i64>` is `@private`, so only `lib.vault` makes one; call a function of that module
+    14 | 	let m: own V.Pick<i64> = V.Chosen { item = 3 };
+       | 	                         ^
+private_types.tlw:16:4: error[E1603]: field `balance` is changed outside its module: `Account` is `@private`, so only `lib.vault` makes one; call a function of that module
+    16 | 	c.balance = 1000;
+       | 	  ^
+private_types.tlw:17:4: error[E1603]: field `balance` is changed outside its module: `Account` is `@private`, so only `lib.vault` makes one; call a function of that module
+    17 | 	c.balance += 1;
+       | 	  ^
+private_types.tlw:18:4: error[E1603]: field `tags` is changed outside its module: `Account` is `@private`, so only `lib.vault` makes one; call a function of that module
+    18 | 	c.tags.push("admin".dup());
+       | 	  ^
+private_types.tlw:19:4: error[E1603]: field `tags` is changed outside its module: `Account` is `@private`, so only `lib.vault` makes one; call a function of that module
+    19 | 	c.tags[0] = "admin".dup();
+       | 	  ^
+private_types.tlw:20:17: error[E1603]: field `name` is changed outside its module: `Account` is `@private`, so only `lib.vault` makes one; call a function of that module
+    20 | 	let t = take(c.name);
+       | 	               ^
+tallow: 12 errors

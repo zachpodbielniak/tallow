@@ -295,6 +295,257 @@ test_gir_units(
  * remaining arguments and returns the program's status; a second run
  * reuses the binary and an edited source builds a new one.
  */
+/* run `tallow ARGS...` (NULL-terminated) in cwd with $XDG_CACHE_HOME set */
+static void
+run_in(
+	const gchar    *tallow,
+	const gchar    *cwd,
+	const gchar    *cache_env,
+	TlwRun         *r,
+	...
+){
+	g_autoptr(GPtrArray) argv = g_ptr_array_new();
+	const gchar *a;
+	va_list ap;
+
+	g_ptr_array_add(argv, (gpointer)"env");
+	g_ptr_array_add(argv, (gpointer)cache_env);
+	g_ptr_array_add(argv, (gpointer)tallow);
+	va_start(ap, r);
+	while ((a = va_arg(ap, const gchar *)) != NULL)
+		g_ptr_array_add(argv, (gpointer)a);
+	va_end(ap);
+	g_ptr_array_add(argv, NULL);
+	tlw_test_run((const gchar * const *)argv->pdata, cwd, NULL, 300, r);
+}
+
+/* a program whose one contract holds or not with the expression put in */
+#define MID_PROOF \
+	"@critical\npure fn mid(lo: i64, hi: i64) -> i64\n\trequires lo >= 0 && lo <= hi\n" \
+	"\tensures result >= lo && result <= hi\n{\n\treturn %s;\n}\n\nfn main() {\n\tprint(\"${mid(1, 9)}\");\n}\n"
+
+/*
+ * test_strict:
+ *
+ * strict mode (0.40): a project's `strict: true` (or --strict) makes every
+ * warning an error, refuses --overflow=wrap and, with a solver, proves the
+ * contracts of `@critical` functions (E1704); check --unsafe-report prints
+ * where the program steps past the checks.
+ */
+static void
+test_strict(
+	void
+){
+	static const gchar *const lib =
+		"module keys;\n\n@secret newtype Key = str;\n\nfn key_make() -> own Key {\n\tlet a: ?i64 = 5;\n"
+		"\tprint(\"${a.unwrap()}\");\n\treturn Key(\"abc\".dup());\n}\n";
+	static const gchar *const root =
+		"import keys;\nimport tallow.math as M;\n\nextern fn c_abs(n: int) -> int = \"abs\";\n\n"
+		"fn pid() -> i64 = inline c () -> i64 {\n\treturn 7;\n}\n\n"
+		"fn main() {\n\tlet k = key_make();\n\tunsafe {\n\t\tprint(\"${c_abs(1)}\");\n\t}\n"
+		"\tprint(\"${k.expose().len()} ${pid()} ${M.wrapping_add(1, 2)} ${\"4\".parse_i64().expect(\"a literal\")}\");\n}\n";
+	static const gchar *const report =
+		"total: 7\ncounts:\n  inline c: 1\n  inline lua: 0\n  inline bash: 0\n  extern fn: 1\n  unsafe: 1\n"
+		"  wrapping: 1\n  unwrap: 1\n  expect: 1\n  expose: 1\nplaces:\n";
+	const TlwCompiler *list;
+	guint n;
+	guint i;
+
+	list = tlw_test_compilers(&n);
+	for (i = 0; i < n; i++) {
+		g_autofree gchar *dir = NULL;
+		g_autofree gchar *cache = NULL;
+		g_autofree gchar *src = NULL;
+		g_autofree gchar *yaml = NULL;
+		g_autofree gchar *main_file = NULL;
+		g_autofree gchar *keys_file = NULL;
+		g_autofree gchar *one = NULL;
+		g_autofree gchar *z3 = g_find_program_in_path("z3");
+		g_autofree gchar *cvc5 = g_find_program_in_path("cvc5");
+		TlwRun r;
+
+		if (!list[i].render_sub)
+			continue;
+		dir = tlw_test_tmpdir("cli-strict");
+		cache = g_strdup_printf("XDG_CACHE_HOME=%s/cache", dir);
+		src = g_build_filename(dir, "src", NULL);
+		yaml = g_build_filename(dir, "tallow.yaml", NULL);
+		main_file = g_build_filename(src, "main.tlw", NULL);
+		keys_file = g_build_filename(src, "keys.tlw", NULL);
+		one = g_build_filename(dir, "one.tlw", NULL);
+		g_assert_cmpint(g_mkdir_with_parents(src, 0755), ==, 0);
+		g_assert_true(g_file_set_contents(main_file, root, -1, NULL));
+		g_assert_true(g_file_set_contents(keys_file, lib, -1, NULL));
+
+		/* a warning is a warning without strict ... */
+		g_assert_true(g_file_set_contents(yaml, "name: demo\n", -1, NULL));
+		run_in(list[i].path, dir, cache, &r, "check", NULL);
+		g_assert_cmpint(r.status, ==, 0);
+		g_assert_nonnull(strstr(r.err, "warning[W1701]"));
+		tlw_run_clear(&r);
+		run_in(list[i].path, dir, cache, &r, "check", "--unsafe-report", NULL);
+		g_assert_cmpint(r.status, ==, 0);
+		if (strstr(r.out, report) == NULL)
+			g_error("unexpected report:\n%s", r.out);
+		g_assert_nonnull(strstr(r.out, "    line: 6\n    kind: inline c\n    what: pid\n"));
+		g_assert_nonnull(strstr(r.out, "    line: 4\n    kind: extern fn\n    what: abs\n"));
+		g_assert_nonnull(strstr(r.out, "    kind: expose\n    what: Key\n"));
+		g_assert_nonnull(strstr(r.out, "src/keys.tlw\n    line: 7\n    kind: unwrap\n"));
+		tlw_run_clear(&r);
+
+		/* ... and an error with it, from the manifest or the command line;
+		 * a program cached without strict is checked again */
+		run_in(list[i].path, dir, cache, &r, "run", NULL);
+		g_assert_cmpint(r.status, ==, 0);
+		tlw_run_clear(&r);
+		run_in(list[i].path, dir, cache, &r, "check", "--strict", NULL);
+		g_assert_cmpint(r.status, ==, 1);
+		tlw_run_clear(&r);
+		g_assert_true(g_file_set_contents(yaml, "name: demo\nstrict: true\n", -1, NULL));
+		run_in(list[i].path, dir, cache, &r, "run", NULL);
+		g_assert_cmpint(r.status, ==, 1);
+		g_assert_nonnull(strstr(r.err, "keys.tlw:7:13: error[W1701]"));
+		g_assert_nonnull(strstr(r.err, "tallow: 1 error\n"));
+		tlw_run_clear(&r);
+		run_in(list[i].path, dir, cache, &r, "build", "--overflow=wrap", NULL);
+		g_assert_cmpint(r.status, !=, 0);
+		g_assert_nonnull(strstr(r.err, "refused in strict mode"));
+		tlw_run_clear(&r);
+
+		/* the harness tallow fuzz writes is held to strict mode too */
+		g_assert_true(g_file_set_contents(one,
+			"pure fn up(n: i64) -> i64\n\trequires n < 100\n\tensures result > n\n{\n\treturn n + 1;\n}\n\nfn main() {\n"
+			"\tprint(\"${up(1)}\");\n}\n", -1, NULL));
+		run_in(list[i].path, dir, cache, &r, "fuzz", "--strict", "--seed", "1", "--runs", "5", one, NULL);
+		if (r.status != 0 || strstr(r.err, "W17") != NULL)
+			g_error("fuzz --strict: exit %d\n%s%s", r.status, r.out, r.err);
+		tlw_run_clear(&r);
+
+		/* @critical: the contract is proved, or the build fails */
+		{
+			g_autofree gchar *good = g_strdup_printf(MID_PROOF, "lo + (hi - lo) / 2");
+			g_autofree gchar *bad = g_strdup_printf(MID_PROOF, "(lo + hi) / 2");
+
+			g_assert_true(g_file_set_contents(one, bad, -1, NULL));
+			run_in(list[i].path, dir, cache, &r, "check", one, NULL);
+			g_assert_cmpint(r.status, ==, 0);
+			tlw_run_clear(&r);
+			run_in(list[i].path, dir, cache, &r, "check", "--strict", one, NULL);
+			g_assert_cmpint(r.status, ==, 1);
+			g_assert_nonnull(strstr(r.err, "error[E1704]"));
+			if (z3 != NULL || cvc5 != NULL) {
+				g_assert_nonnull(strstr(r.err, "no overflow in `+`"));
+				tlw_run_clear(&r);
+				g_assert_true(g_file_set_contents(one, good, -1, NULL));
+				run_in(list[i].path, dir, cache, &r, "check", "--strict", one, NULL);
+				if (r.status != 0)
+					g_error("a proved contract was refused:\n%s", r.err);
+			} else {
+				g_assert_nonnull(strstr(r.err, "needs an SMT solver"));
+			}
+			tlw_run_clear(&r);
+		}
+	}
+}
+
+/*
+ * test_overflow:
+ *
+ * signed overflow (0.40) is a panic with the place and the operands in what
+ * `run` compiles, two's complement with --overflow=wrap, and the plain C
+ * operator in `render`; suet panics too, and unsigned arithmetic is modulo
+ * 2^n everywhere.
+ */
+static void
+test_overflow(
+	void
+){
+	static const struct {
+		const gchar *body;
+		const gchar *panic;
+		const gchar *wrapped;
+	} cases[] = {
+		{ "var x: i64 = 9223372036854775807; x += n;", "9223372036854775807 + 1", "-9223372036854775808" },
+		{ "let a: i64 = -9223372036854775807; let x = a - 1 - n;", "-9223372036854775808 - 1", "9223372036854775807" },
+		{ "let a: i64 = 4611686018427387904; let x = a * (n + 1);", "4611686018427387904 * 2", "-9223372036854775808" },
+		{ "var x: i32 = 2147483647; x += n as i32;", "2147483647 + 1", "-2147483648" },
+		{ "let a: i8 = 127; let x = a + (n as i8);", "127 + 1", "-128" },
+		{ "let a: i8 = -128; let x = -a;", "0 - -128", "-128" },
+		{ "let a: i64 = 3; let x = a ** (40 * n);", "3 ** 40", NULL },
+	};
+	const TlwCompiler *list;
+	guint n;
+	guint i;
+	guint k;
+
+	list = tlw_test_compilers(&n);
+	for (i = 0; i < n; i++) {
+		g_autofree gchar *dir = NULL;
+		g_autofree gchar *src = NULL;
+		g_autofree gchar *cache = NULL;
+		TlwRun r;
+
+		if (!list[i].render_sub)
+			continue;
+		dir = tlw_test_tmpdir("cli-overflow");
+		src = g_build_filename(dir, "o.tlw", NULL);
+		cache = g_strdup_printf("XDG_CACHE_HOME=%s/cache", dir);
+		for (k = 0; k < G_N_ELEMENTS(cases); k++) {
+			g_autofree gchar *text = g_strdup_printf(
+				"fn step(n: i64) {\n\t%s\n\tprint(\"${x}\");\n}\n\nfn main(args: [str]) {\n\tstep(args.len());\n}\n",
+				cases[k].body);
+			g_autofree gchar *panic = g_strdup_printf("integer overflow: %s", cases[k].panic);
+			g_autofree gchar *where = g_strdup_printf("%s (o.tlw:2)", panic);
+			const gchar *run[] = { "env", cache, list[i].path, "run", src, NULL };
+			const gchar *suet[] = { "env", cache, list[i].path, "run", "--backend=suet", src, NULL };
+			const gchar *wrap[] = { "env", cache, list[i].path, "run", "--overflow=wrap", src, NULL };
+
+			g_assert_true(g_file_set_contents(src, text, -1, NULL));
+			tlw_test_run(run, NULL, NULL, 120, &r);
+			if (r.status == 0 || strstr(r.err, where) == NULL)
+				g_error("%s: expected a panic `%s`, got exit %d:\n%s%s", text, where, r.status, r.out, r.err);
+			tlw_run_clear(&r);
+			tlw_test_run(suet, NULL, NULL, 120, &r);
+			if (r.status == 0 || strstr(r.err, panic) == NULL)
+				g_error("suet: %s: expected a panic `%s`, got exit %d:\n%s%s", text, panic, r.status, r.out, r.err);
+			tlw_run_clear(&r);
+			tlw_test_run(wrap, NULL, NULL, 120, &r);
+			g_assert_cmpint(r.status, ==, 0);
+			if (cases[k].wrapped != NULL)
+				g_assert_cmpstr(g_strchomp(r.out), ==, cases[k].wrapped);
+			tlw_run_clear(&r);
+		}
+		{
+			const gchar *render[] = { list[i].path, "render", src, NULL };
+			const gchar *trap[] = { list[i].path, "render", "--overflow=trap", src, NULL };
+			const gchar *bad[] = { list[i].path, "build", "--overflow=maybe", src, NULL };
+
+			tlw_test_run(render, NULL, NULL, 60, &r);
+			g_assert_cmpint(r.status, ==, 0);
+			g_assert_null(strstr(r.out, "tlw_trap"));
+			tlw_run_clear(&r);
+			tlw_test_run(trap, NULL, NULL, 60, &r);
+			g_assert_cmpint(r.status, ==, 0);
+			g_assert_nonnull(strstr(r.out, "tlw_trap_pow_i64"));
+			tlw_run_clear(&r);
+			tlw_test_run(bad, NULL, NULL, 60, &r);
+			g_assert_cmpint(r.status, ==, 2);
+			tlw_run_clear(&r);
+		}
+		/* unsigned arithmetic stays modulo 2^n */
+		{
+			const gchar *run[] = { "env", cache, list[i].path, "run", src, NULL };
+
+			g_assert_true(g_file_set_contents(src,
+				"fn main(args: [str]) {\n\tlet m: u64 = 18446744073709551615;\n\tlet b: u8 = 255;\n"
+				"\tprint(\"${m + (args.len() as u64)} ${b + (args.len() as u8)}\");\n}\n", -1, NULL));
+			tlw_test_run(run, NULL, NULL, 120, &r);
+			g_assert_cmpstr(r.out, ==, "0 0\n");
+			tlw_run_clear(&r);
+		}
+	}
+}
+
 static void
 test_run(
 	void
@@ -477,7 +728,9 @@ test_test(
  *
  * units of measure (0.30): the test blocks of tallowc.units, the pure
  * algebra the checker combines units with (normalized keys, `*`, `/`,
- * powers, how units are shown and mangled).
+ * powers, how units are shown and mangled), and those of
+ * tallowc.measure (0.40), which names say they measure something, and
+ * of tallow.crypto (0.40), the long vector of SHA-256.
  */
 static void
 test_unit_algebra(
@@ -492,7 +745,9 @@ test_unit_algebra(
 		g_autofree gchar *dir = NULL;
 		g_autofree gchar *cache_env = NULL;
 		g_autofree gchar *src = NULL;
-		const gchar *argv[6];
+		g_autofree gchar *measure = NULL;
+		g_autofree gchar *crypto = NULL;
+		const gchar *argv[8];
 		TlwRun r;
 
 		if (!list[i].render_sub)
@@ -500,42 +755,24 @@ test_unit_algebra(
 		dir = tlw_test_tmpdir("cli-units");
 		cache_env = g_strdup_printf("XDG_CACHE_HOME=%s/cache", dir);
 		src = g_build_filename(TLW_TEST_SRCDIR, "src", "compiler", "tallowc", "units.tlw", NULL);
+		measure = g_build_filename(TLW_TEST_SRCDIR, "src", "compiler", "tallowc", "measure.tlw", NULL);
+		crypto = g_build_filename(TLW_TEST_SRCDIR, "std", "tallow", "crypto.tlw", NULL);
 		argv[0] = "env";
 		argv[1] = cache_env;
 		argv[2] = list[i].path;
 		argv[3] = "test";
 		argv[4] = src;
-		argv[5] = NULL;
+		argv[5] = measure;
+		argv[6] = crypto;
+		argv[7] = NULL;
 		tlw_test_run(argv, NULL, NULL, 300, &r);
 		g_assert_cmpint(r.status, ==, 0);
 		g_assert_nonnull(strstr(r.out, "ok 2 /tallowc/units/multiplication and division"));
+		g_assert_nonnull(strstr(r.out, "ok 1 /tallowc/measure/names that end in a unit"));
+		g_assert_nonnull(strstr(r.out, "ok 1 /tallow/crypto/FIPS 180-4"));
 		g_assert_null(strstr(r.out, "not ok"));
 		tlw_run_clear(&r);
 	}
-}
-
-/* run `tallow ARGS...` (NULL-terminated) in cwd with $XDG_CACHE_HOME set */
-static void
-run_in(
-	const gchar    *tallow,
-	const gchar    *cwd,
-	const gchar    *cache_env,
-	TlwRun         *r,
-	...
-){
-	g_autoptr(GPtrArray) argv = g_ptr_array_new();
-	const gchar *a;
-	va_list ap;
-
-	g_ptr_array_add(argv, (gpointer)"env");
-	g_ptr_array_add(argv, (gpointer)cache_env);
-	g_ptr_array_add(argv, (gpointer)tallow);
-	va_start(ap, r);
-	while ((a = va_arg(ap, const gchar *)) != NULL)
-		g_ptr_array_add(argv, (gpointer)a);
-	va_end(ap);
-	g_ptr_array_add(argv, NULL);
-	tlw_test_run((const gchar * const *)argv->pdata, cwd, NULL, 300, r);
 }
 
 /* does dir/name exist? */
@@ -1488,5 +1725,7 @@ main(
 	g_test_add_func("/cli/tallow/project", test_project);
 	g_test_add_func("/cli/tallow/fuzz", test_fuzz);
 	g_test_add_func("/cli/tallow/repl-json", test_repl_json);
+	g_test_add_func("/cli/tallow/overflow", test_overflow);
+	g_test_add_func("/cli/tallow/strict", test_strict);
 	return g_test_run();
 }

@@ -87,6 +87,81 @@ expect_ok(
 	tlw_run_clear(&r);
 }
 
+/* a program that is accepted (exit 0) with exactly @n warnings of @code */
+static void
+expect_warnings(
+	const gchar    *tag,
+	const gchar    *src,
+	const gchar    *code,
+	guint           n
+){
+	g_autofree gchar *want = g_strdup_printf("warning[%s]", code);
+	const gchar *p;
+	guint got = 0;
+	TlwRun r;
+
+	check_files(&r, tag, "main.tlw", src, NULL);
+	for (p = strstr(r.err, want); p != NULL; p = strstr(p + 1, want))
+		got++;
+	if (r.status != 0 || got != n)
+		g_error("%s: expected %u of %s and exit 0, got %u and exit %d:\n%s", tag, n, code, got, r.status, r.err);
+	tlw_run_clear(&r);
+}
+
+/*
+ * test_warnings:
+ *
+ * warnings (0.40) leave the exit status alone; W1701 marks `.unwrap()`
+ * outside test code, once per place even in several generic instances.
+ */
+static void
+test_warnings(
+	void
+){
+	TlwRun r;
+
+	expect_warnings("warn-unwrap", "fn main() { let a: ?i64 = 1; print(\"${a.unwrap()}\"); }", "W1701", 1);
+	expect_warnings("warn-unwrap-lambda",
+		"fn f(g: fn() -> i64) -> i64 { return g(); }\n"
+		"fn main() { print(\"${f(\\() { let a: ?i64 = 1; return a.unwrap(); })}\"); }", "W1701", 1);
+	expect_warnings("warn-unwrap-generic",
+		"pure fn g<T>(x: T) -> i64 { let a: ?i64 = 1; return a.unwrap(); }\n"
+		"fn main() { print(\"${g(1)} ${g(true)} ${g(\"s\")}\"); }", "W1701", 1);
+	expect_warnings("warn-unwrap-test",
+		"test \"t\" { let a: ?i64 = 1; assert(a.unwrap() == 1); }\n"
+		"prop \"p\" (n: i64) { let a: ?i64 = n; assert(a.unwrap() == n); }\n"
+		"fn main() { }", "W1701", 0);
+	expect_warnings("warn-expect", "fn main() { let a: ?i64 = 1; print(\"${a.expect(\"set\")}\"); }", "W1701", 0);
+
+	/* W1702: a name that measures something, with a bare number type */
+	expect_warnings("warn-measure-let", "fn main() { let timeout: i64 = 5000; print(\"${timeout}\"); }", "W1702", 1);
+	expect_warnings("warn-measure-literal", "fn main() { let timeout_ms = 5000; print(\"${timeout_ms}\"); }", "W1702", 1);
+	expect_warnings("warn-measure-decls",
+		"let MAX_DELAY = 30;\nstruct S { size_bytes: i64, rate_hz: ?f64 }\ntype T = A { age_days: i64 } | B;\n"
+		"fn wait(poll_interval: i64) { print(\"${poll_interval}\"); }\nfn main() { wait(MAX_DELAY); }", "W1702", 5);
+	expect_warnings("warn-measure-unit",
+		"unit ms;\nunit byte;\nnewtype Ttl = i64<ms>;\nstruct S { size_bytes: i64<byte>, ttl: Ttl }\n"
+		"fn wait(timeout: i64<ms>) { print(\"${timeout}\"); }\nfn main() { wait(5<ms>); }", "W1702", 0);
+	expect_warnings("warn-measure-plain",
+		"struct S { count: i64, ratio: f64, index: i64, n_bytes: i64, bytes: [u8], second: i64 }\n"
+		"extern fn c_sleep(secs: int) -> int = \"sleep\";\n"
+		"fn main() { let ms = 4; let elapsed = [1, 2].len(); print(\"${ms} ${elapsed}\"); }", "W1702", 0);
+	expect_warnings("warn-measure-claim",
+		"unit ms;\nfn wait(t: i64<ms>) { print(\"${t}\"); }\n"
+		"fn main() { let n = 5; wait(n as i64<ms>); wait(5<ms>); wait([1].len() as i64<ms>); }", "W1702", 1);
+	expect_warnings("warn-measure-strip",
+		"unit ms;\nfn main() { let t = 5<ms>; let u = 6<ms>; let i = 3;\n"
+		"\tprint(\"${(t as i64) + 5} ${t as i64 > 0} ${(t as i64) - (u as i64)}\");\n"
+		"\tprint(\"${(t as i64) + i} ${(t as i64) * 2} ${t + u}\"); }", "W1702", 3);
+
+	/* beside errors, both are counted */
+	check_files(&r, "warn-and-error", "main.tlw",
+		"fn main() { let a: ?i64 = 1; print(\"${a.unwrap()}\"); print(nope); }", NULL);
+	g_assert_cmpint(r.status, ==, 1);
+	g_assert_nonnull(strstr(r.err, "tallow: 1 error, 1 warning"));
+	tlw_run_clear(&r);
+}
+
 static void
 test_names(
 	void
@@ -300,5 +375,6 @@ main(
 	g_test_add_func("/check/control", test_control);
 	g_test_add_func("/check/syntax", test_syntax);
 	g_test_add_func("/check/codes", test_codes);
+	g_test_add_func("/check/warnings", test_warnings);
 	return g_test_run();
 }

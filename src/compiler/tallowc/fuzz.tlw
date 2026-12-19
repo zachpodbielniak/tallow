@@ -35,6 +35,7 @@ import tallowc.ast;
 import tallowc.types;
 import tallowc.units;
 import tallow.fuzz;
+import tallow.units as U;
 
 /* ---- plans ---- */
 
@@ -122,6 +123,11 @@ pure fn dom_of(c: Compiler, b: DomBuild, t: i64, nn: bool) -> own Dom {
 		return DOpt { inner = dom_of(c, b, t, true) };
 	}
 	let k = x.kind;
+	if x.brand >= 0 {
+		/* a newtype (0.40): only its own code makes one */
+		unsupported(c, b, t);
+		return DBool;
+	}
 	if k == KBool {
 		return DBool;
 	}
@@ -146,7 +152,7 @@ pure fn dom_of(c: Compiler, b: DomBuild, t: i64, nn: bool) -> own Dom {
 	}
 	if k == KStruct || k == KSum || k == KEnum {
 		let it = item_of(c, x.item);
-		if !in_root(c, x.item) || it.gtype.len() > 0 || it.is_generic {
+		if !in_root(c, x.item) || it.gtype.len() > 0 || it.is_generic || it.is_private {
 			unsupported(c, b, t);
 			return DBool;
 		}
@@ -2621,7 +2627,7 @@ pure fn harness_source(c: Compiler, plans: [FuzzPlan]) -> own str {
 	}
 	out.push(readers.str());
 	out.push(cases.str());
-	out.push("fn main(args: [str]) -> int {\n\tvar secs = 0;\n\tif args.len() > 1 {\n\t\tsecs = args[1].parse_i64() ?? 0;\n\t}\n\tvar text = \"\".dup();\n\tmatch read_stdin() {\n\t\tok t => {\n\t\t\ttext = t;\n\t\t}\n\t\terr _ => {}\n\t}\n\tvar k = 0;\n\tfor line in text.lines() {\n\t\tif line.len() == 0 {\n\t\t\tcontinue;\n\t\t}\n\t\tvar tlw_fz_in = ${rt()}.fuzz_input(line);\n\t\tlet which = ${rt()}.fuzz_i64(tlw_fz_in);\n\t\t${rt()}.fuzz_mark(\"begin\", k);\n\t\t${rt()}.fuzz_alarm(secs);\n\t\tvar res = 2;\n${dispatch.str()}\t\t${rt()}.fuzz_alarm(0);\n\t\tif res == 0 {\n\t\t\t${rt()}.fuzz_mark(\"pass\", k);\n\t\t} else {\n\t\t\t${rt()}.fuzz_mark(\"reject\", k);\n\t\t}\n\t\tk += 1;\n\t}\n\treturn 0;\n}\n");
+	out.push("fn main(args: [str]) -> int {\n\tvar per_input = 0;\n\tif args.len() > 1 {\n\t\tper_input = args[1].parse_i64() ?? 0;\n\t}\n\tvar text = \"\".dup();\n\tmatch read_stdin() {\n\t\tok t => {\n\t\t\ttext = t;\n\t\t}\n\t\terr _ => {}\n\t}\n\tvar k = 0;\n\tfor line in text.lines() {\n\t\tif line.len() == 0 {\n\t\t\tcontinue;\n\t\t}\n\t\tvar tlw_fz_in = ${rt()}.fuzz_input(line);\n\t\tlet which = ${rt()}.fuzz_i64(tlw_fz_in);\n\t\t${rt()}.fuzz_mark(\"begin\", k);\n\t\t${rt()}.fuzz_alarm(per_input);\n\t\tvar res = 2;\n${dispatch.str()}\t\t${rt()}.fuzz_alarm(0);\n\t\tif res == 0 {\n\t\t\t${rt()}.fuzz_mark(\"pass\", k);\n\t\t} else {\n\t\t\t${rt()}.fuzz_mark(\"reject\", k);\n\t\t}\n\t\tk += 1;\n\t}\n\treturn 0;\n}\n");
 	return out.take();
 }
 
@@ -2698,7 +2704,7 @@ pure fn sig_name(s: i64) -> own str {
  * died before calling the function (a `requires` clause crashed: that
  * input is rejected and the rest are not run).
  */
-pure fn read_run(raw: str, n: i64, timeout_secs: i64) -> own Outcome {
+pure fn read_run(raw: str, n: i64, timeout_secs: i64<U.s>) -> own Outcome {
 	var o = Outcome { status = [], fail_at = -1, msg = "", timeout = false, broken = "", cover = "" };
 	for _ in 0..n {
 		o.status.push(3);
@@ -2783,7 +2789,7 @@ pure fn read_run(raw: str, n: i64, timeout_secs: i64) -> own Outcome {
  * have run; a harness that dies in a requires clause is restarted after
  * that input
  */
-fn run_cases(cmd: [str], cov_path: str, timeout_secs: i64, lines: [str]) -> own Outcome {
+fn run_cases(cmd: [str], cov_path: str, timeout_secs: i64<U.s>, lines: [str]) -> own Outcome {
 	var all = Outcome { status = [], fail_at = -1, msg = "", timeout = false, broken = "", cover = "" };
 	var start = 0;
 	while start < lines.len() {
@@ -2849,7 +2855,7 @@ struct FuzzOpts {
 	runs: i64,
 	seed: u64,
 	max_len: i64,
-	timeout: i64,
+	timeout: i64<U.s>,
 	tap: bool,
 	/* run on suet instead of the C build (0.34): the harness command
 	 * (tallow-suet run ... FILE, or the built executable) and where suet

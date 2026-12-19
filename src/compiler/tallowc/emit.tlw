@@ -181,6 +181,10 @@ fn cdecl_var(em: Em, t: i64, ownp: bool, name: str) -> own str {
 pure fn free_fn(em: Em, t: i64) -> own str {
 	let c = em.c;
 	let x = c.types[t];
+	if is_secret(c, t) {
+		/* wiped first (0.40) */
+		return match x.kind { KStr => "tlw_secret_free".dup(), _ => "tlw_secret_bytes_free".dup() };
+	}
 	return match x.kind {
 		KStr => "g_free".dup(),
 		KArray => match is_pointer(c, x.elem) { true => "g_ptr_array_unref".dup(), false => "g_array_unref".dup() },
@@ -241,6 +245,12 @@ fn decl_line(em: Em, t: i64, ownp: bool, name: str) -> own str {
 		return "TlwTuple${x.tuple_id} ${name} __attribute__((cleanup(tlw_tuple${x.tuple_id}_clear))) = tlw_tuple${x.tuple_id}_zero();";
 	}
 	if ownp && is_pointer(c, t) {
+		if is_secret(c, t) {
+			return match x.kind {
+				KStr => "gchar *${name} __attribute__((cleanup(tlw_secret_cleanup))) = NULL;",
+				_ => "GArray *${name} __attribute__((cleanup(tlw_secret_bytes_cleanup))) = NULL;",
+			};
+		}
 		match x.kind {
 			KStr => return "g_autofree gchar *${name} = NULL;",
 			KArray => {
@@ -1208,6 +1218,17 @@ fn emit_builtin_method(em: Em, e: Expr, recv: Expr, args: [Expr]) -> own CVal {
 		let d = item_of(c, c.types[args[0].ty].item);
 		return cv("g_error_matches(${emit_val(em, recv, WBorrow)}, ${d.c_snake}_quark(), (gint)(${emit_val(em, args[0], WBorrow)}))", false);
 	}
+	if b == BOptExpect {
+		let why = emit_val(em, args[0], WBorrow);
+		if is_pointer(c, rt) {
+			if recv.mode == MOwned {
+				return cv("((${ctype(em, e.ty, true)})tlw_expect(${emit_val(em, recv, WOwn)}, ${why}))", false);
+			}
+			return cv("((${ctype(em, e.ty, false)})tlw_expect(${emit_val(em, recv, WBorrow)}, ${why}))", false);
+		}
+		let a0 = emit_once(em, recv);
+		return cv("(${a0}.has ? ${a0}.val : (tlw_expect(NULL, ${why}), ${a0}.val))", false);
+	}
 	if b == BOptUnwrap {
 		if is_pointer(c, rt) {
 			if recv.mode == MOwned {
@@ -1826,11 +1847,46 @@ pure fn is_narrow(k: TKind) -> bool {
 }
 
 /*
+ * traps: is arithmetic on type t checked for overflow (0.40)? Signed
+ * integers, when the program is compiled by tallow itself; unsigned
+ * arithmetic is modulo 2^n in C and stays so.
+ */
+pure fn traps(c: Compiler, t: i64) -> bool {
+	return c.trap_overflow && trap_stem(c.types[t].kind).len() > 0;
+}
+
+/* the type in tlw_trap_add_i64's name; "" for a type that is not checked */
+pure fn trap_stem(k: TKind) -> str {
+	return match k { KI8 => "i8", KI16 => "i16", KI32 => "i32", KInt => "i32", KI64 => "i64", _ => "" };
+}
+
+/* "add", "sub", "mul" for the operators with a checked form, else "" */
+pure fn trap_op(op: Op) -> str {
+	return match op { OpAdd => "add", OpSub => "sub", OpMul => "mul", _ => "" };
+}
+
+/* "file.tlw:12" as a C string, for the panic */
+pure fn where_c(c: Compiler, l: Loc) -> own str {
+	if l.src < 0 || l.src >= c.d.sources.len() {
+		return "\"?\"".dup();
+	}
+	return c_string("${c.d.sources[l.src].path.basename()}:${l.line}");
+}
+
+/* the limits of a signed type, as C */
+pure fn trap_range(k: TKind) -> str {
+	return match k {
+		KI8 => "G_MININT8, G_MAXINT8", KI16 => "G_MININT16, G_MAXINT16", KI64 => "G_MININT64, G_MAXINT64",
+		_ => "G_MININT32, G_MAXINT32",
+	};
+}
+
+/*
  * `a ** b` (tallow 0.15): libm pow/powf for floats; for integers the
  * runtime's exponentiation by squaring (wrapping on overflow, a negative
  * exponent panics), in 64 bits and cast back for narrower types
  */
-fn emit_pow(em: Em, t: i64, lc: str, rc: str) -> own CVal {
+fn emit_pow(em: Em, t: i64, lc: str, rc: str, l: Loc) -> own CVal {
 	let c = em.c;
 	let k = c.types[t].kind;
 	if k == KF64 {
@@ -1838,6 +1894,13 @@ fn emit_pow(em: Em, t: i64, lc: str, rc: str) -> own CVal {
 	}
 	if is_float(c, t) {
 		return cv("powf(${lc}, ${rc})", false);
+	}
+	if traps(c, t) {
+		let p = "tlw_trap_pow_i64(${lc}, ${rc}, ${trap_range(k)}, ${where_c(c, l)})";
+		if k == KI64 {
+			return cv(p, false);
+		}
+		return cv("((${ctype(em, t, false)})${p})", false);
 	}
 	let unsigned = k == KU8 || k == KU16 || k == KU32 || k == KU64;
 	if unsigned {
@@ -1908,11 +1971,13 @@ pure fn c_int_literal(c: Compiler, e: Expr) -> bool {
 	return match e.k {
 		EInt { ival, uns, .. } => !uns && ival <= 2147483647 && ival >= 0 - 2147483647,
 		EUnary { op, operand } => (op == OpNeg || op == OpBitNot) && c_int_literal(c, operand),
+		/* `45<minute>`: its unit is erased, the C is the bare literal */
+		ECast { operand, .. } => is_unit_lit(e) && c_int_literal(c, operand),
 		_ => false,
 	};
 }
 
-fn emit_binary(em: Em, op: Op, l: Expr, r: Expr) -> own CVal {
+fn emit_binary(em: Em, op: Op, l: Expr, r: Expr, at: Loc) -> own CVal {
 	let c = em.c;
 	let lt = l.ty;
 	if op == OpAnd || op == OpOr {
@@ -1985,7 +2050,10 @@ fn emit_binary(em: Em, op: Op, l: Expr, r: Expr) -> own CVal {
 		return cv("(tlw_uuid_cmp(${lc}, ${rc}) ${op_text(op)} 0)", false);
 	}
 	if op == OpPow {
-		return emit_pow(em, lt, lc, rc);
+		return emit_pow(em, lt, lc, rc, at);
+	}
+	if trap_op(op).len() > 0 && traps(c, lt) {
+		return cv("tlw_trap_${trap_op(op)}_${trap_stem(c.types[lt].kind)}(${lc}, ${rc}, ${where_c(c, at)})", false);
 	}
 	/* narrow integer arithmetic is truncated back to its type */
 	let arith = op == OpAdd || op == OpSub || op == OpMul || op == OpDiv || op == OpMod ||
@@ -2297,13 +2365,16 @@ fn emit_raw(em: Em, e: Expr) -> own CVal {
 			if e.op_fn >= 0 {
 				return emit_op_call(em, e, op, operand, none);
 			}
+			if op == OpNeg && traps(c, operand.ty) && !c_int_literal(c, operand) && !(operand.k is EInt) {
+				return cv("tlw_trap_sub_${trap_stem(c.types[operand.ty].kind)}(0, ${emit_val(em, operand, WBorrow)}, ${where_c(c, e.loc)})", false);
+			}
 			return cv("(${op_text(op)}${emit_val(em, operand, WBorrow)})", false);
 		}
 		EBinary { op, lhs, rhs } => {
 			if e.op_fn >= 0 {
 				return emit_op_call(em, e, op, lhs, some rhs);
 			}
-			return emit_binary(em, op, lhs, rhs);
+			return emit_binary(em, op, lhs, rhs, e.loc);
 		}
 		EConvert { operand, .. } => {
 			/* the checker rewrote every checked `.to<U>()` into arithmetic */
@@ -4347,6 +4418,10 @@ fn emit_assign(em: Em, target: Expr, value: Expr, compound: bool, op: Op, core: 
 	let c = em.c;
 	if compound {
 		let lhs = emit_val(em, target, WBorrow);
+		if trap_op(op).len() > 0 && traps(c, target.ty) {
+			core.push("tlw_trap_${trap_op(op)}_to_${trap_stem(c.types[target.ty].kind)}(&${lhs}, ${emit_val(em, value, WBorrow)}, ${where_c(c, target.loc)});\n");
+			return;
+		}
 		if is_narrow(c.types[target.ty].kind) {
 			core.push("${lhs} = (${ctype(em, target.ty, false)})(${lhs} ${op_text(op)} ${emit_val(em, value, WBorrow)});\n");
 		} else {
@@ -5632,7 +5707,7 @@ fn emit_enum_helpers(em: Em, it: Item) -> own str {
 	let c = em.c;
 	let s = it.c_snake;
 	if it.gtype == "error" {
-		return "G_DEFINE_QUARK(${s.replace("_", "-")}-quark, ${s})\n\n";
+		return "G_DEFINE_QUARK(${error_domain_name(it)}, ${s})\n\n";
 	}
 	if it.gtype != "enum" {
 		return "".dup();

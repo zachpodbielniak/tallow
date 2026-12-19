@@ -43,6 +43,7 @@ import tallowc.util;
 import tallowc.diag;
 import tallowc.ast;
 import tallowc.types;
+import tallow.units as U;
 
 /* one proof obligation: a closed Bool formula that must be valid */
 struct VOb {
@@ -1294,7 +1295,7 @@ fn solver() -> own str {
 }
 
 /* run one script; the solver's stdout */
-fn run_solver(slv: str, path: str, timeout: i64) -> own str {
+fn run_solver(slv: str, path: str, timeout: i64<U.s>) -> own str {
 	if slv.ends_with("cvc5") {
 		let p = $(${slv} --lang smt2 --tlimit-per=${timeout * 1000} ${path}).proc();
 		return p.stdout().dup();
@@ -1337,7 +1338,7 @@ pure fn model_value(out: str, name: str) -> own str {
 }
 
 /* verify one function into the report */
-fn verify_fn(c: Compiler, id: i64, slv: str, dir: str, overflow: bool, timeout: i64, cex_on: bool, rep: VReport) {
+fn verify_fn(c: Compiler, id: i64, slv: str, dir: str, overflow: bool, timeout: i64<U.s>, cex_on: bool, rep: VReport) {
 	let f = item_of(c, id);
 	var v = VCtx { c = c, fid = id, decls = buf_new(), declared = {}, axioms = [], obs = [], fresh = 0, fail = "",
 		no_obs = false, overflow = overflow, pnames = [], pshown = [], inl_stack = [], inl_rets = [], in_clause = 0,
@@ -1458,10 +1459,53 @@ pure fn has_invariant(b: Block) -> bool {
 }
 
 /*
+ * critical_functions: the `@critical` functions (0.40) of every module of
+ * the program, whose contracts a strict build proves
+ */
+pure fn critical_functions(c: Compiler) -> own [i64] {
+	var out: [i64] = [];
+	for m, md in c.modules {
+		for i, it in md.items {
+			if it.is_critical && !it.is_generic {
+				out.push(m * ITEM_SHIFT + i);
+			}
+		}
+	}
+	return out;
+}
+
+/*
+ * prove_critical: run the solver on each, scripts in `dir`, and report
+ * E1704 at every one that is not proved whole
+ */
+fn prove_critical(c: Compiler, ids: [i64], dir: str, timeout: i64<U.s>) {
+	let slv = solver();
+	for id in ids {
+		let it = item_of(c, id);
+		if slv.len() == 0 {
+			c.d.error(it.loc, "E1704", "`${it.name}` is `@critical`, and proving its contract needs an SMT solver: install z3 (or cvc5), or name one in TALLOW_SMT");
+			continue;
+		}
+		var rep = VReport { text = buf_new(), proved = 0, failed = 0, unknown = 0, skipped = 0, functions = 0 };
+		verify_fn(c, id, slv, dir, true, timeout, true, rep);
+		if rep.failed + rep.unknown + rep.skipped == 0 {
+			continue;
+		}
+		c.d.error(it.loc, "E1704", "`${it.name}` is `@critical`, and `tallow verify` does not prove its contract");
+		for line in rep.text.str().lines() {
+			let t = line.trim();
+			if t.starts_with("FAILED") || t.starts_with("unknown") || t.contains(": skipped: ") {
+				c.d.note(it.loc, t);
+			}
+		}
+	}
+}
+
+/*
  * verify_program: every function of the root module with a contract or a
  * loop invariant. `dir` receives the SMT-LIB scripts (kept for inspection).
  */
-fn verify_program(c: Compiler, dir: str, overflow: bool, timeout: i64, cex_on: bool) -> own VReport {
+fn verify_program(c: Compiler, dir: str, overflow: bool, timeout: i64<U.s>, cex_on: bool) -> own VReport {
 	var rep = VReport { text = buf_new(), proved = 0, failed = 0, unknown = 0, skipped = 0, functions = 0 };
 	let slv = solver();
 	if slv.len() == 0 {

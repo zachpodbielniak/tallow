@@ -102,7 +102,7 @@ Leave out an arm and the compiler says =error[E0501]: non-exhaustive match: miss
 :PROPERTIES:
 :CUSTOM_ID: optionals
 :END:
-=?T= may be =none=. For pointers it is a nullable pointer; for scalars a small struct (=TlwOptI64=). You must handle =none= before using the value: =??= supplies a default, =match= takes it apart, =.unwrap()= panics on =none=.
+=?T= may be =none=. For pointers it is a nullable pointer; for scalars a small struct (=TlwOptI64=). You must handle =none= before using the value: =??= supplies a default, =match= takes it apart, =.expect("why")= takes the value and panics with the reason on =none=.
 
 #+begin_src tallow :tangle check
 fn main() {

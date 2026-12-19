@@ -1,0 +1,11 @@
+/* tallow.email (0.40): an Email comes from email_parse, and is no str */
+import tallow.email;
+
+fn send(to: Email) {
+	print("to ${to}");
+}
+
+fn main() {
+	send(Email("not an address".dup()));
+	send("ann@example.org");
+}

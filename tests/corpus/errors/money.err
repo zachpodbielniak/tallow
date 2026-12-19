@@ -1,0 +1,25 @@
+money.tlw:10:12: error[E0405]: invalid operands `Money` and `Money`: operators on this type need `impl Add for Money` (interfaces in tallow.ops)
+    10 | 	let c = a + b;
+       | 	          ^
+money.tlw:11:12: error[E0405]: invalid operands `Money` and `i64`: operators on this type need `impl Mul for Money` (interfaces in tallow.ops)
+    11 | 	let d = a * 2;
+       | 	          ^
+money.tlw:12:12: error[E0402]: `money_scale` takes 3 arguments, 2 given
+    12 | 	let e = a.scale(1, 3)?;
+       | 	          ^
+money.tlw:13:12: error[E0416]: `money_add` can fail: propagate with `?` or handle it with `match ... { ok v => ..., err e => ... }`
+    13 | 	let f = a.add(b);
+       | 	          ^
+money.tlw:14:10: error[E1603]: a value is built outside its module: `Money` is `@private`, so only `tallow.money` makes one; call a function of that module
+    14 | 	let g = Money { minor = 5, currency = a.currency() };
+       | 	        ^
+money.tlw:14:42: error[E0601]: field `currency` needs an owned `Currency` but this value is borrowed; a `Currency` has no `.dup()`: move an owned one here (an `own` parameter or a local not used afterwards), or build a new one from copies of its fields
+    14 | 	let g = Money { minor = 5, currency = a.currency() };
+       | 	                                        ^
+money.tlw:15:17: error[E1101]: cannot add `i64<eur>` and `i64<usd>`: the units `eur` and `usd` differ; units never convert implicitly: convert one side with a function that says how
+    15 | 	let h = 5<eur> + 5<usd>;
+       | 	               ^
+money.tlw:16:11: error[E0410]: cannot interpolate a value of type `Money`
+    16 | 	print("${a}");
+       | 	         ^
+tallow: 8 errors

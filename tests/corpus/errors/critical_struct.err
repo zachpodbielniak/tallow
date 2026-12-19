@@ -1,0 +1,4 @@
+critical_struct.tlw:2:2: error[E1703]: `@critical` goes before a function with a contract: a strict build proves it with `tallow verify`
+     2 | @critical
+       |  ^
+tallow: 1 error

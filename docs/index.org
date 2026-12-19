@@ -50,7 +50,7 @@ fn main() {
 :END:
 - [[file:../examples/README.org][Examples]] — complete programs across GObject libraries (GTK 4, libadwaita, GIO, libsoup, json-glib, GStreamer), tested by =make examples=.
 - [[file:getting-started/index.org][Getting started]] — install, hello world, a guided tour, Tallow for C programmers, scripting, GTK, embedding, [[file:getting-started/emacs.org][Emacs]] (=tallow-mode=, =ob-tallow=).
-- [[file:language/index.org][The language]] — every construct, with the C it becomes; new in 0.30: [[file:language/units.org][units of measure]] (=f64<m/s>=, checked at compile time, free at run time).
+- [[file:language/index.org][The language]] — every construct, with the C it becomes; new in 0.40: [[file:language/safety.org][safe by default, risk by name]], [[file:language/newtypes.org][newtypes]], and value modules for [[file:reference/stdlib.org::#time][time]], [[file:reference/stdlib.org::#money][money]], [[file:reference/stdlib.org::#json][JSON]] and more; new in 0.30: [[file:language/units.org][units of measure]] (=f64<m/s>=, checked at compile time, free at run time).
 - [[file:reference/index.org][Reference]] — grammar, the lowering contract, CLI, diagnostics, standard library, runtime API.
 - [[file:compiler/index.org][The compiler]] — architecture, bootstrap, how to add a construct.
 - [[file:development/index.org][Development]] — building, testing, versioning, style.

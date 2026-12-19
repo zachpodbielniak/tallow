@@ -1,0 +1,19 @@
+/* a newtype is not generated (0.40): only its own code makes one */
+newtype Id = i64;
+
+pure fn bump(x: Id) -> i64
+	ensures result > x.raw()
+{
+	return x.raw() + 1;
+}
+
+pure fn half(n: i64) -> i64
+	requires n >= 0
+	ensures result <= n
+{
+	return Id(n / 2).raw();
+}
+
+fn main() {
+	print("${bump(Id(1))} ${half(4)}");
+}

@@ -1,0 +1,50 @@
+/* newtypes (0.40): no implicit way in or out, no operators of the base */
+newtype Id = i64;
+newtype Other = i64;
+newtype Email = str;
+newtype Loop = Loop2;
+newtype Loop2 = Loop;
+newtype Opt = ?i64;
+newtype Pair = (i64, i64);
+newtype P = Pt;
+struct Pt { x: i64 }
+
+extern fn c_send(to: str) = "puts";
+
+fn want(i: Id) {
+	print("${i}");
+}
+
+fn main() {
+	let a = Id(5);
+	let b = Other(5);
+	let e = Email("x".dup());
+	want(5);
+	want(b);
+	want(a.raw());
+	let n: i64 = a;
+	print(e);
+	c_send(e);
+	print("${a + a}");
+	print("${a == b}");
+	print("${a < 5}");
+	print("${-a}");
+	print("${a as i64}");
+	print("${5 as Id}");
+	print("${e.len()}");
+	print("${e[0]}");
+	print("${e[0..1]}");
+	let x = Id("five");
+	let y = Id();
+	let p = P(Pt { x = 1 });
+	print("${p.x}");
+	match a {
+		5 => print("five"),
+		_ => print("other"),
+	}
+	for c in e {
+		print("${c}");
+	}
+	var m = a;
+	m += 1;
+}

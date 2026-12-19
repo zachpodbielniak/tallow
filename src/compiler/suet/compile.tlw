@@ -870,6 +870,16 @@ pure fn arith(b_in: own Bc, op: Op, t: i64) -> own Bc {
 		};
 	}
 	let u = is_unsigned(k);
+	if !u && !b.c.wrap_overflow && (op == OpAdd || op == OpSub || op == OpMul || op == OpPow) {
+		/* checked (0.40), as in what `tallow build` compiles */
+		let w = match int_bits(k) { 0 => 64, n => n };
+		return match op {
+			OpAdd => op1(b, OP_TADD, w),
+			OpSub => op1(b, OP_TSUB, w),
+			OpMul => op1(b, OP_TMUL, w),
+			_ => op1(b, OP_TPOW, w),
+		};
+	}
 	var o = OP_ADD;
 	if op == OpSub {
 		o = OP_SUB;
@@ -1125,6 +1135,15 @@ pure fn cargs(b_in: own Bc, e: Expr, callee: Expr, args: [Expr]) -> own Bc {
 }
 
 /* the receiver of a builtin method */
+/* push the GQuark of a @gerror type, the one the generated C registers */
+pure fn error_domain(b_in: own Bc, t: i64) -> own Bc {
+	var b = b_in;
+	let it = item_of(b.c, b.c.types[t].item);
+	b = push_str(b, error_domain_name(it));
+	b = ext_rt(b, "g_quark_from_string", ["str"], "u32", false, "");
+	return callxr(b, 1);
+}
+
 pure fn crecv(b_in: own Bc, callee: Expr) -> own Bc {
 	var b = b_in;
 	match callee.k {
@@ -1186,6 +1205,40 @@ pure fn cbuiltin(b_in: own Bc, e: Expr, callee: Expr, args: [Expr]) -> own Bc {
 	if bi == BOptUnwrap {
 		b = crecv(b, callee);
 		return op0(b, OP_UNWRAP);
+	}
+	if bi == BErrorNew {
+		/* Domain.Code.error(msg): as g_error_new_literal (0.40) */
+		b = cx(b, args[0]);
+		b = crecv(b, callee);
+		b = error_domain(b, recv_ty(callee));
+		return op0(b, OP_NEW_ERR);
+	}
+	if bi == BErrorMatches {
+		/* the code, and only then the domain */
+		b = crecv(b, callee);
+		b = tmp(b);
+		let te = b.r;
+		b = op1(b, OP_STORE, te);
+		b = op1(b, OP_LOAD, te);
+		b = op1(b, OP_GETF, 1);
+		b = cx(b, args[0]);
+		b = op0(b, OP_EQ);
+		b = jump(b, OP_JF);
+		let no = b.r;
+		b = op1(b, OP_LOAD, te);
+		b = op1(b, OP_GETF, 2);
+		b = error_domain(b, args[0].ty);
+		b = op0(b, OP_EQ);
+		b = jump(b, OP_JMP);
+		let end = b.r;
+		b = patch(b, no);
+		b = op1(b, OP_PUSH_BOOL, 0);
+		return patch(b, end);
+	}
+	if bi == BOptExpect {
+		b = crecv(b, callee);
+		b = sconst(b, str_literal(args[0]));
+		return op1r(b, OP_EXPECT);
 	}
 	if bi == BOptIsSome || bi == BOptIsNone {
 		b = crecv(b, callee);
@@ -1478,6 +1531,9 @@ pure fn cx(b_in: own Bc, e: Expr) -> own Bc {
 			let k = kind(b, e.ty);
 			if op == OpNeg && (k == KF32 || k == KF64) {
 				return op0(b, OP_FNEG);
+			}
+			if op == OpNeg && !is_unsigned(k) && !b.c.wrap_overflow && !(operand.k is EInt) {
+				return op1(b, OP_TNEG, match int_bits(k) { 0 => 64, n => n });
 			}
 			if op == OpNeg {
 				b = op0(b, OP_NEG);

@@ -1,0 +1,68 @@
+/* tallow.email (0.40): the addresses people have, and nothing else */
+import tallow.email;
+
+fn code(e: GError) -> str {
+	if e.matches(EmailError.NoAt) {
+		return "NoAt";
+	}
+	if e.matches(EmailError.Local) {
+		return "Local";
+	}
+	if e.matches(EmailError.Domain) {
+		return "Domain";
+	}
+	return match e.matches(EmailError.Length) { true => "Length", false => "NotAscii" };
+}
+
+fn show(t: str) {
+	match email_parse(t) {
+		ok e => print("${e}  local <${e.local()}> domain <${e.domain()}>"),
+		err x => print("${t}  ${code(x)}: ${x.message}"),
+	}
+}
+
+/* the verdict alone, for the long ones */
+fn verdict(t: str) -> own str {
+	return match email_parse(t) { ok e => "fine, ${e.raw().len()} bytes", err x => "${code(x)}: ${x.message}" };
+}
+
+struct User {
+	mail: Email,
+}
+
+fn main() -> int ! GError {
+	for t in ["ann@example.org", "ann.lee+news@mail.example.co.uk", "!#$%&'*+-/=?^_`{|}~@example.org", "x@a.io", "1@2.example", "Ann@Example.ORG",
+		"a@xn--bcher-kva.example", "a@a-b.example", "customer/department=shipping@example.com", "a@1.2.3.4a"] {
+		show(t);
+	}
+	print("");
+	for t in ["", "ann", "@", "@example.org", "ann@", ".ann@example.org", "ann.@example.org", "ann..lee@example.org", "ann lee@example.org",
+		" ann@example.org", "ann@example.org ", "ann@b@example.org", "\"ann lee\"@example.org", "ann(home)@example.org", "Ann <ann@example.org>",
+		"ann@example.org\n", "a,b@example.org", "a:b@example.org", "a\\b@example.org", "ann@localhost", "ann@.example.org", "ann@example.org.",
+		"ann@example..org", "ann@-a.example", "ann@a-.example", "ann@exa_mple.org", "ann@exam ple.org", "ann@[192.0.2.1]", "ann@192.0.2.1",
+		"änn@example.org", "ann@bücher.example"] {
+		show(t);
+	}
+	print("");
+	/* the limits of RFC 5321 */
+	let l64 = "l".repeat(64);
+	let d63 = "d".repeat(63);
+	print(verdict("${l64}@example.org"));
+	print(verdict("l${l64}@example.org"));
+	print(verdict("a@${d63}.org"));
+	print(verdict("a@d${d63}.org"));
+	print(verdict("${l64}@${d63}.${d63}.${"d".repeat(61)}"));
+	print(verdict("${l64}@${d63}.${d63}.${"d".repeat(62)}"));
+	print(verdict("a@${"${d63}.".repeat(4)}org"));
+	print("");
+	/* UTF-8 when asked for (RFC 6531) */
+	for t in ["änn@example.org", "ann@bücher.example", "用户@例子.广告", "ann@example.org", "a\xC2\x80@example.org", "a\xFF@example.org"] {
+		print("${match email_parse_utf8(t) { ok e => "${e}", err x => "${code(x)}: ${x.message}" }}");
+	}
+	let a = email_parse("Ann@Example.ORG")?;
+	let b = email_parse("Ann@example.org")?;
+	print("${a == b} ${a.normalise() == b.normalise()} ${a.normalise()}");
+	let u = User { mail = a };
+	print("${u.mail.domain()}");
+	return 0;
+}

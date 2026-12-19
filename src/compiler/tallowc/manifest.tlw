@@ -48,6 +48,8 @@ struct Manifest {
 	uses: own [str],
 	cflags: own str,
 	libs: own str,
+	/* every warning is an error, @critical contracts are proved (0.40) */
+	strict: bool,
 	/* what `tallow test` runs */
 	tests: own [str],
 	targets: own [Target],
@@ -58,7 +60,7 @@ let DEFAULT_LICENSE = "AGPL-3.0-or-later";
 
 /* every key the top level takes, and every key a target takes */
 pure fn top_keys() -> own [str] = ["name", "version", "license", "description", "sources", "include", "uses",
-	"cflags", "libs", "tests", "targets"];
+	"cflags", "libs", "strict", "tests", "targets"];
 
 pure fn target_keys() -> own [str] = ["kind", "entry", "header", "gir"];
 
@@ -259,7 +261,7 @@ pure fn read_target(name: str, nline: i64, ncol: i64, v: Yaml) -> (own Target, o
 
 pure fn empty_manifest() -> own Manifest {
 	return Manifest { name = "", version = "0.1.0", license = DEFAULT_LICENSE, description = "", sources = ["src"],
-		include = [], uses = [], cflags = "", libs = "", tests = [], targets = [], errs = [] };
+		include = [], uses = [], cflags = "", libs = "", strict = false, tests = [], targets = [], errs = [] };
 }
 
 /*
@@ -315,6 +317,12 @@ pure fn manifest_from_yaml(doc: Yaml) -> own Manifest {
 						m.tests = xs;
 						tests_given = true;
 					}
+				} else if k == "strict" {
+					let (b, es) = want_bool(v, k);
+					for e in es {
+						errs.push(merr(e.code, e.msg, e.line, e.col));
+					}
+					m.strict = b;
 				} else if k == "targets" {
 					match v {
 						YMap { keys = tkeys, klines = tlines, kcols = tcols, vals = tvals, .. } => {
@@ -420,7 +428,7 @@ pure fn manifest_text(m: Manifest) -> own str {
 	if m.libs.len() > 0 {
 		out = "${out}libs: ${yq(m.libs)}\n";
 	}
-	out = "${out}tests: ${ylist(m.tests)}\ntargets:\n";
+	out = "${out}strict: ${m.strict}\ntests: ${ylist(m.tests)}\ntargets:\n";
 	for t in m.targets {
 		out = "${out}  ${yq(t.name)}:\n    kind: ${t.kind}\n    entry: ${yq(t.entry)}\n";
 		if t.kind == "library" {

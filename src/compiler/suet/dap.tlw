@@ -542,7 +542,7 @@ fn req_launch(sv: Sd, seq: i64, args: ?Json) {
 		fail_req(sv, seq, "launch", "${program_arg} does not compile:\n${diags}");
 		return;
 	}
-	var p = take(prog).unwrap();
+	var p = take(prog).expect("tested just above");
 	if p.unsupported.len() > 0 {
 		fail_req(sv, seq, "launch", "suet cannot run ${program_arg} yet:\n  ${p.unsupported.join("\n  ")}");
 		return;

@@ -1,0 +1,78 @@
+/* newtypes (0.40): distinct types with the C of their base, over every base */
+import tallow.units;
+
+newtype AccountId = i64;
+newtype Email = str;
+newtype Contact = Email;
+newtype Elapsed = i64<s>;
+newtype Tags = [str];
+struct Point { x: i64, y: i64 }
+newtype Origin = Point;
+type Color = Red | Green;
+newtype Paint = Color;
+
+struct User {
+	id: AccountId,
+	email: Email,
+	backup: ?Email,
+}
+
+pure fn email_domain(e: Email) -> own str {
+	let s = e.raw();
+	match s.find("@") {
+		some i => return s[i + 1..],
+		none => return "".dup(),
+	}
+}
+
+pure fn lookup(id: i64) -> ?AccountId {
+	if id < 0 {
+		return none;
+	}
+	return AccountId(id);
+}
+
+fn make(s: own str) -> own Email = Email(s);
+
+fn id_of<T>(x: T) -> T = x;
+
+let ROOT: AccountId = AccountId(1);
+
+fn main() {
+	let a = AccountId(5);
+	let b = AccountId(7);
+	print("${a == b} ${a < b} ${a.raw() + 1} ${a} ${ROOT}");
+	let e = make("ann@example.org".dup());
+	let d = e.dup();
+	print("${e} ${e.domain()} ${e == d} ${e.raw().len()}");
+	var u = User { id = a, email = d, backup = none };
+	u.backup = some Email("b@example.net".dup());
+	match u.backup {
+		some m => print("backup ${m.domain()}"),
+		none => print("no backup"),
+	}
+	print("${(lookup(3) ?? ROOT).raw()} ${(lookup(-3) ?? ROOT).raw()} ${lookup(-1) == none} ${lookup(5) == a}");
+	var seen: {Email: i64} = {};
+	seen[e] = 3;
+	for k, v in seen {
+		print("${k} ${v}");
+	}
+	let ids: [AccountId] = [a, b, AccountId(9)];
+	var sum = 0;
+	for i in ids {
+		sum += i.raw();
+	}
+	print("${sum} ${id_of(a)} ${id_of(e)}");
+	let c = Contact(e);
+	print("${c.raw().raw()} ${c.raw().domain()}");
+	let t = Elapsed(90<s>);
+	print("${t.raw() + 30<s>}");
+	let tags = Tags(["x".dup(), "y".dup()]);
+	print("${tags.raw().len()} ${tags.raw().join(",")}");
+	let o = Origin(Point { x = 1, y = 2 });
+	print("${o.raw().x + o.raw().y}");
+	let p = Paint(Green);
+	print("${match p.raw() { Red => "red", Green => "green" }}");
+	let out: own str = c.raw().raw().dup();
+	print(out);
+}

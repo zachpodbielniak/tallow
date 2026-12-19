@@ -28,7 +28,7 @@ fn main() {
 	let pi = N.big_pi(200);
 	print(pi.to_str(50));
 	print("${(N.big_float(2.0, 128).sqrt()).to_str(30)}");
-	let p = N.big_parse("170141183460469231731687303715884105727", 10).unwrap();
+	let p = N.big_parse("170141183460469231731687303715884105727", 10).expect("a literal number");
 	print("${p.is_prime(25)} ${p.bit_len()}");
 	let v = V2 { x = 1.0, y = 2.0 } + V2 { x = 3.0, y = 4.0 };
 	print("${v.x} ${v.y} ${v < V2 { x = 9.0, y = 0.0 }}");

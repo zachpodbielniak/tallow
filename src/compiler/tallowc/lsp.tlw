@@ -524,6 +524,18 @@ fn search_for(sv: Server, path: str) -> own [str] {
 	return out;
 }
 
+/* does the document's project say `strict: true` (0.40)? */
+fn project_strict(path: str) -> bool {
+	let man = find_manifest_from(path.dirname());
+	if man.len() == 0 {
+		return false;
+	}
+	match read_file(man) {
+		ok text => return manifest_from_yaml(yaml_parse(text)).strict,
+		err _ => return false,
+	}
+}
+
 /* where `import a.b` looks for a document's modules: its directory first (as the command line), then search_for */
 fn module_roots(sv: Server, path: str) -> own [str] {
 	var out: [str] = [path.dirname()];
@@ -551,6 +563,7 @@ fn compile_text(sv: Server, uri: str, text: str, full: bool) -> own Compiler {
 		c.overrides[uri_path(u)] = t.dup();
 	}
 	c.overrides[path] = text.dup();
+	c.d.strict = project_strict(path);
 	let loaded = compiler_load(c, path, true);
 	c.load_errs = c.d.errors;
 	if c.root >= 0 && (loaded || !full) {
@@ -798,6 +811,18 @@ fn diag_array(sv: Server, c: Compiler, path: str) -> own str {
 			extra = "${extra},\"codeDescription\":{\"href\":${json_quote("${href}#codes")}}";
 		}
 		items.push("{\"range\":${range_json(b, ls, off, off + n, sv.utf8)},\"severity\":1,\"code\":${json_quote(r.code)},\"source\":\"tallow\",\"message\":${json_quote(r.msg)}${extra}}");
+	}
+	/* warnings (0.40) */
+	for r in c.d.warns {
+		if r.src != src {
+			continue;
+		}
+		let off = offset_at(b, ls, r.line - 1, (r.col - 1) as i64<byte>);
+		var n = ident_len(b, off);
+		if n == 0 {
+			n = 1;
+		}
+		items.push("{\"range\":${range_json(b, ls, off, off + n, sv.utf8)},\"severity\":2,\"code\":${json_quote(r.code)},\"source\":\"tallow\",\"message\":${json_quote(r.msg)}}");
 	}
 	/* unused locals, as hints, when the program checks */
 	if c.d.errors == 0 && c.root >= 0 && c.modules[c.root].src == src {
@@ -1933,7 +1958,7 @@ fn hier_item(sv: Server, c: Compiler, item: i64, uri: str) -> own str {
 		kind = SK_INTERFACE;
 	} else if it.k is IStruct {
 		kind = SK_STRUCT;
-	} else if it.k is IExternType {
+	} else if it.k is IExternType || it.k is INewtype {
 		kind = SK_CLASS;
 	} else if it.k is ISum {
 		kind = SK_ENUM;
@@ -2783,7 +2808,7 @@ fn fixes_for(sv: Server, uri: str, c: Compiler, d: Json, out: [str]) {
 			}
 			let t = bytes_slice(b, ls[l], e);
 			if t.starts_with("uses ") && t.trim().ends_with(";") {
-				let semi = ls[l] + t.rfind(";").unwrap();
+				let semi = ls[l] + t.rfind(";").expect("the line ends in a semicolon");
 				out.push(action_json("Grant `${cap}` to the module", uri, edit_json(b, ls, semi, semi, ", ${cap}", u8), dj, true));
 				return;
 			}

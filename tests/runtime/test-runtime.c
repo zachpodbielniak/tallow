@@ -682,6 +682,83 @@ test_mul_div(
 	g_assert_false(tlw_mul_mod_i64(1, 1, 0).has);
 }
 
+/*
+ * test_secret:
+ *
+ * the wipe behind `@secret` newtypes (0.40) clears every byte in place, and
+ * the free functions and cleanup handlers take NULL.
+ */
+static void
+test_secret(
+	void
+){
+	gchar text[] = "hunter2";
+	guint8 bytes[] = { 1, 2, 3, 0, 5 };
+	GArray *a;
+	guint i;
+
+	tlw_secret_wipe(text);
+	for (i = 0; i < sizeof(text); i++)
+		g_assert_cmpint(text[i], ==, 0);
+	a = g_array_new(FALSE, FALSE, sizeof(guint8));
+	g_array_append_vals(a, bytes, G_N_ELEMENTS(bytes));
+	tlw_secret_bytes_wipe(a);
+	g_assert_cmpuint(a->len, ==, G_N_ELEMENTS(bytes));
+	for (i = 0; i < a->len; i++)
+		g_assert_cmpuint(g_array_index(a, guint8, i), ==, 0);
+	{
+		GArray *c = g_array_new(FALSE, FALSE, sizeof(guint8));
+		guint8 one = 1;
+
+		g_assert_false(tlw_constant_time_eq(a, c));
+		g_assert_true(tlw_constant_time_eq(c, c));
+		g_array_append_vals(c, a->data, a->len);
+		g_assert_true(tlw_constant_time_eq(a, c));
+		/* a difference anywhere counts */
+		for (i = 0; i < c->len; i++) {
+			g_array_index(c, guint8, i) ^= one;
+			g_assert_false(tlw_constant_time_eq(a, c));
+			g_array_index(c, guint8, i) ^= one;
+		}
+		g_array_unref(c);
+	}
+	tlw_secret_bytes_free(a);
+	tlw_secret_bytes_free(NULL);
+	tlw_secret_bytes_wipe(NULL);
+	tlw_secret_wipe(NULL);
+	tlw_secret_free(NULL);
+	tlw_secret_free(g_strdup("gone"));
+	{
+		gchar *s __attribute__((cleanup(tlw_secret_cleanup))) = g_strdup("x");
+		GArray *b __attribute__((cleanup(tlw_secret_bytes_cleanup))) = NULL;
+
+		g_assert_cmpstr(s, ==, "x");
+		g_assert_null(b);
+	}
+}
+
+/*
+ * test_expect:
+ *
+ * `x.expect("why")` (0.40) hands the pointer through, and on NULL aborts
+ * with the reason in the message.
+ */
+static void
+test_expect(
+	void
+){
+	const gchar *s = "there";
+
+	if (g_test_subprocess()) {
+		tlw_expect(NULL, "checked \"above\", 100%");
+		return;
+	}
+	g_assert_true(tlw_expect(s, "set above") == (gpointer)s);
+	g_test_trap_subprocess(NULL, 0, G_TEST_SUBPROCESS_DEFAULT);
+	g_test_trap_assert_failed();
+	g_test_trap_assert_stderr("*panic: none, but expected: checked \"above\", 100%*");
+}
+
 int
 main(
 	int     argc,
@@ -705,5 +782,7 @@ main(
 	g_test_add_func("/runtime/glob", test_glob);
 	g_test_add_func("/runtime/contract-handler", test_contract_handler);
 	g_test_add_func("/runtime/mul-div", test_mul_div);
+	g_test_add_func("/runtime/secret", test_secret);
+	g_test_add_func("/runtime/expect", test_expect);
 	return g_test_run();
 }

@@ -12,13 +12,14 @@
 :END:
 The self-hosted compiler and driver. =tallowc= is a symlink that behaves as =tallow render=. (The stage-0 compiler =tallow0= and its CLI were retired in 0.11.0.)
 
-Exit status: 0 success, 1 compile errors (diagnostics on stderr), 2 usage error; =run= and =test= return the program's status.
+Exit status: 0 success (also with [[file:diagnostics.org::#warnings][warnings]], 0.40), 1 compile errors (diagnostics on stderr), 2 usage error; =run= and =test= return the program's status.
 
 | Subcommand | Does | Since |
 |------------+------+-------|
 | =tallow render FILE -o out.c= | render to C; =-H out.h= also writes a header, =--gir Ns-1.0.gir= a GIR file | 0.2.0 (=--gir= 0.3.0) |
 | =tallow check FILE= | type-check only | 0.2.0 |
 | =tallow check --caps FILE= | type-check, then print the capabilities the program needs as YAML (=program=, =sandbox= (=true=, =false= or =deferred=, 0.24), =granted=, =needs=, and per function =name=, =module=, =line=, =needs=, =granted=); see [[file:../language/capabilities.org::#report][capabilities]] | 0.18.0 |
+| =tallow check --unsafe-report FILE= | type-check, then print where the program steps past the checks (inline blocks, extern functions, =unsafe=, =wrapping_*=, =unwrap=, =expect=, =expose=) as YAML with counts; see [[file:manifest.org::#unsafe-report][the report]] | 0.40.0 |
 | =tallow build FILE -o prog= | render, then =gcc= with the runtime flags and the pkg-config packages of imported GIR repositories | 0.2.0 |
 | =tallow explain [-l LINE] [--c-only] FILE= | each item (or the item at a line) beside the C it lowers to; see [[file:../compiler/explain.org][explain]] | 0.3.0 |
 | =tallow explain CODE= | what diagnostic =CODE= (=E0613=) means and how to fix it, with an example (long texts for the borrow checker's codes; the title for the rest); exit 1 for an unknown code | 0.17.0 |
@@ -42,6 +43,10 @@ Exit status: 0 success, 1 compile errors (diagnostics on stderr), 2 usage error;
 | =tallow lsp= | language server on stdio (also installed as =tallow-lsp=): diagnostics, completion, hover, navigation, rename, semantic tokens, code actions and more; see [[file:../compiler/lsp.org][lsp]] | 0.9.0, complete in 0.26.0 |
 | =tallow dap [-I DIR] [--std DIR] [C DEPS]= | Debug Adapter Protocol server on stdio over =gdb --interpreter=mi3= (also installed as =tallow-dap=): launch a =.tlw= built with =-g= (with the [[#c-deps][C dependencies]] given here and the launch's =include=, =uses=, =cflags=, =libs=, 0.34), breakpoints by =.tlw= line, stepping, frames and locals by Tallow name, =restart=, =setVariable=, =completions=, =loadedSources= (0.33.0); see [[file:../compiler/debugging.org::#dap][debugging]]; a launch with ="backend": "suet"= (or ="replay": TRACE=) runs on the VM instead, with =stepBack= and =reverseContinue= ([[file:../compiler/debugging.org::#suet][the suet debugger]], 0.32.0) | 0.19.0 |
 | =tallow version= / =--version=, =--license=, =--help= | | 0.2.0 |
+
+=--strict= (0.40; check, build, run, test, fuzz, render): every warning is an error and =@critical= contracts are proved; a project sets it with =strict: true=. See [[file:manifest.org::#strict][strict mode]].
+
+=--overflow=trap|wrap= (0.40; build, run, test, fuzz, render): what signed integer overflow does. =trap=, a panic with the place and operands, is the default except for =render=, which writes the plain C operators unless told otherwise; =wrap= is two's complement. See [[file:../language/math.org::#overflow][integer overflow]].
 
 Common options: =-I DIR=, =--std DIR=, =-g= / =--debug= (render, build: a =#line= before every C line of every function so gdb steps the =.tlw= source; build compiles at =-O0 -g3=; 0.19, see [[file:../compiler/debugging.org::#lines][debugging]]), =--no-line=, =--no-prelude=, =-v= (show the gcc command), =-o FILE=, =-H FILE=, =--public-header FILE= (render: the root module's API alone, with GTK-Doc, for a library's installed header; 0.27, see [[file:gir.org::#public-header][GIR]]), =--gir FILE=, =-l LINE= and =--c-only= (explain), =--test= (render/build the test runner), =--rebuild= (run/test), =--reloadable= (render/build/explain: the reloadable form, 0.21), =--watch= (run, before FILE, 0.21), =-t NAME= / =--target NAME= (project build, run, check, list-packages: one target), =--lib= (new), and the C dependency options below; the fuzz options are under [[#fuzz][fuzz]].
 

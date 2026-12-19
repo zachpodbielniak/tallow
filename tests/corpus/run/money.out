@@ -1,0 +1,65 @@
+19.99 EUR = 1999 = 19.99 EUR
+-0.05 USD = -5 = -0.05 USD
+7 USD = 700 = 7.00 USD
+7.5 USD = 750 = 7.50 USD
+1000 JPY = 1000 = 1000 JPY
+1.234 BHD = 1234 = 1.234 BHD
+0.0001 CLF = 1 = 0.0001 CLF
+0 EUR = 0 = 0.00 EUR
+-0 EUR = 0 = 0.00 EUR
+92233720368547758.07 USD = 9223372036854775807 = 92233720368547758.07 USD
+-92233720368547758.08 USD = -9223372036854775808 = -92233720368547758.08 USD
+
+  Syntax: `` is no amount with its currency (like `12.34 EUR`)
+12  Syntax: `12` is no amount with its currency (like `12.34 EUR`)
+EUR  Syntax: `EUR` is no amount with its currency (like `12.34 EUR`)
+12.34EUR  Syntax: `12.34EUR` is no amount with its currency (like `12.34 EUR`)
+12.34  EUR  UnknownCurrency: ` EUR` is no currency code of ISO 4217 (like `EUR`)
+12.34 eur  UnknownCurrency: `eur` is no currency code of ISO 4217 (like `EUR`)
+12.34 XXX  UnknownCurrency: `XXX` is no currency code of ISO 4217 (like `EUR`)
+12.34 XAU  UnknownCurrency: `XAU` is no currency code of ISO 4217 (like `EUR`)
+12.34 E R  UnknownCurrency: `E R` is no currency code of ISO 4217 (like `EUR`)
+1,234.50 USD  Syntax: `1,234.50` is no amount (like `-12.34`)
++1 USD  Syntax: `+1` is no amount (like `-12.34`)
+1. USD  Syntax: `1.` is no amount (like `-12.34`)
+.5 USD  Syntax: `.5` is no amount (like `-12.34`)
+1.2.3 USD  Syntax: `1.2.3` is no amount (like `-12.34`)
+- USD  Syntax: `-` is no amount (like `-12.34`)
+1e3 USD  Syntax: `1e3` is no amount (like `-12.34`)
+1.234 USD  TooFine: `1.234` has more decimals than USD, which has 2
+1.0 JPY  TooFine: `1.0` has more decimals than JPY, which has 0
+92233720368547758.08 USD  Overflow: the amount does not fit 64 bits of the currency's smallest unit
+99999999999999999999 USD  Overflow: the amount does not fit 64 bits of the currency's smallest unit
+
+20.00 EUR -19.98 EUR -59.97 EUR 1 -1 0
+false true false true
+Mismatch: EUR and USD do not go together without a rate
+Overflow: the amount does not fit 64 bits of the currency's smallest unit
+Mismatch Overflow
+
+  25 / 10: 2 3 2 3 2 3
+  35 / 10: 4 4 3 4 3 4
+ -25 / 10: -2 -3 -2 -3 -3 -2
+ -35 / 10: -4 -4 -3 -4 -4 -3
+  24 / 10: 2 2 2 3 2 3
+  26 / 10: 3 3 2 3 2 3
+ -24 / 10: -2 -2 -2 -3 -3 -2
+ -26 / 10: -3 -3 -2 -3 -3 -2
+  30 / 10: 3 3 3 3 3 3
+   0 / 10: 0 0 0 0 0 0
+9.50 EUR 10.63 USD
+91311383164862280.49 USD Overflow
+
+33.34 33.33 33.33 | -33.34 -33.33 -33.33 | 0.01 0.01 0.00 0.00 0.00
+5.00 3.00 2.00 | 0.02 0.03 | 0.00 1.00 0.00
+Weights: the weights add up to nothing
+Weights: a part cannot have the negative weight -1
+Weights: the weights are too large to add up
+Weights
+
+12.3456 GOLD 4 DEM
+UnknownCurrency: `EUR` with 3 decimals cannot be a currency
+UnknownCurrency: `g` with 3 decimals cannot be a currency
+UnknownCurrency: `gold` with 3 decimals cannot be a currency
+UnknownCurrency: `TOOLONGNAME` with 3 decimals cannot be a currency
+2000 an amount in USD where EUR is needed

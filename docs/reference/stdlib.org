@@ -186,3 +186,380 @@ fn main() {
 	print(SC.dump(f));
 }
 #+end_src
+
+* tallow.time
+:PROPERTIES:
+:CUSTOM_ID: time
+:END:
+Moments and durations (0.40), by value and =pure= but for the clock.
+
+#+begin_src tallow :tangle check
+import tallow.time;
+
+fn main() -> int ! GError {
+	let sent = timestamp_parse("1996-12-19T16:39:57-08:00")?;
+	let due = sent + 90<minute>.to<us>();
+	let left: i64<us> = due - sent;
+	print("${due.to_str()}, ${left} us left, ${due > sent}");
+	return 0;
+}
+#+end_src
+
+- *A =Timestamp=* is microseconds since 1970-01-01T00:00:00Z, a [[file:../language/newtypes.org::#point][=@point= newtype]] of =i64<us>=. Two compare and subtract; a duration moves one. ="${t}"= prints the number; =t.to_str()= the text.
+- *A duration* is a number with a unit, =i64<us>=. The module declares =ns=, =us=, =ms=, =minute=, =hour= and =day= on =tallow.units='s =s=, so durations multiply, divide and convert by [[file:../language/units.org::#scaled][the rules of units]]: =1500<ms>.to<us>()=. An integer converts only to a finer unit.
+- *No time zones*: an offset from UTC is given or read, never looked up. No leap seconds either, as in Unix time.
+
+| Function | Type |
+|----------+------|
+| =timestamp_now()= | =-> Timestamp= — the system clock, which may be set back |
+| =timestamp_parse(text)= | =str -> Timestamp ! GError= — RFC 3339 section 5.6, offset required |
+| =timestamp_parse_down(text)= | the same, dropping what is finer than a microsecond |
+| =timestamp_to_str(t)= | =Timestamp -> own str= — =1985-04-12T23:20:50.52Z=: UTC, decimals only as needed |
+| =timestamp_to_str_at(t, offset)= | the same moment at an =offset: i64<minute>= |
+| =timestamp_at(t, offset)=, =timestamp_utc(t)= | =-> own DateTime= — =year=, =month=, =dom=, =hh=, =mm=, =ss=, =micro=, =offset= |
+| =timestamp_of(f)= | =DateTime -> ?Timestamp= — =none= when no such date and time exists |
+| =timestamp_weekday(t)= | =-> i64= — 1 for Monday to 7 for Sunday, in UTC |
+| =timestamp_unix(t)=, =timestamp_from_unix(n)= | whole seconds, =i64<s>=, rounded down |
+| =timestamp_in_range(t)= | can RFC 3339 write it: years 0000 to 9999; =to_str= requires it, and everything =timestamp_parse= returns is |
+| =days_from_civil(y, m, d)=, =civil_from_days(n)=, =days_in_month(y, m)=, =is_leap_year(y)= | the proleptic Gregorian calendar |
+
+A text that is refused fails with a =TimeError=:
+
+| Code | Meaning |
+|------+---------|
+| =Syntax= | not the form of section 5.6; a blank in place of the =T= is not in the grammar |
+| =Range= | a field no date or time has (month 13, 29 February 2023, 24:00), a leap second that is not the last second of a month in UTC, or a moment outside the years 0000 to 9999 |
+| =NoOffset= | a local time: no =Z= or =+hh:mm= |
+| =Precision= | a digit other than 0 past the sixth decimal |
+
+A leap second (=1990-12-31T23:59:60Z=) is the second after it.
+
+* tallow.encoding
+:PROPERTIES:
+:CUSTOM_ID: encoding
+:END:
+Bytes as text and back by RFC 4648 (0.40), all =pure=. The names are general, so import it with an alias.
+
+#+begin_src tallow :tangle check
+import tallow.encoding as Enc;
+
+fn main() -> int ! GError {
+	let token = Enc.base64url_encode("any carnal pleas".bytes());
+	print("${token} ${Enc.text_from_bytes(Enc.base64url_decode(token)?)?}");
+	match Enc.base64_decode("Zh==") {
+		ok b => print("${b.len()} bytes"),
+		err e => print(e.message),          /* TrailingBits: an encoder writes Zg== */
+	}
+	return 0;
+}
+#+end_src
+
+| Function | Encoding |
+|----------+----------|
+| =base64_encode(b)=, =base64_decode(text)= | section 4, padded with ~=~ |
+| =base64url_encode(b)=, =base64url_decode(text)= | section 5, =-= and =_=, without padding (JWTs, URLs, file names) |
+| =base32_encode(b)=, =base32_decode(text)= | section 6, upper case, padded |
+| =base32hex_encode(b)=, =base32hex_decode(text)= | section 7, upper case, padded; sorts as the bytes do |
+| =hex_encode(b)=, =hex_decode(text)= | section 8; writes lower case, reads either |
+| =text_from_bytes(b)= | =[u8] -> own str ! GError= — the bytes as a string when they are UTF-8 (RFC 3629) without a zero byte |
+| =utf8_len_at(b, i)= | =([u8], i64) -> i64= — the length of the UTF-8 sequence at an offset, 0 when there is none |
+
+Encoders are =[u8] -> own str=, decoders =str -> own [u8] ! GError=. A string's bytes are =s.bytes()=.
+
+Decoding is strict, so no two texts give the same bytes (but for the case of hex digits). An =EncodingError= says what is wrong:
+
+| Code | Meaning |
+|------+---------|
+| =Character= | a character outside the alphabet; blanks and line breaks are too |
+| =Padding= | ~=~ missing, too many, before the end, or present in base64url |
+| =Length= | a number of characters that stands for no whole number of bytes |
+| =TrailingBits= | the last character has bits set that belong to no byte (~Zh==~ where an encoder writes ~Zg==~) |
+| =NotText= | =text_from_bytes=: not UTF-8, or a zero byte |
+
+* tallow.crypto
+:PROPERTIES:
+:CUSTOM_ID: crypto
+:END:
+What checking a signature needs (0.40), =pure=: SHA-256 by FIPS 180-4, HMAC by RFC 2104, and a comparison that does not leak.
+
+#+begin_src tallow :tangle check
+import tallow.crypto;
+import tallow.encoding as Enc;
+
+@secret newtype WebhookKey = str;
+
+/* is the body signed with our key? `header` is the signature in hex */
+pure fn signed_by_us(key: WebhookKey, body: str, header: str) -> bool {
+	return match Enc.hex_decode(header) {
+		ok mac => hmac_sha256_ok(key.expose().bytes(), body.bytes(), mac),
+		err e => false,
+	};
+}
+
+fn main() {
+	let key = WebhookKey("It's a Secret to Everybody".dup());
+	print("${signed_by_us(key, "Hello, World!", "757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17")}");
+}
+#+end_src
+
+| Function | Type |
+|----------+------|
+| =sha256(b)= | =[u8] -> own [u8]= — the 32 bytes of the digest; =Enc.hex_encode= writes them |
+| =hmac_sha256(key, message)= | =([u8], [u8]) -> own [u8]= — 32 bytes; a key of any length |
+| =hmac_sha256_ok(key, message, mac)= | =-> bool= — is =mac= the whole code, compared in constant time |
+| =constant_time_eq(a, b)= | =([u8], [u8]) -> bool= — reads all of both whatever it finds; only the lengths show in the time |
+
+- *Use =hmac_sha256_ok=*, not ~==~ on two hex strings: the time a string comparison takes tells how many leading characters were right. A [[file:../language/newtypes.org::#secret][=@secret=]] value refuses ~==~ for the same reason.
+- The digest is written in Tallow. No branch and no table index depends on the data, so its time tells only the length.
+- On suet the functions are the same, but the interpreter is not meant to run in constant time.
+- The key is copied into two blocks inside =hmac_sha256=, and these copies are not wiped.
+- It is no cryptography library. Passwords need a slow hash (Argon2, scrypt), and encryption and public keys are not here.
+
+The vectors of FIPS 180-4 and RFC 4231 are in =tests/corpus/run/crypto.tlw= and the module's =test= block.
+
+* tallow.json
+:PROPERTIES:
+:CUSTOM_ID: json
+:END:
+JSON by RFC 8259 (0.40), all =pure=, so code that decides something from a JSON text can be pure too. (json-glib through GIR is not.)
+
+#+begin_src tallow :tangle check
+import tallow.json;
+
+pure fn total(text: str) -> i64 ! GError {
+	let doc = json_parse(text)?;
+	let lines = doc.get("lines") ?? fail("no `lines`");
+	var sum = 0;
+	for i in 0..lines.len() {
+		let line = lines.at(i).expect("i is below len()");
+		sum += match line.get("cents") {
+			some c => c.as_i64() ?? fail("`cents` is not a whole number"),
+			none => 0,
+		};
+	}
+	return sum;
+}
+
+fn main() -> int ! GError {
+	print("${total("{\"lines\": [{\"cents\": 1250}, {\"cents\": 99}]}")?}");
+	var o = json_object();
+	o.set("say", json_text("\"hi\""));
+	o.set("n", json_int(3));
+	print(o.to_str());                       /* {"say":"\"hi\"","n":3} */
+	return 0;
+}
+#+end_src
+
+** The value
+:PROPERTIES:
+:CUSTOM_ID: json-value
+:END:
+=Json= is a sum: =Null=, =Bool { b }=, =Int { n }=, =Number { text }=, =Text { s }=, =Array { items }=, =Object { keys, vals }=. Match on it anywhere; it is [[file:../language/newtypes.org::#private][=@private=]], so values are made with the functions below, and every value there is can be written.
+
+*Numbers are exact.* An integer that fits =i64= is =Int=. Every other number (=1.50=, =1e400=, =-0=, a longer integer) is a =Number= with the text as it was written, and is written back as that text. Nothing becomes a float unless the program calls =as_f64()=.
+
+| Function | Type |
+|----------+------|
+| =json_parse(text)= | =str -> own Json ! GError= |
+| =json_to_str(v)=, =json_to_lines(v)= | =Json -> own str= — on one line without blanks; over several, indented with tabs |
+| =json_get(v, key)=, =json_at(v, i)=, =json_len(v)= | =?Json=, =?Json=, =i64= — =none= and 0 when =v= is no object or array; a key with =null= gives =some= of =Null= |
+| =json_as_i64(v)=, =json_as_bool(v)=, =json_as_text(v)=, =json_as_f64(v)=, =json_is_null(v)= | the value when it is of that kind; =1.0= is no =i64= |
+| =json_null()=, =json_bool(b)=, =json_int(n)=, =json_text(s)=, =json_array(items)=, =json_object()= | =-> own Json= |
+| =json_number(text)=, =json_float(x)= | =-> own ?Json= — a number from its text, or from an =f64= by the shortest text that reads back as it; =none= for what is no JSON number (=NaN= too) |
+| =json_set(o, key, v)= | =-> bool= — replace the value at a key or add it at the end; false when =o= is no object |
+| =json_quote(s)= | =str -> own str= — a string as a JSON string, for text put together by hand |
+
+With =import tallow.json;= those that take a =Json= first are methods: =doc.get("id")=, =v.to_str()=. A =@secret= value is no =str=, so =json_text= does not take it.
+
+** What is refused
+:PROPERTIES:
+:CUSTOM_ID: json-errors
+:END:
+The message names the place (=JSON, line 2, column 12 (offset 15): `}` where `true` goes on=), the =JsonError= code the fault:
+
+| Code | Meaning |
+|------+---------|
+| =Syntax= | a character the grammar has no place for: a comma before =]=, a comment, a key without quotes, a byte order mark |
+| =End= | the text ends inside a value |
+| =Trailing= | something after the value |
+| =BadNumber= | =01=, =1.=, =1e=, =-= |
+| =BadString= | an unknown escape, half a surrogate pair, a raw control character, bytes that are not UTF-8, and =\u0000=, which a =str= cannot hold |
+| =DuplicateKey= | a key twice in one object. RFC 8259 leaves the meaning open, and two readers that choose differently are a known way past a check |
+| =Depth= | more than 512 arrays and objects inside each other, so hostile input cannot exhaust the stack |
+
+In writing, a byte of a =str= that is not part of a UTF-8 character becomes =\ufffd=. Mapping a struct to and from JSON is not here yet.
+
+* tallow.uri
+:PROPERTIES:
+:CUSTOM_ID: uri
+:END:
+URIs by RFC 3986 (0.40), all =pure=.
+
+#+begin_src tallow :tangle check
+import tallow.uri;
+
+fn main() -> int ! GError {
+	let base = uri_parse("https://example.org/docs/a.html")?;
+	let next = base.resolve(uri_ref_parse("../img/b.png?v=2")?);
+	print(next.to_str());                    /* https://example.org/img/b.png?v=2 */
+	print("${next.host() ?? "-"} ${next.path()} ${next.query() ?? "-"}");
+	let q = percent_encode("50% off & more");
+	print(uri_parse("https://example.org/find?q=${q}")?.to_str());
+	return 0;
+}
+#+end_src
+
+A =Uri= has a scheme; a =UriRef= may leave it out and means something only against a base. Both are [[file:../language/newtypes.org::#private][=@private=]]: a text that follows the whole grammar is the only way to one, so a function that takes a =Uri= has nothing left to check. The parts stay as they were written, percent-encoding included, and =to_str()= gives back the same text.
+
+| Function | Type |
+|----------+------|
+| =uri_parse(text)= | =str -> own Uri ! GError= |
+| =uri_ref_parse(text)= | =str -> own UriRef ! GError= — a URI or a relative reference (=../a=, =?q=, =//host/x=) |
+| =uri_to_str(u)=, =uri_ref_to_str(r)= | the text |
+| =uri_scheme(u)=, =uri_path(u)= | =str=; the path may be empty |
+| =uri_userinfo(u)=, =uri_host(u)=, =uri_query(u)=, =uri_fragment(u)= | =?str=; =none= when the part is not there, =""= when it is empty (=http://h/?=). An IPv6 host keeps its brackets |
+| =uri_authority(u)= | =own ?str= — user information, host and port together |
+| =uri_port(u)= | =?i64= — =none= when there is none, when it is empty, and above 65535 |
+| =uri_resolve(base, r)= | =(Uri, UriRef) -> own Uri= — section 5.2; every example of section 5.4 is a test |
+| =uri_normalise(u)= | =Uri -> own Uri= — section 6.2: scheme and host in lower case, percent-encoding in upper case and only where needed, no dot segments; no empty or default port, and =/= for an empty path, for http, https, ws, wss and ftp |
+| =percent_encode(s)= | =str -> own str= — everything but letters, digits, =-=, =.=, =_= and =~=: for one path segment or one query value |
+| =percent_decode(s)= | =str -> own str ! GError= — decode a part after the URI is taken apart, not before |
+
+Nothing is repaired. A blank, a =\= or a character beyond ASCII is refused; encode it. An internationalised host name has to be in its =xn--= form. The messages never quote the text, because it may hold a password. The =UriError= codes:
+
+| Code | Meaning |
+|------+---------|
+| =Scheme= | no scheme where one is needed, or a malformed one. A relative path whose first segment has a =:= reads as a scheme (write =./a:b=) |
+| =Character= | a character that may not stand in its part |
+| =Percent= | =%= without two hexadecimal digits |
+| =Host= | a malformed address in brackets, or something after it |
+| =Port= | a port that is not digits |
+| =NotText= | =percent_decode=: the bytes are not UTF-8, or hold a zero |
+
+A =+= in a query stays a =+=: that it can mean a blank is a rule of HTML forms.
+
+* tallow.email
+:PROPERTIES:
+:CUSTOM_ID: email
+:END:
+Email addresses as people have them (0.40), all =pure=.
+
+#+begin_src tallow :tangle check
+import tallow.email;
+
+struct Invite {
+	to: Email,
+}
+
+/* nothing to check: there is no Email that is not an address */
+fn send(i: Invite) {
+	print("inviting ${i.to} (${i.to.domain()})");
+}
+
+fn main() -> int ! GError {
+	send(Invite { to = email_parse("ann.lee+news@example.org")? });
+	match email_parse("Ann <ann@example.org>") {
+		ok e => print("${e}"),
+		err e => print(e.message),
+	}
+	return 0;
+}
+#+end_src
+
+=Email= is a [[file:../language/newtypes.org::#private][=@private=]] newtype of =str= that only the parse functions make. It prints and compares as its text.
+
+| Function | Type |
+|----------+------|
+| =email_parse(text)= | =str -> own Email ! GError= — ASCII only |
+| =email_parse_utf8(text)= | the same with characters beyond ASCII on both sides of the =@= (RFC 6531); mail to such an address needs servers with SMTPUTF8 |
+| =email_local(e)=, =email_domain(e)= | =Email -> own str= — the parts as written |
+| =email_normalise(e)= | =Email -> own Email= — the domain in lower case, for comparing. The local part stays: whether =Ann= and =ann= are one mailbox is up to the domain |
+
+*Accepted* is the part of RFC 5322's =addr-spec= in use: before the =@= words of letters, digits and ~!#$%&'*+-/=?^_`{|}~~ joined by single dots, and after it a host name of two labels or more. The lengths are those of RFC 5321: 64 bytes, 63 for a label, 254 in all.
+
+*Refused*, although some RFC allows it: comments, quoted strings (="ann lee"@example.org=), addresses in brackets (=ann@[192.0.2.1]=), a domain without a dot (=ann@localhost=), a name in front (=Ann <ann@example.org>=), blanks around it. Nothing is trimmed or repaired.
+
+The =EmailError= codes are =NoAt=, =Local=, =Domain=, =Length= and =NotAscii=. The messages do not quote the address.
+
+Passing says that the text has the form of an address. Whether anyone reads mail there, only a message finds out.
+
+* tallow.money
+:PROPERTIES:
+:CUSTOM_ID: money
+:END:
+An amount and its currency as one value (0.40), all =pure=, without floating point.
+
+#+begin_src tallow :tangle check
+import tallow.money;
+
+fn main() -> int ! GError {
+	let net = money_parse("19.99 EUR")?.times(3)?;
+	let tax = net.scale(19, 100, HalfEven)?;          /* 19 %: the rounding is written down */
+	print("${net.to_str()} + ${tax.to_str()} = ${net.add(tax)?.to_str()}");
+	for share in money_parse("100.00 USD")?.split(3)? {
+		print(share.to_str());                        /* 33.34, 33.33, 33.33: nothing is lost */
+	}
+	match net.add(money_parse("1.00 USD")?) {
+		ok m => print(m.to_str()),
+		err e => print(e.message),                    /* EUR and USD do not go together ... */
+	}
+	return 0;
+}
+#+end_src
+
+A =Money= is an =i64= of the currency's smallest unit (cents, yen, fils) with its =Currency=. Both are [[file:../language/newtypes.org::#private][=@private=]]. Three things never happen in silence:
+
+- *Two currencies do not mix.* =add=, =sub= and =cmp= fail with =Mismatch=. =a + b= does not compile at all, because an operator could not say that it failed.
+- *Nothing is rounded without a =Rounding= at the call*, and =scale= rounds once, at the end, from a product that is exact in 128 bits.
+- *Nothing overflows*: =Overflow= is an error like the others.
+
+| Function | Type |
+|----------+------|
+| =money_parse(text)= | =str -> own Money ! GError= — =-12.34 EUR= |
+| =money_parse_in(text, c)= | the amount alone, in a given currency |
+| =money(minor, c)= | =(i64, Currency) -> own Money= — =money(1999, eur)= is 19.99 EUR |
+| =money_to_str(m)=, =money_amount(m)= | =-12.34 EUR=, =-12.34=: every decimal of the currency, no grouping |
+| =money_minor(m)=, =money_currency(m)=, =money_is_zero(m)= | the parts |
+| =money_minor_in(m, code)= | =-> i64 ! GError= — the amount when the currency is =code=, else =Mismatch= |
+| =money_add(a, b)=, =money_sub(a, b)=, =money_times(m, n)= | =-> own Money ! GError= — exact |
+| =money_cmp(a, b)= | =-> i64 ! GError= — negative, zero or positive |
+| =money_same(a, b)= | =-> bool= — the same amount of the same currency |
+| =money_scale(m, num, den, how)= | =-> own Money ! GError= — =m * num / den=: a tax rate, a share of a month, a division |
+| =money_allocate(m, weights)=, =money_split(m, n)= | =-> own [Money] ! GError= — parts by weight, or equal ones, that add up to exactly =m=; the units left over go to the parts that lost the most |
+| =currency_parse(code)= | =str -> own Currency ! GError= — an ISO 4217 code in upper case |
+| =currency_custom(code, digits)= | a retired currency (=DEM=, 2) or one of your own (=GOLD=, 4) |
+| =currency_code(c)=, =currency_digits(c)=, =currency_same(a, b)= | the parts |
+
+| =Rounding= | 2.5 | 3.5 | -2.5 | 2.4 | -2.6 |
+|------------+-----+-----+------+-----+------|
+| =HalfEven=: to the nearest, a half to the even one | 2 | 4 | -2 | 2 | -3 |
+| =HalfUp=: to the nearest, a half away from zero | 3 | 4 | -3 | 2 | -3 |
+| =Down=: toward zero | 2 | 3 | -2 | 2 | -2 |
+| =Up=: away from zero | 3 | 4 | -3 | 3 | -3 |
+| =Floor=: toward minus infinity | 2 | 3 | -3 | 2 | -3 |
+| =Ceiling=: toward plus infinity | 3 | 4 | -2 | 3 | -2 |
+
+The decimals are those of ISO 4217 (0 for JPY, 2 for USD, 3 for BHD, 4 for CLF), not what people round to in cash. =money_parse= refuses more decimals than the currency has (=TooFine=) instead of rounding them. The other =MoneyError= codes are =UnknownCurrency=, =Syntax= and =Weights=.
+
+** When the currency is known at compile time
+:PROPERTIES:
+:CUSTOM_ID: money-units
+:END:
+Code written for one currency can let the compiler do the checking, with a [[file:../language/units.org][unit]] for each: check once where the =Money= comes in, and then =i64<eur>= and =i64<usd>= are different types that cost nothing.
+
+#+begin_src tallow :tangle check
+import tallow.money;
+
+unit eur;
+
+pure fn in_euro(m: Money) -> i64<eur> ! GError {
+	let n = money_minor_in(m, "EUR")?;
+	return n as i64<eur>;
+}
+
+fn main() -> int ! GError {
+	let fee = in_euro(money_parse("2.50 EUR")?)?;
+	print("${fee + 100<eur>} cents");
+	return 0;
+}
+#+end_src

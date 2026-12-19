@@ -1,0 +1,16 @@
+newtype_uuid.tlw:13:7: error[E0401]: argument `id` of `load`: expected `AccountId`, found `uuid`; make one with `AccountId(..)`
+    13 | 	load(u);
+       | 	     ^
+newtype_uuid.tlw:14:7: error[E0401]: argument `id` of `load`: expected `AccountId`, found `OrderId`
+    14 | 	load(order);
+       | 	     ^
+newtype_uuid.tlw:15:17: error[E0405]: cannot compare `OrderId` with `AccountId`: a newtype has only `==`, `!=` and, over a number, `str` or `uuid`, the orderings, between two of the same one; work on the value with `.raw()`
+    15 | 	print("${order == AccountId(u)}");
+       | 	               ^
+newtype_uuid.tlw:16:11: error[E0208]: a uuid takes no format specification; it is always its 36 lowercase characters
+    16 | 	print("${order:>40}");
+       | 	         ^
+newtype_uuid.tlw:17:17: error[E0308]: type `OrderId` has no method `version`
+    17 | 	print("${order.version()}");
+       | 	               ^
+tallow: 5 errors

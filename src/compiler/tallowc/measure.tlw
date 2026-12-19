@@ -1,0 +1,69 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallowc.measure - does a name say it measures something (tallow 0.40)?
+ *
+ * The lint behind W1702 (docs/language/units.org#lint): `timeout_ms: i64`
+ * says milliseconds in its name and nothing in its type, so the compiler
+ * cannot stop seconds from going there. Counts, indexes and ratios are
+ * plain numbers and stay so.
+ */
+module tallowc.measure prefix "tc_measure";
+
+/*
+ * measured_unit: the unit a name ends in ("timeout_ms" -> "ms",
+ * "size_bytes" -> "byte", "seconds" -> "s"), "time" for a name that means
+ * a time without saying in what ("timeout", "poll_interval"), "" for any
+ * other. Abbreviations and `bytes` count only after an underscore (`ms`
+ * alone may be anything, `bytes` alone is a count like `lines`), and a name that starts with `n_` or `num_` is a count.
+ */
+pure fn measured_unit(name: str) -> str {
+	let low = name.lower();
+	if low.starts_with("n_") || low.starts_with("num_") {
+		return "";
+	}
+	let (last, parted) = match low.rfind("_") { some i => (low[i + 1..], true), none => (low.dup(), false) };
+	let word = match last {
+		"millis" => "ms", "milliseconds" => "ms", "micros" => "us", "microseconds" => "us",
+		"nanos" => "ns", "nanoseconds" => "ns", "secs" => "s", "seconds" => "s", "mins" => "min", "minutes" => "min",
+		"hours" => "h", "days" => "day", "meters" => "m", "metres" => "m", "grams" => "g",
+		"cents" => "cents", "volts" => "V", "watts" => "W", "kelvin" => "K", "celsius" => "degC", "pixels" => "px",
+		"timeout" => "time", "delay" => "time", "duration" => "time", "interval" => "time", "elapsed" => "time",
+		"latency" => "time", "ttl" => "time",
+		_ => "",
+	};
+	if word.len() > 0 || !parted {
+		return word;
+	}
+	return match last {
+		"bytes" => "byte", "ms" => "ms", "msec" => "ms", "msecs" => "ms", "us" => "us", "usec" => "us", "usecs" => "us",
+		"ns" => "ns", "nsec" => "ns", "nsecs" => "ns", "sec" => "s", "kb" => "kB", "mb" => "MB", "gb" => "GB",
+		"kib" => "KiB", "mib" => "MiB", "gib" => "GiB", "km" => "km", "cm" => "cm", "mm" => "mm", "kg" => "kg",
+		"hz" => "Hz", "khz" => "kHz", "mhz" => "MHz", "px" => "px",
+		_ => "",
+	};
+}
+
+test "names that end in a unit" {
+	assert(measured_unit("timeout_ms") == "ms");
+	assert(measured_unit("TIMEOUT_MS") == "ms");
+	assert(measured_unit("size_bytes") == "byte");
+	assert(measured_unit("seconds") == "s");
+	assert(measured_unit("price_cents") == "cents");
+	assert(measured_unit("rate_hz") == "Hz");
+	assert(measured_unit("poll_interval") == "time");
+	assert(measured_unit("timeout") == "time");
+}
+
+test "counts, indexes and words that only look like units" {
+	assert(measured_unit("count") == "");
+	assert(measured_unit("i") == "");
+	assert(measured_unit("n_bytes") == "");
+	assert(measured_unit("num_days") == "");
+	assert(measured_unit("ms") == "");
+	assert(measured_unit("bytes") == "");
+	assert(measured_unit("second") == "");
+	assert(measured_unit("status") == "");
+	assert(measured_unit("items") == "");
+	assert(measured_unit("_") == "");
+	assert(measured_unit("") == "");
+}

@@ -1,0 +1,77 @@
+base64 ''  true
+base64url ''  true
+base32 ''  true
+base32hex ''  true
+hex ''  true
+base64 'f' Zg== true
+base64url 'f' Zg true
+base32 'f' MY====== true
+base32hex 'f' CO====== true
+hex 'f' 66 true
+base64 'fo' Zm8= true
+base64url 'fo' Zm8 true
+base32 'fo' MZXQ==== true
+base32hex 'fo' CPNG==== true
+hex 'fo' 666f true
+base64 'foo' Zm9v true
+base64url 'foo' Zm9v true
+base32 'foo' MZXW6=== true
+base32hex 'foo' CPNMU=== true
+hex 'foo' 666f6f true
+base64 'foob' Zm9vYg== true
+base64url 'foob' Zm9vYg true
+base32 'foob' MZXW6YQ= true
+base32hex 'foob' CPNMUOG= true
+hex 'foob' 666f6f62 true
+base64 'fooba' Zm9vYmE= true
+base64url 'fooba' Zm9vYmE true
+base32 'fooba' MZXW6YTB true
+base32hex 'fooba' CPNMUOJ1 true
+hex 'fooba' 666f6f6261 true
+base64 'foobar' Zm9vYmFy true
+base64url 'foobar' Zm9vYmFy true
+base32 'foobar' MZXW6YTBOI====== true
+base32hex 'foobar' CPNMUOJ1E8====== true
+hex 'foobar' 666f6f626172 true
+++++/w== ----_w fbefbeff
+base64 'Zm9vYmFy' 666f6f626172
+base64 'Zg' Padding: base64: padded to 2 characters, not to a multiple of 4
+base64 'Zg=' Padding: base64: padded to 3 characters, not to a multiple of 4
+base64 'Zg===' Padding: base64: padded to 5 characters, not to a multiple of 4
+base64 'Z' Length: base64: 1 characters stand for no whole number of bytes
+base64 'Z===' Length: base64: 1 characters stand for no whole number of bytes
+base64 '=' Padding: base64: padded to 1 characters, not to a multiple of 4
+base64 '====' Padding: base64: 4 `=` in a row, more than any padding
+base64 'Zg==Zg==' Padding: base64: `=` at offset 2, before the end
+base64 'Zm9v\n' Character: base64: the character at offset 4 is not in the alphabet
+base64 'Zm 9v' Character: base64: the character at offset 2 is not in the alphabet
+base64 'Zm9-' Character: base64: the character at offset 3 is not in the alphabet
+base64 'Zm9vé' Character: base64: the character at offset 4 is not in the alphabet
+base64 'Zh==' TrailingBits: base64: the last character has bits that belong to no byte
+base64 'Zm9=' TrailingBits: base64: the last character has bits that belong to no byte
+base64url 'Zg==' Padding: base64url is written without `=` here
+base64url 'Zm9v+A' Character: base64url: the character at offset 4 is not in the alphabet
+base64url 'Zm9vA' Length: base64url: 5 characters stand for no whole number of bytes
+base64url 'Zh' TrailingBits: base64url: the last character has bits that belong to no byte
+base32 'MY' Padding: base32: padded to 2 characters, not to a multiple of 8
+base32 'MY=====' Padding: base32: padded to 7 characters, not to a multiple of 8
+base32 'my======' Character: base32: the character at offset 0 is not in the alphabet
+base32 'MZ======' TrailingBits: base32: the last character has bits that belong to no byte
+base32 'M=======' Length: base32: 1 characters stand for no whole number of bytes
+base32 'MZXW6YQ1' Character: base32: the character at offset 7 is not in the alphabet
+base32 'MZXW6Y==' Length: base32: 6 characters stand for no whole number of bytes
+hex '0' Length: hex: an odd number of digits (1)
+hex '0g' Character: hex: the character at offset 1 is not a hexadecimal digit
+hex '0x00' Character: hex: the character at offset 1 is not a hexadecimal digit
+hex '00 00' Character: hex: the character at offset 2 is not a hexadecimal digit
+text c3a9: é
+text e282ac: €
+text f09f90ae: 🐮
+text c0af: NotText: the byte at offset 0 is not part of a UTF-8 text
+text e08080: NotText: the byte at offset 0 is not part of a UTF-8 text
+text eda080: NotText: the byte at offset 0 is not part of a UTF-8 text
+text f4908080: NotText: the byte at offset 0 is not part of a UTF-8 text
+text e282: NotText: the byte at offset 0 is not part of a UTF-8 text
+text 80: NotText: the byte at offset 0 is not part of a UTF-8 text
+text 610062: NotText: the byte at offset 1 is not part of a UTF-8 text
+text ff: NotText: the byte at offset 0 is not part of a UTF-8 text

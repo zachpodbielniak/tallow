@@ -4,7 +4,9 @@
 # check-diagnostics.sh - every diagnostic code the compilers define is
 # documented in docs/reference/diagnostics.org, and every documented code
 # exists. Also checks that each code the compiler emits has an errors/ case
-# or a tests/corpus/manifest/ case or a test mentioning it.
+# or a tests/corpus/manifest/ case or a test mentioning it. The kinds
+# `tallow check --unsafe-report` counts (risk_kinds) are held to the table in
+# docs/reference/manifest.org the same way.
 #
 # Usage: bash tests/support/check-diagnostics.sh
 # Example: make tests  (runs this after the GTest binaries)
@@ -24,8 +26,8 @@ check_diagnostics () {
 
 	local code_list
 	local doc_list
-	code_list="$(grep -oE '^	"E[0-9]{4} ' "${table}" | grep -oE 'E[0-9]{4}' | sort -u)"
-	doc_list="$(grep -oE '^\*\* E[0-9]{4}' "${doc}" | grep -oE 'E[0-9]{4}' | sort -u)"
+	code_list="$(grep -oE '^	"[EW][0-9]{4} ' "${table}" | grep -oE '[EW][0-9]{4}' | sort -u)"
+	doc_list="$(grep -oE '^\*\* [EW][0-9]{4}' "${doc}" | grep -oE '[EW][0-9]{4}' | sort -u)"
 
 	local missing_doc
 	local missing_code
@@ -49,7 +51,7 @@ check_diagnostics () {
 	# every code the compiler emits is tested somewhere, except the few that
 	# depend on the machine (a missing Lua) or cannot be provoked from a file
 	local used
-	used="$(grep -ohE '"E[0-9]{4}"' "${root}"/src/compiler/tallowc/*.tlw | tr -d '"' | sort -u)"
+	used="$(grep -ohE '"[EW][0-9]{4}"' "${root}"/src/compiler/tallowc/*.tlw | tr -d '"' | sort -u)"
 	local exempt=" E0807 E0802 "
 	local code
 	for code in ${used}
@@ -61,6 +63,24 @@ check_diagnostics () {
 			status=1
 		fi
 	done
+
+	# the named risks: safe by default, risk by name (docs/language/safety.org)
+	local kinds
+	local kind
+	kinds="$(sed -n '/^pure fn risk_kinds/,/;$/p' "${root}/src/compiler/tallowc/types.tlw" | grep -oE '"[a-z ]+"' | tr -d '"')"
+	if [[ -z "${kinds}" ]]
+	then
+		echo "check-diagnostics: cannot read risk_kinds() in types.tlw" >&2
+		status=1
+	fi
+	while IFS= read -r kind
+	do
+		if ! grep -qE "^\\|.*=${kind}=.*\\|" "${root}/docs/reference/manifest.org"
+		then
+			echo "check-diagnostics: the risk kind \`${kind}\` is not in the table of docs/reference/manifest.org" >&2
+			status=1
+		fi
+	done <<< "${kinds}"
 
 	if [[ ${status} -eq 0 ]]
 	then

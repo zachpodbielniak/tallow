@@ -1,0 +1,319 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallow.time - moments and durations (tallow 0.40).
+ *
+ *   import tallow.time;
+ *   let t = timestamp_parse("1996-12-19T16:39:57-08:00")?;
+ *   let later = t + 90<minute>.to<us>();
+ *   let d: i64<us> = timestamp_now() - t;
+ *   print("${later.to_str()} ${d.to<ms>()}");
+ *
+ * A `Timestamp` is a moment: microseconds since 1970-01-01T00:00:00Z, by
+ * value, ordered. A duration is a number with a time unit, `i64<us>`, so
+ * it multiplies, divides and converts by the rules of units. Timestamp is
+ * a `@point` newtype: two subtract to a duration, a duration moves one,
+ * and two do not add.
+ *
+ * Text is RFC 3339 section 5.6. A text without an offset names no moment
+ * and is refused. Like Unix time this counts no leap seconds. Time zones
+ * (tzdata) are not here: an offset is given or read, never looked up.
+ * Everything is `pure` but timestamp_now().
+ */
+module tallow.time prefix "tlw_time";
+
+import tallow.units;
+
+unit ns = 0.000000001 * s;
+unit us = 0.000001 * s;
+unit ms = 0.001 * s;
+unit minute = 60 * s;
+unit hour = 3600 * s;
+unit day = 86400 * s;
+
+/* a moment, in microseconds since the Unix epoch, UTC */
+@point
+newtype Timestamp = i64<us>;
+
+/* what is wrong with a text that is no RFC 3339 date-time */
+@gerror
+type TimeError =
+	/* not of the form 1985-04-12T23:20:50.52Z */
+	| Syntax
+	/* well formed, with a field out of range: month 13, 29 February 2023 */
+	| Range
+	/* no `Z` or `+hh:mm` at the end: local time of nobody knows where */
+	| NoOffset
+	/* more than six decimals, and the rest is not zero */
+	| Precision;
+
+/* a moment's calendar fields at some offset from UTC */
+struct DateTime {
+	year: i64,
+	/* 1 to 12 */
+	month: i64,
+	/* 1 to 31 */
+	dom: i64,
+	hh: i64,
+	mm: i64,
+	ss: i64,
+	/* the microseconds into the second */
+	micro: i64<us>,
+	/* how far ahead of UTC the fields are */
+	offset: i64<minute>,
+}
+
+let DAY: i64<us> = 86400000000<us>;
+/* the first and last moment RFC 3339 can write: years 0000 to 9999 */
+let FIRST: Timestamp = Timestamp(-62167219200000000<us>);
+let LAST: Timestamp = Timestamp(253402300799999999<us>);
+
+/* ---- the calendar ---- */
+
+pure fn is_leap_year(y: i64) -> bool = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+
+pure fn days_in_month(y: i64, m: i64) -> i64
+	requires m >= 1 && m <= 12
+	ensures result >= 28 && result <= 31
+{
+	if m == 2 {
+		return match is_leap_year(y) { true => 29, false => 28 };
+	}
+	return match m == 4 || m == 6 || m == 9 || m == 11 { true => 30, false => 31 };
+}
+
+pure fn div_down(a: i64, b: i64) -> i64
+	requires b > 0
+	ensures result * b <= a
+{
+	let q = a / b;
+	return match a % b < 0 { true => q - 1, false => q };
+}
+
+/* the days from 1970-01-01 to a date of the proleptic Gregorian calendar */
+pure fn days_from_civil(y: i64, m: i64, d: i64) -> i64
+	requires m >= 1 && m <= 12 && d >= 1 && d <= 31
+{
+	/* years from March, so the leap day is a year's last */
+	let yy = match m <= 2 { true => y - 1, false => y };
+	let era = div_down(yy, 400);
+	let yoe = yy - era * 400;
+	let mp = (m + 9) % 12;
+	let doy = (153 * mp + 2) / 5 + d - 1;
+	let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+	return era * 146097 + doe - 719468;
+}
+
+/* the date `z` days after 1970-01-01: year, month, day */
+pure fn civil_from_days(z: i64) -> (i64, i64, i64) {
+	let n = z + 719468;
+	let era = div_down(n, 146097);
+	let doe = n - era * 146097;
+	let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+	let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+	let mp = (5 * doy + 2) / 153;
+	let d = doy - (153 * mp + 2) / 5 + 1;
+	let m = match mp < 10 { true => mp + 3, false => mp - 9 };
+	let y = yoe + era * 400;
+	return (match m <= 2 { true => y + 1, false => y }, m, d);
+}
+
+/* the calendar fields of `t`, `offset` ahead of UTC */
+pure fn timestamp_at(t: Timestamp, offset: i64<minute>) -> own DateTime {
+	let local = (t + offset.to<us>()).raw();
+	let days = div_down(local as i64, DAY as i64);
+	let rest = local - days * DAY;
+	let (y, m, d) = civil_from_days(days);
+	let secs = rest as i64 / 1000000;
+	return DateTime { year = y, month = m, dom = d, hh = secs / 3600, mm = secs / 60 % 60, ss = secs % 60,
+		micro = rest % 1000000<us>, offset = offset };
+}
+
+/* the same in UTC */
+pure fn timestamp_utc(t: Timestamp) -> own DateTime = timestamp_at(t, 0<minute>);
+
+/* the moment calendar fields name; none when one is out of range */
+pure fn timestamp_of(f: DateTime) -> ?Timestamp {
+	if f.year < 0 || f.year > 9999 || f.month < 1 || f.month > 12 || f.dom < 1 || f.dom > days_in_month(f.year, f.month) {
+		return none;
+	}
+	if f.hh < 0 || f.hh > 23 || f.mm < 0 || f.mm > 59 || f.ss < 0 || f.ss > 59 {
+		return none;
+	}
+	if f.micro < 0<us> || f.micro > 999999<us> || f.offset <= -1440<minute> || f.offset >= 1440<minute> {
+		return none;
+	}
+	let secs = (f.hh * 3600 + f.mm * 60 + f.ss) as i64<s>;
+	return Timestamp(days_from_civil(f.year, f.month, f.dom) * DAY + secs.to<us>() + f.micro - f.offset.to<us>());
+}
+
+/* the day of the week in UTC: 1 for Monday to 7 for Sunday (ISO 8601) */
+pure fn timestamp_weekday(t: Timestamp) -> i64
+	ensures result >= 1 && result <= 7
+{
+	let days = div_down(t.raw() as i64, DAY as i64);
+	return (days % 7 + 10) % 7 + 1;
+}
+
+/* ---- Unix time ---- */
+
+/* whole seconds since the Unix epoch, rounded down */
+pure fn timestamp_unix(t: Timestamp) -> i64<s> = div_down(t.raw() as i64, 1000000) as i64<s>;
+
+pure fn timestamp_from_unix(n: i64<s>) -> Timestamp = Timestamp(n.to<us>());
+
+extern fn real_time() -> i64<us> = "g_get_real_time";
+
+/* the moment it is, by the system's clock (which may be set back) */
+fn timestamp_now() -> Timestamp = Timestamp(real_time());
+
+/* ---- RFC 3339 ---- */
+
+/* can RFC 3339 write it: its year is 0000 to 9999 */
+pure fn timestamp_in_range(t: Timestamp) -> bool = t >= FIRST && t <= LAST;
+
+/*
+ * `1985-04-12T23:20:50.52Z`: UTC, with as many decimals as it needs and
+ * none for a whole second
+ */
+pure fn timestamp_to_str(t: Timestamp) -> own str
+	requires timestamp_in_range(t)
+{
+	return timestamp_to_str_at(t, 0<minute>);
+}
+
+/*
+ * the same moment written `offset` ahead of UTC, `+01:00` for 60<minute>;
+ * the local year must be 0000 to 9999 too
+ */
+pure fn timestamp_to_str_at(t: Timestamp, offset: i64<minute>) -> own str
+	requires offset > -1440<minute> && offset < 1440<minute>
+	requires timestamp_in_range(t + offset.to<us>())
+{
+	let f = timestamp_at(t, offset);
+	var frac = "".dup();
+	if f.micro > 0<us> {
+		frac = ".${f.micro:06}";
+		while frac.ends_with("0") {
+			frac = frac[0..frac.len() - 1];
+		}
+	}
+	var zone = "Z".dup();
+	if offset != 0<minute> {
+		let off = offset as i64;
+		let size = match off < 0 { true => -off, false => off };
+		zone = "${match off < 0 { true => "-", false => "+" }}${size / 60:02}:${size % 60:02}";
+	}
+	return "${f.year:04}-${f.month:02}-${f.dom:02}T${f.hh:02}:${f.mm:02}:${f.ss:02}${frac}${zone}";
+}
+
+/* the number in b[at..at + n), or -1 when one of them is not a digit */
+pure fn digits(b: [u8], at: i64, n: i64) -> i64 {
+	var v = 0;
+	for i in at..at + n {
+		if i >= b.len() || b[i] < '0' || b[i] > '9' {
+			return -1;
+		}
+		v = v * 10 + ((b[i] - '0') as i64);
+	}
+	return v;
+}
+
+pure fn is_at(b: [u8], i: i64, ch: u8) -> bool = i < b.len() && b[i] == ch;
+
+/*
+ * timestamp_parse: an RFC 3339 date-time with its offset. `T` and `Z` may
+ * be lower case; a blank for the `T` is not in the grammar and refused.
+ * A leap second (23:59:60 UTC on the last day of a month) is the second
+ * after it, as in Unix time. Decimals past the sixth must be zero:
+ * timestamp_parse_down() drops them instead.
+ */
+pure fn timestamp_parse(text: str) -> Timestamp ! GError {
+	return read_rfc3339(text, true)?;
+}
+
+/* timestamp_parse, rounding down to the microsecond */
+pure fn timestamp_parse_down(text: str) -> Timestamp ! GError {
+	return read_rfc3339(text, false)?;
+}
+
+pure fn read_rfc3339(text: str, exact: bool) -> Timestamp ! GError {
+	let b = text.bytes();
+	let year = digits(b, 0, 4);
+	let month = digits(b, 5, 2);
+	let dom = digits(b, 8, 2);
+	let hh = digits(b, 11, 2);
+	let mm = digits(b, 14, 2);
+	var ss = digits(b, 17, 2);
+	if year < 0 || month < 0 || dom < 0 || hh < 0 || mm < 0 || ss < 0 || !is_at(b, 4, '-') || !is_at(b, 7, '-') ||
+	   !(is_at(b, 10, 'T') || is_at(b, 10, 't')) || !is_at(b, 13, ':') || !is_at(b, 16, ':') {
+		fail(TimeError.Syntax.error("not an RFC 3339 date-time (like 1985-04-12T23:20:50.52Z): `${text}`"));
+	}
+	var at = 19;
+	var micro = 0;
+	if is_at(b, at, '.') {
+		at += 1;
+		let first = at;
+		var scale = 100000;
+		while at < b.len() && b[at] >= '0' && b[at] <= '9' {
+			if at - first < 6 {
+				micro += ((b[at] - '0') as i64) * scale;
+				scale = scale / 10;
+			} else if exact && b[at] != '0' {
+				fail(TimeError.Precision.error("`${text}` is finer than a microsecond"));
+			}
+			at += 1;
+		}
+		if at == first {
+			fail(TimeError.Syntax.error("a digit must follow the `.` in `${text}`"));
+		}
+	}
+	if at == b.len() {
+		fail(TimeError.NoOffset.error("`${text}` has no offset from UTC: end it with `Z` or one like `+01:00`"));
+	}
+	var offset = 0;
+	if is_at(b, at, 'Z') || is_at(b, at, 'z') {
+		at += 1;
+	} else {
+		let oh = digits(b, at + 1, 2);
+		let om = digits(b, at + 4, 2);
+		if !(is_at(b, at, '+') || is_at(b, at, '-')) || oh < 0 || om < 0 || !is_at(b, at + 3, ':') {
+			fail(TimeError.Syntax.error("the offset of `${text}` must be `Z`, `+hh:mm` or `-hh:mm`"));
+		}
+		if oh > 23 || om > 59 {
+			fail(TimeError.Range.error("the offset of `${text}` is out of range"));
+		}
+		offset = oh * 60 + om;
+		if b[at] == '-' {
+			offset = -offset;
+		}
+		at += 6;
+	}
+	if at != b.len() {
+		fail(TimeError.Syntax.error("something follows the date-time in `${text}`"));
+	}
+	let leap = ss == 60;
+	if leap {
+		ss = 59;
+	}
+	let off = offset as i64<minute>;
+	let f = DateTime { year = year, month = month, dom = dom, hh = hh, mm = mm, ss = ss, micro = micro as i64<us>, offset = off };
+	let t = timestamp_of(f) ?? fail(TimeError.Range.error("`${text}` names no date and time that exists"));
+	if !timestamp_in_range(t) {
+		/* 9999-12-31T23:59:59-01:00 is in the year 10000 in UTC, and could
+		 * not be written again */
+		fail(TimeError.Range.error("`${text}` is outside the years 0000 to 9999 in UTC"));
+	}
+	if !leap {
+		return t;
+	}
+	/* 23:59:60 exists only as the last second of a month in UTC */
+	let next = Timestamp(t.raw() - f.micro + 1000000<us>);
+	let u = timestamp_utc(next);
+	if u.dom != 1 || u.hh != 0 || u.mm != 0 || u.ss != 0 {
+		fail(TimeError.Range.error("`${text}` has a leap second where none can be"));
+	}
+	if !timestamp_in_range(next) {
+		fail(TimeError.Range.error("`${text}` is outside the years 0000 to 9999 in UTC"));
+	}
+	return next + f.micro;
+}

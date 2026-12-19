@@ -316,6 +316,318 @@ tlw_f64_is_finite(
 	gdouble    x
 );
 
+/**
+ * tlw_overflow_panic: (skip)
+ * @op: the operator, "+"
+ * @a: its left operand
+ * @b: its right operand
+ * @where: "FILE:LINE" of the operation
+ *
+ * Panics with the operation that does not fit its type.
+ */
+void
+tlw_overflow_panic(
+	const gchar    *op,
+	gint64          a,
+	gint64          b,
+	const gchar    *where
+) G_GNUC_NORETURN;
+
+/**
+ * tlw_trap_pow_i64: (skip)
+ * @base: an integer
+ * @exp: the exponent, at least 0
+ * @lo: the smallest value of the result's type
+ * @hi: its largest
+ * @where: "FILE:LINE" of the operation
+ *
+ * @base ** @exp, panicking when it does not fit [@lo, @hi].
+ *
+ * Returns: the power
+ */
+gint64
+tlw_trap_pow_i64(
+	gint64          base,
+	gint64          exp,
+	gint64          lo,
+	gint64          hi,
+	const gchar    *where
+);
+
+/*
+ * tlw_trap_OP_TYPE (0.40): signed `+ - *` that panic when the result does
+ * not fit the type, and tlw_trap_OP_to_TYPE for `x += e`. `tallow build`,
+ * run, test and fuzz write these for the plain operators; see
+ * docs/language/math.org#overflow.
+ */
+#ifndef __GI_SCANNER__
+
+static inline gint8
+tlw_trap_add_i8(
+	gint64          a,
+	gint64          b,
+	const gchar    *where
+){
+	gint8 r;
+
+	if (G_UNLIKELY(__builtin_add_overflow(a, b, &r)))
+		tlw_overflow_panic("+", a, b, where);
+	return r;
+}
+
+static inline void
+tlw_trap_add_to_i8(
+	gint8          *x,
+	gint64          b,
+	const gchar    *where
+){
+	*x = tlw_trap_add_i8(*x, b, where);
+}
+
+static inline gint8
+tlw_trap_sub_i8(
+	gint64          a,
+	gint64          b,
+	const gchar    *where
+){
+	gint8 r;
+
+	if (G_UNLIKELY(__builtin_sub_overflow(a, b, &r)))
+		tlw_overflow_panic("-", a, b, where);
+	return r;
+}
+
+static inline void
+tlw_trap_sub_to_i8(
+	gint8          *x,
+	gint64          b,
+	const gchar    *where
+){
+	*x = tlw_trap_sub_i8(*x, b, where);
+}
+
+static inline gint8
+tlw_trap_mul_i8(
+	gint64          a,
+	gint64          b,
+	const gchar    *where
+){
+	gint8 r;
+
+	if (G_UNLIKELY(__builtin_mul_overflow(a, b, &r)))
+		tlw_overflow_panic("*", a, b, where);
+	return r;
+}
+
+static inline void
+tlw_trap_mul_to_i8(
+	gint8          *x,
+	gint64          b,
+	const gchar    *where
+){
+	*x = tlw_trap_mul_i8(*x, b, where);
+}
+
+static inline gint16
+tlw_trap_add_i16(
+	gint64          a,
+	gint64          b,
+	const gchar    *where
+){
+	gint16 r;
+
+	if (G_UNLIKELY(__builtin_add_overflow(a, b, &r)))
+		tlw_overflow_panic("+", a, b, where);
+	return r;
+}
+
+static inline void
+tlw_trap_add_to_i16(
+	gint16         *x,
+	gint64          b,
+	const gchar    *where
+){
+	*x = tlw_trap_add_i16(*x, b, where);
+}
+
+static inline gint16
+tlw_trap_sub_i16(
+	gint64          a,
+	gint64          b,
+	const gchar    *where
+){
+	gint16 r;
+
+	if (G_UNLIKELY(__builtin_sub_overflow(a, b, &r)))
+		tlw_overflow_panic("-", a, b, where);
+	return r;
+}
+
+static inline void
+tlw_trap_sub_to_i16(
+	gint16         *x,
+	gint64          b,
+	const gchar    *where
+){
+	*x = tlw_trap_sub_i16(*x, b, where);
+}
+
+static inline gint16
+tlw_trap_mul_i16(
+	gint64          a,
+	gint64          b,
+	const gchar    *where
+){
+	gint16 r;
+
+	if (G_UNLIKELY(__builtin_mul_overflow(a, b, &r)))
+		tlw_overflow_panic("*", a, b, where);
+	return r;
+}
+
+static inline void
+tlw_trap_mul_to_i16(
+	gint16         *x,
+	gint64          b,
+	const gchar    *where
+){
+	*x = tlw_trap_mul_i16(*x, b, where);
+}
+
+static inline gint32
+tlw_trap_add_i32(
+	gint64          a,
+	gint64          b,
+	const gchar    *where
+){
+	gint32 r;
+
+	if (G_UNLIKELY(__builtin_add_overflow(a, b, &r)))
+		tlw_overflow_panic("+", a, b, where);
+	return r;
+}
+
+static inline void
+tlw_trap_add_to_i32(
+	gint32         *x,
+	gint64          b,
+	const gchar    *where
+){
+	*x = tlw_trap_add_i32(*x, b, where);
+}
+
+static inline gint32
+tlw_trap_sub_i32(
+	gint64          a,
+	gint64          b,
+	const gchar    *where
+){
+	gint32 r;
+
+	if (G_UNLIKELY(__builtin_sub_overflow(a, b, &r)))
+		tlw_overflow_panic("-", a, b, where);
+	return r;
+}
+
+static inline void
+tlw_trap_sub_to_i32(
+	gint32         *x,
+	gint64          b,
+	const gchar    *where
+){
+	*x = tlw_trap_sub_i32(*x, b, where);
+}
+
+static inline gint32
+tlw_trap_mul_i32(
+	gint64          a,
+	gint64          b,
+	const gchar    *where
+){
+	gint32 r;
+
+	if (G_UNLIKELY(__builtin_mul_overflow(a, b, &r)))
+		tlw_overflow_panic("*", a, b, where);
+	return r;
+}
+
+static inline void
+tlw_trap_mul_to_i32(
+	gint32         *x,
+	gint64          b,
+	const gchar    *where
+){
+	*x = tlw_trap_mul_i32(*x, b, where);
+}
+
+static inline gint64
+tlw_trap_add_i64(
+	gint64          a,
+	gint64          b,
+	const gchar    *where
+){
+	gint64 r;
+
+	if (G_UNLIKELY(__builtin_add_overflow(a, b, &r)))
+		tlw_overflow_panic("+", a, b, where);
+	return r;
+}
+
+static inline void
+tlw_trap_add_to_i64(
+	gint64         *x,
+	gint64          b,
+	const gchar    *where
+){
+	*x = tlw_trap_add_i64(*x, b, where);
+}
+
+static inline gint64
+tlw_trap_sub_i64(
+	gint64          a,
+	gint64          b,
+	const gchar    *where
+){
+	gint64 r;
+
+	if (G_UNLIKELY(__builtin_sub_overflow(a, b, &r)))
+		tlw_overflow_panic("-", a, b, where);
+	return r;
+}
+
+static inline void
+tlw_trap_sub_to_i64(
+	gint64         *x,
+	gint64          b,
+	const gchar    *where
+){
+	*x = tlw_trap_sub_i64(*x, b, where);
+}
+
+static inline gint64
+tlw_trap_mul_i64(
+	gint64          a,
+	gint64          b,
+	const gchar    *where
+){
+	gint64 r;
+
+	if (G_UNLIKELY(__builtin_mul_overflow(a, b, &r)))
+		tlw_overflow_panic("*", a, b, where);
+	return r;
+}
+
+static inline void
+tlw_trap_mul_to_i64(
+	gint64         *x,
+	gint64          b,
+	const gchar    *where
+){
+	*x = tlw_trap_mul_i64(*x, b, where);
+}
+
+#endif /* __GI_SCANNER__ */
+
 G_END_DECLS
 
 #endif /* TLW_MATH_H */

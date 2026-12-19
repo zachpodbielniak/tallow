@@ -241,7 +241,7 @@ fn flush_released(self: Suet) {
 	if self.released.len() == 0 || self.busy || self.pmachine == none {
 		return;
 	}
-	self.pmachine = some plugin_release(take(self.pmachine).unwrap(), self.released);
+	self.pmachine = some plugin_release(take(self.pmachine).expect("a loaded program has its machine"), self.released);
 	self.released.clear();
 }
 
@@ -585,7 +585,7 @@ fn policy_now(self: Suet) -> own Policy {
 fn host_failure(self: Suet, msg: str) -> own GError {
 	var e = suet_host_steal_error(self.host);
 	if e != none {
-		return take(e).unwrap();
+		return take(e).expect("tested just above");
 	}
 	return SuetError.Call.error(msg);
 }
@@ -676,8 +676,8 @@ fn suet_eval(self: Suet, input: str) ! GError {
 		self.machine = some SL.machine_new();
 	}
 	self.busy = true;
-	let s = self.session.unwrap();
-	self.machine = some SL.session_eval(s, take(self.machine).unwrap(), input);
+	let s = self.session.expect("made above when missing");
+	self.machine = some SL.session_eval(s, take(self.machine).expect("comes with the session"), input);
 	self.busy = false;
 	let ok = s.ok;
 	let why = s.error.dup();
@@ -770,7 +770,7 @@ fn load(self: Suet, path: str, source: ?str) ! GError {
 		self.mod_sources, h);
 	var why: ?GError = none;
 	if r.how == "ok" && r.plugin != none {
-		let pl = take(r.plugin).unwrap();
+		let pl = take(r.plugin).expect("tested in the condition");
 		self.pmachine = some plugin_machine(pl);
 		self.plugin = some pl;
 	} else if r.how == "unsupported" {
@@ -785,7 +785,7 @@ fn load(self: Suet, path: str, source: ?str) ! GError {
 		drop_session(self);
 	}
 	if why != none {
-		fail(take(why).unwrap());
+		fail(take(why).expect("tested just above"));
 	}
 }
 
@@ -875,22 +875,22 @@ pure fn abi_signature_check(self: Suet, name: str) ! GError {
 
 @internal
 pure fn abi_param_names(self: Suet, name: str) -> own [str] {
-	return plugin_param_names(self.plugin.unwrap(), name);
+	return plugin_param_names(self.plugin.expect("the entry point checked that a program is loaded"), name);
 }
 
 @internal
 pure fn abi_param_types(self: Suet, name: str) -> own [str] {
-	return plugin_param_types(self.plugin.unwrap(), name);
+	return plugin_param_types(self.plugin.expect("the entry point checked that a program is loaded"), name);
 }
 
 @internal
 pure fn abi_result_type(self: Suet, name: str) -> own str {
-	return plugin_result_type(self.plugin.unwrap(), name);
+	return plugin_result_type(self.plugin.expect("the entry point checked that a program is loaded"), name);
 }
 
 @internal
 pure fn abi_fallible(self: Suet, name: str) -> bool {
-	return plugin_fallible(self.plugin.unwrap(), name);
+	return plugin_fallible(self.plugin.expect("the entry point checked that a program is loaded"), name);
 }
 
 /* the call's outcome (the plugin's how, msg, code, domain) as a GError */
@@ -945,9 +945,9 @@ fn abi_call_begin(self: Suet) -> Vals ! GError {
 fn abi_call(self: Suet, name: str, want: str) ! GError {
 	suet_host_set_want(self.host, want);
 	let pol = policy_now(self);
-	let pl = self.plugin.unwrap();
+	let pl = self.plugin.expect("the entry point checked that a program is loaded");
 	self.busy = true;
-	self.pmachine = some plugin_call(pl, take(self.pmachine).unwrap(), name, pol);
+	self.pmachine = some plugin_call(pl, take(self.pmachine).expect("a loaded program has its machine"), name, pol);
 	self.busy = false;
 	if self.session_stale {
 		drop_session(self);
@@ -973,7 +973,7 @@ fn task_end(self: Suet) {
 	match self.plugin {
 		some pl => {
 			if self.pmachine != none {
-				self.pmachine = some plugin_abandon(pl, take(self.pmachine).unwrap());
+				self.pmachine = some plugin_abandon(pl, take(self.pmachine).expect("a loaded program has its machine"));
 			}
 		}
 		none => {}
@@ -1012,9 +1012,9 @@ pure fn machine_steps(self: Suet) -> i64 {
 fn abi_task_begin(self: Suet, name: str) -> own SuetTask ! GError {
 	suet_host_set_want(self.host, "natural");
 	let pol = policy_now(self);
-	let pl = self.plugin.unwrap();
+	let pl = self.plugin.expect("the entry point checked that a program is loaded");
 	self.busy = true;
-	self.pmachine = some plugin_begin(pl, take(self.pmachine).unwrap(), name, pol);
+	self.pmachine = some plugin_begin(pl, take(self.pmachine).expect("a loaded program has its machine"), name, pol);
 	self.busy = false;
 	if self.session_stale {
 		drop_session(self);
@@ -1069,7 +1069,7 @@ fn abi_task_resume(task: SuetTask, budget: i64) -> SuetTaskStatus {
 	if !task_is_live(task) || self.plugin == none {
 		return task_fail(task, SuetError.Cancelled.error("the task was cancelled (its program was unloaded)"));
 	}
-	let pl = self.plugin.unwrap();
+	let pl = self.plugin.expect("the entry point checked that a program is loaded");
 	let h = host_of(self);
 	flush_released(self);
 	suet_host_clear(h);
@@ -1083,7 +1083,7 @@ fn abi_task_resume(task: SuetTask, budget: i64) -> SuetTaskStatus {
 	task.status = SuetTaskStatus.Running;
 	h.can_yield = true;
 	self.busy = true;
-	self.pmachine = some plugin_slice(pl, take(self.pmachine).unwrap(), budget);
+	self.pmachine = some plugin_slice(pl, take(self.pmachine).expect("a loaded program has its machine"), budget);
 	self.busy = false;
 	h.can_yield = false;
 	h.yielded = false;
@@ -1288,7 +1288,7 @@ pure fn value_current(value: SuetValue) ! GError {
 fn suet_value_to_variant(value: SuetValue) -> own GLib.Variant ! GError {
 	value_current(value)?;
 	let self = value.owner;
-	let why = plugin_variant(self.plugin.unwrap(), self.pmachine.unwrap(), value.root, value.type_index);
+	let why = plugin_variant(self.plugin.expect("the entry point checked that a program is loaded"), self.pmachine.expect("a loaded program has its machine"), value.root, value.type_index);
 	if why.len() > 0 {
 		fail(SuetError.Args.error(why));
 	}
@@ -1325,12 +1325,12 @@ fn value_usable(value: SuetValue) ! GError {
 fn suet_value_get_child(value: SuetValue, key: str) -> own SuetValue ! GError {
 	value_usable(value)?;
 	let self = value.owner;
-	let pl = self.plugin.unwrap();
-	self.pmachine = some plugin_child(pl, take(self.pmachine).unwrap(), value.root, value.type_index, key);
+	let pl = self.plugin.expect("the entry point checked that a program is loaded");
+	self.pmachine = some plugin_child(pl, take(self.pmachine).expect("a loaded program has its machine"), value.root, value.type_index, key);
 	if pl.how != "ok" {
 		fail(SuetError.Args.error(pl.msg));
 	}
-	let r = self.pmachine.unwrap().r;
+	let r = self.pmachine.expect("a loaded program has its machine").r;
 	return value_new(self, r, pl.code, plugin_type_name(pl, pl.code));
 }
 
@@ -1351,9 +1351,9 @@ fn suet_value_get_child(value: SuetValue, key: str) -> own SuetValue ! GError {
 fn suet_value_get_length(value: SuetValue) -> i64 ! GError {
 	value_usable(value)?;
 	let self = value.owner;
-	self.pmachine = some plugin_length(take(self.pmachine).unwrap(), self.plugin.unwrap().p, value.root,
+	self.pmachine = some plugin_length(take(self.pmachine).expect("a loaded program has its machine"), self.plugin.expect("the entry point checked that a program is loaded").p, value.root,
 		value.type_index);
-	let n = self.pmachine.unwrap().r;
+	let n = self.pmachine.expect("a loaded program has its machine").r;
 	if n < 0 {
 		fail(SuetError.Args.error("a value of type ${value.type_name} has no parts"));
 	}
@@ -1376,7 +1376,7 @@ fn suet_value_get_length(value: SuetValue) -> i64 ! GError {
 fn suet_value_dup_variant_name(value: SuetValue) -> own str ! GError {
 	value_usable(value)?;
 	let self = value.owner;
-	let name = plugin_variant_name(self.pmachine.unwrap(), self.plugin.unwrap().p, value.root, value.type_index);
+	let name = plugin_variant_name(self.pmachine.expect("a loaded program has its machine"), self.plugin.expect("the entry point checked that a program is loaded").p, value.root, value.type_index);
 	if name.len() == 0 {
 		fail(SuetError.Args.error("a value of type ${value.type_name} has no variant"));
 	}
@@ -1408,14 +1408,14 @@ fn suet_value_new_from_variant(self: Suet, type_name: str, variant: GLib.Variant
 	check_no_task(self)?;
 	let pl = self.plugin ?? fail(SuetError.NotLoaded.error("no program is loaded (tallow_suet_load_file)"));
 	flush_released(self);
-	self.pmachine = some plugin_from_variant(pl, take(self.pmachine).unwrap(), type_name, v);
+	self.pmachine = some plugin_from_variant(pl, take(self.pmachine).expect("a loaded program has its machine"), type_name, v);
 	if pl.how == "notfound" {
 		fail(SuetError.NotFound.error(pl.msg));
 	}
 	if pl.how != "ok" {
 		fail(SuetError.Args.error(pl.msg));
 	}
-	let r = self.pmachine.unwrap().r;
+	let r = self.pmachine.expect("a loaded program has its machine").r;
 	return value_new(self, r, pl.code, plugin_type_name(pl, pl.code));
 }
 
@@ -1428,8 +1428,8 @@ fn abi_heap_live(self: Suet, collect: bool) -> i64 {
 		return -1;
 	}
 	flush_released(self);
-	self.pmachine = some heap_live(take(self.pmachine).unwrap(), collect);
-	return self.pmachine.unwrap().r;
+	self.pmachine = some heap_live(take(self.pmachine).expect("a loaded program has its machine"), collect);
+	return self.pmachine.expect("a loaded program has its machine").r;
 }
 
 /* ---- small C pieces ---- */

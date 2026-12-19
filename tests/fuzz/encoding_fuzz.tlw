@@ -1,0 +1,55 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * Properties of tallow.encoding (`make fuzz-self`): every encoding reads
+ * back as the bytes it was made from, and a text that decodes is the only
+ * one for its bytes.
+ */
+import tallow.encoding as Enc;
+
+pure fn same(a: [u8], b: [u8]) -> bool {
+	if a.len() != b.len() {
+		return false;
+	}
+	for i, x in a {
+		if x != b[i] {
+			return false;
+		}
+	}
+	return true;
+}
+
+pure fn round_trips(b: [u8]) -> bool
+	ensures result
+{
+	return match Enc.base64_decode(Enc.base64_encode(b)) { ok x => same(x, b), err e => false } &&
+		match Enc.base64url_decode(Enc.base64url_encode(b)) { ok x => same(x, b), err e => false } &&
+		match Enc.base32_decode(Enc.base32_encode(b)) { ok x => same(x, b), err e => false } &&
+		match Enc.base32hex_decode(Enc.base32hex_encode(b)) { ok x => same(x, b), err e => false } &&
+		match Enc.hex_decode(Enc.hex_encode(b)) { ok x => same(x, b), err e => false };
+}
+
+/* a text of base64 characters and `=`, from generated numbers */
+pure fn text_of(ns: [i64]) -> own str {
+	let cs = "ABZaz019+/=".bytes();
+	var out = buf_new();
+	for n in ns {
+		let k = n % cs.len();
+		out.push_byte(cs[match k < 0 { true => -k, false => k }]);
+	}
+	return out.take();
+}
+
+/* what the decoder accepts is what the encoder writes */
+pure fn canonical(ns: [i64]) -> bool
+	ensures result
+{
+	let t = text_of(ns);
+	return match Enc.base64_decode(t) { ok b => Enc.base64_encode(b) == t, err e => e.message.len() > 0 };
+}
+
+/* a string is the text of its bytes */
+pure fn text_round_trip(s: str) -> bool
+	ensures result
+{
+	return match Enc.text_from_bytes(s.bytes()) { ok t => t == s, err e => false };
+}

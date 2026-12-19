@@ -1,0 +1,11 @@
+/* @point newtypes (0.40): the base type's operators */
+@point
+newtype Seat = i64;
+
+pure fn gap(a: Seat, b: Seat) -> i64 = b - a;
+
+fn main() {
+	var s = Seat(3);
+	s += 4;
+	print("${s} ${gap(Seat(1), s)} ${s - 2} ${1 + s}");
+}

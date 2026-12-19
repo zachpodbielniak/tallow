@@ -1,0 +1,4 @@
+point_struct.tlw:2:2: error[E1607]: `@point` goes before a `newtype` over a number: `@point newtype Timestamp = i64<us>;`
+     2 | @point
+       |  ^
+tallow: 1 error

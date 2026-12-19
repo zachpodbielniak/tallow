@@ -1,0 +1,91 @@
+/* tallow.time (0.40): moments, durations and RFC 3339 */
+import tallow.time;
+import tallow.units;
+
+struct Entry {
+	at: Timestamp,
+	took: i64<us>,
+}
+
+fn show(text: str) {
+	match timestamp_parse(text) {
+		ok t => print("${text} = ${t.raw()} = ${t.to_str()}"),
+		err e => print("${code(e)}: ${e.message}"),
+	}
+}
+
+fn code(e: GError) -> str {
+	if e.matches(TimeError.Syntax) {
+		return "Syntax";
+	}
+	if e.matches(TimeError.Range) {
+		return "Range";
+	}
+	return match e.matches(TimeError.NoOffset) { true => "NoOffset", false => "Precision" };
+}
+
+fn main() -> int ! GError {
+	/* the examples of RFC 3339 section 5.8 */
+	show("1985-04-12T23:20:50.52Z");
+	show("1996-12-19T16:39:57-08:00");
+	show("1990-12-31T23:59:60Z");
+	show("1990-12-31T15:59:60-08:00");
+	show("1937-01-01T12:00:27.87+00:20");
+	/* the edges of the format and the epoch */
+	show("0000-01-01T00:00:00Z");
+	show("9999-12-31T23:59:59.999999Z");
+	show("1970-01-01T00:00:00Z");
+	show("1969-12-31T23:59:59.999999Z");
+	show("2000-02-29t12:00:00z");
+	show("2024-12-31T23:59:59.1234560000Z");
+	print("");
+	/* refused, each with its code */
+	for s in ["", "2024", "2024-01-02", "2024-01-02 03:04:05Z", "2024-1-02T03:04:05Z", "2024-01-02T03:04Z", "2024-01-02T03:04:05.Z",
+		"2024-01-02T03:04:05Zz", "2024-01-02T03:04:05+0100", "2024-01-02T03:04:05+1:00", " 2024-01-02T03:04:05Z", "2024/01/02T03:04:05Z",
+		"2024-01-02T03:04:05", "2024-01-02T03:04:05.25",
+		"2023-02-29T00:00:00Z", "1900-02-29T00:00:00Z", "2024-13-01T00:00:00Z", "2024-00-01T00:00:00Z", "2024-04-31T00:00:00Z",
+		"2024-01-00T00:00:00Z", "2024-01-01T24:00:00Z", "2024-01-01T00:60:00Z", "2024-01-01T00:00:61Z", "2024-01-01T00:00:00+24:00",
+		"2024-01-01T00:00:00+00:60", "9999-12-31T23:59:59-00:01", "0000-01-01T00:00:00+00:01", "9999-12-31T23:59:60Z", "2024-06-15T12:30:60Z", "2024-12-31T23:59:60+01:00",
+		"2024-01-02T03:04:05.1234567Z"] {
+		show(s);
+	}
+	print("${timestamp_parse_down("2024-01-02T03:04:05.1234567Z")?.to_str()}");
+	print("");
+
+	/* a moment and durations */
+	let t = timestamp_parse("2024-02-28T23:30:00Z")?;
+	let later = t + 45<minute>.to<us>();
+	let d = later - t;
+	print("${later.to_str()} ${d} ${d * 2} ${later > t} ${t == later - d}");
+	var e = Entry { at = t, took = 1500<ms>.to<us>() };
+	e.at += e.took;
+	e.at -= 1<day>.to<us>();
+	print("${e.at.to_str()} ${e.took}");
+	print("${t.to_str_at(330<minute>)} ${t.to_str_at(-210<minute>)} ${timestamp_parse(t.to_str_at(-210<minute>))? == t}");
+	let f = t.at(60<minute>);
+	print("${f.year} ${f.month} ${f.dom} ${f.hh} ${f.mm} ${f.ss} weekday ${t.weekday()} unix ${t.unix()}");
+	print("${timestamp_of(f) == t} ${timestamp_of(DateTime { year = 2023, month = 2, dom = 29, hh = 0, mm = 0, ss = 0, micro = 0<us>, offset = 0<minute> }) == none}");
+	print("${timestamp_from_unix(-1<s>).to_str()} ${timestamp_from_unix(-1<s>).weekday()} ${Timestamp(-1<us>).unix()}");
+
+	/* every day of 60 years and every 97th of ten thousand, there and back */
+	var fine = true;
+	var d0 = timestamp_parse("1960-01-01T00:00:00Z")?;
+	var weekday = d0.weekday();
+	for i in 0..22000 {
+		fine = fine && timestamp_of(d0.utc()) == d0 && d0.weekday() == weekday;
+		weekday = weekday % 7 + 1;
+		d0 += 1<day>.to<us>();
+	}
+	print("${fine} ${d0.to_str()}");
+	d0 = timestamp_parse("0000-01-01T00:00:00Z")?;
+	while timestamp_in_range(d0) {
+		fine = fine && timestamp_of(d0.utc()) == d0;
+		d0 += 97<day>.to<us>();
+	}
+	print("${fine} ${d0.utc().year}");
+
+	/* the clock */
+	let now = timestamp_now();
+	print("${now > t} ${timestamp_now() >= now} ${timestamp_parse(now.to_str())? == now}");
+	return 0;
+}

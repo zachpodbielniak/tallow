@@ -29,6 +29,7 @@ cap         = 'none' | IDENT ( '.' IDENT )* ( '(' ( STRING | INT ) ')' )? ;   (*
 item        = fn | signature | definition | struct | sum | extern | const
             | attribute item | iface | impl | test | cblock                    [0.5+; cblock 0.28]
             | unitdecl                                                        [0.30]
+            | newtype                                                         [0.40]
             ;
 fn          = ( 'pure' | 'async' )? 'unsafe'? 'fn' IDENT tparams? '(' params? ')' ret? body ;    [pure, tparams 0.5; async 0.7; unsafe 0.17]
             (* `unsafe fn`, `pure unsafe fn`; `unsafe` is a keyword from 0.17 *)
@@ -43,7 +44,11 @@ tparams     = '<' tparam ( ',' tparam )* '>' ;            (* after `fn name`, 0.
 tparam      = 'unit' IDENT | IDENT ( ':' IDENT )? ;        (* `unit u`: a unit variable, 0.35; `unit` counts only before a name *)
 iface       = 'iface' IDENT '{' ( 'fn' IDENT '(' params ')' ( '->' type )? ';' )* '}' ;   [0.6]
 impl        = 'impl' path 'for' path '{' fn* '}' ;                                     [0.6]
-attribute   = '@' 'specialize' ( '(' path ( ',' path )* ')' )?
+attribute   = '@' 'critical'                               (* before a function with a contract; 0.40 *)
+            | '@' 'point'                                  (* before a newtype over a number; 0.40 *)
+            | '@' 'private'                                (* before a newtype, struct or type; 0.40 *)
+            | '@' 'secret'                                 (* before a newtype; 0.40 *)
+            | '@' 'specialize' ( '(' path ( ',' path )* ')' )?
             | '@' 'gtype' ( '(' ( 'final' | 'derivable' | 'boxed' ) ( ',' ( 'opaque' | 'private_new' | 'refcounted' ) )* ')' )?   [0.6; options 0.27; refcounted 0.28]
             | '@' 'gerror' | '@' 'internal' | '@' 'error_result' '(' '-'? ( INT | 'true' | 'false' ) ')' ;   [0.27; @gtype and @gerror also before an enum `type`]
 definition  = clause+ ;                     (* adjacent clauses of one name *)
@@ -63,6 +68,7 @@ extern      = 'pure'? 'extern' 'fn' IDENT '(' params? ')' ret? ( '=' STRING )? (
 cblock      = 'inline' 'c' RAWBLOCK ;              (* a top-level item: C pasted after the declarations, 0.28 *)
 const       = 'let' IDENT ( ':' type )? '=' literal ';' ;   (* a literal may carry a unit: `let G = 9.81<m/s^2>;` 0.30 *)
 unitdecl    = 'unit' IDENT ( '=' scale? unit )? ';' ;       (* `unit` counts only here: an item starting `unit NAME` 0.30 *)
+newtype     = 'newtype' IDENT '=' type ';' ;              (* counts only here: an item starting `newtype NAME` 0.40 *)
 scale       = NUMBER ( ( '*' | '/' ) NUMBER )* '*' ;        (* unit km = 1000 * m; a scaled unit, 0.35 *)
 test        = 'test' STRING block ;                       (* run by `tallow test`; 0.8 *)
 #+end_example

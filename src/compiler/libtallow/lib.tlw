@@ -110,6 +110,10 @@ struct Compiler {
 	/** Whether renders and loads use the reloadable form, so loaded
 	 * modules can be hot-reloaded (since 0.21). */
 	@prop reloadable: bool = false,
+	/** Whether loaded programs panic on signed integer overflow (the
+	 * default) instead of wrapping; renders always write the plain
+	 * operators (since 0.40). */
+	@prop overflow_checks: bool = true,
 	/** How loading compiles C to a shared object. */
 	@prop backend: Backend = .auto,
 	/** Where loaded modules are cached (%NULL restores
@@ -285,9 +289,9 @@ fn compiler_get_diagnostics(self: Compiler) -> [Diagnostic] {
  * outcome's C is empty unless @render.
  */
 @internal
-fn run_compile(self: Compiler, path: str, source: ?str, render: bool, reloadable: bool) -> own Outcome ! GError {
+fn run_compile(self: Compiler, path: str, source: ?str, render: bool, reloadable: bool, trap: bool) -> own Outcome ! GError {
 	let o = compile(path, source ?? "", source != none, self.std_dir, self.includes, !self.line_directives, false, render,
-		reloadable);
+		reloadable, trap);
 	/* keep the diagnostics of this compile, structured and formatted */
 	self.diagnostics.clear();
 	for r in o.diagnostics {
@@ -317,7 +321,7 @@ fn run_compile(self: Compiler, path: str, source: ?str, render: bool, reloadable
  * Returns: %TRUE when the program has no errors
  */
 fn compiler_check_file(self: Compiler, path: str) ! GError {
-	run_compile(self, path, none, false, false)?;
+	run_compile(self, path, none, false, false, false)?;
 }
 
 /**
@@ -329,7 +333,7 @@ fn compiler_check_file(self: Compiler, path: str) ! GError {
  * Returns: %TRUE when the program has no errors
  */
 fn compiler_check_source(self: Compiler, path: str, source: str) ! GError {
-	run_compile(self, path, some source, false, false)?;
+	run_compile(self, path, some source, false, false, false)?;
 }
 
 /**
@@ -343,7 +347,7 @@ fn compiler_check_source(self: Compiler, path: str, source: str) ! GError {
  * Returns: (transfer full): the C, or %NULL with @error set
  */
 fn compiler_render_file(self: Compiler, path: str) -> own str ! GError {
-	let o = run_compile(self, path, none, true, self.reloadable)?;
+	let o = run_compile(self, path, none, true, self.reloadable, false)?;
 	return o.c_text.dup();
 }
 
@@ -356,7 +360,7 @@ fn compiler_render_file(self: Compiler, path: str) -> own str ! GError {
  * Returns: (transfer full): the C, or %NULL with @error set
  */
 fn compiler_render_source(self: Compiler, path: str, source: str) -> own str ! GError {
-	let o = run_compile(self, path, some source, true, self.reloadable)?;
+	let o = run_compile(self, path, some source, true, self.reloadable, false)?;
 	return o.c_text.dup();
 }
 
@@ -457,8 +461,11 @@ fn remove_file(path: str) {
 @internal
 fn compiler_build(self: Compiler, path: str, source: ?str, reloadable: bool) -> own Built ! GError {
 	/* render, then work out how the C must be compiled */
-	let o = run_compile(self, path, source, true, reloadable)?;
-	let flags = build_flags(o.packages)?;
+	let o = run_compile(self, path, source, true, reloadable, self.overflow_checks)?;
+	var flags = build_flags(o.packages)?;
+	if !self.overflow_checks {
+		flags.push("-fwrapv".dup());
+	}
 	let backend = effective_backend(self);
 
 	/* a cached shared object of the same C, flags and backend is reused */
@@ -706,7 +713,7 @@ fn apply_pending(self: Module) {
 	if self.pending == none {
 		return;
 	}
-	let next = take(self.pending).unwrap();
+	let next = take(self.pending).expect("tested just above");
 	let now = match next.info {
 		some i => i,
 		none => return,
@@ -772,7 +779,7 @@ fn apply_pending(self: Module) {
 	self.from_cache = next.from_cache;
 	self.gens.push(next);
 	if self.pending_sources != none {
-		self.sources = take(self.pending_sources).unwrap();
+		self.sources = take(self.pending_sources).expect("tested just above");
 	}
 	self.generation = self.generation + 1;
 	if migration >= 0 {

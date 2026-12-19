@@ -1,0 +1,4 @@
+private_fn.tlw:2:2: error[E1604]: `@private` goes before a `newtype`, a `struct` or a `type`: it keeps the type's constructor to its module
+     2 | @private fn helper() {
+       |  ^
+tallow: 1 error

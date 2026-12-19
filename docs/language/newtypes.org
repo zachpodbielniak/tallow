@@ -1,0 +1,233 @@
+#+title: Newtypes
+#+description: newtype Email = str: a type of its own with the C of its base, converted only where the code says so
+#+authors: Zach Podbielniak
+#+categories: tallow docs language types newtype
+#+created: 2026-12-18T19:00:00-0500
+#+updated: 2026-12-18T19:00:00-0500
+#+version: 0.40.0
+
+Everything on this page is new in tallow 0.40.
+
+* Why
+:PROPERTIES:
+:CUSTOM_ID: why
+:END:
+[[file:units.org][Units]] give numbers distinct types: =i64<ms>= does not go where =i64<s>= belongs. A newtype does the same for any value. Two ids are both =i64=, an email address and a URL are both =str=, and without names of their own the compiler cannot stop one from going where the other belongs.
+
+#+begin_src tallow :tangle check
+newtype AccountId = i64;
+newtype OrderId = i64;
+newtype Email = str;
+
+fn refund(who: AccountId, order: OrderId) {
+	print("refund order ${order} to account ${who}");
+}
+
+fn main() {
+	let who = AccountId(7);
+	let order = OrderId(1201);
+	refund(who, order);
+	/* refund(order, who);   error[E0401]: expected `AccountId`, found `OrderId` */
+	let to = Email("ann@example.org".dup());
+	print("write to ${to}, ${to.raw().len()} bytes");
+}
+#+end_src
+
+A one-field struct would also be a distinct type, but it is a heap object. A newtype costs nothing: it is erased, and the C has the base type.
+
+* Declaring one
+:PROPERTIES:
+:CUSTOM_ID: declaring
+:END:
+=newtype NAME = TYPE;= is an item, like a =struct=. =newtype= is not a reserved word: it declares a type only at the start of an item followed by a name.
+
+- *The base* is a number (with or without a unit, =newtype Elapsed = i64<s>;=), =bool=, =str=, an array, a map, or a struct, sum, extern type or another newtype.
+- *Not a base* (E1601): an optional (write =?Email= where the value may be missing), a tuple, a function type, a future, =GError=, =()= and a generic sum without its arguments.
+- A newtype that reaches itself (=newtype A = B; newtype B = A;=) is E1602.
+- Names are module-scoped and imported like any type: =import mail;= gives =Email= or =mail.Email=, and the constructor is =mail.Email(x)=.
+
+* In and out
+:PROPERTIES:
+:CUSTOM_ID: conversions
+:END:
+There is no implicit conversion either way, not even for a literal. Two forms convert, and both can be searched for:
+
+| Form | Meaning |
+|------+---------|
+| =Email(x)= | an =Email= from a value of the base type |
+| =e.raw()= | the value of the base type |
+
+Ownership passes through both: =Email(x)= of an owned string is an owned =Email= and takes the string over, and of a borrowed one is a borrowed =Email=. A newtype of a newtype comes out one step at a time (=c.raw().raw()=).
+
+=as= does not convert a newtype (E0414): it is for numbers, and it would hide the step.
+
+* What a newtype can do
+:PROPERTIES:
+:CUSTOM_ID: operations
+:END:
+Nothing of the base type comes along except what is listed here. Arithmetic, fields, indexing, slices, iteration, literal patterns and the base type's methods need =.raw()=.
+
+| Operation | Rule |
+|-----------+------|
+| =a == b=, =a != b= | two of the same newtype, over a number, =bool=, =str= or an enum |
+| =a < b= and the other orderings | two of the same newtype, over a number, =str= or =uuid= |
+| ="${a}"= | prints the base value, as with units |
+| =a.dup()= | over =str=: a new owned one |
+| ={Email: i64}= | a map key, over =str= or =i64= |
+| =?Email=, =[Email]=, =Box<Email>=, =fn f<T>(x: T)= | like any type; a generic gets an instance per newtype |
+| =let ROOT: AccountId = AccountId(1);= | a constant |
+
+Methods are functions named after the type, as for a struct:
+
+#+begin_src tallow :tangle check
+newtype Email = str;
+
+pure fn email_domain(e: Email) -> own str {
+	let s = e.raw();
+	match s.find("@") {
+		some i => return s[i + 1..],
+		none => return "".dup(),
+	}
+}
+
+fn main() {
+	let e = Email("ann@example.org".dup());
+	print(e.domain());
+}
+#+end_src
+
+* Types only their module makes: =@private=
+:PROPERTIES:
+:CUSTOM_ID: private
+:END:
+A newtype is worth more when having one proves something. =@private= before a =newtype=, a =struct= or a =type= keeps the constructor to the module that declares it, so every other module gets its values from that module's functions. When the only such function checks its input, every value has passed the check: parse once at the edge, and let the types carry the result.
+
+#+begin_src tallow :tangle check
+@private newtype Percent = i64;
+
+pure fn percent_parse(n: i64) -> ?Percent {
+	if n < 0 || n > 100 {
+		return none;
+	}
+	return Percent(n);
+}
+
+/* no check needed: there is no Percent outside 0..100 */
+pure fn discount(price: i64, off: Percent) -> i64 = price - price * off.raw() / 100;
+
+fn main() {
+	match percent_parse(25) {
+		some p => print("${discount(200, p)}"),
+		none => print("not a percentage"),
+	}
+}
+#+end_src
+
+Outside the declaring module:
+
+- *Making one is E1603*: =Percent(250)=, =Account { .. }=, a variant of a private sum (=Custom { limit = 3 }=).
+- *So is changing one in place*: assigning a field (=a.balance = 5=), a write to a container in a field (=a.tags.push(..)=, =a.tags[0] = ..=), =take= and =replace= of a field.
+- *Reading is open*: =p.raw()=, fields, =match=, interpolation. Values are passed, stored, returned and compared like any other.
+
+Limits, so that the proof is worth what it says:
+
+- A =@private newtype= stands for a value that cannot change in place: a number, =bool=, =str=, an enum or another such newtype. Over an array, map, struct, sum with fields or extern type it is E1601, because =.raw()= would hand out something to change. Use a =@private struct= with that field.
+- A container inside a private struct can still be changed through another name for it (=let t = a.tags; t.push(..);=) or by a function it is passed to. Keep what the proof rests on in numbers and strings, or hand out copies.
+- =tallow fuzz= does not generate private types, in their own module either. Fuzz the parse function.
+- The rule binds Tallow code. =inline c= and C callers of a library see ordinary C; for a =@gtype= type add =private_new= or =opaque= ([[file:gobject.org][GObject]]) to keep the constructor out of the header.
+- =@private= on anything else is E1604.
+
+* Values that must not leak: =@secret=
+:PROPERTIES:
+:CUSTOM_ID: secret
+:END:
+A token in a log line is the usual way a token leaks, and it happens by accident. =@secret= before a =newtype= over =str= or =[u8]= makes the accident a compile error:
+
+#+begin_src tallow :tangle check
+@secret newtype ApiKey = str;
+
+struct Client {
+	host: str,
+	key: ApiKey,
+}
+
+pure fn auth_header(c: Client) -> own str {
+	return "Authorization: Bearer ${c.key.expose()}";
+}
+
+fn main() {
+	let c = Client { host = "api.example.org".dup(), key = ApiKey("k-123".dup()) };
+	print("calling ${c.host}, header of ${auth_header(c).len()} bytes");
+	/* print("client key ${c.key}");   error[E1605]: `ApiKey` is `@secret` */
+}
+#+end_src
+
+- *It does not print.* Interpolation is E1605, also inside a generic function instantiated with it. =print=, a JSON value or any other =str= parameter does not take it (E0401).
+- *It comes out only through =.expose()=*, which borrows: the secret keeps its memory and wipes it. =.raw()= is E1605, so a search for =expose()= finds every use. =.expose()= of a temporary is E1605 too: bind the secret first.
+- *It is not compared with an operator* (E1605): the time a string comparison takes tells how many leading bytes were right. Compare the exposed bytes with [[file:../reference/stdlib.org::#crypto][tallow.crypto]]'s =constant_time_eq=.
+- *It is not a map key* (E1605).
+- *It is wiped when freed*: the generated C releases it with =tlw_secret_free= (=explicit_bzero=, then =g_free=) wherever it is owned, in locals, fields, arrays and optionals. The base is =str= or =[u8]= because those have memory to wipe; anything else is E1601.
+
+=.dup()= copies a secret into a new secret. =@private= and =@secret= combine (=@private @secret newtype Token = str;=), in either order.
+
+What it does not do:
+
+- A string the secret was copied from (=ApiKey(s.dup())=) is an ordinary string and is not wiped. Move the original in: =ApiKey(s)=.
+- What =.expose()= is copied into (the header above) is an ordinary string.
+- =inline c= and a debugger see the memory. On suet the checks are the same, but strings live in the VM's heap and are not wiped.
+
+* Places on a line: =@point=
+:PROPERTIES:
+:CUSTOM_ID: point
+:END:
+Some numbers are positions rather than amounts: a moment, a seat in a row, an offset in a file. The distance between two is meaningful and their sum is not. =@point= before a =newtype= over a number gives it exactly that arithmetic, with =N= the newtype and =B= its base:
+
+| Expression | Type |
+|------------+------|
+| =N - N= | =B= |
+| =N + B=, =B + N=, =N - B= | =N= |
+| =n += b=, =n -= b= | |
+| =N + N=, =B - N=, =N * 2=, =-N= | E0405 |
+
+#+begin_src tallow :tangle check
+import tallow.units;
+
+@point
+newtype Odometer = i64<m>;
+
+fn main() {
+	let start = Odometer(120000<m>);
+	var now = start;
+	now += 850<m>;
+	let trip: i64<m> = now - start;
+	print("${trip} m, next service at ${start + 15000<m>}");
+}
+#+end_src
+
+[[file:../reference/stdlib.org::#time][tallow.time]]'s =Timestamp= is one: a timestamp minus a timestamp is a duration, and a timestamp plus a duration is a timestamp. On anything but a newtype over a number =@point= is E1607.
+
+* The C
+:PROPERTIES:
+:CUSTOM_ID: lowering
+:END:
+A newtype has no C of its own: no typedef, no wrapper, no call. =AccountId(7)= is =7=, =e.raw()= is =e=, and an =Email= is a =gchar *= freed with =g_free=. The compiler turns every newtype into its base once the program is checked, so the C backend and suet never see one ([[file:../reference/lowering.org::#newtypes][lowering]]).
+
+- An =extern fn= may be declared with newtypes (=extern fn send(to: Email) = "send";=); the C function gets the base type.
+- The base type is what a C caller of a library sees in its header and its =.gir=.
+- A newtype cannot be generated by =tallow fuzz= or be a =prop= parameter: take the base type and make the newtype in the body.
+
+* Diagnostics
+:PROPERTIES:
+:CUSTOM_ID: diagnostics
+:END:
+| Code | Meaning |
+|------+---------|
+| E1601 | a base a newtype cannot stand for |
+| E1602 | a newtype defined in terms of itself |
+| E1603 | making or changing a =@private= type's value outside its module |
+| E1604 | =@private= on something without a constructor |
+| E1605 | a =@secret= value interpolated, compared, used as a key, or read without =.expose()= |
+| E1607 | =@point= on something that is not a newtype over a number |
+| E1606 | =@secret= on something that is not a newtype |
+| E0401 | the base type where the newtype goes, or the reverse; the message says which form to write |
+| E0405 | an operator the newtype does not have |

@@ -1,5 +1,6 @@
 # tally - line, word and byte counts with a summary, as a tallow.yaml project
 name: tally
+strict: true
 version: 1.0.0
 license: AGPL-3.0-or-later
 description: "wc with a longest-line report, built from a manifest"

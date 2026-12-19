@@ -42,6 +42,7 @@ include: [include]             # C include directories: -I for gcc
 uses: [libsoup-3.0, json-glib-1.0]
 cflags: -DWEATHER_DEBUG=1
 libs: -lm
+strict: true                   # warnings are errors, @critical contracts are proved
 tests: [tests]
 targets:
   weather:                     # build/weather
@@ -72,6 +73,7 @@ Paths are relative to the directory holding =tallow.yaml= (absolute paths are ta
 | =uses= | list of pkg-config names | =[]= | =$(pkg-config --cflags --libs ...)= on every =gcc= command; checked with =pkg-config --exists= first; =list-packages= maps them to Fedora packages |
 | =cflags= | string | none | appended to every =gcc= command |
 | =libs= | string | none | appended after the C file (=-lm=, =-L...=) |
+| =strict= (0.40) | =true= or =false= | =false= | [[#strict][strict mode]] for every command on the project, and for its files in the language server |
 | =tests= | list of files or directories | =sources= plus =tests= | what =tallow test= runs (paths that do not exist are skipped) |
 | =targets= | mapping of target names | one =program= named =name= with entry =src/main.tlw= | what =tallow build= builds |
 
@@ -141,6 +143,62 @@ The scaffolded Makefile keeps the three-file pattern working: =make= runs =tallo
 :CUSTOM_ID: manifest-command
 :END:
 =tallow manifest [FILE]= reads the nearest =tallow.yaml= (or =FILE=), checks it and prints it back with every default written out, in the subset below; exit status 1 with diagnostics when it is invalid. The =tests/corpus/manifest/= cases run it.
+
+* Strict mode
+:PROPERTIES:
+:CUSTOM_ID: strict
+:END:
+New in tallow 0.40. =strict: true= is one switch for a project that wants nothing risky to pass unseen. On a single file it is =--strict= (check, build, run, test, fuzz, render). It turns these into errors:
+
+| What | Without strict |
+|------+----------------|
+| every [[file:diagnostics.org::#warnings][warning]]: =.unwrap()= without a reason (W1701), a bare number for a measured value (W1702), and each one added later | a warning |
+| the contract of a =@critical= function that =tallow verify= does not prove (E1704) | not looked at |
+| =--overflow=wrap= | accepted |
+
+The rest of what strict mode could ask for is already the default: signed arithmetic [[file:../language/math.org::#overflow][panics on overflow]].
+
+- *=@critical= functions* are proved on every check that is not answered from the cache, with z3 or cvc5. A machine without a solver cannot build a strict project that has one (E1704 says so), which is the point: a proof nobody ran is not a proof. =--timeout SECS= sets the time per obligation (10). See [[file:../language/contracts.org::#critical][@critical]].
+- *Modules outside the project* (an =-I= directory, another package's =.tlw=) are held to the same rules, since they end in the same program. The standard library is clean.
+- *suet* (=tallow run --backend=suet=) runs a program without reading the manifest; check it first.
+
+** What is left to review
+:PROPERTIES:
+:CUSTOM_ID: unsafe-report
+:END:
+Strict mode does not forbid the named ways past a check. =tallow check --unsafe-report= lists them, so a review knows where to look and a change in the counts shows in a diff:
+
+#+begin_example
+program: src/main.tlw
+total: 3
+counts:
+  inline c: 1
+  inline lua: 0
+  inline bash: 0
+  extern fn: 1
+  unsafe: 0
+  wrapping: 0
+  unwrap: 0
+  expect: 1
+  expose: 0
+places:
+  - file: src/main.tlw
+    line: 4
+    kind: extern fn
+    what: puts
+  ...
+#+end_example
+
+| Kind | What it is |
+|------+------------|
+| =inline c=, =inline lua=, =inline bash= | a block in another language; =what= is the function around it |
+| =extern fn= | a C function whose declaration the compiler takes on trust; =what= is the C name |
+| =unsafe= | an =unsafe { }= block or =unsafe fn= |
+| =wrapping= | a call of =tallow.math='s =wrapping_*= or =wrap_*= |
+| =unwrap=, =expect= | a =?T= taken without handling =none= (outside =test= blocks for =unwrap=) |
+| =expose= | a =@secret= value read; =what= is its type |
+
+It covers the program's own modules, not the standard library. A generic function that is never used is not compiled and not listed.
 
 * The YAML subset
 :PROPERTIES:

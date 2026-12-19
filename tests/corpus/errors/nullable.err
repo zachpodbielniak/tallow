@@ -1,4 +1,4 @@
-nullable.tlw:4:15: error[E0408]: the initializer may be `none` (type `?i64`); handle it with `??`, `match` or `.unwrap()`
+nullable.tlw:4:15: error[E0408]: the initializer may be `none` (type `?i64`); handle it with `??`, `match` or `.expect("why")`
      4 | 	let m: i64 = n;
        | 	             ^
 tallow: 1 error

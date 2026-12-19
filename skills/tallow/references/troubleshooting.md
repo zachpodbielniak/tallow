@@ -14,7 +14,7 @@ All codes: `docs/reference/diagnostics.org`. Format `file:line:col: error[CODE]:
 | E0401 | type mismatch | convert with `as`, `.dup()`, or fix the signature |
 | E0406 | `[]`, `{}`, `none` without a type | annotate: `var xs: [str] = [];` |
 | E0407 | assigning a `let` | use `var` |
-| E0408 | `?T` used as `T` | `?? default`, `match some/none`, `.unwrap()` |
+| E0408 | `?T` used as `T` | `?? default`, `match some/none`, `.expect("why")` |
 | E0410 | interpolating an optional/sum | handle `none` first; describe sums with a function |
 | E0413 | missing return | add `return` on every path or end in an exhaustive `match`/`if-else` that returns |
 | E0415/E0416 | `?` outside `! GError` / unhandled fallible call | add `! GError` to the caller, or `match ... { ok .., err .. }` |

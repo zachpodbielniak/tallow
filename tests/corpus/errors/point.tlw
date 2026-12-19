@@ -1,0 +1,28 @@
+/* @point newtypes (0.40): what adds and what does not */
+import tallow.time;
+
+@point
+newtype Name = str;
+
+@point
+newtype Seat = i64;
+
+@point
+newtype Row = i64;
+
+fn main() {
+	let t = Timestamp(5<us>);
+	let a = Seat(3);
+	print("${t + t}");
+	print("${t + 5}");
+	print("${5<us> - t}");
+	print("${t + 5<ms>}");
+	print("${t * 2}");
+	print("${-t}");
+	print("${a - Row(1)}");
+	print("${a < Row(1)}");
+	var b = a;
+	b += a;
+	b *= 2;
+	let d: i64 = t - t;
+}

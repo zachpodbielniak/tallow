@@ -1,0 +1,7 @@
+newtypes_place.tlw:7:17: error[E0622]: `take` cannot take from the result of `.raw()` or a newtype's constructor; take the newtype itself with `replace`
+     7 | 	let s = take(e.raw());
+       | 	               ^
+newtypes_place.tlw:8:20: error[E0622]: `replace` cannot take from the result of `.raw()` or a newtype's constructor; take the newtype itself with `replace`
+     8 | 	let r = replace(e.raw(), "y".dup());
+       | 	                  ^
+tallow: 2 errors

@@ -1,0 +1,14 @@
+/* --overflow=trap (0.40), what `tallow build` compiles: signed + - * ** panic */
+struct Tally { n: i64, level: i8 }
+
+pure fn area(w: i64, h: i64) -> i64 = w * h;
+
+fn main() {
+	var t = Tally { n = 2, level = 3 };
+	t.n += 5;
+	t.level -= 1;
+	var xs: [i32] = [7];
+	xs[0] *= 2;
+	let u: u64 = 18446744073709551615;
+	print("${area(t.n, 6)} ${-t.n} ${t.level} ${xs[0]} ${u + 2} ${t.n ** 2}");
+}

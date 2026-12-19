@@ -1,0 +1,8 @@
+/* @point (0.40) is for newtypes */
+@point
+struct Place {
+	x: i64,
+}
+
+fn main() {
+}

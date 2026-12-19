@@ -1,0 +1,103 @@
+/* tallow.money (0.40): currencies, exact amounts, explicit rounding, shares that add up */
+import tallow.money;
+
+unit eur;
+unit usd;
+
+fn code(e: GError) -> str {
+	if e.matches(MoneyError.UnknownCurrency) {
+		return "UnknownCurrency";
+	}
+	if e.matches(MoneyError.Mismatch) {
+		return "Mismatch";
+	}
+	if e.matches(MoneyError.Overflow) {
+		return "Overflow";
+	}
+	if e.matches(MoneyError.Syntax) {
+		return "Syntax";
+	}
+	return match e.matches(MoneyError.TooFine) { true => "TooFine", false => "Weights" };
+}
+
+fn read(t: str) {
+	match money_parse(t) {
+		ok m => print("${t} = ${m.minor()} = ${m.to_str()}"),
+		err e => print("${t}  ${code(e)}: ${e.message}"),
+	}
+}
+
+/* amounts of one list in one line */
+fn line(ms: [Money]) -> own str {
+	var out: [str] = [];
+	for m in ms {
+		out.push(m.amount());
+	}
+	return out.join(" ");
+}
+
+/* the compile-time form: checked once, then a type of its own */
+pure fn in_euro(m: Money) -> i64<eur> ! GError {
+	let n = money_minor_in(m, "EUR")?;
+	return n as i64<eur>;
+}
+
+fn outcome(a: Money, b: Money) -> own str {
+	return match a.add(b) { ok m => m.to_str(), err e => "${code(e)}: ${e.message}" };
+}
+
+fn main() -> int ! GError {
+	for t in ["19.99 EUR", "-0.05 USD", "7 USD", "7.5 USD", "1000 JPY", "1.234 BHD", "0.0001 CLF", "0 EUR", "-0 EUR",
+		"92233720368547758.07 USD", "-92233720368547758.08 USD"] {
+		read(t);
+	}
+	print("");
+	for t in ["", "12", "EUR", "12.34EUR", "12.34  EUR", "12.34 eur", "12.34 XXX", "12.34 XAU", "12.34 E R", "1,234.50 USD", "+1 USD", "1. USD", ".5 USD", "1.2.3 USD",
+		"- USD", "1e3 USD", "1.234 USD", "1.0 JPY", "92233720368547758.08 USD", "99999999999999999999 USD"] {
+		read(t);
+	}
+	print("");
+
+	let eur_ = currency_parse("EUR")?;
+	let a = money_parse("19.99 EUR")?;
+	let b = money_parse("0.01 EUR")?;
+	let d = money_parse("5.00 USD")?;
+	print("${a.add(b)?.to_str()} ${b.sub(a)?.to_str()} ${a.times(-3)?.to_str()} ${a.cmp(b)?} ${b.cmp(a)?} ${a.cmp(a)?}");
+	print("${a.same(b)} ${a.same(money(1999, eur_))} ${money(500, eur_).same(d)} ${money(0, eur_).is_zero()}");
+	print(outcome(a, d));
+	print(outcome(money_parse("92233720368547758.07 USD")?, money_parse("0.01 USD")?));
+	print("${match a.cmp(d) { ok n => "${n}", err e => "${code(e)}" }} ${match money_parse("92233720368547758.07 USD")?.times(2) { ok m => m.to_str(), err e => "${code(e)}" }}");
+
+	/* every mode on every kind of remainder: tenths of 25, 35, -25, 24, 26 */
+	print("");
+	let modes = [HalfEven, HalfUp, Down, Up, Floor, Ceiling];
+	for n in [25, 35, -25, -35, 24, 26, -24, -26, 30, 0] {
+		var row: [str] = [];
+		for m in modes {
+			row.push("${money(n, currency_parse("JPY")?).scale(1, 10, m)?.minor()}");
+		}
+		print("${n:>4} / 10: ${row.join(" ")}");
+	}
+	/* 19 % tax, a share of a month, and a product past 64 bits */
+	print("${money_parse("49.99 EUR")?.scale(19, 100, HalfUp)?.to_str()} ${money_parse("29.00 USD")?.scale(11, 30, HalfEven)?.to_str()}");
+	print("${money_parse("92233720368547758.07 USD")?.scale(99, 100, HalfEven)?.to_str()} ${match money_parse("92233720368547758.07 USD")?.scale(101, 100, Down) { ok m => m.to_str(), err e => "${code(e)}" }}");
+
+	/* nothing is lost in the shares */
+	print("");
+	print("${line(money_parse("100.00 USD")?.split(3)?)} | ${line(money_parse("-100.00 USD")?.split(3)?)} | ${line(money_parse("0.02 USD")?.split(5)?)}");
+	print("${line(money_parse("10.00 USD")?.allocate([50, 30, 20])?)} | ${line(money_parse("0.05 USD")?.allocate([3, 7])?)} | ${line(money_parse("1.00 USD")?.allocate([0, 1, 0])?)}");
+	for w in [[0, 0], [1, -1], [9223372036854775807, 1]] {
+		print("${match a.allocate(w) { ok ms => line(ms), err e => "${code(e)}: ${e.message}" }}");
+	}
+	print("${match a.split(0) { ok ms => line(ms), err e => "${code(e)}" }}");
+
+	/* currencies of one's own, and the list's own decimals */
+	print("");
+	let gold = currency_custom("GOLD", 4)?;
+	print("${money_parse_in("12.3456", gold)?.to_str()} ${gold.digits()} ${currency_custom("DEM", 2)?.code()}");
+	for c in ["EUR", "g", "gold", "TOOLONGNAME"] {
+		print("${match currency_custom(c, 3) { ok x => "${x.code()}", err e => "${code(e)}: ${e.message}" }}");
+	}
+	print("${match in_euro(a) { ok n => "${n + 1<eur>}", err e => e.message.dup() }} ${match in_euro(d) { ok n => "${n}", err e => e.message.dup() }}");
+	return 0;
+}

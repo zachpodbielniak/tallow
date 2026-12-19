@@ -189,6 +189,39 @@ fn main() {
 - *The C* is the number times or over the factor: =(d / 1000.0)=, =((v * 5.0) / 18.0)=, =(t * 1000)= ([[file:../reference/lowering.org::#units][lowering]]). A float factor that is not whole is applied as =x * num / den=, so =x.to<km>()= from metres is exactly =x / 1000.0=.
 - *Offset units are out*: degrees Celsius and Fahrenheit are not a factor times another unit (0 °C is not 0 K), so =unit degC = K + 273.15;= has no form. Keep temperatures in kelvin, or convert them with a function that says how. A scale factor is never implicit, either: there is no automatic conversion in arithmetic (=1.0<km> + 1.0<m>= is E1101).
 
+* The lint for bare numbers
+:PROPERTIES:
+:CUSTOM_ID: lint
+:END:
+Units help only where they are written, and =let timeout: i64 = 5000;= is a perfectly good declaration of five thousand of something. Since 0.40 the compiler warns (W1702) in three places where a number is measured and its type does not say in what:
+
+| Code | Write |
+|------+-------|
+| a name that says it, in a declaration: =timeout_ms: i64=, =let size_bytes: i64 = ..=, =let delay = 30;=, a field =price_cents: i64= | the unit: =timeout: i64<ms>=, =30<s>= |
+| a bare variable or field that gets its unit in the call: =wait(n as i64<ms>)= | the unit where =n= comes from |
+| a unit stripped where the operator would check it: =(t as i64) + 5=, =t as i64 > 0=, =(a as i64) - (b as i64)= | =t + 5<ms>=, =t > 0<ms>=, =a - b= |
+
+#+begin_src tallow :tangle check
+unit ms;
+
+struct Retry {
+	delay: i64<ms>,       /* delay: i64 is W1702 */
+	attempts: i64,        /* a count: a plain number */
+}
+
+pure fn total(r: Retry) -> i64<ms> = r.delay * r.attempts;
+
+fn main() {
+	print("${total(Retry { delay = 250<ms>, attempts = 4 })} ms");
+}
+#+end_src
+
+- *Names that count*: the last word of the name is a unit (=_ms=, =_secs=, =_bytes=, =_kb=, =_km=, =_kg=, =_hz=, =_px=, =_cents=, =seconds=, =hours=, =days=, =meters=, ...) or means a time (=timeout=, =delay=, =duration=, =interval=, =elapsed=, =latency=, =ttl=). Abbreviations need an underscore before them, so =ms= alone is left alone. The list is =src/compiler/tallowc/measure.tlw=.
+- *Plain numbers stay plain*: counts, indexes and ratios do not match, nor does a name that starts with =n_= or =num_= (=n_bytes=), nor =bytes= alone, a count like =lines=.
+- *Declarations* are parameters, fields, constants, and locals that have a written type or a literal as their value. =let elapsed = f();= is not reported; what =f= returns is the place to fix. A newtype is never reported.
+- *C has no units*, so the parameters of an =extern fn= are exempt.
+- *When the number really is bare*, name it for what it is, or convert in a step of its own (=let in_ms = n as i64<ms>;=), which a reader sees. The lint is a warning: nothing stops building.
+
 * The C boundary
 :PROPERTIES:
 :CUSTOM_ID: boundary
@@ -231,6 +264,7 @@ An =extern fn= may itself be declared with units (=extern fn c_speed() -> f64<kn
 | E1114 | =.to<U>()= between different dimensions |
 | E1115 | =.to<U>()= on an integer by a factor that is not whole |
 | E1116 | a scale factor that is not a positive exact ratio of 64-bit integers |
+| W1702 | a bare number whose name or use says it is measured (0.40) |
 | E1501 | an exponent beyond 1000000 in absolute value, written or reached (0.35.1) |
 
 See [[file:../reference/diagnostics.org::#units][the diagnostics reference]].
