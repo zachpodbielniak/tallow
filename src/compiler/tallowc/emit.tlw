@@ -1966,6 +1966,8 @@ pure fn c_int_literal(c: Compiler, e: Expr) -> bool {
 	return match e.k {
 		EInt { ival, uns, .. } => !uns && ival <= 2147483647 && ival >= 0 - 2147483647,
 		EUnary { op, operand } => (op == OpNeg || op == OpBitNot) && c_int_literal(c, operand),
+		/* `45<minute>`: its unit is erased, the C is the bare literal */
+		ECast { operand, .. } => is_unit_lit(e) && c_int_literal(c, operand),
 		_ => false,
 	};
 }

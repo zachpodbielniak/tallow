@@ -1,0 +1,11 @@
+/* an i64 literal with a unit (0.39 fix): converted and multiplied in 64 bits, not in C int */
+import tallow.units;
+
+unit minute = 60 * s;
+unit us = 0.000001 * s;
+
+fn main() {
+	print("${45<minute>.to<us>()} ${-45<minute>.to<us>()}");
+	print("${100000<s> * 100000} ${100000 * 100000<s>}");
+	print("${2000000000<s> + 2000000000<s>}");
+}

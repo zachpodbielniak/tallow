@@ -30,7 +30,7 @@ tlw_user_main(
 	k = (d / 1000.0);
 	small = (d * 1000.0);
 	v = ((90.0 * 5.0) / 18.0);
-	n = (3 * 1000);
+	n = ((gint64)3 * 1000);
 	{
 		g_autofree gchar *tlw_t0 = NULL;
 		tlw_print((tlw_t0 = g_strdup_printf("%g %g %g %" G_GINT64_FORMAT, (gdouble)(k), (gdouble)(small), (gdouble)(v), (gint64)(n))));
