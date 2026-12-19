@@ -524,7 +524,7 @@ tallow_compiler_load_source(
 /**
  * tallow_module_lookup: (skip)
  * @self: a module
- * @symbol: a C symbol, e.g. a function the program defines
+ * @symbol: an exported C symbol, e.g. a function of the root module
  *
  * Returns: (nullable): the symbol's address, or %NULL
  */

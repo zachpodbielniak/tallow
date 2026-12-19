@@ -10,7 +10,7 @@ The compiler as a GObject library (0.12). `#include <tallow.h>`, `pkg-config --c
 | `render_file` / `render_source` | C text; `get_header()` after |
 | `load_file` / `load_source` | render, compile to `CACHE/KEY/module.so` (SHA-256 of C + flags + backend), open → `TallowModule` |
 | `get_report()` / `get_diagnostics()` | last compile: CLI-formatted text / `GPtrArray` of `TallowDiagnostic {file,line,col,code,message}` |
-| `tallow_module_lookup(m, "fn")` | C address of a program function (top-level fns keep their names) |
+| `tallow_module_lookup(m, "fn")` | C address of a root-module function (top-level fns keep their names); imported modules' functions are `static` since 0.41.0, found only in a reloadable build |
 | `tallow_module_run_main(m, args, &err)` | runs `main` in process (`args`: `GPtrArray` of utf8, nullable); returns its status |
 | `tallow_module_get_from_cache` / `has_main` / `get_path` | |
 | `set_reloadable(c, TRUE)` (0.21) | loads (and renders) use the reloadable form → modules accept `tallow_module_reload` |

@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow roadmap versioning
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-14T00:30:00-0500
-#+version: 0.16.0
+#+updated: 2026-12-19T17:00:00-0500
+#+version: 0.41.0
 
 * Milestones
 :PROPERTIES:
@@ -57,6 +57,7 @@ Each milestone's completion sets the minor version below (see [[file:development
 | 0.38.0 | Resumable suet calls | =tallow_suet_begin_call()= and =TallowSuetTask=: run a call in step-budgeted slices (=tallow_suet_task_resume()=: RUNNING, YIELDED, DONE, FAILED) across threads, one at a time; host functions suspend the program with =tallow_suet_host_yield()= and the next resume's value becomes their result; one hard step limit across slices; cancel anywhere ([[file:reference/libtallow-suet.org][libtallow-suet]]) |
 | 0.39.0 | UUIDs | a built-in =uuid= type held by value (=TlwUuid=, 16 bytes) with a =uuid"..."= literal checked at compile time (E0109); order, map keys, optionals and interpolation; =uuid_new()= / =uuid_v7()= make increasing RFC 9562 version 7 UUIDs (fork-safe, no capability), =uuid_parse()=, =uuid_v7_from()=, =.version()=, =.variant()=, =.bytes()=, =.unix_ts_ms()=; the same on suet, where a =uuid= is its text ([[file:language/types.org::#uuid][UUIDs]]) |
 | 0.40.0 | Safe by default ([[file:language/safety.org][the rule]]) | =@point= newtypes and =tallow.time= ([[file:reference/stdlib.org::#time][time]]); =tallow.encoding= (base64, base32, hex); =tallow.crypto= (SHA-256, HMAC, =constant_time_eq=); =tallow.json= (RFC 8259, exact numbers); =tallow.uri= (RFC 3986); =tallow.email=; =tallow.money= (ISO 4217); newtypes (=newtype Email = str;=, =Email(x)=, =.raw()=); =@private= types only their module makes; =@secret= values that do not print and are wiped when freed ([[file:language/newtypes.org][newtypes]]); =.expect("why")= and the first warnings, =W1701= for =.unwrap()= outside tests and =W1702= for a bare number that measures something ([[file:language/units.org::#lint][lint]]); signed integer overflow panics ([[file:language/math.org::#overflow][overflow]], =--overflow=wrap= turns it off); =strict: true= makes every warning an error and proves =@critical= contracts, =check --unsafe-report= lists what steps past the checks ([[file:reference/manifest.org::#strict][strict mode]]) |
+| 0.41.0 | Renders that link together | the C of the modules a root imports is =static=, so two renders that import one module link into one program; =--export-imports= keeps it external for C that calls it; an =@internal= function with =ensures= compiles ([[file:reference/lowering.org][lowering]]) |
 | 1.0.0 | — | only on the maintainer's call |
 
 * Backlog after 0.12

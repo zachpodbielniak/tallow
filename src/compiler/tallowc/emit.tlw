@@ -6767,8 +6767,8 @@ fn emit_program(c: Compiler) -> own str {
 
 /*
  * drop_static_protos: the -H header without the prototypes of static
- * functions (private constructors, static setters, @internal functions,
- * defaults initialisers, every function of an imported module): no other file defines them, and a consumer's
+ * functions (private constructors and setters, @internal functions, an
+ * imported module's): no other file defines them, and a consumer's
  * -Wunused-function would flag each. The G_DEFINE_AUTOPTR_CLEANUP_FUNC
  * and `#define X (f())` lines that call one go too
  */

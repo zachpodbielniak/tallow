@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs reference
 #+created: 2026-11-09T12:00:00-0500
-#+updated: 2026-11-13T12:00:00-0500
-#+version: 0.27.0
+#+updated: 2026-12-19T17:00:00-0500
+#+version: 0.41.0
 
 * Overview
 :PROPERTIES:
@@ -66,7 +66,7 @@ Every compile replaces the report and the diagnostics. On errors the =GError= is
 |---------------------+-|
 | =path= (=get_path()=) | the shared object (=CACHE/KEY/module.so=) |
 | =from-cache= (=get_from_cache()=) | =TRUE= when this load reused a cached shared object |
-| =lookup(symbol)= | the address of a C symbol the program defines (not introspectable); top-level functions keep their names (=fn answer(n: i64) -> i64= is =gint64 answer(gint64)=) |
+| =lookup(symbol)= | the address of a C symbol the program defines (not introspectable); top-level functions keep their names (=fn answer(n: i64) -> i64= is =gint64 answer(gint64)=). Only the root module's functions are found: those of the modules it imports are =static= since 0.41.0, except in a reloadable build |
 | =has_main()= | whether the program defines =main= |
 | =run_main(args, error)= | calls the program's =main= with =argv[0]= = the module's file name and =args= (=GPtrArray= of =utf8=, nullable) after it; returns its status, or -1 with =LOAD= when there is no =main= |
 | =reloadable= (=get_reloadable()=, 0.21) | whether the module was built reloadable |

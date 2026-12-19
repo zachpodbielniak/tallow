@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs compiler
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-12T20:00:00-0500
-#+version: 0.0.1
+#+updated: 2026-12-19T17:00:00-0500
+#+version: 0.41.0
 
 * Pipeline
 :PROPERTIES:
