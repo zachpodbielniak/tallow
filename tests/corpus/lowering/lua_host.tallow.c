@@ -134,38 +134,38 @@ tlw_user_main(
 	gint *out_result,
 	GError **error
 );
-TlwLua *
+static G_GNUC_UNUSED TlwLua *
 tlw_lua_std_new_(
 	const gchar *name
 );
-gchar *
+static G_GNUC_UNUSED gchar *
 tlw_lua_std_lua_state_name_(
 	TlwLua *st
 );
-gboolean
+static G_GNUC_UNUSED gboolean
 tlw_lua_std_lua_state_dostring_(
 	TlwLua *st,
 	const gchar *code,
 	const gchar *chunk,
 	GError **error
 );
-gboolean
+static G_GNUC_UNUSED gboolean
 tlw_lua_std_lua_state_dofile_(
 	TlwLua *st,
 	const gchar *path,
 	GError **error
 );
-gboolean
+static G_GNUC_UNUSED gboolean
 tlw_lua_std_lua_state_has_function_(
 	TlwLua *st,
 	const gchar *name
 );
-void
+static G_GNUC_UNUSED void
 tlw_lua_std_lua_state_remove_(
 	TlwLua *st,
 	GPtrArray *names
 );
-gchar *
+static G_GNUC_UNUSED gchar *
 tlw_lua_std_current_name_(
 	void
 );
@@ -770,7 +770,7 @@ tlw_user_main(
  *
  * Returns: (transfer full): a `LuaState`
  */
-TlwLua *
+static TlwLua *
 tlw_lua_std_new_(
 	const gchar *name
 ){
@@ -785,7 +785,7 @@ tlw_lua_std_new_(
  *
  * Returns: (transfer full): a `str`
  */
-gchar *
+static gchar *
 tlw_lua_std_lua_state_name_(
 	TlwLua *st
 ){
@@ -803,7 +803,7 @@ tlw_lua_std_lua_state_name_(
  *
  * Returns: %TRUE on success, %FALSE with @error set
  */
-gboolean
+static gboolean
 tlw_lua_std_lua_state_dostring_(
 	TlwLua *st,
 	const gchar *code,
@@ -835,7 +835,7 @@ tlw_lua_std_lua_state_dostring_(
  *
  * Returns: %TRUE on success, %FALSE with @error set
  */
-gboolean
+static gboolean
 tlw_lua_std_lua_state_dofile_(
 	TlwLua *st,
 	const gchar *path,
@@ -865,7 +865,7 @@ tlw_lua_std_lua_state_dofile_(
  *
  * Returns: a `bool`
  */
-gboolean
+static gboolean
 tlw_lua_std_lua_state_has_function_(
 	TlwLua *st,
 	const gchar *name
@@ -880,7 +880,7 @@ tlw_lua_std_lua_state_has_function_(
  *
  * Defined at tallow/lua.tlw:111.
  */
-void
+static void
 tlw_lua_std_lua_state_remove_(
 	TlwLua *st,
 	GPtrArray *names
@@ -895,7 +895,7 @@ tlw_lua_std_lua_state_remove_(
  *
  * Returns: (transfer full): a `str`
  */
-gchar *
+static gchar *
 tlw_lua_std_current_name_(
 	void
 ){

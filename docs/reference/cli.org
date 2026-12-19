@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs reference
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-14T12:00:00-0500
-#+version: 0.33.1
+#+updated: 2026-12-19T12:00:00-0500
+#+version: 0.40.1
 
 * tallow
 :PROPERTIES:
@@ -48,7 +48,7 @@ Exit status: 0 success (also with [[file:diagnostics.org::#warnings][warnings]],
 
 =--overflow=trap|wrap= (0.40; build, run, test, fuzz, render): what signed integer overflow does. =trap=, a panic with the place and operands, is the default except for =render=, which writes the plain C operators unless told otherwise; =wrap= is two's complement. See [[file:../language/math.org::#overflow][integer overflow]].
 
-Common options: =-I DIR=, =--std DIR=, =-g= / =--debug= (render, build: a =#line= before every C line of every function so gdb steps the =.tlw= source; build compiles at =-O0 -g3=; 0.19, see [[file:../compiler/debugging.org::#lines][debugging]]), =--no-line=, =--no-prelude=, =-v= (show the gcc command), =-o FILE=, =-H FILE=, =--public-header FILE= (render: the root module's API alone, with GTK-Doc, for a library's installed header; 0.27, see [[file:gir.org::#public-header][GIR]]), =--gir FILE=, =-l LINE= and =--c-only= (explain), =--test= (render/build the test runner), =--rebuild= (run/test), =--reloadable= (render/build/explain: the reloadable form, 0.21), =--watch= (run, before FILE, 0.21), =-t NAME= / =--target NAME= (project build, run, check, list-packages: one target), =--lib= (new), and the C dependency options below; the fuzz options are under [[#fuzz][fuzz]].
+Common options: =-I DIR=, =--std DIR=, =-g= / =--debug= (render, build: a =#line= before every C line of every function so gdb steps the =.tlw= source; build compiles at =-O0 -g3=; 0.19, see [[file:../compiler/debugging.org::#lines][debugging]]), =--no-line=, =--no-prelude=, =-v= (show the gcc command), =-o FILE=, =-H FILE=, =--public-header FILE= (render: the root module's API alone, with GTK-Doc, for a library's installed header; 0.27, see [[file:gir.org::#public-header][GIR]]), =--gir FILE=, =-l LINE= and =--c-only= (explain), =--test= (render/build the test runner), =--rebuild= (run/test), =--reloadable= (render/build/explain: the reloadable form, 0.21), =--export-imports= (render/build/explain: the C of the modules the root imports keeps external linkage, for C that calls their functions; by default it is =static=, so two renders that import the same module link into one program; 0.40.1, see [[file:lowering.org][lowering]]), =--watch= (run, before FILE, 0.21), =-t NAME= / =--target NAME= (project build, run, check, list-packages: one target), =--lib= (new), and the C dependency options below; the fuzz options are under [[#fuzz][fuzz]].
 
 ** C dependencies
 :PROPERTIES:
