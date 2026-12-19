@@ -163,7 +163,9 @@ let OP_TSUB = 114;
 let OP_TMUL = 115;
 let OP_TPOW = 116;
 let OP_TNEG = 117;
-let OP_LAST = 118;
+/* an error value from its message, code and domain (a @gerror type, 0.39) */
+let OP_NEW_ERR = 118;
+let OP_LAST = 119;
 
 /* the number of operand words after each opcode */
 pure fn op_arity(op: i64) -> i64
@@ -200,7 +202,7 @@ pure fn op_name(op: i64) -> own str
 		"aset", "alen", "apush", "apop", "alast", "ainsert", "aremove", "aclear", "asort", "ajoin", "new_map", "mget",
 		"mset", "mhas", "mremove", "mlen", "mkeys", "new_rec", "getf", "setf", "vtag", "mk_err", "is_err", "try",
 		"err_val", "panic", "exit", "mk_closure", "to_err", "swap", "keep", "push_enum", "mvals", "chk_begin", "chk_end", "expect",
-		"tadd", "tsub", "tmul", "tpow", "tneg"];
+		"tadd", "tsub", "tmul", "tpow", "tneg", "new_err"];
 	if op < 0 || op >= names.len() {
 		return "?".dup();
 	}

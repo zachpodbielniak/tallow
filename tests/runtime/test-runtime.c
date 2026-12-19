@@ -721,6 +721,74 @@ test_secret(
 	}
 }
 
+#define UUID_THREADS (4)
+#define UUID_EACH (5000)
+
+/* one thread's version 7 uuids, each greater than the one before */
+static gpointer
+uuid_worker(
+	gpointer data
+){
+	TlwUuid *out = data;
+	gint i;
+
+	for (i = 0; i < UUID_EACH; i++) {
+		out[i] = tlw_uuid_by_time(7);
+		g_assert_true(i == 0 || out[i] > out[i - 1]);
+		g_assert_cmpuint((tlw_uuid_hi(out[i]) >> 12) & 0xF, ==, 7);
+		g_assert_cmpuint(tlw_uuid_lo(out[i]) >> 62, ==, 2);
+	}
+	return NULL;
+}
+
+static gint
+uuid_cmp(
+	gconstpointer   a,
+	gconstpointer   b
+){
+	TlwUuid x = *(const TlwUuid *)a;
+	TlwUuid y = *(const TlwUuid *)b;
+
+	return x < y ? -1 : x > y;
+}
+
+/*
+ * test_uuid:
+ *
+ * the generators (0.39): version 7 ascends in every thread and never
+ * repeats across threads, more than the 4096 values of one millisecond's
+ * counter apart; the halves, the text and the functions on text agree.
+ */
+static void
+test_uuid(
+	void
+){
+	g_autofree TlwUuid *all = g_new0(TlwUuid, UUID_THREADS * UUID_EACH);
+	g_autofree gchar *text = NULL;
+	g_autofree gchar *same = NULL;
+	GThread *t[UUID_THREADS];
+	TlwUuid u;
+	gint i;
+
+	for (i = 0; i < UUID_THREADS; i++)
+		t[i] = g_thread_new("uuid", uuid_worker, all + i * UUID_EACH);
+	for (i = 0; i < UUID_THREADS; i++)
+		g_thread_join(t[i]);
+	qsort(all, UUID_THREADS * UUID_EACH, sizeof(TlwUuid), uuid_cmp);
+	for (i = 1; i < UUID_THREADS * UUID_EACH; i++)
+		g_assert_true(all[i] != all[i - 1]);
+
+	u = tlw_uuid_random();
+	g_assert_true(u == tlw_uuid_from_u64s(tlw_uuid_hi(u), tlw_uuid_lo(u)));
+	g_assert_cmpuint((tlw_uuid_hi(u) >> 12) & 0xF, ==, 4);
+	text = tlw_uuid_to_str(u);
+	g_assert_cmpuint(strlen(text), ==, 36);
+	g_assert_cmpuint(tlw_uuid_hi_s(text), ==, tlw_uuid_hi(u));
+	g_assert_cmpuint(tlw_uuid_lo_s(text), ==, tlw_uuid_lo(u));
+	same = tlw_uuid_from_u64s_s(tlw_uuid_hi(u), tlw_uuid_lo(u));
+	g_assert_cmpstr(same, ==, text);
+}
+
 /*
  * test_expect:
  *
@@ -768,5 +836,6 @@ main(
 	g_test_add_func("/runtime/mul-div", test_mul_div);
 	g_test_add_func("/runtime/secret", test_secret);
 	g_test_add_func("/runtime/expect", test_expect);
+	g_test_add_func("/runtime/uuid", test_uuid);
 	return g_test_run();
 }

@@ -24,7 +24,9 @@ type TKind =
 	| KF32 | KF64 | KStr | KArray | KMap | KStruct | KSum | KEnum | KExtern | KGError | KTuple | KFn | KParam | KFuture
 	/* a newtype (0.39), only until the checks are done: erase_newtypes then
 	 * turns the type into its base, so the backends never see one */
-	| KNew;
+	| KNew
+	/* the built-in `uuid` (0.39): a 16-byte scalar, TlwUuid in C */
+	| KUuid;
 
 struct Type {
 	kind: TKind,
@@ -397,7 +399,7 @@ pure fn root_kind(c: Compiler, t: i64) -> TKind {
 }
 
 pure fn is_scalar(c: Compiler, t: i64) -> bool {
-	return is_int(c, t) || is_float(c, t) || c.types[t].kind == KBool || c.types[t].kind == KEnum;
+	return is_int(c, t) || is_float(c, t) || c.types[t].kind == KBool || c.types[t].kind == KEnum || c.types[t].kind == KUuid;
 }
 
 pure fn is_error(c: Compiler, t: i64) -> bool {
@@ -541,7 +543,7 @@ pure fn prim_name(k: TKind) -> str {
 	return match k {
 		KError => "<error>", KUnit => "()", KNever => "never", KBool => "bool", KI8 => "i8", KI16 => "i16",
 		KI32 => "i32", KI64 => "i64", KU8 => "u8", KU16 => "u16", KU32 => "u32", KU64 => "u64",
-		KInt => "int", KF32 => "f32", KF64 => "f64", KStr => "str", KGError => "GError", _ => "?",
+		KInt => "int", KF32 => "f32", KF64 => "f64", KStr => "str", KGError => "GError", KUuid => "uuid", _ => "?",
 	};
 }
 
@@ -826,6 +828,9 @@ pure fn made_elsewhere(c: Compiler, id: i64) -> bool {
 	let priv = it.is_private || (it.generic_of >= 0 && item_of(c, it.generic_of).is_private);
 	return priv && id / ITEM_SHIFT != c.cur_mod;
 }
+
+/* the string of a @gerror type's GQuark: "app-parse-error-quark" */
+pure fn error_domain_name(it: Item) -> own str = "${it.c_snake.replace("_", "-")}-quark";
 
 pure fn item_is_const(it: Item) -> bool {
 	return it.k is IConst;

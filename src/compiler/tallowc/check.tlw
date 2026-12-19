@@ -470,7 +470,7 @@ pure fn is_eq_type(c: Compiler, t: i64) -> bool {
 /* can they be ordered with `<` */
 pure fn is_ord_type(c: Compiler, t: i64) -> bool {
 	let r = nt_root(c, t);
-	return is_int(c, r) || is_float(c, r) || c.types[r].kind == KStr;
+	return is_int(c, r) || is_float(c, r) || c.types[r].kind == KStr || c.types[r].kind == KUuid;
 }
 
 /* ---- syntactic types ---- */
@@ -479,7 +479,7 @@ pure fn prim_kind(name: str) -> ?TKind {
 	return match name {
 		"bool" => some KBool, "i8" => some KI8, "i16" => some KI16, "i32" => some KI32, "i64" => some KI64,
 		"u8" => some KU8, "u16" => some KU16, "u32" => some KU32, "u64" => some KU64, "int" => some KInt,
-		"f32" => some KF32, "f64" => some KF64, "str" => some KStr, "GError" => some KGError,
+		"f32" => some KF32, "f64" => some KF64, "str" => some KStr, "uuid" => some KUuid, "GError" => some KGError,
 		_ => none,
 	};
 }
@@ -2009,7 +2009,7 @@ pure fn interpolable(c: Compiler, t: i64) -> bool {
 	}
 	let r = nt_root(c, t);
 	let k = c.types[r].kind;
-	return k == KStr || is_int(c, r) || is_float(c, r) || k == KBool || k == KError;
+	return k == KStr || is_int(c, r) || is_float(c, r) || k == KBool || k == KUuid || k == KError;
 }
 
 fn check_string(c: Compiler, e: Expr, parts: [StrPart]) {
@@ -2069,7 +2069,7 @@ fn method_prefix(c: Compiler, t: i64) -> own str {
 		KEnum => snake_case(item_of(c, x.item).name),
 		KExtern => snake_case(item_of(c, x.item).name),
 		KNew => snake_case(item_of(c, x.item).name),
-		_ => match is_int(c, t) || is_float(c, t) || x.kind == KBool {
+		_ => match is_int(c, t) || is_float(c, t) || x.kind == KBool || x.kind == KUuid {
 			true => prim_name(x.kind).dup(),
 			false => "".dup(),
 		},

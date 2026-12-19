@@ -1,0 +1,25 @@
+uuid.tlw:6:15: error[E0401]: the initializer: expected `str`, found `uuid`
+     6 | 	let s: str = a;
+       | 	             ^
+uuid.tlw:7:16: error[E0401]: the initializer: expected `uuid`, found `str`
+     7 | 	let b: uuid = "00000000-0000-0000-0000-000000000000";
+       | 	              ^
+uuid.tlw:8:12: error[E0414]: cannot cast `uuid` to `i64`
+     8 | 	let n = a as i64;
+       | 	          ^
+uuid.tlw:9:12: error[E0405]: invalid operands `uuid` and `uuid`
+     9 | 	let c = a + a;
+       | 	          ^
+uuid.tlw:10:10: error[E0401]: map keys must be `str` or `i64`, not `uuid`
+    10 | 	let m: {uuid: i64} = {};
+       | 	        ^
+uuid.tlw:10:23: error[E0401]: map keys must be `str` or `i64`
+    10 | 	let m: {uuid: i64} = {};
+       | 	                     ^
+uuid.tlw:11:44: error[E0405]: cannot compare `uuid` with `i64`
+    11 | 	print("${s} ${b} ${n} ${c} ${m.len()} ${a == 0}");
+       | 	                                          ^
+uuid.tlw:12:8: error[E0401]: argument `s` of `print`: expected `str`, found `uuid`
+    12 | 	print(a);
+       | 	      ^
+tallow: 8 errors

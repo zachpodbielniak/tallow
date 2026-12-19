@@ -25,6 +25,7 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 | =i8= .. =i64=, =u8= .. =u64= | =gint8= .. =gint64=, =guint8= .. =guint64= | narrow arithmetic is cast back: =((guint8)(a + b))= | values |
 | =1 << 62=, =1000000 * 1000000= (=i64= literals) | an integer literal that fits 32 bits is a plain C constant, so an =i64= operation on two of them (or a shift of one) widens the left operand: =((gint64)1 << 62)=, =((gint64)1000000 * 1000000)= | int_literal_width |
 | =int=, =f32=, =f64=, =bool= | =gint=, =gfloat=, =gdouble=, =gboolean= | | values |
+| =uuid= (0.39) | =TlwUuid=, an unsigned 128-bit integer by value; =?uuid= is =TlwOptUuid=, =[uuid]= a =GArray *=; =a == b= and =a > b= the C operators; ="${u}"= formats a temporary from =tlw_uuid_to_str(u)= | | uuid |
 | =own str= / =borrow str= | =gchar *= declared =g_autofree= / =const gchar *= | | ownership |
 | ="literal"= | =const gchar *= literal | =g_strdup= only where an owned string is needed | ownership |
 | =?T= (pointer) | nullable =T *= | =none= is =NULL= | values |

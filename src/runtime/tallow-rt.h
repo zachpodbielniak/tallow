@@ -33,6 +33,7 @@
 #include "tlw-sh.h"
 #include "tlw-math.h"
 #include "tlw-secret.h"
+#include "tlw-uuid.h"
 #include "tlw-num.h"
 #include "tlw-prop.h"
 #include "tlw-caps.h"

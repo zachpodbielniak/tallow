@@ -261,6 +261,11 @@ pure fn kind(b: Bc, t: i64) -> TKind {
 	if t < 0 {
 		return KError;
 	}
+	if b.c.types[t].kind == KUuid {
+		/* a uuid is its canonical text here (0.39): equal and ordered the
+		 * same; the runtime's `_s` functions take and give text */
+		return KStr;
+	}
 	return b.c.types[t].kind;
 }
 
@@ -324,7 +329,7 @@ pure fn mkind(c: Compiler, t: i64, ownp: bool) -> own str {
 		return "x:an unknown type".dup();
 	}
 	let x = c.types[t];
-	let k = x.kind;
+	let k = match x.kind { KUuid => KStr, o => o };
 	var q = "";
 	if x.nullable {
 		q = "?";
@@ -447,14 +452,19 @@ pure fn ext_item(b_in: own Bc, id: i64) -> own Bc {
 	let it = item_of(c, id);
 	let m = id / ITEM_SHIFT;
 	var params: [str] = [];
+	var texts = it.ret_ty >= 0 && c.types[it.ret_ty].kind == KUuid;
 	for prm in item_params(c, it) {
 		params.push(mkind(c, prm.ty, prm.ownp));
+		texts = texts || (prm.ty >= 0 && c.types[prm.ty].kind == KUuid);
 	}
 	var cname = "".dup();
 	var fallible = false;
 	match it.k {
 		IExternFn { cname = cn, fallible = fl, .. } => {
 			cname = cn.dup();
+			if texts {
+				cname = "${cn}_s";
+			}
 			fallible = fl;
 		}
 		_ => {}
@@ -485,7 +495,8 @@ pure fn ext_item(b_in: own Bc, id: i64) -> own Bc {
 	if ns.len() > 0 {
 		name = "${ns}.${it.name}";
 	}
-	var ret = mkind(c, it.ret_ty, it.ret_own);
+	/* the text of a uuid result is ours to free */
+	var ret = mkind(c, it.ret_ty, it.ret_own || (it.ret_ty >= 0 && c.types[it.ret_ty].kind == KUuid));
 	var free_fn = "".dup();
 	if it.ret_ty >= 0 {
 		free_fn = free_of(c, it.ret_ty);
@@ -1108,6 +1119,15 @@ pure fn cargs(b_in: own Bc, e: Expr, callee: Expr, args: [Expr]) -> own Bc {
 }
 
 /* the receiver of a builtin method */
+/* push the GQuark of a @gerror type, the one the generated C registers */
+pure fn error_domain(b_in: own Bc, t: i64) -> own Bc {
+	var b = b_in;
+	let it = item_of(b.c, b.c.types[t].item);
+	b = push_str(b, error_domain_name(it));
+	b = ext_rt(b, "g_quark_from_string", ["str"], "u32", false, "");
+	return callxr(b, 1);
+}
+
 pure fn crecv(b_in: own Bc, callee: Expr) -> own Bc {
 	var b = b_in;
 	match callee.k {
@@ -1169,6 +1189,35 @@ pure fn cbuiltin(b_in: own Bc, e: Expr, callee: Expr, args: [Expr]) -> own Bc {
 	if bi == BOptUnwrap {
 		b = crecv(b, callee);
 		return op0(b, OP_UNWRAP);
+	}
+	if bi == BErrorNew {
+		/* Domain.Code.error(msg): as g_error_new_literal (0.39) */
+		b = cx(b, args[0]);
+		b = crecv(b, callee);
+		b = error_domain(b, recv_ty(callee));
+		return op0(b, OP_NEW_ERR);
+	}
+	if bi == BErrorMatches {
+		/* the code, and only then the domain */
+		b = crecv(b, callee);
+		b = tmp(b);
+		let te = b.r;
+		b = op1(b, OP_STORE, te);
+		b = op1(b, OP_LOAD, te);
+		b = op1(b, OP_GETF, 1);
+		b = cx(b, args[0]);
+		b = op0(b, OP_EQ);
+		b = jump(b, OP_JF);
+		let no = b.r;
+		b = op1(b, OP_LOAD, te);
+		b = op1(b, OP_GETF, 2);
+		b = error_domain(b, args[0].ty);
+		b = op0(b, OP_EQ);
+		b = jump(b, OP_JMP);
+		let end = b.r;
+		b = patch(b, no);
+		b = op1(b, OP_PUSH_BOOL, 0);
+		return patch(b, end);
 	}
 	if bi == BOptExpect {
 		b = crecv(b, callee);

@@ -597,7 +597,7 @@ pure fn step(vm_in: own Vm) -> own Vm {
 		return limit(vm, h4);
 	}
 	let op = vm.code[vm.pc];
-	if op < OP_JMP || op >= OP_TADD {
+	if op < OP_JMP || (op >= OP_TADD && op <= OP_TNEG) {
 		return step_a(vm, op);
 	}
 	if op < OP_NEW_ARR || op == OP_EXPECT {
@@ -1134,6 +1134,18 @@ pure fn step_c(vm_in: own Vm, op: i64) -> own Vm {
 		vm = alloc(vm, ORec { kind = K_ERROR, variant = 0, t = [T_REF, T_INT, T_INT], v = [m, 0, 0] }, 112);
 		let h24 = vm.r;
 		return push(vm, T_ERR, h24);
+	}
+	if op == OP_NEW_ERR {
+		vm.pc = pc + 1;
+		vm.tg.pop();
+		let dom = vm.st.pop();
+		vm.tg.pop();
+		let code = vm.st.pop();
+		vm.tg.pop();
+		let m = vm.st.pop();
+		vm = alloc(vm, ORec { kind = K_ERROR, variant = 0, t = [T_REF, T_INT, T_INT], v = [m, code, dom] }, 112);
+		let h25 = vm.r;
+		return push(vm, T_REF, h25);
 	}
 	if op == OP_TO_ERR || op == OP_ERR_VAL {
 		vm.pc = pc + 1;

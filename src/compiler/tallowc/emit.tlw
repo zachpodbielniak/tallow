@@ -118,7 +118,7 @@ pure fn c_string(s: str) -> own str {
 pure fn scalar_ctype(k: TKind) -> str {
 	return match k {
 		KBool => "gboolean", KI8 => "gint8", KI16 => "gint16", KI32 => "gint32", KI64 => "gint64",
-		KU8 => "guint8", KU16 => "guint16", KU32 => "guint32", KU64 => "guint64", KInt => "gint",
+		KU8 => "guint8", KU16 => "guint16", KU32 => "guint32", KU64 => "guint64", KInt => "gint", KUuid => "TlwUuid",
 		KF32 => "gfloat", KF64 => "gdouble", _ => "void",
 	};
 }
@@ -126,7 +126,7 @@ pure fn scalar_ctype(k: TKind) -> str {
 pure fn opt_stem(k: TKind) -> str {
 	return match k {
 		KBool => "Bool", KI8 => "I8", KI16 => "I16", KI32 => "I32", KI64 => "I64", KU8 => "U8",
-		KU16 => "U16", KU32 => "U32", KU64 => "U64", KInt => "Int", KF32 => "F32", KF64 => "F64",
+		KU16 => "U16", KU32 => "U32", KU64 => "U64", KInt => "Int", KF32 => "F32", KF64 => "F64", KUuid => "Uuid",
 		_ => "?",
 	};
 }
@@ -432,6 +432,12 @@ fn format_piece(em: Em, e: Expr, spec_opt: ?str, f: Buf, args: Buf) {
 	if k == KStr {
 		f.push("${fl}s");
 		args.push(", ${code}");
+	} else if k == KUuid {
+		/* its text in a temporary (0.39) */
+		let s = stmt_tmp(em, TY_STR, true, "u");
+		em.pre().push("${s} = tlw_uuid_to_str(${code});\n");
+		f.push("${fl}s");
+		args.push(", ${s}");
 	} else if k == KBool {
 		f.push("${fl}s");
 		args.push(", tlw_bool_str(${code})");
@@ -5656,7 +5662,7 @@ fn emit_enum_helpers(em: Em, it: Item) -> own str {
 	let c = em.c;
 	let s = it.c_snake;
 	if it.gtype == "error" {
-		return "G_DEFINE_QUARK(${s.replace("_", "-")}-quark, ${s})\n\n";
+		return "G_DEFINE_QUARK(${error_domain_name(it)}, ${s})\n\n";
 	}
 	if it.gtype != "enum" {
 		return "".dup();

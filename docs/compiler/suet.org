@@ -107,7 +107,7 @@ Grouped as the step dispatches them (=OP_*= in =suet.bc=; =tallow-suet disasm= p
 |-------+---------|
 | constants | =push_unit=, =push_int v=, =push_bool v=, =push_float bits=, =push_str k=, =push_none=, =push_fn f=, =push_enum k= |
 | slots | =load s=, =store s=, =load_cap i=, =store_cap i= (a closure's captures), =pop=, =dup=, =swap= |
-| integers | =add sub mul div mod divu modu powi powu neg band bor bxor shl shr shru bnot=, =trunc bits signed= (wrap to a narrow type); =tadd tsub tmul tpow tneg=, each with the operand's bits (0.39): signed arithmetic that panics when the result does not fit |
+| integers | =add sub mul div mod divu modu powi powu neg band bor bxor shl shr shru bnot=, =trunc bits signed= (wrap to a narrow type); =new_err= (an error value from message, code and domain: a =@gerror= type, 0.39), =tadd tsub tmul tpow tneg=, each with the operand's bits (0.39): signed arithmetic that panics when the result does not fit |
 | floats | =fadd fsub fmul fdiv powf fneg= |
 | compare | =eq ne lt le gt ge=, unsigned =ltu leu gtu geu=, =feq= ... =fge=, =scmp op= (strings), =not= |
 | convert | =i2f u2f f2i f2u= |

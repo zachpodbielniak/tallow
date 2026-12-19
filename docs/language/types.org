@@ -26,6 +26,32 @@ Arithmetic needs both operands of one type; convert with =as= (=n as i64=, =c as
 :END:
 =str=, =[T]=, ={K: V}=, structs, sums with payloads, extern types and =GError= are pointers. A pointer slot either *owns* its value (frees it) or *borrows* it. Write =own T= / =borrow T=; the defaults are: parameters and returns borrow, struct and variant fields own, container elements own. See [[file:ownership.org][ownership]].
 
+** =uuid=
+:PROPERTIES:
+:CUSTOM_ID: uuid
+:END:
+=uuid= (0.39) is a built-in scalar of 16 bytes, passed by value and without a heap object: an identifier that is not an =i64= or a =str= by accident. It goes into structs, arrays, optionals, tuples and newtypes (=newtype AccountId = uuid;=) and through =pure= code.
+
+#+begin_src tallow :tangle check
+import tallow.uuid;
+
+struct Event {
+	id: uuid,
+	cause: ?uuid,
+}
+
+fn main() {
+	let first = Event { id = uuid_v7(), cause = none };
+	let second = Event { id = uuid_v7(), cause = first.id };
+	print("${second.id} after ${first.id}: ${second.id > first.id}");
+}
+#+end_src
+
+- ~==~ and the orderings compare the bytes, most significant first, so version 7 ids sort by the time they were made. There is no arithmetic and no =as=.
+- It interpolates as the 36 characters of RFC 9562, in lower case.
+- [[file:../reference/stdlib.org::#uuid][tallow.uuid]] reads and makes them. There is no uuid literal.
+- In C it is =TlwUuid=, an unsigned 128-bit integer. It is no map key, GObject property or =prop= parameter yet, and a function with one in its signature is left out of the =.gir=.
+
 * Optionals
 :PROPERTIES:
 :CUSTOM_ID: optionals

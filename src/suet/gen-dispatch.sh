@@ -4,7 +4,8 @@
 # gen-dispatch.sh - generate suet's dispatch table: every C function the
 # given Tallow sources declare with `extern fn ... = "cname"` (and every
 # `free "fn"` of an extern type), plus the runtime functions the bytecode
-# compiler calls directly, as { "name", (gpointer)name } entries.
+# compiler calls directly, as { "name", (gpointer)name } entries. A function
+# with a `uuid` in its signature is the one on text, NAME_s (tlw-uuid.h).
 #
 # Usage: bash src/suet/gen-dispatch.sh FILE.tlw... > suet-dispatch.c
 # Example: bash src/suet/gen-dispatch.sh std/tallow/prelude.tlw std/tallow/math.tlw
@@ -13,7 +14,7 @@ set -euo pipefail
 
 # the runtime functions suet.compile emits calls to
 EXTRA=(tlw_cmd_new tlw_cmd_word tlw_cmd_pipe tlw_cmd_redirect tlw_cmd_status tlw_cmd_check
-       tlw_cmd_output tlw_cmd_run tlw_cmd_free tlw_proc_free tlw_glob tlw_contract_failed tlw_fuzz_alarm
+       tlw_cmd_output tlw_cmd_run tlw_cmd_free tlw_proc_free tlw_glob tlw_contract_failed tlw_fuzz_alarm g_quark_from_string
        suet_prop_get_int suet_prop_get_bool suet_prop_get_f64 suet_prop_get_str suet_prop_get_obj
        suet_prop_set_int suet_prop_set_bool suet_prop_set_f64 suet_prop_set_str suet_prop_set_obj)
 
@@ -30,7 +31,8 @@ gen_dispatch () {
 
 	mapfile -t names < <(
 		{
-			grep -hoE '^(pure )?extern fn [^=]*= "[A-Za-z_][A-Za-z0-9_]*"' "$@" | sed -E 's/.*= "([^"]*)"$/\1/'
+			grep -hoE '^(pure )?extern fn [^=]*= "[A-Za-z_][A-Za-z0-9_]*"' "$@" \
+				| sed -E '/[( ]uuid[,) ]/ s/"$/_s"/; s/.*= "([^"]*)"$/\1/'
 			grep -hoE '^extern type [^=]*= "[^"]*" free "[A-Za-z_][A-Za-z0-9_]*"' "$@" | sed -E 's/.*free "([^"]*)"$/\1/'
 			printf '%s\n' "${EXTRA[@]}"
 		} | sort -u

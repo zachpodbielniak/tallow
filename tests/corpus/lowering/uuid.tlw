@@ -1,0 +1,16 @@
+/* the built-in uuid (0.39): a 16-byte scalar, TlwUuid in C */
+extern fn make(hi: u64, lo: u64) -> uuid = "tlw_uuid_from_u64s";
+
+struct Row {
+	id: uuid,
+	parent: ?uuid,
+}
+
+pure fn newer(a: uuid, b: uuid) -> bool = a > b;
+
+fn main() {
+	let a = make(1, 2);
+	let r = Row { id = a, parent = none };
+	let ids: [uuid] = [a, make(3, 4)];
+	print("${newer(ids[1], r.id)} ${a == ids[0]} ${r.parent ?? a}");
+}
