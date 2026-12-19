@@ -45,6 +45,7 @@ tparam      = 'unit' IDENT | IDENT ( ':' IDENT )? ;        (* `unit u`: a unit v
 iface       = 'iface' IDENT '{' ( 'fn' IDENT '(' params ')' ( '->' type )? ';' )* '}' ;   [0.6]
 impl        = 'impl' path 'for' path '{' fn* '}' ;                                     [0.6]
 attribute   = '@' 'critical'                               (* before a function with a contract; 0.39 *)
+            | '@' 'point'                                  (* before a newtype over a number; 0.39 *)
             | '@' 'private'                                (* before a newtype, struct or type; 0.39 *)
             | '@' 'secret'                                 (* before a newtype; 0.39 *)
             | '@' 'specialize' ( '(' path ( ',' path )* ')' )?

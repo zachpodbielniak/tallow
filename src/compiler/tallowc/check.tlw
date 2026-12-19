@@ -281,6 +281,10 @@ fn resolve_newtype(c: Compiler, id: i64) -> i64 {
 		c.d.error(it.loc, "E1601", "a `@private` newtype cannot stand for `${tname(c, t)}`: `.raw()` would let other modules change the value in place; use a `@private struct` with that field");
 		t = -1;
 	}
+	if t >= 0 && it.is_point && !is_number(c, t) {
+		c.d.error(it.loc, "E1607", "a `@point` newtype stands for a number, not `${tname(c, t)}`: its values subtract and shift");
+		t = -1;
+	}
 	if t >= 0 && it.is_secret {
 		let r = nt_root(c, t);
 		let bytes = c.types[r].kind == KArray && c.types[r].elem >= 0 && c.types[c.types[r].elem].kind == KU8 && !c.types[c.types[r].elem].nullable;
@@ -5883,6 +5887,40 @@ fn check_op_neg(c: Compiler, e: Expr, operand: Expr) {
 	op_finish(c, e, fid, 0);
 }
 
+/*
+ * check_point_op: `+` and `-` on a `@point` newtype (0.39), a place on a
+ * line such as a time: two of one subtract to a base value, a base value
+ * moves one, and two do not add. FALSE when neither operand is one.
+ */
+fn check_point_op(c: Compiler, e: Expr, op: Op, lt: i64, rt: i64) -> bool {
+	if (op != OpAdd && op != OpSub) || !(is_point(c, lt) || is_point(c, rt)) {
+		return false;
+	}
+	if is_point(c, lt) {
+		let base = item_of(c, c.types[lt].item).nt_base;
+		if op == OpSub && ty_equal(c, lt, rt) {
+			set(c, e, base, MValue);
+			return true;
+		}
+		if ty_equal(c, rt, base) {
+			set(c, e, lt, MValue);
+			return true;
+		}
+	} else if op == OpAdd && ty_equal(c, lt, item_of(c, c.types[rt].item).nt_base) {
+		set(c, e, rt, MValue);
+		return true;
+	}
+	var pt = lt;
+	if !is_point(c, lt) {
+		pt = rt;
+	}
+	let n = tname(c, pt);
+	let b = tname(c, item_of(c, c.types[pt].item).nt_base);
+	c.d.error(e.loc, "E0405", "invalid operands `${tname(c, lt)}` and `${tname(c, rt)}`: `${n}` is a `@point`, so `${n} - ${n}` is a `${b}`, `${n} + ${b}` and `${n} - ${b}` are a `${n}`, and nothing else adds or subtracts");
+	set(c, e, TY_ERROR, MValue);
+	return true;
+}
+
 /* what to do about an operator a newtype does not have */
 pure fn newtype_op_hint(c: Compiler, lt: i64, rt: i64) -> own str {
 	if c.types[lt].kind == KNew || c.types[rt].kind == KNew {
@@ -5926,6 +5964,9 @@ fn check_binary(c: Compiler, e: Expr, op: Op, l: Expr, r: Expr, expect: i64) {
 	if (is_secret(c, lt) || is_secret(c, rt)) && !(l.k is ENone) && !(r.k is ENone) {
 		c.d.error(e.loc, "E1605", "a `@secret` value is not compared with an operator: how long `==` takes tells how much of it was right; expose both and compare them in constant time");
 		set(c, e, TY_BOOL, MValue);
+		return;
+	}
+	if check_point_op(c, e, op, lt, rt) {
 		return;
 	}
 	if is_op_type(c, lt) && !(l.k is ENone) && !(r.k is ENone) {
@@ -7651,6 +7692,11 @@ fn check_assign_k(c: Compiler, s: Stmt, target: Expr, value: Expr, compound: boo
 			c.d.error(value.loc, "E1101", "cannot ${unit_op_verb(op)} `${tname(c, value.ty)}` to `${tname(c, tt)}`: the units `${unit_show_vs(tunit(c, value.ty), tunit(c, tt))}` and `${unit_show_vs(tunit(c, tt), tunit(c, value.ty))}` differ${unit_hint(c, value.ty, tt)}");
 			return;
 		}
+	}
+	if compound && is_point(c, tt) && (op == OpAdd || op == OpSub) {
+		/* a point moves by a value of its base (0.39) */
+		coerce(c, value, item_of(c, c.types[tt].item).nt_base, false, "the right-hand side");
+		return;
 	}
 	if compound {
 		coerce(c, value, tt, false, "the right-hand side");

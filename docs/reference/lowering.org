@@ -316,3 +316,4 @@ Newtypes (tallow 0.39) are checked by the compiler and erased: the C is the C of
 | =@private newtype=, =@private struct=, =@private type= | nothing: the rule is checked, the C is the C without it | private_types |
 | =@secret newtype ApiKey = str;=, an owned =ApiKey= (0.39) | the base type, released by wiping it: =gchar *k __attribute__((cleanup(tlw_secret_cleanup))) = NULL;=, =g_clear_pointer(&self->key, tlw_secret_free)=, =(GDestroyNotify)tlw_secret_free= for elements; =[u8]= with =tlw_secret_bytes_cleanup= / =tlw_secret_bytes_free= | secret |
 | =k.expose()= | the value itself, borrowed: =k= | secret |
+| =@point newtype Seat = i64;=, =b - a=, =s + 4=, =s += 4= (0.39) | the base type's operators: =(b - a)=, =(s + 4)=, =s += 4;= | point |

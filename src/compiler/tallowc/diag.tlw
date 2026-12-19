@@ -384,6 +384,7 @@ diag_codes() = [
 	"E1604 @private on something without a constructor",
 	"E1605 secret value would be shown or compared",
 	"E1606 @secret on something that is not a newtype",
+	"E1607 @point on something that is not a newtype over a number",
 	"E1703 @critical on something that cannot be proved",
 	"E1704 critical contract not proved",
 	"W1701 unwrap without a reason",

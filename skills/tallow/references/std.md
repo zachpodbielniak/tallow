@@ -10,6 +10,17 @@ Full tables: `docs/reference/stdlib.org`. All pure unless marked *effect*. Parse
 import tallow.uuid;
 let id = uuid_v7();                      /* effect; ascending per process; also uuid_v4, _v6, _v1 */
 let u = uuid_parse(text)?;               /* UuidError.Length / Hyphen / Digit */
-u.version(); u.variant(); u.bytes(); uuid_from_bytes(b) /* ?uuid */; uuid_v5(uuid_ns_dns(), "example.org");
+u.version(); u.variant(); u.bytes(); uuid_from_bytes(b) /* ?uuid */; uuid_v5(uuid_ns_dns(), "example.org"); u.time() /* ?Timestamp */;
 ```
 C: `TlwUuid` (`unsigned __int128`) in `tlw-types.h`, functions in `tlw-uuid.{h,c}`. suet holds the text; an extern fn with a `uuid` in its signature calls `NAME_s` there.
+
+## tallow.time (RFC 3339)
+
+```tallow
+import tallow.time;                      /* units ns us ms minute hour day on tallow.units' s */
+let t = timestamp_parse("1996-12-19T16:39:57-08:00")?;   /* TimeError.Syntax / Range / NoOffset / Precision */
+let due = t + 90<minute>.to<us>();       /* Timestamp: @point newtype of i64<us>; duration = i64<us> */
+let left: i64<us> = due - t;             /* t + t, t * 2 are E0405 */
+due.to_str(); due.to_str_at(60<minute>); due.utc().year; t.unix() /* i64<s> */; timestamp_now() /* effect */;
+```
+Integers convert only to a finer unit. No time zones, no leap seconds. `to_str` requires years 0000–9999, which every parsed value has.

@@ -1,0 +1,45 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * Properties of tallow.time (`make fuzz-self`): what it writes it reads
+ * back, at any offset, and the calendar inverts.
+ */
+import tallow.time;
+
+/* any moment RFC 3339 can write survives its text, in UTC and at an offset */
+pure fn text_round_trip(at: i64, off: i64) -> bool
+	requires at >= -62167000000000000 && at <= 253402000000000000
+	requires off > -1440 && off < 1440
+	ensures result
+{
+	let t = Timestamp(at as i64<us>);
+	let zone = off as i64<minute>;
+	return same(t.to_str(), t) && same(t.to_str_at(zone), t);
+}
+
+pure fn same(text: str, t: Timestamp) -> bool {
+	return match timestamp_parse(text) { ok u => u == t, err e => false };
+}
+
+/* a moment's fields name it again */
+pure fn fields_round_trip(at: i64, off: i64) -> bool
+	requires at >= -62167000000000000 && at <= 253402000000000000
+	requires off > -1440 && off < 1440
+	ensures result
+{
+	let t = Timestamp(at as i64<us>);
+	let zone = off as i64<minute>;
+	return timestamp_of(t.at(zone)) == t;
+}
+
+/* whatever the reader accepts can be written, and reads the same */
+pure fn any_text(s: str) -> bool
+	ensures result
+{
+	return match timestamp_parse(s) { ok t => same(t.to_str(), t), err e => e.message.len() > 0 };
+}
+
+test "a leap second is the second after it" {
+	let a = timestamp_parse("2016-12-31T23:59:60.5Z")?;
+	let b = timestamp_parse("2017-01-01T00:00:00.5Z")?;
+	assert(a == b);
+}

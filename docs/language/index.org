@@ -32,6 +32,6 @@
 | [[file:contracts.org][Contracts]] | =requires=, =ensures=, =decreases=, loop =invariant=; runtime checks, =tallow verify= (SMT) and =tallow fuzz= (0.31) | 0.15.0 |
 | [[file:capabilities.org][Capabilities]] | =uses fs("/tmp"), net, exec, env, ffi, gui;=, checked through calls; the Landlock + seccomp sandbox =main= applies; =tallow check --caps= | 0.18.0 |
 | [[file:units.org][Units of measure]] | =unit m;=, =f64<m/s>=, =5.0<m>=: units checked at compile time, erased in the C; =tallow.units= | 0.30.0 |
-| [[file:newtypes.org][Newtypes]] | =newtype Email = str;=: a distinct type with the C of its base; =Email(x)=, =.raw()=; =@private=: types only their module makes; =@secret=: values that do not print | 0.39.0 |
+| [[file:newtypes.org][Newtypes]] | =newtype Email = str;=: a distinct type with the C of its base; =Email(x)=, =.raw()=; =@private=: types only their module makes; =@secret=: values that do not print; =@point=: positions | 0.39.0 |
 | [[file:math.org][Math]] | =**=, operators on your own types (=tallow.ops=), =tallow.math=, =tallow.num= (=BigInt=, =Rational=, =BigFloat=), =uses pkg= | 0.15.0 |
 | [[file:reload-state.org][Reload state]] | =@state= (the state a hot reload keeps), =@migrate= (pure functions carrying it across a layout change) | 0.29.0 |

@@ -471,6 +471,9 @@ The root file or an imported file could not be read.
 ** E1606 @secret on something that is not a newtype
 (0.39.0) =@secret= goes before a =newtype= over =str= or =[u8]=. To protect a field of a struct, give the field a secret type.
 
+** E1607 @point on something that is not a newtype over a number
+(0.39.0) =@point= gives a newtype the arithmetic of positions (two subtract to a distance, a distance moves one), so its base has to be a number, with or without a unit. See [[file:../language/newtypes.org::#point][@point]].
+
 ** E1703 @critical on something that cannot be proved
 (0.39.0) =@critical= goes before a function with a =requires= or =ensures=, because that is what a strict build proves. A generic or async function is not supported by the verifier, and neither a struct nor a type has a contract. See [[file:../language/contracts.org::#critical][@critical]].
 

@@ -393,6 +393,11 @@ pure fn is_secret(c: Compiler, t: i64) -> bool {
 	return false;
 }
 
+/* is t a `@point` newtype (0.39)? */
+pure fn is_point(c: Compiler, t: i64) -> bool {
+	return t >= 0 && c.types[t].kind == KNew && !c.types[t].nullable && item_of(c, c.types[t].item).is_point;
+}
+
 /* the kind a value of type t has in the C: a newtype's is its base's */
 pure fn root_kind(c: Compiler, t: i64) -> TKind {
 	return c.types[nt_root(c, t)].kind;

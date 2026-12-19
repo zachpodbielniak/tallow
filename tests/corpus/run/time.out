@@ -1,0 +1,54 @@
+1985-04-12T23:20:50.52Z = 482196050520000 = 1985-04-12T23:20:50.52Z
+1996-12-19T16:39:57-08:00 = 851042397000000 = 1996-12-20T00:39:57Z
+1990-12-31T23:59:60Z = 662688000000000 = 1991-01-01T00:00:00Z
+1990-12-31T15:59:60-08:00 = 662688000000000 = 1991-01-01T00:00:00Z
+1937-01-01T12:00:27.87+00:20 = -1041337172130000 = 1937-01-01T11:40:27.87Z
+0000-01-01T00:00:00Z = -62167219200000000 = 0000-01-01T00:00:00Z
+9999-12-31T23:59:59.999999Z = 253402300799999999 = 9999-12-31T23:59:59.999999Z
+1970-01-01T00:00:00Z = 0 = 1970-01-01T00:00:00Z
+1969-12-31T23:59:59.999999Z = -1 = 1969-12-31T23:59:59.999999Z
+2000-02-29t12:00:00z = 951825600000000 = 2000-02-29T12:00:00Z
+2024-12-31T23:59:59.1234560000Z = 1735689599123456 = 2024-12-31T23:59:59.123456Z
+
+Syntax: not an RFC 3339 date-time (like 1985-04-12T23:20:50.52Z): ``
+Syntax: not an RFC 3339 date-time (like 1985-04-12T23:20:50.52Z): `2024`
+Syntax: not an RFC 3339 date-time (like 1985-04-12T23:20:50.52Z): `2024-01-02`
+Syntax: not an RFC 3339 date-time (like 1985-04-12T23:20:50.52Z): `2024-01-02 03:04:05Z`
+Syntax: not an RFC 3339 date-time (like 1985-04-12T23:20:50.52Z): `2024-1-02T03:04:05Z`
+Syntax: not an RFC 3339 date-time (like 1985-04-12T23:20:50.52Z): `2024-01-02T03:04Z`
+Syntax: a digit must follow the `.` in `2024-01-02T03:04:05.Z`
+Syntax: something follows the date-time in `2024-01-02T03:04:05Zz`
+Syntax: the offset of `2024-01-02T03:04:05+0100` must be `Z`, `+hh:mm` or `-hh:mm`
+Syntax: the offset of `2024-01-02T03:04:05+1:00` must be `Z`, `+hh:mm` or `-hh:mm`
+Syntax: not an RFC 3339 date-time (like 1985-04-12T23:20:50.52Z): ` 2024-01-02T03:04:05Z`
+Syntax: not an RFC 3339 date-time (like 1985-04-12T23:20:50.52Z): `2024/01/02T03:04:05Z`
+NoOffset: `2024-01-02T03:04:05` has no offset from UTC: end it with `Z` or one like `+01:00`
+NoOffset: `2024-01-02T03:04:05.25` has no offset from UTC: end it with `Z` or one like `+01:00`
+Range: `2023-02-29T00:00:00Z` names no date and time that exists
+Range: `1900-02-29T00:00:00Z` names no date and time that exists
+Range: `2024-13-01T00:00:00Z` names no date and time that exists
+Range: `2024-00-01T00:00:00Z` names no date and time that exists
+Range: `2024-04-31T00:00:00Z` names no date and time that exists
+Range: `2024-01-00T00:00:00Z` names no date and time that exists
+Range: `2024-01-01T24:00:00Z` names no date and time that exists
+Range: `2024-01-01T00:60:00Z` names no date and time that exists
+Range: `2024-01-01T00:00:61Z` names no date and time that exists
+Range: the offset of `2024-01-01T00:00:00+24:00` is out of range
+Range: the offset of `2024-01-01T00:00:00+00:60` is out of range
+Range: `9999-12-31T23:59:59-00:01` is outside the years 0000 to 9999 in UTC
+Range: `0000-01-01T00:00:00+00:01` is outside the years 0000 to 9999 in UTC
+Range: `9999-12-31T23:59:60Z` is outside the years 0000 to 9999 in UTC
+Range: `2024-06-15T12:30:60Z` has a leap second where none can be
+Range: `2024-12-31T23:59:60+01:00` has a leap second where none can be
+Precision: `2024-01-02T03:04:05.1234567Z` is finer than a microsecond
+2024-01-02T03:04:05.123456Z
+
+2024-02-29T00:15:00Z 2700000000 5400000000 true true
+2024-02-27T23:30:01.5Z 1500000
+2024-02-29T05:00:00+05:30 2024-02-28T20:00:00-03:30 true
+2024 2 29 0 30 0 weekday 3 unix 1709163000
+true true
+1969-12-31T23:59:59Z 3 -1
+true 2020-03-26T00:00:00Z
+true 10000
+true true true

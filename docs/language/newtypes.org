@@ -176,6 +176,36 @@ What it does not do:
 - What =.expose()= is copied into (the header above) is an ordinary string.
 - =inline c= and a debugger see the memory. On suet the checks are the same, but strings live in the VM's heap and are not wiped.
 
+* Places on a line: =@point=
+:PROPERTIES:
+:CUSTOM_ID: point
+:END:
+Some numbers are positions rather than amounts: a moment, a seat in a row, an offset in a file. The distance between two is meaningful and their sum is not. =@point= before a =newtype= over a number gives it exactly that arithmetic, with =N= the newtype and =B= its base:
+
+| Expression | Type |
+|------------+------|
+| =N - N= | =B= |
+| =N + B=, =B + N=, =N - B= | =N= |
+| =n += b=, =n -= b= | |
+| =N + N=, =B - N=, =N * 2=, =-N= | E0405 |
+
+#+begin_src tallow :tangle check
+import tallow.units;
+
+@point
+newtype Odometer = i64<m>;
+
+fn main() {
+	let start = Odometer(120000<m>);
+	var now = start;
+	now += 850<m>;
+	let trip: i64<m> = now - start;
+	print("${trip} m, next service at ${start + 15000<m>}");
+}
+#+end_src
+
+[[file:../reference/stdlib.org::#time][tallow.time]]'s =Timestamp= is one: a timestamp minus a timestamp is a duration, and a timestamp plus a duration is a timestamp. On anything but a newtype over a number =@point= is E1607.
+
 * The C
 :PROPERTIES:
 :CUSTOM_ID: lowering
@@ -197,6 +227,7 @@ A newtype has no C of its own: no typedef, no wrapper, no call. =AccountId(7)= i
 | E1603 | making or changing a =@private= type's value outside its module |
 | E1604 | =@private= on something without a constructor |
 | E1605 | a =@secret= value interpolated, compared, used as a key, or read without =.expose()= |
+| E1607 | =@point= on something that is not a newtype over a number |
 | E1606 | =@secret= on something that is not a newtype |
 | E0401 | the base type where the newtype goes, or the reverse; the message says which form to write |
 | E0405 | an operator the newtype does not have |

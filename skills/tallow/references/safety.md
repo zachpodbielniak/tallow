@@ -47,3 +47,7 @@ Signed `+ - * **` and unary `-` panic when the result does not fit (`tallow: pan
 `strict: true` in `tallow.yaml`, or `--strict`: every `W` code is an error, `--overflow=wrap` is refused, and each `@critical` function's contract must be proved by z3/cvc5 (E1704, with the failed obligations as notes; no solver is an error too). `@critical` needs `requires`/`ensures` on a non-generic, non-async function (E1703).
 
 `tallow check --unsafe-report [FILE]` prints YAML: `total`, `counts` per kind (`inline c/lua/bash`, `extern fn`, `unsafe`, `wrapping`, `unwrap`, `expect`, `expose`), `places` with `file`, `line`, `kind`, `what`. Own modules only. New warning: `diag_warn()` + `W17xx` in `diag.tlw`, docs, an `expect_warnings()` test; new named risk: `note_risk()` + `risk_kinds()`.
+
+## `@point`: positions
+
+`@point newtype Seat = i64;` (number base, else E1607): `Seat - Seat` is `i64`, `Seat ± i64` and `i64 + Seat` are `Seat`, `+=`/`-=` take `i64`; `Seat + Seat`, `* 2`, unary `-` are E0405. Combines with units (`Timestamp = i64<us>`).

@@ -195,15 +195,62 @@ UUIDs as RFC 9562 defines them (0.39), on the built-in type [[file:../language/t
 | =uuid_v6()=, =uuid_v1()= | =-> uuid= — 100 ns ticks with a random clock sequence and node; ascending like version 7 (version 1's order does not show in its bytes) |
 | =uuid_v5(ns, name)=, =uuid_v3(ns, name)= | =(uuid, str) -> uuid= — from a name: SHA-1, and MD5 for what already uses it |
 | =uuid_v8(hi, lo)= | =(u64, u64) -> uuid= — your own 122 bits |
-| =uuid_v7_of(at, rand_a, rand_b)= | =(u64, u64, u64) -> uuid= — version 7 from given parts; =at= in milliseconds since the Unix epoch |
+| =uuid_v7_of(at, rand_a, rand_b)= | =(Timestamp, u64, u64) -> uuid= — version 7 from given parts; =at= is a [[#time][=Timestamp=]] from 1970 on |
 | =uuid_v1_of(ticks, clock_seq, node)=, =uuid_v6_of(..)= | =(u64, u64, u64) -> uuid= |
 | =uuid_parse(s)= | =str -> uuid ! GError= — the text form of section 4 and nothing else: 36 characters, hyphens at 8, 13, 18 and 23, digits in either case. A =UuidError=: =Length=, =Hyphen= or =Digit= |
 | =uuid_to_str(u)= | =uuid -> own str= — lower case; what ="${u}"= prints |
 | =uuid_bytes(u)=, =uuid_from_bytes(b)= | =uuid -> own [u8]=, =[u8] -> ?uuid= — the 16 bytes in network order; =none= for any other number of bytes |
 | =uuid_hi(u)=, =uuid_lo(u)=, =uuid_from_u64s(hi, lo)= | the halves |
 | =uuid_version(u)=, =uuid_variant(u)= | =uuid -> i64=, =uuid -> UuidVariant= (=Ncs=, =Rfc9562=, =Microsoft=, =Reserved=) |
-| =uuid_unix_ms(u)= | =uuid -> ?i64= — when a version 7, 6 or 1 uuid was made, in milliseconds since the Unix epoch |
+| =uuid_time(u)= | =uuid -> ?Timestamp= — when a version 7, 6 or 1 uuid was made |
 | =uuid_nil()=, =uuid_max()= | the two special values |
 | =uuid_ns_dns()=, =uuid_ns_url()=, =uuid_ns_oid()=, =uuid_ns_x500()= | the namespaces of section 6.6 |
 
 The random bits are =getrandom(2)='s; without it the program panics rather than falling back to something weaker. The vectors of the RFC's appendices A and B are in =tests/corpus/run/uuid.tlw=.
+
+* tallow.time
+:PROPERTIES:
+:CUSTOM_ID: time
+:END:
+Moments and durations (0.39), by value and =pure= but for the clock.
+
+#+begin_src tallow :tangle check
+import tallow.time;
+
+fn main() -> int ! GError {
+	let sent = timestamp_parse("1996-12-19T16:39:57-08:00")?;
+	let due = sent + 90<minute>.to<us>();
+	let left: i64<us> = due - sent;
+	print("${due.to_str()}, ${left} us left, ${due > sent}");
+	return 0;
+}
+#+end_src
+
+- *A =Timestamp=* is microseconds since 1970-01-01T00:00:00Z, a [[file:../language/newtypes.org::#point][=@point= newtype]] of =i64<us>=. Two compare and subtract; a duration moves one. ="${t}"= prints the number; =t.to_str()= the text.
+- *A duration* is a number with a unit, =i64<us>=. The module declares =ns=, =us=, =ms=, =minute=, =hour= and =day= on =tallow.units='s =s=, so durations multiply, divide and convert by [[file:../language/units.org::#scaled][the rules of units]]: =1500<ms>.to<us>()=. An integer converts only to a finer unit.
+- *No time zones*: an offset from UTC is given or read, never looked up. No leap seconds either, as in Unix time.
+
+| Function | Type |
+|----------+------|
+| =timestamp_now()= | =-> Timestamp= — the system clock, which may be set back |
+| =timestamp_parse(text)= | =str -> Timestamp ! GError= — RFC 3339 section 5.6, offset required |
+| =timestamp_parse_down(text)= | the same, dropping what is finer than a microsecond |
+| =timestamp_to_str(t)= | =Timestamp -> own str= — =1985-04-12T23:20:50.52Z=: UTC, decimals only as needed |
+| =timestamp_to_str_at(t, offset)= | the same moment at an =offset: i64<minute>= |
+| =timestamp_at(t, offset)=, =timestamp_utc(t)= | =-> own DateTime= — =year=, =month=, =dom=, =hh=, =mm=, =ss=, =micro=, =offset= |
+| =timestamp_of(f)= | =DateTime -> ?Timestamp= — =none= when no such date and time exists |
+| =timestamp_weekday(t)= | =-> i64= — 1 for Monday to 7 for Sunday, in UTC |
+| =timestamp_unix(t)=, =timestamp_from_unix(n)= | whole seconds, =i64<s>=, rounded down |
+| =timestamp_in_range(t)= | can RFC 3339 write it: years 0000 to 9999; =to_str= requires it, and everything =timestamp_parse= returns is |
+| =days_from_civil(y, m, d)=, =civil_from_days(n)=, =days_in_month(y, m)=, =is_leap_year(y)= | the proleptic Gregorian calendar |
+
+A text that is refused fails with a =TimeError=:
+
+| Code | Meaning |
+|------+---------|
+| =Syntax= | not the form of section 5.6; a blank in place of the =T= is not in the grammar |
+| =Range= | a field no date or time has (month 13, 29 February 2023, 24:00), a leap second that is not the last second of a month in UTC, or a moment outside the years 0000 to 9999 |
+| =NoOffset= | a local time: no =Z= or =+hh:mm= |
+| =Precision= | a digit other than 0 past the sixth decimal |
+
+A leap second (=1990-12-31T23:59:60Z=) is the second after it.

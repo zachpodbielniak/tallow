@@ -1,0 +1,40 @@
+point.tlw:5:9: error[E1607]: a `@point` newtype stands for a number, not `str`: its values subtract and shift
+     5 | newtype Name = str;
+       |         ^
+point.tlw:16:13: error[E0405]: invalid operands `Timestamp` and `Timestamp`: `Timestamp` is a `@point`, so `Timestamp - Timestamp` is a `i64<us>`, `Timestamp + i64<us>` and `Timestamp - i64<us>` are a `Timestamp`, and nothing else adds or subtracts
+    16 | 	print("${t + t}");
+       | 	           ^
+point.tlw:17:13: error[E0405]: invalid operands `Timestamp` and `i64`: `Timestamp` is a `@point`, so `Timestamp - Timestamp` is a `i64<us>`, `Timestamp + i64<us>` and `Timestamp - i64<us>` are a `Timestamp`, and nothing else adds or subtracts
+    17 | 	print("${t + 5}");
+       | 	           ^
+point.tlw:18:17: error[E0405]: invalid operands `i64<us>` and `Timestamp`: `Timestamp` is a `@point`, so `Timestamp - Timestamp` is a `i64<us>`, `Timestamp + i64<us>` and `Timestamp - i64<us>` are a `Timestamp`, and nothing else adds or subtracts
+    18 | 	print("${5<us> - t}");
+       | 	               ^
+point.tlw:19:13: error[E0405]: invalid operands `Timestamp` and `i64<ms>`: `Timestamp` is a `@point`, so `Timestamp - Timestamp` is a `i64<us>`, `Timestamp + i64<us>` and `Timestamp - i64<us>` are a `Timestamp`, and nothing else adds or subtracts
+    19 | 	print("${t + 5<ms>}");
+       | 	           ^
+point.tlw:20:13: error[E0405]: invalid operands `Timestamp` and `i64`: a newtype has only `==`, `!=` and, over a number or `str`, the orderings, between two of the same one; work on the value with `.raw()`
+    20 | 	print("${t * 2}");
+       | 	           ^
+point.tlw:21:11: error[E0405]: invalid operand `Timestamp`
+    21 | 	print("${-t}");
+       | 	         ^
+point.tlw:22:13: error[E0405]: invalid operands `Seat` and `Row`: `Seat` is a `@point`, so `Seat - Seat` is a `i64`, `Seat + i64` and `Seat - i64` are a `Seat`, and nothing else adds or subtracts
+    22 | 	print("${a - Row(1)}");
+       | 	           ^
+point.tlw:23:13: error[E0405]: cannot order `Seat` and `Row`: a newtype has only `==`, `!=` and, over a number or `str`, the orderings, between two of the same one; work on the value with `.raw()`
+    23 | 	print("${a < Row(1)}");
+       | 	           ^
+point.tlw:25:7: error[E0401]: the right-hand side: expected `i64`, found `Seat`; take the value out with `.raw()`
+    25 | 	b += a;
+       | 	     ^
+point.tlw:26:7: error[E0401]: the right-hand side: expected `Seat`, found `i64`; make one with `Seat(..)`
+    26 | 	b *= 2;
+       | 	     ^
+point.tlw:26:4: error[E0405]: compound assignment needs a number, not `Seat`
+    26 | 	b *= 2;
+       | 	  ^
+point.tlw:27:17: error[E1102]: the initializer: expected `i64`, found `i64<us>`: the units `1` and `us` differ; strip the unit with `as i64` if the plain number is meant
+    27 | 	let d: i64 = t - t;
+       | 	               ^
+tallow: 13 errors
