@@ -213,7 +213,9 @@ pure fn pos_offset(b: [u8], ls: [i64], line: i64, ch: i64, utf8: bool) -> i64
 	ensures result >= 0 && result <= b.len()
 {
 	if utf8 {
-		return offset_at(b, ls, line, ch as i64<byte>);
+		let in_bytes = ch as i64<byte>;
+		return offset_at(b, ls, line, in_bytes);
 	}
-	return u16_offset(b, ls, line, ch as i64<utf16>);
+	let in_units = ch as i64<utf16>;
+	return u16_offset(b, ls, line, in_units);
 }

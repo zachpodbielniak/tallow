@@ -35,6 +35,7 @@ import tallowc.ast;
 import tallowc.types;
 import tallowc.units;
 import tallow.fuzz;
+import tallow.units as U;
 
 /* ---- plans ---- */
 
@@ -2703,7 +2704,7 @@ pure fn sig_name(s: i64) -> own str {
  * died before calling the function (a `requires` clause crashed: that
  * input is rejected and the rest are not run).
  */
-pure fn read_run(raw: str, n: i64, timeout_secs: i64) -> own Outcome {
+pure fn read_run(raw: str, n: i64, timeout_secs: i64<U.s>) -> own Outcome {
 	var o = Outcome { status = [], fail_at = -1, msg = "", timeout = false, broken = "", cover = "" };
 	for _ in 0..n {
 		o.status.push(3);
@@ -2788,7 +2789,7 @@ pure fn read_run(raw: str, n: i64, timeout_secs: i64) -> own Outcome {
  * have run; a harness that dies in a requires clause is restarted after
  * that input
  */
-fn run_cases(cmd: [str], cov_path: str, timeout_secs: i64, lines: [str]) -> own Outcome {
+fn run_cases(cmd: [str], cov_path: str, timeout_secs: i64<U.s>, lines: [str]) -> own Outcome {
 	var all = Outcome { status = [], fail_at = -1, msg = "", timeout = false, broken = "", cover = "" };
 	var start = 0;
 	while start < lines.len() {
@@ -2854,7 +2855,7 @@ struct FuzzOpts {
 	runs: i64,
 	seed: u64,
 	max_len: i64,
-	timeout: i64,
+	timeout: i64<U.s>,
 	tap: bool,
 	/* run on suet instead of the C build (0.34): the harness command
 	 * (tallow-suet run ... FILE, or the built executable) and where suet

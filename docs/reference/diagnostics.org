@@ -473,3 +473,6 @@ The root file or an imported file could not be read.
 
 ** W1701 unwrap without a reason
 (0.39.0) =x.unwrap()= outside a =test= or =prop= block: on =none= the program aborts with "unwrap of none", and nothing in the source says why that cannot happen. Write =x.expect("why")=, or handle =none= with =??=, =match= or =x ?? fail("..")=. See [[file:../language/types.org::#expect][expect]].
+
+** W1702 bare number for a measured value
+(0.39.0) A declaration whose name says it measures something has a number type without a unit (=timeout_ms: i64=, =let delay = 30;=), a bare variable is cast to a unit right in the call that needs one (=wait(n as i64<ms>)=), or a unit is stripped just where =+=, =-= or a comparison would check it (=(t as i64) + 5=). Give the number its unit (=timeout: i64<ms>=, =30<s>=), or rename it when it is a count. See [[file:../language/units.org::#lint][the lint for bare numbers]].

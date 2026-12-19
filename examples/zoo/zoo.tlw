@@ -45,17 +45,19 @@ impl Speaker for Parrot {
 	fn speak(self) -> own str = "${self.name}: ${self.words.join(", ")}!"
 }
 
-type Diet = Carnivore | Seeds { grams: i64 };
+unit g;
+
+type Diet = Carnivore | Seeds { grams: i64<g> };
 
 fn diet_of(legs: i64) -> own Diet = match legs {
 	4 => Carnivore,
-	_ => Seeds { grams = 30 },
+	_ => Seeds { grams = 30<g> },
 }
 
 fn feed(a: Animal) {
 	match diet_of(a.legs) {
 		Carnivore => a.fed.emit("meat", 400),
-		Seeds { grams } => a.fed.emit("seeds", grams),
+		Seeds { grams } => a.fed.emit("seeds", grams as i64),
 	}
 }
 

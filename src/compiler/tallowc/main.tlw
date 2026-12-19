@@ -30,6 +30,7 @@ import tallowc.fuzz;
 import tallowc.yaml;
 import tallowc.manifest;
 import tallowc.backend;
+import tallow.units as U;
 
 extern include "stdio.h";
 extern include "errno.h";
@@ -89,7 +90,7 @@ struct Opts {
 	fmt_check: bool,
 	/* verify: skip overflow obligations; seconds per obligation */
 	no_overflow: bool,
-	timeout: i64,
+	timeout: i64<U.s>,
 	no_cex: bool,
 	/* check --caps: print the capabilities the program needs (0.18) */
 	caps: bool,
@@ -355,8 +356,8 @@ fn cmd_verify(o: Opts) -> int {
 		}
 	}
 	var secs = o.timeout;
-	if secs < 0 {
-		secs = 10;
+	if secs < 0<U.s> {
+		secs = 10<U.s>;
 	}
 	let rep = verify_program(c, dir, !o.no_overflow, secs, !o.no_cex);
 	if !keep {
@@ -400,7 +401,7 @@ fn unproven_only(c: Compiler, ids: [i64]) -> own [i64] {
 	}
 	for id in ids {
 		var rep = VReport { text = buf_new(), proved = 0, failed = 0, unknown = 0, skipped = 0, functions = 0 };
-		verify_fn(c, id, slv, dir, true, 10, false, rep);
+		verify_fn(c, id, slv, dir, true, 10<U.s>, false, rep);
 		if rep.failed > 0 || rep.unknown > 0 || rep.skipped > 0 {
 			out.push(id);
 		}
@@ -586,8 +587,8 @@ fn cmd_fuzz(o: Opts) -> int {
 	for dir in o.includes {
 		extra = "${extra} -I ${dir}";
 	}
-	if secs < 0 {
-		secs = 5;
+	if secs < 0<U.s> {
+		secs = 5<U.s>;
 	} else {
 		extra = "${extra} --timeout ${secs}";
 	}
@@ -1730,7 +1731,7 @@ fn main(args: [str]) -> int {
 	var o = Opts { command = "render", file = "", output = "", includes = [], std = "", no_line = false,
 		no_prelude = false, verbose = false, header = "", public_header = "", gir = "", line = 0, c_only = false, prog_args = [],
 		rebuild = false, test_args = [], test = false, fmt_write = false, fmt_check = false, no_overflow = false,
-		timeout = -1, no_cex = false, caps = false, debug = false, cflags = "", target = "", lib = false, reloadable = false, watch = false,
+		timeout = -1<U.s>, no_cex = false, caps = false, debug = false, cflags = "", target = "", lib = false, reloadable = false, watch = false,
 		fuzz_fns = [], runs = 100, seed = "", max_len = 32, unproven = false, tap = false, fuzz_project = false,
 		fuzz_ascii = false, max_int = 1000000, fuzz_suet = false,
 		c_includes = [], pkgs = [], c_cflags = "", c_libs = "", overflow = "" };
@@ -1858,7 +1859,7 @@ fn main(args: [str]) -> int {
 			} else if a == "--seed" {
 				o.seed = args[i].dup();
 			} else {
-				o.timeout = n;
+				o.timeout = n as i64<U.s>;
 			}
 		} else if (a == "--c-include" || a == "--pkg" || a == "--cflags" || a == "--libs") &&
 			       (o.command == "build" || o.command == "run" || o.command == "test" || o.command == "fuzz" || o.command == "dap") {
@@ -1906,7 +1907,7 @@ fn main(args: [str]) -> int {
 		} else if o.command == "verify" && a == "--timeout" {
 			i += 1;
 			if i < args.len() {
-				o.timeout = args[i].parse_i64() ?? -1;
+				o.timeout = (args[i].parse_i64() ?? -1) as i64<U.s>;
 			}
 		} else if o.command == "check" && a == "--caps" {
 			o.caps = true;

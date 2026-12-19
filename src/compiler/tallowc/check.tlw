@@ -17,6 +17,7 @@ import tallowc.parser;
 import tallowc.borrow;
 import tallowc.caps;
 import tallowc.units;
+import tallowc.measure;
 
 /* ---- naming ---- */
 
@@ -1044,6 +1045,7 @@ fn declare_signatures(c: Compiler, m: i64) {
 				check_gtype_opts(c, it);
 				for j, f in fields {
 					f.ty = resolve_type(c, f.texpr);
+					lint_measure(c, f.name, f.ty, f.loc);
 					f.ownp = slot_own(c, f.texpr.q, f.ty, true);
 					if is_tuple(c, f.ty) {
 						c.d.error(f.loc, "E0209", "a tuple as a field is not implemented in this tallow yet; use a struct");
@@ -1117,6 +1119,9 @@ fn declare_signatures(c: Compiler, m: i64) {
 				}
 				bind_self(c, it);
 				declare_params(c, params);
+				for prm in params {
+					lint_measure(c, prm.name, prm.ty, prm.loc);
+				}
 				declare_ret(c, it, ret);
 				check_changes_attr(c, it, params);
 				check_fn_attrs(c, it);
@@ -1186,10 +1191,48 @@ pure fn fn_changes(c: Compiler, id: i64, name: str) -> bool {
 }
 
 /* the field types of a sum's variants */
+/*
+ * lint_measure (W1702, 0.39): `name` is declared with the bare number type
+ * t, and says in its name that it measures something
+ */
+fn lint_measure(c: Compiler, name: str, t: i64, l: Loc) {
+	if !is_number(c, t) || tunit(c, t).len() > 0 || c.modules[c.cur_mod].is_gir {
+		return;
+	}
+	let u = measured_unit(name);
+	if u.len() == 0 {
+		return;
+	}
+	let nt = prim_name(c.types[t].kind);
+	if u == "time" {
+		diag_warn(c.d, l, "W1702", "`${name}` measures a time, but `${nt}` does not say in what; give it a unit: `${nt}<ms>`, `${nt}<s>`");
+		return;
+	}
+	diag_warn(c.d, l, "W1702", "`${name}` is in `${u}` by its name only; give it the unit, `${nt}<${u}>`, and the compiler keeps other numbers out");
+}
+
+/* a cast that takes x's unit away: `t as i64` with t: i64<ms> */
+pure fn strips_unit(c: Compiler, e: Expr) -> bool {
+	return match e.k {
+		ECast { operand, .. } => !is_unit_lit(e) && e.ty >= 0 && is_number(c, e.ty) && operand.ty >= 0 && tunit(c, e.ty).len() == 0 && tunit(c, operand.ty).len() > 0,
+		_ => false,
+	};
+}
+
+/* a cast that gives a bare variable or field a unit: `n as i64<ms>` */
+pure fn claims_unit(c: Compiler, e: Expr) -> bool {
+	return match e.k {
+		ECast { operand, .. } => !is_unit_lit(e) && e.ty >= 0 && is_number(c, e.ty) && tunit(c, e.ty).len() > 0 && operand.ty >= 0 && is_number(c, operand.ty) &&
+			tunit(c, operand.ty).len() == 0 && (operand.k is EIdent || operand.k is EField),
+		_ => false,
+	};
+}
+
 fn declare_sum_fields(c: Compiler, variants: [Variant]) {
 	for v in variants {
 		for f in v.fields {
 			f.ty = resolve_type(c, f.texpr);
+			lint_measure(c, f.name, f.ty, f.loc);
 			f.ownp = slot_own(c, f.texpr.q, f.ty, true);
 			if is_tuple(c, f.ty) {
 				c.d.error(f.loc, "E0209", "a tuple as a field is not implemented in this tallow yet; use a struct");
@@ -2145,6 +2188,9 @@ fn check_args(c: Compiler, call: Expr, args: [Expr], fn_id: i64, recv: ?Expr) {
 				/* units stop at the C boundary (tallow 0.30): strip them in the open */
 				c.d.error(a.loc, "E1105", "${what} is a C `${prim_name(c.types[prm.ty].kind)}` without a unit, and this value is `${tname(c, a.ty)}`; strip the unit explicitly: `... as ${prim_name(c.types[prm.ty].kind)}`");
 				continue;
+			}
+			if claims_unit(c, a) && ty_equal(c, a.ty, prm.ty) {
+				diag_warn(c.d, a.loc, "W1702", "${what} is `${tname(c, prm.ty)}`, and the cast only claims that this value is; give the variable its unit where the number comes from");
 			}
 			coerce_after(c, a, prm.ty, prm.ownp, what);
 			check_effect_arg(c, it.is_pure, prm.ty, a, what);
@@ -5879,6 +5925,10 @@ fn check_binary(c: Compiler, e: Expr, op: Op, l: Expr, r: Expr, expect: i64) {
 		check_op_call(c, e, op, l, r);
 		return;
 	}
+	if (op == OpAdd || op == OpSub || op == OpMod || is_cmp(op)) && ty_equal(c, lt, rt) &&
+	   ((strips_unit(c, l) && (strips_unit(c, r) || is_numeric_literal(r))) || (strips_unit(c, r) && is_numeric_literal(l))) {
+		diag_warn(c.d, e.loc, "W1702", "the unit is stripped right where the operator would check it; keep it and give the other side the same unit");
+	}
 	if is_number(c, lt) && is_number(c, rt) && (tunit(c, lt).len() > 0 || tunit(c, rt).len() > 0) {
 		if check_unit_binary(c, e, op, lt, rt) {
 			return;
@@ -7715,6 +7765,9 @@ fn check_let(c: Compiler, s: Stmt, name: str, mutable: bool, texpr: ?TypeExpr, i
 		c.d.error(init.loc, "E0419", "the initializer of `${name}` has no value");
 		ty = TY_ERROR;
 	}
+	if texpr != none || is_numeric_literal(init) {
+		lint_measure(c, name, ty, s.loc);
+	}
 	s.sym = declare_local(c, name, ty, ownp, mutable, YLocal);
 	if !c.syms[s.sym].ownp {
 		c.syms[s.sym].origin = alias_origin(c, init);
@@ -8715,6 +8768,7 @@ fn check_const(c: Compiler, it: Item, texpr: ?TypeExpr, value: Expr) {
 		} else {
 			it.ty = value.ty;
 		}
+		lint_measure(c, it.name, it.ty, it.loc);
 	}
 	it.const_check = 2;
 }

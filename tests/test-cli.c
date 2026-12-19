@@ -575,7 +575,8 @@ test_test(
  *
  * units of measure (0.30): the test blocks of tallowc.units, the pure
  * algebra the checker combines units with (normalized keys, `*`, `/`,
- * powers, how units are shown and mangled).
+ * powers, how units are shown and mangled), and those of
+ * tallowc.measure (0.39), which names say they measure something.
  */
 static void
 test_unit_algebra(
@@ -590,7 +591,8 @@ test_unit_algebra(
 		g_autofree gchar *dir = NULL;
 		g_autofree gchar *cache_env = NULL;
 		g_autofree gchar *src = NULL;
-		const gchar *argv[6];
+		g_autofree gchar *measure = NULL;
+		const gchar *argv[7];
 		TlwRun r;
 
 		if (!list[i].render_sub)
@@ -598,15 +600,18 @@ test_unit_algebra(
 		dir = tlw_test_tmpdir("cli-units");
 		cache_env = g_strdup_printf("XDG_CACHE_HOME=%s/cache", dir);
 		src = g_build_filename(TLW_TEST_SRCDIR, "src", "compiler", "tallowc", "units.tlw", NULL);
+		measure = g_build_filename(TLW_TEST_SRCDIR, "src", "compiler", "tallowc", "measure.tlw", NULL);
 		argv[0] = "env";
 		argv[1] = cache_env;
 		argv[2] = list[i].path;
 		argv[3] = "test";
 		argv[4] = src;
-		argv[5] = NULL;
+		argv[5] = measure;
+		argv[6] = NULL;
 		tlw_test_run(argv, NULL, NULL, 300, &r);
 		g_assert_cmpint(r.status, ==, 0);
 		g_assert_nonnull(strstr(r.out, "ok 2 /tallowc/units/multiplication and division"));
+		g_assert_nonnull(strstr(r.out, "ok 1 /tallowc/measure/names that end in a unit"));
 		g_assert_null(strstr(r.out, "not ok"));
 		tlw_run_clear(&r);
 	}

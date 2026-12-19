@@ -379,6 +379,7 @@ diag_codes() = [
 	"E1605 secret value would be shown or compared",
 	"E1606 @secret on something that is not a newtype",
 	"W1701 unwrap without a reason",
+	"W1702 bare number for a measured value",
 ]
 
 /* is every line of the table "CODE title", the codes strictly ascending */
