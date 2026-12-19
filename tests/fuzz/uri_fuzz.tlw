@@ -1,0 +1,54 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * Properties of tallow.uri (`make fuzz-self`): what it reads it writes
+ * back byte for byte, what it resolves or normalises is a URI it reads,
+ * and the normal form is its own normal form.
+ */
+import tallow.uri;
+
+/* text made of the pieces of URIs */
+pure fn urlish(ns: [i64]) -> own str {
+	let parts = ["a", "Z", "1", ":", "/", "//", "?", "#", "@", ".", "..", "/./", "/../", "%41", "%2f", "%", "[::1]", "[", "http:", "x:", ":80", "-", "é", " ", ";", "="];
+	var b = buf_new();
+	for n in ns {
+		let k = n % parts.len();
+		b.push(parts[match k < 0 { true => -k, false => k }]);
+	}
+	return b.take();
+}
+
+pure fn reads_as(t: str, want: str) -> bool {
+	return match uri_parse(t) { ok u => u.to_str() == want, err e => false };
+}
+
+/* accepted: written back as it was, and normal once and for all */
+pure fn faithful(t: str) -> bool {
+	match uri_parse(t) {
+		ok u => {
+			let n = u.normalise();
+			return u.to_str() == t && reads_as(n.to_str(), n.to_str()) && n.normalise().to_str() == n.to_str();
+		}
+		err e => return e.message.len() > 0,
+	}
+}
+
+pure fn round_trips(ns: [i64], s: str) -> bool
+	ensures result
+{
+	return faithful("http://h/${urlish(ns)}") && faithful("x:${urlish(ns)}") && faithful(urlish(ns)) && faithful(s);
+}
+
+pure fn resolves(base: [i64], r: [i64]) -> bool
+	ensures result
+{
+	let b = match uri_parse("x:${urlish(base)}") { ok u => u, err _ => return true };
+	let t = match uri_ref_parse(urlish(r)) { ok x => x, err _ => return true };
+	let u = b.resolve(t);
+	return reads_as(u.to_str(), u.to_str());
+}
+
+pure fn percent_round_trip(s: str) -> bool
+	ensures result
+{
+	return match percent_decode(percent_encode(s)) { ok t => t == s, err e => false };
+}

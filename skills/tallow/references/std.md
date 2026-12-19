@@ -44,3 +44,14 @@ match doc { Object { keys, vals } => .., Int { n } => .., Number { text } => ..,
 var o = json_object(); o.set("say", json_text(s)); print(o.to_str());   /* to_lines(): pretty */
 ```
 All pure. `Json` is `@private`: match freely, make with `json_null/bool/int/text/array/object/number/float`. Integers within i64 are `Int`; any other number keeps its text; `as_f64()` is the only way to a float. Nesting limit 512.
+
+## tallow.uri (RFC 3986)
+
+```tallow
+import tallow.uri;
+let base = uri_parse("https://example.org/docs/a.html")?;       /* Uri: has a scheme; UriError.Scheme / Character / Percent / Host / Port */
+let u = base.resolve(uri_ref_parse("../b?v=2")?);               /* UriRef: may be relative */
+u.scheme(); u.host() /* ?str */; u.port() /* ?i64 */; u.path(); u.query(); u.fragment(); u.authority(); u.normalise(); u.to_str();
+percent_encode(value)                    /* one segment or query value */; percent_decode(part)?
+```
+Both types are `@private`. Parts keep their percent-encoding; decode after taking apart. Nothing is repaired (no blanks, `\`, non-ASCII); messages do not quote the text.

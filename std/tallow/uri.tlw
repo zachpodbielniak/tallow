@@ -1,0 +1,593 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallow.uri - URIs by RFC 3986 (tallow 0.39), all `pure`.
+ *
+ *   import tallow.uri;
+ *   let base = uri_parse("https://example.org/docs/a.html")?;
+ *   let next = base.resolve(uri_ref_parse("../img/b.png?v=2")?);
+ *   print("${next.to_str()} ${next.host() ?? "-"}");
+ *
+ * A `Uri` has a scheme; a `UriRef` may leave it out (`../img/b.png`) and
+ * means something only against a base. Both are `@private`: the one way to
+ * have one is a text that follows the whole grammar, and the parts are
+ * kept as they were written, percent-encoding included. A text that does
+ * not follow it is refused, never repaired: no blanks, no `\`, no
+ * characters beyond ASCII (encode them: percent_encode). The messages do
+ * not quote the text, which may hold a password.
+ */
+module tallow.uri prefix "tlw_uri";
+
+import tallow.encoding as Enc;
+
+/* what is wrong with a text that is no URI */
+@gerror
+type UriError =
+	/* no scheme where one is needed, or a malformed one */
+	| Scheme
+	/* a character that may not stand in its part */
+	| Character
+	/* `%` without two hexadecimal digits */
+	| Percent
+	/* a malformed address in `[..]`, or something after it */
+	| Host
+	/* a port that is not digits */
+	| Port
+	/* percent-encoded bytes that are no UTF-8 text (percent_decode) */
+	| NotText;
+
+/* a URI reference (section 4.1): a URI, or one relative to a base */
+@private
+struct UriRef {
+	scheme: ?str,
+	userinfo: ?str,
+	/* there is an authority when there is a host; it may be "" */
+	host: ?str,
+	port: ?str,
+	path: str,
+	query: ?str,
+	fragment: ?str,
+}
+
+/* a URI (section 3): a reference that has its scheme */
+@private
+struct Uri {
+	parts: UriRef,
+}
+
+/* ---- characters (section 2) ---- */
+
+pure fn is_alpha(c: u8) -> bool = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+pure fn is_num(c: u8) -> bool = c >= '0' && c <= '9';
+
+pure fn is_unreserved(c: u8) -> bool {
+	return is_alpha(c) || is_num(c) || c == '-' || c == '.' || c == '_' || c == '~';
+}
+
+pure fn is_sub_delim(c: u8) -> bool {
+	return c == '!' || c == '$' || c == '&' || c == '\'' || c == '(' || c == ')' || c == '*' || c == '+' || c == ',' ||
+		c == ';' || c == '=';
+}
+
+/*
+ * check_part: every character of `s` is unreserved, a sub-delimiter, in
+ * `also`, or a percent-encoded byte; `what` names the part
+ */
+pure fn check_part(s: str, also: str, what: str) ! GError {
+	let b = s.bytes();
+	let extra = also.bytes();
+	var i = 0;
+	while i < b.len() {
+		let c = b[i];
+		if c == '%' {
+			if i + 2 >= b.len() || Enc.hex_value(b[i + 1]) < 0 || Enc.hex_value(b[i + 2]) < 0 {
+				fail(UriError.Percent.error("URI: a `%` in the ${what} needs two hexadecimal digits after it"));
+			}
+			i += 3;
+			continue;
+		}
+		var fine = is_unreserved(c) || is_sub_delim(c);
+		for x in extra {
+			fine = fine || x == c;
+		}
+		if !fine {
+			fail(UriError.Character.error("URI: ${shown(c)} cannot stand in the ${what}; percent-encode it"));
+		}
+		i += 1;
+	}
+}
+
+pure fn shown(c: u8) -> own str {
+	if c > ' ' && c < 0x7F {
+		return "`${str_from_byte(c)}`";
+	}
+	return "the byte %${c:02X}";
+}
+
+/* ---- hosts (section 3.2.2) ---- */
+
+/* four numbers 0 to 255 without leading zeros */
+pure fn is_ipv4(s: str) -> bool {
+	let parts = s.split(".");
+	if parts.len() != 4 {
+		return false;
+	}
+	for p in parts {
+		if p.len() == 0 || p.len() > 3 || (p.len() > 1 && p[0] == '0') {
+			return false;
+		}
+		for c in p.bytes() {
+			if !is_num(c) {
+				return false;
+			}
+		}
+		if (p.parse_i64() ?? 256) > 255 {
+			return false;
+		}
+	}
+	return true;
+}
+
+/* how many 16-bit groups `s` has (`a:b:1.2.3.4` is 4), or -1 when it is malformed */
+pure fn ipv6_groups(s: str, may_end_v4: bool) -> i64 {
+	if s.len() == 0 {
+		return 0;
+	}
+	let parts = s.split(":");
+	var n = 0;
+	for i, p in parts {
+		if may_end_v4 && i == parts.len() - 1 && p.contains(".") {
+			if !is_ipv4(p) {
+				return -1;
+			}
+			n += 2;
+			continue;
+		}
+		if p.len() == 0 || p.len() > 4 {
+			return -1;
+		}
+		for c in p.bytes() {
+			if Enc.hex_value(c) < 0 {
+				return -1;
+			}
+		}
+		n += 1;
+	}
+	return n;
+}
+
+pure fn is_ipv6(s: str) -> bool {
+	match s.find("::") {
+		none => return ipv6_groups(s, true) == 8,
+		some at => {
+			/* the `::` stands for at least one group of zeros, and comes once */
+			let before = ipv6_groups(s[0..at], false);
+			let after = ipv6_groups(s[at + 2..], true);
+			return before >= 0 && after >= 0 && before + after <= 7;
+		}
+	}
+}
+
+/* `v1.anything`: a version of the future */
+pure fn is_ip_future(s: str) -> bool {
+	let b = s.bytes();
+	if b.len() < 4 || (b[0] != 'v' && b[0] != 'V') {
+		return false;
+	}
+	let dot = s.find(".") ?? 0;
+	if dot < 2 || dot == b.len() - 1 {
+		return false;
+	}
+	for i, c in b {
+		if i > 0 && i < dot && Enc.hex_value(c) < 0 {
+			return false;
+		}
+		if i > dot && !(is_unreserved(c) || is_sub_delim(c) || c == ':') {
+			return false;
+		}
+	}
+	return true;
+}
+
+/* ---- reading (appendix B, then the grammar of each part) ---- */
+
+/* the offset of the first character of `stops` in s from `from` on, or its length */
+pure fn until(s: str, from: i64, stops: str) -> i64 {
+	let b = s.bytes();
+	let st = stops.bytes();
+	for i in from..b.len() {
+		for x in st {
+			if b[i] == x {
+				return i;
+			}
+		}
+	}
+	return b.len();
+}
+
+pure fn check_scheme(s: str) ! GError {
+	for i, c in s.bytes() {
+		if !(is_alpha(c) || (i > 0 && (is_num(c) || c == '+' || c == '-' || c == '.'))) {
+			fail(UriError.Scheme.error("URI: `${s}` is no scheme: a letter, then letters, digits, `+`, `-` and `.`"));
+		}
+	}
+	if s.len() == 0 {
+		fail(UriError.Scheme.error("URI: nothing stands before the first `:`"));
+	}
+}
+
+/* userinfo@host:port */
+pure fn read_authority(a: str) -> (own ?str, own str, own ?str) ! GError {
+	var user: ?str = none;
+	var rest = a.dup();
+	match a.find("@") {
+		some at => {
+			let u = a[0..at];
+			check_part(u, ":", "user information")?;
+			user = some u;
+			rest = a[at + 1..];
+		}
+		none => {}
+	}
+	var host = rest.dup();
+	var port: ?str = none;
+	if rest.starts_with("[") {
+		let end = rest.find("]") ?? fail(UriError.Host.error("URI: an address has no closing `]`"));
+		host = rest[0..end + 1];
+		let inner = rest[1..end];
+		if !is_ipv6(inner) && !is_ip_future(inner) {
+			fail(UriError.Host.error("URI: `${inner}` is no IPv6 address"));
+		}
+		let tail = rest[end + 1..];
+		if tail.starts_with(":") {
+			port = some tail[1..];
+		} else if tail.len() > 0 {
+			fail(UriError.Host.error("URI: `${tail}` follows the address `${host}`"));
+		}
+	} else {
+		match rest.find(":") {
+			some at => {
+				host = rest[0..at];
+				port = some rest[at + 1..];
+			}
+			none => {}
+		}
+		check_part(host, "", "host")?;
+	}
+	match port {
+		some p => {
+			for c in p.bytes() {
+				if !is_num(c) {
+					fail(UriError.Port.error("URI: `${p}` is no port"));
+				}
+			}
+		}
+		none => {}
+	}
+	return (user, host, port);
+}
+
+/* a URI or a relative reference */
+pure fn uri_ref_parse(text: str) -> own UriRef ! GError {
+	var scheme: ?str = none;
+	var at = until(text, 0, ":/?#");
+	if at < text.len() && text[at] == ':' {
+		/* a first segment with a `:` cannot be a relative path (section 4.2) */
+		let s = text[0..at];
+		check_scheme(s)?;
+		scheme = some s;
+		at += 1;
+	} else {
+		at = 0;
+	}
+	var user: ?str = none;
+	var host: ?str = none;
+	var port: ?str = none;
+	if text[at..].starts_with("//") {
+		let end = until(text, at + 2, "/?#");
+		let (u, h, p) = read_authority(text[at + 2..end])?;
+		user = u;
+		host = some h;
+		port = p;
+		at = end;
+	}
+	let path_end = until(text, at, "?#");
+	let path = text[at..path_end];
+	check_part(path, ":@/", "path")?;
+	var query: ?str = none;
+	at = path_end;
+	if at < text.len() && text[at] == '?' {
+		let end = until(text, at, "#");
+		let q = text[at + 1..end];
+		check_part(q, ":@/?", "query")?;
+		query = some q;
+		at = end;
+	}
+	var fragment: ?str = none;
+	if at < text.len() {
+		let f = text[at + 1..];
+		check_part(f, ":@/?", "fragment")?;
+		fragment = some f;
+	}
+	return UriRef { scheme = scheme, userinfo = user, host = host, port = port, path = path, query = query, fragment = fragment };
+}
+
+/* a URI, which starts with its scheme */
+pure fn uri_parse(text: str) -> own Uri ! GError {
+	let r = uri_ref_parse(text)?;
+	if r.scheme == none {
+		fail(UriError.Scheme.error("URI: no scheme (`https:`, `mailto:`); uri_ref_parse() reads a relative reference"));
+	}
+	return Uri { parts = r };
+}
+
+/* ---- writing (section 5.3) ---- */
+
+pure fn uri_ref_to_str(r: UriRef) -> own str {
+	var out = buf_new();
+	match r.scheme {
+		some s => {
+			out.push(s);
+			out.push(":");
+		}
+		none => {}
+	}
+	match r.host {
+		some h => {
+			out.push("//");
+			match r.userinfo {
+				some u => {
+					out.push(u);
+					out.push("@");
+				}
+				none => {}
+			}
+			out.push(h);
+			match r.port {
+				some p => {
+					out.push(":");
+					out.push(p);
+				}
+				none => {}
+			}
+		}
+		none => {
+			if r.path.starts_with("//") {
+				/* only a resolved path can be: without this it would read as a host */
+				out.push("/.");
+			}
+		}
+	}
+	out.push(r.path);
+	match r.query {
+		some q => {
+			out.push("?");
+			out.push(q);
+		}
+		none => {}
+	}
+	match r.fragment {
+		some f => {
+			out.push("#");
+			out.push(f);
+		}
+		none => {}
+	}
+	return out.take();
+}
+
+pure fn uri_to_str(u: Uri) -> own str = uri_ref_to_str(u.parts);
+
+/* ---- the parts, as written ---- */
+
+pure fn uri_scheme(u: Uri) -> str = u.parts.scheme.expect("a Uri is made with its scheme");
+/* `user:password@host:port` without the scheme's `//`; none when there is no `//` */
+pure fn uri_authority(u: Uri) -> own ?str {
+	if u.parts.host == none {
+		return none;
+	}
+	let user = match u.parts.userinfo { some x => "${x}@", none => "".dup() };
+	let port = match u.parts.port { some x => ":${x}", none => "".dup() };
+	return some "${user}${u.parts.host ?? ""}${port}";
+}
+pure fn uri_userinfo(u: Uri) -> ?str = u.parts.userinfo;
+/* an address in brackets keeps them: `[::1]` */
+pure fn uri_host(u: Uri) -> ?str = u.parts.host;
+/* none when there is none, when it is empty (`http://a:/`), and above 65535 */
+pure fn uri_port(u: Uri) -> ?i64 {
+	let n = (u.parts.port ?? "").parse_i64() ?? -1;
+	if n < 0 || n > 65535 {
+		return none;
+	}
+	return n;
+}
+pure fn uri_path(u: Uri) -> str = u.parts.path;
+pure fn uri_query(u: Uri) -> ?str = u.parts.query;
+pure fn uri_fragment(u: Uri) -> ?str = u.parts.fragment;
+
+/* ---- resolution (section 5.2) ---- */
+
+/*
+ * section 5.2.4, step by step as it is written there. The input buffer of
+ * the text is p[at..]; each step leaves a shorter end of the path in it.
+ */
+pure fn remove_dot_segments(p: str) -> own str {
+	let b = p.bytes();
+	/* the output buffer: segments, each with the `/` before it */
+	var out: [str] = [];
+	var at = 0;
+	while at < b.len() {
+		let end = next_slash(b, at + 1);
+		let seg = bytes_slice(b, at, end);
+		let last = end == b.len();
+		if seg == ".." || seg == "." {
+			/* 2A and 2D: only at the very start of a relative path */
+			at = match last { true => end, false => end + 1 };
+		} else if seg == "/." || seg == "/.." {
+			/* 2B and 2C */
+			if seg == "/.." && out.len() > 0 {
+				out.pop();
+			}
+			if last {
+				out.push("/".dup());
+			}
+			at = end;
+		} else {
+			/* 2E */
+			out.push(seg);
+			at = end;
+		}
+	}
+	return out.join("");
+}
+
+/* the offset of the next `/` from `from` on, or the end */
+pure fn next_slash(b: [u8], from: i64) -> i64 {
+	var i = from;
+	while i < b.len() && b[i] != '/' {
+		i += 1;
+	}
+	return i;
+}
+
+pure fn copy_opt(s: ?str) -> own ?str {
+	return match s { some x => some x.dup(), none => none };
+}
+
+/* the URI that `r` means against `base` (section 5.2.2) */
+pure fn uri_resolve(base: Uri, r: UriRef) -> own Uri {
+	let b = base.parts;
+	if r.scheme != none {
+		return made(r.scheme, r, remove_dot_segments(r.path), r.query, r.fragment);
+	}
+	if r.host != none {
+		return made(b.scheme, r, remove_dot_segments(r.path), r.query, r.fragment);
+	}
+	if r.path.len() == 0 {
+		return made(b.scheme, b, b.path.dup(), r.query ?? b.query, r.fragment);
+	}
+	if r.path.starts_with("/") {
+		return made(b.scheme, b, remove_dot_segments(r.path), r.query, r.fragment);
+	}
+	/* section 5.2.3: in place of the last segment of the base's path */
+	var merged = "/${r.path}";
+	if b.host == none || b.path.len() > 0 {
+		let cut = match b.path.rfind("/") { some i => i + 1, none => 0 };
+		merged = "${b.path[0..cut]}${r.path}";
+	}
+	return made(b.scheme, b, remove_dot_segments(merged), r.query, r.fragment);
+}
+
+/* a Uri with the authority of `auth` and the other parts given */
+pure fn made(scheme: ?str, auth: UriRef, path: own str, query: ?str, fragment: ?str) -> own Uri {
+	return Uri { parts = UriRef { scheme = copy_opt(scheme), userinfo = copy_opt(auth.userinfo), host = copy_opt(auth.host),
+		port = copy_opt(auth.port), path = path, query = copy_opt(query), fragment = copy_opt(fragment) } };
+}
+
+/* ---- normalisation (section 6.2) ---- */
+
+/* %7e to ~, %c3 to %C3; `lower` the characters that are not encoded */
+pure fn normal_part(s: str, lower: bool) -> own str {
+	let b = s.bytes();
+	var out = buf_new();
+	var i = 0;
+	while i < b.len() {
+		var c = b[i];
+		if c == '%' {
+			let byte = (Enc.hex_value(b[i + 1]) * 16 + Enc.hex_value(b[i + 2])) as u8;
+			i += 3;
+			if !is_unreserved(byte) {
+				out.push("%${byte:02X}");
+				continue;
+			}
+			c = byte;
+		} else {
+			i += 1;
+		}
+		if lower && c >= 'A' && c <= 'Z' {
+			c = c + 32;
+		}
+		out.push_byte(c);
+	}
+	return out.take();
+}
+
+pure fn normal_opt(s: ?str) -> own ?str {
+	return match s { some x => some normal_part(x, false), none => none };
+}
+
+pure fn default_port(scheme: str) -> str {
+	return match scheme { "http" => "80", "https" => "443", "ws" => "80", "wss" => "443", "ftp" => "21", _ => "" };
+}
+
+/*
+ * the normal form: two URIs with the same one are the same resource.
+ * Scheme and host in lower case, percent-encoding in upper case and only
+ * where it is needed, no dot segments (section 6.2.2); no empty or default
+ * port, and `/` for the empty path of http, https, ws, wss and ftp (6.2.3)
+ */
+pure fn uri_normalise(u: Uri) -> own Uri {
+	let p = u.parts;
+	let scheme = uri_scheme(u).lower();
+	let known = default_port(scheme);
+	var port: ?str = none;
+	match p.port {
+		some x => {
+			if x.len() > 0 && x != known {
+				port = some x.dup();
+			}
+		}
+		none => {}
+	}
+	var path = remove_dot_segments(normal_part(p.path, false));
+	if path.len() == 0 && p.host != none && known.len() > 0 {
+		path = "/".dup();
+	}
+	let host: ?str = match p.host { some h => some normal_part(h, true), none => none };
+	return Uri { parts = UriRef { scheme = scheme, userinfo = normal_opt(p.userinfo), host = host, port = port, path = path,
+		query = normal_opt(p.query), fragment = normal_opt(p.fragment) } };
+}
+
+/* ---- percent-encoding (section 2.1) ---- */
+
+/*
+ * `s` for use inside one part of a URI (a path segment, a query value):
+ * every byte but the unreserved characters is encoded, `/`, `&` and `=` too
+ */
+pure fn percent_encode(s: str) -> own str {
+	var out = buf_new();
+	for c in s.bytes() {
+		if is_unreserved(c) {
+			out.push_byte(c);
+		} else {
+			out.push("%${c:02X}");
+		}
+	}
+	return out.take();
+}
+
+/*
+ * the text behind the percent-encoding; decode a part only after the URI
+ * is taken apart. `+` stays `+`: that it can mean a blank is a rule of HTML
+ * forms, not of URIs.
+ */
+pure fn percent_decode(s: str) -> own str ! GError {
+	let b = s.bytes();
+	var out: [u8] = [];
+	var i = 0;
+	while i < b.len() {
+		if b[i] != '%' {
+			out.push(b[i]);
+			i += 1;
+			continue;
+		}
+		if i + 2 >= b.len() || Enc.hex_value(b[i + 1]) < 0 || Enc.hex_value(b[i + 2]) < 0 {
+			fail(UriError.Percent.error("the `%` at offset ${i} needs two hexadecimal digits after it"));
+		}
+		out.push((Enc.hex_value(b[i + 1]) * 16 + Enc.hex_value(b[i + 2])) as u8);
+		i += 3;
+	}
+	match Enc.text_from_bytes(out) {
+		ok t => return t,
+		err e => fail(UriError.NotText.error("the percent-encoding is no text: ${e.message}")),
+	}
+}

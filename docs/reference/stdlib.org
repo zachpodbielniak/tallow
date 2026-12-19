@@ -409,3 +409,52 @@ The message names the place (=JSON, line 2, column 12 (offset 15): `}` where `tr
 | =Depth= | more than 512 arrays and objects inside each other, so hostile input cannot exhaust the stack |
 
 In writing, a byte of a =str= that is not part of a UTF-8 character becomes =\ufffd=. Mapping a struct to and from JSON is not here yet.
+
+* tallow.uri
+:PROPERTIES:
+:CUSTOM_ID: uri
+:END:
+URIs by RFC 3986 (0.39), all =pure=.
+
+#+begin_src tallow :tangle check
+import tallow.uri;
+
+fn main() -> int ! GError {
+	let base = uri_parse("https://example.org/docs/a.html")?;
+	let next = base.resolve(uri_ref_parse("../img/b.png?v=2")?);
+	print(next.to_str());                    /* https://example.org/img/b.png?v=2 */
+	print("${next.host() ?? "-"} ${next.path()} ${next.query() ?? "-"}");
+	let q = percent_encode("50% off & more");
+	print(uri_parse("https://example.org/find?q=${q}")?.to_str());
+	return 0;
+}
+#+end_src
+
+A =Uri= has a scheme; a =UriRef= may leave it out and means something only against a base. Both are [[file:../language/newtypes.org::#private][=@private=]]: a text that follows the whole grammar is the only way to one, so a function that takes a =Uri= has nothing left to check. The parts stay as they were written, percent-encoding included, and =to_str()= gives back the same text.
+
+| Function | Type |
+|----------+------|
+| =uri_parse(text)= | =str -> own Uri ! GError= |
+| =uri_ref_parse(text)= | =str -> own UriRef ! GError= — a URI or a relative reference (=../a=, =?q=, =//host/x=) |
+| =uri_to_str(u)=, =uri_ref_to_str(r)= | the text |
+| =uri_scheme(u)=, =uri_path(u)= | =str=; the path may be empty |
+| =uri_userinfo(u)=, =uri_host(u)=, =uri_query(u)=, =uri_fragment(u)= | =?str=; =none= when the part is not there, =""= when it is empty (=http://h/?=). An IPv6 host keeps its brackets |
+| =uri_authority(u)= | =own ?str= — user information, host and port together |
+| =uri_port(u)= | =?i64= — =none= when there is none, when it is empty, and above 65535 |
+| =uri_resolve(base, r)= | =(Uri, UriRef) -> own Uri= — section 5.2; every example of section 5.4 is a test |
+| =uri_normalise(u)= | =Uri -> own Uri= — section 6.2: scheme and host in lower case, percent-encoding in upper case and only where needed, no dot segments; no empty or default port, and =/= for an empty path, for http, https, ws, wss and ftp |
+| =percent_encode(s)= | =str -> own str= — everything but letters, digits, =-=, =.=, =_= and =~=: for one path segment or one query value |
+| =percent_decode(s)= | =str -> own str ! GError= — decode a part after the URI is taken apart, not before |
+
+Nothing is repaired. A blank, a =\= or a character beyond ASCII is refused; encode it. An internationalised host name has to be in its =xn--= form. The messages never quote the text, because it may hold a password. The =UriError= codes:
+
+| Code | Meaning |
+|------+---------|
+| =Scheme= | no scheme where one is needed, or a malformed one. A relative path whose first segment has a =:= reads as a scheme (write =./a:b=) |
+| =Character= | a character that may not stand in its part |
+| =Percent= | =%= without two hexadecimal digits |
+| =Host= | a malformed address in brackets, or something after it |
+| =Port= | a port that is not digits |
+| =NotText= | =percent_decode=: the bytes are not UTF-8, or hold a zero |
+
+A =+= in a query stays a =+=: that it can mean a blank is a rule of HTML forms.
