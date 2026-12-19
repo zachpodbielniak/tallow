@@ -47,6 +47,7 @@
 | Strict mode | one switch, no list of flags to choose from: =strict: true= is every warning as an error plus the proofs of =@critical= functions, and a warning added later joins it; a missing solver is an error rather than a skipped proof (decided 2026-12-18 with 0.39; see [[file:reference/manifest.org::#strict][strict mode]]) |
 | =uuid= | a built-in scalar rather than a struct or a newtype in the library, because it has to go by value where any number goes (=?uuid=, =[uuid]=, struct fields); one unsigned 128-bit integer in C, so equality and RFC order are the C operators; its canonical text on suet, which orders the same; the bit work is Tallow in =std/tallow/uuid.tlw= (decided 2026-12-18 with 0.39) |
 | Moments and durations | a duration is a number with a time unit, not a type of its own, so units already give its arithmetic; a moment is a =@point= newtype, a general rule of two lines (differences and shifts) instead of operators between unlike types; text without an offset is refused rather than read as UTC (decided 2026-12-18 with 0.39; see [[file:language/newtypes.org::#point][@point]]) |
+| Money | one value that carries its currency at run time, as data does, and units for code that knows the currency when it is written; no =+=, because an operator cannot fail and adding two currencies has to; a =Rounding= argument without a default (decided 2026-12-18 with 0.39; see [[file:reference/stdlib.org::#money][tallow.money]]) |
 
 * Why these
 :PROPERTIES:

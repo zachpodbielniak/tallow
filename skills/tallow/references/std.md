@@ -59,3 +59,15 @@ Both types are `@private`. Parts keep their percent-encoding; decode after takin
 ## tallow.email
 
 `Email` is a `@private newtype` of `str`. `email_parse(text)?` (ASCII) or `email_parse_utf8(text)?` (RFC 6531) are the only ways to one; `e.local()`, `e.domain()`, `e.normalise()` (domain lower case), `"${e}"`. dot-atom local part, two or more labels, RFC 5321 lengths. Refused: comments, quoted strings, `[ip]`, `user@localhost`, `Name <a@b>`, surrounding blanks. `EmailError.NoAt / Local / Domain / Length / NotAscii`.
+
+## tallow.money (ISO 4217)
+
+```tallow
+import tallow.money;
+let net = money_parse("19.99 EUR")?;     /* MoneyError.UnknownCurrency / Mismatch / Overflow / Syntax / TooFine / Weights */
+let tax = net.scale(19, 100, HalfEven)?; /* m * num / den; HalfEven HalfUp Down Up Floor Ceiling; no default */
+net.add(tax)?.to_str(); net.times(3)?; net.cmp(tax)?; net.same(tax); net.split(3)?; net.allocate([50, 30, 20])?;
+money(1999, currency_parse("EUR")?); money_parse_in("12.3456", currency_custom("GOLD", 4)?)?;
+let n = money_minor_in(net, "EUR")? as i64<eur>;   /* compile-time form, with `unit eur;` */
+```
+`Money` is `@private`: i64 minor units plus currency, no floats, no `+` (E0405).

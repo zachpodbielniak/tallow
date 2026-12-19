@@ -1,0 +1,59 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * Properties of tallow.money (`make fuzz-self`): text reads back, shares
+ * add up to the whole, and every rounding is within one unit and on the
+ * side it promises.
+ */
+import tallow.money;
+
+pure fn of(minor: i64) -> own Money {
+	return match currency_parse("USD") { ok c => money(minor, c), err _ => panic("USD is a currency") };
+}
+
+pure fn text_round_trip(minor: i64) -> bool
+	ensures result
+{
+	let m = of(minor);
+	return match money_parse(m.to_str()) { ok x => x.same(m), err e => false };
+}
+
+pure fn shares_add_up(minor: i64, weights: [i64]) -> bool
+	ensures result
+{
+	match of(minor).allocate(weights) {
+		ok ms => {
+			var sum = 0;
+			for m in ms {
+				sum += m.minor();
+			}
+			return sum == minor && ms.len() == weights.len();
+		}
+		err e => return e.message.len() > 0,
+	}
+}
+
+/* how far the rounded result times den is from the exact product */
+pure fn error_of(minor: i64, num: i64, den: i64, how: Rounding) -> i64
+	requires den > 0
+{
+	return match of(minor).scale(num, den, how) { ok m => m.minor() * den - minor * num, err _ => den * 2 };
+}
+
+pure fn size(x: i64) -> i64 = match x < 0 { true => -x, false => x };
+
+pure fn rounds_right(minor: i64, num: i64, den: i64) -> bool
+	requires minor >= -1000000 && minor <= 1000000
+	requires num >= -1000 && num <= 1000
+	requires den > 0 && den <= 1000
+	ensures result
+{
+	let exact = minor * num;
+	let down = error_of(minor, num, den, Down);
+	let away = error_of(minor, num, den, Up);
+	let floor = error_of(minor, num, den, Floor);
+	let ceiling = error_of(minor, num, den, Ceiling);
+	let nearest = size(error_of(minor, num, den, HalfEven)) * 2 <= den && size(error_of(minor, num, den, HalfUp)) * 2 <= den;
+	let sided = floor <= 0 && floor > -den && ceiling >= 0 && ceiling < den && size(down) < den && size(away) < den;
+	let toward = (exact >= 0 && down <= 0 && away >= 0) || (exact <= 0 && down >= 0 && away <= 0);
+	return nearest && sided && toward;
+}

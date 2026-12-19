@@ -1,0 +1,364 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallow.money - an amount and its currency as one value (tallow 0.39),
+ * all `pure`.
+ *
+ *   import tallow.money;
+ *   let price = money_parse("19.99 EUR")?;
+ *   let total = price.times(3)?;
+ *   let tax = total.scale(19, 100, HalfEven)?;       // 19 %
+ *   print("${total.add(tax)?.to_str()}");            // 71.36 EUR
+ *
+ * A `Money` is a whole number of the currency's smallest unit (cents, yen,
+ * fils) with the currency beside it. There is no floating point anywhere,
+ * and nothing happens in silence: two currencies do not add, a result that
+ * does not fit is an error, and whatever has to be rounded takes a
+ * `Rounding` at the call. `a + b` does not compile; `a.add(b)?` says that
+ * it can fail.
+ *
+ * When the currency is known as the code is written, a unit does the same
+ * at compile time: `money_minor_in(m, "EUR")? as i64<eur>` checks once,
+ * and then i64<eur> and i64<usd> are different types.
+ */
+module tallow.money prefix "tlw_money";
+
+import tallow.math as M;
+
+/* a currency: its ISO 4217 code and how many decimals it has */
+@private
+struct Currency {
+	code: str,
+	digits: i64,
+}
+
+@private
+struct Money {
+	minor: i64,
+	currency: Currency,
+}
+
+@gerror
+type MoneyError =
+	/* a code that is not on the list of ISO 4217, or malformed */
+	| UnknownCurrency
+	/* two currencies where one is needed */
+	| Mismatch
+	/* the result does not fit 64 bits of the smallest unit */
+	| Overflow
+	/* not of the form `-12.34` or `-12.34 EUR` */
+	| Syntax
+	/* more decimals than the currency has */
+	| TooFine
+	/* weights that are negative, or add up to nothing */
+	| Weights;
+
+/*
+ * what to do with the part smaller than the smallest unit. The two halves
+ * differ only when it is exactly one half.
+ */
+type Rounding =
+	/* to the nearest, a half to the even one: no drift over many amounts */
+	| HalfEven
+	/* to the nearest, a half away from zero: what most tax rules say */
+	| HalfUp
+	/* toward zero */
+	| Down
+	/* away from zero */
+	| Up
+	/* toward minus infinity, and toward plus infinity */
+	| Floor
+	| Ceiling;
+
+/* ---- currencies ---- */
+
+/*
+ * the currencies of ISO 4217 in use, by how many decimals they have. The
+ * metals, the bond units and the test codes have none to count in.
+ */
+pure fn codes_with(digits: i64) -> str {
+	return match digits {
+		0 => "BIF CLP DJF GNF ISK JPY KMF KRW PYG RWF UGX UYI VND VUV XAF XOF XPF",
+		2 => "AED AFN ALL AMD AOA ARS AUD AWG AZN BAM BBD BDT BMD BND BOB BOV BRL BSD BTN BWP BYN BZD CAD CDF CHE CHF CHW CNY COP COU CRC CUP CVE CZK DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GTQ GYD HKD HNL HTG HUF IDR ILS INR IRR JMD KES KGS KHR KPW KYD KZT LAK LBP LKR LRD LSL MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MXV MYR MZN NAD NGN NIO NOK NPR NZD PAB PEN PGK PHP PKR PLN QAR RON RSD RUB SAR SBD SCR SDG SEK SGD SHP SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT TOP TRY TTD TWD TZS UAH USD USN UYU UZS VED VES WST XAD XCD XCG YER ZAR ZMW ZWG",
+		3 => "BHD IQD JOD KWD LYD OMR TND",
+		4 => "CLF UYW",
+		_ => "",
+	};
+}
+
+/* the decimals of an ISO 4217 code, or -1 */
+pure fn iso_digits(code: str) -> i64 {
+	if code.len() != 3 || code.contains(" ") {
+		return -1;
+	}
+	for d in 0..5 {
+		if " ${codes_with(d)} ".contains(" ${code} ") {
+			return d;
+		}
+	}
+	return -1;
+}
+
+/* the currency with this ISO 4217 code, in upper case */
+pure fn currency_parse(code: str) -> own Currency ! GError {
+	let d = iso_digits(code);
+	if d < 0 {
+		fail(MoneyError.UnknownCurrency.error("`${code}` is no currency code of ISO 4217 (like `EUR`)"));
+	}
+	return Currency { code = code.dup(), digits = d };
+}
+
+/*
+ * a currency that is not on the list: one that was retired (`DEM`, 2) or
+ * one of your own (`GOLD`, 4). Letters and digits in upper case, 2 to 8;
+ * a code that is on the list keeps its own decimals.
+ */
+pure fn currency_custom(code: str, digits: i64) -> own Currency ! GError {
+	let iso = iso_digits(code);
+	var fine = code.len() >= 2 && code.len() <= 8 && digits >= 0 && digits <= 9 && (iso < 0 || iso == digits);
+	for c in code.bytes() {
+		fine = fine && ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'));
+	}
+	if !fine {
+		fail(MoneyError.UnknownCurrency.error("`${code}` with ${digits} decimals cannot be a currency"));
+	}
+	return Currency { code = code.dup(), digits = digits };
+}
+
+pure fn currency_code(c: Currency) -> str = c.code;
+pure fn currency_digits(c: Currency) -> i64 = c.digits;
+pure fn currency_same(a: Currency, b: Currency) -> bool = a.code == b.code && a.digits == b.digits;
+
+/* ---- amounts ---- */
+
+/* `minor` of the currency's smallest unit: money(1999, eur) is 19.99 EUR */
+pure fn money(minor: i64, c: Currency) -> own Money {
+	return Money { minor = minor, currency = Currency { code = c.code.dup(), digits = c.digits } };
+}
+
+pure fn money_minor(m: Money) -> i64 = m.minor;
+pure fn money_currency(m: Money) -> Currency = m.currency;
+pure fn money_is_zero(m: Money) -> bool = m.minor == 0;
+
+/*
+ * the amount in the smallest unit, when the currency is the one the code
+ * is written for: `as i64<eur>` of it is safe
+ */
+pure fn money_minor_in(m: Money, code: str) -> i64 ! GError {
+	if m.currency.code != code {
+		fail(MoneyError.Mismatch.error("an amount in ${m.currency.code} where ${code} is needed"));
+	}
+	return m.minor;
+}
+
+pure fn power_of_ten(n: i64) -> i64
+	requires n >= 0 && n <= 18
+{
+	var p = 1;
+	for i in 0..n {
+		p *= 10;
+	}
+	return p;
+}
+
+/* `-12.34`: all the decimals of the currency, no grouping */
+pure fn money_amount(m: Money) -> own str {
+	let d = m.currency.digits;
+	if d == 0 {
+		return "${m.minor}";
+	}
+	let one = power_of_ten(d);
+	let whole = m.minor / one;
+	let part = m.minor % one;
+	var frac = "${match part < 0 { true => -part, false => part }}";
+	frac = "${"0".repeat(d - frac.len())}${frac}";
+	let sign = match m.minor < 0 && whole == 0 { true => "-", false => "" };
+	return "${sign}${whole}.${frac}";
+}
+
+/* `-12.34 EUR` */
+pure fn money_to_str(m: Money) -> own str = "${m.amount()} ${m.currency.code}";
+
+/*
+ * `12.34`, `-0.5` or `7` in the given currency. At most the decimals it
+ * has (nothing is rounded here), a digit on both sides of the point, no
+ * grouping, no `+`.
+ */
+pure fn money_parse_in(text: str, c: Currency) -> own Money ! GError {
+	let b = text.bytes();
+	let minus = b.len() > 0 && b[0] == '-';
+	var at = match minus { true => 1, false => 0 };
+	var minor = 0;
+	var whole = 0;
+	var decimals = -1;
+	while at < b.len() {
+		let ch = b[at];
+		at += 1;
+		if ch == '.' && decimals < 0 && whole > 0 {
+			decimals = 0;
+			continue;
+		}
+		if ch < '0' || ch > '9' {
+			fail(MoneyError.Syntax.error("`${text}` is no amount (like `-12.34`)"));
+		}
+		if decimals < 0 {
+			whole += 1;
+		} else {
+			decimals += 1;
+			if decimals > c.digits {
+				fail(MoneyError.TooFine.error("`${text}` has more decimals than ${c.code}, which has ${c.digits}"));
+			}
+		}
+		minor = push_digit(minor, (ch - '0') as i64, minus) ?? fail(too_big());
+	}
+	if whole == 0 || decimals == 0 {
+		fail(MoneyError.Syntax.error("`${text}` is no amount (like `-12.34`)"));
+	}
+	for i in match decimals < 0 { true => 0, false => decimals }..c.digits {
+		minor = push_digit(minor, 0, minus) ?? fail(too_big());
+	}
+	return money(minor, c);
+}
+
+/* n with one more digit; counted down for a negative one, so the least i64 is read too */
+pure fn push_digit(n: i64, d: i64, minus: bool) -> ?i64 {
+	match M.checked_mul(n, 10) {
+		some t => return match minus { true => M.checked_sub(t, d), false => M.checked_add(t, d) },
+		none => return none,
+	}
+}
+
+/* `12.34 EUR`: an amount, one blank, an ISO 4217 code */
+pure fn money_parse(text: str) -> own Money ! GError {
+	let at = text.find(" ") ?? fail(MoneyError.Syntax.error("`${text}` is no amount with its currency (like `12.34 EUR`)"));
+	return money_parse_in(text[0..at], currency_parse(text[at + 1..])?)?;
+}
+
+/* ---- arithmetic ---- */
+
+pure fn too_big() -> own GError = MoneyError.Overflow.error("the amount does not fit 64 bits of the currency's smallest unit");
+
+pure fn same_currency(a: Money, b: Money) ! GError {
+	if !currency_same(a.currency, b.currency) {
+		fail(MoneyError.Mismatch.error("${a.currency.code} and ${b.currency.code} do not go together without a rate"));
+	}
+}
+
+pure fn money_add(a: Money, b: Money) -> own Money ! GError {
+	same_currency(a, b)?;
+	return money(M.checked_add(a.minor, b.minor) ?? fail(too_big()), a.currency);
+}
+
+pure fn money_sub(a: Money, b: Money) -> own Money ! GError {
+	same_currency(a, b)?;
+	return money(M.checked_sub(a.minor, b.minor) ?? fail(too_big()), a.currency);
+}
+
+/* negative, zero or positive as a is less than, equal to or more than b */
+pure fn money_cmp(a: Money, b: Money) -> i64 ! GError {
+	same_currency(a, b)?;
+	if a.minor < b.minor {
+		return -1;
+	}
+	return match a.minor == b.minor { true => 0, false => 1 };
+}
+
+/* the same amount of the same currency; two currencies are never the same */
+pure fn money_same(a: Money, b: Money) -> bool = currency_same(a.currency, b.currency) && a.minor == b.minor;
+
+/* a whole number of times: exact */
+pure fn money_times(m: Money, n: i64) -> own Money ! GError {
+	return money(M.checked_mul(m.minor, n) ?? fail(too_big()), m.currency);
+}
+
+/*
+ * m * num / den, rounded once at the end: the product is exact in 128
+ * bits. 19 % is scale(19, 100, ..), the share of 11 days of a 30-day month
+ * scale(11, 30, ..), a division by three scale(1, 3, ..).
+ */
+pure fn money_scale(m: Money, num: i64, den: i64, how: Rounding) -> own Money ! GError
+	requires den > 0
+{
+	let q = M.mul_div(m.minor, num, den) ?? fail(too_big());
+	let r = M.mul_mod(m.minor, num, den) ?? 0;
+	return money(M.checked_add(q, rounds(q, r, den, how)) ?? fail(too_big()), m.currency);
+}
+
+/* what rounding adds to the truncated quotient q when r / den is left over: -1, 0 or 1 */
+pure fn rounds(q: i64, r: i64, den: i64, how: Rounding) -> i64
+	requires den > 0 && r > -den && r < den
+	ensures result >= -1 && result <= 1
+	ensures r != 0 || result == 0
+{
+	if r == 0 {
+		return 0;
+	}
+	let away = match r < 0 { true => -1, false => 1 };
+	let size = match r < 0 { true => -r, false => r };
+	/* size against den - size, since twice the size may not fit */
+	let half = size == den - size;
+	let more = size > den - size;
+	let up = match how {
+		HalfEven => more || (half && q % 2 != 0),
+		HalfUp => more || half,
+		Down => false,
+		Up => true,
+		Floor => r < 0,
+		Ceiling => r > 0,
+	};
+	return match up { true => away, false => 0 };
+}
+
+/*
+ * m in parts by weight that add up to exactly m. Each gets its share
+ * rounded toward zero; the units left over go one each to the parts that
+ * lost the most, the first of them when two lost the same.
+ */
+pure fn money_allocate(m: Money, weights: [i64]) -> own [Money] ! GError {
+	var total = 0;
+	for w in weights {
+		if w < 0 {
+			fail(MoneyError.Weights.error("a part cannot have the negative weight ${w}"));
+		}
+		total = M.checked_add(total, w) ?? fail(MoneyError.Weights.error("the weights are too large to add up"));
+	}
+	if total == 0 {
+		fail(MoneyError.Weights.error("the weights add up to nothing"));
+	}
+	var shares: [i64] = [];
+	var lost: [i64] = [];
+	var left = m.minor;
+	for w in weights {
+		/* w <= total, so a share is never larger than m */
+		let q = M.mul_div(m.minor, w, total) ?? 0;
+		let r = M.mul_mod(m.minor, w, total) ?? 0;
+		shares.push(q);
+		lost.push(match r < 0 { true => -r, false => r });
+		left -= q;
+	}
+	let one = match left < 0 { true => -1, false => 1 };
+	while left != 0 {
+		var best = 0;
+		for i, x in lost {
+			if x > lost[best] {
+				best = i;
+			}
+		}
+		shares[best] = shares[best] + one;
+		lost[best] = -1;
+		left -= one;
+	}
+	var out: [Money] = [];
+	for x in shares {
+		out.push(money(x, m.currency));
+	}
+	return out;
+}
+
+/* m in n parts as equal as they can be, the larger ones first */
+pure fn money_split(m: Money, n: i64) -> own [Money] ! GError {
+	var ones: [i64] = [];
+	for i in 0..n {
+		ones.push(1);
+	}
+	return money_allocate(m, ones)?;
+}

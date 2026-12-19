@@ -503,3 +503,84 @@ fn main() -> int ! GError {
 The =EmailError= codes are =NoAt=, =Local=, =Domain=, =Length= and =NotAscii=. The messages do not quote the address.
 
 Passing says that the text has the form of an address. Whether anyone reads mail there, only a message finds out.
+
+* tallow.money
+:PROPERTIES:
+:CUSTOM_ID: money
+:END:
+An amount and its currency as one value (0.39), all =pure=, without floating point.
+
+#+begin_src tallow :tangle check
+import tallow.money;
+
+fn main() -> int ! GError {
+	let net = money_parse("19.99 EUR")?.times(3)?;
+	let tax = net.scale(19, 100, HalfEven)?;          /* 19 %: the rounding is written down */
+	print("${net.to_str()} + ${tax.to_str()} = ${net.add(tax)?.to_str()}");
+	for share in money_parse("100.00 USD")?.split(3)? {
+		print(share.to_str());                        /* 33.34, 33.33, 33.33: nothing is lost */
+	}
+	match net.add(money_parse("1.00 USD")?) {
+		ok m => print(m.to_str()),
+		err e => print(e.message),                    /* EUR and USD do not go together ... */
+	}
+	return 0;
+}
+#+end_src
+
+A =Money= is an =i64= of the currency's smallest unit (cents, yen, fils) with its =Currency=. Both are [[file:../language/newtypes.org::#private][=@private=]]. Three things never happen in silence:
+
+- *Two currencies do not mix.* =add=, =sub= and =cmp= fail with =Mismatch=. =a + b= does not compile at all, because an operator could not say that it failed.
+- *Nothing is rounded without a =Rounding= at the call*, and =scale= rounds once, at the end, from a product that is exact in 128 bits.
+- *Nothing overflows*: =Overflow= is an error like the others.
+
+| Function | Type |
+|----------+------|
+| =money_parse(text)= | =str -> own Money ! GError= — =-12.34 EUR= |
+| =money_parse_in(text, c)= | the amount alone, in a given currency |
+| =money(minor, c)= | =(i64, Currency) -> own Money= — =money(1999, eur)= is 19.99 EUR |
+| =money_to_str(m)=, =money_amount(m)= | =-12.34 EUR=, =-12.34=: every decimal of the currency, no grouping |
+| =money_minor(m)=, =money_currency(m)=, =money_is_zero(m)= | the parts |
+| =money_minor_in(m, code)= | =-> i64 ! GError= — the amount when the currency is =code=, else =Mismatch= |
+| =money_add(a, b)=, =money_sub(a, b)=, =money_times(m, n)= | =-> own Money ! GError= — exact |
+| =money_cmp(a, b)= | =-> i64 ! GError= — negative, zero or positive |
+| =money_same(a, b)= | =-> bool= — the same amount of the same currency |
+| =money_scale(m, num, den, how)= | =-> own Money ! GError= — =m * num / den=: a tax rate, a share of a month, a division |
+| =money_allocate(m, weights)=, =money_split(m, n)= | =-> own [Money] ! GError= — parts by weight, or equal ones, that add up to exactly =m=; the units left over go to the parts that lost the most |
+| =currency_parse(code)= | =str -> own Currency ! GError= — an ISO 4217 code in upper case |
+| =currency_custom(code, digits)= | a retired currency (=DEM=, 2) or one of your own (=GOLD=, 4) |
+| =currency_code(c)=, =currency_digits(c)=, =currency_same(a, b)= | the parts |
+
+| =Rounding= | 2.5 | 3.5 | -2.5 | 2.4 | -2.6 |
+|------------+-----+-----+------+-----+------|
+| =HalfEven=: to the nearest, a half to the even one | 2 | 4 | -2 | 2 | -3 |
+| =HalfUp=: to the nearest, a half away from zero | 3 | 4 | -3 | 2 | -3 |
+| =Down=: toward zero | 2 | 3 | -2 | 2 | -2 |
+| =Up=: away from zero | 3 | 4 | -3 | 3 | -3 |
+| =Floor=: toward minus infinity | 2 | 3 | -3 | 2 | -3 |
+| =Ceiling=: toward plus infinity | 3 | 4 | -2 | 3 | -2 |
+
+The decimals are those of ISO 4217 (0 for JPY, 2 for USD, 3 for BHD, 4 for CLF), not what people round to in cash. =money_parse= refuses more decimals than the currency has (=TooFine=) instead of rounding them. The other =MoneyError= codes are =UnknownCurrency=, =Syntax= and =Weights=.
+
+** When the currency is known at compile time
+:PROPERTIES:
+:CUSTOM_ID: money-units
+:END:
+Code written for one currency can let the compiler do the checking, with a [[file:../language/units.org][unit]] for each: check once where the =Money= comes in, and then =i64<eur>= and =i64<usd>= are different types that cost nothing.
+
+#+begin_src tallow :tangle check
+import tallow.money;
+
+unit eur;
+
+pure fn in_euro(m: Money) -> i64<eur> ! GError {
+	let n = money_minor_in(m, "EUR")?;
+	return n as i64<eur>;
+}
+
+fn main() -> int ! GError {
+	let fee = in_euro(money_parse("2.50 EUR")?)?;
+	print("${fee + 100<eur>} cents");
+	return 0;
+}
+#+end_src

@@ -1,0 +1,18 @@
+/* tallow.money (0.39): no operators, no silent rounding, no Money without its module */
+import tallow.money;
+
+unit eur;
+unit usd;
+
+fn main() -> int ! GError {
+	let a = money_parse("1.00 EUR")?;
+	let b = money_parse("1.00 USD")?;
+	let c = a + b;
+	let d = a * 2;
+	let e = a.scale(1, 3)?;
+	let f = a.add(b);
+	let g = Money { minor = 5, currency = a.currency() };
+	let h = 5<eur> + 5<usd>;
+	print("${a}");
+	return 0;
+}
