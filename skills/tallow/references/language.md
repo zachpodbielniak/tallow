@@ -27,6 +27,7 @@ Source of truth: `docs/language/*.org` in the tallow tree. Versions: features ma
 | 0.28.0 | `@gtype(boxed, refcounted)` (ref/unref, finalize hook; gir.md), top-level `inline c { .. }` (inline.md); libtallow-suet written in Tallow |
 | 0.29.0 | reload state: `@state struct` + `<snake>_get()` / `<snake>_set(v)` (needs `fn <snake>_init() -> own T`), `@migrate pure fn m(old: own StateV1) -> own State` run by a hot reload when the state's layout changed (E1401–E1409) |
 | 0.30.0 | units of measure: `unit m;`, `f64<m/s>`, `5.0<m>`, `tallow.units` (E1101–E1110) |
+| 0.39.0 | safe by default: newtypes, `@private` / `@secret` / `@point`, `.expect("why")`, W17xx warnings, overflow panics, `--strict`, `@critical` ([safety.md](safety.md)); `uuid` and tallow.uuid, time, encoding, crypto, json, uri, email, money ([std.md](std.md)) |
 | 0.25.0 | purity follows bindings into params (match/for/let), GObjects read-only in pure code unless made there; `own` params assignable; `@changes(b)`; pure `Buf`; `take(p)` / `replace(p, v)`; `move t` of owning tuples; `s[i]` O(i) |
 
 ## Lexical

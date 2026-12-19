@@ -37,6 +37,10 @@ Purity: functions in `src/compiler/` and `std/` are `pure fn` (or `pure name ::`
 7. This skill: the matching `references/*.md`.
 8. `make tests` (+ `make bootstrap-check`); bump per releasing.md.
 
+## Safe by default, risk by name
+
+The short form of a new feature is the safe one; the risky form gets its own searchable name, a `note_risk()` in the checker, and a row in `docs/language/safety.org`. `std/` parse functions refuse (never repair) with one `@gerror` code per fault.
+
 ## Adding a runtime function
 
 Declare with GTK-Doc/GIR annotations in `src/runtime/tlw-*.h`, implement in the `.c`, test in `tests/runtime/test-runtime.c`, bind it in `std/tallow/prelude.tlw` with `extern fn`, document in `docs/reference/runtime.org` and `stdlib.org`.

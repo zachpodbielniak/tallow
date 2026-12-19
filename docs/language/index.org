@@ -12,6 +12,7 @@
 :END:
 | Page | Covers | Since |
 |------+--------+-------|
+| [[file:safety.org][Safe by default]] | the rule, what the compiler stops, the names of the risky forms, what is still open | 0.39.0 |
 | [[file:syntax.org][Syntax]] | lexical structure, comments, items, statements, precedence | 0.1.0 |
 | [[file:types.org][Types]] | scalars, =str=, optionals, containers, structs, sums, externs, tuples, function types, futures | 0.1.0 / 0.5.0 |
 | [[file:bindings.org][Bindings]] | =let=, =var=, shadowing, constants | 0.1.0 |

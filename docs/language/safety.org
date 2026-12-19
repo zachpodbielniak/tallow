@@ -1,0 +1,76 @@
+#+title: Safe by default, risk by name
+#+description: The rule behind Tallow's defaults, what the compiler stops, the names that step past it, and what is still open
+#+authors: Zach Podbielniak
+#+categories: tallow docs language safety
+#+created: 2026-12-18T22:00:00-0500
+#+updated: 2026-12-18T22:00:00-0500
+#+version: 0.39.0
+
+* The rule
+:PROPERTIES:
+:CUSTOM_ID: rule
+:END:
+*The safe form is the short one. The risky form has a name you can search for.*
+
+Tallow compiles to C and keeps all of C within reach, so it cannot promise that nothing goes wrong. It promises two smaller things: a mistake the compiler can see stops before the program runs, and a place where the program steps past a check says so in a word. A review can then look for the words.
+
+Each new feature is held to it: the form somebody types without thinking is the one that cannot hurt, and the other one is longer, named, and listed by =tallow check --unsafe-report=.
+
+* What you get without asking
+:PROPERTIES:
+:CUSTOM_ID: defaults
+:END:
+| Mistake | What stops it | When |
+|---------+---------------+------|
+| using freed or moved memory, a borrow that outlives its owner | [[file:ownership.org][ownership and the borrow checker]] | compile time |
+| using a value that may be missing | =?T= has to be handled | compile time |
+| ignoring an error | a =! GError= call needs =?= or =match= | compile time |
+| forgetting a case | =match= is exhaustive | compile time |
+| an effect in code that should have none | [[file:functions.org][=pure fn=]] | compile time |
+| seconds where milliseconds go, an order id where an account id goes | [[file:units.org][units]], [[file:newtypes.org][newtypes]] | compile time |
+| an unchecked value where a checked one is needed | [[file:newtypes.org::#private][=@private= types]]: parse once, then the type is the proof | compile time |
+| a token in a log line | [[file:newtypes.org::#secret][=@secret= values]] do not print | compile time |
+| a signed result that does not fit | [[file:math.org::#overflow][a panic]] with the place and the operands | run time |
+| an index out of range, a violated contract | a panic | run time |
+| =.unwrap()= without a reason, a bare number for a measured value | [[file:../reference/diagnostics.org::#warnings][a warning]]; an error in strict mode | compile time |
+
+[[file:../reference/manifest.org::#strict][Strict mode]] (=strict: true= in =tallow.yaml=) makes every warning an error and proves the contracts of [[file:contracts.org::#critical][=@critical= functions]].
+
+* The names
+:PROPERTIES:
+:CUSTOM_ID: names
+:END:
+| Instead of | the risky form is called | which says |
+|------------+--------------------------+------------|
+| =a + b=, a panic on overflow | =M.wrapping_add(a, b)= | this wraps, and is meant to |
+| the same, for a whole build | =--overflow=wrap= | refused in strict mode |
+| =x ?? d=, =match= | =x.expect("why")= | the program ends if the reason is wrong |
+| passing a secret on | =key.expose()= | here the value leaves its wrapper |
+| an =Email= | =e.raw()= | from here on it is any string |
+| Tallow | =inline c=, =extern fn= | the compiler takes your word |
+| the borrow checker | =unsafe { }=, =unsafe fn= | you checked it yourself |
+| =timestamp_parse(t)= | =timestamp_parse_down(t)= | digits are dropped |
+| =email_parse(t)= | =email_parse_utf8(t)= | more is let in |
+| =m.scale(n, d, how)= | there is none without =how= | money is never rounded in silence |
+
+#+begin_src sh
+tallow check --unsafe-report src/main.tlw      # every such place, with counts, as YAML
+tallow check --strict src/main.tlw             # warnings are errors, @critical is proved
+#+end_src
+
+=.raw()= is not in the report: taking a value out of its newtype is ordinary, and what matters is that the way back in is checked.
+
+* What is still open
+:PROPERTIES:
+:CUSTOM_ID: open
+:END:
+Known places where a mistake still passes in silence, so that nobody relies on a check that is not there:
+
+- *=tallow render= writes C's own operators*, where signed overflow is undefined. Render with =--overflow=trap=, or compile with =-fwrapv=.
+- *Casts are not checked*: =300 as u8= is 44.
+- *Unsigned arithmetic wraps*: =0 - 1= in a =u64= is the largest one.
+- *Integer division by zero* is the processor's business in C: a signal on x86_64, 0 on aarch64.
+- *The lints go by names and literals*: a bare number called =n= that holds seconds is not found.
+- *A container inside a =@private struct=* can be changed through another name for it ([[file:newtypes.org::#private][limits]]).
+- *=@secret= does not follow copies*: what =expose()= is copied into, and on suet the value itself, is not wiped.
+- *A GObject from a library* is as safe as its GIR annotations are true.
