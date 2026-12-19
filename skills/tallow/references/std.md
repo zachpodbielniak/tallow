@@ -55,3 +55,7 @@ u.scheme(); u.host() /* ?str */; u.port() /* ?i64 */; u.path(); u.query(); u.fra
 percent_encode(value)                    /* one segment or query value */; percent_decode(part)?
 ```
 Both types are `@private`. Parts keep their percent-encoding; decode after taking apart. Nothing is repaired (no blanks, `\`, non-ASCII); messages do not quote the text.
+
+## tallow.email
+
+`Email` is a `@private newtype` of `str`. `email_parse(text)?` (ASCII) or `email_parse_utf8(text)?` (RFC 6531) are the only ways to one; `e.local()`, `e.domain()`, `e.normalise()` (domain lower case), `"${e}"`. dot-atom local part, two or more labels, RFC 5321 lengths. Refused: comments, quoted strings, `[ip]`, `user@localhost`, `Name <a@b>`, surrounding blanks. `EmailError.NoAt / Local / Domain / Length / NotAscii`.

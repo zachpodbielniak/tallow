@@ -458,3 +458,48 @@ Nothing is repaired. A blank, a =\= or a character beyond ASCII is refused; enco
 | =NotText= | =percent_decode=: the bytes are not UTF-8, or hold a zero |
 
 A =+= in a query stays a =+=: that it can mean a blank is a rule of HTML forms.
+
+* tallow.email
+:PROPERTIES:
+:CUSTOM_ID: email
+:END:
+Email addresses as people have them (0.39), all =pure=.
+
+#+begin_src tallow :tangle check
+import tallow.email;
+
+struct Invite {
+	to: Email,
+}
+
+/* nothing to check: there is no Email that is not an address */
+fn send(i: Invite) {
+	print("inviting ${i.to} (${i.to.domain()})");
+}
+
+fn main() -> int ! GError {
+	send(Invite { to = email_parse("ann.lee+news@example.org")? });
+	match email_parse("Ann <ann@example.org>") {
+		ok e => print("${e}"),
+		err e => print(e.message),
+	}
+	return 0;
+}
+#+end_src
+
+=Email= is a [[file:../language/newtypes.org::#private][=@private=]] newtype of =str= that only the parse functions make. It prints and compares as its text.
+
+| Function | Type |
+|----------+------|
+| =email_parse(text)= | =str -> own Email ! GError= — ASCII only |
+| =email_parse_utf8(text)= | the same with characters beyond ASCII on both sides of the =@= (RFC 6531); mail to such an address needs servers with SMTPUTF8 |
+| =email_local(e)=, =email_domain(e)= | =Email -> own str= — the parts as written |
+| =email_normalise(e)= | =Email -> own Email= — the domain in lower case, for comparing. The local part stays: whether =Ann= and =ann= are one mailbox is up to the domain |
+
+*Accepted* is the part of RFC 5322's =addr-spec= in use: before the =@= words of letters, digits and ~!#$%&'*+-/=?^_`{|}~~ joined by single dots, and after it a host name of two labels or more. The lengths are those of RFC 5321: 64 bytes, 63 for a label, 254 in all.
+
+*Refused*, although some RFC allows it: comments, quoted strings (="ann lee"@example.org=), addresses in brackets (=ann@[192.0.2.1]=), a domain without a dot (=ann@localhost=), a name in front (=Ann <ann@example.org>=), blanks around it. Nothing is trimmed or repaired.
+
+The =EmailError= codes are =NoAt=, =Local=, =Domain=, =Length= and =NotAscii=. The messages do not quote the address.
+
+Passing says that the text has the form of an address. Whether anyone reads mail there, only a message finds out.

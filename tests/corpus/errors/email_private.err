@@ -1,0 +1,7 @@
+email_private.tlw:9:7: error[E1603]: `Email(..)` is used outside its module: `Email` is `@private`, so only `tallow.email` makes one; call a function of that module
+     9 | 	send(Email("not an address".dup()));
+       | 	     ^
+email_private.tlw:10:7: error[E0401]: argument `to` of `send`: expected `Email`, found `str`; only the functions of `Email`'s module make one
+    10 | 	send("ann@example.org");
+       | 	     ^
+tallow: 2 errors
