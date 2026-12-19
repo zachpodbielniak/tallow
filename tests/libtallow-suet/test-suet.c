@@ -51,7 +51,7 @@ top_tag(
 
 /* step: one instruction at a time, the state after each is what the
  * instruction says; `return 2 + 3` in an `int` function is push, push,
- * add, trunc (to 32 bits), ret */
+ * tadd (checked to fit 32 bits, 0.39), ret */
 static void
 test_step_arith(
 	void
@@ -71,13 +71,11 @@ test_step_arith(
 	g_assert_cmpint(top_value(vm), ==, 3);
 	vm = suet_vm_step(vm);
 	g_assert_cmpint(top_value(vm), ==, 5);
-	vm = suet_vm_step(vm);
-	g_assert_cmpint(top_value(vm), ==, 5);
 	g_assert_cmpint(vm->eff->tag, ==, SUET_VM_EFFECT_RUNNING);
 	vm = suet_vm_step(vm);
 	g_assert_cmpint(vm->eff->tag, ==, SUET_VM_EFFECT_HALT);
 	g_assert_cmpint(top_value(vm), ==, 5);
-	g_assert_cmpint(vm->steps, ==, 5);
+	g_assert_cmpint(vm->steps, ==, 4);
 	suet_vm_vm_free(vm);
 	suet_bc_program_free(p);
 }

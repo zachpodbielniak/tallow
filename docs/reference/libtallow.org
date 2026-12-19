@@ -29,6 +29,7 @@
 |----------+------+---------+---------|
 | =std-dir= | string | the source tree's =std/= when libtallow runs from it, else the installed one | standard library; =NULL= restores the default |
 | =line-directives= | boolean | =TRUE= | =#line= directives around =inline= blocks |
+| =overflow-checks= (0.39) | boolean | =TRUE= | loaded programs panic on signed integer overflow ([[file:../language/math.org::#overflow][overflow]]); =FALSE= makes it wrap. Renders always have the plain operators |
 | =backend= | =TallowBackend= | =AUTO= | how loading compiles C (=AUTO= = =GCCJIT= when built with libgccjit, else =GCC=) |
 | =cache-dir= | string | =$XDG_CACHE_HOME/tallow/jit= | where loaded shared objects are cached; =NULL= restores the default |
 | =reloadable= (0.21) | boolean | =FALSE= | renders and loads use the reloadable form (=tallow render --reloadable=), so loaded modules can be hot-reloaded ([[#reload][hot reload]]) |

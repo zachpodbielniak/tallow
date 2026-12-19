@@ -37,3 +37,7 @@ E1605: `"${k}"` (generics too), `k == j`, `{ApiKey: V}`, `k.raw()`. Wiped with `
 ## `.expect("why")` and warnings
 
 `x.expect("checked by read() above")` takes the value of a `?T`; on `none` it panics with the reason. The reason is a non-empty plain literal (E0422). `.unwrap()` outside `test`/`prop` blocks is the warning W1701. A `W` code never changes the exit status (`tallow: 1 warning` on stderr); `test-check.c`'s `expect_warnings()` tests them. Prefer `??`, `match`, `x ?? fail("..")` where `none` can really happen.
+
+## Integer overflow
+
+Signed `+ - * **` and unary `-` panic when the result does not fit (`tallow: panic: integer overflow: A + B (f.tlw:3)`) in `build`, `run`, `test`, `fuzz`, libtallow loads (`overflow-checks` property) and suet. `--overflow=wrap`: two's complement (`-fwrapv`). `tallow render`/`tallowc` write the plain C operators unless `--overflow=trap`. Unsigned types are modulo 2^n. Meant to wrap: `M.wrapping_add` / `_sub` / `_mul`; may fail: `M.checked_add(a, b) ?? ..`. C: `tlw_trap_add_i64(a, b, "f.tlw:3")`, `tlw_trap_add_to_i64(&x, e, ..)` in `tlw-math.h`; suet ops `tadd tsub tmul tpow tneg`. Casts are not checked.

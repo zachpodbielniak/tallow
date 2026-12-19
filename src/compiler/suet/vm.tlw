@@ -597,13 +597,26 @@ pure fn step(vm_in: own Vm) -> own Vm {
 		return limit(vm, h4);
 	}
 	let op = vm.code[vm.pc];
-	if op < OP_JMP {
+	if op < OP_JMP || op >= OP_TADD {
 		return step_a(vm, op);
 	}
 	if op < OP_NEW_ARR || op == OP_EXPECT {
 		return step_b(vm, op);
 	}
 	return step_c(vm, op);
+}
+
+/* what the runtime prints for the same overflow */
+pure fn overflow_text(op: i64, a: i64, b: i64) -> own str {
+	var o = "**";
+	if op == OP_TADD {
+		o = "+";
+	} else if op == OP_TSUB {
+		o = "-";
+	} else if op == OP_TMUL {
+		o = "*";
+	}
+	return "integer overflow: ${a} ${o} ${b}";
 }
 
 /* constants, locals, arithmetic, comparisons */
@@ -628,6 +641,37 @@ pure fn step_a(vm_in: own Vm, op: i64) -> own Vm {
 		vm.tg[i] = vm.tg.pop();
 		vm.st[i] = vm.st.pop();
 		return vm;
+	}
+	if op >= OP_TADD && op <= OP_TPOW {
+		vm.pc = pc + 2;
+		vm.tg.pop();
+		let b = vm.st.pop();
+		let a = vm.st.pop();
+		let at = vm.tg.pop();
+		if op == OP_TPOW && b < 0 {
+			return panic_(vm, "negative exponent in an integer `**`");
+		}
+		let r = match suet_checked(op, a, b) {
+			some r => r,
+			none => return panic_(vm, overflow_text(op, a, b)),
+		};
+		if suet_trunc(r, vm.code[pc + 1], 1) != r {
+			return panic_(vm, overflow_text(op, a, b));
+		}
+		return push(vm, at, r);
+	}
+	if op == OP_TNEG {
+		vm.pc = pc + 2;
+		let t = vm.tg.pop();
+		let a = vm.st.pop();
+		let r = match suet_checked(OP_TSUB, 0, a) {
+			some r => r,
+			none => return panic_(vm, overflow_text(OP_TSUB, 0, a)),
+		};
+		if suet_trunc(r, vm.code[pc + 1], 1) != r {
+			return panic_(vm, overflow_text(OP_TSUB, 0, a));
+		}
+		return push(vm, t, r);
 	}
 	if op >= OP_ADD && op <= OP_SHRU && op != OP_NEG && op != OP_FNEG && op != OP_NOT && op != OP_BNOT {
 		vm.pc = pc + 1;

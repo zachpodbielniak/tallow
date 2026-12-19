@@ -295,6 +295,104 @@ test_gir_units(
  * remaining arguments and returns the program's status; a second run
  * reuses the binary and an edited source builds a new one.
  */
+/*
+ * test_overflow:
+ *
+ * signed overflow (0.39) is a panic with the place and the operands in what
+ * `run` compiles, two's complement with --overflow=wrap, and the plain C
+ * operator in `render`; suet panics too, and unsigned arithmetic is modulo
+ * 2^n everywhere.
+ */
+static void
+test_overflow(
+	void
+){
+	static const struct {
+		const gchar *body;
+		const gchar *panic;
+		const gchar *wrapped;
+	} cases[] = {
+		{ "var x: i64 = 9223372036854775807; x += n;", "9223372036854775807 + 1", "-9223372036854775808" },
+		{ "let a: i64 = -9223372036854775807; let x = a - 1 - n;", "-9223372036854775808 - 1", "9223372036854775807" },
+		{ "let a: i64 = 4611686018427387904; let x = a * (n + 1);", "4611686018427387904 * 2", "-9223372036854775808" },
+		{ "var x: i32 = 2147483647; x += n as i32;", "2147483647 + 1", "-2147483648" },
+		{ "let a: i8 = 127; let x = a + (n as i8);", "127 + 1", "-128" },
+		{ "let a: i8 = -128; let x = -a;", "0 - -128", "-128" },
+		{ "let a: i64 = 3; let x = a ** (40 * n);", "3 ** 40", NULL },
+	};
+	const TlwCompiler *list;
+	guint n;
+	guint i;
+	guint k;
+
+	list = tlw_test_compilers(&n);
+	for (i = 0; i < n; i++) {
+		g_autofree gchar *dir = NULL;
+		g_autofree gchar *src = NULL;
+		g_autofree gchar *cache = NULL;
+		TlwRun r;
+
+		if (!list[i].render_sub)
+			continue;
+		dir = tlw_test_tmpdir("cli-overflow");
+		src = g_build_filename(dir, "o.tlw", NULL);
+		cache = g_strdup_printf("XDG_CACHE_HOME=%s/cache", dir);
+		for (k = 0; k < G_N_ELEMENTS(cases); k++) {
+			g_autofree gchar *text = g_strdup_printf(
+				"fn step(n: i64) {\n\t%s\n\tprint(\"${x}\");\n}\n\nfn main(args: [str]) {\n\tstep(args.len());\n}\n",
+				cases[k].body);
+			g_autofree gchar *panic = g_strdup_printf("integer overflow: %s", cases[k].panic);
+			g_autofree gchar *where = g_strdup_printf("%s (o.tlw:2)", panic);
+			const gchar *run[] = { "env", cache, list[i].path, "run", src, NULL };
+			const gchar *suet[] = { "env", cache, list[i].path, "run", "--backend=suet", src, NULL };
+			const gchar *wrap[] = { "env", cache, list[i].path, "run", "--overflow=wrap", src, NULL };
+
+			g_assert_true(g_file_set_contents(src, text, -1, NULL));
+			tlw_test_run(run, NULL, NULL, 120, &r);
+			if (r.status == 0 || strstr(r.err, where) == NULL)
+				g_error("%s: expected a panic `%s`, got exit %d:\n%s%s", text, where, r.status, r.out, r.err);
+			tlw_run_clear(&r);
+			tlw_test_run(suet, NULL, NULL, 120, &r);
+			if (r.status == 0 || strstr(r.err, panic) == NULL)
+				g_error("suet: %s: expected a panic `%s`, got exit %d:\n%s%s", text, panic, r.status, r.out, r.err);
+			tlw_run_clear(&r);
+			tlw_test_run(wrap, NULL, NULL, 120, &r);
+			g_assert_cmpint(r.status, ==, 0);
+			if (cases[k].wrapped != NULL)
+				g_assert_cmpstr(g_strchomp(r.out), ==, cases[k].wrapped);
+			tlw_run_clear(&r);
+		}
+		{
+			const gchar *render[] = { list[i].path, "render", src, NULL };
+			const gchar *trap[] = { list[i].path, "render", "--overflow=trap", src, NULL };
+			const gchar *bad[] = { list[i].path, "build", "--overflow=maybe", src, NULL };
+
+			tlw_test_run(render, NULL, NULL, 60, &r);
+			g_assert_cmpint(r.status, ==, 0);
+			g_assert_null(strstr(r.out, "tlw_trap"));
+			tlw_run_clear(&r);
+			tlw_test_run(trap, NULL, NULL, 60, &r);
+			g_assert_cmpint(r.status, ==, 0);
+			g_assert_nonnull(strstr(r.out, "tlw_trap_pow_i64"));
+			tlw_run_clear(&r);
+			tlw_test_run(bad, NULL, NULL, 60, &r);
+			g_assert_cmpint(r.status, ==, 2);
+			tlw_run_clear(&r);
+		}
+		/* unsigned arithmetic stays modulo 2^n */
+		{
+			const gchar *run[] = { "env", cache, list[i].path, "run", src, NULL };
+
+			g_assert_true(g_file_set_contents(src,
+				"fn main(args: [str]) {\n\tlet m: u64 = 18446744073709551615;\n\tlet b: u8 = 255;\n"
+				"\tprint(\"${m + (args.len() as u64)} ${b + (args.len() as u8)}\");\n}\n", -1, NULL));
+			tlw_test_run(run, NULL, NULL, 120, &r);
+			g_assert_cmpstr(r.out, ==, "0 0\n");
+			tlw_run_clear(&r);
+		}
+	}
+}
+
 static void
 test_run(
 	void
@@ -1488,5 +1586,6 @@ main(
 	g_test_add_func("/cli/tallow/project", test_project);
 	g_test_add_func("/cli/tallow/fuzz", test_fuzz);
 	g_test_add_func("/cli/tallow/repl-json", test_repl_json);
+	g_test_add_func("/cli/tallow/overflow", test_overflow);
 	return g_test_run();
 }

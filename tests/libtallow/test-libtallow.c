@@ -188,6 +188,47 @@ test_render(
 	g_assert_error(error, TALLOW_COMPILER_ERROR, TALLOW_COMPILER_ERROR_FAILED);
 }
 
+/*
+ * test_overflow_checks:
+ *
+ * a loaded program panics on signed overflow (0.39) unless the compiler's
+ * overflow-checks is off, where it wraps; the rendered C has neither.
+ */
+static void
+test_overflow_checks(
+	void
+){
+	static const gchar *const src = "fn next(n: i64) -> i64 {\n\treturn n + 1;\n}\n";
+	g_autoptr(TallowCompiler) c = NULL;
+	g_autoptr(GError) error = NULL;
+	g_autoptr(TallowModule) m = NULL;
+	g_autofree gchar *text = NULL;
+	gint64 (*next)(gint64 n);
+
+	c = new_compiler("lib-overflow");
+	g_assert_true(tallow_compiler_get_overflow_checks(c));
+	text = tallow_compiler_render_source(c, "next.tlw", src, &error);
+	g_assert_no_error(error);
+	g_assert_null(strstr(text, "tlw_trap"));
+	if (g_test_subprocess()) {
+		m = tallow_compiler_load_source(c, "next.tlw", src, &error);
+		g_assert_no_error(error);
+		next = (gint64 (*)(gint64))tallow_module_lookup(m, "next");
+	g_assert_nonnull(next);
+		next(G_MAXINT64);
+		return;
+	}
+	g_test_trap_subprocess(NULL, 0, G_TEST_SUBPROCESS_DEFAULT);
+	g_test_trap_assert_failed();
+	g_test_trap_assert_stderr("*integer overflow: 9223372036854775807 + 1 (next.tlw:2)*");
+	tallow_compiler_set_overflow_checks(c, FALSE);
+	m = tallow_compiler_load_source(c, "next.tlw", src, &error);
+	g_assert_no_error(error);
+	next = (gint64 (*)(gint64))tallow_module_lookup(m, "next");
+	g_assert_nonnull(next);
+	g_assert_cmpint(next(G_MAXINT64), ==, G_MININT64);
+}
+
 static void
 test_properties(
 	void
@@ -1143,6 +1184,7 @@ main(
 	g_test_add_func("/libtallow/check", test_check);
 	g_test_add_func("/libtallow/check-file", test_check_file);
 	g_test_add_func("/libtallow/render", test_render);
+	g_test_add_func("/libtallow/overflow-checks", test_overflow_checks);
 	g_test_add_func("/libtallow/properties", test_properties);
 	g_test_add_func("/libtallow/load-gcc", test_load_gcc);
 	g_test_add_func("/libtallow/load-gccjit", test_load_gccjit);

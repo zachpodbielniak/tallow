@@ -188,7 +188,7 @@ Each function with a contract, or with a loop that has one, is executed symbolic
 - each loop =invariant= on entry and after one round of the body from any state where it and the condition hold;
 - each =decreases= measure: at least 0 and lower after a round of the loop, or at a recursive call;
 - no division or remainder by zero;
-- no arithmetic result outside its integer type (=i64=, =u8=, ...): signed overflow is undefined in C. =--no-overflow= skips these. A wrap that is meant is written with =tallow.math='s =wrap_u64(x)= (=x as u64=, =x + 2^64= for a negative =x=), =wrap_i64(u)= (=u as i64=) and =wrapping_add_u64=, =wrapping_sub_u64=, =wrapping_mul_u64= (modulo 2^64; 0.35.2): they compile to the same C as the cast or the operator, and =verify= reads them as the modular arithmetic they are (so does it =wrapping_add=, =wrapping_sub= and =wrapping_mul= on =i64=), with no overflow obligation.
+- no arithmetic result outside its integer type (=i64=, =u8=, ...): signed overflow is a panic ([[file:math.org::#overflow][0.39]]), or undefined in rendered C. =--no-overflow= skips these. A wrap that is meant is written with =tallow.math='s =wrap_u64(x)= (=x as u64=, =x + 2^64= for a negative =x=), =wrap_i64(u)= (=u as i64=) and =wrapping_add_u64=, =wrapping_sub_u64=, =wrapping_mul_u64= (modulo 2^64; 0.35.2): they compile to the same C as the cast or the operator, and =verify= reads them as the modular arithmetic they are (so does it =wrapping_add=, =wrapping_sub= and =wrapping_mul= on =i64=), with no overflow obligation.
 
 A failed obligation shows a counterexample, the values of the parameters (and of the loop's variables) that break it:
 

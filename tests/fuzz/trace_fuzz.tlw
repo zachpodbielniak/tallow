@@ -4,6 +4,7 @@
  * fuzz-self`): what trace_text writes, trace_parse reads back as the same
  * trace, whatever the strings and integers it holds.
  */
+import tallow.math as M;
 import suet.trace;
 
 /* a string from generated numbers: quotes, escapes, line breaks, UTF-8 */
@@ -46,12 +47,13 @@ fn trace_round_trip(codes: [i64], nums: [i64], args: [i64], end_code: i64) -> bo
 	ensures result
 {
 	let s = text_of(codes);
+	/* every i64 is a limit the writer must carry: negate by wrapping */
 	var a: [str] = ["prog", s.dup(), text_of(args)];
 	var tr = Trace { version = 1, program = "0123456789abcdef", file = s.dup(), args = a, enums = [], max_steps = end_code,
-		max_mem = 0 - end_code, max_depth = 100000, caps = ["fs", s.dup()], events = [], end_how = "", end_code = 0 };
+		max_mem = M.wrapping_sub(0, end_code), max_depth = 100000, caps = ["fs", s.dup()], events = [], end_how = "", end_code = 0 };
 	for i, n in nums {
 		tr.enums.push(n);
-		tr.events.push(Event { step = n, ext = "tlw_${s}", nargs = i, args = s.dup(), h = 0 - n,
+		tr.events.push(Event { step = n, ext = "tlw_${s}", nargs = i, args = s.dup(), h = M.wrapping_sub(0, n),
 			reply = reply_of_kind(i + n % 7, s, n, nums) });
 	}
 	if end_code % 2 == 0 {

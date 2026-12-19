@@ -21,6 +21,7 @@ module suet.rt prefix "suet_rt";
 
 import GLib from gir;
 import suet.bc;
+import tallow.math as M;
 
 /* the runtime's capability state (tlw-caps.h) */
 extern fn caps_active() -> bool = "tlw_caps_active";
@@ -87,6 +88,18 @@ pure fn suet_arith(op: i64, a: i64, b: i64) -> i64 {
 		return (ua >> sh) as i64;
 	}
 	return 0;
+}
+
+/* a checked operation (0.39) in 64 bits; none when it overflows */
+pure fn suet_checked(op: i64, a: i64, b: i64) -> ?i64 {
+	if op == OP_TADD {
+		return M.checked_add(a, b);
+	} else if op == OP_TSUB {
+		return M.checked_sub(a, b);
+	} else if op == OP_TMUL {
+		return M.checked_mul(a, b);
+	}
+	return M.checked_pow(a, b);
 }
 
 /* the unsigned comparison of @a and @b: @op 0 <, 1 <=, 2 >, 3 >= */

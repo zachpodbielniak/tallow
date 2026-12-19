@@ -784,10 +784,8 @@ pure fn shrink(tab: [DNamed], d: Dom, v: Val) -> own [Val] {
 					if half != t && half != i {
 						out.push(VInt { i = half });
 					}
-					var step = i - 1;
-					if i < t {
-						step = i + 1;
-					}
+					/* one step toward t (never past an i64 limit: i != t) */
+					let step = match i < t { true => i + 1, false => i - 1 };
 					if step != t && step != half {
 						out.push(VInt { i = step });
 					}

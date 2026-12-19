@@ -184,6 +184,33 @@ tallow_compiler_set_reloadable(
  * modules can be hot-reloaded (since 0.21).
  */
 /**
+ * tallow_compiler_get_overflow_checks:
+ * @self: a #TallowCompiler
+ *
+ * Returns: the value of #TallowCompiler:overflow-checks
+ */
+gboolean
+tallow_compiler_get_overflow_checks(
+	TallowCompiler *self
+);
+/**
+ * tallow_compiler_set_overflow_checks:
+ * @self: a #TallowCompiler
+ * @overflow_checks: the new value of #TallowCompiler:overflow-checks
+ */
+void
+tallow_compiler_set_overflow_checks(
+	TallowCompiler *self,
+	gboolean overflow_checks
+);
+/**
+ * TallowCompiler:overflow-checks:
+ *
+ * Whether loaded programs panic on signed integer overflow (the
+ * default) instead of wrapping; renders always write the plain
+ * operators (since 0.39).
+ */
+/**
  * tallow_compiler_get_backend:
  * @self: a #TallowCompiler
  *

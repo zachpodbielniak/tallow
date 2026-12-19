@@ -843,6 +843,16 @@ pure fn arith(b_in: own Bc, op: Op, t: i64) -> own Bc {
 		};
 	}
 	let u = is_unsigned(k);
+	if !u && !b.c.wrap_overflow && (op == OpAdd || op == OpSub || op == OpMul || op == OpPow) {
+		/* checked (0.39), as in what `tallow build` compiles */
+		let w = match int_bits(k) { 0 => 64, n => n };
+		return match op {
+			OpAdd => op1(b, OP_TADD, w),
+			OpSub => op1(b, OP_TSUB, w),
+			OpMul => op1(b, OP_TMUL, w),
+			_ => op1(b, OP_TPOW, w),
+		};
+	}
 	var o = OP_ADD;
 	if op == OpSub {
 		o = OP_SUB;
@@ -1456,6 +1466,9 @@ pure fn cx(b_in: own Bc, e: Expr) -> own Bc {
 			let k = kind(b, e.ty);
 			if op == OpNeg && (k == KF32 || k == KF64) {
 				return op0(b, OP_FNEG);
+			}
+			if op == OpNeg && !is_unsigned(k) && !b.c.wrap_overflow && !(operand.k is EInt) {
+				return op1(b, OP_TNEG, match int_bits(k) { 0 => 64, n => n });
 			}
 			if op == OpNeg {
 				b = op0(b, OP_NEG);
