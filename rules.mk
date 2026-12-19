@@ -211,7 +211,7 @@ $(SUET): $(SUET_OBJS) $(RT_STATIC)
 $(SUETLIB_GEN_C) $(SUETLIB_GEN_API) &: $(TALLOW) $(SUET_TLW) $(TALLOWC_SRCS) $(STD_SRCS)
 	@$(MKDIR_P) $(dir $(SUETLIB_GEN_C))
 	@echo "  TALLOW  src/compiler/suet/api.tlw"
-	$(Q)$(TALLOW) render $(TALLOWC_FLAGS) --no-line src/compiler/suet/api.tlw -o $(SUETLIB_GEN_C) \
+	$(Q)$(TALLOW) render $(TALLOWC_FLAGS) --no-line --export-imports src/compiler/suet/api.tlw -o $(SUETLIB_GEN_C) \
 		--public-header $(SUETLIB_GEN_API)
 	$(Q)cmp -s $(SUETLIB_GEN_API) $(SUETLIB_API_H) || echo "  UPDATE  $(SUETLIB_API_H)"
 	$(Q)cp $(SUETLIB_GEN_API) $(SUETLIB_API_H)
@@ -223,7 +223,7 @@ $(SUETLIB_API_H): $(SUETLIB_GEN_API)
 $(SUETLIB_GEN_H) $(SUETLIB_GEN_HC) &: $(TALLOW) $(SUET_TLW) $(TALLOWC_SRCS) $(STD_SRCS)
 	@$(MKDIR_P) $(dir $(SUETLIB_GEN_H))
 	@echo "  TALLOW  src/compiler/suet/lib.tlw"
-	$(Q)$(TALLOW) render $(TALLOWC_FLAGS) --no-line src/compiler/suet/lib.tlw -o $(SUETLIB_GEN_HC) -H $(SUETLIB_GEN_H)
+	$(Q)$(TALLOW) render $(TALLOWC_FLAGS) --no-line --export-imports src/compiler/suet/lib.tlw -o $(SUETLIB_GEN_HC) -H $(SUETLIB_GEN_H)
 
 $(OBJDIR)/libtallow-suet/tlwsuet.o: $(SUETLIB_GEN_C) src/libtallow-suet/tallow-suet-abi.h
 	@$(MKDIR_P) $(dir $@)

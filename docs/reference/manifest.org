@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs reference manifest
 #+created: 2026-11-12T13:00:00-0500
-#+updated: 2026-11-12T13:00:00-0500
-#+version: 0.20.0
+#+updated: 2026-12-19T17:00:00-0500
+#+version: 0.41.0
 
 * Overview
 :PROPERTIES:
@@ -83,7 +83,7 @@ A target is a mapping (an empty one takes every default):
 |-----+-------+---------+---------|
 | =kind= | =program= or =library= | =program= | an executable, or a shared library |
 | =entry= | a =.tlw= file | =src/main.tlw= (program), =src/NAME.tlw= (library, =-= as =_=) | the root module |
-| =header= | =true= / =false= | =true= | library: also write =build/NAME.h= (the =-H= header) |
+| =header= | =true= / =false= | =true= | library: also write =build/NAME.h= (the =-H= header). The library exports the functions of its =entry= module; those of the modules it imports are =static= since 0.41.0, so give =entry= a function for each one C should call, or build with =tallow build --export-imports= |
 | =gir= | =Namespace-Version= (=Weather-1.0=) | none | library: also write =build/Namespace-Version.gir= (=--gir=) and, when =g-ir-compiler= is installed, =build/Namespace-Version.typelib= |
 
 Target names follow the same rule as =name=. =gir= on a program is E0904.

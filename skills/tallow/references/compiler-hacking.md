@@ -22,7 +22,7 @@
 
 Stage 1 is gcc on `bootstrap/tallowc.c`, so `src/compiler/` may use only what that checked-in compiler supports; to use a new construct in `src/compiler/`, land it, `make regen-bootstrap`, then use it (bootstrap.md). Types/symbols/items are integer ids into tables on `Compiler` (item id = module * 65536 + index).
 
-Key ideas: whole-program compilation (root + imports + prelude in one C file); every expression gets a type and a *mode* (owned / own-local / borrowed / literal / value); the emitter turns expressions into C plus "pre-statements" and wraps statements that need temporaries in their own C block so owned temporaries die with the statement; output is re-indented at the end.
+Key ideas: whole-program compilation (root + imports + prelude in one C file; imported modules are `static` since 0.41.0 unless `--export-imports`); every expression gets a type and a *mode* (owned / own-local / borrowed / literal / value); the emitter turns expressions into C plus "pre-statements" and wraps statements that need temporaries in their own C block so owned temporaries die with the statement; output is re-indented at the end.
 
 Purity: functions in `src/compiler/` and `std/` are `pure fn` (or `pure name ::`) wherever the checker accepts them; write new ones `pure` and drop it only when E0608 says so. Effects (diagnostics, I/O, changes to `Compiler`) stay in as few functions as possible at the edges of a pass. `pure` does not change the C.
 

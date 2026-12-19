@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs reference
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-19T12:00:00-0500
-#+version: 0.14.0
+#+updated: 2026-12-19T17:00:00-0500
+#+version: 0.41.0
 
 GIR is Tallow's module system for C libraries: =import Gio from gir;= makes a GObject library usable with no hand-written bindings, and =--gir= describes a Tallow library so other languages can use it. Both directions are implemented by =tallow= since 0.3.0.
 
@@ -178,4 +178,4 @@ The test suite renders [[file:../../tests/corpus/gir/lib_shapes.tlw][lib_shapes.
 :PROPERTIES:
 :CUSTOM_ID: public-header
 :END:
-=-H= writes everything the generated C declares (every module's types and functions), which is what C that reaches into a program's internals needs. A library's installed header is =--public-header FILE=: the root module's API alone (its types, an =opaque= class as =G_DECLARE_FINAL_TYPE=, the public prototypes, no =@internal= functions, forward declarations for any other module's type the API names) with GTK-Doc from the source's doc comments, so =g-ir-scanner= produces the GIR a hand-written header would. libtallow's =tallow-api.h= is written this way and scanned into =Tallow-1.0.gir=; =tests/corpus/gir/lib_api.tlw= is built with it and used from C. See [[file:../language/gobject.org::#library-api][library APIs]].
+=-H= writes every module's types and every function the generated C exports: the root module's, and since 0.41.0 those of the modules it imports only with =--export-imports= (their C is =static= otherwise, see [[file:lowering.org][lowering]]), which is what C that reaches into a program's internals needs. Because it repeats the imported modules' types, one C file can include the =-H= header of only one of two renders that share a module. A library's installed header is =--public-header FILE=: the root module's API alone (its types, an =opaque= class as =G_DECLARE_FINAL_TYPE=, the public prototypes, no =@internal= functions, forward declarations for any other module's type the API names) with GTK-Doc from the source's doc comments, so =g-ir-scanner= produces the GIR a hand-written header would. libtallow's =tallow-api.h= is written this way and scanned into =Tallow-1.0.gir=; =tests/corpus/gir/lib_api.tlw= is built with it and used from C. See [[file:../language/gobject.org::#library-api][library APIs]].

@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow design decisions
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-13T14:00:00-0500
-#+version: 0.28.0
+#+updated: 2026-12-19T17:00:00-0500
+#+version: 0.41.0
 
 * Locked decisions
 :PROPERTIES:
@@ -48,6 +48,7 @@
 | Strict mode | one switch, no list of flags to choose from: =strict: true= is every warning as an error plus the proofs of =@critical= functions, and a warning added later joins it; a missing solver is an error rather than a skipped proof (decided 2026-12-18 with 0.40; see [[file:reference/manifest.org::#strict][strict mode]]) |
 | Moments and durations | a duration is a number with a time unit, not a type of its own, so units already give its arithmetic; a moment is a =@point= newtype, a general rule of two lines (differences and shifts) instead of operators between unlike types; text without an offset is refused rather than read as UTC (decided 2026-12-18 with 0.40; see [[file:language/newtypes.org::#point][@point]]) |
 | Money | one value that carries its currency at run time, as data does, and units for code that knows the currency when it is written; no =+=, because an operator cannot fail and adding two currencies has to; a =Rounding= argument without a default (decided 2026-12-18 with 0.40; see [[file:reference/stdlib.org::#money][tallow.money]]) |
+| Linkage of imports | the C of an imported module is =static= and only the root module's functions are external, so renders that share a module link together, each with its own copy; =--export-imports= names the other form; types registered by name (=@gtype= classes, boxed types, interfaces) and =@state= stay external, because a second copy would be a second type or state (decided 2026-12-19 with 0.41; see [[file:reference/lowering.org][lowering]]) |
 
 * Why these
 :PROPERTIES:

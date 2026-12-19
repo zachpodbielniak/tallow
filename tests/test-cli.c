@@ -151,6 +151,218 @@ test_build(
 }
 
 /*
+ * test_imported_modules_link_twice:
+ *
+ * Two renders that import the same modules link into one program
+ * (0.41.0): the C of every imported module (tallow.math's functions and
+ * constants, tallow.money's Money and MoneyError; a shared module's
+ * constants, struct and sum helpers, impl vtable, GError quark and GEnum
+ * type) is static, and only each root module's own functions stay
+ * external, for main.c to call. The -H header of a render names none of
+ * the static functions, so main.c can include it.
+ */
+static void
+test_imported_modules_link_twice(
+	void
+){
+	const TlwCompiler *list;
+	guint n;
+	guint i;
+
+	list = tlw_test_compilers(&n);
+	for (i = 0; i < n; i++) {
+		g_autofree gchar *dir = NULL;
+		g_autofree gchar *kit_dir = NULL;
+		g_autofree gchar *kit = NULL;
+		g_autofree gchar *main_c = NULL;
+		g_autofree gchar *cmd = NULL;
+		const gchar *roots[2] = { "a", "b" };
+		const gchar *argv[11];
+		guint k;
+		TlwRun r;
+
+		if (!list[i].render_sub)
+			continue;
+		dir = tlw_test_tmpdir("cli-imported-modules-link-twice");
+		kit_dir = g_build_filename(dir, "shop", NULL);
+		g_assert_cmpint(g_mkdir_with_parents(kit_dir, 0755), ==, 0);
+		kit = g_build_filename(kit_dir, "kit.tlw", NULL);
+		g_assert_true(g_file_set_contents(kit,
+			"module shop.kit;\n\n"
+			"let LIMIT: i64 = 10;\nlet LABEL: str = \"kit\";\n\n"
+			"@gerror\ntype KitError = Empty | Full;\n\n"
+			"@gtype\ntype Size = Small | Large;\n\n"
+			"type Shape = Circle { r: i64 } | Square { side: i64 };\n\n"
+			"struct Box {\n\tname: own str,\n\tcount: i64,\n}\n\n"
+			"iface Named {\n\tfn label(self: Self) -> own str;\n}\n\n"
+			"impl Named for Box {\n\tfn label(self: Box) -> own str = self.name.dup();\n}\n\n"
+			"fn box_new(name: str, count: i64) -> own Box ! GError {\n"
+			"\tif count > LIMIT {\n\t\tfail(KitError.Full.error(\"too many: ${count}\"));\n\t}\n"
+			"\treturn Box { name = name.dup(), count = count };\n}\n\n"
+			"fn area(s: Shape) -> i64 = match s {\n"
+			"\tCircle { r } => 3 * r * r,\n\tSquare { side } => side * side,\n};\n\n"
+			"fn size_of(n: i64) -> Size = match n > 5 {\n\ttrue => .large,\n\tfalse => .small,\n};\n", -1, NULL));
+		for (k = 0; k < G_N_ELEMENTS(roots); k++) {
+			g_autofree gchar *tlw_name = g_strdup_printf("%s.tlw", roots[k]);
+			g_autofree gchar *c_name = g_strdup_printf("%s.c", roots[k]);
+			g_autofree gchar *h_name = g_strdup_printf("%s.h", roots[k]);
+			g_autofree gchar *path = g_build_filename(dir, tlw_name, NULL);
+			g_autofree gchar *src = g_strdup_printf(
+				"module %s;\nimport tallow.math;\nimport tallow.money;\nimport shop.kit;\n\n"
+				"fn magnitude(x: i64) -> i64 = abs(x);\n\n"
+				"pure fn price_minor(text: str) -> i64 ! GError = money_parse(text)?.minor();\n\n"
+				"fn check(n: i64) -> i64 ! GError {\n"
+				"\tlet b = box_new(LABEL, n)?;\n"
+				"\tlet s: Shape = Shape.Square { side = b.count };\n"
+				"\treturn area(s) + (size_of(n) as i64);\n}\n",
+				roots[k]);
+
+			g_assert_true(g_file_set_contents(path, src, -1, NULL));
+			argv[0] = list[i].path;
+			argv[1] = "render";
+			argv[2] = "--no-line";
+			argv[3] = "-I";
+			argv[4] = ".";
+			argv[5] = "-H";
+			argv[6] = h_name;
+			argv[7] = tlw_name;
+			argv[8] = "-o";
+			argv[9] = c_name;
+			argv[10] = NULL;
+			tlw_test_run(argv, dir, NULL, 60, &r);
+			if (r.status != 0)
+				g_error("tallow render %s failed:\n%s", tlw_name, r.err);
+			tlw_run_clear(&r);
+		}
+		main_c = g_build_filename(dir, "main.c", NULL);
+		g_assert_true(g_file_set_contents(main_c,
+			"#include \"a.h\"\n\n"
+			"gint64 b_magnitude(gint64 x);\n"
+			"gboolean b_price_minor(const gchar *text, gint64 *out_result, GError **error);\n"
+			"gboolean b_check(gint64 n, gint64 *out_result, GError **error);\n\n"
+			"int\nmain(\n\tvoid\n){\n"
+			"\tGError *error = NULL;\n\tgint64 v = 0;\n\n"
+			"\tif (!a_check(3, &v, &error))\n\t\treturn 1;\n"
+			"\tg_print(\"a %\" G_GINT64_FORMAT \" %\" G_GINT64_FORMAT \"\\n\", v, a_magnitude(-7));\n"
+			"\tif (b_check(20, &v, &error))\n\t\treturn 1;\n"
+			"\tg_print(\"b %s %\" G_GINT64_FORMAT \"\\n\", error->message, b_magnitude(-8));\n"
+			"\tg_clear_error(&error);\n"
+			"\tif (!a_price_minor(\"12.34 EUR\", &v, &error))\n\t\treturn 1;\n"
+			"\tg_print(\"a %\" G_GINT64_FORMAT \"\\n\", v);\n"
+			"\tif (b_price_minor(\"12.34\", &v, &error))\n\t\treturn 1;\n"
+			"\tg_print(\"b %s\\n\", error->message);\n"
+			"\tg_clear_error(&error);\n\treturn 0;\n}\n", -1, NULL));
+		cmd = g_strdup_printf("gcc %s -o prog a.c b.c main.c %s", g_getenv("TLW_GEN_CFLAGS"), g_getenv("TLW_GEN_LIBS"));
+		argv[0] = "/bin/sh";
+		argv[1] = "-c";
+		argv[2] = cmd;
+		argv[3] = NULL;
+		tlw_test_run(argv, dir, NULL, 120, &r);
+		if (r.status != 0)
+			g_error("two renders that import the same modules do not link into one program:\n%s", r.err);
+		tlw_run_clear(&r);
+		argv[0] = "./prog";
+		argv[1] = NULL;
+		tlw_test_run(argv, dir, NULL, 30, &r);
+		g_assert_cmpint(r.status, ==, 0);
+		g_assert_cmpstr(r.out, ==, "a 9 7\nb too many: 20 8\na 1234\nb `12.34` is no amount with its currency (like `12.34 EUR`)\n");
+		tlw_run_clear(&r);
+	}
+}
+
+/*
+ * test_export_imports:
+ *
+ * C that calls an imported module's function through the -H header
+ * (0.41.0): with --export-imports the header declares it and the program
+ * links and runs; without the flag the header leaves it out, the render
+ * has it static, and the same C does not link.
+ */
+static void
+test_export_imports(
+	void
+){
+	const TlwCompiler *list;
+	guint n;
+	guint i;
+
+	list = tlw_test_compilers(&n);
+	for (i = 0; i < n; i++) {
+		g_autofree gchar *dir = NULL;
+		g_autofree gchar *part = NULL;
+		g_autofree gchar *root = NULL;
+		g_autofree gchar *main_c = NULL;
+		g_autofree gchar *cmd = NULL;
+		guint exported;
+
+		if (!list[i].render_sub)
+			continue;
+		dir = tlw_test_tmpdir("cli-export-imports");
+		part = g_build_filename(dir, "part.tlw", NULL);
+		root = g_build_filename(dir, "root.tlw", NULL);
+		main_c = g_build_filename(dir, "main.c", NULL);
+		g_assert_true(g_file_set_contents(part,
+			"module part;\n\nfn twice(x: i64) -> i64 = x + x;\n", -1, NULL));
+		g_assert_true(g_file_set_contents(root,
+			"module root;\nimport part;\n\nfn four(x: i64) -> i64 = twice(twice(x));\n", -1, NULL));
+		/* the prototype is main.c's own, so only the linkage decides */
+		g_assert_true(g_file_set_contents(main_c,
+			"#include \"root.h\"\n\ngint64 part_twice(gint64 x);\n\n"
+			"int\nmain(\n\tvoid\n){\n"
+			"\treturn (part_twice(4) == 8 && root_four(2) == 8) ? 0 : 1;\n}\n", -1, NULL));
+		cmd = g_strdup_printf("gcc %s -o prog root.c main.c %s", g_getenv("TLW_GEN_CFLAGS"), g_getenv("TLW_GEN_LIBS"));
+		for (exported = 0; exported < 2; exported++) {
+			g_autofree gchar *h_path = g_build_filename(dir, "root.h", NULL);
+			g_autofree gchar *header = NULL;
+			const gchar *argv[12];
+			guint k = 0;
+			TlwRun r;
+
+			argv[k++] = list[i].path;
+			argv[k++] = "render";
+			argv[k++] = "--no-line";
+			argv[k++] = "-I";
+			argv[k++] = ".";
+			if (exported)
+				argv[k++] = "--export-imports";
+			argv[k++] = "-H";
+			argv[k++] = "root.h";
+			argv[k++] = "root.tlw";
+			argv[k++] = "-o";
+			argv[k++] = "root.c";
+			argv[k] = NULL;
+			tlw_test_run(argv, dir, NULL, 60, &r);
+			if (r.status != 0)
+				g_error("tallow render root.tlw failed:\n%s", r.err);
+			tlw_run_clear(&r);
+			g_assert_true(g_file_get_contents(h_path, &header, NULL, NULL));
+			g_assert_nonnull(strstr(header, "root_four("));
+			g_assert_cmpint(strstr(header, "part_twice(") != NULL, ==, exported != 0);
+
+			argv[0] = "/bin/sh";
+			argv[1] = "-c";
+			argv[2] = cmd;
+			argv[3] = NULL;
+			tlw_test_run(argv, dir, NULL, 120, &r);
+			if (exported && r.status != 0)
+				g_error("C that calls an imported function does not build with --export-imports:\n%s", r.err);
+			if (!exported) {
+				g_assert_cmpint(r.status, !=, 0);
+				g_assert_nonnull(strstr(r.err, "part_twice"));
+			}
+			tlw_run_clear(&r);
+			if (!exported)
+				continue;
+			argv[0] = "./prog";
+			argv[1] = NULL;
+			tlw_test_run(argv, dir, NULL, 30, &r);
+			g_assert_cmpint(r.status, ==, 0);
+			tlw_run_clear(&r);
+		}
+	}
+}
+
+/*
  * test_build_gir:
  *
  * `tallow build` links the pkg-config packages named by every imported GIR
@@ -1714,6 +1926,8 @@ main(
 	}
 	g_test_add_func("/cli/tallow/explain-code", test_explain_code);
 	g_test_add_func("/cli/tallow/build", test_build);
+	g_test_add_func("/cli/tallow/imported-modules-link-twice", test_imported_modules_link_twice);
+	g_test_add_func("/cli/tallow/export-imports", test_export_imports);
 	g_test_add_func("/cli/tallow/build-gir", test_build_gir);
 	g_test_add_func("/cli/tallow/gir-units", test_gir_units);
 	g_test_add_func("/cli/tallow/run", test_run);
