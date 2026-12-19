@@ -254,3 +254,45 @@ A text that is refused fails with a =TimeError=:
 | =Precision= | a digit other than 0 past the sixth decimal |
 
 A leap second (=1990-12-31T23:59:60Z=) is the second after it.
+
+* tallow.encoding
+:PROPERTIES:
+:CUSTOM_ID: encoding
+:END:
+Bytes as text and back by RFC 4648 (0.39), all =pure=. The names are general, so import it with an alias.
+
+#+begin_src tallow :tangle check
+import tallow.encoding as Enc;
+
+fn main() -> int ! GError {
+	let token = Enc.base64url_encode("any carnal pleas".bytes());
+	print("${token} ${Enc.text_from_bytes(Enc.base64url_decode(token)?)?}");
+	match Enc.base64_decode("Zh==") {
+		ok b => print("${b.len()} bytes"),
+		err e => print(e.message),          /* TrailingBits: an encoder writes Zg== */
+	}
+	return 0;
+}
+#+end_src
+
+| Function | Encoding |
+|----------+----------|
+| =base64_encode(b)=, =base64_decode(text)= | section 4, padded with ~=~ |
+| =base64url_encode(b)=, =base64url_decode(text)= | section 5, =-= and =_=, without padding (JWTs, URLs, file names) |
+| =base32_encode(b)=, =base32_decode(text)= | section 6, upper case, padded |
+| =base32hex_encode(b)=, =base32hex_decode(text)= | section 7, upper case, padded; sorts as the bytes do |
+| =hex_encode(b)=, =hex_decode(text)= | section 8; writes lower case, reads either |
+| =text_from_bytes(b)= | =[u8] -> own str ! GError= — the bytes as a string when they are UTF-8 (RFC 3629) without a zero byte |
+| =utf8_len_at(b, i)= | =([u8], i64) -> i64= — the length of the UTF-8 sequence at an offset, 0 when there is none |
+
+Encoders are =[u8] -> own str=, decoders =str -> own [u8] ! GError=. A string's bytes are =s.bytes()=.
+
+Decoding is strict, so no two texts give the same bytes (but for the case of hex digits). An =EncodingError= says what is wrong:
+
+| Code | Meaning |
+|------+---------|
+| =Character= | a character outside the alphabet; blanks and line breaks are too |
+| =Padding= | ~=~ missing, too many, before the end, or present in base64url |
+| =Length= | a number of characters that stands for no whole number of bytes |
+| =TrailingBits= | the last character has bits set that belong to no byte (~Zh==~ where an encoder writes ~Zg==~) |
+| =NotText= | =text_from_bytes=: not UTF-8, or a zero byte |

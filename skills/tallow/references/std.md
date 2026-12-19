@@ -24,3 +24,7 @@ let left: i64<us> = due - t;             /* t + t, t * 2 are E0405 */
 due.to_str(); due.to_str_at(60<minute>); due.utc().year; t.unix() /* i64<s> */; timestamp_now() /* effect */;
 ```
 Integers convert only to a finer unit. No time zones, no leap seconds. `to_str` requires years 0000–9999, which every parsed value has.
+
+## tallow.encoding (RFC 4648)
+
+`import tallow.encoding as Enc;` `Enc.base64_encode([u8]) -> own str`, `Enc.base64_decode(str)? -> own [u8]`; also `base64url_` (no padding), `base32_`, `base32hex_`, `hex_` (writes lower, reads either). `Enc.text_from_bytes(b)?` checks UTF-8 and refuses a zero byte. Strict: `EncodingError.Character` (whitespace too) / `Padding` / `Length` / `TrailingBits` / `NotText`. String to bytes: `s.bytes()`.

@@ -1,0 +1,76 @@
+/* tallow.encoding (0.39): the vectors of RFC 4648 section 10, and what strict decoding refuses */
+import tallow.encoding as Enc;
+
+fn line(name: str, plain: str, got: str, back: [u8]) {
+	print("${name} '${plain}' ${got} ${match Enc.text_from_bytes(back) { ok s => s == plain, err e => false }}");
+}
+
+fn code(e: GError) -> str {
+	if e.matches(Enc.EncodingError.Character) {
+		return "Character";
+	}
+	if e.matches(Enc.EncodingError.Padding) {
+		return "Padding";
+	}
+	if e.matches(Enc.EncodingError.Length) {
+		return "Length";
+	}
+	return match e.matches(Enc.EncodingError.TrailingBits) { true => "TrailingBits", false => "NotText" };
+}
+
+/* a text through one decoder: the bytes, or why not */
+fn bad(what: str, text: str) {
+	print("${what} '${text.replace("\n", "\\n")}' ${outcome(what, text)}");
+}
+
+fn outcome(what: str, text: str) -> own str {
+	match decode(what, text) {
+		ok b => return Enc.hex_encode(b),
+		err e => return "${code(e)}: ${e.message}",
+	}
+}
+
+fn decode(what: str, text: str) -> own [u8] ! GError {
+	if what == "base64" {
+		return Enc.base64_decode(text)?;
+	}
+	if what == "base64url" {
+		return Enc.base64url_decode(text)?;
+	}
+	if what == "base32" {
+		return Enc.base32_decode(text)?;
+	}
+	return Enc.hex_decode(text)?;
+}
+
+fn main() -> int ! GError {
+	for p in ["", "f", "fo", "foo", "foob", "fooba", "foobar"] {
+		let b = p.bytes();
+		line("base64", p, Enc.base64_encode(b), Enc.base64_decode(Enc.base64_encode(b))?);
+		line("base64url", p, Enc.base64url_encode(b), Enc.base64url_decode(Enc.base64url_encode(b))?);
+		line("base32", p, Enc.base32_encode(b), Enc.base32_decode(Enc.base32_encode(b))?);
+		line("base32hex", p, Enc.base32hex_encode(b), Enc.base32hex_decode(Enc.base32hex_encode(b))?);
+		line("hex", p, Enc.hex_encode(b), Enc.hex_decode(Enc.hex_encode(b).upper())?);
+	}
+	/* the characters in which base64 and base64url differ */
+	let odd: [u8] = [251, 239, 190, 255];
+	print("${Enc.base64_encode(odd)} ${Enc.base64url_encode(odd)} ${Enc.hex_encode(Enc.base64url_decode("----_w")?)}");
+
+	for t in ["Zm9vYmFy", "Zg", "Zg=", "Zg===", "Z", "Z===", "=", "====", "Zg==Zg==", "Zm9v\n", "Zm 9v", "Zm9-", "Zm9vé", "Zh==", "Zm9="] {
+		bad("base64", t);
+	}
+	for t in ["Zg==", "Zm9v+A", "Zm9vA", "Zh"] {
+		bad("base64url", t);
+	}
+	for t in ["MY", "MY=====", "my======", "MZ======", "M=======", "MZXW6YQ1", "MZXW6Y=="] {
+		bad("base32", t);
+	}
+	for t in ["0", "0g", "0x00", "00 00"] {
+		bad("hex", t);
+	}
+	/* UTF-8 by RFC 3629: overlong, surrogate, too high, cut short, alone, a zero byte */
+	for h in ["c3a9", "e282ac", "f09f90ae", "c0af", "e08080", "eda080", "f4908080", "e282", "80", "610062", "ff"] {
+		print("text ${h}: ${match Enc.text_from_bytes(Enc.hex_decode(h)?) { ok s => s.dup(), err e => "${code(e)}: ${e.message}" }}");
+	}
+	return 0;
+}
