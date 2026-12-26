@@ -346,6 +346,73 @@ test_syntax(
 	expect_error("syn-E0208", "fn main() { print(\"${true:>4}\"); }", "E0208");
 }
 
+/* @head, then @open @n times, @mid, @close @n times, @tail */
+static gchar *
+nested(
+	const gchar    *head,
+	const gchar    *open,
+	const gchar    *mid,
+	const gchar    *close,
+	const gchar    *tail,
+	guint           n
+){
+	GString *s;
+	guint i;
+
+	s = g_string_new(head);
+	for (i = 0; i < n; i++)
+		g_string_append(s, open);
+	g_string_append(s, mid);
+	for (i = 0; i < n; i++)
+		g_string_append(s, close);
+	g_string_append(s, tail);
+	return g_string_free(s, FALSE);
+}
+
+/*
+ * E0210: the compiler runs in a host's process on sources it does not
+ * trust, so nesting is bounded before it is a stack overflow. Each shape
+ * is refused when it is absurdly deep and accepted at a depth nobody
+ * writes by hand.
+ */
+static void
+test_nesting(
+	void
+){
+	static const struct {
+		const gchar *tag;
+		const gchar *head;
+		const gchar *open;
+		const gchar *mid;
+		const gchar *close;
+		const gchar *tail;
+		guint ok;
+	} shapes[] = {
+		{ "parens", "fn main() {\n\tlet x = ", "(", "1", ")", ";\n}\n", 200 },
+		{ "unary", "fn main() {\n\tlet x = ", "!", "true", "", ";\n}\n", 200 },
+		{ "chain", "fn main() {\n\tlet y = 1;\n\tlet x = y", " + y", "", "", ";\n}\n", 900 },
+		{ "right", "fn main() {\n\tlet y = 1;\n\tlet x = ", "y + (", "y", ")", ";\n}\n", 200 },
+		{ "methods", "fn main() {\n\tlet x = \"a\"", ".trim()", "", "", ";\n}\n", 400 },
+		{ "blocks", "fn main() {\n", "{", "", "}", "\n}\n", 200 },
+		{ "else-if", "fn main() {\n\tlet y = 1;\n\t", "if y == 2 { } else ", "{ }", "", "\n}\n", 200 },
+		{ "types", "fn f(x: ", "[", "i64", "]", ") {\n}\nfn main() {\n}\n", 200 },
+		{ "match", "fn main() {\n\tlet y = 1;\n\tlet x = ", "match y { 2 => 0, _ => ", "1", " }", ";\n}\n", 100 },
+		{ "patterns", "fn main() {\n\tmatch 1 {\n\t\t", "(", "_", ")", " => {}\n\t}\n}\n", 200 },
+		{ "strings", "fn main() {\n\tprint(", "\"${", "\"a\"", "}\"", ");\n}\n", 20 },
+	};
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS(shapes); i++) {
+		g_autofree gchar *bad = NULL;
+		g_autofree gchar *good = NULL;
+
+		bad = nested(shapes[i].head, shapes[i].open, shapes[i].mid, shapes[i].close, shapes[i].tail, 60000);
+		expect_error(shapes[i].tag, bad, "E0210");
+		good = nested(shapes[i].head, shapes[i].open, shapes[i].mid, shapes[i].close, shapes[i].tail, shapes[i].ok);
+		expect_ok(shapes[i].tag, good);
+	}
+}
+
 /* one case per checker code not covered by tests/corpus/errors */
 static void
 test_codes(
@@ -374,6 +441,7 @@ main(
 	g_test_add_func("/check/match", test_match);
 	g_test_add_func("/check/control", test_control);
 	g_test_add_func("/check/syntax", test_syntax);
+	g_test_add_func("/check/nesting", test_nesting);
 	g_test_add_func("/check/codes", test_codes);
 	g_test_add_func("/check/warnings", test_warnings);
 	return g_test_run();
