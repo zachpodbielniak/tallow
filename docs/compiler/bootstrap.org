@@ -46,6 +46,8 @@ The compiler may use any language feature the /checked-in/ compiler supports. A 
 1. Implement the construct in =src/compiler/= using only constructs the current =bootstrap/tallowc.c= already compiles; land it with its tests, docs and lowering row; run =make regen-bootstrap= and commit the new =bootstrap/tallowc.c=.
 2. Start using the construct in =src/compiler/=.
 
+A change of the /lowering/ (other C for the same source) also needs two rounds: stage 2 is still written by the old compiler, so it differs from stage 3 and =regen-bootstrap= refuses. Read the difference (=diff build/release/stage2/tallowc.c build/release/stage3/tallowc.c=) and see that it is only the intended one, copy =stage3/tallowc.c= over =bootstrap/tallowc.c=, and run =make regen-bootstrap= again: now both stages come from the new lowering and must be identical.
+
 Skipping step 1 fails at stage 1: the old checked-in compiler rejects the new syntax with an ordinary diagnostic.
 
 * Retiring tallow0 (0.11.0)
