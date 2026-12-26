@@ -1,0 +1,106 @@
+/* function values in places: called, passed on, stored and replaced after
+ * their last use; a call keeps the closure it runs (0.46) */
+struct Box {
+	run: fn(i64) -> i64,
+	steps: [fn(i64) -> i64],
+	next: fn(Box) -> bool,
+	n: i64,
+}
+
+struct Keep {
+	f: borrow fn(i64) -> i64,
+}
+
+fn plus(k: i64) -> own fn(i64) -> i64 {
+	return \[k](x: i64) -> x + k;
+}
+
+fn rerun(b: Box) -> i64 {
+	b.run = plus(30);
+	return 1;
+}
+
+fn twice(f: fn(i64) -> i64, x: i64) -> i64 {
+	return f(f(x));
+}
+
+fn current(b: Box) -> fn(i64) -> i64 {
+	return b.run;
+}
+
+/* the last use of f is the call that replaces it in b */
+fn advance(f: fn(Box) -> bool, b: Box) -> bool {
+	return f(b);
+}
+
+/* the capture is a reference of its own */
+fn kept(b: Box) -> own fn(i64) -> i64 {
+	let k = b.run;
+	let g = \[k](x: i64) -> k(x) + 100;
+	rerun(b);
+	return g;
+}
+
+fn main() {
+	let word = "captured".dup();
+	/* replaces its own field while it runs, and then reads its capture */
+	let next = \[word](b: Box) {
+		b.n += 1;
+		if b.n == 2 {
+			b.next = \(b: Box) -> false;
+			print("replaced, ${word} is still here");
+		}
+		return true;
+	};
+	let b = Box { run = plus(1), steps = [plus(2), \x -> x * 5], next = next, n = 0 };
+	print("${b.run(1)} ${twice(b.run, 1)} ${current(b)(1)}");
+	let k = b.run;
+	print("${k(5)}");
+	/* k is not used after this */
+	rerun(b);
+	print("${b.run(5)}");
+	/* the fix for a closure that has to outlive its place */
+	let mine = b.run.ref();
+	b.run = plus(7);
+	print("${mine(1)} ${b.run(1)}");
+	while b.next(b) {
+		print("n ${b.n}");
+	}
+	let again = "again".dup();
+	b.next = \[again](b: Box) {
+		b.next = \(b: Box) -> false;
+		print("passed on, ${again}");
+		return true;
+	};
+	print("${advance(b.next, b)}");
+	print("${advance(b.next, b)}");
+	for f in b.steps {
+		print("${f(3)}");
+	}
+	let h = Keep { f = b.run };
+	print("${h.f(1)} ${(h.f)(2)}");
+	if b.n > 0 && b.run(1) == 8 || b.run(2) == 0 {
+		print("and");
+	}
+	match b.n {
+		x if b.run(x) > 0 => print("guard"),
+		_ => print("no"),
+	}
+	let g = kept(b);
+	print("${g(1)} ${b.run(1)}");
+	b.steps[0] = plus(b.steps[0](1));
+	print("${b.steps[0](1)}");
+	b.steps.push(b.run.ref());
+	print("${b.steps[2](0)}");
+	let old = replace(b.run, plus(9));
+	print("${old(0)} ${b.run(0)}");
+	/* a closure's own state is a place as well */
+	let tick = \[var f = plus(1), var n = 0]() {
+		n += 1;
+		let r = f(n);
+		f = plus(10);
+		return r;
+	};
+	print("${tick()}");
+	print("${tick()}");
+}

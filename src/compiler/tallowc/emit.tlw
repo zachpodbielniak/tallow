@@ -1203,6 +1203,9 @@ fn emit_builtin_method(em: Em, e: Expr, recv: Expr, args: [Expr]) -> own CVal {
 		return cv("g_strdup(${emit_val(em, recv, WBorrow)})", false);
 	}
 	if b == BRef {
+		if x.kind == KFn {
+			return cv("tlw_closure_ref(${emit_val(em, recv, WBorrow)})", false);
+		}
 		if x.kind == KStruct && item_refcounted(item_of(c, x.item)) {
 			/* a refcounted boxed struct (0.28) */
 			return cv("${item_of(c, x.item).c_snake}_ref(${emit_val(em, recv, WBorrow)})", false);
@@ -4192,12 +4195,39 @@ fn closure_fp_type(em: Em, t: i64) -> own str {
 	return b.take();
 }
 
-/* calling a closure: cast its GCallback back to the exact type */
+/*
+ * callee_stays: is the closure `e` alive until its call returns, whatever
+ * its body does? One that a local owns is, and one that changes nothing
+ * (`pure fn`). One that is borrowed, from a field, an element or by the
+ * caller, may be replaced in its place by its own body (`b.cb(b)`,
+ * `apply(b.cb, b)`): borrow.tlw sees no use after that change, as the call
+ * is the last one. So may a closure's `var` capture.
+ */
+pure fn callee_stays(c: Compiler, e: Expr) -> bool {
+	if e.mode == MOwned || c.types[e.ty].is_pure {
+		return true;
+	}
+	return match e.k {
+		EIdent { .. } => e.sym < 0 || c.syms[e.sym].kind == YItem ||
+			(c.syms[e.sym].ownp && !(c.syms[e.sym].is_capture && c.syms[e.sym].mutable)),
+		_ => false,
+	};
+}
+
+/* calling a closure: cast its GCallback back to the exact type; the call
+ * holds a reference when the body may drop the last one (callee_stays) */
 fn emit_closure_call(em: Em, e: Expr, callee: Expr, args: [Expr]) -> own CVal {
 	let c = em.c;
 	let t = callee.ty;
 	let x = c.types[t];
-	let f = emit_once(em, callee);
+	var f = "".dup();
+	if callee_stays(c, callee) {
+		f = emit_once(em, callee);
+	} else {
+		let code = emit_val(em, callee, WBorrow);
+		f = stmt_tmp(em, t, true, "f");
+		em.pre().push("${f} = tlw_closure_ref(${code});\n");
+	}
 	var b = buf_new();
 	b.push("((${closure_fp_type(em, t)})(${f})->fn)((${f})->env");
 	for i, a in args {

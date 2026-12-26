@@ -389,7 +389,7 @@ pure fn quiet_call(c: Compiler, e: Expr) -> bool {
 	return match e.builtin {
 		BArrayLen => true, BArrayIsEmpty => true, BArrayLast => true, BArrayJoin => true, BMapLen => true, BMapHas => true,
 		BMapKeys => true, BDup => true, BOptUnwrap => true, BOptExpect => true, BOptIsSome => true, BOptIsNone => true,
-		BNewRaw => true,
+		BNewRaw => true, BRef => true,
 		_ => false,
 	};
 }
@@ -589,8 +589,10 @@ pure fn gir_item(c: Compiler, item: i64) -> bool {
 
 /*
  * tracked: a Tallow-owned type, whose borrows the checker follows. GObjects
- * (GIR classes and interfaces, @gtype objects), GIR records, closures,
- * GErrors and futures are shared and reference-counted: no loans.
+ * (GIR classes and interfaces, @gtype objects), GIR records, GErrors and
+ * futures are shared and reference-counted: no loans. A closure is counted
+ * too, but a plain read of one takes no reference, so it is a borrow of the
+ * place that owns it, like a string.
  */
 pure fn tracked(c: Compiler, t: i64) -> bool {
 	if t < 0 || is_error(c, t) {
@@ -603,6 +605,7 @@ pure fn tracked(c: Compiler, t: i64) -> bool {
 		KMap => true,
 		KTuple => true,
 		KParam => true,
+		KFn => true,
 		KStruct => !gir_item(c, x.item) && !item_is_gobject_type(item_of(c, x.item)),
 		KSum => !gir_item(c, x.item),
 		KExtern => !gir_item(c, x.item) && item_free_fn(item_of(c, x.item)) != "g_object_unref",
@@ -1046,7 +1049,13 @@ pure fn b_callee(b0: own BB, c: Compiler, callee: Expr, args: [Expr]) -> own BB 
 	var b = b0;
 	let xs = call_operands(some callee, args);
 	b.leads.push(-1);
-	return b_follow(b, c, xs, 0);
+	let before = b.held.len();
+	b = b_follow(b, c, xs, 0);
+	if b.held.len() > before {
+		let p = b.held[before];
+		b.roles[p] = ROLE_OPERAND;
+	}
+	return b;
 }
 
 /*
@@ -4176,6 +4185,9 @@ pure fn ret_text(c: Compiler, it: Item) -> own str {
 	if it.ret_own {
 		q = "own ".dup();
 	}
+	if it.ret_ty >= 0 && c.types[it.ret_ty].kind == KFn {
+		return "${q}${tname(c, it.ret_ty)}";
+	}
 	match it.k {
 		IFn { ret, .. } => {
 			match ret {
@@ -5005,6 +5017,9 @@ pure fn borrow_check(c: Compiler, max_steps: i64, dump: str) -> own BOut {
 			let twice = e.msg.contains(OPERAND_TEXT) && said.has("${e.loc.src}|${e.loc.off}");
 			if !told.has(key) && !twice {
 				told[key] = true;
+				if e.msg.contains(OPERAND_TEXT) {
+					said["${e.loc.src}|${e.loc.off}"] = true;
+				}
 				errs.push(err_copy(e));
 			}
 		}

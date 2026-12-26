@@ -2339,6 +2339,9 @@ pure fn value_members(c: Compiler, m: i64, t: i64) -> own [Cand] {
 			builtin(out, "dup", "dup() -> own ${tname(c, t)}");
 			seen["dup"] = true;
 		}
+	} else if k == KFn {
+		builtin(out, "ref", "ref() -> own ${tname(c, t)}  (the same closure, with one more owner)");
+		seen["ref"] = true;
 	} else if k == KStr {
 		builtin(out, "dup", "dup() -> own str");
 		seen["dup"] = true;

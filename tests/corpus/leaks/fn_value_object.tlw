@@ -1,0 +1,17 @@
+/* a handler in a GObject's field that replaces itself while it runs: the
+ * call holds a reference (0.46) */
+@gtype(final)
+struct Button {
+	pressed: fn(Button) -> i64,
+}
+
+fn main() {
+	let s = "captured".dup();
+	let b = Button { pressed = \[s](b: Button) {
+		b.pressed = \(b: Button) -> 7;
+		print("still ${s}");
+		return 1;
+	} };
+	print("${b.pressed(b)}");
+	print("${b.pressed(b)}");
+}
