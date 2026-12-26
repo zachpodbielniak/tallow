@@ -1,0 +1,97 @@
+assign_path_replaced.tlw:29:12: error[E0613]: `swap_try` may change `b.one` while the target of this assignment borrows `b.one`; compute the value in a `let` before the assignment
+    29 | 	b.one.n = swap_try(b)? + 1;
+       | 	          ^
+assign_path_replaced.tlw:24:4: note: `swap_try` changes it here
+    24 | 	b.one = Item { name = "two".dup(), n = 2 };
+       | 	  ^
+assign_path_replaced.tlw:29:4: note: the borrow of `b.one` is taken here
+    29 | 	b.one.n = swap_try(b)? + 1;
+       | 	  ^
+assign_path_replaced.tlw:29:8: note: the borrow is used here, after the change
+    29 | 	b.one.n = swap_try(b)? + 1;
+       | 	      ^
+assign_path_replaced.tlw:48:15: error[E0613]: `swapped` may change `b.one` while the target of this assignment borrows `b.one`; compute the value in a `let` before the assignment
+    48 | 	b.one.name = swapped(b);
+       | 	             ^
+assign_path_replaced.tlw:16:4: note: `swapped` changes it here
+    16 | 	b.one = Item { name = "two".dup(), n = 2 };
+       | 	  ^
+assign_path_replaced.tlw:48:4: note: the borrow of `b.one` is taken here
+    48 | 	b.one.name = swapped(b);
+       | 	  ^
+assign_path_replaced.tlw:48:8: note: the borrow is used here, after the change
+    48 | 	b.one.name = swapped(b);
+       | 	      ^
+assign_path_replaced.tlw:49:12: error[E0613]: `swap_try` may change `b.one` while the target of this assignment borrows `b.one`; compute the value in a `let` before the assignment
+    49 | 	b.one.n = swap_try(b)?;
+       | 	          ^
+assign_path_replaced.tlw:24:4: note: `swap_try` changes it here
+    24 | 	b.one = Item { name = "two".dup(), n = 2 };
+       | 	  ^
+assign_path_replaced.tlw:49:4: note: the borrow of `b.one` is taken here
+    49 | 	b.one.n = swap_try(b)?;
+       | 	  ^
+assign_path_replaced.tlw:49:8: note: the borrow is used here, after the change
+    49 | 	b.one.n = swap_try(b)?;
+       | 	      ^
+assign_path_replaced.tlw:50:15: error[E0613]: `name_try` may change `b.one` while the target of this assignment borrows `b.one`; compute the value in a `let` before the assignment
+    50 | 	b.one.name = name_try(b)?;
+       | 	             ^
+assign_path_replaced.tlw:24:4: note: `name_try` changes it here
+    24 | 	b.one = Item { name = "two".dup(), n = 2 };
+       | 	  ^
+assign_path_replaced.tlw:50:4: note: the borrow of `b.one` is taken here
+    50 | 	b.one.name = name_try(b)?;
+       | 	  ^
+assign_path_replaced.tlw:50:8: note: the borrow is used here, after the change
+    50 | 	b.one.name = name_try(b)?;
+       | 	      ^
+assign_path_replaced.tlw:51:13: error[E0613]: `swap_try` may change `b.one` while the target of this assignment borrows `b.one`; compute the value in a `let` before the assignment
+    51 | 	b.one.n += swap_try(b)?;
+       | 	           ^
+assign_path_replaced.tlw:24:4: note: `swap_try` changes it here
+    24 | 	b.one = Item { name = "two".dup(), n = 2 };
+       | 	  ^
+assign_path_replaced.tlw:51:4: note: the borrow of `b.one` is taken here
+    51 | 	b.one.n += swap_try(b)?;
+       | 	  ^
+assign_path_replaced.tlw:51:8: note: the borrow is used here, after the change
+    51 | 	b.one.n += swap_try(b)?;
+       | 	      ^
+assign_path_replaced.tlw:52:14: error[E0613]: `renew` may change `b.nums` while the target of this assignment borrows `b.nums`; compute the value in a `let` before the assignment
+    52 | 	b.nums[0] = renew(b)?;
+       | 	            ^
+assign_path_replaced.tlw:38:4: note: `renew` changes it here
+    38 | 	b.nums = [7, 8];
+       | 	  ^
+assign_path_replaced.tlw:52:4: note: the borrow of `b.nums` is taken here
+    52 | 	b.nums[0] = renew(b)?;
+       | 	  ^
+assign_path_replaced.tlw:52:8: note: the borrow is used here, after the change
+    52 | 	b.nums[0] = renew(b)?;
+       | 	      ^
+assign_path_replaced.tlw:53:15: error[E0613]: `renew` may change `b.nums` while the target of this assignment borrows `b.nums`; compute the value in a `let` before the assignment
+    53 | 	b.nums[0] += renew(b)?;
+       | 	             ^
+assign_path_replaced.tlw:38:4: note: `renew` changes it here
+    38 | 	b.nums = [7, 8];
+       | 	  ^
+assign_path_replaced.tlw:53:4: note: the borrow of `b.nums` is taken here
+    53 | 	b.nums[0] += renew(b)?;
+       | 	  ^
+assign_path_replaced.tlw:53:8: note: the borrow is used here, after the change
+    53 | 	b.nums[0] += renew(b)?;
+       | 	      ^
+assign_path_replaced.tlw:54:16: error[E0613]: `new_pairs` may change `b.pairs` while the target of this assignment borrows `b.pairs`; compute the value in a `let` before the assignment
+    54 | 	b.pairs[0] = (new_pairs(b), 1);
+       | 	              ^
+assign_path_replaced.tlw:43:4: note: `new_pairs` changes it here
+    43 | 	b.pairs = [("z".dup(), 1)];
+       | 	  ^
+assign_path_replaced.tlw:54:4: note: the borrow of `b.pairs` is taken here
+    54 | 	b.pairs[0] = (new_pairs(b), 1);
+       | 	  ^
+assign_path_replaced.tlw:54:9: note: the borrow is used here, after the change
+    54 | 	b.pairs[0] = (new_pairs(b), 1);
+       | 	       ^
+tallow: 8 errors

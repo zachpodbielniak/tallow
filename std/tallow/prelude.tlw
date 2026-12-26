@@ -102,9 +102,9 @@ pure extern fn buf_truncate(b: Buf, len: i64) = "tlw_buf_truncate";
 /* ---- commands (tallow 0.8): the outcome of `$(...).proc()` ---- */
 
 extern type Proc = "TlwProc" free "tlw_proc_free";
-extern fn proc_status(p: Proc) -> i64 = "tlw_proc_status";
-extern fn proc_stdout(p: Proc) -> str = "tlw_proc_stdout";
-extern fn proc_stderr(p: Proc) -> str = "tlw_proc_stderr";
+pure extern fn proc_status(p: Proc) -> i64 = "tlw_proc_status";
+pure extern fn proc_stdout(p: Proc) -> str = "tlw_proc_stdout";
+pure extern fn proc_stderr(p: Proc) -> str = "tlw_proc_stderr";
 
 /*
  * ---- uuid (tallow 0.39): RFC 9562 UUIDs ----

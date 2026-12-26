@@ -86,10 +86,10 @@ fn main() {
 	b.items[0].name = scratch(b);
 	b.one.name = scratch(b);
 	print("${b.items[0].name}${b.one.name} ${b.stack.len()}");
-	/* C has the new string before it looks for b.one (which of the two items
-	 * gets it is not fixed) */
-	b.one.name = swapped(b);
-	print("${b.one.n}");
+	/* the value replaces the target's container: the value first */
+	let sw = swapped(b);
+	b.one.name = sw;
+	print("${b.one.n} ${b.one.name}");
 	/* the array stays, whatever happens to its elements */
 	b.items[1] = item("${grow(b)}");
 	print(b.items[1].name);

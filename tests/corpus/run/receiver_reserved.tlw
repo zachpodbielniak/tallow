@@ -109,8 +109,10 @@ fn main() {
 	print("${o.stack.len()}");
 	let left = looped(o, 5);
 	print("${left} ${o.stack.len()}");
-	/* the receiver is an element, the argument grows its array */
-	o.items[0].log.push(grow(o));
+	/* the receiver is an element: C may read its slot while the argument
+	 * grows the array, so that one goes first */
+	let grown = grow(o);
+	o.items[0].log.push(grown);
 	o.items[0].log.push(count(o));
 	print("${o.items[0].log.str()} ${o.note} ${o.by_name.len()}");
 	/* reads of the receiver itself, and a change of the array it is */

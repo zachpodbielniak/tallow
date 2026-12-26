@@ -1,0 +1,132 @@
+/* E0613: C runs the operands of an expression in no fixed order, so an
+ * operand may not free, move or replace what a LATER one reads through
+ * either: C may have read half of that one already */
+struct User {
+	name: str,
+	n: i64,
+}
+
+struct Held {
+	t: borrow str,
+	k: i64,
+}
+
+struct Tool {
+	run: fn(i64) -> i64,
+}
+
+struct Two {
+	a: i64,
+	b: str,
+}
+
+struct Box {
+	one: User,
+	tool: Tool,
+	users: [User],
+	nums: [i64],
+	counts: {str: i64},
+}
+
+fn both(a: i64, b: str) -> i64 {
+	return a + b.len();
+}
+
+fn sum3(a: i64, b: i64, c: i64) -> i64 {
+	return a + b + c;
+}
+
+fn with(a: i64, h: Held) -> i64 {
+	return a + h.t.len();
+}
+
+fn rename(u: User) -> i64 {
+	u.name = "another name".dup();
+	return 1;
+}
+
+fn swap(b: Box) -> i64 {
+	b.one = User { name = "new one".dup(), n = 2 };
+	return 0;
+}
+
+fn retool(b: Box) -> i64 {
+	let k = 3;
+	b.tool = Tool { run = \[k](x: i64) -> x + k };
+	return 1;
+}
+
+fn grow(b: Box) -> i64 {
+	b.nums.push(4);
+	b.users.push(User { name = "more".dup(), n = 1 });
+	return 0;
+}
+
+fn no_users(b: Box) -> i64 {
+	b.users.clear();
+	return 1;
+}
+
+fn name_of(u: User) -> str {
+	return u.name;
+}
+
+fn name_try(u: User) -> str ! GError {
+	if u.n > 99 {
+		fail("no name");
+	}
+	return u.name;
+}
+
+fn hold(u: User) -> own Held {
+	return Held { t = u.name, k = 1 };
+}
+
+fn table(b: Box) -> {str: i64} {
+	swap(b);
+	return b.counts;
+}
+
+fn text(b: Box) -> own str {
+	swap(b);
+	return "abc".dup();
+}
+
+fn arguments(b: Box, u: User) -> () ! GError {
+	both(rename(u), u.name);
+	both(rename(u), name_of(u));
+	both(rename(u), name_try(u)?);
+	both(rename(u), hold(u).t);
+	with(rename(u), hold(u));
+	with(rename(u), Held { t = u.name, k = 2 });
+	sum3(1, no_users(b), b.users[0].n);
+}
+
+fn operators(b: Box, u: User) {
+	/* a number is copied, but it is read through memory that may be gone */
+	print("${swap(b) + b.one.n}");
+	print("${b.one.n + swap(b)}");
+	print("${swap(b)} ${b.one.name}");
+	if swap(b) == b.one.n {
+		print("same");
+	}
+	let t = Two { a = rename(u), b = u.name.dup() };
+	print("${t.a}");
+	let p = (no_users(b), b.users[0].n);
+	print("${p.0}");
+}
+
+fn places(b: Box) {
+	/* the slot moves when the array grows */
+	sum3(grow(b), b.nums[0], 1);
+	sum3(b.nums[0], grow(b), 1);
+	print("${b.nums[grow(b)]}");
+	print("${b.users[grow(b)].n}");
+	print("${table(b)[b.one.name] ?? 0}");
+	print("${text(b)[b.one.n]}");
+	print(text(b)[b.one.n..2]);
+	/* what is called is an operand too */
+	print("${b.tool.run(retool(b))}");
+}
+
+fn main() {}
