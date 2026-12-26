@@ -4413,7 +4413,11 @@ pure fn assign_op_text(op: Op) -> str {
 	};
 }
 
-/* assignment to a name, field or index */
+/*
+ * assignment to a name, field or index. The borrow checker knows which of
+ * these have the value complete before the target is looked for
+ * (value_first in borrow.tlw): keep the two together
+ */
 fn emit_assign(em: Em, target: Expr, value: Expr, compound: bool, op: Op, core: Buf) {
 	let c = em.c;
 	if compound {
