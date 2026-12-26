@@ -1,0 +1,13 @@
+operand_order.tlw:8:30: error[E0604]: `s` is moved here and read by another operand of the same expression; C evaluates operands in no fixed order, so bind what you need from `s` first
+     8 | 	let line = "${s} ${eat(move s)}";
+       | 	                            ^
+operand_order.tlw:11:29: error[E0604]: `t` is moved here and read by another operand of the same expression; C evaluates operands in no fixed order, so bind what you need from `t` first
+    11 | 	let p = (t.len(), eat(move t));
+       | 	                           ^
+operand_order.tlw:14:31: error[E0604]: `v` is moved here and read by another operand of the same expression; C evaluates operands in no fixed order, so bind what you need from `v` first
+    14 | 	let sum = v.len() + eat(move v);
+       | 	                             ^
+operand_order.tlw:17:40: error[E0604]: `w` is moved here and read by another operand of the same expression; C evaluates operands in no fixed order, so bind what you need from `w` first
+    17 | 	print("${w} ${w.len() > 0 && eat(move w) > 0}");
+       | 	                                      ^
+tallow: 4 errors

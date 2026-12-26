@@ -1,0 +1,68 @@
+/* E0603: a borrow taken out of a temporary, by any path, dies with it */
+struct P {
+	name: str,
+}
+
+struct Ref {
+	s: borrow str,
+}
+
+fn mk() -> own P {
+	return P { name = "a".dup() };
+}
+
+fn id(s: str) -> str {
+	return s;
+}
+
+fn split(text: str) -> own [str] {
+	return text.split("/");
+}
+
+fn find(text: str) -> own ?P {
+	if text.len() == 0 {
+		return none;
+	}
+	return P { name = text.dup() };
+}
+
+fn escape() -> str {
+	return mk().name;
+}
+
+fn main() {
+	let text = "a/b,c".dup();
+	/* a field */
+	let n = mk().name;
+	print(n);
+	/* a builtin method */
+	let l = split(text).last();
+	print(l);
+	/* an argument that borrows from a temporary */
+	let i = id(mk().name);
+	print(i);
+	/* a loop over a temporary */
+	var last = "";
+	for p in text.split(",") {
+		last = p;
+	}
+	print(last);
+	/* a pattern binding, stored from inside the match */
+	var found = "";
+	match find(text) {
+		some p => {
+			found = p.name;
+		}
+		none => {}
+	}
+	print(found);
+	/* a temporary of an arm is freed with the arm */
+	let m = match text.len() {
+		0 => "none",
+		_ => id(mk().name),
+	};
+	print(m);
+	/* and one stored in a borrowing field */
+	let r = Ref { s = mk().name };
+	print(r.s);
+}

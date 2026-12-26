@@ -1,0 +1,24 @@
+/* E0613: an operand C has already evaluated is still borrowed while the later
+ * operands run */
+struct User {
+	name: str,
+}
+
+fn renamed(u: User) -> str {
+	u.name = "new".dup();
+	return u.name;
+}
+
+fn both(a: str, b: str) -> i64 {
+	return a.len() + b.len();
+}
+
+fn main() {
+	let u = User { name = "old".dup() };
+	print("${u.name} ${renamed(u)}");
+	let xs: [borrow str] = [u.name, renamed(u)];
+	print(xs[0]);
+	print("${both(u.name, renamed(u))}");
+	print("${u.name == renamed(u)}");
+	print("${u.name.starts_with(renamed(u))}");
+}

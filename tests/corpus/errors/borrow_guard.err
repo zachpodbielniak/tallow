@@ -1,0 +1,13 @@
+borrow_guard.tlw:10:13: error[E0613]: `drop_it` may change `m[..]` while a value still in use borrows `m[..]`
+    10 | 		some v if drop_it(m) => print("x"),
+       | 		          ^
+borrow_guard.tlw:3:4: note: `drop_it` changes it here
+     3 | 	m.remove("a");
+       | 	  ^
+borrow_guard.tlw:9:2: note: the borrow of `m[..]` is taken here
+     9 | 	match m["a"] {
+       | 	^
+borrow_guard.tlw:11:3: note: the borrow is used here, after the change
+    11 | 		some v => print(v),
+       | 		^
+tallow: 1 error

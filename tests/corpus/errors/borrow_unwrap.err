@@ -1,0 +1,19 @@
+borrow_unwrap.tlw:10:4: error[E0613]: cannot assign to `u.tags` while `t` borrows `u.tags`
+    10 | 	u.tags = none;
+       | 	  ^
+borrow_unwrap.tlw:9:17: note: `t` borrows `u.tags` here
+     9 | 	let t = u.tags.expect("set above");
+       | 	               ^
+borrow_unwrap.tlw:11:8: note: the borrow is used here, after the change
+    11 | 	print(t[0]);
+       | 	      ^
+borrow_unwrap.tlw:13:4: error[E0613]: cannot assign to `u.ages` while `m` borrows `u.ages`
+    13 | 	u.ages = none;
+       | 	  ^
+borrow_unwrap.tlw:12:17: note: `m` borrows `u.ages` here
+    12 | 	let m = u.ages.expect("set above");
+       | 	               ^
+borrow_unwrap.tlw:14:8: note: the borrow is used here, after the change
+    14 | 	print(m["a"] ?? "");
+       | 	      ^
+tallow: 2 errors

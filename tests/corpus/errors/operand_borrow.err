@@ -1,0 +1,61 @@
+operand_borrow.tlw:18:21: error[E0613]: `renamed` may change `u.name` while a value still in use borrows `u.name`
+    18 | 	print("${u.name} ${renamed(u)}");
+       | 	                   ^
+operand_borrow.tlw:8:4: note: `renamed` changes it here
+     8 | 	u.name = "new".dup();
+       | 	  ^
+operand_borrow.tlw:18:13: note: the borrow of `u.name` is taken here
+    18 | 	print("${u.name} ${renamed(u)}");
+       | 	           ^
+operand_borrow.tlw:18:8: note: the borrow is used here, after the change
+    18 | 	print("${u.name} ${renamed(u)}");
+       | 	      ^
+operand_borrow.tlw:19:34: error[E0613]: `renamed` may change `u.name` while a value still in use borrows `u.name`
+    19 | 	let xs: [borrow str] = [u.name, renamed(u)];
+       | 	                                ^
+operand_borrow.tlw:8:4: note: `renamed` changes it here
+     8 | 	u.name = "new".dup();
+       | 	  ^
+operand_borrow.tlw:19:28: note: the borrow of `u.name` is taken here
+    19 | 	let xs: [borrow str] = [u.name, renamed(u)];
+       | 	                          ^
+operand_borrow.tlw:19:25: note: the borrow is used here, after the change
+    19 | 	let xs: [borrow str] = [u.name, renamed(u)];
+       | 	                       ^
+operand_borrow.tlw:21:24: error[E0613]: `renamed` may change `u.name` while a value still in use borrows `u.name`
+    21 | 	print("${both(u.name, renamed(u))}");
+       | 	                      ^
+operand_borrow.tlw:8:4: note: `renamed` changes it here
+     8 | 	u.name = "new".dup();
+       | 	  ^
+operand_borrow.tlw:21:18: note: the borrow of `u.name` is taken here
+    21 | 	print("${both(u.name, renamed(u))}");
+       | 	                ^
+operand_borrow.tlw:21:11: note: the borrow is used here, after the change
+    21 | 	print("${both(u.name, renamed(u))}");
+       | 	         ^
+operand_borrow.tlw:22:21: error[E0613]: `renamed` may change `u.name` while a value still in use borrows `u.name`
+    22 | 	print("${u.name == renamed(u)}");
+       | 	                   ^
+operand_borrow.tlw:8:4: note: `renamed` changes it here
+     8 | 	u.name = "new".dup();
+       | 	  ^
+operand_borrow.tlw:22:13: note: the borrow of `u.name` is taken here
+    22 | 	print("${u.name == renamed(u)}");
+       | 	           ^
+operand_borrow.tlw:22:18: note: the borrow is used here, after the change
+    22 | 	print("${u.name == renamed(u)}");
+       | 	                ^
+operand_borrow.tlw:23:30: error[E0613]: `renamed` may change `u.name` while a value still in use borrows `u.name`
+    23 | 	print("${u.name.starts_with(renamed(u))}");
+       | 	                            ^
+operand_borrow.tlw:8:4: note: `renamed` changes it here
+     8 | 	u.name = "new".dup();
+       | 	  ^
+operand_borrow.tlw:23:13: note: the borrow of `u.name` is taken here
+    23 | 	print("${u.name.starts_with(renamed(u))}");
+       | 	           ^
+operand_borrow.tlw:23:18: note: the borrow is used here, after the change
+    23 | 	print("${u.name.starts_with(renamed(u))}");
+       | 	                ^
+tallow: 5 errors

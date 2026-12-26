@@ -1,0 +1,15 @@
+/* E0613: unwrapping an optional array or map keeps the borrow */
+struct U {
+	tags: ?[str],
+	ages: ?{str: str},
+}
+
+fn main() {
+	var u = U { tags = ["x".dup()], ages = { "a": "b".dup() } };
+	let t = u.tags.expect("set above");
+	u.tags = none;
+	print(t[0]);
+	let m = u.ages.expect("set above");
+	u.ages = none;
+	print(m["a"] ?? "");
+}

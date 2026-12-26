@@ -64,7 +64,9 @@ let CALL_NONE = -2;
  * place an inval changes, the places a return gives back. `target`: where
  * a store puts a borrow. `args` of a call: "index|flags|place" per argument
  * place, flags `w` (an unknown callee may change what is under it) and `s`
- * (an unknown callee's result may point into it).
+ * (an unknown callee's result may point into it), `t` (a GIR callee's
+ * result may, which matters only when the place is in a temporary: the
+ * library's objects are shared, so no other loan is kept on them).
  */
 struct BNode {
 	op: i64,
@@ -98,6 +100,8 @@ struct BFlow {
 	 * into (the caller's memory, which nothing here changes); -1 otherwise
 	 */
 	held: own [i64],
+	/* the pseudo symbols that stand for temporaries (b_root), and their types */
+	temps: own {i64: i64},
 }
 
 /* the builder threaded through the passes that make a flow graph */
@@ -119,6 +123,16 @@ struct BB {
 	unsafe_depth: i64,
 	pseudo: i64,
 	made: i64,
+	/* the temporaries of the open statements that something may borrow from
+	 * (b_root), innermost last: each is freed where its C variable is, at
+	 * the end of its statement, arm or loop */
+	temps: own [i64],
+	temp_locs: own [Loc],
+	/* every temporary of the function, and its type */
+	made_temps: own {i64: i64},
+	/* the operands evaluated so far of the expressions being built whose
+	 * later operands may change something (b_hold) */
+	held: own [i64],
 }
 
 pure fn strs_copy(xs: [str]) -> own [str] {
@@ -281,6 +295,188 @@ pure fn b_pin(b0: own BB, l: Loc) -> own BB {
 	return b;
 }
 
+/* ---- temporaries and operands ---- */
+
+/*
+ * does e make a value nothing holds: the C code parks it in a statement
+ * variable and frees it there (b.vals, just built, are what it borrows)
+ */
+pure fn is_temp(b: BB, c: Compiler, e: Expr) -> bool {
+	return e.mode == MOwned && !b.vals_place && e.ty >= 0 && !is_error(c, e.ty) && is_owner_type(c, e.ty);
+}
+
+/*
+ * b_root: the value of e is about to be borrowed from. When it is a
+ * temporary it becomes a root of its own (a pseudo local holding what the
+ * value holds), freed by b_drop_temps where the C variable is, so a
+ * borrow of it that is still in use after that is an error (E0603).
+ */
+pure fn b_root(b0: own BB, c: Compiler, e: Expr) -> own BB {
+	var b = b0;
+	if !is_temp(b, c, e) || b.cur < 0 {
+		return b;
+	}
+	b = b_pseudo(b);
+	let t = b.made;
+	let v = strs_copy(b.vals);
+	b = b_def(b, t, v, e.loc);
+	b.temps.push(t);
+	b.made_temps[t] = e.ty;
+	b.temp_locs.push(loc_copy(e.loc));
+	return b_set(b, ["${t}"], true);
+}
+
+/* free the temporaries made since there were `mark` of them */
+pure fn b_drop_temps(b0: own BB, mark: i64) -> own BB {
+	var b = b0;
+	while b.temps.len() > mark {
+		let t = b.temps.pop();
+		let l = b.temp_locs.pop();
+		b = b_inval(b, IK_SCOPE, ["${t}"], l, "");
+	}
+	return b;
+}
+
+/* a call that cannot change anything: of a pure function or builtin */
+pure fn quiet_call(c: Compiler, e: Expr) -> bool {
+	if e.builtin == BNone {
+		return e.item >= 0 && item_of(c, e.item).is_pure && !e.fallible;
+	}
+	return match e.builtin {
+		BArrayLen => true, BArrayIsEmpty => true, BArrayLast => true, BArrayJoin => true, BMapLen => true, BMapHas => true,
+		BMapKeys => true, BDup => true, BOptUnwrap => true, BOptExpect => true, BOptIsSome => true, BOptIsNone => true,
+		BNewRaw => true,
+		_ => false,
+	};
+}
+
+pure fn quiet_all(c: Compiler, es: [Expr]) -> bool {
+	for x in es {
+		if !quiet(c, x) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/*
+ * quiet: evaluating e changes, moves and frees nothing a sibling operand
+ * may borrow. Anything not listed counts as a change.
+ */
+pure fn quiet(c: Compiler, e: Expr) -> bool {
+	match e.k {
+		EIdent { .. } => return !e.moved,
+		EInt { .. } => return true,
+		EFloat { .. } => return true,
+		EChar { .. } => return true,
+		EBool { .. } => return true,
+		ENone => return true,
+		EEnumShort { .. } => return true,
+		EUuid { .. } => return true,
+		EStr { parts } => {
+			for pt in parts {
+				match pt.expr {
+					some x => {
+						if !quiet(c, x) {
+							return false;
+						}
+					}
+					none => {}
+				}
+			}
+			return true;
+		}
+		ESome { inner } => return quiet(c, inner),
+		EField { obj, .. } => return e.builtin != BProp && quiet(c, obj),
+		EIndex { obj, index } => return quiet(c, obj) && quiet(c, index),
+		EUnary { operand, .. } => return e.op_fn < 0 && quiet(c, operand),
+		ECast { operand, .. } => return quiet(c, operand),
+		EIs { operand, .. } => return quiet(c, operand),
+		EBinary { lhs, rhs, .. } => return e.op_fn < 0 && quiet(c, lhs) && quiet(c, rhs),
+		ECoalesce { lhs, rhs } => return quiet(c, lhs) && quiet(c, rhs),
+		EArray { elems } => return quiet_all(c, elems),
+		ETuple { elems } => return quiet_all(c, elems),
+		ECall { callee, args } => {
+			if !quiet_call(c, e) || !quiet_all(c, args) {
+				return false;
+			}
+			match callee.k {
+				EField { obj, .. } => return !e.is_method || quiet(c, obj),
+				_ => return true,
+			}
+		}
+		_ => return false,
+	}
+}
+
+/* may an operand from index `from` on change something? */
+pure fn acts_from(c: Compiler, es: [Expr], from: i64) -> bool {
+	var i = from;
+	while i < es.len() {
+		if !quiet(c, es[i]) {
+			return true;
+		}
+		i += 1;
+	}
+	return false;
+}
+
+/*
+ * a method's receiver against its arguments: held when it is a string. A
+ * receiver of another type is not: `em.pre().push(f(em))`, where f changes
+ * what em.pre() is an element of and puts it back, is ordinary code
+ * (docs/language/ownership.org, "What the checker does not cover")
+ */
+pure fn recv_acts(c: Compiler, r: Expr, args: [Expr]) -> bool {
+	return r.ty >= 0 && c.types[r.ty].kind == KStr && acts_from(c, args, 0);
+}
+
+/* the same for operands collected from fields or string parts */
+pure fn acts_from_refs(c: Compiler, es: [borrow Expr], from: i64) -> bool {
+	var i = from;
+	while i < es.len() {
+		if !quiet(c, es[i]) {
+			return true;
+		}
+		i += 1;
+	}
+	return false;
+}
+
+/*
+ * b_hold: C has evaluated this operand, and keeps its pointers, while the
+ * later operands of the same expression run. When one of those may
+ * change something (`acts`), a pseudo local holds the operand's borrows
+ * until b_release.
+ */
+pure fn b_hold(b0: own BB, acts: bool, l: Loc) -> own BB {
+	var b = b0;
+	if !acts || b.vals.len() == 0 || b.cur < 0 {
+		return b;
+	}
+	b = b_pin(b, l);
+	if b.made >= 0 {
+		let p = b.made;
+		b.held.push(p);
+	}
+	return b;
+}
+
+/* every operand has been evaluated: they are used now */
+pure fn b_release(b0: own BB, mark: i64, l: Loc) -> own BB {
+	var b = b0;
+	while b.held.len() > mark {
+		let p = b.held.pop();
+		b = b_use(b, p, l);
+	}
+	return b;
+}
+
+/* can the value of e borrow from the operands it is made of? */
+pure fn result_carries(c: Compiler, e: Expr) -> bool {
+	return (e.mode == MBorrowed && carries(c, e.ty)) || (e.mode == MOwned && holds_borrows(c, e.ty));
+}
+
 /* ---- scopes ---- */
 
 pure fn b_open(b0: own BB) -> own BB {
@@ -361,34 +557,107 @@ pure fn elem_borrows(c: Compiler, t: i64) -> bool {
 	return !x.elem_own && x.elem >= 0 && is_owner_type(c, x.elem);
 }
 
+/* does a value of type t borrow by one of its own slots (not by a slot of a
+ * value inside it)? */
+pure fn holds_direct(c: Compiler, t: i64) -> bool {
+	return slot_types(c, t, true).len() > 0;
+}
+
+/* a field that is a slot of kind `borrowing`, by its type, or -1 */
+pure fn field_slot(c: Compiler, f: Field, borrowing: bool) -> i64 {
+	if f.ty < 0 || is_error(c, f.ty) || !is_owner_type(c, f.ty) || !tracked(c, f.ty) || f.ownp == borrowing {
+		return -1;
+	}
+	return f.ty;
+}
+
 /*
- * an owned value of type t that holds borrows: `[borrow T]`, a struct with
- * a borrowing field, a tuple with a borrowed element
+ * slot_types: the types of the slots a value of type t has: the elements
+ * of an array or map, the fields of a struct, the elements of a tuple, the
+ * payload fields of a sum. The borrowing ones, or the ones it owns.
+ */
+pure fn slot_types(c: Compiler, t: i64, borrowing: bool) -> own [i64] {
+	var out: [i64] = [];
+	if t < 0 || is_error(c, t) {
+		return out;
+	}
+	let x = c.types[t];
+	if x.kind == KArray || x.kind == KMap {
+		if elem_borrows(c, t) == borrowing && x.elem >= 0 {
+			out.push(x.elem);
+		}
+	} else if x.kind == KTuple {
+		for i, e in x.elems {
+			if is_owner_type(c, e) && x.elems_own[i] != borrowing {
+				out.push(e);
+			}
+		}
+	} else if x.kind == KStruct && tracked(c, t) {
+		for f in item_fields(c, item_of(c, x.item)) {
+			let ft = field_slot(c, f, borrowing);
+			if ft >= 0 {
+				out.push(ft);
+			}
+		}
+	} else if x.kind == KSum && tracked(c, t) {
+		for v in item_variants(c, item_of(c, x.item)) {
+			for f in v.fields {
+				let ft = field_slot(c, f, borrowing);
+				if ft >= 0 {
+					out.push(ft);
+				}
+			}
+		}
+	}
+	return out;
+}
+
+/*
+ * holds_borrows: an owned value of type t that holds borrows, in a slot of
+ * its own or in a value it owns, however deep: `[borrow T]`, a struct with
+ * a borrowing field, a struct owning such a struct, a sum with such a
+ * payload, a tuple with a borrowed element
  */
 pure fn holds_borrows(c: Compiler, t: i64) -> bool {
 	if t < 0 || is_error(c, t) {
 		return false;
 	}
-	let x = c.types[t];
-	if x.kind == KArray || x.kind == KMap {
-		return elem_borrows(c, t) || holds_borrows(c, x.elem);
+	if t < c.ty_holds.len() {
+		return c.ty_holds[t];
 	}
-	if x.kind == KTuple {
-		for i, e in x.elems {
-			if !x.elems_own[i] && is_owner_type(c, e) {
-				return true;
+	return held_types(c, t).len() > 0;
+}
+
+/* holds_borrows of every type at once (c.ty_holds, once the types are
+ * final): a type holds borrows when a type it owns does */
+pure fn holds_table(c: Compiler) -> own [bool] {
+	var out: [bool] = [];
+	/* the types that own a value of type t */
+	var owners: [[i64]] = [];
+	var work: [i64] = [];
+	for t, _ in c.types {
+		let d = holds_direct(c, t);
+		out.push(d);
+		owners.push([]);
+		if d {
+			work.push(t);
+		}
+	}
+	for t, _ in c.types {
+		for s in slot_types(c, t, false) {
+			owners[s].push(t);
+		}
+	}
+	while work.len() > 0 {
+		let t = work.pop();
+		for o in owners[t] {
+			if !out[o] {
+				out[o] = true;
+				work.push(o);
 			}
 		}
-		return false;
 	}
-	if x.kind == KStruct && tracked(c, t) {
-		for f in item_fields(c, item_of(c, x.item)) {
-			if !f.ownp && f.ty >= 0 && is_owner_type(c, f.ty) && tracked(c, f.ty) {
-				return true;
-			}
-		}
-	}
-	return false;
+	return out;
 }
 
 /* the segment of an element of collection type t */
@@ -459,6 +728,20 @@ pure fn b_exprs(b0: own BB, c: Compiler, es: [Expr]) -> own BB {
 	return b;
 }
 
+/*
+ * b_operands: operands C evaluates in no fixed order, or in order but
+ * while it keeps the earlier ones: each is held against the changes the
+ * later ones make. The caller releases them (b_release).
+ */
+pure fn b_operands(b0: own BB, c: Compiler, es: [borrow Expr]) -> own BB {
+	var b = b0;
+	for i, x in es {
+		b = b_expr(b, c, x);
+		b = b_hold(b, acts_from_refs(c, es, i + 1), x.loc);
+	}
+	return b;
+}
+
 /* the places a value given to a slot hands on: a borrow slot keeps what
  * the value points into; an owning slot keeps what a fresh value holds */
 pure fn slot_vals(b: BB, borrow_slot: bool) -> own [str] {
@@ -476,14 +759,16 @@ pure fn b_expr(b0: own BB, c: Compiler, e: Expr) -> own BB {
 	var b = b0;
 	match e.k {
 		EStr { parts } => {
+			var xs: [borrow Expr] = [];
 			for pt in parts {
 				match pt.expr {
-					some x => {
-						b = b_expr(b, c, x);
-					}
+					some x => xs.push(x),
 					none => {}
 				}
 			}
+			let mark = b.held.len();
+			b = b_operands(b, c, xs);
+			b = b_release(b, mark, e.loc);
 			b = b_none(b);
 		}
 		ESome { inner } => {
@@ -509,6 +794,8 @@ pure fn b_expr(b0: own BB, c: Compiler, e: Expr) -> own BB {
 			if e.builtin == BProp || !carries(c, e.ty) {
 				return b_none(b);
 			}
+			let temp = is_temp(b, c, obj);
+			b = b_root(b, c, obj);
 			var seg = "".dup();
 			if is_tuple(c, obj.ty) {
 				seg = tuple_seg(c, obj.ty, e.vidx);
@@ -516,20 +803,30 @@ pure fn b_expr(b0: own BB, c: Compiler, e: Expr) -> own BB {
 				seg = field_seg(c, obj.ty, name);
 			}
 			if seg.len() == 0 {
+				if temp && b.vals_place {
+					/* a field of an untracked temporary (a GObject, a GError)
+					 * goes with it all the same */
+					return b_seg(b, "*");
+				}
 				return b_none(b);
 			}
 			if b.vals_place {
 				b = b_seg(b, seg);
 			} else if !seg.starts_with("&") {
-				/* a field of a fresh value: E0603 keeps it in its statement */
 				b = b_none(b);
 			}
 		}
 		EIndex { obj, index } => {
 			b = b_expr(b, c, obj);
+			if carries(c, e.ty) {
+				b = b_root(b, c, obj);
+			}
 			let ov = strs_copy(b.vals);
 			let op = b.vals_place;
+			let mark = b.held.len();
+			b = b_hold(b, !quiet(c, index), obj.loc);
 			b = b_expr(b, c, index);
+			b = b_release(b, mark, e.loc);
 			let k = c.types[obj.ty].kind;
 			if (k != KArray && k != KMap) || !carries(c, e.ty) {
 				return b_none(b);
@@ -588,7 +885,10 @@ pure fn b_expr(b0: own BB, c: Compiler, e: Expr) -> own BB {
 				}
 				return b_none(b);
 			}
+			let mark = b.held.len();
+			b = b_hold(b, !quiet(c, rhs), lhs.loc);
 			b = b_expr(b, c, rhs);
+			b = b_release(b, mark, e.loc);
 			if b.vals_place {
 				for p in b.vals {
 					args.push("1||${p}");
@@ -621,37 +921,56 @@ pure fn b_expr(b0: own BB, c: Compiler, e: Expr) -> own BB {
 			if skip >= 0 || b.cur >= 0 {
 				b.cur = j;
 			}
-			b = b_set(b, strs_union(lv, rv), lp && rp);
+			/* a borrowed result is a place whichever side it comes from; a
+			 * literal side has no places and changes nothing about that */
+			b = b_set(b, strs_union(lv, rv), (lp && rp) || e.mode == MBorrowed);
 		}
 		EConstruct { fields, .. } => {
 			var held: [str] = [];
+			let mark = b.held.len();
+			var xs: [borrow Expr] = [];
 			for fi in fields {
+				xs.push(fi.value);
+			}
+			for i, fi in fields {
 				b = b_expr(b, c, fi.value);
 				held = strs_union(held, slot_vals(b, construct_slot_borrows(c, e, fi.name)));
+				b = b_hold(b, acts_from_refs(c, xs, i + 1), fi.value.loc);
 			}
+			b = b_release(b, mark, e.loc);
 			b = b_set(b, held, false);
 		}
 		EArray { elems } => {
 			var held: [str] = [];
 			let bs = c.types[e.ty].kind == KArray && elem_borrows(c, e.ty);
-			for x in elems {
+			let mark = b.held.len();
+			for i, x in elems {
 				b = b_expr(b, c, x);
 				held = strs_union(held, slot_vals(b, bs));
+				b = b_hold(b, acts_from(c, elems, i + 1), x.loc);
 			}
+			b = b_release(b, mark, e.loc);
 			b = b_set(b, held, false);
 		}
 		EMap { keys, vals } => {
 			var held: [str] = [];
 			let bs = c.types[e.ty].kind == KMap && elem_borrows(c, e.ty);
+			let mark = b.held.len();
 			for i, k in keys {
+				/* the map copies its keys; a borrowed value stays in it */
 				b = b_expr(b, c, k);
+				b = b_hold(b, acts_from(c, vals, i), k.loc);
 				b = b_expr(b, c, vals[i]);
 				held = strs_union(held, slot_vals(b, bs));
+				b = b_hold(b, acts_from(c, vals, i + 1), vals[i].loc);
+				b = b_hold(b, acts_from(c, keys, i + 1), vals[i].loc);
 			}
+			b = b_release(b, mark, e.loc);
 			b = b_set(b, held, false);
 		}
 		ETuple { elems } => {
 			var held: [str] = [];
+			let mark = b.held.len();
 			for i, x in elems {
 				b = b_expr(b, c, x);
 				var bs = false;
@@ -659,7 +978,9 @@ pure fn b_expr(b0: own BB, c: Compiler, e: Expr) -> own BB {
 					bs = !c.types[e.ty].elems_own[i];
 				}
 				held = strs_union(held, slot_vals(b, bs));
+				b = b_hold(b, acts_from(c, elems, i + 1), x.loc);
 			}
+			b = b_release(b, mark, e.loc);
 			b = b_set(b, held, false);
 		}
 		EMatch { scrut, arms } => {
@@ -692,6 +1013,7 @@ pure fn b_expr(b0: own BB, c: Compiler, e: Expr) -> own BB {
 			b = b_none(b);
 		}
 		EBlock { block, value } => {
+			let mark = b.temps.len();
 			b = b_open(b);
 			b = b_stmts(b, c, block.stmts);
 			match value {
@@ -706,6 +1028,7 @@ pure fn b_expr(b0: own BB, c: Compiler, e: Expr) -> own BB {
 			let vp = b.vals_place;
 			b = b_pin(b, e.loc);
 			let pin = b.made;
+			b = b_drop_temps(b, mark);
 			b = b_close(b, c, block.end_loc);
 			if pin >= 0 {
 				b = b_use(b, pin, e.loc);
@@ -892,6 +1215,9 @@ pure fn b_call(b0: own BB, c: Compiler, e: Expr, callee: Expr, args: [Expr]) -> 
 		b = b_exprs(b, c, args);
 		return b_none(b);
 	}
+	/* a borrowed result may point into an argument that is a temporary */
+	let roots = result_carries(c, e);
+	let mark = b.held.len();
 	if bi == BCallClosure || bi == BDictCall || bi == BSignalEmit {
 		/* a function value, an interface method, signal handlers: unknown */
 		var pure_ = false;
@@ -900,7 +1226,11 @@ pure fn b_call(b0: own BB, c: Compiler, e: Expr, callee: Expr, args: [Expr]) -> 
 		match recv {
 			some r => {
 				b = b_expr(b, c, r);
+				if roots {
+					b = b_root(b, c, r);
+				}
 				entries = arg_entries(b, 0, unknown_flags(c, true, r.ty, true));
+				b = b_hold(b, recv_acts(c, r, args), r.loc);
 				k = 1;
 			}
 			none => {
@@ -924,8 +1254,13 @@ pure fn b_call(b0: own BB, c: Compiler, e: Expr, callee: Expr, args: [Expr]) -> 
 		}
 		for i, a in args {
 			b = b_expr(b, c, a);
+			if roots {
+				b = b_root(b, c, a);
+			}
 			entries = strs_union(entries, arg_entries(b, i + k, unknown_flags(c, !pure_, a.ty, true)));
+			b = b_hold(b, acts_from(c, args, i + 1), a.loc);
 		}
+		b = b_release(b, mark, e.loc);
 		return b_call_node(b, c, e, CALL_UNKNOWN, entries);
 	}
 	/* a call of a named function or method */
@@ -950,27 +1285,41 @@ pure fn b_call(b0: own BB, c: Compiler, e: Expr, callee: Expr, args: [Expr]) -> 
 	match recv {
 		some r => {
 			b = b_expr(b, c, r);
-			if !gir && params.len() > 0 && params[0].ownp && holds_borrows(c, params[0].ty) {
+			let taken = params.len() > 0 && params[0].ownp;
+			if roots && !taken {
+				b = b_root(b, c, r);
+			}
+			if gir {
+				entries = arg_entries(b, 0, "t");
+			} else if taken && holds_borrows(c, params[0].ty) {
 				entries = own_arg_entries(b, 0, ext && has_i64(srcs, 0));
-			} else if !gir {
+			} else {
 				var f = "".dup();
 				if ext {
 					f = unknown_flags(c, ext_changes(it, params, 0), r.ty, has_i64(srcs, 0));
 				}
 				entries = arg_entries(b, 0, f);
 			}
+			b = b_hold(b, recv_acts(c, r, args), r.loc);
 			k = 1;
 		}
 		none => {}
 	}
 	for i, a in args {
 		b = b_expr(b, c, a);
-		if gir {
-			continue;
-		}
 		var own_param = false;
 		if i + k < params.len() {
 			own_param = params[i + k].ownp;
+		}
+		if roots && !own_param {
+			b = b_root(b, c, a);
+		}
+		b = b_hold(b, acts_from(c, args, i + 1), a.loc);
+		if gir {
+			if !own_param {
+				entries = strs_union(entries, arg_entries(b, i + k, "t"));
+			}
+			continue;
 		}
 		if own_param {
 			if holds_borrows(c, params[i + k].ty) {
@@ -984,6 +1333,7 @@ pure fn b_call(b0: own BB, c: Compiler, e: Expr, callee: Expr, args: [Expr]) -> 
 		}
 		entries = strs_union(entries, arg_entries(b, i + k, f));
 	}
+	b = b_release(b, mark, e.loc);
 	if gir {
 		return b_call_node(b, c, e, CALL_NONE, entries);
 	}
@@ -1021,33 +1371,38 @@ pure fn has_i64(xs: [i64], v: i64) -> bool {
 /* builtin methods: what they change in their receiver, what they return */
 pure fn b_builtin_method(b0: own BB, c: Compiler, e: Expr, r: Expr, args: [Expr]) -> own BB {
 	var b = b0;
+	let bi = e.builtin;
 	b = b_expr(b, c, r);
+	let whole = bi == BOptUnwrap || bi == BOptExpect || bi == BNewRaw;
+	if result_carries(c, e) && !(whole && e.mode == MOwned) {
+		/* `f().last()`, `f().keys()`: borrowed from the temporary (the
+		 * unwrapped value of a temporary optional is the value itself) */
+		b = b_root(b, c, r);
+	}
 	let rv = strs_copy(b.vals);
 	let rp = b.vals_place;
-	let bi = e.builtin;
+	let mark = b.held.len();
+	b = b_hold(b, recv_acts(c, r, args), r.loc);
 	var av: [str] = [];
 	var ap = false;
-	for a in args {
+	for i, a in args {
 		b = b_expr(b, c, a);
 		av = strs_copy(b.vals);
 		ap = b.vals_place;
+		b = b_hold(b, acts_from(c, args, i + 1), a.loc);
 	}
+	b = b_release(b, mark, e.loc);
 	let rt = r.ty;
 	if rt < 0 || is_error(c, rt) {
 		return b_none(b);
 	}
-	let k = c.types[rt].kind;
-	if k != KArray && k != KMap {
-		if bi == BOptUnwrap || bi == BOptExpect {
-			return b_set(b, rv, rp);
-		}
-		return b_none(b);
+	if whole {
+		/* the same value, whatever its type (`?[T]` and `?{K: V}` too) */
+		return b_set(b, rv, rp);
 	}
-	if !rp || !tracked(c, rt) {
-		/* a fresh collection: nothing outside it changes */
-		if bi == BMapKeys || bi == BArrayLast {
-			return b_none(b);
-		}
+	let k = c.types[rt].kind;
+	if (k != KArray && k != KMap) || !rp || !tracked(c, rt) {
+		/* nothing of the program's own changes */
 		return b_none(b);
 	}
 	let seg = elem_seg(c, rt);
@@ -1056,13 +1411,7 @@ pure fn b_builtin_method(b0: own BB, c: Compiler, e: Expr, r: Expr, args: [Expr]
 	if bi == BArrayPush || bi == BArrayInsert {
 		b = b_inval(b, IK_GROW, rv, e.loc, method_what(bi));
 		if bs {
-			var keep: [str] = [];
-			if ap {
-				keep = strs_copy(av);
-			} else {
-				keep = strs_copy(av);
-			}
-			b = b_store(b, rv, keep, e.loc);
+			b = b_store(b, rv, strs_copy(av), e.loc);
 		} else if !ap && av.len() > 0 {
 			/* an owned element that itself holds borrows */
 			b = b_store(b, rv, strs_copy(av), e.loc);
@@ -1074,6 +1423,10 @@ pure fn b_builtin_method(b0: own BB, c: Compiler, e: Expr, r: Expr, args: [Expr]
 		b = b_inval(b, IK_GROW, rv, e.loc, method_what(bi));
 		if bi == BArrayPop && bs {
 			return b_set(b, elems, true);
+		}
+		if bi == BArrayPop && holds_borrows(c, e.ty) {
+			/* the removed value takes the borrows it holds with it */
+			return b_set(b, strs_seg(rv, "&*"), false);
 		}
 		return b_none(b);
 	}
@@ -1113,8 +1466,13 @@ pure fn b_pat(b0: own BB, c: Compiler, p: Pattern, base: [str], place: bool, ty:
 		PBind { .. } => {
 			if p.sym >= 0 {
 				var v: [str] = [];
-				if carries(c, c.syms[p.sym].ty) && !(c.syms[p.sym].ownp && place) {
-					v = strs_copy(base);
+				if carries(c, c.syms[p.sym].ty) {
+					if !(c.syms[p.sym].ownp && place) {
+						v = strs_copy(base);
+					} else if holds_borrows(c, c.syms[p.sym].ty) {
+						/* taken out of the scrutinee with what it holds */
+						v = strs_seg(base, "&*");
+					}
 				}
 				b = b_def(b, p.sym, v, p.loc);
 				b = b_owned(b, c, p.sym);
@@ -1183,27 +1541,54 @@ pure fn b_match(b0: own BB, c: Compiler, e: Expr, scrut: Expr, arms: [Arm]) -> o
 	match scrut.k {
 		ETuple { elems } => {
 			tuple_scrut = true;
-			for x in elems {
+			let mark = b.held.len();
+			for i, x in elems {
 				b = b_expr(b, c, x);
+				b = b_root(b, c, x);
 				cols.push(strs_copy(b.vals));
 				cols_place.push(b.vals_place);
+				b = b_hold(b, acts_from(c, elems, i + 1), x.loc);
 			}
+			b = b_release(b, mark, scrut.loc);
 		}
 		_ => {
 			b = b_expr(b, c, scrut);
+			b = b_root(b, c, scrut);
+			cols.push(strs_copy(b.vals));
+			cols_place.push(b.vals_place);
 		}
 	}
 	let sv = strs_copy(b.vals);
 	let sp = b.vals_place;
-	let pre = b.cur;
+	/* the scrutinee is evaluated once, and an arm after a guarded one reads
+	 * it again: it is held across the guards */
+	var pins: [i64] = [];
+	for i, arm in arms {
+		if arm.guard != none && i + 1 < arms.len() && pins.len() == 0 {
+			for col in cols {
+				b = b_pin(b_set(b, strs_copy(col), true), e.loc);
+				if b.made >= 0 {
+					let p = b.made;
+					pins.push(p);
+				}
+			}
+		}
+	}
+	var guarded = false;
+	var pre = b.cur;
 	b = b_detached(b, e.loc);
 	let j = b.made;
 	var vals: [str] = [];
-	var all_place = true;
 	var reached = false;
 	for arm in arms {
 		b.cur = pre;
 		b = b_open(b);
+		let mark = b.temps.len();
+		if guarded && !(arm.pat.k is PWild) {
+			for p in pins {
+				b = b_use(b, p, arm.pat.loc);
+			}
+		}
 		if tuple_scrut {
 			match arm.pat.k {
 				PTuple { elems } => {
@@ -1223,16 +1608,29 @@ pure fn b_match(b0: own BB, c: Compiler, e: Expr, scrut: Expr, arms: [Arm]) -> o
 		match arm.guard {
 			some g => {
 				b = b_expr(b, c, g);
+				if !quiet(c, g) {
+					/* the next arm is tried when the pattern does not match,
+					 * or after the guard, with what the guard changed */
+					let after = b.cur;
+					b = b_detached(b, g.loc);
+					let next = b.made;
+					b = b_link(b, pre, next);
+					b = b_link(b, after, next);
+					if pre >= 0 {
+						pre = next;
+					}
+					guarded = true;
+				}
 			}
 			none => {}
 		}
 		b = b_expr(b, c, arm.body);
 		if b.cur >= 0 {
 			vals = strs_union(vals, b.vals);
-			all_place = all_place && b.vals_place;
 		}
 		b = b_pin(b, arm.loc);
 		let pin = b.made;
+		b = b_drop_temps(b, mark);
 		b = b_close(b, c, arm.loc);
 		if pin >= 0 {
 			b = b_use(b, pin, arm.loc);
@@ -1247,8 +1645,9 @@ pure fn b_match(b0: own BB, c: Compiler, e: Expr, scrut: Expr, arms: [Arm]) -> o
 	} else {
 		b.cur = -1;
 	}
-	let ap = all_place && vals.len() > 0;
-	return b_set(b, vals, ap);
+	/* a borrowed result is a place, whichever arm it comes from (an arm that
+	 * is a literal has no places) */
+	return b_set(b, vals, e.mode == MBorrowed);
 }
 
 /* ---- statements ---- */
@@ -1268,6 +1667,12 @@ pure fn b_block(b0: own BB, c: Compiler, blk: Block) -> own BB {
 }
 
 pure fn b_stmt(b0: own BB, c: Compiler, s: Stmt) -> own BB {
+	/* the temporaries of a statement die with it */
+	let mark = b0.temps.len();
+	return b_drop_temps(b_stmt_at(b0, c, s), mark);
+}
+
+pure fn b_stmt_at(b0: own BB, c: Compiler, s: Stmt) -> own BB {
 	var b = b0;
 	match s.k {
 		SLet { init, .. } => {
@@ -1339,7 +1744,9 @@ pure fn b_stmt(b0: own BB, c: Compiler, s: Stmt) -> own BB {
 			if b.cur >= 0 {
 				b.cur = h;
 			}
+			let mark = b.temps.len();
 			b = b_expr(b, c, cond);
+			b = b_drop_temps(b, mark);
 			let after_cond = b.cur;
 			b = b_detached(b, s.loc);
 			let x = b.made;
@@ -1408,8 +1815,7 @@ pure fn b_for(b0: own BB, c: Compiler, s: Stmt, iter: Expr, hi: ?Expr, range: bo
 		}
 		none => {}
 	}
-	let iv = strs_copy(b.vals);
-	let ip = b.vals_place;
+	var iv = strs_copy(b.vals);
 	let it = iter.ty;
 	var pseudo = -1;
 	if !range && iv.len() > 0 {
@@ -1418,6 +1824,12 @@ pure fn b_for(b0: own BB, c: Compiler, s: Stmt, iter: Expr, hi: ?Expr, range: bo
 		/* a fresh collection (`m.keys()`) holds borrows for the whole loop too */
 		b = b_emit(b, mk_node(OP_ITER, pseudo, 0, strs_copy(iv), iter.loc, ""));
 	}
+	if !range {
+		/* a temporary collection is freed after the loop */
+		b = b_root(b, c, iter);
+		iv = strs_copy(b.vals);
+	}
+	let ip = b.vals_place;
 	b = b_detached(b, s.loc);
 	let h = b.made;
 	b = b_link_cur(b, h);
@@ -1484,7 +1896,17 @@ pure fn b_assign(b0: own BB, c: Compiler, s: Stmt, target: Expr, value: Expr, co
  */
 pure fn b_take(b0: own BB, c: Compiler, e: Expr, place: Expr, value: Expr) -> own BB {
 	var b = b_assign_at(b0, c, e.loc, place, value, false, "take from");
-	return b_none(b);
+	if !holds_borrows(c, e.ty) {
+		return b_none(b);
+	}
+	/* the old value keeps the borrows it holds */
+	b = b_expr(b, c, place);
+	if !b.vals_place {
+		return b_none(b);
+	}
+	b = b_seg(b, "&*");
+	b.vals_place = false;
+	return b;
 }
 
 pure fn b_assign_at(b0: own BB, c: Compiler, at: Loc, target: Expr, value: Expr, compound: bool, how: str) -> own BB {
@@ -1583,7 +2005,7 @@ pure fn b_assign_at(b0: own BB, c: Compiler, at: Loc, target: Expr, value: Expr,
 pure fn build_flow(c: Compiler, fid: i64) -> own BFlow {
 	let it = item_of(c, fid);
 	var b = BB { nodes = [], cur = 0, vals = [], vals_place = false, brk = [], cont = [], loop_scope = [],
-		scope_syms = [], scope_marks = [], unsafe_depth = 0, pseudo = c.syms.len(), made = -1 };
+		scope_syms = [], scope_marks = [], unsafe_depth = 0, pseudo = c.syms.len(), made = -1, temps = [], temp_locs = [], made_temps = {}, held = [] };
 	if it.is_unsafe {
 		b.unsafe_depth = 1;
 	}
@@ -1608,7 +2030,11 @@ pure fn build_flow(c: Compiler, fid: i64) -> own BFlow {
 			held.push(-1);
 		}
 	}
-	return BFlow { fid = fid, bb = b, params = params, pseudo_base = c.syms.len(), held = held };
+	var temps: {i64: i64} = {};
+	for t, ty in b.made_temps {
+		temps[t] = ty;
+	}
+	return BFlow { fid = fid, bb = b, params = params, pseudo_base = c.syms.len(), held = held, temps = temps };
 }
 
 /* ---- signatures: where a borrowed result may point ---- */
@@ -1695,37 +2121,24 @@ pure fn can_reach(c: Compiler, from: i64, to: i64) -> bool {
 
 /*
  * held_types: the types the borrowing slots inside an owned value of type
- * t point at, following holds_borrows: the elements of `[borrow T]` (and
- * of nested collections), borrowed tuple elements, borrowing fields
+ * t point at, following holds_borrows: its own slots and those of every
+ * value it owns (each type once, so recursive types end)
  */
 pure fn held_types(c: Compiler, t: i64) -> own [i64] {
 	var out: [i64] = [];
-	if t < 0 || is_error(c, t) {
-		return out;
-	}
-	let x = c.types[t];
-	if x.kind == KArray || x.kind == KMap {
-		if elem_borrows(c, t) {
-			out.push(x.elem);
+	var work: [i64] = [t];
+	var seen: {i64: bool} = {};
+	while work.len() > 0 {
+		let u = work.pop();
+		if u < 0 || seen.has(u) {
+			continue;
 		}
-		for h in held_types(c, x.elem) {
-			out.push(h);
+		seen[u] = true;
+		for s in slot_types(c, u, true) {
+			out.push(s);
 		}
-		return out;
-	}
-	if x.kind == KTuple {
-		for i, e in x.elems {
-			if !x.elems_own[i] && is_owner_type(c, e) {
-				out.push(e);
-			}
-		}
-		return out;
-	}
-	if x.kind == KStruct && tracked(c, t) {
-		for f in item_fields(c, item_of(c, x.item)) {
-			if !f.ownp && f.ty >= 0 && is_owner_type(c, f.ty) && tracked(c, f.ty) {
-				out.push(f.ty);
-			}
+		for s in slot_types(c, u, false) {
+			work.push(s);
 		}
 	}
 	return out;
@@ -1972,6 +2385,14 @@ pure fn norm_wide(c: Compiler, f: BFlow) -> own [str] {
 	return out;
 }
 
+/* the type of a root: a symbol's, or a temporary's; -1 for another pseudo */
+pure fn root_type(c: Compiler, f: BFlow, s: i64) -> i64 {
+	if s >= 0 && s < c.syms.len() {
+		return c.syms[s].ty;
+	}
+	return f.temps[s] ?? -1;
+}
+
 /*
  * norm: the places p stands for, each rooted at a parameter, an owning
  * local or a capture: a borrowing local is replaced by what it borrows,
@@ -1995,7 +2416,7 @@ pure fn norm(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans, p: str, depth
 			none => {}
 		}
 		let s0 = rs.parse_i64() ?? -1;
-		if s0 >= 0 && !expandable(c, s0) {
+		if s0 >= 0 && !expandable(c, s0) && !(p.contains("/[]") && holds_borrows(c, root_type(c, f, s0))) {
 			out.push(p.dup());
 			return out;
 		}
@@ -2028,9 +2449,12 @@ pure fn norm(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans, p: str, depth
 				/* no body to look into: anywhere under a source argument */
 				for a in node.args {
 					let ap = a.split("|");
-					if ap[1].contains("s") {
+					let any = ap[1].contains("s");
+					if any || ap[1].contains("t") {
 						for q in norm(c, f, sums, ls, "${ap[2]}/*", depth + 1) {
-							out.push(q.dup());
+							if any || f.temps.has(place_root_sym(q)) {
+								out.push(q.dup());
+							}
 						}
 					}
 				}
@@ -2059,11 +2483,19 @@ pure fn norm(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans, p: str, depth
 		}
 		return out;
 	}
-	/* a root: follow `&` through an owning local's held borrows */
-	for i, sg in segs {
+	/* a root: follow `&` through an owning local's held borrows. A generic
+	 * function that takes `[T]` also takes a `[borrow T]` and says `[]` of
+	 * its elements; here they are what the slots of the view point at. */
+	var t = root_type(c, f, s);
+	for i, sg0 in segs {
 		if i == 0 {
 			continue;
 		}
+		var sg = sg0;
+		if sg == "[]" && t >= 0 && (c.types[t].kind == KArray || c.types[t].kind == KMap) && elem_borrows(c, t) {
+			sg = "&[]";
+		}
+		t = seg_type(c, t, sg);
 		if sg == "*" {
 			out.push(cap_path("${r}${join_from_to(segs, 1, i + 1)}"));
 			return out;
@@ -2283,6 +2715,8 @@ pure fn place_text(c: Compiler, f: BFlow, p: str) -> own str {
 		} else {
 			out = "(a call)".dup();
 		}
+	} else if f.temps.has(r.parse_i64() ?? -1) {
+		out = "(temporary)".dup();
 	} else {
 		let s = r.parse_i64() ?? -1;
 		if s >= 0 && s < c.syms.len() {
@@ -2986,7 +3420,11 @@ pure fn analyse(c: Compiler, f: BFlow, sums: {i64: BSum}, mode: i64) -> own BRes
 					let key = "${ni}|ret|local";
 					if !reported.has(key) {
 						reported[key] = true;
-						var e = mk_err("E0602", n.loc, "this returns a borrow of `${place_text(c, f, q)}`, which `${it.name}` owns and frees when it returns; return an owned copy (`.dup()`) and declare `-> own ...`");
+						var what = "`${place_text(c, f, q)}`";
+						if f.temps.has(r) {
+							what = "a temporary value".dup();
+						}
+						var e = mk_err("E0602", n.loc, "this returns a borrow of ${what}, which `${it.name}` owns and frees when it returns; return an owned copy (`.dup()`) and declare `-> own ...`");
 						errs.push(e);
 					}
 				}
@@ -3113,9 +3551,29 @@ pure fn ret_text(c: Compiler, it: Item) -> own str {
 	return "T".dup();
 }
 
+/* E0603: loan ln is still used after node m freed the temporary it is in */
+pure fn temp_err(c: Compiler, f: BFlow, ln: BLoan, node: BNode, m: i64) -> own BErr {
+	let holder = holder_text(c, f, ln.sym);
+	var e = mk_err("E0603", node.loc, "${holder} borrows from this temporary value, which is freed at the end of its statement; bind it to a name first");
+	let bn = f.bb.nodes[ln.node];
+	if bn.loc.off != node.loc.off {
+		e.note_locs.push(loc_copy(bn.loc));
+		e.notes.push("the borrow is taken here");
+	}
+	let u = next_use(f, m, ln.sym);
+	if u >= 0 {
+		e.note_locs.push(loc_copy(f.bb.nodes[u].loc));
+		e.notes.push("the borrow is used here, after the temporary is gone");
+	}
+	return e;
+}
+
 /* the error for a change at node m that breaks loan ln */
 pure fn conflict_err(c: Compiler, f: BFlow, ln: BLoan, ev: BEv, m: i64) -> own BErr {
 	let node = f.bb.nodes[m];
+	if ev.kind == IK_SCOPE && f.temps.has(ev.root) {
+		return temp_err(c, f, ln, node, m);
+	}
 	let code = conflict_code(ev.kind, ln.iter);
 	var what = place_text(c, f, strip_deep(ev.place));
 	if ev.via.len() == 0 && node.what != "assign to" && node.what != "take from" && what.ends_with("[..]") {

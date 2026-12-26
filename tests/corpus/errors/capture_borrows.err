@@ -1,0 +1,4 @@
+capture_borrows.tlw:9:12: error[E0603]: a lambda may outlive what `r` borrows: a `Ref` holds borrows, so it cannot be captured; capture owned copies of what the lambda needs
+     9 | 	let f = \[move r]() -> r.s.len();
+       | 	          ^
+tallow: 1 error

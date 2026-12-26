@@ -1,0 +1,9 @@
+/* a tuple read out of an array is a view: its elements belong to the array */
+fn main() {
+	var xs: [(i64, str)] = [];
+	xs.push((1, "one".dup()));
+	var p = xs[0];
+	p.1 = "two".dup();
+	let s = take(p.1);
+	print("${xs[0].1} ${s}");
+}

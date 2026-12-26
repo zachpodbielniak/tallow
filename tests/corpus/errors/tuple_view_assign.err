@@ -1,0 +1,7 @@
+tuple_view_assign.tlw:6:4: error[E0601]: `p` is a view of a tuple something else owns, so its element `p.1` cannot be replaced; build a new tuple from copies, or change the tuple where it is owned
+     6 | 	p.1 = "two".dup();
+       | 	  ^
+tuple_view_assign.tlw:7:17: error[E0622]: `take` cannot take from this: `p` is a view of a tuple something else owns, so its elements are not its to give up
+     7 | 	let s = take(p.1);
+       | 	               ^
+tallow: 2 errors

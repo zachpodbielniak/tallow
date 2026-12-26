@@ -1,0 +1,188 @@
+/*
+ * The valid neighbours of what tallow 0.42 rejects (the errors/ cases
+ * borrow_temp_root, borrow_unwrap, borrow_literal_side,
+ * borrow_nested_holder, borrow_removed, capture_borrows, operand_order,
+ * move_in_condition, borrow_guard, tuple_view_assign): each must compile
+ * and run.
+ */
+struct P {
+	name: str,
+	size: i64,
+}
+
+struct Ref {
+	s: borrow str,
+}
+
+struct Outer {
+	r: own Ref,
+}
+
+struct U {
+	nick: ?str,
+	tags: ?[str],
+}
+
+type Tok =
+	| Word { s: borrow str }
+	| End;
+
+struct Bufs {
+	all: [Buf],
+}
+
+fn mk(name: str) -> own P {
+	return P { name = name.dup(), size = name.len() };
+}
+
+fn id(s: str) -> str {
+	return s;
+}
+
+fn outer(s: str) -> own Outer {
+	return Outer { r = Ref { s = s } };
+}
+
+fn tok(s: str) -> own Tok {
+	return Word { s = s };
+}
+
+fn eat(s: own str) -> bool {
+	return s.len() > 1;
+}
+
+fn long(s: str) -> bool {
+	print("guard ${s}");
+	return s.len() > 3;
+}
+
+fn top(b: Bufs) -> Buf {
+	return b.all.last();
+}
+
+fn inner(b: Bufs) -> own str {
+	b.all.push(buf_new());
+	b.all.last().push("inner");
+	let got = b.all.pop();
+	return got.take();
+}
+
+/* a temporary may be borrowed from within its statement */
+fn temporaries(text: str) {
+	print(mk("field").name);
+	let copy = mk("copied").name.dup();
+	let size = mk("size").size;
+	print("${copy} ${size} ${id(mk("arg").name)}");
+	print(text.split(",").last());
+	var seen: [str] = [];
+	for w in text.split(",") {
+		seen.push(w.dup());
+	}
+	print(seen.join("+"));
+	let named = mk("bound");
+	let n = named.name;
+	print(n);
+	var longest = 0;
+	for w in text.split(",") {
+		if w.len() > longest {
+			longest = w.len();
+		}
+	}
+	print("${longest}");
+}
+
+/* the keys of a map stay its keys while their values are replaced */
+fn counts() {
+	var c: {str: i64} = {};
+	c["a"] = 1;
+	c["b"] = 2;
+	for k in c.keys() {
+		c[k] = (c[k] ?? 0) * 10;
+		print("${k} ${c[k] ?? 0}");
+	}
+}
+
+fn holders() {
+	var s = "one".dup();
+	{
+		let o = outer(s);
+		print(o.r.s);
+		match tok(s) {
+			Word { s = w } => print(w),
+			End => {}
+		}
+	}
+	/* no borrow is left */
+	s = "two".dup();
+	var xs: [Ref] = [];
+	xs.push(Ref { s = s });
+	let r = xs.pop();
+	print(r.s);
+}
+
+fn optionals() {
+	var u = U { nick = "nick".dup(), tags = ["t".dup()] };
+	let n = id(u.nick ?? "").dup();
+	u.nick = none;
+	print("${n} ${id(u.nick ?? "nobody")}");
+	let t = u.tags.expect("set above");
+	print(t[0]);
+	u.tags = none;
+}
+
+fn operands(b: Bufs) {
+	/* the receiver is an element the argument puts back in place */
+	top(b).push("[${inner(b)}]");
+	print(top(b).str());
+	/* `&&` reads the left side first */
+	let s = "word".dup();
+	print("${s.len() > 2 && eat(move s)}");
+	let p = P { name = "p".dup(), size = 3 };
+	print("${p.name} ${p.size} ${mk(p.name).name}");
+}
+
+fn loops() {
+	var s = "abc".dup();
+	var rounds = 0;
+	while eat(move s) {
+		rounds += 1;
+		s = "a".dup();
+	}
+	/* moved by the last test, and given a value again */
+	s = "end".dup();
+	print("${rounds} ${s}");
+}
+
+fn guards() {
+	let m: {str: str} = { "k": "abc".dup() };
+	match m["k"] {
+		some v if long(v) => print("long"),
+		some v => print("short ${v}"),
+		none => {}
+	}
+}
+
+fn tuples() {
+	var xs: [(i64, str)] = [];
+	xs.push((1, "one".dup()));
+	/* the scalar of a view is a copy; an owned tuple gives up its elements */
+	var view = xs[0];
+	view.0 = 7;
+	print("${view.0} ${view.1}");
+	var own_t = (2, "two".dup());
+	own_t.1 = "three".dup();
+	let s = take(own_t.1);
+	print(s);
+}
+
+fn main() {
+	temporaries("x,yy,zzz");
+	counts();
+	holders();
+	optionals();
+	let b = Bufs { all = [buf_new()] };
+	operands(b);
+	loops();
+	guards();
+	tuples();
+}

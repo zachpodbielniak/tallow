@@ -1,0 +1,18 @@
+/* E0604: an operand against a later one that moves what it reads */
+fn eat(s: own str) -> i64 {
+	return s.len();
+}
+
+fn main() {
+	let s = "one".dup();
+	let line = "${s} ${eat(move s)}";
+	print(line);
+	let t = "one".dup();
+	let p = (t.len(), eat(move t));
+	print("${p.1}");
+	let v = "one".dup();
+	let sum = v.len() + eat(move v);
+	print("${sum}");
+	let w = "one".dup();
+	print("${w} ${w.len() > 0 && eat(move w) > 0}");
+}

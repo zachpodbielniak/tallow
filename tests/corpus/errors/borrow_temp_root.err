@@ -1,0 +1,67 @@
+borrow_temp_root.tlw:30:14: error[E0602]: this returns a borrow of a temporary value, which `escape` owns and frees when it returns; return an owned copy (`.dup()`) and declare `-> own ...`
+    30 | 	return mk().name;
+       | 	            ^
+borrow_temp_root.tlw:36:10: error[E0603]: `n` borrows from this temporary value, which is freed at the end of its statement; bind it to a name first
+    36 | 	let n = mk().name;
+       | 	        ^
+borrow_temp_root.tlw:36:15: note: the borrow is taken here
+    36 | 	let n = mk().name;
+       | 	             ^
+borrow_temp_root.tlw:37:8: note: the borrow is used here, after the temporary is gone
+    37 | 	print(n);
+       | 	      ^
+borrow_temp_root.tlw:39:10: error[E0603]: `l` borrows from this temporary value, which is freed at the end of its statement; bind it to a name first
+    39 | 	let l = split(text).last();
+       | 	        ^
+borrow_temp_root.tlw:39:22: note: the borrow is taken here
+    39 | 	let l = split(text).last();
+       | 	                    ^
+borrow_temp_root.tlw:40:8: note: the borrow is used here, after the temporary is gone
+    40 | 	print(l);
+       | 	      ^
+borrow_temp_root.tlw:42:13: error[E0603]: `i` borrows from this temporary value, which is freed at the end of its statement; bind it to a name first
+    42 | 	let i = id(mk().name);
+       | 	           ^
+borrow_temp_root.tlw:42:10: note: the borrow is taken here
+    42 | 	let i = id(mk().name);
+       | 	        ^
+borrow_temp_root.tlw:43:8: note: the borrow is used here, after the temporary is gone
+    43 | 	print(i);
+       | 	      ^
+borrow_temp_root.tlw:46:16: error[E0603]: `last` borrows from this temporary value, which is freed at the end of its statement; bind it to a name first
+    46 | 	for p in text.split(",") {
+       | 	              ^
+borrow_temp_root.tlw:47:10: note: the borrow is taken here
+    47 | 		last = p;
+       | 		       ^
+borrow_temp_root.tlw:49:8: note: the borrow is used here, after the temporary is gone
+    49 | 	print(last);
+       | 	      ^
+borrow_temp_root.tlw:52:8: error[E0603]: `found` borrows from this temporary value, which is freed at the end of its statement; bind it to a name first
+    52 | 	match find(text) {
+       | 	      ^
+borrow_temp_root.tlw:54:14: note: the borrow is taken here
+    54 | 			found = p.name;
+       | 			          ^
+borrow_temp_root.tlw:58:8: note: the borrow is used here, after the temporary is gone
+    58 | 	print(found);
+       | 	      ^
+borrow_temp_root.tlw:62:11: error[E0603]: a value still in use borrows from this temporary value, which is freed at the end of its statement; bind it to a name first
+    62 | 		_ => id(mk().name),
+       | 		        ^
+borrow_temp_root.tlw:62:3: note: the borrow is taken here
+    62 | 		_ => id(mk().name),
+       | 		^
+borrow_temp_root.tlw:62:3: note: the borrow is used here, after the temporary is gone
+    62 | 		_ => id(mk().name),
+       | 		^
+borrow_temp_root.tlw:66:20: error[E0603]: `r` borrows from this temporary value, which is freed at the end of its statement; bind it to a name first
+    66 | 	let r = Ref { s = mk().name };
+       | 	                  ^
+borrow_temp_root.tlw:66:10: note: the borrow is taken here
+    66 | 	let r = Ref { s = mk().name };
+       | 	        ^
+borrow_temp_root.tlw:67:8: note: the borrow is used here, after the temporary is gone
+    67 | 	print(r.s);
+       | 	      ^
+tallow: 8 errors

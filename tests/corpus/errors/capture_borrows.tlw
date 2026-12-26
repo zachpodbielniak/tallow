@@ -1,0 +1,12 @@
+/* E0603: a closure cannot take a value that holds borrows with it */
+struct Ref {
+	s: borrow str,
+}
+
+fn main() {
+	var s = "one".dup();
+	let r = Ref { s = s };
+	let f = \[move r]() -> r.s.len();
+	s = "two".dup();
+	print("${f()}");
+}

@@ -1,0 +1,38 @@
+/* an owned value holds the borrows of the values inside it, however deep */
+struct Ref {
+	s: borrow str,
+}
+
+struct Outer {
+	r: own Ref,
+}
+
+type Tok =
+	| Word { s: borrow str }
+	| Many { rs: [Ref] }
+	| End;
+
+fn mk(s: str) -> own Outer {
+	return Outer { r = Ref { s = s } };
+}
+
+fn tok(s: str) -> own Tok {
+	return Word { s = s };
+}
+
+fn two(a: str, b: str) -> own Outer {
+	return Outer { r = Ref { s = a } };
+}
+
+fn main() {
+	var s = "one".dup();
+	let o = mk(s);
+	s = "two".dup();
+	print(o.r.s);
+	let t = tok(s);
+	s = "three".dup();
+	match t {
+		Word { s = w } => print(w),
+		_ => {}
+	}
+}

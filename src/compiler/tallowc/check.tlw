@@ -3139,6 +3139,9 @@ fn take_slot(c: Compiler, p: Expr) -> own str {
 				if p.vidx < 0 || p.vidx >= x.elems_own.len() || !x.elems_own[p.vidx] {
 					return "this tuple element borrows its value, so it has nothing to give up";
 				}
+				if !c.syms[obj.sym].ownp {
+					return "`${c.syms[obj.sym].name}` is a view of a tuple something else owns, so its elements are not its to give up";
+				}
 				return "".dup();
 			}
 			if ok != KStruct {
@@ -5246,6 +5249,11 @@ fn check_capture(c: Compiler, cap: Cap) {
 	}
 	cap.ownp = true;
 	let m = cap.value.mode;
+	if holds_borrows(c, t) {
+		/* nothing follows where a closure goes, so it carries no loans */
+		c.d.error(cap.loc, "E0603", "a lambda may outlive what `${cap.name}` borrows: a `${tname(c, t)}` holds borrows, so it cannot be captured; capture owned copies of what the lambda needs");
+		return;
+	}
 	if m == MOwned {
 		return;
 	}
@@ -6165,39 +6173,63 @@ fn check_let_tuple(c: Compiler, s: Stmt, names: [str], mutable: bool, init: Expr
 
 /* the frame of an expression whose operands C evaluates in no fixed order */
 pure fn opens_arg_frame(e: Expr) -> bool {
-	return e.k is ECall || e.k is EConstruct || e.k is EArray || e.k is EMap;
+	return match e.k {
+		ECall { .. } => true,
+		EConstruct { .. } => true,
+		EArray { .. } => true,
+		EMap { .. } => true,
+		EStr { .. } => true,
+		ETuple { .. } => true,
+		EIndex { .. } => true,
+		ESlice { .. } => true,
+		/* `&&` and `||` evaluate the left side first */
+		EBinary { op, .. } => op != OpAnd && op != OpOr,
+		_ => false,
+	};
+}
+
+/* the frame of an expression whose parts run one after the other: a read
+ * before a move is fine inside it, but not in another operand outside */
+pure fn opens_seq_frame(e: Expr) -> bool {
+	return e.k is EBinary || e.k is ECoalesce || e.k is EMatch || e.k is EBlock;
 }
 
 /*
- * close_arg_frame: report locals moved by the frame and read again in it,
- * then fold the frame into the enclosing one (its operands are operands
- * of the outer call too).
+ * close_arg_frame: report locals moved by the frame and read again in it
+ * (when its parts are not `ordered`), then fold the frame into the
+ * enclosing one, where it is one operand: a local it moves counts as read
+ * once there, however often the frame read it before.
  */
-fn close_arg_frame(c: Compiler) {
+fn close_arg_frame(c: Compiler, ordered: bool) {
 	let reads = c.arg_reads.pop();
 	let moves = c.arg_moves.pop();
 	for k in moves.keys() {
-		if (reads[k] ?? 0) >= 2 {
+		if !ordered && (reads[k] ?? 0) >= 2 {
 			let li = moves[k] ?? 0;
 			let n = c.syms[k].name;
-			c.d.error(c.move_locs[li], "E0604", "`${n}` is moved here and read by another operand of the same call; C evaluates operands in no fixed order, so bind what you need from `${n}` first");
+			c.d.error(c.move_locs[li], "E0604", "`${n}` is moved here and read by another operand of the same expression; C evaluates operands in no fixed order, so bind what you need from `${n}` first");
 		}
 	}
 	if c.arg_reads.len() > 0 {
 		let outer = c.arg_reads.last();
 		for k, v in reads {
-			outer[k] = (outer[k] ?? 0) + v;
+			var n = v;
+			if moves.has(k) {
+				n = 1;
+			}
+			outer[k] = (outer[k] ?? 0) + n;
 		}
 		moves_union(c.arg_moves.last(), moves);
 	}
 }
 
 fn check_expr(c: Compiler, e: Expr, expect: i64, want_value: bool) {
-	if opens_arg_frame(e) {
+	let unordered = opens_arg_frame(e);
+	if unordered || (c.arg_reads.len() > 0 && opens_seq_frame(e)) {
 		c.arg_reads.push({});
 		c.arg_moves.push({});
 		check_expr_k(c, e, expect, want_value);
-		close_arg_frame(c);
+		close_arg_frame(c, !unordered);
 		return;
 	}
 	check_expr_k(c, e, expect, want_value);
@@ -7729,6 +7761,12 @@ fn check_assign_k(c: Compiler, s: Stmt, target: Expr, value: Expr, compound: boo
 				let x = c.types[obj.ty];
 				let eown = target.vidx < x.elems_own.len() && x.elems_own[target.vidx];
 				coerce(c, value, tt, eown, "the tuple element");
+				if eown && is_pointer(c, tt) && obj.sym >= 0 && !c.syms[obj.sym].ownp {
+					/* a copied C struct whose pointers belong to the original:
+					 * freeing one here would leave the original dangling */
+					let n = c.syms[obj.sym].name;
+					c.d.error(target.loc, "E0601", "`${n}` is a view of a tuple something else owns, so its element `${n}.${target.vidx}` cannot be replaced; build a new tuple from copies, or change the tuple where it is owned");
+				}
 				if !eown && is_pointer(c, tt) && value.mode == MOwned {
 					c.d.error(value.loc, "E0603", "a borrowing tuple element cannot hold a temporary; it would be freed at the end of the statement");
 				}
@@ -8422,14 +8460,19 @@ fn check_stmt(c: Compiler, s: Stmt) {
 			}
 		}
 		SWhile { cond, body } => {
-			coerce(c, cond, TY_BOOL, false, "the loop condition");
-			check_loop_contracts(c, s.contracts);
+			/* the condition runs again every round: a move in it is one in
+			 * the loop */
 			let entry = moves_copy(c.moved);
+			coerce(c, cond, TY_BOOL, false, "the loop condition");
+			let tested = moves_copy(c.moved);
+			check_loop_contracts(c, s.contracts);
 			loop_enter(c);
 			push_scope(c);
 			check_block(c, body);
 			pop_scope(c);
 			loop_leave(c, entry, !block_diverges_c(c, body));
+			/* the loop ends after a test of its condition (or a `break`) */
+			moves_union(c.moved, tested);
 		}
 		SFor { name, name2, iter, hi, range, body } => check_for(c, s, name, name2, iter, hi, range, body),
 		SReturn { value } => check_return(c, s, value),
@@ -8927,6 +8970,7 @@ fn compiler_check(c: Compiler) -> bool {
 	}
 	/* the borrow checker (tallow 0.17): pure passes, reported here */
 	if c.d.errors == 0 && !c.analysis {
+		c.ty_holds = holds_table(c);
 		let bo = borrow_check(c, 10000000, getenv("TLW_BC_DUMP") ?? "");
 		if bc_stats_wanted() {
 			printerr(bo.stats);

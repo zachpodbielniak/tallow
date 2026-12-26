@@ -107,7 +107,7 @@ fn main() {
 }
 #+end_src
 
-- The place is an owning slot: an owning =var= local or =own= parameter, an owning struct field (plain fields of a =@gtype= class too), an owning element of a tuple in a =var= local, or an owning array element. A scalar, a borrowing slot, a =let= local, a map lookup or a GObject property is E0622.
+- The place is an owning slot: an owning =var= local or =own= parameter, an owning struct field (plain fields of a =@gtype= class too), an owning element of a tuple a =var= local owns, or an owning array element. A scalar, a borrowing slot, a =let= local, a map lookup or a GObject property is E0622.
 - It is a write of the place: a borrow taken from it before is invalid afterwards (E0613), and pure code takes only from what it may change (E0608).
 - =v= is evaluated before the place is read, so =replace(x.f, make(x.f.len()))= sees the old value.
 - Why =take= stops at =?T=, =str=, arrays and maps (E0623 for a struct, decided in 0.25.1): their empty value is the one a reader expects to find in a slot that was emptied. A struct has no such value; "every field empty" would be a value of the type nobody wrote, and most structs hold a scalar (=count: i64=), whose zero is a real value, not an absence, so the rule would cover few structs and silently mean different things for different ones. Write the placeholder once and say what it is: =pure fn idle() -> own State= and =app.state = step(replace(app.state, idle()), ev);=, or make the field =?State= and =take= it (=none= is the honest empty value).
@@ -118,6 +118,20 @@ fn main() {
 :CUSTOM_ID: temporaries
 :END:
 A fresh owned value used where a borrow is enough (=print("${x}")=) is held in a temporary declared =g_autofree= / =g_autoptr= in a block wrapping just that statement, so it is freed when the statement ends — including inside loops. A borrowing slot that would outlive the statement cannot hold such a temporary (E0603). That includes what a =match= on a temporary binds: in =let info = match it.next_file(none)? { some i => i, none => break };= the =FileInfo= dies with the statement, so the binding is rejected; name the scrutinee first (=let next = it.next_file(none)?;= then =match next=) and the binding borrows from =next=.
+
+Since 0.42 the borrow checker gives each temporary something borrows from an owner of its own, which ends where the C variable does: at the end of the statement, of the =match= arm or block it is made in, or after the =for= loop that walks it. A borrow of it still used later is E0603, whichever way it was taken:
+
+#+begin_src tallow
+let n = mk().name;                    /* E0603 once n is used: mk()'s value is gone */
+let l = text.split("/").last();       /* the same */
+let i = id(mk().name);                /* the same, through a call */
+for p in text.split(",") {
+	last = p;                     /* E0603 if last is used after the loop */
+}
+print(mk().name);                     /* fine: used in its statement */
+let parts = text.split("/");          /* fine: named, so it lives on */
+let m = parts.last();
+#+end_src
 
 * Borrows and lifetimes (tallow 0.17)
 :PROPERTIES:
@@ -169,6 +183,10 @@ d.lines.clear();
 print(cur);
 #+end_src
 
+An owned value may hold borrows: =[borrow T]=, a struct with a =borrow= field, a sum with such a payload, a tuple with a borrowed element, and (0.42) anything that owns one of these, however deep. It is followed like a borrow, into and out of containers: what =pop=, =take= and =replace= give back still borrows what the removed value borrowed.
+
+The operands of one expression are evaluated in no fixed order, and C keeps the ones it has while it runs the rest. So an operand is borrowed until the expression is complete (0.42): in ="${u.name} ${rename(u)}"= the first part would be freed by the second (E0613). The same holds for the scrutinee of a =match= while guards run.
+
 Elements of arrays of pointers (=[str]=, =[User]=) and every map value are separate allocations: a =push= or =insert= does not move them, so a borrow of one survives growing the collection (it does not survive =remove=, =pop=, =clear=, or assigning that element). Elements stored inline — tuples in arrays — move when the array grows, so =push=, =insert= and =sort= end borrows of them too. This is a guarantee of the language, not only of the C backend.
 
 A borrow cannot escape its owner either: returning a borrow of something the function owns is E0602, and storing a borrow of a local into a parameter's borrowing slot (=ix.names.push(local)= where =names: [borrow str]=) is E0615.
@@ -214,7 +232,7 @@ Reading the same value through several parameters is fine, and any number of bor
 
 GObjects and GIR values are shared and reference-counted: signals, callbacks and references held by GTK all change them, so they have no exclusivity rule and carry no borrows; no =unsafe= is ever needed around GTK or GIR calls. The same goes for closures (reference-counted, immutable), =GError= and futures. A borrow taken from a GObject (=w.get_name()=) is not tracked. Effects on shared objects are made visible by the absence of =pure= instead.
 
-Closures hold no borrows: every capture copies, moves, owns state or holds a weak reference ([[file:closures.org][closures]]), so a closure cannot outlive a borrow. A =move= capture moves its value like any move (E0614 if it is borrowed), and a lambda's body is checked as a function of its own.
+Closures hold no borrows: every capture copies, moves, owns state or holds a weak reference ([[file:closures.org][closures]]), so a closure cannot outlive a borrow. A value that itself holds borrows cannot be captured, by =move= either (E0603, 0.42). A =move= capture moves its value like any move (E0614 if it is borrowed), and a lambda's body is checked as a function of its own.
 
 * Unsafe (tallow 0.17)
 :PROPERTIES:
@@ -251,10 +269,18 @@ fn main() {
 
 =inline c=, =inline lua= and =inline bash= blocks are implicitly unsafe and allowed anywhere as before. For the checker an inline block reads its bindings and nothing else it can see; it reports no borrow error itself; a borrowed result it returns is untracked (unknown where it points, so you vouch for it); and =inline c= code, which gets the C variables themselves, may change anything under a bound pointer value other than a =str= — that goes into the function's summary as such a change, so its callers are checked against it. =inline lua= and =inline bash= get copies (marshalled values), so they change nothing.
 
+* What the checker does not cover
+:PROPERTIES:
+:CUSTOM_ID: not-covered
+:END:
+- *A method's receiver against its arguments.* =em.pre().push(f(em))=, where =f= changes the array =em.pre()= is an element of, is accepted: such code usually puts things back, and rejecting it would reject much that is right. A receiver that is a string is covered (=u.name.starts_with(rename(u))= is E0613). When =f= may really free the receiver, bind =f='s result first.
+- *Borrows from GObjects*, and what an =inline= block returns (see above).
+
 * What the checker does when
 :PROPERTIES:
 :CUSTOM_ID: phases
 :END:
+- *0.42.0:* temporaries, nested holders, removed values, operands, guards and =while= conditions are covered as described above; assigning an existing map key keeps the key the map has, so a loop over =m.keys()= may assign =m[k]=. Programs that relied on one of these holes read freed memory and are now rejected.
 - *0.1.0 (tallow0):* ownership is part of each slot's type; the checker rejects moving a borrow into an owner, borrowing a temporary past its statement, and returning borrows of locals.
 - *0.14:* a floating GIR result (a constructor's object, a =GVariant=) is ref_sunk and owned; a borrowed call result whose receiver or argument is a temporary, or an element borrowed out of a temporary collection, cannot outlive its statement (E0603).
 - *0.17.0:* the borrow checker (=src/compiler/tallowc/borrow.tlw=), written as =pure= passes over the checked tree: per function a flow graph, the places each borrow points into, liveness, conflicts, and a summary per function computed to a fixpoint over the program; =compiler_check= reports what they return. It runs after the other checks pass. =TLW_BC_STATS=1= prints how much work it did.

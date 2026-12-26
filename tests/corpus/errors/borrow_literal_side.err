@@ -1,0 +1,19 @@
+borrow_literal_side.tlw:13:4: error[E0613]: cannot assign to `u.nick` while `n` borrows `u.nick`
+    13 | 	u.nick = none;
+       | 	  ^
+borrow_literal_side.tlw:12:10: note: `n` borrows `u.nick` here
+    12 | 	let n = id(u.nick ?? "");
+       | 	        ^
+borrow_literal_side.tlw:14:8: note: the borrow is used here, after the change
+    14 | 	print(n);
+       | 	      ^
+borrow_literal_side.tlw:20:4: error[E0613]: cannot assign to `u.nick` while `m` borrows `u.nick`
+    20 | 	u.nick = none;
+       | 	  ^
+borrow_literal_side.tlw:16:10: note: `m` borrows `u.nick` here
+    16 | 	let m = id(match u.nick {
+       | 	        ^
+borrow_literal_side.tlw:21:8: note: the borrow is used here, after the change
+    21 | 	print(m);
+       | 	      ^
+tallow: 2 errors
