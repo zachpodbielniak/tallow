@@ -1,0 +1,123 @@
+/*
+ * Assignments whose value changes something of what the target is in, but
+ * not the memory the store goes to (the errors/ case assign_target_borrow
+ * has what is rejected).
+ */
+struct Item {
+	name: str,
+	n: i64,
+}
+
+struct Box {
+	items: [Item],
+	ints: [i64],
+	pairs: [(i64, str)],
+	counts: {str: i64},
+	stack: [Buf],
+	one: Item,
+	note: str,
+}
+
+fn item(name: str) -> own Item {
+	return Item { name = name.dup(), n = 0 };
+}
+
+/* grows arrays of pointers and a map, and changes other fields */
+fn grow(b: Box) -> i64 {
+	for i in 0..50 {
+		b.items.push(item("i${i}"));
+		b.counts["c${i}"] = i;
+	}
+	b.note = "grown".dup();
+	b.items[0].n += 5;
+	return b.items.len();
+}
+
+/* frees the string the target is replaced by, not the item it is in */
+fn renamed(b: Box) -> own str {
+	b.items[0].name = "between".dup();
+	return "${b.items[0].name}!";
+}
+
+/* a stack: pops only what it pushed */
+fn scratch(b: Box) -> own str {
+	b.stack.push(buf_new());
+	b.stack.last().push("s");
+	let x = b.stack.pop();
+	return x.take();
+}
+
+fn cleared(b: Box) -> own str {
+	b.items.clear();
+	b.pairs.clear();
+	b.pairs.push((0, "zero".dup()));
+	return "cleared".dup();
+}
+
+/* replaces the item whose name is assigned */
+fn swapped(b: Box) -> own str {
+	b.one = Item { name = "fresh".dup(), n = 9 };
+	return "swapped".dup();
+}
+
+fn more(b: Box) -> i64 ! GError {
+	if b.ints.len() > 1000 {
+		fail("too many");
+	}
+	for i in 0..100 {
+		b.ints.push(i);
+	}
+	return b.ints.len();
+}
+
+fn tries(b: Box) -> i64 ! GError {
+	/* the call is complete before C looks for the element */
+	b.ints[0] = more(b)?;
+	b.ints[1] += more(b)?;
+	return b.ints[0] + b.ints[1];
+}
+
+fn main() {
+	let b = Box { items = [item("a")], ints = [1, 2, 3], pairs = [(1, "p".dup())], counts = {}, stack = [buf_new()], one = item("one"), note = "" };
+	b.items[0].n = grow(b);
+	print("${b.items[0].n} ${b.note} ${b.counts.len()}");
+	b.items[0].name = renamed(b);
+	print(b.items[0].name);
+	b.items[0].name = scratch(b);
+	b.one.name = scratch(b);
+	print("${b.items[0].name}${b.one.name} ${b.stack.len()}");
+	/* C has the new string before it looks for b.one (which of the two items
+	 * gets it is not fixed) */
+	b.one.name = swapped(b);
+	print("${b.one.n}");
+	/* the array stays, whatever happens to its elements */
+	b.items[1] = item("${grow(b)}");
+	print(b.items[1].name);
+	b.counts["n"] = grow(b);
+	print("${b.counts["n"] ?? 0}");
+	/* take the last one's place: a pop moves nothing */
+	b.ints[0] = b.ints.pop();
+	b.ints[0] += b.ints.pop();
+	print("${b.ints[0]} ${b.ints.len()}");
+	b.ints.push(7);
+	match tries(b) {
+		ok v => print("${v}"),
+		err e => print(e.message),
+	}
+	/* an owned tuple is made before the old one is looked for */
+	b.pairs[0] = (2, cleared(b));
+	print("${b.pairs[0].0} ${b.pairs[0].1} ${b.items.len()}");
+	/* a local is no memory anything else can free */
+	var n = 1;
+	n += grow(b);
+	var t = (1, "t".dup());
+	t.0 = grow(b);
+	print("${n} ${t.0} ${t.1}");
+	/* the fix for a value that frees the target's container */
+	let v = cleared(b);
+	b.items.push(item("last"));
+	b.items[0].name = v;
+	print(b.items[0].name);
+	let old = replace(b.items[0].name, scratch(b));
+	print("${old} ${b.items[0].name}");
+}

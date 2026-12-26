@@ -64,6 +64,9 @@ let IK_POP = 6;
 /* ... the function pops only what it pushed itself (the stack pass): every
  * element its caller could have borrowed before the call is still there */
 let IK_KEPT = 7;
+/* an array gets shorter at its end (pop): a loop over it sees that, but no
+ * element moves; what the popped one owned is an IK_FREE or IK_POP */
+let IK_SHRINK = 8;
 
 /* fn_id of a call whose callee is not a Tallow function with a body */
 let CALL_UNKNOWN = -1;
@@ -117,7 +120,8 @@ struct BFlow {
 	held: own [i64],
 	/* the pseudo symbols that stand for temporaries (b_root), and their types */
 	temps: own {i64: i64},
-	/* the pseudo symbols that hold a method's receiver while its arguments run */
+	/* the pseudo symbols that hold a method's receiver while its arguments
+	 * run (true), or an assignment's target while its value does (false) */
 	recvs: own {i64: bool},
 }
 
@@ -150,8 +154,13 @@ struct BB {
 	/* the operands evaluated so far of the expressions being built whose
 	 * later operands may change something (b_hold) */
 	held: own [i64],
-	/* those of them that are method receivers (b_reserve) */
+	/* those of them that are method receivers (b_reserve: true) or the
+	 * targets of assignments (b_hold_target: false) */
 	recvs: own {i64: bool},
+	/* what the value of the assignment being built points into, like vals
+	 * (b_store_operands) */
+	rhs: own [str],
+	rhs_place: bool,
 }
 
 pure fn strs_copy(xs: [str]) -> own [str] {
@@ -1488,8 +1497,11 @@ pure fn b_builtin_method(b0: own BB, c: Compiler, e: Expr, r: Expr, args: [Expr]
 			if seg == "[]" {
 				kind = IK_POP;
 			}
-			b = b_inval(b, kind, elems, e.loc, method_what(bi));
-			b = b_inval(b, IK_GROW, rv, e.loc, method_what(bi));
+			let el = c.types[rt].elem;
+			if bs || is_pointer(c, el) || tuple_owns(c, el) {
+				b = b_inval(b, kind, elems, e.loc, method_what(bi));
+			}
+			b = b_inval(b, IK_SHRINK, rv, e.loc, method_what(bi));
 		} else {
 			b = b_inval(b, IK_FREE, elems, e.loc, method_what(bi));
 			b = b_inval(b, IK_SHUFFLE, rv, e.loc, method_what(bi));
@@ -1958,17 +1970,17 @@ pure fn b_for(b0: own BB, c: Compiler, s: Stmt, iter: Expr, hi: ?Expr, range: bo
 }
 
 pure fn b_assign(b0: own BB, c: Compiler, s: Stmt, target: Expr, value: Expr, compound: bool) -> own BB {
-	return b_assign_at(b0, c, s.loc, target, value, compound, "assign to");
+	return b_assign_at(b0, c, s.loc, target, value, compound, "assign to", value_first(c, target, value, compound));
 }
 
 /*
  * take(p) / replace(p, v) (tallow 0.25.0) is an assignment of v to p
  * whose result is p's old value, now owned by the caller: fresh, with no
  * loan on the place (a borrow taken from p before is invalidated like
- * any assignment's).
+ * any assignment's). C has v in a variable before it looks for p.
  */
 pure fn b_take(b0: own BB, c: Compiler, e: Expr, place: Expr, value: Expr) -> own BB {
-	var b = b_assign_at(b0, c, e.loc, place, value, false, "take from");
+	var b = b_assign_at(b0, c, e.loc, place, value, false, "take from", true);
 	if !holds_borrows(c, e.ty) {
 		return b_none(b);
 	}
@@ -1982,8 +1994,153 @@ pure fn b_take(b0: own BB, c: Compiler, e: Expr, place: Expr, value: Expr) -> ow
 	return b;
 }
 
-pure fn b_assign_at(b0: own BB, c: Compiler, at: Loc, target: Expr, value: Expr, compound: bool, how: str) -> own BB {
+/*
+ * value_first: does the C code have the assigned value complete before it
+ * looks for the target (emit_assign)? Then the value may free or replace
+ * what the target is in: the store finds what is there afterwards.
+ * Anywhere else C may have the target's address already (`o->n = f(o)` has
+ * no order), or has it for certain: a container that is not a plain name
+ * is put in a variable at the start of the statement (emit_once).
+ */
+pure fn value_first(c: Compiler, target: Expr, value: Expr, compound: bool) -> bool {
+	/* `f(x)?`: the call is a statement of its own, before this one */
+	let apart = value.k is ETry;
+	match target.k {
+		EField { obj, name } => {
+			if target.builtin == BProp || obj.ty < 0 || is_error(c, obj.ty) {
+				return false;
+			}
+			if is_tuple(c, obj.ty) {
+				/* a tuple in a local: its place is the C variable */
+				return true;
+			}
+			if !plain(obj) {
+				return false;
+			}
+			if apart {
+				return true;
+			}
+			if compound || c.types[obj.ty].kind != KStruct {
+				return false;
+			}
+			var owner = c.types[obj.ty].item;
+			if target.vitem >= 0 {
+				owner = target.vitem;
+			}
+			let fields = item_fields(c, item_of(c, owner));
+			let fi = find_field(fields, name);
+			/* `n = value; free the old one; o->name = n` */
+			return fi >= 0 && fields[fi].ownp && !fields[fi].is_prop && is_pointer(c, target.ty);
+		}
+		EIndex { obj, index } => {
+			if !plain(obj) || obj.ty < 0 || is_error(c, obj.ty) {
+				return false;
+			}
+			if apart {
+				return plain(index) || index.k is EInt;
+			}
+			let x = c.types[obj.ty];
+			/* `n = value; s = &xs[i]; clear s; *s = n` */
+			return !compound && x.kind == KArray && x.elem_own && tuple_owns(c, x.elem);
+		}
+		_ => return true,
+	}
+}
+
+/*
+ * b_hold_target: what a store into `target` writes through, when C has it
+ * before the value: the struct of a field, the array or map of an element,
+ * and for an element stored inline its slot (which moves when the array
+ * grows). b.vals are the places of the container; they stay as they are.
+ */
+pure fn b_hold_target(b0: own BB, c: Compiler, target: Expr, acts: bool, l: Loc) -> own BB {
 	var b = b0;
+	let vals = strs_copy(b.vals);
+	let place = b.vals_place;
+	if place {
+		match target.k {
+			EIndex { obj, .. } => {
+				let x = c.types[obj.ty];
+				if x.kind == KArray && x.elem >= 0 && !is_pointer(c, x.elem) {
+					b = b_seg(b, "[i]");
+				}
+			}
+			_ => {}
+		}
+		let before = b.held.len();
+		b = b_hold(b, acts, l);
+		if b.held.len() > before {
+			let p = b.held.last();
+			b.recvs[p] = false;
+		}
+	}
+	return b_set(b, vals, place);
+}
+
+/*
+ * the value of an assignment and the container of its target, in the order
+ * C has them, or, where it has none, the container first and held (`late`:
+ * the value is first). b.vals are the container's places afterwards, b.rhs
+ * and b.rhs_place the value's.
+ */
+pure fn b_store_operands(b0: own BB, c: Compiler, target: Expr, obj: Expr, index: ?Expr, value: Expr, late: bool) -> own BB {
+	var b = b0;
+	var vals: [str] = [];
+	var place = false;
+	if late {
+		b = b_expr(b, c, value);
+		vals = strs_copy(b.vals);
+		place = b.vals_place;
+	}
+	let mark = b.held.len();
+	b = b_expr(b, c, obj);
+	let ov = strs_copy(b.vals);
+	let op = b.vals_place;
+	var index_acts = false;
+	match index {
+		some ix => {
+			index_acts = !quiet(c, ix);
+		}
+		none => {}
+	}
+	b = b_hold_target(b, c, target, index_acts || (!late && !quiet(c, value)), obj.loc);
+	match index {
+		some ix => {
+			b = b_expr(b, c, ix);
+			let before = b.held.len();
+			b = b_hold(b, !late && !quiet(c, value), ix.loc);
+			if b.held.len() > before {
+				/* a map's key */
+				let p = b.held.last();
+				b.recvs[p] = false;
+			}
+		}
+		none => {}
+	}
+	if !late {
+		b = b_expr(b, c, value);
+		vals = strs_copy(b.vals);
+		place = b.vals_place;
+	}
+	b = b_release(b, mark, target.loc);
+	b.rhs = vals;
+	b.rhs_place = place;
+	return b_set(b, ov, op);
+}
+
+pure fn b_assign_at(b0: own BB, c: Compiler, at: Loc, target: Expr, value: Expr, compound: bool, how: str, late: bool) -> own BB {
+	var b = b0;
+	match target.k {
+		EField { obj, .. } => {
+			b = b_store_operands(b, c, target, obj, none, value, late);
+			return b_store_into(b, c, at, target, value, compound, how);
+		}
+		EIndex { obj, index } => {
+			b = b_store_operands(b, c, target, obj, some index, value, late);
+			return b_store_into(b, c, at, target, value, compound, how);
+		}
+		_ => {}
+	}
 	if compound {
 		b = b_expr(b, c, target);
 		b = b_expr(b, c, value);
@@ -2013,8 +2170,25 @@ pure fn b_assign_at(b0: own BB, c: Compiler, at: Loc, target: Expr, value: Expr,
 			}
 			return b_def(b_none(b), sid, strs_copy(vv), value.loc);
 		}
+		_ => {
+			b = b_expr(b, c, target);
+		}
+	}
+	return b_none(b);
+}
+
+/* the store itself, into a field or an element: b.vals are the container's
+ * places, b.rhs the value's */
+pure fn b_store_into(b0: own BB, c: Compiler, at: Loc, target: Expr, value: Expr, compound: bool, how: str) -> own BB {
+	var b = b0;
+	let vv = strs_copy(b.rhs);
+	let vp = b.rhs_place;
+	if compound {
+		/* a number: nothing is freed */
+		return b_none(b);
+	}
+	match target.k {
 		EField { obj, name } => {
-			b = b_expr(b, c, obj);
 			let ov = strs_copy(b.vals);
 			let op = b.vals_place;
 			if target.builtin == BProp || !op || !tracked(c, obj.ty) {
@@ -2043,10 +2217,8 @@ pure fn b_assign_at(b0: own BB, c: Compiler, at: Loc, target: Expr, value: Expr,
 			return b_none(b);
 		}
 		EIndex { obj, index } => {
-			b = b_expr(b, c, obj);
 			let ov = strs_copy(b.vals);
 			let op = b.vals_place;
-			b = b_expr(b, c, index);
 			let ct = obj.ty;
 			if !op || ct < 0 || !tracked(c, ct) {
 				return b_none(b);
@@ -2067,9 +2239,7 @@ pure fn b_assign_at(b0: own BB, c: Compiler, at: Loc, target: Expr, value: Expr,
 			}
 			return b_none(b);
 		}
-		_ => {
-			b = b_expr(b, c, target);
-		}
+		_ => {}
 	}
 	return b_none(b);
 }
@@ -2078,7 +2248,7 @@ pure fn b_assign_at(b0: own BB, c: Compiler, at: Loc, target: Expr, value: Expr,
 pure fn build_flow(c: Compiler, fid: i64) -> own BFlow {
 	let it = item_of(c, fid);
 	var b = BB { nodes = [], cur = 0, vals = [], vals_place = false, brk = [], cont = [], loop_scope = [],
-		scope_syms = [], scope_marks = [], unsafe_depth = 0, pseudo = c.syms.len(), made = -1, temps = [], temp_locs = [], made_temps = {}, held = [], recvs = {} };
+		scope_syms = [], scope_marks = [], unsafe_depth = 0, pseudo = c.syms.len(), made = -1, temps = [], temp_locs = [], made_temps = {}, held = [], recvs = {}, rhs = [], rhs_place = false };
 	if it.is_unsafe {
 		b.unsafe_depth = 1;
 	}
@@ -2762,7 +2932,10 @@ pure fn conflicts(c: Compiler, l: str, iter: bool, k: i64, q: str) -> bool {
 	let qd = q.ends_with("/*");
 	let lb = strip_deep(l);
 	let qb = strip_deep(q);
-	if k == IK_GROW || k == IK_SHUFFLE {
+	if k == IK_SHRINK && !iter {
+		return false;
+	}
+	if k == IK_GROW || k == IK_SHRINK || k == IK_SHUFFLE {
 		if iter {
 			return (under(c, lb, qb) && under(c, qb, lb)) || (qd && under(c, qb, lb)) || (ld && under(c, lb, qb));
 		}
@@ -3007,8 +3180,14 @@ pure fn param_index(f: BFlow, s: i64) -> i64 {
 
 /* the name a loan's holder goes by in messages */
 pure fn holder_text(c: Compiler, f: BFlow, s: i64) -> own str {
-	if f.recvs.has(s) {
-		return "the receiver of this call".dup();
+	match f.recvs[s] {
+		some recv => {
+			if recv {
+				return "the receiver of this call".dup();
+			}
+			return "the target of this assignment".dup();
+		}
+		none => {}
 	}
 	if s >= f.pseudo_base || s < 0 || s >= c.syms.len() {
 		return "a value still in use".dup();
@@ -3685,8 +3864,15 @@ pure fn conflict_err(c: Compiler, f: BFlow, ln: BLoan, ev: BEv, m: i64) -> own B
 	if ln.iter && ev.via.len() > 0 {
 		msg = "`${ev.via}` may change `${what}` while it is being iterated";
 	}
-	if f.recvs.has(ln.sym) {
-		msg = "${msg}; compute the argument in a `let` before the call";
+	match f.recvs[ln.sym] {
+		some recv => {
+			if recv {
+				msg = "${msg}; compute the argument in a `let` before the call";
+			} else {
+				msg = "${msg}; compute the value in a `let` before the assignment";
+			}
+		}
+		none => {}
 	}
 	var e = mk_err(code, node.loc, msg);
 	if ev.via.len() > 0 && ev.via != "?" && ev.via_loc.src >= 0 {
@@ -4034,7 +4220,7 @@ pure fn stack_key(fid: i64, pi: i64, rel: str) -> own str {
 /* may a change of kind `kind` at q end or reorder the elements of stack s? */
 pure fn stack_lost(c: Compiler, s: str, kind: i64, q: str) -> bool {
 	let elems = "${s}/[]";
-	if kind == IK_GROW {
+	if kind == IK_GROW || kind == IK_SHRINK {
 		return false;
 	}
 	if kind == IK_SHUFFLE {

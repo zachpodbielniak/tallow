@@ -68,6 +68,7 @@ Every borrow is followed to its owner (through fields, elements, match bindings,
 | `push` / `insert` / `sort` an array of **tuples** (inline storage) while an element is borrowed | E0613 | same |
 | (0.42) an operand frees what an earlier operand of the same expression borrows (`"${u.name} ${rename(u)}"`, `[u.name, rename(u)]`, `f(u.name, rename(u))`); a guard frees what the scrutinee borrows | E0613 | bind the later operand's result first |
 | (0.43) a method argument frees, moves or replaces what the receiver points into (`top(b).push(popped(b))`); reads and other changes are fine, and so is a callee that pops only what it pushed | E0613 | compute the argument in a `let` first |
+| (0.44) an assigned value frees, moves or replaces what the target is in (`xs[0].n = f(xs)`, `+=`, `nums[0] = f(nums)` where f pushes); fine: `xs[i] = xs.pop()`, `b.one.name = f(b)` (owned field, container a plain name), `b.one.n = f(b)?`, `replace(p, v)` | E0613 | compute the value in a `let` first |
 | (0.42) a borrow of a temporary used after its statement / arm / loop | E0603 | name the temporary with `let` |
 | move (`move x`, into an `own` slot) while borrowed | E0614 | use or copy first |
 | owner freed at block / iteration end (incl. `break` / `continue`) while borrowed; a borrow of a local stored into a parameter's `borrow` slot | E0615 | declare the owner outside, or store an owned copy |
@@ -82,7 +83,7 @@ Every borrow is followed to its owner (through fields, elements, match bindings,
 - (0.22) An owned argument holding borrows hands them to the call's result: after `let a = step(Acc { c = c })`, `a` still borrows `c`.
 - Calls use the callee's summary (computed from its body, to a fixpoint): what it frees under each borrowed param, where its result points (`item_of(c, id)` → `c.modules[..].items[..]`), which params must not alias. `pure` callees change nothing; `extern` / closure / interface calls may change anything under a non-`str` borrowed arg unless `pure`.
 - One writer or many readers applies to Tallow-owned values only. GObjects, GIR values, closures, `GError`, futures: shared, untracked, never need `unsafe`.
-- (0.42) Values holding borrows are followed however deep (struct in struct, sum payloads) and out of `pop` / `take` / `replace`. Not covered: an assignment target freed by its value (`xs[0].n = f(xs)`).
+- (0.42) Values holding borrows are followed however deep (struct in struct, sum payloads) and out of `pop` / `take` / `replace`. Not covered: a later operand freed by an earlier one (`f(rename(u), u.name)`).
 - (0.42) `var p = xs[0]` on a `[(i64, str)]` is a view: `p.1 = v` is E0601, `take(p.1)` E0622. A move in a `while` condition counts as in the loop (E0604). `&&`, `||`, `??`, `match`, blocks are ordered: `s.len() > 0 && eat(move s)` is fine.
 - Closures hold no borrows (captures copy/move; a value holding borrows cannot be captured, E0603, 0.42); `move` capture of a borrowed value is E0614.
 - `unsafe { }` / `unsafe fn`: no borrow error for operations inside; same C; summaries still include their changes. `inline c` / `lua` / `bash` are implicitly unsafe; `inline c` may change anything under a bound non-`str` pointer (in the summary), a borrowed inline result is untracked.

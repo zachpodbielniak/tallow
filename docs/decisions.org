@@ -426,3 +426,12 @@ A review of 0.41 found calls the suet sandbox let through and borrows the checke
 - *The receiver is held like any operand.* A loan is on a place, and each change says what it does to that place, so reads, scalar stores and growth of pointer arrays pass by themselves: that is Rust's reserved phase without a second kind of loan. With it on, the only code of the compiler, the libraries, the examples and the tests that was rejected without a fault was the stack pattern.
 - *So the summary learned stacks.* "=f= pops =em.pres=" was too coarse. A lower bound of the array's length relative to the start of the function, over the flow graph and through calls, tells a pop of the function's own push from one of its caller's.
 - *Not by evaluating arguments first.* Putting the arguments in temporaries before the receiver would accept more, but it would change the order in chains (=a.f(x()).g(y())= would run =y= before =x=), or need one order for receivers without effects and another for the rest. It would also hide the mistake: =top(b).push(popped(b))= would quietly push onto another buffer than the one written.
+
+** Assignment targets are held (0.44)
+:PROPERTIES:
+:CUSTOM_ID: assignment-targets
+:END:
+- *The same loan as a receiver's.* =o->n = f(o)= has no order in C, and gcc was seen to compute the address first and write to freed memory. What is held is what the store writes through, not the old value: that one is replaced anyway.
+- *Forms where C has the value first stay accepted.* =value_first= in =borrow.tlw= mirrors =emit_assign=: an owned field needs the new value in a variable before the old one is freed, and a call with =?= is a statement of its own. A change to =emit_assign= has to keep the two together.
+- *The C was not changed.* Computing every value first would accept more, but it would change which object some programs write to, without a word.
+- *A pop is not a growth.* =xs[i] = xs.pop()= is how an element is removed without keeping the order, and a pop never moves the others. It has a kind of its own now, which only a loop over the array minds.
