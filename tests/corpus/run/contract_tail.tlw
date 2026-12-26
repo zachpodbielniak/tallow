@@ -1,0 +1,30 @@
+/* `ensures` with self tail calls: the clauses are about the arguments of the
+ * call that was made, not of the last round, and `old(e)` is its entry */
+fn sum(n: i64, acc: i64) -> i64
+	requires n >= 0
+	ensures result == acc + n * (n + 1) / 2
+	ensures old(n) == n
+{
+	if n == 0 {
+		return acc;
+	}
+	return sum(n - 1, acc + n);
+}
+
+@tailrec
+fn pick(xs: [i64], i: i64, best: i64) -> i64
+	ensures result >= best
+{
+	if i >= xs.len() {
+		return best;
+	}
+	let r = match xs[i] > best {
+		true => return pick(xs, i + 1, xs[i]),
+		false => best,
+	};
+	return pick(xs, i + 1, r);
+}
+
+fn main() {
+	print("${sum(4, 0)} ${sum(200000, 5)} ${pick([3, 9, 2], 0, 1)}");
+}

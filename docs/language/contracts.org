@@ -147,7 +147,7 @@ Every clause is compiled into a check that aborts the program when it fails:
 tallow: contract violated: ensures result > n (next.tlw:3)
 #+end_example
 
-- =requires= and a function's =decreases= (at least 0) are checked on entry. Without =ensures= they sit in the function's prologue, so a self tail call (which jumps back to the top) checks them again.
+- =requires= and a function's =decreases= (at least 0) are checked on entry. Without =ensures= they sit in the function's prologue, so a self tail call (which jumps back to the top) checks them again. With =ensures= they are checked once, for the call that was made, and so is the =ensures=: against that call's own arguments, however many rounds the body took (on suet too since 0.42; before, suet checked only the last round's).
 - A function with =ensures= becomes a wrapper: it checks =requires=, calls the body (=f__body=, a static function), keeps the value in =tlw_result=, checks each =ensures= and returns it. A parameter that only the clauses read is cast to =void= in the body, so the C stays free of unused-parameter warnings under =-Wextra=.
 - =invariant= is checked at the head of every round, before the condition, and once more when the condition fails; =break= leaves without the check. A loop's =decreases= is only proved, not checked at run time.
 - A condition with statements of its own (a quantifier's loop, a =match=) runs them inside the check's =tlw_contract_begin()= guard, so they are skipped with the check (0.34). The =old(e)= captures sit between the =requires= checks and the call of the body.

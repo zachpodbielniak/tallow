@@ -1325,6 +1325,10 @@ pure fn ccall(b_in: own Bc, e: Expr, callee: Expr, args: [Expr]) -> own Bc {
 			let n = b.r;
 			b = fn_ref(b, e.item);
 			let f = b.r;
+			if e.tail && b.ens_slot >= 0 {
+				let again = b.old_back;
+				return op2(b, OP_TAILB, again, n);
+			}
 			if e.tail {
 				return op2(b, OP_TAIL, f, n);
 			}
@@ -2440,7 +2444,21 @@ pure fn cfn(b_in: own Bc, fidx: i64) -> own Bc {
 			b = ccontract(b, k);
 		}
 	}
+	/* `ensures` is about the call's arguments: a tail call and an assignment
+	 * change the parameter slots, so the clauses read copies */
+	var ens_params: {i64: i64} = {};
 	if has_ens {
+		for prm in params {
+			if prm.sym >= 0 {
+				b = slot(b, prm.sym);
+				let from = b.r;
+				b = tmp(b);
+				let copy = b.r;
+				ens_params[prm.sym] = copy;
+				b = op1(b, OP_LOAD, from);
+				b = op1(b, OP_STORE, copy);
+			}
+		}
 		/* the entry jumps through the `old(e)` captures (cold), if any */
 		b = jump(b, OP_JMP);
 		b.old_link = b.r;
@@ -2486,6 +2504,9 @@ pure fn cfn(b_in: own Bc, fidx: i64) -> own Bc {
 			js.push(j);
 		}
 		b = patch_all(b, js);
+		for s, copy in ens_params {
+			b.slots[s] = copy;
+		}
 		for k in it.contracts {
 			if k.kind == "ensures" {
 				b = ccontract(b, k);

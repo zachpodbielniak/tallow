@@ -600,7 +600,7 @@ pure fn step(vm_in: own Vm) -> own Vm {
 	if op < OP_JMP || (op >= OP_TADD && op <= OP_TNEG) {
 		return step_a(vm, op);
 	}
-	if op < OP_NEW_ARR || op == OP_EXPECT {
+	if op < OP_NEW_ARR || op == OP_EXPECT || op == OP_TAILB {
 		return step_b(vm, op);
 	}
 	return step_c(vm, op);
@@ -923,6 +923,21 @@ pure fn step_b(vm_in: own Vm, op: i64) -> own Vm {
 						fv = variant;
 						env = cv;
 					}
+	if op == OP_TAILB {
+		/* the other slots keep what the entry put there (the arguments
+		 * `ensures` reads, the `old(e)` values); operands left by an
+		 * enclosing expression are dropped */
+		let n = vm.code[pc + 2];
+		let base = vm.st.len() - n;
+		for k in 0..n {
+			vm.tg[vm.bp + k] = vm.tg[base + k];
+			vm.st[vm.bp + k] = vm.st[base + k];
+		}
+		let extra = vm.st.len() - vm.bp - vm.fn_nlocals[vm.fnx];
+		vm = drop_n(vm, extra);
+		vm.pc = vm.code[pc + 1];
+		return vm;
+	}
 				}
 				_ => {}
 			}
