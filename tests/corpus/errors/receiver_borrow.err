@@ -1,0 +1,193 @@
+receiver_borrow.tlw:146:14: error[E0613]: `popped` may change `b.stack[..]` while the receiver of this call borrows `b.stack[..]`; compute the argument in a `let` before the call
+   146 | 	top(b).push(popped(b));
+       | 	            ^
+receiver_borrow.tlw:38:18: note: `popped` changes it here
+    38 | 	let x = b.stack.pop();
+       | 	                ^
+receiver_borrow.tlw:146:2: note: the borrow of `b.stack[..]` is taken here
+   146 | 	top(b).push(popped(b));
+       | 	^
+receiver_borrow.tlw:146:9: note: the borrow is used here, after the change
+   146 | 	top(b).push(popped(b));
+       | 	       ^
+receiver_borrow.tlw:147:17: error[E0613]: `unbalanced` may change `b.stack[..]` while the receiver of this call borrows `b.stack[..]`; compute the argument in a `let` before the call
+   147 | 	top(b).push("${unbalanced(b)}");
+       | 	               ^
+receiver_borrow.tlw:45:10: note: `unbalanced` changes it here
+    45 | 	b.stack.pop();
+       | 	        ^
+receiver_borrow.tlw:147:2: note: the borrow of `b.stack[..]` is taken here
+   147 | 	top(b).push("${unbalanced(b)}");
+       | 	^
+receiver_borrow.tlw:147:9: note: the borrow is used here, after the change
+   147 | 	top(b).push("${unbalanced(b)}");
+       | 	       ^
+receiver_borrow.tlw:148:14: error[E0613]: `sometimes` may change `b.stack[..]` while the receiver of this call borrows `b.stack[..]`; compute the argument in a `let` before the call
+   148 | 	top(b).push(sometimes(b, 1));
+       | 	            ^
+receiver_borrow.tlw:55:10: note: `sometimes` changes it here
+    55 | 	b.stack.pop();
+       | 	        ^
+receiver_borrow.tlw:148:2: note: the borrow of `b.stack[..]` is taken here
+   148 | 	top(b).push(sometimes(b, 1));
+       | 	^
+receiver_borrow.tlw:148:9: note: the borrow is used here, after the change
+   148 | 	top(b).push(sometimes(b, 1));
+       | 	       ^
+receiver_borrow.tlw:149:25: error[E0613]: `sorted` may change `b.names[..]` while the receiver of this call borrows `b.names[..]`; compute the argument in a `let` before the call
+   149 | 	b.names[0].starts_with(sorted(b, k));
+       | 	                       ^
+receiver_borrow.tlw:63:10: note: `sorted` changes it here
+    63 | 	b.names.pop();
+       | 	        ^
+receiver_borrow.tlw:149:9: note: the borrow of `b.names[..]` is taken here
+   149 | 	b.names[0].starts_with(sorted(b, k));
+       | 	       ^
+receiver_borrow.tlw:149:13: note: the borrow is used here, after the change
+   149 | 	b.names[0].starts_with(sorted(b, k));
+       | 	           ^
+receiver_borrow.tlw:150:14: error[E0613]: `deeper` may change `b.stack[..]` while the receiver of this call borrows `b.stack[..]`; compute the argument in a `let` before the call
+   150 | 	top(b).push(deeper(b, 3));
+       | 	            ^
+receiver_borrow.tlw:71:11: note: `deeper` changes it here
+    71 | 		b.stack.pop();
+       | 		        ^
+receiver_borrow.tlw:150:2: note: the borrow of `b.stack[..]` is taken here
+   150 | 	top(b).push(deeper(b, 3));
+       | 	^
+receiver_borrow.tlw:150:9: note: the borrow is used here, after the change
+   150 | 	top(b).push(deeper(b, 3));
+       | 	       ^
+receiver_borrow.tlw:151:14: error[E0613]: `guarded` may change `b.stack[..]` while the receiver of this call borrows `b.stack[..]`; compute the argument in a `let` before the call
+   151 | 	top(b).push(guarded(b));
+       | 	            ^
+receiver_borrow.tlw:101:10: note: `guarded` changes it here
+   101 | 	b.stack.pop();
+       | 	        ^
+receiver_borrow.tlw:151:2: note: the borrow of `b.stack[..]` is taken here
+   151 | 	top(b).push(guarded(b));
+       | 	^
+receiver_borrow.tlw:151:9: note: the borrow is used here, after the change
+   151 | 	top(b).push(guarded(b));
+       | 	       ^
+receiver_borrow.tlw:152:14: error[E0613]: `either` may change `b.stack[..]` while the receiver of this call borrows `b.stack[..]`; compute the argument in a `let` before the call
+   152 | 	top(b).push(either(b, k.stack));
+       | 	            ^
+receiver_borrow.tlw:112:10: note: `either` changes it here
+   112 | 	b.stack.pop();
+       | 	        ^
+receiver_borrow.tlw:152:2: note: the borrow of `b.stack[..]` is taken here
+   152 | 	top(b).push(either(b, k.stack));
+       | 	^
+receiver_borrow.tlw:152:9: note: the borrow is used here, after the change
+   152 | 	top(b).push(either(b, k.stack));
+       | 	       ^
+receiver_borrow.tlw:153:14: error[E0613]: `drained` may change `b.stack[..]` while the receiver of this call borrows `b.stack[..]`; compute the argument in a `let` before the call
+   153 | 	top(b).push(drained(b));
+       | 	            ^
+receiver_borrow.tlw:120:11: note: `drained` changes it here
+   120 | 		b.stack.pop();
+       | 		        ^
+receiver_borrow.tlw:153:2: note: the borrow of `b.stack[..]` is taken here
+   153 | 	top(b).push(drained(b));
+       | 	^
+receiver_borrow.tlw:153:9: note: the borrow is used here, after the change
+   153 | 	top(b).push(drained(b));
+       | 	       ^
+receiver_borrow.tlw:157:22: error[E0613]: `cleared` may change `b.items[..]` while the receiver of this call borrows `b.items[..].log`; compute the argument in a `let` before the call
+   157 | 	b.items[0].log.push(cleared(b));
+       | 	                    ^
+receiver_borrow.tlw:126:10: note: `cleared` changes it here
+   126 | 	b.items.clear();
+       | 	        ^
+receiver_borrow.tlw:157:13: note: the borrow of `b.items[..].log` is taken here
+   157 | 	b.items[0].log.push(cleared(b));
+       | 	           ^
+receiver_borrow.tlw:157:17: note: the borrow is used here, after the change
+   157 | 	b.items[0].log.push(cleared(b));
+       | 	               ^
+receiver_borrow.tlw:158:17: error[E0613]: `replaced` may change `b.one` while the receiver of this call borrows `b.one.log`; compute the argument in a `let` before the call
+   158 | 	b.one.log.push(replaced(b));
+       | 	               ^
+receiver_borrow.tlw:131:4: note: `replaced` changes it here
+   131 | 	b.one = item("new");
+       | 	  ^
+receiver_borrow.tlw:158:8: note: the borrow of `b.one.log` is taken here
+   158 | 	b.one.log.push(replaced(b));
+       | 	      ^
+receiver_borrow.tlw:158:12: note: the borrow is used here, after the change
+   158 | 	b.one.log.push(replaced(b));
+       | 	          ^
+receiver_borrow.tlw:159:20: error[E0613]: `grown` may change `b.pairs` while the receiver of this call borrows `b.pairs[..].1`; compute the argument in a `let` before the call
+   159 | 	b.pairs[0].1.push(grown(b));
+       | 	                  ^
+receiver_borrow.tlw:136:10: note: `grown` changes it here
+   136 | 	b.pairs.push((2, []));
+       | 	        ^
+receiver_borrow.tlw:159:13: note: the borrow of `b.pairs[..].1` is taken here
+   159 | 	b.pairs[0].1.push(grown(b));
+       | 	           ^
+receiver_borrow.tlw:159:15: note: the borrow is used here, after the change
+   159 | 	b.pairs[0].1.push(grown(b));
+       | 	             ^
+receiver_borrow.tlw:160:40: error[E0613]: `removed` may change `b.by_name[..]` while the receiver of this call borrows `b.by_name[..].log`; compute the argument in a `let` before the call
+   160 | 	b.by_name["k"].expect("set").log.push(removed(b));
+       | 	                                      ^
+receiver_borrow.tlw:141:12: note: `removed` changes it here
+   141 | 	b.by_name.remove("k");
+       | 	          ^
+receiver_borrow.tlw:160:31: note: the borrow of `b.by_name[..].log` is taken here
+   160 | 	b.by_name["k"].expect("set").log.push(removed(b));
+       | 	                             ^
+receiver_borrow.tlw:160:35: note: the borrow is used here, after the change
+   160 | 	b.by_name["k"].expect("set").log.push(removed(b));
+       | 	                                 ^
+receiver_borrow.tlw:165:31: error[E0613]: this call may change what is under `b` while the receiver of this call borrows `b`; the callee is not a Tallow function the checker can see into; compute the argument in a `let` before the call
+   165 | 	return b.str().starts_with(b.take());
+       | 	                             ^
+receiver_borrow.tlw:165:11: note: the borrow of `b` is taken here
+   165 | 	return b.str().starts_with(b.take());
+       | 	         ^
+receiver_borrow.tlw:165:17: note: the borrow is used here, after the change
+   165 | 	return b.str().starts_with(b.take());
+       | 	               ^
+receiver_borrow.tlw:170:17: error[E0613]: this call may change what is under `b` while the receiver of this call borrows `b.stack[..]`; the callee is not a Tallow function the checker can see into; compute the argument in a `let` before the call
+   170 | 	top(b).push("${cb(b)}");
+       | 	               ^
+receiver_borrow.tlw:170:2: note: the borrow of `b.stack[..]` is taken here
+   170 | 	top(b).push("${cb(b)}");
+       | 	^
+receiver_borrow.tlw:170:9: note: the borrow is used here, after the change
+   170 | 	top(b).push("${cb(b)}");
+       | 	       ^
+receiver_borrow.tlw:174:22: error[E0613]: `replaced` may change `b.one` while the receiver of this call borrows `b.one.log`; compute the argument in a `let` before the call
+   174 | 	b.one.add("a").push(replaced(b));
+       | 	                    ^
+receiver_borrow.tlw:131:4: note: `replaced` changes it here
+   131 | 	b.one = item("new");
+       | 	  ^
+receiver_borrow.tlw:174:8: note: the borrow of `b.one.log` is taken here
+   174 | 	b.one.add("a").push(replaced(b));
+       | 	      ^
+receiver_borrow.tlw:174:17: note: the borrow is used here, after the change
+   174 | 	b.one.add("a").push(replaced(b));
+       | 	               ^
+receiver_borrow.tlw:182:6: error[E0613]: cannot assign to `b.items` while the receiver of this call borrows `b.items[..]`; compute the argument in a `let` before the call
+   182 | 			b.items = [];
+       | 			  ^
+receiver_borrow.tlw:179:9: note: the borrow of `b.items[..]` is taken here
+   179 | 	b.items[0].add(match b.items.len() {
+       | 	       ^
+receiver_borrow.tlw:179:13: note: the borrow is used here, after the change
+   179 | 	b.items[0].add(match b.items.len() {
+       | 	           ^
+receiver_borrow.tlw:189:12: error[E0613]: cannot pop from `b.stack` while the receiver of this call borrows `b.stack[..]`; compute the argument in a `let` before the call
+   189 | 			b.stack.pop();
+       | 			        ^
+receiver_borrow.tlw:186:2: note: the borrow of `b.stack[..]` is taken here
+   186 | 	top(b).push(match b.items.len() {
+       | 	^
+receiver_borrow.tlw:186:9: note: the borrow is used here, after the change
+   186 | 	top(b).push(match b.items.len() {
+       | 	       ^
+tallow: 17 errors

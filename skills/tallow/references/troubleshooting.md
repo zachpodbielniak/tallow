@@ -26,7 +26,7 @@ All codes: `docs/reference/diagnostics.org`. Format `file:line:col: error[CODE]:
 | E0603 | borrowing var given a temporary; (0.42) any borrow of a temporary used after its statement (`mk().name`, `f().last()`, `id(mk().name)`, `last = p` in a loop over `s.split(..)`); a lambda capturing a value that holds borrows | `var s: own str = ...`; bind the temporary with `let` first; capture copies |
 | E0608 | effect in a `pure fn` (impure call, plain `fn` value call, change to a borrowed param or a pure lambda's capture) | drop the effect, take the param `own` (0.17), give the value a `pure fn` type, or drop `pure` |
 | E0612 | plain `fn` where `pure fn` is expected, or passed from pure code to a pure fn's `fn` param | pass a pure named fn or a lambda; mark the function `pure` |
-| E0613 | value changed (assign, `remove`, `clear`, a call that may) while a borrow of it is still used | use the borrow first, `.dup()` it, or move the change after the last use |
+| E0613 | value changed (assign, `remove`, `clear`, a call that may) while a borrow of it is still used; (0.43) "the receiver of this call": an argument may free it | for a receiver, compute the argument in a `let` first; else use the borrow first, `.dup()` it, or move the change after the last use |
 | E0614 | value moved while borrowed | use or copy what you need before the move |
 | E0615 | owner freed at block end while borrowed; borrow of a local stored into a param's `borrow` slot | declare the owner where it lives long enough; store an owned copy |
 | E0616 | collection changed inside a `for` over it (also via a call) | apply changes after the loop, or loop by index (`while i < xs.len()`) |

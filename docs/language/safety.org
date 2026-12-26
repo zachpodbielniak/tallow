@@ -73,5 +73,5 @@ Known places where a mistake still passes in silence, so that nobody relies on a
 - *The lints go by names and literals*: a bare number called =n= that holds seconds is not found.
 - *A container inside a =@private struct=* can be changed through another name for it ([[file:newtypes.org::#private][limits]]).
 - *=@secret= does not follow copies*: what =expose()= is copied into, and on suet the value itself, is not wiped.
-- *A method's receiver may be freed by one of its own arguments* when it is not a string ([[file:ownership.org::#not-covered][what the borrow checker does not cover]]).
+- *The target of an assignment may be freed by the value assigned to it*, as in =xs[0].n = f(xs)= ([[file:ownership.org::#not-covered][what the borrow checker does not cover]]).
 - *A GObject from a library* is as safe as its GIR annotations are true.

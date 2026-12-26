@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs language
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-12T20:00:00-0500
-#+version: 0.17.0
+#+updated: 2026-12-26T12:00:00-0500
+#+version: 0.43.0
 
 * The model
 :PROPERTIES:
@@ -187,6 +187,16 @@ An owned value may hold borrows: =[borrow T]=, a struct with a =borrow= field, a
 
 The operands of one expression are evaluated in no fixed order, and C keeps the ones it has while it runs the rest. So an operand is borrowed until the expression is complete (0.42): in ="${u.name} ${rename(u)}"= the first part would be freed by the second (E0613). The same holds for the scrutinee of a =match= while guards run.
 
+A method's receiver is /reserved/ while its arguments are evaluated, and used at the call (0.43), like Rust's two-phase borrows. An argument may read the receiver, and may change things, as long as nothing it does may free, move or replace what the receiver points into:
+
+#+begin_src tallow
+top(b).push(count(b));             /* fine: count changes b.note and b.n */
+b.items[0].log.push(grow(b));      /* fine: grow pushes onto b.items, whose elements stay put */
+b.items[0].log.push(clear_all(b)); /* E0613: clear_all frees b.items[0] */
+let s = clear_all(b);              /* the fix: the argument first, then the receiver */
+b.log.push(s);
+#+end_src
+
 Elements of arrays of pointers (=[str]=, =[User]=) and every map value are separate allocations: a =push= or =insert= does not move them, so a borrow of one survives growing the collection (it does not survive =remove=, =pop=, =clear=, or assigning that element). Elements stored inline — tuples in arrays — move when the array grows, so =push=, =insert= and =sort= end borrows of them too. This is a guarantee of the language, not only of the C backend.
 
 A borrow cannot escape its owner either: returning a borrow of something the function owns is E0602, and storing a borrow of a local into a parameter's borrowing slot (=ix.names.push(local)= where =names: [borrow str]=) is E0615.
@@ -211,6 +221,8 @@ The body is checked against the signature (E0619 for a borrow of a parameter the
 :CUSTOM_ID: summaries
 :END:
 A call is checked without inlining the callee: each function has a summary, computed from its body, of what it may change under its borrowed parameters (=rename= frees =u.name=), where its borrowed result points, and which parameters it changes while it still uses another one (see exclusivity). Summaries are computed for the whole program to a fixpoint, so recursion is handled. A function with no body the checker can see — an =extern fn=, a function value, an interface method — may change anything under each borrowed argument it gets, unless it is =pure=; a =str= argument is never changed (strings are immutable). A call to a =pure= function borrows its arguments read-only: it changes nothing a caller can see, except the arguments it lists in =@changes(..)= (tallow 0.25.0), which count as changed like an impure callee's.
+
+A function that uses an array as a stack, popping only what it pushed itself, frees none of the elements it was given, and its summary says so (0.43): with =f= pushing a buffer onto =em.pres=, working with it and popping it, =em.pres.last().push(f(em))= is accepted. The checker counts pushes and pops on every path, through calls and recursion: the array must never be shorter than it was at the start of the function. It counts a push only when the array is named as a field of a borrowed parameter (=em.pres.push(..)=, or a call handed =em=). Any other change of the array in the function (=remove=, =clear=, =insert=, =sort=, an assignment, a change it cannot see into) makes each pop a free again. An =async= function gets no such credit.
 
 * Exclusivity: one writer or many readers (tallow 0.17)
 :PROPERTIES:
@@ -273,13 +285,14 @@ fn main() {
 :PROPERTIES:
 :CUSTOM_ID: not-covered
 :END:
-- *A method's receiver against its arguments.* =em.pre().push(f(em))=, where =f= changes the array =em.pre()= is an element of, is accepted: such code usually puts things back, and rejecting it would reject much that is right. A receiver that is a string is covered (=u.name.starts_with(rename(u))= is E0613). When =f= may really free the receiver, bind =f='s result first.
+- *The target of an assignment against its value.* In =xs[0].n = f(xs)= and =xs[0].n += f(xs)= C may have found =xs[0]= before =f= runs. When =f= may free or replace it, bind =f='s result first.
 - *Borrows from GObjects*, and what an =inline= block returns (see above).
 
 * What the checker does when
 :PROPERTIES:
 :CUSTOM_ID: phases
 :END:
+- *0.43.0:* a method's receiver of any type is reserved while its arguments run, and the operands of a slice (=s[a..b]=) and the words of a command are held like other operands, also against a =pure= call that changes something (=@changes=); an argument that may free, move or replace what the receiver points into is E0613. Until 0.42 only a receiver that is a string was held, and native C could use freed memory. A function that pops only what it pushed counts as freeing nothing of its caller's, which accepts code that was rejected before. To fix a rejected call, compute the argument in a =let= first.
 - *0.42.0:* temporaries, nested holders, removed values, operands, guards and =while= conditions are covered as described above; assigning an existing map key keeps the key the map has, so a loop over =m.keys()= may assign =m[k]=. Programs that relied on one of these holes read freed memory and are now rejected.
 - *0.1.0 (tallow0):* ownership is part of each slot's type; the checker rejects moving a borrow into an owner, borrowing a temporary past its statement, and returning borrows of locals.
 - *0.14:* a floating GIR result (a constructor's object, a =GVariant=) is ref_sunk and owned; a borrowed call result whose receiver or argument is a temporary, or an element borrowed out of a temporary collection, cannot outlive its statement (E0603).
