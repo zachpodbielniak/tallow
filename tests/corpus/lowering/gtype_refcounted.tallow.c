@@ -303,7 +303,7 @@ tlw_user_main(
 			all = g_steal_pointer(&tlw_a0);
 		}
 		m = tlw_str_map_new((GDestroyNotify)cnt_ticket_unref);
-		g_hash_table_replace(m, g_strdup("x"), cnt_ticket_ref(t));
+		g_hash_table_insert(m, g_strdup("x"), cnt_ticket_ref(t));
 		{
 			g_autofree gchar *tlw_t1 = NULL;
 			tlw_print((tlw_t1 = g_strdup_printf("%s %" G_GINT64_FORMAT " %" G_GINT64_FORMAT " %" G_GINT64_FORMAT "; released %" G_GINT64_FORMAT, cnt_ticket_get_label(shared), (gint64)(((gint64)(all)->len)), (gint64)(((gint64)g_hash_table_size(m))), (gint64)(((gint64)((shared)->parts)->len)), (gint64)(((gint64)((o)->released)->len)))));
