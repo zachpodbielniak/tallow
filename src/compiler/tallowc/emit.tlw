@@ -2366,7 +2366,8 @@ fn emit_raw(em: Em, e: Expr) -> own CVal {
 				return emit_op_call(em, e, op, operand, none);
 			}
 			if op == OpNeg && traps(c, operand.ty) && !c_int_literal(c, operand) && !(operand.k is EInt) {
-				return cv("tlw_trap_sub_${trap_stem(c.types[operand.ty].kind)}(0, ${emit_val(em, operand, WBorrow)}, ${where_c(c, e.loc)})", false);
+				let oc = emit_val(em, operand, WBorrow);
+				return cv("tlw_trap_sub_${trap_stem(c.types[operand.ty].kind)}(0, ${oc}, ${where_c(c, e.loc)})", false);
 			}
 			return cv("(${op_text(op)}${emit_val(em, operand, WBorrow)})", false);
 		}
@@ -4415,15 +4416,16 @@ pure fn assign_op_text(op: Op) -> str {
 
 /*
  * assignment to a name, field or index. The borrow checker knows which of
- * these have the value complete before the target is looked for
- * (value_first in borrow.tlw): keep the two together
+ * these have the value complete before the slot is looked for (value_when
+ * in borrow.tlw): keep the two together
  */
 fn emit_assign(em: Em, target: Expr, value: Expr, compound: bool, op: Op, core: Buf) {
 	let c = em.c;
 	if compound {
 		let lhs = emit_val(em, target, WBorrow);
 		if trap_op(op).len() > 0 && traps(c, target.ty) {
-			core.push("tlw_trap_${trap_op(op)}_to_${trap_stem(c.types[target.ty].kind)}(&${lhs}, ${emit_val(em, value, WBorrow)}, ${where_c(c, target.loc)});\n");
+			let vc = emit_val(em, value, WBorrow);
+			core.push("tlw_trap_${trap_op(op)}_to_${trap_stem(c.types[target.ty].kind)}(&${lhs}, ${vc}, ${where_c(c, target.loc)});\n");
 			return;
 		}
 		if is_narrow(c.types[target.ty].kind) {
@@ -4523,7 +4525,9 @@ fn emit_assign(em: Em, target: Expr, value: Expr, compound: bool, op: Op, core: 
 						let ect = ctype(em, x.elem, false);
 						let nv = stmt_tmp_raw(em, ect, zero_of(em, x.elem), "n");
 						let slot = stmt_tmp_raw(em, "${ect} *", "NULL", "s");
-						core.push("${nv} = ${emit_val(em, value, WOwn)};\n${slot} = &g_array_index(${a}, ${ect}, tlw_index(${emit_val(em, index, WBorrow)}, ${a}->len));\ntlw_tuple${c.types[x.elem].tuple_id}_clear(${slot});\n*${slot} = ${nv};\n");
+						let vc = emit_val(em, value, WOwn);
+						let ic = emit_val(em, index, WBorrow);
+						core.push("${nv} = ${vc};\n${slot} = &g_array_index(${a}, ${ect}, tlw_index(${ic}, ${a}->len));\ntlw_tuple${c.types[x.elem].tuple_id}_clear(${slot});\n*${slot} = ${nv};\n");
 					} else {
 						core.push("g_array_index(${a}, ${ctype(em, x.elem, false)}, tlw_index(${emit_val(em, index, WBorrow)}, ${a}->len)) = ${emit_val(em, value, WBorrow)};\n");
 					}

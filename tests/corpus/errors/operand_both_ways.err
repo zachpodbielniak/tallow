@@ -1,0 +1,253 @@
+operand_both_ways.tlw:96:7: error[E0613]: `rename` may change `u.name` while another operand of this expression borrows `u.name`; C runs operands in no fixed order: compute this one in a `let` first
+    96 | 	both(rename(u), u.name);
+       | 	     ^
+operand_both_ways.tlw:44:4: note: `rename` changes it here
+    44 | 	u.name = "another name".dup();
+       | 	  ^
+operand_both_ways.tlw:96:20: note: the borrow of `u.name` is taken here
+    96 | 	both(rename(u), u.name);
+       | 	                  ^
+operand_both_ways.tlw:96:7: note: the borrow is used here, after the change
+    96 | 	both(rename(u), u.name);
+       | 	     ^
+operand_both_ways.tlw:97:7: error[E0613]: `rename` may change `u.name` while another operand of this expression borrows `u.name`; C runs operands in no fixed order: compute this one in a `let` first
+    97 | 	both(rename(u), name_of(u));
+       | 	     ^
+operand_both_ways.tlw:44:4: note: `rename` changes it here
+    44 | 	u.name = "another name".dup();
+       | 	  ^
+operand_both_ways.tlw:97:18: note: the borrow of `u.name` is taken here
+    97 | 	both(rename(u), name_of(u));
+       | 	                ^
+operand_both_ways.tlw:97:7: note: the borrow is used here, after the change
+    97 | 	both(rename(u), name_of(u));
+       | 	     ^
+operand_both_ways.tlw:98:7: error[E0613]: `rename` may change `u.name` while another operand of this expression borrows `u.name`; C runs operands in no fixed order: compute this one in a `let` first
+    98 | 	both(rename(u), name_try(u)?);
+       | 	     ^
+operand_both_ways.tlw:44:4: note: `rename` changes it here
+    44 | 	u.name = "another name".dup();
+       | 	  ^
+operand_both_ways.tlw:98:29: note: the borrow of `u.name` is taken here
+    98 | 	both(rename(u), name_try(u)?);
+       | 	                           ^
+operand_both_ways.tlw:98:7: note: the borrow is used here, after the change
+    98 | 	both(rename(u), name_try(u)?);
+       | 	     ^
+operand_both_ways.tlw:99:7: error[E0613]: `rename` may change `u.name` while another operand of this expression borrows `u.name`; C runs operands in no fixed order: compute this one in a `let` first
+    99 | 	both(rename(u), hold(u).t);
+       | 	     ^
+operand_both_ways.tlw:44:4: note: `rename` changes it here
+    44 | 	u.name = "another name".dup();
+       | 	  ^
+operand_both_ways.tlw:99:26: note: the borrow of `u.name` is taken here
+    99 | 	both(rename(u), hold(u).t);
+       | 	                        ^
+operand_both_ways.tlw:99:7: note: the borrow is used here, after the change
+    99 | 	both(rename(u), hold(u).t);
+       | 	     ^
+operand_both_ways.tlw:100:7: error[E0613]: `rename` may change `u.name` while another operand of this expression borrows `u.name`; C runs operands in no fixed order: compute this one in a `let` first
+   100 | 	with(rename(u), hold(u));
+       | 	     ^
+operand_both_ways.tlw:44:4: note: `rename` changes it here
+    44 | 	u.name = "another name".dup();
+       | 	  ^
+operand_both_ways.tlw:100:18: note: the borrow of `u.name` is taken here
+   100 | 	with(rename(u), hold(u));
+       | 	                ^
+operand_both_ways.tlw:100:7: note: the borrow is used here, after the change
+   100 | 	with(rename(u), hold(u));
+       | 	     ^
+operand_both_ways.tlw:101:7: error[E0613]: `rename` may change `u.name` while another operand of this expression borrows `u.name`; C runs operands in no fixed order: compute this one in a `let` first
+   101 | 	with(rename(u), Held { t = u.name, k = 2 });
+       | 	     ^
+operand_both_ways.tlw:44:4: note: `rename` changes it here
+    44 | 	u.name = "another name".dup();
+       | 	  ^
+operand_both_ways.tlw:101:18: note: the borrow of `u.name` is taken here
+   101 | 	with(rename(u), Held { t = u.name, k = 2 });
+       | 	                ^
+operand_both_ways.tlw:101:7: note: the borrow is used here, after the change
+   101 | 	with(rename(u), Held { t = u.name, k = 2 });
+       | 	     ^
+operand_both_ways.tlw:102:10: error[E0613]: `no_users` may change `b.users` while another operand of this expression borrows `b.users[..]`; C runs operands in no fixed order: compute this one in a `let` first
+   102 | 	sum3(1, no_users(b), b.users[0].n);
+       | 	        ^
+operand_both_ways.tlw:66:10: note: `no_users` changes it here
+    66 | 	b.users.clear();
+       | 	        ^
+operand_both_ways.tlw:102:34: note: the borrow of `b.users[..]` is taken here
+   102 | 	sum3(1, no_users(b), b.users[0].n);
+       | 	                                ^
+operand_both_ways.tlw:102:10: note: the borrow is used here, after the change
+   102 | 	sum3(1, no_users(b), b.users[0].n);
+       | 	        ^
+operand_both_ways.tlw:107:11: error[E0613]: `swap` may change `b.one` while another operand of this expression borrows `b.one`; C runs operands in no fixed order: compute this one in a `let` first
+   107 | 	print("${swap(b) + b.one.n}");
+       | 	         ^
+operand_both_ways.tlw:49:4: note: `swap` changes it here
+    49 | 	b.one = User { name = "new one".dup(), n = 2 };
+       | 	  ^
+operand_both_ways.tlw:107:27: note: the borrow of `b.one` is taken here
+   107 | 	print("${swap(b) + b.one.n}");
+       | 	                         ^
+operand_both_ways.tlw:107:11: note: the borrow is used here, after the change
+   107 | 	print("${swap(b) + b.one.n}");
+       | 	         ^
+operand_both_ways.tlw:108:21: error[E0613]: `swap` may change `b.one` while another operand of this expression borrows `b.one`; C runs operands in no fixed order: compute this one in a `let` first
+   108 | 	print("${b.one.n + swap(b)}");
+       | 	                   ^
+operand_both_ways.tlw:49:4: note: `swap` changes it here
+    49 | 	b.one = User { name = "new one".dup(), n = 2 };
+       | 	  ^
+operand_both_ways.tlw:108:17: note: the borrow of `b.one` is taken here
+   108 | 	print("${b.one.n + swap(b)}");
+       | 	               ^
+operand_both_ways.tlw:108:19: note: the borrow is used here, after the change
+   108 | 	print("${b.one.n + swap(b)}");
+       | 	                 ^
+operand_both_ways.tlw:109:11: error[E0613]: `swap` may change `b.one` while another operand of this expression borrows `b.one`; C runs operands in no fixed order: compute this one in a `let` first
+   109 | 	print("${swap(b)} ${b.one.name}");
+       | 	         ^
+operand_both_ways.tlw:49:4: note: `swap` changes it here
+    49 | 	b.one = User { name = "new one".dup(), n = 2 };
+       | 	  ^
+operand_both_ways.tlw:109:28: note: the borrow of `b.one` is taken here
+   109 | 	print("${swap(b)} ${b.one.name}");
+       | 	                          ^
+operand_both_ways.tlw:109:11: note: the borrow is used here, after the change
+   109 | 	print("${swap(b)} ${b.one.name}");
+       | 	         ^
+operand_both_ways.tlw:110:5: error[E0613]: `swap` may change `b.one` while another operand of this expression borrows `b.one`; C runs operands in no fixed order: compute this one in a `let` first
+   110 | 	if swap(b) == b.one.n {
+       | 	   ^
+operand_both_ways.tlw:49:4: note: `swap` changes it here
+    49 | 	b.one = User { name = "new one".dup(), n = 2 };
+       | 	  ^
+operand_both_ways.tlw:110:22: note: the borrow of `b.one` is taken here
+   110 | 	if swap(b) == b.one.n {
+       | 	                    ^
+operand_both_ways.tlw:110:5: note: the borrow is used here, after the change
+   110 | 	if swap(b) == b.one.n {
+       | 	   ^
+operand_both_ways.tlw:113:20: error[E0613]: `rename` may change `u.name` while another operand of this expression borrows `u.name`; C runs operands in no fixed order: compute this one in a `let` first
+   113 | 	let t = Two { a = rename(u), b = u.name.dup() };
+       | 	                  ^
+operand_both_ways.tlw:44:4: note: `rename` changes it here
+    44 | 	u.name = "another name".dup();
+       | 	  ^
+operand_both_ways.tlw:113:42: note: the borrow of `u.name` is taken here
+   113 | 	let t = Two { a = rename(u), b = u.name.dup() };
+       | 	                                        ^
+operand_both_ways.tlw:113:20: note: the borrow is used here, after the change
+   113 | 	let t = Two { a = rename(u), b = u.name.dup() };
+       | 	                  ^
+operand_both_ways.tlw:115:11: error[E0613]: `no_users` may change `b.users` while another operand of this expression borrows `b.users[..]`; C runs operands in no fixed order: compute this one in a `let` first
+   115 | 	let p = (no_users(b), b.users[0].n);
+       | 	         ^
+operand_both_ways.tlw:66:10: note: `no_users` changes it here
+    66 | 	b.users.clear();
+       | 	        ^
+operand_both_ways.tlw:115:35: note: the borrow of `b.users[..]` is taken here
+   115 | 	let p = (no_users(b), b.users[0].n);
+       | 	                                 ^
+operand_both_ways.tlw:115:11: note: the borrow is used here, after the change
+   115 | 	let p = (no_users(b), b.users[0].n);
+       | 	         ^
+operand_both_ways.tlw:121:7: error[E0613]: `grow` may change `b.nums` while another operand of this expression borrows `b.nums[..]`; C runs operands in no fixed order: compute this one in a `let` first
+   121 | 	sum3(grow(b), b.nums[0], 1);
+       | 	     ^
+operand_both_ways.tlw:60:9: note: `grow` changes it here
+    60 | 	b.nums.push(4);
+       | 	       ^
+operand_both_ways.tlw:121:22: note: the borrow of `b.nums[..]` is taken here
+   121 | 	sum3(grow(b), b.nums[0], 1);
+       | 	                    ^
+operand_both_ways.tlw:121:7: note: the borrow is used here, after the change
+   121 | 	sum3(grow(b), b.nums[0], 1);
+       | 	     ^
+operand_both_ways.tlw:122:18: error[E0613]: `grow` may change `b.nums` while another operand of this expression borrows `b.nums[..]`; C runs operands in no fixed order: compute this one in a `let` first
+   122 | 	sum3(b.nums[0], grow(b), 1);
+       | 	                ^
+operand_both_ways.tlw:60:9: note: `grow` changes it here
+    60 | 	b.nums.push(4);
+       | 	       ^
+operand_both_ways.tlw:122:13: note: the borrow of `b.nums[..]` is taken here
+   122 | 	sum3(b.nums[0], grow(b), 1);
+       | 	           ^
+operand_both_ways.tlw:122:2: note: the borrow is used here, after the change
+   122 | 	sum3(b.nums[0], grow(b), 1);
+       | 	^
+operand_both_ways.tlw:123:18: error[E0613]: `grow` may change `b.nums` while another operand of this expression borrows `b.nums[..]`; C runs operands in no fixed order: compute this one in a `let` first
+   123 | 	print("${b.nums[grow(b)]}");
+       | 	                ^
+operand_both_ways.tlw:60:9: note: `grow` changes it here
+    60 | 	b.nums.push(4);
+       | 	       ^
+operand_both_ways.tlw:123:13: note: the borrow of `b.nums[..]` is taken here
+   123 | 	print("${b.nums[grow(b)]}");
+       | 	           ^
+operand_both_ways.tlw:123:17: note: the borrow is used here, after the change
+   123 | 	print("${b.nums[grow(b)]}");
+       | 	               ^
+operand_both_ways.tlw:124:19: error[E0613]: `grow` may change `b.users` while another operand of this expression borrows `b.users[..]`; C runs operands in no fixed order: compute this one in a `let` first
+   124 | 	print("${b.users[grow(b)].n}");
+       | 	                 ^
+operand_both_ways.tlw:61:10: note: `grow` changes it here
+    61 | 	b.users.push(User { name = "more".dup(), n = 1 });
+       | 	        ^
+operand_both_ways.tlw:124:13: note: the borrow of `b.users[..]` is taken here
+   124 | 	print("${b.users[grow(b)].n}");
+       | 	           ^
+operand_both_ways.tlw:124:18: note: the borrow is used here, after the change
+   124 | 	print("${b.users[grow(b)].n}");
+       | 	                ^
+operand_both_ways.tlw:125:11: error[E0613]: `table` may change `b.one` while another operand of this expression borrows `b.one`; C runs operands in no fixed order: compute this one in a `let` first
+   125 | 	print("${table(b)[b.one.name] ?? 0}");
+       | 	         ^
+operand_both_ways.tlw:49:4: note: `table` changes it here
+    49 | 	b.one = User { name = "new one".dup(), n = 2 };
+       | 	  ^
+operand_both_ways.tlw:125:26: note: the borrow of `b.one` is taken here
+   125 | 	print("${table(b)[b.one.name] ?? 0}");
+       | 	                        ^
+operand_both_ways.tlw:125:11: note: the borrow is used here, after the change
+   125 | 	print("${table(b)[b.one.name] ?? 0}");
+       | 	         ^
+operand_both_ways.tlw:126:11: error[E0613]: `text` may change `b.one` while another operand of this expression borrows `b.one`; C runs operands in no fixed order: compute this one in a `let` first
+   126 | 	print("${text(b)[b.one.n]}");
+       | 	         ^
+operand_both_ways.tlw:49:4: note: `text` changes it here
+    49 | 	b.one = User { name = "new one".dup(), n = 2 };
+       | 	  ^
+operand_both_ways.tlw:126:25: note: the borrow of `b.one` is taken here
+   126 | 	print("${text(b)[b.one.n]}");
+       | 	                       ^
+operand_both_ways.tlw:126:11: note: the borrow is used here, after the change
+   126 | 	print("${text(b)[b.one.n]}");
+       | 	         ^
+operand_both_ways.tlw:127:8: error[E0613]: `text` may change `b.one` while another operand of this expression borrows `b.one`; C runs operands in no fixed order: compute this one in a `let` first
+   127 | 	print(text(b)[b.one.n..2]);
+       | 	      ^
+operand_both_ways.tlw:49:4: note: `text` changes it here
+    49 | 	b.one = User { name = "new one".dup(), n = 2 };
+       | 	  ^
+operand_both_ways.tlw:127:22: note: the borrow of `b.one` is taken here
+   127 | 	print(text(b)[b.one.n..2]);
+       | 	                    ^
+operand_both_ways.tlw:127:8: note: the borrow is used here, after the change
+   127 | 	print(text(b)[b.one.n..2]);
+       | 	      ^
+operand_both_ways.tlw:129:22: error[E0613]: `retool` may change `b.tool` while another operand of this expression borrows `b.tool`; C runs operands in no fixed order: compute this one in a `let` first
+   129 | 	print("${b.tool.run(retool(b))}");
+       | 	                    ^
+operand_both_ways.tlw:55:4: note: `retool` changes it here
+    55 | 	b.tool = Tool { run = \[k](x: i64) -> x + k };
+       | 	  ^
+operand_both_ways.tlw:129:18: note: the borrow of `b.tool` is taken here
+   129 | 	print("${b.tool.run(retool(b))}");
+       | 	                ^
+operand_both_ways.tlw:129:18: note: the borrow is used here, after the change
+   129 | 	print("${b.tool.run(retool(b))}");
+       | 	                ^
+tallow: 21 errors

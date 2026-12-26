@@ -432,6 +432,16 @@ A review of 0.41 found calls the suet sandbox let through and borrows the checke
 :CUSTOM_ID: assignment-targets
 :END:
 - *The same loan as a receiver's.* =o->n = f(o)= has no order in C, and gcc was seen to compute the address first and write to freed memory. What is held is what the store writes through, not the old value: that one is replaced anyway.
-- *Forms where C has the value first stay accepted.* =value_first= in =borrow.tlw= mirrors =emit_assign=: an owned field needs the new value in a variable before the old one is freed, and a call with =?= is a statement of its own. A change to =emit_assign= has to keep the two together.
+- *Forms where C has the value first stay accepted.* =value_first= (=value_when= since 0.45, which holds the container all the same) in =borrow.tlw= mirrors =emit_assign=: an owned field needs the new value in a variable before the old one is freed, and a call with =?= is a statement of its own. A change to =emit_assign= has to keep the two together.
 - *The C was not changed.* Computing every value first would accept more, but it would change which object some programs write to, without a word.
 - *A pop is not a growth.* =xs[i] = xs.pop()= is how an element is removed without keeping the order, and a pop never moves the others. It has a kind of its own now, which only a loop over the array minds.
+
+** Operands are held both ways (0.45)
+:PROPERTIES:
+:CUSTOM_ID: operands-both-ways
+:END:
+- *An operand is looked at before it runs.* When one may change something, the checker first walks the later ones without running them, collects every place they read through, and holds those while it runs. Their effects are not counted twice.
+- *Read through, not only pointed at.* =swap(b) + b.one.n= hands on a number, and still reads freed memory when C has loaded =b.one= before the call. The slot of an array counts for the same reason: =b.nums[0]= loads the array's memory, then the element.
+- *What the emitter orders stays free.* A call with =?=, a =match=, array and map literals become statements of their own. =acts_inline= in =borrow.tlw= says which; a change to the emitter that puts one of them back into the expression has to change it.
+- *The price was measured first.* Of the compiler, the libraries, the examples, the tests and the Tallow code of a host application, the rule refused three expressions in the emitter and one in a test, all of the form =f(xs[i].n, g(c))= with a =g= that may grow =xs=. They are written with a =let= now.
+- *A target's container is held even where C has the value first.* Letting suet compute the value first would refuse nothing, but then =b.one.name = f(b)= would write to the new object where the array form =b.items[0].name = f(b)= may not be written at all; one rule is easier to keep in mind, and neither backend has to imitate the other.

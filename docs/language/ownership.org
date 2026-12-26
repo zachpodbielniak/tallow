@@ -4,7 +4,7 @@
 #+categories: tallow docs language
 #+created: 2026-11-08T21:00:00-0500
 #+updated: 2026-12-26T12:00:00-0500
-#+version: 0.44.0
+#+version: 0.45.0
 
 * The model
 :PROPERTIES:
@@ -187,11 +187,24 @@ An owned value may hold borrows: =[borrow T]=, a struct with a =borrow= field, a
 
 The operands of one expression are evaluated in no fixed order, and C keeps the ones it has while it runs the rest. So an operand is borrowed until the expression is complete (0.42): in ="${u.name} ${rename(u)}"= the first part would be freed by the second (E0613). The same holds for the scrutinee of a =match= while guards run.
 
+No order means both ways (0.45): an operand is held against the ones before it as well, because C may have read half of it when an earlier one runs. That goes for everything it reads /through/: a number is a copy, but =b.one.n= is read from =b.one=, and =b.nums[0]= from the memory of the array.
+
+#+begin_src tallow
+both(rename(u), u.name);           /* E0613: rename frees u.name */
+print("${swap(b) + b.one.n}");     /* E0613: swap replaces b.one, where n is read */
+sum(push_num(b), b.nums[0]);       /* E0613: a push moves the array's memory */
+both(bump(u), u.name);             /* fine: bump changes u.n only */
+let r = rename(u);                 /* the fix: the change first */
+both(r, u.name);
+#+end_src
+
+Operands are the arguments of a call and its receiver, what is called (=b.tool.run(..)=), the sides of a binary operator, the fields of a constructor and the elements of a tuple, the parts of a string, an index and what it indexes, the bounds of a slice, a map literal's key and its value. These have an order, and are held only against what comes after them: =&&=, =||= and =??=, the elements of an array literal, the pairs of a map literal, the words of a command, the elements of a =match (a, b)=. A call with =?=, a =match=, a block and an =await= inside an expression are complete before the rest of it starts, so they do not disturb a later operand.
+
 A method's receiver is /reserved/ while its arguments are evaluated, and used at the call (0.43), like Rust's two-phase borrows. An argument may read the receiver, and may change things, as long as nothing it does may free, move or replace what the receiver points into:
 
 #+begin_src tallow
 top(b).push(count(b));             /* fine: count changes b.note and b.n */
-b.items[0].log.push(grow(b));      /* fine: grow pushes onto b.items, whose elements stay put */
+b.items[0].log.push(grow(b));      /* E0613 (0.45): a push moves the slots of b.items, where C looks for b.items[0] */
 b.items[0].log.push(clear_all(b)); /* E0613: clear_all frees b.items[0] */
 let s = clear_all(b);              /* the fix: the argument first, then the receiver */
 b.log.push(s);
@@ -208,10 +221,10 @@ let v = clear_all(b);              /* the fix: the value first, then the target 
 b.items[0].n = v;
 #+end_src
 
-What is held is what the store writes through: the struct of a field, the array or the map of an element (and a map's key), and the slot of an element stored inline (numbers, tuples). Not held, because the C code has the value complete before it looks for the target:
+What is held is what the store writes through: the struct of a field, the array or the map of an element (and a map's key), and the slot of an element stored inline (numbers, tuples). The slot is not held where the C code has the value complete before it looks for it, so there the value may grow the array: an owned tuple in an array named directly (=b.pairs[0] = (1, f(b))=), and a value that is a call with =?= (=b.nums[0] = f(b)?=). The container itself is held there too (0.45): a value that replaces it would be stored into the new one by native C and into the old one by suet.
 
-- an owned field of a struct named directly (=b.one.name = f(b)=, where =b.one= is a name or fields of one), and an owned tuple in an array named directly (=b.pairs[0] = (1, f(b))=);
-- a value that is a call with =?=, when the container is named directly (=b.one.n = f(b)?=);
+Not held at all:
+
 - =take(p)= and =replace(p, v)=, whatever =p= is;
 - a local, and an element of a tuple in one.
 
@@ -303,14 +316,14 @@ fn main() {
 :PROPERTIES:
 :CUSTOM_ID: not-covered
 :END:
-- *An operand against the ones before it.* In =f(rename(u), u.name)= the checker takes the operands from left to right, so =u.name= is the new string; C may read it before =rename= runs and then use the freed one. Bind =rename='s result first.
-- *Which value a store goes to* when the assigned value replaces the target's container and C has the value first (the cases above): in =b.one.name = f(b)=, where =f= assigns =b.one=, native code writes to the new =b.one= and suet to the old one. No freed memory is used. Bind =f='s result first.
+- *Function values.* A closure read out of a place is not followed as a borrow: after =let k = b.run;= a call that assigns =b.run= frees the closure, and =k(1)= uses it (and so may =b.run(f(b))= with such an =f=; replacing the struct =b.tool= in =b.tool.run(f(b))= is caught).
 - *Borrows from GObjects*, and what an =inline= block returns (see above).
 
 * What the checker does when
 :PROPERTIES:
 :CUSTOM_ID: phases
 :END:
+- *0.45.0:* an operand is held against the ones before it too, and so is all it reads through (also for a number, and the slot of an array that may grow); the container of an assignment's target is held in every form, where 0.44 left out =b.one.name = f(b)= and =b.one.n = f(b)?=. What is refused could read freed memory in native C, or stored into different objects natively and on suet. To fix it, compute the operand or the value in a =let= first.
 - *0.44.0:* the target of an assignment is held while the value is computed; a value that may free, move or replace what the store writes through is E0613. Until 0.43 native C could write to freed memory. A =pop= no longer counts as moving the elements of an array that stores them inline. To fix a rejected assignment, compute the value in a =let= first.
 - *0.43.0:* a method's receiver of any type is reserved while its arguments run, and the operands of a slice (=s[a..b]=) and the words of a command are held like other operands, also against a =pure= call that changes something (=@changes=); an argument that may free, move or replace what the receiver points into is E0613. Until 0.42 only a receiver that is a string was held, and native C could use freed memory. A function that pops only what it pushed counts as freeing nothing of its caller's, which accepts code that was rejected before. To fix a rejected call, compute the argument in a =let= first.
 - *0.42.0:* temporaries, nested holders, removed values, operands, guards and =while= conditions are covered as described above; assigning an existing map key keeps the key the map has, so a loop over =m.keys()= may assign =m[k]=. Programs that relied on one of these holes read freed memory and are now rejected.

@@ -1,0 +1,89 @@
+/* operands that change something next to operands that read: accepted as long
+ * as nothing the others read through can go away */
+struct User {
+	name: str,
+	n: i64,
+}
+
+struct Box {
+	one: User,
+	users: [User],
+	nums: [i64],
+	log: str,
+}
+
+fn both(a: i64, b: str) -> i64 {
+	return a + b.len();
+}
+
+fn rename(u: User) -> i64 {
+	u.name = "another name".dup();
+	return 1;
+}
+
+fn bump(u: User) -> i64 {
+	u.n += 1;
+	return 1;
+}
+
+fn swap(b: Box) -> i64 {
+	b.one = User { name = "new one".dup(), n = 2 };
+	return 1;
+}
+
+fn grow(b: Box) -> i64 {
+	b.nums.push(4);
+	return 1;
+}
+
+fn noted(b: Box, t: str) -> own str {
+	b.log = "${b.log}${t}";
+	return t.dup();
+}
+
+fn tried(b: Box) -> i64 ! GError {
+	if b.one.n > 99 {
+		fail("too many");
+	}
+	b.log = "${b.log}!";
+	b.one.n += 1;
+	return 5;
+}
+
+fn stores(b: Box) -> i64 ! GError {
+	/* the value changes the struct, and leaves it where it is */
+	b.one.n = tried(b)?;
+	b.one.name = noted(b, "s");
+	b.nums[0] = tried(b)?;
+	return b.one.n;
+}
+
+fn main() {
+	let b = Box { one = User { name = "first".dup(), n = 1 }, users = [], nums = [1, 2], log = "".dup() };
+	b.users.push(User { name = "elem".dup(), n = 7 });
+	let v = User { name = "other".dup(), n = 3 };
+	/* another object */
+	print("${both(rename(v), b.one.name)}");
+	/* the same one, but only a number of it */
+	print("${both(bump(b.one), b.one.name)}");
+	print("${b.one.n}");
+	/* another array than the one that grows */
+	print("${both(grow(b), b.users[0].name)}");
+	/* one after the other: && has an order, a match looks at each in turn */
+	if swap(b) == 1 && b.one.n == 2 {
+		print("in order");
+	}
+	match (grow(b), b.nums[0]) {
+		(x, y) => print("${x} ${y}"),
+	}
+	/* an array literal is filled one element after the other */
+	let xs = [swap(b), b.one.n];
+	print("${xs[0]} ${xs[1]}");
+	/* the fix for the others: the change first */
+	let r = rename(b.one);
+	print("${both(r, b.one.name)}");
+	match stores(b) {
+		ok n => print("${n} ${b.one.name} ${b.nums[0]} ${b.log}"),
+		err e => print(e.message),
+	}
+}

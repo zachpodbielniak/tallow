@@ -2016,7 +2016,7 @@ struct _TcUnitUnitScale
 	gint64 err;
 };
 
-/* BNode (borrow.tlw:87) */
+/* BNode (borrow.tlw:94) */
 struct _TcBcBNode
 {
 	gint64 op;
@@ -2034,7 +2034,7 @@ struct _TcBcBNode
 	gboolean exits;
 };
 
-/* BFlow (borrow.tlw:109) */
+/* BFlow (borrow.tlw:116) */
 struct _TcBcBFlow
 {
 	gint64 fid;
@@ -2043,10 +2043,10 @@ struct _TcBcBFlow
 	gint64 pseudo_base;
 	GArray *held;
 	GHashTable *temps;
-	GHashTable *recvs;
+	GHashTable *roles;
 };
 
-/* BB (borrow.tlw:129) */
+/* BB (borrow.tlw:135) */
 struct _TcBcBB
 {
 	GPtrArray *nodes;
@@ -2065,12 +2065,17 @@ struct _TcBcBB
 	GPtrArray *temp_locs;
 	GHashTable *made_temps;
 	GArray *held;
-	GHashTable *recvs;
+	GHashTable *roles;
 	GPtrArray *rhs;
 	gboolean rhs_place;
+	gboolean peeking;
+	gint64 settled;
+	GPtrArray *trail;
+	GArray *leads;
+	gboolean in_order;
 };
 
-/* BErr (borrow.tlw:2483) */
+/* BErr (borrow.tlw:2866) */
 struct _TcBcBErr
 {
 	gchar *code;
@@ -2080,7 +2085,7 @@ struct _TcBcBErr
 	GPtrArray *notes;
 };
 
-/* BSum (borrow.tlw:2501) */
+/* BSum (borrow.tlw:2884) */
 struct _TcBcBSum
 {
 	GPtrArray *inv;
@@ -2092,14 +2097,14 @@ struct _TcBcBSum
 	GHashTable *raw;
 };
 
-/* BLoans (borrow.tlw:2577) */
+/* BLoans (borrow.tlw:2960) */
 struct _TcBcBLoans
 {
 	GHashTable *idx;
 	GPtrArray *sets;
 };
 
-/* BEv (borrow.tlw:3199) */
+/* BEv (borrow.tlw:3583) */
 struct _TcBcBEv
 {
 	gint64 node;
@@ -2110,7 +2115,7 @@ struct _TcBcBEv
 	TcDiagLoc *via_loc;
 };
 
-/* BEvs (borrow.tlw:3215) */
+/* BEvs (borrow.tlw:3599) */
 struct _TcBcBEvs
 {
 	GPtrArray *evs;
@@ -2119,7 +2124,7 @@ struct _TcBcBEvs
 	GHashTable *memo;
 };
 
-/* BLoan (borrow.tlw:3327) */
+/* BLoan (borrow.tlw:3711) */
 struct _TcBcBLoan
 {
 	gint64 sym;
@@ -2128,14 +2133,14 @@ struct _TcBcBLoan
 	gboolean iter;
 };
 
-/* BRes (borrow.tlw:3441) */
+/* BRes (borrow.tlw:3825) */
 struct _TcBcBRes
 {
 	TcBcBSum *sum;
 	GPtrArray *errs;
 };
 
-/* BHaz (borrow.tlw:3908) */
+/* BHaz (borrow.tlw:4290) */
 struct _TcBcBHaz
 {
 	gchar *q;
@@ -2145,7 +2150,7 @@ struct _TcBcBHaz
 	TcDiagLoc *where_;
 };
 
-/* BStack (borrow.tlw:4189) */
+/* BStack (borrow.tlw:4571) */
 struct _TcBcBStack
 {
 	gint64 flow;
@@ -2158,7 +2163,7 @@ struct _TcBcBStack
 	GHashTable *users;
 };
 
-/* BOut (borrow.tlw:4540) */
+/* BOut (borrow.tlw:4922) */
 struct _TcBcBOut
 {
 	GPtrArray *errs;
@@ -5093,7 +5098,7 @@ tc_bc_b_flow_new(
 	gint64 pseudo_base,
 	GArray *held,
 	GHashTable *temps,
-	GHashTable *recvs
+	GHashTable *roles
 );
 static G_GNUC_UNUSED void
 tc_bc_b_flow_free(
@@ -5119,9 +5124,14 @@ tc_bc_bb_new(
 	GPtrArray *temp_locs,
 	GHashTable *made_temps,
 	GArray *held,
-	GHashTable *recvs,
+	GHashTable *roles,
 	GPtrArray *rhs,
-	gboolean rhs_place
+	gboolean rhs_place,
+	gboolean peeking,
+	gint64 settled,
+	GPtrArray *trail,
+	GArray *leads,
+	gboolean in_order
 );
 static G_GNUC_UNUSED void
 tc_bc_bb_free(
@@ -13005,7 +13015,7 @@ static G_GNUC_UNUSED TcBcBB *
 tc_bc_b_reserve(
 	TcBcBB *b0,
 	TcTyCompiler *c,
-	GPtrArray *args,
+	GPtrArray *xs,
 	TcDiagLoc *l
 );
 static G_GNUC_UNUSED gboolean
@@ -13130,8 +13140,68 @@ tc_bc_b_exprs(
 	TcTyCompiler *c,
 	GPtrArray *es
 );
+static G_GNUC_UNUSED gboolean
+tc_bc_acts_inline(
+	TcTyCompiler *c,
+	TcAstExpr *e
+);
+static G_GNUC_UNUSED TcBcBB *
+tc_bc_b_peek(
+	TcBcBB *b0,
+	TcTyCompiler *c,
+	TcAstExpr *e
+);
+static G_GNUC_UNUSED gboolean
+tc_bc_runs_before(
+	TcAstExpr *e
+);
+static G_GNUC_UNUSED gboolean
+tc_bc_reads(
+	TcAstExpr *e
+);
+static G_GNUC_UNUSED TcBcBB *
+tc_bc_b_hold_reads(
+	TcBcBB *b0,
+	TcTyCompiler *c,
+	GPtrArray *es,
+	gint64 from,
+	gint64 to,
+	TcDiagLoc *l
+);
+static G_GNUC_UNUSED TcBcBB *
+tc_bc_b_lead(
+	TcBcBB *b0,
+	TcTyCompiler *c,
+	GPtrArray *es,
+	gint64 k
+);
+static G_GNUC_UNUSED TcBcBB *
+tc_bc_b_follow(
+	TcBcBB *b0,
+	TcTyCompiler *c,
+	GPtrArray *es,
+	gint64 k
+);
+static G_GNUC_UNUSED GPtrArray *
+tc_bc_call_operands(
+	TcAstExpr *recv_,
+	GPtrArray *args
+);
+static G_GNUC_UNUSED TcBcBB *
+tc_bc_b_callee(
+	TcBcBB *b0,
+	TcTyCompiler *c,
+	TcAstExpr *callee,
+	GPtrArray *args
+);
 static G_GNUC_UNUSED TcBcBB *
 tc_bc_b_operands(
+	TcBcBB *b0,
+	TcTyCompiler *c,
+	GPtrArray *es
+);
+static G_GNUC_UNUSED TcBcBB *
+tc_bc_b_in_order(
 	TcBcBB *b0,
 	TcTyCompiler *c,
 	GPtrArray *es
@@ -13143,6 +13213,12 @@ tc_bc_slot_vals(
 );
 static G_GNUC_UNUSED TcBcBB *
 tc_bc_b_expr(
+	TcBcBB *b0,
+	TcTyCompiler *c,
+	TcAstExpr *e
+);
+static G_GNUC_UNUSED TcBcBB *
+tc_bc_b_expr_at(
 	TcBcBB *b0,
 	TcTyCompiler *c,
 	TcAstExpr *e
@@ -13287,8 +13363,8 @@ tc_bc_b_take(
 	TcAstExpr *place,
 	TcAstExpr *value
 );
-static G_GNUC_UNUSED gboolean
-tc_bc_value_first(
+static G_GNUC_UNUSED gint64
+tc_bc_value_when(
 	TcTyCompiler *c,
 	TcAstExpr *target,
 	TcAstExpr *value,
@@ -13300,6 +13376,7 @@ tc_bc_b_hold_target(
 	TcTyCompiler *c,
 	TcAstExpr *target,
 	gboolean acts,
+	gboolean slot,
 	TcDiagLoc *l
 );
 static G_GNUC_UNUSED TcBcBB *
@@ -13310,7 +13387,8 @@ tc_bc_b_store_operands(
 	TcAstExpr *obj,
 	TcAstExpr *index_,
 	TcAstExpr *value,
-	gboolean late
+	gboolean compound,
+	gint64 when
 );
 static G_GNUC_UNUSED TcBcBB *
 tc_bc_b_assign_at(
@@ -13321,7 +13399,7 @@ tc_bc_b_assign_at(
 	TcAstExpr *value,
 	gboolean compound,
 	const gchar *how,
-	gboolean late
+	gint64 when
 );
 static G_GNUC_UNUSED TcBcBB *
 tc_bc_b_store_into(
@@ -15897,6 +15975,13 @@ static G_GNUC_UNUSED const gint64 tc_bc_IK_KEPT = 7;
 static G_GNUC_UNUSED const gint64 tc_bc_IK_SHRINK = 8;
 static G_GNUC_UNUSED const gint64 tc_bc_CALL_UNKNOWN = (-1);
 static G_GNUC_UNUSED const gint64 tc_bc_CALL_NONE = (-2);
+static G_GNUC_UNUSED const gint64 tc_bc_ROLE_RECEIVER = 1;
+static G_GNUC_UNUSED const gint64 tc_bc_ROLE_TARGET = 2;
+static G_GNUC_UNUSED const gint64 tc_bc_ROLE_OPERAND = 3;
+static G_GNUC_UNUSED const gchar *const tc_bc_OPERAND_TEXT = "another operand of this expression";
+static G_GNUC_UNUSED const gint64 tc_bc_VALUE_UNKNOWN = 0;
+static G_GNUC_UNUSED const gint64 tc_bc_VALUE_THEN_SLOT = 1;
+static G_GNUC_UNUSED const gint64 tc_bc_VALUE_FIRST = 2;
 static G_GNUC_UNUSED const gint64 tc_bc_NORM_DEPTH = 12;
 static G_GNUC_UNUSED const gint64 tc_bc_STACK_FLOOR = (-8);
 static G_GNUC_UNUSED const gint64 tc_caps_CAP_KINDS = 8;
@@ -23009,7 +23094,7 @@ tc_bc_b_flow_new(
 	gint64 pseudo_base,
 	GArray *held,
 	GHashTable *temps,
-	GHashTable *recvs
+	GHashTable *roles
 ){
 	TcBcBFlow *self;
 
@@ -23020,7 +23105,7 @@ tc_bc_b_flow_new(
 	self->pseudo_base = pseudo_base;
 	self->held = held;
 	self->temps = temps;
-	self->recvs = recvs;
+	self->roles = roles;
 	return self;
 }
 
@@ -23040,7 +23125,7 @@ tc_bc_b_flow_free(
 	g_clear_pointer(&self->params, g_array_unref);
 	g_clear_pointer(&self->held, g_array_unref);
 	g_clear_pointer(&self->temps, g_hash_table_unref);
-	g_clear_pointer(&self->recvs, g_hash_table_unref);
+	g_clear_pointer(&self->roles, g_hash_table_unref);
 	g_free(self);
 }
 
@@ -23069,9 +23154,14 @@ tc_bc_bb_new(
 	GPtrArray *temp_locs,
 	GHashTable *made_temps,
 	GArray *held,
-	GHashTable *recvs,
+	GHashTable *roles,
 	GPtrArray *rhs,
-	gboolean rhs_place
+	gboolean rhs_place,
+	gboolean peeking,
+	gint64 settled,
+	GPtrArray *trail,
+	GArray *leads,
+	gboolean in_order
 ){
 	TcBcBB *self;
 
@@ -23092,9 +23182,14 @@ tc_bc_bb_new(
 	self->temp_locs = temp_locs;
 	self->made_temps = made_temps;
 	self->held = held;
-	self->recvs = recvs;
+	self->roles = roles;
 	self->rhs = rhs;
 	self->rhs_place = rhs_place;
+	self->peeking = peeking;
+	self->settled = settled;
+	self->trail = trail;
+	self->leads = leads;
+	self->in_order = in_order;
 	return self;
 }
 
@@ -23121,8 +23216,10 @@ tc_bc_bb_free(
 	g_clear_pointer(&self->temp_locs, g_ptr_array_unref);
 	g_clear_pointer(&self->made_temps, g_hash_table_unref);
 	g_clear_pointer(&self->held, g_array_unref);
-	g_clear_pointer(&self->recvs, g_hash_table_unref);
+	g_clear_pointer(&self->roles, g_hash_table_unref);
 	g_clear_pointer(&self->rhs, g_ptr_array_unref);
+	g_clear_pointer(&self->trail, g_ptr_array_unref);
+	g_clear_pointer(&self->leads, g_array_unref);
 	g_free(self);
 }
 
@@ -58856,15 +58953,16 @@ tc_emit_emit_raw(
 						return tc_emit_emit_op_call(em, e, op, operand, NULL);
 					}
 					if (((((op == TC_AST_OP_OP_NEG) && tc_emit_traps(c, (operand)->ty)) && (!tc_emit_c_int_literal(c, operand))) && (!(((operand)->k)->tag == TC_AST_EXPR_K_E_INT)))) {
+						g_autofree gchar *oc = NULL;
+						oc = tc_emit_emit_val(em, operand, TC_EMIT_WANT_W_BORROW);
 						{
 							g_autofree gchar *tlw_t21 = NULL;
-							g_autofree gchar *tlw_t22 = NULL;
-							return tc_emit_cv(g_strdup_printf("tlw_trap_sub_%s(0, %s, %s)", tc_emit_trap_stem((((TcTyType *)g_ptr_array_index((c)->types, tlw_index((operand)->ty, (c)->types->len))))->kind), (tlw_t21 = tc_emit_emit_val(em, operand, TC_EMIT_WANT_W_BORROW)), (tlw_t22 = tc_emit_where_c(c, (e)->loc))), FALSE);
+							return tc_emit_cv(g_strdup_printf("tlw_trap_sub_%s(0, %s, %s)", tc_emit_trap_stem((((TcTyType *)g_ptr_array_index((c)->types, tlw_index((operand)->ty, (c)->types->len))))->kind), oc, (tlw_t21 = tc_emit_where_c(c, (e)->loc))), FALSE);
 						}
 					}
 					{
-						g_autofree gchar *tlw_t23 = NULL;
-						return tc_emit_cv(g_strdup_printf("(%s%s)", tc_emit_op_text(op), (tlw_t23 = tc_emit_emit_val(em, operand, TC_EMIT_WANT_W_BORROW))), FALSE);
+						g_autofree gchar *tlw_t22 = NULL;
+						return tc_emit_cv(g_strdup_printf("(%s%s)", tc_emit_op_text(op), (tlw_t22 = tc_emit_emit_val(em, operand, TC_EMIT_WANT_W_BORROW))), FALSE);
 					}
 				}
 				else if ((((e)->k)->tag == TC_AST_EXPR_K_E_BINARY)) {
@@ -58879,10 +58977,10 @@ tc_emit_emit_raw(
 				else if ((((e)->k)->tag == TC_AST_EXPR_K_E_CONVERT)) {
 					operand_2 = ((e)->k)->u.e_convert.operand;
 					{
-						TcEmitEm * tlw_tc24 = em;
-						TcAstExpr * tlw_tc25 = operand_2;
-						em = tlw_tc24;
-						e = tlw_tc25;
+						TcEmitEm * tlw_tc23 = em;
+						TcAstExpr * tlw_tc24 = operand_2;
+						em = tlw_tc23;
+						e = tlw_tc24;
 					}
 					goto tlw_tail;
 				}
@@ -58890,17 +58988,17 @@ tc_emit_emit_raw(
 					operand_3 = ((e)->k)->u.e_cast.operand;
 					if (tc_ast_is_unit_lit(e)) {
 						{
-							TcEmitEm * tlw_tc26 = em;
-							TcAstExpr * tlw_tc27 = operand_3;
-							em = tlw_tc26;
-							e = tlw_tc27;
+							TcEmitEm * tlw_tc25 = em;
+							TcAstExpr * tlw_tc26 = operand_3;
+							em = tlw_tc25;
+							e = tlw_tc26;
 						}
 						goto tlw_tail;
 					}
 					{
+						g_autofree gchar *tlw_t27 = NULL;
 						g_autofree gchar *tlw_t28 = NULL;
-						g_autofree gchar *tlw_t29 = NULL;
-						return tc_emit_cv(g_strdup_printf("((%s)(%s))", (tlw_t28 = tc_emit_ctype(em, (e)->ty, FALSE)), (tlw_t29 = tc_emit_emit_val(em, operand_3, TC_EMIT_WANT_W_BORROW))), FALSE);
+						return tc_emit_cv(g_strdup_printf("((%s)(%s))", (tlw_t27 = tc_emit_ctype(em, (e)->ty, FALSE)), (tlw_t28 = tc_emit_emit_val(em, operand_3, TC_EMIT_WANT_W_BORROW))), FALSE);
 					}
 				}
 				else if ((((e)->k)->tag == TC_AST_EXPR_K_E_TRY)) {
@@ -58908,8 +59006,8 @@ tc_emit_emit_raw(
 					call = ((e)->k)->u.e_try.call;
 					v = tc_emit_emit_fallible_call(em, call);
 					{
-						g_autofree gchar *tlw_t30 = NULL;
-						tlw_buf_push(tc_emit_em_pre(em), (tlw_t30 = g_strdup_printf("if (tlw_err != NULL) {\ng_propagate_error(error, tlw_err);\nreturn %s;\n}\n", tc_emit_fail_value(em))));
+						g_autofree gchar *tlw_t29 = NULL;
+						tlw_buf_push(tc_emit_em_pre(em), (tlw_t29 = g_strdup_printf("if (tlw_err != NULL) {\ng_propagate_error(error, tlw_err);\nreturn %s;\n}\n", tc_emit_fail_value(em))));
 					}
 					return g_steal_pointer(&v);
 				}
@@ -58953,13 +59051,13 @@ tc_emit_emit_raw(
 					tag = tc_emit_variant_tag(em, (e)->vitem, (e)->vidx);
 					if (tc_ty_item_is_enum(tc_ty_item_of(c, (e)->vitem))) {
 						{
-							g_autofree gchar *tlw_t31 = NULL;
-							return tc_emit_cv(g_strdup_printf("(%s == %s)", (tlw_t31 = tc_emit_emit_val(em, operand_4, TC_EMIT_WANT_W_BORROW)), tag), FALSE);
+							g_autofree gchar *tlw_t30 = NULL;
+							return tc_emit_cv(g_strdup_printf("(%s == %s)", (tlw_t30 = tc_emit_emit_val(em, operand_4, TC_EMIT_WANT_W_BORROW)), tag), FALSE);
 						}
 					}
 					{
-						g_autofree gchar *tlw_t32 = NULL;
-						return tc_emit_cv(g_strdup_printf("((%s)->tag == %s)", (tlw_t32 = tc_emit_emit_val(em, operand_4, TC_EMIT_WANT_W_BORROW)), tag), FALSE);
+						g_autofree gchar *tlw_t31 = NULL;
+						return tc_emit_cv(g_strdup_printf("((%s)->tag == %s)", (tlw_t31 = tc_emit_emit_val(em, operand_4, TC_EMIT_WANT_W_BORROW)), tag), FALSE);
 					}
 				}
 				else if ((((e)->k)->tag == TC_AST_EXPR_K_E_INLINE)) {
@@ -58987,15 +59085,15 @@ tc_emit_emit_raw(
 				else if ((((e)->k)->tag == TC_AST_EXPR_K_E_GLOB)) {
 					pattern = ((e)->k)->u.e_glob.pattern;
 					{
-						g_autofree gchar *tlw_t33 = NULL;
-						return tc_emit_cv(g_strdup_printf("tlw_glob(%s)", (tlw_t33 = tc_emit_emit_val(em, pattern, TC_EMIT_WANT_W_BORROW))), FALSE);
+						g_autofree gchar *tlw_t32 = NULL;
+						return tc_emit_cv(g_strdup_printf("tlw_glob(%s)", (tlw_t32 = tc_emit_emit_val(em, pattern, TC_EMIT_WANT_W_BORROW))), FALSE);
 					}
 				}
 				else if ((((e)->k)->tag == TC_AST_EXPR_K_E_UUID)) {
 					text = ((e)->k)->u.e_uuid.text;
 					{
-						g_autofree gchar *tlw_t34 = NULL;
-						return tc_emit_cv(g_strdup_printf("(TlwUuid)%s", (tlw_t34 = tc_emit_uuid_initializer(text))), FALSE);
+						g_autofree gchar *tlw_t33 = NULL;
+						return tc_emit_cv(g_strdup_printf("(TlwUuid)%s", (tlw_t33 = tc_emit_uuid_initializer(text))), FALSE);
 					}
 				}
 				else if ((((e)->k)->tag == TC_AST_EXPR_K_E_HOLE)) {
@@ -59020,18 +59118,18 @@ tc_emit_emit_raw(
 					x = ((TcTyType *)g_ptr_array_index((c)->types, tlw_index((e)->ty, (c)->types->len)));
 					b = tlw_buf_new();
 					{
-						guint tlw_i35 = 0;
+						guint tlw_i34 = 0;
 						gint64 i = 0;
 						TcAstExpr *el = NULL;
-						for (tlw_i35 = 0; tlw_i35 < elems_2->len; tlw_i35++) {
-							i = (gint64)tlw_i35;
-							el = (TcAstExpr *)g_ptr_array_index(elems_2, tlw_i35);
+						for (tlw_i34 = 0; tlw_i34 < elems_2->len; tlw_i34++) {
+							i = (gint64)tlw_i34;
+							el = (TcAstExpr *)g_ptr_array_index(elems_2, tlw_i34);
 							if ((i > 0)) {
 								tlw_buf_push(b, ", ");
 							}
 							{
-								g_autofree gchar *tlw_t36 = NULL;
-								tlw_buf_push(b, (tlw_t36 = tc_emit_emit_val(em, el, tc_emit_want_for((g_array_index((x)->elems_own, gboolean, tlw_index(i, (x)->elems_own->len)) && tc_ty_is_pointer(c, g_array_index((x)->elems, gint64, tlw_index(i, (x)->elems->len))))))));
+								g_autofree gchar *tlw_t35 = NULL;
+								tlw_buf_push(b, (tlw_t35 = tc_emit_emit_val(em, el, tc_emit_want_for((g_array_index((x)->elems_own, gboolean, tlw_index(i, (x)->elems_own->len)) && tc_ty_is_pointer(c, g_array_index((x)->elems, gint64, tlw_index(i, (x)->elems->len))))))));
 							}
 						}
 					}
@@ -59058,16 +59156,16 @@ tc_emit_emit_raw(
 					k_2 = (((TcTyType *)g_ptr_array_index((c)->types, tlw_index((e)->ty, (c)->types->len))))->kind;
 					if (((k_2 == TC_TY_T_KIND_K_UNIT) || (k_2 == TC_TY_T_KIND_K_NEVER))) {
 						{
-							g_autofree gchar *tlw_t37 = NULL;
-							tlw_buf_push(tc_emit_em_pre(em), (tlw_t37 = tc_emit_emit_block(em, block, "", value_4, "", TC_EMIT_WANT_W_ANY)));
+							g_autofree gchar *tlw_t36 = NULL;
+							tlw_buf_push(tc_emit_em_pre(em), (tlw_t36 = tc_emit_emit_block(em, block, "", value_4, "", TC_EMIT_WANT_W_ANY)));
 						}
 						return tc_emit_cv(g_strdup(""), FALSE);
 					}
 					ownp_2 = ((e)->mode == TC_AST_MODE_M_OWNED);
 					t_3 = tc_emit_stmt_tmp(em, (e)->ty, ownp_2, "k");
 					{
-						g_autofree gchar *tlw_t38 = NULL;
-						tlw_buf_push(tc_emit_em_pre(em), (tlw_t38 = tc_emit_emit_block(em, block, "", value_4, t_3, tc_emit_want_for(ownp_2))));
+						g_autofree gchar *tlw_t37 = NULL;
+						tlw_buf_push(tc_emit_em_pre(em), (tlw_t37 = tc_emit_emit_block(em, block, "", value_4, t_3, tc_emit_want_for(ownp_2))));
 					}
 					return tc_emit_cv(g_steal_pointer(&t_3), ownp_2);
 				}
@@ -59083,7 +59181,7 @@ tc_emit_emit_raw(
  * @e: (transfer none): a `Expr`
  * @want: a `Want`
  *
- * Defined at emit.tlw:2474.
+ * Defined at emit.tlw:2475.
  *
  * Returns: (transfer full): a `str`
  */
@@ -59130,7 +59228,7 @@ tc_emit_emit_val(
  * @v: (transfer none): a `CVal`
  * @want: a `Want`
  *
- * Defined at emit.tlw:2507.
+ * Defined at emit.tlw:2508.
  *
  * Returns: (transfer full): a `str`
  */
@@ -59167,7 +59265,7 @@ tc_emit_tuple_val(
  * @iface_name: (transfer none): a `str`
  * @target: (transfer none): a `str`
  *
- * Defined at emit.tlw:2530.
+ * Defined at emit.tlw:2531.
  *
  * Returns: (transfer full): a `str`
  */
@@ -59311,7 +59409,7 @@ tc_emit_emit_impl_vtable(
  * @ownp: a `bool`
  * @owner: (transfer none): a `Item`
  *
- * Defined at emit.tlw:2593.
+ * Defined at emit.tlw:2594.
  *
  * Returns: (transfer full): a `str`
  */
@@ -59333,7 +59431,7 @@ tc_emit_gi_ctype(
  * @em: (transfer none): a `Em`
  * @t: a `i64`
  *
- * Defined at emit.tlw:2601.
+ * Defined at emit.tlw:2602.
  *
  * Returns: (transfer full): a `str`
  */
@@ -59399,7 +59497,7 @@ tc_emit_gtype_of(
  * @em: (transfer none): a `Em`
  * @f: (transfer none): a `Field`
  *
- * Defined at emit.tlw:2651.
+ * Defined at emit.tlw:2652.
  *
  * Returns: (transfer full): a `str`
  */
@@ -59503,7 +59601,7 @@ tc_emit_default_const(
  * @em: (transfer none): a `Em`
  * @f: (transfer none): a `Field`
  *
- * Defined at emit.tlw:2704.
+ * Defined at emit.tlw:2705.
  *
  * Returns: (transfer full): a `str`
  */
@@ -59625,7 +59723,7 @@ tc_emit_param_spec(
  * @name: (transfer none): a `str`
  * @body: (transfer none): a `str`
  *
- * Defined at emit.tlw:2769.
+ * Defined at emit.tlw:2770.
  *
  * Returns: (transfer full): a `str`
  */
@@ -59677,7 +59775,7 @@ tc_emit_gtkdoc(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at emit.tlw:2791.
+ * Defined at emit.tlw:2792.
  *
  * Returns: (transfer full): a `str`
  */
@@ -59703,7 +59801,7 @@ tc_emit_accessor_ann(
  * @defs: (transfer none): a `Buf`
  * @header: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:2810.
+ * Defined at emit.tlw:2811.
  */
 static void
 tc_emit_emit_gtype_helpers(
@@ -60357,7 +60455,7 @@ tc_emit_emit_gtype_helpers(
  * @em: (transfer none): a `Em`
  * @it: (transfer none): a `Item`
  *
- * Defined at emit.tlw:3084.
+ * Defined at emit.tlw:3085.
  *
  * Returns: (transfer full): a `str`
  */
@@ -60520,7 +60618,7 @@ tc_emit_rl_layout(
  * @seen: (transfer none): a `{i64: bool}`
  * @b: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:3148.
+ * Defined at emit.tlw:3149.
  */
 static void
 tc_emit_rl_deps(
@@ -60667,7 +60765,7 @@ tc_emit_rl_deps(
  * @reg: (transfer none): a `str`
  * @adopt: (transfer none): a `str`
  *
- * Defined at emit.tlw:3209.
+ * Defined at emit.tlw:3210.
  *
  * Returns: (transfer full): a `str`
  */
@@ -60716,7 +60814,7 @@ tc_emit_rl_get_type(
  * @it: (transfer none): a `Item`
  * @ptype: (transfer none): a `str`
  *
- * Defined at emit.tlw:3228.
+ * Defined at emit.tlw:3229.
  *
  * Returns: (transfer full): a `str`
  */
@@ -60819,7 +60917,7 @@ tc_emit_rl_gtype_register(
  * @it: (transfer none): a `Item`
  * @name: (transfer none): a `str`
  *
- * Defined at emit.tlw:3262.
+ * Defined at emit.tlw:3263.
  *
  * Returns: a `i64`
  */
@@ -60857,7 +60955,7 @@ tc_emit_signal_item_id(
  * @defs: (transfer none): a `Buf`
  * @header: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:3271.
+ * Defined at emit.tlw:3272.
  */
 static void
 tc_emit_emit_boxed_helpers(
@@ -61007,7 +61105,7 @@ tc_emit_emit_boxed_helpers(
  * @em: (transfer none): a `Em`
  * @it: (transfer none): a `Item`
  *
- * Defined at emit.tlw:3323.
+ * Defined at emit.tlw:3324.
  *
  * Returns: (transfer full): a `str`
  */
@@ -61083,7 +61181,7 @@ tc_emit_ginterface_protos(
  * @em: (transfer none): a `Em`
  * @it: (transfer none): a `Item`
  *
- * Defined at emit.tlw:3351.
+ * Defined at emit.tlw:3352.
  *
  * Returns: (transfer full): a `str`
  */
@@ -61222,7 +61320,7 @@ tc_emit_emit_ginterface(
  * @iface_name: (transfer none): a `str`
  * @target: (transfer none): a `str`
  *
- * Defined at emit.tlw:3404.
+ * Defined at emit.tlw:3405.
  *
  * Returns: (transfer full): a `str`
  */
@@ -61357,7 +61455,7 @@ tc_emit_emit_ginterface_impl(
  * @t: a `i64`
  * @k: a `i64`
  *
- * Defined at emit.tlw:3466.
+ * Defined at emit.tlw:3467.
  *
  * Returns: (transfer full): a `str`
  */
@@ -61421,7 +61519,7 @@ tc_emit_prop_arg(
  * @em: (transfer none): a `Em`
  * @out: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:3483.
+ * Defined at emit.tlw:3484.
  */
 static void
 tc_emit_emit_test_main(
@@ -61536,7 +61634,7 @@ tc_emit_emit_test_main(
  * tc_emit_lua_support:
  * @em: (transfer none): a `Em`
  *
- * Defined at emit.tlw:3529.
+ * Defined at emit.tlw:3530.
  */
 static void
 tc_emit_lua_support(
@@ -61572,7 +61670,7 @@ tc_emit_lua_support(
  * @t: a `i64`
  * @name: (transfer none): a `str`
  *
- * Defined at emit.tlw:3543.
+ * Defined at emit.tlw:3544.
  *
  * Returns: (transfer full): a `str`
  */
@@ -61637,7 +61735,7 @@ tc_emit_lua_push(
  * @t: a `i64`
  * @where: (transfer none): a `str`
  *
- * Defined at emit.tlw:3577.
+ * Defined at emit.tlw:3578.
  *
  * Returns: (transfer full): a `str`
  */
@@ -61724,7 +61822,7 @@ tc_emit_lua_take(
  * @t: a `i64`
  * @name: (transfer none): a `str`
  *
- * Defined at emit.tlw:3624.
+ * Defined at emit.tlw:3625.
  *
  * Returns: (transfer full): a `str`
  */
@@ -61754,7 +61852,7 @@ tc_emit_bash_arg(
  * @t: a `i64`
  * @where: (transfer none): a `str`
  *
- * Defined at emit.tlw:3639.
+ * Defined at emit.tlw:3640.
  *
  * Returns: (transfer full): a `str`
  */
@@ -61805,7 +61903,7 @@ tc_emit_bash_take(
  * tc_emit_bash_int_bounds:
  * @k: a `TKind`
  *
- * Defined at emit.tlw:3670.
+ * Defined at emit.tlw:3671.
  *
  * Returns: (transfer full): a `str`
  */
@@ -61833,7 +61931,7 @@ tc_emit_bash_int_bounds(
  * @em: (transfer none): a `Em`
  * @call: (transfer none): a `Expr`
  *
- * Defined at emit.tlw:3686.
+ * Defined at emit.tlw:3687.
  *
  * Returns: (transfer full): a `CVal`
  */
@@ -62130,7 +62228,7 @@ tc_emit_emit_script_inline(
  * @em: (transfer none): a `Em`
  * @e: (transfer none): a `Expr`
  *
- * Defined at emit.tlw:3813.
+ * Defined at emit.tlw:3814.
  *
  * Returns: (transfer full): a `str`
  */
@@ -62215,7 +62313,7 @@ tc_emit_emit_cmd_build(
  * tc_emit_async_env_type:
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:3843.
+ * Defined at emit.tlw:3844.
  *
  * Returns: (transfer full): a `str`
  */
@@ -62235,7 +62333,7 @@ tc_emit_async_env_type(
  * @f: (transfer none): a `Item`
  * @out: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:3852.
+ * Defined at emit.tlw:3853.
  */
 static void
 tc_emit_emit_async_wrapper(
@@ -62370,7 +62468,7 @@ tc_emit_emit_async_wrapper(
  * @value: (transfer none) (nullable): a `?Expr`
  * @core: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:3898.
+ * Defined at emit.tlw:3899.
  */
 static void
 tc_emit_emit_async_return(
@@ -62451,7 +62549,7 @@ tc_emit_emit_async_return(
  * @e: (transfer none): a `Expr`
  * @operand: (transfer none): a `Expr`
  *
- * Defined at emit.tlw:3931.
+ * Defined at emit.tlw:3932.
  *
  * Returns: (transfer full): a `CVal`
  */
@@ -62511,7 +62609,7 @@ tc_emit_emit_await(
  * @em: (transfer none): a `Em`
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:3958.
+ * Defined at emit.tlw:3959.
  *
  * Returns: (transfer full): a `str`
  */
@@ -62665,7 +62763,7 @@ tc_emit_gio_async_adapter(
  * @em: (transfer none): a `Em`
  * @call: (transfer none): a `Expr`
  *
- * Defined at emit.tlw:4021.
+ * Defined at emit.tlw:4022.
  *
  * Returns: (transfer full): a `CVal`
  */
@@ -62898,7 +62996,7 @@ tc_emit_emit_block_call(
  * tc_emit_lambda_env_type:
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:4093.
+ * Defined at emit.tlw:4094.
  *
  * Returns: (transfer full): a `str`
  */
@@ -62917,7 +63015,7 @@ tc_emit_lambda_env_type(
  * @em: (transfer none): a `Em`
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:4098.
+ * Defined at emit.tlw:4099.
  *
  * Returns: (transfer full): a `str`
  */
@@ -62968,7 +63066,7 @@ tc_emit_lambda_env_struct(
  * @em: (transfer none): a `Em`
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:4114.
+ * Defined at emit.tlw:4115.
  *
  * Returns: (transfer full): a `str`
  */
@@ -63025,7 +63123,7 @@ tc_emit_lambda_env_free(
  * @e: (transfer none): a `Expr`
  * @caps: (transfer none): a `[Cap]`
  *
- * Defined at emit.tlw:4141.
+ * Defined at emit.tlw:4142.
  *
  * Returns: (transfer full): a `CVal`
  */
@@ -63138,7 +63236,7 @@ tc_emit_emit_lambda(
  * @em: (transfer none): a `Em`
  * @t: a `i64`
  *
- * Defined at emit.tlw:4182.
+ * Defined at emit.tlw:4183.
  *
  * Returns: (transfer full): a `str`
  */
@@ -63183,7 +63281,7 @@ tc_emit_closure_fp_type(
  * @callee: (transfer none): a `Expr`
  * @args: (transfer none): a `[Expr]`
  *
- * Defined at emit.tlw:4195.
+ * Defined at emit.tlw:4196.
  *
  * Returns: (transfer full): a `CVal`
  */
@@ -63242,7 +63340,7 @@ tc_emit_emit_closure_call(
  * @recv_: (transfer none): a `Expr`
  * @handler: (transfer none): a `Expr`
  *
- * Defined at emit.tlw:4218.
+ * Defined at emit.tlw:4219.
  *
  * Returns: (transfer full): a `CVal`
  */
@@ -63413,7 +63511,7 @@ tc_emit_emit_signal_connect(
  * @em: (transfer none): a `Em`
  * @e: (transfer none): a `Expr`
  *
- * Defined at emit.tlw:4284.
+ * Defined at emit.tlw:4285.
  *
  * Returns: (transfer full): a `CVal`
  */
@@ -63485,7 +63583,7 @@ tc_emit_emit_fn_value(
  * tc_emit_stmt_begin:
  * @em: (transfer none): a `Em`
  *
- * Defined at emit.tlw:4312.
+ * Defined at emit.tlw:4313.
  */
 static void
 tc_emit_stmt_begin(
@@ -63501,7 +63599,7 @@ tc_emit_stmt_begin(
  * @core: (transfer none): a `str`
  * @out: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:4318.
+ * Defined at emit.tlw:4319.
  */
 static void
 tc_emit_stmt_end(
@@ -63534,7 +63632,7 @@ tc_emit_stmt_end(
  * @v: (transfer none): a `Expr`
  * @core: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:4333.
+ * Defined at emit.tlw:4334.
  */
 static void
 tc_emit_emit_tail_call(
@@ -63595,7 +63693,7 @@ tc_emit_emit_tail_call(
  * @value: (transfer none) (nullable): a `?Expr`
  * @core: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:4355.
+ * Defined at emit.tlw:4356.
  */
 static void
 tc_emit_emit_return_value(
@@ -63687,7 +63785,7 @@ tc_emit_emit_return_value(
  * tc_emit_assign_op_text:
  * @op: a `Op`
  *
- * Defined at emit.tlw:4410.
+ * Defined at emit.tlw:4411.
  *
  * Returns: (transfer none): a `str`
  */
@@ -63725,7 +63823,7 @@ tc_emit_assign_op_text(
  * @op: a `Op`
  * @core: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:4421.
+ * Defined at emit.tlw:4422.
  */
 static void
 tc_emit_emit_assign(
@@ -63742,27 +63840,28 @@ tc_emit_emit_assign(
 		g_autofree gchar *lhs = NULL;
 		lhs = tc_emit_emit_val(em, target, TC_EMIT_WANT_W_BORROW);
 		if (((tlw_str_len(tc_emit_trap_op(op)) > 0) && tc_emit_traps(c, (target)->ty))) {
+			g_autofree gchar *vc = NULL;
+			vc = tc_emit_emit_val(em, value, TC_EMIT_WANT_W_BORROW);
 			{
 				g_autofree gchar *tlw_t0 = NULL;
 				g_autofree gchar *tlw_t1 = NULL;
-				g_autofree gchar *tlw_t2 = NULL;
-				tlw_buf_push(core, (tlw_t2 = g_strdup_printf("tlw_trap_%s_to_%s(&%s, %s, %s);\n", tc_emit_trap_op(op), tc_emit_trap_stem((((TcTyType *)g_ptr_array_index((c)->types, tlw_index((target)->ty, (c)->types->len))))->kind), lhs, (tlw_t0 = tc_emit_emit_val(em, value, TC_EMIT_WANT_W_BORROW)), (tlw_t1 = tc_emit_where_c(c, (target)->loc)))));
+				tlw_buf_push(core, (tlw_t1 = g_strdup_printf("tlw_trap_%s_to_%s(&%s, %s, %s);\n", tc_emit_trap_op(op), tc_emit_trap_stem((((TcTyType *)g_ptr_array_index((c)->types, tlw_index((target)->ty, (c)->types->len))))->kind), lhs, vc, (tlw_t0 = tc_emit_where_c(c, (target)->loc)))));
 			}
 			return;
 		}
 		if (tc_emit_is_narrow((((TcTyType *)g_ptr_array_index((c)->types, tlw_index((target)->ty, (c)->types->len))))->kind)) {
 			{
+				g_autofree gchar *tlw_t2 = NULL;
 				g_autofree gchar *tlw_t3 = NULL;
 				g_autofree gchar *tlw_t4 = NULL;
-				g_autofree gchar *tlw_t5 = NULL;
-				tlw_buf_push(core, (tlw_t5 = g_strdup_printf("%s = (%s)(%s %s %s);\n", lhs, (tlw_t3 = tc_emit_ctype(em, (target)->ty, FALSE)), lhs, tc_emit_op_text(op), (tlw_t4 = tc_emit_emit_val(em, value, TC_EMIT_WANT_W_BORROW)))));
+				tlw_buf_push(core, (tlw_t4 = g_strdup_printf("%s = (%s)(%s %s %s);\n", lhs, (tlw_t2 = tc_emit_ctype(em, (target)->ty, FALSE)), lhs, tc_emit_op_text(op), (tlw_t3 = tc_emit_emit_val(em, value, TC_EMIT_WANT_W_BORROW)))));
 			}
 		}
 		else {
 			{
+				g_autofree gchar *tlw_t5 = NULL;
 				g_autofree gchar *tlw_t6 = NULL;
-				g_autofree gchar *tlw_t7 = NULL;
-				tlw_buf_push(core, (tlw_t7 = g_strdup_printf("%s %s %s;\n", lhs, tc_emit_assign_op_text(op), (tlw_t6 = tc_emit_emit_val(em, value, TC_EMIT_WANT_W_BORROW)))));
+				tlw_buf_push(core, (tlw_t6 = g_strdup_printf("%s %s %s;\n", lhs, tc_emit_assign_op_text(op), (tlw_t5 = tc_emit_emit_val(em, value, TC_EMIT_WANT_W_BORROW)))));
 			}
 		}
 		return;
@@ -63785,13 +63884,13 @@ tc_emit_emit_assign(
 				id = (((TcTyType *)g_ptr_array_index((c)->types, tlw_index((s)->ty, (c)->types->len))))->tuple_id;
 				v = tc_emit_emit_val(em, value, TC_EMIT_WANT_W_OWN);
 				{
+					g_autofree gchar *tlw_t7 = NULL;
 					g_autofree gchar *tlw_t8 = NULL;
-					g_autofree gchar *tlw_t9 = NULL;
-					tmp = tc_emit_stmt_tmp_raw(em, (tlw_t8 = tc_emit_ctype(em, (s)->ty, TRUE)), (tlw_t9 = g_strdup_printf("tlw_tuple%" G_GINT64_FORMAT "_zero()", (gint64)(id))), "n");
+					tmp = tc_emit_stmt_tmp_raw(em, (tlw_t7 = tc_emit_ctype(em, (s)->ty, TRUE)), (tlw_t8 = g_strdup_printf("tlw_tuple%" G_GINT64_FORMAT "_zero()", (gint64)(id))), "n");
 				}
 				{
-					g_autofree gchar *tlw_t10 = NULL;
-					tlw_buf_push(core, (tlw_t10 = g_strdup_printf("%s = %s;\ntlw_tuple%" G_GINT64_FORMAT "_clear(&%s);\n%s = %s;\n", tmp, v, (gint64)(id), (s)->c_name, (s)->c_name, tmp)));
+					g_autofree gchar *tlw_t9 = NULL;
+					tlw_buf_push(core, (tlw_t9 = g_strdup_printf("%s = %s;\ntlw_tuple%" G_GINT64_FORMAT "_clear(&%s);\n%s = %s;\n", tmp, v, (gint64)(id), (s)->c_name, (s)->c_name, tmp)));
 				}
 				return;
 			}
@@ -63802,29 +63901,29 @@ tc_emit_emit_assign(
 				s_2 = ((TcTySym *)g_ptr_array_index((c)->syms, tlw_index((target)->sym, (c)->syms->len)));
 				v_2 = tc_emit_emit_val(em, value, TC_EMIT_WANT_W_OWN);
 				{
-					g_autofree gchar *tlw_t11 = NULL;
-					tmp_2 = tc_emit_stmt_tmp_raw(em, (tlw_t11 = tc_emit_ctype(em, (s_2)->ty, TRUE)), "NULL", "n");
+					g_autofree gchar *tlw_t10 = NULL;
+					tmp_2 = tc_emit_stmt_tmp_raw(em, (tlw_t10 = tc_emit_ctype(em, (s_2)->ty, TRUE)), "NULL", "n");
 				}
 				{
+					g_autofree gchar *tlw_t11 = NULL;
 					g_autofree gchar *tlw_t12 = NULL;
-					g_autofree gchar *tlw_t13 = NULL;
-					tlw_buf_push(core, (tlw_t13 = g_strdup_printf("%s = %s;\ng_clear_pointer(&%s, %s);\n%s = %s;\n", tmp_2, v_2, (s_2)->c_name, (tlw_t12 = tc_emit_free_fn(em, (s_2)->ty)), (s_2)->c_name, tmp_2)));
+					tlw_buf_push(core, (tlw_t12 = g_strdup_printf("%s = %s;\ng_clear_pointer(&%s, %s);\n%s = %s;\n", tmp_2, v_2, (s_2)->c_name, (tlw_t11 = tc_emit_free_fn(em, (s_2)->ty)), (s_2)->c_name, tmp_2)));
 				}
 				return;
 			}
 			cn = g_strdup(name);
 			if (((target)->sym >= 0)) {
 				{
-					gchar *tlw_n14 = NULL;
-					tlw_n14 = g_strdup((((TcTySym *)g_ptr_array_index((c)->syms, tlw_index((target)->sym, (c)->syms->len))))->c_name);
+					gchar *tlw_n13 = NULL;
+					tlw_n13 = g_strdup((((TcTySym *)g_ptr_array_index((c)->syms, tlw_index((target)->sym, (c)->syms->len))))->c_name);
 					g_clear_pointer(&cn, g_free);
-					cn = tlw_n14;
+					cn = tlw_n13;
 				}
 			}
 			{
+				g_autofree gchar *tlw_t14 = NULL;
 				g_autofree gchar *tlw_t15 = NULL;
-				g_autofree gchar *tlw_t16 = NULL;
-				tlw_buf_push(core, (tlw_t16 = g_strdup_printf("%s = %s;\n", cn, (tlw_t15 = tc_emit_emit_val(em, value, TC_EMIT_WANT_W_BORROW)))));
+				tlw_buf_push(core, (tlw_t15 = g_strdup_printf("%s = %s;\n", cn, (tlw_t14 = tc_emit_emit_val(em, value, TC_EMIT_WANT_W_BORROW)))));
 			}
 		}
 		else if ((((target)->k)->tag == TC_AST_EXPR_K_E_FIELD)) {
@@ -63840,27 +63939,27 @@ tc_emit_emit_assign(
 				g_autofree gchar *el = NULL;
 				x = ((TcTyType *)g_ptr_array_index((c)->types, tlw_index((obj)->ty, (c)->types->len)));
 				{
-					g_autofree gchar *tlw_t17 = NULL;
-					el = g_strdup_printf("(%s).f%" G_GINT64_FORMAT, (tlw_t17 = tc_emit_emit_val(em, obj, TC_EMIT_WANT_W_BORROW)), (gint64)((target)->vidx));
+					g_autofree gchar *tlw_t16 = NULL;
+					el = g_strdup_printf("(%s).f%" G_GINT64_FORMAT, (tlw_t16 = tc_emit_emit_val(em, obj, TC_EMIT_WANT_W_BORROW)), (gint64)((target)->vidx));
 				}
 				if ((g_array_index((x)->elems_own, gboolean, tlw_index((target)->vidx, (x)->elems_own->len)) && tc_ty_is_pointer(c, (target)->ty))) {
 					g_autofree gchar *tmp_3 = NULL;
 					{
-						g_autofree gchar *tlw_t18 = NULL;
-						tmp_3 = tc_emit_stmt_tmp_raw(em, (tlw_t18 = tc_emit_ctype(em, (target)->ty, TRUE)), "NULL", "n");
+						g_autofree gchar *tlw_t17 = NULL;
+						tmp_3 = tc_emit_stmt_tmp_raw(em, (tlw_t17 = tc_emit_ctype(em, (target)->ty, TRUE)), "NULL", "n");
 					}
 					{
+						g_autofree gchar *tlw_t18 = NULL;
 						g_autofree gchar *tlw_t19 = NULL;
 						g_autofree gchar *tlw_t20 = NULL;
-						g_autofree gchar *tlw_t21 = NULL;
-						tlw_buf_push(core, (tlw_t21 = g_strdup_printf("%s = %s;\ng_clear_pointer(&%s, %s);\n%s = %s;\n", tmp_3, (tlw_t19 = tc_emit_emit_val(em, value, TC_EMIT_WANT_W_OWN)), el, (tlw_t20 = tc_emit_free_fn(em, (target)->ty)), el, tmp_3)));
+						tlw_buf_push(core, (tlw_t20 = g_strdup_printf("%s = %s;\ng_clear_pointer(&%s, %s);\n%s = %s;\n", tmp_3, (tlw_t18 = tc_emit_emit_val(em, value, TC_EMIT_WANT_W_OWN)), el, (tlw_t19 = tc_emit_free_fn(em, (target)->ty)), el, tmp_3)));
 					}
 				}
 				else {
 					{
+						g_autofree gchar *tlw_t21 = NULL;
 						g_autofree gchar *tlw_t22 = NULL;
-						g_autofree gchar *tlw_t23 = NULL;
-						tlw_buf_push(core, (tlw_t23 = g_strdup_printf("%s = %s;\n", el, (tlw_t22 = tc_emit_emit_val(em, value, TC_EMIT_WANT_W_BORROW)))));
+						tlw_buf_push(core, (tlw_t22 = g_strdup_printf("%s = %s;\n", el, (tlw_t21 = tc_emit_emit_val(em, value, TC_EMIT_WANT_W_BORROW)))));
 					}
 				}
 				return;
@@ -63869,11 +63968,11 @@ tc_emit_emit_assign(
 				TcAstItem *p = NULL;
 				p = tc_ty_item_of(c, (target)->item);
 				{
+					g_autofree gchar *tlw_t23 = NULL;
 					g_autofree gchar *tlw_t24 = NULL;
 					g_autofree gchar *tlw_t25 = NULL;
 					g_autofree gchar *tlw_t26 = NULL;
-					g_autofree gchar *tlw_t27 = NULL;
-					tlw_buf_push(core, (tlw_t27 = g_strdup_printf("g_object_set(%s, \"%s\", (%s)(%s), NULL);\n", (tlw_t24 = tc_emit_emit_val(em, obj, TC_EMIT_WANT_W_BORROW)), (p)->c_name, (tlw_t25 = tc_emit_ctype(em, (target)->ty, FALSE)), (tlw_t26 = tc_emit_emit_val(em, value, TC_EMIT_WANT_W_BORROW)))));
+					tlw_buf_push(core, (tlw_t26 = g_strdup_printf("g_object_set(%s, \"%s\", (%s)(%s), NULL);\n", (tlw_t23 = tc_emit_emit_val(em, obj, TC_EMIT_WANT_W_BORROW)), (p)->c_name, (tlw_t24 = tc_emit_ctype(em, (target)->ty, FALSE)), (tlw_t25 = tc_emit_emit_val(em, value, TC_EMIT_WANT_W_BORROW)))));
 				}
 				return;
 			}
@@ -63900,38 +63999,38 @@ tc_emit_emit_assign(
 				TcAstItem *oi = NULL;
 				oi = tc_ty_item_of(c, owner);
 				{
+					g_autofree gchar *tlw_t27 = NULL;
 					g_autofree gchar *tlw_t28 = NULL;
-					g_autofree gchar *tlw_t29 = NULL;
-					tlw_buf_push(core, (tlw_t29 = g_strdup_printf("%s_set_%s((%s *)(%s), %s);\n", (oi)->c_snake, name_2, (oi)->c_name, o, (tlw_t28 = tc_emit_emit_val(em, value, TC_EMIT_WANT_W_BORROW)))));
+					tlw_buf_push(core, (tlw_t28 = g_strdup_printf("%s_set_%s((%s *)(%s), %s);\n", (oi)->c_snake, name_2, (oi)->c_name, o, (tlw_t27 = tc_emit_emit_val(em, value, TC_EMIT_WANT_W_BORROW)))));
 				}
 				return;
 			}
 			if (((owner >= 0) && (owner != (((TcTyType *)g_ptr_array_index((c)->types, tlw_index((obj)->ty, (c)->types->len))))->item))) {
 				{
-					gchar *tlw_n30 = NULL;
-					tlw_n30 = g_strdup_printf("((%s *)(%s))", (tc_ty_item_of(c, owner))->c_name, o);
+					gchar *tlw_n29 = NULL;
+					tlw_n29 = g_strdup_printf("((%s *)(%s))", (tc_ty_item_of(c, owner))->c_name, o);
 					g_clear_pointer(&o, g_free);
-					o = tlw_n30;
+					o = tlw_n29;
 				}
 			}
 			if ((fown && tc_ty_is_pointer(c, (target)->ty))) {
 				g_autofree gchar *tmp_4 = NULL;
 				{
-					g_autofree gchar *tlw_t31 = NULL;
-					tmp_4 = tc_emit_stmt_tmp_raw(em, (tlw_t31 = tc_emit_ctype(em, (target)->ty, TRUE)), "NULL", "n");
+					g_autofree gchar *tlw_t30 = NULL;
+					tmp_4 = tc_emit_stmt_tmp_raw(em, (tlw_t30 = tc_emit_ctype(em, (target)->ty, TRUE)), "NULL", "n");
 				}
 				{
+					g_autofree gchar *tlw_t31 = NULL;
 					g_autofree gchar *tlw_t32 = NULL;
 					g_autofree gchar *tlw_t33 = NULL;
-					g_autofree gchar *tlw_t34 = NULL;
-					tlw_buf_push(core, (tlw_t34 = g_strdup_printf("%s = %s;\ng_clear_pointer(&(%s)->%s, %s);\n(%s)->%s = %s;\n", tmp_4, (tlw_t32 = tc_emit_emit_val(em, value, TC_EMIT_WANT_W_OWN)), o, mname, (tlw_t33 = tc_emit_free_fn(em, (target)->ty)), o, mname, tmp_4)));
+					tlw_buf_push(core, (tlw_t33 = g_strdup_printf("%s = %s;\ng_clear_pointer(&(%s)->%s, %s);\n(%s)->%s = %s;\n", tmp_4, (tlw_t31 = tc_emit_emit_val(em, value, TC_EMIT_WANT_W_OWN)), o, mname, (tlw_t32 = tc_emit_free_fn(em, (target)->ty)), o, mname, tmp_4)));
 				}
 				return;
 			}
 			{
+				g_autofree gchar *tlw_t34 = NULL;
 				g_autofree gchar *tlw_t35 = NULL;
-				g_autofree gchar *tlw_t36 = NULL;
-				tlw_buf_push(core, (tlw_t36 = g_strdup_printf("(%s)->%s = %s;\n", o, mname, (tlw_t35 = tc_emit_emit_val(em, value, TC_EMIT_WANT_W_BORROW)))));
+				tlw_buf_push(core, (tlw_t35 = g_strdup_printf("(%s)->%s = %s;\n", o, mname, (tlw_t34 = tc_emit_emit_val(em, value, TC_EMIT_WANT_W_BORROW)))));
 			}
 		}
 		else if ((((target)->k)->tag == TC_AST_EXPR_K_E_INDEX)) {
@@ -63946,10 +64045,10 @@ tc_emit_emit_assign(
 				a = tc_emit_emit_once(em, obj_2);
 				if (tc_ty_is_pointer(c, (x_2)->elem)) {
 					{
+						g_autofree gchar *tlw_t36 = NULL;
 						g_autofree gchar *tlw_t37 = NULL;
 						g_autofree gchar *tlw_t38 = NULL;
-						g_autofree gchar *tlw_t39 = NULL;
-						tlw_buf_push(core, (tlw_t39 = g_strdup_printf("tlw_ptr_array_set(%s, %s, %s);\n", a, (tlw_t37 = tc_emit_emit_val(em, index_, TC_EMIT_WANT_W_BORROW)), (tlw_t38 = tc_emit_emit_val(em, value, tc_emit_want_for((x_2)->elem_own))))));
+						tlw_buf_push(core, (tlw_t38 = g_strdup_printf("tlw_ptr_array_set(%s, %s, %s);\n", a, (tlw_t36 = tc_emit_emit_val(em, index_, TC_EMIT_WANT_W_BORROW)), (tlw_t37 = tc_emit_emit_val(em, value, tc_emit_want_for((x_2)->elem_own))))));
 					}
 				}
 				else {
@@ -63957,29 +64056,31 @@ tc_emit_emit_assign(
 						g_autofree gchar *ect = NULL;
 						g_autofree gchar *nv = NULL;
 						g_autofree gchar *slot = NULL;
+						g_autofree gchar *vc_2 = NULL;
+						g_autofree gchar *ic = NULL;
 						ect = tc_emit_ctype(em, (x_2)->elem, FALSE);
 						{
-							g_autofree gchar *tlw_t40 = NULL;
-							nv = tc_emit_stmt_tmp_raw(em, ect, (tlw_t40 = tc_emit_zero_of(em, (x_2)->elem)), "n");
+							g_autofree gchar *tlw_t39 = NULL;
+							nv = tc_emit_stmt_tmp_raw(em, ect, (tlw_t39 = tc_emit_zero_of(em, (x_2)->elem)), "n");
 						}
+						{
+							g_autofree gchar *tlw_t40 = NULL;
+							slot = tc_emit_stmt_tmp_raw(em, (tlw_t40 = g_strdup_printf("%s *", ect)), "NULL", "s");
+						}
+						vc_2 = tc_emit_emit_val(em, value, TC_EMIT_WANT_W_OWN);
+						ic = tc_emit_emit_val(em, index_, TC_EMIT_WANT_W_BORROW);
 						{
 							g_autofree gchar *tlw_t41 = NULL;
-							slot = tc_emit_stmt_tmp_raw(em, (tlw_t41 = g_strdup_printf("%s *", ect)), "NULL", "s");
-						}
-						{
-							g_autofree gchar *tlw_t42 = NULL;
-							g_autofree gchar *tlw_t43 = NULL;
-							g_autofree gchar *tlw_t44 = NULL;
-							tlw_buf_push(core, (tlw_t44 = g_strdup_printf("%s = %s;\n%s = &g_array_index(%s, %s, tlw_index(%s, %s->len));\ntlw_tuple%" G_GINT64_FORMAT "_clear(%s);\n*%s = %s;\n", nv, (tlw_t42 = tc_emit_emit_val(em, value, TC_EMIT_WANT_W_OWN)), slot, a, ect, (tlw_t43 = tc_emit_emit_val(em, index_, TC_EMIT_WANT_W_BORROW)), a, (gint64)((((TcTyType *)g_ptr_array_index((c)->types, tlw_index((x_2)->elem, (c)->types->len))))->tuple_id), slot, slot, nv)));
+							tlw_buf_push(core, (tlw_t41 = g_strdup_printf("%s = %s;\n%s = &g_array_index(%s, %s, tlw_index(%s, %s->len));\ntlw_tuple%" G_GINT64_FORMAT "_clear(%s);\n*%s = %s;\n", nv, vc_2, slot, a, ect, ic, a, (gint64)((((TcTyType *)g_ptr_array_index((c)->types, tlw_index((x_2)->elem, (c)->types->len))))->tuple_id), slot, slot, nv)));
 						}
 					}
 					else {
 						{
+							g_autofree gchar *tlw_t42 = NULL;
+							g_autofree gchar *tlw_t43 = NULL;
+							g_autofree gchar *tlw_t44 = NULL;
 							g_autofree gchar *tlw_t45 = NULL;
-							g_autofree gchar *tlw_t46 = NULL;
-							g_autofree gchar *tlw_t47 = NULL;
-							g_autofree gchar *tlw_t48 = NULL;
-							tlw_buf_push(core, (tlw_t48 = g_strdup_printf("g_array_index(%s, %s, tlw_index(%s, %s->len)) = %s;\n", a, (tlw_t45 = tc_emit_ctype(em, (x_2)->elem, FALSE)), (tlw_t46 = tc_emit_emit_val(em, index_, TC_EMIT_WANT_W_BORROW)), a, (tlw_t47 = tc_emit_emit_val(em, value, TC_EMIT_WANT_W_BORROW)))));
+							tlw_buf_push(core, (tlw_t45 = g_strdup_printf("g_array_index(%s, %s, tlw_index(%s, %s->len)) = %s;\n", a, (tlw_t42 = tc_emit_ctype(em, (x_2)->elem, FALSE)), (tlw_t43 = tc_emit_emit_val(em, index_, TC_EMIT_WANT_W_BORROW)), a, (tlw_t44 = tc_emit_emit_val(em, value, TC_EMIT_WANT_W_BORROW)))));
 						}
 					}
 				}
@@ -63993,8 +64094,8 @@ tc_emit_emit_assign(
 				k = tc_emit_map_key_code(em, (x_2)->key, index_);
 				v_3 = tc_emit_map_value_code(em, (x_2)->elem, (x_2)->elem_own, value);
 				{
-					g_autofree gchar *tlw_t49 = NULL;
-					tlw_buf_push(core, (tlw_t49 = g_strdup_printf("g_hash_table_insert(%s, %s, %s);\n", a_2, k, v_3)));
+					g_autofree gchar *tlw_t46 = NULL;
+					tlw_buf_push(core, (tlw_t46 = g_strdup_printf("g_hash_table_insert(%s, %s, %s);\n", a_2, k, v_3)));
 				}
 			}
 		}
@@ -64009,7 +64110,7 @@ tc_emit_emit_assign(
  * @e: (transfer none): a `Expr`
  * @core: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:4547.
+ * Defined at emit.tlw:4551.
  */
 static void
 tc_emit_emit_expr_stmt(
@@ -64080,7 +64181,7 @@ tc_emit_emit_expr_stmt(
  * @body: (transfer none): a `Block`
  * @out: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:4582.
+ * Defined at emit.tlw:4586.
  */
 static void
 tc_emit_emit_for(
@@ -64327,7 +64428,7 @@ tc_emit_emit_for(
  * @s: (transfer none): a `Stmt`
  * @out: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:4686.
+ * Defined at emit.tlw:4690.
  */
 static void
 tc_emit_emit_stmt(
@@ -64608,7 +64709,7 @@ tc_emit_emit_stmt(
  * @target: (transfer none): a `str`
  * @want: a `Want`
  *
- * Defined at emit.tlw:4808.
+ * Defined at emit.tlw:4812.
  *
  * Returns: (transfer full): a `str`
  */
@@ -64670,7 +64771,7 @@ tc_emit_emit_block(
  * @em: (transfer none): a `Em`
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:4836.
+ * Defined at emit.tlw:4840.
  *
  * Returns: (transfer full): a `str`
  */
@@ -64698,7 +64799,7 @@ tc_emit_fn_ret_ctype(
  * @c: (transfer none): a `Compiler`
  * @m: a `i64`
  *
- * Defined at emit.tlw:4857.
+ * Defined at emit.tlw:4861.
  *
  * Returns: a `bool`
  */
@@ -64715,7 +64816,7 @@ tc_emit_module_c_is_static(
  * @c: (transfer none): a `Compiler`
  * @it: (transfer none): a `Item`
  *
- * Defined at emit.tlw:4866.
+ * Defined at emit.tlw:4870.
  *
  * Returns: (transfer full): a `str`
  */
@@ -64734,7 +64835,7 @@ tc_emit_imported_storage_class(
  * tc_emit_make_imported_functions_internal:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at emit.tlw:4874.
+ * Defined at emit.tlw:4878.
  */
 static void
 tc_emit_make_imported_functions_internal(
@@ -64769,7 +64870,7 @@ tc_emit_make_imported_functions_internal(
  * @c: (transfer none): a `Compiler`
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:4887.
+ * Defined at emit.tlw:4891.
  *
  * Returns: a `bool`
  */
@@ -64786,7 +64887,7 @@ tc_emit_has_out_result(
  * @c: (transfer none): a `Compiler`
  * @prm: (transfer none): a `Param`
  *
- * Defined at emit.tlw:4891.
+ * Defined at emit.tlw:4895.
  *
  * Returns: (transfer full): a `str`
  */
@@ -64811,7 +64912,7 @@ tc_emit_param_cname(
  * @c: (transfer none): a `Compiler`
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:4904.
+ * Defined at emit.tlw:4908.
  *
  * Returns: a `bool`
  */
@@ -64829,7 +64930,7 @@ tc_emit_fn_signature_is_static(
  * @f: (transfer none): a `Item`
  * @proto: a `bool`
  *
- * Defined at emit.tlw:4910.
+ * Defined at emit.tlw:4914.
  *
  * Returns: (transfer full): a `str`
  */
@@ -64854,7 +64955,7 @@ tc_emit_contract_body_signature(
  * @f: (transfer none): a `Item`
  * @proto: a `bool`
  *
- * Defined at emit.tlw:4917.
+ * Defined at emit.tlw:4921.
  *
  * Returns: (transfer full): a `str`
  */
@@ -64973,7 +65074,7 @@ tc_emit_fn_signature(
  * @em: (transfer none): a `Em`
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:4983.
+ * Defined at emit.tlw:4987.
  *
  * Returns: (transfer full): a `str`
  */
@@ -65090,7 +65191,7 @@ tc_emit_fn_doc(
  * @em: (transfer none): a `Em`
  * @k: (transfer none): a `Contract`
  *
- * Defined at emit.tlw:5050.
+ * Defined at emit.tlw:5054.
  *
  * Returns: (transfer full): a `str`
  */
@@ -65144,7 +65245,7 @@ tc_emit_contract_check(
  * @f: (transfer none): a `Item`
  * @kind: (transfer none): a `str`
  *
- * Defined at emit.tlw:5074.
+ * Defined at emit.tlw:5078.
  *
  * Returns: a `bool`
  */
@@ -65172,7 +65273,7 @@ tc_emit_has_contract(
  * @f: (transfer none): a `Item`
  * @out: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:5088.
+ * Defined at emit.tlw:5092.
  */
 static void
 tc_emit_emit_contract_wrapper(
@@ -65341,7 +65442,7 @@ tc_emit_emit_contract_wrapper(
  * @e: (transfer none): a `Expr`
  * @operand: (transfer none): a `Expr`
  *
- * Defined at emit.tlw:5155.
+ * Defined at emit.tlw:5159.
  *
  * Returns: (transfer full): a `CVal`
  */
@@ -65410,7 +65511,7 @@ tc_emit_emit_old(
  * @range: a `bool`
  * @body: (transfer none): a `Expr`
  *
- * Defined at emit.tlw:5184.
+ * Defined at emit.tlw:5188.
  *
  * Returns: (transfer full): a `CVal`
  */
@@ -65585,7 +65686,7 @@ tc_emit_emit_quant(
  * @id: a `i64`
  * @out: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:5255.
+ * Defined at emit.tlw:5259.
  */
 static void
 tc_emit_emit_fn(
@@ -65866,7 +65967,7 @@ tc_emit_emit_fn(
  * @defs: (transfer none): a `Buf`
  * @header: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:5388.
+ * Defined at emit.tlw:5392.
  */
 static void
 tc_emit_emit_struct_helpers(
@@ -66015,7 +66116,7 @@ tc_emit_emit_struct_helpers(
  * @defs: (transfer none): a `Buf`
  * @header: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:5452.
+ * Defined at emit.tlw:5456.
  */
 static void
 tc_emit_emit_refcount_helpers(
@@ -66123,7 +66224,7 @@ tc_emit_emit_refcount_helpers(
  * @protos: (transfer none): a `Buf`
  * @defs: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:5489.
+ * Defined at emit.tlw:5493.
  */
 static void
 tc_emit_emit_sum_helpers(
@@ -66257,7 +66358,7 @@ tc_emit_emit_sum_helpers(
  * @em: (transfer none): a `Em`
  * @it: (transfer none): a `Item`
  *
- * Defined at emit.tlw:5538.
+ * Defined at emit.tlw:5542.
  *
  * Returns: (transfer full): a `str`
  */
@@ -66365,7 +66466,7 @@ tc_emit_type_doc(
  * @henums: (transfer none): a `Buf`
  * @htypes: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:5580.
+ * Defined at emit.tlw:5584.
  */
 static void
 tc_emit_emit_types(
@@ -66769,7 +66870,7 @@ tc_emit_emit_types(
  * @em: (transfer none): a `Em`
  * @it: (transfer none): a `Item`
  *
- * Defined at emit.tlw:5763.
+ * Defined at emit.tlw:5767.
  *
  * Returns: (transfer full): a `str`
  */
@@ -66829,7 +66930,7 @@ tc_emit_emit_enum_helpers(
  * @types: (transfer none): a `Buf`
  * @clears_out: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:5793.
+ * Defined at emit.tlw:5797.
  */
 static void
 tc_emit_emit_tuple_types(
@@ -66985,7 +67086,7 @@ tc_emit_emit_tuple_types(
  * @src: (transfer none): a `str`
  * @out_name: (transfer none): a `str`
  *
- * Defined at emit.tlw:5854.
+ * Defined at emit.tlw:5858.
  *
  * Returns: (transfer full): a `str`
  */
@@ -67147,7 +67248,7 @@ tc_emit_reindent(
  * @em: (transfer none): a `Em`
  * @out: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:5964.
+ * Defined at emit.tlw:5968.
  */
 static void
 tc_emit_emit_main_wrapper(
@@ -67260,7 +67361,7 @@ tc_emit_emit_main_wrapper(
  * @em: (transfer none): a `Em`
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:6036.
+ * Defined at emit.tlw:6040.
  *
  * Returns: (transfer full): a `[str]`
  */
@@ -67311,7 +67412,7 @@ tc_emit_rl_param_types(
  * @em: (transfer none): a `Em`
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:6055.
+ * Defined at emit.tlw:6059.
  *
  * Returns: (transfer full): a `str`
  */
@@ -67356,7 +67457,7 @@ tc_emit_rl_args(
  * @em: (transfer none): a `Em`
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:6074.
+ * Defined at emit.tlw:6078.
  *
  * Returns: (transfer full): a `str`
  */
@@ -67389,7 +67490,7 @@ tc_emit_rl_signature(
  * @em: (transfer none): a `Em`
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:6084.
+ * Defined at emit.tlw:6088.
  *
  * Returns: (transfer full): a `str`
  */
@@ -67423,7 +67524,7 @@ tc_emit_rl_member(
  * @em: (transfer none): a `Em`
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:6098.
+ * Defined at emit.tlw:6102.
  *
  * Returns: (transfer full): a `str`
  */
@@ -67468,7 +67569,7 @@ tc_emit_rl_thunk(
  * @members: (transfer none): a `str`
  * @inits: (transfer none): a `[str]`
  *
- * Defined at emit.tlw:6111.
+ * Defined at emit.tlw:6115.
  *
  * Returns: (transfer full): a `str`
  */
@@ -67508,7 +67609,7 @@ tc_emit_rl_table(
  * @types: (transfer none): a `str`
  * @has_state: a `bool`
  *
- * Defined at emit.tlw:6124.
+ * Defined at emit.tlw:6128.
  *
  * Returns: (transfer full): a `str`
  */
@@ -67565,7 +67666,7 @@ tc_emit_rl_info(
  * @m: a `i64`
  * @name: (transfer none): a `str`
  *
- * Defined at emit.tlw:6149.
+ * Defined at emit.tlw:6153.
  *
  * Returns: (transfer full): a `str`
  */
@@ -67600,7 +67701,7 @@ tc_emit_state_cname(
  * @em: (transfer none): a `Em`
  * @sid: a `i64`
  *
- * Defined at emit.tlw:6157.
+ * Defined at emit.tlw:6161.
  *
  * Returns: (transfer full): a `str`
  */
@@ -67633,7 +67734,7 @@ tc_emit_state_protos(
  * @em: (transfer none): a `Em`
  * @sid: a `i64`
  *
- * Defined at emit.tlw:6172.
+ * Defined at emit.tlw:6176.
  *
  * Returns: (transfer full): a `str`
  */
@@ -67708,7 +67809,7 @@ tc_emit_state_defs(
  * @em: (transfer none): a `Em`
  * @sid: a `i64`
  *
- * Defined at emit.tlw:6200.
+ * Defined at emit.tlw:6204.
  *
  * Returns: (transfer full): a `str`
  */
@@ -67800,7 +67901,7 @@ tc_emit_state_reload_row(
  * tc_emit_lua_host_used:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at emit.tlw:6243.
+ * Defined at emit.tlw:6247.
  *
  * Returns: a `bool`
  */
@@ -67829,7 +67930,7 @@ tc_emit_lua_host_used(
 /*
  * tc_emit_lua_host_support:
  *
- * Defined at emit.tlw:6263.
+ * Defined at emit.tlw:6267.
  *
  * Returns: (transfer full): a `str`
  */
@@ -67859,7 +67960,7 @@ tc_emit_lua_host_support(
  * @dst: (transfer none): a `str`
  * @lname: (transfer none): a `str`
  *
- * Defined at emit.tlw:6281.
+ * Defined at emit.tlw:6285.
  *
  * Returns: (transfer full): a `str`
  */
@@ -67974,7 +68075,7 @@ tc_emit_lua_arg(
  * @em: (transfer none): a `Em`
  * @out: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:6334.
+ * Defined at emit.tlw:6338.
  */
 static void
 tc_emit_emit_lua_exports(
@@ -68194,7 +68295,7 @@ tc_emit_emit_lua_exports(
  * tc_emit_emit_program:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at emit.tlw:6434.
+ * Defined at emit.tlw:6438.
  *
  * Returns: (transfer full): a `str`
  */
@@ -68892,7 +68993,7 @@ tc_emit_emit_program(
  * tc_emit_drop_static_protos:
  * @text: (transfer none): a `str`
  *
- * Defined at emit.tlw:6781.
+ * Defined at emit.tlw:6785.
  *
  * Returns: (transfer full): a `str`
  */
@@ -68948,7 +69049,7 @@ tc_emit_drop_static_protos(
  * tc_emit_static_function_names:
  * @text: (transfer none): a `str`
  *
- * Defined at emit.tlw:6810.
+ * Defined at emit.tlw:6814.
  *
  * Returns: (transfer full): a `{str: bool}`
  */
@@ -68988,7 +69089,7 @@ tc_emit_static_function_names(
  * @line: (transfer none): a `str`
  * @names: (transfer none): a `{str: bool}`
  *
- * Defined at emit.tlw:6823.
+ * Defined at emit.tlw:6827.
  *
  * Returns: a `bool`
  */
@@ -69024,7 +69125,7 @@ tc_emit_calls_static_function(
  * tc_emit_public_includes:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at emit.tlw:6837.
+ * Defined at emit.tlw:6841.
  *
  * Returns: (transfer full): a `[str]`
  */
@@ -69096,7 +69197,7 @@ tc_emit_public_includes(
  * @em: (transfer none): a `Em`
  * @hbody: (transfer none): a `str`
  *
- * Defined at emit.tlw:6872.
+ * Defined at emit.tlw:6876.
  *
  * Returns: (transfer full): a `str`
  */
@@ -69199,7 +69300,7 @@ tc_emit_header_foreign_types(
  * @c: (transfer none): a `Compiler`
  * @md: (transfer none): a `Module`
  *
- * Defined at emit.tlw:6915.
+ * Defined at emit.tlw:6919.
  *
  * Returns: a `bool`
  */
@@ -69236,7 +69337,7 @@ tc_emit_gir_used(
  * @em: (transfer none): a `Em`
  * @it: (transfer none): a `Item`
  *
- * Defined at emit.tlw:6930.
+ * Defined at emit.tlw:6934.
  *
  * Returns: (transfer full): a `str`
  */
@@ -69358,7 +69459,7 @@ tc_emit_type_chunk(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at emit.tlw:6977.
+ * Defined at emit.tlw:6981.
  *
  * Returns: (transfer full): a `str`
  */
@@ -69436,7 +69537,7 @@ tc_emit_gir_type_name(
  * tc_emit_xml_escape:
  * @s: (transfer none): a `str`
  *
- * Defined at emit.tlw:6991.
+ * Defined at emit.tlw:6995.
  *
  * Returns: (transfer full): a `str`
  */
@@ -69472,7 +69573,7 @@ tc_emit_xml_escape(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at emit.tlw:7001.
+ * Defined at emit.tlw:7005.
  *
  * Returns: (transfer full): a `str`
  */
@@ -69500,7 +69601,7 @@ tc_emit_gir_array_elem(
  * @t: a `i64`
  * @ownp: a `bool`
  *
- * Defined at emit.tlw:7014.
+ * Defined at emit.tlw:7018.
  *
  * Returns: (transfer full): a `str`
  */
@@ -69548,7 +69649,7 @@ tc_emit_gir_type_elem(
  * @t: a `i64`
  * @ownp: a `bool`
  *
- * Defined at emit.tlw:7033.
+ * Defined at emit.tlw:7037.
  *
  * Returns: (transfer none): a `str`
  */
@@ -69569,7 +69670,7 @@ tc_emit_gir_transfer(
  * @c: (transfer none): a `Compiler`
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:7041.
+ * Defined at emit.tlw:7045.
  *
  * Returns: a `bool`
  */
@@ -69619,7 +69720,7 @@ tc_emit_gir_callable(
  * @method: a `bool`
  * @ind: (transfer none): a `str`
  *
- * Defined at emit.tlw:7065.
+ * Defined at emit.tlw:7069.
  *
  * Returns: (transfer full): a `str`
  */
@@ -69723,7 +69824,7 @@ tc_emit_gir_callable_xml(
  * @c: (transfer none): a `Compiler`
  * @it: (transfer none): a `Item`
  *
- * Defined at emit.tlw:7108.
+ * Defined at emit.tlw:7112.
  *
  * Returns: a `i64`
  */
@@ -69755,7 +69856,7 @@ tc_emit_gir_method_owner(
  * @c: (transfer none): a `Compiler`
  * @it: (transfer none): a `Item`
  *
- * Defined at emit.tlw:7126.
+ * Defined at emit.tlw:7130.
  *
  * Returns: a `i64`
  */
@@ -69786,7 +69887,7 @@ tc_emit_gir_ctor_of(
  * @cls: (transfer none): a `Item`
  * @pfx: (transfer none): a `str`
  *
- * Defined at emit.tlw:7140.
+ * Defined at emit.tlw:7144.
  *
  * Returns: (transfer full): a `str`
  */
@@ -69816,7 +69917,7 @@ tc_emit_gir_method_name(
  * @c: (transfer none): a `Compiler`
  * @it: (transfer none): a `Item`
  *
- * Defined at emit.tlw:7151.
+ * Defined at emit.tlw:7155.
  *
  * Returns: (transfer full): a `str`
  */
@@ -69845,7 +69946,7 @@ tc_emit_gir_parent_name(
  * @id: a `i64`
  * @pfx: (transfer none): a `str`
  *
- * Defined at emit.tlw:7168.
+ * Defined at emit.tlw:7172.
  *
  * Returns: (transfer full): a `str`
  */
@@ -70074,7 +70175,7 @@ tc_emit_gir_class_xml(
  * @em: (transfer none): a `Em`
  * @it: (transfer none): a `Item`
  *
- * Defined at emit.tlw:7271.
+ * Defined at emit.tlw:7275.
  *
  * Returns: (transfer full): a `str`
  */
@@ -70165,7 +70266,7 @@ tc_emit_gir_iface_xml(
  * @version: (transfer none): a `str`
  * @header: (transfer none): a `str`
  *
- * Defined at emit.tlw:7307.
+ * Defined at emit.tlw:7311.
  *
  * Returns: (transfer full): a `str`
  */
@@ -111604,7 +111705,7 @@ tc_unit_unit_show_vs(
  * @l: (transfer none): a `Loc`
  * @what: (transfer none): a `str`
  *
- * Defined at borrow.tlw:103.
+ * Defined at borrow.tlw:110.
  *
  * Returns: (transfer full): a `BNode`
  */
@@ -111628,7 +111729,7 @@ tc_bc_mk_node(
  * tc_bc_strs_copy:
  * @xs: (transfer none): a `[str]`
  *
- * Defined at borrow.tlw:166.
+ * Defined at borrow.tlw:181.
  *
  * Returns: (transfer full): a `[str]`
  */
@@ -111654,7 +111755,7 @@ tc_bc_strs_copy(
  * @xs: (transfer none): a `[str]`
  * @seg: (transfer none): a `str`
  *
- * Defined at borrow.tlw:175.
+ * Defined at borrow.tlw:190.
  *
  * Returns: (transfer full): a `[str]`
  */
@@ -111681,7 +111782,7 @@ tc_bc_strs_seg(
  * @a: (transfer none): a `[str]`
  * @b: (transfer none): a `[str]`
  *
- * Defined at borrow.tlw:183.
+ * Defined at borrow.tlw:198.
  *
  * Returns: (transfer full): a `[str]`
  */
@@ -111732,7 +111833,7 @@ tc_bc_strs_union(
  * @b0: (transfer full): a `BB`
  * @n: (transfer full): a `BNode`
  *
- * Defined at borrow.tlw:202.
+ * Defined at borrow.tlw:217.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -111774,7 +111875,7 @@ tc_bc_b_emit(
  * @b0: (transfer full): a `BB`
  * @l: (transfer none): a `Loc`
  *
- * Defined at borrow.tlw:217.
+ * Defined at borrow.tlw:232.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -111800,7 +111901,7 @@ tc_bc_b_detached(
  * @from: a `i64`
  * @to: a `i64`
  *
- * Defined at borrow.tlw:224.
+ * Defined at borrow.tlw:239.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -111833,7 +111934,7 @@ tc_bc_b_link(
  * @b0: (transfer full): a `BB`
  * @to: a `i64`
  *
- * Defined at borrow.tlw:233.
+ * Defined at borrow.tlw:248.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -111873,7 +111974,7 @@ tc_bc_b_link_cur(
  * @b0: (transfer full): a `BB`
  * @seg: (transfer none): a `str`
  *
- * Defined at borrow.tlw:248.
+ * Defined at borrow.tlw:263.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -111903,7 +112004,7 @@ tc_bc_b_seg(
  * @c: (transfer none): a `Compiler`
  * @l: (transfer none): a `Loc`
  *
- * Defined at borrow.tlw:255.
+ * Defined at borrow.tlw:270.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -111926,7 +112027,7 @@ tc_bc_b_free_loop(
  * tc_bc_b_none:
  * @b0: (transfer full): a `BB`
  *
- * Defined at borrow.tlw:260.
+ * Defined at borrow.tlw:275.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -111956,7 +112057,7 @@ tc_bc_b_none(
  * @vals: (transfer full): a `[str]`
  * @place: a `bool`
  *
- * Defined at borrow.tlw:267.
+ * Defined at borrow.tlw:282.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -111990,7 +112091,7 @@ tc_bc_b_set(
  * @sym: a `i64`
  * @l: (transfer none): a `Loc`
  *
- * Defined at borrow.tlw:274.
+ * Defined at borrow.tlw:289.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -112015,7 +112116,7 @@ tc_bc_b_use(
  * @l: (transfer none): a `Loc`
  * @what: (transfer none): a `str`
  *
- * Defined at borrow.tlw:278.
+ * Defined at borrow.tlw:293.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -112059,7 +112160,7 @@ tc_bc_b_inval(
  * @places: (transfer full): a `[str]`
  * @l: (transfer none): a `Loc`
  *
- * Defined at borrow.tlw:286.
+ * Defined at borrow.tlw:301.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -112086,7 +112187,7 @@ tc_bc_b_def(
  * @places: (transfer full): a `[str]`
  * @l: (transfer none): a `Loc`
  *
- * Defined at borrow.tlw:290.
+ * Defined at borrow.tlw:305.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -112121,7 +112222,7 @@ tc_bc_b_store(
  * tc_bc_b_pseudo:
  * @b0: (transfer full): a `BB`
  *
- * Defined at borrow.tlw:300.
+ * Defined at borrow.tlw:315.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -112145,7 +112246,7 @@ tc_bc_b_pseudo(
  * @b0: (transfer full): a `BB`
  * @l: (transfer none): a `Loc`
  *
- * Defined at borrow.tlw:312.
+ * Defined at borrow.tlw:327.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -112190,7 +112291,7 @@ tc_bc_b_pin(
  * @c: (transfer none): a `Compiler`
  * @e: (transfer none): a `Expr`
  *
- * Defined at borrow.tlw:332.
+ * Defined at borrow.tlw:347.
  *
  * Returns: a `bool`
  */
@@ -112209,7 +112310,7 @@ tc_bc_is_temp(
  * @c: (transfer none): a `Compiler`
  * @e: (transfer none): a `Expr`
  *
- * Defined at borrow.tlw:342.
+ * Defined at borrow.tlw:357.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -112268,7 +112369,7 @@ tc_bc_b_root(
  * @b0: (transfer full): a `BB`
  * @mark: a `i64`
  *
- * Defined at borrow.tlw:358.
+ * Defined at borrow.tlw:373.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -112311,7 +112412,7 @@ tc_bc_b_drop_temps(
  * @c: (transfer none): a `Compiler`
  * @e: (transfer none): a `Expr`
  *
- * Defined at borrow.tlw:370.
+ * Defined at borrow.tlw:385.
  *
  * Returns: a `bool`
  */
@@ -112376,7 +112477,7 @@ tc_bc_quiet_call(
  * @c: (transfer none): a `Compiler`
  * @es: (transfer none): a `[Expr]`
  *
- * Defined at borrow.tlw:382.
+ * Defined at borrow.tlw:397.
  *
  * Returns: a `bool`
  */
@@ -112403,7 +112504,7 @@ tc_bc_quiet_all(
  * @c: (transfer none): a `Compiler`
  * @e: (transfer none): a `Expr`
  *
- * Defined at borrow.tlw:395.
+ * Defined at borrow.tlw:410.
  *
  * Returns: a `bool`
  */
@@ -112571,7 +112672,7 @@ tc_bc_quiet(
  * @es: (transfer none): a `[Expr]`
  * @from: a `i64`
  *
- * Defined at borrow.tlw:442.
+ * Defined at borrow.tlw:457.
  *
  * Returns: a `bool`
  */
@@ -112598,7 +112699,7 @@ tc_bc_acts_from(
  * @es: (transfer none): a `[borrow Expr]`
  * @from: a `i64`
  *
- * Defined at borrow.tlw:454.
+ * Defined at borrow.tlw:469.
  *
  * Returns: a `bool`
  */
@@ -112625,7 +112726,7 @@ tc_bc_acts_from_refs(
  * @acts: a `bool`
  * @l: (transfer none): a `Loc`
  *
- * Defined at borrow.tlw:471.
+ * Defined at borrow.tlw:486.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -112666,10 +112767,10 @@ tc_bc_b_hold(
  * tc_bc_b_reserve:
  * @b0: (transfer full): a `BB`
  * @c: (transfer none): a `Compiler`
- * @args: (transfer none): a `[Expr]`
+ * @xs: (transfer none): a `[borrow Expr]`
  * @l: (transfer none): a `Loc`
  *
- * Defined at borrow.tlw:491.
+ * Defined at borrow.tlw:506.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -112677,23 +112778,24 @@ static TcBcBB *
 tc_bc_b_reserve(
 	TcBcBB *b0,
 	TcTyCompiler *c,
-	GPtrArray *args,
+	GPtrArray *xs,
 	TcDiagLoc *l
 ){
 	g_autoptr(TcBcBB) b0_owned = NULL;
 	b0_owned = b0;
+	(void)l;
 	{
 		gint64 before = 0;
 		g_autoptr(TcBcBB) b = NULL;
 		before = ((gint64)((b0_owned)->held)->len);
-		b = tc_bc_b_hold(g_steal_pointer(&b0_owned), tc_bc_acts_from(c, args, 0), l);
+		b = tc_bc_b_follow(g_steal_pointer(&b0_owned), c, xs, 0);
 		if ((((gint64)((b)->held)->len) > before)) {
 			gint64 p = 0;
-			p = g_array_index((b)->held, gint64, tlw_array_pop_check((b)->held->len));
+			p = g_array_index((b)->held, gint64, tlw_index(before, (b)->held->len));
 			{
-				gboolean tlw_e0 = 0;
-				tlw_e0 = TRUE;
-				g_hash_table_insert((b)->recvs, tlw_box_i64(p), g_memdup2(&tlw_e0, sizeof(tlw_e0)));
+				gint64 tlw_e0 = 0;
+				tlw_e0 = tc_bc_ROLE_RECEIVER;
+				g_hash_table_insert((b)->roles, tlw_box_i64(p), g_memdup2(&tlw_e0, sizeof(tlw_e0)));
 			}
 		}
 		return g_steal_pointer(&b);
@@ -112704,7 +112806,7 @@ tc_bc_b_reserve(
  * tc_bc_plain:
  * @e: (transfer none): a `Expr`
  *
- * Defined at borrow.tlw:506.
+ * Defined at borrow.tlw:521.
  *
  * Returns: a `bool`
  */
@@ -112734,7 +112836,7 @@ tc_bc_plain(
  * @mark: a `i64`
  * @l: (transfer none): a `Loc`
  *
- * Defined at borrow.tlw:515.
+ * Defined at borrow.tlw:530.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -112773,7 +112875,7 @@ tc_bc_b_release(
  * @c: (transfer none): a `Compiler`
  * @e: (transfer none): a `Expr`
  *
- * Defined at borrow.tlw:525.
+ * Defined at borrow.tlw:540.
  *
  * Returns: a `bool`
  */
@@ -112789,7 +112891,7 @@ tc_bc_result_carries(
  * tc_bc_b_open:
  * @b0: (transfer full): a `BB`
  *
- * Defined at borrow.tlw:531.
+ * Defined at borrow.tlw:546.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -112818,7 +112920,7 @@ tc_bc_b_open(
  * @mark: a `i64`
  * @l: (transfer none): a `Loc`
  *
- * Defined at borrow.tlw:538.
+ * Defined at borrow.tlw:553.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -112860,7 +112962,7 @@ tc_bc_b_free_to(
  * @c: (transfer none): a `Compiler`
  * @l: (transfer none): a `Loc`
  *
- * Defined at borrow.tlw:549.
+ * Defined at borrow.tlw:564.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -112906,7 +113008,7 @@ tc_bc_b_close(
  * @c: (transfer none): a `Compiler`
  * @s: a `i64`
  *
- * Defined at borrow.tlw:560.
+ * Defined at borrow.tlw:575.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -112937,7 +113039,7 @@ tc_bc_b_owned(
  * @c: (transfer none): a `Compiler`
  * @item: a `i64`
  *
- * Defined at borrow.tlw:571.
+ * Defined at borrow.tlw:586.
  *
  * Returns: a `bool`
  */
@@ -112954,7 +113056,7 @@ tc_bc_gir_item(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at borrow.tlw:580.
+ * Defined at borrow.tlw:595.
  *
  * Returns: a `bool`
  */
@@ -113006,7 +113108,7 @@ tc_bc_tracked(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at borrow.tlw:599.
+ * Defined at borrow.tlw:614.
  *
  * Returns: a `bool`
  */
@@ -113023,7 +113125,7 @@ tc_bc_carries(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at borrow.tlw:604.
+ * Defined at borrow.tlw:619.
  *
  * Returns: a `bool`
  */
@@ -113042,7 +113144,7 @@ tc_bc_elem_borrows(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at borrow.tlw:611.
+ * Defined at borrow.tlw:626.
  *
  * Returns: a `bool`
  */
@@ -113063,7 +113165,7 @@ tc_bc_holds_direct(
  * @f: (transfer none): a `Field`
  * @borrowing: a `bool`
  *
- * Defined at borrow.tlw:616.
+ * Defined at borrow.tlw:631.
  *
  * Returns: a `i64`
  */
@@ -113085,7 +113187,7 @@ tc_bc_field_slot(
  * @t: a `i64`
  * @borrowing: a `bool`
  *
- * Defined at borrow.tlw:628.
+ * Defined at borrow.tlw:643.
  *
  * Returns: (transfer full): a `[i64]`
  */
@@ -113184,7 +113286,7 @@ tc_bc_slot_types(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at borrow.tlw:670.
+ * Defined at borrow.tlw:685.
  *
  * Returns: a `bool`
  */
@@ -113209,7 +113311,7 @@ tc_bc_holds_borrows(
  * tc_bc_holds_table:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at borrow.tlw:682.
+ * Defined at borrow.tlw:697.
  *
  * Returns: (transfer full): a `[bool]`
  */
@@ -113303,7 +113405,7 @@ tc_bc_holds_table(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at borrow.tlw:713.
+ * Defined at borrow.tlw:728.
  *
  * Returns: (transfer full): a `str`
  */
@@ -113329,7 +113431,7 @@ tc_bc_elem_seg(
  * @t: a `i64`
  * @name: (transfer none): a `str`
  *
- * Defined at borrow.tlw:725.
+ * Defined at borrow.tlw:740.
  *
  * Returns: (transfer full): a `str`
  */
@@ -113361,7 +113463,7 @@ tc_bc_field_seg(
  * @t: a `i64`
  * @i: a `i64`
  *
- * Defined at borrow.tlw:741.
+ * Defined at borrow.tlw:756.
  *
  * Returns: (transfer full): a `str`
  */
@@ -113384,7 +113486,7 @@ tc_bc_tuple_seg(
  * @c: (transfer none): a `Compiler`
  * @s: a `i64`
  *
- * Defined at borrow.tlw:752.
+ * Defined at borrow.tlw:767.
  *
  * Returns: a `bool`
  */
@@ -113406,7 +113508,7 @@ tc_bc_expandable(
  * @c: (transfer none): a `Compiler`
  * @s: a `i64`
  *
- * Defined at borrow.tlw:761.
+ * Defined at borrow.tlw:776.
  *
  * Returns: a `bool`
  */
@@ -113423,7 +113525,7 @@ tc_bc_borrowed_param(
  * @c: (transfer none): a `Compiler`
  * @s: a `i64`
  *
- * Defined at borrow.tlw:766.
+ * Defined at borrow.tlw:781.
  *
  * Returns: a `bool`
  */
@@ -113441,7 +113543,7 @@ tc_bc_outer_root(
  * @c: (transfer none): a `Compiler`
  * @es: (transfer none): a `[Expr]`
  *
- * Defined at borrow.tlw:772.
+ * Defined at borrow.tlw:787.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -113474,17 +113576,760 @@ tc_bc_b_exprs(
 }
 
 /*
+ * tc_bc_acts_inline:
+ * @c: (transfer none): a `Compiler`
+ * @e: (transfer none): a `Expr`
+ *
+ * Defined at borrow.tlw:804.
+ *
+ * Returns: a `bool`
+ */
+static gboolean
+tc_bc_acts_inline(
+	TcTyCompiler *c,
+	TcAstExpr *e
+){
+	tlw_tail:
+	{
+		{
+			if (tc_bc_quiet(c, e)) {
+				return FALSE;
+			}
+			{
+				GPtrArray *parts = NULL;
+				TcAstExpr *inner = NULL;
+				TcAstExpr *obj = NULL;
+				TcAstExpr *obj_2 = NULL;
+				TcAstExpr *index_ = NULL;
+				TcAstExpr *obj_3 = NULL;
+				TcAstExpr *lo = NULL;
+				TcAstExpr *hi = NULL;
+				TcAstExpr *operand = NULL;
+				TcAstExpr *operand_2 = NULL;
+				TcAstExpr *operand_3 = NULL;
+				TcAstExpr *lhs = NULL;
+				TcAstExpr *rhs = NULL;
+				TcAstExpr *lhs_2 = NULL;
+				TcAstExpr *rhs_2 = NULL;
+				GPtrArray *elems = NULL;
+				GPtrArray *fields = NULL;
+				TcAstExpr *callee = NULL;
+				GPtrArray *args = NULL;
+				if ((((e)->k)->tag == TC_AST_EXPR_K_E_TRY)) {
+					return FALSE;
+				}
+				else if ((((e)->k)->tag == TC_AST_EXPR_K_E_MATCH)) {
+					return FALSE;
+				}
+				else if ((((e)->k)->tag == TC_AST_EXPR_K_E_BLOCK)) {
+					return FALSE;
+				}
+				else if ((((e)->k)->tag == TC_AST_EXPR_K_E_ARRAY)) {
+					return FALSE;
+				}
+				else if ((((e)->k)->tag == TC_AST_EXPR_K_E_MAP)) {
+					return FALSE;
+				}
+				else if ((((e)->k)->tag == TC_AST_EXPR_K_E_AWAIT)) {
+					return FALSE;
+				}
+				else if ((((e)->k)->tag == TC_AST_EXPR_K_E_COMMAND)) {
+					return FALSE;
+				}
+				else if ((((e)->k)->tag == TC_AST_EXPR_K_E_STR)) {
+					parts = ((e)->k)->u.e_str.parts;
+					{
+						guint tlw_i0 = 0;
+						TcAstStrPart *pt = NULL;
+						for (tlw_i0 = 0; tlw_i0 < parts->len; tlw_i0++) {
+							pt = (TcAstStrPart *)g_ptr_array_index(parts, tlw_i0);
+							{
+								TcAstExpr *x = NULL;
+								if (((pt)->expr != NULL)) {
+									x = (pt)->expr;
+									if (tc_bc_acts_inline(c, x)) {
+										return TRUE;
+									}
+								}
+								else {
+								}
+							}
+						}
+					}
+					return FALSE;
+				}
+				else if ((((e)->k)->tag == TC_AST_EXPR_K_E_SOME)) {
+					inner = ((e)->k)->u.e_some.inner;
+					{
+						TcTyCompiler * tlw_tc1 = c;
+						TcAstExpr * tlw_tc2 = inner;
+						c = tlw_tc1;
+						e = tlw_tc2;
+					}
+					goto tlw_tail;
+				}
+				else if ((((e)->k)->tag == TC_AST_EXPR_K_E_FIELD)) {
+					obj = ((e)->k)->u.e_field.obj;
+					return (((e)->builtin == TC_AST_BUILTIN_B_PROP) || tc_bc_acts_inline(c, obj));
+				}
+				else if ((((e)->k)->tag == TC_AST_EXPR_K_E_INDEX)) {
+					obj_2 = ((e)->k)->u.e_index.obj;
+					index_ = ((e)->k)->u.e_index.index_;
+					return (tc_bc_acts_inline(c, obj_2) || tc_bc_acts_inline(c, index_));
+				}
+				else if ((((e)->k)->tag == TC_AST_EXPR_K_E_SLICE)) {
+					obj_3 = ((e)->k)->u.e_slice.obj;
+					lo = ((e)->k)->u.e_slice.lo;
+					hi = ((e)->k)->u.e_slice.hi;
+					{
+						TcAstExpr *h = NULL;
+						if ((hi != NULL)) {
+							h = hi;
+							if (tc_bc_acts_inline(c, h)) {
+								return TRUE;
+							}
+						}
+						else {
+						}
+					}
+					return (tc_bc_acts_inline(c, obj_3) || tc_bc_acts_inline(c, lo));
+				}
+				else if ((((e)->k)->tag == TC_AST_EXPR_K_E_UNARY)) {
+					operand = ((e)->k)->u.e_unary.operand;
+					return (((e)->op_fn >= 0) || tc_bc_acts_inline(c, operand));
+				}
+				else if ((((e)->k)->tag == TC_AST_EXPR_K_E_CAST)) {
+					operand_2 = ((e)->k)->u.e_cast.operand;
+					{
+						TcTyCompiler * tlw_tc3 = c;
+						TcAstExpr * tlw_tc4 = operand_2;
+						c = tlw_tc3;
+						e = tlw_tc4;
+					}
+					goto tlw_tail;
+				}
+				else if ((((e)->k)->tag == TC_AST_EXPR_K_E_IS)) {
+					operand_3 = ((e)->k)->u.e_is.operand;
+					{
+						TcTyCompiler * tlw_tc5 = c;
+						TcAstExpr * tlw_tc6 = operand_3;
+						c = tlw_tc5;
+						e = tlw_tc6;
+					}
+					goto tlw_tail;
+				}
+				else if ((((e)->k)->tag == TC_AST_EXPR_K_E_BINARY)) {
+					lhs = ((e)->k)->u.e_binary.lhs;
+					rhs = ((e)->k)->u.e_binary.rhs;
+					return ((((e)->op_fn >= 0) || tc_bc_acts_inline(c, lhs)) || tc_bc_acts_inline(c, rhs));
+				}
+				else if ((((e)->k)->tag == TC_AST_EXPR_K_E_COALESCE)) {
+					lhs_2 = ((e)->k)->u.e_coalesce.lhs;
+					rhs_2 = ((e)->k)->u.e_coalesce.rhs;
+					return (tc_bc_acts_inline(c, lhs_2) || tc_bc_acts_inline(c, rhs_2));
+				}
+				else if ((((e)->k)->tag == TC_AST_EXPR_K_E_TUPLE)) {
+					elems = ((e)->k)->u.e_tuple.elems;
+					{
+						guint tlw_i7 = 0;
+						TcAstExpr *x_2 = NULL;
+						for (tlw_i7 = 0; tlw_i7 < elems->len; tlw_i7++) {
+							x_2 = (TcAstExpr *)g_ptr_array_index(elems, tlw_i7);
+							if (tc_bc_acts_inline(c, x_2)) {
+								return TRUE;
+							}
+						}
+					}
+					return FALSE;
+				}
+				else if ((((e)->k)->tag == TC_AST_EXPR_K_E_CONSTRUCT)) {
+					fields = ((e)->k)->u.e_construct.fields;
+					{
+						guint tlw_i8 = 0;
+						TcAstFieldInit *fi = NULL;
+						for (tlw_i8 = 0; tlw_i8 < fields->len; tlw_i8++) {
+							fi = (TcAstFieldInit *)g_ptr_array_index(fields, tlw_i8);
+							if (tc_bc_acts_inline(c, (fi)->value)) {
+								return TRUE;
+							}
+						}
+					}
+					return FALSE;
+				}
+				else if ((((e)->k)->tag == TC_AST_EXPR_K_E_CALL)) {
+					callee = ((e)->k)->u.e_call.callee;
+					args = ((e)->k)->u.e_call.args;
+					if ((!tc_bc_quiet_call(c, e))) {
+						return TRUE;
+					}
+					{
+						guint tlw_i9 = 0;
+						TcAstExpr *x_3 = NULL;
+						for (tlw_i9 = 0; tlw_i9 < args->len; tlw_i9++) {
+							x_3 = (TcAstExpr *)g_ptr_array_index(args, tlw_i9);
+							if (tc_bc_acts_inline(c, x_3)) {
+								return TRUE;
+							}
+						}
+					}
+					{
+						TcAstExpr *obj_4 = NULL;
+						if ((((callee)->k)->tag == TC_AST_EXPR_K_E_FIELD)) {
+							obj_4 = ((callee)->k)->u.e_field.obj;
+							return ((e)->is_method && tc_bc_acts_inline(c, obj_4));
+						}
+						else {
+							return FALSE;
+						}
+					}
+				}
+				else {
+					return TRUE;
+				}
+			}
+		}
+	}
+	tlw_unreachable();
+}
+
+/*
+ * tc_bc_b_peek:
+ * @b0: (transfer full): a `BB`
+ * @c: (transfer none): a `Compiler`
+ * @e: (transfer none): a `Expr`
+ *
+ * Defined at borrow.tlw:889.
+ *
+ * Returns: (transfer full): a `BB`
+ */
+static TcBcBB *
+tc_bc_b_peek(
+	TcBcBB *b0,
+	TcTyCompiler *c,
+	TcAstExpr *e
+){
+	g_autoptr(TcBcBB) b0_owned = NULL;
+	b0_owned = b0;
+	{
+		g_autoptr(TcBcBB) b = NULL;
+		gint64 cur = 0;
+		gint64 temps = 0;
+		gint64 held = 0;
+		gint64 nodes = 0;
+		gint64 base = 0;
+		gint64 side = 0;
+		gboolean named = 0;
+		b = g_steal_pointer(&b0_owned);
+		cur = (b)->cur;
+		temps = ((gint64)((b)->temps)->len);
+		held = ((gint64)((b)->held)->len);
+		nodes = ((gint64)((b)->nodes)->len);
+		base = (b)->pseudo;
+		{
+			TcBcBB *tlw_n0 = NULL;
+			tlw_n0 = tc_bc_b_detached(g_steal_pointer(&b), (e)->loc);
+			g_clear_pointer(&b, tc_bc_bb_free);
+			b = tlw_n0;
+		}
+		side = (b)->made;
+		(b)->cur = side;
+		{
+			GPtrArray *tlw_n1 = NULL;
+			tlw_n1 = g_ptr_array_new_with_free_func(g_free);
+			g_clear_pointer(&(b)->trail, g_ptr_array_unref);
+			(b)->trail = tlw_n1;
+		}
+		(b)->peeking = TRUE;
+		(b)->settled = 0;
+		{
+			TcBcBB *tlw_n2 = NULL;
+			tlw_n2 = tc_bc_b_expr(g_steal_pointer(&b), c, e);
+			g_clear_pointer(&b, tc_bc_bb_free);
+			b = tlw_n2;
+		}
+		(b)->peeking = FALSE;
+		while ((((gint64)((b)->temps)->len) > temps)) {
+			{
+				gint64 tlw_e3 = 0;
+				tlw_e3 = g_array_index((b)->temps, gint64, tlw_array_pop_check((b)->temps->len));
+				g_array_set_size((b)->temps, (b)->temps->len - 1);
+				(void)(tlw_e3);
+			}
+			tc_diag_loc_free(((TcDiagLoc *)tlw_ptr_array_pop((b)->temp_locs)));
+		}
+		while ((((gint64)((b)->held)->len) > held)) {
+			{
+				gint64 tlw_e4 = 0;
+				tlw_e4 = g_array_index((b)->held, gint64, tlw_array_pop_check((b)->held->len));
+				g_array_set_size((b)->held, (b)->held->len - 1);
+				(void)(tlw_e4);
+			}
+		}
+		named = FALSE;
+		{
+			guint tlw_i5 = 0;
+			const gchar *q = NULL;
+			for (tlw_i5 = 0; tlw_i5 < (b)->trail->len; tlw_i5++) {
+				q = (const gchar *)g_ptr_array_index((b)->trail, tlw_i5);
+				named = ((named || tlw_str_starts_with(q, "@")) || (tc_bc_place_root_sym(q) >= base));
+			}
+		}
+		if ((!named)) {
+			while ((((gint64)((b)->nodes)->len) > nodes)) {
+				tc_bc_b_node_free(((TcBcBNode *)tlw_ptr_array_pop((b)->nodes)));
+			}
+			while (((b)->pseudo > base)) {
+				(b)->pseudo -= 1;
+				{
+					gint64 tlw_k6 = 0;
+					tlw_k6 = (b)->pseudo;
+					(void)g_hash_table_remove((b)->roles, &tlw_k6);
+				}
+				{
+					gint64 tlw_k7 = 0;
+					tlw_k7 = (b)->pseudo;
+					(void)g_hash_table_remove((b)->made_temps, &tlw_k7);
+				}
+			}
+		}
+		(b)->cur = cur;
+		return g_steal_pointer(&b);
+	}
+}
+
+/*
+ * tc_bc_runs_before:
+ * @e: (transfer none): a `Expr`
+ *
+ * Defined at borrow.tlw:931.
+ *
+ * Returns: a `bool`
+ */
+static gboolean
+tc_bc_runs_before(
+	TcAstExpr *e
+){
+	{
+		GPtrArray *elems = NULL;
+		GPtrArray *keys = NULL;
+		if ((((e)->k)->tag == TC_AST_EXPR_K_E_TRY)) {
+			return TRUE;
+		}
+		else if ((((e)->k)->tag == TC_AST_EXPR_K_E_MATCH)) {
+			return TRUE;
+		}
+		else if ((((e)->k)->tag == TC_AST_EXPR_K_E_BLOCK)) {
+			return TRUE;
+		}
+		else if ((((e)->k)->tag == TC_AST_EXPR_K_E_ARRAY)) {
+			elems = ((e)->k)->u.e_array.elems;
+			return (((gint64)(elems)->len) > 0);
+		}
+		else if ((((e)->k)->tag == TC_AST_EXPR_K_E_MAP)) {
+			keys = ((e)->k)->u.e_map.keys;
+			return (((gint64)(keys)->len) > 0);
+		}
+		else if ((((e)->k)->tag == TC_AST_EXPR_K_E_AWAIT)) {
+			return TRUE;
+		}
+		else if ((((e)->k)->tag == TC_AST_EXPR_K_E_COMMAND)) {
+			return TRUE;
+		}
+		else {
+			return FALSE;
+		}
+	}
+	tlw_unreachable();
+}
+
+/*
+ * tc_bc_reads:
+ * @e: (transfer none): a `Expr`
+ *
+ * Defined at borrow.tlw:945.
+ *
+ * Returns: a `bool`
+ */
+static gboolean
+tc_bc_reads(
+	TcAstExpr *e
+){
+	if ((((e)->k)->tag == TC_AST_EXPR_K_E_INT)) {
+		return FALSE;
+	}
+	else if ((((e)->k)->tag == TC_AST_EXPR_K_E_FLOAT)) {
+		return FALSE;
+	}
+	else if ((((e)->k)->tag == TC_AST_EXPR_K_E_CHAR)) {
+		return FALSE;
+	}
+	else if ((((e)->k)->tag == TC_AST_EXPR_K_E_BOOL)) {
+		return FALSE;
+	}
+	else if ((((e)->k)->tag == TC_AST_EXPR_K_E_NONE)) {
+		return FALSE;
+	}
+	else if ((((e)->k)->tag == TC_AST_EXPR_K_E_ENUM_SHORT)) {
+		return FALSE;
+	}
+	else if ((((e)->k)->tag == TC_AST_EXPR_K_E_UUID)) {
+		return FALSE;
+	}
+	else {
+		return TRUE;
+	}
+	tlw_unreachable();
+}
+
+/*
+ * tc_bc_b_hold_reads:
+ * @b0: (transfer full): a `BB`
+ * @c: (transfer none): a `Compiler`
+ * @es: (transfer none): a `[borrow Expr]`
+ * @from: a `i64`
+ * @to: a `i64`
+ * @l: (transfer none): a `Loc`
+ *
+ * Defined at borrow.tlw:959.
+ *
+ * Returns: (transfer full): a `BB`
+ */
+static TcBcBB *
+tc_bc_b_hold_reads(
+	TcBcBB *b0,
+	TcTyCompiler *c,
+	GPtrArray *es,
+	gint64 from,
+	gint64 to,
+	TcDiagLoc *l
+){
+	g_autoptr(TcBcBB) b0_owned = NULL;
+	b0_owned = b0;
+	{
+		g_autoptr(TcBcBB) b = NULL;
+		g_autoptr(GPtrArray) all = NULL;
+		gint64 p = 0;
+		b = g_steal_pointer(&b0_owned);
+		all = g_ptr_array_new_with_free_func(g_free);
+		{
+			gint64 j = 0;
+			gint64 tlw_end0 = 0;
+			tlw_end0 = to;
+			for (j = from; j < tlw_end0; j++) {
+				if (tc_bc_reads(((TcAstExpr *)g_ptr_array_index(es, tlw_index(j, es->len))))) {
+					{
+						TcBcBB *tlw_n1 = NULL;
+						tlw_n1 = tc_bc_b_peek(g_steal_pointer(&b), c, ((TcAstExpr *)g_ptr_array_index(es, tlw_index(j, es->len))));
+						g_clear_pointer(&b, tc_bc_bb_free);
+						b = tlw_n1;
+					}
+					{
+						GPtrArray *tlw_n2 = NULL;
+						tlw_n2 = tc_bc_strs_union(all, (b)->trail);
+						g_clear_pointer(&all, g_ptr_array_unref);
+						all = tlw_n2;
+					}
+				}
+			}
+		}
+		{
+			GPtrArray *tlw_n3 = NULL;
+			tlw_n3 = g_ptr_array_new_with_free_func(g_free);
+			g_clear_pointer(&(b)->trail, g_ptr_array_unref);
+			(b)->trail = tlw_n3;
+		}
+		if ((((gint64)(all)->len) == 0)) {
+			(b)->made = (-1);
+			return g_steal_pointer(&b);
+		}
+		{
+			TcBcBB *tlw_n4 = NULL;
+			tlw_n4 = tc_bc_b_pseudo(g_steal_pointer(&b));
+			g_clear_pointer(&b, tc_bc_bb_free);
+			b = tlw_n4;
+		}
+		p = (b)->made;
+		{
+			TcBcBB *tlw_n5 = NULL;
+			tlw_n5 = tc_bc_b_def(g_steal_pointer(&b), p, g_steal_pointer(&all), l);
+			g_clear_pointer(&b, tc_bc_bb_free);
+			b = tlw_n5;
+		}
+		{
+			gint64 tlw_e6 = 0;
+			tlw_e6 = tc_bc_ROLE_OPERAND;
+			g_hash_table_insert((b)->roles, tlw_box_i64(p), g_memdup2(&tlw_e6, sizeof(tlw_e6)));
+		}
+		(b)->made = p;
+		return g_steal_pointer(&b);
+	}
+}
+
+/*
+ * tc_bc_b_lead:
+ * @b0: (transfer full): a `BB`
+ * @c: (transfer none): a `Compiler`
+ * @es: (transfer none): a `[borrow Expr]`
+ * @k: a `i64`
+ *
+ * Defined at borrow.tlw:988.
+ *
+ * Returns: (transfer full): a `BB`
+ */
+static TcBcBB *
+tc_bc_b_lead(
+	TcBcBB *b0,
+	TcTyCompiler *c,
+	GPtrArray *es,
+	gint64 k
+){
+	g_autoptr(TcBcBB) b0_owned = NULL;
+	b0_owned = b0;
+	{
+		g_autoptr(TcBcBB) b = NULL;
+		gint64 p = 0;
+		b = g_steal_pointer(&b0_owned);
+		p = (-1);
+		if (((((!(b)->peeking) && ((b)->cur >= 0)) && ((k + 1) < ((gint64)(es)->len))) && tc_bc_acts_inline(c, ((TcAstExpr *)g_ptr_array_index(es, tlw_index(k, es->len)))))) {
+			g_autoptr(TcDiagLoc) l = NULL;
+			l = tc_diag_loc_copy((((TcAstExpr *)g_ptr_array_index(es, tlw_index((k + 1), es->len))))->loc);
+			{
+				TcBcBB *tlw_n0 = NULL;
+				tlw_n0 = tc_bc_b_hold_reads(g_steal_pointer(&b), c, es, (k + 1), ((gint64)(es)->len), l);
+				g_clear_pointer(&b, tc_bc_bb_free);
+				b = tlw_n0;
+			}
+			p = (b)->made;
+		}
+		{
+			gint64 tlw_e1 = 0;
+			tlw_e1 = p;
+			g_array_append_vals((b)->leads, &tlw_e1, 1);
+		}
+		return g_steal_pointer(&b);
+	}
+}
+
+/*
+ * tc_bc_b_follow:
+ * @b0: (transfer full): a `BB`
+ * @c: (transfer none): a `Compiler`
+ * @es: (transfer none): a `[borrow Expr]`
+ * @k: a `i64`
+ *
+ * Defined at borrow.tlw:1001.
+ *
+ * Returns: (transfer full): a `BB`
+ */
+static TcBcBB *
+tc_bc_b_follow(
+	TcBcBB *b0,
+	TcTyCompiler *c,
+	GPtrArray *es,
+	gint64 k
+){
+	g_autoptr(TcBcBB) b0_owned = NULL;
+	b0_owned = b0;
+	{
+		g_autoptr(TcBcBB) b = NULL;
+		gint64 p = 0;
+		gboolean later = 0;
+		gint64 j = 0;
+		b = g_steal_pointer(&b0_owned);
+		{
+			gint64 tlw_e0 = 0;
+			tlw_e0 = g_array_index((b)->leads, gint64, tlw_array_pop_check((b)->leads->len));
+			g_array_set_size((b)->leads, (b)->leads->len - 1);
+			p = tlw_e0;
+		}
+		if ((p >= 0)) {
+			{
+				TcBcBB *tlw_n1 = NULL;
+				tlw_n1 = tc_bc_b_use(g_steal_pointer(&b), p, (((TcAstExpr *)g_ptr_array_index(es, tlw_index(k, es->len))))->loc);
+				g_clear_pointer(&b, tc_bc_bb_free);
+				b = tlw_n1;
+			}
+		}
+		if ((b)->peeking) {
+			return g_steal_pointer(&b);
+		}
+		{
+			TcBcBB *tlw_n2 = NULL;
+			tlw_n2 = tc_bc_b_hold(g_steal_pointer(&b), tc_bc_acts_from_refs(c, es, (k + 1)), (((TcAstExpr *)g_ptr_array_index(es, tlw_index(k, es->len))))->loc);
+			g_clear_pointer(&b, tc_bc_bb_free);
+			b = tlw_n2;
+		}
+		later = FALSE;
+		j = (k + 1);
+		while ((j < ((gint64)(es)->len))) {
+			later = (later || tc_bc_acts_inline(c, ((TcAstExpr *)g_ptr_array_index(es, tlw_index(j, es->len)))));
+			j += 1;
+		}
+		if ((later && ((b)->cur >= 0))) {
+			g_autoptr(GPtrArray) vals = NULL;
+			gboolean place = 0;
+			vals = tc_bc_strs_copy((b)->vals);
+			place = (b)->vals_place;
+			{
+				TcBcBB *tlw_n3 = NULL;
+				tlw_n3 = tc_bc_b_hold_reads(g_steal_pointer(&b), c, es, k, (k + 1), (((TcAstExpr *)g_ptr_array_index(es, tlw_index(k, es->len))))->loc);
+				g_clear_pointer(&b, tc_bc_bb_free);
+				b = tlw_n3;
+			}
+			if (((b)->made >= 0)) {
+				gint64 q = 0;
+				q = (b)->made;
+				{
+					gint64 tlw_e4 = 0;
+					tlw_e4 = q;
+					g_array_append_vals((b)->held, &tlw_e4, 1);
+				}
+			}
+			{
+				TcBcBB *tlw_n5 = NULL;
+				tlw_n5 = tc_bc_b_set(g_steal_pointer(&b), g_steal_pointer(&vals), place);
+				g_clear_pointer(&b, tc_bc_bb_free);
+				b = tlw_n5;
+			}
+		}
+		return g_steal_pointer(&b);
+	}
+}
+
+/*
+ * tc_bc_call_operands:
+ * @recv_: (transfer none) (nullable): a `?Expr`
+ * @args: (transfer none): a `[Expr]`
+ *
+ * Defined at borrow.tlw:1031.
+ *
+ * Returns: (transfer full): a `[borrow Expr]`
+ */
+static GPtrArray *
+tc_bc_call_operands(
+	TcAstExpr *recv_,
+	GPtrArray *args
+){
+	g_autoptr(GPtrArray) xs = NULL;
+	xs = g_ptr_array_new();
+	{
+		TcAstExpr *r = NULL;
+		if ((recv_ != NULL)) {
+			r = recv_;
+			g_ptr_array_add(xs, (gpointer)r);
+		}
+		else {
+		}
+	}
+	{
+		guint tlw_i0 = 0;
+		TcAstExpr *a = NULL;
+		for (tlw_i0 = 0; tlw_i0 < args->len; tlw_i0++) {
+			a = (TcAstExpr *)g_ptr_array_index(args, tlw_i0);
+			g_ptr_array_add(xs, (gpointer)a);
+		}
+	}
+	return g_steal_pointer(&xs);
+}
+
+/*
+ * tc_bc_b_callee:
+ * @b0: (transfer full): a `BB`
+ * @c: (transfer none): a `Compiler`
+ * @callee: (transfer none): a `Expr`
+ * @args: (transfer none): a `[Expr]`
+ *
+ * Defined at borrow.tlw:1045.
+ *
+ * Returns: (transfer full): a `BB`
+ */
+static TcBcBB *
+tc_bc_b_callee(
+	TcBcBB *b0,
+	TcTyCompiler *c,
+	TcAstExpr *callee,
+	GPtrArray *args
+){
+	g_autoptr(TcBcBB) b0_owned = NULL;
+	b0_owned = b0;
+	{
+		g_autoptr(TcBcBB) b = NULL;
+		g_autoptr(GPtrArray) xs = NULL;
+		b = g_steal_pointer(&b0_owned);
+		xs = tc_bc_call_operands(callee, args);
+		{
+			gint64 tlw_e0 = 0;
+			tlw_e0 = (-1);
+			g_array_append_vals((b)->leads, &tlw_e0, 1);
+		}
+		return tc_bc_b_follow(g_steal_pointer(&b), c, xs, 0);
+	}
+}
+
+/*
  * tc_bc_b_operands:
  * @b0: (transfer full): a `BB`
  * @c: (transfer none): a `Compiler`
  * @es: (transfer none): a `[borrow Expr]`
  *
- * Defined at borrow.tlw:785.
+ * Defined at borrow.tlw:1056.
  *
  * Returns: (transfer full): a `BB`
  */
 static TcBcBB *
 tc_bc_b_operands(
+	TcBcBB *b0,
+	TcTyCompiler *c,
+	GPtrArray *es
+){
+	g_autoptr(TcBcBB) b0_owned = NULL;
+	b0_owned = b0;
+	{
+		g_autoptr(TcBcBB) b = NULL;
+		b = g_steal_pointer(&b0_owned);
+		{
+			guint tlw_i0 = 0;
+			gint64 i = 0;
+			TcAstExpr *x = NULL;
+			for (tlw_i0 = 0; tlw_i0 < es->len; tlw_i0++) {
+				i = (gint64)tlw_i0;
+				x = (TcAstExpr *)g_ptr_array_index(es, tlw_i0);
+				{
+					TcBcBB *tlw_n1 = NULL;
+					tlw_n1 = tc_bc_b_lead(g_steal_pointer(&b), c, es, i);
+					g_clear_pointer(&b, tc_bc_bb_free);
+					b = tlw_n1;
+				}
+				{
+					TcBcBB *tlw_n2 = NULL;
+					tlw_n2 = tc_bc_b_expr(g_steal_pointer(&b), c, x);
+					g_clear_pointer(&b, tc_bc_bb_free);
+					b = tlw_n2;
+				}
+				{
+					TcBcBB *tlw_n3 = NULL;
+					tlw_n3 = tc_bc_b_follow(g_steal_pointer(&b), c, es, i);
+					g_clear_pointer(&b, tc_bc_bb_free);
+					b = tlw_n3;
+				}
+			}
+		}
+		return g_steal_pointer(&b);
+	}
+}
+
+/*
+ * tc_bc_b_in_order:
+ * @b0: (transfer full): a `BB`
+ * @c: (transfer none): a `Compiler`
+ * @es: (transfer none): a `[borrow Expr]`
+ *
+ * Defined at borrow.tlw:1067.
+ *
+ * Returns: (transfer full): a `BB`
+ */
+static TcBcBB *
+tc_bc_b_in_order(
 	TcBcBB *b0,
 	TcTyCompiler *c,
 	GPtrArray *es
@@ -113524,7 +114369,7 @@ tc_bc_b_operands(
  * @b: (transfer none): a `BB`
  * @borrow_slot: a `bool`
  *
- * Defined at borrow.tlw:796.
+ * Defined at borrow.tlw:1078.
  *
  * Returns: (transfer full): a `[str]`
  */
@@ -113545,12 +114390,64 @@ tc_bc_slot_vals(
  * @c: (transfer none): a `Compiler`
  * @e: (transfer none): a `Expr`
  *
- * Defined at borrow.tlw:807.
+ * Defined at borrow.tlw:1089.
  *
  * Returns: (transfer full): a `BB`
  */
 static TcBcBB *
 tc_bc_b_expr(
+	TcBcBB *b0,
+	TcTyCompiler *c,
+	TcAstExpr *e
+){
+	g_autoptr(TcBcBB) b0_owned = NULL;
+	b0_owned = b0;
+	{
+		g_autoptr(TcBcBB) b = NULL;
+		gboolean apart = 0;
+		if ((!(b0_owned)->peeking)) {
+			return tc_bc_b_expr_at(g_steal_pointer(&b0_owned), c, e);
+		}
+		b = g_steal_pointer(&b0_owned);
+		apart = tc_bc_runs_before(e);
+		if (apart) {
+			(b)->settled += 1;
+		}
+		{
+			TcBcBB *tlw_n0 = NULL;
+			tlw_n0 = tc_bc_b_expr_at(g_steal_pointer(&b), c, e);
+			g_clear_pointer(&b, tc_bc_bb_free);
+			b = tlw_n0;
+		}
+		if (apart) {
+			(b)->settled -= 1;
+		}
+		if ((((b)->settled == 0) && (((gint64)((b)->vals)->len) > 0))) {
+			g_autoptr(GPtrArray) v = NULL;
+			v = tc_bc_strs_copy((b)->vals);
+			{
+				GPtrArray *tlw_n1 = NULL;
+				tlw_n1 = tc_bc_strs_union((b)->trail, v);
+				g_clear_pointer(&(b)->trail, g_ptr_array_unref);
+				(b)->trail = tlw_n1;
+			}
+		}
+		return g_steal_pointer(&b);
+	}
+}
+
+/*
+ * tc_bc_b_expr_at:
+ * @b0: (transfer full): a `BB`
+ * @c: (transfer none): a `Compiler`
+ * @e: (transfer none): a `Expr`
+ *
+ * Defined at borrow.tlw:1109.
+ *
+ * Returns: (transfer full): a `BB`
+ */
+static TcBcBB *
+tc_bc_b_expr_at(
 	TcBcBB *b0,
 	TcTyCompiler *c,
 	TcAstExpr *e
@@ -113750,6 +114647,8 @@ tc_bc_b_expr(
 				}
 			}
 			else if ((((e)->k)->tag == TC_AST_EXPR_K_E_INDEX)) {
+				gboolean array = 0;
+				g_autoptr(GPtrArray) xs_2 = NULL;
 				g_autoptr(GPtrArray) ov = NULL;
 				gboolean op = 0;
 				gint64 mark_2 = 0;
@@ -113757,40 +114656,93 @@ tc_bc_b_expr(
 				g_autofree gchar *seg_2 = NULL;
 				obj_2 = ((e)->k)->u.e_index.obj;
 				index_ = ((e)->k)->u.e_index.index_;
+				array = (((obj_2)->ty >= 0) && ((((TcTyType *)g_ptr_array_index((c)->types, tlw_index((obj_2)->ty, (c)->types->len))))->kind == TC_TY_T_KIND_K_ARRAY));
 				{
-					TcBcBB *tlw_n17 = NULL;
-					tlw_n17 = tc_bc_b_expr(g_steal_pointer(&b), c, obj_2);
+					g_autoptr(GPtrArray) tlw_a17 = NULL;
+					tlw_a17 = g_ptr_array_new();
+					g_ptr_array_add(tlw_a17, obj_2);
+					g_ptr_array_add(tlw_a17, index_);
+					xs_2 = g_steal_pointer(&tlw_a17);
+				}
+				if (array) {
+					{
+						gint64 tlw_e18 = 0;
+						tlw_e18 = (-1);
+						g_array_append_vals((b)->leads, &tlw_e18, 1);
+					}
+				}
+				else {
+					{
+						TcBcBB *tlw_n19 = NULL;
+						tlw_n19 = tc_bc_b_lead(g_steal_pointer(&b), c, xs_2, 0);
+						g_clear_pointer(&b, tc_bc_bb_free);
+						b = tlw_n19;
+					}
+				}
+				{
+					TcBcBB *tlw_n20 = NULL;
+					tlw_n20 = tc_bc_b_expr(g_steal_pointer(&b), c, obj_2);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n17;
+					b = tlw_n20;
 				}
 				if (tc_bc_carries(c, (e)->ty)) {
 					{
-						TcBcBB *tlw_n18 = NULL;
-						tlw_n18 = tc_bc_b_root(g_steal_pointer(&b), c, obj_2);
+						TcBcBB *tlw_n21 = NULL;
+						tlw_n21 = tc_bc_b_root(g_steal_pointer(&b), c, obj_2);
 						g_clear_pointer(&b, tc_bc_bb_free);
-						b = tlw_n18;
+						b = tlw_n21;
 					}
 				}
 				ov = tc_bc_strs_copy((b)->vals);
 				op = (b)->vals_place;
 				mark_2 = ((gint64)((b)->held)->len);
 				{
-					TcBcBB *tlw_n19 = NULL;
-					tlw_n19 = tc_bc_b_hold(g_steal_pointer(&b), (!tc_bc_quiet(c, index_)), (obj_2)->loc);
+					TcBcBB *tlw_n22 = NULL;
+					tlw_n22 = tc_bc_b_follow(g_steal_pointer(&b), c, xs_2, 0);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n19;
+					b = tlw_n22;
+				}
+				if ((((array && op) && (!(b)->peeking)) && tc_bc_acts_inline(c, index_))) {
+					gint64 slot = 0;
+					{
+						TcBcBB *tlw_n23 = NULL;
+						tlw_n23 = tc_bc_b_set(g_steal_pointer(&b), tc_bc_strs_seg(ov, "[i]"), TRUE);
+						g_clear_pointer(&b, tc_bc_bb_free);
+						b = tlw_n23;
+					}
+					{
+						TcBcBB *tlw_n24 = NULL;
+						tlw_n24 = tc_bc_b_hold(g_steal_pointer(&b), TRUE, (obj_2)->loc);
+						g_clear_pointer(&b, tc_bc_bb_free);
+						b = tlw_n24;
+					}
+					slot = g_array_index((b)->held, gint64, tlw_array_pop_check((b)->held->len));
+					{
+						gint64 tlw_e25 = 0;
+						tlw_e25 = tc_bc_ROLE_OPERAND;
+						g_hash_table_insert((b)->roles, tlw_box_i64(slot), g_memdup2(&tlw_e25, sizeof(tlw_e25)));
+					}
 				}
 				{
-					TcBcBB *tlw_n20 = NULL;
-					tlw_n20 = tc_bc_b_expr(g_steal_pointer(&b), c, index_);
+					TcBcBB *tlw_n26 = NULL;
+					tlw_n26 = tc_bc_b_expr(g_steal_pointer(&b), c, index_);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n20;
+					b = tlw_n26;
 				}
 				{
-					TcBcBB *tlw_n21 = NULL;
-					tlw_n21 = tc_bc_b_release(g_steal_pointer(&b), mark_2, (e)->loc);
+					TcBcBB *tlw_n27 = NULL;
+					tlw_n27 = tc_bc_b_release(g_steal_pointer(&b), mark_2, (e)->loc);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n21;
+					b = tlw_n27;
+				}
+				if (((((b)->peeking && ((b)->settled == 0)) && op) && array)) {
+					{
+						GPtrArray *tlw_n28 = NULL;
+						g_autoptr(GPtrArray) tlw_t29 = NULL;
+						tlw_n28 = tc_bc_strs_union((b)->trail, (tlw_t29 = tc_bc_strs_seg(ov, "[i]")));
+						g_clear_pointer(&(b)->trail, g_ptr_array_unref);
+						(b)->trail = tlw_n28;
+					}
 				}
 				k = (((TcTyType *)g_ptr_array_index((c)->types, tlw_index((obj_2)->ty, (c)->types->len))))->kind;
 				if ((((k != TC_TY_T_KIND_K_ARRAY) && (k != TC_TY_T_KIND_K_MAP)) || (!tc_bc_carries(c, (e)->ty)))) {
@@ -113799,157 +114751,175 @@ tc_bc_b_expr(
 				seg_2 = tc_bc_elem_seg(c, (obj_2)->ty);
 				if (op) {
 					{
-						TcBcBB *tlw_n22 = NULL;
-						tlw_n22 = tc_bc_b_set(g_steal_pointer(&b), tc_bc_strs_seg(ov, seg_2), TRUE);
+						TcBcBB *tlw_n30 = NULL;
+						tlw_n30 = tc_bc_b_set(g_steal_pointer(&b), tc_bc_strs_seg(ov, seg_2), TRUE);
 						g_clear_pointer(&b, tc_bc_bb_free);
-						b = tlw_n22;
+						b = tlw_n30;
 					}
 				}
 				else if (tlw_str_starts_with(seg_2, "&")) {
 					{
-						TcBcBB *tlw_n23 = NULL;
-						tlw_n23 = tc_bc_b_set(g_steal_pointer(&b), g_steal_pointer(&ov), FALSE);
+						TcBcBB *tlw_n31 = NULL;
+						tlw_n31 = tc_bc_b_set(g_steal_pointer(&b), g_steal_pointer(&ov), FALSE);
 						g_clear_pointer(&b, tc_bc_bb_free);
-						b = tlw_n23;
+						b = tlw_n31;
 					}
 				}
 				else {
 					{
-						TcBcBB *tlw_n24 = NULL;
-						tlw_n24 = tc_bc_b_none(g_steal_pointer(&b));
+						TcBcBB *tlw_n32 = NULL;
+						tlw_n32 = tc_bc_b_none(g_steal_pointer(&b));
 						g_clear_pointer(&b, tc_bc_bb_free);
-						b = tlw_n24;
+						b = tlw_n32;
 					}
 				}
 			}
 			else if ((((e)->k)->tag == TC_AST_EXPR_K_E_SLICE)) {
-				g_autoptr(GPtrArray) xs_2 = NULL;
+				g_autoptr(GPtrArray) xs_3 = NULL;
 				gint64 mark_3 = 0;
 				obj_3 = ((e)->k)->u.e_slice.obj;
 				lo = ((e)->k)->u.e_slice.lo;
 				hi = ((e)->k)->u.e_slice.hi;
 				{
-					g_autoptr(GPtrArray) tlw_a25 = NULL;
-					tlw_a25 = g_ptr_array_new();
-					g_ptr_array_add(tlw_a25, obj_3);
-					g_ptr_array_add(tlw_a25, lo);
-					xs_2 = g_steal_pointer(&tlw_a25);
+					g_autoptr(GPtrArray) tlw_a33 = NULL;
+					tlw_a33 = g_ptr_array_new();
+					g_ptr_array_add(tlw_a33, obj_3);
+					g_ptr_array_add(tlw_a33, lo);
+					xs_3 = g_steal_pointer(&tlw_a33);
 				}
 				{
 					TcAstExpr *h = NULL;
 					if ((hi != NULL)) {
 						h = hi;
-						g_ptr_array_add(xs_2, (gpointer)h);
+						g_ptr_array_add(xs_3, (gpointer)h);
 					}
 					else {
 					}
 				}
 				mark_3 = ((gint64)((b)->held)->len);
 				{
-					TcBcBB *tlw_n26 = NULL;
-					tlw_n26 = tc_bc_b_operands(g_steal_pointer(&b), c, xs_2);
+					TcBcBB *tlw_n34 = NULL;
+					tlw_n34 = tc_bc_b_operands(g_steal_pointer(&b), c, xs_3);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n26;
+					b = tlw_n34;
 				}
 				{
-					TcBcBB *tlw_n27 = NULL;
-					tlw_n27 = tc_bc_b_release(g_steal_pointer(&b), mark_3, (e)->loc);
+					TcBcBB *tlw_n35 = NULL;
+					tlw_n35 = tc_bc_b_release(g_steal_pointer(&b), mark_3, (e)->loc);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n27;
+					b = tlw_n35;
 				}
 				{
-					TcBcBB *tlw_n28 = NULL;
-					tlw_n28 = tc_bc_b_none(g_steal_pointer(&b));
+					TcBcBB *tlw_n36 = NULL;
+					tlw_n36 = tc_bc_b_none(g_steal_pointer(&b));
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n28;
+					b = tlw_n36;
 				}
 			}
 			else if ((((e)->k)->tag == TC_AST_EXPR_K_E_UNARY)) {
 				operand = ((e)->k)->u.e_unary.operand;
 				{
-					TcBcBB *tlw_n29 = NULL;
-					tlw_n29 = tc_bc_b_expr(g_steal_pointer(&b), c, operand);
+					TcBcBB *tlw_n37 = NULL;
+					tlw_n37 = tc_bc_b_expr(g_steal_pointer(&b), c, operand);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n29;
+					b = tlw_n37;
 				}
 				if (((e)->op_fn >= 0)) {
 					g_autoptr(GPtrArray) args = NULL;
 					args = g_ptr_array_new_with_free_func(g_free);
 					if ((b)->vals_place) {
 						{
-							guint tlw_i30 = 0;
+							guint tlw_i38 = 0;
 							const gchar *p = NULL;
-							for (tlw_i30 = 0; tlw_i30 < (b)->vals->len; tlw_i30++) {
-								p = (const gchar *)g_ptr_array_index((b)->vals, tlw_i30);
+							for (tlw_i38 = 0; tlw_i38 < (b)->vals->len; tlw_i38++) {
+								p = (const gchar *)g_ptr_array_index((b)->vals, tlw_i38);
 								g_ptr_array_add(args, g_strdup_printf("0||%s", p));
 							}
 						}
 					}
 					{
-						TcBcBB *tlw_n31 = NULL;
-						tlw_n31 = tc_bc_b_call_node(g_steal_pointer(&b), c, e, (e)->op_fn, g_steal_pointer(&args));
+						TcBcBB *tlw_n39 = NULL;
+						tlw_n39 = tc_bc_b_call_node(g_steal_pointer(&b), c, e, (e)->op_fn, g_steal_pointer(&args));
 						g_clear_pointer(&b, tc_bc_bb_free);
-						b = tlw_n31;
+						b = tlw_n39;
 					}
 				}
 				{
-					TcBcBB *tlw_n32 = NULL;
-					tlw_n32 = tc_bc_b_none(g_steal_pointer(&b));
+					TcBcBB *tlw_n40 = NULL;
+					tlw_n40 = tc_bc_b_none(g_steal_pointer(&b));
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n32;
+					b = tlw_n40;
 				}
 			}
 			else if ((((e)->k)->tag == TC_AST_EXPR_K_E_BINARY)) {
+				g_autoptr(GPtrArray) xs_4 = NULL;
+				gboolean lazy = 0;
 				g_autoptr(GPtrArray) args_2 = NULL;
 				gint64 mark_4 = 0;
 				op_2 = ((e)->k)->u.e_binary.op;
 				lhs = ((e)->k)->u.e_binary.lhs;
 				rhs = ((e)->k)->u.e_binary.rhs;
 				{
-					TcBcBB *tlw_n33 = NULL;
-					tlw_n33 = tc_bc_b_expr(g_steal_pointer(&b), c, lhs);
+					g_autoptr(GPtrArray) tlw_a41 = NULL;
+					tlw_a41 = g_ptr_array_new();
+					g_ptr_array_add(tlw_a41, lhs);
+					g_ptr_array_add(tlw_a41, rhs);
+					xs_4 = g_steal_pointer(&tlw_a41);
+				}
+				lazy = ((op_2 == TC_AST_OP_OP_AND) || (op_2 == TC_AST_OP_OP_OR));
+				if ((!lazy)) {
+					{
+						TcBcBB *tlw_n42 = NULL;
+						tlw_n42 = tc_bc_b_lead(g_steal_pointer(&b), c, xs_4, 0);
+						g_clear_pointer(&b, tc_bc_bb_free);
+						b = tlw_n42;
+					}
+				}
+				{
+					TcBcBB *tlw_n43 = NULL;
+					tlw_n43 = tc_bc_b_expr(g_steal_pointer(&b), c, lhs);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n33;
+					b = tlw_n43;
 				}
 				args_2 = g_ptr_array_new_with_free_func(g_free);
 				if ((b)->vals_place) {
 					{
-						guint tlw_i34 = 0;
+						guint tlw_i44 = 0;
 						const gchar *p_2 = NULL;
-						for (tlw_i34 = 0; tlw_i34 < (b)->vals->len; tlw_i34++) {
-							p_2 = (const gchar *)g_ptr_array_index((b)->vals, tlw_i34);
+						for (tlw_i44 = 0; tlw_i44 < (b)->vals->len; tlw_i44++) {
+							p_2 = (const gchar *)g_ptr_array_index((b)->vals, tlw_i44);
 							g_ptr_array_add(args_2, g_strdup_printf("0||%s", p_2));
 						}
 					}
 				}
-				if (((op_2 == TC_AST_OP_OP_AND) || (op_2 == TC_AST_OP_OP_OR))) {
+				if (lazy) {
 					gint64 skip = 0;
 					gint64 j = 0;
 					skip = (b)->cur;
 					{
-						TcBcBB *tlw_n35 = NULL;
-						tlw_n35 = tc_bc_b_expr(g_steal_pointer(&b), c, rhs);
+						TcBcBB *tlw_n45 = NULL;
+						tlw_n45 = tc_bc_b_expr(g_steal_pointer(&b), c, rhs);
 						g_clear_pointer(&b, tc_bc_bb_free);
-						b = tlw_n35;
+						b = tlw_n45;
 					}
 					{
-						TcBcBB *tlw_n36 = NULL;
-						tlw_n36 = tc_bc_b_detached(g_steal_pointer(&b), (e)->loc);
+						TcBcBB *tlw_n46 = NULL;
+						tlw_n46 = tc_bc_b_detached(g_steal_pointer(&b), (e)->loc);
 						g_clear_pointer(&b, tc_bc_bb_free);
-						b = tlw_n36;
+						b = tlw_n46;
 					}
 					j = (b)->made;
 					{
-						TcBcBB *tlw_n37 = NULL;
-						tlw_n37 = tc_bc_b_link(g_steal_pointer(&b), skip, j);
+						TcBcBB *tlw_n47 = NULL;
+						tlw_n47 = tc_bc_b_link(g_steal_pointer(&b), skip, j);
 						g_clear_pointer(&b, tc_bc_bb_free);
-						b = tlw_n37;
+						b = tlw_n47;
 					}
 					{
-						TcBcBB *tlw_n38 = NULL;
-						tlw_n38 = tc_bc_b_link_cur(g_steal_pointer(&b), j);
+						TcBcBB *tlw_n48 = NULL;
+						tlw_n48 = tc_bc_b_link_cur(g_steal_pointer(&b), j);
 						g_clear_pointer(&b, tc_bc_bb_free);
-						b = tlw_n38;
+						b = tlw_n48;
 					}
 					if (((skip >= 0) || ((b)->cur >= 0))) {
 						(b)->cur = j;
@@ -113958,76 +114928,76 @@ tc_bc_b_expr(
 				}
 				mark_4 = ((gint64)((b)->held)->len);
 				{
-					TcBcBB *tlw_n39 = NULL;
-					tlw_n39 = tc_bc_b_hold(g_steal_pointer(&b), (!tc_bc_quiet(c, rhs)), (lhs)->loc);
+					TcBcBB *tlw_n49 = NULL;
+					tlw_n49 = tc_bc_b_follow(g_steal_pointer(&b), c, xs_4, 0);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n39;
+					b = tlw_n49;
 				}
 				{
-					TcBcBB *tlw_n40 = NULL;
-					tlw_n40 = tc_bc_b_expr(g_steal_pointer(&b), c, rhs);
+					TcBcBB *tlw_n50 = NULL;
+					tlw_n50 = tc_bc_b_expr(g_steal_pointer(&b), c, rhs);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n40;
+					b = tlw_n50;
 				}
 				{
-					TcBcBB *tlw_n41 = NULL;
-					tlw_n41 = tc_bc_b_release(g_steal_pointer(&b), mark_4, (e)->loc);
+					TcBcBB *tlw_n51 = NULL;
+					tlw_n51 = tc_bc_b_release(g_steal_pointer(&b), mark_4, (e)->loc);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n41;
+					b = tlw_n51;
 				}
 				if ((b)->vals_place) {
 					{
-						guint tlw_i42 = 0;
+						guint tlw_i52 = 0;
 						const gchar *p_3 = NULL;
-						for (tlw_i42 = 0; tlw_i42 < (b)->vals->len; tlw_i42++) {
-							p_3 = (const gchar *)g_ptr_array_index((b)->vals, tlw_i42);
+						for (tlw_i52 = 0; tlw_i52 < (b)->vals->len; tlw_i52++) {
+							p_3 = (const gchar *)g_ptr_array_index((b)->vals, tlw_i52);
 							g_ptr_array_add(args_2, g_strdup_printf("1||%s", p_3));
 						}
 					}
 				}
 				if (((e)->op_fn >= 0)) {
 					{
-						TcBcBB *tlw_n43 = NULL;
-						tlw_n43 = tc_bc_b_call_node(g_steal_pointer(&b), c, e, (e)->op_fn, g_steal_pointer(&args_2));
+						TcBcBB *tlw_n53 = NULL;
+						tlw_n53 = tc_bc_b_call_node(g_steal_pointer(&b), c, e, (e)->op_fn, g_steal_pointer(&args_2));
 						g_clear_pointer(&b, tc_bc_bb_free);
-						b = tlw_n43;
+						b = tlw_n53;
 					}
 				}
 				{
-					TcBcBB *tlw_n44 = NULL;
-					tlw_n44 = tc_bc_b_none(g_steal_pointer(&b));
+					TcBcBB *tlw_n54 = NULL;
+					tlw_n54 = tc_bc_b_none(g_steal_pointer(&b));
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n44;
+					b = tlw_n54;
 				}
 			}
 			else if ((((e)->k)->tag == TC_AST_EXPR_K_E_CAST)) {
 				operand_2 = ((e)->k)->u.e_cast.operand;
 				{
-					TcBcBB *tlw_n45 = NULL;
-					tlw_n45 = tc_bc_b_expr(g_steal_pointer(&b), c, operand_2);
+					TcBcBB *tlw_n55 = NULL;
+					tlw_n55 = tc_bc_b_expr(g_steal_pointer(&b), c, operand_2);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n45;
+					b = tlw_n55;
 				}
 				{
-					TcBcBB *tlw_n46 = NULL;
-					tlw_n46 = tc_bc_b_none(g_steal_pointer(&b));
+					TcBcBB *tlw_n56 = NULL;
+					tlw_n56 = tc_bc_b_none(g_steal_pointer(&b));
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n46;
+					b = tlw_n56;
 				}
 			}
 			else if ((((e)->k)->tag == TC_AST_EXPR_K_E_TRY)) {
 				call = ((e)->k)->u.e_try.call;
 				{
-					TcBcBB *tlw_n47 = NULL;
-					tlw_n47 = tc_bc_b_expr(g_steal_pointer(&b), c, call);
+					TcBcBB *tlw_n57 = NULL;
+					tlw_n57 = tc_bc_b_expr(g_steal_pointer(&b), c, call);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n47;
+					b = tlw_n57;
 				}
 				if (((b)->cur >= 0)) {
 					{
-						TcBcBNode *tlw_v48 = NULL;
-						tlw_v48 = ((TcBcBNode *)g_ptr_array_index((b)->nodes, tlw_index((b)->cur, (b)->nodes->len)));
-						(tlw_v48)->exits = TRUE;
+						TcBcBNode *tlw_v58 = NULL;
+						tlw_v58 = ((TcBcBNode *)g_ptr_array_index((b)->nodes, tlw_index((b)->cur, (b)->nodes->len)));
+						(tlw_v58)->exits = TRUE;
 					}
 				}
 			}
@@ -114041,106 +115011,112 @@ tc_bc_b_expr(
 				lhs_2 = ((e)->k)->u.e_coalesce.lhs;
 				rhs_2 = ((e)->k)->u.e_coalesce.rhs;
 				{
-					TcBcBB *tlw_n49 = NULL;
-					tlw_n49 = tc_bc_b_expr(g_steal_pointer(&b), c, lhs_2);
+					TcBcBB *tlw_n59 = NULL;
+					tlw_n59 = tc_bc_b_expr(g_steal_pointer(&b), c, lhs_2);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n49;
+					b = tlw_n59;
 				}
 				lv = tc_bc_strs_copy((b)->vals);
 				lp = (b)->vals_place;
 				skip_2 = (b)->cur;
 				{
-					TcBcBB *tlw_n50 = NULL;
-					tlw_n50 = tc_bc_b_expr(g_steal_pointer(&b), c, rhs_2);
+					TcBcBB *tlw_n60 = NULL;
+					tlw_n60 = tc_bc_b_expr(g_steal_pointer(&b), c, rhs_2);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n50;
+					b = tlw_n60;
 				}
 				rv = tc_bc_strs_copy((b)->vals);
 				rp = (b)->vals_place;
 				{
-					TcBcBB *tlw_n51 = NULL;
-					tlw_n51 = tc_bc_b_detached(g_steal_pointer(&b), (e)->loc);
+					TcBcBB *tlw_n61 = NULL;
+					tlw_n61 = tc_bc_b_detached(g_steal_pointer(&b), (e)->loc);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n51;
+					b = tlw_n61;
 				}
 				j_2 = (b)->made;
 				{
-					TcBcBB *tlw_n52 = NULL;
-					tlw_n52 = tc_bc_b_link(g_steal_pointer(&b), skip_2, j_2);
+					TcBcBB *tlw_n62 = NULL;
+					tlw_n62 = tc_bc_b_link(g_steal_pointer(&b), skip_2, j_2);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n52;
+					b = tlw_n62;
 				}
 				{
-					TcBcBB *tlw_n53 = NULL;
-					tlw_n53 = tc_bc_b_link_cur(g_steal_pointer(&b), j_2);
+					TcBcBB *tlw_n63 = NULL;
+					tlw_n63 = tc_bc_b_link_cur(g_steal_pointer(&b), j_2);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n53;
+					b = tlw_n63;
 				}
 				if (((skip_2 >= 0) || ((b)->cur >= 0))) {
 					(b)->cur = j_2;
 				}
 				{
-					TcBcBB *tlw_n54 = NULL;
-					tlw_n54 = tc_bc_b_set(g_steal_pointer(&b), tc_bc_strs_union(lv, rv), ((lp && rp) || ((e)->mode == TC_AST_MODE_M_BORROWED)));
+					TcBcBB *tlw_n64 = NULL;
+					tlw_n64 = tc_bc_b_set(g_steal_pointer(&b), tc_bc_strs_union(lv, rv), ((lp && rp) || ((e)->mode == TC_AST_MODE_M_BORROWED)));
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n54;
+					b = tlw_n64;
 				}
 			}
 			else if ((((e)->k)->tag == TC_AST_EXPR_K_E_CONSTRUCT)) {
 				g_autoptr(GPtrArray) held = NULL;
 				gint64 mark_5 = 0;
-				g_autoptr(GPtrArray) xs_3 = NULL;
+				g_autoptr(GPtrArray) xs_5 = NULL;
 				fields = ((e)->k)->u.e_construct.fields;
 				held = g_ptr_array_new_with_free_func(g_free);
 				mark_5 = ((gint64)((b)->held)->len);
-				xs_3 = g_ptr_array_new();
+				xs_5 = g_ptr_array_new();
 				{
-					guint tlw_i55 = 0;
+					guint tlw_i65 = 0;
 					TcAstFieldInit *fi = NULL;
-					for (tlw_i55 = 0; tlw_i55 < fields->len; tlw_i55++) {
-						fi = (TcAstFieldInit *)g_ptr_array_index(fields, tlw_i55);
-						g_ptr_array_add(xs_3, (gpointer)(fi)->value);
+					for (tlw_i65 = 0; tlw_i65 < fields->len; tlw_i65++) {
+						fi = (TcAstFieldInit *)g_ptr_array_index(fields, tlw_i65);
+						g_ptr_array_add(xs_5, (gpointer)(fi)->value);
 					}
 				}
 				{
-					guint tlw_i56 = 0;
+					guint tlw_i66 = 0;
 					gint64 i = 0;
 					TcAstFieldInit *fi_2 = NULL;
-					for (tlw_i56 = 0; tlw_i56 < fields->len; tlw_i56++) {
-						i = (gint64)tlw_i56;
-						fi_2 = (TcAstFieldInit *)g_ptr_array_index(fields, tlw_i56);
+					for (tlw_i66 = 0; tlw_i66 < fields->len; tlw_i66++) {
+						i = (gint64)tlw_i66;
+						fi_2 = (TcAstFieldInit *)g_ptr_array_index(fields, tlw_i66);
 						{
-							TcBcBB *tlw_n57 = NULL;
-							tlw_n57 = tc_bc_b_expr(g_steal_pointer(&b), c, (fi_2)->value);
+							TcBcBB *tlw_n67 = NULL;
+							tlw_n67 = tc_bc_b_lead(g_steal_pointer(&b), c, xs_5, i);
 							g_clear_pointer(&b, tc_bc_bb_free);
-							b = tlw_n57;
+							b = tlw_n67;
 						}
 						{
-							g_autoptr(GPtrArray) tlw_t58 = NULL;
-							GPtrArray *tlw_n59 = NULL;
-							tlw_n59 = tc_bc_strs_union(held, (tlw_t58 = tc_bc_slot_vals(b, tc_bc_construct_slot_borrows(c, e, (fi_2)->name))));
+							TcBcBB *tlw_n68 = NULL;
+							tlw_n68 = tc_bc_b_expr(g_steal_pointer(&b), c, (fi_2)->value);
+							g_clear_pointer(&b, tc_bc_bb_free);
+							b = tlw_n68;
+						}
+						{
+							g_autoptr(GPtrArray) tlw_t69 = NULL;
+							GPtrArray *tlw_n70 = NULL;
+							tlw_n70 = tc_bc_strs_union(held, (tlw_t69 = tc_bc_slot_vals(b, tc_bc_construct_slot_borrows(c, e, (fi_2)->name))));
 							g_clear_pointer(&held, g_ptr_array_unref);
-							held = tlw_n59;
+							held = tlw_n70;
 						}
 						{
-							TcBcBB *tlw_n60 = NULL;
-							tlw_n60 = tc_bc_b_hold(g_steal_pointer(&b), tc_bc_acts_from_refs(c, xs_3, (i + 1)), ((fi_2)->value)->loc);
+							TcBcBB *tlw_n71 = NULL;
+							tlw_n71 = tc_bc_b_follow(g_steal_pointer(&b), c, xs_5, i);
 							g_clear_pointer(&b, tc_bc_bb_free);
-							b = tlw_n60;
+							b = tlw_n71;
 						}
 					}
 				}
 				{
-					TcBcBB *tlw_n61 = NULL;
-					tlw_n61 = tc_bc_b_release(g_steal_pointer(&b), mark_5, (e)->loc);
+					TcBcBB *tlw_n72 = NULL;
+					tlw_n72 = tc_bc_b_release(g_steal_pointer(&b), mark_5, (e)->loc);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n61;
+					b = tlw_n72;
 				}
 				{
-					TcBcBB *tlw_n62 = NULL;
-					tlw_n62 = tc_bc_b_set(g_steal_pointer(&b), g_steal_pointer(&held), FALSE);
+					TcBcBB *tlw_n73 = NULL;
+					tlw_n73 = tc_bc_b_set(g_steal_pointer(&b), g_steal_pointer(&held), FALSE);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n62;
+					b = tlw_n73;
 				}
 			}
 			else if ((((e)->k)->tag == TC_AST_EXPR_K_E_ARRAY)) {
@@ -114152,44 +115128,44 @@ tc_bc_b_expr(
 				bs = (((((TcTyType *)g_ptr_array_index((c)->types, tlw_index((e)->ty, (c)->types->len))))->kind == TC_TY_T_KIND_K_ARRAY) && tc_bc_elem_borrows(c, (e)->ty));
 				mark_6 = ((gint64)((b)->held)->len);
 				{
-					guint tlw_i63 = 0;
+					guint tlw_i74 = 0;
 					gint64 i_2 = 0;
 					TcAstExpr *x_2 = NULL;
-					for (tlw_i63 = 0; tlw_i63 < elems->len; tlw_i63++) {
-						i_2 = (gint64)tlw_i63;
-						x_2 = (TcAstExpr *)g_ptr_array_index(elems, tlw_i63);
+					for (tlw_i74 = 0; tlw_i74 < elems->len; tlw_i74++) {
+						i_2 = (gint64)tlw_i74;
+						x_2 = (TcAstExpr *)g_ptr_array_index(elems, tlw_i74);
 						{
-							TcBcBB *tlw_n64 = NULL;
-							tlw_n64 = tc_bc_b_expr(g_steal_pointer(&b), c, x_2);
+							TcBcBB *tlw_n75 = NULL;
+							tlw_n75 = tc_bc_b_expr(g_steal_pointer(&b), c, x_2);
 							g_clear_pointer(&b, tc_bc_bb_free);
-							b = tlw_n64;
+							b = tlw_n75;
 						}
 						{
-							g_autoptr(GPtrArray) tlw_t65 = NULL;
-							GPtrArray *tlw_n66 = NULL;
-							tlw_n66 = tc_bc_strs_union(held_2, (tlw_t65 = tc_bc_slot_vals(b, bs)));
+							g_autoptr(GPtrArray) tlw_t76 = NULL;
+							GPtrArray *tlw_n77 = NULL;
+							tlw_n77 = tc_bc_strs_union(held_2, (tlw_t76 = tc_bc_slot_vals(b, bs)));
 							g_clear_pointer(&held_2, g_ptr_array_unref);
-							held_2 = tlw_n66;
+							held_2 = tlw_n77;
 						}
 						{
-							TcBcBB *tlw_n67 = NULL;
-							tlw_n67 = tc_bc_b_hold(g_steal_pointer(&b), tc_bc_acts_from(c, elems, (i_2 + 1)), (x_2)->loc);
+							TcBcBB *tlw_n78 = NULL;
+							tlw_n78 = tc_bc_b_hold(g_steal_pointer(&b), tc_bc_acts_from(c, elems, (i_2 + 1)), (x_2)->loc);
 							g_clear_pointer(&b, tc_bc_bb_free);
-							b = tlw_n67;
+							b = tlw_n78;
 						}
 					}
 				}
 				{
-					TcBcBB *tlw_n68 = NULL;
-					tlw_n68 = tc_bc_b_release(g_steal_pointer(&b), mark_6, (e)->loc);
+					TcBcBB *tlw_n79 = NULL;
+					tlw_n79 = tc_bc_b_release(g_steal_pointer(&b), mark_6, (e)->loc);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n68;
+					b = tlw_n79;
 				}
 				{
-					TcBcBB *tlw_n69 = NULL;
-					tlw_n69 = tc_bc_b_set(g_steal_pointer(&b), g_steal_pointer(&held_2), FALSE);
+					TcBcBB *tlw_n80 = NULL;
+					tlw_n80 = tc_bc_b_set(g_steal_pointer(&b), g_steal_pointer(&held_2), FALSE);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n69;
+					b = tlw_n80;
 				}
 			}
 			else if ((((e)->k)->tag == TC_AST_EXPR_K_E_MAP)) {
@@ -114202,143 +115178,194 @@ tc_bc_b_expr(
 				bs_2 = (((((TcTyType *)g_ptr_array_index((c)->types, tlw_index((e)->ty, (c)->types->len))))->kind == TC_TY_T_KIND_K_MAP) && tc_bc_elem_borrows(c, (e)->ty));
 				mark_7 = ((gint64)((b)->held)->len);
 				{
-					guint tlw_i70 = 0;
+					guint tlw_i81 = 0;
 					gint64 i_3 = 0;
 					TcAstExpr *k_2 = NULL;
-					for (tlw_i70 = 0; tlw_i70 < keys->len; tlw_i70++) {
-						i_3 = (gint64)tlw_i70;
-						k_2 = (TcAstExpr *)g_ptr_array_index(keys, tlw_i70);
+					for (tlw_i81 = 0; tlw_i81 < keys->len; tlw_i81++) {
+						g_autoptr(GPtrArray) pair = NULL;
+						i_3 = (gint64)tlw_i81;
+						k_2 = (TcAstExpr *)g_ptr_array_index(keys, tlw_i81);
 						{
-							TcBcBB *tlw_n71 = NULL;
-							tlw_n71 = tc_bc_b_expr(g_steal_pointer(&b), c, k_2);
-							g_clear_pointer(&b, tc_bc_bb_free);
-							b = tlw_n71;
+							g_autoptr(GPtrArray) tlw_a82 = NULL;
+							tlw_a82 = g_ptr_array_new();
+							g_ptr_array_add(tlw_a82, k_2);
+							g_ptr_array_add(tlw_a82, ((TcAstExpr *)g_ptr_array_index(vals, tlw_index(i_3, vals->len))));
+							pair = g_steal_pointer(&tlw_a82);
 						}
 						{
-							TcBcBB *tlw_n72 = NULL;
-							tlw_n72 = tc_bc_b_hold(g_steal_pointer(&b), tc_bc_acts_from(c, vals, i_3), (k_2)->loc);
+							TcBcBB *tlw_n83 = NULL;
+							tlw_n83 = tc_bc_b_lead(g_steal_pointer(&b), c, pair, 0);
 							g_clear_pointer(&b, tc_bc_bb_free);
-							b = tlw_n72;
+							b = tlw_n83;
 						}
 						{
-							TcBcBB *tlw_n73 = NULL;
-							tlw_n73 = tc_bc_b_expr(g_steal_pointer(&b), c, ((TcAstExpr *)g_ptr_array_index(vals, tlw_index(i_3, vals->len))));
+							TcBcBB *tlw_n84 = NULL;
+							tlw_n84 = tc_bc_b_expr(g_steal_pointer(&b), c, k_2);
 							g_clear_pointer(&b, tc_bc_bb_free);
-							b = tlw_n73;
+							b = tlw_n84;
 						}
 						{
-							g_autoptr(GPtrArray) tlw_t74 = NULL;
-							GPtrArray *tlw_n75 = NULL;
-							tlw_n75 = tc_bc_strs_union(held_3, (tlw_t74 = tc_bc_slot_vals(b, bs_2)));
+							TcBcBB *tlw_n85 = NULL;
+							tlw_n85 = tc_bc_b_follow(g_steal_pointer(&b), c, pair, 0);
+							g_clear_pointer(&b, tc_bc_bb_free);
+							b = tlw_n85;
+						}
+						{
+							TcBcBB *tlw_n86 = NULL;
+							tlw_n86 = tc_bc_b_hold(g_steal_pointer(&b), tc_bc_acts_from(c, vals, (i_3 + 1)), (k_2)->loc);
+							g_clear_pointer(&b, tc_bc_bb_free);
+							b = tlw_n86;
+						}
+						{
+							TcBcBB *tlw_n87 = NULL;
+							tlw_n87 = tc_bc_b_expr(g_steal_pointer(&b), c, ((TcAstExpr *)g_ptr_array_index(vals, tlw_index(i_3, vals->len))));
+							g_clear_pointer(&b, tc_bc_bb_free);
+							b = tlw_n87;
+						}
+						{
+							g_autoptr(GPtrArray) tlw_t88 = NULL;
+							GPtrArray *tlw_n89 = NULL;
+							tlw_n89 = tc_bc_strs_union(held_3, (tlw_t88 = tc_bc_slot_vals(b, bs_2)));
 							g_clear_pointer(&held_3, g_ptr_array_unref);
-							held_3 = tlw_n75;
+							held_3 = tlw_n89;
 						}
 						{
-							TcBcBB *tlw_n76 = NULL;
-							tlw_n76 = tc_bc_b_hold(g_steal_pointer(&b), tc_bc_acts_from(c, vals, (i_3 + 1)), (((TcAstExpr *)g_ptr_array_index(vals, tlw_index(i_3, vals->len))))->loc);
+							TcBcBB *tlw_n90 = NULL;
+							tlw_n90 = tc_bc_b_hold(g_steal_pointer(&b), tc_bc_acts_from(c, vals, (i_3 + 1)), (((TcAstExpr *)g_ptr_array_index(vals, tlw_index(i_3, vals->len))))->loc);
 							g_clear_pointer(&b, tc_bc_bb_free);
-							b = tlw_n76;
+							b = tlw_n90;
 						}
 						{
-							TcBcBB *tlw_n77 = NULL;
-							tlw_n77 = tc_bc_b_hold(g_steal_pointer(&b), tc_bc_acts_from(c, keys, (i_3 + 1)), (((TcAstExpr *)g_ptr_array_index(vals, tlw_index(i_3, vals->len))))->loc);
+							TcBcBB *tlw_n91 = NULL;
+							tlw_n91 = tc_bc_b_hold(g_steal_pointer(&b), tc_bc_acts_from(c, keys, (i_3 + 1)), (((TcAstExpr *)g_ptr_array_index(vals, tlw_index(i_3, vals->len))))->loc);
 							g_clear_pointer(&b, tc_bc_bb_free);
-							b = tlw_n77;
+							b = tlw_n91;
 						}
 					}
 				}
 				{
-					TcBcBB *tlw_n78 = NULL;
-					tlw_n78 = tc_bc_b_release(g_steal_pointer(&b), mark_7, (e)->loc);
+					TcBcBB *tlw_n92 = NULL;
+					tlw_n92 = tc_bc_b_release(g_steal_pointer(&b), mark_7, (e)->loc);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n78;
+					b = tlw_n92;
 				}
 				{
-					TcBcBB *tlw_n79 = NULL;
-					tlw_n79 = tc_bc_b_set(g_steal_pointer(&b), g_steal_pointer(&held_3), FALSE);
+					TcBcBB *tlw_n93 = NULL;
+					tlw_n93 = tc_bc_b_set(g_steal_pointer(&b), g_steal_pointer(&held_3), FALSE);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n79;
+					b = tlw_n93;
 				}
 			}
 			else if ((((e)->k)->tag == TC_AST_EXPR_K_E_TUPLE)) {
 				g_autoptr(GPtrArray) held_4 = NULL;
 				gint64 mark_8 = 0;
+				gboolean ordered = 0;
+				g_autoptr(GPtrArray) xs_6 = NULL;
 				elems_2 = ((e)->k)->u.e_tuple.elems;
 				held_4 = g_ptr_array_new_with_free_func(g_free);
 				mark_8 = ((gint64)((b)->held)->len);
+				ordered = (b)->in_order;
+				(b)->in_order = FALSE;
+				xs_6 = g_ptr_array_new();
 				{
-					guint tlw_i80 = 0;
-					gint64 i_4 = 0;
+					guint tlw_i94 = 0;
 					TcAstExpr *x_3 = NULL;
-					for (tlw_i80 = 0; tlw_i80 < elems_2->len; tlw_i80++) {
+					for (tlw_i94 = 0; tlw_i94 < elems_2->len; tlw_i94++) {
+						x_3 = (TcAstExpr *)g_ptr_array_index(elems_2, tlw_i94);
+						g_ptr_array_add(xs_6, (gpointer)x_3);
+					}
+				}
+				{
+					guint tlw_i95 = 0;
+					gint64 i_4 = 0;
+					TcAstExpr *x_4 = NULL;
+					for (tlw_i95 = 0; tlw_i95 < elems_2->len; tlw_i95++) {
 						gboolean bs_3 = 0;
-						i_4 = (gint64)tlw_i80;
-						x_3 = (TcAstExpr *)g_ptr_array_index(elems_2, tlw_i80);
+						i_4 = (gint64)tlw_i95;
+						x_4 = (TcAstExpr *)g_ptr_array_index(elems_2, tlw_i95);
+						if ((!ordered)) {
+							{
+								TcBcBB *tlw_n96 = NULL;
+								tlw_n96 = tc_bc_b_lead(g_steal_pointer(&b), c, xs_6, i_4);
+								g_clear_pointer(&b, tc_bc_bb_free);
+								b = tlw_n96;
+							}
+						}
 						{
-							TcBcBB *tlw_n81 = NULL;
-							tlw_n81 = tc_bc_b_expr(g_steal_pointer(&b), c, x_3);
+							TcBcBB *tlw_n97 = NULL;
+							tlw_n97 = tc_bc_b_expr(g_steal_pointer(&b), c, x_4);
 							g_clear_pointer(&b, tc_bc_bb_free);
-							b = tlw_n81;
+							b = tlw_n97;
 						}
 						bs_3 = FALSE;
 						if ((tc_ty_is_tuple(c, (e)->ty) && (i_4 < ((gint64)((((TcTyType *)g_ptr_array_index((c)->types, tlw_index((e)->ty, (c)->types->len))))->elems_own)->len)))) {
 							{
-								GArray *tlw_v82 = NULL;
-								tlw_v82 = (((TcTyType *)g_ptr_array_index((c)->types, tlw_index((e)->ty, (c)->types->len))))->elems_own;
-								bs_3 = (!g_array_index(tlw_v82, gboolean, tlw_index(i_4, tlw_v82->len)));
+								GArray *tlw_v98 = NULL;
+								tlw_v98 = (((TcTyType *)g_ptr_array_index((c)->types, tlw_index((e)->ty, (c)->types->len))))->elems_own;
+								bs_3 = (!g_array_index(tlw_v98, gboolean, tlw_index(i_4, tlw_v98->len)));
 							}
 						}
 						{
-							g_autoptr(GPtrArray) tlw_t83 = NULL;
-							GPtrArray *tlw_n84 = NULL;
-							tlw_n84 = tc_bc_strs_union(held_4, (tlw_t83 = tc_bc_slot_vals(b, bs_3)));
+							g_autoptr(GPtrArray) tlw_t99 = NULL;
+							GPtrArray *tlw_n100 = NULL;
+							tlw_n100 = tc_bc_strs_union(held_4, (tlw_t99 = tc_bc_slot_vals(b, bs_3)));
 							g_clear_pointer(&held_4, g_ptr_array_unref);
-							held_4 = tlw_n84;
+							held_4 = tlw_n100;
 						}
-						{
-							TcBcBB *tlw_n85 = NULL;
-							tlw_n85 = tc_bc_b_hold(g_steal_pointer(&b), tc_bc_acts_from(c, elems_2, (i_4 + 1)), (x_3)->loc);
-							g_clear_pointer(&b, tc_bc_bb_free);
-							b = tlw_n85;
+						if (ordered) {
+							{
+								TcBcBB *tlw_n101 = NULL;
+								tlw_n101 = tc_bc_b_hold(g_steal_pointer(&b), tc_bc_acts_from(c, elems_2, (i_4 + 1)), (x_4)->loc);
+								g_clear_pointer(&b, tc_bc_bb_free);
+								b = tlw_n101;
+							}
+						}
+						else {
+							{
+								TcBcBB *tlw_n102 = NULL;
+								tlw_n102 = tc_bc_b_follow(g_steal_pointer(&b), c, xs_6, i_4);
+								g_clear_pointer(&b, tc_bc_bb_free);
+								b = tlw_n102;
+							}
 						}
 					}
 				}
 				{
-					TcBcBB *tlw_n86 = NULL;
-					tlw_n86 = tc_bc_b_release(g_steal_pointer(&b), mark_8, (e)->loc);
+					TcBcBB *tlw_n103 = NULL;
+					tlw_n103 = tc_bc_b_release(g_steal_pointer(&b), mark_8, (e)->loc);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n86;
+					b = tlw_n103;
 				}
 				{
-					TcBcBB *tlw_n87 = NULL;
-					tlw_n87 = tc_bc_b_set(g_steal_pointer(&b), g_steal_pointer(&held_4), FALSE);
+					TcBcBB *tlw_n104 = NULL;
+					tlw_n104 = tc_bc_b_set(g_steal_pointer(&b), g_steal_pointer(&held_4), FALSE);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n87;
+					b = tlw_n104;
 				}
 			}
 			else if ((((e)->k)->tag == TC_AST_EXPR_K_E_MATCH)) {
 				scrut = ((e)->k)->u.e_match.scrut;
 				arms = ((e)->k)->u.e_match.arms;
 				{
-					TcBcBB *tlw_n88 = NULL;
-					tlw_n88 = tc_bc_b_match(g_steal_pointer(&b), c, e, scrut, arms);
+					TcBcBB *tlw_n105 = NULL;
+					tlw_n105 = tc_bc_b_match(g_steal_pointer(&b), c, e, scrut, arms);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n88;
+					b = tlw_n105;
 				}
 			}
 			else if ((((e)->k)->tag == TC_AST_EXPR_K_E_IS)) {
 				operand_3 = ((e)->k)->u.e_is.operand;
 				{
-					TcBcBB *tlw_n89 = NULL;
-					tlw_n89 = tc_bc_b_expr(g_steal_pointer(&b), c, operand_3);
+					TcBcBB *tlw_n106 = NULL;
+					tlw_n106 = tc_bc_b_expr(g_steal_pointer(&b), c, operand_3);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n89;
+					b = tlw_n106;
 				}
 				{
-					TcBcBB *tlw_n90 = NULL;
-					tlw_n90 = tc_bc_b_none(g_steal_pointer(&b));
+					TcBcBB *tlw_n107 = NULL;
+					tlw_n107 = tc_bc_b_none(g_steal_pointer(&b));
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n90;
+					b = tlw_n107;
 				}
 			}
 			else if ((((e)->k)->tag == TC_AST_EXPR_K_E_INLINE)) {
@@ -114347,22 +115374,22 @@ tc_bc_b_expr(
 				binds = ((e)->k)->u.e_inline.binds;
 				touched = g_ptr_array_new_with_free_func(g_free);
 				{
-					guint tlw_i91 = 0;
-					TcAstExpr *x_4 = NULL;
-					for (tlw_i91 = 0; tlw_i91 < binds->len; tlw_i91++) {
-						x_4 = (TcAstExpr *)g_ptr_array_index(binds, tlw_i91);
+					guint tlw_i108 = 0;
+					TcAstExpr *x_5 = NULL;
+					for (tlw_i108 = 0; tlw_i108 < binds->len; tlw_i108++) {
+						x_5 = (TcAstExpr *)g_ptr_array_index(binds, tlw_i108);
 						{
-							TcBcBB *tlw_n92 = NULL;
-							tlw_n92 = tc_bc_b_expr(g_steal_pointer(&b), c, x_4);
+							TcBcBB *tlw_n109 = NULL;
+							tlw_n109 = tc_bc_b_expr(g_steal_pointer(&b), c, x_5);
 							g_clear_pointer(&b, tc_bc_bb_free);
-							b = tlw_n92;
+							b = tlw_n109;
 						}
-						if ((((tlw_str_eq(lang, "c") && (b)->vals_place) && ((x_4)->ty >= 0)) && ((((TcTyType *)g_ptr_array_index((c)->types, tlw_index((x_4)->ty, (c)->types->len))))->kind != TC_TY_T_KIND_K_STR))) {
+						if ((((tlw_str_eq(lang, "c") && (b)->vals_place) && ((x_5)->ty >= 0)) && ((((TcTyType *)g_ptr_array_index((c)->types, tlw_index((x_5)->ty, (c)->types->len))))->kind != TC_TY_T_KIND_K_STR))) {
 							{
-								guint tlw_i93 = 0;
+								guint tlw_i110 = 0;
 								const gchar *p_4 = NULL;
-								for (tlw_i93 = 0; tlw_i93 < (b)->vals->len; tlw_i93++) {
-									p_4 = (const gchar *)g_ptr_array_index((b)->vals, tlw_i93);
+								for (tlw_i110 = 0; tlw_i110 < (b)->vals->len; tlw_i110++) {
+									p_4 = (const gchar *)g_ptr_array_index((b)->vals, tlw_i110);
 									g_ptr_array_add(touched, g_strdup_printf("%s/*", p_4));
 								}
 							}
@@ -114371,17 +115398,17 @@ tc_bc_b_expr(
 				}
 				(b)->unsafe_depth += 1;
 				{
-					TcBcBB *tlw_n94 = NULL;
-					tlw_n94 = tc_bc_b_inval(g_steal_pointer(&b), tc_bc_IK_FREE, touched, (e)->loc, "inline");
+					TcBcBB *tlw_n111 = NULL;
+					tlw_n111 = tc_bc_b_inval(g_steal_pointer(&b), tc_bc_IK_FREE, touched, (e)->loc, "inline");
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n94;
+					b = tlw_n111;
 				}
 				(b)->unsafe_depth -= 1;
 				{
-					TcBcBB *tlw_n95 = NULL;
-					tlw_n95 = tc_bc_b_none(g_steal_pointer(&b));
+					TcBcBB *tlw_n112 = NULL;
+					tlw_n112 = tc_bc_b_none(g_steal_pointer(&b));
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n95;
+					b = tlw_n112;
 				}
 			}
 			else if ((((e)->k)->tag == TC_AST_EXPR_K_E_BLOCK)) {
@@ -114393,192 +115420,192 @@ tc_bc_b_expr(
 				value = ((e)->k)->u.e_block.value;
 				mark_9 = ((gint64)((b)->temps)->len);
 				{
-					TcBcBB *tlw_n96 = NULL;
-					tlw_n96 = tc_bc_b_open(g_steal_pointer(&b));
+					TcBcBB *tlw_n113 = NULL;
+					tlw_n113 = tc_bc_b_open(g_steal_pointer(&b));
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n96;
+					b = tlw_n113;
 				}
 				{
-					TcBcBB *tlw_n97 = NULL;
-					tlw_n97 = tc_bc_b_stmts(g_steal_pointer(&b), c, (block)->stmts);
+					TcBcBB *tlw_n114 = NULL;
+					tlw_n114 = tc_bc_b_stmts(g_steal_pointer(&b), c, (block)->stmts);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n97;
+					b = tlw_n114;
 				}
 				{
 					TcAstExpr *v = NULL;
 					if ((value != NULL)) {
 						v = value;
 						{
-							TcBcBB *tlw_n98 = NULL;
-							tlw_n98 = tc_bc_b_expr(g_steal_pointer(&b), c, v);
+							TcBcBB *tlw_n115 = NULL;
+							tlw_n115 = tc_bc_b_expr(g_steal_pointer(&b), c, v);
 							g_clear_pointer(&b, tc_bc_bb_free);
-							b = tlw_n98;
+							b = tlw_n115;
 						}
 					}
 					else {
 						{
-							TcBcBB *tlw_n99 = NULL;
-							tlw_n99 = tc_bc_b_none(g_steal_pointer(&b));
+							TcBcBB *tlw_n116 = NULL;
+							tlw_n116 = tc_bc_b_none(g_steal_pointer(&b));
 							g_clear_pointer(&b, tc_bc_bb_free);
-							b = tlw_n99;
+							b = tlw_n116;
 						}
 					}
 				}
 				vals_2 = tc_bc_strs_copy((b)->vals);
 				vp = (b)->vals_place;
 				{
-					TcBcBB *tlw_n100 = NULL;
-					tlw_n100 = tc_bc_b_pin(g_steal_pointer(&b), (e)->loc);
+					TcBcBB *tlw_n117 = NULL;
+					tlw_n117 = tc_bc_b_pin(g_steal_pointer(&b), (e)->loc);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n100;
+					b = tlw_n117;
 				}
 				pin = (b)->made;
 				{
-					TcBcBB *tlw_n101 = NULL;
-					tlw_n101 = tc_bc_b_drop_temps(g_steal_pointer(&b), mark_9);
+					TcBcBB *tlw_n118 = NULL;
+					tlw_n118 = tc_bc_b_drop_temps(g_steal_pointer(&b), mark_9);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n101;
+					b = tlw_n118;
 				}
 				{
-					TcBcBB *tlw_n102 = NULL;
-					tlw_n102 = tc_bc_b_close(g_steal_pointer(&b), c, (block)->end_loc);
+					TcBcBB *tlw_n119 = NULL;
+					tlw_n119 = tc_bc_b_close(g_steal_pointer(&b), c, (block)->end_loc);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n102;
+					b = tlw_n119;
 				}
 				if ((pin >= 0)) {
 					{
-						TcBcBB *tlw_n103 = NULL;
-						tlw_n103 = tc_bc_b_use(g_steal_pointer(&b), pin, (e)->loc);
+						TcBcBB *tlw_n120 = NULL;
+						tlw_n120 = tc_bc_b_use(g_steal_pointer(&b), pin, (e)->loc);
 						g_clear_pointer(&b, tc_bc_bb_free);
-						b = tlw_n103;
+						b = tlw_n120;
 					}
 				}
 				{
-					TcBcBB *tlw_n104 = NULL;
-					tlw_n104 = tc_bc_b_set(g_steal_pointer(&b), g_steal_pointer(&vals_2), vp);
+					TcBcBB *tlw_n121 = NULL;
+					tlw_n121 = tc_bc_b_set(g_steal_pointer(&b), g_steal_pointer(&vals_2), vp);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n104;
+					b = tlw_n121;
 				}
 			}
 			else if ((((e)->k)->tag == TC_AST_EXPR_K_E_MOVE)) {
 				operand_4 = ((e)->k)->u.e_move.operand;
 				{
-					TcBcBB *tlw_n105 = NULL;
-					tlw_n105 = tc_bc_b_expr(g_steal_pointer(&b), c, operand_4);
+					TcBcBB *tlw_n122 = NULL;
+					tlw_n122 = tc_bc_b_expr(g_steal_pointer(&b), c, operand_4);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n105;
+					b = tlw_n122;
 				}
 			}
 			else if ((((e)->k)->tag == TC_AST_EXPR_K_E_LAMBDA)) {
 				caps = ((e)->k)->u.e_lambda.caps;
 				{
-					guint tlw_i106 = 0;
+					guint tlw_i123 = 0;
 					TcAstCap *cap = NULL;
-					for (tlw_i106 = 0; tlw_i106 < caps->len; tlw_i106++) {
-						cap = (TcAstCap *)g_ptr_array_index(caps, tlw_i106);
+					for (tlw_i123 = 0; tlw_i123 < caps->len; tlw_i123++) {
+						cap = (TcAstCap *)g_ptr_array_index(caps, tlw_i123);
 						{
-							TcBcBB *tlw_n107 = NULL;
-							tlw_n107 = tc_bc_b_expr(g_steal_pointer(&b), c, (cap)->value);
+							TcBcBB *tlw_n124 = NULL;
+							tlw_n124 = tc_bc_b_expr(g_steal_pointer(&b), c, (cap)->value);
 							g_clear_pointer(&b, tc_bc_bb_free);
-							b = tlw_n107;
+							b = tlw_n124;
 						}
 					}
 				}
 				{
-					TcBcBB *tlw_n108 = NULL;
-					tlw_n108 = tc_bc_b_none(g_steal_pointer(&b));
+					TcBcBB *tlw_n125 = NULL;
+					tlw_n125 = tc_bc_b_none(g_steal_pointer(&b));
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n108;
+					b = tlw_n125;
 				}
 			}
 			else if ((((e)->k)->tag == TC_AST_EXPR_K_E_AWAIT)) {
 				operand_5 = ((e)->k)->u.e_await.operand;
 				{
-					TcBcBB *tlw_n109 = NULL;
-					tlw_n109 = tc_bc_b_expr(g_steal_pointer(&b), c, operand_5);
+					TcBcBB *tlw_n126 = NULL;
+					tlw_n126 = tc_bc_b_expr(g_steal_pointer(&b), c, operand_5);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n109;
+					b = tlw_n126;
 				}
 				{
-					TcBcBB *tlw_n110 = NULL;
-					tlw_n110 = tc_bc_b_none(g_steal_pointer(&b));
+					TcBcBB *tlw_n127 = NULL;
+					tlw_n127 = tc_bc_b_none(g_steal_pointer(&b));
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n110;
+					b = tlw_n127;
 				}
 			}
 			else if ((((e)->k)->tag == TC_AST_EXPR_K_E_COMMAND)) {
-				g_autoptr(GPtrArray) xs_4 = NULL;
+				g_autoptr(GPtrArray) xs_7 = NULL;
 				gint64 mark_10 = 0;
 				words = ((e)->k)->u.e_command.words;
 				redir_targets = ((e)->k)->u.e_command.redir_targets;
-				xs_4 = g_ptr_array_new();
+				xs_7 = g_ptr_array_new();
 				{
-					guint tlw_i111 = 0;
+					guint tlw_i128 = 0;
 					TcAstExpr *w = NULL;
-					for (tlw_i111 = 0; tlw_i111 < words->len; tlw_i111++) {
-						w = (TcAstExpr *)g_ptr_array_index(words, tlw_i111);
-						g_ptr_array_add(xs_4, (gpointer)w);
+					for (tlw_i128 = 0; tlw_i128 < words->len; tlw_i128++) {
+						w = (TcAstExpr *)g_ptr_array_index(words, tlw_i128);
+						g_ptr_array_add(xs_7, (gpointer)w);
 					}
 				}
 				{
-					guint tlw_i112 = 0;
+					guint tlw_i129 = 0;
 					TcAstExpr *t = NULL;
-					for (tlw_i112 = 0; tlw_i112 < redir_targets->len; tlw_i112++) {
-						t = (TcAstExpr *)g_ptr_array_index(redir_targets, tlw_i112);
-						g_ptr_array_add(xs_4, (gpointer)t);
+					for (tlw_i129 = 0; tlw_i129 < redir_targets->len; tlw_i129++) {
+						t = (TcAstExpr *)g_ptr_array_index(redir_targets, tlw_i129);
+						g_ptr_array_add(xs_7, (gpointer)t);
 					}
 				}
 				mark_10 = ((gint64)((b)->held)->len);
 				{
-					TcBcBB *tlw_n113 = NULL;
-					tlw_n113 = tc_bc_b_operands(g_steal_pointer(&b), c, xs_4);
+					TcBcBB *tlw_n130 = NULL;
+					tlw_n130 = tc_bc_b_in_order(g_steal_pointer(&b), c, xs_7);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n113;
+					b = tlw_n130;
 				}
 				{
-					TcBcBB *tlw_n114 = NULL;
-					tlw_n114 = tc_bc_b_release(g_steal_pointer(&b), mark_10, (e)->loc);
+					TcBcBB *tlw_n131 = NULL;
+					tlw_n131 = tc_bc_b_release(g_steal_pointer(&b), mark_10, (e)->loc);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n114;
+					b = tlw_n131;
 				}
 				{
-					TcBcBB *tlw_n115 = NULL;
-					tlw_n115 = tc_bc_b_none(g_steal_pointer(&b));
+					TcBcBB *tlw_n132 = NULL;
+					tlw_n132 = tc_bc_b_none(g_steal_pointer(&b));
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n115;
+					b = tlw_n132;
 				}
 			}
 			else if ((((e)->k)->tag == TC_AST_EXPR_K_E_GLOB)) {
 				pattern = ((e)->k)->u.e_glob.pattern;
 				{
-					TcBcBB *tlw_n116 = NULL;
-					tlw_n116 = tc_bc_b_expr(g_steal_pointer(&b), c, pattern);
+					TcBcBB *tlw_n133 = NULL;
+					tlw_n133 = tc_bc_b_expr(g_steal_pointer(&b), c, pattern);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n116;
+					b = tlw_n133;
 				}
 				{
-					TcBcBB *tlw_n117 = NULL;
-					tlw_n117 = tc_bc_b_none(g_steal_pointer(&b));
+					TcBcBB *tlw_n134 = NULL;
+					tlw_n134 = tc_bc_b_none(g_steal_pointer(&b));
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n117;
+					b = tlw_n134;
 				}
 			}
 			else if ((((e)->k)->tag == TC_AST_EXPR_K_E_CALL)) {
 				callee = ((e)->k)->u.e_call.callee;
 				args_3 = ((e)->k)->u.e_call.args;
 				{
-					TcBcBB *tlw_n118 = NULL;
-					tlw_n118 = tc_bc_b_call(g_steal_pointer(&b), c, e, callee, args_3);
+					TcBcBB *tlw_n135 = NULL;
+					tlw_n135 = tc_bc_b_call(g_steal_pointer(&b), c, e, callee, args_3);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n118;
+					b = tlw_n135;
 				}
 			}
 			else {
 				{
-					TcBcBB *tlw_n119 = NULL;
-					tlw_n119 = tc_bc_b_none(g_steal_pointer(&b));
+					TcBcBB *tlw_n136 = NULL;
+					tlw_n136 = tc_bc_b_none(g_steal_pointer(&b));
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n119;
+					b = tlw_n136;
 				}
 			}
 		}
@@ -114592,7 +115619,7 @@ tc_bc_b_expr(
  * @e: (transfer none): a `Expr`
  * @name: (transfer none): a `str`
  *
- * Defined at borrow.tlw:1132.
+ * Defined at borrow.tlw:1476.
  *
  * Returns: a `bool`
  */
@@ -114632,7 +115659,7 @@ tc_bc_construct_slot_borrows(
  * @fid: a `i64`
  * @args: (transfer full): a `[str]`
  *
- * Defined at borrow.tlw:1154.
+ * Defined at borrow.tlw:1498.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -114701,7 +115728,7 @@ tc_bc_b_call_node(
  * @i: a `i64`
  * @flags: (transfer none): a `str`
  *
- * Defined at borrow.tlw:1176.
+ * Defined at borrow.tlw:1520.
  *
  * Returns: (transfer full): a `[str]`
  */
@@ -114733,7 +115760,7 @@ tc_bc_arg_entries(
  * @i: a `i64`
  * @source: a `bool`
  *
- * Defined at borrow.tlw:1193.
+ * Defined at borrow.tlw:1537.
  *
  * Returns: (transfer full): a `[str]`
  */
@@ -114777,7 +115804,7 @@ tc_bc_own_arg_entries(
  * @params: (transfer none): a `[Param]`
  * @i: a `i64`
  *
- * Defined at borrow.tlw:1210.
+ * Defined at borrow.tlw:1554.
  *
  * Returns: a `bool`
  */
@@ -114813,7 +115840,7 @@ tc_bc_ext_changes(
  * @ty: a `i64`
  * @source: a `bool`
  *
- * Defined at borrow.tlw:1226.
+ * Defined at borrow.tlw:1570.
  *
  * Returns: (transfer full): a `str`
  */
@@ -114853,7 +115880,7 @@ tc_bc_unknown_flags(
  * @callee: (transfer none): a `Expr`
  * @args: (transfer none): a `[Expr]`
  *
- * Defined at borrow.tlw:1237.
+ * Defined at borrow.tlw:1581.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -114872,7 +115899,8 @@ tc_bc_b_call(
 		TcAstBuiltin bi = (TcAstBuiltin)0;
 		TcAstExpr *recv_ = NULL;
 		gboolean roots = 0;
-		gint64 mark = 0;
+		gint64 mark_2 = 0;
+		g_autoptr(GPtrArray) xs_2 = NULL;
 		gint64 fid = 0;
 		gint64 k_2 = 0;
 		g_autoptr(GPtrArray) entries_2 = NULL;
@@ -114925,27 +115953,38 @@ tc_bc_b_call(
 			{
 				TcAstExpr *obj_2 = NULL;
 				if ((((callee)->k)->tag == TC_AST_EXPR_K_E_FIELD)) {
+					gint64 mark = 0;
+					g_autoptr(GPtrArray) xs = NULL;
 					obj_2 = ((callee)->k)->u.e_field.obj;
+					mark = ((gint64)((b)->held)->len);
+					xs = tc_bc_call_operands(obj_2, args);
 					{
 						TcBcBB *tlw_n1 = NULL;
-						tlw_n1 = tc_bc_b_expr(g_steal_pointer(&b), c, obj_2);
+						tlw_n1 = tc_bc_b_operands(g_steal_pointer(&b), c, xs);
 						g_clear_pointer(&b, tc_bc_bb_free);
 						b = tlw_n1;
 					}
+					{
+						TcBcBB *tlw_n2 = NULL;
+						tlw_n2 = tc_bc_b_release(g_steal_pointer(&b), mark, (e)->loc);
+						g_clear_pointer(&b, tc_bc_bb_free);
+						b = tlw_n2;
+					}
 				}
 				else {
+					{
+						TcBcBB *tlw_n3 = NULL;
+						tlw_n3 = tc_bc_b_exprs(g_steal_pointer(&b), c, args);
+						g_clear_pointer(&b, tc_bc_bb_free);
+						b = tlw_n3;
+					}
 				}
-			}
-			{
-				TcBcBB *tlw_n2 = NULL;
-				tlw_n2 = tc_bc_b_exprs(g_steal_pointer(&b), c, args);
-				g_clear_pointer(&b, tc_bc_bb_free);
-				b = tlw_n2;
 			}
 			return tc_bc_b_none(g_steal_pointer(&b));
 		}
 		roots = tc_bc_result_carries(c, e);
-		mark = ((gint64)((b)->held)->len);
+		mark_2 = ((gint64)((b)->held)->len);
+		xs_2 = tc_bc_call_operands(recv_, args);
 		if ((((bi == TC_AST_BUILTIN_B_CALL_CLOSURE) || (bi == TC_AST_BUILTIN_B_DICT_CALL)) || (bi == TC_AST_BUILTIN_B_SIGNAL_EMIT))) {
 			gboolean pure_ = 0;
 			g_autoptr(GPtrArray) entries = NULL;
@@ -114958,41 +115997,67 @@ tc_bc_b_call(
 				if ((recv_ != NULL)) {
 					r_2 = recv_;
 					{
-						TcBcBB *tlw_n3 = NULL;
-						tlw_n3 = tc_bc_b_expr(g_steal_pointer(&b), c, r_2);
+						TcBcBB *tlw_n4 = NULL;
+						tlw_n4 = tc_bc_b_lead(g_steal_pointer(&b), c, xs_2, 0);
 						g_clear_pointer(&b, tc_bc_bb_free);
-						b = tlw_n3;
+						b = tlw_n4;
+					}
+					{
+						TcBcBB *tlw_n5 = NULL;
+						tlw_n5 = tc_bc_b_expr(g_steal_pointer(&b), c, r_2);
+						g_clear_pointer(&b, tc_bc_bb_free);
+						b = tlw_n5;
 					}
 					if (roots) {
 						{
-							TcBcBB *tlw_n4 = NULL;
-							tlw_n4 = tc_bc_b_root(g_steal_pointer(&b), c, r_2);
+							TcBcBB *tlw_n6 = NULL;
+							tlw_n6 = tc_bc_b_root(g_steal_pointer(&b), c, r_2);
 							g_clear_pointer(&b, tc_bc_bb_free);
-							b = tlw_n4;
+							b = tlw_n6;
 						}
 					}
 					{
-						g_autofree gchar *tlw_t5 = NULL;
-						GPtrArray *tlw_n6 = NULL;
-						tlw_n6 = tc_bc_arg_entries(b, 0, (tlw_t5 = tc_bc_unknown_flags(c, TRUE, (r_2)->ty, TRUE)));
+						g_autofree gchar *tlw_t7 = NULL;
+						GPtrArray *tlw_n8 = NULL;
+						tlw_n8 = tc_bc_arg_entries(b, 0, (tlw_t7 = tc_bc_unknown_flags(c, TRUE, (r_2)->ty, TRUE)));
 						g_clear_pointer(&entries, g_ptr_array_unref);
-						entries = tlw_n6;
+						entries = tlw_n8;
 					}
 					{
-						TcBcBB *tlw_n7 = NULL;
-						tlw_n7 = tc_bc_b_reserve(g_steal_pointer(&b), c, args, (r_2)->loc);
+						TcBcBB *tlw_n9 = NULL;
+						tlw_n9 = tc_bc_b_reserve(g_steal_pointer(&b), c, xs_2, (r_2)->loc);
 						g_clear_pointer(&b, tc_bc_bb_free);
-						b = tlw_n7;
+						b = tlw_n9;
+					}
+					if ((bi == TC_AST_BUILTIN_B_CALL_CLOSURE)) {
+						{
+							TcBcBB *tlw_n10 = NULL;
+							tlw_n10 = tc_bc_b_expr(g_steal_pointer(&b), c, callee);
+							g_clear_pointer(&b, tc_bc_bb_free);
+							b = tlw_n10;
+						}
+						{
+							TcBcBB *tlw_n11 = NULL;
+							tlw_n11 = tc_bc_b_callee(g_steal_pointer(&b), c, callee, args);
+							g_clear_pointer(&b, tc_bc_bb_free);
+							b = tlw_n11;
+						}
 					}
 					k = 1;
 				}
 				else {
 					if ((bi == TC_AST_BUILTIN_B_CALL_CLOSURE)) {
 						{
-							TcBcBB *tlw_n8 = NULL;
-							tlw_n8 = tc_bc_b_expr(g_steal_pointer(&b), c, callee);
+							TcBcBB *tlw_n12 = NULL;
+							tlw_n12 = tc_bc_b_expr(g_steal_pointer(&b), c, callee);
 							g_clear_pointer(&b, tc_bc_bb_free);
-							b = tlw_n8;
+							b = tlw_n12;
+						}
+						{
+							TcBcBB *tlw_n13 = NULL;
+							tlw_n13 = tc_bc_b_callee(g_steal_pointer(&b), c, callee, args);
+							g_clear_pointer(&b, tc_bc_bb_free);
+							b = tlw_n13;
 						}
 						pure_ = ((((callee)->ty >= 0) && ((((TcTyType *)g_ptr_array_index((c)->types, tlw_index((callee)->ty, (c)->types->len))))->kind == TC_TY_T_KIND_K_FN)) && (((TcTyType *)g_ptr_array_index((c)->types, tlw_index((callee)->ty, (c)->types->len))))->is_pure);
 					}
@@ -115006,10 +116071,16 @@ tc_bc_b_call(
 									if ((((obj_3)->k)->tag == TC_AST_EXPR_K_E_FIELD)) {
 										inner = ((obj_3)->k)->u.e_field.obj;
 										{
-											TcBcBB *tlw_n9 = NULL;
-											tlw_n9 = tc_bc_b_expr(g_steal_pointer(&b), c, inner);
+											TcBcBB *tlw_n14 = NULL;
+											tlw_n14 = tc_bc_b_expr(g_steal_pointer(&b), c, inner);
 											g_clear_pointer(&b, tc_bc_bb_free);
-											b = tlw_n9;
+											b = tlw_n14;
+										}
+										{
+											TcBcBB *tlw_n15 = NULL;
+											tlw_n15 = tc_bc_b_callee(g_steal_pointer(&b), c, inner, args);
+											g_clear_pointer(&b, tc_bc_bb_free);
+											b = tlw_n15;
 										}
 									}
 									else {
@@ -115023,47 +116094,53 @@ tc_bc_b_call(
 				}
 			}
 			{
-				guint tlw_i10 = 0;
+				guint tlw_i16 = 0;
 				gint64 i = 0;
 				TcAstExpr *a = NULL;
-				for (tlw_i10 = 0; tlw_i10 < args->len; tlw_i10++) {
-					i = (gint64)tlw_i10;
-					a = (TcAstExpr *)g_ptr_array_index(args, tlw_i10);
+				for (tlw_i16 = 0; tlw_i16 < args->len; tlw_i16++) {
+					i = (gint64)tlw_i16;
+					a = (TcAstExpr *)g_ptr_array_index(args, tlw_i16);
 					{
-						TcBcBB *tlw_n11 = NULL;
-						tlw_n11 = tc_bc_b_expr(g_steal_pointer(&b), c, a);
+						TcBcBB *tlw_n17 = NULL;
+						tlw_n17 = tc_bc_b_lead(g_steal_pointer(&b), c, xs_2, (i + k));
 						g_clear_pointer(&b, tc_bc_bb_free);
-						b = tlw_n11;
+						b = tlw_n17;
+					}
+					{
+						TcBcBB *tlw_n18 = NULL;
+						tlw_n18 = tc_bc_b_expr(g_steal_pointer(&b), c, a);
+						g_clear_pointer(&b, tc_bc_bb_free);
+						b = tlw_n18;
 					}
 					if (roots) {
 						{
-							TcBcBB *tlw_n12 = NULL;
-							tlw_n12 = tc_bc_b_root(g_steal_pointer(&b), c, a);
+							TcBcBB *tlw_n19 = NULL;
+							tlw_n19 = tc_bc_b_root(g_steal_pointer(&b), c, a);
 							g_clear_pointer(&b, tc_bc_bb_free);
-							b = tlw_n12;
+							b = tlw_n19;
 						}
 					}
 					{
-						g_autofree gchar *tlw_t13 = NULL;
-						g_autoptr(GPtrArray) tlw_t14 = NULL;
-						GPtrArray *tlw_n15 = NULL;
-						tlw_n15 = tc_bc_strs_union(entries, (tlw_t14 = tc_bc_arg_entries(b, (i + k), (tlw_t13 = tc_bc_unknown_flags(c, (!pure_), (a)->ty, TRUE)))));
+						g_autofree gchar *tlw_t20 = NULL;
+						g_autoptr(GPtrArray) tlw_t21 = NULL;
+						GPtrArray *tlw_n22 = NULL;
+						tlw_n22 = tc_bc_strs_union(entries, (tlw_t21 = tc_bc_arg_entries(b, (i + k), (tlw_t20 = tc_bc_unknown_flags(c, (!pure_), (a)->ty, TRUE)))));
 						g_clear_pointer(&entries, g_ptr_array_unref);
-						entries = tlw_n15;
+						entries = tlw_n22;
 					}
 					{
-						TcBcBB *tlw_n16 = NULL;
-						tlw_n16 = tc_bc_b_hold(g_steal_pointer(&b), tc_bc_acts_from(c, args, (i + 1)), (a)->loc);
+						TcBcBB *tlw_n23 = NULL;
+						tlw_n23 = tc_bc_b_follow(g_steal_pointer(&b), c, xs_2, (i + k));
 						g_clear_pointer(&b, tc_bc_bb_free);
-						b = tlw_n16;
+						b = tlw_n23;
 					}
 				}
 			}
 			{
-				TcBcBB *tlw_n17 = NULL;
-				tlw_n17 = tc_bc_b_release(g_steal_pointer(&b), mark, (e)->loc);
+				TcBcBB *tlw_n24 = NULL;
+				tlw_n24 = tc_bc_b_release(g_steal_pointer(&b), mark_2, (e)->loc);
 				g_clear_pointer(&b, tc_bc_bb_free);
-				b = tlw_n17;
+				b = tlw_n24;
 			}
 			return tc_bc_b_call_node(g_steal_pointer(&b), c, e, tc_bc_CALL_UNKNOWN, g_steal_pointer(&entries));
 		}
@@ -115076,20 +116153,20 @@ tc_bc_b_call(
 				if ((recv_ != NULL)) {
 					r_3 = recv_;
 					{
-						TcBcBB *tlw_n18 = NULL;
-						tlw_n18 = tc_bc_b_expr(g_steal_pointer(&b), c, r_3);
+						TcBcBB *tlw_n25 = NULL;
+						tlw_n25 = tc_bc_b_expr(g_steal_pointer(&b), c, r_3);
 						g_clear_pointer(&b, tc_bc_bb_free);
-						b = tlw_n18;
+						b = tlw_n25;
 					}
 				}
 				else {
 				}
 			}
 			{
-				TcBcBB *tlw_n19 = NULL;
-				tlw_n19 = tc_bc_b_exprs(g_steal_pointer(&b), c, args);
+				TcBcBB *tlw_n26 = NULL;
+				tlw_n26 = tc_bc_b_exprs(g_steal_pointer(&b), c, args);
 				g_clear_pointer(&b, tc_bc_bb_free);
-				b = tlw_n19;
+				b = tlw_n26;
 			}
 			return tc_bc_b_none(g_steal_pointer(&b));
 		}
@@ -115104,34 +116181,40 @@ tc_bc_b_call(
 				gboolean taken = 0;
 				r_4 = recv_;
 				{
-					TcBcBB *tlw_n20 = NULL;
-					tlw_n20 = tc_bc_b_expr(g_steal_pointer(&b), c, r_4);
+					TcBcBB *tlw_n27 = NULL;
+					tlw_n27 = tc_bc_b_lead(g_steal_pointer(&b), c, xs_2, 0);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n20;
+					b = tlw_n27;
+				}
+				{
+					TcBcBB *tlw_n28 = NULL;
+					tlw_n28 = tc_bc_b_expr(g_steal_pointer(&b), c, r_4);
+					g_clear_pointer(&b, tc_bc_bb_free);
+					b = tlw_n28;
 				}
 				taken = ((((gint64)(params)->len) > 0) && (((TcAstParam *)g_ptr_array_index(params, tlw_index(0, params->len))))->ownp);
 				if ((roots && (!taken))) {
 					{
-						TcBcBB *tlw_n21 = NULL;
-						tlw_n21 = tc_bc_b_root(g_steal_pointer(&b), c, r_4);
+						TcBcBB *tlw_n29 = NULL;
+						tlw_n29 = tc_bc_b_root(g_steal_pointer(&b), c, r_4);
 						g_clear_pointer(&b, tc_bc_bb_free);
-						b = tlw_n21;
+						b = tlw_n29;
 					}
 				}
 				if (gir) {
 					{
-						GPtrArray *tlw_n22 = NULL;
-						tlw_n22 = tc_bc_arg_entries(b, 0, "t");
+						GPtrArray *tlw_n30 = NULL;
+						tlw_n30 = tc_bc_arg_entries(b, 0, "t");
 						g_clear_pointer(&entries_2, g_ptr_array_unref);
-						entries_2 = tlw_n22;
+						entries_2 = tlw_n30;
 					}
 				}
 				else if ((taken && tc_bc_holds_borrows(c, (((TcAstParam *)g_ptr_array_index(params, tlw_index(0, params->len))))->ty))) {
 					{
-						GPtrArray *tlw_n23 = NULL;
-						tlw_n23 = tc_bc_own_arg_entries(b, 0, (ext && tc_bc_has_i64(srcs, 0)));
+						GPtrArray *tlw_n31 = NULL;
+						tlw_n31 = tc_bc_own_arg_entries(b, 0, (ext && tc_bc_has_i64(srcs, 0)));
 						g_clear_pointer(&entries_2, g_ptr_array_unref);
-						entries_2 = tlw_n23;
+						entries_2 = tlw_n31;
 					}
 				}
 				else {
@@ -115139,32 +116222,32 @@ tc_bc_b_call(
 					f = g_strdup("");
 					if (tc_bc_plain(r_4)) {
 						{
-							gchar *tlw_n24 = NULL;
-							tlw_n24 = g_strdup("m");
+							gchar *tlw_n32 = NULL;
+							tlw_n32 = g_strdup("m");
 							g_clear_pointer(&f, g_free);
-							f = tlw_n24;
+							f = tlw_n32;
 						}
 					}
 					if (ext) {
 						{
-							gchar *tlw_n25 = NULL;
-							tlw_n25 = tc_bc_unknown_flags(c, tc_bc_ext_changes(it, params, 0), (r_4)->ty, tc_bc_has_i64(srcs, 0));
+							gchar *tlw_n33 = NULL;
+							tlw_n33 = tc_bc_unknown_flags(c, tc_bc_ext_changes(it, params, 0), (r_4)->ty, tc_bc_has_i64(srcs, 0));
 							g_clear_pointer(&f, g_free);
-							f = tlw_n25;
+							f = tlw_n33;
 						}
 					}
 					{
-						GPtrArray *tlw_n26 = NULL;
-						tlw_n26 = tc_bc_arg_entries(b, 0, f);
+						GPtrArray *tlw_n34 = NULL;
+						tlw_n34 = tc_bc_arg_entries(b, 0, f);
 						g_clear_pointer(&entries_2, g_ptr_array_unref);
-						entries_2 = tlw_n26;
+						entries_2 = tlw_n34;
 					}
 				}
 				{
-					TcBcBB *tlw_n27 = NULL;
-					tlw_n27 = tc_bc_b_reserve(g_steal_pointer(&b), c, args, (r_4)->loc);
+					TcBcBB *tlw_n35 = NULL;
+					tlw_n35 = tc_bc_b_reserve(g_steal_pointer(&b), c, xs_2, (r_4)->loc);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n27;
+					b = tlw_n35;
 				}
 				k_2 = 1;
 			}
@@ -115172,19 +116255,25 @@ tc_bc_b_call(
 			}
 		}
 		{
-			guint tlw_i28 = 0;
+			guint tlw_i36 = 0;
 			gint64 i_2 = 0;
 			TcAstExpr *a_2 = NULL;
-			for (tlw_i28 = 0; tlw_i28 < args->len; tlw_i28++) {
+			for (tlw_i36 = 0; tlw_i36 < args->len; tlw_i36++) {
 				gboolean own_param = 0;
 				g_autofree gchar *f_2 = NULL;
-				i_2 = (gint64)tlw_i28;
-				a_2 = (TcAstExpr *)g_ptr_array_index(args, tlw_i28);
+				i_2 = (gint64)tlw_i36;
+				a_2 = (TcAstExpr *)g_ptr_array_index(args, tlw_i36);
 				{
-					TcBcBB *tlw_n29 = NULL;
-					tlw_n29 = tc_bc_b_expr(g_steal_pointer(&b), c, a_2);
+					TcBcBB *tlw_n37 = NULL;
+					tlw_n37 = tc_bc_b_lead(g_steal_pointer(&b), c, xs_2, (i_2 + k_2));
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n29;
+					b = tlw_n37;
+				}
+				{
+					TcBcBB *tlw_n38 = NULL;
+					tlw_n38 = tc_bc_b_expr(g_steal_pointer(&b), c, a_2);
+					g_clear_pointer(&b, tc_bc_bb_free);
+					b = tlw_n38;
 				}
 				own_param = FALSE;
 				if (((i_2 + k_2) < ((gint64)(params)->len))) {
@@ -115192,26 +116281,26 @@ tc_bc_b_call(
 				}
 				if ((roots && (!own_param))) {
 					{
-						TcBcBB *tlw_n30 = NULL;
-						tlw_n30 = tc_bc_b_root(g_steal_pointer(&b), c, a_2);
+						TcBcBB *tlw_n39 = NULL;
+						tlw_n39 = tc_bc_b_root(g_steal_pointer(&b), c, a_2);
 						g_clear_pointer(&b, tc_bc_bb_free);
-						b = tlw_n30;
+						b = tlw_n39;
 					}
 				}
 				{
-					TcBcBB *tlw_n31 = NULL;
-					tlw_n31 = tc_bc_b_hold(g_steal_pointer(&b), tc_bc_acts_from(c, args, (i_2 + 1)), (a_2)->loc);
+					TcBcBB *tlw_n40 = NULL;
+					tlw_n40 = tc_bc_b_follow(g_steal_pointer(&b), c, xs_2, (i_2 + k_2));
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n31;
+					b = tlw_n40;
 				}
 				if (gir) {
 					if ((!own_param)) {
 						{
-							g_autoptr(GPtrArray) tlw_t32 = NULL;
-							GPtrArray *tlw_n33 = NULL;
-							tlw_n33 = tc_bc_strs_union(entries_2, (tlw_t32 = tc_bc_arg_entries(b, (i_2 + k_2), "t")));
+							g_autoptr(GPtrArray) tlw_t41 = NULL;
+							GPtrArray *tlw_n42 = NULL;
+							tlw_n42 = tc_bc_strs_union(entries_2, (tlw_t41 = tc_bc_arg_entries(b, (i_2 + k_2), "t")));
 							g_clear_pointer(&entries_2, g_ptr_array_unref);
-							entries_2 = tlw_n33;
+							entries_2 = tlw_n42;
 						}
 					}
 					continue;
@@ -115219,11 +116308,11 @@ tc_bc_b_call(
 				if (own_param) {
 					if (tc_bc_holds_borrows(c, (((TcAstParam *)g_ptr_array_index(params, tlw_index((i_2 + k_2), params->len))))->ty)) {
 						{
-							g_autoptr(GPtrArray) tlw_t34 = NULL;
-							GPtrArray *tlw_n35 = NULL;
-							tlw_n35 = tc_bc_strs_union(entries_2, (tlw_t34 = tc_bc_own_arg_entries(b, (i_2 + k_2), (ext && tc_bc_has_i64(srcs, (i_2 + k_2))))));
+							g_autoptr(GPtrArray) tlw_t43 = NULL;
+							GPtrArray *tlw_n44 = NULL;
+							tlw_n44 = tc_bc_strs_union(entries_2, (tlw_t43 = tc_bc_own_arg_entries(b, (i_2 + k_2), (ext && tc_bc_has_i64(srcs, (i_2 + k_2))))));
 							g_clear_pointer(&entries_2, g_ptr_array_unref);
-							entries_2 = tlw_n35;
+							entries_2 = tlw_n44;
 						}
 					}
 					continue;
@@ -115231,34 +116320,34 @@ tc_bc_b_call(
 				f_2 = g_strdup("");
 				if (tc_bc_plain(a_2)) {
 					{
-						gchar *tlw_n36 = NULL;
-						tlw_n36 = g_strdup("m");
+						gchar *tlw_n45 = NULL;
+						tlw_n45 = g_strdup("m");
 						g_clear_pointer(&f_2, g_free);
-						f_2 = tlw_n36;
+						f_2 = tlw_n45;
 					}
 				}
 				if (ext) {
 					{
-						gchar *tlw_n37 = NULL;
-						tlw_n37 = tc_bc_unknown_flags(c, tc_bc_ext_changes(it, params, (i_2 + k_2)), (a_2)->ty, tc_bc_has_i64(srcs, (i_2 + k_2)));
+						gchar *tlw_n46 = NULL;
+						tlw_n46 = tc_bc_unknown_flags(c, tc_bc_ext_changes(it, params, (i_2 + k_2)), (a_2)->ty, tc_bc_has_i64(srcs, (i_2 + k_2)));
 						g_clear_pointer(&f_2, g_free);
-						f_2 = tlw_n37;
+						f_2 = tlw_n46;
 					}
 				}
 				{
-					g_autoptr(GPtrArray) tlw_t38 = NULL;
-					GPtrArray *tlw_n39 = NULL;
-					tlw_n39 = tc_bc_strs_union(entries_2, (tlw_t38 = tc_bc_arg_entries(b, (i_2 + k_2), f_2)));
+					g_autoptr(GPtrArray) tlw_t47 = NULL;
+					GPtrArray *tlw_n48 = NULL;
+					tlw_n48 = tc_bc_strs_union(entries_2, (tlw_t47 = tc_bc_arg_entries(b, (i_2 + k_2), f_2)));
 					g_clear_pointer(&entries_2, g_ptr_array_unref);
-					entries_2 = tlw_n39;
+					entries_2 = tlw_n48;
 				}
 			}
 		}
 		{
-			TcBcBB *tlw_n40 = NULL;
-			tlw_n40 = tc_bc_b_release(g_steal_pointer(&b), mark, (e)->loc);
+			TcBcBB *tlw_n49 = NULL;
+			tlw_n49 = tc_bc_b_release(g_steal_pointer(&b), mark_2, (e)->loc);
 			g_clear_pointer(&b, tc_bc_bb_free);
-			b = tlw_n40;
+			b = tlw_n49;
 		}
 		if (gir) {
 			return tc_bc_b_call_node(g_steal_pointer(&b), c, e, tc_bc_CALL_NONE, g_steal_pointer(&entries_2));
@@ -115274,7 +116363,7 @@ tc_bc_b_call(
  * tc_bc_bools_copy:
  * @xs: (transfer none): a `[bool]`
  *
- * Defined at borrow.tlw:1412.
+ * Defined at borrow.tlw:1772.
  *
  * Returns: (transfer full): a `[bool]`
  */
@@ -115303,7 +116392,7 @@ tc_bc_bools_copy(
  * tc_bc_i64s_copy:
  * @xs: (transfer none): a `[i64]`
  *
- * Defined at borrow.tlw:1420.
+ * Defined at borrow.tlw:1780.
  *
  * Returns: (transfer full): a `[i64]`
  */
@@ -115333,7 +116422,7 @@ tc_bc_i64s_copy(
  * @xs: (transfer none): a `[i64]`
  * @v: a `i64`
  *
- * Defined at borrow.tlw:1428.
+ * Defined at borrow.tlw:1788.
  *
  * Returns: a `bool`
  */
@@ -115363,7 +116452,7 @@ tc_bc_has_i64(
  * @r: (transfer none): a `Expr`
  * @args: (transfer none): a `[Expr]`
  *
- * Defined at borrow.tlw:1438.
+ * Defined at borrow.tlw:1798.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -115380,6 +116469,7 @@ tc_bc_b_builtin_method(
 	{
 		g_autoptr(TcBcBB) b = NULL;
 		TcAstBuiltin bi = (TcAstBuiltin)0;
+		g_autoptr(GPtrArray) xs = NULL;
 		gboolean whole = 0;
 		g_autoptr(GPtrArray) rv = NULL;
 		gboolean rp = 0;
@@ -115393,65 +116483,78 @@ tc_bc_b_builtin_method(
 		gboolean bs = 0;
 		b = g_steal_pointer(&b0_owned);
 		bi = (e)->builtin;
+		xs = tc_bc_call_operands(r, args);
 		{
 			TcBcBB *tlw_n0 = NULL;
-			tlw_n0 = tc_bc_b_expr(g_steal_pointer(&b), c, r);
+			tlw_n0 = tc_bc_b_lead(g_steal_pointer(&b), c, xs, 0);
 			g_clear_pointer(&b, tc_bc_bb_free);
 			b = tlw_n0;
+		}
+		{
+			TcBcBB *tlw_n1 = NULL;
+			tlw_n1 = tc_bc_b_expr(g_steal_pointer(&b), c, r);
+			g_clear_pointer(&b, tc_bc_bb_free);
+			b = tlw_n1;
 		}
 		whole = (((bi == TC_AST_BUILTIN_B_OPT_UNWRAP) || (bi == TC_AST_BUILTIN_B_OPT_EXPECT)) || (bi == TC_AST_BUILTIN_B_NEW_RAW));
 		if ((tc_bc_result_carries(c, e) && (!(whole && ((e)->mode == TC_AST_MODE_M_OWNED))))) {
 			{
-				TcBcBB *tlw_n1 = NULL;
-				tlw_n1 = tc_bc_b_root(g_steal_pointer(&b), c, r);
+				TcBcBB *tlw_n2 = NULL;
+				tlw_n2 = tc_bc_b_root(g_steal_pointer(&b), c, r);
 				g_clear_pointer(&b, tc_bc_bb_free);
-				b = tlw_n1;
+				b = tlw_n2;
 			}
 		}
 		rv = tc_bc_strs_copy((b)->vals);
 		rp = (b)->vals_place;
 		mark = ((gint64)((b)->held)->len);
 		{
-			TcBcBB *tlw_n2 = NULL;
-			tlw_n2 = tc_bc_b_reserve(g_steal_pointer(&b), c, args, (r)->loc);
+			TcBcBB *tlw_n3 = NULL;
+			tlw_n3 = tc_bc_b_reserve(g_steal_pointer(&b), c, xs, (r)->loc);
 			g_clear_pointer(&b, tc_bc_bb_free);
-			b = tlw_n2;
+			b = tlw_n3;
 		}
 		av = g_ptr_array_new_with_free_func(g_free);
 		ap = FALSE;
 		{
-			guint tlw_i3 = 0;
+			guint tlw_i4 = 0;
 			gint64 i = 0;
 			TcAstExpr *a = NULL;
-			for (tlw_i3 = 0; tlw_i3 < args->len; tlw_i3++) {
-				i = (gint64)tlw_i3;
-				a = (TcAstExpr *)g_ptr_array_index(args, tlw_i3);
+			for (tlw_i4 = 0; tlw_i4 < args->len; tlw_i4++) {
+				i = (gint64)tlw_i4;
+				a = (TcAstExpr *)g_ptr_array_index(args, tlw_i4);
 				{
-					TcBcBB *tlw_n4 = NULL;
-					tlw_n4 = tc_bc_b_expr(g_steal_pointer(&b), c, a);
+					TcBcBB *tlw_n5 = NULL;
+					tlw_n5 = tc_bc_b_lead(g_steal_pointer(&b), c, xs, (i + 1));
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n4;
+					b = tlw_n5;
 				}
 				{
-					GPtrArray *tlw_n5 = NULL;
-					tlw_n5 = tc_bc_strs_copy((b)->vals);
+					TcBcBB *tlw_n6 = NULL;
+					tlw_n6 = tc_bc_b_expr(g_steal_pointer(&b), c, a);
+					g_clear_pointer(&b, tc_bc_bb_free);
+					b = tlw_n6;
+				}
+				{
+					GPtrArray *tlw_n7 = NULL;
+					tlw_n7 = tc_bc_strs_copy((b)->vals);
 					g_clear_pointer(&av, g_ptr_array_unref);
-					av = tlw_n5;
+					av = tlw_n7;
 				}
 				ap = (b)->vals_place;
 				{
-					TcBcBB *tlw_n6 = NULL;
-					tlw_n6 = tc_bc_b_hold(g_steal_pointer(&b), tc_bc_acts_from(c, args, (i + 1)), (a)->loc);
+					TcBcBB *tlw_n8 = NULL;
+					tlw_n8 = tc_bc_b_follow(g_steal_pointer(&b), c, xs, (i + 1));
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n6;
+					b = tlw_n8;
 				}
 			}
 		}
 		{
-			TcBcBB *tlw_n7 = NULL;
-			tlw_n7 = tc_bc_b_release(g_steal_pointer(&b), mark, (e)->loc);
+			TcBcBB *tlw_n9 = NULL;
+			tlw_n9 = tc_bc_b_release(g_steal_pointer(&b), mark, (e)->loc);
 			g_clear_pointer(&b, tc_bc_bb_free);
-			b = tlw_n7;
+			b = tlw_n9;
 		}
 		rt = (r)->ty;
 		if (((rt < 0) || tc_ty_is_error(c, rt))) {
@@ -115474,32 +116577,32 @@ tc_bc_b_builtin_method(
 				kind = tc_bc_IK_SHUFFLE;
 			}
 			{
-				TcBcBB *tlw_n8 = NULL;
-				tlw_n8 = tc_bc_b_inval(g_steal_pointer(&b), kind, rv, (e)->loc, tc_bc_method_what(bi));
+				TcBcBB *tlw_n10 = NULL;
+				tlw_n10 = tc_bc_b_inval(g_steal_pointer(&b), kind, rv, (e)->loc, tc_bc_method_what(bi));
 				g_clear_pointer(&b, tc_bc_bb_free);
-				b = tlw_n8;
+				b = tlw_n10;
 			}
 			if (((bi == TC_AST_BUILTIN_B_ARRAY_PUSH) && ((b)->cur >= 0))) {
 				{
-					TcBcBNode *tlw_v9 = NULL;
-					tlw_v9 = ((TcBcBNode *)g_ptr_array_index((b)->nodes, tlw_index((b)->cur, (b)->nodes->len)));
-					(tlw_v9)->must = (tc_bc_plain(r) && (((gint64)(rv)->len) == 1));
+					TcBcBNode *tlw_v11 = NULL;
+					tlw_v11 = ((TcBcBNode *)g_ptr_array_index((b)->nodes, tlw_index((b)->cur, (b)->nodes->len)));
+					(tlw_v11)->must = (tc_bc_plain(r) && (((gint64)(rv)->len) == 1));
 				}
 			}
 			if (bs) {
 				{
-					TcBcBB *tlw_n10 = NULL;
-					tlw_n10 = tc_bc_b_store(g_steal_pointer(&b), rv, tc_bc_strs_copy(av), (e)->loc);
+					TcBcBB *tlw_n12 = NULL;
+					tlw_n12 = tc_bc_b_store(g_steal_pointer(&b), rv, tc_bc_strs_copy(av), (e)->loc);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n10;
+					b = tlw_n12;
 				}
 			}
 			else if (((!ap) && (((gint64)(av)->len) > 0))) {
 				{
-					TcBcBB *tlw_n11 = NULL;
-					tlw_n11 = tc_bc_b_store(g_steal_pointer(&b), rv, tc_bc_strs_copy(av), (e)->loc);
+					TcBcBB *tlw_n13 = NULL;
+					tlw_n13 = tc_bc_b_store(g_steal_pointer(&b), rv, tc_bc_strs_copy(av), (e)->loc);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n11;
+					b = tlw_n13;
 				}
 			}
 			return tc_bc_b_none(g_steal_pointer(&b));
@@ -115515,31 +116618,31 @@ tc_bc_b_builtin_method(
 				el = (((TcTyType *)g_ptr_array_index((c)->types, tlw_index(rt, (c)->types->len))))->elem;
 				if (((bs || tc_ty_is_pointer(c, el)) || tc_ty_tuple_owns(c, el))) {
 					{
-						TcBcBB *tlw_n12 = NULL;
-						tlw_n12 = tc_bc_b_inval(g_steal_pointer(&b), kind_2, elems, (e)->loc, tc_bc_method_what(bi));
+						TcBcBB *tlw_n14 = NULL;
+						tlw_n14 = tc_bc_b_inval(g_steal_pointer(&b), kind_2, elems, (e)->loc, tc_bc_method_what(bi));
 						g_clear_pointer(&b, tc_bc_bb_free);
-						b = tlw_n12;
+						b = tlw_n14;
 					}
 				}
 				{
-					TcBcBB *tlw_n13 = NULL;
-					tlw_n13 = tc_bc_b_inval(g_steal_pointer(&b), tc_bc_IK_SHRINK, rv, (e)->loc, tc_bc_method_what(bi));
+					TcBcBB *tlw_n15 = NULL;
+					tlw_n15 = tc_bc_b_inval(g_steal_pointer(&b), tc_bc_IK_SHRINK, rv, (e)->loc, tc_bc_method_what(bi));
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n13;
+					b = tlw_n15;
 				}
 			}
 			else {
 				{
-					TcBcBB *tlw_n14 = NULL;
-					tlw_n14 = tc_bc_b_inval(g_steal_pointer(&b), tc_bc_IK_FREE, elems, (e)->loc, tc_bc_method_what(bi));
+					TcBcBB *tlw_n16 = NULL;
+					tlw_n16 = tc_bc_b_inval(g_steal_pointer(&b), tc_bc_IK_FREE, elems, (e)->loc, tc_bc_method_what(bi));
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n14;
+					b = tlw_n16;
 				}
 				{
-					TcBcBB *tlw_n15 = NULL;
-					tlw_n15 = tc_bc_b_inval(g_steal_pointer(&b), tc_bc_IK_SHUFFLE, rv, (e)->loc, tc_bc_method_what(bi));
+					TcBcBB *tlw_n17 = NULL;
+					tlw_n17 = tc_bc_b_inval(g_steal_pointer(&b), tc_bc_IK_SHUFFLE, rv, (e)->loc, tc_bc_method_what(bi));
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n15;
+					b = tlw_n17;
 				}
 			}
 			if (((bi == TC_AST_BUILTIN_B_ARRAY_POP) && bs)) {
@@ -115552,10 +116655,10 @@ tc_bc_b_builtin_method(
 		}
 		if ((bi == TC_AST_BUILTIN_B_ARRAY_SORT)) {
 			{
-				TcBcBB *tlw_n16 = NULL;
-				tlw_n16 = tc_bc_b_inval(g_steal_pointer(&b), tc_bc_IK_SHUFFLE, rv, (e)->loc, tc_bc_method_what(bi));
+				TcBcBB *tlw_n18 = NULL;
+				tlw_n18 = tc_bc_b_inval(g_steal_pointer(&b), tc_bc_IK_SHUFFLE, rv, (e)->loc, tc_bc_method_what(bi));
 				g_clear_pointer(&b, tc_bc_bb_free);
-				b = tlw_n16;
+				b = tlw_n18;
 			}
 			return tc_bc_b_none(g_steal_pointer(&b));
 		}
@@ -115573,7 +116676,7 @@ tc_bc_b_builtin_method(
  * tc_bc_method_what:
  * @bi: a `Builtin`
  *
- * Defined at borrow.tlw:1532.
+ * Defined at borrow.tlw:1895.
  *
  * Returns: (transfer none): a `str`
  */
@@ -115620,7 +116723,7 @@ tc_bc_method_what(
  * @place: a `bool`
  * @ty: a `i64`
  *
- * Defined at borrow.tlw:1548.
+ * Defined at borrow.tlw:1911.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -115830,7 +116933,7 @@ tc_bc_b_pat(
  * @scrut: (transfer none): a `Expr`
  * @arms: (transfer none): a `[Arm]`
  *
- * Defined at borrow.tlw:1620.
+ * Defined at borrow.tlw:1983.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -115909,6 +117012,7 @@ tc_bc_b_match(
 				}
 			}
 			else {
+				(b)->in_order = (((scrut)->k)->tag == TC_AST_EXPR_K_E_TUPLE);
 				{
 					TcBcBB *tlw_n6 = NULL;
 					tlw_n6 = tc_bc_b_expr(g_steal_pointer(&b), c, scrut);
@@ -116158,7 +117262,7 @@ tc_bc_b_match(
  * @c: (transfer none): a `Compiler`
  * @ss: (transfer none): a `[Stmt]`
  *
- * Defined at borrow.tlw:1740.
+ * Defined at borrow.tlw:2104.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -116196,7 +117300,7 @@ tc_bc_b_stmts(
  * @c: (transfer none): a `Compiler`
  * @blk: (transfer none): a `Block`
  *
- * Defined at borrow.tlw:1748.
+ * Defined at borrow.tlw:2112.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -116227,7 +117331,7 @@ tc_bc_b_block(
  * @c: (transfer none): a `Compiler`
  * @s: (transfer none): a `Stmt`
  *
- * Defined at borrow.tlw:1754.
+ * Defined at borrow.tlw:2118.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -116252,7 +117356,7 @@ tc_bc_b_stmt(
  * @c: (transfer none): a `Compiler`
  * @s: (transfer none): a `Stmt`
  *
- * Defined at borrow.tlw:1760.
+ * Defined at borrow.tlw:2124.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -116678,7 +117782,7 @@ tc_bc_b_stmt_at(
  * @range: a `bool`
  * @body: (transfer none): a `Block`
  *
- * Defined at borrow.tlw:1894.
+ * Defined at borrow.tlw:2258.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -116924,7 +118028,7 @@ tc_bc_b_for(
  * @value: (transfer none): a `Expr`
  * @compound: a `bool`
  *
- * Defined at borrow.tlw:1972.
+ * Defined at borrow.tlw:2336.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -116940,7 +118044,7 @@ tc_bc_b_assign(
 	g_autoptr(TcBcBB) b0_owned = NULL;
 	b0_owned = b0;
 	{
-		return tc_bc_b_assign_at(g_steal_pointer(&b0_owned), c, (s)->loc, target, value, compound, "assign to", tc_bc_value_first(c, target, value, compound));
+		return tc_bc_b_assign_at(g_steal_pointer(&b0_owned), c, (s)->loc, target, value, compound, "assign to", tc_bc_value_when(c, target, value, compound));
 	}
 }
 
@@ -116952,7 +118056,7 @@ tc_bc_b_assign(
  * @place: (transfer none): a `Expr`
  * @value: (transfer none): a `Expr`
  *
- * Defined at borrow.tlw:1982.
+ * Defined at borrow.tlw:2346.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -116968,7 +118072,7 @@ tc_bc_b_take(
 	b0_owned = b0;
 	{
 		g_autoptr(TcBcBB) b = NULL;
-		b = tc_bc_b_assign_at(g_steal_pointer(&b0_owned), c, (e)->loc, place, value, FALSE, "take from", TRUE);
+		b = tc_bc_b_assign_at(g_steal_pointer(&b0_owned), c, (e)->loc, place, value, FALSE, "take from", tc_bc_VALUE_FIRST);
 		if ((!tc_bc_holds_borrows(c, (e)->ty))) {
 			return tc_bc_b_none(g_steal_pointer(&b));
 		}
@@ -116993,74 +118097,52 @@ tc_bc_b_take(
 }
 
 /*
- * tc_bc_value_first:
+ * tc_bc_value_when:
  * @c: (transfer none): a `Compiler`
  * @target: (transfer none): a `Expr`
  * @value: (transfer none): a `Expr`
  * @compound: a `bool`
  *
- * Defined at borrow.tlw:2005.
+ * Defined at borrow.tlw:2375.
  *
- * Returns: a `bool`
+ * Returns: a `i64`
  */
-static gboolean
-tc_bc_value_first(
+static gint64
+tc_bc_value_when(
 	TcTyCompiler *c,
 	TcAstExpr *target,
 	TcAstExpr *value,
 	gboolean compound
 ){
-	gboolean apart = 0;
-	apart = (((value)->k)->tag == TC_AST_EXPR_K_E_TRY);
 	{
 		TcAstExpr *obj = NULL;
-		const gchar *name = NULL;
 		TcAstExpr *obj_2 = NULL;
 		TcAstExpr *index_ = NULL;
 		if ((((target)->k)->tag == TC_AST_EXPR_K_E_FIELD)) {
-			gint64 owner = 0;
-			GPtrArray *fields = NULL;
-			gint64 fi = 0;
 			obj = ((target)->k)->u.e_field.obj;
-			name = ((target)->k)->u.e_field.name;
-			if (((((target)->builtin == TC_AST_BUILTIN_B_PROP) || ((obj)->ty < 0)) || tc_ty_is_error(c, (obj)->ty))) {
-				return FALSE;
+			if ((((obj)->ty >= 0) && tc_ty_is_tuple(c, (obj)->ty))) {
+				return tc_bc_VALUE_FIRST;
 			}
-			if (tc_ty_is_tuple(c, (obj)->ty)) {
-				return TRUE;
-			}
-			if ((!tc_bc_plain(obj))) {
-				return FALSE;
-			}
-			if (apart) {
-				return TRUE;
-			}
-			if ((compound || ((((TcTyType *)g_ptr_array_index((c)->types, tlw_index((obj)->ty, (c)->types->len))))->kind != TC_TY_T_KIND_K_STRUCT))) {
-				return FALSE;
-			}
-			owner = (((TcTyType *)g_ptr_array_index((c)->types, tlw_index((obj)->ty, (c)->types->len))))->item;
-			if (((target)->vitem >= 0)) {
-				owner = (target)->vitem;
-			}
-			fields = tc_ty_item_fields(c, tc_ty_item_of(c, owner));
-			fi = tc_ty_find_field(fields, name);
-			return ((((fi >= 0) && (((TcAstField *)g_ptr_array_index(fields, tlw_index(fi, fields->len))))->ownp) && (!(((TcAstField *)g_ptr_array_index(fields, tlw_index(fi, fields->len))))->is_prop)) && tc_ty_is_pointer(c, (target)->ty));
+			return tc_bc_VALUE_UNKNOWN;
 		}
 		else if ((((target)->k)->tag == TC_AST_EXPR_K_E_INDEX)) {
 			TcTyType *x = NULL;
 			obj_2 = ((target)->k)->u.e_index.obj;
 			index_ = ((target)->k)->u.e_index.index_;
-			if ((((!tc_bc_plain(obj_2)) || ((obj_2)->ty < 0)) || tc_ty_is_error(c, (obj_2)->ty))) {
-				return FALSE;
+			if (((((!tc_bc_plain(obj_2)) || ((obj_2)->ty < 0)) || tc_ty_is_error(c, (obj_2)->ty)) || ((((TcTyType *)g_ptr_array_index((c)->types, tlw_index((obj_2)->ty, (c)->types->len))))->kind != TC_TY_T_KIND_K_ARRAY))) {
+				return tc_bc_VALUE_UNKNOWN;
 			}
-			if (apart) {
-				return (tc_bc_plain(index_) || (((index_)->k)->tag == TC_AST_EXPR_K_E_INT));
+			if (((((value)->k)->tag == TC_AST_EXPR_K_E_TRY) && (tc_bc_plain(index_) || (((index_)->k)->tag == TC_AST_EXPR_K_E_INT)))) {
+				return tc_bc_VALUE_THEN_SLOT;
 			}
 			x = ((TcTyType *)g_ptr_array_index((c)->types, tlw_index((obj_2)->ty, (c)->types->len)));
-			return ((((!compound) && ((x)->kind == TC_TY_T_KIND_K_ARRAY)) && (x)->elem_own) && tc_ty_tuple_owns(c, (x)->elem));
+			if ((((!compound) && (x)->elem_own) && tc_ty_tuple_owns(c, (x)->elem))) {
+				return tc_bc_VALUE_THEN_SLOT;
+			}
+			return tc_bc_VALUE_UNKNOWN;
 		}
 		else {
-			return TRUE;
+			return tc_bc_VALUE_FIRST;
 		}
 	}
 	tlw_unreachable();
@@ -117072,9 +118154,10 @@ tc_bc_value_first(
  * @c: (transfer none): a `Compiler`
  * @target: (transfer none): a `Expr`
  * @acts: a `bool`
+ * @slot: a `bool`
  * @l: (transfer none): a `Loc`
  *
- * Defined at borrow.tlw:2056.
+ * Defined at borrow.tlw:2409.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -117084,6 +118167,7 @@ tc_bc_b_hold_target(
 	TcTyCompiler *c,
 	TcAstExpr *target,
 	gboolean acts,
+	gboolean slot,
 	TcDiagLoc *l
 ){
 	g_autoptr(TcBcBB) b0_owned = NULL;
@@ -117103,7 +118187,7 @@ tc_bc_b_hold_target(
 					TcTyType *x = NULL;
 					obj = ((target)->k)->u.e_index.obj;
 					x = ((TcTyType *)g_ptr_array_index((c)->types, tlw_index((obj)->ty, (c)->types->len)));
-					if (((((x)->kind == TC_TY_T_KIND_K_ARRAY) && ((x)->elem >= 0)) && (!tc_ty_is_pointer(c, (x)->elem)))) {
+					if ((((slot && ((x)->kind == TC_TY_T_KIND_K_ARRAY)) && ((x)->elem >= 0)) && (!tc_ty_is_pointer(c, (x)->elem)))) {
 						{
 							TcBcBB *tlw_n0 = NULL;
 							tlw_n0 = tc_bc_b_seg(g_steal_pointer(&b), "[i]");
@@ -117126,9 +118210,9 @@ tc_bc_b_hold_target(
 				gint64 p = 0;
 				p = g_array_index((b)->held, gint64, tlw_array_pop_check((b)->held->len));
 				{
-					gboolean tlw_e2 = 0;
-					tlw_e2 = FALSE;
-					g_hash_table_insert((b)->recvs, tlw_box_i64(p), g_memdup2(&tlw_e2, sizeof(tlw_e2)));
+					gint64 tlw_e2 = 0;
+					tlw_e2 = tc_bc_ROLE_TARGET;
+					g_hash_table_insert((b)->roles, tlw_box_i64(p), g_memdup2(&tlw_e2, sizeof(tlw_e2)));
 				}
 			}
 		}
@@ -117144,9 +118228,10 @@ tc_bc_b_hold_target(
  * @obj: (transfer none): a `Expr`
  * @index_: (transfer none) (nullable): a `?Expr`
  * @value: (transfer none): a `Expr`
- * @late: a `bool`
+ * @compound: a `bool`
+ * @when: a `i64`
  *
- * Defined at borrow.tlw:2086.
+ * Defined at borrow.tlw:2441.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -117158,7 +118243,8 @@ tc_bc_b_store_operands(
 	TcAstExpr *obj,
 	TcAstExpr *index_,
 	TcAstExpr *value,
-	gboolean late
+	gboolean compound,
+	gint64 when
 ){
 	g_autoptr(TcBcBB) b0_owned = NULL;
 	b0_owned = b0;
@@ -117166,14 +118252,18 @@ tc_bc_b_store_operands(
 		g_autoptr(TcBcBB) b = NULL;
 		g_autoptr(GPtrArray) vals = NULL;
 		gboolean place = 0;
+		gboolean first = 0;
 		gint64 mark = 0;
+		g_autoptr(GPtrArray) xs = NULL;
+		gboolean inline_obj = 0;
 		g_autoptr(GPtrArray) ov = NULL;
 		gboolean op = 0;
 		gboolean index_acts = 0;
 		b = g_steal_pointer(&b0_owned);
 		vals = g_ptr_array_new_with_free_func(g_free);
 		place = FALSE;
-		if (late) {
+		first = (when == tc_bc_VALUE_FIRST);
+		if (first) {
 			{
 				TcBcBB *tlw_n0 = NULL;
 				tlw_n0 = tc_bc_b_expr(g_steal_pointer(&b), c, value);
@@ -117190,86 +118280,151 @@ tc_bc_b_store_operands(
 		}
 		mark = ((gint64)((b)->held)->len);
 		{
-			TcBcBB *tlw_n2 = NULL;
-			tlw_n2 = tc_bc_b_expr(g_steal_pointer(&b), c, obj);
+			g_autoptr(GPtrArray) tlw_a2 = NULL;
+			tlw_a2 = g_ptr_array_new();
+			g_ptr_array_add(tlw_a2, obj);
+			xs = g_steal_pointer(&tlw_a2);
+		}
+		{
+			TcAstExpr *ix = NULL;
+			if ((index_ != NULL)) {
+				ix = index_;
+				g_ptr_array_add(xs, (gpointer)ix);
+			}
+			else {
+			}
+		}
+		if ((!first)) {
+			g_ptr_array_add(xs, (gpointer)value);
+		}
+		inline_obj = ((((obj)->ty >= 0) && (!tc_ty_is_error(c, (obj)->ty))) && ((((TcTyType *)g_ptr_array_index((c)->types, tlw_index((obj)->ty, (c)->types->len))))->kind == TC_TY_T_KIND_K_MAP));
+		if (inline_obj) {
+			{
+				TcBcBB *tlw_n3 = NULL;
+				tlw_n3 = tc_bc_b_lead(g_steal_pointer(&b), c, xs, 0);
+				g_clear_pointer(&b, tc_bc_bb_free);
+				b = tlw_n3;
+			}
+		}
+		{
+			TcBcBB *tlw_n4 = NULL;
+			tlw_n4 = tc_bc_b_expr(g_steal_pointer(&b), c, obj);
 			g_clear_pointer(&b, tc_bc_bb_free);
-			b = tlw_n2;
+			b = tlw_n4;
+		}
+		if (inline_obj) {
+			{
+				TcBcBB *tlw_n5 = NULL;
+				tlw_n5 = tc_bc_b_follow(g_steal_pointer(&b), c, xs, 0);
+				g_clear_pointer(&b, tc_bc_bb_free);
+				b = tlw_n5;
+			}
 		}
 		ov = tc_bc_strs_copy((b)->vals);
 		op = (b)->vals_place;
 		index_acts = FALSE;
 		{
-			TcAstExpr *ix = NULL;
+			TcAstExpr *ix_2 = NULL;
 			if ((index_ != NULL)) {
-				ix = index_;
-				index_acts = (!tc_bc_quiet(c, ix));
+				ix_2 = index_;
+				index_acts = tc_bc_acts_inline(c, ix_2);
 			}
 			else {
 			}
 		}
 		{
-			TcBcBB *tlw_n3 = NULL;
-			tlw_n3 = tc_bc_b_hold_target(g_steal_pointer(&b), c, target, (index_acts || ((!late) && (!tc_bc_quiet(c, value)))), (obj)->loc);
+			TcBcBB *tlw_n6 = NULL;
+			tlw_n6 = tc_bc_b_hold_target(g_steal_pointer(&b), c, target, tc_bc_acts_from_refs(c, xs, 1), ((when == tc_bc_VALUE_UNKNOWN) || index_acts), (obj)->loc);
 			g_clear_pointer(&b, tc_bc_bb_free);
-			b = tlw_n3;
+			b = tlw_n6;
+		}
+		if ((((compound && (!(b)->peeking)) && tc_bc_acts_inline(c, value)) && ((b)->cur >= 0))) {
+			g_autoptr(GPtrArray) whole = NULL;
+			{
+				g_autoptr(GPtrArray) tlw_a7 = NULL;
+				tlw_a7 = g_ptr_array_new();
+				g_ptr_array_add(tlw_a7, target);
+				whole = g_steal_pointer(&tlw_a7);
+			}
+			{
+				TcBcBB *tlw_n8 = NULL;
+				tlw_n8 = tc_bc_b_hold_reads(g_steal_pointer(&b), c, whole, 0, 1, (obj)->loc);
+				g_clear_pointer(&b, tc_bc_bb_free);
+				b = tlw_n8;
+			}
+			if (((b)->made >= 0)) {
+				gint64 p = 0;
+				p = (b)->made;
+				{
+					gint64 tlw_e9 = 0;
+					tlw_e9 = p;
+					g_array_append_vals((b)->held, &tlw_e9, 1);
+				}
+			}
 		}
 		{
-			TcAstExpr *ix_2 = NULL;
+			TcAstExpr *ix_3 = NULL;
 			if ((index_ != NULL)) {
 				gint64 before = 0;
-				ix_2 = index_;
+				ix_3 = index_;
 				{
-					TcBcBB *tlw_n4 = NULL;
-					tlw_n4 = tc_bc_b_expr(g_steal_pointer(&b), c, ix_2);
+					TcBcBB *tlw_n10 = NULL;
+					tlw_n10 = tc_bc_b_lead(g_steal_pointer(&b), c, xs, 1);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n4;
+					b = tlw_n10;
+				}
+				{
+					TcBcBB *tlw_n11 = NULL;
+					tlw_n11 = tc_bc_b_expr(g_steal_pointer(&b), c, ix_3);
+					g_clear_pointer(&b, tc_bc_bb_free);
+					b = tlw_n11;
 				}
 				before = ((gint64)((b)->held)->len);
 				{
-					TcBcBB *tlw_n5 = NULL;
-					tlw_n5 = tc_bc_b_hold(g_steal_pointer(&b), ((!late) && (!tc_bc_quiet(c, value))), (ix_2)->loc);
+					TcBcBB *tlw_n12 = NULL;
+					tlw_n12 = tc_bc_b_follow(g_steal_pointer(&b), c, xs, 1);
 					g_clear_pointer(&b, tc_bc_bb_free);
-					b = tlw_n5;
+					b = tlw_n12;
 				}
 				if ((((gint64)((b)->held)->len) > before)) {
-					gint64 p = 0;
-					p = g_array_index((b)->held, gint64, tlw_array_pop_check((b)->held->len));
+					gint64 p_2 = 0;
+					p_2 = g_array_index((b)->held, gint64, tlw_index(before, (b)->held->len));
 					{
-						gboolean tlw_e6 = 0;
-						tlw_e6 = FALSE;
-						g_hash_table_insert((b)->recvs, tlw_box_i64(p), g_memdup2(&tlw_e6, sizeof(tlw_e6)));
+						gint64 tlw_e13 = 0;
+						tlw_e13 = tc_bc_ROLE_TARGET;
+						g_hash_table_insert((b)->roles, tlw_box_i64(p_2), g_memdup2(&tlw_e13, sizeof(tlw_e13)));
 					}
 				}
 			}
 			else {
 			}
 		}
-		if ((!late)) {
+		if ((!first)) {
 			{
-				TcBcBB *tlw_n7 = NULL;
-				tlw_n7 = tc_bc_b_expr(g_steal_pointer(&b), c, value);
+				TcBcBB *tlw_n14 = NULL;
+				tlw_n14 = tc_bc_b_expr(g_steal_pointer(&b), c, value);
 				g_clear_pointer(&b, tc_bc_bb_free);
-				b = tlw_n7;
+				b = tlw_n14;
 			}
 			{
-				GPtrArray *tlw_n8 = NULL;
-				tlw_n8 = tc_bc_strs_copy((b)->vals);
+				GPtrArray *tlw_n15 = NULL;
+				tlw_n15 = tc_bc_strs_copy((b)->vals);
 				g_clear_pointer(&vals, g_ptr_array_unref);
-				vals = tlw_n8;
+				vals = tlw_n15;
 			}
 			place = (b)->vals_place;
 		}
 		{
-			TcBcBB *tlw_n9 = NULL;
-			tlw_n9 = tc_bc_b_release(g_steal_pointer(&b), mark, (target)->loc);
+			TcBcBB *tlw_n16 = NULL;
+			tlw_n16 = tc_bc_b_release(g_steal_pointer(&b), mark, (target)->loc);
 			g_clear_pointer(&b, tc_bc_bb_free);
-			b = tlw_n9;
+			b = tlw_n16;
 		}
 		{
-			GPtrArray *tlw_n10 = NULL;
-			tlw_n10 = g_steal_pointer(&vals);
+			GPtrArray *tlw_n17 = NULL;
+			tlw_n17 = g_steal_pointer(&vals);
 			g_clear_pointer(&(b)->rhs, g_ptr_array_unref);
-			(b)->rhs = tlw_n10;
+			(b)->rhs = tlw_n17;
 		}
 		(b)->rhs_place = place;
 		return tc_bc_b_set(g_steal_pointer(&b), g_steal_pointer(&ov), op);
@@ -117285,9 +118440,9 @@ tc_bc_b_store_operands(
  * @value: (transfer none): a `Expr`
  * @compound: a `bool`
  * @how: (transfer none): a `str`
- * @late: a `bool`
+ * @when: a `i64`
  *
- * Defined at borrow.tlw:2131.
+ * Defined at borrow.tlw:2513.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -117300,7 +118455,7 @@ tc_bc_b_assign_at(
 	TcAstExpr *value,
 	gboolean compound,
 	const gchar *how,
-	gboolean late
+	gint64 when
 ){
 	g_autoptr(TcBcBB) b0_owned = NULL;
 	b0_owned = b0;
@@ -117317,7 +118472,7 @@ tc_bc_b_assign_at(
 				obj = ((target)->k)->u.e_field.obj;
 				{
 					TcBcBB *tlw_n0 = NULL;
-					tlw_n0 = tc_bc_b_store_operands(g_steal_pointer(&b), c, target, obj, NULL, value, late);
+					tlw_n0 = tc_bc_b_store_operands(g_steal_pointer(&b), c, target, obj, NULL, value, compound, when);
 					g_clear_pointer(&b, tc_bc_bb_free);
 					b = tlw_n0;
 				}
@@ -117328,7 +118483,7 @@ tc_bc_b_assign_at(
 				index_ = ((target)->k)->u.e_index.index_;
 				{
 					TcBcBB *tlw_n1 = NULL;
-					tlw_n1 = tc_bc_b_store_operands(g_steal_pointer(&b), c, target, obj_2, index_, value, late);
+					tlw_n1 = tc_bc_b_store_operands(g_steal_pointer(&b), c, target, obj_2, index_, value, compound, when);
 					g_clear_pointer(&b, tc_bc_bb_free);
 					b = tlw_n1;
 				}
@@ -117417,7 +118572,7 @@ tc_bc_b_assign_at(
  * @compound: a `bool`
  * @how: (transfer none): a `str`
  *
- * Defined at borrow.tlw:2182.
+ * Defined at borrow.tlw:2564.
  *
  * Returns: (transfer full): a `BB`
  */
@@ -117569,7 +118724,7 @@ tc_bc_b_store_into(
  * @c: (transfer none): a `Compiler`
  * @fid: a `i64`
  *
- * Defined at borrow.tlw:2248.
+ * Defined at borrow.tlw:2630.
  *
  * Returns: (transfer full): a `BFlow`
  */
@@ -117583,9 +118738,9 @@ tc_bc_build_flow(
 	g_autoptr(GArray) params = NULL;
 	g_autoptr(GArray) held = NULL;
 	g_autoptr(GHashTable) temps = NULL;
-	g_autoptr(GHashTable) recvs = NULL;
+	g_autoptr(GHashTable) roles = NULL;
 	it = tc_ty_item_of(c, fid);
-	b = tc_bc_bb_new(g_ptr_array_new_with_free_func((GDestroyNotify)tc_bc_b_node_free), 0, g_ptr_array_new_with_free_func(g_free), FALSE, g_array_new(FALSE, TRUE, sizeof(gint64)), g_array_new(FALSE, TRUE, sizeof(gint64)), g_array_new(FALSE, TRUE, sizeof(gint64)), g_array_new(FALSE, TRUE, sizeof(gint64)), g_array_new(FALSE, TRUE, sizeof(gint64)), 0, ((gint64)((c)->syms)->len), (-1), g_array_new(FALSE, TRUE, sizeof(gint64)), g_ptr_array_new_with_free_func((GDestroyNotify)tc_diag_loc_free), tlw_i64_map_new(g_free), g_array_new(FALSE, TRUE, sizeof(gint64)), tlw_i64_map_new(g_free), g_ptr_array_new_with_free_func(g_free), FALSE);
+	b = tc_bc_bb_new(g_ptr_array_new_with_free_func((GDestroyNotify)tc_bc_b_node_free), 0, g_ptr_array_new_with_free_func(g_free), FALSE, g_array_new(FALSE, TRUE, sizeof(gint64)), g_array_new(FALSE, TRUE, sizeof(gint64)), g_array_new(FALSE, TRUE, sizeof(gint64)), g_array_new(FALSE, TRUE, sizeof(gint64)), g_array_new(FALSE, TRUE, sizeof(gint64)), 0, ((gint64)((c)->syms)->len), (-1), g_array_new(FALSE, TRUE, sizeof(gint64)), g_ptr_array_new_with_free_func((GDestroyNotify)tc_diag_loc_free), tlw_i64_map_new(g_free), g_array_new(FALSE, TRUE, sizeof(gint64)), tlw_i64_map_new(g_free), g_ptr_array_new_with_free_func(g_free), FALSE, FALSE, 0, g_ptr_array_new_with_free_func(g_free), g_array_new(FALSE, TRUE, sizeof(gint64)), FALSE);
 	if ((it)->is_unsafe) {
 		(b)->unsafe_depth = 1;
 	}
@@ -117665,25 +118820,25 @@ tc_bc_build_flow(
 			}
 		}
 	}
-	recvs = tlw_i64_map_new(g_free);
+	roles = tlw_i64_map_new(g_free);
 	{
 		GHashTableIter tlw_h11 = { 0 };
 		gpointer tlw_k12 = NULL;
 		gpointer tlw_v13 = NULL;
 		gint64 t_2 = 0;
-		gboolean on = 0;
-		g_hash_table_iter_init(&tlw_h11, (b)->recvs);
+		gint64 role = 0;
+		g_hash_table_iter_init(&tlw_h11, (b)->roles);
 		while (g_hash_table_iter_next(&tlw_h11, &tlw_k12, &tlw_v13)) {
 			t_2 = *(gint64 *)tlw_k12;
-			on = *(gboolean *)tlw_v13;
+			role = *(gint64 *)tlw_v13;
 			{
-				gboolean tlw_e14 = 0;
-				tlw_e14 = on;
-				g_hash_table_insert(recvs, tlw_box_i64(t_2), g_memdup2(&tlw_e14, sizeof(tlw_e14)));
+				gint64 tlw_e14 = 0;
+				tlw_e14 = role;
+				g_hash_table_insert(roles, tlw_box_i64(t_2), g_memdup2(&tlw_e14, sizeof(tlw_e14)));
 			}
 		}
 	}
-	return tc_bc_b_flow_new(fid, g_steal_pointer(&b), g_steal_pointer(&params), ((gint64)((c)->syms)->len), g_steal_pointer(&held), g_steal_pointer(&temps), g_steal_pointer(&recvs));
+	return tc_bc_b_flow_new(fid, g_steal_pointer(&b), g_steal_pointer(&params), ((gint64)((c)->syms)->len), g_steal_pointer(&held), g_steal_pointer(&temps), g_steal_pointer(&roles));
 }
 
 /*
@@ -117691,7 +118846,7 @@ tc_bc_build_flow(
  * @c: (transfer none): a `Compiler`
  * @it: (transfer none): a `Item`
  *
- * Defined at borrow.tlw:2290.
+ * Defined at borrow.tlw:2673.
  *
  * Returns: a `bool`
  */
@@ -117717,7 +118872,7 @@ tc_bc_result_borrows(
  * @a: a `i64`
  * @b: a `i64`
  *
- * Defined at borrow.tlw:2302.
+ * Defined at borrow.tlw:2685.
  *
  * Returns: a `bool`
  */
@@ -117770,7 +118925,7 @@ tc_bc_same_shape(
  * @from: a `i64`
  * @to: a `i64`
  *
- * Defined at borrow.tlw:2329.
+ * Defined at borrow.tlw:2712.
  *
  * Returns: a `bool`
  */
@@ -117896,7 +119051,7 @@ tc_bc_can_reach(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at borrow.tlw:2374.
+ * Defined at borrow.tlw:2757.
  *
  * Returns: (transfer full): a `[i64]`
  */
@@ -117983,7 +119138,7 @@ tc_bc_held_types(
  * @from: a `i64`
  * @tos: (transfer none): a `[i64]`
  *
- * Defined at borrow.tlw:2395.
+ * Defined at borrow.tlw:2778.
  *
  * Returns: a `bool`
  */
@@ -118012,7 +119167,7 @@ tc_bc_can_reach_any(
  * @t: a `i64`
  * @tos: (transfer none): a `[i64]`
  *
- * Defined at borrow.tlw:2405.
+ * Defined at borrow.tlw:2788.
  *
  * Returns: a `bool`
  */
@@ -118046,7 +119201,7 @@ tc_bc_held_can_reach(
  * @c: (transfer none): a `Compiler`
  * @it: (transfer none): a `Item`
  *
- * Defined at borrow.tlw:2427.
+ * Defined at borrow.tlw:2810.
  *
  * Returns: (transfer full): a `[i64]`
  */
@@ -118107,7 +119262,7 @@ tc_bc_borrow_candidates(
  * @c: (transfer none): a `Compiler`
  * @it: (transfer none): a `Item`
  *
- * Defined at borrow.tlw:2452.
+ * Defined at borrow.tlw:2835.
  *
  * Returns: (transfer full): a `[i64]`
  */
@@ -118167,7 +119322,7 @@ tc_bc_sig_sources(
  * @c: (transfer none): a `Compiler`
  * @it: (transfer none): a `Item`
  *
- * Defined at borrow.tlw:2476.
+ * Defined at borrow.tlw:2859.
  *
  * Returns: a `bool`
  */
@@ -118187,7 +119342,7 @@ tc_bc_is_method_item(
  * @l: (transfer none): a `Loc`
  * @msg: (transfer none): a `str`
  *
- * Defined at borrow.tlw:2491.
+ * Defined at borrow.tlw:2874.
  *
  * Returns: (transfer full): a `BErr`
  */
@@ -118203,7 +119358,7 @@ tc_bc_mk_err(
 /*
  * tc_bc_sum_new:
  *
- * Defined at borrow.tlw:2512.
+ * Defined at borrow.tlw:2895.
  *
  * Returns: (transfer full): a `BSum`
  */
@@ -118218,7 +119373,7 @@ tc_bc_sum_new(
  * tc_bc_segs_of:
  * @p: (transfer none): a `str`
  *
- * Defined at borrow.tlw:2519.
+ * Defined at borrow.tlw:2902.
  *
  * Returns: (transfer full): a `[str]`
  */
@@ -118234,7 +119389,7 @@ tc_bc_segs_of(
  * @segs: (transfer none): a `[str]`
  * @from: a `i64`
  *
- * Defined at borrow.tlw:2523.
+ * Defined at borrow.tlw:2906.
  *
  * Returns: (transfer full): a `str`
  */
@@ -118263,7 +119418,7 @@ tc_bc_join_from(
  * tc_bc_cap_path:
  * @p: (transfer none): a `str`
  *
- * Defined at borrow.tlw:2534.
+ * Defined at borrow.tlw:2917.
  *
  * Returns: (transfer full): a `str`
  */
@@ -118279,7 +119434,7 @@ tc_bc_cap_path(
  * @p: (transfer none): a `str`
  * @max_: a `i64`
  *
- * Defined at borrow.tlw:2546.
+ * Defined at borrow.tlw:2929.
  *
  * Returns: (transfer full): a `str`
  */
@@ -118325,7 +119480,7 @@ tc_bc_compress(
  * tc_bc_place_root_sym:
  * @p: (transfer none): a `str`
  *
- * Defined at borrow.tlw:2567.
+ * Defined at borrow.tlw:2950.
  *
  * Returns: a `i64`
  */
@@ -118353,7 +119508,7 @@ tc_bc_place_root_sym(
  * @s: a `i64`
  * @p: (transfer none): a `str`
  *
- * Defined at borrow.tlw:2582.
+ * Defined at borrow.tlw:2965.
  *
  * Returns: (transfer full): a `BLoans`
  */
@@ -118399,7 +119554,7 @@ tc_bc_loans_add(
  * tc_bc_loans_count:
  * @l: (transfer none): a `BLoans`
  *
- * Defined at borrow.tlw:2594.
+ * Defined at borrow.tlw:2977.
  *
  * Returns: a `i64`
  */
@@ -118425,7 +119580,7 @@ tc_bc_loans_count(
  * @c: (transfer none): a `Compiler`
  * @f: (transfer none): a `BFlow`
  *
- * Defined at borrow.tlw:2614.
+ * Defined at borrow.tlw:2997.
  *
  * Returns: (transfer full): a `[str]`
  */
@@ -118496,7 +119651,7 @@ tc_bc_norm_wide(
  * @f: (transfer none): a `BFlow`
  * @s: a `i64`
  *
- * Defined at borrow.tlw:2636.
+ * Defined at borrow.tlw:3019.
  *
  * Returns: a `i64`
  */
@@ -118528,7 +119683,7 @@ tc_bc_root_type(
  * @p: (transfer none): a `str`
  * @depth: a `i64`
  *
- * Defined at borrow.tlw:2649.
+ * Defined at borrow.tlw:3032.
  *
  * Returns: (transfer full): a `[str]`
  */
@@ -118830,7 +119985,7 @@ tc_bc_norm(
  * @from: a `i64`
  * @to: a `i64`
  *
- * Defined at borrow.tlw:2777.
+ * Defined at borrow.tlw:3160.
  *
  * Returns: (transfer full): a `str`
  */
@@ -118864,7 +120019,7 @@ tc_bc_join_from_to(
  * @ls: (transfer none): a `BLoans`
  * @ps: (transfer none): a `[str]`
  *
- * Defined at borrow.tlw:2787.
+ * Defined at borrow.tlw:3170.
  *
  * Returns: (transfer full): a `[str]`
  */
@@ -118913,7 +120068,7 @@ tc_bc_norm_all(
  * @c: (transfer none): a `Compiler`
  * @ps: (transfer none): a `[str]`
  *
- * Defined at borrow.tlw:2802.
+ * Defined at borrow.tlw:3185.
  *
  * Returns: (transfer full): a `[i64]`
  */
@@ -118949,7 +120104,7 @@ tc_bc_holder_roots(
  * @f: (transfer none): a `BFlow`
  * @sums: (transfer none): a `{i64: BSum}`
  *
- * Defined at borrow.tlw:2814.
+ * Defined at borrow.tlw:3197.
  *
  * Returns: (transfer full): a `BLoans`
  */
@@ -119037,7 +120192,7 @@ tc_bc_compute_loans(
  * @a: (transfer none): a `str`
  * @b: (transfer none): a `str`
  *
- * Defined at borrow.tlw:2847.
+ * Defined at borrow.tlw:3230.
  *
  * Returns: a `bool`
  */
@@ -119076,7 +120231,7 @@ tc_bc_under(
  * @c: (transfer none): a `Compiler`
  * @segs: (transfer none): a `[str]`
  *
- * Defined at borrow.tlw:2860.
+ * Defined at borrow.tlw:3243.
  *
  * Returns: (transfer full): a `[i64]`
  */
@@ -119130,7 +120285,7 @@ tc_bc_path_types(
  * @j: a `i64`
  * @tys: (transfer none): a `[i64]`
  *
- * Defined at borrow.tlw:2883.
+ * Defined at borrow.tlw:3266.
  *
  * Returns: a `bool`
  */
@@ -119217,7 +120372,7 @@ tc_bc_glob_prefix(
  * tc_bc_strip_deep:
  * @p: (transfer none): a `str`
  *
- * Defined at borrow.tlw:2919.
+ * Defined at borrow.tlw:3302.
  *
  * Returns: (transfer full): a `str`
  */
@@ -119239,7 +120394,7 @@ tc_bc_strip_deep(
  * @k: a `i64`
  * @q: (transfer none): a `str`
  *
- * Defined at borrow.tlw:2930.
+ * Defined at borrow.tlw:3313.
  *
  * Returns: a `bool`
  */
@@ -119289,7 +120444,7 @@ tc_bc_conflicts(
  * @f: (transfer none): a `BFlow`
  * @p: (transfer none): a `str`
  *
- * Defined at borrow.tlw:2957.
+ * Defined at borrow.tlw:3340.
  *
  * Returns: (transfer full): a `str`
  */
@@ -119449,7 +120604,7 @@ tc_bc_place_text(
  * tc_bc_rel_of:
  * @p: (transfer none): a `str`
  *
- * Defined at borrow.tlw:3008.
+ * Defined at borrow.tlw:3391.
  *
  * Returns: (transfer full): a `str`
  */
@@ -119468,7 +120623,7 @@ tc_bc_rel_of(
  * @c: (transfer none): a `Compiler`
  * @p: (transfer none): a `str`
  *
- * Defined at borrow.tlw:3020.
+ * Defined at borrow.tlw:3403.
  *
  * Returns: (transfer full): a `str`
  */
@@ -119619,7 +120774,7 @@ tc_bc_rel_typed(
  * @t: a `i64`
  * @sg: (transfer none): a `str`
  *
- * Defined at borrow.tlw:3097.
+ * Defined at borrow.tlw:3480.
  *
  * Returns: a `i64`
  */
@@ -119713,7 +120868,7 @@ tc_bc_seg_type(
  * @f: (transfer none): a `BFlow`
  * @s: a `i64`
  *
- * Defined at borrow.tlw:3150.
+ * Defined at borrow.tlw:3533.
  *
  * Returns: a `i64`
  */
@@ -119735,7 +120890,7 @@ tc_bc_held_root(
  * @f: (transfer none): a `BFlow`
  * @s: a `i64`
  *
- * Defined at borrow.tlw:3159.
+ * Defined at borrow.tlw:3542.
  *
  * Returns: a `i64`
  */
@@ -119767,7 +120922,7 @@ tc_bc_held_param(
  * @f: (transfer none): a `BFlow`
  * @s: a `i64`
  *
- * Defined at borrow.tlw:3172.
+ * Defined at borrow.tlw:3555.
  *
  * Returns: a `i64`
  */
@@ -119797,7 +120952,7 @@ tc_bc_param_index(
  * @f: (transfer none): a `BFlow`
  * @s: a `i64`
  *
- * Defined at borrow.tlw:3182.
+ * Defined at borrow.tlw:3565.
  *
  * Returns: (transfer full): a `str`
  */
@@ -119807,22 +120962,23 @@ tc_bc_holder_text(
 	TcBcBFlow *f,
 	gint64 s
 ){
+	gint64 role = 0;
 	{
-		gint64 tlw_k0 = 0;
-		gpointer tlw_p1 = NULL;
-		TlwOptBool tlw_v2 = tlw_opt_bool_none();
-		gboolean recv_ = 0;
-		tlw_k0 = s;
-		tlw_v2 = ((tlw_p1 = g_hash_table_lookup((f)->recvs, &tlw_k0)) != NULL ? tlw_opt_bool_some(*(gboolean *)tlw_p1) : tlw_opt_bool_none());
-		if ((tlw_v2).has) {
-			recv_ = (tlw_v2).val;
-			if (recv_) {
-				return g_strdup("the receiver of this call");
-			}
-			return g_strdup("the target of this assignment");
-		}
-		else {
-		}
+		TlwOptI64 tlw_c0 = tlw_opt_i64_none();
+		gint64 tlw_k1 = 0;
+		gpointer tlw_p2 = NULL;
+		tlw_k1 = s;
+		tlw_c0 = ((tlw_p2 = g_hash_table_lookup((f)->roles, &tlw_k1)) != NULL ? tlw_opt_i64_some(*(gint64 *)tlw_p2) : tlw_opt_i64_none());
+		role = (tlw_c0.has ? tlw_c0.val : 0);
+	}
+	if ((role == tc_bc_ROLE_RECEIVER)) {
+		return g_strdup("the receiver of this call");
+	}
+	if ((role == tc_bc_ROLE_TARGET)) {
+		return g_strdup("the target of this assignment");
+	}
+	if ((role == tc_bc_ROLE_OPERAND)) {
+		return g_strdup(tc_bc_OPERAND_TEXT);
 	}
 	if ((((s >= (f)->pseudo_base) || (s < 0)) || (s >= ((gint64)((c)->syms)->len)))) {
 		return g_strdup("a value still in use");
@@ -119837,7 +120993,7 @@ tc_bc_holder_text(
  * @sums: (transfer none): a `{i64: BSum}`
  * @ls: (transfer none): a `BLoans`
  *
- * Defined at borrow.tlw:3222.
+ * Defined at borrow.tlw:3606.
  *
  * Returns: (transfer full): a `BEvs`
  */
@@ -120033,7 +121189,7 @@ tc_bc_build_events(
  * @m: a `i64`
  * @root: a `i64`
  *
- * Defined at borrow.tlw:3296.
+ * Defined at borrow.tlw:3680.
  *
  * Returns: (transfer full): a `[i64]`
  */
@@ -120121,7 +121277,7 @@ tc_bc_events_at(
  * @sums: (transfer none): a `{i64: BSum}`
  * @ls: (transfer none): a `BLoans`
  *
- * Defined at borrow.tlw:3334.
+ * Defined at borrow.tlw:3718.
  *
  * Returns: (transfer full): a `[BLoan]`
  */
@@ -120197,7 +121353,7 @@ tc_bc_collect_loans(
  * tc_bc_preds_of:
  * @f: (transfer none): a `BFlow`
  *
- * Defined at borrow.tlw:3361.
+ * Defined at borrow.tlw:3745.
  *
  * Returns: (transfer full): a `[[i64]]`
  */
@@ -120244,7 +121400,7 @@ tc_bc_preds_of(
  * @n: (transfer none): a `BNode`
  * @s: a `i64`
  *
- * Defined at borrow.tlw:3375.
+ * Defined at borrow.tlw:3759.
  *
  * Returns: a `bool`
  */
@@ -120262,7 +121418,7 @@ tc_bc_defines(
  * @preds: (transfer none): a `[[i64]]`
  * @s: a `i64`
  *
- * Defined at borrow.tlw:3380.
+ * Defined at borrow.tlw:3764.
  *
  * Returns: (transfer full): a `[bool]`
  */
@@ -120334,7 +121490,7 @@ tc_bc_live_in(
  * @live: (transfer none): a `[bool]`
  * @n: a `i64`
  *
- * Defined at borrow.tlw:3402.
+ * Defined at borrow.tlw:3786.
  *
  * Returns: a `bool`
  */
@@ -120365,7 +121521,7 @@ tc_bc_live_out(
  * @n: a `i64`
  * @s: a `i64`
  *
- * Defined at borrow.tlw:3412.
+ * Defined at borrow.tlw:3796.
  *
  * Returns: a `i64`
  */
@@ -120439,7 +121595,7 @@ tc_bc_next_use(
  * tc_bc_rel_cap:
  * @rel: (transfer none): a `str`
  *
- * Defined at borrow.tlw:3447.
+ * Defined at borrow.tlw:3831.
  *
  * Returns: (transfer full): a `str`
  */
@@ -120457,7 +121613,7 @@ tc_bc_rel_cap(
  * @key0: (transfer none): a `str`
  * @l: (transfer none): a `Loc`
  *
- * Defined at borrow.tlw:3452.
+ * Defined at borrow.tlw:3836.
  *
  * Returns: (transfer full): a `BSum`
  */
@@ -120515,7 +121671,7 @@ tc_bc_sum_add(
  * @kind: a `i64`
  * @iter: a `bool`
  *
- * Defined at borrow.tlw:3478.
+ * Defined at borrow.tlw:3862.
  *
  * Returns: (transfer none): a `str`
  */
@@ -120543,7 +121699,7 @@ tc_bc_conflict_code(
  * @sums: (transfer none): a `{i64: BSum}`
  * @mode: a `i64`
  *
- * Defined at borrow.tlw:3495.
+ * Defined at borrow.tlw:3879.
  *
  * Returns: (transfer full): a `BRes`
  */
@@ -121103,7 +122259,7 @@ tc_bc_analyse(
  * @it: (transfer none): a `Item`
  * @srcs: (transfer none): a `[i64]`
  *
- * Defined at borrow.tlw:3726.
+ * Defined at borrow.tlw:4110.
  *
  * Returns: (transfer full): a `str`
  */
@@ -121153,7 +122309,7 @@ tc_bc_sources_text(
  * @srcs: (transfer none): a `[i64]`
  * @extra: (transfer none): a `str`
  *
- * Defined at borrow.tlw:3741.
+ * Defined at borrow.tlw:4125.
  *
  * Returns: (transfer full): a `str`
  */
@@ -121188,7 +122344,7 @@ tc_bc_sources_names(
  * tc_bc_te_text:
  * @t: (transfer none): a `TypeExpr`
  *
- * Defined at borrow.tlw:3751.
+ * Defined at borrow.tlw:4135.
  *
  * Returns: (transfer full): a `str`
  */
@@ -121280,7 +122436,7 @@ tc_bc_te_text(
  * @c: (transfer none): a `Compiler`
  * @it: (transfer none): a `Item`
  *
- * Defined at borrow.tlw:3790.
+ * Defined at borrow.tlw:4174.
  *
  * Returns: (transfer full): a `str`
  */
@@ -121349,7 +122505,7 @@ tc_bc_ret_text(
  * @node: (transfer none): a `BNode`
  * @m: a `i64`
  *
- * Defined at borrow.tlw:3818.
+ * Defined at borrow.tlw:4202.
  *
  * Returns: (transfer full): a `BErr`
  */
@@ -121391,7 +122547,7 @@ tc_bc_temp_err(
  * @ev: (transfer none): a `BEv`
  * @m: a `i64`
  *
- * Defined at borrow.tlw:3835.
+ * Defined at borrow.tlw:4219.
  *
  * Returns: (transfer full): a `BErr`
  */
@@ -121409,6 +122565,7 @@ tc_bc_conflict_err(
 	g_autofree gchar *held = NULL;
 	g_autofree gchar *holder = NULL;
 	g_autofree gchar *msg = NULL;
+	gint64 role = 0;
 	g_autoptr(TcBcBErr) e = NULL;
 	TcBcBNode *bn = NULL;
 	gint64 u = 0;
@@ -121509,32 +122666,35 @@ tc_bc_conflict_err(
 		}
 	}
 	{
-		gint64 tlw_k13 = 0;
-		gpointer tlw_p14 = NULL;
-		TlwOptBool tlw_v15 = tlw_opt_bool_none();
-		gboolean recv_ = 0;
-		tlw_k13 = (ln)->sym;
-		tlw_v15 = ((tlw_p14 = g_hash_table_lookup((f)->recvs, &tlw_k13)) != NULL ? tlw_opt_bool_some(*(gboolean *)tlw_p14) : tlw_opt_bool_none());
-		if ((tlw_v15).has) {
-			recv_ = (tlw_v15).val;
-			if (recv_) {
-				{
-					gchar *tlw_n16 = NULL;
-					tlw_n16 = g_strdup_printf("%s; compute the argument in a `let` before the call", msg);
-					g_clear_pointer(&msg, g_free);
-					msg = tlw_n16;
-				}
-			}
-			else {
-				{
-					gchar *tlw_n17 = NULL;
-					tlw_n17 = g_strdup_printf("%s; compute the value in a `let` before the assignment", msg);
-					g_clear_pointer(&msg, g_free);
-					msg = tlw_n17;
-				}
-			}
+		TlwOptI64 tlw_c13 = tlw_opt_i64_none();
+		gint64 tlw_k14 = 0;
+		gpointer tlw_p15 = NULL;
+		tlw_k14 = (ln)->sym;
+		tlw_c13 = ((tlw_p15 = g_hash_table_lookup((f)->roles, &tlw_k14)) != NULL ? tlw_opt_i64_some(*(gint64 *)tlw_p15) : tlw_opt_i64_none());
+		role = (tlw_c13.has ? tlw_c13.val : 0);
+	}
+	if ((role == tc_bc_ROLE_RECEIVER)) {
+		{
+			gchar *tlw_n16 = NULL;
+			tlw_n16 = g_strdup_printf("%s; compute the argument in a `let` before the call", msg);
+			g_clear_pointer(&msg, g_free);
+			msg = tlw_n16;
 		}
-		else {
+	}
+	else if ((role == tc_bc_ROLE_TARGET)) {
+		{
+			gchar *tlw_n17 = NULL;
+			tlw_n17 = g_strdup_printf("%s; compute the value in a `let` before the assignment", msg);
+			g_clear_pointer(&msg, g_free);
+			msg = tlw_n17;
+		}
+	}
+	else if ((role == tc_bc_ROLE_OPERAND)) {
+		{
+			gchar *tlw_n18 = NULL;
+			tlw_n18 = g_strdup_printf("%s; C runs operands in no fixed order: compute this one in a `let` first", msg);
+			g_clear_pointer(&msg, g_free);
+			msg = tlw_n18;
 		}
 	}
 	e = tc_bc_mk_err(code, (node)->loc, msg);
@@ -121546,8 +122706,8 @@ tc_bc_conflict_err(
 	g_ptr_array_add((e)->note_locs, tc_diag_loc_copy((bn)->loc));
 	if (((ln)->iter && tlw_str_ends_with(held, "[..]"))) {
 		{
-			g_autofree gchar *tlw_t18 = NULL;
-			g_ptr_array_add((e)->notes, g_strdup_printf("the loop over the keys of `%s` starts here", (tlw_t18 = tlw_str_slice(held, 0, (tlw_str_len(held) - 4)))));
+			g_autofree gchar *tlw_t19 = NULL;
+			g_ptr_array_add((e)->notes, g_strdup_printf("the loop over the keys of `%s` starts here", (tlw_t19 = tlw_str_slice(held, 0, (tlw_str_len(held) - 4)))));
 		}
 	}
 	else if ((ln)->iter) {
@@ -121579,7 +122739,7 @@ tc_bc_conflict_err(
  * tc_bc_call_name:
  * @n: (transfer none): a `BNode`
  *
- * Defined at borrow.tlw:3916.
+ * Defined at borrow.tlw:4298.
  *
  * Returns: (transfer none): a `str`
  */
@@ -121602,7 +122762,7 @@ tc_bc_call_name(
  * @n: (transfer none): a `BNode`
  * @i: a `i64`
  *
- * Defined at borrow.tlw:3924.
+ * Defined at borrow.tlw:4306.
  *
  * Returns: (transfer full): a `[str]`
  */
@@ -121648,7 +122808,7 @@ tc_bc_arg_places(
  * @a: (transfer none): a `str`
  * @b: (transfer none): a `str`
  *
- * Defined at borrow.tlw:3936.
+ * Defined at borrow.tlw:4318.
  *
  * Returns: a `bool`
  */
@@ -121673,7 +122833,7 @@ tc_bc_related(
  * @ls: (transfer none): a `BLoans`
  * @ni: a `i64`
  *
- * Defined at borrow.tlw:3948.
+ * Defined at borrow.tlw:4330.
  *
  * Returns: (transfer full): a `[BHaz]`
  */
@@ -121929,7 +123089,7 @@ tc_bc_call_hazards(
  * tc_bc_fn_name:
  * @it: (transfer none): a `Item`
  *
- * Defined at borrow.tlw:4046.
+ * Defined at borrow.tlw:4428.
  *
  * Returns: (transfer full): a `str`
  */
@@ -121957,7 +123117,7 @@ tc_bc_fn_name(
  * tc_bc_checked_fns:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at borrow.tlw:4061.
+ * Defined at borrow.tlw:4443.
  *
  * Returns: (transfer full): a `[i64]`
  */
@@ -122002,7 +123162,7 @@ tc_bc_checked_fns(
  * tc_bc_signature_errs:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at borrow.tlw:4081.
+ * Defined at borrow.tlw:4463.
  *
  * Returns: (transfer full): a `[BErr]`
  */
@@ -122129,7 +123289,7 @@ tc_bc_signature_errs(
  * tc_bc_callers_of:
  * @flows: (transfer none): a `[BFlow]`
  *
- * Defined at borrow.tlw:4135.
+ * Defined at borrow.tlw:4517.
  *
  * Returns: (transfer full): a `{i64: [i64]}`
  */
@@ -122191,7 +123351,7 @@ tc_bc_callers_of(
  * @c: (transfer none): a `Compiler`
  * @p: (transfer none): a `str`
  *
- * Defined at borrow.tlw:4208.
+ * Defined at borrow.tlw:4590.
  *
  * Returns: a `bool`
  */
@@ -122207,7 +123367,7 @@ tc_bc_direct_place(
  * tc_bc_direct_rel:
  * @p: (transfer none): a `str`
  *
- * Defined at borrow.tlw:4212.
+ * Defined at borrow.tlw:4594.
  *
  * Returns: a `bool`
  */
@@ -122224,7 +123384,7 @@ tc_bc_direct_rel(
  * @pi: a `i64`
  * @rel: (transfer none): a `str`
  *
- * Defined at borrow.tlw:4216.
+ * Defined at borrow.tlw:4598.
  *
  * Returns: (transfer full): a `str`
  */
@@ -122244,7 +123404,7 @@ tc_bc_stack_key(
  * @kind: a `i64`
  * @q: (transfer none): a `str`
  *
- * Defined at borrow.tlw:4221.
+ * Defined at borrow.tlw:4603.
  *
  * Returns: a `bool`
  */
@@ -122283,7 +123443,7 @@ tc_bc_stack_lost(
  * @pi: a `i64`
  * @rel: (transfer none): a `str`
  *
- * Defined at borrow.tlw:4242.
+ * Defined at borrow.tlw:4624.
  *
  * Returns: (transfer full): a `BStack`
  */
@@ -122395,7 +123555,7 @@ tc_bc_stack_steps(
  * @a: (transfer full): a `[str]`
  * @b: (transfer none): a `[str]`
  *
- * Defined at borrow.tlw:4292.
+ * Defined at borrow.tlw:4674.
  *
  * Returns: (transfer full): a `[str]`
  */
@@ -122432,7 +123592,7 @@ tc_bc_strs_join(
  * @a: (transfer none): a `str`
  * @place: (transfer none): a `str`
  *
- * Defined at borrow.tlw:4301.
+ * Defined at borrow.tlw:4683.
  *
  * Returns: (transfer full): a `[str]`
  */
@@ -122543,7 +123703,7 @@ tc_bc_stack_call(
  * @tab: (transfer none): a `{str: BStack}`
  * @key: (transfer none): a `str`
  *
- * Defined at borrow.tlw:4344.
+ * Defined at borrow.tlw:4726.
  *
  * Returns: (transfer full): a `BStack`
  */
@@ -122723,7 +123883,7 @@ tc_bc_stack_solve(
  * @by_fid: (transfer none): a `{i64: i64}`
  * @sums: (transfer none): a `{i64: BSum}`
  *
- * Defined at borrow.tlw:4429.
+ * Defined at borrow.tlw:4811.
  *
  * Returns: (transfer full): a `{i64: BSum}`
  */
@@ -123024,7 +124184,7 @@ tc_bc_keep_stacks(
  * @max_steps: a `i64`
  * @dump: (transfer none): a `str`
  *
- * Defined at borrow.tlw:4545.
+ * Defined at borrow.tlw:4927.
  *
  * Returns: (transfer full): a `BOut`
  */
@@ -123041,6 +124201,7 @@ tc_bc_borrow_check(
 	g_autoptr(GHashTable) sums = NULL;
 	gint64 steps = 0;
 	g_autoptr(GHashTable) counts = NULL;
+	g_autoptr(GHashTable) told = NULL;
 	gint64 total = 0;
 	gint64 big = 0;
 	g_autofree gchar *big_name = NULL;
@@ -123203,19 +124364,51 @@ tc_bc_borrow_check(
 			}
 		}
 	}
+	told = tlw_str_map_new(g_free);
 	{
 		guint tlw_i25 = 0;
 		TcBcBFlow *f_2 = NULL;
 		for (tlw_i25 = 0; tlw_i25 < flows->len; tlw_i25++) {
 			g_autoptr(TcBcBRes) r_2 = NULL;
+			g_autoptr(GHashTable) said = NULL;
 			f_2 = (TcBcBFlow *)g_ptr_array_index(flows, tlw_i25);
 			r_2 = tc_bc_analyse(c, f_2, sums, 2);
+			said = tlw_str_map_new(g_free);
 			{
 				guint tlw_i26 = 0;
 				TcBcBErr *e = NULL;
 				for (tlw_i26 = 0; tlw_i26 < (r_2)->errs->len; tlw_i26++) {
 					e = (TcBcBErr *)g_ptr_array_index((r_2)->errs, tlw_i26);
-					g_ptr_array_add(errs, tc_bc_err_copy(e));
+					if ((tlw_str_eq((e)->code, "E0613") && (!tlw_str_contains((e)->msg, tc_bc_OPERAND_TEXT)))) {
+						{
+							g_autofree gchar *tlw_t27 = NULL;
+							gboolean tlw_e28 = 0;
+							tlw_e28 = TRUE;
+							g_hash_table_insert(said, g_strdup((tlw_t27 = g_strdup_printf("%" G_GINT64_FORMAT "|%" G_GINT64_FORMAT, (gint64)(((e)->loc)->src), (gint64)(((e)->loc)->off)))), g_memdup2(&tlw_e28, sizeof(tlw_e28)));
+						}
+					}
+				}
+			}
+			{
+				guint tlw_i29 = 0;
+				TcBcBErr *e_2 = NULL;
+				for (tlw_i29 = 0; tlw_i29 < (r_2)->errs->len; tlw_i29++) {
+					g_autofree gchar *key = NULL;
+					gboolean twice = 0;
+					e_2 = (TcBcBErr *)g_ptr_array_index((r_2)->errs, tlw_i29);
+					key = g_strdup_printf("%s|%" G_GINT64_FORMAT "|%" G_GINT64_FORMAT "|%s", (e_2)->code, (gint64)(((e_2)->loc)->src), (gint64)(((e_2)->loc)->off), (e_2)->msg);
+					{
+						g_autofree gchar *tlw_t30 = NULL;
+						twice = (tlw_str_contains((e_2)->msg, tc_bc_OPERAND_TEXT) && g_hash_table_contains(said, (tlw_t30 = g_strdup_printf("%" G_GINT64_FORMAT "|%" G_GINT64_FORMAT, (gint64)(((e_2)->loc)->src), (gint64)(((e_2)->loc)->off)))));
+					}
+					if (((!g_hash_table_contains(told, key)) && (!twice))) {
+						{
+							gboolean tlw_e31 = 0;
+							tlw_e31 = TRUE;
+							g_hash_table_insert(told, g_strdup(key), g_memdup2(&tlw_e31, sizeof(tlw_e31)));
+						}
+						g_ptr_array_add(errs, tc_bc_err_copy(e_2));
+					}
 				}
 			}
 		}
@@ -123224,79 +124417,79 @@ tc_bc_borrow_check(
 	big = 0;
 	big_name = g_strdup("");
 	{
-		GHashTableIter tlw_h27 = { 0 };
-		gpointer tlw_k28 = NULL;
-		gpointer tlw_v29 = NULL;
+		GHashTableIter tlw_h32 = { 0 };
+		gpointer tlw_k33 = NULL;
+		gpointer tlw_v34 = NULL;
 		gint64 fid_2 = 0;
 		TcBcBSum *sm = NULL;
-		g_hash_table_iter_init(&tlw_h27, sums);
-		while (g_hash_table_iter_next(&tlw_h27, &tlw_k28, &tlw_v29)) {
+		g_hash_table_iter_init(&tlw_h32, sums);
+		while (g_hash_table_iter_next(&tlw_h32, &tlw_k33, &tlw_v34)) {
 			gint64 n = 0;
-			fid_2 = *(gint64 *)tlw_k28;
-			sm = (TcBcBSum *)tlw_v29;
+			fid_2 = *(gint64 *)tlw_k33;
+			sm = (TcBcBSum *)tlw_v34;
 			n = ((gint64)g_hash_table_size((sm)->keys));
 			total += n;
 			if ((n > big)) {
 				big = n;
 				{
-					gchar *tlw_n30 = NULL;
-					tlw_n30 = g_strdup((tc_ty_item_of(c, fid_2))->name);
+					gchar *tlw_n35 = NULL;
+					tlw_n35 = g_strdup((tc_ty_item_of(c, fid_2))->name);
 					g_clear_pointer(&big_name, g_free);
-					big_name = tlw_n30;
+					big_name = tlw_n35;
 				}
 			}
 		}
 	}
 	top = g_strdup("");
 	{
-		GHashTableIter tlw_h31 = { 0 };
-		gpointer tlw_k32 = NULL;
-		gpointer tlw_v33 = NULL;
+		GHashTableIter tlw_h36 = { 0 };
+		gpointer tlw_k37 = NULL;
+		gpointer tlw_v38 = NULL;
 		gint64 fid_3 = 0;
 		TcBcBSum *sm_2 = NULL;
-		g_hash_table_iter_init(&tlw_h31, sums);
-		while (g_hash_table_iter_next(&tlw_h31, &tlw_k32, &tlw_v33)) {
-			fid_3 = *(gint64 *)tlw_k32;
-			sm_2 = (TcBcBSum *)tlw_v33;
+		g_hash_table_iter_init(&tlw_h36, sums);
+		while (g_hash_table_iter_next(&tlw_h36, &tlw_k37, &tlw_v38)) {
+			fid_3 = *(gint64 *)tlw_k37;
+			sm_2 = (TcBcBSum *)tlw_v38;
 			if ((tlw_str_eq((tc_ty_item_of(c, fid_3))->name, dump) || tlw_str_eq(dump, "*"))) {
 				const gchar *fname = NULL;
 				fname = (tc_ty_item_of(c, fid_3))->name;
 				{
-					guint tlw_i34 = 0;
+					guint tlw_i39 = 0;
 					const gchar *k_2 = NULL;
-					for (tlw_i34 = 0; tlw_i34 < (sm_2)->inv->len; tlw_i34++) {
-						k_2 = (const gchar *)g_ptr_array_index((sm_2)->inv, tlw_i34);
+					for (tlw_i39 = 0; tlw_i39 < (sm_2)->inv->len; tlw_i39++) {
+						k_2 = (const gchar *)g_ptr_array_index((sm_2)->inv, tlw_i39);
 						{
-							gchar *tlw_n35 = NULL;
-							tlw_n35 = g_strdup_printf("%sinv %s %s\n", top, fname, k_2);
+							gchar *tlw_n40 = NULL;
+							tlw_n40 = g_strdup_printf("%sinv %s %s\n", top, fname, k_2);
 							g_clear_pointer(&top, g_free);
-							top = tlw_n35;
+							top = tlw_n40;
 						}
 					}
 				}
 				{
-					guint tlw_i36 = 0;
+					guint tlw_i41 = 0;
 					const gchar *k_3 = NULL;
-					for (tlw_i36 = 0; tlw_i36 < (sm_2)->haz->len; tlw_i36++) {
-						k_3 = (const gchar *)g_ptr_array_index((sm_2)->haz, tlw_i36);
+					for (tlw_i41 = 0; tlw_i41 < (sm_2)->haz->len; tlw_i41++) {
+						k_3 = (const gchar *)g_ptr_array_index((sm_2)->haz, tlw_i41);
 						{
-							gchar *tlw_n37 = NULL;
-							tlw_n37 = g_strdup_printf("%shaz %s\n", top, k_3);
+							gchar *tlw_n42 = NULL;
+							tlw_n42 = g_strdup_printf("%shaz %s\n", top, k_3);
 							g_clear_pointer(&top, g_free);
-							top = tlw_n37;
+							top = tlw_n42;
 						}
 					}
 				}
 				{
-					guint tlw_i38 = 0;
+					guint tlw_i43 = 0;
 					const gchar *k_4 = NULL;
-					for (tlw_i38 = 0; tlw_i38 < (sm_2)->ret->len; tlw_i38++) {
-						k_4 = (const gchar *)g_ptr_array_index((sm_2)->ret, tlw_i38);
+					for (tlw_i43 = 0; tlw_i43 < (sm_2)->ret->len; tlw_i43++) {
+						k_4 = (const gchar *)g_ptr_array_index((sm_2)->ret, tlw_i43);
 						{
-							gchar *tlw_n39 = NULL;
-							tlw_n39 = g_strdup_printf("%sret %s\n", top, k_4);
+							gchar *tlw_n44 = NULL;
+							tlw_n44 = g_strdup_printf("%sret %s\n", top, k_4);
 							g_clear_pointer(&top, g_free);
-							top = tlw_n39;
+							top = tlw_n44;
 						}
 					}
 				}
@@ -123304,21 +124497,21 @@ tc_bc_borrow_check(
 		}
 	}
 	{
-		GHashTableIter tlw_h40 = { 0 };
-		gpointer tlw_k41 = NULL;
-		gpointer tlw_v42 = NULL;
+		GHashTableIter tlw_h45 = { 0 };
+		gpointer tlw_k46 = NULL;
+		gpointer tlw_v47 = NULL;
 		gint64 k_5 = 0;
 		gint64 n_2 = 0;
-		g_hash_table_iter_init(&tlw_h40, counts);
-		while (g_hash_table_iter_next(&tlw_h40, &tlw_k41, &tlw_v42)) {
-			k_5 = *(gint64 *)tlw_k41;
-			n_2 = *(gint64 *)tlw_v42;
+		g_hash_table_iter_init(&tlw_h45, counts);
+		while (g_hash_table_iter_next(&tlw_h45, &tlw_k46, &tlw_v47)) {
+			k_5 = *(gint64 *)tlw_k46;
+			n_2 = *(gint64 *)tlw_v47;
 			if ((n_2 > 20)) {
 				{
-					gchar *tlw_n43 = NULL;
-					tlw_n43 = g_strdup_printf("%s %s:%" G_GINT64_FORMAT, top, (tc_ty_item_of(c, (((TcBcBFlow *)g_ptr_array_index(flows, tlw_index(k_5, flows->len))))->fid))->name, (gint64)(n_2));
+					gchar *tlw_n48 = NULL;
+					tlw_n48 = g_strdup_printf("%s %s:%" G_GINT64_FORMAT, top, (tc_ty_item_of(c, (((TcBcBFlow *)g_ptr_array_index(flows, tlw_index(k_5, flows->len))))->fid))->name, (gint64)(n_2));
 					g_clear_pointer(&top, g_free);
-					top = tlw_n43;
+					top = tlw_n48;
 				}
 			}
 		}
@@ -123330,7 +124523,7 @@ tc_bc_borrow_check(
  * tc_bc_sum_prune:
  * @s: (transfer none): a `BSum`
  *
- * Defined at borrow.tlw:4654.
+ * Defined at borrow.tlw:5051.
  *
  * Returns: (transfer full): a `BSum`
  */
@@ -123480,7 +124673,7 @@ tc_bc_sum_prune(
  * @a: (transfer none): a `BSum`
  * @b: (transfer none): a `BSum`
  *
- * Defined at borrow.tlw:4708.
+ * Defined at borrow.tlw:5105.
  *
  * Returns: (transfer full): a `BSum`
  */
@@ -123543,7 +124736,7 @@ tc_bc_sum_union(
  * @a: (transfer none): a `BSum`
  * @b: (transfer none): a `BSum`
  *
- * Defined at borrow.tlw:4723.
+ * Defined at borrow.tlw:5120.
  *
  * Returns: a `bool`
  */
@@ -123575,7 +124768,7 @@ tc_bc_sum_same(
  * tc_bc_sum_copy:
  * @s: (transfer none): a `BSum`
  *
- * Defined at borrow.tlw:4735.
+ * Defined at borrow.tlw:5132.
  *
  * Returns: (transfer full): a `BSum`
  */
@@ -123636,7 +124829,7 @@ tc_bc_sum_copy(
  * tc_bc_err_copy:
  * @e: (transfer none): a `BErr`
  *
- * Defined at borrow.tlw:4749.
+ * Defined at borrow.tlw:5146.
  *
  * Returns: (transfer full): a `BErr`
  */

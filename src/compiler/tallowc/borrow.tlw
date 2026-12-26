@@ -72,6 +72,13 @@ let IK_SHRINK = 8;
 let CALL_UNKNOWN = -1;
 let CALL_NONE = -2;
 
+/* what a pseudo symbol holds, for the messages (BB.roles) */
+let ROLE_RECEIVER = 1;
+let ROLE_TARGET = 2;
+let ROLE_OPERAND = 3;
+
+let OPERAND_TEXT = "another operand of this expression";
+
 /*
  * one step of a function. `places`: the loans of a def / iter / store, the
  * place an inval changes, the places a return gives back. `target`: where
@@ -120,9 +127,8 @@ struct BFlow {
 	held: own [i64],
 	/* the pseudo symbols that stand for temporaries (b_root), and their types */
 	temps: own {i64: i64},
-	/* the pseudo symbols that hold a method's receiver while its arguments
-	 * run (true), or an assignment's target while its value does (false) */
-	recvs: own {i64: bool},
+	/* what the pseudo symbols that hold an operand hold (ROLE_*) */
+	roles: own {i64: i64},
 }
 
 /* the builder threaded through the passes that make a flow graph */
@@ -154,13 +160,22 @@ struct BB {
 	/* the operands evaluated so far of the expressions being built whose
 	 * later operands may change something (b_hold) */
 	held: own [i64],
-	/* those of them that are method receivers (b_reserve: true) or the
-	 * targets of assignments (b_hold_target: false) */
-	recvs: own {i64: bool},
+	/* what those of them hold that messages name (ROLE_*) */
+	roles: own {i64: i64},
 	/* what the value of the assignment being built points into, like vals
 	 * (b_store_operands) */
 	rhs: own [str],
 	rhs_place: bool,
+	/* while b_peek runs: every place the operand reads through, and how
+	 * deep in parts C has finished with before the rest runs */
+	peeking: bool,
+	settled: i64,
+	trail: own [str],
+	/* the holders b_lead made, one per operand begun (-1: none) */
+	leads: own [i64],
+	/* the tuple built next is a `match` scrutinee: its elements are looked
+	 * at one after the other, not passed to a function */
+	in_order: bool,
 }
 
 pure fn strs_copy(xs: [str]) -> own [str] {
@@ -488,12 +503,12 @@ pure fn b_hold(b0: own BB, acts: bool, l: Loc) -> own BB {
  * replaces what the receiver points into: the loan is on that place, and
  * each change says what it does to it (`conflicts`).
  */
-pure fn b_reserve(b0: own BB, c: Compiler, args: [Expr], l: Loc) -> own BB {
+pure fn b_reserve(b0: own BB, c: Compiler, xs: [borrow Expr], l: Loc) -> own BB {
 	let before = b0.held.len();
-	var b = b_hold(b0, acts_from(c, args, 0), l);
+	var b = b_follow(b0, c, xs, 0);
 	if b.held.len() > before {
-		let p = b.held.last();
-		b.recvs[p] = true;
+		let p = b.held[before];
+		b.roles[p] = ROLE_RECEIVER;
 	}
 	return b;
 }
@@ -777,12 +792,279 @@ pure fn b_exprs(b0: own BB, c: Compiler, es: [Expr]) -> own BB {
 	return b;
 }
 
+/* ---- operands without an order ---- */
+
 /*
- * b_operands: operands C evaluates in no fixed order, or in order but
- * while it keeps the earlier ones: each is held against the changes the
- * later ones make. The caller releases them (b_release).
+ * acts_inline: may evaluating e change something, in the C expression
+ * itself? The emitter runs some parts in statements of their own before
+ * the statement (a call with `?`, a match, a block, the literal of an
+ * array or a map, `await`): those are over when the other operands of the
+ * expression are looked at.
+ */
+pure fn acts_inline(c: Compiler, e: Expr) -> bool {
+	if quiet(c, e) {
+		return false;
+	}
+	match e.k {
+		ETry { .. } => return false,
+		EMatch { .. } => return false,
+		EBlock { .. } => return false,
+		EArray { .. } => return false,
+		EMap { .. } => return false,
+		EAwait { .. } => return false,
+		ECommand { .. } => return false,
+		EStr { parts } => {
+			for pt in parts {
+				match pt.expr {
+					some x => {
+						if acts_inline(c, x) {
+							return true;
+						}
+					}
+					none => {}
+				}
+			}
+			return false;
+		}
+		ESome { inner } => return acts_inline(c, inner),
+		EField { obj, .. } => return e.builtin == BProp || acts_inline(c, obj),
+		EIndex { obj, index } => return acts_inline(c, obj) || acts_inline(c, index),
+		ESlice { obj, lo, hi } => {
+			match hi {
+				some h => {
+					if acts_inline(c, h) {
+						return true;
+					}
+				}
+				none => {}
+			}
+			return acts_inline(c, obj) || acts_inline(c, lo);
+		}
+		EUnary { operand, .. } => return e.op_fn >= 0 || acts_inline(c, operand),
+		ECast { operand, .. } => return acts_inline(c, operand),
+		EIs { operand, .. } => return acts_inline(c, operand),
+		EBinary { lhs, rhs, .. } => return e.op_fn >= 0 || acts_inline(c, lhs) || acts_inline(c, rhs),
+		ECoalesce { lhs, rhs } => return acts_inline(c, lhs) || acts_inline(c, rhs),
+		ETuple { elems } => {
+			for x in elems {
+				if acts_inline(c, x) {
+					return true;
+				}
+			}
+			return false;
+		}
+		EConstruct { fields, .. } => {
+			for fi in fields {
+				if acts_inline(c, fi.value) {
+					return true;
+				}
+			}
+			return false;
+		}
+		ECall { callee, args } => {
+			if !quiet_call(c, e) {
+				return true;
+			}
+			for x in args {
+				if acts_inline(c, x) {
+					return true;
+				}
+			}
+			match callee.k {
+				EField { obj, .. } => return e.is_method && acts_inline(c, obj),
+				_ => return false,
+			}
+		}
+		_ => return true,
+	}
+}
+
+/*
+ * b_peek: what operand e reads through, without running it: the steps go
+ * into a branch nothing reaches, and are dropped when no place needs them. b.trail are the places of every pointer it
+ * loads on the way (`b.one` and `b` in `b.one.n`), and the array slots it
+ * reads. What the emitter runs in statements
+ * before the expression counts by its result only.
+ */
+pure fn b_peek(b0: own BB, c: Compiler, e: Expr) -> own BB {
+	var b = b0;
+	let cur = b.cur;
+	let temps = b.temps.len();
+	let held = b.held.len();
+	let nodes = b.nodes.len();
+	let base = b.pseudo;
+	b = b_detached(b, e.loc);
+	let side = b.made;
+	b.cur = side;
+	b.trail = [];
+	b.peeking = true;
+	b.settled = 0;
+	b = b_expr(b, c, e);
+	b.peeking = false;
+	while b.temps.len() > temps {
+		b.temps.pop();
+		b.temp_locs.pop();
+	}
+	while b.held.len() > held {
+		b.held.pop();
+	}
+	/* the result of a call is named by its step, which then stays */
+	var named = false;
+	for q in b.trail {
+		named = named || q.starts_with("@") || place_root_sym(q) >= base;
+	}
+	if !named {
+		while b.nodes.len() > nodes {
+			b.nodes.pop();
+		}
+		while b.pseudo > base {
+			b.pseudo -= 1;
+			b.roles.remove(b.pseudo);
+			b.made_temps.remove(b.pseudo);
+		}
+	}
+	b.cur = cur;
+	return b;
+}
+
+/* does the emitter run all of e before the statement it is in? */
+pure fn runs_before(e: Expr) -> bool {
+	match e.k {
+		ETry { .. } => return true,
+		EMatch { .. } => return true,
+		EBlock { .. } => return true,
+		EArray { elems } => return elems.len() > 0,
+		EMap { keys, .. } => return keys.len() > 0,
+		EAwait { .. } => return true,
+		ECommand { .. } => return true,
+		_ => return false,
+	}
+}
+
+/* can e read through a pointer at all? */
+pure fn reads(e: Expr) -> bool {
+	match e.k {
+		EInt { .. } => return false,
+		EFloat { .. } => return false,
+		EChar { .. } => return false,
+		EBool { .. } => return false,
+		ENone => return false,
+		EEnumShort { .. } => return false,
+		EUuid { .. } => return false,
+		_ => return true,
+	}
+}
+
+/* hold what e reads through with a new pseudo local: b.made, -1 for none */
+pure fn b_hold_reads(b0: own BB, c: Compiler, es: [borrow Expr], from: i64, to: i64, l: Loc) -> own BB {
+	var b = b0;
+	var all: [str] = [];
+	for j in from..to {
+		if reads(es[j]) {
+			b = b_peek(b, c, es[j]);
+			all = strs_union(all, b.trail);
+		}
+	}
+	b.trail = [];
+	if all.len() == 0 {
+		b.made = -1;
+		return b;
+	}
+	b = b_pseudo(b);
+	let p = b.made;
+	b = b_def(b, p, all, l);
+	b.roles[p] = ROLE_OPERAND;
+	b.made = p;
+	return b;
+}
+
+/*
+ * b_lead, b_follow: around operand k of the operands es, which C runs in
+ * no fixed order. When k may change something, C may have loaded what the
+ * later ones read through already: they are held while it runs. The
+ * earlier ones are held by b_follow, each until all are done (b_release),
+ * against what comes after it. Both orders of every pair are covered.
+ */
+pure fn b_lead(b0: own BB, c: Compiler, es: [borrow Expr], k: i64) -> own BB {
+	var b = b0;
+	var p = -1;
+	if !b.peeking && b.cur >= 0 && k + 1 < es.len() && acts_inline(c, es[k]) {
+		let l = loc_copy(es[k + 1].loc);
+		b = b_hold_reads(b, c, es, k + 1, es.len(), l);
+		p = b.made;
+	}
+	b.leads.push(p);
+	return b;
+}
+
+/* operand k is done: b.vals are its value's places, and stay so */
+pure fn b_follow(b0: own BB, c: Compiler, es: [borrow Expr], k: i64) -> own BB {
+	var b = b0;
+	let p = b.leads.pop();
+	if p >= 0 {
+		b = b_use(b, p, es[k].loc);
+	}
+	if b.peeking {
+		return b;
+	}
+	b = b_hold(b, acts_from_refs(c, es, k + 1), es[k].loc);
+	var later = false;
+	var j = k + 1;
+	while j < es.len() {
+		later = later || acts_inline(c, es[j]);
+		j += 1;
+	}
+	if later && b.cur >= 0 {
+		let vals = strs_copy(b.vals);
+		let place = b.vals_place;
+		b = b_hold_reads(b, c, es, k, k + 1, es[k].loc);
+		if b.made >= 0 {
+			let q = b.made;
+			b.held.push(q);
+		}
+		b = b_set(b, vals, place);
+	}
+	return b;
+}
+
+/* the operands of a call: its receiver, when it is a method, and its arguments */
+pure fn call_operands(recv: borrow ?Expr, args: [Expr]) -> borrow(recv, args) own [borrow Expr] {
+	var xs: [borrow Expr] = [];
+	match recv {
+		some r => xs.push(r),
+		none => {}
+	}
+	for a in args {
+		xs.push(a);
+	}
+	return xs;
+}
+
+/* what is called (a closure, the object of an interface) is an operand as
+ * well: C loads the function before or after the arguments */
+pure fn b_callee(b0: own BB, c: Compiler, callee: Expr, args: [Expr]) -> own BB {
+	var b = b0;
+	let xs = call_operands(some callee, args);
+	b.leads.push(-1);
+	return b_follow(b, c, xs, 0);
+}
+
+/*
+ * b_operands: operands C evaluates in no fixed order. The caller releases
+ * them (b_release).
  */
 pure fn b_operands(b0: own BB, c: Compiler, es: [borrow Expr]) -> own BB {
+	var b = b0;
+	for i, x in es {
+		b = b_lead(b, c, es, i);
+		b = b_expr(b, c, x);
+		b = b_follow(b, c, es, i);
+	}
+	return b;
+}
+
+/* operands the emitter runs one after the other, keeping the earlier ones */
+pure fn b_in_order(b0: own BB, c: Compiler, es: [borrow Expr]) -> own BB {
 	var b = b0;
 	for i, x in es {
 		b = b_expr(b, c, x);
@@ -805,6 +1087,26 @@ pure fn slot_vals(b: BB, borrow_slot: bool) -> own [str] {
  * value points into (b.vals_place) or the borrows a fresh value holds.
  */
 pure fn b_expr(b0: own BB, c: Compiler, e: Expr) -> own BB {
+	if !b0.peeking {
+		return b_expr_at(b0, c, e);
+	}
+	var b = b0;
+	let apart = runs_before(e);
+	if apart {
+		b.settled += 1;
+	}
+	b = b_expr_at(b, c, e);
+	if apart {
+		b.settled -= 1;
+	}
+	if b.settled == 0 && b.vals.len() > 0 {
+		let v = strs_copy(b.vals);
+		b.trail = strs_union(b.trail, v);
+	}
+	return b;
+}
+
+pure fn b_expr_at(b0: own BB, c: Compiler, e: Expr) -> own BB {
 	var b = b0;
 	match e.k {
 		EStr { parts } => {
@@ -866,6 +1168,14 @@ pure fn b_expr(b0: own BB, c: Compiler, e: Expr) -> own BB {
 			}
 		}
 		EIndex { obj, index } => {
+			let array = obj.ty >= 0 && c.types[obj.ty].kind == KArray;
+			let xs: [borrow Expr] = [obj, index];
+			if array {
+				/* an array that is not a plain name is computed before */
+				b.leads.push(-1);
+			} else {
+				b = b_lead(b, c, xs, 0);
+			}
 			b = b_expr(b, c, obj);
 			if carries(c, e.ty) {
 				b = b_root(b, c, obj);
@@ -873,9 +1183,21 @@ pure fn b_expr(b0: own BB, c: Compiler, e: Expr) -> own BB {
 			let ov = strs_copy(b.vals);
 			let op = b.vals_place;
 			let mark = b.held.len();
-			b = b_hold(b, !quiet(c, index), obj.loc);
+			b = b_follow(b, c, xs, 0);
+			if array && op && !b.peeking && acts_inline(c, index) {
+				/* `xs[f(xs)]`: C may have the array's memory already */
+				b = b_set(b, strs_seg(ov, "[i]"), true);
+				b = b_hold(b, true, obj.loc);
+				let slot = b.held.last();
+				b.roles[slot] = ROLE_OPERAND;
+			}
 			b = b_expr(b, c, index);
 			b = b_release(b, mark, e.loc);
+			if b.peeking && b.settled == 0 && op && array {
+				/* the slot itself, read from the array's memory: growing the
+				 * array moves it (a pointer in it stays good once read) */
+				b.trail = strs_union(b.trail, strs_seg(ov, "[i]"));
+			}
 			let k = c.types[obj.ty].kind;
 			if (k != KArray && k != KMap) || !carries(c, e.ty) {
 				return b_none(b);
@@ -914,6 +1236,11 @@ pure fn b_expr(b0: own BB, c: Compiler, e: Expr) -> own BB {
 			b = b_none(b);
 		}
 		EBinary { op, lhs, rhs } => {
+			let xs: [borrow Expr] = [lhs, rhs];
+			let lazy = op == OpAnd || op == OpOr;
+			if !lazy {
+				b = b_lead(b, c, xs, 0);
+			}
 			b = b_expr(b, c, lhs);
 			var args: [str] = [];
 			if b.vals_place {
@@ -921,7 +1248,7 @@ pure fn b_expr(b0: own BB, c: Compiler, e: Expr) -> own BB {
 					args.push("0||${p}");
 				}
 			}
-			if op == OpAnd || op == OpOr {
+			if lazy {
 				/* the right operand may not run */
 				let skip = b.cur;
 				b = b_expr(b, c, rhs);
@@ -935,7 +1262,7 @@ pure fn b_expr(b0: own BB, c: Compiler, e: Expr) -> own BB {
 				return b_none(b);
 			}
 			let mark = b.held.len();
-			b = b_hold(b, !quiet(c, rhs), lhs.loc);
+			b = b_follow(b, c, xs, 0);
 			b = b_expr(b, c, rhs);
 			b = b_release(b, mark, e.loc);
 			if b.vals_place {
@@ -985,9 +1312,10 @@ pure fn b_expr(b0: own BB, c: Compiler, e: Expr) -> own BB {
 				xs.push(fi.value);
 			}
 			for i, fi in fields {
+				b = b_lead(b, c, xs, i);
 				b = b_expr(b, c, fi.value);
 				held = strs_union(held, slot_vals(b, construct_slot_borrows(c, e, fi.name)));
-				b = b_hold(b, acts_from_refs(c, xs, i + 1), fi.value.loc);
+				b = b_follow(b, c, xs, i);
 			}
 			b = b_release(b, mark, e.loc);
 			b = b_set(b, held, false);
@@ -1010,8 +1338,11 @@ pure fn b_expr(b0: own BB, c: Compiler, e: Expr) -> own BB {
 			let mark = b.held.len();
 			for i, k in keys {
 				/* the map copies its keys; a borrowed value stays in it */
+				let pair: [borrow Expr] = [k, vals[i]];
+				b = b_lead(b, c, pair, 0);
 				b = b_expr(b, c, k);
-				b = b_hold(b, acts_from(c, vals, i), k.loc);
+				b = b_follow(b, c, pair, 0);
+				b = b_hold(b, acts_from(c, vals, i + 1), k.loc);
 				b = b_expr(b, c, vals[i]);
 				held = strs_union(held, slot_vals(b, bs));
 				b = b_hold(b, acts_from(c, vals, i + 1), vals[i].loc);
@@ -1023,14 +1354,27 @@ pure fn b_expr(b0: own BB, c: Compiler, e: Expr) -> own BB {
 		ETuple { elems } => {
 			var held: [str] = [];
 			let mark = b.held.len();
+			let ordered = b.in_order;
+			b.in_order = false;
+			var xs: [borrow Expr] = [];
+			for x in elems {
+				xs.push(x);
+			}
 			for i, x in elems {
+				if !ordered {
+					b = b_lead(b, c, xs, i);
+				}
 				b = b_expr(b, c, x);
 				var bs = false;
 				if is_tuple(c, e.ty) && i < c.types[e.ty].elems_own.len() {
 					bs = !c.types[e.ty].elems_own[i];
 				}
 				held = strs_union(held, slot_vals(b, bs));
-				b = b_hold(b, acts_from(c, elems, i + 1), x.loc);
+				if ordered {
+					b = b_hold(b, acts_from(c, elems, i + 1), x.loc);
+				} else {
+					b = b_follow(b, c, xs, i);
+				}
 			}
 			b = b_release(b, mark, e.loc);
 			b = b_set(b, held, false);
@@ -1110,7 +1454,7 @@ pure fn b_expr(b0: own BB, c: Compiler, e: Expr) -> own BB {
 				xs.push(t);
 			}
 			let mark = b.held.len();
-			b = b_operands(b, c, xs);
+			b = b_in_order(b, c, xs);
 			b = b_release(b, mark, e.loc);
 			b = b_none(b);
 		}
@@ -1268,16 +1612,21 @@ pure fn b_call(b0: own BB, c: Compiler, e: Expr, callee: Expr, args: [Expr]) -> 
 	if bi == BSignalConnect || bi == BProc || bi == BAppRun || bi == BWeakUpgrade {
 		match callee.k {
 			EField { obj, .. } => {
-				b = b_expr(b, c, obj);
+				let mark = b.held.len();
+				let xs = call_operands(some obj, args);
+				b = b_operands(b, c, xs);
+				b = b_release(b, mark, e.loc);
 			}
-			_ => {}
+			_ => {
+				b = b_exprs(b, c, args);
+			}
 		}
-		b = b_exprs(b, c, args);
 		return b_none(b);
 	}
 	/* a borrowed result may point into an argument that is a temporary */
 	let roots = result_carries(c, e);
 	let mark = b.held.len();
+	let xs = call_operands(recv, args);
 	if bi == BCallClosure || bi == BDictCall || bi == BSignalEmit {
 		/* a function value, an interface method, signal handlers: unknown */
 		var pure_ = false;
@@ -1285,17 +1634,24 @@ pure fn b_call(b0: own BB, c: Compiler, e: Expr, callee: Expr, args: [Expr]) -> 
 		var k = 0;
 		match recv {
 			some r => {
+				b = b_lead(b, c, xs, 0);
 				b = b_expr(b, c, r);
 				if roots {
 					b = b_root(b, c, r);
 				}
 				entries = arg_entries(b, 0, unknown_flags(c, true, r.ty, true));
-				b = b_reserve(b, c, args, r.loc);
+				b = b_reserve(b, c, xs, r.loc);
+				if bi == BCallClosure {
+					/* `o.f(x)`: the closure in the field, not only o */
+					b = b_expr(b, c, callee);
+					b = b_callee(b, c, callee, args);
+				}
 				k = 1;
 			}
 			none => {
 				if bi == BCallClosure {
 					b = b_expr(b, c, callee);
+					b = b_callee(b, c, callee, args);
 					pure_ = callee.ty >= 0 && c.types[callee.ty].kind == KFn && c.types[callee.ty].is_pure;
 				} else {
 					match callee.k {
@@ -1303,6 +1659,7 @@ pure fn b_call(b0: own BB, c: Compiler, e: Expr, callee: Expr, args: [Expr]) -> 
 							match obj.k {
 								EField { obj = inner, .. } => {
 									b = b_expr(b, c, inner);
+									b = b_callee(b, c, inner, args);
 								}
 								_ => {}
 							}
@@ -1313,12 +1670,13 @@ pure fn b_call(b0: own BB, c: Compiler, e: Expr, callee: Expr, args: [Expr]) -> 
 			}
 		}
 		for i, a in args {
+			b = b_lead(b, c, xs, i + k);
 			b = b_expr(b, c, a);
 			if roots {
 				b = b_root(b, c, a);
 			}
 			entries = strs_union(entries, arg_entries(b, i + k, unknown_flags(c, !pure_, a.ty, true)));
-			b = b_hold(b, acts_from(c, args, i + 1), a.loc);
+			b = b_follow(b, c, xs, i + k);
 		}
 		b = b_release(b, mark, e.loc);
 		return b_call_node(b, c, e, CALL_UNKNOWN, entries);
@@ -1344,6 +1702,7 @@ pure fn b_call(b0: own BB, c: Compiler, e: Expr, callee: Expr, args: [Expr]) -> 
 	let srcs = sig_sources(c, it);
 	match recv {
 		some r => {
+			b = b_lead(b, c, xs, 0);
 			b = b_expr(b, c, r);
 			let taken = params.len() > 0 && params[0].ownp;
 			if roots && !taken {
@@ -1363,12 +1722,13 @@ pure fn b_call(b0: own BB, c: Compiler, e: Expr, callee: Expr, args: [Expr]) -> 
 				}
 				entries = arg_entries(b, 0, f);
 			}
-			b = b_reserve(b, c, args, r.loc);
+			b = b_reserve(b, c, xs, r.loc);
 			k = 1;
 		}
 		none => {}
 	}
 	for i, a in args {
+		b = b_lead(b, c, xs, i + k);
 		b = b_expr(b, c, a);
 		var own_param = false;
 		if i + k < params.len() {
@@ -1377,7 +1737,7 @@ pure fn b_call(b0: own BB, c: Compiler, e: Expr, callee: Expr, args: [Expr]) -> 
 		if roots && !own_param {
 			b = b_root(b, c, a);
 		}
-		b = b_hold(b, acts_from(c, args, i + 1), a.loc);
+		b = b_follow(b, c, xs, i + k);
 		if gir {
 			if !own_param {
 				entries = strs_union(entries, arg_entries(b, i + k, "t"));
@@ -1438,6 +1798,8 @@ pure fn has_i64(xs: [i64], v: i64) -> bool {
 pure fn b_builtin_method(b0: own BB, c: Compiler, e: Expr, r: Expr, args: [Expr]) -> own BB {
 	var b = b0;
 	let bi = e.builtin;
+	let xs = call_operands(some r, args);
+	b = b_lead(b, c, xs, 0);
 	b = b_expr(b, c, r);
 	let whole = bi == BOptUnwrap || bi == BOptExpect || bi == BNewRaw;
 	if result_carries(c, e) && !(whole && e.mode == MOwned) {
@@ -1448,14 +1810,15 @@ pure fn b_builtin_method(b0: own BB, c: Compiler, e: Expr, r: Expr, args: [Expr]
 	let rv = strs_copy(b.vals);
 	let rp = b.vals_place;
 	let mark = b.held.len();
-	b = b_reserve(b, c, args, r.loc);
+	b = b_reserve(b, c, xs, r.loc);
 	var av: [str] = [];
 	var ap = false;
 	for i, a in args {
+		b = b_lead(b, c, xs, i + 1);
 		b = b_expr(b, c, a);
 		av = strs_copy(b.vals);
 		ap = b.vals_place;
-		b = b_hold(b, acts_from(c, args, i + 1), a.loc);
+		b = b_follow(b, c, xs, i + 1);
 	}
 	b = b_release(b, mark, e.loc);
 	let rt = r.ty;
@@ -1637,6 +2000,7 @@ pure fn b_match(b0: own BB, c: Compiler, e: Expr, scrut: Expr, arms: [Arm]) -> o
 			b = b_release(b, mark, scrut.loc);
 		}
 		_ => {
+			b.in_order = scrut.k is ETuple;
 			b = b_expr(b, c, scrut);
 			b = b_root(b, c, scrut);
 			cols.push(strs_copy(b.vals));
@@ -1970,7 +2334,7 @@ pure fn b_for(b0: own BB, c: Compiler, s: Stmt, iter: Expr, hi: ?Expr, range: bo
 }
 
 pure fn b_assign(b0: own BB, c: Compiler, s: Stmt, target: Expr, value: Expr, compound: bool) -> own BB {
-	return b_assign_at(b0, c, s.loc, target, value, compound, "assign to", value_first(c, target, value, compound));
+	return b_assign_at(b0, c, s.loc, target, value, compound, "assign to", value_when(c, target, value, compound));
 }
 
 /*
@@ -1980,7 +2344,7 @@ pure fn b_assign(b0: own BB, c: Compiler, s: Stmt, target: Expr, value: Expr, co
  * any assignment's). C has v in a variable before it looks for p.
  */
 pure fn b_take(b0: own BB, c: Compiler, e: Expr, place: Expr, value: Expr) -> own BB {
-	var b = b_assign_at(b0, c, e.loc, place, value, false, "take from", true);
+	var b = b_assign_at(b0, c, e.loc, place, value, false, "take from", VALUE_FIRST);
 	if !holds_borrows(c, e.ty) {
 		return b_none(b);
 	}
@@ -1994,56 +2358,45 @@ pure fn b_take(b0: own BB, c: Compiler, e: Expr, place: Expr, value: Expr) -> ow
 	return b;
 }
 
+/* when C has the assigned value, against the target (b_store_operands) */
+let VALUE_UNKNOWN = 0;
+let VALUE_THEN_SLOT = 1;
+let VALUE_FIRST = 2;
+
 /*
- * value_first: does the C code have the assigned value complete before it
- * looks for the target (emit_assign)? Then the value may free or replace
- * what the target is in: the store finds what is there afterwards.
- * Anywhere else C may have the target's address already (`o->n = f(o)` has
- * no order), or has it for certain: a container that is not a plain name
- * is put in a variable at the start of the statement (emit_once).
+ * value_when: does the C code have the assigned value complete before it
+ * looks for the slot of an array's element (emit_assign)? Then the value
+ * may grow the array: the store finds the slot where it is afterwards. The
+ * array itself is held all the same, and so is the container of any other
+ * target: C may have its address already (`o->n = f(o)` has no order), and
+ * where the C code has the value first, suet has the container first, so a
+ * value that replaces the container would write to two different ones.
  */
-pure fn value_first(c: Compiler, target: Expr, value: Expr, compound: bool) -> bool {
-	/* `f(x)?`: the call is a statement of its own, before this one */
-	let apart = value.k is ETry;
+pure fn value_when(c: Compiler, target: Expr, value: Expr, compound: bool) -> i64 {
 	match target.k {
-		EField { obj, name } => {
-			if target.builtin == BProp || obj.ty < 0 || is_error(c, obj.ty) {
-				return false;
-			}
-			if is_tuple(c, obj.ty) {
+		EField { obj, .. } => {
+			if obj.ty >= 0 && is_tuple(c, obj.ty) {
 				/* a tuple in a local: its place is the C variable */
-				return true;
+				return VALUE_FIRST;
 			}
-			if !plain(obj) {
-				return false;
-			}
-			if apart {
-				return true;
-			}
-			if compound || c.types[obj.ty].kind != KStruct {
-				return false;
-			}
-			var owner = c.types[obj.ty].item;
-			if target.vitem >= 0 {
-				owner = target.vitem;
-			}
-			let fields = item_fields(c, item_of(c, owner));
-			let fi = find_field(fields, name);
-			/* `n = value; free the old one; o->name = n` */
-			return fi >= 0 && fields[fi].ownp && !fields[fi].is_prop && is_pointer(c, target.ty);
+			return VALUE_UNKNOWN;
 		}
 		EIndex { obj, index } => {
-			if !plain(obj) || obj.ty < 0 || is_error(c, obj.ty) {
-				return false;
+			if !plain(obj) || obj.ty < 0 || is_error(c, obj.ty) || c.types[obj.ty].kind != KArray {
+				return VALUE_UNKNOWN;
 			}
-			if apart {
-				return plain(index) || index.k is EInt;
+			/* `f(x)?`: the call is a statement of its own, before this one */
+			if value.k is ETry && (plain(index) || index.k is EInt) {
+				return VALUE_THEN_SLOT;
 			}
 			let x = c.types[obj.ty];
 			/* `n = value; s = &xs[i]; clear s; *s = n` */
-			return !compound && x.kind == KArray && x.elem_own && tuple_owns(c, x.elem);
+			if !compound && x.elem_own && tuple_owns(c, x.elem) {
+				return VALUE_THEN_SLOT;
+			}
+			return VALUE_UNKNOWN;
 		}
-		_ => return true,
+		_ => return VALUE_FIRST,
 	}
 }
 
@@ -2053,7 +2406,7 @@ pure fn value_first(c: Compiler, target: Expr, value: Expr, compound: bool) -> b
  * and for an element stored inline its slot (which moves when the array
  * grows). b.vals are the places of the container; they stay as they are.
  */
-pure fn b_hold_target(b0: own BB, c: Compiler, target: Expr, acts: bool, l: Loc) -> own BB {
+pure fn b_hold_target(b0: own BB, c: Compiler, target: Expr, acts: bool, slot: bool, l: Loc) -> own BB {
 	var b = b0;
 	let vals = strs_copy(b.vals);
 	let place = b.vals_place;
@@ -2061,7 +2414,7 @@ pure fn b_hold_target(b0: own BB, c: Compiler, target: Expr, acts: bool, l: Loc)
 		match target.k {
 			EIndex { obj, .. } => {
 				let x = c.types[obj.ty];
-				if x.kind == KArray && x.elem >= 0 && !is_pointer(c, x.elem) {
+				if slot && x.kind == KArray && x.elem >= 0 && !is_pointer(c, x.elem) {
 					b = b_seg(b, "[i]");
 				}
 			}
@@ -2071,53 +2424,82 @@ pure fn b_hold_target(b0: own BB, c: Compiler, target: Expr, acts: bool, l: Loc)
 		b = b_hold(b, acts, l);
 		if b.held.len() > before {
 			let p = b.held.last();
-			b.recvs[p] = false;
+			b.roles[p] = ROLE_TARGET;
 		}
 	}
 	return b_set(b, vals, place);
 }
 
 /*
- * the value of an assignment and the container of its target, in the order
- * C has them, or, where it has none, the container first and held (`late`:
- * the value is first). b.vals are the container's places afterwards, b.rhs
- * and b.rhs_place the value's.
+ * the container of an assignment's target, its index and the value. `when`
+ * says what C has first (value_when): with VALUE_FIRST the value is
+ * complete before anything of the target is looked at (take, replace);
+ * otherwise the container is held while the value runs, and with VALUE_UNKNOWN
+ * the slot of an element stored inline as well. b.vals are the container's
+ * places afterwards, b.rhs and b.rhs_place the value's.
  */
-pure fn b_store_operands(b0: own BB, c: Compiler, target: Expr, obj: Expr, index: ?Expr, value: Expr, late: bool) -> own BB {
+pure fn b_store_operands(b0: own BB, c: Compiler, target: Expr, obj: Expr, index: ?Expr, value: Expr, compound: bool, when: i64) -> own BB {
 	var b = b0;
 	var vals: [str] = [];
 	var place = false;
-	if late {
+	let first = when == VALUE_FIRST;
+	if first {
 		b = b_expr(b, c, value);
 		vals = strs_copy(b.vals);
 		place = b.vals_place;
 	}
 	let mark = b.held.len();
+	var xs: [borrow Expr] = [obj];
+	match index {
+		some ix => xs.push(ix),
+		none => {}
+	}
+	if !first {
+		xs.push(value);
+	}
+	/* a map is an argument like the others; another container that is not a
+	 * plain name is looked up in a statement before */
+	let inline_obj = obj.ty >= 0 && !is_error(c, obj.ty) && c.types[obj.ty].kind == KMap;
+	if inline_obj {
+		b = b_lead(b, c, xs, 0);
+	}
 	b = b_expr(b, c, obj);
+	if inline_obj {
+		b = b_follow(b, c, xs, 0);
+	}
 	let ov = strs_copy(b.vals);
 	let op = b.vals_place;
 	var index_acts = false;
 	match index {
 		some ix => {
-			index_acts = !quiet(c, ix);
+			index_acts = acts_inline(c, ix);
 		}
 		none => {}
 	}
-	b = b_hold_target(b, c, target, index_acts || (!late && !quiet(c, value)), obj.loc);
+	b = b_hold_target(b, c, target, acts_from_refs(c, xs, 1), when == VALUE_UNKNOWN || index_acts, obj.loc);
+	if compound && !b.peeking && acts_inline(c, value) && b.cur >= 0 {
+		/* `o->xs[i]->n += f(o)`: read and written through all of the path */
+		let whole: [borrow Expr] = [target];
+		b = b_hold_reads(b, c, whole, 0, 1, obj.loc);
+		if b.made >= 0 {
+			let p = b.made;
+			b.held.push(p);
+		}
+	}
 	match index {
 		some ix => {
+			b = b_lead(b, c, xs, 1);
 			b = b_expr(b, c, ix);
 			let before = b.held.len();
-			b = b_hold(b, !late && !quiet(c, value), ix.loc);
+			b = b_follow(b, c, xs, 1);
 			if b.held.len() > before {
-				/* a map's key */
-				let p = b.held.last();
-				b.recvs[p] = false;
+				let p = b.held[before];
+				b.roles[p] = ROLE_TARGET;
 			}
 		}
 		none => {}
 	}
-	if !late {
+	if !first {
 		b = b_expr(b, c, value);
 		vals = strs_copy(b.vals);
 		place = b.vals_place;
@@ -2128,15 +2510,15 @@ pure fn b_store_operands(b0: own BB, c: Compiler, target: Expr, obj: Expr, index
 	return b_set(b, ov, op);
 }
 
-pure fn b_assign_at(b0: own BB, c: Compiler, at: Loc, target: Expr, value: Expr, compound: bool, how: str, late: bool) -> own BB {
+pure fn b_assign_at(b0: own BB, c: Compiler, at: Loc, target: Expr, value: Expr, compound: bool, how: str, when: i64) -> own BB {
 	var b = b0;
 	match target.k {
 		EField { obj, .. } => {
-			b = b_store_operands(b, c, target, obj, none, value, late);
+			b = b_store_operands(b, c, target, obj, none, value, compound, when);
 			return b_store_into(b, c, at, target, value, compound, how);
 		}
 		EIndex { obj, index } => {
-			b = b_store_operands(b, c, target, obj, some index, value, late);
+			b = b_store_operands(b, c, target, obj, some index, value, compound, when);
 			return b_store_into(b, c, at, target, value, compound, how);
 		}
 		_ => {}
@@ -2248,7 +2630,8 @@ pure fn b_store_into(b0: own BB, c: Compiler, at: Loc, target: Expr, value: Expr
 pure fn build_flow(c: Compiler, fid: i64) -> own BFlow {
 	let it = item_of(c, fid);
 	var b = BB { nodes = [], cur = 0, vals = [], vals_place = false, brk = [], cont = [], loop_scope = [],
-		scope_syms = [], scope_marks = [], unsafe_depth = 0, pseudo = c.syms.len(), made = -1, temps = [], temp_locs = [], made_temps = {}, held = [], recvs = {}, rhs = [], rhs_place = false };
+		scope_syms = [], scope_marks = [], unsafe_depth = 0, pseudo = c.syms.len(), made = -1, temps = [], temp_locs = [], made_temps = {}, held = [], roles = {}, rhs = [], rhs_place = false,
+		peeking = false, settled = 0, trail = [], leads = [], in_order = false };
 	if it.is_unsafe {
 		b.unsafe_depth = 1;
 	}
@@ -2277,11 +2660,11 @@ pure fn build_flow(c: Compiler, fid: i64) -> own BFlow {
 	for t, ty in b.made_temps {
 		temps[t] = ty;
 	}
-	var recvs: {i64: bool} = {};
-	for t, on in b.recvs {
-		recvs[t] = on;
+	var roles: {i64: i64} = {};
+	for t, role in b.roles {
+		roles[t] = role;
 	}
-	return BFlow { fid = fid, bb = b, params = params, pseudo_base = c.syms.len(), held = held, temps = temps, recvs = recvs };
+	return BFlow { fid = fid, bb = b, params = params, pseudo_base = c.syms.len(), held = held, temps = temps, roles = roles };
 }
 
 /* ---- signatures: where a borrowed result may point ---- */
@@ -3180,14 +3563,15 @@ pure fn param_index(f: BFlow, s: i64) -> i64 {
 
 /* the name a loan's holder goes by in messages */
 pure fn holder_text(c: Compiler, f: BFlow, s: i64) -> own str {
-	match f.recvs[s] {
-		some recv => {
-			if recv {
-				return "the receiver of this call".dup();
-			}
-			return "the target of this assignment".dup();
-		}
-		none => {}
+	let role = f.roles[s] ?? 0;
+	if role == ROLE_RECEIVER {
+		return "the receiver of this call".dup();
+	}
+	if role == ROLE_TARGET {
+		return "the target of this assignment".dup();
+	}
+	if role == ROLE_OPERAND {
+		return OPERAND_TEXT.dup();
 	}
 	if s >= f.pseudo_base || s < 0 || s >= c.syms.len() {
 		return "a value still in use".dup();
@@ -3864,15 +4248,13 @@ pure fn conflict_err(c: Compiler, f: BFlow, ln: BLoan, ev: BEv, m: i64) -> own B
 	if ln.iter && ev.via.len() > 0 {
 		msg = "`${ev.via}` may change `${what}` while it is being iterated";
 	}
-	match f.recvs[ln.sym] {
-		some recv => {
-			if recv {
-				msg = "${msg}; compute the argument in a `let` before the call";
-			} else {
-				msg = "${msg}; compute the value in a `let` before the assignment";
-			}
-		}
-		none => {}
+	let role = f.roles[ln.sym] ?? 0;
+	if role == ROLE_RECEIVER {
+		msg = "${msg}; compute the argument in a `let` before the call";
+	} else if role == ROLE_TARGET {
+		msg = "${msg}; compute the value in a `let` before the assignment";
+	} else if role == ROLE_OPERAND {
+		msg = "${msg}; C runs operands in no fixed order: compute this one in a `let` first";
 	}
 	var e = mk_err(code, node.loc, msg);
 	if ev.via.len() > 0 && ev.via != "?" && ev.via_loc.src >= 0 {
@@ -4606,10 +4988,25 @@ pure fn borrow_check(c: Compiler, max_steps: i64, dump: str) -> own BOut {
 			}
 		}
 	}
+	var told: {str: bool} = {};
 	for f in flows {
 		let r = analyse(c, f, sums, 2);
+		/* what an operand reads through is held beside its value: one of the
+		 * two is enough to say, and the value's message is the older one */
+		var said: {str: bool} = {};
 		for e in r.errs {
-			errs.push(err_copy(e));
+			if e.code == "E0613" && !e.msg.contains(OPERAND_TEXT) {
+				said["${e.loc.src}|${e.loc.off}"] = true;
+			}
+		}
+		for e in r.errs {
+			/* an operand's steps are there twice when it was peeked at */
+			let key = "${e.code}|${e.loc.src}|${e.loc.off}|${e.msg}";
+			let twice = e.msg.contains(OPERAND_TEXT) && said.has("${e.loc.src}|${e.loc.off}");
+			if !told.has(key) && !twice {
+				told[key] = true;
+				errs.push(err_copy(e));
+			}
 		}
 	}
 	var total = 0;
