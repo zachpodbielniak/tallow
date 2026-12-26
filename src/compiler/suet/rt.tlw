@@ -34,6 +34,8 @@ pure extern fn suet_f64_bits(v: f64) -> i64 = "suet_rt_f64_bits";
 pure extern fn suet_bits_f64(v: i64) -> f64 = "suet_rt_bits_f64";
 /* printf's %.*e, %.*f or %.*g (conv 'e', 'f', anything else) */
 pure extern fn printf_f64(conv: str, prec: i64, v: f64) -> own str = "suet_rt_printf_f64";
+/* how often @needle occurs in @s, one after the other (0 for "") */
+pure extern fn suet_count(s: str, needle: str) -> i64 = "suet_rt_count";
 
 /* ---- arithmetic ---- */
 
@@ -399,11 +401,32 @@ suet_rt_printf_f64(
 	gint64          prec,
 	gdouble         v
 ){
+	/* printf fails (and GLib returns NULL) once the text is longer than
+	 * INT_MAX; the parser allows far less than this (E0208) */
+	if (prec > 65535)
+		prec = 65535;
 	if (conv[0] == 'f')
 		return g_strdup_printf("%.*f", (gint)prec, v);
 	if (conv[0] == 'e')
 		return g_strdup_printf("%.*e", (gint)prec, v);
 	return g_strdup_printf("%.*g", (gint)prec, v);
+}
+
+gint64
+suet_rt_count(
+	const gchar    *s,
+	const gchar    *needle
+){
+	gsize len;
+	gint64 n;
+
+	len = strlen(needle);
+	if (len == 0)
+		return 0;
+	n = 0;
+	for (s = strstr(s, needle); s != NULL; s = strstr(s + len, needle))
+		n++;
+	return n;
 }
 }
 

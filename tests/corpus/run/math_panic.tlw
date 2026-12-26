@@ -1,0 +1,9 @@
+/* a runtime function that panics ends the program the same way on both
+ * backends (on suet the panic is caught around the foreign call) */
+import tallow.math;
+
+fn main() {
+	let n = "".len();
+	print("${div_floor(-7, 2)}");
+	print("${div_floor(1, n)}");
+}

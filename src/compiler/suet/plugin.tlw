@@ -345,6 +345,8 @@ fn plugin_variant(pl: Plugin, vm: Vm, root: i64, ty: i64) -> own str {
 	match vm.roots_t[root] {
 		some t => {
 			suet_gvb_begin(pl.d.host);
+			pl.d.host.gv_used = 0;
+			suet_gvb_limit(pl.d.host, vm.max_mem);
 			return build_gv(pl.d.host, vm, pl.p, ty, t, vm.roots_v[root] ?? 0);
 		}
 		none => return "the value was released".dup(),

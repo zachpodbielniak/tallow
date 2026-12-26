@@ -102,6 +102,11 @@ fn build_gv(h: Host, vm: Vm, p: Program, ty: i64, t: i64, v: i64) -> own str {
 	if d.gv.len() == 0 {
 		return "a value of type ${d.name} has no GVariant form";
 	}
+	/* a value may be as deep, and repeat as much, as the program likes */
+	let refused = suet_gvb_refuses(h);
+	if refused.len() > 0 {
+		return refused;
+	}
 	if !d.nullable {
 		return build_base(h, vm, p, ty, t, v);
 	}
@@ -155,7 +160,7 @@ fn build_base(h: Host, vm: Vm, p: Program, ty: i64, t: i64, v: i64) -> own str {
 	} else if k == "f64" {
 		suet_gvb_f64(h, suet_bits_f64(v));
 	} else if k == "str" {
-		suet_gvb_str(h, hs(vm, v));
+		return suet_gvb_str(h, hs(vm, v));
 	} else if k == "enum" {
 		if v < 0 || v >= d.names.len() {
 			return "enum ${d.name} has no variant ${v}";
@@ -204,7 +209,10 @@ fn build_base(h: Host, vm: Vm, p: Program, ty: i64, t: i64, v: i64) -> own str {
 			OMapS { t = ts, v = vs } => {
 				for key in ts.keys() {
 					suet_gvb_open(h, entry);
-					suet_gvb_str(h, key);
+					let bad = suet_gvb_str(h, key);
+					if bad.len() > 0 {
+						return "a map key: ${bad}";
+					}
 					let why = build_gv(h, vm, p, d.sub[0], ts[key] ?? T_UNIT, vs[key] ?? 0);
 					if why.len() > 0 {
 						return why;
@@ -588,6 +596,7 @@ fn stage(vm_in: own Vm, p: Program, h: Host, ty: i64, t: i64, v: i64, want: str,
 	}
 	if how == "variant" {
 		suet_gvb_begin(h);
+		suet_gvb_limit(h, vm.max_mem);
 		let why = build_gv(h, vm, p, ty, t, v);
 		if why.len() > 0 {
 			pr.msg = why;
