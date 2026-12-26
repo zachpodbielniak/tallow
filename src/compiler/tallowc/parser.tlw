@@ -315,16 +315,18 @@ pure fn valid_spec(s: str) -> bool {
 	return i == n;
 }
 
-/*
- * do a spec's width and precision fit C's int, as printf needs (a wider one
- * makes the native printf fail and suet pad without end)
- */
+/* the widest field and the longest precision of a format specification: no
+ * f64 has more digits than 1100, and a text is at most this much longer
+ * for one interpolation (printf itself fails above INT_MAX bytes) */
+let SPEC_MAX = 4096;
+
+/* are a spec's width and precision at most SPEC_MAX */
 pure fn spec_fits(s: str) -> bool {
 	var n = 0;
 	for ch in s.bytes() {
 		if is_digit(ch) {
 			n = n * 10 + (ch - '0') as i64;
-			if n > 2147483647 {
+			if n > SPEC_MAX {
 				return false;
 			}
 		} else {

@@ -1,7 +1,13 @@
-interp_spec_width.tlw:5:12: error[E0208]: the width or precision in `99999999999999999999` is above 2147483647, more than printf takes
+interp_spec_width.tlw:5:12: error[E0208]: the width or precision in `99999999999999999999` is above 4096, the most a format takes
      5 | 	print("[${v:99999999999999999999}]");
        | 	          ^
-interp_spec_width.tlw:6:12: error[E0208]: the width or precision in `.3000000000` is above 2147483647, more than printf takes
+interp_spec_width.tlw:6:12: error[E0208]: the width or precision in `.3000000000` is above 4096, the most a format takes
      6 | 	print("[${v:.3000000000}]");
        | 	          ^
-tallow: 2 errors
+interp_spec_width.tlw:7:12: error[E0208]: the width or precision in `2147483647` is above 4096, the most a format takes
+     7 | 	print("[${v:2147483647}]");
+       | 	          ^
+interp_spec_width.tlw:8:12: error[E0208]: the width or precision in `4097` is above 4096, the most a format takes
+     8 | 	print("[${v:4097}]");
+       | 	          ^
+tallow: 4 errors

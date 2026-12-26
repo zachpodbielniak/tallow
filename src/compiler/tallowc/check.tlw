@@ -2041,7 +2041,7 @@ fn check_string(c: Compiler, e: Expr, parts: [StrPart]) {
 				match part.spec {
 					some sp => {
 						if !spec_fits(sp) {
-							c.d.error(part.loc, "E0208", "the width or precision in `${sp}` is above 2147483647, more than printf takes");
+							c.d.error(part.loc, "E0208", "the width or precision in `${sp}` is above ${SPEC_MAX}, the most a format takes");
 						}
 					}
 					none => {}
