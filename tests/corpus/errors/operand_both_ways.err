@@ -238,13 +238,13 @@ operand_both_ways.tlw:127:22: note: the borrow of `b.one` is taken here
 operand_both_ways.tlw:127:8: note: the borrow is used here, after the change
    127 | 	print(text(b)[b.one.n..2]);
        | 	      ^
-operand_both_ways.tlw:129:22: error[E0613]: `retool` may change `b.tool` while another operand of this expression borrows `b.tool`; C runs operands in no fixed order: compute this one in a `let` first
+operand_both_ways.tlw:129:22: error[E0613]: `retool` may change `b.tool` while another operand of this expression borrows `b.tool.run`; C runs operands in no fixed order: compute this one in a `let` first
    129 | 	print("${b.tool.run(retool(b))}");
        | 	                    ^
 operand_both_ways.tlw:55:4: note: `retool` changes it here
     55 | 	b.tool = Tool { run = \[k](x: i64) -> x + k };
        | 	  ^
-operand_both_ways.tlw:129:18: note: the borrow of `b.tool` is taken here
+operand_both_ways.tlw:129:18: note: the borrow of `b.tool.run` is taken here
    129 | 	print("${b.tool.run(retool(b))}");
        | 	                ^
 operand_both_ways.tlw:129:18: note: the borrow is used here, after the change

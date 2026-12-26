@@ -1577,6 +1577,9 @@ fn own_hint(c: Compiler, t: i64) -> own str {
 	if (x.kind == KExtern || x.kind == KStruct) && is_gobject_item(item_of(c, x.item)) {
 		return "take a new reference with `.ref()`".dup();
 	}
+	if x.kind == KFn && !x.nullable {
+		return "take a new reference with `.ref()`".dup();
+	}
 	if x.kind == KStruct || x.kind == KSum {
 		return "a `${tname(c, t)}` has no `.dup()`: move an owned one here (an `own` parameter or a local not used afterwards), or build a new one from copies of its fields".dup();
 	}
@@ -2591,6 +2594,13 @@ fn check_builtin_method(c: Compiler, e: Expr, args: [Expr], recv: Expr, m: str) 
 	/* `obj.ref()`: a new owning reference to a GObject (g_object_ref) */
 	if m == "ref" && (x.kind == KExtern || x.kind == KStruct) && !x.nullable && (is_gobject_item(item_of(c, x.item)) ||
 			(x.kind == KStruct && item_refcounted(item_of(c, x.item)))) {
+		expect_args(c, e, args, 0, "ref");
+		e.builtin = BRef;
+		set(c, e, t, MOwned);
+		return true;
+	}
+	/* `f.ref()` of a function value: the same closure, with one more owner */
+	if m == "ref" && x.kind == KFn && !x.nullable {
 		expect_args(c, e, args, 0, "ref");
 		e.builtin = BRef;
 		set(c, e, t, MOwned);

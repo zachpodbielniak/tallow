@@ -1,0 +1,139 @@
+fn_value_borrow.tlw:51:4: error[E0618]: `first` returns a borrow and takes several parameters it may borrow from (a, b); say which ones the result points into: `-> borrow(a, b) fn(i64) -> i64` (or fewer)
+    51 | fn first(a: fn(i64) -> i64, b: fn(i64) -> i64) -> fn(i64) -> i64 {
+       |    ^
+fn_value_borrow.tlw:56:9: error[E0619]: `second` returns a borrow of its parameter `b`, but its result borrows only from `a`; name it: `-> borrow(a, b) fn(i64) -> i64`
+    56 | 	return b;
+       | 	       ^
+fn_value_borrow.tlw:61:2: error[E0613]: `rerun` may change `b.run` while `k` borrows `b.run`
+    61 | 	rerun(b);
+       | 	^
+fn_value_borrow.tlw:22:4: note: `rerun` changes it here
+    22 | 	b.run = plus(3);
+       | 	  ^
+fn_value_borrow.tlw:60:12: note: `k` borrows `b.run` here
+    60 | 	let k = b.run;
+       | 	          ^
+fn_value_borrow.tlw:62:11: note: the borrow is used here, after the change
+    62 | 	print("${k(1)}");
+       | 	         ^
+fn_value_borrow.tlw:64:2: error[E0613]: `restep` may change `b.steps[..]` while `s` borrows `b.steps[..]`
+    64 | 	restep(b);
+       | 	^
+fn_value_borrow.tlw:27:9: note: `restep` changes it here
+    27 | 	b.steps[0] = plus(3);
+       | 	       ^
+fn_value_borrow.tlw:63:17: note: `s` borrows `b.steps[..]` here
+    63 | 	let s = b.steps[0];
+       | 	               ^
+fn_value_borrow.tlw:65:11: note: the borrow is used here, after the change
+    65 | 	print("${s(1)}");
+       | 	         ^
+fn_value_borrow.tlw:67:4: error[E0613]: cannot assign to `b.run` while `r` borrows `b.run`
+    67 | 	b.run = plus(4);
+       | 	  ^
+fn_value_borrow.tlw:66:10: note: `r` borrows `b.run` here
+    66 | 	let r = current(b);
+       | 	        ^
+fn_value_borrow.tlw:68:11: note: the borrow is used here, after the change
+    68 | 	print("${r(1)}");
+       | 	         ^
+fn_value_borrow.tlw:70:2: error[E0613]: `rerun` may change `b.run` while `h` borrows `b.run`
+    70 | 	rerun(b);
+       | 	^
+fn_value_borrow.tlw:22:4: note: `rerun` changes it here
+    22 | 	b.run = plus(3);
+       | 	  ^
+fn_value_borrow.tlw:69:10: note: `h` borrows `b.run` here
+    69 | 	let h = Keep { f = b.run };
+       | 	        ^
+fn_value_borrow.tlw:71:11: note: the borrow is used here, after the change
+    71 | 	print("${h.f(1)}");
+       | 	         ^
+fn_value_borrow.tlw:74:4: error[E0613]: `rename` may change `b.named[..]` while `f` borrows `b.named[..]`
+    74 | 			rename(b);
+       | 			^
+fn_value_borrow.tlw:32:9: note: `rename` changes it here
+    32 | 	b.named["a"] = plus(3);
+       | 	       ^
+fn_value_borrow.tlw:73:8: note: `f` borrows `b.named[..]` here
+    73 | 		some f => {
+       | 		     ^
+fn_value_borrow.tlw:75:13: note: the borrow is used here, after the change
+    75 | 			print("${f(1)}");
+       | 			         ^
+fn_value_borrow.tlw:83:3: error[E0613]: `restep` may change `b.steps[..]` while `f` borrows `b.steps[..]`
+    83 | 		restep(b);
+       | 		^
+fn_value_borrow.tlw:27:9: note: `restep` changes it here
+    27 | 	b.steps[0] = plus(3);
+       | 	       ^
+fn_value_borrow.tlw:82:2: note: `f` borrows `b.steps[..]` here
+    82 | 	for f in b.steps {
+       | 	^
+fn_value_borrow.tlw:84:12: note: the borrow is used here, after the change
+    84 | 		print("${f(1)}");
+       | 		         ^
+fn_value_borrow.tlw:90:4: error[E0613]: `rerun` may change `b.run` while `q` borrows `b.run`
+    90 | 			rerun(b);
+       | 			^
+fn_value_borrow.tlw:22:4: note: `rerun` changes it here
+    22 | 	b.run = plus(3);
+       | 	  ^
+fn_value_borrow.tlw:87:13: note: `q` borrows `b.run` here
+    87 | 		let q = b.run;
+       | 		          ^
+fn_value_borrow.tlw:89:13: note: the borrow is used here, after the change
+    89 | 			print("${q(i + j)}");
+       | 			         ^
+fn_value_borrow.tlw:97:17: error[E0613]: `rerun` may change `b.run` while another operand of this expression borrows `b.run`; C runs operands in no fixed order: compute this one in a `let` first
+    97 | 	print("${b.run(rerun(b))}");
+       | 	               ^
+fn_value_borrow.tlw:22:4: note: `rerun` changes it here
+    22 | 	b.run = plus(3);
+       | 	  ^
+fn_value_borrow.tlw:97:13: note: the borrow of `b.run` is taken here
+    97 | 	print("${b.run(rerun(b))}");
+       | 	           ^
+fn_value_borrow.tlw:97:13: note: the borrow is used here, after the change
+    97 | 	print("${b.run(rerun(b))}");
+       | 	           ^
+fn_value_borrow.tlw:99:22: error[E0613]: `apply` may change `b.run` while another operand of this expression borrows `b.run`; C runs operands in no fixed order: compute this one in a `let` first
+    99 | 	print("${b.run(1) + apply(current(b), b)}");
+       | 	                    ^
+fn_value_borrow.tlw:22:4: note: `apply` changes it here
+    22 | 	b.run = plus(3);
+       | 	  ^
+fn_value_borrow.tlw:99:13: note: the borrow of `b.run` is taken here
+    99 | 	print("${b.run(1) + apply(current(b), b)}");
+       | 	           ^
+fn_value_borrow.tlw:99:20: note: the borrow is used here, after the change
+    99 | 	print("${b.run(1) + apply(current(b), b)}");
+       | 	                  ^
+fn_value_borrow.tlw:98:11: error[E0617]: `apply` may change `b.run` while another of its arguments borrows `b.run`; pass a copy of one of them, or split the call
+    98 | 	print("${apply(b.run, b)}");
+       | 	         ^
+fn_value_borrow.tlw:22:4: note: `apply` changes one while it still uses the other here
+    22 | 	b.run = plus(3);
+       | 	  ^
+fn_value_borrow.tlw:99:22: error[E0617]: `apply` may change `b.run` while another of its arguments borrows `b.run`; pass a copy of one of them, or split the call
+    99 | 	print("${b.run(1) + apply(current(b), b)}");
+       | 	                    ^
+fn_value_borrow.tlw:22:4: note: `apply` changes one while it still uses the other here
+    22 | 	b.run = plus(3);
+       | 	  ^
+fn_value_borrow.tlw:105:2: error[E0613]: this call may change what is under `n` while `v` borrows `n.visit`; the callee is not a Tallow function the checker can see into
+   105 | 	v(n);
+       | 	^
+fn_value_borrow.tlw:104:12: note: `v` borrows `n.visit` here
+   104 | 	let v = n.visit;
+       | 	          ^
+fn_value_borrow.tlw:106:2: note: the borrow is used here, after the change
+   106 | 	v(n);
+       | 	^
+fn_value_borrow.tlw:107:2: error[E0617]: `this call` may change `n.visit` while another of its arguments borrows `n`; pass a copy of one of them, or split the call
+   107 | 	go(n.visit, n);
+       | 	^
+fn_value_borrow.tlw:108:2: error[E0617]: `visit_twice` may change `n` while another of its arguments borrows `n.visit`; pass a copy of one of them, or split the call
+   108 | 	visit_twice(n.visit, n);
+       | 	^
+tallow: 16 errors

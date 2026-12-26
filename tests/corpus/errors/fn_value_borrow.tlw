@@ -1,0 +1,111 @@
+/* a function value read out of a place is a borrow of it (0.46): replacing
+ * the place frees the closure (E0613, E0617 to E0619) */
+struct Box {
+	run: fn(i64) -> i64,
+	steps: [fn(i64) -> i64],
+	named: {str: fn(i64) -> i64},
+}
+
+struct Keep {
+	f: borrow fn(i64) -> i64,
+}
+
+struct Node {
+	visit: fn(Node) -> i64,
+}
+
+fn plus(k: i64) -> own fn(i64) -> i64 {
+	return \[k](x: i64) -> x + k;
+}
+
+fn rerun(b: Box) -> i64 {
+	b.run = plus(3);
+	return 1;
+}
+
+fn restep(b: Box) -> i64 {
+	b.steps[0] = plus(3);
+	return 1;
+}
+
+fn rename(b: Box) -> i64 {
+	b.named["a"] = plus(3);
+	return 1;
+}
+
+fn current(b: Box) -> fn(i64) -> i64 {
+	return b.run;
+}
+
+fn apply(f: fn(i64) -> i64, b: Box) -> i64 {
+	rerun(b);
+	return f(1);
+}
+
+fn visit_twice(f: fn(Node) -> i64, n: Node) {
+	f(n);
+	f(n);
+}
+
+/* which of the two does the result point into? */
+fn first(a: fn(i64) -> i64, b: fn(i64) -> i64) -> fn(i64) -> i64 {
+	return a;
+}
+
+fn second(a: fn(i64) -> i64, b: fn(i64) -> i64) -> borrow(a) fn(i64) -> i64 {
+	return b;
+}
+
+fn places(b: Box) {
+	let k = b.run;
+	rerun(b);
+	print("${k(1)}");
+	let s = b.steps[0];
+	restep(b);
+	print("${s(1)}");
+	let r = current(b);
+	b.run = plus(4);
+	print("${r(1)}");
+	let h = Keep { f = b.run };
+	rerun(b);
+	print("${h.f(1)}");
+	match b.named["a"] {
+		some f => {
+			rename(b);
+			print("${f(1)}");
+		}
+		none => {}
+	}
+}
+
+fn loops(b: Box) {
+	for f in b.steps {
+		restep(b);
+		print("${f(1)}");
+	}
+	for i in 0..3 {
+		let q = b.run;
+		for j in 0..2 {
+			print("${q(i + j)}");
+			rerun(b);
+		}
+	}
+}
+
+fn calls(b: Box) {
+	/* C may look for b.run before or after its argument */
+	print("${b.run(rerun(b))}");
+	print("${apply(b.run, b)}");
+	print("${b.run(1) + apply(current(b), b)}");
+}
+
+fn unknown(n: Node, go: fn(fn(Node) -> i64, Node) -> i64) {
+	/* what a closure does with n is not known */
+	let v = n.visit;
+	v(n);
+	v(n);
+	go(n.visit, n);
+	visit_twice(n.visit, n);
+}
+
+fn main() {}

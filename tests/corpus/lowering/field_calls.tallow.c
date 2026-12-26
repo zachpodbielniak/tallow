@@ -90,12 +90,16 @@ tlw_user_main(
 	g_autoptr(S) s = NULL;
 	s = s_new(tlw_closure_new((GCallback)tlw_lambda0_, NULL, NULL));
 	{
-		g_autofree gchar *tlw_t0 = NULL;
-		tlw_print((tlw_t0 = g_strdup_printf("%" G_GINT64_FORMAT, (gint64)(((gint64 (*)(gpointer, gint64))((s)->f)->fn)(((s)->f)->env, 1)))));
+		g_autoptr(TlwClosure) tlw_f0 = NULL;
+		g_autofree gchar *tlw_t1 = NULL;
+		tlw_f0 = tlw_closure_ref((s)->f);
+		tlw_print((tlw_t1 = g_strdup_printf("%" G_GINT64_FORMAT, (gint64)(((gint64 (*)(gpointer, gint64))(tlw_f0)->fn)((tlw_f0)->env, 1)))));
 	}
 	{
-		g_autofree gchar *tlw_t1 = NULL;
-		tlw_print((tlw_t1 = g_strdup_printf("%" G_GINT64_FORMAT, (gint64)(((gint64 (*)(gpointer, gint64))((s)->f)->fn)(((s)->f)->env, 2)))));
+		g_autoptr(TlwClosure) tlw_f2 = NULL;
+		g_autofree gchar *tlw_t3 = NULL;
+		tlw_f2 = tlw_closure_ref((s)->f);
+		tlw_print((tlw_t3 = g_strdup_printf("%" G_GINT64_FORMAT, (gint64)(((gint64 (*)(gpointer, gint64))(tlw_f2)->fn)((tlw_f2)->env, 2)))));
 	}
 }
 

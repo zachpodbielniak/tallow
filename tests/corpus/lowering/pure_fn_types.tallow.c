@@ -96,7 +96,11 @@ apply(
 	TlwClosure *f,
 	gint64 x
 ){
-	return ((gint64 (*)(gpointer, gint64))(f)->fn)((f)->env, x);
+	{
+		g_autoptr(TlwClosure) tlw_f0 = NULL;
+		tlw_f0 = tlw_closure_ref(f);
+		return ((gint64 (*)(gpointer, gint64))(tlw_f0)->fn)((tlw_f0)->env, x);
+	}
 }
 
 /*

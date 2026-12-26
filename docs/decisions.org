@@ -445,3 +445,11 @@ A review of 0.41 found calls the suet sandbox let through and borrows the checke
 - *What the emitter orders stays free.* A call with =?=, a =match=, array and map literals become statements of their own. =acts_inline= in =borrow.tlw= says which; a change to the emitter that puts one of them back into the expression has to change it.
 - *The price was measured first.* Of the compiler, the libraries, the examples, the tests and the Tallow code of a host application, the rule refused three expressions in the emitter and one in a test, all of the form =f(xs[i].n, g(c))= with a =g= that may grow =xs=. They are written with a =let= now.
 - *A target's container is held even where C has the value first.* Letting suet compute the value first would refuse nothing, but then =b.one.name = f(b)= would write to the new object where the array form =b.items[0].name = f(b)= may not be written at all; one rule is easier to keep in mind, and neither backend has to imitate the other.
+
+** Function values are borrows, and a call holds its closure (0.46)
+:PROPERTIES:
+:CUSTOM_ID: function-values
+:END:
+- *Loans for reads.* =let k = b.run= is a plain pointer in the C, as for a string. A reference on every read would accept more, but each borrowing slot (locals, parameters, =borrow= fields, results) would then own something its type says it does not, and the C would show references the source does not. =.ref()= is there for who wants one.
+- *A reference for the call.* Loans cannot see a closure that replaces its own field: the call =b.next(b)= is one step, and refusing it would refuse every handler that gets its owner. In a GObject there is no loan at all. A parameter is no better off: in =apply(b.next, b)= the last use of =f= is the call that frees it. So the call takes a reference, unless a local owns the closure or its type is =pure fn=.
+- *=b.run(f(b))= is refused when f replaces =b.run=.* The reference would make it safe, but suet looks for the closure after the arguments and C before: they would call different ones. It is an operand like the others (0.45).

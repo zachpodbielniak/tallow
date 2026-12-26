@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs language
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-12T13:00:00-0500
-#+version: 0.17.0
+#+updated: 2026-12-26T18:00:00-0500
+#+version: 0.46.0
 
 Lambdas, captures, function types, partial application and function values work since tallow 0.5. So do =weak= captures and connecting closures to GIR signals.
 
@@ -47,7 +47,7 @@ fn main() {
 :PROPERTIES:
 :CUSTOM_ID: types
 :END:
-=fn(A, B) -> R= is the type of a function value. Parameters borrow unless written =own=; a pointer result is owned unless written =borrow= (=fn(str) -> str= returns a fresh string, =fn(str) -> borrow str= a borrowed one); =fn(A)= returns nothing. A function value is a reference-counted =TlwClosure *= (=own= by default when fresh, freed with =tlw_closure_unref=); copying one into a capture takes a reference. In a =::= signature write a function-typed parameter in parentheses: =twice :: (fn(i64) -> i64) -> i64 -> i64=.
+=fn(A, B) -> R= is the type of a function value. Parameters borrow unless written =own=; a pointer result is owned unless written =borrow= (=fn(str) -> str= returns a fresh string, =fn(str) -> borrow str= a borrowed one); =fn(A)= returns nothing. A function value is a reference-counted =TlwClosure *= (=own= by default when fresh, freed with =tlw_closure_unref=); copying one into a capture takes a reference, and so does =f.ref()= (0.46), which gives an owned value to store elsewhere. Reading one from a field or an element borrows it from there ([[file:ownership.org::#exclusivity][borrow rules]]). In a =::= signature write a function-typed parameter in parentheses: =twice :: (fn(i64) -> i64) -> i64 -> i64=.
 
 =pure fn(A) -> R= (tallow 0.17) holds only functions without effects, so =pure= code may call it; it is the same =TlwClosure *= in C, coerces to =fn(A) -> R= but not back (E0612), and a lambda written where one is expected is checked as a pure function with read-only captures. See [[file:functions.org::#pure-fn-types][pure function types]].
 
@@ -80,7 +80,7 @@ button.clicked.connect(\[weak label, greeting, var count = 0](btn) {
 
 There is no capture by reference: every capture is a copy, a move, closure-owned state or a weak reference, so a lambda can never outlive what it uses. (E0606, for by-reference captures of escaping lambdas, is reserved.)
 
-A closure may run many times, so it cannot give a capture away (E0605); it can lend it, or move a =.dup()=. Because every capture is a copy or a move, closures never dangle: returning one, storing it, or calling it after the function that made it has returned is safe.
+A closure may run many times, so it cannot give a capture away (E0605); it can lend it, or move a =.dup()=. Because every capture is a copy or a move, a closure never points at something that is gone: returning one, storing it, or calling it after the function that made it has returned is safe. It may also replace the field it was called from: the call holds a reference until it returns (0.46).
 
 * Signals
 :PROPERTIES:
@@ -121,6 +121,6 @@ A =var= capture needs its initial value (=\[var n = 0]=); without it the capture
 :PROPERTIES:
 :CUSTOM_ID: c
 :END:
-Each lambda is a =static= function whose first parameter is the environment: =static gint64 tlw_lambda0_(gpointer tlw_env_p, gint64 x)=, which starts with =TlwLambda0Env *tlw_env = (TlwLambda0Env *)tlw_env_p;= and reads captures as =tlw_env->name=. Making the closure fills a fresh =TlwLambda0Env= and calls =tlw_closure_new((GCallback)tlw_lambda0_, env, tlw_lambda0__env_free)=. A call casts the =GCallback= back to the exact type: =((gint64 (*)(gpointer, gint64))(f)->fn)((f)->env, x)= (casts to and from =void (*)(void)= are exempt from =-Wcast-function-type=).
+Each lambda is a =static= function whose first parameter is the environment: =static gint64 tlw_lambda0_(gpointer tlw_env_p, gint64 x)=, which starts with =TlwLambda0Env *tlw_env = (TlwLambda0Env *)tlw_env_p;= and reads captures as =tlw_env->name=. Making the closure fills a fresh =TlwLambda0Env= and calls =tlw_closure_new((GCallback)tlw_lambda0_, env, tlw_lambda0__env_free)=. A call casts the =GCallback= back to the exact type: =((gint64 (*)(gpointer, gint64))(f)->fn)((f)->env, x)= (casts to and from =void (*)(void)= are exempt from =-Wcast-function-type=). When the closure is borrowed (a parameter, a field, an element, a borrowing local) or a =var= capture, and its type is not =pure fn=, a statement before takes a reference, =tlw_f1 = tlw_closure_ref(b->run);= with =g_autoptr(TlwClosure) tlw_f1=, and the call uses =tlw_f1= (0.46).
 
 For signals, the counter example above becomes =TlwLambda0Env { GWeakRef label; gchar *greeting; gint64 count; }= (=g_weak_ref_init= on creation, =g_weak_ref_clear= in the env's free function) and a trampoline of the signal's exact C signature, =static void tlw_signal_tramp0(GtkButton *a0, gpointer user_data)=, which calls the closure; it is connected with =g_signal_connect_data(button, "clicked", G_CALLBACK(tlw_signal_tramp0), closure, tlw_signal_closure_notify, (GConnectFlags)0)=. =label.upgrade()= is =((GtkLabel *)g_weak_ref_get(&tlw_env->label))=.
