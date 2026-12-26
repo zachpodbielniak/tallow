@@ -100,7 +100,7 @@ tlw_user_main(
 	TlwUuid fresh = tlw_uuid_nil();
 	id = (TlwUuid){ { 0x01, 0x7f, 0x22, 0xe2, 0x79, 0xb0, 0x7c, 0xc3, 0x98, 0xc4, 0xdc, 0x0c, 0x0c, 0x07, 0x39, 0x8f } };
 	seen = tlw_uuid_map_new(g_free);
-	g_hash_table_replace(seen, tlw_uuid_box(id), g_strdup("a6"));
+	g_hash_table_insert(seen, tlw_uuid_box(id), g_strdup("a6"));
 	{
 		g_autofree gchar *tlw_u0 = NULL;
 		TlwUuid tlw_k1 = tlw_uuid_nil();

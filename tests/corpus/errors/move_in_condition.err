@@ -1,0 +1,7 @@
+move_in_condition.tlw:8:17: error[E0604]: `s` is moved inside a loop and the next iteration uses it again; assign `s` a new value before the iteration ends, `break` after the move, or move a `.dup()`
+     8 | 	while eat(move s) {
+       | 	               ^
+move_in_condition.tlw:15:8: error[E0604]: `t` was moved at line 12; it is empty here. Move a copy (`t.dup()`) there, or assign `t` again first
+    15 | 	print(t);
+       | 	      ^
+tallow: 2 errors

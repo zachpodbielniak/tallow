@@ -262,6 +262,7 @@ diag_codes() = [
 	"E0207 invalid assignment target",
 	"E0208 invalid format specification",
 	"E0209 not implemented in this tallow yet",
+	"E0210 nested too deeply",
 	"E0301 unknown name",
 	"E0302 unknown type",
 	"E0303 module not found",

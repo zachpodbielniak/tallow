@@ -249,6 +249,13 @@ gchar *
 tlw_str_upper(
 	const gchar    *s
 ){
+	/*
+	 * A Tallow string is bytes, but g_utf8_strup() needs valid UTF-8: a
+	 * truncated sequence at the end makes it step over the terminator.
+	 * Text that is not UTF-8 has only its ASCII letters mapped.
+	 */
+	if (!g_utf8_validate(s, -1, NULL))
+		return g_ascii_strup(s, -1);
 	return g_utf8_strup(s, -1);
 }
 
@@ -256,6 +263,9 @@ gchar *
 tlw_str_lower(
 	const gchar    *s
 ){
+	/* as in tlw_str_upper() */
+	if (!g_utf8_validate(s, -1, NULL))
+		return g_ascii_strdown(s, -1);
 	return g_utf8_strdown(s, -1);
 }
 

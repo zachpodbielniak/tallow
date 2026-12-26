@@ -12,6 +12,7 @@
  * src/compiler/suet/rt.tlw and host.tlw.
  */
 
+#include <setjmp.h>
 #include <string.h>
 #include <ffi.h>
 #include <gmodule.h>
@@ -24,6 +25,10 @@
 #include "suet-dispatch.h"
 
 #define SUET_MAX_ARGS (32)
+
+/* what a handle costs beside a Buf's storage: the object, its allocation
+ * and its places in the handle table */
+#define SUET_HANDLE_BYTES (128)
 
 /* ---- foreign calls ---- */
 
@@ -54,6 +59,9 @@ struct _SuetFfi {
 	/* the handle table: pointers the VM knows by index */
 	GPtrArray       *handles;
 	GPtrArray       *frees;
+	/* what each handle is counted as in the memory limit, and their sum */
+	GArray          *sizes;
+	gsize            handle_bytes;
 	/* cname -> function pointer */
 	GHashTable      *syms;
 	GHashTable      *dispatch;
@@ -70,10 +78,15 @@ struct _SuetFfi {
 	GPtrArray       *temp_arrays;
 	GPtrArray       *temp_garrays;
 	gboolean         bad_arg;
+	/* the handles among the arguments (a call may grow what they hold) */
+	guint            nhargs;
+	guint            hargs[SUET_MAX_ARGS];
 	/* the outcome */
 	GError          *error;
 	GError          *call_error;
 	gchar           *why;
+	/* the message of a panic inside the last call, or NULL */
+	gchar           *panicked;
 	gchar           *ret_kind;
 	SuetRet          ret;
 	gint64           ret_handle;
@@ -97,6 +110,7 @@ suet_ffi_new(
 	f = g_new0(SuetFfi, 1);
 	f->handles = g_ptr_array_new();
 	f->frees = g_ptr_array_new();
+	f->sizes = g_array_new(FALSE, TRUE, sizeof(gsize));
 	f->syms = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
 	f->dispatch = g_hash_table_new(g_str_hash, g_str_equal);
 	for (s = suet_dispatch; s->name != NULL; s++)
@@ -107,6 +121,41 @@ suet_ffi_new(
 	f->temp_garrays = g_ptr_array_new_with_free_func((GDestroyNotify)g_array_unref);
 	f->ret_handle = -1;
 	return f;
+}
+
+/*
+ * the bytes a handle keeps: a Buf its storage, anything else a flat
+ * estimate (a GObject's size is not known)
+ */
+static gsize
+handle_size(
+	SuetFfi    *f,
+	guint       i
+){
+	gpointer p;
+
+	p = g_ptr_array_index(f->handles, i);
+	if (p == NULL)
+		return 0;
+	if (g_ptr_array_index(f->frees, i) == (gpointer)tlw_buf_free)
+		return SUET_HANDLE_BYTES + ((const GString *)p)->allocated_len;
+	return SUET_HANDLE_BYTES;
+}
+
+/* count handle `i` again after it was made, changed or released */
+static void
+measure_handle(
+	SuetFfi    *f,
+	guint       i
+){
+	gsize now;
+
+	if (f->sizes->len <= i)
+		g_array_set_size(f->sizes, i + 1);
+	now = handle_size(f, i);
+	f->handle_bytes += now;
+	f->handle_bytes -= g_array_index(f->sizes, gsize, i);
+	g_array_index(f->sizes, gsize, i) = now;
 }
 
 /* release one handle's pointer (if it owns it) */
@@ -124,6 +173,7 @@ release_handle(
 		fr(p);
 	g_ptr_array_index(f->handles, i) = NULL;
 	g_ptr_array_index(f->frees, i) = NULL;
+	measure_handle(f, i);
 }
 
 /**
@@ -144,6 +194,7 @@ suet_ffi_free(
 		release_handle(f, i - 1);
 	g_ptr_array_unref(f->handles);
 	g_ptr_array_unref(f->frees);
+	g_array_unref(f->sizes);
 	g_hash_table_unref(f->syms);
 	g_hash_table_unref(f->dispatch);
 	if (f->self != NULL)
@@ -157,6 +208,7 @@ suet_ffi_free(
 	g_clear_error(&f->error);
 	g_clear_error(&f->call_error);
 	g_free(f->why);
+	g_free(f->panicked);
 	g_free(f->ret_kind);
 	g_free(f);
 }
@@ -250,6 +302,8 @@ suet_ffi_begin(
 ){
 	f->nargs = 0;
 	f->bad_arg = FALSE;
+	f->nhargs = 0;
+	g_clear_pointer(&f->panicked, g_free);
 	g_ptr_array_set_size(f->temps, 0);
 	g_ptr_array_set_size(f->temp_arrays, 0);
 	g_ptr_array_set_size(f->temp_garrays, 0);
@@ -603,6 +657,7 @@ suet_ffi_arg_handle(
 		g_ptr_array_index(f->handles, (guint)h) = NULL;
 		g_ptr_array_index(f->frees, (guint)h) = NULL;
 	}
+	f->hargs[f->nhargs++] = (guint)h;
 	return TRUE;
 }
 
@@ -659,7 +714,58 @@ add_handle(
 	}
 	g_ptr_array_add(f->handles, p);
 	g_ptr_array_add(f->frees, (gpointer)fr);
+	measure_handle(f, f->handles->len - 1);
 	return (gint64)f->handles->len - 1;
+}
+
+/* where a panic inside a foreign call returns to */
+typedef struct {
+	jmp_buf    env;
+	gchar     *message;
+} SuetPanicFrame;
+
+/* the panic handler of a foreign call: keep the message and unwind */
+static void
+on_call_panic(
+	const gchar    *message,
+	gpointer        user_data
+){
+	SuetPanicFrame *frame;
+
+	frame = (SuetPanicFrame *)user_data;
+	frame->message = g_strdup(message != NULL ? message : "(null)");
+	longjmp(frame->env, 1);
+}
+
+/*
+ * call_guarded:
+ * The foreign call, with a panic in it (a division by zero in tallow.math,
+ * a bad argument of a runtime function) caught: the program is interpreted,
+ * so its panic must end the program and not the host. Kept apart from
+ * suet_ffi_call() so that no local of it lives across the setjmp().
+ *
+ * Returns: %NULL, or (transfer full) the panic's message
+ */
+static gchar *
+call_guarded(
+	ffi_cif     *cif,
+	gpointer     fn,
+	gpointer     result,
+	gpointer    *avalues
+){
+	SuetPanicFrame frame;
+	TlwPanicHandler old;
+	gpointer old_data;
+
+	/* a call may run a host that runs another engine: nest */
+	old = tlw_panic_get_handler(&old_data);
+	frame.message = NULL;
+	if (setjmp(frame.env) == 0) {
+		tlw_panic_set_handler(on_call_panic, &frame);
+		ffi_call(cif, FFI_FN(fn), result, avalues);
+	}
+	tlw_panic_set_handler(old, old_data);
+	return frame.message;
 }
 
 /**
@@ -699,6 +805,7 @@ suet_ffi_call(
 	SuetSlot out;
 	ffi_type *otype;
 	SuetRet result;
+	guint i;
 
 	g_free(f->ret_kind);
 	f->ret_kind = g_strdup(ret);
@@ -759,7 +866,11 @@ suet_ffi_call(
 		return FALSE;
 	}
 	memset(&result, 0, sizeof result);
-	ffi_call(&cif, FFI_FN(fn), &result, f->avalues);
+	f->panicked = call_guarded(&cif, fn, &result, f->avalues);
+	for (i = 0; i < f->nhargs; i++)
+		measure_handle(f, f->hargs[i]);
+	if (f->panicked != NULL)
+		return TRUE;
 
 	/* normalise the result into f->ret: integers widened, floats as doubles */
 	memset(&f->ret, 0, sizeof f->ret);
@@ -850,6 +961,20 @@ suet_ffi_error(
 	SuetFfi    *f
 ){
 	return f->why != NULL ? f->why : "unknown error";
+}
+
+/**
+ * suet_ffi_panicked:
+ * @f: an engine
+ *
+ * Returns: (transfer full) (nullable): the message of the panic that ended
+ *   the last call (it has no result then), or %NULL
+ */
+gchar *
+suet_ffi_panicked(
+	SuetFfi    *f
+){
+	return g_strdup(f->panicked);
 }
 
 /**
@@ -1069,6 +1194,37 @@ suet_ffi_handles(
 	SuetFfi    *f
 ){
 	return (gint64)f->handles->len;
+}
+
+/**
+ * suet_ffi_handle_bytes:
+ * @f: an engine
+ *
+ * Returns: the estimated memory behind the handles still held (a Buf's
+ *   storage counts), for the memory limit
+ */
+gint64
+suet_ffi_handle_bytes(
+	SuetFfi    *f
+){
+	return (gint64)f->handle_bytes;
+}
+
+/**
+ * suet_ffi_handle_size:
+ * @f: an engine
+ * @h: a handle
+ *
+ * Returns: the estimated memory behind handle @h, 0 when it is released
+ */
+gint64
+suet_ffi_handle_size(
+	SuetFfi    *f,
+	gint64      h
+){
+	if (h < 0 || (guint64)h >= f->handles->len)
+		return 0;
+	return (gint64)handle_size(f, (guint)h);
 }
 
 /**

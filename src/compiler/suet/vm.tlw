@@ -166,6 +166,27 @@ pure fn vm_new(p: Program) -> own Vm {
 	return vm_load(vm_empty(), p);
 }
 
+/*
+ * reserve: room for `need` more bytes in the heap, collecting first when
+ * the limit is near; without it the machine stops with the Limit effect,
+ * which the caller tests before it goes on. For an instruction that would
+ * allocate many times what it was given (joining one long string with
+ * itself a thousand times), which must not happen before it is counted.
+ * Nothing may be popped yet: the collector finds live values on the stack.
+ */
+pure fn reserve_mem(vm_in: own Vm, need: i64) -> own Vm {
+	var vm = vm_in;
+	if vm.max_mem <= 0 || need <= vm.max_mem - vm.mem {
+		return vm;
+	}
+	vm = gc(vm);
+	if need > vm.max_mem - vm.mem {
+		let what = "memory (${vm.max_mem} bytes)";
+		return limit(vm, what);
+	}
+	return vm;
+}
+
 /* enter function `f` with the top `nargs` stack values as its arguments */
 pure fn enter(vm_in: own Vm, f: i64, nargs: i64, env: i64) -> own Vm {
 	var vm = vm_in;
@@ -184,6 +205,12 @@ pure fn enter(vm_in: own Vm, f: i64, nargs: i64, env: i64) -> own Vm {
 	vm.bp = vm.st.len() - nargs;
 	var k = nargs;
 	let nl = vm.fn_nlocals[f];
+	if vm.max_mem > 0 && (vm.st.len() + nl) * 16 + vm.f_fn.len() * 32 > vm.max_mem {
+		/* the value stack is memory too: deep recursion in a function with
+		 * many locals stays under the depth limit and not under this one */
+		let h1m = "memory (${vm.max_mem} bytes)";
+		return limit(vm, h1m);
+	}
 	while k < nl {
 		vm.tg.push(T_UNIT);
 		vm.st.push(0);
@@ -392,13 +419,22 @@ pure fn hs(vm: Vm, r: i64) -> str {
 	}
 }
 
+/* the bytes of a string map's keys, which the map holds copies of */
+pure fn key_bytes(t: {str: i64}) -> i64 {
+	var n = 0;
+	for k in t.keys() {
+		n += 2 * k.len();
+	}
+	return n;
+}
+
 pure fn obj_size(o: Obj) -> i64 {
 	return match o {
 		OFree => 0,
 		OStr { s } => 32 + s.len(),
 		OArr { t, .. } => 48 + 16 * t.len(),
 		ORec { t, .. } => 64 + 16 * t.len(),
-		OMapS { t, .. } => 64 + 48 * t.len(),
+		OMapS { t, .. } => 64 + 48 * t.len() + key_bytes(t),
 		OMapI { t, .. } => 64 + 40 * t.len(),
 	};
 }
@@ -600,7 +636,7 @@ pure fn step(vm_in: own Vm) -> own Vm {
 	if op < OP_JMP || (op >= OP_TADD && op <= OP_TNEG) {
 		return step_a(vm, op);
 	}
-	if op < OP_NEW_ARR || op == OP_EXPECT {
+	if op < OP_NEW_ARR || op == OP_EXPECT || op == OP_TAILB {
 		return step_b(vm, op);
 	}
 	return step_c(vm, op);
@@ -887,6 +923,21 @@ pure fn step_b(vm_in: own Vm, op: i64) -> own Vm {
 	if op == OP_RET {
 		return ret(vm);
 	}
+	if op == OP_TAILB {
+		/* the other slots keep what the entry put there (the arguments
+		 * `ensures` reads, the `old(e)` values); operands left by an
+		 * enclosing expression are dropped */
+		let n = vm.code[pc + 2];
+		let base = vm.st.len() - n;
+		for k in 0..n {
+			vm.tg[vm.bp + k] = vm.tg[base + k];
+			vm.st[vm.bp + k] = vm.st[base + k];
+		}
+		let extra = vm.st.len() - vm.bp - vm.fn_nlocals[vm.fnx];
+		vm = drop_n(vm, extra);
+		vm.pc = vm.code[pc + 1];
+		return vm;
+	}
 	if op == OP_TAIL {
 		let n = vm.code[pc + 2];
 		let base = vm.st.len() - n;
@@ -962,8 +1013,16 @@ pure fn step_b(vm_in: own Vm, op: i64) -> own Vm {
 		return vm;
 	}
 	if op == OP_CAT {
-		vm.pc = pc + 2;
 		let n = vm.code[pc + 1];
+		var size = 32;
+		for k in 0..n {
+			size += hs(vm, arg_v(vm, k)).len();
+		}
+		vm = reserve_mem(vm, size);
+		if !(vm.eff is Running) {
+			return vm;
+		}
+		vm.pc = pc + 2;
 		var parts: [str] = [];
 		for k in 0..n {
 			parts.push(hs(vm, arg_v(vm, n - 1 - k)).dup());
@@ -1212,6 +1271,20 @@ pure fn step_c(vm_in: own Vm, op: i64) -> own Vm {
 	return panic_(vm, "suet: bad opcode ${op} at ${pc}");
 }
 
+/* the bytes of the strings of array `r`, `each` more for every element */
+pure fn strs_bytes(vm: Vm, r: i64, each: i64) -> i64 {
+	var n = 0;
+	match vm.heap[r] {
+		OArr { v = vs, .. } => {
+			for x in vs {
+				n += each + hs(vm, x).len();
+			}
+		}
+		_ => {}
+	}
+	return n;
+}
+
 pure fn step_arr(vm_in: own Vm, op: i64) -> own Vm {
 	var vm = vm_in;
 	let pc = vm.pc;
@@ -1228,6 +1301,19 @@ pure fn step_arr(vm_in: own Vm, op: i64) -> own Vm {
 		vm = alloc(vm, OArr { t = t, v = v }, 48 + 16 * n);
 		let h25 = vm.r;
 		return push(vm, T_REF, h25);
+	}
+	if op == OP_AJOIN || op == OP_ASORT {
+		/* both copy every element, which may be one string many times */
+		let below = b2i(op == OP_AJOIN);
+		var sep = 0;
+		if op == OP_AJOIN {
+			sep = hs(vm, top_v(vm)).len();
+		}
+		let size = strs_bytes(vm, arg_v(vm, below), 32 + sep);
+		vm = reserve_mem(vm, size);
+		if !(vm.eff is Running) {
+			return vm;
+		}
 	}
 	vm.pc = pc + 1;
 	if op == OP_AGET || op == OP_AREMOVE {
@@ -1427,7 +1513,8 @@ pure fn step_map(vm_in: own Vm, op: i64) -> own Vm {
 				v[key] = arg_v(vm, 2 * (n - 1 - k));
 			}
 			vm = drop_n(vm, 2 * n);
-			vm = alloc(vm, OMapS { t = t, v = v }, 64 + 48 * n);
+			let kb = key_bytes(t);
+			vm = alloc(vm, OMapS { t = t, v = v }, 64 + 48 * n + kb);
 		} else {
 			var t: {i64: i64} = {};
 			var v: {i64: i64} = {};
@@ -1462,7 +1549,7 @@ pure fn step_map(vm_in: own Vm, op: i64) -> own Vm {
 			}
 			_ => {}
 		}
-		vm = grow(vm, 48);
+		vm = grow(vm, 48 + 2 * ks.len());
 		return vm;
 	}
 	if op == OP_MGET || op == OP_MHAS || op == OP_MREMOVE {

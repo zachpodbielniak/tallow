@@ -21,10 +21,45 @@ tlw_unreachable(
 	tlw_panic("reached code the compiler proved unreachable");
 }
 
+/* this thread's panic handler (0.42.0); NULL: abort */
+static __thread TlwPanicHandler tlw_panic_handler = NULL;
+static __thread gpointer tlw_panic_handler_data = NULL;
+
+void
+tlw_panic_set_handler(
+	TlwPanicHandler    handler,
+	gpointer           user_data
+){
+	tlw_panic_handler = handler;
+	tlw_panic_handler_data = handler != NULL ? user_data : NULL;
+}
+
+TlwPanicHandler
+tlw_panic_get_handler(
+	gpointer    *user_data
+){
+	if (user_data != NULL)
+		*user_data = tlw_panic_handler_data;
+	return tlw_panic_handler;
+}
+
 void
 tlw_panic(
 	const gchar    *message
 ){
+	TlwPanicHandler handler;
+
+	/* cleared first, so a panic inside the handler aborts instead of
+	 * recursing; a handler that returns falls through to the abort */
+	handler = tlw_panic_handler;
+	if (handler != NULL) {
+		gpointer data;
+
+		data = tlw_panic_handler_data;
+		tlw_panic_handler = NULL;
+		tlw_panic_handler_data = NULL;
+		handler(message, data);
+	}
 	fflush(stdout);
 	fprintf(stderr, "tallow: panic: %s\n", message != NULL ? message : "(null)");
 	fflush(stderr);

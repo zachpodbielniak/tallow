@@ -1,0 +1,22 @@
+borrow_nested_holder.tlw:23:4: error[E0618]: `two` returns a borrow and takes several parameters it may borrow from (a, b); say which ones the result points into: `-> borrow(a, b) own Outer` (or fewer)
+    23 | fn two(a: str, b: str) -> own Outer {
+       |    ^
+borrow_nested_holder.tlw:30:2: error[E0613]: cannot assign to `s` while `o` borrows `s`
+    30 | 	s = "two".dup();
+       | 	^
+borrow_nested_holder.tlw:29:10: note: `o` borrows `s` here
+    29 | 	let o = mk(s);
+       | 	        ^
+borrow_nested_holder.tlw:31:8: note: the borrow is used here, after the change
+    31 | 	print(o.r.s);
+       | 	      ^
+borrow_nested_holder.tlw:33:2: error[E0613]: cannot assign to `s` while `t` borrows `s`
+    33 | 	s = "three".dup();
+       | 	^
+borrow_nested_holder.tlw:32:10: note: `t` borrows `s` here
+    32 | 	let t = tok(s);
+       | 	        ^
+borrow_nested_holder.tlw:34:8: note: the borrow is used here, after the change
+    34 | 	match t {
+       | 	      ^
+tallow: 3 errors

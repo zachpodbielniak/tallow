@@ -115,7 +115,13 @@ struct Lexer {
 	paren_depth: i64,
 	/* braces of a map type in an inline block's result: `-> own {str: i64} {` */
 	type_braces: i64,
+	/* interpolations open around the current byte (a string inside one
+	 * recurses) */
+	interps: i64,
 }
+
+/* how many levels a program may nest (E0210; tallowc.parser's nest) */
+let NEST_MAX = 256;
 
 /* does a `{` here open a type (it follows `->`, `own`, `:`, ...)? */
 pure fn brace_starts_type(lx: Lexer) -> bool {
@@ -194,6 +200,13 @@ fn lexer_trivia(lx: Lexer, d: Diag) {
 /* positioned after `${` inside a string: skip to the matching `}` */
 fn lexer_interp(lx: Lexer, d: Diag, start: Loc) -> bool {
 	var depth = 1;
+	lx.interps += 1;
+	if lx.interps > NEST_MAX {
+		d.error(start, "E0210", "strings nested more than ${NEST_MAX} levels deep; move the inner part into a variable");
+		/* one error: what follows is the same string's inside */
+		lx.pos = lx.end;
+		return true;
+	}
 	while lx.pos < lx.end {
 		let c = lx.peek(0);
 		if c == '"' {
@@ -210,6 +223,7 @@ fn lexer_interp(lx: Lexer, d: Diag, start: Loc) -> bool {
 			depth -= 1;
 			if depth == 0 {
 				lx.bump();
+				lx.interps -= 1;
 				return true;
 			}
 		} else if c == '\n' {
@@ -259,6 +273,7 @@ fn lexer_string_body(lx: Lexer, d: Diag, start: Loc, heredoc: bool) -> bool {
 }
 
 fn lexer_string(lx: Lexer, d: Diag) {
+	lx.interps = 0;
 	let start = lx.here();
 	let heredoc = lx.peek(1) == '"' && lx.peek(2) == '"';
 	lx.bump();
@@ -568,7 +583,7 @@ fn lex_range(d: Diag, kw: {str: TokKind}, src: i64, start: i64, end: i64, line: 
 	let b = d.sources[src].bytes;
 	var toks: [Token] = [];
 	var lx = Lexer { b = b, src = src, pos = start, end = end, line = line, col = col, toks = toks,
-		pending_inline = false, paren_depth = 0, type_braces = 0 };
+		pending_inline = false, paren_depth = 0, type_braces = 0, interps = 0 };
 	/* `#!...` on the first line of a file (a script) is not code */
 	if start == 0 && end >= 2 && b[0] == '#' && b[1] == '!' {
 		while lx.pos < lx.end && lx.peek(0) != '\n' {

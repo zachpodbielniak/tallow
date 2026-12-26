@@ -91,7 +91,7 @@ Test blocks are not checked (=tallow test= runs them unsandboxed). Generic funct
 | =$(...)=, a pipeline, =.proc()=, =run_command=, =inline bash= | =exec= |
 | =getenv= | =env= |
 | =inline c=, =inline lua=, a user =extern fn=, the =tallow.lua= states | =ffi= |
-| =print=, =printerr=, =write=, =read_stdin=, strings, collections, maths | nothing |
+| =print=, =printerr=, =write=, =read_stdin=, strings, collections, maths | nothing (a host that embeds suet keeps its own stdin, [[file:../compiler/suet.org::#sandbox][below its sandbox]]) |
 | a GIR function | the GIR table below |
 
 Function values are charged where they are made: naming a function as a value (=apply(size)=) or writing a lambda adds what it needs to the function that does so, so calling a =fn= value needs nothing more. A call through an interface (a constrained generic's dictionary or a =@gtype= GInterface) needs what every implementation of that method in the program needs. Operators on your own types (=tallow.ops=) follow the =impl= method the checker resolved. Signal handlers are lambdas or function values, so connecting one is where its needs are charged.

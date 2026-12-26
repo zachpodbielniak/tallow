@@ -242,6 +242,15 @@ fn cmd_disasm(o: Opts) -> int {
 	}
 }
 
+/* --sandbox: nothing granted, but the process is the program's own: its
+ * standard input and its alarm timer are too */
+pure fn caps_cli_none() -> own Caps {
+	var k = caps_none();
+	k.stdin = true;
+	k.process = true;
+	return k;
+}
+
 /* --allow CAP: a capability string (`uses`' runtime form) */
 fn grant(o: Opts, cap: str) -> bool {
 	if !cap_known(cap) {
@@ -249,7 +258,7 @@ fn grant(o: Opts, cap: str) -> bool {
 		return false;
 	}
 	if o.pol.caps.all {
-		o.pol.caps = caps_none();
+		o.pol.caps = caps_cli_none();
 		o.pol.c_allow = false;
 	}
 	if cap == "ffi" {
@@ -313,7 +322,7 @@ fn main(argv: [str]) -> int {
 			}
 		} else if a == "--sandbox" {
 			if o.pol.caps.all {
-				o.pol.caps = caps_none();
+				o.pol.caps = caps_cli_none();
 				o.pol.c_allow = false;
 			}
 		} else if a == "--json" {

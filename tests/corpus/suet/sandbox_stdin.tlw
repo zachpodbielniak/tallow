@@ -1,0 +1,6 @@
+/* suet: under --sandbox the program still reads its own standard input */
+fn main() -> int ! GError {
+	let s = read_stdin()?;
+	print("${s.len()}");
+	return 0;
+}

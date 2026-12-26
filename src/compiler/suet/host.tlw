@@ -63,6 +63,10 @@ struct Host {
 	/* building a GVariant: the open builders, and the finished value */
 	builders: own [GLib.VariantBuilder] = [],
 	built: ?GLib.Variant = none,
+	/* bytes put into GVariants since the staging area was last emptied, and
+	 * the most there may be (0: no limit) */
+	gv_used: i64 = 0,
+	gv_max: i64 = 0,
 	/* the library's side (all none in tallow-suet): the GType of its boxed
 	 * value, and its callbacks */
 	value_type: i64 = 0,
@@ -129,6 +133,7 @@ fn suet_host_output(h: Host, text: str, is_error: bool) {
 /* empties the staged values */
 fn suet_host_clear(h: Host) {
 	vals_clear(h.vals);
+	h.gv_used = 0;
 }
 
 /* how many values are staged */
@@ -310,8 +315,36 @@ fn suet_gvb_begin(h: Host) {
 	h.built = none;
 }
 
+/* the containers a GVariant may nest: GLib reads anything deeper than its
+ * G_VARIANT_MAX_RECURSION_DEPTH back as default values once it is
+ * serialised, and building and freeing one recurse on the C stack */
+let GVB_MAX_DEPTH = 128;
+
+/* the most bytes the GVariants of one call may take (0: no limit) */
+fn suet_gvb_limit(h: Host, max: i64) {
+	h.gv_max = max;
+}
+
+/*
+ * suet_gvb_refuses :: Host -> own str
+ * Why no further value may be added, or "": the open containers are as
+ * deep as they may be, or the GVariant is larger than the memory limit (a
+ * VM value may hold one object in many places; its GVariant repeats it).
+ */
+pure fn suet_gvb_refuses(h: Host) -> own str {
+	if h.builders.len() >= GVB_MAX_DEPTH {
+		return "the value is nested too deeply for a GVariant (${GVB_MAX_DEPTH} levels)";
+	}
+	if h.gv_max > 0 && h.gv_used > h.gv_max {
+		return "the value is too large for a GVariant within the memory limit (${h.gv_max} bytes)";
+	}
+	return "".dup();
+}
+
 /* a finished value goes into the open builder, or is the result */
 fn gvb_add(h: Host, v: GLib.Variant) {
+	/* about what a small GVariant costs; strings add their length */
+	h.gv_used += 64;
 	if h.builders.len() == 0 {
 		h.built = some v.ref_sink();
 		return;
@@ -365,8 +398,15 @@ fn suet_gvb_bool(h: Host, v: bool) {
 	gvb_add(h, GLib.Variant.new_boolean(v));
 }
 
-fn suet_gvb_str(h: Host, s: str) {
+/* a string: why it cannot be one ("" when it was added). A Tallow string
+ * is any bytes, a GVariant's is UTF-8 (GLib makes NULL of anything else) */
+fn suet_gvb_str(h: Host, s: str) -> own str {
+	if !text_is_utf8(s) {
+		return "a string that is not valid UTF-8 has no GVariant form".dup();
+	}
+	h.gv_used += s.len();
 	gvb_add(h, GLib.Variant.new_string(s));
+	return "".dup();
 }
 
 /* the value built, or none when a container is still open (the builders
@@ -467,6 +507,10 @@ fn host_error(code: i64, msg: str) -> own GError = inline c (code, msg) -> own G
 
 fn error_domain(e: GError) -> i64 = inline c (e) -> i64 {
 	return (gint64)e->domain;
+}
+
+fn text_is_utf8(s: str) -> bool = inline c (s) -> bool {
+	return g_utf8_validate(s, -1, NULL);
 }
 
 /* (GLib's GIR does not mark these two results nullable) */

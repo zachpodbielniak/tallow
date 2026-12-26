@@ -1,0 +1,19 @@
+borrow_removed.tlw:15:2: error[E0613]: cannot assign to `s` while `r` borrows `s`
+    15 | 	s = "two".dup();
+       | 	^
+borrow_removed.tlw:14:13: note: `r` borrows `s` here
+    14 | 	let r = xs.pop();
+       | 	           ^
+borrow_removed.tlw:16:8: note: the borrow is used here, after the change
+    16 | 	print(r.s);
+       | 	      ^
+borrow_removed.tlw:19:2: error[E0613]: cannot assign to `s` while `old` borrows `s`
+    19 | 	s = "three".dup();
+       | 	^
+borrow_removed.tlw:18:12: note: `old` borrows `s` here
+    18 | 	let old = replace(b.r, Ref { s = "lit" });
+       | 	          ^
+borrow_removed.tlw:20:8: note: the borrow is used here, after the change
+    20 | 	print(old.s);
+       | 	      ^
+tallow: 2 errors

@@ -654,6 +654,59 @@ test_contract_handler(
 }
 
 static void
+on_panic(
+	const gchar    *message,
+	gpointer        user_data
+){
+	g_free(contract_seen);
+	contract_seen = g_strdup_printf("%s|%s", message, (const gchar *)user_data);
+	siglongjmp(contract_jump, 1);
+}
+
+/* a panic reaches the thread's handler, which leaves by longjmp */
+static void
+test_panic_handler(
+	void
+){
+	gpointer data;
+	volatile gint reached;
+
+	g_assert_null(tlw_panic_get_handler(NULL));
+	tlw_panic_set_handler(on_panic, (gpointer)"host");
+	g_assert_true(tlw_panic_get_handler(&data) == on_panic);
+	g_assert_cmpstr((const gchar *)data, ==, "host");
+	reached = 0;
+	if (sigsetjmp(contract_jump, 0) == 0) {
+		(void)tlw_div_floor_i64(1, 0);
+		reached = 1;
+	}
+	g_assert_cmpint(reached, ==, 0);
+	g_assert_cmpstr(contract_seen, ==, "division by zero|host");
+	/* cleared while it runs, so a panic in it aborts */
+	g_assert_null(tlw_panic_get_handler(NULL));
+	g_clear_pointer(&contract_seen, g_free);
+	tlw_panic_set_handler(NULL, (gpointer)"unused");
+	g_assert_null(tlw_panic_get_handler(&data));
+	g_assert_null(data);
+}
+
+/* text that ends inside a UTF-8 sequence (a slice of bytes) maps ASCII only;
+ * the buffers are exact, so a read past the terminator is a sanitizer error */
+static void
+test_str_case_of_bytes(
+	void
+){
+	g_autofree gchar *cut = g_strdup("ab\xf0");
+	g_autofree gchar *up = tlw_str_upper(cut);
+	g_autofree gchar *down = tlw_str_lower(up);
+	g_autofree gchar *text = tlw_str_upper("h\xc3\xa9");
+
+	g_assert_cmpstr(up, ==, "AB\xf0");
+	g_assert_cmpstr(down, ==, "ab\xf0");
+	g_assert_cmpstr(text, ==, "H\xc3\x89");
+}
+
+static void
 test_mul_div(
 	void
 ){
@@ -781,6 +834,8 @@ main(
 	g_test_add_func("/runtime/sh", test_sh);
 	g_test_add_func("/runtime/glob", test_glob);
 	g_test_add_func("/runtime/contract-handler", test_contract_handler);
+	g_test_add_func("/runtime/panic-handler", test_panic_handler);
+	g_test_add_func("/runtime/str/case-of-bytes", test_str_case_of_bytes);
 	g_test_add_func("/runtime/mul-div", test_mul_div);
 	g_test_add_func("/runtime/secret", test_secret);
 	g_test_add_func("/runtime/expect", test_expect);

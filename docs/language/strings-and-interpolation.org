@@ -26,7 +26,7 @@ A plain literal is a borrowed =const gchar *=; it is =g_strdup='d only where an 
 | =.2f=, =e=, =g= | float precision / style | ="${x:.2f}"= |
 | =x=, =X=, =o= | hex / octal integers | ="${flags:x}"= |
 
-A width or precision above 2147483647 (C's =int=, what printf takes) is E0208 (0.35.1). A 0 flag pads NaN and the infinities with blanks, as printf does, on both backends.
+A width or precision above 4096 is E0208 (0.42; before, above 2147483647, C's =int=): a wider field is a mistake, and in a program a host runs in its own process a width is memory the source asks for. A 0 flag pads NaN and the infinities with blanks, as printf does, on both backends.
 
 #+begin_src tallow :tangle check
 fn main() {

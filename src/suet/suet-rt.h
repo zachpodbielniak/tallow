@@ -44,6 +44,7 @@ gboolean  suet_ffi_call(SuetFfi *f, const gchar *cname, const gchar *ns, const g
                         gboolean fallible, const gchar *free_fn, gboolean sink);
 const gchar *suet_ffi_error(SuetFfi *f);
 
+gchar    *suet_ffi_panicked(SuetFfi *f);
 gboolean  suet_ffi_failed(SuetFfi *f);
 const gchar *suet_ffi_err_message(SuetFfi *f);
 gint64    suet_ffi_err_code(SuetFfi *f);
@@ -58,6 +59,8 @@ GArray   *suet_ffi_ret_ints(SuetFfi *f);
 gint64    suet_ffi_ret_handle(SuetFfi *f);
 
 gint64    suet_ffi_handles(SuetFfi *f);
+gint64    suet_ffi_handle_bytes(SuetFfi *f);
+gint64    suet_ffi_handle_size(SuetFfi *f, gint64 h);
 void      suet_ffi_release_unmarked(SuetFfi *f, GArray *live);
 gint64    suet_ffi_enum_lookup(SuetFfi *f, const gchar *ns, const gchar *version, const gchar *type_name,
                                const gchar *member);

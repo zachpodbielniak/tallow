@@ -1,0 +1,8 @@
+/* suet: --max-mem counts the text of a Buf, which lives outside the heap */
+fn main() {
+	let b = buf_new();
+	print("pushing");
+	while true {
+		b.push("0123456789abcdef");
+	}
+}

@@ -407,3 +407,14 @@ A UUID is a key in most programs that talk to a database or a log, and as a =str
 - *=uuid_new()= is version 7.* Keys made in order keep a B-tree index compact. The cost is that a v7 UUID shows when it was made, which the docs say; another version gets only its explicit name, so the meaning of =uuid_new()= never changes.
 - *Increasing within a process.* RFC 9562 section 6.2, Method 2: =rand_a= and =rand_b= are one 74-bit counter with a random start each millisecond and a random step. A fork clears the child's state, so parent and child never continue one sequence.
 - *Text on suet.* The VM has no 16-byte value. The canonical lowercase text compares, orders and hashes as the bytes do, so nothing in the machine changes; =suet_uuid_*= functions convert at the runtime's edge.
+
+** The sandbox closed by default, and the borrow checker's holes (0.42)
+:PROPERTIES:
+:CUSTOM_ID: review-2026-12
+:END:
+A review of 0.41 found calls the suet sandbox let through and borrows the checker lost ([[file:compiler/suet.org::#sandbox][sandbox]], [[file:language/ownership.org::#borrows][borrows]]).
+- *A list of what is allowed, not of what is not.* =classify= used to treat an unknown standard library symbol as harmless, so each new runtime function was open until somebody thought of it. Now it is refused until somebody has read it, and a test names the ones nobody has.
+- *A panic is caught in the engine, with =longjmp=.* The runtime's functions panic from C, and a host must not die of a plugin's =1 / 0=. Checking every argument beforehand would copy each function's rules into the driver. The functions hold nothing when they panic, so leaving them that way leaks nothing.
+- *Temporaries are owners.* The checker had a syntactic test for borrows of temporaries, which every new way to borrow slipped past. Giving a temporary a root of its own that is freed where its C variable is makes it one more case of the general rule.
+- *Receivers are not held against arguments.* Holding every operand would be the simple rule, but =xs.top().push(f(xs))= with an =f= that restores =xs= is common (the compiler does it in its emitter), and Rust needs two-phase borrows for less. Strings are held, since replacing one is the likely mistake; the rest is listed as [[file:language/ownership.org::#not-covered][not covered]].
+- *A tuple read into a =var= stays a view.* Copying its owned elements would be an allocation the source does not show; making the assignment write through would make a local change an array. So replacing an owned element of a view is an error, and scalars may still be changed in the copy.

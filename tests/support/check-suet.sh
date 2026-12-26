@@ -235,6 +235,44 @@ trace_cases () {
 	return "${failed}"
 }
 
+# reviewed_list DISPATCH_C: every runtime function in the dispatch table is
+# named in suet.driver (effect_free, or a case of classify); one that is
+# not is refused to sandboxed programs, and somebody has to look at it
+reviewed_list () {
+	if [[ $# -ne 1 ]]
+	then
+		echo 'reviewed_list() requires 1 positional argument'
+		echo 'reviewed_list <suet-dispatch.c>'
+		exit 1
+	fi
+
+	local name
+	local failed=0
+	local count=0
+
+	while read -r name
+	do
+		count=$((count + 1))
+		# the compiler calls suet's form of a uuid function, never this one
+		if [[ "${name}" == tlw_uuid_* ]] && grep -qF "{ \"suet_${name#tlw_}\"," "${1}"
+		then
+			continue
+		fi
+		if ! grep -qF "\"${name}\"" src/compiler/suet/driver.tlw
+		then
+			echo "  FAIL    ${name} is in suet's dispatch table and not in suet.driver: review it (effect_free)"
+			failed=1
+		fi
+	done < <(sed -nE 's/^\t\{ "([^"]+)", \(gpointer\).*/\1/p' "${1}")
+	if [[ "${count}" -lt 100 ]]
+	then
+		echo "  FAIL    only ${count} functions read from ${1}"
+		failed=1
+	fi
+	echo "  SUET    the ${count} functions of the dispatch table are reviewed"
+	return "${failed}"
+}
+
 # golden_case NAME KIND: a suet-only case of tests/corpus/suet/ (KIND "tlw":
 # run NAME.tlw with the options in NAME.flags; "repl": feed NAME.repl to
 # `tallow repl`), compared with NAME.out, NAME.exit (default 0) and
@@ -417,6 +455,7 @@ check_suet () {
 	done
 	echo "  SUET    ${own} suet-only cases (limits, sandbox, REPL) checked"
 	trace_cases || failed=$((failed + 1))
+	reviewed_list "${outdir}/suet/suet-dispatch.c" || failed=$((failed + 1))
 
 	echo "  SUET    skipped (suet cannot run these yet):"
 	for reason in "${skipped[@]}"

@@ -1,0 +1,22 @@
+/* E0613: `??` and `match` with a literal side still borrow from the other */
+struct U {
+	nick: ?str,
+}
+
+fn id(s: str) -> str {
+	return s;
+}
+
+fn main() {
+	var u = U { nick = "one".dup() };
+	let n = id(u.nick ?? "");
+	u.nick = none;
+	print(n);
+	u.nick = "two".dup();
+	let m = id(match u.nick {
+		some s => s,
+		none => "",
+	});
+	u.nick = none;
+	print(m);
+}

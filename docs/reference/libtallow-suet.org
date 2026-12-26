@@ -29,7 +29,7 @@ A final GObject. A new one has no limits and grants every capability, like the C
 |----------+------+---------+---------|
 | =std-dir= | string | the source tree's =std/= when present, else the installed one | the standard library |
 | =max-steps= | int64 | 0 | stop after this many instructions (0: no limit) |
-| =max-memory= | int64 | 0 | stop when the heap grows past this many bytes, as the VM estimates them |
+| =max-memory= | int64 | 0 | stop when the program's memory grows past this many bytes, as the VM estimates them: the heap and, since 0.42, the value stack, map keys, the buffers it holds (=Buf=) and a result before it is built |
 | =max-depth= | int64 | 100000 | stop past this many nested calls |
 | =sandbox= | boolean | =FALSE= | grant only what =allow_capability= adds, and no C functions outside the standard library |
 | =restrict-gir= (0.25.1) | boolean | =FALSE= | allow only the GIR calls =allow_gir= lists: with an empty allowlist, none ([[#gir-policy][GIR policy]]) |
@@ -39,7 +39,7 @@ A final GObject. A new one has no limits and grants every capability, like the C
 |----------+------|
 | =tallow_suet_new()= | a new host |
 | =tallow_suet_add_include_dir(self, dir)= | add to the module search path |
-| =tallow_suet_allow_capability(self, cap)= | grant a capability as the runtime spells a =uses= entry: ="fs:DIR"= (read and write), ="fs.read:DIR"=, ="fs.write:DIR"=, ="net"=, ="net.connect:PORT"=, ="net.bind:PORT"=, ="exec"=, ="env"= or ="env:NAME"=, ="ffi"=, ="gui"=; turns the sandbox on. A program that declares its own =uses= is checked against both sets (the host narrows it) |
+| =tallow_suet_allow_capability(self, cap)= | grant a capability as the runtime spells a =uses= entry: ="fs:DIR"= (read and write), ="fs.read:DIR"=, ="fs.write:DIR"=, ="net"=, ="net.connect:PORT"=, ="net.bind:PORT"=, ="exec"=, ="env"= or ="env:NAME"=, ="ffi"=, ="gui"=, ="stdin"= (0.42: the host process's standard input; no =uses= names it, and without it =read_stdin= is denied under the sandbox); turns the sandbox on. A program that declares its own =uses= is checked against both sets (the host narrows it) |
 | =tallow_suet_allow_gir(self, pattern)= | add ="Ns"=, ="Ns.*"= or ="Ns.function"= to the GIR allowlist (empty: every namespace, or none with =restrict-gir=) |
 | =tallow_suet_get_restrict_gir(self)= / =tallow_suet_set_restrict_gir(self, restrict)= | (0.25.1) the =restrict-gir= property |
 | =tallow_suet_run_file(self, path, argv, &status, &error)= | check, compile and run a program; =argv= (=NULL=-terminated, the program's name first; =NULL= for just =path=) is its =args=; =TRUE= with the exit status when it ran to an end |
@@ -69,7 +69,7 @@ A final GObject. A new one has no limits and grants every capability, like the C
 |------+------+---------|
 | =COMPILE= | the program has errors | the diagnostic report, as =tallow check= prints it |
 | =UNSUPPORTED= | it uses something suet cannot run yet ([[file:../compiler/suet.org::#coverage][coverage]]) | each construct with its position |
-| =PANIC= | =panic()=, a failed =assert=, an index out of range, =unwrap= of =none=, a violated contract | =panic: ...= |
+| =PANIC= | =panic()=, a failed =assert=, an index out of range, =unwrap= of =none=, a violated contract, and (0.42; before, it aborted the host) a panic inside a runtime function, such as =M.div_floor(1, 0)= | =panic: ...= |
 | =LIMIT= | a limit was reached | =limit reached: instructions (N steps)= |
 | =DENIED= | the sandbox refused a request the program could not handle | =sandbox: denied reading the environment variable HOME (capability env)= |
 | =FAILED= | a fallible =main= returned an error; for =eval=, any failed input | the error's message |
@@ -81,6 +81,8 @@ A final GObject. A new one has no limits and grants every capability, like the C
 | =CANCELLED= (0.38) | the task was cancelled (=tallow_suet_task_cancel=, the last reference dropped, =tallow_suet_unload=) | =the task was cancelled= |
 
 A host function that fails in a call the program cannot handle (its extern is not =! GError=) ends the run with the host function's own =GError=, domain and code as it set them. A call whose function returns an error value fails with =FAILED=, or with the error's own domain and code when the program got it from a host function or a GIR call.
+
+Loading a source is bounded as well (0.42): one that nests too deeply for the compiler's stack is a compile error (E0210), not a crash of the host. Under the sandbox a program reaches only the runtime functions reviewed for it ([[file:../compiler/suet.org::#sandbox][requests]]); the calls about the process itself (=sandbox_apply=, an alarm) never touch the host's.
 
 A denied request to a fallible function (=read_file=, =write_file=, a throwing GIR function) is not an error of the host: the program gets an error value (=sandbox: denied ...=) it may handle.
 
@@ -188,6 +190,7 @@ typedef gboolean (*TallowSuetHostFunc)(TallowSuet *self, const GValue *args, gui
 
 When a program calls an extern whose symbol is bound, the driver calls =func= instead of a C function: =args= are the arguments marshalled by their Tallow types ([[#marshalling][marshalling]]), =result= is an unset =GValue= to set to the result (left unset for =()= and =none=). The extern's types may be anything with a marshalling, Tallow structs, sums, maps and tuples included (a plain C extern could not take those). A host function:
 
+- gets values a GVariant can carry (0.42): a record nested more than 128 levels deep (GVariant's own limit), text that is not UTF-8, or more than the memory limit allows is an error of the call, which a =! GError= extern can handle;
 - is the host's grant: the sandbox lets it through like the standard library (it needs no capability, =ffi= included), whatever =sandbox= and =allow_capability= say. An extern of a host module whose symbol is not bound is plain foreign C, refused under the sandbox;
 - is an effect like every other: the pure step asks for it (=Extern=) and the driver performs it;
 - fails by returning =FALSE= with =error= set: for an extern declared =! GError= the program gets the error as an error value (=err e= sees its message; =e.code= and the domain are kept, so a call that propagates it with =?= fails with the host's domain and code); for any other extern the run ends and the call (or =run_*=) returns the host's =GError= as it was;

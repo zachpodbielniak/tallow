@@ -111,7 +111,7 @@ Grouped as the step dispatches them (=OP_*= in =suet.bc=; =tallow-suet disasm= p
 | floats | =fadd fsub fmul fdiv powf fneg= |
 | compare | =eq ne lt le gt ge=, unsigned =ltu leu gtu geu=, =feq= ... =fge=, =scmp op= (strings), =not= |
 | convert | =i2f u2f f2i f2u= |
-| control | =jmp a=, =jf a=, =jt a=, =call f n=, =tail f n= (a self tail call reuses the frame), =callv n= (a function value or closure), =ret=, =keep= (REPL), =chk_begin= / =chk_end= (around a contract clause: =chk_begin= pushes false while another clause is being evaluated, so nested clauses are skipped) |
+| control | =jmp a=, =jf a=, =jt a=, =call f n=, =tail f n= (a self tail call reuses the frame), =tailb a n= (0.42: the same, jumping to =a=, past the entry checks, in a function with =ensures=), =callv n= (a function value or closure), =ret=, =keep= (REPL), =chk_begin= / =chk_end= (around a contract clause: =chk_begin= pushes false while another clause is being evaluated, so nested clauses are skipped) |
 | effects | =callx x n= (request =Extern=), =panic=, =exit= |
 | optionals, errors | =is_none=, =unwrap=, =mk_err= (=fail("...")=), =to_err= (=fail(e)=), =is_err=, =try= (=?=: return an error), =err_val= |
 | strings | =cat n= (interpolation), =fmt kind spec= (=${x:spec}=, printf's rules), =str_at=, =str_slice has_hi=, =str_len= |
@@ -124,7 +124,7 @@ Integer arithmetic is done on unsigned words in C helpers (=suet_arith=) so it w
 ** How constructs compile
 - =match=: the scrutinee (or each column of a tuple scrutinee) goes to a temporary; each arm tests its pattern and guard, jumping to the next arm on failure; a missing arm panics like the C's =tlw_unreachable=.
 - =for=: index loops over an array, the sorted keys of a map, the bytes of a string or a range, kept in slots.
-- Contracts: =requires= and =decreases= at entry (again on each tail-call round), =ensures= around every =return=, loop invariants at the head of every round, each between =chk_begin= and =chk_end= (contract evaluation does not re-check contracts); a failure calls =tlw_contract_failed= (aborting like native) or, embedded, is a panic.
+- Contracts: =requires= and =decreases= at entry (again on each tail-call round), =ensures= around every =return=, (0.42: a function with =ensures= checks its entry clauses once and keeps the arguments its =ensures= read, so the clauses hold for the call that was made and not for its last tail-call round), loop invariants at the head of every round, each between =chk_begin= and =chk_end= (contract evaluation does not re-check contracts); a failure calls =tlw_contract_failed= (aborting like native) or, embedded, is a panic.
 - =$(...)=: =tlw_cmd_new=, =tlw_cmd_word=, =tlw_cmd_pipe=, =tlw_cmd_redirect= and the run function (status, output, check, =.proc()=) as =callx= requests, so commands are subject to the =exec= capability.
 - GIR properties: =obj.prop= and =obj.prop = v= call =suet_prop_get_*= / =suet_prop_set_*= (=g_object_get_property= / =g_object_set_property= through a =GValue=).
 - =uuid= (0.39): the VM holds a uuid as its lowercase text, so a standard-library =extern fn= bound to a =tlw_uuid_*= function with a =uuid= parameter or result calls the =suet_uuid_*= stand-in of the same name instead (=suet_uuid_v7=, =suet_uuid_version=, =suet_uuid_variant=, =suet_uuid_parse=, =suet_uuid_v7_from=, =suet_uuid_bytes=, =suet_uuid_unix_ts_ms=), which takes and returns that text (=str= / =ostr=).
@@ -156,7 +156,7 @@ Symbols resolve through the generated dispatch table, then the namespace's typel
 :END:
 A =Policy= (=suet.driver=) is the sandbox, checked for every request in =policy_check=:
 
-- *Limits*: instructions (=--max-steps=), heap memory (=--max-mem=, bytes as the VM estimates them: strings by length, arrays and maps by slot; re-measured by every collection) and call depth (=--max-depth=, default 100000). The driver sets them; the step enforces each where it is spent. Reaching one ends the run: =tallow: suet: limit reached: instructions (5000 steps)=, status 1.
+- *Limits*: instructions (=--max-steps=), heap memory (=--max-mem=, bytes as the VM estimates them: strings by length, arrays and maps by slot; re-measured by every collection; since 0.42 also the value stack, map keys and what the runtime's own buffers hold, and a result is reckoned before the call that builds it, so one =repeat= or =join= cannot pass the limit first) and call depth (=--max-depth=, default 100000). The driver sets them; the step enforces each where it is spent. Reaching one ends the run: =tallow: suet: limit reached: instructions (5000 steps)=, status 1.
 - *GIR allowlist*: =--gir PATTERN= (=Ns=, =Ns.*= or =Ns.function_name=, the function as Tallow names it, or its C symbol). With no pattern every namespace is allowed, unless =--no-gir= (0.25.1; =TallowSuet:restrict-gir=) says only the listed ones are: then no pattern allows none. Property reads and writes count as GIR calls (=Ns.Type:prop=).
 - *Foreign C*: =--no-c= (and =--sandbox=) refuse C functions outside the standard library (a user =extern fn=); =--allow ffi= turns them back on.
 - *Capabilities*: two sets of the shape of 0.18's =uses= list ([[file:../language/capabilities.org][capabilities]]), =prog= (the program's own) and =caps= (the host's: the command line or libtallow-suet). A request must be allowed by both.
@@ -173,6 +173,13 @@ A =Policy= (=suet.driver=) is the sandbox, checked for every request in =policy_
 | =CEnv= (a name) | =getenv= | =env= |
 | =CGir= (kinds) | a GIR function: what =gir_cap_table= says (=Gio= file I/O =fs=, sockets and D-Bus =net.connect=, listeners =net.bind=, =GSubprocess= =exec=, =Gtk= and friends =gui=, an unknown namespace =ffi=); property reads and writes need nothing | the table's kinds |
 | =CForeign= | a user =extern fn=, including one that names a dispatch-table symbol (0.35.5): only the standard library's own declarations of those symbols (modules under the std dir, the last search directory, and the calls the compiler emits) count as =CNone=, because a program re-declaring =tlw_str_len= or =tlw_buf_str= with an =i64= for the pointer would otherwise read and write arbitrary memory with no capability | =ffi= |
+| =CStdin= (0.42) | =read_stdin= (not what a command started with a granted =exec= reads) | the host's set only, as =stdin=; =tallow-suet= grants it to its own command line programs |
+| =CProcess= (0.42) | what changes the process itself: =sandbox_apply= and the other sandbox calls, an alarm | the host's set only, granted by =tallow-suet= alone; in an embedding host the sandbox calls are answered without a C call, since the host's process is never confined |
+| =CUnlisted= (0.42) | a runtime function nobody has reviewed for the sandbox | refused under any sandbox |
+
+The table is closed (0.42): a function of the runtime or the standard library needs nothing only when =effect_free= (=suet.driver=) names it, after somebody read its C and found that it computes on its arguments and touches nothing else. =tests/support/check-suet.sh= fails when the dispatch table holds a symbol =suet.driver= does not name, so a new one is classified in the change that adds it.
+
+A panic in a runtime function (=M.div_floor(1, 0)=) is the program's own panic, not the host's: the engine catches it (=tlw_panic_set_handler=, 0.42) and the run ends as after =panic()=.
 
 Paths are made absolute before they are compared (=suet_abs_path=: =~= is the home directory, a relative path is taken from the working directory, =.= and =..= are removed textually; symbolic links are not followed). A path is allowed when it is the granted directory or beneath it.
 
@@ -187,7 +194,7 @@ A program that declares =uses sandbox(deferred);= (=Program.caps_deferred=) star
 Where the process is not confined (Landlock missing, an embedding host, the REPL), the driver checks the paths it can see itself and refuses a request whose path or port it cannot see (a GIO call, a socket) unless the grant covers every path or port; a denied fallible call returns =sandbox: denied reading /etc/passwd (capability fs.read, not in the program's `uses`)=. This is stricter than C without Landlock, which warns and runs unconfined.
 
 ** The command line narrows
-=--sandbox= grants nothing; =--allow CAP= grants one capability and implies =--sandbox=. =CAP= is a capability as the runtime spells a =uses= entry: =fs[:DIR]= (read and write), =fs.read[:DIR]=, =fs.write[:DIR]=, =net[:PORT]=, =net.connect[:PORT]=, =net.bind[:PORT]=, =exec[:PATH]=, =env= (or =env:NAME=, one variable), =ffi=, =gui= (=fs-write:DIR= is the older spelling of =fs.write:DIR=). libtallow-suet's =allow_capability= takes the same strings.
+=--sandbox= grants nothing; =--allow CAP= grants one capability and implies =--sandbox=. =CAP= is a capability as the runtime spells a =uses= entry: =fs[:DIR]= (read and write), =fs.read[:DIR]=, =fs.write[:DIR]=, =net[:PORT]=, =net.connect[:PORT]=, =net.bind[:PORT]=, =exec[:PATH]=, =env= (or =env:NAME=, one variable), =ffi=, =gui= =stdin= (0.42), (=fs-write:DIR= is the older spelling of =fs.write:DIR=). libtallow-suet's =allow_capability= takes the same strings, and =stdin= (0.42).
 
 *The rule: a request runs only when the program's set and the command line's set both allow it.* The command line can take capabilities away from a program, never add any: =--allow exec= does not let a program that declares =uses fs("/tmp");= run commands (the checker already refused them, E1002), and =--sandbox --allow fs.read:/= on that program still keeps its reads under =/tmp=. The command line's set is enforced by the driver only, never by the kernel, so its paths are always checked by the driver.
 

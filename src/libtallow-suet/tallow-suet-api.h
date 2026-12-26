@@ -347,7 +347,8 @@ tallow_suet_set_sandbox(
  * @capability: a capability as the runtime spells a `uses` entry:
  *   "fs[:DIR]" (read and write under DIR), "fs.read[:DIR]",
  *   "fs.write[:DIR]", "net[:PORT]", "net.connect[:PORT]",
- *   "net.bind[:PORT]", "exec[:PATH]", "env" or "env:NAME", "ffi", "gui"
+ *   "net.bind[:PORT]", "exec[:PATH]", "env" or "env:NAME", "ffi", "gui";
+ *   or "stdin" (0.42), the standard input of the host process
  *
  * Grants a capability. Granting any turns the sandbox on: everything not
  * granted is refused. A program that declares its own capabilities

@@ -104,6 +104,68 @@ struct Parser {
 	 * requires clauses it copies into its filter still parse (their
 	 * shape is never valid code otherwise) */
 	quant_anywhere: bool,
+	/* how deep the parser is (nest), and the height of the tree being
+	 * built, reset for each operand (see nest) */
+	depth: i64,
+	height: i64,
+}
+
+/*
+ * ---- nesting ----
+ *
+ * The parser recurses for each level of nesting, and so does every pass
+ * over the tree (checking, emitting, freeing it). A host compiles programs
+ * it does not trust in its own process, so the source must not choose how
+ * much stack that takes: past these limits a program is refused (E0210).
+ *
+ * Two things are bounded. `depth` is how many constructs are open around
+ * the current token. `height` is how tall the tree is: a chain (`a + b +
+ * c`, `x.f().g()`) is parsed in a loop, without recursion, and still
+ * makes a tree as tall as the chain is long.
+ */
+let HEIGHT_MAX = 1000;
+
+/* E0210, once; the rest of the source is skipped so that every open
+ * construct ends here without errors of its own */
+fn too_nested(p: Parser, what: str) {
+	if p.err_at != I64_LAST {
+		p.d.error(p.tok().loc, "E0210", what);
+	}
+	p.err_at = I64_LAST;
+	p.pos = p.toks.len() - 1;
+}
+
+let I64_LAST = 9223372036854775807;
+
+/*
+ * nest: enter one level; the value returned (the height of what the
+ * enclosing construct holds so far) goes to unnest at the end
+ */
+fn nest(p: Parser) -> i64 {
+	let saved = p.height;
+	p.height = 0;
+	p.depth += 1;
+	if p.depth > NEST_MAX {
+		too_nested(p, "nested more than ${NEST_MAX} levels deep; move the inner part into a function or a variable of its own");
+	}
+	return saved;
+}
+
+/* leave a level: what was built is `links` taller than its tallest part */
+fn unnest(p: Parser, saved: i64, links: i64) {
+	p.depth -= 1;
+	p.height += links;
+	if saved > p.height {
+		p.height = saved;
+	}
+}
+
+/* one more link of a chain around what was parsed so far */
+fn chain(p: Parser) {
+	p.height += 1;
+	if p.height > HEIGHT_MAX {
+		too_nested(p, "an expression more than ${HEIGHT_MAX} operations deep; split it with variables");
+	}
 }
 
 /* ---- token helpers ---- */
@@ -315,16 +377,18 @@ pure fn valid_spec(s: str) -> bool {
 	return i == n;
 }
 
-/*
- * do a spec's width and precision fit C's int, as printf needs (a wider one
- * makes the native printf fail and suet pad without end)
- */
+/* the widest field and the longest precision of a format specification: no
+ * f64 has more digits than 1100, and a text is at most this much longer
+ * for one interpolation (printf itself fails above INT_MAX bytes) */
+let SPEC_MAX = 4096;
+
+/* are a spec's width and precision at most SPEC_MAX */
 pure fn spec_fits(s: str) -> bool {
 	var n = 0;
 	for ch in s.bytes() {
 		if is_digit(ch) {
 			n = n * 10 + (ch - '0') as i64;
-			if n > 2147483647 {
+			if n > SPEC_MAX {
 				return false;
 			}
 		} else {
@@ -722,13 +786,18 @@ fn parse_sub_expr(p: Parser, start: i64, end: i64, l: Loc) -> own Expr {
 		toks = lex_range(p.d, p.kw, l.src, start, end, l.line, l.col), pos = 0, no_struct = false,
 		err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false, no_pipe = false, lambdas = [],
 		lambda_count = 0, attr_specialize = false, attr_tailrec = false, attr_lua = "", attr_changes = [], attr_changes_loc = loc_none(), attr_gtype = "", attr_gtype_opts = [], pending_defaults = [], attr_internal = false, attr_error_result = "", attr_state = false, attr_state_loc = loc_none(), attr_migrate = false, attr_migrate_loc = loc_none(), attr_point = false, attr_point_loc = loc_none(), attr_critical = false, attr_critical_loc = loc_none(), attr_secret = false, attr_secret_loc = loc_none(), attr_private = false, attr_private_loc = loc_none(),
-		pending_signals = [], borrow_from = [], borrow_from_loc = loc_none(), in_clause = false, quant_anywhere = false };
+		pending_signals = [], borrow_from = [], borrow_from_loc = loc_none(), in_clause = false, quant_anywhere = false, depth = 0, height = 0 };
 	if sub.toks.len() == 1 {
 		p.d.error(l, "E0108", "empty interpolation `\${}`");
 		return mk_expr(EBool { value = false }, loc_copy(l));
 	}
 	sub.lambda_count = p.lambda_count;
+	/* a string inside an interpolation inside a string: the same nesting */
+	sub.depth = p.depth;
 	let e = parse_expr(sub);
+	if sub.height > p.height {
+		p.height = sub.height;
+	}
 	if !sub.at(TEof) {
 		p.d.error(sub.tok().loc, "E0108", "unexpected ${describe(sub.tok())} in interpolation");
 	}
@@ -1147,6 +1216,13 @@ pure fn borrow_sources_ahead(p: Parser) -> i64 {
 }
 
 fn parse_type(p: Parser) -> own TypeExpr {
+	let saved = nest(p);
+	let r = parse_type_at(p);
+	unnest(p, saved, 1);
+	return r;
+}
+
+fn parse_type_at(p: Parser) -> own TypeExpr {
 	var q = QDefault;
 	var nullable = false;
 	let start = p.here();
@@ -1366,7 +1442,9 @@ fn parse_unit_term(p: Parser, out: [UnitFactor], sign: i64) {
 	let t = p.tok();
 	if t.kind == LParen {
 		p.advance();
+		let saved = nest(p);
 		parse_unit_product(p, out, 1);
+		unnest(p, saved, 0);
 		p.expect(RParen, "to close the unit");
 	} else if t.kind == TInt {
 		p.advance();
@@ -1637,7 +1715,7 @@ fn parse_jump_arm(p: Parser) -> own Expr {
 		stmts.push(mk_stmt(SReturn { value = value }, loc_copy(l)));
 	}
 	let blk = Block { stmts = stmts, loc = loc_copy(l), end_loc = loc_copy(l) };
-	if !p.accept(Comma) && !p.at(RBrace) {
+	if !p.accept(Comma) && !p.at(RBrace) && p.err_at != I64_LAST {
 		p.d.error(p.tok().loc, "E0201", "expected `,` or `}` after a match arm, found ${describe(p.tok())}");
 	}
 	return mk_expr(EBlock { block = blk, value = none }, l);
@@ -1680,7 +1758,7 @@ fn parse_match(p: Parser) -> own Expr {
 			p.no_struct = false;
 			body = parse_expr(p);
 			p.no_struct = saved;
-			if !p.accept(Comma) && !p.at(RBrace) {
+			if !p.accept(Comma) && !p.at(RBrace) && p.err_at != I64_LAST {
 				p.d.error(p.tok().loc, "E0201", "expected `,` or `}` after a match arm, found ${describe(p.tok())}");
 			}
 		}
@@ -2027,6 +2105,9 @@ fn parse_postfix(p: Parser) -> own Expr {
 	var e = parse_primary(p);
 	while true {
 		let t = p.tok();
+		if t.kind == LParen || t.kind == Dot || t.kind == LBracket || t.kind == Question {
+			chain(p);
+		}
 		if t.kind == LParen {
 			p.advance();
 			let el = loc_copy(e.loc);
@@ -2105,6 +2186,13 @@ fn parse_postfix(p: Parser) -> own Expr {
 }
 
 fn parse_unary(p: Parser) -> own Expr {
+	let saved = nest(p);
+	let r = parse_unary_at(p);
+	unnest(p, saved, 1);
+	return r;
+}
+
+fn parse_unary_at(p: Parser) -> own Expr {
 	let t = p.tok();
 	if t.kind == Minus || t.kind == Bang || t.kind == Tilde {
 		p.advance();
@@ -2146,6 +2234,9 @@ fn parse_unary(p: Parser) -> own Expr {
 	/* `e as T` and `e is Variant` bind tighter than binary operators */
 	while true {
 		let k = p.tok();
+		if k.kind == KwAs || k.kind == KwIs {
+			chain(p);
+		}
 		if k.kind == KwAs {
 			p.advance();
 			let target = parse_type(p);
@@ -2199,6 +2290,16 @@ pure fn binop_op(k: TokKind) -> Op {
 }
 
 fn parse_binary(p: Parser, min_prec: i64) -> own Expr {
+	let saved = p.height;
+	p.height = 0;
+	let r = parse_binary_at(p, min_prec);
+	if saved > p.height {
+		p.height = saved;
+	}
+	return r;
+}
+
+fn parse_binary_at(p: Parser, min_prec: i64) -> own Expr {
 	var lhs = parse_unary(p);
 	while true {
 		let t = p.tok();
@@ -2213,6 +2314,7 @@ fn parse_binary(p: Parser, min_prec: i64) -> own Expr {
 		/* comparisons are non-associative: parse the rhs one level up */
 		let rhs = parse_binary(p, prec + 1);
 		lhs = mk_expr(EBinary { op = binop_op(t.kind), lhs = lhs, rhs = rhs }, loc_copy(t.loc));
+		chain(p);
 	}
 	return lhs;
 }
@@ -2222,8 +2324,19 @@ fn parse_binary(p: Parser, min_prec: i64) -> own Expr {
  * binary operator and associates left: x |> f |> g(1) is g(f(x), 1).
  */
 fn parse_pipeline(p: Parser) -> own Expr {
+	let saved = p.height;
+	p.height = 0;
+	let r = parse_pipeline_at(p);
+	if saved > p.height {
+		p.height = saved;
+	}
+	return r;
+}
+
+fn parse_pipeline_at(p: Parser) -> own Expr {
 	var lhs = parse_binary(p, 2);
 	while p.at(PipeGt) {
+		chain(p);
 		let t = p.advance();
 		let rhs = parse_binary(p, 2);
 		let l = loc_copy(t.loc);
@@ -2256,7 +2369,9 @@ fn parse_expr(p: Parser) -> own Expr {
 	/* `??` is the loosest operator and right-associative */
 	if p.at(QQ) {
 		let t = p.advance();
+		let saved = nest(p);
 		let rhs = parse_expr(p);
+		unnest(p, saved, 1);
 		return mk_expr(ECoalesce { lhs = lhs, rhs = rhs }, loc_copy(t.loc));
 	}
 	return lhs;
@@ -2265,6 +2380,13 @@ fn parse_expr(p: Parser) -> own Expr {
 /* ---- patterns ---- */
 
 fn parse_pattern(p: Parser) -> own Pattern {
+	let saved = nest(p);
+	let r = parse_pattern_at(p);
+	unnest(p, saved, 1);
+	return r;
+}
+
+fn parse_pattern_at(p: Parser) -> own Pattern {
 	let t = p.tok();
 	let l = loc_copy(t.loc);
 	match t.kind {
@@ -2439,6 +2561,13 @@ pure fn is_block_like(e: Expr) -> bool {
 }
 
 fn parse_if(p: Parser) -> own Stmt {
+	let saved = nest(p);
+	let r = parse_if_at(p);
+	unnest(p, saved, 1);
+	return r;
+}
+
+fn parse_if_at(p: Parser) -> own Stmt {
 	let t = p.advance();
 	let l = loc_copy(t.loc);
 	let saved = p.no_struct;
@@ -2464,6 +2593,13 @@ fn parse_if(p: Parser) -> own Stmt {
  * a placeholder is returned for the caller to drop
  */
 fn parse_stmt(p: Parser, arm_mode: bool) -> own Stmt {
+	let saved = nest(p);
+	let r = parse_stmt_at(p, arm_mode);
+	unnest(p, saved, 1);
+	return r;
+}
+
+fn parse_stmt_at(p: Parser, arm_mode: bool) -> own Stmt {
 	let t = p.tok();
 	let l = loc_copy(t.loc);
 	match t.kind {
@@ -3588,7 +3724,7 @@ fn parse_fragment(d: Diag, kw: {str: TokKind}, src: i64, start: i64, end: i64, l
 	var p = Parser { d = d, kw = kw, src = src, toks = lex_range(d, kw, src, start, end, line, col), pos = 0,
 		no_struct = false, err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false, no_pipe = false, lambdas = [],
 		lambda_count = lambda_base, attr_specialize = false, attr_tailrec = false, attr_lua = "", attr_changes = [], attr_changes_loc = loc_none(), attr_gtype = "", attr_gtype_opts = [], pending_defaults = [], attr_internal = false, attr_error_result = "", attr_state = false, attr_state_loc = loc_none(), attr_migrate = false, attr_migrate_loc = loc_none(), attr_point = false, attr_point_loc = loc_none(), attr_critical = false, attr_critical_loc = loc_none(), attr_secret = false, attr_secret_loc = loc_none(), attr_private = false, attr_private_loc = loc_none(),
-		pending_signals = [], borrow_from = [], borrow_from_loc = loc_none(), in_clause = false, quant_anywhere = false };
+		pending_signals = [], borrow_from = [], borrow_from_loc = loc_none(), in_clause = false, quant_anywhere = false, depth = 0, height = 0 };
 	var m = Module { name = none, prefix = none, type_prefix = "", src = src, imports = [], items = [],
 		names = {}, loc = p.here(), is_prelude = false, is_gir = false, c_includes = [], packages = [], lambda_next = 0, uses_lua = false, caps = [], has_caps = false };
 	parse_items(p, m);
@@ -4281,7 +4417,7 @@ fn parse_module_q(d: Diag, kw: {str: TokKind}, src: i64, quant_anywhere: bool) -
 	var p = Parser { d = d, kw = kw, src = src, toks = lex_range(d, kw, src, 0, n, 1, 1), pos = 0,
 		no_struct = false, err_at = 0, sigs = {}, sig_order = [], pending = [], got_value = false, no_pipe = false, lambdas = [],
 		lambda_count = 0, attr_specialize = false, attr_tailrec = false, attr_lua = "", attr_changes = [], attr_changes_loc = loc_none(), attr_gtype = "", attr_gtype_opts = [], pending_defaults = [], attr_internal = false, attr_error_result = "", attr_state = false, attr_state_loc = loc_none(), attr_migrate = false, attr_migrate_loc = loc_none(), attr_point = false, attr_point_loc = loc_none(), attr_critical = false, attr_critical_loc = loc_none(), attr_secret = false, attr_secret_loc = loc_none(), attr_private = false, attr_private_loc = loc_none(),
-		pending_signals = [], borrow_from = [], borrow_from_loc = loc_none(), in_clause = false, quant_anywhere = quant_anywhere };
+		pending_signals = [], borrow_from = [], borrow_from_loc = loc_none(), in_clause = false, quant_anywhere = quant_anywhere, depth = 0, height = 0 };
 	var m = Module { name = none, prefix = none, type_prefix = "", src = src, imports = [], items = [],
 		names = {}, loc = p.here(), is_prelude = false, is_gir = false, c_includes = [], packages = [], lambda_next = 0, uses_lua = false, caps = [], has_caps = false };
 	if p.at(KwModule) {

@@ -1,4 +1,4 @@
-move_and_read.tlw:9:34: error[E0604]: `s` is moved here and read by another operand of the same call; C evaluates operands in no fixed order, so bind what you need from `s` first
+move_and_read.tlw:9:34: error[E0604]: `s` is moved here and read by another operand of the same expression; C evaluates operands in no fixed order, so bind what you need from `s` first
      9 | 	let p = Pair { a = s.dup(), b = s };
        | 	                                ^
 tallow: 1 error

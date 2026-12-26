@@ -4530,7 +4530,9 @@ fn emit_assign(em: Em, target: Expr, value: Expr, compound: bool, op: Op, core: 
 				let a = emit_val(em, obj, WBorrow);
 				let k = map_key_code(em, x.key, index);
 				let v = map_value_code(em, x.elem, x.elem_own, value);
-				core.push("g_hash_table_replace(${a}, ${k}, ${v});\n");
+				/* insert keeps the key the map has (and frees the new copy):
+				 * a loop over the keys may be holding it */
+				core.push("g_hash_table_insert(${a}, ${k}, ${v});\n");
 			}
 		}
 		_ => {}

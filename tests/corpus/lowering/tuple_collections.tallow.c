@@ -113,7 +113,7 @@ tlw_user_main(
 	{
 		TlwTuple0 tlw_e4 = tlw_tuple0_zero();
 		tlw_e4 = tlw_tuple0_make(31, g_strdup("nurse"));
-		g_hash_table_replace(ages, g_strdup("ann"), g_memdup2(&tlw_e4, sizeof(tlw_e4)));
+		g_hash_table_insert(ages, g_strdup("ann"), g_memdup2(&tlw_e4, sizeof(tlw_e4)));
 	}
 	t = tlw_tuple0_make(0, g_strdup("x"));
 	{

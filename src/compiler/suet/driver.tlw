@@ -28,6 +28,7 @@ import suet.marshal;
 import suet.host;
 import suet.rt;
 import suet.trace;
+import tallow.math as M;
 
 extern include "suet-rt.h";
 extern include "errno.h";
@@ -52,6 +53,13 @@ extern include "unistd.h";
  * driver checks the paths it can see itself, and a request whose path or
  * port it cannot see (a GIR call into GIO, a socket) needs a grant that
  * covers every path or port.
+ *
+ * `stdin` and `process` are about the process the program runs in, not
+ * about the program: reading its standard input, and changing its state
+ * (its alarm timer, its own sandbox). No `uses` names them, so only the
+ * host's set is asked. In tallow-suet the process is the program's and the
+ * command line grants both; a host that embeds libtallow-suet keeps its
+ * stdin unless it grants "stdin", and its process always.
  */
 struct Caps {
 	all: bool,
@@ -66,6 +74,8 @@ struct Caps {
 	env: own [str],
 	ffi: bool,
 	gui: bool,
+	stdin: bool,
+	process: bool,
 	kernel: bool,
 }
 
@@ -96,17 +106,22 @@ type CapReq =
 	| CFsStat { path: own str }
 	| CExec { what: own str, program: own str }
 	| CEnv { name: own str }
+	| CStdin
+	| CProcess { what: own str }
+	| CUnlisted { name: own str }
 	| CGir { name: own str, cname: own str, kinds: own [i64] }
 	| CForeign { name: own str };
 
 pure fn caps_all() -> own Caps {
 	return Caps { all = true, fs_read = [], fs_write = [], net_connect = true, connect_ports = [], net_bind = true,
-		bind_ports = [], exec = true, exec_paths = [], env = [], ffi = true, gui = true, kernel = false };
+		bind_ports = [], exec = true, exec_paths = [], env = [], ffi = true, gui = true, stdin = true,
+		process = true, kernel = false };
 }
 
 pure fn caps_none() -> own Caps {
 	return Caps { all = false, fs_read = [], fs_write = [], net_connect = false, connect_ports = [], net_bind = false,
-		bind_ports = [], exec = false, exec_paths = [], env = [], ffi = false, gui = false, kernel = false };
+		bind_ports = [], exec = false, exec_paths = [], env = [], ffi = false, gui = false, stdin = false,
+		process = false, kernel = false };
 }
 
 pure fn caps_copy(k: Caps) -> own Caps {
@@ -123,6 +138,8 @@ pure fn caps_copy(k: Caps) -> own Caps {
 	c.env = strs_copy(k.env);
 	c.ffi = k.ffi;
 	c.gui = k.gui;
+	c.stdin = k.stdin;
+	c.process = k.process;
 	c.kernel = k.kernel;
 	return c;
 }
@@ -145,8 +162,8 @@ pure fn policy_copy(p: Policy) -> own Policy {
  * Whether `cap` is a capability string caps_add understands: the runtime
  * strings of 0.18 (`fs`, `fs.read`, `fs.write` with an optional `:DIR`;
  * `net`, `net.connect`, `net.bind` with an optional `:PORT`; `exec` with
- * an optional `:PATH`; `env`, `ffi`, `gui`), `env:NAME` (one variable)
- * and the older spelling `fs-write:DIR`.
+ * an optional `:PATH`; `env`, `ffi`, `gui`), `env:NAME` (one variable),
+ * `stdin` (the host's set only) and the older spelling `fs-write:DIR`.
  */
 pure fn cap_known(cap: str) -> bool {
 	var name = cap.dup();
@@ -170,7 +187,7 @@ pure fn cap_known(cap: str) -> bool {
 	if name == "env" {
 		return true;
 	}
-	return (name == "ffi" || name == "gui") && arg.len() == 0;
+	return (name == "ffi" || name == "gui" || name == "stdin") && arg.len() == 0;
 }
 
 /*
@@ -228,6 +245,8 @@ pure fn caps_add(k: own Caps, cap: str) -> own Caps {
 		c.ffi = true;
 	} else if name == "gui" {
 		c.gui = true;
+	} else if name == "stdin" {
+		c.stdin = true;
 	}
 	return c;
 }
@@ -392,6 +411,9 @@ pure fn req_text(req: CapReq) -> own str {
 			return "running a command with ${what}";
 		}
 		CEnv { name } => return "reading the environment variable ${name}",
+		CStdin => return "reading the standard input".dup(),
+		CProcess { what } => return "${what} of the host process",
+		CUnlisted { name } => return "calling the runtime function ${name}",
 		CGir { name, .. } => return "calling ${name}",
 		CForeign { name } => return "calling the C function ${name}",
 	}
@@ -455,6 +477,19 @@ pure fn set_denies(k: Caps, req: CapReq) -> own ?str {
 			}
 			return none;
 		}
+		CStdin => {
+			if k.stdin {
+				return none;
+			}
+			return some "stdin".dup();
+		}
+		CProcess { .. } => {
+			if k.process {
+				return none;
+			}
+			return some "process".dup();
+		}
+		CUnlisted { .. } => return some "unlisted".dup(),
 		CForeign { .. } => {
 			if k.ffi {
 				return none;
@@ -483,11 +518,22 @@ pure fn policy_check(p: Policy, req: CapReq) -> own ?str {
 				return some "calling the C function ${name} (foreign C calls are off)";
 			}
 		}
+		CUnlisted { name } => {
+			/* closed until reviewed (effect_free), under any sandbox */
+			if !p.caps.all {
+				return some "calling the runtime function ${name} (not on suet's list of functions without effects)";
+			}
+			return none;
+		}
 		_ => {}
 	}
 	match set_denies(p.caps, req) {
 		some cap => return some "${req_text(req)} (capability ${cap})",
 		none => {}
+	}
+	if req is CStdin || req is CProcess {
+		/* about the host's process: `uses` has no word for them */
+		return none;
 	}
 	match set_denies(p.prog, req) {
 		some cap => return some "${req_text(req)} (capability ${cap}, not in the program's `uses`)",
@@ -506,9 +552,82 @@ pure fn sarg(vm: Vm, nargs: i64, i: i64) -> own str {
 }
 
 /*
+ * effect_free :: str -> bool
+ * The runtime functions a program may always call: they compute on their
+ * arguments, build a value the program owns (a Buf, a command not yet
+ * run) or write to the output the host routes. classify() refuses, under a
+ * sandbox, any runtime function that is neither here nor one of its own
+ * cases, so a function added to the runtime, the prelude or a standard
+ * module is closed until somebody has read it and put it in its place
+ * (tests/support/check-suet.sh compares the dispatch table with this
+ * list). Before adding a name, check that the C function
+ *   - touches nothing outside its arguments: no file, descriptor, signal,
+ *     environment, process or thread state;
+ *   - cannot wait for anything;
+ *   - returns no more than call_need() reckons it does.
+ * A panic in it is fine: the engine turns it into the program's own.
+ */
+pure fn effect_free(n: str) -> bool {
+	return match n {
+		/* output, routed by the host */
+		"tlw_print" => true, "tlw_printerr" => true, "tlw_write" => true, "tlw_write_err" => true,
+		/* strings and bytes */
+		"tlw_str_len" => true, "tlw_str_starts_with" => true, "tlw_str_ends_with" => true, "tlw_str_contains" => true,
+		"tlw_str_find" => true, "tlw_str_rfind" => true, "tlw_str_find_byte" => true, "tlw_str_rfind_byte" => true,
+		"tlw_str_parse_i64" => true, "tlw_str_parse_f64" => true, "tlw_str_parse_u64_radix" => true,
+		"tlw_str_trim" => true, "tlw_str_trim_start" => true, "tlw_str_upper" => true, "tlw_str_lower" => true,
+		"tlw_str_replace" => true, "tlw_str_repeat" => true, "tlw_str_strip_prefix" => true,
+		"tlw_str_strip_suffix" => true, "tlw_str_basename" => true, "tlw_str_dirname" => true,
+		"tlw_str_path_join" => true, "tlw_str_c_escape" => true, "tlw_str_dedent" => true, "tlw_str_split" => true,
+		"tlw_str_lines" => true, "tlw_str_cmp" => true, "tlw_str_from_byte" => true, "tlw_str_from_i64" => true,
+		"tlw_str_from_f64" => true, "tlw_str_bytes" => true, "tlw_bytes_slice" => true, "tlw_constant_time_eq" => true,
+		/* Buf */
+		"tlw_buf_new" => true, "tlw_buf_free" => true, "tlw_buf_push" => true, "tlw_buf_push_byte" => true,
+		"tlw_buf_push_i64" => true, "tlw_buf_push_indent" => true, "tlw_buf_len" => true, "tlw_buf_str" => true,
+		"tlw_buf_take" => true, "tlw_buf_clear" => true, "tlw_buf_truncate" => true,
+		/* a command being written down, and the outcome of one that ran */
+		"tlw_cmd_new" => true, "tlw_cmd_word" => true, "tlw_cmd_pipe" => true, "tlw_cmd_free" => true,
+		"tlw_proc_free" => true, "tlw_proc_status" => true, "tlw_proc_stdout" => true, "tlw_proc_stderr" => true,
+		/* uuid: suet's forms on text (a new one reads the clock and
+		 * getrandom, as pure as uuid_new() is documented to be) */
+		"suet_uuid_v7" => true, "suet_uuid_version" => true, "suet_uuid_variant" => true, "suet_uuid_parse" => true,
+		"suet_uuid_v7_from" => true, "suet_uuid_bytes" => true, "suet_uuid_unix_ts_ms" => true,
+		/* maths */
+		"sqrt" => true, "cbrt" => true, "pow" => true, "exp" => true, "exp2" => true, "log" => true, "log2" => true,
+		"log10" => true, "sin" => true, "cos" => true, "tan" => true, "asin" => true, "acos" => true, "atan" => true,
+		"atan2" => true, "sinh" => true, "cosh" => true, "tanh" => true, "hypot" => true, "floor" => true,
+		"ceil" => true, "round" => true, "trunc" => true, "fabs" => true, "fmod" => true,
+		"tlw_f64_is_nan" => true, "tlw_f64_is_finite" => true, "tlw_checked_add_i64" => true,
+		"tlw_checked_sub_i64" => true, "tlw_checked_mul_i64" => true, "tlw_checked_div_i64" => true,
+		"tlw_checked_pow_i64" => true, "tlw_mul_div_i64" => true, "tlw_mul_mod_i64" => true,
+		"tlw_wrapping_add_i64" => true, "tlw_wrapping_sub_i64" => true, "tlw_wrapping_mul_i64" => true,
+		"tlw_saturating_add_i64" => true, "tlw_saturating_sub_i64" => true, "tlw_saturating_mul_i64" => true,
+		"tlw_div_floor_i64" => true, "tlw_mod_floor_i64" => true, "tlw_gcd_i64" => true, "tlw_isqrt_i64" => true,
+		/* what the lowering calls: a contract's report (the driver answers
+		 * it), an error domain's quark (a constant of the source), and
+		 * GObject properties (of an object a GIR call already allowed) */
+		"tlw_contract_failed" => true, "g_quark_from_string" => true,
+		"suet_prop_get_int" => true, "suet_prop_get_bool" => true, "suet_prop_get_f64" => true,
+		"suet_prop_get_str" => true, "suet_prop_get_obj" => true, "suet_prop_set_int" => true,
+		"suet_prop_set_bool" => true, "suet_prop_set_f64" => true, "suet_prop_set_str" => true,
+		"suet_prop_set_obj" => true,
+		_ => false,
+	};
+}
+
+/* the prelude's calls about the program's own deferred sandbox; under a
+ * host that keeps its process they are answered without the C call */
+pure fn is_sandbox_call(n: str) -> bool {
+	return n == "tlw_caps_sandbox_apply" || n == "tlw_caps_sandbox_apply_within" || n == "tlw_caps_sandbox_decline" ||
+		n == "tlw_caps_active";
+}
+
+/*
  * the capability an external call needs; `gir_kinds` is what the
  * capability table (tallowc.caps) says a GIR function needs. Paths are as
- * the program wrote them; req_resolve makes them absolute.
+ * the program wrote them; req_resolve makes them absolute. A runtime
+ * function that is neither a case here nor effect_free() is CUnlisted,
+ * which no capability grants.
  */
 pure fn classify(vm: Vm, x: ExtInfo, nargs: i64, known: bool, gir_kinds: [i64]) -> own CapReq {
 	let n = x.cname;
@@ -535,6 +654,12 @@ pure fn classify(vm: Vm, x: ExtInfo, nargs: i64, known: bool, gir_kinds: [i64]) 
 		}
 		return CNone;
 	}
+	if n == "tlw_read_stdin" {
+		return CStdin;
+	}
+	if n == "tlw_fuzz_alarm" {
+		return CProcess { what = "setting the alarm timer" };
+	}
 	if n == "tlw_getenv" {
 		return CEnv { name = sarg(vm, nargs, 0) };
 	}
@@ -560,7 +685,10 @@ pure fn classify(vm: Vm, x: ExtInfo, nargs: i64, known: bool, gir_kinds: [i64]) 
 	if !known || !x.std {
 		return CForeign { name = n.dup() };
 	}
-	return CNone;
+	if effect_free(n) || is_sandbox_call(n) {
+		return CNone;
+	}
+	return CUnlisted { name = n.dup() };
 }
 
 /* `req` with its path absolute, as the sets hold theirs */
@@ -1025,6 +1153,20 @@ fn perform_live(d: Driver, vm: own Vm, p: Program, ext: i64, nargs: i64) -> own 
 		d.stop_msg = "contract violated: ${sarg(m, nargs, 0)} ${sarg(m, nargs, 2)} (${sarg(m, nargs, 1)})";
 		return m;
 	}
+	if is_sandbox_call(x.cname) && !d.pol.caps.process {
+		/* the process is the host's, which is never confined: the calls
+		 * change the program's own set and nothing else */
+		note_sandbox_call(d, p, x.cname);
+		if x.cname == "tlw_caps_sandbox_decline" {
+			return reply(m, nargs, T_UNIT, 0);
+		}
+		return reply(m, nargs, T_BOOL, 0);
+	}
+	let need = call_need(d, m, x, nargs);
+	m = reserve(d, m, need);
+	if d.stop.len() > 0 {
+		return m;
+	}
 	suet_ffi_begin(d.ffi);
 	if x.layout.len() > 0 {
 		/* a GIR call whose C arguments differ from the Tallow ones */
@@ -1070,20 +1212,168 @@ fn perform_live(d: Driver, vm: own Vm, p: Program, ext: i64, nargs: i64) -> own 
 		d.stop_msg = "suet: cannot call ${x.name}: ${suet_ffi_error(d.ffi)}";
 		return m;
 	}
-	/* a deferred sandbox: the program's set holds from sandbox_apply() on
-	 * (the call above confined the process when tallow-suet run deferred
-	 * it), and never after sandbox_decline() */
-	if p.caps_sandbox && p.caps_deferred && d.pol.prog.all {
-		if x.cname == "tlw_caps_sandbox_decline" {
-			d.declined = true;
-		} else if (x.cname == "tlw_caps_sandbox_apply" || x.cname == "tlw_caps_sandbox_apply_within") && !d.declined {
-			/* apply_within: the kernel holds the narrower set the call applied; the
-			 * VM's own policy stays the declared set, which covers it */
-			d.pol.prog = caps_resolve(caps_of(p.caps));
-			d.pol.prog.kernel = suet_caps_kernel();
+	match suet_ffi_panicked(d.ffi) {
+		some why => {
+			/* a panic in the C function is the program's own */
+			m.h_count = suet_ffi_handles(d.ffi);
+			d.stop = "panic".dup();
+			d.stop_msg = why.dup();
+			return m;
+		}
+		none => {}
+	}
+	note_sandbox_call(d, p, x.cname);
+	return take_result(d, m, x, nargs);
+}
+
+/*
+ * a deferred sandbox: the program's set holds from sandbox_apply() on (the
+ * call confined the process when tallow-suet run deferred it), and never
+ * after sandbox_decline()
+ */
+fn note_sandbox_call(d: Driver, p: Program, cname: str) {
+	if !p.caps_sandbox || !p.caps_deferred || !d.pol.prog.all {
+		return;
+	}
+	if cname == "tlw_caps_sandbox_decline" {
+		d.declined = true;
+	} else if (cname == "tlw_caps_sandbox_apply" || cname == "tlw_caps_sandbox_apply_within") && !d.declined {
+		/* apply_within: the kernel holds the narrower set the call applied; the
+		 * VM's own policy stays the declared set, which covers it */
+		d.pol.prog = caps_resolve(caps_of(p.caps));
+		d.pol.prog.kernel = suet_caps_kernel();
+	}
+}
+
+/* ---- the memory a call takes ---- */
+
+/* @a * @b for sizes, saturated */
+pure fn mul_size(a: i64, b: i64) -> i64 {
+	if a <= 0 || b <= 0 {
+		return 0;
+	}
+	return M.saturating_mul(a, b);
+}
+
+/* the bytes of the string or string array argument @k below the top (an
+ * array may hold one long string many times: each is copied for C) */
+pure fn arg_size(vm: Vm, k: i64) -> i64 {
+	if arg_t(vm, k) != T_REF {
+		return 0;
+	}
+	match vm.heap[arg_v(vm, k)] {
+		OStr { s } => return s.len(),
+		OArr { t, v } => {
+			var n = 0;
+			for i, x in t {
+				if x == T_REF {
+					n = M.saturating_add(n, 16 + hs(vm, v[i]).len());
+				} else {
+					n = M.saturating_add(n, 8);
+				}
+			}
+			return n;
+		}
+		_ => return 0,
+	}
+}
+
+/*
+ * call_need :: Driver -> Vm -> ExtInfo -> i64 -> i64
+ * About how many bytes an external call allocates, before it is made: the
+ * C side allocates its result (or grows a Buf) outside the VM's heap, so
+ * the limit has to be asked first. Most functions return no more than
+ * their arguments hold; the ones that multiply are reckoned one by one.
+ * What a granted capability brings in from outside (a file, a command's
+ * output) is not known here and counts once it is in the heap.
+ */
+fn call_need(d: Driver, vm: Vm, x: ExtInfo, nargs: i64) -> i64 {
+	if vm.max_mem <= 0 {
+		return 0;
+	}
+	var base = 128;
+	for k in 0..nargs {
+		if arg_t(vm, k) == T_HANDLE {
+			/* buf_str and buf_take return what the Buf holds */
+			if x.cname == "tlw_buf_str" || x.cname == "tlw_buf_take" {
+				base = M.saturating_add(base, suet_ffi_handle_size(d.ffi, arg_v(vm, k)));
+			}
+		} else {
+			base = M.saturating_add(base, arg_size(vm, k));
 		}
 	}
-	return take_result(d, m, x, nargs);
+	let n = x.cname;
+	if !x.std || nargs == 0 {
+		return base;
+	}
+	let first = arg_size(vm, nargs - 1);
+	if n == "tlw_str_repeat" {
+		return M.saturating_add(base, mul_size(first, arg_v(vm, 0)));
+	}
+	if n == "tlw_buf_push_indent" {
+		return M.saturating_add(base, mul_size(1, arg_v(vm, 0)));
+	}
+	if n == "tlw_str_replace" {
+		let from = sarg(vm, nargs, 1);
+		let to = arg_size(vm, 0);
+		if to > from.len() {
+			let hits = suet_count(sarg(vm, nargs, 0), from);
+			return M.saturating_add(base, mul_size(hits, to - from.len()));
+		}
+		return base;
+	}
+	if n == "tlw_str_split" || n == "tlw_str_lines" {
+		/* a heap string and an array slot for every piece */
+		var pieces = first;
+		if n == "tlw_str_lines" {
+			pieces = suet_count(sarg(vm, nargs, 0), "\n") + 1;
+		} else if arg_size(vm, 0) > 0 {
+			pieces = suet_count(sarg(vm, nargs, 0), sarg(vm, nargs, 1)) + 1;
+		}
+		return M.saturating_add(base, mul_size(pieces, 48));
+	}
+	if n == "tlw_str_bytes" {
+		return M.saturating_add(base, mul_size(first, 16));
+	}
+	if n == "tlw_str_c_escape" {
+		return M.saturating_add(base, mul_size(first, 3));
+	}
+	return base;
+}
+
+/*
+ * reserve :: Driver -> own Vm -> i64 -> own Vm
+ * Room for `need` more bytes within the memory limit, which here covers
+ * the VM's heap and what its handles hold (a Buf's text). A collection is
+ * tried first; without the room the run ends as it does when the heap
+ * itself is full.
+ */
+fn reserve(d: Driver, vm: own Vm, need: i64) -> own Vm {
+	var m = vm;
+	if m.max_mem <= 0 || fits(d, m, need) {
+		return m;
+	}
+	m = gc(m);
+	release_dead(d, m);
+	if !fits(d, m, need) {
+		d.stop = "limit".dup();
+		d.stop_msg = "limit reached: memory (${m.max_mem} bytes)";
+	}
+	return m;
+}
+
+fn fits(d: Driver, vm: Vm, need: i64) -> bool {
+	return M.saturating_add(vm.mem + suet_ffi_handle_bytes(d.ffi), need) <= vm.max_mem;
+}
+
+/* let go of the handles the last collection did not find */
+fn release_dead(d: Driver, vm: Vm) {
+	var live: [i64] = [];
+	for h in vm.live_h {
+		live.push(h);
+	}
+	live.push(vm.h_seen);
+	suet_ffi_release_unmarked(d.ffi, live);
 }
 
 /*
@@ -1125,12 +1415,7 @@ fn drive_budget(d: Driver, vm: own Vm, p: Program, budget: i64) -> own Vm {
 		if m.gcs != gcs && d.mode != MODE_REPLAY {
 			/* the collector listed the handles still referred to */
 			gcs = m.gcs;
-			var live: [i64] = [];
-			for h in m.live_h {
-				live.push(h);
-			}
-			live.push(m.h_seen);
-			suet_ffi_release_unmarked(d.ffi, live);
+			release_dead(d, m);
 		}
 		match m.eff {
 			Running => continue,
@@ -1391,10 +1676,11 @@ extern fn suet_ffi_arg_i64v(f: SuetFfi, xs: [i64], owned: bool) = "suet_ffi_arg_
 extern fn suet_ffi_arg_handle(f: SuetFfi, h: i64, steal: bool) -> bool = "suet_ffi_arg_handle";
 extern fn suet_ffi_call(f: SuetFfi, cname: str, ns: str, version: str, ret: str, fallible: bool, free_fn: str, sink: bool) -> bool = "suet_ffi_call";
 extern fn suet_ffi_error(f: SuetFfi) -> str = "suet_ffi_error";
+extern fn suet_ffi_panicked(f: SuetFfi) -> own ?str = "suet_ffi_panicked";
 extern fn suet_ffi_failed(f: SuetFfi) -> bool = "suet_ffi_failed";
-extern fn suet_ffi_err_message(f: SuetFfi) -> str = "suet_ffi_err_message";
-extern fn suet_ffi_err_code(f: SuetFfi) -> i64 = "suet_ffi_err_code";
-extern fn suet_ffi_err_domain(f: SuetFfi) -> i64 = "suet_ffi_err_domain";
+pure extern fn suet_ffi_err_message(f: SuetFfi) -> str = "suet_ffi_err_message";
+pure extern fn suet_ffi_err_code(f: SuetFfi) -> i64 = "suet_ffi_err_code";
+pure extern fn suet_ffi_err_domain(f: SuetFfi) -> i64 = "suet_ffi_err_domain";
 extern fn suet_ffi_ret_int(f: SuetFfi) -> i64 = "suet_ffi_ret_int";
 extern fn suet_ffi_ret_f64(f: SuetFfi) -> f64 = "suet_ffi_ret_f64";
 extern fn suet_ffi_ret_has(f: SuetFfi) -> bool = "suet_ffi_ret_has";
@@ -1403,5 +1689,7 @@ extern fn suet_ffi_ret_strv(f: SuetFfi) -> own [str] = "suet_ffi_ret_strv";
 extern fn suet_ffi_ret_ints(f: SuetFfi) -> own [i64] = "suet_ffi_ret_ints";
 extern fn suet_ffi_ret_handle(f: SuetFfi) -> i64 = "suet_ffi_ret_handle";
 extern fn suet_ffi_handles(f: SuetFfi) -> i64 = "suet_ffi_handles";
+extern fn suet_ffi_handle_bytes(f: SuetFfi) -> i64 = "suet_ffi_handle_bytes";
+extern fn suet_ffi_handle_size(f: SuetFfi, h: i64) -> i64 = "suet_ffi_handle_size";
 extern fn suet_ffi_release_unmarked(f: SuetFfi, live: [i64]) = "suet_ffi_release_unmarked";
 extern fn suet_ffi_enum_lookup(f: SuetFfi, ns: str, version: str, type_name: str, member: str) -> i64 = "suet_ffi_enum_lookup";

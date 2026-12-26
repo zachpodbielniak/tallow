@@ -1,0 +1,21 @@
+/* E0613: a value taken out of its place keeps the borrows it holds */
+struct Ref {
+	s: borrow str,
+}
+
+struct Box {
+	r: Ref,
+}
+
+fn main() {
+	var s = "one".dup();
+	var xs: [Ref] = [];
+	xs.push(Ref { s = s });
+	let r = xs.pop();
+	s = "two".dup();
+	print(r.s);
+	var b = Box { r = Ref { s = s } };
+	let old = replace(b.r, Ref { s = "lit" });
+	s = "three".dup();
+	print(old.s);
+}

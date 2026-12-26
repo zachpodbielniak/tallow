@@ -1,0 +1,14 @@
+/* a tail call does not hide a violated `ensures` of the call that began it */
+fn count(n: i64, acc: i64) -> i64
+	ensures result == acc
+{
+	if n == 0 {
+		return acc;
+	}
+	return count(n - 1, acc + 1);
+}
+
+fn main() {
+	print("${count(0, 4)}");
+	print("${count(3, 0)}");
+}

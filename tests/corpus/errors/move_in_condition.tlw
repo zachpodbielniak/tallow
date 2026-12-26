@@ -1,0 +1,16 @@
+/* E0604: a `while` condition runs again, so a move in it is in the loop */
+fn eat(s: own str) -> bool {
+	return s.len() > 0;
+}
+
+fn main() {
+	let s = "a".dup();
+	while eat(move s) {
+		print("again");
+	}
+	var t = "a".dup();
+	while eat(move t) {
+		t = "".dup();
+	}
+	print(t);
+}

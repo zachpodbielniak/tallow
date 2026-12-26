@@ -1,0 +1,15 @@
+/* E0613: what a guard changes is seen by the arms tried after it */
+fn drop_it(m: {str: str}) -> bool {
+	m.remove("a");
+	return false;
+}
+
+fn main() {
+	var m: {str: str} = { "a": "x".dup() };
+	match m["a"] {
+		some v if drop_it(m) => print("x"),
+		some v => print(v),
+		none => {}
+	}
+	print("${m.len()}");
+}
