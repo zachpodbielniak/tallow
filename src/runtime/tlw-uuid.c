@@ -328,28 +328,27 @@ tlw_uuid_v7_from(
 	gint64     unix_ts_ms,
 	GArray    *rand
 ){
+	/* on the stack: a panic handler may leave with a longjmp() */
+	gchar message[128];
 	guint got;
 	TlwUuid u;
 
 	if (unix_ts_ms < 0 || unix_ts_ms >= UNIX_TS_MS_LIMIT) {
-		g_autofree gchar *message = g_strdup_printf(
+		g_snprintf(message, sizeof message,
 			"uuid_v7_from: unix_ts_ms %" G_GINT64_FORMAT " is outside 0 to 2^48 - 1",
 			unix_ts_ms);
-
 		tlw_panic(message);
 	}
 	if (rand && g_array_get_element_size(rand) != 1) {
-		g_autofree gchar *message = g_strdup_printf(
+		g_snprintf(message, sizeof message,
 			"uuid_v7_from: an array of bytes expected, its elements are %u bytes",
 			g_array_get_element_size(rand));
-
 		tlw_panic(message);
 	}
 	got = rand ? rand->len : 0;
 	if (got != TLW_UUID_V7_RAND_BYTES) {
-		g_autofree gchar *message = g_strdup_printf(
+		g_snprintf(message, sizeof message,
 			"uuid_v7_from: %d random bytes expected, got %u", TLW_UUID_V7_RAND_BYTES, got);
-
 		tlw_panic(message);
 	}
 	put_unix_ts_ms(&u, unix_ts_ms);

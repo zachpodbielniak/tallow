@@ -191,10 +191,59 @@ tlw_fuzz_alarm(
 );
 
 /**
+ * TlwPanicHandler:
+ * @message: (nullable): what went wrong
+ * @user_data: (closure): the data given to tlw_panic_set_handler()
+ *
+ * Called by tlw_panic() instead of aborting. It leaves with a longjmp()
+ * (or ends the thread or process); if it returns, tlw_panic() aborts as
+ * without one.
+ *
+ * Since: 0.42.0
+ */
+typedef void (*TlwPanicHandler)(
+	const gchar    *message,
+	gpointer        user_data
+);
+
+/**
+ * tlw_panic_set_handler: (skip)
+ * @handler: (nullable): the calling thread's panic handler, or %NULL
+ * @user_data: data for @handler
+ *
+ * Sets the calling thread's panic handler (%NULL: abort, the default). It
+ * is for a host that calls runtime functions for a program it must
+ * outlive: suet installs one around each foreign call, so a panic there
+ * ends the program and not the process. What the panicking function had
+ * allocated is not released by the longjmp().
+ *
+ * Since: 0.42.0
+ */
+void
+tlw_panic_set_handler(
+	TlwPanicHandler    handler,
+	gpointer           user_data
+);
+
+/**
+ * tlw_panic_get_handler: (skip)
+ * @user_data: (out) (optional): receives the handler's data
+ *
+ * Returns: (nullable): the calling thread's panic handler
+ *
+ * Since: 0.42.0
+ */
+TlwPanicHandler
+tlw_panic_get_handler(
+	gpointer    *user_data
+);
+
+/**
  * tlw_panic:
  * @message: what went wrong
  *
- * Prints "tallow: panic: @message" to stderr and aborts. Used by
+ * Prints "tallow: panic: @message" to stderr and aborts, unless the
+ * calling thread has a handler (tlw_panic_set_handler()). Used by
  * `panic("...")` and failed runtime checks.
  */
 G_GNUC_NORETURN void
