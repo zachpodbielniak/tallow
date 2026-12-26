@@ -1,0 +1,197 @@
+/* E0613: a method's receiver is reserved while its arguments run, so
+ * an argument may not free, move or replace what the receiver points into */
+struct Item {
+	name: str,
+	log: Buf,
+}
+
+struct Box {
+	items: [Item],
+	names: [str],
+	stack: [Buf],
+	by_name: {str: Item},
+	pairs: [(i64, [str])],
+	one: Item,
+}
+
+fn item(name: str) -> own Item {
+	return Item { name = name.dup(), log = buf_new() };
+}
+
+fn top(b: Box) -> Buf {
+	return b.stack.last();
+}
+
+iface Adds {
+	fn add(self, s: str) -> Buf;
+}
+
+impl Adds for Item {
+	fn add(self, s: str) -> Buf {
+		self.log.push(s);
+		return self.log;
+	}
+}
+
+/* frees the top of the stack */
+fn popped(b: Box) -> own str {
+	let x = b.stack.pop();
+	return x.take();
+}
+
+/* pops once more than it pushed */
+fn unbalanced(b: Box) -> own str {
+	b.stack.push(buf_new());
+	b.stack.pop();
+	b.stack.pop();
+	return "u".dup();
+}
+
+/* balanced, unless n is 0 */
+fn sometimes(b: Box, n: i64) -> own str {
+	if n > 0 {
+		b.stack.push(buf_new());
+	}
+	b.stack.pop();
+	return "s".dup();
+}
+
+/* pops what it pushed, but the sort may have put another one last */
+fn sorted(b: Box, c: Box) -> own str {
+	b.names.push("m".dup());
+	c.names.sort();
+	b.names.pop();
+	return "o".dup();
+}
+
+/* a recursion that takes one element more each time */
+fn deeper(b: Box, n: i64) -> own str {
+	if n > 0 {
+		b.stack.push(buf_new());
+		b.stack.pop();
+		return deeper2(b, n - 1);
+	}
+	return "d".dup();
+}
+
+fn deeper2(b: Box, n: i64) -> own str {
+	b.stack.pop();
+	return deeper(b, n);
+}
+
+fn check(n: i64) -> i64 ! GError {
+	if n > 2 {
+		fail("too many");
+	}
+	return n;
+}
+
+/* pushes, unless the check fails first */
+fn begin(b: Box, n: i64) -> i64 ! GError {
+	let m = check(n)?;
+	b.stack.push(buf_new());
+	return m;
+}
+
+fn guarded(b: Box) -> own str {
+	match begin(b, 3) {
+		ok _ => {}
+		err _ => {}
+	}
+	b.stack.pop();
+	return "e".dup();
+}
+
+/* the push may go to the other array */
+fn either(b: Box, other: [Buf]) -> own str {
+	let xs = match b.items.len() {
+		0 => b.stack,
+		_ => other,
+	};
+	xs.push(buf_new());
+	b.stack.pop();
+	return "o".dup();
+}
+
+/* pops as long as there is something */
+fn drained(b: Box) -> own str {
+	b.stack.push(buf_new());
+	while b.stack.len() > 0 {
+		b.stack.pop();
+	}
+	return "z".dup();
+}
+
+fn cleared(b: Box) -> own str {
+	b.items.clear();
+	return "c".dup();
+}
+
+fn replaced(b: Box) -> own str {
+	b.one = item("new");
+	return "r".dup();
+}
+
+fn grown(b: Box) -> own str {
+	b.pairs.push((2, []));
+	return "g".dup();
+}
+
+fn removed(b: Box) -> own str {
+	b.by_name.remove("k");
+	return "x".dup();
+}
+
+fn calls(b: Box, k: Box) {
+	top(b).push(popped(b));
+	top(b).push("${unbalanced(b)}");
+	top(b).push(sometimes(b, 1));
+	b.names[0].starts_with(sorted(b, k));
+	top(b).push(deeper(b, 3));
+	top(b).push(guarded(b));
+	top(b).push(either(b, k.stack));
+	top(b).push(drained(b));
+}
+
+fn places(b: Box) {
+	b.items[0].log.push(cleared(b));
+	b.one.log.push(replaced(b));
+	b.pairs[0].1.push(grown(b));
+	b.by_name["k"].expect("set").log.push(removed(b));
+}
+
+/* a pure function changes what its @changes lists (buf_take) */
+fn taken(b: Buf) -> bool {
+	return b.str().starts_with(b.take());
+}
+
+/* a function value may do anything to what it is given */
+fn unknown(b: Box, cb: fn(Box) -> i64) {
+	top(b).push("${cb(b)}");
+}
+
+fn chains(b: Box) {
+	b.one.add("a").push(replaced(b));
+}
+
+fn direct() {
+	var b = Box { items = [item("a")], names = [], stack = [buf_new()], by_name = {}, pairs = [], one = item("one") };
+	b.items[0].add(match b.items.len() {
+		0 => "none",
+		_ => {
+			b.items = [];
+			"direct"
+		}
+	});
+	top(b).push(match b.items.len() {
+		0 => "none",
+		_ => {
+			b.stack.pop();
+			"direct"
+		}
+	});
+}
+
+fn main() {
+	direct();
+}

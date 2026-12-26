@@ -1,0 +1,128 @@
+/*
+ * A method's receiver is reserved while its arguments run (the errors/ case
+ * receiver_borrow has what is rejected): an argument may read it and change
+ * what does not free, move or replace what the receiver points into, and
+ * a function that pops only what it pushed itself frees nothing of its
+ * caller's.
+ */
+struct Item {
+	name: str,
+	log: Buf,
+	uses: i64,
+}
+
+struct Out {
+	stack: [Buf],
+	items: [Item],
+	by_name: {str: Item},
+	note: str,
+	depth: i64,
+}
+
+fn item(name: str) -> own Item {
+	return Item { name = name.dup(), log = buf_new(), uses = 0 };
+}
+
+fn top(o: Out) -> Buf {
+	return o.stack.last();
+}
+
+fn begin(o: Out) {
+	o.stack.push(buf_new());
+}
+
+fn end(o: Out) -> own str {
+	let b = o.stack.pop();
+	return b.take();
+}
+
+/* one buffer in, the same one out, by way of two helpers and recursion */
+fn nested(o: Out, n: i64) -> own str {
+	begin(o);
+	if n > 0 {
+		top(o).push("(${nested(o, n - 1)})");
+		top(o).push(other(o, n - 1));
+	} else {
+		top(o).push("x");
+	}
+	return end(o);
+}
+
+fn other(o: Out, n: i64) -> own str {
+	if n <= 0 {
+		return "y".dup();
+	}
+	return nested(o, n - 1);
+}
+
+/* pushes and pops in a loop, and leaves early in between */
+fn looped(o: Out, n: i64) -> own str {
+	var out = "".dup();
+	for i in 0..n {
+		o.stack.push(buf_new());
+		o.stack.push(buf_new());
+		top(o).push("${i}");
+		out = "${out}${o.stack.pop().str()}";
+		if i == 2 {
+			return out;
+		}
+		o.stack.pop();
+	}
+	return out;
+}
+
+fn may_fail(o: Out, n: i64) -> own str ! GError {
+	begin(o);
+	if n > 1 {
+		fail("no");
+	}
+	return end(o);
+}
+
+/* grows arrays of pointers and a map: their elements stay where they are */
+fn grow(o: Out) -> own str {
+	for i in 0..100 {
+		o.items.push(item("i${i}"));
+		o.by_name["k${i}"] = item("k");
+	}
+	return "${o.items.len()}".dup();
+}
+
+/* changes something else of the same value, and a number in the receiver */
+fn count(o: Out) -> own str {
+	o.note = "counted".dup();
+	o.depth += 1;
+	o.items[0].uses += 1;
+	return "${o.depth}/${o.items[0].uses}".dup();
+}
+
+fn main() {
+	let o = Out { stack = [buf_new()], items = [item("first")], by_name = {}, note = "", depth = 0 };
+	top(o).push("[${nested(o, 3)}]");
+	top(o).push(nested(o, 1));
+	top(o).push(looped(o, 2));
+	top(o).push(match may_fail(o, 1) {
+		ok s => s,
+		err e => e.message.dup(),
+	});
+	print(top(o).str());
+	print("${o.stack.len()}");
+	let left = looped(o, 5);
+	print("${left} ${o.stack.len()}");
+	/* the receiver is an element, the argument grows its array */
+	o.items[0].log.push(grow(o));
+	o.items[0].log.push(count(o));
+	print("${o.items[0].log.str()} ${o.note} ${o.by_name.len()}");
+	/* reads of the receiver itself, and a change of the array it is */
+	o.items[0].log.push(o.items[0].log.str().upper());
+	print(o.items[0].log.str());
+	var xs: [str] = ["a".dup()];
+	xs.push("${xs[0]}${xs.len()}");
+	xs.push(xs.pop());
+	print(xs.join(","));
+	/* the argument first, when it may free the receiver */
+	let last = o.stack.pop().take();
+	begin(o);
+	top(o).push(last);
+	print("${o.stack.len()} ${top(o).len()}");
+}

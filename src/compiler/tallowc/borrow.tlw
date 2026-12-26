@@ -23,6 +23,8 @@
  *            parameters, where a borrowed result points, and which of its
  *            parameters must not alias; each call applies its callee's
  *            (iterated over the program until nothing changes)
+ *   stacks   pops that only undo the function's own pushes free nothing
+ *            its caller could have borrowed (keep_stacks)
  *
  * Tallow-owned values (strings, arrays, maps, structs, sums, tuples, and
  * opaque runtime types like Buf) are checked; GObjects, GIR values and
@@ -54,6 +56,14 @@ let IK_FREE = 1;
 let IK_GROW = 2;
 let IK_MOVE = 3;
 let IK_SCOPE = 4;
+/* the elements of an array change places (insert, sort, remove): like a
+ * growth to a borrow, but the end of the array is not what it was */
+let IK_SHUFFLE = 5;
+/* the last element is popped: a free of the elements, unless ... */
+let IK_POP = 6;
+/* ... the function pops only what it pushed itself (the stack pass): every
+ * element its caller could have borrowed before the call is still there */
+let IK_KEPT = 7;
 
 /* fn_id of a call whose callee is not a Tallow function with a body */
 let CALL_UNKNOWN = -1;
@@ -66,7 +76,10 @@ let CALL_NONE = -2;
  * place, flags `w` (an unknown callee may change what is under it) and `s`
  * (an unknown callee's result may point into it), `t` (a GIR callee's
  * result may, which matters only when the place is in a temporary: the
- * library's objects are shared, so no other loan is kept on them).
+ * library's objects are shared, so no other loan is kept on them), `m`
+ * (the argument is that place and nothing else: a name or its fields).
+ * `must`: the same of the place a push grows. `exits`: a `?` here may leave
+ * the function.
  */
 struct BNode {
 	op: i64,
@@ -80,11 +93,13 @@ struct BNode {
 	what: own str,
 	succ: own [i64],
 	in_unsafe: bool,
+	must: bool,
+	exits: bool,
 }
 
 pure fn mk_node(op: i64, sym: i64, kind: i64, places: own [str], l: Loc, what: str) -> own BNode {
 	return BNode { op = op, sym = sym, kind = kind, places = places, target = [], fn_id = CALL_NONE, args = [],
-		loc = loc_copy(l), what = what.dup(), succ = [], in_unsafe = false };
+		loc = loc_copy(l), what = what.dup(), succ = [], in_unsafe = false, must = false, exits = false };
 }
 
 /* the flow graph of one function */
@@ -102,6 +117,8 @@ struct BFlow {
 	held: own [i64],
 	/* the pseudo symbols that stand for temporaries (b_root), and their types */
 	temps: own {i64: i64},
+	/* the pseudo symbols that hold a method's receiver while its arguments run */
+	recvs: own {i64: bool},
 }
 
 /* the builder threaded through the passes that make a flow graph */
@@ -133,6 +150,8 @@ struct BB {
 	/* the operands evaluated so far of the expressions being built whose
 	 * later operands may change something (b_hold) */
 	held: own [i64],
+	/* those of them that are method receivers (b_reserve) */
+	recvs: own {i64: bool},
 }
 
 pure fn strs_copy(xs: [str]) -> own [str] {
@@ -337,10 +356,11 @@ pure fn b_drop_temps(b0: own BB, mark: i64) -> own BB {
 	return b;
 }
 
-/* a call that cannot change anything: of a pure function or builtin */
+/* a call that cannot change anything: of a pure function or builtin (one
+ * with `@changes(b)` does change what it is given) */
 pure fn quiet_call(c: Compiler, e: Expr) -> bool {
 	if e.builtin == BNone {
-		return e.item >= 0 && item_of(c, e.item).is_pure && !e.fallible;
+		return e.item >= 0 && item_of(c, e.item).is_pure && item_of(c, e.item).changes.len() == 0 && !e.fallible;
 	}
 	return match e.builtin {
 		BArrayLen => true, BArrayIsEmpty => true, BArrayLast => true, BArrayJoin => true, BMapLen => true, BMapHas => true,
@@ -421,16 +441,6 @@ pure fn acts_from(c: Compiler, es: [Expr], from: i64) -> bool {
 	return false;
 }
 
-/*
- * a method's receiver against its arguments: held when it is a string. A
- * receiver of another type is not: `em.pre().push(f(em))`, where f changes
- * what em.pre() is an element of and puts it back, is ordinary code
- * (docs/language/ownership.org, "What the checker does not cover")
- */
-pure fn recv_acts(c: Compiler, r: Expr, args: [Expr]) -> bool {
-	return r.ty >= 0 && c.types[r.ty].kind == KStr && acts_from(c, args, 0);
-}
-
 /* the same for operands collected from fields or string parts */
 pure fn acts_from_refs(c: Compiler, es: [borrow Expr], from: i64) -> bool {
 	var i = from;
@@ -460,6 +470,36 @@ pure fn b_hold(b0: own BB, acts: bool, l: Loc) -> own BB {
 		b.held.push(p);
 	}
 	return b;
+}
+
+/*
+ * b_reserve: a method's receiver is reserved while its arguments run, and
+ * used at the call (b_release), as in Rust's two-phase borrows. An argument
+ * may read it, and may change anything that neither frees, moves nor
+ * replaces what the receiver points into: the loan is on that place, and
+ * each change says what it does to it (`conflicts`).
+ */
+pure fn b_reserve(b0: own BB, c: Compiler, args: [Expr], l: Loc) -> own BB {
+	let before = b0.held.len();
+	var b = b_hold(b0, acts_from(c, args, 0), l);
+	if b.held.len() > before {
+		let p = b.held.last();
+		b.recvs[p] = true;
+	}
+	return b;
+}
+
+/*
+ * plain: e is a name or fields of one, so its place is the one it denotes
+ * on every path (a `match` or a call may give one of several, or one the
+ * checker does not know)
+ */
+pure fn plain(e: Expr) -> bool {
+	match e.k {
+		EIdent { .. } => return !e.moved,
+		EField { obj, .. } => return e.builtin != BProp && plain(obj),
+		_ => return false,
+	}
 }
 
 /* every operand has been evaluated: they are used now */
@@ -841,14 +881,14 @@ pure fn b_expr(b0: own BB, c: Compiler, e: Expr) -> own BB {
 			}
 		}
 		ESlice { obj, lo, hi } => {
-			b = b_expr(b, c, obj);
-			b = b_expr(b, c, lo);
+			var xs: [borrow Expr] = [obj, lo];
 			match hi {
-				some h => {
-					b = b_expr(b, c, h);
-				}
+				some h => xs.push(h),
 				none => {}
 			}
+			let mark = b.held.len();
+			b = b_operands(b, c, xs);
+			b = b_release(b, mark, e.loc);
 			b = b_none(b);
 		}
 		EUnary { operand, .. } => {
@@ -905,6 +945,9 @@ pure fn b_expr(b0: own BB, c: Compiler, e: Expr) -> own BB {
 		}
 		ETry { call } => {
 			b = b_expr(b, c, call);
+			if b.cur >= 0 {
+				b.nodes[b.cur].exits = true;
+			}
 		}
 		ECoalesce { lhs, rhs } => {
 			b = b_expr(b, c, lhs);
@@ -1050,8 +1093,16 @@ pure fn b_expr(b0: own BB, c: Compiler, e: Expr) -> own BB {
 			b = b_none(b);
 		}
 		ECommand { words, redir_targets, .. } => {
-			b = b_exprs(b, c, words);
-			b = b_exprs(b, c, redir_targets);
+			var xs: [borrow Expr] = [];
+			for w in words {
+				xs.push(w);
+			}
+			for t in redir_targets {
+				xs.push(t);
+			}
+			let mark = b.held.len();
+			b = b_operands(b, c, xs);
+			b = b_release(b, mark, e.loc);
 			b = b_none(b);
 		}
 		EGlob { pattern } => {
@@ -1230,7 +1281,7 @@ pure fn b_call(b0: own BB, c: Compiler, e: Expr, callee: Expr, args: [Expr]) -> 
 					b = b_root(b, c, r);
 				}
 				entries = arg_entries(b, 0, unknown_flags(c, true, r.ty, true));
-				b = b_hold(b, recv_acts(c, r, args), r.loc);
+				b = b_reserve(b, c, args, r.loc);
 				k = 1;
 			}
 			none => {
@@ -1295,12 +1346,15 @@ pure fn b_call(b0: own BB, c: Compiler, e: Expr, callee: Expr, args: [Expr]) -> 
 				entries = own_arg_entries(b, 0, ext && has_i64(srcs, 0));
 			} else {
 				var f = "".dup();
+				if plain(r) {
+					f = "m".dup();
+				}
 				if ext {
 					f = unknown_flags(c, ext_changes(it, params, 0), r.ty, has_i64(srcs, 0));
 				}
 				entries = arg_entries(b, 0, f);
 			}
-			b = b_hold(b, recv_acts(c, r, args), r.loc);
+			b = b_reserve(b, c, args, r.loc);
 			k = 1;
 		}
 		none => {}
@@ -1328,6 +1382,9 @@ pure fn b_call(b0: own BB, c: Compiler, e: Expr, callee: Expr, args: [Expr]) -> 
 			continue;
 		}
 		var f = "".dup();
+		if plain(a) {
+			f = "m".dup();
+		}
 		if ext {
 			f = unknown_flags(c, ext_changes(it, params, i + k), a.ty, has_i64(srcs, i + k));
 		}
@@ -1382,7 +1439,7 @@ pure fn b_builtin_method(b0: own BB, c: Compiler, e: Expr, r: Expr, args: [Expr]
 	let rv = strs_copy(b.vals);
 	let rp = b.vals_place;
 	let mark = b.held.len();
-	b = b_hold(b, recv_acts(c, r, args), r.loc);
+	b = b_reserve(b, c, args, r.loc);
 	var av: [str] = [];
 	var ap = false;
 	for i, a in args {
@@ -1409,7 +1466,14 @@ pure fn b_builtin_method(b0: own BB, c: Compiler, e: Expr, r: Expr, args: [Expr]
 	let elems = strs_seg(rv, seg);
 	let bs = elem_borrows(c, rt);
 	if bi == BArrayPush || bi == BArrayInsert {
-		b = b_inval(b, IK_GROW, rv, e.loc, method_what(bi));
+		var kind = IK_GROW;
+		if bi == BArrayInsert {
+			kind = IK_SHUFFLE;
+		}
+		b = b_inval(b, kind, rv, e.loc, method_what(bi));
+		if bi == BArrayPush && b.cur >= 0 {
+			b.nodes[b.cur].must = plain(r) && rv.len() == 1;
+		}
 		if bs {
 			b = b_store(b, rv, strs_copy(av), e.loc);
 		} else if !ap && av.len() > 0 {
@@ -1419,8 +1483,17 @@ pure fn b_builtin_method(b0: own BB, c: Compiler, e: Expr, r: Expr, args: [Expr]
 		return b_none(b);
 	}
 	if bi == BArrayPop || bi == BArrayRemove || bi == BArrayClear || bi == BMapRemove {
-		b = b_inval(b, IK_FREE, elems, e.loc, method_what(bi));
-		b = b_inval(b, IK_GROW, rv, e.loc, method_what(bi));
+		if bi == BArrayPop {
+			var kind = IK_FREE;
+			if seg == "[]" {
+				kind = IK_POP;
+			}
+			b = b_inval(b, kind, elems, e.loc, method_what(bi));
+			b = b_inval(b, IK_GROW, rv, e.loc, method_what(bi));
+		} else {
+			b = b_inval(b, IK_FREE, elems, e.loc, method_what(bi));
+			b = b_inval(b, IK_SHUFFLE, rv, e.loc, method_what(bi));
+		}
 		if bi == BArrayPop && bs {
 			return b_set(b, elems, true);
 		}
@@ -1431,7 +1504,7 @@ pure fn b_builtin_method(b0: own BB, c: Compiler, e: Expr, r: Expr, args: [Expr]
 		return b_none(b);
 	}
 	if bi == BArraySort {
-		b = b_inval(b, IK_GROW, rv, e.loc, method_what(bi));
+		b = b_inval(b, IK_SHUFFLE, rv, e.loc, method_what(bi));
 		return b_none(b);
 	}
 	if bi == BArrayLast {
@@ -2005,7 +2078,7 @@ pure fn b_assign_at(b0: own BB, c: Compiler, at: Loc, target: Expr, value: Expr,
 pure fn build_flow(c: Compiler, fid: i64) -> own BFlow {
 	let it = item_of(c, fid);
 	var b = BB { nodes = [], cur = 0, vals = [], vals_place = false, brk = [], cont = [], loop_scope = [],
-		scope_syms = [], scope_marks = [], unsafe_depth = 0, pseudo = c.syms.len(), made = -1, temps = [], temp_locs = [], made_temps = {}, held = [] };
+		scope_syms = [], scope_marks = [], unsafe_depth = 0, pseudo = c.syms.len(), made = -1, temps = [], temp_locs = [], made_temps = {}, held = [], recvs = {} };
 	if it.is_unsafe {
 		b.unsafe_depth = 1;
 	}
@@ -2034,7 +2107,11 @@ pure fn build_flow(c: Compiler, fid: i64) -> own BFlow {
 	for t, ty in b.made_temps {
 		temps[t] = ty;
 	}
-	return BFlow { fid = fid, bb = b, params = params, pseudo_base = c.syms.len(), held = held, temps = temps };
+	var recvs: {i64: bool} = {};
+	for t, on in b.recvs {
+		recvs[t] = on;
+	}
+	return BFlow { fid = fid, bb = b, params = params, pseudo_base = c.syms.len(), held = held, temps = temps, recvs = recvs };
 }
 
 /* ---- signatures: where a borrowed result may point ---- */
@@ -2685,7 +2762,7 @@ pure fn conflicts(c: Compiler, l: str, iter: bool, k: i64, q: str) -> bool {
 	let qd = q.ends_with("/*");
 	let lb = strip_deep(l);
 	let qb = strip_deep(q);
-	if k == IK_GROW {
+	if k == IK_GROW || k == IK_SHUFFLE {
 		if iter {
 			return (under(c, lb, qb) && under(c, qb, lb)) || (qd && under(c, qb, lb)) || (ld && under(c, lb, qb));
 		}
@@ -2930,6 +3007,9 @@ pure fn param_index(f: BFlow, s: i64) -> i64 {
 
 /* the name a loan's holder goes by in messages */
 pure fn holder_text(c: Compiler, f: BFlow, s: i64) -> own str {
+	if f.recvs.has(s) {
+		return "the receiver of this call".dup();
+	}
 	if s >= f.pseudo_base || s < 0 || s >= c.syms.len() {
 		return "a value still in use".dup();
 	}
@@ -3240,10 +3320,12 @@ pure fn analyse(c: Compiler, f: BFlow, sums: {i64: BSum}, mode: i64) -> own BRes
 	var errs: [BErr] = [];
 	let ls = compute_loans(c, f, sums);
 	let ev = build_events(c, f, sums, ls);
-	/* the summary: changes under a borrowed parameter (each event once) */
+	/* the summary: changes under a borrowed parameter (each event once);
+	 * they are complete after the first fixpoint, and the stack pass has
+	 * worked on them since */
 	for e in ev.evs {
 		let pi = param_index(f, e.root);
-		if pi >= 0 && borrowed_param(c, e.root) && (e.kind == IK_FREE || e.kind == IK_GROW) {
+		if mode == 0 && pi >= 0 && borrowed_param(c, e.root) && e.kind != IK_MOVE && e.kind != IK_SCOPE {
 			var l = loc_copy(e.via_loc);
 			if e.node >= 0 {
 				l = loc_copy(f.bb.nodes[e.node].loc);
@@ -3328,7 +3410,9 @@ pure fn analyse(c: Compiler, f: BFlow, sums: {i64: BSum}, mode: i64) -> own BRes
 				}
 				for k in events_at(ev, m, lroot) {
 					let e = ev.evs[k];
-					if !conflicts(c, ln.place, ln.iter, e.kind, e.place) {
+					/* a borrow from before the call outlives what the callee
+					 * pushed and popped again */
+					if e.kind == IK_KEPT || !conflicts(c, ln.place, ln.iter, e.kind, e.place) {
 						continue;
 					}
 					if !report || node.in_unsafe {
@@ -3593,13 +3677,16 @@ pure fn conflict_err(c: Compiler, f: BFlow, ln: BLoan, ev: BEv, m: i64) -> own B
 		msg = "cannot move `${what}` while ${holder} borrows `${held}`";
 	} else if ev.kind == IK_SCOPE {
 		msg = "`${what}` is freed here, at the end of its block, while ${holder} still borrows `${held}`";
-	} else if ev.kind == IK_GROW {
+	} else if ev.kind == IK_GROW || ev.kind == IK_SHUFFLE {
 		msg = "cannot ${node.what} `${what}` while ${holder} borrows `${held}` (its elements are stored inline and move when it grows)";
 	} else {
 		msg = "cannot ${node.what} `${what}` while ${holder} borrows `${held}`";
 	}
 	if ln.iter && ev.via.len() > 0 {
 		msg = "`${ev.via}` may change `${what}` while it is being iterated";
+	}
+	if f.recvs.has(ln.sym) {
+		msg = "${msg}; compute the argument in a `let` before the call";
 	}
 	var e = mk_err(code, node.loc, msg);
 	if ev.via.len() > 0 && ev.via != "?" && ev.via_loc.src >= 0 {
@@ -3887,6 +3974,381 @@ pure fn callers_of(flows: [BFlow]) -> own {i64: [i64]} {
  * again whenever a callee's summary grows), then every function once more
  * with reporting on.
  */
+/* ---- stacks: a function that pops only what it pushed ---- */
+
+/*
+ * An array used as a stack: `xs.push(a); ...; xs.pop()` frees an element,
+ * but none that was there before. A summary that says "frees elements of
+ * xs" is too coarse for a caller that holds one of them, as in
+ * `em.top().push(f(em))`, where f pushes a buffer onto em's stack, works
+ * with it and pops it.
+ *
+ * This pass runs between the two fixpoints of the summaries, when places
+ * and changes are known. For an array at a fixed place under a borrowed
+ * parameter it computes, over the flow graph, a lower bound of the array's
+ * length relative to the length at the start: a push of exactly that place
+ * is +1, a pop that may be of it is -1, a call adds what its callee does
+ * (paths join with the smaller value). From it comes
+ *
+ *   need   how many elements the function may pop of those it found
+ *   net    how many more (or fewer) there are at least when it returns
+ *
+ * A function with need 0 leaves every element it found, so its IK_POP
+ * becomes IK_KEPT. Anything else that may free, replace or reorder the
+ * elements (a clear, a remove, an assignment, a sort, a change through
+ * another parameter that may be the same array) makes the place `lost`: it
+ * is a free as before. Recursion starts from "does not return" and grows
+ * to the fixpoint: need only rises, net only falls.
+ */
+struct BStack {
+	flow: i64,
+	pi: i64,
+	/* what each node does: "+", "-", or "must|key" for a call */
+	steps: own {i64: [str]},
+	lost: bool,
+	need: i64,
+	net: i64,
+	/* some path returns, as far as is known */
+	returns: bool,
+	/* the entries whose result depends on this one */
+	users: own {str: bool},
+}
+
+/* below this many missing elements a place is given up (a loop of pops) */
+let STACK_FLOOR = -8;
+
+/* a place of fields only, under a borrowed parameter: the same memory
+ * wherever the function names it */
+pure fn direct_place(c: Compiler, p: str) -> bool {
+	return borrowed_param(c, place_root_sym(p)) && direct_rel(p);
+}
+
+pure fn direct_rel(p: str) -> bool {
+	return !p.contains("[") && !p.contains("&") && !p.contains("*") && !p.contains("~") && !p.contains("@");
+}
+
+pure fn stack_key(fid: i64, pi: i64, rel: str) -> own str {
+	return "${fid}|${pi}|${rel}";
+}
+
+/* may a change of kind `kind` at q end or reorder the elements of stack s? */
+pure fn stack_lost(c: Compiler, s: str, kind: i64, q: str) -> bool {
+	let elems = "${s}/[]";
+	if kind == IK_GROW {
+		return false;
+	}
+	if kind == IK_SHUFFLE {
+		let r = place_root_sym(q);
+		if !outer_root(c, r) {
+			/* the function's own */
+			return false;
+		}
+		/* another parameter, or a borrowing field, may be the same array */
+		return r != place_root_sym(s) || q.contains("&") || related(c, s, q);
+	}
+	if kind == IK_POP && q == elems {
+		return false;
+	}
+	return conflicts(c, elems, false, IK_FREE, q);
+}
+
+/* what the nodes of f do to the array at `rel` under parameter pi */
+pure fn stack_steps(c: Compiler, f: BFlow, k: i64, sums: {i64: BSum}, pi: i64, rel: str) -> own BStack {
+	var st = BStack { flow = k, pi = pi, steps = {}, lost = false, need = 0, net = 0, returns = false, users = {} };
+	let root = f.params[pi];
+	let place = "${root}${rel}";
+	let elems = "${place}/[]";
+	if item_of(c, f.fid).is_async || !direct_place(c, place) {
+		/* an async function runs in pieces, between its caller's */
+		st.lost = true;
+		return st;
+	}
+	let ls = compute_loans(c, f, sums);
+	let ev = build_events(c, f, sums, ls);
+	for e in ev.evs {
+		if stack_lost(c, place, e.kind, e.place) {
+			st.lost = true;
+			return st;
+		}
+	}
+	for ni, n in f.bb.nodes {
+		var out: [str] = [];
+		if defines(n, root) {
+			st.lost = true;
+			return st;
+		}
+		if n.op == OP_INVAL && n.kind == IK_POP {
+			for q in norm_all(c, f, sums, ls, n.places) {
+				if q == elems {
+					out.push("-".dup());
+				}
+			}
+		} else if n.op == OP_INVAL && n.kind == IK_GROW && n.must && n.places[0] == place {
+			out.push("+".dup());
+		} else if n.op == OP_CALL {
+			match sums[n.fn_id] {
+				some sm => {
+					for a in n.args {
+						out = strs_join(out, stack_call(c, f, sums, ls, sm, n, a, place));
+					}
+				}
+				none => {}
+			}
+		}
+		if out.len() > 0 {
+			st.steps[ni] = out;
+		}
+	}
+	return st;
+}
+
+/* a then b, repeats kept */
+pure fn strs_join(a: own [str], b: [str]) -> own [str] {
+	var out = a;
+	for x in b {
+		out.push(x.dup());
+	}
+	return out;
+}
+
+/* what call n does to the array at `place` through its argument entry a */
+pure fn stack_call(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans, sm: BSum, n: BNode, a: str, place: str) -> own [str] {
+	var out: [str] = [];
+	var seen: {str: bool} = {};
+	let ap = a.split("|");
+	/* the argument is one known place on every path */
+	var must = ap[1].contains("m");
+	for b in n.args {
+		let bp = b.split("|");
+		if bp[0] == ap[0] && b != a {
+			must = false;
+		}
+	}
+	for ent in sm.inv {
+		let p = ent.split("|");
+		let kind = p[1].parse_i64() ?? IK_FREE;
+		if p[0] != ap[0] || (kind != IK_POP && kind != IK_GROW) {
+			continue;
+		}
+		var rel = p[2].dup();
+		if kind == IK_POP && rel.ends_with("/[]") {
+			rel = rel[0..rel.len() - 3];
+		}
+		if seen.has(rel) {
+			continue;
+		}
+		var hit = false;
+		for q in norm(c, f, sums, ls, "${ap[2]}${rel}", 0) {
+			hit = hit || q == place;
+		}
+		if !hit {
+			continue;
+		}
+		seen[rel] = true;
+		var m = "0";
+		if must && "${ap[2]}${rel}" == place {
+			m = "1";
+		}
+		out.push("${m}|${stack_key(n.fn_id, ap[0].parse_i64() ?? -1, rel)}");
+	}
+	return out;
+}
+
+/* one round for entry `key`: its need, net and returns from its callees' */
+pure fn stack_solve(f: BFlow, tab: {str: BStack}, key: str) -> own BStack {
+	var r = BStack { flow = 0, pi = 0, steps = {}, lost = false, need = 0, net = 0, returns = false, users = {} };
+	var at: {i64: i64} = { 0: 0 };
+	var work: [i64] = [0];
+	while work.len() > 0 {
+		let ni = work.pop();
+		var d = at[ni] ?? 0;
+		var stuck = false;
+		match tab[key] {
+			some st => {
+				match st.steps[ni] {
+					some xs => {
+						/* the entries of one call may be of one array: what
+						 * they need adds up */
+						var need = 0;
+						var net = 0;
+						for x in xs {
+							if x == "+" {
+								net += 1;
+							} else if x == "-" {
+								need += 1;
+								net -= 1;
+							} else {
+								match tab[x[2..]] {
+									some cs => {
+										if cs.lost {
+											r.lost = true;
+											return r;
+										}
+										need += cs.need;
+										if !cs.returns {
+											stuck = true;
+										} else if x.starts_with("1") || cs.net < 0 {
+											net += cs.net;
+										}
+									}
+									none => {
+										r.lost = true;
+										return r;
+									}
+								}
+							}
+						}
+						if need - d > r.need {
+							r.need = need - d;
+						}
+						d += net;
+					}
+					none => {}
+				}
+			}
+			none => {}
+		}
+		if d < STACK_FLOOR || r.need > -STACK_FLOOR {
+			r.lost = true;
+			return r;
+		}
+		if stuck {
+			continue;
+		}
+		let n = f.bb.nodes[ni];
+		if n.succ.len() == 0 || n.exits {
+			if !r.returns || d < r.net {
+				r.net = d;
+			}
+			r.returns = true;
+		}
+		for s in n.succ {
+			var lower = true;
+			match at[s] {
+				some old => {
+					lower = d < old;
+				}
+				none => {}
+			}
+			if lower {
+				at[s] = d;
+				work.push(s);
+			}
+		}
+	}
+	return r;
+}
+
+/* the summaries with the pops that only undo a push marked IK_KEPT */
+pure fn keep_stacks(c: Compiler, flows: [BFlow], by_fid: {i64: i64}, sums: {i64: BSum}) -> own {i64: BSum} {
+	var tab: {str: BStack} = {};
+	/* the entries still to be set up, each with the one that asked for it */
+	var ask: [(str, str)] = [];
+	for fid, sm in sums {
+		for ent in sm.inv {
+			let p = ent.split("|");
+			if (p[1].parse_i64() ?? 0) == IK_POP && p[2].ends_with("/[]") {
+				let rel = p[2][0..p[2].len() - 3];
+				if direct_rel(rel) {
+					ask.push((stack_key(fid, p[0].parse_i64() ?? -1, rel), "".dup()));
+				}
+			}
+		}
+	}
+	var work: [str] = [];
+	while ask.len() > 0 {
+		let q = ask.pop();
+		if !tab.has(q.0) {
+			let p = q.0.split("|");
+			let k = by_fid[p[0].parse_i64() ?? -1] ?? -1;
+			let pi = p[1].parse_i64() ?? -1;
+			if k < 0 || pi < 0 || pi >= flows[k].params.len() {
+				/* not a function with a body here: unknown, so lost */
+				continue;
+			}
+			let st = stack_steps(c, flows[k], k, sums, pi, p[2]);
+			for _, xs in st.steps {
+				for x in xs {
+					if x.len() > 1 {
+						ask.push((x[2..].dup(), q.0.dup()));
+					}
+				}
+			}
+			tab[q.0] = st;
+			work.push(q.0.dup());
+		}
+		if q.1.len() > 0 {
+			match tab[q.0] {
+				some st => {
+					st.users[q.1] = true;
+				}
+				none => {}
+			}
+		}
+	}
+	while work.len() > 0 {
+		let key = work.pop();
+		var k = -1;
+		var was = "".dup();
+		match tab[key] {
+			some st => {
+				if !st.lost {
+					k = st.flow;
+				}
+				was = "${st.need} ${st.net} ${st.returns}";
+			}
+			none => {}
+		}
+		if k < 0 {
+			continue;
+		}
+		let r = stack_solve(flows[k], tab, key);
+		if !r.lost && "${r.need} ${r.net} ${r.returns}" == was {
+			continue;
+		}
+		match tab[key] {
+			some st => {
+				st.lost = r.lost;
+				st.need = r.need;
+				st.net = r.net;
+				st.returns = r.returns;
+				for u in st.users.keys() {
+					work.push(u.dup());
+				}
+			}
+			none => {}
+		}
+	}
+	var out: {i64: BSum} = {};
+	for fid, sm in sums {
+		var ns = sum_new();
+		for i, ent in sm.inv {
+			let p = ent.split("|");
+			var e = ent.dup();
+			if (p[1].parse_i64() ?? 0) == IK_POP && p[2].ends_with("/[]") {
+				let rel = p[2][0..p[2].len() - 3];
+				match tab[stack_key(fid, p[0].parse_i64() ?? -1, rel)] {
+					some st => {
+						if !st.lost && st.need <= 0 {
+							e = "${p[0]}|${IK_KEPT}|${p[2]}";
+						}
+					}
+					none => {}
+				}
+			}
+			ns = sum_add(ns, 0, e, sm.inv_locs[i]);
+		}
+		for i, h in sm.haz {
+			ns = sum_add(ns, 1, h, sm.haz_locs[i]);
+		}
+		for h in sm.ret {
+			ns = sum_add(ns, 2, h, loc_none());
+		}
+		out[fid] = ns;
+	}
+	return out;
+}
+
 /* what the checker found, and how much work it took (TLW_BC_STATS=1; the
  * summaries of the function named by TLW_BC_DUMP, or of all with `*`) */
 struct BOut {
@@ -3909,6 +4371,9 @@ pure fn borrow_check(c: Compiler, max_steps: i64, dump: str) -> own BOut {
 	/* first what each function changes and returns, then (with those fixed)
 	 * which of its parameters must not alias */
 	for mode in 0..2 {
+		if mode == 1 && steps < max_steps {
+			sums = keep_stacks(c, flows, by_fid, sums);
+		}
 		var work: [i64] = [];
 		var queued: {i64: bool} = {};
 		var i = flows.len() - 1;
@@ -4012,6 +4477,7 @@ pure fn sum_prune(s: BSum) -> own BSum {
 	var out = sum_new();
 	for i, k in s.inv {
 		let p = k.split("|");
+		let kind = p[1].parse_i64() ?? 0;
 		let base = strip_deep(p[2]);
 		let segs = base.split("/");
 		var covered = false;
@@ -4030,7 +4496,12 @@ pure fn sum_prune(s: BSum) -> own BSum {
 			if last && frees.has("${p[0]}|${prefix}") && "${p[0]}|${p[2]}" != "${p[0]}|${prefix}" {
 				covered = true;
 			}
-			if last && (frees.has("${p[0]}|${prefix}") || frees.has("${p[0]}|${prefix}/*")) && (p[1].parse_i64() ?? 0) != IK_FREE {
+			if last && kind != IK_FREE && frees.has("${p[0]}|${prefix}") {
+				covered = true;
+			}
+			/* `/xs/[]/*` is what the elements hold: that a pop frees an
+			 * element itself is news */
+			if last && kind != IK_FREE && kind != IK_POP && kind != IK_KEPT && frees.has("${p[0]}|${prefix}/*") {
 				covered = true;
 			}
 		}
