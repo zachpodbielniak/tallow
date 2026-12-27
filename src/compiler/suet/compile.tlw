@@ -917,6 +917,10 @@ pure fn arith(b_in: own Bc, op: Op, t: i64) -> own Bc {
 	} else if op == OpMul {
 		o = OP_MUL;
 	} else if op == OpDiv {
+		if !u && !b.c.wrap_overflow {
+			let w = match int_bits(k) { 0 => 64, n => n };
+			return op1(b, OP_TDIV, w);
+		}
 		o = match u { true => OP_DIVU, false => OP_DIV };
 	} else if op == OpMod {
 		o = match u { true => OP_MODU, false => OP_MOD };

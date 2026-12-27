@@ -6085,6 +6085,88 @@ fn check_binary(c: Compiler, e: Expr, op: Op, l: Expr, r: Expr, expect: i64) {
 
 /* ---- expressions ---- */
 
+/*
+ * int_fits: does the number mag,
+ * negated when `neg`, fit an integer type of kind k? `loose` (a cast) asks only
+ * that no bit is lost, so `-1 as u32` and `0xffffffff as i32` do.
+ */
+pure fn int_fits(k: TKind, mag: u64, neg: bool, loose: bool) -> bool {
+	let bits: u64 = match k { KI8 => 8, KU8 => 8, KI16 => 16, KU16 => 16, KI32 => 32, KInt => 32, KU32 => 32, _ => 64 };
+	let unsigned = k == KU8 || k == KU16 || k == KU32 || k == KU64;
+	let one: u64 = 1;
+	let half = one << (bits - 1);
+	if neg {
+		return mag == 0 || (!unsigned || loose) && mag <= half;
+	}
+	if unsigned || loose {
+		return bits == 64 || mag < half * 2;
+	}
+	return mag < half;
+}
+
+/* an integer literal, or one with a `-` before it, in a slot of type
+ * `expect`; `loose`: the operand of a cast */
+fn literal_fits(c: Compiler, e: Expr, expect: i64, loose: bool) -> bool {
+	if expect < 0 || !is_int(c, expect) {
+		return true;
+	}
+	let k = c.types[expect].kind;
+	match e.k {
+		/* (the parser makes one literal of i64's smallest) */
+		EInt { ival, uval, uns } => return int_fits(k, uval, ival < 0 && !uns, loose),
+		EUnary { op, operand } => {
+			if op == OpNeg {
+				match operand.k {
+					EInt { uval, .. } => return int_fits(k, uval, true, loose),
+					_ => {}
+				}
+			}
+		}
+		_ => {}
+	}
+	return true;
+}
+
+/* the error for such a literal, and whether its parts need no look of their own */
+fn check_literal(c: Compiler, e: Expr, expect: i64, loose: bool) -> bool {
+	let whole = match e.k {
+		EInt { .. } => true,
+		EUnary { op, operand } => op == OpNeg && operand.k is EInt,
+		_ => false,
+	};
+	if !whole {
+		return false;
+	}
+	if !c.lit_seen && !literal_fits(c, e, expect, loose) {
+		var text = "";
+		var sign = "";
+		var mag = 0 as u64;
+		match e.k {
+			EInt { ival, uval, uns } => {
+				mag = uval;
+				if ival < 0 && !uns {
+					sign = "-";
+				}
+			}
+			EUnary { operand, .. } => {
+				sign = "-";
+				match operand.k {
+					EInt { uval, .. } => {
+						mag = uval;
+					}
+					_ => {}
+				}
+			}
+			_ => {}
+		}
+		if loose {
+			text = "; the cast would lose bits: write the number that is meant, or `& 0xff` and the like before the cast";
+		}
+		c.d.error(e.loc, "E0401", "literal ${sign}${mag} does not fit `${tname(c, expect)}`${text}");
+	}
+	return true;
+}
+
 fn check_int(c: Compiler, e: Expr, ival: i64, uns: bool, expect: i64) {
 	if expect >= 0 && is_float(c, expect) && !c.types[expect].nullable {
 		/* an integer literal in a float slot is that float; a plain
@@ -6094,11 +6176,8 @@ fn check_int(c: Compiler, e: Expr, ival: i64, uns: bool, expect: i64) {
 	}
 	if expect >= 0 && is_int(c, expect) {
 		set(c, e, strip_unit(c, strip_null(c, expect)), MValue);
-		let k = c.types[expect].kind;
-		let unsigned = k == KU8 || k == KU16 || k == KU32 || k == KU64;
-		if (k == KU8 && (ival < 0 || ival > 255)) || (unsigned && ival < 0 && !uns) {
-			c.d.error(e.loc, "E0401", "literal ${ival} does not fit `${tname(c, expect)}`");
-		}
+		/* (a `-` before it or a cast around it has looked at the whole) */
+		check_literal(c, e, expect, false);
 		return;
 	}
 	if uns {
@@ -6353,7 +6432,10 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 				coerce(c, operand, TY_BOOL, false, "the operand of `!`");
 				set(c, e, TY_BOOL, MValue);
 			} else {
+				let seen = c.lit_seen;
+				c.lit_seen = op == OpNeg && check_literal(c, e, expect, false);
 				check_expr(c, operand, expect, true);
+				c.lit_seen = seen;
 				let t = operand.ty;
 				if op == OpNeg && is_op_type(c, t) {
 					check_op_neg(c, e, operand);
@@ -6387,7 +6469,15 @@ fn check_expr_k(c: Compiler, e: Expr, expect: i64, want_value: bool) {
 				return;
 			}
 			let to = resolve_type(c, target);
-			check_expr(c, operand, to, true);
+			let seen = c.lit_seen;
+			c.lit_seen = check_literal(c, operand, to, true);
+			var hint = to;
+			if c.lit_seen && !literal_fits(c, operand, to, false) {
+				/* `-1 as u64`: a number of its own type, whose bits are kept */
+				hint = -1;
+			}
+			check_expr(c, operand, hint, true);
+			c.lit_seen = seen;
 			let from = operand.ty;
 			let fk = c.types[from].kind;
 			let ok_from = is_int(c, from) || is_float(c, from) || fk == KBool || fk == KEnum;

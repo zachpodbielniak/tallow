@@ -2205,7 +2205,7 @@ fn parse_unary_at(p: Parser) -> own Expr {
 				return mk_expr(EUnary { op = OpNeg, operand = parse_power(p, e) }, l);
 			}
 			match e.k {
-				EInt { uval, .. } => return mk_expr(EInt { ival = (0 - uval) as i64, uval = uval, uns = false }, l),
+				EInt { uval, .. } => return parse_casts(p, mk_expr(EInt { ival = (0 - uval) as i64, uval = uval, uns = false }, l)),
 				_ => {}
 			}
 			return mk_expr(EUnary { op = OpNeg, operand = e }, l);
@@ -2216,7 +2216,7 @@ fn parse_unary_at(p: Parser) -> own Expr {
 				return mk_expr(EUnary { op = OpNeg, operand = parse_power(p, e) }, l);
 			}
 			match e.k {
-				EFloat { value } => return mk_expr(EFloat { value = 0.0 - value }, l),
+				EFloat { value } => return parse_casts(p, mk_expr(EFloat { value = 0.0 - value }, l)),
 				_ => {}
 			}
 			return mk_expr(EUnary { op = OpNeg, operand = e }, l);
@@ -2230,8 +2230,12 @@ fn parse_unary_at(p: Parser) -> own Expr {
 		}
 		return mk_expr(EUnary { op = op, operand = operand }, l);
 	}
-	var e = parse_postfix(p);
-	/* `e as T` and `e is Variant` bind tighter than binary operators */
+	return parse_casts(p, parse_postfix(p));
+}
+
+/* `e as T` and `e is Variant` bind tighter than binary operators */
+fn parse_casts(p: Parser, e0: own Expr) -> own Expr {
+	var e = e0;
 	while true {
 		let k = p.tok();
 		if k.kind == KwAs || k.kind == KwIs {

@@ -1,0 +1,15 @@
+/* integer division: every sign, casts of negative literals, and a divisor of -1 (0.48) */
+fn main() {
+	let s: i32 = -7;
+	let m = -1;
+	let u: u8 = 200;
+	let two: u8 = 2;
+	print("${s / 2} ${s % 2} ${s / -2} ${100 / m} ${100 % m} ${u / two} ${u % two}");
+	var n = 7;
+	n /= m;
+	n %= 4;
+	var w: u32 = 9;
+	let three: u32 = 3;
+	w /= three;
+	print("${n} ${w} ${-1 as u32} ${-1 as u64} ${0xffffffff as i32} ${-2.5 as i64}");
+}

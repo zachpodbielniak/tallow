@@ -1869,6 +1869,40 @@ pure fn trap_op(op: Op) -> str {
 	return match op { OpAdd => "add", OpSub => "sub", OpMul => "mul", _ => "" };
 }
 
+/*
+ * emit_division: `a / b` and `a % b` of integers of type t (0.48), "" when the
+ * plain operator does: not compiled by tallow itself, or a divisor written as
+ * a number above 0
+ */
+fn emit_division(em: Em, op: Op, t: i64, divisor: Expr, a: str, b: str, at: Loc) -> own str {
+	let c = em.c;
+	if (op != OpDiv && op != OpMod) || !(c.trap_overflow || c.wrap_overflow) || !is_int(c, t) {
+		return "".dup();
+	}
+	match divisor.k {
+		EInt { ival, uns, .. } => {
+			if ival > 0 || uns {
+				return "".dup();
+			}
+		}
+		_ => {}
+	}
+	let ct = ctype(em, t, false);
+	let stem = trap_stem(c.types[t].kind);
+	if stem.len() == 0 {
+		return "((${ct})((${a}) ${op_text(op)} (${ct})tlw_trap_nonzero(${b}, ${where_c(c, at)})))";
+	}
+	if op == OpMod {
+		return "((${ct})tlw_trap_mod(${a}, ${b}, ${where_c(c, at)}))";
+	}
+	var min = "0".dup();
+	if !c.wrap_overflow {
+		let r = trap_range(c.types[t].kind);
+		min = r[0..r.find(",") ?? 0].dup();
+	}
+	return "((${ct})tlw_trap_div(${a}, ${b}, ${min}, ${where_c(c, at)}))";
+}
+
 /* "file.tlw:12" as a C string, for the panic */
 pure fn where_c(c: Compiler, l: Loc) -> own str {
 	if l.src < 0 || l.src >= c.d.sources.len() {
@@ -2058,6 +2092,10 @@ fn emit_binary(em: Em, op: Op, l: Expr, r: Expr, at: Loc) -> own CVal {
 	}
 	if trap_op(op).len() > 0 && traps(c, lt) {
 		return cv("tlw_trap_${trap_op(op)}_${trap_stem(c.types[lt].kind)}(${lc}, ${rc}, ${where_c(c, at)})", false);
+	}
+	let divided = emit_division(em, op, lt, r, lc, rc, at);
+	if divided.len() > 0 {
+		return cv(divided, false);
 	}
 	/* narrow integer arithmetic is truncated back to its type */
 	let arith = op == OpAdd || op == OpSub || op == OpMul || op == OpDiv || op == OpMod ||
@@ -4493,6 +4531,11 @@ fn emit_assign(em: Em, target: Expr, value: Expr, compound: bool, op: Op, core: 
 		let lhs = emit_val(em, target, WBorrow);
 		if trap_op(op).len() > 0 && traps(c, target.ty) {
 			core.push("tlw_trap_${trap_op(op)}_to_${trap_stem(c.types[target.ty].kind)}(&${lhs}, ${vc}, ${where_c(c, target.loc)});\n");
+			return;
+		}
+		let divided = emit_division(em, op, target.ty, value, lhs, vc, target.loc);
+		if divided.len() > 0 {
+			core.push("${lhs} = ${divided};\n");
 			return;
 		}
 		if is_narrow(c.types[target.ty].kind) {

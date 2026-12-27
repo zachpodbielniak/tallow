@@ -1,0 +1,25 @@
+literal_range.tlw:3:14: error[E0401]: literal 300 does not fit `u8`
+     3 | 	let a: u8 = 300;
+       | 	            ^
+literal_range.tlw:4:14: error[E0401]: literal -129 does not fit `i8`
+     4 | 	let b: i8 = -129;
+       | 	            ^
+literal_range.tlw:5:15: error[E0401]: literal 5000000000 does not fit `i32`
+     5 | 	let c: i32 = 5000000000;
+       | 	             ^
+literal_range.tlw:6:15: error[E0401]: literal -1 does not fit `u32`
+     6 | 	let d: u32 = -1;
+       | 	             ^
+literal_range.tlw:7:10: error[E0401]: literal 300 does not fit `u8`; the cast would lose bits: write the number that is meant, or `& 0xff` and the like before the cast
+     7 | 	let e = 300 as u8;
+       | 	        ^
+literal_range.tlw:8:15: error[E0401]: literal 18446744073709551615 does not fit `i64`
+     8 | 	let f: i64 = 18446744073709551615;
+       | 	             ^
+literal_range.tlw:9:10: error[E0401]: literal 4294967296 does not fit `i32`; the cast would lose bits: write the number that is meant, or `& 0xff` and the like before the cast
+     9 | 	let g = 0x1_0000_0000 as i32;
+       | 	        ^
+literal_range.tlw:10:10: error[E0401]: literal -300 does not fit `i8`; the cast would lose bits: write the number that is meant, or `& 0xff` and the like before the cast
+    10 | 	let h = -300 as i8;
+       | 	        ^
+tallow: 8 errors
