@@ -1,0 +1,22 @@
+private_alias.tlw:36:2: error[E1603]: `.push()` changes this outside its module: it is part of `Account`, which is `@private`, so only `lib.vault` may; change a copy, or call a function of that module
+    36 | 	t.push("a".dup());
+       | 	^
+private_alias.tlw:37:2: error[E1603]: this is changed outside its module: it is part of `Account`, which is `@private`, so only `lib.vault` may; change a copy, or call a function of that module
+    37 | 	t[0] = "b".dup();
+       | 	^
+private_alias.tlw:38:8: error[E1603]: `add` changes this outside its module: it is part of `Account`, which is `@private`, so only `lib.vault` may; change a copy, or call a function of that module
+    38 | 	add(c.tags);
+       | 	      ^
+private_alias.tlw:39:17: error[E1603]: `add_later` changes this outside its module: it is part of `Account`, which is `@private`, so only `lib.vault` may; change a copy, or call a function of that module
+    39 | 	add_later(1, c.tags);
+       | 	               ^
+private_alias.tlw:40:2: error[E1603]: `.clear()` changes this outside its module: it is part of `Account`, which is `@private`, so only `lib.vault` may; change a copy, or call a function of that module
+    40 | 	same(c.tags).clear();
+       | 	^
+private_alias.tlw:41:8: error[E1603]: `first` changes this outside its module: it is part of `Account`, which is `@private`, so only `lib.vault` may; change a copy, or call a function of that module
+    41 | 	first(View { tags = c.tags });
+       | 	      ^
+private_alias.tlw:46:4: error[E1603]: `.push()` changes this outside its module: it is part of `Account`, which is `@private`, so only `lib.vault` may; change a copy, or call a function of that module
+    46 | 			later.push("c".dup());
+       | 			^
+tallow: 7 errors

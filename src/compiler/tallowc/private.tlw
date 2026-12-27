@@ -1,0 +1,501 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallowc.private - changing what a `@private` value holds through another
+ * name for it (tallow 0.48).
+ *
+ * `a.tags.push(..)` outside the module of `a`'s type is refused where it is
+ * checked (tallowc.check, E1603). This pass, run when the whole program is
+ * checked, finds the ways around: a local that borrows the container
+ * (`let t = a.tags; t.push(..);`) and a function that changes what it is given
+ * (`add(a.tags)`).
+ *
+ * Every local gets the values it may point into, from the value it is bound
+ * to: a private type (its item id, 0 or above) or a parameter of the function
+ * (-1 - its index). A change of a value that points into a private type is
+ * the error; into a parameter, a fact about the function, which its callers
+ * use. Both only grow, so the walk repeats until nothing is new. The order of
+ * statements plays no part.
+ *
+ * C is not looked at, nor objects: a GObject in a field is shared by whoever
+ * has a reference.
+ */
+module tallowc.private;
+
+import tallowc.ast;
+import tallowc.types;
+import tallowc.diag;
+
+struct Walk {
+	/* the module of the function being walked, and what its locals point into */
+	mod_id: i64,
+	into: own {i64: [i64]},
+	/* "item|param": the function changes what that parameter points at */
+	changes: own {str: bool},
+	fn_id: i64,
+	grew: bool,
+	/* the last round: say what is wrong */
+	tell: bool,
+}
+
+/* may a value of type t be changed in place, or hold something that may? */
+pure fn changeable(c: Compiler, t: i64) -> bool {
+	if t < 0 || is_error(c, t) {
+		return false;
+	}
+	let x = c.types[t];
+	return match x.kind {
+		KArray => true, KMap => true, KTuple => true, KSum => true, KParam => true,
+		KStruct => !is_gobject_item(item_of(c, x.item)),
+		_ => false,
+	};
+}
+
+pure fn plus_all(xs0: own [i64], ys: [i64]) -> own [i64] {
+	var xs = xs0;
+	for y in ys {
+		var has = false;
+		for x in xs {
+			has = has || x == y;
+		}
+		if !has {
+			xs.push(y);
+		}
+	}
+	return xs;
+}
+
+/* the private struct whose field `obj.name` is, seen from module m, or -1 */
+pure fn private_owner(c: Compiler, m: i64, obj: Expr) -> i64 {
+	if obj.ty < 0 || is_error(c, obj.ty) || c.types[obj.ty].kind != KStruct {
+		return -1;
+	}
+	let id = c.types[obj.ty].item;
+	if id < 0 || id / ITEM_SHIFT == m {
+		return -1;
+	}
+	let it = item_of(c, id);
+	if it.is_private || it.generic_of >= 0 && item_of(c, it.generic_of).is_private {
+		return id;
+	}
+	return -1;
+}
+
+/* is the private field on the way to a written out, so that tallowc.check has
+ * reported the change? */
+pure fn written_out(c: Compiler, m: i64, e: Expr) -> bool {
+	return match e.k {
+		EField { obj, .. } => private_owner(c, m, obj) >= 0 || written_out(c, m, obj),
+		EIndex { obj, .. } => written_out(c, m, obj),
+		_ => false,
+	};
+}
+
+pure fn points_all(c: Compiler, w: Walk, es: [Expr]) -> own [i64] {
+	var out: [i64] = [];
+	for e in es {
+		out = plus_all(out, points(c, w, e));
+	}
+	return out;
+}
+
+/* what the value of e points into (nothing when it is a copy) */
+pure fn points(c: Compiler, w: Walk, e: Expr) -> own [i64] {
+	if !changeable(c, e.ty) {
+		return [];
+	}
+	match e.k {
+		EIdent { .. } => {
+			match w.into[e.sym] {
+				some xs => return plus_all([], xs),
+				none => return [],
+			}
+		}
+		EField { obj, .. } => {
+			let id = private_owner(c, w.mod_id, obj);
+			if id >= 0 {
+				return [id];
+			}
+			return points(c, w, obj);
+		}
+		EIndex { obj, .. } => return points(c, w, obj),
+		ESome { inner } => return points(c, w, inner),
+		ETry { call } => return points(c, w, call),
+		ECoalesce { lhs, rhs } => return plus_all(points(c, w, lhs), points(c, w, rhs)),
+		EConstruct { fields, .. } => {
+			var out: [i64] = [];
+			for f in fields {
+				if f.value.mode == MBorrowed {
+					out = plus_all(out, points(c, w, f.value));
+				}
+			}
+			return out;
+		}
+		EArray { elems } => return points_all(c, w, elems),
+		ETuple { elems } => return points_all(c, w, elems),
+		EMap { vals, .. } => return points_all(c, w, vals),
+		EMatch { arms, .. } => {
+			var out: [i64] = [];
+			for a in arms {
+				out = plus_all(out, points(c, w, a.body));
+			}
+			return out;
+		}
+		EBlock { value, .. } => {
+			match value {
+				some v => return points(c, w, v),
+				none => return [],
+			}
+		}
+		ECall { callee, args } => {
+			if e.mode == MOwned {
+				return [];
+			}
+			var out = points_all(c, w, args);
+			match callee.k {
+				EField { obj, .. } => {
+					out = plus_all(out, points(c, w, obj));
+				}
+				_ => {}
+			}
+			return out;
+		}
+		_ => return [],
+	}
+}
+
+/* symbol s may point into xs too */
+fn bind(c: Compiler, w: Walk, s: i64, xs: [i64]) {
+	if s < 0 || s >= c.syms.len() || xs.len() == 0 || !changeable(c, c.syms[s].ty) {
+		return;
+	}
+	if !w.into.has(s) {
+		w.into[s] = [];
+	}
+	match w.into[s] {
+		some had => {
+			for x in xs {
+				var has = false;
+				for y in had {
+					has = has || x == y;
+				}
+				if !has {
+					had.push(x);
+					w.grew = true;
+				}
+			}
+		}
+		none => {}
+	}
+}
+
+fn bind_pat(c: Compiler, w: Walk, p: Pattern, xs: [i64]) {
+	match p.k {
+		PBind { .. } => bind(c, w, p.sym, xs),
+		PVariant { fields, .. } => {
+			for f in fields {
+				match f.pat {
+					some q => bind_pat(c, w, q, xs),
+					none => {}
+				};
+			}
+		}
+		PSome { sub } => bind_pat(c, w, sub, xs),
+		POk { sub } => bind_pat(c, w, sub, xs),
+		PTuple { elems } => {
+			for x in elems {
+				bind_pat(c, w, x, xs);
+			}
+		}
+		_ => {}
+	}
+}
+
+/*
+ * something changes the value of e; `by` is the function that does, or -1,
+ * and `how` says it. A function of the type's own module may.
+ */
+fn changed(c: Compiler, w: Walk, e: Expr, by: i64, how: str) {
+	if by < 0 && written_out(c, w.mod_id, e) {
+		return;
+	}
+	for x in points(c, w, e) {
+		if x < 0 {
+			let key = "${w.fn_id}|${-1 - x}";
+			if !w.changes.has(key) {
+				w.changes[key] = true;
+				w.grew = true;
+			}
+		} else if w.tell && (by < 0 || by / ITEM_SHIFT != x / ITEM_SHIFT) {
+			let name = item_of(c, x).name;
+			c.d.error(e.loc, "E1603", "${how} outside its module: it is part of `${name}`, which is `@private`, so only `${c.modules[x / ITEM_SHIFT].name ?? "its module"}` may; change a copy, or call a function of that module");
+			return;
+		}
+	}
+}
+
+fn walk_all(c: Compiler, w: Walk, es: [Expr]) {
+	for e in es {
+		walk(c, w, e);
+	}
+}
+
+fn walk_opt(c: Compiler, w: Walk, e: ?Expr) {
+	match e {
+		some x => walk(c, w, x),
+		none => {}
+	}
+}
+
+/* argument i of a call of function item `id` */
+fn walk_arg(c: Compiler, w: Walk, id: i64, i: i64, a: Expr) {
+	if w.changes.has("${id}|${i}") {
+		changed(c, w, a, id, "`${item_of(c, id).name}` changes this");
+	}
+}
+
+fn walk_call(c: Compiler, w: Walk, e: Expr, callee: Expr, args: [Expr]) {
+	walk(c, w, callee);
+	walk_all(c, w, args);
+	let b = e.builtin;
+	if b == BArrayPush || b == BArrayPop || b == BArrayInsert || b == BArrayRemove || b == BArrayClear || b == BArraySort || b == BMapRemove {
+		match callee.k {
+			EField { obj, name } => changed(c, w, obj, -1, "`.${name}()` changes this"),
+			_ => {}
+		}
+		return;
+	}
+	if b == BTake || b == BReplace {
+		if args.len() > 0 {
+			match args[0].k {
+				EField { obj, .. } => changed(c, w, obj, -1, "this is changed"),
+				EIndex { obj, .. } => changed(c, w, obj, -1, "this is changed"),
+				_ => {}
+			}
+		}
+		return;
+	}
+	if b == BCallClosure || b == BDictCall {
+		/* code that is not known, unless its type says that it is pure */
+		if b == BCallClosure && callee.ty >= 0 && c.types[callee.ty].kind == KFn && c.types[callee.ty].is_pure {
+			return;
+		}
+		for a in args {
+			changed(c, w, a, -2, "the function called here may change this");
+		}
+		return;
+	}
+	if e.item < 0 || !item_is_fn(item_of(c, e.item)) {
+		return;
+	}
+	var off = 0;
+	if e.is_method {
+		match callee.k {
+			EField { obj, .. } => walk_arg(c, w, e.item, 0, obj),
+			_ => {}
+		}
+		off = 1;
+	}
+	for i, a in args {
+		walk_arg(c, w, e.item, i + off, a);
+	}
+}
+
+fn walk(c: Compiler, w: Walk, e: Expr) {
+	match e.k {
+		EStr { parts } => {
+			for pt in parts {
+				walk_opt(c, w, pt.expr);
+			}
+		}
+		ESome { inner } => walk(c, w, inner),
+		EField { obj, .. } => walk(c, w, obj),
+		EIndex { obj, index } => {
+			walk(c, w, obj);
+			walk(c, w, index);
+		}
+		ESlice { obj, lo, hi } => {
+			walk(c, w, obj);
+			walk(c, w, lo);
+			walk_opt(c, w, hi);
+		}
+		EUnary { operand, .. } => {
+			walk(c, w, operand);
+			if e.op_fn >= 0 {
+				walk_arg(c, w, e.op_fn, 0, operand);
+			}
+		}
+		EBinary { lhs, rhs, .. } => {
+			walk(c, w, lhs);
+			walk(c, w, rhs);
+			if e.op_fn >= 0 {
+				walk_arg(c, w, e.op_fn, 0, lhs);
+				walk_arg(c, w, e.op_fn, 1, rhs);
+			}
+		}
+		ECast { operand, .. } => walk(c, w, operand),
+		EConvert { operand, .. } => walk(c, w, operand),
+		ETry { call } => walk(c, w, call),
+		ECoalesce { lhs, rhs } => {
+			walk(c, w, lhs);
+			walk(c, w, rhs);
+		}
+		EConstruct { fields, .. } => {
+			for f in fields {
+				walk(c, w, f.value);
+			}
+		}
+		EArray { elems } => walk_all(c, w, elems),
+		ETuple { elems } => walk_all(c, w, elems),
+		EMap { keys, vals } => {
+			walk_all(c, w, keys);
+			walk_all(c, w, vals);
+		}
+		EMatch { scrut, arms } => {
+			walk(c, w, scrut);
+			let xs = points(c, w, scrut);
+			for a in arms {
+				bind_pat(c, w, a.pat, xs);
+				walk_opt(c, w, a.guard);
+				walk(c, w, a.body);
+			}
+		}
+		EIs { operand, .. } => walk(c, w, operand),
+		EInline { binds, .. } => walk_all(c, w, binds),
+		EBlock { block, value } => {
+			walk_block(c, w, block);
+			walk_opt(c, w, value);
+		}
+		EMove { operand } => walk(c, w, operand),
+		ELambda { caps, .. } => {
+			for cp in caps {
+				walk(c, w, cp.value);
+			}
+		}
+		EAwait { operand } => walk(c, w, operand),
+		ECommand { words, redir_targets, .. } => {
+			walk_all(c, w, words);
+			walk_all(c, w, redir_targets);
+		}
+		ECall { callee, args } => walk_call(c, w, e, callee, args),
+		_ => {}
+	}
+}
+
+fn walk_block(c: Compiler, w: Walk, b: Block) {
+	for s in b.stmts {
+		walk_stmt(c, w, s);
+	}
+}
+
+/* the local a place starts at, or -1 */
+pure fn root_sym(e: Expr) -> i64 {
+	return match e.k {
+		EIdent { .. } => e.sym,
+		EField { obj, .. } => root_sym(obj),
+		EIndex { obj, .. } => root_sym(obj),
+		_ => -1,
+	};
+}
+
+fn walk_stmt(c: Compiler, w: Walk, s: Stmt) {
+	match s.k {
+		SLet { init, .. } => {
+			walk(c, w, init);
+			let xs = points(c, w, init);
+			bind(c, w, s.sym, xs);
+		}
+		SLetTuple { init, .. } => {
+			walk(c, w, init);
+			let xs = points(c, w, init);
+			for y in s.syms {
+				bind(c, w, y, xs);
+			}
+		}
+		SAssign { target, value, .. } => {
+			walk(c, w, target);
+			walk(c, w, value);
+			match target.k {
+				EField { obj, .. } => changed(c, w, obj, -1, "this is changed"),
+				EIndex { obj, .. } => changed(c, w, obj, -1, "this is changed"),
+				_ => {}
+			}
+			if value.mode == MBorrowed || value.k is EConstruct || value.k is ETuple || value.k is EArray {
+				let xs = points(c, w, value);
+				bind(c, w, root_sym(target), xs);
+			}
+		}
+		SExpr { e } => walk(c, w, e),
+		SIf { cond, then_b, else_s } => {
+			walk(c, w, cond);
+			walk_block(c, w, then_b);
+			match else_s {
+				some x => walk_stmt(c, w, x),
+				none => {}
+			}
+		}
+		SWhile { cond, body } => {
+			walk(c, w, cond);
+			walk_block(c, w, body);
+		}
+		SFor { iter, hi, body, .. } => {
+			walk(c, w, iter);
+			walk_opt(c, w, hi);
+			let xs = points(c, w, iter);
+			bind(c, w, s.sym, xs);
+			bind(c, w, s.sym2, xs);
+			walk_block(c, w, body);
+		}
+		SReturn { value } => walk_opt(c, w, value),
+		SBlock { body } => walk_block(c, w, body),
+		_ => {}
+	}
+}
+
+/* has the program a private struct with something in it to change? */
+pure fn has_private(c: Compiler) -> bool {
+	for md in c.modules {
+		for it in md.items {
+			if it.is_private && it.k is IStruct {
+				for f in item_fields(c, it) {
+					if changeable(c, f.ty) {
+						return true;
+					}
+				}
+			}
+		}
+	}
+	return false;
+}
+
+/* report every change of a private value through another name */
+fn check_private_names(c: Compiler) {
+	if !has_private(c) {
+		return;
+	}
+	let w = Walk { mod_id = 0, into = {}, changes = {}, fn_id = -1, grew = true, tell = false };
+	while w.grew || !w.tell {
+		if !w.grew {
+			w.tell = true;
+		}
+		w.grew = false;
+		for m, md in c.modules {
+			if md.is_gir {
+				continue;
+			}
+			for i, it in md.items {
+				if !(it.k is IFn) || it.is_generic || !(it.fn_checked || it.lambda_checked) {
+					continue;
+				}
+				w.mod_id = m;
+				w.fn_id = m * ITEM_SHIFT + i;
+				for k, p in item_params(c, it) {
+					bind(c, w, p.sym, [-1 - k]);
+				}
+				match it.k {
+					IFn { body, .. } => walk_block(c, w, body),
+					_ => {}
+				}
+			}
+		}
+	}
+}

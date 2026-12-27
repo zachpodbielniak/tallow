@@ -733,6 +733,57 @@ pure fn item_opaque(it: Item) -> bool {
 
 /* the generated constructor is static (`opaque` or `private_new`, 0.27) */
 /* `@gtype(boxed, refcounted)` (0.28): a reference count instead of copies */
+/* an extern type released with g_object_unref (a GObject class or interface) */
+pure fn is_gobject_item(it: Item) -> bool {
+	if item_is_gobject_type(it) {
+		return true;
+	}
+	match it.k {
+		IExternType { free_fn, .. } => return (free_fn ?? "") == "g_object_unref",
+		_ => return false,
+	}
+}
+
+/*
+ * ref_fn: the C function that takes one more reference to a value of type t,
+ * "" when it has none. A GIR record or class that is released with
+ * `foo_unref` has `foo_ref`.
+ */
+pure fn ref_fn(c: Compiler, t: i64) -> own str {
+	if t < 0 || is_error(c, t) {
+		return "".dup();
+	}
+	let x = c.types[t];
+	if x.kind == KFn {
+		return "tlw_closure_ref".dup();
+	}
+	if x.kind != KStruct && x.kind != KExtern || x.item < 0 {
+		return "".dup();
+	}
+	let it = item_of(c, x.item);
+	if is_gobject_item(it) {
+		return "g_object_ref".dup();
+	}
+	if x.kind == KStruct && item_refcounted(it) {
+		return "${it.c_snake}_ref";
+	}
+	match it.k {
+		IExternType { free_fn, .. } => {
+			let un = free_fn ?? "";
+			if c.modules[x.item / ITEM_SHIFT].is_gir && un.ends_with("_unref") {
+				return "${un[0..un.len() - 6]}_ref";
+			}
+		}
+		_ => {}
+	}
+	return "".dup();
+}
+
+/* can one more reference keep a value of type t alive? */
+pure fn can_ref(c: Compiler, t: i64) -> bool {
+	return ref_fn(c, t).len() > 0;
+}
+
 pure fn item_refcounted(it: Item) -> bool {
 	for o in it.gtype_opts {
 		if o == "refcounted" {

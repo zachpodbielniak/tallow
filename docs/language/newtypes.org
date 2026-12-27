@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs language types newtype
 #+created: 2026-12-18T19:00:00-0500
-#+updated: 2026-12-18T19:00:00-0500
-#+version: 0.40.0
+#+updated: 2026-12-26T22:20:00-0500
+#+version: 0.48.0
 
 Everything on this page is new in tallow 0.40.
 
@@ -132,7 +132,7 @@ Outside the declaring module:
 Limits, so that the proof is worth what it says:
 
 - A =@private newtype= stands for a value that cannot change in place: a number, =bool=, =str=, an enum or another such newtype. Over an array, map, struct, sum with fields or extern type it is E1601, because =.raw()= would hand out something to change. Use a =@private struct= with that field.
-- A container inside a private struct can still be changed through another name for it (=let t = a.tags; t.push(..);=) or by a function it is passed to. Keep what the proof rests on in numbers and strings, or hand out copies.
+- *Another name for a container in it is no way around* (0.48): =let t = a.tags; t.push(..);= is E1603, and so is giving =a.tags= to a function that changes it (unless it is the module's own) or to a function value, which may. Reading through =t=, and changing a copy, is fine. An object in a field is shared with whoever else has a reference to it, so its state is no part of the proof.
 - =tallow fuzz= does not generate private types, in their own module either. Fuzz the parse function.
 - The rule binds Tallow code. =inline c= and C callers of a library see ordinary C; for a =@gtype= type add =private_new= or =opaque= ([[file:gobject.org][GObject]]) to keep the constructor out of the header.
 - =@private= on anything else is E1604.
