@@ -117,9 +117,11 @@ tlw_user_main(
 	xs = g_array_new(FALSE, TRUE, sizeof(gint64));
 	push_one(xs, 3);
 	{
-		g_autofree gchar *tlw_t0 = NULL;
+		gint64 tlw_o0 = 0;
 		g_autofree gchar *tlw_t1 = NULL;
-		tlw_print((tlw_t1 = g_strdup_printf("%" G_GINT64_FORMAT " %s", (gint64)(((gint64)(xs)->len)), (tlw_t0 = shout("hi")))));
+		g_autofree gchar *tlw_t2 = NULL;
+		tlw_o0 = ((gint64)(xs)->len);
+		tlw_print((tlw_t2 = g_strdup_printf("%" G_GINT64_FORMAT " %s", (gint64)(tlw_o0), (tlw_t1 = shout("hi")))));
 	}
 }
 

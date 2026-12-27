@@ -569,72 +569,90 @@ tlw_user_main(
 	g_autoptr(Robot) r = NULL;
 	{
 		g_autoptr(GPtrArray) tlw_a0 = NULL;
-		GDateTime *tlw_c1 __attribute__((cleanup(tlw_cleanup_GDateTime))) = NULL;
+		g_autoptr(Spot) tlw_o1 = NULL;
 		GDateTime *tlw_c2 __attribute__((cleanup(tlw_cleanup_GDateTime))) = NULL;
 		GDateTime *tlw_c3 __attribute__((cleanup(tlw_cleanup_GDateTime))) = NULL;
 		GDateTime *tlw_c4 __attribute__((cleanup(tlw_cleanup_GDateTime))) = NULL;
+		GDateTime *tlw_c5 __attribute__((cleanup(tlw_cleanup_GDateTime))) = NULL;
 		tlw_a0 = g_ptr_array_new_with_free_func(g_free);
 		g_ptr_array_add(tlw_a0, g_strdup("a"));
 		g_ptr_array_add(tlw_a0, g_strdup("b"));
-		tlw_c1 = g_date_time_new_utc(2026, 1, 1, 0, 0, 0.0);
-		if (tlw_c1 != NULL) {
-			tlw_c4 = g_steal_pointer(&tlw_c1);
+		tlw_o1 = spot_new(1, 2);
+		tlw_c2 = g_date_time_new_utc(2026, 1, 1, 0, 0, 0.0);
+		if (tlw_c2 != NULL) {
+			tlw_c5 = g_steal_pointer(&tlw_c2);
 		} else {
-			tlw_c2 = g_date_time_new_now_utc();
-			if (tlw_c2 != NULL) {
-				tlw_c3 = g_steal_pointer(&tlw_c2);
+			tlw_c3 = g_date_time_new_now_utc();
+			if (tlw_c3 != NULL) {
+				tlw_c4 = g_steal_pointer(&tlw_c3);
 			} else {
 				g_set_error_literal(error, TLW_ERROR, TLW_ERROR_FAILED, "no time");
 				return FALSE;
 			}
-			tlw_c4 = g_steal_pointer(&tlw_c3);
+			tlw_c5 = g_steal_pointer(&tlw_c4);
 		}
-		r = robot_new(1.5, 90, MOOD_CALM, g_steal_pointer(&tlw_a0), spot_new(1, 2), g_steal_pointer(&tlw_c4));
+		r = robot_new(1.5, 90, MOOD_CALM, g_steal_pointer(&tlw_a0), g_steal_pointer(&tlw_o1), g_steal_pointer(&tlw_c5));
 	}
 	((guint64)g_signal_connect_data(r, "notify", G_CALLBACK(tlw_signal_tramp0), tlw_closure_new((GCallback)tlw_lambda0_, NULL, NULL), tlw_signal_closure_notify, (GConnectFlags)0));
 	robot_set_speed((Robot *)(r), 2.5);
 	robot_set_battery((Robot *)(r), 80);
 	robot_set_mood((Robot *)(r), MOOD_BUSY);
 	{
-		g_autoptr(GPtrArray) tlw_a5 = NULL;
-		tlw_a5 = g_ptr_array_new_with_free_func(g_free);
-		g_ptr_array_add(tlw_a5, g_strdup("x"));
-		g_ptr_array_add(tlw_a5, g_strdup("y"));
-		g_ptr_array_add(tlw_a5, g_strdup("z"));
-		robot_set_tags((Robot *)(r), tlw_a5);
+		g_autoptr(GPtrArray) tlw_a6 = NULL;
+		tlw_a6 = g_ptr_array_new_with_free_func(g_free);
+		g_ptr_array_add(tlw_a6, g_strdup("x"));
+		g_ptr_array_add(tlw_a6, g_strdup("y"));
+		g_ptr_array_add(tlw_a6, g_strdup("z"));
+		robot_set_tags((Robot *)(r), tlw_a6);
 	}
 	{
-		g_autoptr(Spot) tlw_t6 = NULL;
-		robot_set_home((Robot *)(r), (tlw_t6 = spot_new(5, 6)));
+		g_autoptr(Spot) tlw_t7 = NULL;
+		robot_set_home((Robot *)(r), (tlw_t7 = spot_new(5, 6)));
 	}
 	{
-		g_autofree gchar *tlw_t7 = NULL;
-		g_autofree gchar *tlw_t8 = NULL;
-		tlw_print((tlw_t8 = g_strdup_printf("%g %u %s %s %" G_GINT64_FORMAT ",%" G_GINT64_FORMAT " %d", (gdouble)((r)->speed), (guint)((r)->battery), tlw_bool_str(((r)->mood == MOOD_BUSY)), (tlw_t7 = tlw_str_join((r)->tags, ",")), (gint64)(((r)->home)->x), (gint64)(((r)->home)->y), (gint)(g_date_time_get_year((r)->born)))));
-	}
-	{
-		g_autofree gchar *tlw_c9 = NULL;
-		g_autofree gchar *tlw_sr10 = NULL;
+		gfloat tlw_o8 = 0.0;
+		guint32 tlw_o9 = 0;
+		gboolean tlw_o10 = 0;
 		g_autofree gchar *tlw_t11 = NULL;
-		gint64 tlw_sr12 = 0;
-		g_autofree gchar *tlw_t13 = NULL;
-		g_signal_emit(r, robot_signals[ROBOT_SIG_ASK], 0, "hi", &tlw_sr10);
-		tlw_c9 = g_steal_pointer(&tlw_sr10);
-		g_signal_emit(r, robot_signals[ROBOT_SIG_SCORE], 0, 3, &tlw_sr12);
-		tlw_print((tlw_t13 = g_strdup_printf("no handler: [%s] %" G_GINT64_FORMAT, (tlw_t11 = (tlw_c9 != NULL ? g_steal_pointer(&tlw_c9) : g_strdup("none"))), (gint64)(tlw_sr12))));
+		const gchar *tlw_o12 = NULL;
+		gint64 tlw_o13 = 0;
+		gint64 tlw_o14 = 0;
+		g_autofree gchar *tlw_t15 = NULL;
+		tlw_o8 = (r)->speed;
+		tlw_o9 = (r)->battery;
+		tlw_o10 = ((r)->mood == MOOD_BUSY);
+		tlw_o12 = (tlw_t11 = tlw_str_join((r)->tags, ","));
+		tlw_o13 = ((r)->home)->x;
+		tlw_o14 = ((r)->home)->y;
+		tlw_print((tlw_t15 = g_strdup_printf("%g %u %s %s %" G_GINT64_FORMAT ",%" G_GINT64_FORMAT " %d", (gdouble)(tlw_o8), (guint)(tlw_o9), tlw_bool_str(tlw_o10), tlw_o12, (gint64)(tlw_o13), (gint64)(tlw_o14), (gint)(g_date_time_get_year((r)->born)))));
+	}
+	{
+		g_autofree gchar *tlw_c16 = NULL;
+		g_autofree gchar *tlw_sr17 = NULL;
+		g_autofree gchar *tlw_t18 = NULL;
+		const gchar *tlw_o19 = NULL;
+		gint64 tlw_sr20 = 0;
+		g_autofree gchar *tlw_t21 = NULL;
+		g_signal_emit(r, robot_signals[ROBOT_SIG_ASK], 0, "hi", &tlw_sr17);
+		tlw_c16 = g_steal_pointer(&tlw_sr17);
+		tlw_o19 = (tlw_t18 = (tlw_c16 != NULL ? g_steal_pointer(&tlw_c16) : g_strdup("none")));
+		g_signal_emit(r, robot_signals[ROBOT_SIG_SCORE], 0, 3, &tlw_sr20);
+		tlw_print((tlw_t21 = g_strdup_printf("no handler: [%s] %" G_GINT64_FORMAT, tlw_o19, (gint64)(tlw_sr20))));
 	}
 	((guint64)g_signal_connect_data(r, "ask", G_CALLBACK(tlw_signal_tramp1), tlw_closure_new((GCallback)tlw_lambda1_, NULL, NULL), tlw_signal_closure_notify, (GConnectFlags)0));
 	((guint64)g_signal_connect_data(r, "score", G_CALLBACK(tlw_signal_tramp2), tlw_closure_new((GCallback)tlw_lambda2_, NULL, NULL), tlw_signal_closure_notify, (GConnectFlags)0));
 	{
-		g_autofree gchar *tlw_c14 = NULL;
-		g_autofree gchar *tlw_sr15 = NULL;
-		g_autofree gchar *tlw_t16 = NULL;
-		gint64 tlw_sr17 = 0;
-		g_autofree gchar *tlw_t18 = NULL;
-		g_signal_emit(r, robot_signals[ROBOT_SIG_ASK], 0, "life", &tlw_sr15);
-		tlw_c14 = g_steal_pointer(&tlw_sr15);
-		g_signal_emit(r, robot_signals[ROBOT_SIG_SCORE], 0, 4, &tlw_sr17);
-		tlw_print((tlw_t18 = g_strdup_printf("%s %" G_GINT64_FORMAT, (tlw_t16 = (tlw_c14 != NULL ? g_steal_pointer(&tlw_c14) : g_strdup("none"))), (gint64)(tlw_sr17))));
+		g_autofree gchar *tlw_c22 = NULL;
+		g_autofree gchar *tlw_sr23 = NULL;
+		g_autofree gchar *tlw_t24 = NULL;
+		const gchar *tlw_o25 = NULL;
+		gint64 tlw_sr26 = 0;
+		g_autofree gchar *tlw_t27 = NULL;
+		g_signal_emit(r, robot_signals[ROBOT_SIG_ASK], 0, "life", &tlw_sr23);
+		tlw_c22 = g_steal_pointer(&tlw_sr23);
+		tlw_o25 = (tlw_t24 = (tlw_c22 != NULL ? g_steal_pointer(&tlw_c22) : g_strdup("none")));
+		g_signal_emit(r, robot_signals[ROBOT_SIG_SCORE], 0, 4, &tlw_sr26);
+		tlw_print((tlw_t27 = g_strdup_printf("%s %" G_GINT64_FORMAT, tlw_o25, (gint64)(tlw_sr26))));
 	}
 	*out_result = 0;
 	return TRUE;

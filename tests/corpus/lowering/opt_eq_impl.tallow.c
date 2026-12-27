@@ -311,9 +311,11 @@ tlw_user_main(
 ){
 	{
 		g_autoptr(P) tlw_t0 = NULL;
-		g_autoptr(V) tlw_t1 = NULL;
-		g_autofree gchar *tlw_t2 = NULL;
-		tlw_print((tlw_t2 = g_strdup_printf("%s %s", tlw_bool_str(same((tlw_t0 = p_new(1, 2)), NULL)), tlw_bool_str(differ(NULL, (tlw_t1 = v_new(1)))))));
+		gboolean tlw_o1 = 0;
+		g_autoptr(V) tlw_t2 = NULL;
+		g_autofree gchar *tlw_t3 = NULL;
+		tlw_o1 = same((tlw_t0 = p_new(1, 2)), NULL);
+		tlw_print((tlw_t3 = g_strdup_printf("%s %s", tlw_bool_str(tlw_o1), tlw_bool_str(differ(NULL, (tlw_t2 = v_new(1)))))));
 	}
 }
 

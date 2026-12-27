@@ -36,6 +36,7 @@ The whole program is compiled at once: the root file, every module it imports (t
 | =tallowc.parser= | =parser.tlw= | items, statements, Pratt expressions, interpolation |
 | =tallowc.types= | =types.tlw= | the =Compiler= state, type table, symbols, lookup, module loading |
 | =tallowc.check= | =check.tlw= | declarations, types, modes, exhaustiveness, divergence |
+| =tallowc.order= | =order.tlw= | what each expression reads and changes, and which operands need a variable to run in their place (0.48) |
 | =tallowc.borrow= | =borrow.tlw= | the borrow checker (0.17): flow graphs, places, loans, summaries, conflicts; all =pure= |
 | =tallowc.caps= | =caps.tlw= | capabilities (0.18): the call graph's needs against =uses= grants (E1001-E1004), the program's sandbox set, =check --caps= |
 | =tallowc.emit= | =emit.tlw= | C emission and re-indentation, the header (=-H=) and the GIR (=--gir=) |

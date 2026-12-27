@@ -1,0 +1,97 @@
+operand_held.tlw:55:25: error[E0613]: `swap` may change `b.one` while a value still in use borrows `b.one.name`
+    55 | 	print("${b.one.name} ${swap(b)}");
+       | 	                       ^
+operand_held.tlw:30:4: note: `swap` changes it here
+    30 | 	b.one = User { name = "new one".dup(), n = 2 };
+       | 	  ^
+operand_held.tlw:55:17: note: the borrow of `b.one.name` is taken here
+    55 | 	print("${b.one.name} ${swap(b)}");
+       | 	               ^
+operand_held.tlw:55:8: note: the borrow is used here, after the change
+    55 | 	print("${b.one.name} ${swap(b)}");
+       | 	      ^
+operand_held.tlw:57:29: error[E0613]: `no_users` may change `b.users[..]` while a value still in use borrows `b.users[..].name`
+    57 | 	print("${b.users[0].name}${no_users(b)}");
+       | 	                           ^
+operand_held.tlw:41:10: note: `no_users` changes it here
+    41 | 	b.users.clear();
+       | 	        ^
+operand_held.tlw:57:22: note: the borrow of `b.users[..].name` is taken here
+    57 | 	print("${b.users[0].name}${no_users(b)}");
+       | 	                    ^
+operand_held.tlw:57:8: note: the borrow is used here, after the change
+    57 | 	print("${b.users[0].name}${no_users(b)}");
+       | 	      ^
+operand_held.tlw:58:51: error[E0613]: `text` may change `b.one` while a value still in use borrows `b.one.name`
+    58 | 	print("${b.counts[text(b)] ?? 0} ${b.one.name == text(b)}");
+       | 	                                                 ^
+operand_held.tlw:30:4: note: `text` changes it here
+    30 | 	b.one = User { name = "new one".dup(), n = 2 };
+       | 	  ^
+operand_held.tlw:58:43: note: the borrow of `b.one.name` is taken here
+    58 | 	print("${b.counts[text(b)] ?? 0} ${b.one.name == text(b)}");
+       | 	                                         ^
+operand_held.tlw:58:48: note: the borrow is used here, after the change
+    58 | 	print("${b.counts[text(b)] ?? 0} ${b.one.name == text(b)}");
+       | 	                                              ^
+operand_held.tlw:59:37: error[E0613]: `swap` may change `b.one` while a value still in use borrows `b.one.name`
+    59 | 	let h = Held { t = b.one.name, k = swap(b) };
+       | 	                                   ^
+operand_held.tlw:30:4: note: `swap` changes it here
+    30 | 	b.one = User { name = "new one".dup(), n = 2 };
+       | 	  ^
+operand_held.tlw:59:27: note: the borrow of `b.one.name` is taken here
+    59 | 	let h = Held { t = b.one.name, k = swap(b) };
+       | 	                         ^
+operand_held.tlw:59:10: note: the borrow is used here, after the change
+    59 | 	let h = Held { t = b.one.name, k = swap(b) };
+       | 	        ^
+operand_held.tlw:61:28: error[E0613]: `swap` may change `b.one` while a value still in use borrows `b.one.name`
+    61 | 	print("${hold(b.one).t} ${swap(b)}");
+       | 	                          ^
+operand_held.tlw:30:4: note: `swap` changes it here
+    30 | 	b.one = User { name = "new one".dup(), n = 2 };
+       | 	  ^
+operand_held.tlw:61:23: note: the borrow of `b.one.name` is taken here
+    61 | 	print("${hold(b.one).t} ${swap(b)}");
+       | 	                     ^
+operand_held.tlw:61:8: note: the borrow is used here, after the change
+    61 | 	print("${hold(b.one).t} ${swap(b)}");
+       | 	      ^
+operand_held.tlw:66:22: error[E0613]: `retool` may change `b.tool` while another operand of this expression borrows `b.tool.run`; it is looked up before the arguments run: compute them in a `let` first
+    66 | 	print("${b.tool.run(retool(b))}");
+       | 	                    ^
+operand_held.tlw:36:4: note: `retool` changes it here
+    36 | 	b.tool = Tool { run = \[k](x: i64) -> x + k };
+       | 	  ^
+operand_held.tlw:66:18: note: the borrow of `b.tool.run` is taken here
+    66 | 	print("${b.tool.run(retool(b))}");
+       | 	                ^
+operand_held.tlw:66:18: note: the borrow is used here, after the change
+    66 | 	print("${b.tool.run(retool(b))}");
+       | 	                ^
+operand_held.tlw:70:21: error[E0613]: `swap` may change `b.one` while a value still in use borrows `b.one.name`
+    70 | 	match (b.one.name, swap(b)) {
+       | 	                   ^
+operand_held.tlw:30:4: note: `swap` changes it here
+    30 | 	b.one = User { name = "new one".dup(), n = 2 };
+       | 	  ^
+operand_held.tlw:70:15: note: the borrow of `b.one.name` is taken here
+    70 | 	match (b.one.name, swap(b)) {
+       | 	             ^
+operand_held.tlw:70:8: note: the borrow is used here, after the change
+    70 | 	match (b.one.name, swap(b)) {
+       | 	      ^
+operand_held.tlw:75:10: error[E0613]: `swap` may change `b.one` while a value still in use borrows `b.one.name`
+    75 | 		"a" if swap(b) == 0 => print("a"),
+       | 		       ^
+operand_held.tlw:30:4: note: `swap` changes it here
+    30 | 	b.one = User { name = "new one".dup(), n = 2 };
+       | 	  ^
+operand_held.tlw:74:2: note: the borrow of `b.one.name` is taken here
+    74 | 	match b.one.name {
+       | 	^
+operand_held.tlw:76:3: note: the borrow is used here, after the change
+    76 | 		"b" => print("b"),
+       | 		^
+tallow: 8 errors

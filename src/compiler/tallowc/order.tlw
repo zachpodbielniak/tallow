@@ -1,0 +1,534 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallowc.order - the order operands run in (tallow 0.48).
+ *
+ * Operands are evaluated left to right, as they are written; an assigned
+ * value comes before the place it goes to. C gives no order to the
+ * arguments of a call or the sides of `+`, so where the order can be seen,
+ * the emitter puts the earlier operand in a statement variable of its own
+ * (Expr.spill) and the C expression reads that. Suet's stack gives most of
+ * the order by itself; it looks at the same marks for the rest.
+ *
+ * mark_order fills in, for every expression of a checked function:
+ *
+ *   eff     what running it reads and changes (EF_* bits)
+ *   spill   a later sibling could tell whether it ran before or after
+ *
+ * An operand is marked only when one of the two changes what the other
+ * reads or changes: most calls keep the plain C a person would write.
+ */
+
+module tallowc.order;
+
+import tallowc.util;
+import tallowc.ast;
+import tallowc.types;
+
+/* reads something a call may change: a field, an element. An operand that
+ * may panic counts as one, so a panic comes at its place too */
+let EF_READ = 1;
+/* reads a local that can be assigned */
+let EF_LOCAL = 2;
+/* may change anything a call can reach, print, or leave the function */
+let EF_ACT = 4;
+/* may assign a local (a block's statements) */
+let EF_SET = 8;
+/* moves a local (reading it elsewhere in the expression is E0604) */
+let EF_MOVE = 16;
+/* what a block or a match arm with statements may do */
+let EF_ANY = 31;
+
+/* a call that cannot change anything: of a pure function or builtin (one
+ * with `@changes(b)` does change what it is given) */
+pure fn quiet_call(c: Compiler, e: Expr) -> bool {
+	if e.builtin == BNone {
+		return e.item >= 0 && item_of(c, e.item).is_pure && item_of(c, e.item).changes.len() == 0 && !e.fallible;
+	}
+	return match e.builtin {
+		BArrayLen => true, BArrayIsEmpty => true, BArrayLast => true, BArrayJoin => true, BMapLen => true, BMapHas => true,
+		BMapKeys => true, BDup => true, BOptUnwrap => true, BOptExpect => true, BOptIsSome => true, BOptIsNone => true,
+		BNewRaw => true, BRef => true,
+		_ => false,
+	};
+}
+
+/* may running e change, move or free something? */
+pure fn acts(e: Expr) -> bool {
+	return (e.eff & (EF_ACT | EF_SET | EF_MOVE)) != 0;
+}
+
+/* may running e change something other than by moving a local? */
+pure fn changes_state(e: Expr) -> bool {
+	return (e.eff & (EF_ACT | EF_SET)) != 0;
+}
+
+/* can the order of two operands with effects a and b be seen? */
+pure fn order_seen(a: i64, b: i64) -> bool {
+	let wa = (a >> 2) & 3;
+	let wb = (b >> 2) & 3;
+	return (wa & (b | wb) & 3) != 0 || (wb & a & 3) != 0;
+}
+
+/* does the emitter leave e's value in a variable of its own anyway? */
+pure fn kept_apart(e: Expr) -> bool {
+	return match e.k {
+		EMatch { .. } => true,
+		EBlock { .. } => true,
+		ETry { .. } => true,
+		EArray { elems } => elems.len() > 0,
+		EMap { keys, .. } => keys.len() > 0,
+		_ => false,
+	};
+}
+
+/* mark the operands of one expression, already walked, in running order */
+fn mark_siblings(es: [borrow Expr]) {
+	var later = 0;
+	var i = es.len() - 1;
+	while i >= 0 {
+		let e = es[i];
+		e.spill = order_seen(e.eff, later);
+		later = later | e.eff;
+		i -= 1;
+	}
+}
+
+fn mark_exprs(c: Compiler, es: [Expr]) -> i64 {
+	var f = 0;
+	for x in es {
+		f = f | mark_expr(c, x);
+	}
+	return f;
+}
+
+fn mark_opt(c: Compiler, e: ?Expr) -> i64 {
+	return match e {
+		some x => mark_expr(c, x),
+		none => 0,
+	};
+}
+
+/* a value whose content nothing can change: numbers, strings */
+pure fn is_fixed(c: Compiler, t: i64) -> bool {
+	if t < 0 {
+		return false;
+	}
+	return match c.types[t].kind {
+		KStruct => false, KSum => false, KArray => false, KMap => false, KFn => false, KTuple => false, KGError => false,
+		_ => true,
+	};
+}
+
+pure fn is_unsigned_int(c: Compiler, t: i64) -> bool {
+	let k = c.types[t].kind;
+	return k == KU8 || k == KU16 || k == KU32 || k == KU64;
+}
+
+/* what the operator of e does besides reading its operands: it may panic */
+pure fn op_effect(c: Compiler, e: Expr, op: Op, t: i64) -> i64 {
+	if e.op_fn >= 0 {
+		if item_of(c, e.op_fn).is_pure {
+			return EF_READ;
+		}
+		return EF_READ | EF_ACT;
+	}
+	if t < 0 || !is_int(c, t) {
+		return 0;
+	}
+	if op == OpDiv || op == OpMod || op == OpPow {
+		return EF_READ;
+	}
+	if c.trap_overflow && (op == OpAdd || op == OpSub || op == OpMul || op == OpNeg) && !is_unsigned_int(c, t) {
+		return EF_READ;
+	}
+	return 0;
+}
+
+/* what a call evaluates before its arguments: of `x.sig.emit(a)` it is x */
+pure fn first_operand(e: Expr, callee: Expr) -> borrow(callee) ?Expr {
+	if e.builtin == BCallClosure {
+		return some callee;
+	}
+	match callee.k {
+		EField { obj, .. } => {
+			if e.builtin == BNone && !e.is_method {
+				/* `module.f(x)` */
+				return none;
+			}
+			if e.builtin == BSignalEmit || e.builtin == BSignalConnect || e.builtin == BNotify {
+				match obj.k {
+					EField { obj = recv, .. } => return some recv,
+					_ => {}
+				}
+			}
+			return some obj;
+		}
+		_ => return none,
+	}
+}
+
+fn mark_call(c: Compiler, e: Expr, callee: Expr, args: [Expr]) -> i64 {
+	var xs: [borrow Expr] = [];
+	if (e.builtin == BTake || e.builtin == BReplace) && args.len() == 2 {
+		/* the new value, then the place */
+		return mark_store(c, args[0], args[1], true) | EF_READ | EF_ACT | EF_SET;
+	}
+	var f = 0;
+	match first_operand(e, callee) {
+		some r => {
+			f = mark_expr(c, r);
+			xs.push(r);
+		}
+		none => {}
+	}
+	f = f | mark_exprs(c, args);
+	for a in args {
+		xs.push(a);
+	}
+	mark_siblings(xs);
+	if e.builtin == BArrayRemove && args.len() == 1 && changes_state(args[0]) {
+		/* checked against the length the array has afterwards */
+		args[0].spill = true;
+	}
+	if !quiet_call(c, e) {
+		return f | EF_READ | EF_ACT;
+	}
+	if e.builtin == BDup || e.builtin == BOptIsSome || e.builtin == BOptIsNone || e.builtin == BNewRaw || e.builtin == BRef {
+		return f;
+	}
+	if e.builtin == BNone && item_of(c, e.item).k is IExternFn && xs.len() > 0 {
+		/* C the prototype calls pure, of values nothing changes */
+		var fixed = true;
+		for x in xs {
+			fixed = fixed && is_fixed(c, x.ty);
+		}
+		if fixed {
+			return f;
+		}
+	}
+	return f | EF_READ;
+}
+
+/*
+ * a store: the value runs first, then what the target is made of, then an
+ * element is looked for (or, with `+=`, the old value read). `reads`: the
+ * place itself is read or looked for.
+ */
+fn mark_store(c: Compiler, target: Expr, value: Expr, reads: bool) -> i64 {
+	let v = mark_expr(c, value);
+	var f = mark_expr(c, target);
+	if !reads {
+		match target.k {
+			EField { obj, .. } => {
+				f = obj.eff;
+			}
+			EIdent { .. } => {
+				f = 0;
+			}
+			_ => {}
+		}
+	}
+	value.spill = order_seen(v, f);
+	return v | f;
+}
+
+fn mark_arms(c: Compiler, scrut: Expr, arms: [Arm]) -> i64 {
+	var f = 0;
+	var guards = 0;
+	for a in arms {
+		guards = guards | mark_opt(c, a.guard);
+		f = f | mark_expr(c, a.body);
+	}
+	match scrut.k {
+		ETuple { elems } => {
+			/* one variable a column, read again by the later arms */
+			for x in elems {
+				x.spill = x.spill || order_seen(x.eff, guards);
+			}
+		}
+		_ => {
+			scrut.spill = order_seen(scrut.eff, guards);
+		}
+	}
+	return f | guards;
+}
+
+/* mark e and everything in it; its effects */
+fn mark_expr(c: Compiler, e: Expr) -> i64 {
+	let f = effects(c, e);
+	e.eff = f;
+	return f;
+}
+
+fn effects(c: Compiler, e: Expr) -> i64 {
+	if e.is_ctor {
+		return 0;
+	}
+	match e.k {
+		EInt { .. } => return 0,
+		EFloat { .. } => return 0,
+		EChar { .. } => return 0,
+		EBool { .. } => return 0,
+		ENone => return 0,
+		EEnumShort { .. } => return 0,
+		EUuid { .. } => return 0,
+		EHole => return 0,
+		EStr { parts } => {
+			var f = 0;
+			var xs: [borrow Expr] = [];
+			for pt in parts {
+				match pt.expr {
+					some x => {
+						f = f | mark_expr(c, x);
+						xs.push(x);
+					}
+					none => {}
+				}
+			}
+			mark_siblings(xs);
+			return f;
+		}
+		ESome { inner } => return mark_expr(c, inner),
+		EIdent { .. } => {
+			if e.builtin == BFnValue || e.sym < 0 || e.sym >= c.syms.len() {
+				return 0;
+			}
+			let s = c.syms[e.sym];
+			var f = 0;
+			if e.moved || e.mode == MLocalOwn {
+				f = EF_MOVE;
+			}
+			if s.mutable {
+				f = f | EF_LOCAL;
+				if s.is_capture {
+					/* the closure's own state: calling it again changes it */
+					f = f | EF_READ;
+				}
+			}
+			return f;
+		}
+		EField { obj, .. } => {
+			if e.builtin == BFnValue || e.sym >= 0 {
+				return 0;
+			}
+			let f = mark_expr(c, obj);
+			if e.builtin == BProp {
+				return f | EF_READ | EF_ACT;
+			}
+			if obj.ty >= 0 && c.types[obj.ty].kind == KTuple {
+				return f;
+			}
+			return f | EF_READ;
+		}
+		EIndex { obj, index } => {
+			let f = mark_expr(c, obj) | mark_expr(c, index);
+			let xs: [borrow Expr] = [obj, index];
+			mark_siblings(xs);
+			/* the element is looked for when both are known */
+			index.spill = changes_state(index);
+			return f | EF_READ;
+		}
+		ESlice { obj, lo, hi } => {
+			let f = mark_expr(c, obj) | mark_expr(c, lo) | mark_opt(c, hi);
+			var xs: [borrow Expr] = [obj, lo];
+			match hi {
+				some h => xs.push(h),
+				none => {}
+			}
+			mark_siblings(xs);
+			return f | EF_READ;
+		}
+		EUnary { op, operand } => return mark_expr(c, operand) | op_effect(c, e, op, operand.ty),
+		EBinary { op, lhs, rhs } => {
+			let f = mark_expr(c, lhs) | mark_expr(c, rhs);
+			if op != OpAnd && op != OpOr {
+				let xs: [borrow Expr] = [lhs, rhs];
+				mark_siblings(xs);
+			}
+			return f | op_effect(c, e, op, lhs.ty);
+		}
+		ECast { operand, .. } => return mark_expr(c, operand),
+		EConvert { operand, .. } => return mark_expr(c, operand),
+		/* it may leave the function here */
+		ETry { call } => return mark_expr(c, call) | EF_READ | EF_ACT,
+		ECoalesce { lhs, rhs } => return mark_expr(c, lhs) | mark_expr(c, rhs),
+		EConstruct { fields, .. } => {
+			var f = 0;
+			var xs: [borrow Expr] = [];
+			for fi in fields {
+				f = f | mark_expr(c, fi.value);
+				xs.push(fi.value);
+			}
+			mark_siblings(xs);
+			if e.ty >= 0 && c.types[e.ty].kind == KStruct && item_of(c, c.types[e.ty].item).gtype.len() > 0 {
+				/* GObject's construction runs setters */
+				return f | EF_READ | EF_ACT;
+			}
+			return f;
+		}
+		EArray { elems } => return mark_exprs(c, elems),
+		EMap { keys, vals } => {
+			let f = mark_exprs(c, keys) | mark_exprs(c, vals);
+			for i, k in keys {
+				let xs: [borrow Expr] = [k, vals[i]];
+				mark_siblings(xs);
+			}
+			return f;
+		}
+		ETuple { elems } => {
+			let f = mark_exprs(c, elems);
+			var xs: [borrow Expr] = [];
+			for x in elems {
+				xs.push(x);
+			}
+			mark_siblings(xs);
+			return f;
+		}
+		EMatch { scrut, arms } => {
+			let f = mark_expr(c, scrut);
+			return f | mark_arms(c, scrut, arms);
+		}
+		EIs { operand, .. } => return mark_expr(c, operand),
+		EInline { binds, .. } => {
+			let f = mark_exprs(c, binds);
+			var xs: [borrow Expr] = [];
+			for x in binds {
+				xs.push(x);
+			}
+			mark_siblings(xs);
+			return f | EF_READ | EF_ACT;
+		}
+		EBlock { block, value } => {
+			mark_block(c, block);
+			mark_opt(c, value);
+			return EF_ANY;
+		}
+		EMove { operand } => return mark_expr(c, operand) | EF_MOVE,
+		ELambda { caps, .. } => {
+			var f = 0;
+			for cp in caps {
+				f = f | mark_expr(c, cp.value);
+			}
+			return f;
+		}
+		EAwait { operand } => return mark_expr(c, operand) | EF_READ | EF_ACT,
+		ECommand { words, redir_targets, .. } => {
+			let f = mark_exprs(c, words) | mark_exprs(c, redir_targets);
+			var xs: [borrow Expr] = [];
+			for w in words {
+				xs.push(w);
+			}
+			for t in redir_targets {
+				xs.push(t);
+			}
+			mark_siblings(xs);
+			return f | EF_READ | EF_ACT;
+		}
+		EGlob { pattern } => return mark_expr(c, pattern) | EF_READ | EF_ACT,
+		EOld { operand } => {
+			mark_expr(c, operand);
+			return 0;
+		}
+		EQuant { iter, hi, body, .. } => {
+			let f = mark_expr(c, iter) | mark_opt(c, hi) | mark_expr(c, body);
+			mark_range(iter, hi);
+			return f;
+		}
+		ECall { callee, args } => return mark_call(c, e, callee, args),
+	}
+}
+
+/* is e found through a local that borrows and can be assigned? (one that
+ * owns cannot be assigned while it is iterated) */
+pure fn borrowed_path(c: Compiler, e: Expr) -> bool {
+	return match e.k {
+		EIdent { .. } => e.sym >= 0 && e.sym < c.syms.len() && c.syms[e.sym].mutable && !c.syms[e.sym].ownp,
+		EField { obj, .. } => borrowed_path(c, obj),
+		_ => false,
+	};
+}
+
+/* the ends of a range */
+fn mark_range(lo: Expr, hi: ?Expr) {
+	match hi {
+		some h => {
+			let xs: [borrow Expr] = [lo, h];
+			mark_siblings(xs);
+		}
+		none => {}
+	}
+}
+
+fn mark_contracts(c: Compiler, ks: [Contract]) {
+	for k in ks {
+		mark_expr(c, k.cond);
+	}
+}
+
+fn mark_block(c: Compiler, b: Block) {
+	for s in b.stmts {
+		mark_stmt(c, s);
+	}
+}
+
+fn mark_stmt(c: Compiler, s: Stmt) {
+	mark_contracts(c, s.contracts);
+	match s.k {
+		SLet { init, .. } => {
+			mark_expr(c, init);
+		}
+		SLetTuple { init, .. } => {
+			mark_expr(c, init);
+		}
+		SAssign { target, value, compound, .. } => {
+			mark_store(c, target, value, compound || target.k is EIndex);
+		}
+		SExpr { e } => {
+			mark_expr(c, e);
+		}
+		SIf { cond, then_b, else_s } => {
+			mark_expr(c, cond);
+			mark_block(c, then_b);
+			match else_s {
+				some x => mark_stmt(c, x),
+				none => {}
+			}
+		}
+		SWhile { cond, body } => {
+			mark_expr(c, cond);
+			mark_block(c, body);
+		}
+		SFor { iter, hi, body, .. } => {
+			mark_expr(c, iter);
+			mark_opt(c, hi);
+			mark_range(iter, hi);
+			if hi == none && borrowed_path(c, iter) {
+				/* the body may point the local at another collection: the
+				 * loop goes on over the one it began with */
+				iter.spill = true;
+			}
+			mark_block(c, body);
+		}
+		SReturn { value } => {
+			mark_opt(c, value);
+		}
+		SBlock { body } => mark_block(c, body),
+		_ => {}
+	}
+}
+
+/* every function whose body is a checked tree: no generic templates */
+fn mark_order(c: Compiler) {
+	for md in c.modules {
+		for it in md.items {
+			if !(it.k is IFn) || it.is_generic || !(it.fn_checked || it.lambda_checked) {
+				continue;
+			}
+			mark_contracts(c, it.contracts);
+			match it.k {
+				IFn { body, .. } => mark_block(c, body),
+				_ => {}
+			}
+		}
+	}
+}

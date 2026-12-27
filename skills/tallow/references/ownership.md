@@ -66,10 +66,9 @@ Every borrow is followed to its owner (through fields, elements, match bindings,
 |-----------|------|-----|
 | assign / `remove` / `pop` / `clear` the place a live borrow points at (or above it); a call whose summary may do that | E0613 | use the borrow first, `.dup()` it, or change after the last use |
 | `push` / `insert` / `sort` an array of **tuples** (inline storage) while an element is borrowed | E0613 | same |
-| (0.42) an operand frees what an earlier operand of the same expression borrows (`"${u.name} ${rename(u)}"`, `[u.name, rename(u)]`, `f(u.name, rename(u))`); a guard frees what the scrutinee borrows | E0613 | bind the later operand's result first |
+| (0.42) an operand frees what an earlier operand of the same expression borrows (`"${u.name} ${rename(u)}"`, `[u.name, rename(u)]`, `f(u.name, rename(u))`; the other way round, `f(rename(u), u.name)`, is fine since 0.48); a guard frees what the scrutinee borrows | E0613 | bind the later operand's result first |
 | (0.43) a method argument frees, moves or replaces what the receiver points into (`top(b).push(popped(b))`); reads and other changes are fine, and so is a callee that pops only what it pushed | E0613 | compute the argument in a `let` first |
-| (0.44) an assigned value frees, moves or replaces what the target is in (`xs[0].n = f(xs)`, `+=`, `nums[0] = f(nums)` where f pushes); fine: `xs[i] = xs.pop()`, `replace(p, v)`, and (0.45) `b.one.name = f(b)` / `b.one.n = f(b)?` only when f does not replace `b.one` | E0613 | compute the value in a `let` first |
-| (0.45) an operand frees, moves or replaces what a LATER operand reads through, numbers included (`f(rename(u), u.name)`, `swap(b) + b.one.n`, `f(push_num(b), b.nums[0])`, `b.nums[push_num(b)]`, `b.items[0].log.push(grow_items(b))`); `&&`, `\|\|`, array literals, `match (a, b)` have an order | E0613 | compute the changing operand in a `let` first |
+| (0.48) the target of an assignment frees its value or container (`xs[clear(b)] = b.name`, `b.nest[clear(b)][0] = 1`) | E0613 | compute the index in a `let` first |
 | (0.42) a borrow of a temporary used after its statement / arm / loop | E0603 | name the temporary with `let` |
 | move (`move x`, into an `own` slot) while borrowed | E0614 | use or copy first |
 | owner freed at block / iteration end (incl. `break` / `continue`) while borrowed; a borrow of a local stored into a parameter's `borrow` slot | E0615 | declare the owner outside, or store an owned copy |
@@ -79,6 +78,7 @@ Every borrow is followed to its owner (through fields, elements, match bindings,
 | returns a borrow of a param the signature does not list | E0619 | add it to `borrow(...)` |
 | calls / takes an `unsafe fn` outside `unsafe { }` / `unsafe fn` | E0620 | wrap in `unsafe { }` |
 
+- (0.48) Order: operands left to right (receiver first, constructor fields as written), an assigned value before its target (`xs[i()] = v()` runs `v` first; `n += f()` runs `f` before reading `n`), same on native / gccjit / suet. The C gets a `tlw_oN` variable where the order shows; mark helpers `pure` to keep the C plain.
 - Not a write (never ends a borrow): scalar stores (`it.count = 3`), `push` / `insert` / `sort` on arrays of pointers (`[str]`, `[Item]`) and any map insert, which do not move existing elements (iterations still conflict).
 - Elision: one candidate → that one; a method (`impl` / first param `self`) → the receiver; else write `-> borrow(a, b) T` (`-> borrow(a, b) own T` for an owned result holding borrows; also on `name :: A -> B -> borrow(x) R`). Candidates: borrowed Tallow-owned params whose type can hold what the result points at (its type, or for an owned result the types of its `borrow` slots), and (0.22) `own` params holding borrows of such types — e.g. `pure fn cargs(b_in: own Bc, e: Expr) -> own Bc` with `Bc.c: borrow Compiler` elides to `b_in`.
 - (0.22) An owned argument holding borrows hands them to the call's result: after `let a = step(Acc { c = c })`, `a` still borrows `c`.

@@ -95,6 +95,8 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 :END:
 | Tallow | C | Golden |
 |--------+---+--------|
+| =show(c.n, next(c))=, =show(next(c), next(c))= (0.48) | an operand that a later one could disturb runs first, in a variable: =tlw_o0 = (c)->n; show(tlw_o0, next(c));=; =show(k, next(c))= stays as it is ([[file:../language/syntax.org::#order][evaluation order]]) | eval_order |
+| =c.seen[c.n - 1] = next(c)= (0.48) | the value first: =tlw_o3 = next(c); g_array_index(..) = tlw_o3;= | eval_order |
 | =f :: borrow A -> own B= | prototype + gtk-doc comment with =(transfer none)= / =(transfer full)= | ownership |
 | =obj.method(a)= | =t_method(obj, a)= | values |
 | ="${a} has ${n}"= | =g_strdup_printf("%s has %" G_GINT64_FORMAT, a, (gint64)(n))= | values |

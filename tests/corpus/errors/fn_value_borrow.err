@@ -85,7 +85,7 @@ fn_value_borrow.tlw:87:13: note: `q` borrows `b.run` here
 fn_value_borrow.tlw:89:13: note: the borrow is used here, after the change
     89 | 			print("${q(i + j)}");
        | 			         ^
-fn_value_borrow.tlw:97:17: error[E0613]: `rerun` may change `b.run` while another operand of this expression borrows `b.run`; C runs operands in no fixed order: compute this one in a `let` first
+fn_value_borrow.tlw:97:17: error[E0613]: `rerun` may change `b.run` while another operand of this expression borrows `b.run`; it is looked up before the arguments run: compute them in a `let` first
     97 | 	print("${b.run(rerun(b))}");
        | 	               ^
 fn_value_borrow.tlw:22:4: note: `rerun` changes it here
@@ -97,18 +97,6 @@ fn_value_borrow.tlw:97:13: note: the borrow of `b.run` is taken here
 fn_value_borrow.tlw:97:13: note: the borrow is used here, after the change
     97 | 	print("${b.run(rerun(b))}");
        | 	           ^
-fn_value_borrow.tlw:99:22: error[E0613]: `apply` may change `b.run` while another operand of this expression borrows `b.run`; C runs operands in no fixed order: compute this one in a `let` first
-    99 | 	print("${b.run(1) + apply(current(b), b)}");
-       | 	                    ^
-fn_value_borrow.tlw:22:4: note: `apply` changes it here
-    22 | 	b.run = plus(3);
-       | 	  ^
-fn_value_borrow.tlw:99:13: note: the borrow of `b.run` is taken here
-    99 | 	print("${b.run(1) + apply(current(b), b)}");
-       | 	           ^
-fn_value_borrow.tlw:99:20: note: the borrow is used here, after the change
-    99 | 	print("${b.run(1) + apply(current(b), b)}");
-       | 	                  ^
 fn_value_borrow.tlw:98:11: error[E0617]: `apply` may change `b.run` while another of its arguments borrows `b.run`; pass a copy of one of them, or split the call
     98 | 	print("${apply(b.run, b)}");
        | 	         ^
@@ -136,4 +124,4 @@ fn_value_borrow.tlw:107:2: error[E0617]: `this call` may change `n.visit` while 
 fn_value_borrow.tlw:108:2: error[E0617]: `visit_twice` may change `n` while another of its arguments borrows `n.visit`; pass a copy of one of them, or split the call
    108 | 	visit_twice(n.visit, n);
        | 	^
-tallow: 16 errors
+tallow: 15 errors

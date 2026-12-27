@@ -134,9 +134,13 @@ tlw_user_main(
 	void
 ){
 	{
-		g_autofree gchar *tlw_t0 = NULL;
-		g_autofree gchar *tlw_t1 = NULL;
-		tlw_print((tlw_t1 = g_strdup_printf("%" G_GINT64_FORMAT " %" G_GINT64_FORMAT " %s", (gint64)(half(10)), (gint64)(isqrt(99)), (tlw_t0 = shout("hi")))));
+		gint64 tlw_o0 = 0;
+		gint64 tlw_o1 = 0;
+		g_autofree gchar *tlw_t2 = NULL;
+		g_autofree gchar *tlw_t3 = NULL;
+		tlw_o0 = half(10);
+		tlw_o1 = isqrt(99);
+		tlw_print((tlw_t3 = g_strdup_printf("%" G_GINT64_FORMAT " %" G_GINT64_FORMAT " %s", (gint64)(tlw_o0), (gint64)(tlw_o1), (tlw_t2 = shout("hi")))));
 	}
 }
 

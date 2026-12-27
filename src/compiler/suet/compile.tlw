@@ -77,6 +77,8 @@ struct Bc {
 	dbg_type: own [str],
 	/* a result handed back by a helper (a slot, an index, a patch address) */
 	r: i64,
+	/* the slots of a constructor's values (cinits) */
+	at: own [i64],
 }
 
 /* ---- emitting ---- */
@@ -825,8 +827,10 @@ pure fn cconstruct(b_in: own Bc, e: Expr, inits: [FieldInit]) -> own Bc {
 			return enum_val(b, e.vitem, e.vidx);
 		}
 		let v = variant_of(c, e.vitem, e.vidx);
+		b = cinits(b, inits);
+		let at = replace(b.at, []);
 		for f in v.fields {
-			b = cinit(b, inits, f.name);
+			b = cinit(b, inits, f.name, at);
 		}
 		return op2(b, OP_NEW_REC, e.vitem, e.vidx) |> emit(v.fields.len());
 	}
@@ -840,16 +844,43 @@ pure fn cconstruct(b_in: own Bc, e: Expr, inits: [FieldInit]) -> own Bc {
 		return unsup(b, e.loc, "@gtype classes (GObject subclasses defined in Tallow)");
 	}
 	let fields = item_fields(c, sit);
+	b = cinits(b, inits);
+	let at = replace(b.at, []);
 	for f in fields {
-		b = cinit(b, inits, f.name);
+		b = cinit(b, inits, f.name, at);
 	}
 	return op2(b, OP_NEW_REC, sid, 0) |> emit(fields.len());
 }
 
-pure fn cinit(b_in: own Bc, inits: [FieldInit], name: str) -> own Bc {
+/* the values of a constructor whose order can be seen, as they are
+ * written, in slots: b.r is the first one's, -1 when there is no need */
+pure fn cinits(b_in: own Bc, inits: [FieldInit]) -> own Bc {
 	var b = b_in;
+	var seen = false;
 	for fi in inits {
+		seen = seen || fi.value.spill;
+	}
+	var at: [i64] = [];
+	if seen {
+		for fi in inits {
+			b = cx(b, fi.value);
+			b = tmp(b);
+			let t = b.r;
+			at.push(t);
+			b = op1(b, OP_STORE, t);
+		}
+	}
+	b.at = at;
+	return b;
+}
+
+pure fn cinit(b_in: own Bc, inits: [FieldInit], name: str, at: [i64]) -> own Bc {
+	var b = b_in;
+	for i, fi in inits {
 		if fi.name == name {
+			if i < at.len() {
+				return op1(b, OP_LOAD, at[i]);
+			}
 			return cx(b, fi.value);
 		}
 	}
@@ -1193,6 +1224,18 @@ pure fn cbuiltin(b_in: own Bc, e: Expr, callee: Expr, args: [Expr]) -> own Bc {
 		return creplace(b, e, args[0], args[1]);
 	}
 	if bi == BCallClosure {
+		if callee.spill {
+			/* the closure is looked up before its arguments run */
+			b = cx(b, callee);
+			b = tmp(b);
+			let tf = b.r;
+			b = op1(b, OP_STORE, tf);
+			for a in args {
+				b = cx(b, a);
+			}
+			b = op1(b, OP_LOAD, tf);
+			return op1(b, OP_CALLV, args.len());
+		}
 		for a in args {
 			b = cx(b, a);
 		}
@@ -2118,8 +2161,25 @@ pure fn creplace(b_in: own Bc, e: Expr, place: Expr, value: Expr) -> own Bc {
 	}
 }
 
+/* e's value: from slot `at` when it ran already, else run now */
+pure fn kept(b_in: own Bc, e: Expr, at: i64) -> own Bc {
+	if at >= 0 {
+		return op1(b_in, OP_LOAD, at);
+	}
+	return cx(b_in, e);
+}
+
 pure fn cassign(b_in: own Bc, s: Stmt, target: Expr, value: Expr, compound: bool, op: Op) -> own Bc {
 	var b = b_in;
+	/* the value runs before the target; where that can be seen it does so
+	 * here, into a slot (tallowc.order) */
+	var tv = -1;
+	if value.spill {
+		b = cx(b, value);
+		b = tmp(b);
+		tv = b.r;
+		b = op1(b, OP_STORE, tv);
+	}
 	match target.k {
 		EIdent { .. } => {
 			if target.sym < 0 {
@@ -2127,10 +2187,10 @@ pure fn cassign(b_in: own Bc, s: Stmt, target: Expr, value: Expr, compound: bool
 			}
 			if compound {
 				b = load_sym(b, target.sym);
-				b = cx(b, value);
+				b = kept(b, value, tv);
 				b = arith(b, op, target.ty);
 			} else {
-				b = cx(b, value);
+				b = kept(b, value, tv);
 			}
 			return store_sym(b, target.sym);
 		}
@@ -2146,7 +2206,7 @@ pure fn cassign(b_in: own Bc, s: Stmt, target: Expr, value: Expr, compound: bool
 				b = cx(b, obj);
 				let pn = prop_cname(b, target.item);
 				b = push_str(b, pn);
-				b = cx(b, value);
+				b = kept(b, value, tv);
 				b = ext_prop(b, target.item, false);
 				b = callxr(b, 3);
 				return op0(b, OP_POP);
@@ -2158,10 +2218,10 @@ pure fn cassign(b_in: own Bc, s: Stmt, target: Expr, value: Expr, compound: bool
 			if compound {
 				b = op0(b, OP_DUP);
 				b = op1(b, OP_GETF, fi);
-				b = cx(b, value);
+				b = kept(b, value, tv);
 				b = arith(b, op, target.ty);
 			} else {
-				b = cx(b, value);
+				b = kept(b, value, tv);
 			}
 			return op1(b, OP_SETF, fi);
 		}
@@ -2186,10 +2246,10 @@ pure fn cassign(b_in: own Bc, s: Stmt, target: Expr, value: Expr, compound: bool
 				} else {
 					b = op0(b, OP_AGET);
 				}
-				b = cx(b, value);
+				b = kept(b, value, tv);
 				b = arith(b, op, target.ty);
 			} else {
-				b = cx(b, value);
+				b = kept(b, value, tv);
 			}
 			if k == KMap {
 				return op0(b, OP_MSET);
@@ -2558,7 +2618,7 @@ pure fn compile_program_host(c: Compiler, repl: bool, host: [str], entries: bool
 		exts = [], ext_of = {}, enums = [], enum_of = {}, slots = {}, nslots = 0, cur = -1, lam_caps = {}, caps = [],
 		brk = [], cont = [], fails = [], ens_slot = -1, ens_jumps = [], old_link = -1, old_back = 0, unsupported = [], repl = repl, stmt_pcs = [],
 		bind_names = [], bind_slots = [], host = hs_, tys = [], ty_of = {}, fidx = -1, dbg_fn = [], dbg_slot = [],
-		dbg_name = [], dbg_type = [], r = 0 };
+		dbg_name = [], dbg_type = [], r = 0, at = [] };
 	/* top-level `inline c` (0.28): C the VM cannot run */
 	for md in c.modules {
 		for it in md.items {

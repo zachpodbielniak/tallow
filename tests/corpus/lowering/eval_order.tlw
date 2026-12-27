@@ -1,0 +1,30 @@
+/* an operand gets a variable of its own only where its place in the order
+ * can be seen (0.48) */
+struct Counter {
+	n: i64,
+	seen: [i64],
+}
+
+fn next(c: Counter) -> i64 {
+	c.n += 1;
+	return c.n;
+}
+
+pure fn twice(n: i64) -> i64 {
+	return n * 2;
+}
+
+fn show(a: i64, b: i64) {
+	print("${a} ${b}");
+}
+
+fn main() {
+	let c = Counter { n = 0, seen = [0, 0] };
+	let k = 7;
+	show(c.n, next(c));
+	show(next(c), next(c));
+	show(k, next(c));
+	show(twice(k), c.n);
+	c.seen[c.n - 4] = next(c);
+	c.n = next(c);
+}

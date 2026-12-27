@@ -454,6 +454,18 @@ A review of 0.41 found calls the suet sandbox let through and borrows the checke
 - *A reference for the call.* Loans cannot see a closure that replaces its own field: the call =b.next(b)= is one step, and refusing it would refuse every handler that gets its owner. In a GObject there is no loan at all. A parameter is no better off: in =apply(b.next, b)= the last use of =f= is the call that frees it. So the call takes a reference, unless a local owns the closure or its type is =pure fn=.
 - *=b.run(f(b))= is refused when f replaces =b.run=.* The reference would make it safe, but suet looks for the closure after the arguments and C before: they would call different ones. It is an operand like the others (0.45).
 
+** Operands run left to right (0.48)
+:PROPERTIES:
+:CUSTOM_ID: evaluation-order
+:END:
+This replaces what 0.43 to 0.45 decided about an order C does not give.
+
+- *An order, not a refusal.* =show(c.n, next(c))= printed different numbers natively and on suet, and so did =f(next(c), next(c))=. Refusing it would need the borrow checker to follow plain numbers, and would refuse code that reads well. Left to right is what everyone expects and what suet does.
+- *A variable only where it shows.* =tallowc.order= gives every expression its effects (reads what a call may change, reads a local, acts, assigns a local) and marks an operand only when it and a later one collide. =f(g(x), 3)= stays =f(g(x), 3)=. Two calls that are not =pure= collide, as both may print; declaring one =pure= removes the variable.
+- *The value before the target.* Rust does the same. The target is then looked for in a world that no longer changes, so there is nothing left to refuse, and native C and suet cannot store into different objects. The compound forms follow the same rule, which is also what the overflow-checked C has always done (=tlw_trap_add_to_i64(&n, f())=).
+- *The borrow checker got smaller.* With an order, an operand is held only against what comes after it. The peeking at later operands (=b_lead=, =b_peek=) of 0.45 is gone, and with it the quadratic time: 900 calls joined by =+= took seconds to check, now a few milliseconds.
+- *A loop keeps its collection.* =for x in b.xs= where the body points the borrowing local =b= elsewhere went on over the other collection in C, and over the first on suet. It keeps the first.
+
 ** Fields of shared objects: refuse, by class and field, over the whole program (0.47)
 :PROPERTIES:
 :CUSTOM_ID: shared-fields

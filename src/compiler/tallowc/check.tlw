@@ -14,6 +14,7 @@ import tallowc.diag;
 import tallowc.ast;
 import tallowc.types;
 import tallowc.parser;
+import tallowc.order;
 import tallowc.borrow;
 import tallowc.caps;
 import tallowc.units;
@@ -6181,7 +6182,8 @@ fn check_let_tuple(c: Compiler, s: Stmt, names: [str], mutable: bool, init: Expr
 	}
 }
 
-/* the frame of an expression whose operands C evaluates in no fixed order */
+/* the frame of an expression whose operands may not both move and read a
+ * local, whichever comes first */
 pure fn opens_arg_frame(e: Expr) -> bool {
 	return match e.k {
 		ECall { .. } => true,
@@ -6217,7 +6219,7 @@ fn close_arg_frame(c: Compiler, ordered: bool) {
 		if !ordered && (reads[k] ?? 0) >= 2 {
 			let li = moves[k] ?? 0;
 			let n = c.syms[k].name;
-			c.d.error(c.move_locs[li], "E0604", "`${n}` is moved here and read by another operand of the same expression; C evaluates operands in no fixed order, so bind what you need from `${n}` first");
+			c.d.error(c.move_locs[li], "E0604", "`${n}` is moved here and read by another operand of the same expression; bind what you need from `${n}` first");
 		}
 	}
 	if c.arg_reads.len() > 0 {
@@ -8977,6 +8979,11 @@ fn compiler_check(c: Compiler) -> bool {
 	check_reload_state(c);
 	if c.d.errors == 0 && !c.analysis {
 		erase_newtypes(c);
+	}
+	/* the order operands run in (0.48): for the borrow checker, the emitter
+	 * and suet */
+	if c.d.errors == 0 && !c.analysis {
+		mark_order(c);
 	}
 	/* the borrow checker (tallow 0.17): pure passes, reported here */
 	if c.d.errors == 0 && !c.analysis {

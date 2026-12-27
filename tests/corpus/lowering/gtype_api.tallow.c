@@ -551,7 +551,11 @@ shop_store_stock(
 	const gchar *name,
 	gint count
 ){
-	g_ptr_array_add((self)->items, shop_item__new(g_strdup(name), count));
+	{
+		GPtrArray *tlw_v0 = NULL;
+		tlw_v0 = (self)->items;
+		g_ptr_array_add(tlw_v0, shop_item__new(g_strdup(name), count));
+	}
 }
 
 /**
@@ -624,47 +628,49 @@ tlw_user_main(
 			}
 			else {
 				g_autoptr(GError) e = g_steal_pointer(&tlw_err);
-				g_autofree gchar *tlw_t3 = NULL;
-				tlw_print((tlw_t3 = g_strdup_printf("error %s: %s", tlw_bool_str(g_error_matches(e, shop_shop_error_quark(), (gint)(SHOP_SHOP_ERROR_EMPTY))), (e)->message)));
+				gboolean tlw_o3 = 0;
+				g_autofree gchar *tlw_t4 = NULL;
+				tlw_o3 = g_error_matches(e, shop_shop_error_quark(), (gint)(SHOP_SHOP_ERROR_EMPTY));
+				tlw_print((tlw_t4 = g_strdup_printf("error %s: %s", tlw_bool_str(tlw_o3), (e)->message)));
 			}
 		}
 		shop_store_stock(s, "apple", 3);
 		{
-			gint tlw_m4 = 0;
-			gint tlw_r5 = 0;
-			tlw_r5 = shop_store_sell(s, &tlw_err);
-			(void)tlw_r5;
+			gint tlw_m5 = 0;
+			gint tlw_r6 = 0;
+			tlw_r6 = shop_store_sell(s, &tlw_err);
+			(void)tlw_r6;
 			if ((tlw_err == NULL)) {
 				gint n_2 = 0;
-				n_2 = tlw_r5;
-				tlw_m4 = n_2;
+				n_2 = tlw_r6;
+				tlw_m5 = n_2;
 			}
 			else {
 				g_clear_error(&tlw_err);
-				tlw_m4 = (-1);
+				tlw_m5 = (-1);
 			}
-			got = tlw_m4;
+			got = tlw_m5;
 		}
 		{
-			g_autofree gchar *tlw_t6 = NULL;
-			tlw_print((tlw_t6 = g_strdup_printf("got %d, sales %u", (gint)(got), (guint)((s)->sales))));
+			g_autofree gchar *tlw_t7 = NULL;
+			tlw_print((tlw_t7 = g_strdup_printf("got %d, sales %u", (gint)(got), (guint)((s)->sales))));
 		}
 		shop_store_set_open((ShopStore *)(s), FALSE);
 		shop_store_stock(s, "pear", 1);
 		{
-			gint tlw_r7 = 0;
-			tlw_r7 = shop_store_sell(s, &tlw_err);
-			(void)tlw_r7;
+			gint tlw_r8 = 0;
+			tlw_r8 = shop_store_sell(s, &tlw_err);
+			(void)tlw_r8;
 			if ((tlw_err == NULL)) {
 				gint n_3 = 0;
-				g_autofree gchar *tlw_t8 = NULL;
-				n_3 = tlw_r7;
-				tlw_print((tlw_t8 = g_strdup_printf("sold %d", (gint)(n_3))));
+				g_autofree gchar *tlw_t9 = NULL;
+				n_3 = tlw_r8;
+				tlw_print((tlw_t9 = g_strdup_printf("sold %d", (gint)(n_3))));
 			}
 			else {
 				g_autoptr(GError) e_2 = g_steal_pointer(&tlw_err);
-				g_autofree gchar *tlw_t9 = NULL;
-				tlw_print((tlw_t9 = g_strdup_printf("error closed %s", tlw_bool_str(g_error_matches(e_2, shop_shop_error_quark(), (gint)(SHOP_SHOP_ERROR_CLOSED))))));
+				g_autofree gchar *tlw_t10 = NULL;
+				tlw_print((tlw_t10 = g_strdup_printf("error closed %s", tlw_bool_str(g_error_matches(e_2, shop_shop_error_quark(), (gint)(SHOP_SHOP_ERROR_CLOSED))))));
 			}
 		}
 	}

@@ -185,48 +185,37 @@ print(cur);
 
 An owned value may hold borrows: =[borrow T]=, a struct with a =borrow= field, a sum with such a payload, a tuple with a borrowed element, and (0.42) anything that owns one of these, however deep. It is followed like a borrow, into and out of containers: what =pop=, =take= and =replace= give back still borrows what the removed value borrowed.
 
-The operands of one expression are evaluated in no fixed order, and C keeps the ones it has while it runs the rest. So an operand is borrowed until the expression is complete (0.42): in ="${u.name} ${rename(u)}"= the first part would be freed by the second (E0613). The same holds for the scrutinee of a =match= while guards run.
-
-No order means both ways (0.45): an operand is held against the ones before it as well, because C may have read half of it when an earlier one runs. That goes for everything it reads /through/: a number is a copy, but =b.one.n= is read from =b.one=, and =b.nums[0]= from the memory of the array.
+Operands run left to right ([[file:syntax.org::#order][evaluation order]]), and an operand that has run is borrowed until the expression is complete (0.42): in ="${u.name} ${rename(u)}"= the first part would be freed by the second (E0613). The same holds for the scrutinee of a =match= while guards run. An operand that comes /after/ the change reads what is there then (0.48):
 
 #+begin_src tallow
-both(rename(u), u.name);           /* E0613: rename frees u.name */
-print("${swap(b) + b.one.n}");     /* E0613: swap replaces b.one, where n is read */
-sum(push_num(b), b.nums[0]);       /* E0613: a push moves the array's memory */
-both(bump(u), u.name);             /* fine: bump changes u.n only */
-let r = rename(u);                 /* the fix: the change first */
-both(r, u.name);
+both(u.name, rename(u));           /* E0613: rename frees u.name, which is evaluated already */
+both(rename(u), u.name);           /* fine: the new name */
+print("${swap(b) + b.one.n}");     /* fine: n of the new b.one */
+print("${b.one.n + swap(b)}");     /* fine: the number is a copy */
+sum(b.nums[push_num(b)], 1);       /* fine: the element is looked for after the push */
+let r = rename(u);                 /* the fix for the first line */
+both(u.name, r);
 #+end_src
 
-Operands are the arguments of a call and its receiver, what is called (=b.tool.run(..)=), the sides of a binary operator, the fields of a constructor and the elements of a tuple, the parts of a string, an index and what it indexes, the bounds of a slice, a map literal's key and its value. These have an order, and are held only against what comes after them: =&&=, =||= and =??=, the elements of an array literal, the pairs of a map literal, the words of a command, the elements of a =match (a, b)=. A call with =?=, a =match=, a block and an =await= inside an expression are complete before the rest of it starts, so they do not disturb a later operand.
+Operands are the arguments of a call and its receiver, what is called (=b.tool.run(..)=), the sides of a binary operator, the fields of a constructor (as they are written), the elements of a tuple or a literal, the parts of a string, an index and what it indexes, the bounds of a slice, a map literal's key and its value, the words of a command.
 
 A method's receiver is /reserved/ while its arguments are evaluated, and used at the call (0.43), like Rust's two-phase borrows. An argument may read the receiver, and may change things, as long as nothing it does may free, move or replace what the receiver points into:
 
 #+begin_src tallow
 top(b).push(count(b));             /* fine: count changes b.note and b.n */
-b.items[0].log.push(grow(b));      /* E0613 (0.45): a push moves the slots of b.items, where C looks for b.items[0] */
 b.items[0].log.push(clear_all(b)); /* E0613: clear_all frees b.items[0] */
 let s = clear_all(b);              /* the fix: the argument first, then the receiver */
 b.log.push(s);
 #+end_src
 
-The target of an assignment is held in the same way while the value is computed (0.44), because C may have found it already:
+An assigned value runs before its target is looked for (0.48), so it may free, replace or grow what the target is found through; the store goes to what is there afterwards. The other way round is an error: the value is held while the target's own operands run, and the container of an element while the index runs:
 
 #+begin_src tallow
-b.items[0].n = clear_all(b);       /* E0613: clear_all frees b.items[0]; the same for += */
-b.nums[0] = add_num(b);            /* E0613: a push moves the numbers, which are stored inline */
-b.names[0] = clear_names(b);       /* fine: the array itself stays */
-b.nums[0] = b.nums.pop();          /* fine: a pop moves nothing */
-let v = clear_all(b);              /* the fix: the value first, then the target */
-b.items[0].n = v;
+b.items[0].n = clear_all(b);       /* fine: stored into the new b.items[0]; the same for += */
+b.nums[0] = add_num(b);            /* fine: the slot is looked for after the push */
+b.names[clear_names(b)] = b.names[0];   /* E0613: the index frees the value */
+b.nest[0][clear_nest(b)] = 1;      /* E0613: the index frees b.nest[0] */
 #+end_src
-
-What is held is what the store writes through: the struct of a field, the array or the map of an element (and a map's key), and the slot of an element stored inline (numbers, tuples). The slot is not held where the C code has the value complete before it looks for it, so there the value may grow the array: an owned tuple in an array named directly (=b.pairs[0] = (1, f(b))=), and a value that is a call with =?= (=b.nums[0] = f(b)?=). The container itself is held there too (0.45): a value that replaces it would be stored into the new one by native C and into the old one by suet.
-
-Not held at all:
-
-- =take(p)= and =replace(p, v)=, whatever =p= is;
-- a local, and an element of a tuple in one.
 
 Elements of arrays of pointers (=[str]=, =[User]=) and every map value are separate allocations: a =push= or =insert= does not move them, so a borrow of one survives growing the collection (it does not survive =remove=, =pop=, =clear=, or assigning that element). Elements stored inline — tuples in arrays — move when the array grows, so =push=, =insert= and =sort= end borrows of them too. This is a guarantee of the language, not only of the C backend.
 
@@ -368,6 +357,7 @@ fn main() {
 :PROPERTIES:
 :CUSTOM_ID: phases
 :END:
+- *0.48.0:* operands run left to right and an assigned value before its target, on every backend, so an operand is held only against the ones after it; what 0.44 and 0.45 refused because C might have looked at a later operand or at the target already compiles. New: the value is held while the target of its assignment is looked for.
 - *0.47.0:* what is read from a field of a =@gtype= object is a borrow that ends when the field may be freed, by a visible change, a call, or code the program runs without naming it ([[#shared-fields][fields of shared objects]]); until 0.46 nothing was reported and the program read freed memory. An object cannot keep a borrow (E0615). A function that takes an object and a string and returns a borrow may have to say which one it points into (E0618). To fix refused code, take =.dup()= or =.ref()= at the read, or move the read behind the change.
 - *0.46.0:* a function value read out of a place is a borrow of it, also as an argument, a result, a loop variable or a match binding; until 0.45 it was not followed, and native C could call a freed closure. A call holds a reference to its closure, unless a local owns it or it is a =pure fn=. =f.ref()= makes an owned reference. To fix refused code, take =.ref()=, or use the function before the change.
 - *0.45.0:* an operand is held against the ones before it too, and so is all it reads through (also for a number, and the slot of an array that may grow); the container of an assignment's target is held in every form, where 0.44 left out =b.one.name = f(b)= and =b.one.n = f(b)?=. What is refused could read freed memory in native C, or stored into different objects natively and on suet. To fix it, compute the operand or the value in a =let= first.

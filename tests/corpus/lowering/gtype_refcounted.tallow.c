@@ -305,19 +305,21 @@ tlw_user_main(
 		m = tlw_str_map_new((GDestroyNotify)cnt_ticket_unref);
 		g_hash_table_insert(m, g_strdup("x"), cnt_ticket_ref(t));
 		{
-			g_autofree gchar *tlw_t1 = NULL;
-			tlw_print((tlw_t1 = g_strdup_printf("%s %" G_GINT64_FORMAT " %" G_GINT64_FORMAT " %" G_GINT64_FORMAT "; released %" G_GINT64_FORMAT, cnt_ticket_get_label(shared), (gint64)(((gint64)(all)->len)), (gint64)(((gint64)g_hash_table_size(m))), (gint64)(((gint64)((shared)->parts)->len)), (gint64)(((gint64)((o)->released)->len)))));
+			const gchar *tlw_o1 = NULL;
+			g_autofree gchar *tlw_t2 = NULL;
+			tlw_o1 = cnt_ticket_get_label(shared);
+			tlw_print((tlw_t2 = g_strdup_printf("%s %" G_GINT64_FORMAT " %" G_GINT64_FORMAT " %" G_GINT64_FORMAT "; released %" G_GINT64_FORMAT, tlw_o1, (gint64)(((gint64)(all)->len)), (gint64)(((gint64)g_hash_table_size(m))), (gint64)(((gint64)((shared)->parts)->len)), (gint64)(((gint64)((o)->released)->len)))));
 		}
 		g_ptr_array_set_size(all, 0);
 	}
 	u = cnt_ticket_new(o, 2);
 	{
-		g_autofree gchar *tlw_t2 = NULL;
-		tlw_print((tlw_t2 = g_strdup_printf("released %" G_GINT64_FORMAT ": %" G_GINT64_FORMAT, (gint64)(((gint64)((o)->released)->len)), (gint64)(g_array_index((o)->released, gint64, tlw_index(0, (o)->released->len))))));
+		g_autofree gchar *tlw_t3 = NULL;
+		tlw_print((tlw_t3 = g_strdup_printf("released %" G_GINT64_FORMAT ": %" G_GINT64_FORMAT, (gint64)(((gint64)((o)->released)->len)), (gint64)(g_array_index((o)->released, gint64, tlw_index(0, (o)->released->len))))));
 	}
 	{
-		g_autofree gchar *tlw_t3 = NULL;
-		tlw_print((tlw_t3 = g_strdup_printf("%s", (u)->label)));
+		g_autofree gchar *tlw_t4 = NULL;
+		tlw_print((tlw_t4 = g_strdup_printf("%s", (u)->label)));
 	}
 }
 

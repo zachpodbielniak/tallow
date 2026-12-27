@@ -1,6 +1,5 @@
-/* E0613: C runs the operands of an expression in no fixed order, so an
- * operand may not free, move or replace what a LATER one reads through
- * either: C may have read half of that one already */
+/* an operand may free, move or replace what a later one reads through: that
+ * one is not looked at before (0.48; E0613 in 0.45) */
 struct User {
 	name: str,
 	n: i64,
@@ -11,10 +10,6 @@ struct Held {
 	k: i64,
 }
 
-struct Tool {
-	run: fn(i64) -> i64,
-}
-
 struct Two {
 	a: i64,
 	b: str,
@@ -22,7 +17,6 @@ struct Two {
 
 struct Box {
 	one: User,
-	tool: Tool,
 	users: [User],
 	nums: [i64],
 	counts: {str: i64},
@@ -50,12 +44,6 @@ fn swap(b: Box) -> i64 {
 	return 0;
 }
 
-fn retool(b: Box) -> i64 {
-	let k = 3;
-	b.tool = Tool { run = \[k](x: i64) -> x + k };
-	return 1;
-}
-
 fn grow(b: Box) -> i64 {
 	b.nums.push(4);
 	b.users.push(User { name = "more".dup(), n = 1 });
@@ -64,6 +52,7 @@ fn grow(b: Box) -> i64 {
 
 fn no_users(b: Box) -> i64 {
 	b.users.clear();
+	b.users.push(user("only"));
 	return 1;
 }
 
@@ -93,17 +82,16 @@ fn text(b: Box) -> own str {
 }
 
 fn arguments(b: Box, u: User) -> () ! GError {
-	both(rename(u), u.name);
-	both(rename(u), name_of(u));
-	both(rename(u), name_try(u)?);
-	both(rename(u), hold(u).t);
-	with(rename(u), hold(u));
-	with(rename(u), Held { t = u.name, k = 2 });
-	sum3(1, no_users(b), b.users[0].n);
+	print("${both(rename(u), u.name)}");
+	print("${both(rename(u), name_of(u))}");
+	print("${both(rename(u), name_try(u)?)}");
+	print("${both(rename(u), hold(u).t)}");
+	print("${with(rename(u), hold(u))}");
+	print("${with(rename(u), Held { t = u.name, k = 2 })}");
+	print("${sum3(1, no_users(b), b.users[0].n)}");
 }
 
 fn operators(b: Box, u: User) {
-	/* a number is copied, but it is read through memory that may be gone */
 	print("${swap(b) + b.one.n}");
 	print("${b.one.n + swap(b)}");
 	print("${swap(b)} ${b.one.name}");
@@ -117,16 +105,26 @@ fn operators(b: Box, u: User) {
 }
 
 fn places(b: Box) {
-	/* the slot moves when the array grows */
-	sum3(grow(b), b.nums[0], 1);
-	sum3(b.nums[0], grow(b), 1);
+	/* the slot moves when the array grows: it is looked for afterwards */
+	print("${sum3(grow(b), b.nums[0], 1)}");
+	print("${sum3(b.nums[0], grow(b), 1)}");
 	print("${b.nums[grow(b)]}");
 	print("${b.users[grow(b)].n}");
 	print("${table(b)[b.one.name] ?? 0}");
 	print("${text(b)[b.one.n]}");
 	print(text(b)[b.one.n..2]);
-	/* what is called is an operand too */
-	print("${b.tool.run(retool(b))}");
 }
 
-fn main() {}
+fn user(name: str) -> own User {
+	return User { name = name.dup(), n = 5 };
+}
+
+fn main() {
+	let b = Box { one = user("first"), users = [user("a"), user("b")], nums = [1, 2, 3], counts = {"first": 1, "new one": 2} };
+	match arguments(b, b.one) {
+		ok _ => {}
+		err e => print(e.message),
+	}
+	operators(b, user("u"));
+	places(b);
+}

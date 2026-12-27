@@ -1,199 +1,52 @@
-assign_target_borrow.tlw:76:17: error[E0613]: `cleared` may change `b.items[..]` while the target of this assignment borrows `b.items[..]`; compute the value in a `let` before the assignment
-    76 | 	b.items[0].n = cleared(b);
-       | 	               ^
-assign_target_borrow.tlw:30:10: note: `cleared` changes it here
-    30 | 	b.items.clear();
-       | 	        ^
-assign_target_borrow.tlw:76:9: note: the borrow of `b.items[..]` is taken here
-    76 | 	b.items[0].n = cleared(b);
+assign_target_borrow.tlw:32:9: error[E0613]: `cleared` may change `b.items[..]` while `it` borrows `b.items[..]`
+    32 | 	it.n = cleared(b);
        | 	       ^
-assign_target_borrow.tlw:76:13: note: the borrow is used here, after the change
-    76 | 	b.items[0].n = cleared(b);
-       | 	           ^
-assign_target_borrow.tlw:77:20: error[E0613]: `cleared_text` may change `b.items[..]` while the target of this assignment borrows `b.items[..]`; compute the value in a `let` before the assignment
-    77 | 	b.items[0].name = cleared_text(b);
-       | 	                  ^
-assign_target_borrow.tlw:30:10: note: `cleared_text` changes it here
-    30 | 	b.items.clear();
+assign_target_borrow.tlw:20:10: note: `cleared` changes it here
+    20 | 	b.items.clear();
        | 	        ^
-assign_target_borrow.tlw:77:9: note: the borrow of `b.items[..]` is taken here
-    77 | 	b.items[0].name = cleared_text(b);
-       | 	       ^
-assign_target_borrow.tlw:77:13: note: the borrow is used here, after the change
-    77 | 	b.items[0].name = cleared_text(b);
-       | 	           ^
-assign_target_borrow.tlw:78:12: error[E0613]: `replaced` may change `b.one` while the target of this assignment borrows `b.one`; compute the value in a `let` before the assignment
-    78 | 	b.one.n = replaced(b);
-       | 	          ^
-assign_target_borrow.tlw:49:4: note: `replaced` changes it here
-    49 | 	b.one = item("new");
-       | 	  ^
-assign_target_borrow.tlw:78:4: note: the borrow of `b.one` is taken here
-    78 | 	b.one.n = replaced(b);
-       | 	  ^
-assign_target_borrow.tlw:78:8: note: the borrow is used here, after the change
-    78 | 	b.one.n = replaced(b);
-       | 	      ^
-assign_target_borrow.tlw:79:35: error[E0613]: `rekeyed` may change `b.by_name[..]` while the target of this assignment borrows `b.by_name[..]`; compute the value in a `let` before the assignment
-    79 | 	b.by_name["k"].expect("set").n = rekeyed(b);
-       | 	                                 ^
-assign_target_borrow.tlw:62:12: note: `rekeyed` changes it here
-    62 | 	b.by_name.remove("k");
-       | 	          ^
-assign_target_borrow.tlw:79:17: note: the borrow of `b.by_name[..]` is taken here
-    79 | 	b.by_name["k"].expect("set").n = rekeyed(b);
-       | 	               ^
-assign_target_borrow.tlw:79:31: note: the borrow is used here, after the change
-    79 | 	b.by_name["k"].expect("set").n = rekeyed(b);
-       | 	                             ^
-assign_target_borrow.tlw:80:21: error[E0613]: `popped` may change `b.stack[..]` while the target of this assignment borrows `b.stack[..]`; compute the value in a `let` before the assignment
-    80 | 	b.stack.last().n = popped(b);
-       | 	                   ^
-assign_target_borrow.tlw:67:17: note: `popped` changes it here
-    67 | 	return b.stack.pop().n;
-       | 	               ^
-assign_target_borrow.tlw:80:10: note: the borrow of `b.stack[..]` is taken here
-    80 | 	b.stack.last().n = popped(b);
-       | 	        ^
-assign_target_borrow.tlw:80:17: note: the borrow is used here, after the change
-    80 | 	b.stack.last().n = popped(b);
-       | 	               ^
-assign_target_borrow.tlw:82:9: error[E0613]: `cleared` may change `b.items[..]` while the target of this assignment borrows `b.items[..]`; compute the value in a `let` before the assignment
-    82 | 	it.n = cleared(b);
-       | 	       ^
-assign_target_borrow.tlw:30:10: note: `cleared` changes it here
-    30 | 	b.items.clear();
-       | 	        ^
-assign_target_borrow.tlw:82:2: note: the borrow of `b.items[..]` is taken here
-    82 | 	it.n = cleared(b);
-       | 	^
-assign_target_borrow.tlw:82:5: note: the borrow is used here, after the change
-    82 | 	it.n = cleared(b);
-       | 	   ^
-assign_target_borrow.tlw:86:18: error[E0613]: `cleared` may change `b.items[..]` while the target of this assignment borrows `b.items[..]`; compute the value in a `let` before the assignment
-    86 | 	b.items[0].n += cleared(b);
+assign_target_borrow.tlw:31:18: note: `it` borrows `b.items[..]` here
+    31 | 	let it = b.items[0];
        | 	                ^
-assign_target_borrow.tlw:30:10: note: `cleared` changes it here
-    30 | 	b.items.clear();
-       | 	        ^
-assign_target_borrow.tlw:86:9: note: the borrow of `b.items[..]` is taken here
-    86 | 	b.items[0].n += cleared(b);
-       | 	       ^
-assign_target_borrow.tlw:86:13: note: the borrow is used here, after the change
-    86 | 	b.items[0].n += cleared(b);
-       | 	           ^
-assign_target_borrow.tlw:87:13: error[E0613]: `replaced` may change `b.one` while the target of this assignment borrows `b.one`; compute the value in a `let` before the assignment
-    87 | 	b.one.n -= replaced(b);
-       | 	           ^
-assign_target_borrow.tlw:49:4: note: `replaced` changes it here
-    49 | 	b.one = item("new");
-       | 	  ^
-assign_target_borrow.tlw:87:4: note: the borrow of `b.one` is taken here
-    87 | 	b.one.n -= replaced(b);
-       | 	  ^
-assign_target_borrow.tlw:87:8: note: the borrow is used here, after the change
-    87 | 	b.one.n -= replaced(b);
-       | 	      ^
-assign_target_borrow.tlw:88:15: error[E0613]: `grown` may change `b.ints` while the target of this assignment borrows `b.ints[..]`; compute the value in a `let` before the assignment
-    88 | 	b.ints[0] += grown(b);
-       | 	             ^
-assign_target_borrow.tlw:55:9: note: `grown` changes it here
-    55 | 	b.ints.push(1);
-       | 	       ^
-assign_target_borrow.tlw:88:4: note: the borrow of `b.ints[..]` is taken here
-    88 | 	b.ints[0] += grown(b);
-       | 	  ^
-assign_target_borrow.tlw:88:8: note: the borrow is used here, after the change
-    88 | 	b.ints[0] += grown(b);
-       | 	      ^
-assign_target_borrow.tlw:92:14: error[E0613]: `grown` may change `b.ints` while the target of this assignment borrows `b.ints[..]`; compute the value in a `let` before the assignment
-    92 | 	b.ints[0] = grown(b);
-       | 	            ^
-assign_target_borrow.tlw:55:9: note: `grown` changes it here
-    55 | 	b.ints.push(1);
-       | 	       ^
-assign_target_borrow.tlw:92:4: note: the borrow of `b.ints[..]` is taken here
-    92 | 	b.ints[0] = grown(b);
-       | 	  ^
-assign_target_borrow.tlw:92:8: note: the borrow is used here, after the change
-    92 | 	b.ints[0] = grown(b);
-       | 	      ^
-assign_target_borrow.tlw:93:16: error[E0613]: `grown` may change `b.pairs` while the target of this assignment borrows `b.pairs[..]`; compute the value in a `let` before the assignment
-    93 | 	b.pairs[0] = (grown(b), 2);
-       | 	              ^
-assign_target_borrow.tlw:56:10: note: `grown` changes it here
-    56 | 	b.pairs.push((1, 1));
-       | 	        ^
-assign_target_borrow.tlw:93:4: note: the borrow of `b.pairs[..]` is taken here
-    93 | 	b.pairs[0] = (grown(b), 2);
-       | 	  ^
-assign_target_borrow.tlw:93:9: note: the borrow is used here, after the change
-    93 | 	b.pairs[0] = (grown(b), 2);
-       | 	       ^
-assign_target_borrow.tlw:94:17: error[E0613]: `cleared` may change `b.nest[..]` while the target of this assignment borrows `b.nest[..][..]`; compute the value in a `let` before the assignment
-    94 | 	b.nest[0][0] = cleared(b);
-       | 	               ^
-assign_target_borrow.tlw:32:9: note: `cleared` changes it here
-    32 | 	b.nest.clear();
-       | 	       ^
-assign_target_borrow.tlw:94:8: note: the borrow of `b.nest[..][..]` is taken here
-    94 | 	b.nest[0][0] = cleared(b);
-       | 	      ^
-assign_target_borrow.tlw:94:11: note: the borrow is used here, after the change
-    94 | 	b.nest[0][0] = cleared(b);
-       | 	         ^
-assign_target_borrow.tlw:95:12: error[E0613]: `index_clears` may change `b.nest[..]` while the target of this assignment borrows `b.nest[..][..]`; compute the value in a `let` before the assignment
-    95 | 	b.nest[0][index_clears(b)] = 1;
-       | 	          ^
-assign_target_borrow.tlw:71:9: note: `index_clears` changes it here
-    71 | 	b.nest.clear();
-       | 	       ^
-assign_target_borrow.tlw:95:8: note: the borrow of `b.nest[..][..]` is taken here
-    95 | 	b.nest[0][index_clears(b)] = 1;
-       | 	      ^
-assign_target_borrow.tlw:95:11: note: the borrow is used here, after the change
-    95 | 	b.nest[0][index_clears(b)] = 1;
-       | 	         ^
-assign_target_borrow.tlw:96:20: error[E0613]: `rekeyed` may change `b.key` while the target of this assignment borrows `b.key`; compute the value in a `let` before the assignment
-    96 | 	b.counts[b.key] = rekeyed(b);
-       | 	                  ^
-assign_target_borrow.tlw:61:4: note: `rekeyed` changes it here
-    61 | 	b.key = "other".dup();
-       | 	  ^
-assign_target_borrow.tlw:96:13: note: the borrow of `b.key` is taken here
-    96 | 	b.counts[b.key] = rekeyed(b);
-       | 	           ^
-assign_target_borrow.tlw:96:10: note: the borrow is used here, after the change
-    96 | 	b.counts[b.key] = rekeyed(b);
-       | 	        ^
-assign_target_borrow.tlw:101:17: error[E0613]: `cleared_try` may change `b.items[..]` while the target of this assignment borrows `b.items[..]`; compute the value in a `let` before the assignment
-   101 | 	b.items[0].n = cleared_try(b)?;
-       | 	               ^
-assign_target_borrow.tlw:30:10: note: `cleared_try` changes it here
-    30 | 	b.items.clear();
-       | 	        ^
-assign_target_borrow.tlw:101:9: note: the borrow of `b.items[..]` is taken here
-   101 | 	b.items[0].n = cleared_try(b)?;
-       | 	       ^
-assign_target_borrow.tlw:101:13: note: the borrow is used here, after the change
-   101 | 	b.items[0].n = cleared_try(b)?;
-       | 	           ^
-assign_target_borrow.tlw:109:7: error[E0613]: cannot clear `xs` while the target of this assignment borrows `xs[..]`; compute the value in a `let` before the assignment
-   109 | 			xs.clear();
-       | 			   ^
-assign_target_borrow.tlw:106:4: note: the borrow of `xs[..]` is taken here
-   106 | 	xs[0].s = match xs.len() {
-       | 	  ^
-assign_target_borrow.tlw:106:8: note: the borrow is used here, after the change
-   106 | 	xs[0].s = match xs.len() {
-       | 	      ^
-assign_target_borrow.tlw:119:4: error[E0613]: cannot assign to `b` while the target of this assignment borrows `b`; compute the value in a `let` before the assignment
-   119 | 			b = item("y");
-       | 			^
-assign_target_borrow.tlw:117:2: note: the borrow of `b` is taken here
-   117 | 	b.n = match b.n {
+assign_target_borrow.tlw:32:2: note: the borrow is used here, after the change
+    32 | 	it.n = cleared(b);
        | 	^
-assign_target_borrow.tlw:117:4: note: the borrow is used here, after the change
-   117 | 	b.n = match b.n {
+assign_target_borrow.tlw:33:5: error[E0613]: `cleared` may change `b.items[..]` while a value still in use borrows `b.items[..].name`
+    33 | 	xs[cleared(b)] = b.items[0].name;
+       | 	   ^
+assign_target_borrow.tlw:20:10: note: `cleared` changes it here
+    20 | 	b.items.clear();
+       | 	        ^
+assign_target_borrow.tlw:33:30: note: the borrow of `b.items[..].name` is taken here
+    33 | 	xs[cleared(b)] = b.items[0].name;
+       | 	                            ^
+assign_target_borrow.tlw:33:4: note: the borrow is used here, after the change
+    33 | 	xs[cleared(b)] = b.items[0].name;
        | 	  ^
-tallow: 17 errors
+assign_target_borrow.tlw:33:17: error[E0615]: `xs` would keep a borrow of `b.items[..].name`, which may not live as long as `xs` (they are separate parameters); store an owned copy
+    33 | 	xs[cleared(b)] = b.items[0].name;
+       | 	               ^
+assign_target_borrow.tlw:37:12: error[E0613]: `index_clears` may change `b.nest[..]` while the target of this assignment borrows `b.nest[..]`; compute the index in a `let` before the assignment
+    37 | 	b.nest[0][index_clears(b)] = 1;
+       | 	          ^
+assign_target_borrow.tlw:26:9: note: `index_clears` changes it here
+    26 | 	b.nest.clear();
+       | 	       ^
+assign_target_borrow.tlw:37:8: note: the borrow of `b.nest[..]` is taken here
+    37 | 	b.nest[0][index_clears(b)] = 1;
+       | 	      ^
+assign_target_borrow.tlw:37:11: note: the borrow is used here, after the change
+    37 | 	b.nest[0][index_clears(b)] = 1;
+       | 	         ^
+assign_target_borrow.tlw:38:12: error[E0613]: `index_clears` may change `b.nest[..]` while the target of this assignment borrows `b.nest[..]`; compute the index in a `let` before the assignment
+    38 | 	b.nest[0][index_clears(b)] += 1;
+       | 	          ^
+assign_target_borrow.tlw:26:9: note: `index_clears` changes it here
+    26 | 	b.nest.clear();
+       | 	       ^
+assign_target_borrow.tlw:38:8: note: the borrow of `b.nest[..]` is taken here
+    38 | 	b.nest[0][index_clears(b)] += 1;
+       | 	      ^
+assign_target_borrow.tlw:38:11: note: the borrow is used here, after the change
+    38 | 	b.nest[0][index_clears(b)] += 1;
+       | 	         ^
+tallow: 5 errors

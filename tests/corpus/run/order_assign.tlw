@@ -1,0 +1,171 @@
+/* an assigned value is complete before its target is looked for: it may free,
+ * move or replace what the target is found through (0.48; E0613 in 0.44) */
+struct Item {
+	name: str,
+	n: i64,
+}
+
+struct Ref {
+	s: borrow str,
+}
+
+struct Box {
+	items: [Item],
+	ints: [i64],
+	pairs: [(i64, i64)],
+	nest: [[i64]],
+	by_name: {str: Item},
+	counts: {str: i64},
+	key: str,
+	one: Item,
+	stack: [Item],
+	texts: [(own str, i64)],
+}
+
+fn item(name: str) -> own Item {
+	return Item { name = name.dup(), n = 0 };
+}
+
+/* frees and replaces the elements */
+fn cleared(b: Box) -> i64 {
+	b.items.clear();
+	b.items.push(item("new"));
+	b.nest.clear();
+	b.nest.push([0]);
+	return 1;
+}
+
+fn cleared_text(b: Box) -> own str {
+	return "${cleared(b)}";
+}
+
+fn cleared_try(b: Box) -> i64 ! GError {
+	if b.items.len() > 5 {
+		fail("full");
+	}
+	return cleared(b);
+}
+
+fn replaced(b: Box) -> i64 {
+	b.one = item("new");
+	return 1;
+}
+
+/* moves elements that are stored inline */
+fn grown(b: Box) -> i64 {
+	b.ints.push(1);
+	b.pairs.push((1, 1));
+	return 1;
+}
+
+fn rekeyed(b: Box) -> i64 {
+	b.key = "other".dup();
+	b.by_name.remove("k");
+	return 1;
+}
+
+fn popped(b: Box) -> i64 {
+	return b.stack.pop().n;
+}
+
+fn show(b: Box) {
+	print("${b.items[0].name} ${b.items[0].n} | ${b.one.name} ${b.one.n} | ${b.ints[0]} of ${b.ints.len()}");
+	print("${b.pairs[0].0} | ${b.nest[0][0]} | ${b.counts[b.key] ?? -1} | ${b.stack.last().n} | ${b.texts[0].0}");
+}
+
+fn fields(b: Box) {
+	b.items[0].n = cleared(b);
+	b.items[0].name = cleared_text(b);
+	b.one.n = replaced(b);
+	b.stack.last().n = popped(b);
+	show(b);
+}
+
+fn compounds(b: Box) {
+	b.items[0].n += cleared(b);
+	b.one.n -= replaced(b);
+	b.ints[0] += grown(b);
+	show(b);
+}
+
+fn elements(b: Box) {
+	b.ints[0] = grown(b);
+	b.pairs[0] = (grown(b), 2);
+	b.nest[0][0] = cleared(b);
+	b.counts[b.key] = rekeyed(b);
+	show(b);
+}
+
+fn tried(b: Box) -> i64 ! GError {
+	b.items[0].n = cleared_try(b)?;
+	show(b);
+	return 0;
+}
+
+fn swapped(b: Box) -> own str {
+	b.one = Item { name = "two".dup(), n = 2 };
+	return "swapped".dup();
+}
+
+fn swap_try(b: Box) -> i64 ! GError {
+	if b.one.n > 99 {
+		fail("no");
+	}
+	b.one = Item { name = "two".dup(), n = 2 };
+	return 5;
+}
+
+fn name_try(b: Box) -> own str ! GError {
+	b.one.n = swap_try(b)? + 1;
+	b.one = Item { name = "two".dup(), n = 2 };
+	return "tried".dup();
+}
+
+fn renew(b: Box) -> i64 ! GError {
+	if b.one.n > 99 {
+		fail("no");
+	}
+	b.ints = [7, 8];
+	return 5;
+}
+
+fn new_pairs(b: Box) -> own str {
+	b.texts = [("z".dup(), 1)];
+	return "p".dup();
+}
+
+fn paths(b: Box) -> () ! GError {
+	b.one.name = swapped(b);
+	b.one.n = swap_try(b)?;
+	b.one.name = name_try(b)?;
+	b.one.n += swap_try(b)?;
+	b.ints[0] = renew(b)?;
+	b.ints[0] += renew(b)?;
+	b.texts[0] = (new_pairs(b), 1);
+	show(b);
+}
+
+fn main() {
+	let b = Box { items = [item("i")], ints = [1], pairs = [(1, 2)], nest = [[1, 2]], by_name = {}, counts = {}, key = "k",
+		one = item("one"), stack = [item("s1"), item("s2")], texts = [("t".dup(), 0)] };
+	fields(b);
+	compounds(b);
+	elements(b);
+	match tried(b) {
+		ok _ => {}
+		err e => print(e.message),
+	}
+	match paths(b) {
+		ok _ => {}
+		err e => print(e.message),
+	}
+	var i = item("x");
+	i.n = match i.n {
+		0 => {
+			i = item("y");
+			1
+		}
+		_ => 2,
+	};
+	print("${i.name} ${i.n}");
+}

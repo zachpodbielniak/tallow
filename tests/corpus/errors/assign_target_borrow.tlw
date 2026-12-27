@@ -1,70 +1,25 @@
-/* E0613: C may have the target of an assignment before it runs the value, so
- * the value may not free, move or replace what the target is in */
+/* E0613: the value of an assignment is held while its target is looked for,
+ * and the container of an element while its index runs */
 struct Item {
 	name: str,
 	n: i64,
 }
 
-struct Ref {
-	s: borrow str,
-}
-
 struct Box {
 	items: [Item],
-	ints: [i64],
-	pairs: [(i64, i64)],
 	nest: [[i64]],
-	by_name: {str: Item},
-	counts: {str: i64},
-	key: str,
+	names: [borrow str],
 	one: Item,
-	stack: [Item],
 }
 
 fn item(name: str) -> own Item {
 	return Item { name = name.dup(), n = 0 };
 }
 
-/* frees and replaces the elements */
 fn cleared(b: Box) -> i64 {
 	b.items.clear();
 	b.items.push(item("new"));
-	b.nest.clear();
-	b.nest.push([0]);
-	return 1;
-}
-
-fn cleared_text(b: Box) -> own str {
-	return "${cleared(b)}";
-}
-
-fn cleared_try(b: Box) -> i64 ! GError {
-	if b.items.len() > 5 {
-		fail("full");
-	}
-	return cleared(b);
-}
-
-fn replaced(b: Box) -> i64 {
-	b.one = item("new");
-	return 1;
-}
-
-/* moves elements that are stored inline */
-fn grown(b: Box) -> i64 {
-	b.ints.push(1);
-	b.pairs.push((1, 1));
-	return 1;
-}
-
-fn rekeyed(b: Box) -> i64 {
-	b.key = "other".dup();
-	b.by_name.remove("k");
-	return 1;
-}
-
-fn popped(b: Box) -> i64 {
-	return b.stack.pop().n;
+	return 0;
 }
 
 fn index_clears(b: Box) -> i64 {
@@ -72,53 +27,15 @@ fn index_clears(b: Box) -> i64 {
 	return 0;
 }
 
-fn fields(b: Box) {
-	b.items[0].n = cleared(b);
-	b.items[0].name = cleared_text(b);
-	b.one.n = replaced(b);
-	b.by_name["k"].expect("set").n = rekeyed(b);
-	b.stack.last().n = popped(b);
+fn values(b: Box, xs: [borrow str]) {
 	let it = b.items[0];
 	it.n = cleared(b);
+	xs[cleared(b)] = b.items[0].name;
 }
 
-fn compounds(b: Box) {
-	b.items[0].n += cleared(b);
-	b.one.n -= replaced(b);
-	b.ints[0] += grown(b);
-}
-
-fn elements(b: Box) {
-	b.ints[0] = grown(b);
-	b.pairs[0] = (grown(b), 2);
-	b.nest[0][0] = cleared(b);
+fn containers(b: Box) {
 	b.nest[0][index_clears(b)] = 1;
-	b.counts[b.key] = rekeyed(b);
+	b.nest[0][index_clears(b)] += 1;
 }
 
-/* the container is found before a `?` as well when it is not a plain name */
-fn tried(b: Box) -> i64 ! GError {
-	b.items[0].n = cleared_try(b)?;
-	return 0;
-}
-
-fn slots(xs: [Ref]) {
-	xs[0].s = match xs.len() {
-		0 => "none",
-		_ => {
-			xs.clear();
-			"some"
-		}
-	};
-}
-
-fn main() {
-	var b = item("x");
-	b.n = match b.n {
-		0 => {
-			b = item("y");
-			1
-		}
-		_ => 2,
-	};
-}
+fn main() {}

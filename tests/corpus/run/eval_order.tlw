@@ -1,0 +1,154 @@
+/* operands run left to right, an assigned value before its target (0.48) */
+struct Box {
+	n: i64,
+	xs: own [i64],
+	names: own [str],
+	name: own str,
+	next: own ?Box,
+}
+
+struct Pair {
+	a: i64,
+	b: i64,
+}
+
+struct Held {
+	s: own str,
+	n: i64,
+}
+
+type Shape =
+	| Rect { w: i64, h: i64 }
+	| Dot;
+
+fn mk(n: i64) -> own Box {
+	return Box { n = n, xs = [1, 2, 3], names = ["a", "b"], name = "box${n}", next = none };
+}
+
+fn bump(b: Box) -> i64 {
+	b.n += 1;
+	return b.n;
+}
+
+fn say(s: str) -> i64 {
+	print("say ${s}");
+	return s.len();
+}
+
+fn text(b: Box) -> own str {
+	b.n += 10;
+	return "t${b.n}";
+}
+
+fn try_bump(b: Box) -> i64 ! GError {
+	b.n += 1;
+	if b.n > 1000 {
+		fail("big");
+	}
+	return b.n;
+}
+
+fn three(a: i64, b: i64, c: i64) {
+	print("${a} ${b} ${c}");
+}
+
+fn held(h: own Held, n: i64) {
+	print("${h.s} ${h.n} ${n}");
+}
+
+fn owns(s: own str, n: i64) {
+	print("${s} ${n}");
+}
+
+fn tries(b: Box) -> i64 ! GError {
+	three(b.n, try_bump(b)?, b.n);
+	three(bump(b), try_bump(b)?, bump(b));
+	return b.n + try_bump(b)? * 100;
+}
+
+fn grow(b: Box) -> i64 {
+	b.xs.push(b.n);
+	return b.xs.len();
+}
+
+fn count(b: Box, xs: [i64]) -> i64 {
+	xs.push(7);
+	return xs.len() + b.n;
+}
+
+fn counter() -> own fn() -> i64 {
+	return \[var n = 0]() {
+		n += 1;
+		return n;
+	};
+}
+
+fn main() {
+	let b = mk(0);
+	/* the fields as written, not as declared */
+	let p = Pair { b = bump(b), a = bump(b) };
+	print("${p.a} ${p.b}");
+	let r = Rect { h = bump(b), w = bump(b) };
+	match r {
+		Rect { w, h } => print("${w} ${h}"),
+		Dot => {}
+	}
+	held(Held { n = b.n, s = text(b) }, b.n);
+	held(Held { n = bump(b), s = "x" }, bump(b));
+	owns(text(b), b.n);
+	owns(text(b), bump(b));
+	three(say("one"), say("three"), say("a"));
+	three(b.n, match b.n { 1 => 5, _ => bump(b) }, b.n);
+	match (b.n, bump(b)) {
+		(x, y) => print("${x} ${y}"),
+	}
+	match b.n {
+		1 => print("one"),
+		k if bump(b) < 0 => print("never ${k}"),
+		k => print("k ${k} ${b.n}"),
+	}
+	let next = counter();
+	print("${next() - next() * 10} ${next()} ${next()}");
+	let f = \(x: i64) -> x * 2;
+	print("${f(b.n) + bump(b) + f(b.n)}");
+	b.n = 1;
+	for i in b.n..bump(b) + 2 {
+		print("i ${i}");
+	}
+	b.n = 0;
+	print("${b.xs[bump(b)]} ${b.xs[grow(b) - 1]} ${b.xs.len()}");
+	b.n = 0;
+	let m = {"${b.n}${text(b)}": b.n, "${text(b)}": bump(b)};
+	for k in m.keys() {
+		print("${k} ${m[k] ?? -1}");
+	}
+	m["${b.n}"] = bump(b);
+	for k in m.keys() {
+		print("${k} ${m[k] ?? -1}");
+	}
+	match tries(b) {
+		ok v => print("${v}"),
+		err e => print(e.message),
+	}
+	b.xs[0] = grow(b);
+	b.xs[0] += grow(b) * 10;
+	print("${b.xs[0]} ${b.xs.len()}");
+	var k = 3;
+	k = k + match k { _ => { k = 9; k } } + k;
+	print("${k}");
+	three(k, match k { _ => { k += 1; k } }, k);
+	let ys = [5, 6];
+	three(ys.len(), count(b, ys), ys.len());
+	b.names.insert(bump(b) - b.n, text(b));
+	print(b.names.join(","));
+	print("${b.name[0..bump(b) - b.n + 2]}${b.n}");
+	print("${b.n == bump(b)} ${bump(b) == b.n} ${b.n != bump(b) || bump(b) > 0}");
+	print("${b.n - bump(b) - bump(b)}");
+	print("${-b.n + bump(b)} ${(b.n as i32) as i64 - bump(b)}");
+	var o: ?i64 = some 1;
+	o = some b.n;
+	print("${o == some bump(b)}");
+	b.xs.clear();
+	b.xs.push(b.xs.len() + grow(b) + b.xs.len());
+	print("${b.xs.len()} ${b.xs[1]}");
+}

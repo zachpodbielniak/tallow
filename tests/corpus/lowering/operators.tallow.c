@@ -382,14 +382,26 @@ tlw_user_main(
 	}
 	n = v2_neg(s);
 	{
-		g_autofree gchar *tlw_t3 = NULL;
-		tlw_print((tlw_t3 = g_strdup_printf("%g %g %g %s %s", (gdouble)((s)->x), (gdouble)((s)->y), (gdouble)((n)->x), tlw_bool_str(v2_eq(a, a)), tlw_bool_str((!v2_eq(a, s))))));
+		gdouble tlw_o3 = 0.0;
+		gdouble tlw_o4 = 0.0;
+		gdouble tlw_o5 = 0.0;
+		gboolean tlw_o6 = 0;
+		g_autofree gchar *tlw_t7 = NULL;
+		tlw_o3 = (s)->x;
+		tlw_o4 = (s)->y;
+		tlw_o5 = (n)->x;
+		tlw_o6 = v2_eq(a, a);
+		tlw_print((tlw_t7 = g_strdup_printf("%g %g %g %s %s", (gdouble)(tlw_o3), (gdouble)(tlw_o4), (gdouble)(tlw_o5), tlw_bool_str(tlw_o6), tlw_bool_str((!v2_eq(a, s))))));
 	}
 	m = money_new_cents(5);
 	k = money_new_cents(7);
 	{
-		g_autofree gchar *tlw_t4 = NULL;
-		tlw_print((tlw_t4 = g_strdup_printf("%s %s %s", tlw_bool_str((money_cmp(m, k) < 0)), tlw_bool_str((money_cmp(m, k) >= 0)), tlw_bool_str((money_cmp(m, m) == 0)))));
+		gboolean tlw_o8 = 0;
+		gboolean tlw_o9 = 0;
+		g_autofree gchar *tlw_t10 = NULL;
+		tlw_o8 = (money_cmp(m, k) < 0);
+		tlw_o9 = (money_cmp(m, k) >= 0);
+		tlw_print((tlw_t10 = g_strdup_printf("%s %s %s", tlw_bool_str(tlw_o8), tlw_bool_str(tlw_o9), tlw_bool_str((money_cmp(m, m) == 0)))));
 	}
 }
 
