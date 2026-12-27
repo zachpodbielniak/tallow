@@ -260,6 +260,22 @@ reset(d.lines, d.lines[0]);    /* E0617: x would die in the clear */
 reset(d.lines, d.lines[0].dup());  /* fine: a copy */
 #+end_src
 
+What an argument holds in its borrowing slots counts like the argument itself (0.48), also in a struct, tuple or array that is written in the call, between two parts of one argument, and through functions that only pass them on:
+
+#+begin_src tallow
+struct Row { user: borrow User, label: borrow str }
+
+fn relabel(r: Row) {
+	r.user.name = "x".dup();
+	print(r.label);
+}
+
+relabel(Row { user = u, label = u.name });         /* E0617: label dies in the assignment */
+relabel(Row { user = u, label = other.name });     /* fine */
+#+end_src
+
+A function that changes one parameter while it uses another asks its callers only where the types allow the two to overlap. One that calls a function value or an =extern= with both asks too, since it cannot know what that does.
+
 Reading the same value through several parameters is fine, and any number of borrows may read a value at once. Only changes that free, move or rearrange memory count as writes: assigning a scalar field (=it.count = 3=) or pushing onto an array of pointers never ends a borrow.
 
 GObjects and GIR values are shared and reference-counted: signals, callbacks and references held by GTK all change them, so the objects themselves have no exclusivity rule, and no =unsafe= is ever needed around GTK or GIR calls. The same goes for =GError= and futures. Effects on shared objects are made visible by the absence of =pure= instead. What is read /out of a field/ of a =@gtype= object is a borrow, though, with rules of its own ([[#shared-fields][below]]); so is what a GIR getter gives out ([[#getters][getters]]).
@@ -381,7 +397,7 @@ fn main() {
 }
 #+end_src
 
-- Inside =unsafe { }= no borrow error (E0613–E0617, E0619, and E0602/E0615 from the borrow checker) is reported for an operation in the block. Borrows taken there are still followed afterwards, and what the block changes still goes into the function's summary, so callers stay checked.
+- Inside =unsafe { }= no borrow error (E0613–E0617, E0619, and E0602/E0615 from the borrow checker) is reported for an operation in the block. Borrows taken there are still followed afterwards, and what the block changes still goes into the function's summary, so callers stay checked. Whether the arguments of a call in the block may overlap is vouched for as well, and not asked of the callers (0.48).
 - An =unsafe fn='s whole body is unchecked in the same way. Calling one, or taking it as a function value, needs an unsafe context: an =unsafe { }= block or another =unsafe fn= (E0620). A lambda written inside an unsafe block is not itself unsafe (it runs later). =pure unsafe fn= is both.
 - =unsafe= changes nothing in the C: the block is the same C block as ={ }=, the function the same C function ([[file:../reference/lowering.org][lowering]]).
 - The ownership rules (E0601–E0605), types and purity are not relaxed by =unsafe=.
@@ -405,7 +421,7 @@ What is left is outside the program's own text, each for the reason given:
 :PROPERTIES:
 :CUSTOM_ID: phases
 :END:
-- *0.48.0:* operands run left to right and an assigned value before its target, on every backend, so an operand is held only against the ones after it; what 0.44 and 0.45 refused because C might have looked at a later operand or at the target already compiles. New: the value is held while the target of its assignment is looked for. What a GIR getter gives out is followed ([[#getters][getters]]), and so is a borrow inside a tuple, struct or array that is given to a function, and a field that =inline c= assigns; until 0.47 all three read freed memory with nothing reported. A call holds a reference to objects, function values and counted records that code it runs may free ([[#held][held]]); in 0.47 that was refused.
+- *0.48.0:* operands run left to right and an assigned value before its target, on every backend, so an operand is held only against the ones after it; what 0.44 and 0.45 refused because C might have looked at a later operand or at the target already compiles. New: the value is held while the target of its assignment is looked for. What a GIR getter gives out is followed ([[#getters][getters]]), and so is a borrow inside a tuple, struct or array that is given to a function, and a field that =inline c= assigns; until 0.47 all three read freed memory with nothing reported. So did a call that changes what a struct, tuple or array written as its argument points at, two parts of one argument, and an overlap handed through a second function ([[#exclusivity][exclusivity]]). A call holds a reference to objects, function values and counted records that code it runs may free ([[#held][held]]); in 0.47 that was refused.
 - *0.47.0:* what is read from a field of a =@gtype= object is a borrow that ends when the field may be freed, by a visible change, a call, or code the program runs without naming it ([[#shared-fields][fields of shared objects]]); until 0.46 nothing was reported and the program read freed memory. An object cannot keep a borrow (E0615). A function that takes an object and a string and returns a borrow may have to say which one it points into (E0618). To fix refused code, take =.dup()= or =.ref()= at the read, or move the read behind the change.
 - *0.46.0:* a function value read out of a place is a borrow of it, also as an argument, a result, a loop variable or a match binding; until 0.45 it was not followed, and native C could call a freed closure. A call holds a reference to its closure, unless a local owns it or it is a =pure fn=. =f.ref()= makes an owned reference. To fix refused code, take =.ref()=, or use the function before the change.
 - *0.45.0:* an operand is held against the ones before it too, and so is all it reads through (also for a number, and the slot of an array that may grow); the container of an assignment's target is held in every form, where 0.44 left out =b.one.name = f(b)= and =b.one.n = f(b)?=. What is refused could read freed memory in native C, or stored into different objects natively and on suet. To fix it, compute the operand or the value in a =let= first.

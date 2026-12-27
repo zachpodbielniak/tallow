@@ -5418,7 +5418,10 @@ fn check_lambda_body(c: Compiler, id: i64, caps: [Cap]) {
 			for prm in params {
 				prm.sym = declare_local(c, prm.name, prm.ty, prm.ownp, prm.ownp && is_owner_type(c, prm.ty), YParam);
 			}
-			check_block(c, body);
+			/* the body is a part of c.modules: no body is checked inside itself */
+			unsafe {
+				check_block(c, body);
+			}
 			if it.ret_ty == -2 {
 				it.ret_ty = TY_UNIT;
 			}
@@ -5528,7 +5531,7 @@ fn check_ident(c: Compiler, e: Expr, name: str, expect: i64) {
 		/* a bare variant such as `Eof` or `Red` */
 		e.is_ctor = true;
 		e.ctor_name = name.dup();
-		check_construct(c, e, name, c.empty_inits, expect);
+		check_construct(c, e, name, [], expect);
 		return;
 	}
 	if lookup_module(c, c.cur_mod, name) >= 0 {
@@ -5573,7 +5576,7 @@ fn check_field(c: Compiler, e: Expr, obj: Expr, name: str, expect: i64) {
 					if starts_upper(name) {
 						e.is_ctor = true;
 						e.ctor_name = "${qual}.${name}";
-						check_construct(c, e, e.ctor_name, c.empty_inits, expect);
+						check_construct(c, e, e.ctor_name, [], expect);
 						return;
 					}
 					c.d.error(e.loc, "E0301", "module `${qual}` has no value `${name}`");
@@ -5583,7 +5586,7 @@ fn check_field(c: Compiler, e: Expr, obj: Expr, name: str, expect: i64) {
 				if starts_upper(qual) && starts_upper(name) {
 					e.is_ctor = true;
 					e.ctor_name = "${qual}.${name}";
-					check_construct(c, e, e.ctor_name, c.empty_inits, expect);
+					check_construct(c, e, e.ctor_name, [], expect);
 					return;
 				}
 			}
@@ -5602,7 +5605,7 @@ fn check_field(c: Compiler, e: Expr, obj: Expr, name: str, expect: i64) {
 							if id >= 0 && item_of(c, id).k is ISum && variant_index(c, id, name) >= 0 {
 								e.is_ctor = true;
 								e.ctor_name = "${qual}.${tyname}.${name}";
-								check_construct(c, e, e.ctor_name, c.empty_inits, expect);
+								check_construct(c, e, e.ctor_name, [], expect);
 								return;
 							}
 						}
@@ -8655,7 +8658,10 @@ fn check_fn(c: Compiler, id: i64) {
 				}
 				in_clauses.push(u);
 			}
-			check_block(c, body);
+			/* the body is a part of c.modules: no body is checked inside itself */
+			unsafe {
+				check_block(c, body);
+			}
 			for i, prm in params {
 				if prm.sym >= 0 && in_clauses[i] {
 					if !c.syms[prm.sym].used {
@@ -8910,7 +8916,12 @@ fn const_ready(c: Compiler, id: i64, l: Loc) {
 	let saved = c.cur_mod;
 	c.cur_mod = id / ITEM_SHIFT;
 	match it.k {
-		IConst { texpr, value } => check_const(c, it, texpr, value),
+		/* the value is a part of c.modules: a constant is not checked inside itself (E0611) */
+		IConst { texpr, value } => {
+			unsafe {
+				check_const(c, it, texpr, value);
+			}
+		},
 		_ => {}
 	}
 	c.cur_mod = saved;
@@ -9035,7 +9046,12 @@ fn compiler_check(c: Compiler) -> bool {
 			let it = c.modules[m].items[ci];
 			ci += 1;
 			match it.k {
-				IConst { texpr, value } => check_const(c, it, texpr, value),
+				/* the value is a part of c.modules: a constant is not checked inside itself (E0611) */
+				IConst { texpr, value } => {
+					unsafe {
+						check_const(c, it, texpr, value);
+					}
+				},
 				/* every unit resolves, used or not (tallow 0.30) */
 				IUnit { .. } => {
 					unit_item_key(c, m * ITEM_SHIFT + ci - 1);
@@ -9072,6 +9088,8 @@ fn compiler_check(c: Compiler) -> bool {
 	/* the borrow checker (tallow 0.17): pure passes, reported here */
 	if c.d.errors == 0 && !c.analysis {
 		c.ty_holds = holds_table(c);
+		c.ty_shape = shape_table(c);
+		c.ty_reach = reach_table(c);
 		c.ty_runs = drop_table(c);
 		let bo = borrow_check(c, 10000000, getenv("TLW_BC_DUMP") ?? "");
 		if bc_stats_wanted() {

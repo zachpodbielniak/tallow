@@ -399,6 +399,19 @@ pure fn b_root(b0: own BB, c: Compiler, e: Expr) -> own BB {
 	return b_set(b, ["${t}"], true);
 }
 
+/*
+ * the same for the argument e of a call: `f(View { v = p.name })` is as good
+ * as a local that holds the view, so what the callee does through it, or
+ * while it uses it, is looked for at p (0.48). `roots`: the result of the
+ * call may point into its arguments
+ */
+pure fn b_root_arg(b: own BB, c: Compiler, e: Expr, roots: bool) -> own BB {
+	if roots || holds_borrows(c, e.ty) {
+		return b_root(b, c, e);
+	}
+	return b;
+}
+
 /* free the temporaries made since there were `mark` of them */
 pure fn b_drop_temps(b0: own BB, c: Compiler, mark: i64) -> own BB {
 	var b = b0;
@@ -1213,6 +1226,7 @@ pure fn b_expr(b0: own BB, c: Compiler, e: Expr) -> own BB {
 		EUnary { operand, .. } => {
 			b = b_expr(b, c, operand);
 			if e.op_fn >= 0 {
+				b = b_root_arg(b, c, operand, false);
 				var args: [str] = [];
 				if b.vals_place {
 					for p in b.vals {
@@ -1228,6 +1242,9 @@ pure fn b_expr(b0: own BB, c: Compiler, e: Expr) -> own BB {
 			let xs: [borrow Expr] = [lhs, rhs];
 			let lazy = op == OpAnd || op == OpOr;
 			b = b_expr(b, c, lhs);
+			if e.op_fn >= 0 {
+				b = b_root_arg(b, c, lhs, false);
+			}
 			var args: [str] = [];
 			if b.vals_place {
 				for p in b.vals {
@@ -1251,6 +1268,9 @@ pure fn b_expr(b0: own BB, c: Compiler, e: Expr) -> own BB {
 			var slots = slot_entries(b, c, 0, lhs.ty);
 			b = b_hold(b, acts_from_refs(xs, 1), xs[0].loc);
 			b = b_expr(b, c, rhs);
+			if e.op_fn >= 0 {
+				b = b_root_arg(b, c, rhs, false);
+			}
 			slots = strs_union(slots, slot_entries(b, c, 1, rhs.ty));
 			b = b_release(b, mark, e.loc);
 			if b.vals_place {
@@ -1723,13 +1743,16 @@ pure fn arg_entries(b: BB, i: i64, flags: str) -> own [str] {
  * the entries "index|o|place" of an argument given to an owned parameter
  * that holds borrows: the places its borrowing slots point into, which the
  * callee's result may hold on (flag `o`; `s` too for an unknown callee
- * whose result may)
+ * whose result may, `w` for one that may change what they point at)
  */
-pure fn own_arg_entries(b: BB, i: i64, source: bool) -> own [str] {
+pure fn own_arg_entries(b: BB, i: i64, source: bool, changes: bool) -> own [str] {
 	var out: [str] = [];
 	var f = "o".dup();
 	if source {
 		f = "os".dup();
+	}
+	if changes {
+		f = "${f}w";
 	}
 	for p in b.vals {
 		if b.vals_place {
@@ -1839,9 +1862,7 @@ pure fn b_call(b0: own BB, c: Compiler, e: Expr, callee: Expr, args: [Expr]) -> 
 		match recv {
 			some r => {
 				b = b_expr(b, c, r);
-				if roots {
-					b = b_root(b, c, r);
-				}
+				b = b_root_arg(b, c, r, roots);
 				entries = arg_entries(b, 0, unknown_flags(c, true, r.ty, true));
 				slots = slot_entries(b, c, 0, r.ty);
 				b = b_reserve(b, c, xs, r.loc);
@@ -1875,9 +1896,7 @@ pure fn b_call(b0: own BB, c: Compiler, e: Expr, callee: Expr, args: [Expr]) -> 
 		}
 		for i, a in args {
 			b = b_expr(b, c, a);
-			if roots {
-				b = b_root(b, c, a);
-			}
+			b = b_root_arg(b, c, a, roots);
 			entries = strs_union(entries, arg_entries(b, i + k, unknown_flags(c, !pure_, a.ty, true)));
 			slots = strs_union(slots, slot_entries(b, c, i + k, a.ty));
 			b = b_hold(b, acts_from_refs(xs, i + k + 1), xs[i + k].loc);
@@ -1915,13 +1934,13 @@ pure fn b_call(b0: own BB, c: Compiler, e: Expr, callee: Expr, args: [Expr]) -> 
 			b = b_expr(b, c, r);
 			slots = slot_entries(b, c, 0, r.ty);
 			let taken = params.len() > 0 && params[0].ownp;
-			if roots && !taken {
-				b = b_root(b, c, r);
+			if !taken {
+				b = b_root_arg(b, c, r, roots);
 			}
 			if gir {
 				entries = arg_entries(b, 0, gir_flags(c, e, 0, r.ty));
 			} else if taken && holds_borrows(c, params[0].ty) {
-				entries = own_arg_entries(b, 0, ext && has_i64(srcs, 0));
+				entries = own_arg_entries(b, 0, ext && has_i64(srcs, 0), ext && ext_changes(it, params, 0));
 			} else {
 				var f = "".dup();
 				if plain(r) {
@@ -1948,8 +1967,8 @@ pure fn b_call(b0: own BB, c: Compiler, e: Expr, callee: Expr, args: [Expr]) -> 
 		if i + k < params.len() {
 			own_param = params[i + k].ownp;
 		}
-		if roots && !own_param {
-			b = b_root(b, c, a);
+		if !own_param {
+			b = b_root_arg(b, c, a, roots);
 		}
 		b = b_hold(b, acts_from_refs(xs, i + k + 1), xs[i + k].loc);
 		if gir {
@@ -1960,7 +1979,7 @@ pure fn b_call(b0: own BB, c: Compiler, e: Expr, callee: Expr, args: [Expr]) -> 
 		}
 		if own_param {
 			if holds_borrows(c, params[i + k].ty) {
-				entries = strs_union(entries, own_arg_entries(b, i + k, ext && has_i64(srcs, i + k)));
+				entries = strs_union(entries, own_arg_entries(b, i + k, ext && has_i64(srcs, i + k), ext && ext_changes(it, params, i + k)));
 			}
 			continue;
 		}
@@ -2892,6 +2911,87 @@ pure fn same_shape(c: Compiler, a: i64, b: i64) -> bool {
 	};
 }
 
+/* the first type of the same shape, for every type */
+pure fn shape_table(c: Compiler) -> own [i64] {
+	var out: [i64] = [];
+	var firsts: [i64] = [];
+	for t, x in c.types {
+		var f = -1;
+		if x.kind != KParam {
+			for u in firsts {
+				if same_shape(c, t, u) {
+					f = u;
+					break;
+				}
+			}
+		}
+		if f < 0 {
+			f = t;
+			if x.kind != KParam {
+				firsts.push(t);
+			}
+		}
+		out.push(f);
+	}
+	return out;
+}
+
+/* what can_reach finds, for the first type of every shape (needs c.ty_shape) */
+pure fn reach_table(c: Compiler) -> own {i64: {i64: bool}} {
+	var out: {i64: {i64: bool}} = {};
+	for t0, sh in c.ty_shape {
+		if sh != t0 {
+			continue;
+		}
+		var row: {i64: bool} = {};
+		var work: [i64] = [t0];
+		var seen: {i64: bool} = {};
+		while work.len() > 0 {
+			let t = work.pop();
+			if t < 0 || seen.has(t) {
+				continue;
+			}
+			seen[t] = true;
+			row[c.ty_shape[t]] = true;
+			let x = c.types[t];
+			if x.kind == KParam || x.kind == KExtern {
+				/* opaque runtime types may hold anything */
+				row[-1] = true;
+				break;
+			}
+			for s in part_types(c, t) {
+				work.push(s);
+			}
+		}
+		out[t0] = row;
+	}
+	return out;
+}
+
+/* the types of the values directly in one of type t */
+pure fn part_types(c: Compiler, t: i64) -> own [i64] {
+	var out: [i64] = [];
+	let x = c.types[t];
+	if x.kind == KArray || x.kind == KMap {
+		out.push(x.elem);
+	} else if x.kind == KTuple {
+		for e in x.elems {
+			out.push(e);
+		}
+	} else if x.kind == KStruct {
+		for fl in item_fields(c, item_of(c, x.item)) {
+			out.push(fl.ty);
+		}
+	} else if x.kind == KSum {
+		for v in item_variants(c, item_of(c, x.item)) {
+			for fl in v.fields {
+				out.push(fl.ty);
+			}
+		}
+	}
+	return out;
+}
+
 /*
  * can_reach: can a value of type `from` hold (in itself, a field, an
  * element, a variant payload) a value of type `to`? A result of type `to`
@@ -2902,6 +3002,12 @@ pure fn same_shape(c: Compiler, a: i64, b: i64) -> bool {
 pure fn can_reach(c: Compiler, from: i64, to: i64) -> bool {
 	if from < 0 || to < 0 {
 		return false;
+	}
+	if from < c.ty_shape.len() && to < c.ty_shape.len() {
+		return match c.ty_reach[c.ty_shape[from]] {
+			some row => row.has(-1) || row.has(c.ty_shape[to]) || c.types[to].kind == KParam,
+			none => true,
+		};
 	}
 	var work: [i64] = [from];
 	var seen: {i64: bool} = {};
@@ -2914,26 +3020,12 @@ pure fn can_reach(c: Compiler, from: i64, to: i64) -> bool {
 		if same_shape(c, t, to) {
 			return true;
 		}
-		let x = c.types[t];
-		if x.kind == KArray || x.kind == KMap {
-			work.push(x.elem);
-		} else if x.kind == KTuple {
-			for e in x.elems {
-				work.push(e);
-			}
-		} else if x.kind == KStruct {
-			for fl in item_fields(c, item_of(c, x.item)) {
-				work.push(fl.ty);
-			}
-		} else if x.kind == KSum {
-			for v in item_variants(c, item_of(c, x.item)) {
-				for fl in v.fields {
-					work.push(fl.ty);
-				}
-			}
-		} else if x.kind == KExtern {
+		if c.types[t].kind == KExtern {
 			/* opaque runtime types may hold anything */
 			return true;
+		}
+		for s in part_types(c, t) {
+			work.push(s);
 		}
 	}
 	return false;
@@ -3152,12 +3244,16 @@ pure fn compress(p: str, max: i64) -> own str {
 
 /* the root token of a place: a symbol id, or -1 for a call result */
 pure fn place_root_sym(p: str) -> i64 {
-	let segs = segs_of(p);
-	let r = segs[0];
-	if r.starts_with("@") {
+	if p.starts_with("@") {
 		return -1;
 	}
-	return r.parse_i64() ?? -1;
+	match p.find("/") {
+		some i => {
+			return p[0..i].parse_i64() ?? -1;
+		}
+		none => {}
+	}
+	return p.parse_i64() ?? -1;
 }
 
 /* the loans of every local, dense by symbol */
@@ -3840,6 +3936,96 @@ pure fn held_param(f: BFlow, s: i64) -> i64 {
 	return -1;
 }
 
+/* the parameter whose argument, or what whose argument holds, root r stands
+ * for: a borrowed parameter or the held root of an owned one; or -1 */
+pure fn outer_param(c: Compiler, f: BFlow, r: i64) -> i64 {
+	if borrowed_param(c, r) {
+		return param_index(f, r);
+	}
+	return held_param(f, r);
+}
+
+/* is place p what a borrowing slot of a parameter points at, or under it? */
+pure fn through_slot(c: Compiler, f: BFlow, p: str) -> bool {
+	return p.contains("/&") || held_param(f, place_root_sym(p)) >= 0;
+}
+
+/* may two places under parameters be one, depending on what the caller gave? */
+pure fn caller_knows(c: Compiler, f: BFlow, a: str, b: str) -> bool {
+	let i = outer_param(c, f, place_root_sym(a));
+	let j = outer_param(c, f, place_root_sym(b));
+	if i < 0 || j < 0 {
+		return false;
+	}
+	return i != j || through_slot(c, f, a) && through_slot(c, f, b) && !one_slot(a, b);
+}
+
+/* do two places of one parameter go through the same slot, a field? What
+ * they are to each other is known then, whatever the caller gave. Not so
+ * the elements of an array. */
+pure fn one_slot(a: str, b: str) -> bool {
+	let x = a.find("/&") ?? -1;
+	if x < 0 || x != (b.find("/&") ?? -1) {
+		return false;
+	}
+	let ae = x + 1 + (a[x + 1..].find("/") ?? a.len() - x - 1);
+	let be = x + 1 + (b[x + 1..].find("/") ?? b.len() - x - 1);
+	let sa = a[x + 1..ae];
+	return a[0..ae] == b[0..be] && sa != "&*" && sa != "&[]" && !a[0..ae].contains("~");
+}
+
+/*
+ * can a change of place q touch what l, under another parameter, is a part
+ * of? The two overlap only when one holds the other: q is (or is above) a
+ * place that can hold the value l's parameter stands for, is inside such a
+ * value, or that value can hold the whole of q's parameter. By types, so a
+ * function that adds to `c.syms` while it uses its `e: Expr` asks nothing
+ * of its callers.
+ */
+pure fn types_meet(c: Compiler, f: BFlow, q: str, l: str) -> bool {
+	let j = outer_param(c, f, place_root_sym(l));
+	if j < 0 {
+		return true;
+	}
+	var with_: [i64] = [];
+	let pt = c.syms[f.params[j]].ty;
+	if through_slot(c, f, l) {
+		with_ = held_types(c, pt);
+	} else {
+		with_.push(pt);
+	}
+	/* the types along q, from its parameter or the last slot it goes through */
+	var along: [i64] = [];
+	var t = root_type(c, f, place_root_sym(q));
+	along.push(t);
+	for i, sg in segs_of(q) {
+		if i == 0 || sg == "*" && t >= 0 {
+			continue;
+		}
+		t = seg_type(c, t, sg);
+		if sg.starts_with("&") {
+			along = [];
+		}
+		along.push(t);
+	}
+	for a in along {
+		if a < 0 {
+			return true;
+		}
+	}
+	for w in with_ {
+		if w < 0 || can_reach(c, w, along[0]) || can_reach(c, along[along.len() - 1], w) {
+			return true;
+		}
+		for a in along {
+			if same_shape(c, a, w) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 /* the parameter index of a root symbol, or -1 */
 pure fn param_index(f: BFlow, s: i64) -> i64 {
 	for i, p in f.params {
@@ -3947,7 +4133,7 @@ pure fn build_events(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans) -> ow
 					}
 				}
 				none => {
-					for q in norm(c, f, sums, ls, "${ap[2]}/*", 0) {
+					for q in under_arg(c, f, sums, ls, ap) {
 						r.evs.push(BEv { node = -1, kind = IK_FREE, place = q.dup(), root = place_root_sym(q), via = "?".dup(), via_loc = loc_none() });
 						let e = r.evs.len() - 1;
 						match r.memo[key] {
@@ -4002,6 +4188,9 @@ struct BLoan {
 	place: own str,
 	node: i64,
 	iter: bool,
+	/* what the borrowing slots of a parameter point at: whether a change
+	 * breaks it depends on what the caller gave, so it only makes hazards */
+	slots: bool,
 }
 
 pure fn collect_loans(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans) -> own [BLoan] {
@@ -4009,20 +4198,20 @@ pure fn collect_loans(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans) -> o
 	/* a borrowed parameter borrows its argument while the body uses it */
 	for p in f.params {
 		if borrowed_param(c, p) && carries(c, c.syms[p].ty) {
-			out.push(BLoan { sym = p, place = "${p}", node = 0, iter = false });
+			out.push(BLoan { sym = p, place = "${p}", node = 0, iter = false, slots = false });
 		}
 	}
 	for ni, n in f.bb.nodes {
 		if n.op == OP_DEF || n.op == OP_ITER {
 			for q in norm_all(c, f, sums, ls, n.places) {
-				out.push(BLoan { sym = n.sym, place = q.dup(), node = ni, iter = n.op == OP_ITER });
+				out.push(BLoan { sym = n.sym, place = q.dup(), node = ni, iter = n.op == OP_ITER, slots = false });
 			}
 		} else if n.op == OP_STORE {
 			let tg = norm_all(c, f, sums, ls, n.target);
 			let vals = norm_all(c, f, sums, ls, n.places);
 			for r in holder_roots(c, tg) {
 				for q in vals {
-					out.push(BLoan { sym = r, place = q.dup(), node = ni, iter = false });
+					out.push(BLoan { sym = r, place = q.dup(), node = ni, iter = false, slots = false });
 				}
 			}
 		}
@@ -4176,8 +4365,8 @@ pure fn analyse(c: Compiler, f: BFlow, sums: {i64: BSum}, mode: i64) -> own BRes
 	 * they are complete after the first fixpoint, and the stack pass has
 	 * worked on them since */
 	for e in ev.evs {
-		let pi = param_index(f, e.root);
-		if mode == 0 && pi >= 0 && borrowed_param(c, e.root) && e.kind != IK_MOVE && e.kind != IK_SCOPE {
+		let pi = outer_param(c, f, e.root);
+		if mode == 0 && pi >= 0 && e.kind != IK_MOVE && e.kind != IK_SCOPE {
 			var l = loc_copy(e.via_loc);
 			if e.node >= 0 {
 				l = loc_copy(f.bb.nodes[e.node].loc);
@@ -4206,14 +4395,26 @@ pure fn analyse(c: Compiler, f: BFlow, sums: {i64: BSum}, mode: i64) -> own BRes
 		/* the first fixpoint: what functions change and return */
 		return BRes { sum = sum_prune(sum), errs = errs };
 	}
-	let loans = collect_loans(c, f, sums, ls);
+	var loans = collect_loans(c, f, sums, ls);
+	if !report {
+		for i, p in f.params {
+			if holds_borrows(c, c.syms[p].ty) {
+				var at = "${p}/&*".dup();
+				if f.held[i] >= 0 {
+					at = "${f.held[i]}/*";
+				}
+				loans.push(BLoan { sym = p, place = at, node = 0, iter = false, slots = true });
+			}
+		}
+	}
 	let preds = preds_of(f);
 	/* the loans of each holder; while computing summaries only the loans
 	 * on borrowed parameters matter (they make the aliasing hazards) */
+	var meets: {str: bool} = {};
 	var by_sym: {i64: [i64]} = {};
 	var syms: [i64] = [];
 	for k, ln in loans {
-		if !report && !borrowed_param(c, place_root_sym(ln.place)) || place_root_sym(ln.place) == anywhere(c) {
+		if !report && outer_param(c, f, place_root_sym(ln.place)) < 0 || place_root_sym(ln.place) == anywhere(c) {
 			continue;
 		}
 		if !by_sym.has(ln.sym) {
@@ -4279,10 +4480,25 @@ pure fn analyse(c: Compiler, f: BFlow, sums: {i64: BSum}, mode: i64) -> own BRes
 				}
 				/* a change through another parameter: a hazard when the caller
 				 * passes the same value to both */
-				if borrowed_param(c, lroot) {
-					for p2 in f.params {
-						if p2 != lroot && borrowed_param(c, p2) && !hz.has(p2) && events_at(ev, m, p2).len() > 0 {
-							hz[p2] = true;
+				if !report && outer_param(c, f, lroot) >= 0 {
+					for i2, p2 in f.params {
+						if hz.has(i2) {
+							continue;
+						}
+						var r2 = p2;
+						if f.held[i2] >= 0 {
+							r2 = f.held[i2];
+						}
+						for k in events_at(ev, m, r2) {
+							if !hz.has(i2) && caller_knows(c, f, ln.place, ev.evs[k].place) {
+								let key = "${ev.evs[k].place}|${lroot}|${through_slot(c, f, ln.place)}";
+								if !meets.has(key) {
+									meets[key] = types_meet(c, f, ev.evs[k].place, ln.place);
+								}
+								if meets[key] ?? true {
+									hz[i2] = true;
+								}
+							}
 						}
 					}
 				}
@@ -4292,24 +4508,22 @@ pure fn analyse(c: Compiler, f: BFlow, sums: {i64: BSum}, mode: i64) -> own BRes
 				if ln.iter {
 					it_flag = "1";
 				}
-				sum = sum_add(sum, 1, "${param_index(f, p2)}|${param_index(f, lroot)}|L|${it_flag}|${rel_typed(c, ln.place)}", f.bb.nodes[ln.node].loc);
+				sum = sum_add(sum, 1, "${p2}|${outer_param(c, f, lroot)}|L|${it_flag}|${rel_typed(c, ln.place)}", f.bb.nodes[ln.node].loc);
 			}
 		}
 	}
 	/* calls whose arguments overlap where the callee must not alias */
 	for ni, n in f.bb.nodes {
-		if n.op != OP_CALL {
+		if n.op != OP_CALL || n.in_unsafe {
+			/* in `unsafe` the author vouches for what the callers give, too */
 			continue;
 		}
-		for h in call_hazards(c, f, sums, ls, ni) {
-			let qroot = place_root_sym(h.q);
+		for h in call_hazards(c, f, sums, ls, ni, report) {
 			let lroot = place_root_sym(h.l);
-			if borrowed_param(c, qroot) && borrowed_param(c, lroot) && qroot != lroot {
-				let pi = param_index(f, qroot);
-				let pj = param_index(f, lroot);
-				if pi >= 0 && pj >= 0 {
-					sum = sum_add(sum, 1, "${pi}|${pj}|L|${h.iter}|${rel_typed(c, h.l)}", n.loc);
-				}
+			if caller_knows(c, f, h.q, h.l) {
+				let pi = outer_param(c, f, place_root_sym(h.q));
+				let pj = outer_param(c, f, place_root_sym(h.l));
+				sum = sum_add(sum, 1, "${pi}|${pj}|L|${h.iter}|${near_path(rel_typed(c, h.l))}", n.loc);
 				continue;
 			}
 			if !report || n.in_unsafe {
@@ -4320,7 +4534,11 @@ pure fn analyse(c: Compiler, f: BFlow, sums: {i64: BSum}, mode: i64) -> own BRes
 				continue;
 			}
 			reported[key] = true;
-			var e = mk_err("E0617", n.loc, "`${call_name(n)}` may change `${place_text(c, f, strip_deep(h.q))}` while another of its arguments borrows `${place_text(c, f, strip_deep(h.l))}`; pass a copy of one of them, or split the call");
+			var who = "another of its arguments".dup();
+			if h.same {
+				who = "another part of the same argument".dup();
+			}
+			var e = mk_err("E0617", n.loc, "`${call_name(n)}` may change `${place_text(c, f, strip_deep(h.q))}` while ${who} borrows `${place_text(c, f, strip_deep(h.l))}`; pass a copy of one of them, or split the call");
 			if h.where_.src >= 0 {
 				e.note_locs.push(loc_copy(h.where_));
 				e.notes.push("`${call_name(n)}` changes one while it still uses the other here");
@@ -4592,6 +4810,8 @@ struct BHaz {
 	l: own str,
 	iter: own str,
 	where_: own Loc,
+	/* both are parts of one argument */
+	same: bool,
 }
 
 pure fn call_name(n: BNode) -> str {
@@ -4613,6 +4833,61 @@ pure fn arg_places(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans, n: BNod
 	return out;
 }
 
+/* the same with what the borrowing slots of the argument point at */
+pure fn arg_reach(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans, n: BNode, i: i64) -> own [str] {
+	var out = arg_places(c, f, sums, ls, n, i);
+	for p in strs_copy(out) {
+		if holds_borrows(c, place_type(c, f, p)) {
+			out = strs_union(out, norm(c, f, sums, ls, "${p}/&*", 0));
+		}
+	}
+	return out;
+}
+
+/* does a change of q break l (`report`), or can only the callers of f tell? */
+pure fn may_break(c: Compiler, f: BFlow, l: str, iter: bool, k: i64, q: str, report: bool) -> bool {
+	if !report {
+		return caller_knows(c, f, q, l);
+	}
+	return conflicts(c, l, iter, k, q) && !caller_knows(c, f, q, l);
+}
+
+/* is one of these places under a parameter? */
+pure fn any_outer(c: Compiler, f: BFlow, ps: [str]) -> bool {
+	for p in ps {
+		if outer_param(c, f, place_root_sym(p)) >= 0 {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* what the borrowing slots of an argument (split "index|flags|place") point at */
+pure fn slot_targets(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans, ap: [str]) -> own [str] {
+	if ap[1].starts_with("o") {
+		/* given away: the entry is what they point at */
+		return norm(c, f, sums, ls, ap[2], 0);
+	}
+	var out: [str] = [];
+	for p in norm(c, f, sums, ls, ap[2], 0) {
+		if holds_borrows(c, place_type(c, f, p)) {
+			out = strs_union(out, norm(c, f, sums, ls, "${p}/&*", 0));
+		}
+	}
+	return out;
+}
+
+/* everything an unknown callee can reach and change through an argument */
+pure fn under_arg(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans, ap: [str]) -> own [str] {
+	var out = norm(c, f, sums, ls, "${ap[2]}/*", 0);
+	if !ap[1].starts_with("o") {
+		for t in slot_targets(c, f, sums, ls, ap) {
+			out = strs_union(out, norm(c, f, sums, ls, "${t}/*", 0));
+		}
+	}
+	return out;
+}
+
 /* two places one of which is at or under the other */
 pure fn related(c: Compiler, a: str, b: str) -> bool {
 	let x = strip_deep(a);
@@ -4624,9 +4899,10 @@ pure fn related(c: Compiler, a: str, b: str) -> bool {
  * call_hazards: at call node ni, a callee that changes what is under one
  * parameter while it still uses a borrow of another must not get the same
  * value through both (one writer or many readers). Unknown callees that
- * may change an argument must not get it twice either.
+ * may change an argument must not get it twice either. `report`: those that
+ * are certain here; else those that depend on what the callers of f give.
  */
-pure fn call_hazards(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans, ni: i64) -> own [BHaz] {
+pure fn call_hazards(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans, ni: i64, report: bool) -> own [BHaz] {
 	var out: [BHaz] = [];
 	let n = f.bb.nodes[ni];
 	match sums[n.fn_id] {
@@ -4649,9 +4925,14 @@ pure fn call_hazards(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans, ni: i
 				let ai = arg_places(c, f, sums, ls, n, pi);
 				let aj = arg_places(c, f, sums, ls, n, pj);
 				var near = false;
-				for x in ai {
-					for y in aj {
-						near = near || related(c, x, y);
+				let ri = arg_reach(c, f, sums, ls, n, pi);
+				let rj = arg_reach(c, f, sums, ls, n, pj);
+				if !report && !(any_outer(c, f, ri) && any_outer(c, f, rj)) {
+					continue;
+				}
+				for x in ri {
+					for y in rj {
+						near = near || report && related(c, x, y) || !report && caller_knows(c, f, x, y);
 					}
 				}
 				if !near {
@@ -4659,6 +4940,7 @@ pure fn call_hazards(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans, ni: i
 				}
 				/* what the callee changes through pi, against what it keeps
 				 * borrowed through pj meanwhile */
+				var got: {str: bool} = {};
 				var ls_j: [str] = [];
 				var it_j: [bool] = [];
 				var at_j: [i64] = [];
@@ -4669,12 +4951,20 @@ pure fn call_hazards(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans, ni: i
 					}
 					for y in aj {
 						for l in norm(c, f, sums, ls, "${y}${p2[4]}", 0) {
+							if got.has("${p2[3]}|${l}") {
+								continue;
+							}
+							got["${p2[3]}|${l}"] = true;
 							ls_j.push(l.dup());
 							it_j.push(p2[3] == "1");
 							at_j.push(hk);
 						}
 					}
 				}
+				/* what only the caller can tell is said once for each borrow and
+				 * parameter, whatever the callee does to it */
+				var asked: {i64: bool} = {};
+				var meets: {str: bool} = {};
 				for ik, iv in sm.inv {
 					let p = iv.split("|");
 					if p[0] != pp[0] {
@@ -4683,13 +4973,33 @@ pure fn call_hazards(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans, ni: i
 					let kind = p[1].parse_i64() ?? IK_FREE;
 					for x in ai {
 						for q in norm(c, f, sums, ls, "${x}${p[2]}", 0) {
+							let qroot = place_root_sym(q);
+							let outer = !report && outer_param(c, f, qroot) >= 0;
+							if !report && !outer {
+								continue;
+							}
 							for li, l in ls_j {
-								if conflicts(c, l, it_j[li], kind, q) {
+								if outer {
+									/* a number for the pair: this runs for every change and borrow */
+									let pr2 = qroot * ls_j.len() + li;
+									if asked.has(pr2) || !caller_knows(c, f, q, l) {
+										continue;
+									}
+									let at = "${place_root_sym(l)}|${through_slot(c, f, l)}|${q}";
+									if !meets.has(at) {
+										meets[at] = types_meet(c, f, q, l);
+									}
+									if !(meets[at] ?? true) {
+										continue;
+									}
+									asked[pr2] = true;
+								}
+								if may_break(c, f, l, it_j[li], kind, q, report) {
 									var it_s = "0";
 									if it_j[li] {
 										it_s = "1";
 									}
-									out.push(BHaz { q = q.dup(), kind = kind, l = l.dup(), iter = it_s.dup(), where_ = loc_copy(sm.inv_locs[ik]) });
+									out.push(BHaz { q = q.dup(), kind = kind, l = l.dup(), iter = it_s.dup(), where_ = loc_copy(sm.inv_locs[ik]), same = pi == pj });
 								}
 							}
 						}
@@ -4706,23 +5016,33 @@ pure fn call_hazards(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans, ni: i
 				}
 				for b in n.args {
 					let bp = b.split("|");
-					if bp[0] == ap[0] || place_root_sym(bp[2]) == anywhere(c) {
+					if place_root_sym(bp[2]) == anywhere(c) {
 						continue;
 					}
+					let same = bp[0] == ap[0];
 					/* an object may be changed while others hold it: only the
 					 * object itself must stay (shared_errs has the rest) */
-					var held: [str] = [];
+					var held = slot_targets(c, f, sums, ls, bp);
+					if !same {
+						for l in strs_copy(held) {
+							held = strs_union(held, norm(c, f, sums, ls, "${l}/*", 0));
+						}
+					}
 					for l in norm(c, f, sums, ls, bp[2], 0) {
+						if same {
+							/* against each other only what its slots point at */
+							break;
+						}
 						if is_object(c, place_type(c, f, l)) {
 							held.push(l.dup());
 						} else {
 							held = strs_union(held, norm(c, f, sums, ls, "${l}/*", 0));
 						}
 					}
-					for q in norm(c, f, sums, ls, "${ap[2]}/*", 0) {
+					for q in under_arg(c, f, sums, ls, ap) {
 						for l in held {
-							if conflicts(c, l, false, IK_FREE, q) {
-								out.push(BHaz { q = q.dup(), kind = IK_FREE, l = l.dup(), iter = "0", where_ = loc_none() });
+							if may_break(c, f, l, false, IK_FREE, q, report) {
+								out.push(BHaz { q = q.dup(), kind = IK_FREE, l = l.dup(), iter = "0", where_ = loc_none(), same = same });
 							}
 						}
 					}
@@ -4746,7 +5066,39 @@ pure fn fn_name(it: Item) -> own str {
 	return it.name.dup();
 }
 
+/*
+ * near_path: a path that a hazard is passed on with, from callee to caller:
+ * up to where it goes through recursive data (`~`), and anything under
+ * that. Recursive functions over recursive data would hand each other every
+ * path there is.
+ */
+pure fn near_path(rel: str) -> own str {
+	let segs = segs_of(rel);
+	var out = "".dup();
+	for i, sg in segs {
+		if i == 0 {
+			continue;
+		}
+		if sg.starts_with("~") || i > 8 {
+			return "${out}/*";
+		}
+		out = "${out}/${sg}";
+	}
+	return out;
+}
+
 /* ---- the program ---- */
+
+/* can a caller give f one value in two ways? */
+pure fn may_alias(c: Compiler, f: BFlow) -> bool {
+	var n = f.params.len();
+	for p in f.params {
+		if holds_borrows(c, c.syms[p].ty) {
+			n += 1;
+		}
+	}
+	return n > 1;
+}
 
 /* the functions the checker looks into: bodies of Tallow functions */
 pure fn checked_fns(c: Compiler) -> own [i64] {
@@ -6006,9 +6358,9 @@ pure fn shared_flow(c: Compiler, f: BFlow, sums: {i64: BSum}, sh0: own Shared) -
 	for i, p in f.params {
 		if holds_borrows(c, c.syms[p].ty) {
 			if f.held[i] >= 0 {
-				loans.push(BLoan { sym = p, place = "${f.held[i]}", node = 0, iter = false });
+				loans.push(BLoan { sym = p, place = "${f.held[i]}", node = 0, iter = false, slots = false });
 			} else {
-				loans.push(BLoan { sym = p, place = "${p}/&*", node = 0, iter = false });
+				loans.push(BLoan { sym = p, place = "${p}/&*", node = 0, iter = false, slots = false });
 			}
 		}
 	}
@@ -6458,7 +6810,7 @@ pure fn borrow_check(c: Compiler, max_steps: i64, dump: str) -> own BOut {
 		var queued: {i64: bool} = {};
 		var i = flows.len() - 1;
 		while i >= 0 {
-			if mode == 0 || flows[i].params.len() > 1 {
+			if mode == 0 || may_alias(c, flows[i]) {
 				work.push(i);
 				queued[i] = true;
 			}
@@ -6492,7 +6844,7 @@ pure fn borrow_check(c: Compiler, max_steps: i64, dump: str) -> own BOut {
 					none => {}
 				}
 				for cl in cls {
-					if !queued.has(cl) && (mode == 0 || flows[cl].params.len() > 1) {
+					if !queued.has(cl) && (mode == 0 || may_alias(c, flows[cl])) {
 						queued[cl] = true;
 						work.push(cl);
 					}
@@ -6651,13 +7003,94 @@ pure fn sum_prune(s: BSum) -> own BSum {
 			out = sum_add(out, 0, k, s.inv_locs[i]);
 		}
 	}
+	/* hazards: with many borrows for one pair of parameters, the paths are
+	 * cut shorter until there are few, and those a cut one covers go */
+	var paths: {str: [str]} = {};
+	for k in s.haz {
+		let p = k.split("|");
+		let pair = "${p[0]}|${p[1]}|${p[3]}";
+		if !paths.has(pair) {
+			paths[pair] = [];
+		}
+		match paths[pair] {
+			some xs => xs.push(p[4].dup()),
+			none => {}
+		}
+	}
+	var depth: {str: i64} = {};
+	var cuts: {str: bool} = {};
+	for pair, xs in paths {
+		if xs.len() <= HAZ_MAX {
+			continue;
+		}
+		var d = 9;
+		while d > 1 {
+			var few: {str: bool} = {};
+			for x in xs {
+				few[cut_path(x, d)] = true;
+			}
+			if few.len() <= HAZ_MAX {
+				break;
+			}
+			d -= 1;
+		}
+		depth[pair] = d;
+		for x in xs {
+			cuts["${pair}|${cut_path(x, d)}"] = true;
+		}
+	}
 	for i, k in s.haz {
-		out = sum_add(out, 1, k, s.haz_locs[i]);
+		if depth.len() == 0 {
+			out = sum_add(out, 1, k, s.haz_locs[i]);
+			continue;
+		}
+		let p = k.split("|");
+		let pair = "${p[0]}|${p[1]}|${p[3]}";
+		let d = depth[pair] ?? 0;
+		if d == 0 {
+			out = sum_add(out, 1, k, s.haz_locs[i]);
+			continue;
+		}
+		let path = cut_path(p[4], d);
+		var covered = false;
+		var prefix = "".dup();
+		for si, sg in path.split("/") {
+			if si > 0 {
+				prefix = "${prefix}/${sg}";
+			}
+			if "${prefix}/*" != path && prefix != path && cuts.has("${pair}|${prefix}/*") {
+				covered = true;
+			}
+		}
+		if !covered {
+			out = sum_add(out, 1, "${p[0]}|${p[1]}|${p[2]}|${p[3]}|${path}", s.haz_locs[i]);
+		}
 	}
 	for k in s.ret {
 		out = sum_add(out, 2, k, loc_none());
 	}
 	return out;
+}
+
+/* borrows kept apart in a summary for one pair of parameters */
+let HAZ_MAX = 12;
+
+/* path with at most n segments, what is cut off as `*` */
+pure fn cut_path(path: str, n: i64) -> own str {
+	let segs = path.split("/");
+	if segs.len() <= n + 1 {
+		return path.dup();
+	}
+	var out = "".dup();
+	for i, sg in segs {
+		if i > 0 && i <= n {
+			out = "${out}/${sg}";
+		}
+	}
+	if out.ends_with("/*") {
+		return out;
+	}
+	return "${out}/*";
 }
 
 /* every entry of a and of b */
