@@ -73,5 +73,5 @@ Known places where a mistake still passes in silence, so that nobody relies on a
 - *The lints go by names and literals*: a bare number called =n= that holds seconds is not found.
 - *A container inside a =@private struct=* can be changed through another name for it ([[file:newtypes.org::#private][limits]]).
 - *=@secret= does not follow copies*: what =expose()= is copied into, and on suet the value itself, is not wiped.
-- *A borrow read out of a GObject's field is not followed*: =let s = o.name;=, an assignment to =o.name=, then =print(s)= uses freed memory ([[file:ownership.org::#not-covered][what the borrow checker does not cover]]).
+- *What a GIR getter returns is not followed*: =let t = label.get_text();=, then =label.set_text("x")=, then =print(t)= uses freed memory. Write =label.get_text().dup()= (=.ref()= for an object) when it is used after another call. Fields of the program's own =@gtype= objects are followed (0.47), except where C code or another thread changes them ([[file:ownership.org::#not-covered][what the borrow checker does not cover]]).
 - *A GObject from a library* is as safe as its GIR annotations are true.

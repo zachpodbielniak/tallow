@@ -69,6 +69,14 @@ pure fn gcc_argv(c_file: str, so_file: str, flags: [str]) -> own [str] {
 	return argv;
 }
 
+pure fn texts_copy(xs: [str]) -> own [str] {
+	var out: [str] = [];
+	for x in xs {
+		out.push(x.dup());
+	}
+	return out;
+}
+
 /* the cache key: everything that decides the shared object's bytes (the C,
  * the compiler words, the backend), a SHA-256 cut to 32 hex digits */
 fn cache_key(c_text: str, flags: [str], gccjit: bool) -> own str {

@@ -33,6 +33,9 @@ extern include "string.h";
 extern include "unistd.h";
 extern include "glib/gstdio.h";
 
+/* shared like a Plugin (suet.plugin): a host function can end the session
+ * that called it */
+@gtype(boxed, refcounted)
 struct Session {
 	items: own [str],
 	stmts: own [str],
@@ -74,13 +77,13 @@ struct Session {
 let VALUE_MARK = "@@tallow-repl-value@@";
 
 /* a session under `pol`, with nothing entered yet */
-fn session_make(std: str, includes: [str], pol: own Policy) -> own Session {
+fn session_make(std: str, includes: [str], drv: own Driver) -> own Session {
 	var incs: [str] = [];
 	for i in includes {
 		incs.push(i.dup());
 	}
 	return Session { items = [], stmts = [], ran = 0, names = [], tags = [], vals = [], std = std.dup(), includes = incs,
-		drv = driver_new(pol, false), quit = false, code = 0, ok = true, error = "", quiet = false, mod_names = [],
+		drv = drv, quit = false, code = 0, ok = true, error = "", quiet = false, mod_names = [],
 		mod_sources = [], host_syms = [], json = false, printed = false, err_code = "", err_msg = "", err_line = 0, err_col = 0 };
 }
 
@@ -504,7 +507,7 @@ pure fn repl_help() -> str {
  */
 fn repl_main(std: str, includes: [str], pol: Policy) -> i64 {
 	let p = policy_copy(pol);
-	var s = session_make(std, includes, p);
+	var s = session_make(std, includes, driver_new(p, false));
 	var vm = vm_empty();
 	if suet_stdin_is_tty() {
 		print("tallow repl (suet) - :help for help, :quit to leave");
@@ -966,7 +969,7 @@ fn rj_request(io: Jio, s: Session, vm: own Vm, line: str) -> own Vm {
  */
 fn repl_json_main(std: str, includes: [str], pol: Policy, version: str) -> i64 {
 	let p = policy_copy(pol);
-	var s = session_make(std, includes, p);
+	var s = session_make(std, includes, driver_new(p, false));
 	s.quiet = true;
 	s.json = true;
 	var vm = vm_empty();

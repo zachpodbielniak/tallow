@@ -647,8 +647,9 @@ fn abi_run(self: Suet, path: str, source: ?str, args: [str]) -> int ! GError {
  *   instruction per line, or %NULL when the program has errors
  */
 fn suet_disassemble(self: Suet, path: str, source: ?str) -> own str ! GError {
+	let h = host_of(self);
 	let r = SL.disassemble(path, source ?? "", source != none, self.std_dir, self.includes, self.mod_names,
-		self.mod_sources, host_of(self));
+		self.mod_sources, h);
 	if r.how != "exit" {
 		fail(SuetError.Compile.error(r.report));
 	}
@@ -670,14 +671,16 @@ fn suet_disassemble(self: Suet, path: str, source: ?str) -> own str ! GError {
 fn suet_eval(self: Suet, input: str) ! GError {
 	check_idle(self)?;
 	if self.session == none {
-		var s = SL.session_new(self.std_dir, self.includes, self.max_steps, self.max_memory, self.max_depth, self.gir_allow,
-			self.restrict_gir, self.sandbox, self.caps, !self.sandbox, self.mod_names, self.mod_sources, host_of(self));
+		let h = host_of(self);
+		var s = SL.session_new(self.std_dir.dup(), self.includes, self.max_steps, self.max_memory, self.max_depth, self.gir_allow,
+			self.restrict_gir, self.sandbox, self.caps, !self.sandbox, self.mod_names, self.mod_sources, h);
 		s.quiet = true;
 		self.session = some s;
 		self.machine = some SL.machine_new();
 	}
 	self.busy = true;
-	let s = self.session.expect("made above when missing");
+	/* a reference of our own: a host function may end the session */
+	let s = self.session.expect("made above when missing").ref();
 	self.machine = some SL.session_eval(s, take(self.machine).expect("comes with the session"), input);
 	self.busy = false;
 	let ok = s.ok;
@@ -946,7 +949,8 @@ fn abi_call_begin(self: Suet) -> Vals ! GError {
 fn abi_call(self: Suet, name: str, want: str) ! GError {
 	suet_host_set_want(self.host, want);
 	let pol = policy_now(self);
-	let pl = self.plugin.expect("the entry point checked that a program is loaded");
+	/* a reference of our own: a host function may unload the program */
+	let pl = self.plugin.expect("the entry point checked that a program is loaded").ref();
 	self.busy = true;
 	self.pmachine = some plugin_call(pl, take(self.pmachine).expect("a loaded program has its machine"), name, pol);
 	self.busy = false;
@@ -1013,7 +1017,8 @@ pure fn machine_steps(self: Suet) -> i64 {
 fn abi_task_begin(self: Suet, name: str) -> own SuetTask ! GError {
 	suet_host_set_want(self.host, "natural");
 	let pol = policy_now(self);
-	let pl = self.plugin.expect("the entry point checked that a program is loaded");
+	/* a reference of our own: a host function may unload the program */
+	let pl = self.plugin.expect("the entry point checked that a program is loaded").ref();
 	self.busy = true;
 	self.pmachine = some plugin_begin(pl, take(self.pmachine).expect("a loaded program has its machine"), name, pol);
 	self.busy = false;
@@ -1070,7 +1075,7 @@ fn abi_task_resume(task: SuetTask, budget: i64) -> SuetTaskStatus {
 	if !task_is_live(task) || self.plugin == none {
 		return task_fail(task, SuetError.Cancelled.error("the task was cancelled (its program was unloaded)"));
 	}
-	let pl = self.plugin.expect("the entry point checked that a program is loaded");
+	let pl = self.plugin.expect("the entry point checked that a program is loaded").ref();
 	let h = host_of(self);
 	flush_released(self);
 	suet_host_clear(h);
@@ -1289,7 +1294,13 @@ pure fn value_current(value: SuetValue) ! GError {
 fn suet_value_to_variant(value: SuetValue) -> own GLib.Variant ! GError {
 	value_current(value)?;
 	let self = value.owner;
-	let why = plugin_variant(self.plugin.expect("the entry point checked that a program is loaded"), self.pmachine.expect("a loaded program has its machine"), value.root, value.type_index);
+	/* the machine is out of the object meanwhile, which is busy */
+	let pl = self.plugin.expect("the entry point checked that a program is loaded").ref();
+	let m = take(self.pmachine).expect("a loaded program has its machine");
+	self.busy = true;
+	let why = plugin_variant(pl, m, value.root, value.type_index);
+	self.busy = false;
+	self.pmachine = some m;
 	if why.len() > 0 {
 		fail(SuetError.Args.error(why));
 	}
@@ -1407,7 +1418,7 @@ fn suet_value_dup_variant_name(value: SuetValue) -> own str ! GError {
 fn suet_value_new_from_variant(self: Suet, type_name: str, variant: GLib.Variant) -> own SuetValue ! GError {
 	let v = variant.ref_sink();
 	check_no_task(self)?;
-	let pl = self.plugin ?? fail(SuetError.NotLoaded.error("no program is loaded (tallow_suet_load_file)"));
+	let pl = (self.plugin ?? fail(SuetError.NotLoaded.error("no program is loaded (tallow_suet_load_file)"))).ref();
 	flush_released(self);
 	self.pmachine = some plugin_from_variant(pl, take(self.pmachine).expect("a loaded program has its machine"), type_name, v);
 	if pl.how == "notfound" {

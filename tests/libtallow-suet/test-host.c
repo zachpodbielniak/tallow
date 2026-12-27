@@ -1041,6 +1041,106 @@ test_reentrancy(
 	g_value_unset(&r);
 }
 
+/* everything a host function may try that ends, replaces or resets what is
+ * running: none may take the program, its machine, the session or a setting
+ * from under the call (the borrow checker makes the host hold references of
+ * its own, the `busy` flag refuses or puts off the rest) */
+static gboolean
+h_pull_the_rug(
+	TallowSuet     *suet,
+	const GValue   *args,
+	guint           n_args,
+	GValue         *result,
+	gpointer        data,
+	GError        **error
+){
+	g_autoptr(GError) local_error = NULL;
+
+	(void)args;
+	(void)n_args;
+	(void)error;
+	*(guint *)data += 1;
+	tallow_suet_unload(suet);
+	g_assert_true(tallow_suet_is_loaded(suet));
+	g_assert_false(tallow_suet_load_source(suet, "other.tlw", "fn other() -> i64 {\n\treturn 2;\n}\n", &local_error));
+	g_assert_error(local_error, TALLOW_SUET_ERROR, TALLOW_SUET_ERROR_BUSY);
+	g_clear_error(&local_error);
+	g_assert_false(tallow_suet_eval(suet, "1 + 1", &local_error));
+	g_assert_error(local_error, TALLOW_SUET_ERROR, TALLOW_SUET_ERROR_BUSY);
+	/* these free what they replace, and drop the session */
+	tallow_suet_reset(suet);
+	tallow_suet_set_std_dir(suet, TLW_TEST_SRCDIR "/std");
+	tallow_suet_add_module_source(suet, "rug", "module rug;\nextern fn pull() -> i64 = \"h_rug\";\n");
+	tallow_suet_add_include_dir(suet, "/nonexistent");
+	g_value_init(result, G_TYPE_INT64);
+	g_value_set_int64(result, 7);
+	return TRUE;
+}
+
+static void
+test_unload_inside(
+	void
+){
+	g_autoptr(TallowSuet) vm = tallow_suet_new();
+	g_autoptr(TallowSuetTask) task = NULL;
+	g_autoptr(GError) error = NULL;
+	GValue r = G_VALUE_INIT;
+	guint pulls = 0;
+	gint status;
+	const gchar *src =
+		"import rug;\n"
+		"fn go(n: i64) -> own str {\n"
+		"\tvar out: [str] = [];\n"
+		"\tfor i in 0..n {\n"
+		"\t\tout.push(\"${i}:${rug.pull()}\");\n"
+		"\t}\n"
+		"\treturn out.join(\" \");\n"
+		"}\n"
+		"fn twice() -> own str {\n"
+		"\treturn go(2);\n"
+		"}\n"
+		"fn main() {\n"
+		"\tprint(go(1));\n"
+		"}\n";
+
+	tallow_suet_set_std_dir(vm, TLW_TEST_SRCDIR "/std");
+	tallow_suet_add_module_source(vm, "rug", "module rug;\nextern fn pull() -> i64 = \"h_rug\";\n");
+	tallow_suet_add_host_function(vm, "h_rug", h_pull_the_rug, &pulls, NULL);
+	g_assert_true(tallow_suet_load_source(vm, "rugged.tlw", src, &error));
+	g_assert_no_error(error);
+
+	/* from a call */
+	g_assert_true(tallow_suet_call(vm, "twice", NULL, 0, &r, &error));
+	g_assert_no_error(error);
+	g_assert_cmpstr(g_value_get_string(&r), ==, "0:7 1:7");
+	g_value_unset(&r);
+	g_assert_cmpuint(pulls, ==, 2);
+
+	/* from a task's slice */
+	task = tallow_suet_begin_call(vm, "twice", NULL, 0, &error);
+	g_assert_no_error(error);
+	g_assert_cmpint(tallow_suet_task_resume(task, 0, &error), ==, TALLOW_SUET_TASK_STATUS_DONE);
+	g_assert_no_error(error);
+	g_assert_cmpuint(pulls, ==, 4);
+
+	/* from an input of the session, and from a whole run */
+	g_assert_true(tallow_suet_eval(vm, "import rug", &error));
+	g_assert_true(tallow_suet_eval(vm, "rug.pull()", &error));
+	g_assert_no_error(error);
+	g_assert_true(tallow_suet_eval(vm, "1 + 1", &error));
+	g_assert_true(tallow_suet_run_source(vm, "rugged.tlw", src, NULL, &status, &error));
+	g_assert_no_error(error);
+	g_assert_cmpuint(pulls, ==, 6);
+
+	/* between calls it really goes, and another takes its place */
+	tallow_suet_unload(vm);
+	g_assert_false(tallow_suet_is_loaded(vm));
+	g_assert_true(tallow_suet_load_source(vm, "rugged.tlw", src, &error));
+	g_assert_true(tallow_suet_call(vm, "twice", NULL, 0, &r, &error));
+	g_assert_no_error(error);
+	g_value_unset(&r);
+}
+
 /* collect ::output into a string */
 static void
 on_output(
@@ -1102,6 +1202,7 @@ main(
 	g_test_add_func("/suet/host/sandbox", test_sandbox);
 	g_test_add_func("/suet/host/uses-unbound", test_uses_and_unbound);
 	g_test_add_func("/suet/host/reentrancy", test_reentrancy);
+	g_test_add_func("/suet/host/unload-inside", test_unload_inside);
 	g_test_add_func("/suet/host/output", test_output_and_destroy);
 	return g_test_run();
 }

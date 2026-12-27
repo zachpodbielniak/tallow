@@ -1,0 +1,36 @@
+/* a module without `main` (0.47): its host may call any of its functions, and set any property, whenever other code runs */
+@gtype(final)
+struct Player {
+	title: str,
+	@prop artist: own str,
+	album: str,
+	@signal changed();
+}
+
+fn player_set_title(self: Player, t: str) {
+	self.title = t.dup();
+}
+
+@internal
+fn set_album(self: Player, t: str) {
+	self.album = t.dup();
+}
+
+fn player_show(self: Player) {
+	let t = self.title;
+	self.changed.emit();
+	print(t);
+}
+
+fn player_show_artist(self: Player) {
+	let a = self.artist;
+	self.changed.emit();
+	print(a);
+}
+
+/* fine: only this module can call set_album, and nothing here does */
+fn player_show_album(self: Player) {
+	let b = self.album;
+	self.changed.emit();
+	print(b);
+}

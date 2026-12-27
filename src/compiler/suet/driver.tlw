@@ -1240,8 +1240,9 @@ fn note_sandbox_call(d: Driver, p: Program, cname: str) {
 	} else if (cname == "tlw_caps_sandbox_apply" || cname == "tlw_caps_sandbox_apply_within") && !d.declined {
 		/* apply_within: the kernel holds the narrower set the call applied; the
 		 * VM's own policy stays the declared set, which covers it */
-		d.pol.prog = caps_resolve(caps_of(p.caps));
-		d.pol.prog.kernel = suet_caps_kernel();
+		var prog = caps_resolve(caps_of(p.caps));
+		prog.kernel = suet_caps_kernel();
+		d.pol.prog = prog;
 	}
 }
 

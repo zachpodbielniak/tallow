@@ -1,0 +1,237 @@
+/* borrows read from fields of @gtype objects end when the field may be freed (0.47): through any reference to an object
+ * of the class, by a call that may do it, and with the object itself */
+import GLib from gir;
+
+@gtype(final)
+struct Kid {
+	title: str,
+}
+
+struct Box {
+	name: str,
+}
+
+@gtype(final)
+struct Obj {
+	name: str,
+	cb: fn(i64) -> i64,
+	names: [str],
+	tab: {str: str},
+	box: Box,
+	child: ?Kid,
+	kid: Kid,
+	born: ?GLib.DateTime,
+	why: ?GError,
+	n: i64,
+}
+
+@gtype(boxed, refcounted)
+struct Shared {
+	name: str,
+}
+
+struct Holder {
+	kid: Kid,
+	obj: Obj,
+}
+
+struct View {
+	text: borrow str,
+}
+
+fn plus(k: i64) -> own fn(i64) -> i64 {
+	return \[k](x: i64) -> x + k;
+}
+
+fn kid(t: str) -> own Kid {
+	return Kid { title = t.dup() };
+}
+
+fn mk() -> own Obj {
+	return Obj { name = "one ${1}", cb = plus(1), names = ["a".dup()], tab = {}, box = Box { name = "b".dup() },
+		child = none, kid = kid("k"), born = none, why = none, n = 1 };
+}
+
+fn rename(o: Obj) -> i64 {
+	o.name = "two ${2}";
+	return 1;
+}
+
+fn wipe(o: Obj) {
+	o.why = none;
+	o.tab.remove("a");
+}
+
+fn drop_holder(h: own Holder) {
+}
+
+fn two(a: str, n: i64) {
+	print("${a} ${n}");
+}
+
+fn late(s: str, o: Obj) {
+	rename(o);
+	print(s);
+}
+
+fn name_of(o: Obj) -> str {
+	return o.name;
+}
+
+fn assigned(o: Obj) {
+	let s = o.name;
+	o.name = "x".dup();
+	print(s);
+}
+
+fn assigned_closure(o: Obj) {
+	let k = o.cb;
+	o.cb = plus(2);
+	print("${k(1)}");
+}
+
+fn assigned_object(o: Obj) {
+	let k = o.kid;
+	o.kid = kid("n");
+	print(k.title);
+}
+
+fn assigned_boxed(o: Obj) {
+	let d = o.born.expect("born");
+	o.born = none;
+	print("${d.get_year()}");
+}
+
+fn assigned_struct(o: Obj) {
+	let s = o.box.name;
+	o.box = Box { name = "c".dup() };
+	print(s);
+}
+
+fn cleared(o: Obj) {
+	let s = o.names[0];
+	o.names.clear();
+	print(s);
+}
+
+fn walked(o: Obj) {
+	for s in o.names {
+		o.names = [];
+		print(s);
+	}
+}
+
+fn matched(o: Obj) {
+	match o.child {
+		some k => {
+			o.child = none;
+			print(k.title);
+		}
+		none => {}
+	}
+}
+
+fn error_text(o: Obj) {
+	match o.why {
+		some e => {
+			let m = e.message;
+			wipe(o);
+			print(m);
+		}
+		none => {}
+	}
+}
+
+fn table(o: Obj) {
+	match o.tab["a"] {
+		some v => {
+			wipe(o);
+			print(v);
+		}
+		none => {}
+	}
+}
+
+/* p and o may be one object */
+fn other_reference(o: Obj, p: Obj) {
+	let s = o.name;
+	p.name = "x".dup();
+	print(s);
+}
+
+fn made_reference() {
+	let t = Shared { name = "one ${1}" };
+	let same = t.ref();
+	let s = t.name;
+	same.name = "two ${2}";
+	print(s);
+}
+
+fn in_a_view(o: Obj) {
+	let v = View { text = o.name };
+	let same = o.ref();
+	same.name = "two ${2}";
+	print(v.text);
+}
+
+fn called(o: Obj) {
+	let s = o.name;
+	rename(o);
+	print(s);
+}
+
+fn operands(o: Obj) {
+	two(o.name, rename(o));
+	print("${o.name}${rename(o)}");
+}
+
+fn argument(o: Obj) {
+	late(o.name, o);
+}
+
+fn result(o: Obj) {
+	let s = name_of(o);
+	rename(o);
+	print(s);
+}
+
+fn captured(o: Obj) {
+	let me = o.ref();
+	let get = \[move me]() -> me.name;
+	let s = get();
+	o.name = "two ${2}";
+	print(s);
+}
+
+fn replaced() {
+	var o = mk();
+	let s = o.name;
+	o = mk();
+	print(s);
+}
+
+fn returned() -> str {
+	let o = mk();
+	return o.name;
+}
+
+fn held(h: Holder) {
+	let k = h.kid;
+	h.kid = kid("n");
+	print(k.title);
+	let s = h.obj.name;
+	h.obj = mk();
+	print(s);
+}
+
+fn moved() {
+	let h = Holder { kid = kid("k"), obj = mk() };
+	let s = h.obj.name;
+	drop_holder(h);
+	print(s);
+}
+
+fn main() {
+	let o = mk();
+	assigned(o);
+}

@@ -1,0 +1,139 @@
+gtype_field_unnamed.tlw:59:9: error[E0613]: code that this runs (a handler, a callback, a finalizer) may free `o.name` while `s` borrows it; keep a copy instead (`.dup()`)
+    59 | 	o.poke.emit();
+       | 	       ^
+gtype_field_unnamed.tlw:34:10: note: `ticket_finalize` frees it here
+    34 | 	self.of.name = "three ${3}";
+       | 	        ^
+gtype_field_unnamed.tlw:58:12: note: the borrow of `o.name` is taken here
+    58 | 	let s = o.name;
+       | 	          ^
+gtype_field_unnamed.tlw:60:8: note: the borrow is used here, after the change
+    60 | 	print(s);
+       | 	      ^
+gtype_field_unnamed.tlw:65:19: error[E0613]: code that this runs (a handler, a callback, a finalizer) may free `o.name` while `s` borrows it; keep a copy instead (`.dup()`)
+    65 | 	GLib.MainContext.default().iteration(false);
+       | 	                 ^
+gtype_field_unnamed.tlw:34:10: note: `ticket_finalize` frees it here
+    34 | 	self.of.name = "three ${3}";
+       | 	        ^
+gtype_field_unnamed.tlw:64:12: note: the borrow of `o.name` is taken here
+    64 | 	let s = o.name;
+       | 	          ^
+gtype_field_unnamed.tlw:66:8: note: the borrow is used here, after the change
+    66 | 	print(s);
+       | 	      ^
+gtype_field_unnamed.tlw:65:29: error[E0613]: this call may run code that frees `o.name` while `s` borrows it; keep a copy instead (`.dup()`)
+    65 | 	GLib.MainContext.default().iteration(false);
+       | 	                           ^
+gtype_field_unnamed.tlw:34:10: note: `ticket_finalize` frees it here
+    34 | 	self.of.name = "three ${3}";
+       | 	        ^
+gtype_field_unnamed.tlw:64:12: note: the borrow of `o.name` is taken here
+    64 | 	let s = o.name;
+       | 	          ^
+gtype_field_unnamed.tlw:66:8: note: the borrow is used here, after the change
+    66 | 	print(s);
+       | 	      ^
+gtype_field_unnamed.tlw:71:2: error[E0613]: code that this runs (a handler, a callback, a finalizer) may free `o.name` while `s` borrows it; keep a copy instead (`.dup()`)
+    71 | 	f();
+       | 	^
+gtype_field_unnamed.tlw:34:10: note: `ticket_finalize` frees it here
+    34 | 	self.of.name = "three ${3}";
+       | 	        ^
+gtype_field_unnamed.tlw:70:12: note: the borrow of `o.name` is taken here
+    70 | 	let s = o.name;
+       | 	          ^
+gtype_field_unnamed.tlw:72:8: note: the borrow is used here, after the change
+    72 | 	print(s);
+       | 	      ^
+gtype_field_unnamed.tlw:76:2: error[E0613]: `two` may free `o.name`, which it is given and still uses; keep a copy instead (`.dup()`)
+    76 | 	two(o.name, f);
+       | 	^
+gtype_field_unnamed.tlw:34:10: note: `ticket_finalize` frees it here
+    34 | 	self.of.name = "three ${3}";
+       | 	        ^
+gtype_field_unnamed.tlw:81:9: error[E0613]: code that this runs (a handler, a callback, a finalizer) may free `o.cb` while `k` borrows it; keep a reference of your own instead (`.ref()`)
+    81 | 	o.poke.emit();
+       | 	       ^
+gtype_field_unnamed.tlw:136:58: note: a function value frees it here
+   136 | 	o.poke.connect(\[move me](x) { me.name = "two ${2}"; me.cb = \() -> 2; });
+       | 	                                                        ^
+gtype_field_unnamed.tlw:80:12: note: the borrow of `o.cb` is taken here
+    80 | 	let k = o.cb;
+       | 	          ^
+gtype_field_unnamed.tlw:82:11: note: the borrow is used here, after the change
+    82 | 	print("${k()}");
+       | 	         ^
+gtype_field_unnamed.tlw:87:4: error[E0613]: this call may run code that frees `o.name` while `s` borrows it; keep a copy instead (`.dup()`)
+    87 | 	n.rename();
+       | 	  ^
+gtype_field_unnamed.tlw:34:10: note: `ticket_finalize` frees it here
+    34 | 	self.of.name = "three ${3}";
+       | 	        ^
+gtype_field_unnamed.tlw:86:12: note: the borrow of `o.name` is taken here
+    86 | 	let s = o.name;
+       | 	          ^
+gtype_field_unnamed.tlw:88:8: note: the borrow is used here, after the change
+    88 | 	print(s);
+       | 	      ^
+gtype_field_unnamed.tlw:94:3: error[E0613]: code that this runs (a handler, a callback, a finalizer) may free `o.name` while `s` borrows it; keep a copy instead (`.dup()`)
+    94 | 		let t = Ticket { of = o.ref() };
+       | 		^
+gtype_field_unnamed.tlw:34:10: note: `ticket_finalize` frees it here
+    34 | 	self.of.name = "three ${3}";
+       | 	        ^
+gtype_field_unnamed.tlw:92:12: note: the borrow of `o.name` is taken here
+    92 | 	let s = o.name;
+       | 	          ^
+gtype_field_unnamed.tlw:97:8: note: the borrow is used here, after the change
+    97 | 	print(s);
+       | 	      ^
+gtype_field_unnamed.tlw:96:2: error[E0613]: code that this runs (a handler, a callback, a finalizer) may free `o.name` while `s` borrows it; keep a copy instead (`.dup()`)
+    96 | 	}
+       | 	^
+gtype_field_unnamed.tlw:34:10: note: `ticket_finalize` frees it here
+    34 | 	self.of.name = "three ${3}";
+       | 	        ^
+gtype_field_unnamed.tlw:92:12: note: the borrow of `o.name` is taken here
+    92 | 	let s = o.name;
+       | 	          ^
+gtype_field_unnamed.tlw:97:8: note: the borrow is used here, after the change
+    97 | 	print(s);
+       | 	      ^
+gtype_field_unnamed.tlw:102:10: error[E0613]: code that this runs (a handler, a callback, a finalizer) may free `p.label` while `s` borrows it; keep a copy instead (`.dup()`)
+   102 | 	p.level = 3;
+       | 	        ^
+gtype_field_unnamed.tlw:138:34: note: a function value frees it here
+   138 | 	p.notify.connect(\(x, name) { x.label = "two ${2}"; });
+       | 	                                ^
+gtype_field_unnamed.tlw:101:12: note: the borrow of `p.label` is taken here
+   101 | 	let s = p.label;
+       | 	          ^
+gtype_field_unnamed.tlw:103:8: note: the borrow is used here, after the change
+   103 | 	print(s);
+       | 	      ^
+gtype_field_unnamed.tlw:109:10: error[E0613]: code that this runs (a handler, a callback, a finalizer) may free `o.name` while `s` borrows it; keep a copy instead (`.dup()`)
+   109 | 		o.poke.emit();
+       | 		       ^
+gtype_field_unnamed.tlw:34:10: note: `ticket_finalize` frees it here
+    34 | 	self.of.name = "three ${3}";
+       | 	        ^
+gtype_field_unnamed.tlw:108:13: note: the borrow of `o.name` is taken here
+   108 | 		let s = o.name;
+       | 		          ^
+gtype_field_unnamed.tlw:110:16: note: the borrow is used here, after the change
+   110 | 		print("${i}${s}");
+       | 		             ^
+gtype_field_unnamed.tlw:120:2: error[E0613]: other code runs during `await` and may free `o.name` while `s` borrows it; keep a copy instead (`.dup()`)
+   120 | 	await renamer(o.ref());
+       | 	^
+gtype_field_unnamed.tlw:34:10: note: `ticket_finalize` frees it here
+    34 | 	self.of.name = "three ${3}";
+       | 	        ^
+gtype_field_unnamed.tlw:119:12: note: the borrow of `o.name` is taken here
+   119 | 	let s = o.name;
+       | 	          ^
+gtype_field_unnamed.tlw:121:8: note: the borrow is used here, after the change
+   121 | 	print(s);
+       | 	      ^
+tallow: 12 errors

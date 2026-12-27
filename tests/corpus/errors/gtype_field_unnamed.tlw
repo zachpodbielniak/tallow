@@ -1,0 +1,142 @@
+/* a borrow of a @gtype object's field across code the function does not name (0.47): a handler, a closure, a callback of
+ * the main loop, an interface method, a finalize hook, a fiber */
+import GLib from gir;
+
+@gtype(final)
+struct Obj {
+	name: str,
+	cb: fn() -> i64,
+	count: i64,
+	quiet: str,
+	@signal poke();
+}
+
+@gtype(final)
+struct Prop {
+	label: str,
+	@prop level: i64,
+}
+
+/* no code in the program frees Safe.name */
+@gtype(final)
+struct Safe {
+	name: str,
+	@signal poke();
+}
+
+@gtype(boxed, refcounted)
+struct Ticket {
+	of: Obj,
+}
+
+@internal
+fn ticket_finalize(self: Ticket) {
+	self.of.name = "three ${3}";
+}
+
+iface Namer {
+	fn rename(self) -> i64;
+}
+
+struct Holder {
+	o: Obj,
+}
+
+impl Namer for Holder {
+	fn rename(self) -> i64 {
+		self.o.name = "four ${4}";
+		return 1;
+	}
+}
+
+fn two(a: str, f: fn() -> i64) {
+	f();
+	print(a);
+}
+
+fn emitted(o: Obj) {
+	let s = o.name;
+	o.poke.emit();
+	print(s);
+}
+
+fn main_loop(o: Obj) {
+	let s = o.name;
+	GLib.MainContext.default().iteration(false);
+	print(s);
+}
+
+fn through_closure(o: Obj, f: fn() -> i64) {
+	let s = o.name;
+	f();
+	print(s);
+}
+
+fn as_argument(o: Obj, f: fn() -> i64) {
+	two(o.name, f);
+}
+
+fn own_closure(o: Obj) {
+	let k = o.cb;
+	o.poke.emit();
+	print("${k()}");
+}
+
+fn through_interface<T: Namer>(o: Obj, n: T) {
+	let s = o.name;
+	n.rename();
+	print(s);
+}
+
+fn finalized(o: Obj) {
+	let s = o.name;
+	{
+		let t = Ticket { of = o.ref() };
+		print("${t.of.count}");
+	}
+	print(s);
+}
+
+fn property(p: Prop) {
+	let s = p.label;
+	p.level = 3;
+	print(s);
+}
+
+fn each_turn(o: Obj) {
+	for i in 0..2 {
+		let s = o.name;
+		o.poke.emit();
+		print("${i}${s}");
+	}
+}
+
+async fn renamer(o: own Obj) {
+	o.name = "five ${5}";
+}
+
+async fn waits(o: own Obj) {
+	let s = o.name;
+	await renamer(o.ref());
+	print(s);
+}
+
+/* fine: nothing that runs here frees these fields */
+fn fine(o: Obj, z: Safe) {
+	let q = o.quiet;
+	let n = z.name;
+	o.poke.emit();
+	z.poke.emit();
+	print("${q}${n}");
+}
+
+fn main() {
+	let o = Obj { name = "one ${1}", cb = \() -> 1, count = 0, quiet = "q".dup() };
+	let me = o.ref();
+	o.poke.connect(\[move me](x) { me.name = "two ${2}"; me.cb = \() -> 2; });
+	let p = Prop { label = "one ${1}", level = 0 };
+	p.notify.connect(\(x, name) { x.label = "two ${2}"; });
+	emitted(o);
+	through_interface(o, Holder { o = o.ref() });
+	fine(o, Safe { name = "s".dup() });
+}

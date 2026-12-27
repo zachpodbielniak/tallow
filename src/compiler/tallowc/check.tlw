@@ -8981,6 +8981,7 @@ fn compiler_check(c: Compiler) -> bool {
 	/* the borrow checker (tallow 0.17): pure passes, reported here */
 	if c.d.errors == 0 && !c.analysis {
 		c.ty_holds = holds_table(c);
+		c.ty_runs = drop_table(c);
 		let bo = borrow_check(c, 10000000, getenv("TLW_BC_DUMP") ?? "");
 		if bc_stats_wanted() {
 			printerr(bo.stats);

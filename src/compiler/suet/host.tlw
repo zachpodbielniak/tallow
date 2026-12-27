@@ -349,7 +349,10 @@ fn gvb_add(h: Host, v: GLib.Variant) {
 		h.built = some v.ref_sink();
 		return;
 	}
-	h.builders[h.builders.len() - 1].add_value(v);
+	/* out of the host while GLib has it */
+	let b = h.builders.pop();
+	b.add_value(v);
+	h.builders.push(b);
 }
 
 /* opens a container of GVariant type @type_ */
