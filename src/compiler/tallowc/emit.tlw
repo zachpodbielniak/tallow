@@ -4561,6 +4561,19 @@ pure fn assign_op_text(op: Op) -> str {
 }
 
 /*
+ * the place `lhs` of a compound assignment, for C that names it twice: a
+ * pointer to it when finding it runs something
+ */
+fn place_once(em: Em, target: Expr, lhs: str, core: Buf) -> own str {
+	if is_pure(em.c, target) {
+		return lhs.dup();
+	}
+	let at = stmt_tmp_raw(em, "${ctype(em, target.ty, false)} *", "NULL", "s");
+	core.push("${at} = &${lhs};\n");
+	return "(*${at})";
+}
+
+/*
  * assignment to a name, field or index. The borrow checker knows which of
  * these have the value complete before the slot is looked for (value_when
  * in borrow.tlw): keep the two together
@@ -4574,13 +4587,14 @@ fn emit_assign(em: Em, target: Expr, value: Expr, compound: bool, op: Op, core: 
 			core.push("tlw_trap_${trap_op(op)}_to_${trap_stem(c.types[target.ty].kind)}(&${lhs}, ${vc}, ${where_c(c, target.loc)});\n");
 			return;
 		}
-		let divided = emit_division(em, op, target.ty, value, lhs, vc, target.loc);
-		if divided.len() > 0 {
-			core.push("${lhs} = ${divided};\n");
+		if emit_division(em, op, target.ty, value, lhs, vc, target.loc).len() > 0 {
+			let place = place_once(em, target, lhs, core);
+			core.push("${place} = ${emit_division(em, op, target.ty, value, place, vc, target.loc)};\n");
 			return;
 		}
 		if is_narrow(c.types[target.ty].kind) {
-			core.push("${lhs} = (${ctype(em, target.ty, false)})(${lhs} ${op_text(op)} ${vc});\n");
+			let place = place_once(em, target, lhs, core);
+			core.push("${place} = (${ctype(em, target.ty, false)})(${place} ${op_text(op)} ${vc});\n");
 		} else {
 			core.push("${lhs} ${assign_op_text(op)} ${vc};\n");
 		}
