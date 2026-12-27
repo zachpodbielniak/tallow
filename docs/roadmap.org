@@ -62,6 +62,7 @@ Each milestone's completion sets the minor version below (see [[file:development
 | 0.44.0 | Assignment targets are held | what an assignment writes through is borrowed while its value is computed (E0613, breaking for code that could write to freed memory) ([[file:language/ownership.org::#borrows][borrows]]) |
 | 0.45.0 | Operands are held both ways | an operand may not free, move or replace what any other operand of its expression reads through, also a later one, nor an assigned value its target's container (E0613, breaking for code that could read freed memory) ([[file:language/ownership.org::#borrows][borrows]]) |
 | 0.46.0 | Function values are borrows | a function value read out of a place is followed like a string (E0613, E0617 to E0619, breaking for code that could call a freed closure); a call holds the closure it runs; =f.ref()= ([[file:language/ownership.org::#borrows][borrows]]) |
+| 0.47.0 (unreleased) | Fields of shared objects are borrows | what is read from a field of a =@gtype= object ends when any code that may run frees the field, handlers and callbacks included, decided over the whole program (E0613, breaking for code that could read freed memory) ([[file:language/ownership.org::#shared-fields][fields of shared objects]]) |
 | 1.0.0 | — | only on the maintainer's call |
 
 * Backlog after 0.12

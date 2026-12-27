@@ -34,6 +34,9 @@ import suet.marshal;
 import suet.host;
 import GLib from gir;
 
+/* the owner of a plugin keeps a reference while it runs one of its calls: a
+ * host function can have it unloaded meanwhile */
+@gtype(boxed, refcounted)
 struct Plugin {
 	p: own Program,
 	d: own Driver,

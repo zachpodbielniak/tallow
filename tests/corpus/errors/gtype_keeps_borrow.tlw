@@ -1,0 +1,35 @@
+struct View {
+	text: borrow str,
+}
+
+@gtype(final)
+struct Obj {
+	name: borrow str,
+	view: ?View,
+	list: [borrow str],
+}
+
+fn made(s: str) -> own Obj {
+	return Obj { name = s, view = none, list = [] };
+}
+
+fn put(o: Obj, s: str) {
+	o.view = some View { text = s };
+}
+
+fn pushed(o: Obj) {
+	let s = "a${1}";
+	o.list.push(s);
+}
+
+/* fine: a literal lives for ever */
+fn literal() -> own Obj {
+	return Obj { name = "abc", view = none, list = [] };
+}
+
+fn main() {
+	let o = literal();
+	put(o, "x");
+	pushed(o);
+	print(made("y").name);
+}

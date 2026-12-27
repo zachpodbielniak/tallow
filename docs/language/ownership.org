@@ -4,7 +4,7 @@
 #+categories: tallow docs language
 #+created: 2026-11-08T21:00:00-0500
 #+updated: 2026-12-26T12:00:00-0500
-#+version: 0.46.0
+#+version: 0.47.0
 
 * The model
 :PROPERTIES:
@@ -273,7 +273,7 @@ reset(d.lines, d.lines[0].dup());  /* fine: a copy */
 
 Reading the same value through several parameters is fine, and any number of borrows may read a value at once. Only changes that free, move or rearrange memory count as writes: assigning a scalar field (=it.count = 3=) or pushing onto an array of pointers never ends a borrow.
 
-GObjects and GIR values are shared and reference-counted: signals, callbacks and references held by GTK all change them, so they have no exclusivity rule and carry no borrows; no =unsafe= is ever needed around GTK or GIR calls. The same goes for =GError= and futures. A borrow taken from a GObject (=w.get_name()=) is not tracked. Effects on shared objects are made visible by the absence of =pure= instead.
+GObjects and GIR values are shared and reference-counted: signals, callbacks and references held by GTK all change them, so the objects themselves have no exclusivity rule, and no =unsafe= is ever needed around GTK or GIR calls. The same goes for =GError= and futures. Effects on shared objects are made visible by the absence of =pure= instead. What is read /out of a field/ of a =@gtype= object is a borrow, though, with rules of its own ([[#shared-fields][below]]); what a GIR getter returns (=w.get_name()=) is not tracked ([[#not-covered][not covered]]).
 
 A function value is a borrow of the place it is read from (0.46), like a string: =let k = b.run;= points at the closure that =b.run= owns, and a change that frees it ends the borrow. What a closure does is not known, so calling one with =b= may change anything under =b=, its own field too.
 
@@ -288,6 +288,36 @@ let mine = b.run.ref();            /* the fix: a reference of its own */
 The call itself needs no care: =b.next(b)= holds a reference until the closure returns, so a closure may replace the field it was called from and go on using its captures. The same is true for a field of a GObject, and for =apply(b.next, b)= where =apply= calls it once.
 
 Closures hold no borrows: every capture copies, moves, owns state or holds a weak reference ([[file:closures.org][closures]]), so a closure cannot outlive a borrow. A value that itself holds borrows cannot be captured, by =move= either (E0603, 0.42). A =move= capture moves its value like any move (E0614 if it is borrowed), and a lambda's body is checked as a function of its own.
+
+** Fields of shared objects (0.47)
+:PROPERTIES:
+:CUSTOM_ID: shared-fields
+:END:
+=let s = o.name;= on a =@gtype= object (a class, or a =boxed, refcounted= struct) is a plain pointer into the object, and so is a GObject, a closure, a GIR value, a =GError= or an array read from one. Anybody who has a reference to the object may assign the field, so the borrow ends at whatever /may/ do that:
+
+- an assignment to that field, or a =clear=, =pop=, =take= and so on of it, through /any/ reference to an object of that class: two references may be one object, so =p.name = v= ends a borrow of =o.name=;
+- a call of a function that may do so, itself or by what it calls;
+- the object being replaced, dropped or moved with what holds it: =o = mk()=, =return o.name= of a local, =h.obj = mk()= where =h= is a plain struct;
+- a step that runs code nobody names there, when some code that it may run frees that field: a signal emitted, a property set (=notify=), a closure, an interface method or a function of a library called, =await=, =block=, a turn of the main loop, inline C with a call in it, and the last reference to something with a finalize hook.
+
+#+begin_src tallow
+o.clicked.connect(\(me) { me.name = "clicked"; });
+let s = o.name;
+o.clicked.emit();                  /* E0613: a handler may free the string */
+print(s);
+two(o.name, rename(o));            /* E0613: C may run rename() first */
+let mine = o.name.dup();           /* the fix; .ref() for an object or a closure */
+o.clicked.emit();
+print(mine);
+#+end_src
+
+The last rule looks at the whole program, by class and field. A field that no handler, lambda, function used as a value, interface method, =async fn=, finalize hook or function named in inline C can free, themselves or by what they call, is not freed by an =emit= either, and reading it needs no copy. The error names the function that frees the field and where, which may be in another file: add =.dup()= where the field is read, or change that function.
+
+A function is also asked about its parameters: =show(o.name)= is fine when =show= does not use the string after such a step, and E0613 when it does ("which it is given and still uses").
+
+*Programs that are not whole.* A module without =main= is checked as the library it is: every function its header declares, and every =@prop= that can be written, counts as something the host may use whenever other code runs. An =@internal= function counts only if something above can reach it. With =--reloadable= all functions count, as each can be called through its slot. A module checked alone and the same module imported by a program can therefore get different answers; the program is checked again as a whole, with its imports, each time it is compiled. What a host is trusted with is said [[#not-covered][below]].
+
+A plain struct is still easier to follow than a =@gtype=: use objects where sharing is wanted. When a value has to survive a call that may drop it, make it =@gtype(boxed, refcounted)= and hold =x.ref()= during the call; to lend out something only one object has, =take= it, call, and put it back.
 
 * Unsafe (tallow 0.17)
 :PROPERTIES:
@@ -328,12 +358,17 @@ fn main() {
 :PROPERTIES:
 :CUSTOM_ID: not-covered
 :END:
-- *Borrows from GObjects*, of every type: after =let k = o.run;= or =let s = o.name;= an assignment to that field of a =@gtype= object frees what =k= or =s= points at, and nothing is reported. Take =.ref()= or =.dup()= of what has to last. The same for what an =inline= block returns (see above).
+- *What a GIR getter returns* without giving it away (=transfer none=: =let t = label.get_text();=, =let c = box.get_first_child();=): it points into the library's object, and =label.set_text("x")=, or a handler that calls it, frees it with nothing reported. Take =.dup()= or =.ref()= at the read, =let t = label.get_text().dup();=, of what is used after any other call. The GIR does not say which setter ends what, so the checker cannot know. The same for what an =inline= block returns (see above).
+- *C that writes to a struct itself*: C that assigns =self->name=, in an =inline c= block, or in a library or host that has the struct's header. C that calls the module's functions is covered as described [[#shared-fields][above]].
+- *What C keeps.* C code outside the program is trusted not to go on using a string or object it was passed after it has called back into the program, unless it copied it: an =extern fn= is its author's word, as is =transfer none= for a parameter.
+- *Other threads.* A field that another thread assigns can go at any time.
+- *=unsafe=*, by design.
 
 * What the checker does when
 :PROPERTIES:
 :CUSTOM_ID: phases
 :END:
+- *0.47.0:* what is read from a field of a =@gtype= object is a borrow that ends when the field may be freed, by a visible change, a call, or code the program runs without naming it ([[#shared-fields][fields of shared objects]]); until 0.46 nothing was reported and the program read freed memory. An object cannot keep a borrow (E0615). A function that takes an object and a string and returns a borrow may have to say which one it points into (E0618). To fix refused code, take =.dup()= or =.ref()= at the read, or move the read behind the change.
 - *0.46.0:* a function value read out of a place is a borrow of it, also as an argument, a result, a loop variable or a match binding; until 0.45 it was not followed, and native C could call a freed closure. A call holds a reference to its closure, unless a local owns it or it is a =pure fn=. =f.ref()= makes an owned reference. To fix refused code, take =.ref()=, or use the function before the change.
 - *0.45.0:* an operand is held against the ones before it too, and so is all it reads through (also for a number, and the slot of an array that may grow); the container of an assignment's target is held in every form, where 0.44 left out =b.one.name = f(b)= and =b.one.n = f(b)?=. What is refused could read freed memory in native C, or stored into different objects natively and on suet. To fix it, compute the operand or the value in a =let= first.
 - *0.44.0:* the target of an assignment is held while the value is computed; a value that may free, move or replace what the store writes through is E0613. Until 0.43 native C could write to freed memory. A =pop= no longer counts as moving the elements of an array that stores them inline. To fix a rejected assignment, compute the value in a =let= first.

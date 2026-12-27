@@ -469,12 +469,10 @@ fn compiler_build(self: Compiler, path: str, source: ?str, reloadable: bool) -> 
 	let backend = effective_backend(self);
 
 	/* a cached shared object of the same C, flags and backend is reused */
-	let dir = self.cache_dir.path_join(cache_key(o.c_text, flags, backend == Backend.Gccjit));
+	let key = cache_key(o.c_text, flags, backend == Backend.Gccjit);
+	let dir = self.cache_dir.path_join(key);
 	let so_file = dir.path_join("module.so");
-	var sources: [str] = [];
-	for s in o.sources {
-		sources.push(s.dup());
-	}
+	let sources = texts_copy(o.sources);
 	if file_exists(so_file) {
 		return Built { so = so_file, from_cache = true, sources = sources };
 	}
@@ -915,11 +913,10 @@ fn module_reload(self: Module, source: ?str) ! GError {
 
 @internal
 fn clear_debounce(self: Module) {
-	match self.debounce {
+	match take(self.debounce) {
 		some d => d.destroy(),
 		none => {}
 	}
-	self.debounce = none;
 }
 
 /* the debounce elapsed: rebuild; the signals carry the outcome */
@@ -934,7 +931,7 @@ fn watch_fire(self: Module) {
 		ok _ => {
 			/* follow the new import set now (the swap adopts it later) */
 			match self.pending_sources {
-				some s => arm_monitors(self, s),
+				some s => arm_monitors(self, texts_copy(s)),
 				none => {}
 			}
 		}
@@ -1005,7 +1002,7 @@ fn module_watch(self: Module) ! GError {
 		return;
 	}
 	self.watching = true;
-	arm_monitors(self, self.sources);
+	arm_monitors(self, texts_copy(self.sources));
 }
 
 /**

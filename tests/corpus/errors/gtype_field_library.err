@@ -1,0 +1,22 @@
+gtype_field_library.tlw:21:15: error[E0613]: code that this runs (a handler, a callback, a finalizer) may free `self.title` while `t` borrows it; keep a copy instead (`.dup()`)
+    21 | 	self.changed.emit();
+       | 	             ^
+gtype_field_library.tlw:11:7: note: `player_set_title` frees it here
+    11 | 	self.title = t.dup();
+       | 	     ^
+gtype_field_library.tlw:20:15: note: the borrow of `self.title` is taken here
+    20 | 	let t = self.title;
+       | 	             ^
+gtype_field_library.tlw:22:8: note: the borrow is used here, after the change
+    22 | 	print(t);
+       | 	      ^
+gtype_field_library.tlw:27:15: error[E0613]: code that this runs (a handler, a callback, a finalizer) may free `self.artist` while `a` borrows it (it is a property, which GObject code can set by name); keep a copy instead (`.dup()`)
+    27 | 	self.changed.emit();
+       | 	             ^
+gtype_field_library.tlw:26:15: note: the borrow of `self.artist` is taken here
+    26 | 	let a = self.artist;
+       | 	             ^
+gtype_field_library.tlw:28:8: note: the borrow is used here, after the change
+    28 | 	print(a);
+       | 	      ^
+tallow: 2 errors

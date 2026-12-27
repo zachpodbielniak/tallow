@@ -1,0 +1,10 @@
+gtype_keeps_borrow.tlw:13:9: error[E0615]: an object would keep a borrow of `s`, but it can live longer (it has a reference count); store an owned copy
+    13 | 	return Obj { name = s, view = none, list = [] };
+       | 	       ^
+gtype_keeps_borrow.tlw:17:9: error[E0615]: an object would keep a borrow of `s`, but it can live longer (it has a reference count); store an owned copy
+    17 | 	o.view = some View { text = s };
+       | 	       ^
+gtype_keeps_borrow.tlw:22:9: error[E0615]: `o.list` would keep a borrow of `s`, which `pushed` owns and frees before its caller is done with `o.list`; store an owned copy
+    22 | 	o.list.push(s);
+       | 	       ^
+tallow: 3 errors

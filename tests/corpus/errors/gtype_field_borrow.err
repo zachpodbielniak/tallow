@@ -1,0 +1,232 @@
+gtype_field_borrow.tlw:83:4: error[E0613]: cannot assign to `o.name` while `s` borrows `o.name`; keep a copy instead (`.dup()`)
+    83 | 	o.name = "x".dup();
+       | 	  ^
+gtype_field_borrow.tlw:82:12: note: `s` borrows `o.name` here
+    82 | 	let s = o.name;
+       | 	          ^
+gtype_field_borrow.tlw:84:8: note: the borrow is used here, after the change
+    84 | 	print(s);
+       | 	      ^
+gtype_field_borrow.tlw:89:4: error[E0613]: cannot assign to `o.cb` while `k` borrows `o.cb`; keep a reference of your own instead (`.ref()`)
+    89 | 	o.cb = plus(2);
+       | 	  ^
+gtype_field_borrow.tlw:88:12: note: `k` borrows `o.cb` here
+    88 | 	let k = o.cb;
+       | 	          ^
+gtype_field_borrow.tlw:90:11: note: the borrow is used here, after the change
+    90 | 	print("${k(1)}");
+       | 	         ^
+gtype_field_borrow.tlw:95:4: error[E0613]: cannot assign to `o.kid` while `k` borrows `o.kid`; keep a reference of your own instead (`.ref()`)
+    95 | 	o.kid = kid("n");
+       | 	  ^
+gtype_field_borrow.tlw:94:12: note: `k` borrows `o.kid` here
+    94 | 	let k = o.kid;
+       | 	          ^
+gtype_field_borrow.tlw:96:8: note: the borrow is used here, after the change
+    96 | 	print(k.title);
+       | 	      ^
+gtype_field_borrow.tlw:101:4: error[E0613]: cannot assign to `o.born` while `d` borrows `o.born`; copy what is needed of it before (`.dup()`, `.ref()`)
+   101 | 	o.born = none;
+       | 	  ^
+gtype_field_borrow.tlw:100:17: note: `d` borrows `o.born` here
+   100 | 	let d = o.born.expect("born");
+       | 	               ^
+gtype_field_borrow.tlw:102:11: note: the borrow is used here, after the change
+   102 | 	print("${d.get_year()}");
+       | 	         ^
+gtype_field_borrow.tlw:107:4: error[E0613]: cannot assign to `o.box` while `s` borrows `o.box.name`; keep a copy instead (`.dup()`)
+   107 | 	o.box = Box { name = "c".dup() };
+       | 	  ^
+gtype_field_borrow.tlw:106:16: note: `s` borrows `o.box.name` here
+   106 | 	let s = o.box.name;
+       | 	              ^
+gtype_field_borrow.tlw:108:8: note: the borrow is used here, after the change
+   108 | 	print(s);
+       | 	      ^
+gtype_field_borrow.tlw:113:10: error[E0613]: cannot clear `o.names` while `s` borrows `o.names[..]`; keep a copy instead (`.dup()`)
+   113 | 	o.names.clear();
+       | 	        ^
+gtype_field_borrow.tlw:112:17: note: `s` borrows `o.names[..]` here
+   112 | 	let s = o.names[0];
+       | 	               ^
+gtype_field_borrow.tlw:114:8: note: the borrow is used here, after the change
+   114 | 	print(s);
+       | 	      ^
+gtype_field_borrow.tlw:119:5: error[E0616]: cannot change `o.names` while it is being iterated
+   119 | 		o.names = [];
+       | 		  ^
+gtype_field_borrow.tlw:118:13: note: the loop over `o.names` starts here
+   118 | 	for s in o.names {
+       | 	           ^
+gtype_field_borrow.tlw:119:5: error[E0613]: cannot assign to `o.names` while `s` borrows `o.names[..]`; keep a copy instead (`.dup()`)
+   119 | 		o.names = [];
+       | 		  ^
+gtype_field_borrow.tlw:118:2: note: `s` borrows `o.names[..]` here
+   118 | 	for s in o.names {
+       | 	^
+gtype_field_borrow.tlw:120:9: note: the borrow is used here, after the change
+   120 | 		print(s);
+       | 		      ^
+gtype_field_borrow.tlw:127:6: error[E0613]: cannot assign to `o.child` while `k` borrows `o.child`; keep a reference of your own instead (`.ref()`)
+   127 | 			o.child = none;
+       | 			  ^
+gtype_field_borrow.tlw:126:8: note: `k` borrows `o.child` here
+   126 | 		some k => {
+       | 		     ^
+gtype_field_borrow.tlw:128:10: note: the borrow is used here, after the change
+   128 | 			print(k.title);
+       | 			      ^
+gtype_field_borrow.tlw:138:4: error[E0613]: `wipe` may change `o.why` while `m` borrows `o.why`; copy what is needed of it before (`.dup()`, `.ref()`)
+   138 | 			wipe(o);
+       | 			^
+gtype_field_borrow.tlw:61:4: note: `wipe` changes it here
+    61 | 	o.why = none;
+       | 	  ^
+gtype_field_borrow.tlw:137:14: note: `m` borrows `o.why` here
+   137 | 			let m = e.message;
+       | 			          ^
+gtype_field_borrow.tlw:139:10: note: the borrow is used here, after the change
+   139 | 			print(m);
+       | 			      ^
+gtype_field_borrow.tlw:148:4: error[E0613]: `wipe` may change `o.tab[..]` while `v` borrows `o.tab[..]`; keep a copy instead (`.dup()`)
+   148 | 			wipe(o);
+       | 			^
+gtype_field_borrow.tlw:62:8: note: `wipe` changes it here
+    62 | 	o.tab.remove("a");
+       | 	      ^
+gtype_field_borrow.tlw:147:8: note: `v` borrows `o.tab[..]` here
+   147 | 		some v => {
+       | 		     ^
+gtype_field_borrow.tlw:149:10: note: the borrow is used here, after the change
+   149 | 			print(v);
+       | 			      ^
+gtype_field_borrow.tlw:158:4: error[E0613]: this may free `o.name` while `s` borrows it: `p.name` can be the same object's; keep a copy instead (`.dup()`)
+   158 | 	p.name = "x".dup();
+       | 	  ^
+gtype_field_borrow.tlw:157:12: note: the borrow of `o.name` is taken here
+   157 | 	let s = o.name;
+       | 	          ^
+gtype_field_borrow.tlw:159:8: note: the borrow is used here, after the change
+   159 | 	print(s);
+       | 	      ^
+gtype_field_borrow.tlw:166:7: error[E0613]: this may free `t.name` while `s` borrows it: `same.name` can be the same object's; keep a copy instead (`.dup()`)
+   166 | 	same.name = "two ${2}";
+       | 	     ^
+gtype_field_borrow.tlw:165:12: note: the borrow of `t.name` is taken here
+   165 | 	let s = t.name;
+       | 	          ^
+gtype_field_borrow.tlw:167:8: note: the borrow is used here, after the change
+   167 | 	print(s);
+       | 	      ^
+gtype_field_borrow.tlw:173:7: error[E0613]: this may free `o.name` while `v` borrows it: `same.name` can be the same object's; keep a copy instead (`.dup()`)
+   173 | 	same.name = "two ${2}";
+       | 	     ^
+gtype_field_borrow.tlw:171:10: note: the borrow of `o.name` is taken here
+   171 | 	let v = View { text = o.name };
+       | 	        ^
+gtype_field_borrow.tlw:174:8: note: the borrow is used here, after the change
+   174 | 	print(v.text);
+       | 	      ^
+gtype_field_borrow.tlw:179:2: error[E0613]: `rename` may change `o.name` while `s` borrows `o.name`; keep a copy instead (`.dup()`)
+   179 | 	rename(o);
+       | 	^
+gtype_field_borrow.tlw:56:4: note: `rename` changes it here
+    56 | 	o.name = "two ${2}";
+       | 	  ^
+gtype_field_borrow.tlw:178:12: note: `s` borrows `o.name` here
+   178 | 	let s = o.name;
+       | 	          ^
+gtype_field_borrow.tlw:180:8: note: the borrow is used here, after the change
+   180 | 	print(s);
+       | 	      ^
+gtype_field_borrow.tlw:184:14: error[E0613]: `rename` may change `o.name` while a value still in use borrows `o.name`; keep a copy instead (`.dup()`)
+   184 | 	two(o.name, rename(o));
+       | 	            ^
+gtype_field_borrow.tlw:56:4: note: `rename` changes it here
+    56 | 	o.name = "two ${2}";
+       | 	  ^
+gtype_field_borrow.tlw:184:8: note: the borrow of `o.name` is taken here
+   184 | 	two(o.name, rename(o));
+       | 	      ^
+gtype_field_borrow.tlw:184:2: note: the borrow is used here, after the change
+   184 | 	two(o.name, rename(o));
+       | 	^
+gtype_field_borrow.tlw:185:20: error[E0613]: `rename` may change `o.name` while a value still in use borrows `o.name`; keep a copy instead (`.dup()`)
+   185 | 	print("${o.name}${rename(o)}");
+       | 	                  ^
+gtype_field_borrow.tlw:56:4: note: `rename` changes it here
+    56 | 	o.name = "two ${2}";
+       | 	  ^
+gtype_field_borrow.tlw:185:13: note: the borrow of `o.name` is taken here
+   185 | 	print("${o.name}${rename(o)}");
+       | 	           ^
+gtype_field_borrow.tlw:185:8: note: the borrow is used here, after the change
+   185 | 	print("${o.name}${rename(o)}");
+       | 	      ^
+gtype_field_borrow.tlw:189:2: error[E0617]: `late` may change `o.name` while another of its arguments borrows `o.name`; pass a copy of one of them, or split the call
+   189 | 	late(o.name, o);
+       | 	^
+gtype_field_borrow.tlw:56:4: note: `late` changes one while it still uses the other here
+    56 | 	o.name = "two ${2}";
+       | 	  ^
+gtype_field_borrow.tlw:194:2: error[E0613]: `rename` may change `o.name` while `s` borrows `o.name`; keep a copy instead (`.dup()`)
+   194 | 	rename(o);
+       | 	^
+gtype_field_borrow.tlw:56:4: note: `rename` changes it here
+    56 | 	o.name = "two ${2}";
+       | 	  ^
+gtype_field_borrow.tlw:193:10: note: `s` borrows `o.name` here
+   193 | 	let s = name_of(o);
+       | 	        ^
+gtype_field_borrow.tlw:195:8: note: the borrow is used here, after the change
+   195 | 	print(s);
+       | 	      ^
+gtype_field_borrow.tlw:202:4: error[E0613]: this may free `(a field of some object)` while `s` borrows it: `o.name` can be the same object's; copy what is needed of it before (`.dup()`, `.ref()`)
+   202 | 	o.name = "two ${2}";
+       | 	  ^
+gtype_field_borrow.tlw:201:10: note: the borrow of `(a field of some object)` is taken here
+   201 | 	let s = get();
+       | 	        ^
+gtype_field_borrow.tlw:203:8: note: the borrow is used here, after the change
+   203 | 	print(s);
+       | 	      ^
+gtype_field_borrow.tlw:209:2: error[E0613]: cannot assign to `o` while `s` borrows `o.name`; keep a copy instead (`.dup()`)
+   209 | 	o = mk();
+       | 	^
+gtype_field_borrow.tlw:208:12: note: `s` borrows `o.name` here
+   208 | 	let s = o.name;
+       | 	          ^
+gtype_field_borrow.tlw:210:8: note: the borrow is used here, after the change
+   210 | 	print(s);
+       | 	      ^
+gtype_field_borrow.tlw:215:11: error[E0602]: this returns a borrow of `o.name`, which `returned` owns and frees when it returns; return an owned copy (`.dup()`) and declare `-> own ...`
+   215 | 	return o.name;
+       | 	         ^
+gtype_field_borrow.tlw:220:4: error[E0613]: cannot assign to `h.kid` while `k` borrows `h.kid`; keep a reference of your own instead (`.ref()`)
+   220 | 	h.kid = kid("n");
+       | 	  ^
+gtype_field_borrow.tlw:219:12: note: `k` borrows `h.kid` here
+   219 | 	let k = h.kid;
+       | 	          ^
+gtype_field_borrow.tlw:221:8: note: the borrow is used here, after the change
+   221 | 	print(k.title);
+       | 	      ^
+gtype_field_borrow.tlw:223:4: error[E0613]: cannot assign to `h.obj` while `s` borrows `h.obj.name`; keep a copy instead (`.dup()`)
+   223 | 	h.obj = mk();
+       | 	  ^
+gtype_field_borrow.tlw:222:16: note: `s` borrows `h.obj.name` here
+   222 | 	let s = h.obj.name;
+       | 	              ^
+gtype_field_borrow.tlw:224:8: note: the borrow is used here, after the change
+   224 | 	print(s);
+       | 	      ^
+gtype_field_borrow.tlw:230:14: error[E0614]: cannot move `h` while `s` borrows `h.obj.name`; keep a copy instead (`.dup()`)
+   230 | 	drop_holder(h);
+       | 	            ^
+gtype_field_borrow.tlw:229:16: note: `s` borrows `h.obj.name` here
+   229 | 	let s = h.obj.name;
+       | 	              ^
+gtype_field_borrow.tlw:231:8: note: the borrow is used here, after the move
+   231 | 	print(s);
+       | 	      ^
+tallow: 25 errors

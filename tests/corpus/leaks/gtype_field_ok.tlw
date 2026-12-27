@@ -1,0 +1,118 @@
+/* what may be read from fields of @gtype objects (0.47): copies and references across changes, borrows used before the
+ * change, and handlers as GTK programs write them */
+import GLib from gir;
+
+@gtype(final)
+struct Kid {
+	title: str,
+}
+
+@gtype(derivable)
+struct Counter {
+	label: str,
+	sub: ?Kid,
+	names: [str],
+	step: fn(i64) -> i64,
+	kid: Kid,
+	n: i64,
+	@prop text: own str,
+	@signal clicked(times: i64);
+	@signal renamed();
+}
+
+fn counter_new(label: str) -> own Counter {
+	return Counter { label = label.dup(), sub = none, names = [], step = \(x: i64) -> x + 1,
+		kid = Kid { title = "first".dup() }, n = 0, text = "" };
+}
+
+fn rename(c: Counter, to: str) {
+	c.label = to.dup();
+	c.renamed.emit();
+}
+
+/* the fixes */
+fn kept(c: Counter) {
+	let s = c.label.dup();
+	let k = c.kid.ref();
+	let f = c.step.ref();
+	rename(c, "second");
+	c.kid = Kid { title = "other".dup() };
+	c.step = \(x: i64) -> x + 100;
+	/* a closure may do anything, so its result comes first */
+	let sum = f(1) + c.step(1);
+	print("${s} ${k.title} ${sum} ${c.label} ${c.kid.title}");
+}
+
+fn shown(what: str, times: i64) {
+	print("${what} x${times}");
+}
+
+/* a borrow that is not used after the change */
+fn before(c: Counter) {
+	let s = c.label;
+	print(s);
+	rename(c, "third");
+	shown(c.label, c.n);
+	/* the new value is computed from the old one */
+	c.label = "${c.label}!";
+	c.text = c.label.dup();
+	print(c.text);
+}
+
+/* reading in a loop, and calls that only read */
+fn listed(c: Counter) {
+	c.names.push("a".dup());
+	c.names.push("b".dup());
+	for i, n in c.names {
+		shown(n, i);
+		c.n += 1;
+	}
+	match c.sub {
+		some k => print(k.title),
+		none => print("none"),
+	}
+}
+
+/* taken out while other code runs, and put back */
+fn taken_out(c: Counter) {
+	c.sub = some Kid { title = "sub".dup() };
+	let k = take(c.sub).expect("set above");
+	c.clicked.emit(3);
+	print(k.title);
+	c.sub = some k;
+}
+
+fn main() {
+	let c = counter_new("start");
+	c.clicked.connect(\(me, times) {
+		me.n = me.n + times;
+		me.label = "clicked ${me.n}";
+		me.sub = none;
+		me.renamed.emit();
+	});
+	c.renamed.connect(\(me) {
+		print("now ${me.label}");
+	});
+	c.notify.connect(\[weak c](o, name) {
+		match c.upgrade() {
+			some me => {
+				me.label = "set ${name}";
+			}
+			none => {}
+		}
+	});
+	kept(c);
+	before(c);
+	listed(c);
+	taken_out(c);
+	c.text = "again";
+	/* a copy for the string that is held over the turn of the loop */
+	let was = c.label.dup();
+	let me = c.ref();
+	GLib.idle_add(200, \[move me]() {
+		me.label = "idle";
+		return false;
+	});
+	GLib.MainContext.default().iteration(false);
+	print("${was} -> ${c.label}");
+}
