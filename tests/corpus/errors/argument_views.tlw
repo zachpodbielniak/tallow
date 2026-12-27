@@ -1,0 +1,42 @@
+/*
+ * What an argument holds in its borrowing slots counts like the argument
+ * itself: a struct, tuple or array written in the call, one value given in
+ * two ways, two parts of one argument, and a function that only passes them
+ * on. Until 0.47 all but `through_let` and `optional` read freed memory.
+ */
+struct Plain { name: own str }
+struct V { p: borrow Plain }
+struct Two { p: borrow Plain, s: borrow str }
+struct S1 { s: borrow str }
+fn chg(v: V) { v.p.name = "x${v.p.name}"; }
+fn literal(p: Plain) { let q = p.name; chg(V { p = p }); print(q); }
+fn through_let(p: Plain) { let q = p.name; let v = V { p = p }; chg(v); print(q); }
+fn chs(v: V, s: str) { v.p.name = "x${v.p.name}"; print(s); }
+fn view_and_string(p: Plain) { chs(V { p = p }, p.name); }
+fn two(t: Two) { t.p.name = "x${t.p.name}"; print(t.s); }
+fn two_parts(p: Plain) { two(Two { p = p, s = p.name }); }
+fn two_parts_let(p: Plain) { let t = Two { p = p, s = p.name }; two(t); }
+fn ow(s: own S1, p: Plain) { p.name = "x${p.name}"; print(s.s); }
+fn given_away(p: Plain) { ow(S1 { s = p.name }, p); }
+fn closure_view(p: Plain, f: fn(S1, Plain)) { f(S1 { s = p.name }, p); }
+fn closure_changes(p: Plain, f: fn(V)) { let q = p.name; f(V { p = p }); print(q); }
+fn closure_parts(p: Plain, f: fn(Two)) { f(Two { p = p, s = p.name }); }
+fn arr(xs: [borrow str], p: Plain) { p.name = "x${p.name}"; print(xs[0]); }
+fn array_view(p: Plain) { let xs: [borrow str] = [p.name]; arr(xs, p); }
+fn opt(s: ?str, p: Plain) { p.name = "x${p.name}"; print(s ?? ""); }
+fn optional(p: Plain) { opt(some p.name, p); }
+/* fine */
+fn apart(p: Plain, o: Plain) { ow(S1 { s = o.name }, p); two(Two { p = p, s = o.name }); arr([o.name], p); }
+fn copied(p: Plain) { let k = p.name.dup(); two(Two { p = p, s = k }); opt(some k, p); }
+fn look(t: Two) { print("${t.p.name} ${t.s}"); }
+fn only_read(p: Plain) { look(Two { p = p, s = p.name }); }
+fn w1(s: str, p: Plain) { dd(s, p); }
+fn dd(s: str, p: Plain) { p.name = "z${p.name}"; print(s); }
+fn passed_on(p: Plain) { w1(p.name, p); }
+fn w2(t: Two) { two(t); }
+fn parts_passed_on(p: Plain) { w2(Two { p = p, s = p.name }); }
+fn oc(v: own V) { v.p.name = "x${v.p.name}"; }
+fn owned_view(p: Plain) { let q = p.name; oc(V { p = p }); print(q); }
+fn w3(s: str, p: Plain, f: fn(str, Plain)) { f(s, p); }
+fn closure_passed_on(p: Plain, f: fn(str, Plain)) { w3(p.name, p, f); }
+fn main() { }

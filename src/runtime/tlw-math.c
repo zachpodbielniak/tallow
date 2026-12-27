@@ -323,6 +323,55 @@ tlw_overflow_panic(
 	abort();
 }
 
+static void G_GNUC_NORETURN
+div_zero_panic(
+	const gchar    *where
+){
+	g_autofree gchar *msg = g_strdup_printf("division by zero (%s)", where);
+
+	tlw_panic(msg);
+	abort();
+}
+
+gint64
+tlw_trap_div(
+	gint64          a,
+	gint64          b,
+	gint64          min,
+	const gchar    *where
+){
+	if (G_UNLIKELY(b == 0))
+		div_zero_panic(where);
+	if (b == -1) {
+		if (G_UNLIKELY(min != 0 && a == min))
+			tlw_overflow_panic("/", a, b, where);
+		/* wraps where C would trap */
+		return (gint64)(0 - (guint64)a);
+	}
+	return a / b;
+}
+
+gint64
+tlw_trap_mod(
+	gint64          a,
+	gint64          b,
+	const gchar    *where
+){
+	if (G_UNLIKELY(b == 0))
+		div_zero_panic(where);
+	return b == -1 ? 0 : a % b;
+}
+
+guint64
+tlw_trap_nonzero(
+	guint64         b,
+	const gchar    *where
+){
+	if (G_UNLIKELY(b == 0))
+		div_zero_panic(where);
+	return b;
+}
+
 gint64
 tlw_trap_pow_i64(
 	gint64          base,

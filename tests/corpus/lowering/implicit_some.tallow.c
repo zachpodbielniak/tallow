@@ -84,8 +84,14 @@ tlw_user_main(
 		b = tlw_m0;
 	}
 	{
-		g_autofree gchar *tlw_t2 = NULL;
-		tlw_print((tlw_t2 = g_strdup_printf("%" G_GINT64_FORMAT " %" G_GINT64_FORMAT " %" G_GINT64_FORMAT " %" G_GINT64_FORMAT, (gint64)(or_zero(half(n))), (gint64)(or_zero(a)), (gint64)(or_zero(b)), (gint64)(or_zero(tlw_opt_i64_some(7))))));
+		gint64 tlw_o2 = 0;
+		gint64 tlw_o3 = 0;
+		gint64 tlw_o4 = 0;
+		g_autofree gchar *tlw_t5 = NULL;
+		tlw_o2 = or_zero(half(n));
+		tlw_o3 = or_zero(a);
+		tlw_o4 = or_zero(b);
+		tlw_print((tlw_t5 = g_strdup_printf("%" G_GINT64_FORMAT " %" G_GINT64_FORMAT " %" G_GINT64_FORMAT " %" G_GINT64_FORMAT, (gint64)(tlw_o2), (gint64)(tlw_o3), (gint64)(tlw_o4), (gint64)(or_zero(tlw_opt_i64_some(7))))));
 	}
 }
 

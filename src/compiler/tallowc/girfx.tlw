@@ -1,0 +1,177 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * tallowc.girfx - what a call of a GIR function does to borrowed results
+ * (tallow 0.48).
+ *
+ * A `transfer none` result belongs to somebody else: `label.get_text()`
+ * points into the label. GIR says that it is borrowed, not from whom, nor
+ * which calls end it. This module answers both from what GIR does say (the
+ * parameters and their types) and from the naming rules of GLib libraries:
+ *
+ *   source  the object or struct the method is called on, and every object
+ *           argument; a string argument the result may point into. Without
+ *           any of these the result is static (`GLib.get_user_name()`).
+ *   reads   a call that by its name only looks (`get_`, `is_`, `to_`, ..)
+ *           ends nothing. Every other call may free what any object handed
+ *           out before.
+ *
+ * The exceptions are the tables below: results that are interned and stay
+ * for good, types whose values never change, readers that are not.
+ */
+module tallowc.girfx;
+
+import tallowc.util;
+import tallowc.ast;
+import tallowc.types;
+
+/* results that are static or interned, by C symbol */
+let GIR_STATIC = " g_param_spec_get_name g_quark_to_string g_intern_string g_intern_static_string g_type_name g_type_name_from_instance g_type_name_from_class g_enum_to_string g_strerror g_strsignal gtk_widget_get_css_name gtk_widget_class_get_css_name gdk_keyval_name soup_status_get_phrase gtk_widget_get_display gtk_widget_get_settings gtk_style_context_get_display gdk_display_get_default gdk_display_manager_get gtk_settings_get_default gtk_icon_theme_get_for_display adw_style_manager_get_default g_vfs_get_default g_main_context_default g_volume_monitor_get g_network_monitor_get_default g_proxy_resolver_get_default g_resolver_get_default g_type_get_plugin ";
+
+/* types whose values do not change once they exist: what they hand out is
+ * theirs until they go */
+let GIR_FIXED = " GLib.Variant GLib.VariantType GLib.DateTime GLib.TimeZone GLib.Uri GLib.Bytes GLib.Regex GLib.PatternSpec GObject.ParamSpec Gio.File Gio.ThemedIcon Gio.BytesIcon Gio.InetAddress Gio.InetSocketAddress Gio.UnixSocketAddress Gio.NetworkAddress ";
+
+/* classes that hold plain values of their own: what they hand out changes only
+ * by a call that is given the object. (Not so an entry, whose text is its
+ * buffer's.) */
+let GIR_APART = " Gio.FileInfo Gio.SimpleAction Gio.MenuItem Gio.Credentials GLib.KeyFile ";
+
+/* names that only look, by how they start */
+let GIR_READS = "get_ is_ has_ can_ peek_ lookup find_ contains equal compare hash to_ dup_ ref_ list_ n_ print format_ describe_ ";
+/* and whole names */
+let GIR_READS_WHOLE = " find equal compare hash dup copy ref size length print describe ";
+
+/* C symbols that change something although their name only looks: none is
+ * known; one that turns up goes here */
+let GIR_NOT_READS = " ";
+
+/* plain functions of GLib that run other code, or free what was given out */
+let GIR_RUNS = "g_main_ g_source_ g_idle_ g_timeout_ g_unix_ g_child_ g_log g_spawn g_setenv g_unsetenv g_test_ g_option_ g_thread_ g_print g_set_ g_unix_signal ";
+
+/* functions that run the main loop */
+let GIR_LOOPS = " g_main_loop_run g_main_context_iteration g_main_context_dispatch g_application_run gtk_test_widget_wait_for_draw ";
+
+/* does GIR item `id` run the main loop? */
+pure fn gir_loops(c: Compiler, id: i64) -> bool {
+	return GIR_LOOPS.contains(" ${item_of(c, id).c_name} ");
+}
+
+/* the namespace a GIR item is in */
+pure fn gir_space(c: Compiler, item: i64) -> str {
+	return c.modules[item / ITEM_SHIFT].name ?? "";
+}
+
+/* the name call e is written with */
+pure fn called_name(e: Expr) -> str {
+	match e.k {
+		ECall { callee, .. } => {
+			match callee.k {
+				EField { name, .. } => return name,
+				EIdent { name } => return name,
+				_ => return "",
+			}
+		}
+		_ => return "",
+	}
+}
+
+pure fn starts_with_any(s: str, table: str) -> bool {
+	for w in table.split(" ") {
+		if w.len() > 0 && s.starts_with(w) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* a value the call could reach something through, or call */
+pure fn is_handle(c: Compiler, t: i64) -> bool {
+	if t < 0 {
+		return true;
+	}
+	return match c.types[t].kind {
+		KStruct => true, KExtern => true, KFn => true, KSum => true, KParam => true, KFuture => true,
+		KArray => is_handle(c, c.types[t].elem),
+		KMap => is_handle(c, c.types[t].elem),
+		_ => false,
+	};
+}
+
+/* does a class of the program answer the interface or class of type t? Then
+ * its methods are the program's code */
+pure fn answered_here(c: Compiler, t: i64) -> bool {
+	if t < 0 || c.types[t].item < 0 {
+		return false;
+	}
+	let want = c.types[t].item;
+	for md in c.modules {
+		if md.is_gir {
+			continue;
+		}
+		for it in md.items {
+			if it.gtype.len() == 0 {
+				continue;
+			}
+			for x in it.iface_ids {
+				if x == want {
+					return true;
+				}
+			}
+		}
+	}
+	return false;
+}
+
+/*
+ * gir_reads: does this call of GIR item `id`, written `name`, only look at
+ * what it is given?
+ */
+pure fn gir_reads(c: Compiler, id: i64, name: str) -> bool {
+	let it = item_of(c, id);
+	let ps = item_params(c, it);
+	if GIR_NOT_READS.contains(" ${it.c_name} ") {
+		return false;
+	}
+	for p in ps {
+		if p.ty >= 0 && c.types[p.ty].kind == KFn || p.ownp {
+			return false;
+		}
+	}
+	if ps.len() > 0 && answered_here(c, ps[0].ty) {
+		return false;
+	}
+	var handles = false;
+	var objects = false;
+	for p in ps {
+		handles = handles || is_handle(c, p.ty);
+		objects = objects || p.ty >= 0 && !is_error(c, p.ty) && c.types[p.ty].item >= 0 && is_gobject_item(item_of(c, c.types[p.ty].item));
+	}
+	if it.ret_own && !objects && name.starts_with("new") {
+		/* a constructor given no object */
+		return true;
+	}
+	if !handles {
+		/* makes something, or computes from plain values */
+		return !starts_with_any(it.c_name, GIR_RUNS) && !name.starts_with("set_") && !it.c_name.contains("_set_");
+	}
+	return starts_with_any(name, GIR_READS) || GIR_READS_WHOLE.contains(" ${name} ");
+}
+
+/* is type t one of GIR_FIXED? */
+pure fn gir_fixed(c: Compiler, t: i64) -> bool {
+	if t < 0 || c.types[t].item < 0 {
+		return false;
+	}
+	let id = c.types[t].item;
+	return GIR_FIXED.contains(" ${gir_space(c, id)}.${item_of(c, id).name} ");
+}
+
+/* is what GIR item `id` returns there for good? */
+pure fn gir_static(c: Compiler, id: i64) -> bool {
+	return GIR_STATIC.contains(" ${item_of(c, id).c_name} ");
+}
+
+/* is GIR class `id` one of GIR_APART? */
+pure fn gir_apart(c: Compiler, id: i64) -> bool {
+	return id >= 0 && c.modules[id / ITEM_SHIFT].is_gir && GIR_APART.contains(" ${gir_space(c, id)}.${item_of(c, id).name} ");
+}

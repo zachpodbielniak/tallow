@@ -1,0 +1,34 @@
+inline_writes.tlw:25:2: error[E0613]: `swap` may free `o.name` while `s` borrows it; keep a copy instead (`.dup()`)
+    25 | 	swap(p);
+       | 	^
+inline_writes.tlw:9:2: note: `swap` frees it here
+     9 | 	inline c (o) {
+       | 	^
+inline_writes.tlw:24:12: note: the borrow of `o.name` is taken here
+    24 | 	let s = o.name;
+       | 	          ^
+inline_writes.tlw:26:8: note: the borrow is used here, after the change
+    26 | 	print(s);
+       | 	      ^
+inline_writes.tlw:28:2: error[E0613]: `reset` may free `o.name` while `t` borrows it; keep a copy instead (`.dup()`)
+    28 | 	reset(p);
+       | 	^
+inline_writes.tlw:9:2: note: `swap` frees it here
+     9 | 	inline c (o) {
+       | 	^
+inline_writes.tlw:27:12: note: the borrow of `o.name` is taken here
+    27 | 	let t = o.name;
+       | 	          ^
+inline_writes.tlw:29:8: note: the borrow is used here, after the change
+    29 | 	print(t);
+       | 	      ^
+inline_writes.tlw:39:4: error[E0613]: cannot assign to `o.name` while `s` borrows `o`
+    39 | 	o.name = "x".dup();
+       | 	  ^
+inline_writes.tlw:38:10: note: `s` borrows `o` here
+    38 | 	let s = peek(o);
+       | 	        ^
+inline_writes.tlw:40:8: note: the borrow is used here, after the change
+    40 | 	print(s);
+       | 	      ^
+tallow: 3 errors

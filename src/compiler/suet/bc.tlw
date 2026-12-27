@@ -169,7 +169,9 @@ let OP_NEW_ERR = 118;
  * the parameters and the body starts again, past the entry's checks, as the
  * C backend's body function jumps to its own top */
 let OP_TAILB = 119;
-let OP_LAST = 120;
+/* checked signed division (0.48): panics when the result does not fit */
+let OP_TDIV = 120;
+let OP_LAST = 121;
 
 /* the number of operand words after each opcode */
 pure fn op_arity(op: i64) -> i64
@@ -179,7 +181,7 @@ pure fn op_arity(op: i64) -> i64
 	   op == OP_LOAD || op == OP_STORE || op == OP_LOAD_CAP || op == OP_STORE_CAP || op == OP_JMP || op == OP_JF ||
 	   op == OP_JT || op == OP_CALLV || op == OP_CAT || op == OP_STR_SLICE || op == OP_NEW_ARR || op == OP_GETF ||
 	   op == OP_SETF || op == OP_SCMP || op == OP_PUSH_ENUM || op == OP_EXPECT ||
-	   op >= OP_TADD && op <= OP_TNEG {
+	   op >= OP_TADD && op <= OP_TNEG || op == OP_TDIV {
 		return 1;
 	}
 	if op == OP_TRUNC || op == OP_CALL || op == OP_TAIL || op == OP_TAILB || op == OP_CALLX || op == OP_FMT || op == OP_NEW_MAP ||
@@ -206,7 +208,7 @@ pure fn op_name(op: i64) -> own str
 		"aset", "alen", "apush", "apop", "alast", "ainsert", "aremove", "aclear", "asort", "ajoin", "new_map", "mget",
 		"mset", "mhas", "mremove", "mlen", "mkeys", "new_rec", "getf", "setf", "vtag", "mk_err", "is_err", "try",
 		"err_val", "panic", "exit", "mk_closure", "to_err", "swap", "keep", "push_enum", "mvals", "chk_begin", "chk_end", "expect",
-		"tadd", "tsub", "tmul", "tpow", "tneg", "new_err", "tailb"];
+		"tadd", "tsub", "tmul", "tpow", "tneg", "new_err", "tailb", "tdiv"];
 	if op < 0 || op >= names.len() {
 		return "?".dup();
 	}

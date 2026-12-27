@@ -1,0 +1,29 @@
+/* a loop goes on over the collection it began with, whatever the local it was
+ * found through is pointed at meanwhile */
+struct Box {
+	xs: own [i64],
+	name: own str,
+}
+
+fn main() {
+	let a = Box { xs = [1, 2, 3], name = "abc" };
+	let c = Box { xs = [7, 8, 9, 10], name = "wxyz" };
+	var b: borrow Box = a;
+	for x in b.xs {
+		b = c;
+		print("${x}");
+	}
+	b = a;
+	for ch in b.name {
+		b = c;
+		print("${ch}");
+	}
+	b = a;
+	match b.name {
+		"x" => print("x"),
+		s => {
+			b = c;
+			print(s);
+		}
+	}
+}

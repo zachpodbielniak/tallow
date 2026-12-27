@@ -478,15 +478,19 @@ tlw_user_main__rl(
 		hit("a");
 		hit("b");
 		{
-			g_autofree gchar *tlw_t0 = NULL;
-			tlw_print((tlw_t0 = g_strdup_printf("%" G_GINT64_FORMAT " %" G_GINT64_FORMAT " %" G_GINT64_FORMAT, (gint64)(hit("a")), (gint64)(((gint64)((cache_get())->entries)->len)), (gint64)((cache_get())->limit))));
+			gint64 tlw_o0 = 0;
+			gint64 tlw_o1 = 0;
+			g_autofree gchar *tlw_t2 = NULL;
+			tlw_o0 = hit("a");
+			tlw_o1 = ((gint64)((cache_get())->entries)->len);
+			tlw_print((tlw_t2 = g_strdup_printf("%" G_GINT64_FORMAT " %" G_GINT64_FORMAT " %" G_GINT64_FORMAT, (gint64)(tlw_o0), (gint64)(tlw_o1), (gint64)((cache_get())->limit))));
 		}
 		{
-			g_autoptr(Cache) tlw_r1 = NULL;
-			tlw_r1 = from_v0(cache_v0_new(3), &tlw_err);
+			g_autoptr(Cache) tlw_r3 = NULL;
+			tlw_r3 = from_v0(cache_v0_new(3), &tlw_err);
 			if ((tlw_err == NULL)) {
 				g_autoptr(Cache) c = NULL;
-				c = g_steal_pointer(&tlw_r1);
+				c = g_steal_pointer(&tlw_r3);
 				cache_set(g_steal_pointer(&c));
 			}
 			else {
@@ -495,8 +499,10 @@ tlw_user_main__rl(
 			}
 		}
 		{
-			g_autofree gchar *tlw_t2 = NULL;
-			tlw_print((tlw_t2 = g_strdup_printf("%" G_GINT64_FORMAT " %" G_GINT64_FORMAT, (gint64)(((gint64)((cache_get())->entries)->len)), (gint64)((cache_get())->limit))));
+			gint64 tlw_o4 = 0;
+			g_autofree gchar *tlw_t5 = NULL;
+			tlw_o4 = ((gint64)((cache_get())->entries)->len);
+			tlw_print((tlw_t5 = g_strdup_printf("%" G_GINT64_FORMAT " %" G_GINT64_FORMAT, (gint64)(tlw_o4), (gint64)((cache_get())->limit))));
 		}
 	}
 }

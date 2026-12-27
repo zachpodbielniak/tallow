@@ -3,7 +3,7 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs compiler suet
 #+created: 2026-11-12T13:30:00-0500
-#+updated: 2026-12-18T12:00:00-0500
+#+updated: 2026-12-26T22:20:00-0500
 #+version: 0.38.0
 
 * Overview
@@ -98,7 +98,7 @@ A value is two words, a tag and a payload, kept in two parallel stacks (=tg=, =s
 
 Heap objects (=Obj=): =OStr=, =OArr= (tags and values), =ORec= (kind, variant, fields: kind is the struct or sum item, =-1= a tuple, =-2= an error with message, code and domain, =-3= a closure whose variant is the function and whose fields are the captures), =OMapS= and =OMapI= (maps with =str= and =i64= keys), =OFree=.
 
-Strings are immutable, so =.dup()= is free and constants are shared. Structs, arrays and maps are references, as their C is pointers: a struct passed to a function and changed there is changed for the caller. Tuples are values in C but references here: aliasing a =var= tuple and then assigning one element (=t.0 = v=) could make the backends disagree; the checker's ownership rules make it rare. =for k, v in m= over a map visits the keys sorted on suet and in hash-table order (unspecified) in C; =.keys()= is sorted on both, which is why the corpus iterates over it.
+Operands run left to right on the stack, as the language says ([[file:../language/syntax.org::#order][order]]); where the stack needs another order than the source has (an assigned value, constructor fields written out of order, a closure looked up before its arguments), the marks of =tallowc.order= make the compiler keep a value in a slot. Strings are immutable, so =.dup()= is free and constants are shared. Structs, arrays and maps are references, as their C is pointers: a struct passed to a function and changed there is changed for the caller. Tuples are values in C but references here: aliasing a =var= tuple and then assigning one element (=t.0 = v=) could make the backends disagree; the checker's ownership rules make it rare. =for k, v in m= over a map visits the keys sorted on suet and in hash-table order (unspecified) in C; =.keys()= is sorted on both, which is why the corpus iterates over it.
 
 ** Instructions
 Grouped as the step dispatches them (=OP_*= in =suet.bc=; =tallow-suet disasm= prints the mnemonics):
@@ -107,7 +107,7 @@ Grouped as the step dispatches them (=OP_*= in =suet.bc=; =tallow-suet disasm= p
 |-------+---------|
 | constants | =push_unit=, =push_int v=, =push_bool v=, =push_float bits=, =push_str k=, =push_none=, =push_fn f=, =push_enum k= |
 | slots | =load s=, =store s=, =load_cap i=, =store_cap i= (a closure's captures), =pop=, =dup=, =swap= |
-| integers | =add sub mul div mod divu modu powi powu neg band bor bxor shl shr shru bnot=, =trunc bits signed= (wrap to a narrow type); =new_err= (an error value from message, code and domain: a =@gerror= type, 0.40), =tadd tsub tmul tpow tneg=, each with the operand's bits (0.40): signed arithmetic that panics when the result does not fit |
+| integers | =add sub mul div mod divu modu powi powu neg band bor bxor shl shr shru bnot=, =trunc bits signed= (wrap to a narrow type); =new_err= (an error value from message, code and domain: a =@gerror= type, 0.40), =tadd tsub tmul tpow tneg tdiv=, each with the operand's bits (0.40; =tdiv= 0.48): signed arithmetic that panics when the result does not fit |
 | floats | =fadd fsub fmul fdiv powf fneg= |
 | compare | =eq ne lt le gt ge=, unsigned =ltu leu gtu geu=, =feq= ... =fge=, =scmp op= (strings), =not= |
 | convert | =i2f u2f f2i f2u= |
@@ -119,7 +119,7 @@ Grouped as the step dispatches them (=OP_*= in =suet.bc=; =tallow-suet disasm= p
 | maps | =new_map kstr n=, =mget= (a value or =none=), =mset=, =mhas=, =mremove=, =mlen=, =mkeys= (sorted, as =.keys()=) |
 | records | =new_rec kind variant n=, =getf i=, =setf i=, =vtag= (a variant's index), =mk_closure f n= |
 
-Integer arithmetic is done on unsigned words in C helpers (=suet_arith=) so it wraps like the rendered C instead of being undefined; division by zero panics (the native program dies of =SIGFPE=). Panic messages are the runtime's (=index 3 out of range (length 2)=, =unwrap of none=, =pop/last on an empty array=, contract failures), so a panicking program prints the same on both backends.
+Integer arithmetic is done on unsigned words in C helpers (=suet_arith=) so it wraps like the rendered C instead of being undefined; division by zero panics, as in the native program since 0.48. Panic messages are the runtime's (=index 3 out of range (length 2)=, =unwrap of none=, =pop/last on an empty array=, contract failures), so a panicking program prints the same on both backends.
 
 ** How constructs compile
 - =match=: the scrutinee (or each column of a tuple scrutinee) goes to a temporary; each arm tests its pattern and guard, jumping to the next arm on failure; a missing arm panics like the C's =tlw_unreachable=.

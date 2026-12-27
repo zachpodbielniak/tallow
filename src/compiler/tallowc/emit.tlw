@@ -20,6 +20,7 @@ import tallowc.diag;
 import tallowc.ast;
 import tallowc.types;
 import tallowc.units;
+import tallowc.order;
 
 type Want = WBorrow | WOwn | WAny;
 
@@ -349,8 +350,8 @@ pure fn is_pure(c: Compiler, e: Expr) -> bool {
 
 /* evaluate e once into a borrowing temporary unless it is pure */
 fn emit_once(em: Em, e: Expr) -> own str {
-	let code = emit_val(em, e, WBorrow);
-	if is_pure(em.c, e) && !e.is_ctor {
+	let code = emit_plain(em, e, WBorrow);
+	if is_pure(em.c, e) && !e.is_ctor && !e.spill {
 		return code;
 	}
 	let t = stmt_tmp(em, e.ty, false, "v");
@@ -527,6 +528,39 @@ pure fn want_for(ownp: bool) -> Want {
 
 /* the argument list of a call; the receiver (method calls) first */
 /* the C code of each Tallow argument (the receiver first), cast to its parameter */
+/*
+ * hold_ref: argument `i` of call e, whose value is `code` of type t. When code
+ * the call runs may free it (the borrow checker's call_holds), the call gets a
+ * reference of its own, dropped when the statement ends.
+ */
+fn hold_ref(em: Em, e: Expr, i: i64, t: i64, code: own str) -> own str {
+	let c = em.c;
+	if c.call_holds.len() == 0 || !c.call_holds.has("${e.loc.src}|${e.loc.off}|${i}") || !can_ref(c, t) {
+		return code;
+	}
+	let x = c.types[t];
+	let b = stmt_tmp(em, t, false, "b");
+	let h = stmt_tmp(em, t, true, "h");
+	var up = "${ref_fn(c, t)}(${b})";
+	if up.starts_with("g_object_ref(") {
+		up = "((${ctype(em, t, true)})${up})";
+	}
+	if x.nullable {
+		up = "(${b} != NULL ? ${up} : NULL)";
+	}
+	em.pre().push("${b} = ${code};\n${h} = ${up};\n");
+	return h;
+}
+
+/* argument `i` of call e as the callee wants it */
+fn arg_val(em: Em, e: Expr, i: i64, a: Expr, ownp: bool) -> own str {
+	let code = emit_val(em, a, want_for(ownp));
+	if ownp {
+		return code;
+	}
+	return hold_ref(em, e, i, a.ty, code);
+}
+
 fn call_arg_codes(em: Em, e: Expr, callee: Expr, args: [Expr]) -> own [str] {
 	let c = em.c;
 	let params = item_params(c, item_of(c, e.item));
@@ -534,13 +568,13 @@ fn call_arg_codes(em: Em, e: Expr, callee: Expr, args: [Expr]) -> own [str] {
 	var off = 0;
 	if e.is_method {
 		match callee.k {
-			EField { obj, .. } => out.push(upcast(em, obj, params[0].ty, emit_val(em, obj, want_for(params[0].ownp)))),
+			EField { obj, .. } => out.push(upcast(em, obj, params[0].ty, arg_val(em, e, 0, obj, params[0].ownp))),
 			_ => {}
 		}
 		off = 1;
 	}
 	for i, a in args {
-		out.push(upcast(em, a, params[i + off].ty, emit_val(em, a, want_for(params[i + off].ownp))));
+		out.push(upcast(em, a, params[i + off].ty, arg_val(em, e, i + off, a, params[i + off].ownp)));
 	}
 	return out;
 }
@@ -1028,9 +1062,13 @@ fn emit_builtin(em: Em, e: Expr, callee: Expr, args: [Expr]) -> own CVal {
 		match callee.k {
 			EField { obj, name } => {
 				var b = buf_new();
-				b.push("${e.ctor_name}->${member(em, name)}(${emit_val(em, obj, WBorrow)}");
-				for a in args {
-					b.push(", ${emit_val(em, a, want_for(false))}");
+				b.push("${e.ctor_name}->${member(em, name)}(${arg_val(em, e, 0, obj, false)}");
+				var off = 0;
+				if e.is_method {
+					off = 1;
+				}
+				for k, a in args {
+					b.push(", ${arg_val(em, e, k + off, a, false)}");
 				}
 				b.push(")");
 				return cv(b.take(), false);
@@ -1868,6 +1906,40 @@ pure fn trap_op(op: Op) -> str {
 	return match op { OpAdd => "add", OpSub => "sub", OpMul => "mul", _ => "" };
 }
 
+/*
+ * emit_division: `a / b` and `a % b` of integers of type t (0.48), "" when the
+ * plain operator does: not compiled by tallow itself, or a divisor written as
+ * a number above 0
+ */
+fn emit_division(em: Em, op: Op, t: i64, divisor: Expr, a: str, b: str, at: Loc) -> own str {
+	let c = em.c;
+	if (op != OpDiv && op != OpMod) || !(c.trap_overflow || c.wrap_overflow) || !is_int(c, t) {
+		return "".dup();
+	}
+	match divisor.k {
+		EInt { ival, uns, .. } => {
+			if ival > 0 || uns {
+				return "".dup();
+			}
+		}
+		_ => {}
+	}
+	let ct = ctype(em, t, false);
+	let stem = trap_stem(c.types[t].kind);
+	if stem.len() == 0 {
+		return "((${ct})((${a}) ${op_text(op)} (${ct})tlw_trap_nonzero(${b}, ${where_c(c, at)})))";
+	}
+	if op == OpMod {
+		return "((${ct})tlw_trap_mod(${a}, ${b}, ${where_c(c, at)}))";
+	}
+	var min = "0".dup();
+	if !c.wrap_overflow {
+		let r = trap_range(c.types[t].kind);
+		min = r[0..r.find(",") ?? 0].dup();
+	}
+	return "((${ct})tlw_trap_div(${a}, ${b}, ${min}, ${where_c(c, at)}))";
+}
+
 /* "file.tlw:12" as a C string, for the panic */
 pure fn where_c(c: Compiler, l: Loc) -> own str {
 	if l.src < 0 || l.src >= c.d.sources.len() {
@@ -1931,8 +2003,8 @@ fn emit_op_call(em: Em, e: Expr, op: Op, l: Expr, r: ?Expr) -> own CVal {
 		/* optionals (0.34): none first, then the impl on the two values */
 		match r {
 			some rr => {
-				let a = emit_once(em, l);
-				let b = emit_once(em, rr);
+				let a = hold_ref(em, e, 0, l.ty, emit_once(em, l));
+				let b = hold_ref(em, e, 1, rr.ty, emit_once(em, rr));
 				let call = "${f.c_name}(${upcast(em, l, ps[0].ty, a)}, ${upcast(em, rr, ps[1].ty, b)})";
 				var inner = call.dup();
 				if e.op_kind == 11 {
@@ -1946,9 +2018,9 @@ fn emit_op_call(em: Em, e: Expr, op: Op, l: Expr, r: ?Expr) -> own CVal {
 		}
 	}
 	var args: [str] = [];
-	args.push(upcast(em, l, ps[0].ty, emit_val(em, l, want_for(ps[0].ownp))));
+	args.push(upcast(em, l, ps[0].ty, arg_val(em, e, 0, l, ps[0].ownp)));
 	match r {
-		some rr => args.push(upcast(em, rr, ps[1].ty, emit_val(em, rr, want_for(ps[1].ownp)))),
+		some rr => args.push(upcast(em, rr, ps[1].ty, arg_val(em, e, 1, rr, ps[1].ownp))),
 		none => {}
 	}
 	let call = "${f.c_name}(${args.join(", ")})";
@@ -2058,6 +2130,10 @@ fn emit_binary(em: Em, op: Op, l: Expr, r: Expr, at: Loc) -> own CVal {
 	if trap_op(op).len() > 0 && traps(c, lt) {
 		return cv("tlw_trap_${trap_op(op)}_${trap_stem(c.types[lt].kind)}(${lc}, ${rc}, ${where_c(c, at)})", false);
 	}
+	let divided = emit_division(em, op, lt, r, lc, rc, at);
+	if divided.len() > 0 {
+		return cv(divided, false);
+	}
 	/* narrow integer arithmetic is truncated back to its type */
 	let arith = op == OpAdd || op == OpSub || op == OpMul || op == OpDiv || op == OpMod ||
 	            op == OpBitAnd || op == OpBitOr || op == OpBitXor || op == OpShl || op == OpShr;
@@ -2148,6 +2224,16 @@ fn emit_construct(em: Em, e: Expr, inits: [FieldInit]) -> own CVal {
 		fields = item_fields(c, it);
 		fname = item_ctor(it);
 	}
+	/* the values run as they are written, whatever order the fields have */
+	var codes: [str] = [];
+	for fi in inits {
+		let k = find_field(fields, fi.name);
+		if k >= 0 && !fields[k].has_default {
+			codes.push(emit_val(em, fi.value, want_for(fields[k].ownp)));
+		} else {
+			codes.push("".dup());
+		}
+	}
 	var args = buf_new();
 	for f in fields {
 		if f.has_default {
@@ -2159,7 +2245,7 @@ fn emit_construct(em: Em, e: Expr, inits: [FieldInit]) -> own CVal {
 		}
 		let gi = find_init(inits, f.name);
 		if gi >= 0 {
-			args.push(emit_val(em, inits[gi].value, want_for(f.ownp)));
+			args.push(codes[gi]);
 		} else {
 			args.push(zero_of(em, f.ty));
 		}
@@ -2476,6 +2562,32 @@ fn emit_raw(em: Em, e: Expr) -> own CVal {
  * statement temporary so they are freed when the statement ends.
  */
 fn emit_val(em: Em, e: Expr, want: Want) -> own str {
+	let code = emit_plain(em, e, want);
+	if !e.spill || kept_apart(e) || code.len() == 0 || want == WAny || e.ty < 0 {
+		return code;
+	}
+	let c = em.c;
+	let k = c.types[e.ty].kind;
+	if k == KUnit || k == KNever {
+		return code;
+	}
+	/* a later operand could tell the order: this one runs in a statement
+	 * of its own, before (tallowc.order) */
+	let ptr = is_pointer(c, e.ty);
+	let owned = want == WOwn && (ptr || tuple_owns(c, e.ty));
+	let t = stmt_tmp(em, e.ty, owned, "o");
+	em.pre().push("${t} = ${code};\n");
+	if !owned {
+		return t;
+	}
+	if ptr {
+		return "g_steal_pointer(&${t})";
+	}
+	return "tlw_tuple${c.types[e.ty].tuple_id}_steal(&${t})";
+}
+
+/* the same without the variable that keeps an operand in its place */
+fn emit_plain(em: Em, e: Expr, want: Want) -> own str {
 	let c = em.c;
 	let v = emit_raw(em, e);
 	if e.ty >= 0 && is_tuple(c, e.ty) && want != WAny {
@@ -4230,12 +4342,16 @@ fn emit_closure_call(em: Em, e: Expr, callee: Expr, args: [Expr]) -> own CVal {
 	}
 	var b = buf_new();
 	b.push("((${closure_fp_type(em, t)})(${f})->fn)((${f})->env");
+	var off = 0;
+	if e.is_method {
+		off = 1;
+	}
 	for i, a in args {
 		var aown = false;
 		if i < x.elems_own.len() {
 			aown = x.elems_own[i];
 		}
-		b.push(", ${emit_val(em, a, want_for(aown))}");
+		b.push(", ${arg_val(em, e, i + off, a, aown)}");
 	}
 	b.push(")");
 	return cv(b.take(), false);
@@ -4445,6 +4561,19 @@ pure fn assign_op_text(op: Op) -> str {
 }
 
 /*
+ * the place `lhs` of a compound assignment, for C that names it twice: a
+ * pointer to it when finding it runs something
+ */
+fn place_once(em: Em, target: Expr, lhs: str, core: Buf) -> own str {
+	if is_pure(em.c, target) {
+		return lhs.dup();
+	}
+	let at = stmt_tmp_raw(em, "${ctype(em, target.ty, false)} *", "NULL", "s");
+	core.push("${at} = &${lhs};\n");
+	return "(*${at})";
+}
+
+/*
  * assignment to a name, field or index. The borrow checker knows which of
  * these have the value complete before the slot is looked for (value_when
  * in borrow.tlw): keep the two together
@@ -4452,16 +4581,22 @@ pure fn assign_op_text(op: Op) -> str {
 fn emit_assign(em: Em, target: Expr, value: Expr, compound: bool, op: Op, core: Buf) {
 	let c = em.c;
 	if compound {
+		let vc = emit_val(em, value, WBorrow);
 		let lhs = emit_val(em, target, WBorrow);
 		if trap_op(op).len() > 0 && traps(c, target.ty) {
-			let vc = emit_val(em, value, WBorrow);
 			core.push("tlw_trap_${trap_op(op)}_to_${trap_stem(c.types[target.ty].kind)}(&${lhs}, ${vc}, ${where_c(c, target.loc)});\n");
 			return;
 		}
+		if emit_division(em, op, target.ty, value, lhs, vc, target.loc).len() > 0 {
+			let place = place_once(em, target, lhs, core);
+			core.push("${place} = ${emit_division(em, op, target.ty, value, place, vc, target.loc)};\n");
+			return;
+		}
 		if is_narrow(c.types[target.ty].kind) {
-			core.push("${lhs} = (${ctype(em, target.ty, false)})(${lhs} ${op_text(op)} ${emit_val(em, value, WBorrow)});\n");
+			let place = place_once(em, target, lhs, core);
+			core.push("${place} = (${ctype(em, target.ty, false)})(${place} ${op_text(op)} ${vc});\n");
 		} else {
-			core.push("${lhs} ${assign_op_text(op)} ${emit_val(em, value, WBorrow)};\n");
+			core.push("${lhs} ${assign_op_text(op)} ${vc};\n");
 		}
 		return;
 	}
@@ -4493,18 +4628,21 @@ fn emit_assign(em: Em, target: Expr, value: Expr, compound: bool, op: Op, core: 
 			if is_tuple(c, obj.ty) {
 				/* the new value first (it may read the old one), then free the old */
 				let x = c.types[obj.ty];
+				let owns = x.elems_own[target.vidx] && is_pointer(c, target.ty);
+				let vc = emit_val(em, value, want_for(owns));
 				let el = "(${emit_val(em, obj, WBorrow)}).f${target.vidx}";
-				if x.elems_own[target.vidx] && is_pointer(c, target.ty) {
+				if owns {
 					let tmp = stmt_tmp_raw(em, ctype(em, target.ty, true), "NULL", "n");
-					core.push("${tmp} = ${emit_val(em, value, WOwn)};\ng_clear_pointer(&${el}, ${free_fn(em, target.ty)});\n${el} = ${tmp};\n");
+					core.push("${tmp} = ${vc};\ng_clear_pointer(&${el}, ${free_fn(em, target.ty)});\n${el} = ${tmp};\n");
 				} else {
-					core.push("${el} = ${emit_val(em, value, WBorrow)};\n");
+					core.push("${el} = ${vc};\n");
 				}
 				return;
 			}
 			if target.builtin == BProp {
 				let p = item_of(c, target.item);
-				core.push("g_object_set(${emit_val(em, obj, WBorrow)}, \"${p.c_name}\", (${ctype(em, target.ty, false)})(${emit_val(em, value, WBorrow)}), NULL);\n");
+				let vc = emit_val(em, value, WBorrow);
+				core.push("g_object_set(${emit_val(em, obj, WBorrow)}, \"${p.c_name}\", (${ctype(em, target.ty, false)})(${vc}), NULL);\n");
 				return;
 			}
 			var fown = false;
@@ -4524,50 +4662,53 @@ fn emit_assign(em: Em, target: Expr, value: Expr, compound: bool, op: Op, core: 
 					prop = fields[fi].is_prop && !(em.fn_id >= 0 && item_of(c, em.fn_id).raw_fields);
 				}
 			}
+			let owns = !prop && fown && is_pointer(c, target.ty);
+			let vc = emit_val(em, value, want_for(owns));
 			var o = emit_once(em, obj);
 			let mname = member(em, name);
 			if prop {
 				/* a property: the setter copies and notifies */
 				let oi = item_of(c, owner);
-				core.push("${oi.c_snake}_set_${name}((${oi.c_name} *)(${o}), ${emit_val(em, value, WBorrow)});\n");
+				core.push("${oi.c_snake}_set_${name}((${oi.c_name} *)(${o}), ${vc});\n");
 				return;
 			}
 			if owner >= 0 && owner != c.types[obj.ty].item {
 				o = "((${item_of(c, owner).c_name} *)(${o}))";
 			}
-			if fown && is_pointer(c, target.ty) {
+			if owns {
 				let tmp = stmt_tmp_raw(em, ctype(em, target.ty, true), "NULL", "n");
-				core.push("${tmp} = ${emit_val(em, value, WOwn)};\ng_clear_pointer(&(${o})->${mname}, ${free_fn(em, target.ty)});\n(${o})->${mname} = ${tmp};\n");
+				core.push("${tmp} = ${vc};\ng_clear_pointer(&(${o})->${mname}, ${free_fn(em, target.ty)});\n(${o})->${mname} = ${tmp};\n");
 				return;
 			}
-			core.push("(${o})->${mname} = ${emit_val(em, value, WBorrow)};\n");
+			core.push("(${o})->${mname} = ${vc};\n");
 		}
 		EIndex { obj, index } => {
 			let ct = obj.ty;
 			let x = c.types[ct];
 			if x.kind == KArray {
+				let tuples = x.elem_own && !is_pointer(c, x.elem) && tuple_owns(c, x.elem);
+				let vc = emit_val(em, value, want_for(tuples || (x.elem_own && is_pointer(c, x.elem))));
 				let a = emit_once(em, obj);
+				let ic = emit_val(em, index, WBorrow);
 				if is_pointer(c, x.elem) {
-					core.push("tlw_ptr_array_set(${a}, ${emit_val(em, index, WBorrow)}, ${emit_val(em, value, want_for(x.elem_own))});\n");
+					core.push("tlw_ptr_array_set(${a}, ${ic}, ${vc});\n");
 				} else {
-					if x.elem_own && tuple_owns(c, x.elem) {
+					if tuples {
 						/* the new tuple first, then clear the old one in its slot */
 						let ect = ctype(em, x.elem, false);
 						let nv = stmt_tmp_raw(em, ect, zero_of(em, x.elem), "n");
 						let slot = stmt_tmp_raw(em, "${ect} *", "NULL", "s");
-						let vc = emit_val(em, value, WOwn);
-						let ic = emit_val(em, index, WBorrow);
 						core.push("${nv} = ${vc};\n${slot} = &g_array_index(${a}, ${ect}, tlw_index(${ic}, ${a}->len));\ntlw_tuple${c.types[x.elem].tuple_id}_clear(${slot});\n*${slot} = ${nv};\n");
 					} else {
-						core.push("g_array_index(${a}, ${ctype(em, x.elem, false)}, tlw_index(${emit_val(em, index, WBorrow)}, ${a}->len)) = ${emit_val(em, value, WBorrow)};\n");
+						core.push("g_array_index(${a}, ${ctype(em, x.elem, false)}, tlw_index(${ic}, ${a}->len)) = ${vc};\n");
 					}
 				}
 				return;
 			}
 			if x.kind == KMap {
+				let v = map_value_code(em, x.elem, x.elem_own, value);
 				let a = emit_val(em, obj, WBorrow);
 				let k = map_key_code(em, x.key, index);
-				let v = map_value_code(em, x.elem, x.elem_own, value);
 				/* insert keeps the key the map has (and frees the new copy):
 				 * a loop over the keys may be holding it */
 				core.push("g_hash_table_insert(${a}, ${k}, ${v});\n");

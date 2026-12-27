@@ -354,6 +354,59 @@ tlw_trap_pow_i64(
 	const gchar    *where
 );
 
+/**
+ * tlw_trap_div: (skip)
+ * @a: the dividend
+ * @b: the divisor
+ * @min: the smallest value of the operands' signed type, or 0 when a result
+ *   that does not fit wraps
+ * @where: "FILE:LINE" of the operation
+ *
+ * @a / @b, panicking when @b is 0 or the result does not fit (@min / -1). C
+ * leaves both undefined.
+ *
+ * Returns: the quotient
+ */
+gint64
+tlw_trap_div(
+	gint64          a,
+	gint64          b,
+	gint64          min,
+	const gchar    *where
+);
+
+/**
+ * tlw_trap_mod: (skip)
+ * @a: the dividend
+ * @b: the divisor
+ * @where: "FILE:LINE" of the operation
+ *
+ * @a % @b, panicking when @b is 0; 0 for a @b of -1.
+ *
+ * Returns: the remainder
+ */
+gint64
+tlw_trap_mod(
+	gint64          a,
+	gint64          b,
+	const gchar    *where
+);
+
+/**
+ * tlw_trap_nonzero: (skip)
+ * @b: an unsigned divisor
+ * @where: "FILE:LINE" of the operation
+ *
+ * Panics when @b is 0.
+ *
+ * Returns: @b
+ */
+guint64
+tlw_trap_nonzero(
+	guint64         b,
+	const gchar    *where
+);
+
 /*
  * tlw_trap_OP_TYPE (0.40): signed `+ - *` that panic when the result does
  * not fit the type, and tlw_trap_OP_to_TYPE for `x += e`. `tallow build`,

@@ -227,8 +227,12 @@ tlw_user_main(
 ){
 	{
 		g_autoptr(Shape) tlw_t0 = NULL;
-		g_autofree gchar *tlw_t1 = NULL;
-		tlw_print((tlw_t1 = g_strdup_printf("%g %" G_GINT64_FORMAT " %" G_GINT64_FORMAT, (gdouble)(area((tlw_t0 = shape_new_rect(2.0, 3.0)))), (gint64)(sign((-4))), (gint64)(sign((-4))))));
+		gdouble tlw_o1 = 0.0;
+		gint64 tlw_o2 = 0;
+		g_autofree gchar *tlw_t3 = NULL;
+		tlw_o1 = area((tlw_t0 = shape_new_rect(2.0, 3.0)));
+		tlw_o2 = sign((-4));
+		tlw_print((tlw_t3 = g_strdup_printf("%g %" G_GINT64_FORMAT " %" G_GINT64_FORMAT, (gdouble)(tlw_o1), (gint64)(tlw_o2), (gint64)(sign((-4))))));
 	}
 	tlw_print(both(FALSE, TRUE));
 }

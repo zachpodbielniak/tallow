@@ -714,8 +714,10 @@ tlw_user_main(
 		}
 		tlw_print(shared);
 		{
-			g_autofree gchar *tlw_t6 = NULL;
-			tlw_print((tlw_t6 = g_strdup_printf("has: %s %s", tlw_bool_str(tlw_lua_std_lua_state_has_function_(a, "host.add")), tlw_bool_str(tlw_lua_std_lua_state_has_function_(a, "nope.x")))));
+			gboolean tlw_o6 = 0;
+			g_autofree gchar *tlw_t7 = NULL;
+			tlw_o6 = tlw_lua_std_lua_state_has_function_(a, "host.add");
+			tlw_print((tlw_t7 = g_strdup_printf("has: %s %s", tlw_bool_str(tlw_o6), tlw_bool_str(tlw_lua_std_lua_state_has_function_(a, "nope.x")))));
 		}
 		tlw_lua_std_lua_state_dostring_(a, "host.check(-5)", "bad", &tlw_err);
 		if ((tlw_err == NULL)) {
@@ -723,8 +725,8 @@ tlw_user_main(
 		}
 		else {
 			g_autoptr(GError) e = g_steal_pointer(&tlw_err);
-			g_autofree gchar *tlw_t7 = NULL;
-			tlw_print((tlw_t7 = g_strdup_printf("error: %s", (e)->message)));
+			g_autofree gchar *tlw_t8 = NULL;
+			tlw_print((tlw_t8 = g_strdup_printf("error: %s", (e)->message)));
 		}
 		tlw_lua_std_lua_state_dostring_(a, "host.add('x', 1)", "badarg", &tlw_err);
 		if ((tlw_err == NULL)) {
@@ -732,30 +734,30 @@ tlw_user_main(
 		}
 		else {
 			g_autoptr(GError) e_2 = g_steal_pointer(&tlw_err);
-			g_autofree gchar *tlw_t8 = NULL;
-			tlw_print((tlw_t8 = g_strdup_printf("error: %s", (e_2)->message)));
+			g_autofree gchar *tlw_t9 = NULL;
+			tlw_print((tlw_t9 = g_strdup_printf("error: %s", (e_2)->message)));
 		}
 		{
-			g_autoptr(GPtrArray) tlw_a9 = NULL;
-			tlw_a9 = g_ptr_array_new_with_free_func(g_free);
-			g_ptr_array_add(tlw_a9, g_strdup("os.execute"));
-			g_ptr_array_add(tlw_a9, g_strdup("io"));
-			tlw_lua_std_lua_state_remove_(a, tlw_a9);
+			g_autoptr(GPtrArray) tlw_a10 = NULL;
+			tlw_a10 = g_ptr_array_new_with_free_func(g_free);
+			g_ptr_array_add(tlw_a10, g_strdup("os.execute"));
+			g_ptr_array_add(tlw_a10, g_strdup("io"));
+			tlw_lua_std_lua_state_remove_(a, tlw_a10);
 		}
 		{
-			gboolean tlw_r10 = 0;
-			g_autofree gchar *tlw_t11 = NULL;
-			tlw_r10 = tlw_inline_lua4(a, &tlw_err);
+			gboolean tlw_r11 = 0;
+			g_autofree gchar *tlw_t12 = NULL;
+			tlw_r11 = tlw_inline_lua4(a, &tlw_err);
 			if (tlw_err != NULL) {
 				g_propagate_error(error, tlw_err);
 				return FALSE;
 			}
-			tlw_print((tlw_t11 = g_strdup_printf("sandboxed: %s", tlw_bool_str(tlw_r10))));
+			tlw_print((tlw_t12 = g_strdup_printf("sandboxed: %s", tlw_bool_str(tlw_r11))));
 		}
 		{
-			g_autofree gchar *tlw_t12 = NULL;
 			g_autofree gchar *tlw_t13 = NULL;
-			tlw_print((tlw_t13 = g_strdup_printf("name: %s", (tlw_t12 = tlw_lua_std_lua_state_name_(b)))));
+			g_autofree gchar *tlw_t14 = NULL;
+			tlw_print((tlw_t14 = g_strdup_printf("name: %s", (tlw_t13 = tlw_lua_std_lua_state_name_(b)))));
 		}
 		*out_result = 0;
 		return TRUE;

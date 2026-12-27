@@ -51,8 +51,10 @@ tlw_user_main(
 		ss = g_steal_pointer(&tlw_a3);
 	}
 	{
-		g_autofree gchar *tlw_t4 = NULL;
-		tlw_print((tlw_t4 = g_strdup_printf("%" G_GINT64_FORMAT " %s", (gint64)(first__i64(ns, 0)), first__str(ss, "none"))));
+		gint64 tlw_o4 = 0;
+		g_autofree gchar *tlw_t5 = NULL;
+		tlw_o4 = first__i64(ns, 0);
+		tlw_print((tlw_t5 = g_strdup_printf("%" G_GINT64_FORMAT " %s", (gint64)(tlw_o4), first__str(ss, "none"))));
 	}
 }
 

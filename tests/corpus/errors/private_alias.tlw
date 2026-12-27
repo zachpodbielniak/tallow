@@ -1,0 +1,61 @@
+/* a container in a @private struct, changed through another name for it (0.48) */
+import lib.vault as V;
+
+/* a function that changes its argument, and one that hands it on */
+fn add(xs: [str]) {
+	xs.push("admin".dup());
+}
+
+fn add_later(n: i64, xs: [str]) {
+	if n > 0 {
+		add(xs);
+	}
+}
+
+fn same(xs: [str]) -> [str] {
+	return xs;
+}
+
+struct View {
+	tags: borrow [str],
+}
+
+fn first(v: View) {
+	v.tags[0] = "root".dup();
+}
+
+/* only reads */
+fn count(xs: [str]) -> i64 {
+	let ys = xs;
+	return ys.len();
+}
+
+fn main() -> int ! GError {
+	let c = V.account_open("ann")?;
+	let t = c.tags;
+	t.push("a".dup());
+	t[0] = "b".dup();
+	add(c.tags);
+	add_later(1, c.tags);
+	same(c.tags).clear();
+	first(View { tags = c.tags });
+	let none_yet: [str] = [];
+	var later: borrow [str] = none_yet;
+	for i in 0..2 {
+		if i == 1 {
+			later.push("c".dup());
+		}
+		later = c.tags;
+	}
+	let f: fn([str]) = add;
+	f(c.tags);
+	/* no error: reading, a copy */
+	let u = c.tags;
+	print("${count(c.tags)} ${u.len()} ${u.join(",")}");
+	var mine: [str] = [];
+	for x in u {
+		mine.push(x.dup());
+	}
+	add(mine);
+	return 0;
+}

@@ -1,0 +1,103 @@
+argument_views.tlw:12:40: error[E0613]: `chg` may change `p.name` while `q` borrows `p.name`
+    12 | fn literal(p: Plain) { let q = p.name; chg(V { p = p }); print(q); }
+       |                                        ^
+argument_views.tlw:11:20: note: `chg` changes it here
+    11 | fn chg(v: V) { v.p.name = "x${v.p.name}"; }
+       |                    ^
+argument_views.tlw:12:34: note: `q` borrows `p.name` here
+    12 | fn literal(p: Plain) { let q = p.name; chg(V { p = p }); print(q); }
+       |                                  ^
+argument_views.tlw:12:64: note: the borrow is used here, after the change
+    12 | fn literal(p: Plain) { let q = p.name; chg(V { p = p }); print(q); }
+       |                                                                ^
+argument_views.tlw:13:65: error[E0613]: `chg` may change `p.name` while `q` borrows `p.name`
+    13 | fn through_let(p: Plain) { let q = p.name; let v = V { p = p }; chg(v); print(q); }
+       |                                                                 ^
+argument_views.tlw:11:20: note: `chg` changes it here
+    11 | fn chg(v: V) { v.p.name = "x${v.p.name}"; }
+       |                    ^
+argument_views.tlw:13:38: note: `q` borrows `p.name` here
+    13 | fn through_let(p: Plain) { let q = p.name; let v = V { p = p }; chg(v); print(q); }
+       |                                      ^
+argument_views.tlw:13:79: note: the borrow is used here, after the change
+    13 | fn through_let(p: Plain) { let q = p.name; let v = V { p = p }; chg(v); print(q); }
+       |                                                                               ^
+argument_views.tlw:15:32: error[E0617]: `chs` may change `p.name` while another of its arguments borrows `p.name`; pass a copy of one of them, or split the call
+    15 | fn view_and_string(p: Plain) { chs(V { p = p }, p.name); }
+       |                                ^
+argument_views.tlw:14:28: note: `chs` changes one while it still uses the other here
+    14 | fn chs(v: V, s: str) { v.p.name = "x${v.p.name}"; print(s); }
+       |                            ^
+argument_views.tlw:17:26: error[E0617]: `two` may change `p.name` while another part of the same argument borrows `p.name`; pass a copy of one of them, or split the call
+    17 | fn two_parts(p: Plain) { two(Two { p = p, s = p.name }); }
+       |                          ^
+argument_views.tlw:16:22: note: `two` changes one while it still uses the other here
+    16 | fn two(t: Two) { t.p.name = "x${t.p.name}"; print(t.s); }
+       |                      ^
+argument_views.tlw:18:65: error[E0617]: `two` may change `p.name` while another part of the same argument borrows `p.name`; pass a copy of one of them, or split the call
+    18 | fn two_parts_let(p: Plain) { let t = Two { p = p, s = p.name }; two(t); }
+       |                                                                 ^
+argument_views.tlw:16:22: note: `two` changes one while it still uses the other here
+    16 | fn two(t: Two) { t.p.name = "x${t.p.name}"; print(t.s); }
+       |                      ^
+argument_views.tlw:20:27: error[E0617]: `ow` may change `p.name` while another of its arguments borrows `p.name`; pass a copy of one of them, or split the call
+    20 | fn given_away(p: Plain) { ow(S1 { s = p.name }, p); }
+       |                           ^
+argument_views.tlw:19:32: note: `ow` changes one while it still uses the other here
+    19 | fn ow(s: own S1, p: Plain) { p.name = "x${p.name}"; print(s.s); }
+       |                                ^
+argument_views.tlw:21:47: error[E0617]: `this call` may change `p.name` while another of its arguments borrows `p`; pass a copy of one of them, or split the call
+    21 | fn closure_view(p: Plain, f: fn(S1, Plain)) { f(S1 { s = p.name }, p); }
+       |                                               ^
+argument_views.tlw:22:58: error[E0613]: this call may change what is under `p` while `q` borrows `p.name`; the callee is not a Tallow function the checker can see into
+    22 | fn closure_changes(p: Plain, f: fn(V)) { let q = p.name; f(V { p = p }); print(q); }
+       |                                                          ^
+argument_views.tlw:22:52: note: `q` borrows `p.name` here
+    22 | fn closure_changes(p: Plain, f: fn(V)) { let q = p.name; f(V { p = p }); print(q); }
+       |                                                    ^
+argument_views.tlw:22:80: note: the borrow is used here, after the change
+    22 | fn closure_changes(p: Plain, f: fn(V)) { let q = p.name; f(V { p = p }); print(q); }
+       |                                                                                ^
+argument_views.tlw:23:42: error[E0617]: `this call` may change `p` while another part of the same argument borrows `p.name`; pass a copy of one of them, or split the call
+    23 | fn closure_parts(p: Plain, f: fn(Two)) { f(Two { p = p, s = p.name }); }
+       |                                          ^
+argument_views.tlw:25:60: error[E0617]: `arr` may change `p.name` while another of its arguments borrows `p.name`; pass a copy of one of them, or split the call
+    25 | fn array_view(p: Plain) { let xs: [borrow str] = [p.name]; arr(xs, p); }
+       |                                                            ^
+argument_views.tlw:24:40: note: `arr` changes one while it still uses the other here
+    24 | fn arr(xs: [borrow str], p: Plain) { p.name = "x${p.name}"; print(xs[0]); }
+       |                                        ^
+argument_views.tlw:27:25: error[E0617]: `opt` may change `p.name` while another of its arguments borrows `p.name`; pass a copy of one of them, or split the call
+    27 | fn optional(p: Plain) { opt(some p.name, p); }
+       |                         ^
+argument_views.tlw:26:31: note: `opt` changes one while it still uses the other here
+    26 | fn opt(s: ?str, p: Plain) { p.name = "x${p.name}"; print(s ?? ""); }
+       |                               ^
+argument_views.tlw:35:26: error[E0617]: `w1` may change `p.name` while another of its arguments borrows `p.name`; pass a copy of one of them, or split the call
+    35 | fn passed_on(p: Plain) { w1(p.name, p); }
+       |                          ^
+argument_views.tlw:34:29: note: `w1` changes one while it still uses the other here
+    34 | fn dd(s: str, p: Plain) { p.name = "z${p.name}"; print(s); }
+       |                             ^
+argument_views.tlw:37:32: error[E0617]: `w2` may change `p.name` while another part of the same argument borrows `p.name`; pass a copy of one of them, or split the call
+    37 | fn parts_passed_on(p: Plain) { w2(Two { p = p, s = p.name }); }
+       |                                ^
+argument_views.tlw:16:22: note: `w2` changes one while it still uses the other here
+    16 | fn two(t: Two) { t.p.name = "x${t.p.name}"; print(t.s); }
+       |                      ^
+argument_views.tlw:39:43: error[E0613]: `oc` may change `p.name` while `q` borrows `p.name`
+    39 | fn owned_view(p: Plain) { let q = p.name; oc(V { p = p }); print(q); }
+       |                                           ^
+argument_views.tlw:38:23: note: `oc` changes it here
+    38 | fn oc(v: own V) { v.p.name = "x${v.p.name}"; }
+       |                       ^
+argument_views.tlw:39:37: note: `q` borrows `p.name` here
+    39 | fn owned_view(p: Plain) { let q = p.name; oc(V { p = p }); print(q); }
+       |                                     ^
+argument_views.tlw:39:66: note: the borrow is used here, after the change
+    39 | fn owned_view(p: Plain) { let q = p.name; oc(V { p = p }); print(q); }
+       |                                                                  ^
+argument_views.tlw:41:53: error[E0617]: `w3` may change `p` while another of its arguments borrows `p.name`; pass a copy of one of them, or split the call
+    41 | fn closure_passed_on(p: Plain, f: fn(str, Plain)) { w3(p.name, p, f); }
+       |                                                     ^
+tallow: 15 errors

@@ -28,6 +28,7 @@ print("${GLib.get_monotonic_time() > 0}");  /* namespace function */
 - `shadows="f"` (0.14): the function takes the name it shadows (`g_idle_add_full` is `GLib.idle_add`). Where a later release added the annotation, older GIRs get it from `gir_late_shadows` (0.35.6): `GLibUnix.signal_add(0, signum, \() { .. })` is `g_unix_signal_add_full` on GLib 2.80+, not only on 2.86+. It is a table, not a rule on names: most `X_full` functions keep their suffix (`GLib.mkstemp_full`).
 - Containers (0.14): GList/GSList/GPtrArray of strings or objects ↔ `[T]` (results owned, elements moved/copied per transfer; a `[T]` arg becomes a temp GList), string-keyed GHashTable ↔ `{str: V}`, GArray of scalars ↔ `[T]`.
 - Properties (0.14): `obj.prop` = g_object_get (str/objects owned and `?T`), `obj.prop = v` = g_object_set; read-only/construct-only = E0207. Works on parents/interfaces and @gtype subclasses of GIR classes.
+- (0.48) Borrowed results end with the next call that may change the object: `.dup()` / `.ref()` at the getter when it is used later ([ownership.md](ownership.md)).
 - **Not imported yet** (a left-out function is E0301 unknown name, a left-out method E0308): non-optional inout, callbacks without one user-data param or with out/owned params, containers of other elements, `transfer full` input arrays, caller-allocated out arrays; varargs/gpointer → never (use `inline c`). Details: docs/reference/gir.org#outs, #callbacks.
 
 ## Emitting (works now)

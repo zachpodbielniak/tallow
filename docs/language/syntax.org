@@ -3,7 +3,7 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs language
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-11T18:00:00-0500
+#+updated: 2026-12-26T22:20:00-0500
 #+version: 0.14.0
 
 * Lexical structure
@@ -87,3 +87,25 @@ There is no ternary operator; use =match= (it is an expression).
 In =if=, =while=, =for= and =match= heads a struct literal must be parenthesised, as in Rust, so ={= always opens the body.
 
 The full EBNF is [[file:../reference/grammar.org][the grammar]].
+
+* Evaluation order
+:PROPERTIES:
+:CUSTOM_ID: order
+:END:
+Operands run left to right, as they are written (tallow 0.48), and give the same result in native C, through libgccjit and on suet:
+
+- the receiver of a call (or the closure that is called), then its arguments;
+- both sides of a binary operator, the parts of a string, the elements of a tuple or an array literal, key and value of a map literal pair by pair;
+- the fields of a constructor in the order written, not declared;
+- a collection, then its index, then the element is looked for;
+- both ends of a range, before the first round.
+
+=&&=, =||= and =??= run their right side only when it is needed. An assignment runs the value first, then what the target is made of, then it stores: =xs[i()] = v()= runs =v= before =i=. =a += b= is =a = a + b= with =b= first, so =n += next(c)= adds to what =n= is after =next=. =take= and =replace= do the same.
+
+#+begin_src tallow
+show(c.n, next(c));          /* the n from before, then the next one */
+show(next(c), c.n);          /* twice the same number */
+c.seen[c.n - 1] = next(c);   /* next runs first: the index is the new n */
+#+end_src
+
+C itself gives operands no order. The compiler therefore puts an operand in a variable of its own, before the statement, when a later one could change what it reads or see what it changed ([[file:../reference/lowering.org::#functions][lowering]]); everything else stays the plain C expression. A panic (an index out of range, an overflow) comes at its place in the order too.

@@ -135,9 +135,13 @@ tlw_user_main(
 	}
 	{
 		g_autofree gchar *tlw_t6 = NULL;
-		g_autofree gchar *tlw_t7 = NULL;
+		const gchar *tlw_o7 = NULL;
 		g_autofree gchar *tlw_t8 = NULL;
-		tlw_print((tlw_t8 = g_strdup_printf("%s %s %" G_GINT64_FORMAT, (tlw_t6 = bearer((c)->key)), (tlw_t7 = bearer(((gchar *)g_ptr_array_index(keys, tlw_index(0, keys->len))))), (gint64)(((gint64)(seed)->len)))));
+		const gchar *tlw_o9 = NULL;
+		g_autofree gchar *tlw_t10 = NULL;
+		tlw_o7 = (tlw_t6 = bearer((c)->key));
+		tlw_o9 = (tlw_t8 = bearer(((gchar *)g_ptr_array_index(keys, tlw_index(0, keys->len)))));
+		tlw_print((tlw_t10 = g_strdup_printf("%s %s %" G_GINT64_FORMAT, tlw_o7, tlw_o9, (gint64)(((gint64)(seed)->len)))));
 	}
 }
 

@@ -254,10 +254,10 @@ tlw_user_main(
 	{
 		Ui *tlw_n0 = NULL;
 		Ui *tlw_n1 = NULL;
-		tlw_n1 = ui_new(g_ptr_array_new_with_free_func(g_free), g_strdup(""));
-		tlw_n0 = update(((Ui *)tlw_replace_ptr(&((h)->ui), tlw_n1)), "ev");
+		tlw_n0 = ui_new(g_ptr_array_new_with_free_func(g_free), g_strdup(""));
+		tlw_n1 = update(((Ui *)tlw_replace_ptr(&((h)->ui), tlw_n0)), "ev");
 		g_clear_pointer(&(h)->ui, ui_free);
-		(h)->ui = tlw_n0;
+		(h)->ui = tlw_n1;
 	}
 	{
 		gchar *tlw_n2 = NULL;

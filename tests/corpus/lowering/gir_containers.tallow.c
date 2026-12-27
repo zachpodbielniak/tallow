@@ -115,17 +115,23 @@ tlw_user_main(
 		a = ((GSimpleAction *)g_simple_action_new("go", NULL));
 		g_object_set(a, "enabled", (gboolean)(FALSE), NULL);
 		{
-			const gchar *tlw_c4 = NULL;
-			g_autofree gchar *tlw_c5 = NULL;
-			g_autofree gchar *tlw_p6 = NULL;
-			g_autofree gchar *tlw_t7 = NULL;
-			gboolean tlw_p8 = 0;
+			gboolean tlw_o4 = 0;
+			const gchar *tlw_c5 = NULL;
+			const gchar *tlw_o6 = NULL;
+			g_autofree gchar *tlw_c7 = NULL;
+			g_autofree gchar *tlw_p8 = NULL;
 			g_autofree gchar *tlw_t9 = NULL;
-			tlw_c4 = ((const gchar *)g_hash_table_lookup(params, "b"));
-			g_object_get(a, "name", &tlw_p6, NULL);
-			tlw_c5 = g_steal_pointer(&tlw_p6);
-			g_object_get(a, "enabled", &tlw_p8, NULL);
-			tlw_print((tlw_t9 = g_strdup_printf("%s %s %s %s", tlw_bool_str((((gint64)(types)->len) > 0)), (tlw_c4 != NULL ? tlw_c4 : "-"), (tlw_t7 = (tlw_c5 != NULL ? g_steal_pointer(&tlw_c5) : g_strdup("-"))), tlw_bool_str(tlw_p8))));
+			const gchar *tlw_o10 = NULL;
+			gboolean tlw_p11 = 0;
+			g_autofree gchar *tlw_t12 = NULL;
+			tlw_o4 = (((gint64)(types)->len) > 0);
+			tlw_c5 = ((const gchar *)g_hash_table_lookup(params, "b"));
+			tlw_o6 = (tlw_c5 != NULL ? tlw_c5 : "-");
+			g_object_get(a, "name", &tlw_p8, NULL);
+			tlw_c7 = g_steal_pointer(&tlw_p8);
+			tlw_o10 = (tlw_t9 = (tlw_c7 != NULL ? g_steal_pointer(&tlw_c7) : g_strdup("-")));
+			g_object_get(a, "enabled", &tlw_p11, NULL);
+			tlw_print((tlw_t12 = g_strdup_printf("%s %s %s %s", tlw_bool_str(tlw_o4), tlw_o6, tlw_o10, tlw_bool_str(tlw_p11))));
 		}
 		*out_result = 0;
 		return TRUE;

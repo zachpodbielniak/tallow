@@ -633,7 +633,7 @@ pure fn step(vm_in: own Vm) -> own Vm {
 		return limit(vm, h4);
 	}
 	let op = vm.code[vm.pc];
-	if op < OP_JMP || (op >= OP_TADD && op <= OP_TNEG) {
+	if op < OP_JMP || (op >= OP_TADD && op <= OP_TNEG) || op == OP_TDIV {
 		return step_a(vm, op);
 	}
 	if op < OP_NEW_ARR || op == OP_EXPECT || op == OP_TAILB {
@@ -651,6 +651,8 @@ pure fn overflow_text(op: i64, a: i64, b: i64) -> own str {
 		o = "-";
 	} else if op == OP_TMUL {
 		o = "*";
+	} else if op == OP_TDIV {
+		o = "/";
 	}
 	return "integer overflow: ${a} ${o} ${b}";
 }
@@ -692,6 +694,21 @@ pure fn step_a(vm_in: own Vm, op: i64) -> own Vm {
 			none => return panic_(vm, overflow_text(op, a, b)),
 		};
 		if suet_trunc(r, vm.code[pc + 1], 1) != r {
+			return panic_(vm, overflow_text(op, a, b));
+		}
+		return push(vm, at, r);
+	}
+	if op == OP_TDIV {
+		vm.pc = pc + 2;
+		vm.tg.pop();
+		let b = vm.st.pop();
+		let a = vm.st.pop();
+		let at = vm.tg.pop();
+		if b == 0 {
+			return panic_(vm, "division by zero");
+		}
+		let r = suet_arith(OP_DIV, a, b);
+		if a < 0 && b == -1 && (r < 0 || suet_trunc(r, vm.code[pc + 1], 1) != r) {
 			return panic_(vm, overflow_text(op, a, b));
 		}
 		return push(vm, at, r);

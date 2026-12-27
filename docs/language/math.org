@@ -3,7 +3,7 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs language math
 #+created: 2026-11-11T20:00:00-0500
-#+updated: 2026-11-11T20:00:00-0500
+#+updated: 2026-12-26T22:20:00-0500
 #+version: 0.15.0
 
 Everything on this page is new in tallow 0.15.
@@ -104,8 +104,8 @@ In C signed overflow is undefined behaviour: the optimizer may assume it never h
 - *=tallow render= is the exception on purpose*: its output is the C of the [[file:../reference/lowering.org][lowering table]], meant to be read and compiled by you. If you build rendered C, either render with =--overflow=trap=, or give gcc =-fwrapv= (or =-fsanitize=signed-integer-overflow=).
 - *Unsigned types (=u8= .. =u64=) are modulo 2^n*, as in C: that is defined, and hashes and checksums rely on it. Narrow signed types are checked against their own range: =127= plus =1= in an =i8= panics.
 - *Arithmetic that is meant to wrap* on =i64= has a name: =M.wrapping_add=, =M.wrapping_sub=, =M.wrapping_mul=. Arithmetic that may fail has =M.checked_add= and the others, which give =none=.
-- *Casts are not checked*: =300 as u8= keeps the low bits, as before.
-- *Division* is as before: by zero it is the processor's trap in C and a panic on suet.
+- *Casts keep the low bits*: =n as u8= is =n & 0xff=. A literal that would lose bits (=300 as u8=) is E0401 since 0.48; =-1 as u32= and =0xffffffff as i32= keep all of theirs.
+- *Division and remainder* (0.48): by zero they panic wherever =+= does, with =--overflow=wrap= and for unsigned types too (=tallow: panic: division by zero (ledger.tlw:41)=); before, C did what the processor does, a signal on x86_64 and 0 on aarch64. The smallest number divided by =-1= does not fit its type and panics as an overflow (it wraps with =--overflow=wrap=); its remainder is 0. A divisor written as a number above 0 needs no test and has none.
 - *Cost*: one overflow test per operation. A loop that does nothing but arithmetic ran 1.7 times as long here; code that also reads memory or calls functions hardly changes.
 
 * tallow.num: arbitrary precision

@@ -97,14 +97,16 @@ tlw_user_main(
 ){
 	GBytes *b __attribute__((cleanup(tlw_cleanup_GBytes))) = NULL;
 	{
-		g_autofree gchar *tlw_t0 = NULL;
+		guint32 tlw_o0 = 0;
 		g_autofree gchar *tlw_t1 = NULL;
-		tlw_print((tlw_t1 = g_strdup_printf("%u %s", (guint)(popcount(G_GUINT64_CONSTANT(255))), (tlw_t0 = hostname()))));
+		g_autofree gchar *tlw_t2 = NULL;
+		tlw_o0 = popcount(G_GUINT64_CONSTANT(255));
+		tlw_print((tlw_t2 = g_strdup_printf("%u %s", (guint)(tlw_o0), (tlw_t1 = hostname()))));
 	}
 	b = g_bytes_new("abc", G_GUINT64_CONSTANT(3));
 	{
-		g_autofree gchar *tlw_t2 = NULL;
-		tlw_print((tlw_t2 = g_strdup_printf("%" G_GUINT64_FORMAT, (guint64)(g_bytes_get_size(b)))));
+		g_autofree gchar *tlw_t3 = NULL;
+		tlw_print((tlw_t3 = g_strdup_printf("%" G_GUINT64_FORMAT, (guint64)(g_bytes_get_size(b)))));
 	}
 }
 

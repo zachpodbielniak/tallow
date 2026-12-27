@@ -1,0 +1,81 @@
+/* E0613: an operand that is evaluated stays borrowed while the later ones
+ * of its expression run */
+struct User {
+	name: str,
+	n: i64,
+}
+
+struct Held {
+	t: borrow str,
+	k: i64,
+}
+
+struct Tool {
+	run: fn(i64) -> i64,
+}
+
+struct Box {
+	one: User,
+	tool: Tool,
+	users: [User],
+	nums: [i64],
+	counts: {str: i64},
+}
+
+fn both(a: i64, b: str) -> i64 {
+	return a + b.len();
+}
+
+fn swap(b: Box) -> i64 {
+	b.one = User { name = "new one".dup(), n = 2 };
+	return 0;
+}
+
+fn retool(b: Box) -> i64 {
+	let k = 3;
+	b.tool = Tool { run = \[k](x: i64) -> x + k };
+	return 1;
+}
+
+fn no_users(b: Box) -> i64 {
+	b.users.clear();
+	return 1;
+}
+
+fn hold(u: User) -> own Held {
+	return Held { t = u.name, k = 1 };
+}
+
+fn text(b: Box) -> own str {
+	swap(b);
+	return "abc".dup();
+}
+
+fn arguments(b: Box, u: User) {
+	print("${b.one.name} ${swap(b)}");
+	print("${both(1, b.one.name) + swap(b)} ${both(swap(b), b.one.name)}");
+	print("${b.users[0].name}${no_users(b)}");
+	print("${b.counts[text(b)] ?? 0} ${b.one.name == text(b)}");
+	let h = Held { t = b.one.name, k = swap(b) };
+	print(h.t);
+	print("${hold(b.one).t} ${swap(b)}");
+}
+
+fn called(b: Box) {
+	/* what is called is an operand too */
+	print("${b.tool.run(retool(b))}");
+}
+
+fn matched(b: Box) {
+	match (b.one.name, swap(b)) {
+		("x", _) => print("x"),
+		(s, _) => print(s),
+	}
+	match b.one.name {
+		"a" if swap(b) == 0 => print("a"),
+		"b" => print("b"),
+		_ => {}
+	}
+}
+
+fn main() {}

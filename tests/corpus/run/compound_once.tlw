@@ -1,0 +1,37 @@
+/* the place of a compound assignment is looked for once (0.48) */
+struct B { n: i64, big: i64, small: u8, tiny: i8, wide: u32, nums: own [i64], bytes: own [u8] }
+
+fn who(b: B) -> borrow(b) B {
+	b.n += 1;
+	print("who ${b.n}");
+	return b;
+}
+
+fn at(b: B) -> i64 {
+	b.n += 1;
+	print("at ${b.n}");
+	return 0;
+}
+
+fn by(b: B) -> i64 {
+	b.n += 1;
+	print("by ${b.n}");
+	return 3;
+}
+
+fn main() {
+	let b = B { n = 0, big = 100, small = 200, tiny = 50, wide = 90, nums = [100], bytes = [9] };
+	who(b).small /= 3;
+	who(b).small += 1;
+	who(b).tiny -= 1;
+	who(b).wide %= 7;
+	who(b).big /= 3;
+	who(b).big %= by(b);
+	who(b).big += by(b);
+	who(b).nums[at(b)] /= by(b);
+	who(b).nums[at(b)] -= 1;
+	who(b).bytes[at(b)] *= 2;
+	b.nums[at(b)] %= 5;
+	b.small /= 2;
+	print("${b.small} ${b.tiny} ${b.wide} ${b.big} ${b.nums[0]} ${b.bytes[0]} ${b.n}");
+}

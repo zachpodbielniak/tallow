@@ -683,6 +683,12 @@ test_overflow(
 		{ "var x: i32 = 2147483647; x += n as i32;", "2147483647 + 1", "-2147483648" },
 		{ "let a: i8 = 127; let x = a + (n as i8);", "127 + 1", "-128" },
 		{ "let a: i8 = -128; let x = -a;", "0 - -128", "-128" },
+		/* division (0.48): C has no answer for these, with or without wrapping */
+		{ "let a: i64 = 10; let x = a / (n - 1);", "division by zero", NULL },
+		{ "var x: i32 = 10; x %= (n - 1) as i32;", "division by zero", NULL },
+		{ "let a: u8 = 9; let x = a / ((n - 1) as u8);", "division by zero", NULL },
+		{ "let a: i32 = -2147483648; let x = a / (-n as i32);", "-2147483648 / -1", "-2147483648" },
+		{ "var x: i64 = -9223372036854775808; x /= -n;", "-9223372036854775808 / -1", "-9223372036854775808" },
 		{ "let a: i64 = 3; let x = a ** (40 * n);", "3 ** 40", NULL },
 	};
 	const TlwCompiler *list;
@@ -706,7 +712,8 @@ test_overflow(
 			g_autofree gchar *text = g_strdup_printf(
 				"fn step(n: i64) {\n\t%s\n\tprint(\"${x}\");\n}\n\nfn main(args: [str]) {\n\tstep(args.len());\n}\n",
 				cases[k].body);
-			g_autofree gchar *panic = g_strdup_printf("integer overflow: %s", cases[k].panic);
+			gboolean zero = g_str_has_prefix(cases[k].panic, "division");
+			g_autofree gchar *panic = g_strdup_printf("%s%s", zero ? "" : "integer overflow: ", cases[k].panic);
 			g_autofree gchar *where = g_strdup_printf("%s (o.tlw:2)", panic);
 			const gchar *run[] = { "env", cache, list[i].path, "run", src, NULL };
 			const gchar *suet[] = { "env", cache, list[i].path, "run", "--backend=suet", src, NULL };
@@ -722,7 +729,7 @@ test_overflow(
 				g_error("suet: %s: expected a panic `%s`, got exit %d:\n%s%s", text, panic, r.status, r.out, r.err);
 			tlw_run_clear(&r);
 			tlw_test_run(wrap, NULL, NULL, 120, &r);
-			g_assert_cmpint(r.status, ==, 0);
+			g_assert_cmpint(r.status == 0, ==, !zero);
 			if (cases[k].wrapped != NULL)
 				g_assert_cmpstr(g_strchomp(r.out), ==, cases[k].wrapped);
 			tlw_run_clear(&r);

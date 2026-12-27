@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow design decisions
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-12-19T17:00:00-0500
-#+version: 0.41.0
+#+updated: 2026-12-26T22:20:00-0500
+#+version: 0.48.0
 
 * Locked decisions
 :PROPERTIES:
@@ -454,6 +454,31 @@ A review of 0.41 found calls the suet sandbox let through and borrows the checke
 - *A reference for the call.* Loans cannot see a closure that replaces its own field: the call =b.next(b)= is one step, and refusing it would refuse every handler that gets its owner. In a GObject there is no loan at all. A parameter is no better off: in =apply(b.next, b)= the last use of =f= is the call that frees it. So the call takes a reference, unless a local owns the closure or its type is =pure fn=.
 - *=b.run(f(b))= is refused when f replaces =b.run=.* The reference would make it safe, but suet looks for the closure after the arguments and C before: they would call different ones. It is an operand like the others (0.45).
 
+** Operands run left to right (0.48)
+:PROPERTIES:
+:CUSTOM_ID: evaluation-order
+:END:
+This replaces what 0.43 to 0.45 decided about an order C does not give.
+
+- *An order, not a refusal.* =show(c.n, next(c))= printed different numbers natively and on suet, and so did =f(next(c), next(c))=. Refusing it would need the borrow checker to follow plain numbers, and would refuse code that reads well. Left to right is what everyone expects and what suet does.
+- *A variable only where it shows.* =tallowc.order= gives every expression its effects (reads what a call may change, reads a local, acts, assigns a local) and marks an operand only when it and a later one collide. =f(g(x), 3)= stays =f(g(x), 3)=. Two calls that are not =pure= collide, as both may print; declaring one =pure= removes the variable.
+- *The value before the target.* Rust does the same. The target is then looked for in a world that no longer changes, so there is nothing left to refuse, and native C and suet cannot store into different objects. The compound forms follow the same rule, which is also what the overflow-checked C has always done (=tlw_trap_add_to_i64(&n, f())=).
+- *The borrow checker got smaller.* With an order, an operand is held only against what comes after it. The peeking at later operands (=b_lead=, =b_peek=) of 0.45 is gone, and with it the quadratic time: 900 calls joined by =+= took seconds to check, now a few milliseconds.
+- *A loop keeps its collection.* =for x in b.xs= where the body points the borrowing local =b= elsewhere went on over the other collection in C, and over the first on suet. It keeps the first.
+
+** GIR getters: names say what a call does (0.48)
+:PROPERTIES:
+:CUSTOM_ID: gir-getters
+:END:
+- *Names, not annotations.* No GIR says which call ends a borrowed result. GLib libraries name what only looks =get_=, =is_=, =lookup= and so on with great regularity, so everything else counts as a change. That errs on the side of an error for an odd name.
+- *Any text, related objects.* "A setter of the same object" misses the entry whose text is its buffer's. "Any setter of anything" ends every child widget at each =set_text=. Texts are cheap to copy and are held briefly, objects are held long: so a text ends with any change, an object with one of its relatives.
+- *Measured* over the same 383 files as in 0.47: 2 needed a change, both examples that kept a result across a setter. =Gio.FileInfo= read twice, singletons, =Gio.File= and constructors in between are fine.
+- *Hold, do not refuse, what has a count.* =a.set_enabled(false)= where a handler drops =a= was E0613 in 0.47, and "take a reference first" was always the answer. The compiler takes it, only where it found code that may free the value. A string would need a copy, which costs what the source does not show, so that stays an error.
+- *A literal argument is an unnamed local.* =f(View { v = p.name })= was looked at less closely than the same with a =let=. It becomes a root of its own in the flow graph, so one set of rules is left.
+- *Overlap questions go up through callers, limited by types.* Passing them on for every pair of parameters made the compiler's own check take minutes. Two parameters can only overlap when one's type can hold the other's, or what is changed can: that leaves few pairs. Past 12 paths for a pair the paths are cut shorter, which can only refuse more. Of the 383 files only the compiler's own source needed a change.
+- *Division by zero is a panic, not C's.* suet said so all along; natively it was a signal on one processor and 0 on another. The test is left out for a divisor written as a number.
+- *A literal is not a value.* =n as u8= is how low bits are taken. =300 as u8= is a mistake: nobody writes 300 for 44.
+
 ** Fields of shared objects: refuse, by class and field, over the whole program (0.47)
 :PROPERTIES:
 :CUSTOM_ID: shared-fields
@@ -463,4 +488,4 @@ A review of 0.41 found calls the suet sandbox let through and borrows the checke
 - *Whole program.* The simple rule, "any call of unknown code ends every such borrow", was measured on the compiler, its libraries, the examples, the tests and the Tallow code of a host application, 383 files: it refused 64 places. Asking which fields the code that can run there frees leaves 24, all in the two libraries that call back into their hosts (=libtallow=, =libtallow-suet=). Code that only reads an object pays nothing.
 - *Without a =main= the callers are unknown*, so all that is exported counts, and all writable properties. The other way round, assuming a quiet host, would have been silent exactly in =libtallow-suet=, where a host function can unload the plugin that called it.
 - *A plugin and a session are counted now.* The host object holds =Plugin= and =Session= as =@gtype(boxed, refcounted)= and takes a reference for the length of a call. Taking them out and putting them back was the alternative; each early return would have to put them back, and the host would look unloaded in between. The =busy= flag stays: it is what refuses the call, the reference is what makes a mistake there harmless.
-- *GIR getters stay open.* The GIR says =transfer none= and not until when. Ending the borrow at every later call of the library would refuse most GTK code; it needs annotations or a list of setters, and is left for later ([[file:language/ownership.org::#not-covered][not covered]]).
+- *GIR getters were left open* here, and closed in 0.48 ([[#gir-getters][below]]).

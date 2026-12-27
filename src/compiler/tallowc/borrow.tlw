@@ -44,6 +44,8 @@ import tallowc.util;
 import tallowc.diag;
 import tallowc.ast;
 import tallowc.types;
+import tallowc.order;
+import tallowc.girfx;
 
 /* ---- flow graph ---- */
 
@@ -112,17 +114,22 @@ struct BNode {
 	target: own [str],
 	fn_id: i64,
 	args: own [str],
+	/* what the borrowing slots of the arguments point at, "index|place" */
+	slots: own [str],
 	loc: own Loc,
 	what: own str,
 	succ: own [i64],
 	in_unsafe: bool,
 	must: bool,
 	exits: bool,
+	/* what C this step runs may free of what GIR getters gave out: a change
+	 * "1|=<class>,.." (gir_change), "" for nothing */
+	gir: own str,
 }
 
 pure fn mk_node(op: i64, sym: i64, kind: i64, places: own [str], l: Loc, what: str) -> own BNode {
 	return BNode { op = op, sym = sym, kind = kind, places = places, target = [], fn_id = CALL_NONE, args = [],
-		loc = loc_copy(l), what = what.dup(), succ = [], in_unsafe = false, must = false, exits = false };
+		slots = [], loc = loc_copy(l), what = what.dup(), succ = [], in_unsafe = false, must = false, exits = false, gir = "" };
 }
 
 /* the flow graph of one function */
@@ -185,20 +192,16 @@ struct BB {
 	 * (b_store_operands) */
 	rhs: own [str],
 	rhs_place: bool,
-	/* while b_peek runs: every place the operand reads through, and how
-	 * deep in parts C has finished with before the rest runs */
-	peeking: bool,
-	settled: i64,
-	trail: own [str],
-	/* the holders b_lead made, one per operand begun (-1: none) */
-	leads: own [i64],
-	/* the tuple built next is a `match` scrutinee: its elements are looked
-	 * at one after the other, not passed to a function */
-	in_order: bool,
 	/* BFlow's; `dropping`: the statement being built made such a value */
 	drops: bool,
 	dropping: bool,
+	/* the types of those values, and where the one is that the statement
+	 * keeps (`let x = ..`), -1 for none */
+	drop_tys: own [i64],
+	keeps: i64,
 	ret_ty: i64,
+	/* the parameters named in `-> borrow(a, b) T` */
+	from_syms: own [i64],
 	taken: own {i64: bool},
 	given: own {i64: bool},
 	/* the names in its inline C (which may be functions of the program) */
@@ -396,6 +399,19 @@ pure fn b_root(b0: own BB, c: Compiler, e: Expr) -> own BB {
 	return b_set(b, ["${t}"], true);
 }
 
+/*
+ * the same for the argument e of a call: `f(View { v = p.name })` is as good
+ * as a local that holds the view, so what the callee does through it, or
+ * while it uses it, is looked for at p (0.48). `roots`: the result of the
+ * call may point into its arguments
+ */
+pure fn b_root_arg(b: own BB, c: Compiler, e: Expr, roots: bool) -> own BB {
+	if roots || holds_borrows(c, e.ty) {
+		return b_root(b, c, e);
+	}
+	return b;
+}
+
 /* free the temporaries made since there were `mark` of them */
 pure fn b_drop_temps(b0: own BB, c: Compiler, mark: i64) -> own BB {
 	var b = b0;
@@ -409,84 +425,11 @@ pure fn b_drop_temps(b0: own BB, c: Compiler, mark: i64) -> own BB {
 	return b;
 }
 
-/* a call that cannot change anything: of a pure function or builtin (one
- * with `@changes(b)` does change what it is given) */
-pure fn quiet_call(c: Compiler, e: Expr) -> bool {
-	if e.builtin == BNone {
-		return e.item >= 0 && item_of(c, e.item).is_pure && item_of(c, e.item).changes.len() == 0 && !e.fallible;
-	}
-	return match e.builtin {
-		BArrayLen => true, BArrayIsEmpty => true, BArrayLast => true, BArrayJoin => true, BMapLen => true, BMapHas => true,
-		BMapKeys => true, BDup => true, BOptUnwrap => true, BOptExpect => true, BOptIsSome => true, BOptIsNone => true,
-		BNewRaw => true, BRef => true,
-		_ => false,
-	};
-}
-
-pure fn quiet_all(c: Compiler, es: [Expr]) -> bool {
-	for x in es {
-		if !quiet(c, x) {
-			return false;
-		}
-	}
-	return true;
-}
-
-/*
- * quiet: evaluating e changes, moves and frees nothing a sibling operand
- * may borrow. Anything not listed counts as a change.
- */
-pure fn quiet(c: Compiler, e: Expr) -> bool {
-	match e.k {
-		EIdent { .. } => return !e.moved,
-		EInt { .. } => return true,
-		EFloat { .. } => return true,
-		EChar { .. } => return true,
-		EBool { .. } => return true,
-		ENone => return true,
-		EEnumShort { .. } => return true,
-		EUuid { .. } => return true,
-		EStr { parts } => {
-			for pt in parts {
-				match pt.expr {
-					some x => {
-						if !quiet(c, x) {
-							return false;
-						}
-					}
-					none => {}
-				}
-			}
-			return true;
-		}
-		ESome { inner } => return quiet(c, inner),
-		EField { obj, .. } => return e.builtin != BProp && quiet(c, obj),
-		EIndex { obj, index } => return quiet(c, obj) && quiet(c, index),
-		EUnary { operand, .. } => return e.op_fn < 0 && quiet(c, operand),
-		ECast { operand, .. } => return quiet(c, operand),
-		EIs { operand, .. } => return quiet(c, operand),
-		EBinary { lhs, rhs, .. } => return e.op_fn < 0 && quiet(c, lhs) && quiet(c, rhs),
-		ECoalesce { lhs, rhs } => return quiet(c, lhs) && quiet(c, rhs),
-		EArray { elems } => return quiet_all(c, elems),
-		ETuple { elems } => return quiet_all(c, elems),
-		ECall { callee, args } => {
-			if !quiet_call(c, e) || !quiet_all(c, args) {
-				return false;
-			}
-			match callee.k {
-				EField { obj, .. } => return !e.is_method || quiet(c, obj),
-				_ => return true,
-			}
-		}
-		_ => return false,
-	}
-}
-
 /* may an operand from index `from` on change something? */
-pure fn acts_from(c: Compiler, es: [Expr], from: i64) -> bool {
+pure fn acts_from(es: [Expr], from: i64) -> bool {
 	var i = from;
 	while i < es.len() {
-		if !quiet(c, es[i]) {
+		if acts(es[i]) {
 			return true;
 		}
 		i += 1;
@@ -495,10 +438,10 @@ pure fn acts_from(c: Compiler, es: [Expr], from: i64) -> bool {
 }
 
 /* the same for operands collected from fields or string parts */
-pure fn acts_from_refs(c: Compiler, es: [borrow Expr], from: i64) -> bool {
+pure fn acts_from_refs(es: [borrow Expr], from: i64) -> bool {
 	var i = from;
 	while i < es.len() {
-		if !quiet(c, es[i]) {
+		if acts(es[i]) {
 			return true;
 		}
 		i += 1;
@@ -507,7 +450,7 @@ pure fn acts_from_refs(c: Compiler, es: [borrow Expr], from: i64) -> bool {
 }
 
 /*
- * b_hold: C has evaluated this operand, and keeps its pointers, while the
+ * b_hold: this operand is evaluated, and its pointers are kept, while the
  * later operands of the same expression run. When one of those may
  * change something (`acts`), a pseudo local holds the operand's borrows
  * until b_release.
@@ -534,7 +477,7 @@ pure fn b_hold(b0: own BB, acts: bool, l: Loc) -> own BB {
  */
 pure fn b_reserve(b0: own BB, c: Compiler, xs: [borrow Expr], l: Loc) -> own BB {
 	let before = b0.held.len();
-	var b = b_follow(b0, c, xs, 0);
+	var b = b_hold(b0, acts_from_refs(xs, 1), xs[0].loc);
 	if b.held.len() > before {
 		let p = b.held[before];
 		b.roles[p] = ROLE_RECEIVER;
@@ -754,7 +697,14 @@ pure fn drop_runs(c: Compiler, t: i64) -> bool {
 
 /* a step that may run code of the program that is not named here */
 pure fn b_step(b0: own BB, l: Loc, what: str) -> own BB {
-	return b_emit(b0, mk_node(OP_CALL, -1, CK_ANY, [], l, what));
+	return b_step_gir(b0, l, what, gir_change([]));
+}
+
+/* the same, where C frees `gir` of what getters gave out */
+pure fn b_step_gir(b0: own BB, l: Loc, what: str, gir: own str) -> own BB {
+	var n = mk_node(OP_CALL, -1, CK_ANY, [], l, what);
+	n.gir = gir;
+	return b_emit(b0, n);
 }
 
 /* names followed by `(` in C that are no call, or of functions that only
@@ -808,6 +758,44 @@ pure fn c_calls(raw: str) -> bool {
 	return false;
 }
 
+/*
+ * does this C assign the field `name` of something: `->name =`, or take its
+ * address (`&o->name`: g_clear_pointer, g_set_str)? What is freed and not
+ * assigned would be freed twice.
+ */
+pure fn c_assigns(raw: str, name: str) -> bool {
+	let want = "->${name}";
+	let n = raw.len();
+	var i = 0;
+	while i + want.len() <= n {
+		if raw[i..i + want.len()] != want {
+			i += 1;
+			continue;
+		}
+		var j = i + want.len();
+		if j < n && c_name_char(raw[j]) {
+			i = j;
+			continue;
+		}
+		while j < n && (raw[j] == ' ' || raw[j] == '\t' || raw[j] == '\n') {
+			j += 1;
+		}
+		if j < n && raw[j] == '=' && (j + 1 >= n || raw[j + 1] != '=') {
+			return true;
+		}
+		/* back over the object's name to a `&` that is not `&&` */
+		var k = i - 1;
+		while k >= 0 && (c_name_char(raw[k]) || raw[k] == ' ') {
+			k -= 1;
+		}
+		if k >= 0 && raw[k] == '&' && (k == 0 || raw[k - 1] != '&') {
+			return true;
+		}
+		i = j;
+	}
+	return false;
+}
+
 pure fn c_name_char(ch: u8) -> bool {
 	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_';
 }
@@ -844,7 +832,7 @@ pure fn b_dropped(b0: own BB, c: Compiler, t: i64, l: Loc) -> own BB {
 		return b;
 	}
 	b.drops = true;
-	return b_step(b, l, "");
+	return b_step_gir(b, l, "", gir_drop_change(c, [t]));
 }
 
 /* a value of type `from` goes where a value of type `to` is wanted: an
@@ -1057,240 +1045,7 @@ pure fn b_exprs(b0: own BB, c: Compiler, es: [Expr]) -> own BB {
 	return b;
 }
 
-/* ---- operands without an order ---- */
-
-/*
- * acts_inline: may evaluating e change something, in the C expression
- * itself? The emitter runs some parts in statements of their own before
- * the statement (a call with `?`, a match, a block, the literal of an
- * array or a map, `await`): those are over when the other operands of the
- * expression are looked at.
- */
-pure fn acts_inline(c: Compiler, e: Expr) -> bool {
-	if quiet(c, e) {
-		return false;
-	}
-	match e.k {
-		ETry { .. } => return false,
-		EMatch { .. } => return false,
-		EBlock { .. } => return false,
-		EArray { .. } => return false,
-		EMap { .. } => return false,
-		EAwait { .. } => return false,
-		ECommand { .. } => return false,
-		EStr { parts } => {
-			for pt in parts {
-				match pt.expr {
-					some x => {
-						if acts_inline(c, x) {
-							return true;
-						}
-					}
-					none => {}
-				}
-			}
-			return false;
-		}
-		ESome { inner } => return acts_inline(c, inner),
-		EField { obj, .. } => return e.builtin == BProp || acts_inline(c, obj),
-		EIndex { obj, index } => return acts_inline(c, obj) || acts_inline(c, index),
-		ESlice { obj, lo, hi } => {
-			match hi {
-				some h => {
-					if acts_inline(c, h) {
-						return true;
-					}
-				}
-				none => {}
-			}
-			return acts_inline(c, obj) || acts_inline(c, lo);
-		}
-		EUnary { operand, .. } => return e.op_fn >= 0 || acts_inline(c, operand),
-		ECast { operand, .. } => return acts_inline(c, operand),
-		EIs { operand, .. } => return acts_inline(c, operand),
-		EBinary { lhs, rhs, .. } => return e.op_fn >= 0 || acts_inline(c, lhs) || acts_inline(c, rhs),
-		ECoalesce { lhs, rhs } => return acts_inline(c, lhs) || acts_inline(c, rhs),
-		ETuple { elems } => {
-			for x in elems {
-				if acts_inline(c, x) {
-					return true;
-				}
-			}
-			return false;
-		}
-		EConstruct { fields, .. } => {
-			for fi in fields {
-				if acts_inline(c, fi.value) {
-					return true;
-				}
-			}
-			return false;
-		}
-		ECall { callee, args } => {
-			if !quiet_call(c, e) {
-				return true;
-			}
-			for x in args {
-				if acts_inline(c, x) {
-					return true;
-				}
-			}
-			match callee.k {
-				EField { obj, .. } => return e.is_method && acts_inline(c, obj),
-				_ => return false,
-			}
-		}
-		_ => return true,
-	}
-}
-
-/*
- * b_peek: what operand e reads through, without running it: the steps go
- * into a branch nothing reaches, and are dropped when no place needs them. b.trail are the places of every pointer it
- * loads on the way (`b.one` and `b` in `b.one.n`), and the array slots it
- * reads. What the emitter runs in statements
- * before the expression counts by its result only.
- */
-pure fn b_peek(b0: own BB, c: Compiler, e: Expr) -> own BB {
-	var b = b0;
-	let cur = b.cur;
-	let temps = b.temps.len();
-	let held = b.held.len();
-	let nodes = b.nodes.len();
-	let base = b.pseudo;
-	b = b_detached(b, e.loc);
-	let side = b.made;
-	b.cur = side;
-	b.trail = [];
-	b.peeking = true;
-	b.settled = 0;
-	b = b_expr(b, c, e);
-	b.peeking = false;
-	while b.temps.len() > temps {
-		b.temps.pop();
-		b.temp_locs.pop();
-	}
-	while b.held.len() > held {
-		b.held.pop();
-	}
-	/* the result of a call is named by its step, which then stays */
-	var named = false;
-	for q in b.trail {
-		named = named || q.starts_with("@") || place_root_sym(q) >= base;
-	}
-	if !named {
-		while b.nodes.len() > nodes {
-			b.nodes.pop();
-		}
-		while b.pseudo > base {
-			b.pseudo -= 1;
-			b.roles.remove(b.pseudo);
-			b.made_temps.remove(b.pseudo);
-		}
-	}
-	b.cur = cur;
-	return b;
-}
-
-/* does the emitter run all of e before the statement it is in? */
-pure fn runs_before(e: Expr) -> bool {
-	match e.k {
-		ETry { .. } => return true,
-		EMatch { .. } => return true,
-		EBlock { .. } => return true,
-		EArray { elems } => return elems.len() > 0,
-		EMap { keys, .. } => return keys.len() > 0,
-		EAwait { .. } => return true,
-		ECommand { .. } => return true,
-		_ => return false,
-	}
-}
-
-/* can e read through a pointer at all? */
-pure fn reads(e: Expr) -> bool {
-	match e.k {
-		EInt { .. } => return false,
-		EFloat { .. } => return false,
-		EChar { .. } => return false,
-		EBool { .. } => return false,
-		ENone => return false,
-		EEnumShort { .. } => return false,
-		EUuid { .. } => return false,
-		_ => return true,
-	}
-}
-
-/* hold what e reads through with a new pseudo local: b.made, -1 for none */
-pure fn b_hold_reads(b0: own BB, c: Compiler, es: [borrow Expr], from: i64, to: i64, l: Loc) -> own BB {
-	var b = b0;
-	var all: [str] = [];
-	for j in from..to {
-		if reads(es[j]) {
-			b = b_peek(b, c, es[j]);
-			all = strs_union(all, b.trail);
-		}
-	}
-	b.trail = [];
-	if all.len() == 0 {
-		b.made = -1;
-		return b;
-	}
-	b = b_pseudo(b);
-	let p = b.made;
-	b = b_def(b, p, all, l);
-	b.roles[p] = ROLE_OPERAND;
-	b.made = p;
-	return b;
-}
-
-/*
- * b_lead, b_follow: around operand k of the operands es, which C runs in
- * no fixed order. When k may change something, C may have loaded what the
- * later ones read through already: they are held while it runs. The
- * earlier ones are held by b_follow, each until all are done (b_release),
- * against what comes after it. Both orders of every pair are covered.
- */
-pure fn b_lead(b0: own BB, c: Compiler, es: [borrow Expr], k: i64) -> own BB {
-	var b = b0;
-	var p = -1;
-	if !b.peeking && b.cur >= 0 && k + 1 < es.len() && acts_inline(c, es[k]) {
-		let l = loc_copy(es[k + 1].loc);
-		b = b_hold_reads(b, c, es, k + 1, es.len(), l);
-		p = b.made;
-	}
-	b.leads.push(p);
-	return b;
-}
-
-/* operand k is done: b.vals are its value's places, and stay so */
-pure fn b_follow(b0: own BB, c: Compiler, es: [borrow Expr], k: i64) -> own BB {
-	var b = b0;
-	let p = b.leads.pop();
-	if p >= 0 {
-		b = b_use(b, p, es[k].loc);
-	}
-	if b.peeking {
-		return b;
-	}
-	b = b_hold(b, acts_from_refs(c, es, k + 1), es[k].loc);
-	var later = false;
-	var j = k + 1;
-	while j < es.len() {
-		later = later || acts_inline(c, es[j]);
-		j += 1;
-	}
-	if later && b.cur >= 0 {
-		let vals = strs_copy(b.vals);
-		let place = b.vals_place;
-		b = b_hold_reads(b, c, es, k, k + 1, es[k].loc);
-		if b.made >= 0 {
-			let q = b.made;
-			b.held.push(q);
-		}
-		b = b_set(b, vals, place);
-	}
-	return b;
-}
+/* ---- operands, left to right ---- */
 
 /* the operands of a call: its receiver, when it is a method, and its arguments */
 pure fn call_operands(recv: borrow ?Expr, args: [Expr]) -> borrow(recv, args) own [borrow Expr] {
@@ -1306,13 +1061,12 @@ pure fn call_operands(recv: borrow ?Expr, args: [Expr]) -> borrow(recv, args) ow
 }
 
 /* what is called (a closure, the object of an interface) is an operand as
- * well: C loads the function before or after the arguments */
+ * well: it is looked up before the arguments run */
 pure fn b_callee(b0: own BB, c: Compiler, callee: Expr, args: [Expr]) -> own BB {
 	var b = b0;
 	let xs = call_operands(some callee, args);
-	b.leads.push(-1);
 	let before = b.held.len();
-	b = b_follow(b, c, xs, 0);
+	b = b_hold(b, acts_from_refs(xs, 1), xs[0].loc);
 	if b.held.len() > before {
 		let p = b.held[before];
 		b.roles[p] = ROLE_OPERAND;
@@ -1321,25 +1075,14 @@ pure fn b_callee(b0: own BB, c: Compiler, callee: Expr, args: [Expr]) -> own BB 
 }
 
 /*
- * b_operands: operands C evaluates in no fixed order. The caller releases
- * them (b_release).
+ * b_operands: operands, evaluated left to right (tallowc.order), each held
+ * while the later ones run. The caller releases them (b_release).
  */
 pure fn b_operands(b0: own BB, c: Compiler, es: [borrow Expr]) -> own BB {
 	var b = b0;
 	for i, x in es {
-		b = b_lead(b, c, es, i);
 		b = b_expr(b, c, x);
-		b = b_follow(b, c, es, i);
-	}
-	return b;
-}
-
-/* operands the emitter runs one after the other, keeping the earlier ones */
-pure fn b_in_order(b0: own BB, c: Compiler, es: [borrow Expr]) -> own BB {
-	var b = b0;
-	for i, x in es {
-		b = b_expr(b, c, x);
-		b = b_hold(b, acts_from_refs(c, es, i + 1), x.loc);
+		b = b_hold(b, acts_from_refs(es, i + 1), es[i].loc);
 	}
 	return b;
 }
@@ -1353,35 +1096,27 @@ pure fn slot_vals(b: BB, borrow_slot: bool) -> own [str] {
 	return [];
 }
 
+/* the same as b_expr for a value that goes to an owner: the statement does
+ * not free it */
+pure fn b_given(b0: own BB, c: Compiler, e: Expr) -> own BB {
+	var b = b0;
+	let kept = b.keeps;
+	b.keeps = e.loc.off;
+	b = b_expr(b, c, e);
+	b.keeps = kept;
+	return b;
+}
+
 /*
  * b_expr: the steps of evaluating e; afterwards b.vals are the places its
  * value points into (b.vals_place) or the borrows a fresh value holds.
  */
 pure fn b_expr(b0: own BB, c: Compiler, e: Expr) -> own BB {
-	if !b0.peeking {
-		return b_expr_at(b0, c, e);
-	}
 	var b = b0;
-	let apart = runs_before(e);
-	if apart {
-		b.settled += 1;
-	}
-	b = b_expr_at(b, c, e);
-	if apart {
-		b.settled -= 1;
-	}
-	if b.settled == 0 && b.vals.len() > 0 {
-		let v = strs_copy(b.vals);
-		b.trail = strs_union(b.trail, v);
-	}
-	return b;
-}
-
-pure fn b_expr_at(b0: own BB, c: Compiler, e: Expr) -> own BB {
-	var b = b0;
-	if e.mode == MOwned && drop_runs(c, e.ty) && !e.moved {
+	if e.mode == MOwned && drop_runs(c, e.ty) && !e.moved && e.loc.off != b.keeps {
 		b.dropping = true;
 		b.drops = true;
+		b.drop_tys.push(e.ty);
 	}
 	if e.builtin == BFnValue && e.item >= 0 {
 		b.taken[e.item] = true;
@@ -1453,14 +1188,7 @@ pure fn b_expr_at(b0: own BB, c: Compiler, e: Expr) -> own BB {
 			}
 		}
 		EIndex { obj, index } => {
-			let array = obj.ty >= 0 && c.types[obj.ty].kind == KArray;
 			let xs: [borrow Expr] = [obj, index];
-			if array {
-				/* an array that is not a plain name is computed before */
-				b.leads.push(-1);
-			} else {
-				b = b_lead(b, c, xs, 0);
-			}
 			b = b_expr(b, c, obj);
 			if carries(c, e.ty) {
 				b = b_root(b, c, obj);
@@ -1468,21 +1196,9 @@ pure fn b_expr_at(b0: own BB, c: Compiler, e: Expr) -> own BB {
 			let ov = strs_copy(b.vals);
 			let op = b.vals_place;
 			let mark = b.held.len();
-			b = b_follow(b, c, xs, 0);
-			if array && op && !b.peeking && acts_inline(c, index) {
-				/* `xs[f(xs)]`: C may have the array's memory already */
-				b = b_set(b, strs_seg(ov, "[i]"), true);
-				b = b_hold(b, true, obj.loc);
-				let slot = b.held.last();
-				b.roles[slot] = ROLE_OPERAND;
-			}
+			b = b_hold(b, acts_from_refs(xs, 1), xs[0].loc);
 			b = b_expr(b, c, index);
 			b = b_release(b, mark, e.loc);
-			if b.peeking && b.settled == 0 && op && array {
-				/* the slot itself, read from the array's memory: growing the
-				 * array moves it (a pointer in it stays good once read) */
-				b.trail = strs_union(b.trail, strs_seg(ov, "[i]"));
-			}
 			let k = c.types[obj.ty].kind;
 			if (k != KArray && k != KMap) || !carries(c, e.ty) {
 				return b_none(b);
@@ -1510,23 +1226,25 @@ pure fn b_expr_at(b0: own BB, c: Compiler, e: Expr) -> own BB {
 		EUnary { operand, .. } => {
 			b = b_expr(b, c, operand);
 			if e.op_fn >= 0 {
+				b = b_root_arg(b, c, operand, false);
 				var args: [str] = [];
 				if b.vals_place {
 					for p in b.vals {
 						args.push("0||${p}");
 					}
 				}
-				b = b_call_node(b, c, e, e.op_fn, args);
+				let slots = slot_entries(b, c, 0, operand.ty);
+				b = b_call_slots(b, c, e, e.op_fn, args, slots);
 			}
 			b = b_none(b);
 		}
 		EBinary { op, lhs, rhs } => {
 			let xs: [borrow Expr] = [lhs, rhs];
 			let lazy = op == OpAnd || op == OpOr;
-			if !lazy {
-				b = b_lead(b, c, xs, 0);
-			}
 			b = b_expr(b, c, lhs);
+			if e.op_fn >= 0 {
+				b = b_root_arg(b, c, lhs, false);
+			}
 			var args: [str] = [];
 			if b.vals_place {
 				for p in b.vals {
@@ -1547,8 +1265,13 @@ pure fn b_expr_at(b0: own BB, c: Compiler, e: Expr) -> own BB {
 				return b_none(b);
 			}
 			let mark = b.held.len();
-			b = b_follow(b, c, xs, 0);
+			var slots = slot_entries(b, c, 0, lhs.ty);
+			b = b_hold(b, acts_from_refs(xs, 1), xs[0].loc);
 			b = b_expr(b, c, rhs);
+			if e.op_fn >= 0 {
+				b = b_root_arg(b, c, rhs, false);
+			}
+			slots = strs_union(slots, slot_entries(b, c, 1, rhs.ty));
 			b = b_release(b, mark, e.loc);
 			if b.vals_place {
 				for p in b.vals {
@@ -1556,7 +1279,7 @@ pure fn b_expr_at(b0: own BB, c: Compiler, e: Expr) -> own BB {
 				}
 			}
 			if e.op_fn >= 0 {
-				b = b_call_node(b, c, e, e.op_fn, args);
+				b = b_call_slots(b, c, e, e.op_fn, args, slots);
 			}
 			b = b_none(b);
 		}
@@ -1597,7 +1320,6 @@ pure fn b_expr_at(b0: own BB, c: Compiler, e: Expr) -> own BB {
 				xs.push(fi.value);
 			}
 			for i, fi in fields {
-				b = b_lead(b, c, xs, i);
 				b = b_expr(b, c, fi.value);
 				if e.ty >= 0 && c.types[e.ty].kind == KStruct {
 					let fs = item_fields(c, item_of(c, c.types[e.ty].item));
@@ -1607,7 +1329,7 @@ pure fn b_expr_at(b0: own BB, c: Compiler, e: Expr) -> own BB {
 					}
 				}
 				held = strs_union(held, slot_vals(b, construct_slot_borrows(c, e, fi.name)));
-				b = b_follow(b, c, xs, i);
+				b = b_hold(b, acts_from_refs(xs, i + 1), xs[i].loc);
 			}
 			b = b_release(b, mark, e.loc);
 			if is_object(c, e.ty) {
@@ -1623,7 +1345,7 @@ pure fn b_expr_at(b0: own BB, c: Compiler, e: Expr) -> own BB {
 			for i, x in elems {
 				b = b_expr(b, c, x);
 				held = strs_union(held, slot_vals(b, bs));
-				b = b_hold(b, acts_from(c, elems, i + 1), x.loc);
+				b = b_hold(b, acts_from(elems, i + 1), x.loc);
 			}
 			b = b_release(b, mark, e.loc);
 			b = b_set(b, held, false);
@@ -1635,14 +1357,13 @@ pure fn b_expr_at(b0: own BB, c: Compiler, e: Expr) -> own BB {
 			for i, k in keys {
 				/* the map copies its keys; a borrowed value stays in it */
 				let pair: [borrow Expr] = [k, vals[i]];
-				b = b_lead(b, c, pair, 0);
 				b = b_expr(b, c, k);
-				b = b_follow(b, c, pair, 0);
-				b = b_hold(b, acts_from(c, vals, i + 1), k.loc);
+				b = b_hold(b, acts_from_refs(pair, 1), pair[0].loc);
+				b = b_hold(b, acts_from(vals, i + 1), k.loc);
 				b = b_expr(b, c, vals[i]);
 				held = strs_union(held, slot_vals(b, bs));
-				b = b_hold(b, acts_from(c, vals, i + 1), vals[i].loc);
-				b = b_hold(b, acts_from(c, keys, i + 1), vals[i].loc);
+				b = b_hold(b, acts_from(vals, i + 1), vals[i].loc);
+				b = b_hold(b, acts_from(keys, i + 1), vals[i].loc);
 			}
 			b = b_release(b, mark, e.loc);
 			b = b_set(b, held, false);
@@ -1650,27 +1371,14 @@ pure fn b_expr_at(b0: own BB, c: Compiler, e: Expr) -> own BB {
 		ETuple { elems } => {
 			var held: [str] = [];
 			let mark = b.held.len();
-			let ordered = b.in_order;
-			b.in_order = false;
-			var xs: [borrow Expr] = [];
-			for x in elems {
-				xs.push(x);
-			}
 			for i, x in elems {
-				if !ordered {
-					b = b_lead(b, c, xs, i);
-				}
 				b = b_expr(b, c, x);
 				var bs = false;
 				if is_tuple(c, e.ty) && i < c.types[e.ty].elems_own.len() {
 					bs = !c.types[e.ty].elems_own[i];
 				}
 				held = strs_union(held, slot_vals(b, bs));
-				if ordered {
-					b = b_hold(b, acts_from(c, elems, i + 1), x.loc);
-				} else {
-					b = b_follow(b, c, xs, i);
-				}
+				b = b_hold(b, acts_from(elems, i + 1), x.loc);
 			}
 			b = b_release(b, mark, e.loc);
 			b = b_set(b, held, false);
@@ -1687,12 +1395,33 @@ pure fn b_expr_at(b0: own BB, c: Compiler, e: Expr) -> own BB {
 			 * implicitly unsafe: it reads its bindings and may change or keep
 			 * them where the checker cannot see. `inline c` code may change
 			 * what is under a bound value: that goes into the summary, so
-			 * callers are checked, but nothing here is reported; a borrowed
-			 * result carries no loan (unknown provenance).
+			 * callers are checked, but nothing here is reported. A field
+			 * that the C assigns (`o->name = `) of an object is freed in
+			 * every object of the class (0.48). Only the author knows
+			 * where a borrowed result points: it is followed when the
+			 * function says so, `-> borrow(o) str`.
 			 */
 			var touched: [str] = [];
+			var from: [str] = [];
 			for x in binds {
 				b = b_expr(b, c, x);
+				if b.vals_place && carries(c, x.ty) && has_i64(b.from_syms, x.sym) {
+					for p in b.vals {
+						from.push(p.dup());
+						if c.types[x.ty].kind != KStr {
+							from.push("${p}/*");
+						}
+					}
+				}
+				if lang == "c" && b.vals_place && shared_struct(c, x.ty) {
+					for fl in item_fields(c, item_of(c, c.types[x.ty].item)) {
+						if fl.ty >= 0 && is_owner_type(c, fl.ty) && c_assigns(raw, fl.name) {
+							for p in b.vals {
+								touched.push("${p}/${field_seg(c, x.ty, fl.name)}");
+							}
+						}
+					}
+				}
 				if lang == "c" && b.vals_place && x.ty >= 0 && c.types[x.ty].kind != KStr && unique(c, x.ty) {
 					for p in b.vals {
 						touched.push("${p}/*");
@@ -1711,6 +1440,9 @@ pure fn b_expr_at(b0: own BB, c: Compiler, e: Expr) -> own BB {
 				b = b_step(b, e.loc, "");
 			}
 			b = b_none(b);
+			if lang == "c" && e.mode == MBorrowed && carries(c, e.ty) && from.len() > 0 {
+				b = b_set(b, from, true);
+			}
 		}
 		EBlock { block, value } => {
 			let mark = b.temps.len();
@@ -1741,7 +1473,7 @@ pure fn b_expr_at(b0: own BB, c: Compiler, e: Expr) -> own BB {
 		ELambda { caps, .. } => {
 			/* captures copy or move at creation; the closure holds no borrow */
 			for cap in caps {
-				b = b_expr(b, c, cap.value);
+				b = b_given(b, c, cap.value);
 			}
 			b = b_none(b);
 		}
@@ -1760,7 +1492,7 @@ pure fn b_expr_at(b0: own BB, c: Compiler, e: Expr) -> own BB {
 				xs.push(t);
 			}
 			let mark = b.held.len();
-			b = b_in_order(b, c, xs);
+			b = b_operands(b, c, xs);
 			b = b_release(b, mark, e.loc);
 			b = b_none(b);
 		}
@@ -1815,6 +1547,9 @@ pure fn callee_kind(c: Compiler, e: Expr) -> i64 {
 		if it.is_pure || (it.k is IExternFn && it.c_name.starts_with("tlw_")) {
 			return CK_QUIET;
 		}
+		if gir_item(c, e.item) && gir_reads(c, e.item, called_name(e)) {
+			return CK_QUIET;
+		}
 	}
 	return CK_ANY;
 }
@@ -1823,6 +1558,108 @@ pure fn callee_kind(c: Compiler, e: Expr) -> i64 {
  * b_call_node: the call step itself, after its arguments. Its value is
  * "@node" when the result can point into Tallow-owned memory.
  */
+/*
+ * gir_flags: what the borrowed result of GIR call e has to do with its
+ * argument `i`, of type t: "g<class>.=<item>" the slot `^<class>.=<item>` of
+ * that object (what this getter gave out, which any call that may change the
+ * object frees), "s" a part of the value, which goes with it, "t" nothing,
+ * unless the argument is a temporary
+ */
+pure fn gir_flags(c: Compiler, e: Expr, i: i64, t: i64) -> own str {
+	if gir_static(c, e.item) || t < 0 || is_error(c, t) || (e.is_method && i > 0) {
+		return "t".dup();
+	}
+	let it = item_of(c, e.item);
+	if !is_handle(c, t) {
+		var handles = false;
+		for p in item_params(c, it) {
+			handles = handles || is_handle(c, p.ty);
+		}
+		if !handles && c.types[t].kind == KStr && it.ret_ty >= 0 && c.types[it.ret_ty].kind == KStr {
+			/* a place in the string it is given */
+			return "s".dup();
+		}
+		return "t".dup();
+	}
+	if c.types[t].item < 0 || gir_fixed(c, t) {
+		return "s".dup();
+	}
+	return "g${c.types[t].item}.=${e.item}";
+}
+
+/* where GIR call e's borrowed result is when no argument has it: in a slot
+ * of its own that other calls may change, or static ("") */
+pure fn gir_global(c: Compiler, e: Expr) -> own str {
+	let it = item_of(c, e.item);
+	for p in item_params(c, it) {
+		if is_handle(c, p.ty) || p.ty >= 0 && c.types[p.ty].kind == KStr {
+			return "".dup();
+		}
+	}
+	if gir_static(c, e.item) || it.c_name.starts_with("g_get_") {
+		return "".dup();
+	}
+	return "${anywhere(c)}/^${e.item}.=${e.item}";
+}
+
+/* what GIR call e may free of what getters gave out: a text always, an
+ * object when it is found through one of the classes it is given */
+pure fn gir_call_change(c: Compiler, e: Expr) -> own str {
+	var cls: [i64] = [];
+	if gir_loops(c, e.item) {
+		/* a user may type, a timer may fire: anything */
+		return gir_change(cls);
+	}
+	for p in item_params(c, item_of(c, e.item)) {
+		if p.ty >= 0 && c.types[p.ty].item >= 0 {
+			cls.push(c.types[p.ty].item);
+		}
+	}
+	return gir_change(cls);
+}
+
+/*
+ * gir_drop_change: what freeing values of these types frees of what getters
+ * gave out, `~`: objects got from objects of the classes they own. A text
+ * stays: it is in an object that its own path keeps alive. A function value
+ * may own anything.
+ */
+pure fn gir_drop_change(c: Compiler, tys: [i64]) -> own str {
+	var parts: [str] = [];
+	var work = i64s_copy(tys);
+	var seen: {i64: bool} = {};
+	while work.len() > 0 {
+		let t = work.pop();
+		if t < 0 || seen.has(t) || is_error(c, t) {
+			continue;
+		}
+		seen[t] = true;
+		let k = c.types[t].kind;
+		if k == KFn || k == KFuture || k == KParam {
+			return "${IK_FREE}|=~";
+		}
+		if (k == KExtern || k == KStruct) && (is_object(c, t) || gir_item(c, c.types[t].item)) {
+			parts.push("${c.types[t].item}");
+		}
+		for x in slot_types(c, t, false) {
+			work.push(x);
+		}
+	}
+	if parts.len() == 0 {
+		return "".dup();
+	}
+	return "${IK_FREE}|=~${parts.join(",")}";
+}
+
+/* the change of C that is given objects of these classes ([]: of any) */
+pure fn gir_change(cls: [i64]) -> own str {
+	var parts: [str] = [];
+	for x in cls {
+		parts.push("${x}");
+	}
+	return "${IK_FREE}|=${parts.join(",")}";
+}
+
 pure fn b_call_node(b0: own BB, c: Compiler, e: Expr, fid: i64, args: own [str]) -> own BB {
 	var b = b0;
 	var n = mk_node(OP_CALL, -1, 0, [], e.loc, "");
@@ -1832,6 +1669,14 @@ pure fn b_call_node(b0: own BB, c: Compiler, e: Expr, fid: i64, args: own [str])
 		n.what = item_of(c, fid).name.dup();
 	} else {
 		n.kind = callee_kind(c, e);
+		if n.kind == CK_ANY {
+			if fid == CALL_NONE && gir_item(c, e.item) {
+				n.gir = gir_call_change(c, e);
+				n.what = called_name(e).dup();
+			} else {
+				n.gir = gir_change([]);
+			}
+		}
 	}
 	let before = b.cur;
 	b = b_emit(b, n);
@@ -1847,7 +1692,39 @@ pure fn b_call_node(b0: own BB, c: Compiler, e: Expr, fid: i64, args: own [str])
 		/* a closure may give a field of an object it captured */
 		return b_set(b, ["@${cur}", "${anywhere(c)}/*"], true);
 	}
+	if fid == CALL_NONE && gir_item(c, e.item) {
+		let g = gir_global(c, e);
+		if g.len() > 0 {
+			return b_set(b, [g], e.mode == MBorrowed);
+		}
+	}
 	return b_set(b, ["@${cur}"], e.mode == MBorrowed);
+}
+
+/* what the borrowing slots of argument i, a value of type t, point at */
+pure fn slot_entries(b: BB, c: Compiler, i: i64, t: i64) -> own [str] {
+	var out: [str] = [];
+	if !holds_borrows(c, t) {
+		return out;
+	}
+	for p in b.vals {
+		if b.vals_place {
+			out.push("${i}|${p}/&*");
+		} else {
+			out.push("${i}|${p}");
+		}
+	}
+	return out;
+}
+
+/* the same as b_call_node, with the slot_entries of the arguments */
+pure fn b_call_slots(b0: own BB, c: Compiler, e: Expr, fid: i64, args: own [str], slots: own [str]) -> own BB {
+	let was = b0.nodes.len();
+	var b = b_call_node(b0, c, e, fid, args);
+	if slots.len() > 0 && b.cur >= was && b.nodes[b.cur].op == OP_CALL {
+		b.nodes[b.cur].slots = slots;
+	}
+	return b;
 }
 
 /* the argument entries "index|flags|place" of one argument */
@@ -1866,13 +1743,16 @@ pure fn arg_entries(b: BB, i: i64, flags: str) -> own [str] {
  * the entries "index|o|place" of an argument given to an owned parameter
  * that holds borrows: the places its borrowing slots point into, which the
  * callee's result may hold on (flag `o`; `s` too for an unknown callee
- * whose result may)
+ * whose result may, `w` for one that may change what they point at)
  */
-pure fn own_arg_entries(b: BB, i: i64, source: bool) -> own [str] {
+pure fn own_arg_entries(b: BB, i: i64, source: bool, changes: bool) -> own [str] {
 	var out: [str] = [];
 	var f = "o".dup();
 	if source {
 		f = "os".dup();
+	}
+	if changes {
+		f = "${f}w";
 	}
 	for p in b.vals {
 		if b.vals_place {
@@ -1951,7 +1831,13 @@ pure fn b_call(b0: own BB, c: Compiler, e: Expr, callee: Expr, args: [Expr]) -> 
 			EField { obj, .. } => {
 				let mark = b.held.len();
 				let xs = call_operands(some obj, args);
+				let kept = b.keeps;
+				if bi == BSignalConnect && args.len() == 1 {
+					/* the handler goes to the signal */
+					b.keeps = args[0].loc.off;
+				}
 				b = b_operands(b, c, xs);
+				b.keeps = kept;
 				b = b_release(b, mark, e.loc);
 			}
 			_ => {
@@ -1971,15 +1857,14 @@ pure fn b_call(b0: own BB, c: Compiler, e: Expr, callee: Expr, args: [Expr]) -> 
 		/* a function value, an interface method, signal handlers: unknown */
 		var pure_ = false;
 		var entries: [str] = [];
+		var slots: [str] = [];
 		var k = 0;
 		match recv {
 			some r => {
-				b = b_lead(b, c, xs, 0);
 				b = b_expr(b, c, r);
-				if roots {
-					b = b_root(b, c, r);
-				}
+				b = b_root_arg(b, c, r, roots);
 				entries = arg_entries(b, 0, unknown_flags(c, true, r.ty, true));
+				slots = slot_entries(b, c, 0, r.ty);
 				b = b_reserve(b, c, xs, r.loc);
 				if bi == BCallClosure {
 					/* `o.f(x)`: the closure in the field, not only o */
@@ -2010,16 +1895,14 @@ pure fn b_call(b0: own BB, c: Compiler, e: Expr, callee: Expr, args: [Expr]) -> 
 			}
 		}
 		for i, a in args {
-			b = b_lead(b, c, xs, i + k);
 			b = b_expr(b, c, a);
-			if roots {
-				b = b_root(b, c, a);
-			}
+			b = b_root_arg(b, c, a, roots);
 			entries = strs_union(entries, arg_entries(b, i + k, unknown_flags(c, !pure_, a.ty, true)));
-			b = b_follow(b, c, xs, i + k);
+			slots = strs_union(slots, slot_entries(b, c, i + k, a.ty));
+			b = b_hold(b, acts_from_refs(xs, i + k + 1), xs[i + k].loc);
 		}
 		b = b_release(b, mark, e.loc);
-		return b_call_node(b, c, e, CALL_UNKNOWN, entries);
+		return b_call_slots(b, c, e, CALL_UNKNOWN, entries, slots);
 	}
 	/* a call of a named function or method */
 	let fid = e.item;
@@ -2040,6 +1923,7 @@ pure fn b_call(b0: own BB, c: Compiler, e: Expr, callee: Expr, args: [Expr]) -> 
 	let gir = gir_item(c, fid);
 	let ext = it.k is IExternFn;
 	let srcs = sig_sources(c, it);
+	var slots: [str] = [];
 	for i, a in xs {
 		if i < params.len() {
 			b = b_gives(b, c, a.ty, params[i].ty);
@@ -2047,16 +1931,16 @@ pure fn b_call(b0: own BB, c: Compiler, e: Expr, callee: Expr, args: [Expr]) -> 
 	}
 	match recv {
 		some r => {
-			b = b_lead(b, c, xs, 0);
 			b = b_expr(b, c, r);
+			slots = slot_entries(b, c, 0, r.ty);
 			let taken = params.len() > 0 && params[0].ownp;
-			if roots && !taken {
-				b = b_root(b, c, r);
+			if !taken {
+				b = b_root_arg(b, c, r, roots);
 			}
 			if gir {
-				entries = arg_entries(b, 0, "t");
+				entries = arg_entries(b, 0, gir_flags(c, e, 0, r.ty));
 			} else if taken && holds_borrows(c, params[0].ty) {
-				entries = own_arg_entries(b, 0, ext && has_i64(srcs, 0));
+				entries = own_arg_entries(b, 0, ext && has_i64(srcs, 0), ext && ext_changes(it, params, 0));
 			} else {
 				var f = "".dup();
 				if plain(r) {
@@ -2073,25 +1957,29 @@ pure fn b_call(b0: own BB, c: Compiler, e: Expr, callee: Expr, args: [Expr]) -> 
 		none => {}
 	}
 	for i, a in args {
-		b = b_lead(b, c, xs, i + k);
-		b = b_expr(b, c, a);
+		if i + k < params.len() && params[i + k].ownp {
+			b = b_given(b, c, a);
+		} else {
+			b = b_expr(b, c, a);
+		}
+		slots = strs_union(slots, slot_entries(b, c, i + k, a.ty));
 		var own_param = false;
 		if i + k < params.len() {
 			own_param = params[i + k].ownp;
 		}
-		if roots && !own_param {
-			b = b_root(b, c, a);
+		if !own_param {
+			b = b_root_arg(b, c, a, roots);
 		}
-		b = b_follow(b, c, xs, i + k);
+		b = b_hold(b, acts_from_refs(xs, i + k + 1), xs[i + k].loc);
 		if gir {
 			if !own_param {
-				entries = strs_union(entries, arg_entries(b, i + k, "t"));
+				entries = strs_union(entries, arg_entries(b, i + k, gir_flags(c, e, i + k, a.ty)));
 			}
 			continue;
 		}
 		if own_param {
 			if holds_borrows(c, params[i + k].ty) {
-				entries = strs_union(entries, own_arg_entries(b, i + k, ext && has_i64(srcs, i + k)));
+				entries = strs_union(entries, own_arg_entries(b, i + k, ext && has_i64(srcs, i + k), ext && ext_changes(it, params, i + k)));
 			}
 			continue;
 		}
@@ -2106,12 +1994,12 @@ pure fn b_call(b0: own BB, c: Compiler, e: Expr, callee: Expr, args: [Expr]) -> 
 	}
 	b = b_release(b, mark, e.loc);
 	if gir {
-		return b_call_node(b, c, e, CALL_NONE, entries);
+		return b_call_slots(b, c, e, CALL_NONE, entries, slots);
 	}
 	if ext {
-		return b_call_node(b, c, e, CALL_UNKNOWN, entries);
+		return b_call_slots(b, c, e, CALL_UNKNOWN, entries, slots);
 	}
-	return b_call_node(b, c, e, fid, entries);
+	return b_call_slots(b, c, e, fid, entries, slots);
 }
 
 pure fn bools_copy(xs: [bool]) -> own [bool] {
@@ -2144,7 +2032,6 @@ pure fn b_builtin_method(b0: own BB, c: Compiler, e: Expr, r: Expr, args: [Expr]
 	var b = b0;
 	let bi = e.builtin;
 	let xs = call_operands(some r, args);
-	b = b_lead(b, c, xs, 0);
 	b = b_expr(b, c, r);
 	let whole = bi == BOptUnwrap || bi == BOptExpect || bi == BNewRaw;
 	if result_carries(c, e) && !(whole && e.mode == MOwned) {
@@ -2159,11 +2046,10 @@ pure fn b_builtin_method(b0: own BB, c: Compiler, e: Expr, r: Expr, args: [Expr]
 	var av: [str] = [];
 	var ap = false;
 	for i, a in args {
-		b = b_lead(b, c, xs, i + 1);
 		b = b_expr(b, c, a);
 		av = strs_copy(b.vals);
 		ap = b.vals_place;
-		b = b_follow(b, c, xs, i + 1);
+		b = b_hold(b, acts_from_refs(xs, i + 1 + 1), xs[i + 1].loc);
 	}
 	b = b_release(b, mark, e.loc);
 	let rt = r.ty;
@@ -2341,12 +2227,11 @@ pure fn b_match(b0: own BB, c: Compiler, e: Expr, scrut: Expr, arms: [Arm]) -> o
 				b = b_root(b, c, x);
 				cols.push(strs_copy(b.vals));
 				cols_place.push(b.vals_place);
-				b = b_hold(b, acts_from(c, elems, i + 1), x.loc);
+				b = b_hold(b, acts_from(elems, i + 1), x.loc);
 			}
 			b = b_release(b, mark, scrut.loc);
 		}
 		_ => {
-			b.in_order = scrut.k is ETuple;
 			b = b_expr(b, c, scrut);
 			b = b_root(b, c, scrut);
 			cols.push(strs_copy(b.vals));
@@ -2403,7 +2288,7 @@ pure fn b_match(b0: own BB, c: Compiler, e: Expr, scrut: Expr, arms: [Arm]) -> o
 		match arm.guard {
 			some g => {
 				b = b_expr(b, c, g);
-				if !quiet(c, g) {
+				if acts(g) {
 					/* the next arm is tried when the pattern does not match,
 					 * or after the guard, with what the guard changed */
 					let after = b.cur;
@@ -2461,17 +2346,37 @@ pure fn b_block(b0: own BB, c: Compiler, blk: Block) -> own BB {
 	return b_close(b, c, blk.end_loc);
 }
 
+/* where the value is that statement s moves into a new local, or -1 */
+pure fn kept_by(c: Compiler, s: Stmt) -> i64 {
+	match s.k {
+		SLet { init, .. } => {
+			if s.sym >= 0 && c.syms[s.sym].ownp && init.mode == MOwned {
+				return init.loc.off;
+			}
+		}
+		_ => {}
+	}
+	return -1;
+}
+
 pure fn b_stmt(b0: own BB, c: Compiler, s: Stmt) -> own BB {
 	/* the temporaries of a statement die with it */
 	let mark = b0.temps.len();
 	var b = b0;
 	let outer = b.dropping;
+	let types = i64s_copy(b.drop_tys);
+	let kept = b.keeps;
 	b.dropping = false;
+	b.drop_tys = [];
+	b.keeps = kept_by(c, s);
 	b = b_drop_temps(b_stmt_at(b, c, s), c, mark);
 	if b.dropping {
-		b = b_step(b, s.loc, "");
+		let frees = gir_drop_change(c, b.drop_tys);
+		b = b_step_gir(b, s.loc, "", frees);
 	}
 	b.dropping = outer;
+	b.drop_tys = types;
+	b.keeps = kept;
 	return b;
 }
 
@@ -2691,17 +2596,17 @@ pure fn b_for(b0: own BB, c: Compiler, s: Stmt, iter: Expr, hi: ?Expr, range: bo
 }
 
 pure fn b_assign(b0: own BB, c: Compiler, s: Stmt, target: Expr, value: Expr, compound: bool) -> own BB {
-	return b_assign_at(b0, c, s.loc, target, value, compound, "assign to", value_when(c, target, value, compound));
+	return b_assign_at(b0, c, s.loc, target, value, compound, "assign to");
 }
 
 /*
  * take(p) / replace(p, v) (tallow 0.25.0) is an assignment of v to p
  * whose result is p's old value, now owned by the caller: fresh, with no
  * loan on the place (a borrow taken from p before is invalidated like
- * any assignment's). C has v in a variable before it looks for p.
+ * any assignment's). v is complete before p is looked for.
  */
 pure fn b_take(b0: own BB, c: Compiler, e: Expr, place: Expr, value: Expr) -> own BB {
-	var b = b_assign_at(b0, c, e.loc, place, value, false, "take from", VALUE_FIRST);
+	var b = b_assign_at(b0, c, e.loc, place, value, false, "take from");
 	if !holds_borrows(c, e.ty) {
 		return b_none(b);
 	}
@@ -2715,151 +2620,41 @@ pure fn b_take(b0: own BB, c: Compiler, e: Expr, place: Expr, value: Expr) -> ow
 	return b;
 }
 
-/* when C has the assigned value, against the target (b_store_operands) */
-let VALUE_UNKNOWN = 0;
-let VALUE_THEN_SLOT = 1;
-let VALUE_FIRST = 2;
-
 /*
- * value_when: does the C code have the assigned value complete before it
- * looks for the slot of an array's element (emit_assign)? Then the value
- * may grow the array: the store finds the slot where it is afterwards. The
- * array itself is held all the same, and so is the container of any other
- * target: C may have its address already (`o->n = f(o)` has no order), and
- * where the C code has the value first, suet has the container first, so a
- * value that replaces the container would write to two different ones.
+ * the value of an assignment, the container of its target and its index,
+ * in this order: the target is looked at when the value is complete, so a
+ * value may free, replace or grow what the target is found through. The
+ * value is held while the target's own operands run, the container while
+ * the index does. b.vals are the container's places afterwards, b.rhs and
+ * b.rhs_place the value's.
  */
-pure fn value_when(c: Compiler, target: Expr, value: Expr, compound: bool) -> i64 {
-	match target.k {
-		EField { obj, .. } => {
-			if obj.ty >= 0 && is_tuple(c, obj.ty) {
-				/* a tuple in a local: its place is the C variable */
-				return VALUE_FIRST;
-			}
-			return VALUE_UNKNOWN;
-		}
-		EIndex { obj, index } => {
-			if !plain(obj) || obj.ty < 0 || is_error(c, obj.ty) || c.types[obj.ty].kind != KArray {
-				return VALUE_UNKNOWN;
-			}
-			/* `f(x)?`: the call is a statement of its own, before this one */
-			if value.k is ETry && (plain(index) || index.k is EInt) {
-				return VALUE_THEN_SLOT;
-			}
-			let x = c.types[obj.ty];
-			/* `n = value; s = &xs[i]; clear s; *s = n` */
-			if !compound && x.elem_own && tuple_owns(c, x.elem) {
-				return VALUE_THEN_SLOT;
-			}
-			return VALUE_UNKNOWN;
-		}
-		_ => return VALUE_FIRST,
-	}
-}
-
-/*
- * b_hold_target: what a store into `target` writes through, when C has it
- * before the value: the struct of a field, the array or map of an element,
- * and for an element stored inline its slot (which moves when the array
- * grows). b.vals are the places of the container; they stay as they are.
- */
-pure fn b_hold_target(b0: own BB, c: Compiler, target: Expr, acts: bool, slot: bool, l: Loc) -> own BB {
-	var b = b0;
+pure fn b_store_operands(b0: own BB, c: Compiler, target: Expr, obj: Expr, index: ?Expr, value: Expr) -> own BB {
+	var b = b_expr(b0, c, value);
 	let vals = strs_copy(b.vals);
 	let place = b.vals_place;
-	if place {
-		match target.k {
-			EIndex { obj, .. } => {
-				let x = c.types[obj.ty];
-				if slot && x.kind == KArray && x.elem >= 0 && !is_pointer(c, x.elem) {
-					b = b_seg(b, "[i]");
-				}
-			}
-			_ => {}
-		}
-		let before = b.held.len();
-		b = b_hold(b, acts, l);
-		if b.held.len() > before {
-			let p = b.held.last();
-			b.roles[p] = ROLE_TARGET;
-		}
-	}
-	return b_set(b, vals, place);
-}
-
-/*
- * the container of an assignment's target, its index and the value. `when`
- * says what C has first (value_when): with VALUE_FIRST the value is
- * complete before anything of the target is looked at (take, replace);
- * otherwise the container is held while the value runs, and with VALUE_UNKNOWN
- * the slot of an element stored inline as well. b.vals are the container's
- * places afterwards, b.rhs and b.rhs_place the value's.
- */
-pure fn b_store_operands(b0: own BB, c: Compiler, target: Expr, obj: Expr, index: ?Expr, value: Expr, compound: bool, when: i64) -> own BB {
-	var b = b0;
-	var vals: [str] = [];
-	var place = false;
-	let first = when == VALUE_FIRST;
-	if first {
-		b = b_expr(b, c, value);
-		vals = strs_copy(b.vals);
-		place = b.vals_place;
-	}
-	let mark = b.held.len();
-	var xs: [borrow Expr] = [obj];
-	match index {
-		some ix => xs.push(ix),
-		none => {}
-	}
-	if !first {
-		xs.push(value);
-	}
-	/* a map is an argument like the others; another container that is not a
-	 * plain name is looked up in a statement before */
-	let inline_obj = obj.ty >= 0 && !is_error(c, obj.ty) && c.types[obj.ty].kind == KMap;
-	if inline_obj {
-		b = b_lead(b, c, xs, 0);
-	}
-	b = b_expr(b, c, obj);
-	if inline_obj {
-		b = b_follow(b, c, xs, 0);
-	}
-	let ov = strs_copy(b.vals);
-	let op = b.vals_place;
 	var index_acts = false;
 	match index {
 		some ix => {
-			index_acts = acts_inline(c, ix);
+			index_acts = acts(ix);
 		}
 		none => {}
 	}
-	b = b_hold_target(b, c, target, acts_from_refs(c, xs, 1), when == VALUE_UNKNOWN || index_acts, obj.loc);
-	if compound && !b.peeking && acts_inline(c, value) && b.cur >= 0 {
-		/* `o->xs[i]->n += f(o)`: read and written through all of the path */
-		let whole: [borrow Expr] = [target];
-		b = b_hold_reads(b, c, whole, 0, 1, obj.loc);
-		if b.made >= 0 {
-			let p = b.made;
-			b.held.push(p);
-		}
+	let mark = b.held.len();
+	b = b_hold(b, acts(obj) || index_acts, value.loc);
+	b = b_expr(b, c, obj);
+	let ov = strs_copy(b.vals);
+	let op = b.vals_place;
+	let before = b.held.len();
+	b = b_hold(b, index_acts, obj.loc);
+	if b.held.len() > before {
+		let p = b.held.last();
+		b.roles[p] = ROLE_TARGET;
 	}
 	match index {
 		some ix => {
-			b = b_lead(b, c, xs, 1);
 			b = b_expr(b, c, ix);
-			let before = b.held.len();
-			b = b_follow(b, c, xs, 1);
-			if b.held.len() > before {
-				let p = b.held[before];
-				b.roles[p] = ROLE_TARGET;
-			}
 		}
 		none => {}
-	}
-	if !first {
-		b = b_expr(b, c, value);
-		vals = strs_copy(b.vals);
-		place = b.vals_place;
 	}
 	b = b_release(b, mark, target.loc);
 	b.rhs = vals;
@@ -2867,15 +2662,15 @@ pure fn b_store_operands(b0: own BB, c: Compiler, target: Expr, obj: Expr, index
 	return b_set(b, ov, op);
 }
 
-pure fn b_assign_at(b0: own BB, c: Compiler, at: Loc, target: Expr, value: Expr, compound: bool, how: str, when: i64) -> own BB {
+pure fn b_assign_at(b0: own BB, c: Compiler, at: Loc, target: Expr, value: Expr, compound: bool, how: str) -> own BB {
 	var b = b0;
 	match target.k {
 		EField { obj, .. } => {
-			b = b_store_operands(b, c, target, obj, none, value, compound, when);
+			b = b_store_operands(b, c, target, obj, none, value);
 			return b_store_into(b, c, at, target, value, compound, how);
 		}
 		EIndex { obj, index } => {
-			b = b_store_operands(b, c, target, obj, some index, value, compound, when);
+			b = b_store_operands(b, c, target, obj, some index, value);
 			return b_store_into(b, c, at, target, value, compound, how);
 		}
 		_ => {}
@@ -2947,7 +2742,16 @@ pure fn b_store_into(b0: own BB, c: Compiler, at: Loc, target: Expr, value: Expr
 	if tells {
 		let ov = strs_copy(b.vals);
 		let op = b.vals_place;
-		b = b_step(b, at, "");
+		var frees = "".dup();
+		match target.k {
+			EField { obj, .. } => {
+				if target.builtin == BProp {
+					frees = gir_change([c.types[obj.ty].item]);
+				}
+			}
+			_ => {}
+		}
+		b = b_step_gir(b, at, "", frees);
 		b = b_set(b, ov, op);
 	}
 	if compound {
@@ -3023,7 +2827,7 @@ pure fn build_flow(c: Compiler, fid: i64) -> own BFlow {
 	let it = item_of(c, fid);
 	var b = BB { nodes = [], cur = 0, vals = [], vals_place = false, brk = [], cont = [], loop_scope = [],
 		scope_syms = [], scope_marks = [], unsafe_depth = 0, pseudo = anywhere(c) + 1, made = -1, temps = [], temp_locs = [], made_temps = {}, held = [], roles = {}, rhs = [], rhs_place = false,
-		peeking = false, settled = 0, trail = [], leads = [], in_order = false, drops = false, dropping = false, ret_ty = it.ret_ty, taken = {}, given = {}, c_names = {} };
+		drops = false, dropping = false, drop_tys = [], keeps = -1, ret_ty = it.ret_ty, from_syms = named_sources(c, it), taken = {}, given = {}, c_names = {} };
 	if it.is_unsafe {
 		b.unsafe_depth = 1;
 	}
@@ -3107,6 +2911,87 @@ pure fn same_shape(c: Compiler, a: i64, b: i64) -> bool {
 	};
 }
 
+/* the first type of the same shape, for every type */
+pure fn shape_table(c: Compiler) -> own [i64] {
+	var out: [i64] = [];
+	var firsts: [i64] = [];
+	for t, x in c.types {
+		var f = -1;
+		if x.kind != KParam {
+			for u in firsts {
+				if same_shape(c, t, u) {
+					f = u;
+					break;
+				}
+			}
+		}
+		if f < 0 {
+			f = t;
+			if x.kind != KParam {
+				firsts.push(t);
+			}
+		}
+		out.push(f);
+	}
+	return out;
+}
+
+/* what can_reach finds, for the first type of every shape (needs c.ty_shape) */
+pure fn reach_table(c: Compiler) -> own {i64: {i64: bool}} {
+	var out: {i64: {i64: bool}} = {};
+	for t0, sh in c.ty_shape {
+		if sh != t0 {
+			continue;
+		}
+		var row: {i64: bool} = {};
+		var work: [i64] = [t0];
+		var seen: {i64: bool} = {};
+		while work.len() > 0 {
+			let t = work.pop();
+			if t < 0 || seen.has(t) {
+				continue;
+			}
+			seen[t] = true;
+			row[c.ty_shape[t]] = true;
+			let x = c.types[t];
+			if x.kind == KParam || x.kind == KExtern {
+				/* opaque runtime types may hold anything */
+				row[-1] = true;
+				break;
+			}
+			for s in part_types(c, t) {
+				work.push(s);
+			}
+		}
+		out[t0] = row;
+	}
+	return out;
+}
+
+/* the types of the values directly in one of type t */
+pure fn part_types(c: Compiler, t: i64) -> own [i64] {
+	var out: [i64] = [];
+	let x = c.types[t];
+	if x.kind == KArray || x.kind == KMap {
+		out.push(x.elem);
+	} else if x.kind == KTuple {
+		for e in x.elems {
+			out.push(e);
+		}
+	} else if x.kind == KStruct {
+		for fl in item_fields(c, item_of(c, x.item)) {
+			out.push(fl.ty);
+		}
+	} else if x.kind == KSum {
+		for v in item_variants(c, item_of(c, x.item)) {
+			for fl in v.fields {
+				out.push(fl.ty);
+			}
+		}
+	}
+	return out;
+}
+
 /*
  * can_reach: can a value of type `from` hold (in itself, a field, an
  * element, a variant payload) a value of type `to`? A result of type `to`
@@ -3117,6 +3002,12 @@ pure fn same_shape(c: Compiler, a: i64, b: i64) -> bool {
 pure fn can_reach(c: Compiler, from: i64, to: i64) -> bool {
 	if from < 0 || to < 0 {
 		return false;
+	}
+	if from < c.ty_shape.len() && to < c.ty_shape.len() {
+		return match c.ty_reach[c.ty_shape[from]] {
+			some row => row.has(-1) || row.has(c.ty_shape[to]) || c.types[to].kind == KParam,
+			none => true,
+		};
 	}
 	var work: [i64] = [from];
 	var seen: {i64: bool} = {};
@@ -3129,26 +3020,12 @@ pure fn can_reach(c: Compiler, from: i64, to: i64) -> bool {
 		if same_shape(c, t, to) {
 			return true;
 		}
-		let x = c.types[t];
-		if x.kind == KArray || x.kind == KMap {
-			work.push(x.elem);
-		} else if x.kind == KTuple {
-			for e in x.elems {
-				work.push(e);
-			}
-		} else if x.kind == KStruct {
-			for fl in item_fields(c, item_of(c, x.item)) {
-				work.push(fl.ty);
-			}
-		} else if x.kind == KSum {
-			for v in item_variants(c, item_of(c, x.item)) {
-				for fl in v.fields {
-					work.push(fl.ty);
-				}
-			}
-		} else if x.kind == KExtern {
+		if c.types[t].kind == KExtern {
 			/* opaque runtime types may hold anything */
 			return true;
+		}
+		for s in part_types(c, t) {
+			work.push(s);
 		}
 	}
 	return false;
@@ -3238,6 +3115,19 @@ pure fn borrow_candidates(c: Compiler, it: Item) -> own [i64] {
  * named `self`); else every borrowed parameter (ambiguous: E0618 at the
  * definition).
  */
+/* the symbols of the parameters that `-> borrow(a, b) T` names */
+pure fn named_sources(c: Compiler, it: Item) -> own [i64] {
+	var out: [i64] = [];
+	for p in item_params(c, it) {
+		for n in it.ret_from {
+			if p.name == n {
+				out.push(p.sym);
+			}
+		}
+	}
+	return out;
+}
+
 pure fn sig_sources(c: Compiler, it: Item) -> own [i64] {
 	var out: [i64] = [];
 	if !result_borrows(c, it) {
@@ -3354,12 +3244,16 @@ pure fn compress(p: str, max: i64) -> own str {
 
 /* the root token of a place: a symbol id, or -1 for a call result */
 pure fn place_root_sym(p: str) -> i64 {
-	let segs = segs_of(p);
-	let r = segs[0];
-	if r.starts_with("@") {
+	if p.starts_with("@") {
 		return -1;
 	}
-	return r.parse_i64() ?? -1;
+	match p.find("/") {
+		some i => {
+			return p[0..i].parse_i64() ?? -1;
+		}
+		none => {}
+	}
+	return p.parse_i64() ?? -1;
 }
 
 /* the loans of every local, dense by symbol */
@@ -3485,6 +3379,13 @@ pure fn norm(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans, p: str, depth
 				/* no body to look into: anywhere under a source argument */
 				for a in node.args {
 					let ap = a.split("|");
+					if ap[1].starts_with("g") {
+						/* what a getter gave out of this object */
+						for q in norm(c, f, sums, ls, "${ap[2]}/^${ap[1][1..]}${rest}", depth + 1) {
+							out.push(q.dup());
+						}
+						continue;
+					}
 					let any = ap[1].contains("s");
 					if any || ap[1].contains("t") {
 						for q in norm(c, f, sums, ls, "${ap[2]}/*", depth + 1) {
@@ -3751,6 +3652,19 @@ pure fn conflicts(c: Compiler, l: str, iter: bool, k: i64, q: str) -> bool {
 }
 
 /* the display of a place: `c.modules[..].items[..]` */
+/* the name GIR item `id` is called by: `get_text` of `label_get_text` */
+pure fn getter_name(c: Compiler, id: i64) -> own str {
+	let it = item_of(c, id);
+	let ps = item_params(c, it);
+	if ps.len() > 0 && ps[0].ty >= 0 && c.types[ps[0].ty].item >= 0 {
+		let own_ = "${snake_case(item_of(c, c.types[ps[0].ty].item).name)}_";
+		if it.name.starts_with(own_) {
+			return it.name[own_.len()..].dup();
+		}
+	}
+	return it.name.dup();
+}
+
 pure fn place_text(c: Compiler, f: BFlow, p: str) -> own str {
 	let segs = segs_of(p);
 	var out = "".dup();
@@ -3768,6 +3682,9 @@ pure fn place_text(c: Compiler, f: BFlow, p: str) -> own str {
 		let s = r.parse_i64() ?? -1;
 		if s >= 0 && s < c.syms.len() {
 			out = c.syms[s].name.dup();
+		} else if s == anywhere(c) && p.contains("/^") && p.contains(".=") {
+			let at = p.find(".=") ?? 0;
+			return "${getter_name(c, p[at + 2..].parse_i64() ?? 0)}()";
 		} else if s == anywhere(c) {
 			out = "(a field of some object)".dup();
 			return out;
@@ -3796,6 +3713,8 @@ pure fn place_text(c: Compiler, f: BFlow, p: str) -> own str {
 			}
 			if name.starts_with("~") {
 				out = "${out}..";
+			} else if name.starts_with("=") {
+				out = "${out}.${getter_name(c, name[1..].parse_i64() ?? 0)}()";
 			} else {
 				out = "${out}.${name}";
 			}
@@ -3927,6 +3846,10 @@ pure fn shared_seg_type(c: Compiler, sg: str) -> i64 {
 	if k < 0 {
 		return -1;
 	}
+	if sg[dot + 1..].starts_with("=") {
+		/* what a GIR getter gave out */
+		return item_of(c, sg[dot + 2..].parse_i64() ?? 0).ret_ty;
+	}
 	let fs = item_fields(c, item_of(c, k));
 	let fi = find_field(fs, sg[dot + 1..]);
 	if fi < 0 {
@@ -4011,6 +3934,96 @@ pure fn held_param(f: BFlow, s: i64) -> i64 {
 		}
 	}
 	return -1;
+}
+
+/* the parameter whose argument, or what whose argument holds, root r stands
+ * for: a borrowed parameter or the held root of an owned one; or -1 */
+pure fn outer_param(c: Compiler, f: BFlow, r: i64) -> i64 {
+	if borrowed_param(c, r) {
+		return param_index(f, r);
+	}
+	return held_param(f, r);
+}
+
+/* is place p what a borrowing slot of a parameter points at, or under it? */
+pure fn through_slot(c: Compiler, f: BFlow, p: str) -> bool {
+	return p.contains("/&") || held_param(f, place_root_sym(p)) >= 0;
+}
+
+/* may two places under parameters be one, depending on what the caller gave? */
+pure fn caller_knows(c: Compiler, f: BFlow, a: str, b: str) -> bool {
+	let i = outer_param(c, f, place_root_sym(a));
+	let j = outer_param(c, f, place_root_sym(b));
+	if i < 0 || j < 0 {
+		return false;
+	}
+	return i != j || through_slot(c, f, a) && through_slot(c, f, b) && !one_slot(a, b);
+}
+
+/* do two places of one parameter go through the same slot, a field? What
+ * they are to each other is known then, whatever the caller gave. Not so
+ * the elements of an array. */
+pure fn one_slot(a: str, b: str) -> bool {
+	let x = a.find("/&") ?? -1;
+	if x < 0 || x != (b.find("/&") ?? -1) {
+		return false;
+	}
+	let ae = x + 1 + (a[x + 1..].find("/") ?? a.len() - x - 1);
+	let be = x + 1 + (b[x + 1..].find("/") ?? b.len() - x - 1);
+	let sa = a[x + 1..ae];
+	return a[0..ae] == b[0..be] && sa != "&*" && sa != "&[]" && !a[0..ae].contains("~");
+}
+
+/*
+ * can a change of place q touch what l, under another parameter, is a part
+ * of? The two overlap only when one holds the other: q is (or is above) a
+ * place that can hold the value l's parameter stands for, is inside such a
+ * value, or that value can hold the whole of q's parameter. By types, so a
+ * function that adds to `c.syms` while it uses its `e: Expr` asks nothing
+ * of its callers.
+ */
+pure fn types_meet(c: Compiler, f: BFlow, q: str, l: str) -> bool {
+	let j = outer_param(c, f, place_root_sym(l));
+	if j < 0 {
+		return true;
+	}
+	var with_: [i64] = [];
+	let pt = c.syms[f.params[j]].ty;
+	if through_slot(c, f, l) {
+		with_ = held_types(c, pt);
+	} else {
+		with_.push(pt);
+	}
+	/* the types along q, from its parameter or the last slot it goes through */
+	var along: [i64] = [];
+	var t = root_type(c, f, place_root_sym(q));
+	along.push(t);
+	for i, sg in segs_of(q) {
+		if i == 0 || sg == "*" && t >= 0 {
+			continue;
+		}
+		t = seg_type(c, t, sg);
+		if sg.starts_with("&") {
+			along = [];
+		}
+		along.push(t);
+	}
+	for a in along {
+		if a < 0 {
+			return true;
+		}
+	}
+	for w in with_ {
+		if w < 0 || can_reach(c, w, along[0]) || can_reach(c, along[along.len() - 1], w) {
+			return true;
+		}
+		for a in along {
+			if same_shape(c, a, w) {
+				return true;
+			}
+		}
+	}
+	return false;
 }
 
 /* the parameter index of a root symbol, or -1 */
@@ -4120,7 +4133,7 @@ pure fn build_events(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans) -> ow
 					}
 				}
 				none => {
-					for q in norm(c, f, sums, ls, "${ap[2]}/*", 0) {
+					for q in under_arg(c, f, sums, ls, ap) {
 						r.evs.push(BEv { node = -1, kind = IK_FREE, place = q.dup(), root = place_root_sym(q), via = "?".dup(), via_loc = loc_none() });
 						let e = r.evs.len() - 1;
 						match r.memo[key] {
@@ -4175,6 +4188,9 @@ struct BLoan {
 	place: own str,
 	node: i64,
 	iter: bool,
+	/* what the borrowing slots of a parameter point at: whether a change
+	 * breaks it depends on what the caller gave, so it only makes hazards */
+	slots: bool,
 }
 
 pure fn collect_loans(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans) -> own [BLoan] {
@@ -4182,20 +4198,20 @@ pure fn collect_loans(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans) -> o
 	/* a borrowed parameter borrows its argument while the body uses it */
 	for p in f.params {
 		if borrowed_param(c, p) && carries(c, c.syms[p].ty) {
-			out.push(BLoan { sym = p, place = "${p}", node = 0, iter = false });
+			out.push(BLoan { sym = p, place = "${p}", node = 0, iter = false, slots = false });
 		}
 	}
 	for ni, n in f.bb.nodes {
 		if n.op == OP_DEF || n.op == OP_ITER {
 			for q in norm_all(c, f, sums, ls, n.places) {
-				out.push(BLoan { sym = n.sym, place = q.dup(), node = ni, iter = n.op == OP_ITER });
+				out.push(BLoan { sym = n.sym, place = q.dup(), node = ni, iter = n.op == OP_ITER, slots = false });
 			}
 		} else if n.op == OP_STORE {
 			let tg = norm_all(c, f, sums, ls, n.target);
 			let vals = norm_all(c, f, sums, ls, n.places);
 			for r in holder_roots(c, tg) {
 				for q in vals {
-					out.push(BLoan { sym = r, place = q.dup(), node = ni, iter = false });
+					out.push(BLoan { sym = r, place = q.dup(), node = ni, iter = false, slots = false });
 				}
 			}
 		}
@@ -4349,8 +4365,8 @@ pure fn analyse(c: Compiler, f: BFlow, sums: {i64: BSum}, mode: i64) -> own BRes
 	 * they are complete after the first fixpoint, and the stack pass has
 	 * worked on them since */
 	for e in ev.evs {
-		let pi = param_index(f, e.root);
-		if mode == 0 && pi >= 0 && borrowed_param(c, e.root) && e.kind != IK_MOVE && e.kind != IK_SCOPE {
+		let pi = outer_param(c, f, e.root);
+		if mode == 0 && pi >= 0 && e.kind != IK_MOVE && e.kind != IK_SCOPE {
 			var l = loc_copy(e.via_loc);
 			if e.node >= 0 {
 				l = loc_copy(f.bb.nodes[e.node].loc);
@@ -4379,14 +4395,26 @@ pure fn analyse(c: Compiler, f: BFlow, sums: {i64: BSum}, mode: i64) -> own BRes
 		/* the first fixpoint: what functions change and return */
 		return BRes { sum = sum_prune(sum), errs = errs };
 	}
-	let loans = collect_loans(c, f, sums, ls);
+	var loans = collect_loans(c, f, sums, ls);
+	if !report {
+		for i, p in f.params {
+			if holds_borrows(c, c.syms[p].ty) {
+				var at = "${p}/&*".dup();
+				if f.held[i] >= 0 {
+					at = "${f.held[i]}/*";
+				}
+				loans.push(BLoan { sym = p, place = at, node = 0, iter = false, slots = true });
+			}
+		}
+	}
 	let preds = preds_of(f);
 	/* the loans of each holder; while computing summaries only the loans
 	 * on borrowed parameters matter (they make the aliasing hazards) */
+	var meets: {str: bool} = {};
 	var by_sym: {i64: [i64]} = {};
 	var syms: [i64] = [];
 	for k, ln in loans {
-		if !report && !borrowed_param(c, place_root_sym(ln.place)) || place_root_sym(ln.place) == anywhere(c) {
+		if !report && outer_param(c, f, place_root_sym(ln.place)) < 0 || place_root_sym(ln.place) == anywhere(c) {
 			continue;
 		}
 		if !by_sym.has(ln.sym) {
@@ -4452,10 +4480,25 @@ pure fn analyse(c: Compiler, f: BFlow, sums: {i64: BSum}, mode: i64) -> own BRes
 				}
 				/* a change through another parameter: a hazard when the caller
 				 * passes the same value to both */
-				if borrowed_param(c, lroot) {
-					for p2 in f.params {
-						if p2 != lroot && borrowed_param(c, p2) && !hz.has(p2) && events_at(ev, m, p2).len() > 0 {
-							hz[p2] = true;
+				if !report && outer_param(c, f, lroot) >= 0 {
+					for i2, p2 in f.params {
+						if hz.has(i2) {
+							continue;
+						}
+						var r2 = p2;
+						if f.held[i2] >= 0 {
+							r2 = f.held[i2];
+						}
+						for k in events_at(ev, m, r2) {
+							if !hz.has(i2) && caller_knows(c, f, ln.place, ev.evs[k].place) {
+								let key = "${ev.evs[k].place}|${lroot}|${through_slot(c, f, ln.place)}";
+								if !meets.has(key) {
+									meets[key] = types_meet(c, f, ev.evs[k].place, ln.place);
+								}
+								if meets[key] ?? true {
+									hz[i2] = true;
+								}
+							}
 						}
 					}
 				}
@@ -4465,24 +4508,22 @@ pure fn analyse(c: Compiler, f: BFlow, sums: {i64: BSum}, mode: i64) -> own BRes
 				if ln.iter {
 					it_flag = "1";
 				}
-				sum = sum_add(sum, 1, "${param_index(f, p2)}|${param_index(f, lroot)}|L|${it_flag}|${rel_typed(c, ln.place)}", f.bb.nodes[ln.node].loc);
+				sum = sum_add(sum, 1, "${p2}|${outer_param(c, f, lroot)}|L|${it_flag}|${rel_typed(c, ln.place)}", f.bb.nodes[ln.node].loc);
 			}
 		}
 	}
 	/* calls whose arguments overlap where the callee must not alias */
 	for ni, n in f.bb.nodes {
-		if n.op != OP_CALL {
+		if n.op != OP_CALL || n.in_unsafe {
+			/* in `unsafe` the author vouches for what the callers give, too */
 			continue;
 		}
-		for h in call_hazards(c, f, sums, ls, ni) {
-			let qroot = place_root_sym(h.q);
+		for h in call_hazards(c, f, sums, ls, ni, report) {
 			let lroot = place_root_sym(h.l);
-			if borrowed_param(c, qroot) && borrowed_param(c, lroot) && qroot != lroot {
-				let pi = param_index(f, qroot);
-				let pj = param_index(f, lroot);
-				if pi >= 0 && pj >= 0 {
-					sum = sum_add(sum, 1, "${pi}|${pj}|L|${h.iter}|${rel_typed(c, h.l)}", n.loc);
-				}
+			if caller_knows(c, f, h.q, h.l) {
+				let pi = outer_param(c, f, place_root_sym(h.q));
+				let pj = outer_param(c, f, place_root_sym(h.l));
+				sum = sum_add(sum, 1, "${pi}|${pj}|L|${h.iter}|${near_path(rel_typed(c, h.l))}", n.loc);
 				continue;
 			}
 			if !report || n.in_unsafe {
@@ -4493,7 +4534,11 @@ pure fn analyse(c: Compiler, f: BFlow, sums: {i64: BSum}, mode: i64) -> own BRes
 				continue;
 			}
 			reported[key] = true;
-			var e = mk_err("E0617", n.loc, "`${call_name(n)}` may change `${place_text(c, f, strip_deep(h.q))}` while another of its arguments borrows `${place_text(c, f, strip_deep(h.l))}`; pass a copy of one of them, or split the call");
+			var who = "another of its arguments".dup();
+			if h.same {
+				who = "another part of the same argument".dup();
+			}
+			var e = mk_err("E0617", n.loc, "`${call_name(n)}` may change `${place_text(c, f, strip_deep(h.q))}` while ${who} borrows `${place_text(c, f, strip_deep(h.l))}`; pass a copy of one of them, or split the call");
 			if h.where_.src >= 0 {
 				e.note_locs.push(loc_copy(h.where_));
 				e.notes.push("`${call_name(n)}` changes one while it still uses the other here");
@@ -4721,9 +4766,9 @@ pure fn conflict_err(c: Compiler, f: BFlow, ln: BLoan, ev: BEv, m: i64) -> own B
 	if role == ROLE_RECEIVER {
 		msg = "${msg}; compute the argument in a `let` before the call";
 	} else if role == ROLE_TARGET {
-		msg = "${msg}; compute the value in a `let` before the assignment";
+		msg = "${msg}; compute the index in a `let` before the assignment";
 	} else if role == ROLE_OPERAND {
-		msg = "${msg}; C runs operands in no fixed order: compute this one in a `let` first";
+		msg = "${msg}; it is looked up before the arguments run: compute them in a `let` first";
 	}
 	if role == 0 && !ln.iter && (ln.place.contains("^") || is_object(c, place_type(c, f, ln.place))) && ev.kind != IK_GROW && ev.kind != IK_SHUFFLE {
 		msg = "${msg}; ${own_hint(c, place_type(c, f, ln.place))}";
@@ -4765,6 +4810,8 @@ struct BHaz {
 	l: own str,
 	iter: own str,
 	where_: own Loc,
+	/* both are parts of one argument */
+	same: bool,
 }
 
 pure fn call_name(n: BNode) -> str {
@@ -4786,6 +4833,61 @@ pure fn arg_places(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans, n: BNod
 	return out;
 }
 
+/* the same with what the borrowing slots of the argument point at */
+pure fn arg_reach(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans, n: BNode, i: i64) -> own [str] {
+	var out = arg_places(c, f, sums, ls, n, i);
+	for p in strs_copy(out) {
+		if holds_borrows(c, place_type(c, f, p)) {
+			out = strs_union(out, norm(c, f, sums, ls, "${p}/&*", 0));
+		}
+	}
+	return out;
+}
+
+/* does a change of q break l (`report`), or can only the callers of f tell? */
+pure fn may_break(c: Compiler, f: BFlow, l: str, iter: bool, k: i64, q: str, report: bool) -> bool {
+	if !report {
+		return caller_knows(c, f, q, l);
+	}
+	return conflicts(c, l, iter, k, q) && !caller_knows(c, f, q, l);
+}
+
+/* is one of these places under a parameter? */
+pure fn any_outer(c: Compiler, f: BFlow, ps: [str]) -> bool {
+	for p in ps {
+		if outer_param(c, f, place_root_sym(p)) >= 0 {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* what the borrowing slots of an argument (split "index|flags|place") point at */
+pure fn slot_targets(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans, ap: [str]) -> own [str] {
+	if ap[1].starts_with("o") {
+		/* given away: the entry is what they point at */
+		return norm(c, f, sums, ls, ap[2], 0);
+	}
+	var out: [str] = [];
+	for p in norm(c, f, sums, ls, ap[2], 0) {
+		if holds_borrows(c, place_type(c, f, p)) {
+			out = strs_union(out, norm(c, f, sums, ls, "${p}/&*", 0));
+		}
+	}
+	return out;
+}
+
+/* everything an unknown callee can reach and change through an argument */
+pure fn under_arg(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans, ap: [str]) -> own [str] {
+	var out = norm(c, f, sums, ls, "${ap[2]}/*", 0);
+	if !ap[1].starts_with("o") {
+		for t in slot_targets(c, f, sums, ls, ap) {
+			out = strs_union(out, norm(c, f, sums, ls, "${t}/*", 0));
+		}
+	}
+	return out;
+}
+
 /* two places one of which is at or under the other */
 pure fn related(c: Compiler, a: str, b: str) -> bool {
 	let x = strip_deep(a);
@@ -4797,9 +4899,10 @@ pure fn related(c: Compiler, a: str, b: str) -> bool {
  * call_hazards: at call node ni, a callee that changes what is under one
  * parameter while it still uses a borrow of another must not get the same
  * value through both (one writer or many readers). Unknown callees that
- * may change an argument must not get it twice either.
+ * may change an argument must not get it twice either. `report`: those that
+ * are certain here; else those that depend on what the callers of f give.
  */
-pure fn call_hazards(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans, ni: i64) -> own [BHaz] {
+pure fn call_hazards(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans, ni: i64, report: bool) -> own [BHaz] {
 	var out: [BHaz] = [];
 	let n = f.bb.nodes[ni];
 	match sums[n.fn_id] {
@@ -4822,9 +4925,14 @@ pure fn call_hazards(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans, ni: i
 				let ai = arg_places(c, f, sums, ls, n, pi);
 				let aj = arg_places(c, f, sums, ls, n, pj);
 				var near = false;
-				for x in ai {
-					for y in aj {
-						near = near || related(c, x, y);
+				let ri = arg_reach(c, f, sums, ls, n, pi);
+				let rj = arg_reach(c, f, sums, ls, n, pj);
+				if !report && !(any_outer(c, f, ri) && any_outer(c, f, rj)) {
+					continue;
+				}
+				for x in ri {
+					for y in rj {
+						near = near || report && related(c, x, y) || !report && caller_knows(c, f, x, y);
 					}
 				}
 				if !near {
@@ -4832,6 +4940,7 @@ pure fn call_hazards(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans, ni: i
 				}
 				/* what the callee changes through pi, against what it keeps
 				 * borrowed through pj meanwhile */
+				var got: {str: bool} = {};
 				var ls_j: [str] = [];
 				var it_j: [bool] = [];
 				var at_j: [i64] = [];
@@ -4842,12 +4951,20 @@ pure fn call_hazards(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans, ni: i
 					}
 					for y in aj {
 						for l in norm(c, f, sums, ls, "${y}${p2[4]}", 0) {
+							if got.has("${p2[3]}|${l}") {
+								continue;
+							}
+							got["${p2[3]}|${l}"] = true;
 							ls_j.push(l.dup());
 							it_j.push(p2[3] == "1");
 							at_j.push(hk);
 						}
 					}
 				}
+				/* what only the caller can tell is said once for each borrow and
+				 * parameter, whatever the callee does to it */
+				var asked: {i64: bool} = {};
+				var meets: {str: bool} = {};
 				for ik, iv in sm.inv {
 					let p = iv.split("|");
 					if p[0] != pp[0] {
@@ -4856,13 +4973,33 @@ pure fn call_hazards(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans, ni: i
 					let kind = p[1].parse_i64() ?? IK_FREE;
 					for x in ai {
 						for q in norm(c, f, sums, ls, "${x}${p[2]}", 0) {
+							let qroot = place_root_sym(q);
+							let outer = !report && outer_param(c, f, qroot) >= 0;
+							if !report && !outer {
+								continue;
+							}
 							for li, l in ls_j {
-								if conflicts(c, l, it_j[li], kind, q) {
+								if outer {
+									/* a number for the pair: this runs for every change and borrow */
+									let pr2 = qroot * ls_j.len() + li;
+									if asked.has(pr2) || !caller_knows(c, f, q, l) {
+										continue;
+									}
+									let at = "${place_root_sym(l)}|${through_slot(c, f, l)}|${q}";
+									if !meets.has(at) {
+										meets[at] = types_meet(c, f, q, l);
+									}
+									if !(meets[at] ?? true) {
+										continue;
+									}
+									asked[pr2] = true;
+								}
+								if may_break(c, f, l, it_j[li], kind, q, report) {
 									var it_s = "0";
 									if it_j[li] {
 										it_s = "1";
 									}
-									out.push(BHaz { q = q.dup(), kind = kind, l = l.dup(), iter = it_s.dup(), where_ = loc_copy(sm.inv_locs[ik]) });
+									out.push(BHaz { q = q.dup(), kind = kind, l = l.dup(), iter = it_s.dup(), where_ = loc_copy(sm.inv_locs[ik]), same = pi == pj });
 								}
 							}
 						}
@@ -4879,23 +5016,33 @@ pure fn call_hazards(c: Compiler, f: BFlow, sums: {i64: BSum}, ls: BLoans, ni: i
 				}
 				for b in n.args {
 					let bp = b.split("|");
-					if bp[0] == ap[0] || place_root_sym(bp[2]) == anywhere(c) {
+					if place_root_sym(bp[2]) == anywhere(c) {
 						continue;
 					}
+					let same = bp[0] == ap[0];
 					/* an object may be changed while others hold it: only the
 					 * object itself must stay (shared_errs has the rest) */
-					var held: [str] = [];
+					var held = slot_targets(c, f, sums, ls, bp);
+					if !same {
+						for l in strs_copy(held) {
+							held = strs_union(held, norm(c, f, sums, ls, "${l}/*", 0));
+						}
+					}
 					for l in norm(c, f, sums, ls, bp[2], 0) {
+						if same {
+							/* against each other only what its slots point at */
+							break;
+						}
 						if is_object(c, place_type(c, f, l)) {
 							held.push(l.dup());
 						} else {
 							held = strs_union(held, norm(c, f, sums, ls, "${l}/*", 0));
 						}
 					}
-					for q in norm(c, f, sums, ls, "${ap[2]}/*", 0) {
+					for q in under_arg(c, f, sums, ls, ap) {
 						for l in held {
-							if conflicts(c, l, false, IK_FREE, q) {
-								out.push(BHaz { q = q.dup(), kind = IK_FREE, l = l.dup(), iter = "0", where_ = loc_none() });
+							if may_break(c, f, l, false, IK_FREE, q, report) {
+								out.push(BHaz { q = q.dup(), kind = IK_FREE, l = l.dup(), iter = "0", where_ = loc_none(), same = same });
 							}
 						}
 					}
@@ -4919,7 +5066,39 @@ pure fn fn_name(it: Item) -> own str {
 	return it.name.dup();
 }
 
+/*
+ * near_path: a path that a hazard is passed on with, from callee to caller:
+ * up to where it goes through recursive data (`~`), and anything under
+ * that. Recursive functions over recursive data would hand each other every
+ * path there is.
+ */
+pure fn near_path(rel: str) -> own str {
+	let segs = segs_of(rel);
+	var out = "".dup();
+	for i, sg in segs {
+		if i == 0 {
+			continue;
+		}
+		if sg.starts_with("~") || i > 8 {
+			return "${out}/*";
+		}
+		out = "${out}/${sg}";
+	}
+	return out;
+}
+
 /* ---- the program ---- */
+
+/* can a caller give f one value in two ways? */
+pure fn may_alias(c: Compiler, f: BFlow) -> bool {
+	var n = f.params.len();
+	for p in f.params {
+		if holds_borrows(c, c.syms[p].ty) {
+			n += 1;
+		}
+	}
+	return n > 1;
+}
 
 /* the functions the checker looks into: bodies of Tallow functions */
 pure fn checked_fns(c: Compiler) -> own [i64] {
@@ -5467,7 +5646,38 @@ pure fn shared_new(whole: bool) -> own Shared {
 struct SArg {
 	node: i64,
 	pi: i64,
+	/* what a borrowing slot of the argument points at, not the argument */
+	slot: bool,
 	place: own str,
+}
+
+/* the parameter whose argument, or what its slots point at, is `root`, when a
+ * change may free that; -1 for none */
+pure fn need_param(c: Compiler, f: BFlow, sh: Shared, root: i64) -> i64 {
+	for i, h in f.held {
+		if h >= 0 && h == root {
+			return i;
+		}
+	}
+	if !borrowed_param(c, root) {
+		return -1;
+	}
+	let t = c.syms[root].ty;
+	if !may_be_freed(c, sh, t) && !holds_borrows(c, t) {
+		return -1;
+	}
+	return param_index(f, root);
+}
+
+/* the path of place p from that parameter (`/&*`: from what a slot points at) */
+pure fn need_rel(c: Compiler, f: BFlow, p: str) -> own str {
+	let root = place_root_sym(p);
+	for h in f.held {
+		if h >= 0 && h == root {
+			return rel_cap("/&*${join_from(segs_of(p), 1)}");
+		}
+	}
+	return rel_typed(c, p);
 }
 
 /* what one function does with its loans */
@@ -5554,10 +5764,33 @@ pure fn may_be_freed(c: Compiler, sh: Shared, t: i64) -> bool {
 	return t < 0 || is_error(c, t) || c.types[t].kind == KParam || sh.freed.has(type_key(c, t));
 }
 
-/* Shared.freed: the types on the paths of the changes and all they own */
-pure fn freed_types(c: Compiler, chs: [str]) -> own {str: bool} {
+/* the types of what GIR getters give out in these functions */
+pure fn given_types(c: Compiler, flows: [BFlow]) -> own [i64] {
+	var out: [i64] = [];
+	for f in flows {
+		for n in f.bb.nodes {
+			for a in n.args {
+				match a.find(".=") {
+					some at => {
+						let from = a[at + 2..];
+						let id = from[0..from.find("|") ?? from.find("/") ?? from.len()].parse_i64() ?? -1;
+						if id >= 0 {
+							out.push(item_of(c, id).ret_ty);
+						}
+					}
+					none => {}
+				}
+			}
+		}
+	}
+	return out;
+}
+
+/* Shared.freed: the types on the paths of the changes and all they own, and
+ * those getters give out */
+pure fn freed_types(c: Compiler, chs: [str], given: own [i64]) -> own {str: bool} {
 	var out: {str: bool} = {};
-	var work: [i64] = [];
+	var work = given;
 	for ch in chs {
 		var t = -1;
 		for i, sg in segs_of(ch) {
@@ -5650,6 +5883,88 @@ pure fn class_under(c: Compiler, a: i64, b: i64) -> bool {
 	return false;
 }
 
+/*
+ * gir_hits: does C that was given objects of the classes `cls` ("12,40", ""
+ * for any) free what a getter gave out, at or above l? A text goes with any
+ * change: a setter of one object often changes another one's (an entry's
+ * text is its buffer's). An object is held by the one it was got from, or by
+ * a relative of its class (a widget's child).
+ */
+pure fn gir_hits(c: Compiler, f: BFlow, l: str, known: i64, iter: bool, of: str) -> bool {
+	/* `~`: references to them are dropped, which changes no text */
+	let freed = of.starts_with("~");
+	let cls = of.replace("~", "");
+	var t = root_type(c, f, place_root_sym(l));
+	for i, sg in segs_of(l) {
+		if i == 0 {
+			continue;
+		}
+		if sg.starts_with("^") && sg.contains(".=") {
+			let rt = shared_seg_type(c, sg);
+			if freed && !is_object(c, rt) {
+				/* in the object itself, which something here keeps alive */
+				t = rt;
+				continue;
+			}
+			if cls.len() == 0 || !is_object(c, rt) && !gir_apart(c, shared_seg_class(sg)) {
+				return true;
+			}
+			for x in cls.split(",") {
+				let k = x.parse_i64() ?? -1;
+				if gir_related(c, k, shared_seg_class(sg)) {
+					return true;
+				}
+			}
+		}
+		if i < known && !iter && (sg == "*" || sg.starts_with("~")) && holds_gir(c, t) {
+			return true;
+		}
+		t = seg_type(c, t, sg);
+	}
+	return false;
+}
+
+/* may an object of GIR class a also be one of class b? */
+pure fn gir_related(c: Compiler, a: i64, b: i64) -> bool {
+	if a < 0 || b < 0 || class_under(c, a, b) || class_under(c, b, a) {
+		return true;
+	}
+	if gir_apart(c, a) || gir_apart(c, b) {
+		/* nothing derives from these */
+		return has_i64(item_of(c, a).iface_ids, b) || has_i64(item_of(c, b).iface_ids, a);
+	}
+	/* any class may answer an interface */
+	return is_interface(c, a) || is_interface(c, b);
+}
+
+/* an interface, of the program or of GIR (a GObject type with no parent) */
+pure fn is_interface(c: Compiler, id: i64) -> bool {
+	let it = item_of(c, id);
+	return it.k is IIface || gir_item(c, id) && it.gir_parent.len() == 0 && it.name != "Object" && is_gobject_item(it);
+}
+
+/* can a value of type t hold an object of a GIR class? */
+pure fn holds_gir(c: Compiler, from: i64) -> bool {
+	var work: [i64] = [from];
+	var seen: {i64: bool} = {};
+	while work.len() > 0 {
+		let t = work.pop();
+		if t < 0 || seen.has(t) || is_error(c, t) {
+			continue;
+		}
+		seen[t] = true;
+		if is_object(c, t) && gir_item(c, c.types[t].item) {
+			return true;
+		}
+		for borrowing in 0..2 {
+			for s in slot_types(c, t, borrowing == 1) {
+				work.push(s);
+			}
+		}
+	}
+	return false;
+}
+
 /* does change `ch` break a loan on place l? Its first `known` segments are
  * the function's; the rest is a callee's, which has been asked itself about
  * what may be anywhere under a value (`*`, `~`) */
@@ -5657,6 +5972,9 @@ pure fn change_hits(c: Compiler, f: BFlow, l: str, known: i64, iter: bool, ch: s
 	let bar = ch.find("|") ?? 0;
 	let kind = ch[0..bar].parse_i64() ?? IK_FREE;
 	let path = ch[bar + 1..];
+	if path.starts_with("=") {
+		return gir_hits(c, f, l, known, iter, path[1..]);
+	}
 	if path == "*" {
 		return l.contains("^") || l.contains("*") || l.contains("~");
 	}
@@ -5782,12 +6100,19 @@ pure fn shared_changes(c: Compiler, flows: [BFlow], by_fid: {i64: i64}, sums: {i
 		}
 		var open_ = f.drops;
 		var asks = false;
+		var mine: [i64] = [];
 		for n in f.bb.nodes {
 			open_ = open_ || runs_unnamed(n);
 			asks = asks || frees_field(n);
+			if n.gir.len() > 0 {
+				sh = change_id(sh, n.gir, f.fid, n.loc);
+				let k = sh.ids[n.gir] ?? 0;
+				if !has_i64(mine, k) {
+					mine.push(k);
+				}
+			}
 		}
 		opens.push(open_);
-		var mine: [i64] = [];
 		if asks {
 			let fresh_object = it.name.starts_with("tlw_init_");
 			let ls = compute_loans(c, f, sums);
@@ -5930,7 +6255,7 @@ pure fn shared_changes(c: Compiler, flows: [BFlow], by_fid: {i64: i64}, sums: {i
 			sh.eff[f.fid] = sh.set_ids[key] ?? -1;
 		}
 	}
-	let freed = freed_types(c, sh.chs);
+	let freed = freed_types(c, sh.chs, given_types(c, flows));
 	sh.freed = freed;
 	return sh;
 }
@@ -5950,8 +6275,7 @@ pure fn follows(c: Compiler, f: BFlow, sh: Shared, p: str) -> bool {
 	if p.contains("^") || p.contains("*") || p.contains("~") {
 		return true;
 	}
-	let root = place_root_sym(p);
-	return borrowed_param(c, root) && may_be_freed(c, sh, c.syms[root].ty);
+	return need_param(c, f, sh, place_root_sym(p)) >= 0;
 }
 
 /* the loans of f that are in use after a step that may free something, and
@@ -5961,7 +6285,7 @@ pure fn shared_flow(c: Compiler, f: BFlow, sums: {i64: BSum}, sh0: own Shared) -
 	var out = SFlow { args = [], cross = [], loans = [], by = [] };
 	var acts = false;
 	for n in f.bb.nodes {
-		acts = acts || runs_unnamed(n) && sh.any >= 0 || n.op == OP_CALL && sh.eff.has(n.fn_id) || frees_field(n);
+		acts = acts || runs_unnamed(n) && (sh.any >= 0 || n.gir.len() > 0) || n.op == OP_CALL && sh.eff.has(n.fn_id) || frees_field(n);
 	}
 	if !acts {
 		return (out, sh);
@@ -5985,6 +6309,23 @@ pure fn shared_flow(c: Compiler, f: BFlow, sums: {i64: BSum}, sh0: own Shared) -
 			by = sh.eff[n.fn_id] ?? -1;
 		} else if runs_unnamed(n) {
 			by = sh.any;
+			if n.gir.len() > 0 {
+				/* what its handlers do, and what it does itself */
+				var on: [bool] = [];
+				for _ in sh.chs {
+					on.push(false);
+				}
+				if by >= 0 {
+					for x in sh.sets[by] {
+						on[x] = true;
+					}
+				}
+				on[sh.ids[n.gir] ?? 0] = true;
+				let xs = members(on);
+				let key = set_key(xs);
+				sh = set_add(sh, xs);
+				by = sh.set_ids[key] ?? -1;
+			}
 		}
 		out.by.push(by);
 		if n.op != OP_CALL || by < 0 {
@@ -5997,12 +6338,32 @@ pure fn shared_flow(c: Compiler, f: BFlow, sums: {i64: BSum}, sh0: own Shared) -
 			for q in norm(c, f, sums, ls, ap[2], 0) {
 				if !seen.has("${pi}|${q}") && follows(c, f, sh, q) {
 					seen["${pi}|${q}"] = true;
-					out.args.push(SArg { node = ni, pi = pi, place = q.dup() });
+					out.args.push(SArg { node = ni, pi = pi, slot = false, place = q.dup() });
+				}
+			}
+		}
+		for a in n.slots {
+			let bar = a.find("|") ?? 0;
+			let pi = a[0..bar].parse_i64() ?? -1;
+			for q in norm(c, f, sums, ls, a[bar + 1..], 0) {
+				if !seen.has("${pi}|&${q}") && follows(c, f, sh, q) {
+					seen["${pi}|&${q}"] = true;
+					out.args.push(SArg { node = ni, pi = pi, slot = true, place = q.dup() });
 				}
 			}
 		}
 	}
-	let loans = collect_loans(c, f, sums, ls);
+	var loans = collect_loans(c, f, sums, ls);
+	/* what the borrowing slots of a parameter point at is the caller's */
+	for i, p in f.params {
+		if holds_borrows(c, c.syms[p].ty) {
+			if f.held[i] >= 0 {
+				loans.push(BLoan { sym = p, place = "${f.held[i]}", node = 0, iter = false, slots = false });
+			} else {
+				loans.push(BLoan { sym = p, place = "${p}/&*", node = 0, iter = false, slots = false });
+			}
+		}
+	}
 	let preds = preds_of(f);
 	var live: [bool] = [];
 	var live_of = -1;
@@ -6054,7 +6415,39 @@ pure fn has_str(xs: [str], v: str) -> bool {
 }
 
 /* what the callee of node n needs of its argument a: "param|iter|path|set" */
+/* of what a borrowing slot points at, the part a need with path `rel` is
+ * about; none when it is about the argument itself */
+pure fn slot_rest(rel: str) -> own ?str {
+	let segs = segs_of("0${rel}");
+	for i, sg in segs {
+		if i > 0 && (sg.starts_with("&") || i == 1 && (sg == "[]" || sg == "*")) {
+			return some join_from(segs, i + 1);
+		}
+	}
+	return none;
+}
+
+/* the needs of the code at n about argument a, those about the argument
+ * itself or, for a.slot, about what its slots point at */
 pure fn needs_at(c: Compiler, f: BFlow, sh: Shared, n: BNode, a: SArg) -> own [str] {
+	var out: [str] = [];
+	for x in needs_all(c, f, sh, n, a) {
+		let p = x.split("|");
+		if !a.slot {
+			if !p[2].contains("&") {
+				out.push(x.dup());
+			}
+			continue;
+		}
+		match slot_rest(p[2]) {
+			some rest => out.push("${p[0]}|${p[1]}|${rest}|${p[3]}"),
+			none => {}
+		}
+	}
+	return out;
+}
+
+pure fn needs_all(c: Compiler, f: BFlow, sh: Shared, n: BNode, a: SArg) -> own [str] {
 	var out: [str] = [];
 	if n.fn_id >= 0 {
 		match sh.need[n.fn_id] {
@@ -6072,7 +6465,7 @@ pure fn needs_at(c: Compiler, f: BFlow, sh: Shared, n: BNode, a: SArg) -> own [s
 	if n.kind == CK_VALUE {
 		let t = place_type(c, f, a.place);
 		for x in sh.need_any.keys() {
-			if t < 0 || c.types[t].kind == KParam || x.starts_with("${type_key(c, t)}|") || x.starts_with("${param_key()}|") {
+			if a.slot || t < 0 || c.types[t].kind == KParam || x.starts_with("${type_key(c, t)}|") || x.starts_with("${param_key()}|") {
 				out.push(x.dup());
 			}
 		}
@@ -6084,6 +6477,9 @@ pure fn needs_at(c: Compiler, f: BFlow, sh: Shared, n: BNode, a: SArg) -> own [s
 		var rel = "";
 		if n.kind != CK_VALUE && t >= 0 && (c.types[t].kind == KArray || c.types[t].kind == KMap) {
 			rel = "/*";
+		}
+		if a.slot {
+			rel = "/&*";
 		}
 		out.push("${a.pi}|0|${rel}|${sh.any}");
 	}
@@ -6108,7 +6504,7 @@ pure fn shared_needs(c: Compiler, flows: [BFlow], sfs: [SFlow], by_fid: {i64: i6
 		for cr in sf.cross {
 			let ln = sf.loans[cr.1];
 			let root = place_root_sym(ln.place);
-			if !borrowed_param(c, root) || !may_be_freed(c, sh, c.syms[root].ty) {
+			if need_param(c, f, sh, root) < 0 {
 				continue;
 			}
 			var it_flag = "0";
@@ -6117,7 +6513,7 @@ pure fn shared_needs(c: Compiler, flows: [BFlow], sfs: [SFlow], by_fid: {i64: i6
 			}
 			if !ln.place.contains("^") {
 				/* (a field of a shared struct is decided here, by its class) */
-				mine["${param_index(f, root)}|${it_flag}|${rel_typed(c, ln.place)}|${sf.by[cr.0]}"] = true;
+				mine["${need_param(c, f, sh, root)}|${it_flag}|${need_rel(c, f, ln.place)}|${sf.by[cr.0]}"] = true;
 			}
 		}
 		if mine.len() > 0 {
@@ -6159,12 +6555,12 @@ pure fn shared_needs(c: Compiler, flows: [BFlow], sfs: [SFlow], by_fid: {i64: i6
 		var add: [str] = [];
 		for a in sfs[fi].args {
 			let root = place_root_sym(a.place);
-			if !borrowed_param(c, root) || a.place.contains("^") || !may_be_freed(c, sh, c.syms[root].ty) {
+			if a.place.contains("^") || need_param(c, f, sh, root) < 0 {
 				continue;
 			}
 			for x in needs_at(c, f, sh, f.bb.nodes[a.node], a) {
 				let p = x.split("|");
-				let key = "${param_index(f, root)}|${p[1]}|${rel_typed(c, need_place(a, p))}|${p[3]}";
+				let key = "${need_param(c, f, sh, root)}|${p[1]}|${need_rel(c, f, need_place(a, p))}|${p[3]}";
 				var has = false;
 				match sh.need[f.fid] {
 					some xs => {
@@ -6225,7 +6621,7 @@ pure fn own_hint(c: Compiler, t: i64) -> own str {
 		if k == KStr {
 			return "keep a copy instead (`.dup()`)".dup();
 		}
-		if k == KFn || is_object(c, t) || shared_struct(c, t) {
+		if can_ref(c, t) {
 			return "keep a reference of your own instead (`.ref()`)".dup();
 		}
 		if k == KStruct && !gir_item(c, c.types[t].item) {
@@ -6270,6 +6666,10 @@ pure fn shared_err(c: Compiler, f: BFlow, sh: Shared, m: i64, place: str, ln: bo
 	var does = "this call may run code that frees `${held}`".dup();
 	if n.fn_id >= 0 {
 		does = "`${fn_name(item_of(c, n.fn_id))}` may free `${held}`";
+	} else if n.gir == sh.chs[ch] && n.what.len() > 0 && n.what != "await" && n.what != "run" && n.what != "block" {
+		does = "`${n.what}` may free `${held}`";
+	} else if n.gir == sh.chs[ch] && n.args.len() == 0 && n.what.len() == 0 {
+		does = "this may free `${held}`".dup();
 	} else if n.what == "await" {
 		does = "other code runs during `await` and may free `${held}`".dup();
 	} else if n.args.len() == 0 && n.what.len() == 0 {
@@ -6290,7 +6690,7 @@ pure fn shared_err(c: Compiler, f: BFlow, sh: Shared, m: i64, place: str, ln: bo
 		msg = "${does}${uses} (it is a property, which GObject code can set by name); ${hint}";
 	}
 	var e = mk_err(code, n.loc, msg);
-	if n.op != OP_INVAL && who >= 0 {
+	if n.op != OP_INVAL && who >= 0 && n.gir != sh.chs[ch] {
 		let wi = item_of(c, who);
 		var name = "`${fn_name(wi)}`";
 		if wi.is_lambda {
@@ -6319,8 +6719,10 @@ pure fn shared_err(c: Compiler, f: BFlow, sh: Shared, m: i64, place: str, ln: bo
 }
 
 /* the errors of one function */
-pure fn shared_errs(c: Compiler, f: BFlow, sf: SFlow, sh: Shared) -> own [BErr] {
+pure fn shared_errs(c: Compiler, f: BFlow, sf: SFlow, sh: Shared) -> (own [BErr], own [str]) {
 	var errs: [BErr] = [];
+	/* arguments the call has to hold a reference to ("src|offset|index") */
+	var holds: [str] = [];
 	/* one per step: a loan on a named object says more than one on a field
 	 * from anywhere, so those come last */
 	var told: {i64: bool} = {};
@@ -6344,25 +6746,50 @@ pure fn shared_errs(c: Compiler, f: BFlow, sf: SFlow, sh: Shared) -> own [BErr] 
 			for x in needs_at(c, f, sh, n, a) {
 				let p = x.split("|");
 				let ch = first_hit(c, f, sh, need_place(a, p), segs_of(a.place).len(), p[1] == "1", p[3].parse_i64() ?? -1);
-				if ch >= 0 && !told.has(a.node) {
+				if ch >= 0 && p[1] != "1" && p[2].len() == 0 && can_ref(c, place_type(c, f, a.place)) {
+					/* the value itself: the call can keep it alive */
+					holds.push("${n.loc.src}|${n.loc.off}|${a.pi}");
+				} else if ch >= 0 && !told.has(a.node) {
 					told[a.node] = true;
 					errs.push(shared_err(c, f, sh, a.node, a.place, none, ch));
 				}
 			}
 		}
 	}
-	return errs;
+	return (errs, holds);
 }
 
 /* what the checker found, and how much work it took (TLW_BC_STATS=1; the
  * summaries of the function named by TLW_BC_DUMP, or of all with `*`) */
 struct BOut {
 	errs: own [BErr],
+	/* the arguments a call holds a reference to: "src|offset|index" */
+	holds: own [str],
 	stats: own str,
+}
+
+/* does some function use what a GIR getter gave out? */
+pure fn gives_out(flows: [BFlow]) -> bool {
+	for f in flows {
+		for n in f.bb.nodes {
+			for p in n.places {
+				if p.contains(".=") {
+					return true;
+				}
+			}
+			for a in n.args {
+				if a.contains("|g") || a.contains(".=") {
+					return true;
+				}
+			}
+		}
+	}
+	return false;
 }
 
 pure fn borrow_check(c: Compiler, max_steps: i64, dump: str) -> own BOut {
 	var errs = signature_errs(c);
+	var holds: [str] = [];
 	var flows: [BFlow] = [];
 	var by_fid: {i64: i64} = {};
 	for fid in checked_fns(c) {
@@ -6383,7 +6810,7 @@ pure fn borrow_check(c: Compiler, max_steps: i64, dump: str) -> own BOut {
 		var queued: {i64: bool} = {};
 		var i = flows.len() - 1;
 		while i >= 0 {
-			if mode == 0 || flows[i].params.len() > 1 {
+			if mode == 0 || may_alias(c, flows[i]) {
 				work.push(i);
 				queued[i] = true;
 			}
@@ -6417,7 +6844,7 @@ pure fn borrow_check(c: Compiler, max_steps: i64, dump: str) -> own BOut {
 					none => {}
 				}
 				for cl in cls {
-					if !queued.has(cl) && (mode == 0 || flows[cl].params.len() > 1) {
+					if !queued.has(cl) && (mode == 0 || may_alias(c, flows[cl])) {
 						queued[cl] = true;
 						work.push(cl);
 					}
@@ -6428,7 +6855,7 @@ pure fn borrow_check(c: Compiler, max_steps: i64, dump: str) -> own BOut {
 	/* fields of shared structs, when the program has any */
 	var sh = shared_new(true);
 	var sfs: [SFlow] = [];
-	if has_shared(c) {
+	if has_shared(c) || gives_out(flows) {
 		sh = shared_changes(c, flows, by_fid, sums);
 		for f in flows {
 			let (sf, next) = shared_flow(c, f, sums, sh);
@@ -6448,7 +6875,11 @@ pure fn borrow_check(c: Compiler, max_steps: i64, dump: str) -> own BOut {
 			}
 			/* and one step says it once of one place */
 			var once: {str: bool} = {};
-			for e in shared_errs(c, f, sfs[fk], sh) {
+			let (serrs, sholds) = shared_errs(c, f, sfs[fk], sh);
+			for h in sholds {
+				holds.push(h.dup());
+			}
+			for e in serrs {
 				let of = "${e.loc.off}${e.msg[e.msg.find(" free") ?? 0..]}";
 				if !at.has(e.loc.off) && !once.has(of) {
 					once[of] = true;
@@ -6520,7 +6951,7 @@ pure fn borrow_check(c: Compiler, max_steps: i64, dump: str) -> own BOut {
 		}
 		top = "${top}unnamed ${sh.any}: ${sh.need_any.keys().join(" ")}\n";
 	}
-	return BOut { errs = errs, stats = "${top}\nborrow: ${flows.len()} functions, ${steps} analyses, ${total} summary entries, largest ${big} (${big_name})" };
+	return BOut { errs = errs, holds = holds, stats = "${top}\nborrow: ${flows.len()} functions, ${steps} analyses, ${total} summary entries, largest ${big} (${big_name})" };
 }
 
 /*
@@ -6572,13 +7003,94 @@ pure fn sum_prune(s: BSum) -> own BSum {
 			out = sum_add(out, 0, k, s.inv_locs[i]);
 		}
 	}
+	/* hazards: with many borrows for one pair of parameters, the paths are
+	 * cut shorter until there are few, and those a cut one covers go */
+	var paths: {str: [str]} = {};
+	for k in s.haz {
+		let p = k.split("|");
+		let pair = "${p[0]}|${p[1]}|${p[3]}";
+		if !paths.has(pair) {
+			paths[pair] = [];
+		}
+		match paths[pair] {
+			some xs => xs.push(p[4].dup()),
+			none => {}
+		}
+	}
+	var depth: {str: i64} = {};
+	var cuts: {str: bool} = {};
+	for pair, xs in paths {
+		if xs.len() <= HAZ_MAX {
+			continue;
+		}
+		var d = 9;
+		while d > 1 {
+			var few: {str: bool} = {};
+			for x in xs {
+				few[cut_path(x, d)] = true;
+			}
+			if few.len() <= HAZ_MAX {
+				break;
+			}
+			d -= 1;
+		}
+		depth[pair] = d;
+		for x in xs {
+			cuts["${pair}|${cut_path(x, d)}"] = true;
+		}
+	}
 	for i, k in s.haz {
-		out = sum_add(out, 1, k, s.haz_locs[i]);
+		if depth.len() == 0 {
+			out = sum_add(out, 1, k, s.haz_locs[i]);
+			continue;
+		}
+		let p = k.split("|");
+		let pair = "${p[0]}|${p[1]}|${p[3]}";
+		let d = depth[pair] ?? 0;
+		if d == 0 {
+			out = sum_add(out, 1, k, s.haz_locs[i]);
+			continue;
+		}
+		let path = cut_path(p[4], d);
+		var covered = false;
+		var prefix = "".dup();
+		for si, sg in path.split("/") {
+			if si > 0 {
+				prefix = "${prefix}/${sg}";
+			}
+			if "${prefix}/*" != path && prefix != path && cuts.has("${pair}|${prefix}/*") {
+				covered = true;
+			}
+		}
+		if !covered {
+			out = sum_add(out, 1, "${p[0]}|${p[1]}|${p[2]}|${p[3]}|${path}", s.haz_locs[i]);
+		}
 	}
 	for k in s.ret {
 		out = sum_add(out, 2, k, loc_none());
 	}
 	return out;
+}
+
+/* borrows kept apart in a summary for one pair of parameters */
+let HAZ_MAX = 12;
+
+/* path with at most n segments, what is cut off as `*` */
+pure fn cut_path(path: str, n: i64) -> own str {
+	let segs = path.split("/");
+	if segs.len() <= n + 1 {
+		return path.dup();
+	}
+	var out = "".dup();
+	for i, sg in segs {
+		if i > 0 && i <= n {
+			out = "${out}/${sg}";
+		}
+	}
+	if out.ends_with("/*") {
+		return out;
+	}
+	return "${out}/*";
 }
 
 /* every entry of a and of b */

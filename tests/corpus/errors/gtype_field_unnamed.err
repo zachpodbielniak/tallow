@@ -10,7 +10,7 @@ gtype_field_unnamed.tlw:58:12: note: the borrow of `o.name` is taken here
 gtype_field_unnamed.tlw:60:8: note: the borrow is used here, after the change
     60 | 	print(s);
        | 	      ^
-gtype_field_unnamed.tlw:65:19: error[E0613]: code that this runs (a handler, a callback, a finalizer) may free `o.name` while `s` borrows it; keep a copy instead (`.dup()`)
+gtype_field_unnamed.tlw:65:19: error[E0613]: this call may run code that frees `o.name` while `s` borrows it; keep a copy instead (`.dup()`)
     65 | 	GLib.MainContext.default().iteration(false);
        | 	                 ^
 gtype_field_unnamed.tlw:34:10: note: `ticket_finalize` frees it here

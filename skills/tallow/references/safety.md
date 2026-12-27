@@ -23,7 +23,7 @@ module app.percent;
 @private newtype Percent = i64;          /* also @private struct / @private type */
 pure fn percent_parse(n: i64) -> ?Percent { if n < 0 || n > 100 { return none; } return Percent(n); }
 ```
-In another module `Percent(250)`, `Account { .. }`, a private sum's variant, `a.field = v`, `a.tags.push(..)`, `take(a.name)` are E1603; `.raw()`, fields, `match` and passing values around are fine. A `@private newtype` needs an immutable base (number, bool, str, enum): array/map/struct/sum/extern is E1601 (use a `@private struct`). `@private fn` is E1604 (`@internal` is for functions). Aliased containers (`let t = a.tags; t.push(..)`) are not caught. Pattern: one parse function per checked type.
+In another module `Percent(250)`, `Account { .. }`, a private sum's variant, `a.field = v`, `a.tags.push(..)`, `take(a.name)` are E1603, and so are `let t = a.tags; t.push(..)` and a function that changes `a.tags` when given it (0.48); `.raw()`, fields, `match` and passing values around are fine. A `@private newtype` needs an immutable base (number, bool, str, enum): array/map/struct/sum/extern is E1601 (use a `@private struct`). `@private fn` is E1604 (`@internal` is for functions). Aliased containers (`let t = a.tags; t.push(..)`) are not caught. Pattern: one parse function per checked type.
 
 ## `@secret`: values that do not leak
 
@@ -40,7 +40,7 @@ E1605: `"${k}"` (generics too), `k == j`, `{ApiKey: V}`, `k.raw()`. Wiped with `
 
 ## Integer overflow
 
-Signed `+ - * **` and unary `-` panic when the result does not fit (`tallow: panic: integer overflow: A + B (f.tlw:3)`) in `build`, `run`, `test`, `fuzz`, libtallow loads (`overflow-checks` property) and suet. `--overflow=wrap`: two's complement (`-fwrapv`). `tallow render`/`tallowc` write the plain C operators unless `--overflow=trap`. Unsigned types are modulo 2^n. Meant to wrap: `M.wrapping_add` / `_sub` / `_mul`; may fail: `M.checked_add(a, b) ?? ..`. C: `tlw_trap_add_i64(a, b, "f.tlw:3")`, `tlw_trap_add_to_i64(&x, e, ..)` in `tlw-math.h`; suet ops `tadd tsub tmul tpow tneg`. Casts are not checked.
+Signed `+ - * **` and unary `-` panic when the result does not fit (`tallow: panic: integer overflow: A + B (f.tlw:3)`) in `build`, `run`, `test`, `fuzz`, libtallow loads (`overflow-checks` property) and suet. `--overflow=wrap`: two's complement (`-fwrapv`). `tallow render`/`tallowc` write the plain C operators unless `--overflow=trap`. Unsigned types are modulo 2^n. Meant to wrap: `M.wrapping_add` / `_sub` / `_mul`; may fail: `M.checked_add(a, b) ?? ..`. C: `tlw_trap_add_i64(a, b, "f.tlw:3")`, `tlw_trap_add_to_i64(&x, e, ..)` in `tlw-math.h`; suet ops `tadd tsub tmul tpow tneg tdiv`. (0.48) `/` and `%` by zero panic too (unsigned and `--overflow=wrap` included; C: `tlw_trap_div`, `tlw_trap_mod`, `tlw_trap_nonzero`). A cast keeps the low bits; an integer literal out of its type's range, or a cast of one that loses bits (`300 as u8`), is E0401; `-1 as u32` is fine.
 
 ## Strict mode and the unsafe report
 

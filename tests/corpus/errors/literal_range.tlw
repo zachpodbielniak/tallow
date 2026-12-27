@@ -1,0 +1,19 @@
+/* an integer literal that its type cannot hold, and a cast of one that would lose bits (0.48) */
+fn main() {
+	let a: u8 = 300;
+	let b: i8 = -129;
+	let c: i32 = 5000000000;
+	let d: u32 = -1;
+	let e = 300 as u8;
+	let f: i64 = 18446744073709551615;
+	let g = 0x1_0000_0000 as i32;
+	let h = -300 as i8;
+	/* no error: the ends of the ranges, and casts that keep every bit */
+	let i: i8 = -128;
+	let j: i64 = -9223372036854775808;
+	let k: u64 = 18446744073709551615;
+	let l = -1 as u32;
+	let m = 0xffffffff as i32;
+	let n = 1000;
+	print("${a} ${b} ${c} ${d} ${e} ${f} ${g} ${h} ${i} ${j} ${k} ${l} ${m} ${n as u8}");
+}

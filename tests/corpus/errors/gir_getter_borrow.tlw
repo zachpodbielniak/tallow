@@ -1,0 +1,107 @@
+/* what a GIR getter gives out (`transfer none`) ends with the next call that may change it (0.48) */
+import Gio, GLib from gir;
+
+/* a setter of the same object */
+fn setter(app: Gio.Application) {
+	let id = app.get_application_id() ?? "none";
+	app.set_application_id("org.example.second");
+	print(id);
+}
+
+/* the property behind the getter */
+fn property(app: Gio.Application) {
+	let id = app.get_application_id() ?? "none";
+	app.application_id = "org.example.second";
+	print(id);
+}
+
+/* in another function, and through one that hands it on */
+fn change(app: Gio.Application) {
+	app.set_application_id("org.example.third");
+}
+
+fn id_of(app: Gio.Application) -> str {
+	return app.get_application_id() ?? "none";
+}
+
+fn elsewhere(app: Gio.Application) {
+	let id = id_of(app);
+	change(app);
+	print(id);
+}
+
+/* given to a function that changes it and goes on reading */
+fn both(id: str, app: Gio.Application) {
+	change(app);
+	print(id);
+}
+
+fn given(app: Gio.Application) {
+	both(app.get_application_id() ?? "none", app);
+}
+
+/* kept in a struct and in an array */
+struct Label {
+	text: borrow str,
+}
+
+fn kept(app: Gio.Application) {
+	let l = Label { text = app.get_application_id() ?? "" };
+	let xs: [borrow str] = [app.get_application_id() ?? ""];
+	change(app);
+	print(l.text);
+	print(xs[0]);
+}
+
+/* an object the group holds */
+fn object(g: Gio.SimpleActionGroup) {
+	let a = g.lookup_action("x");
+	g.remove_action("x");
+	match a {
+		some x => print(x.get_name()),
+		none => {}
+	};
+}
+
+/* a record with a count of its own */
+fn record(l: GLib.MainLoop) {
+	let c = l.get_context();
+	l.run();
+	c.wakeup();
+}
+
+/* a function value, inline C, a function in C */
+extern fn touch(app: Gio.Application) = "g_application_activate";
+
+fn unseen(app: Gio.Application) {
+	let a = app.get_application_id() ?? "";
+	let quit = \[app = app.ref()]() { app.set_application_id("org.example.z"); };
+	quit();
+	print(a);
+	let b = app.get_application_id() ?? "";
+	touch(app);
+	print(b);
+	let d = app.get_application_id() ?? "";
+	inline c (app) {
+		g_application_set_application_id (app, NULL);
+	};
+	print(d);
+}
+
+/* no error: only readers, calls about other things, copies, what stays */
+fn fine(app: Gio.Application, info: Gio.FileInfo, v: GLib.Variant) {
+	let id = app.get_application_id() ?? "none";
+	print("${app.get_flags() == .default_flags} ${app.get_is_registered()} ${id}");
+	let name = info.get_name();
+	let size = info.get_size();
+	let act = Gio.SimpleAction.new("x", none);
+	print("${name} ${size} ${act.get_name()} ${id}");
+	let copy = (app.get_application_id() ?? "none").dup();
+	let user = GLib.get_user_name();
+	let kind = v.get_type_string();
+	change(app);
+	print("${copy} ${user} ${kind}");
+}
+
+fn main() {
+}

@@ -33,7 +33,8 @@ fn build(app: Adw.Application, path: str) {
 	view.set_top_margin(12);
 	view.set_left_margin(12);
 	view.set_right_margin(12);
-	let buf = view.get_buffer();
+	/* the view may be given another buffer: keep a reference to this one */
+	let buf = view.get_buffer().ref();
 	match read_file(path) {
 		ok text => buf.set_text(text, -1),
 		err _ => buf.set_text("", -1),

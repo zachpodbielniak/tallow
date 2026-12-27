@@ -434,10 +434,12 @@ total(
 			tlw_m0 = 0;
 		}
 		else {
+			gint64 tlw_o1 = 0;
 			left = (t)->u.node.left;
 			value = (t)->u.node.value;
 			right = (t)->u.node.right;
-			tlw_m0 = ((total(left) + value) + total(right));
+			tlw_o1 = (total(left) + value);
+			tlw_m0 = (tlw_o1 + total(right));
 		}
 		return tlw_m0;
 	}
@@ -461,8 +463,12 @@ tlw_user_main(
 	e = opt__i64_new_empty();
 	nested = opt__opt__i64_new_has(opt__i64_new_has(3));
 	{
-		g_autofree gchar *tlw_t0 = NULL;
-		tlw_print((tlw_t0 = g_strdup_printf("%" G_GINT64_FORMAT " %s %" G_GINT64_FORMAT " %s", (gint64)(total(t)), first_or__str(o, "d"), (gint64)(first_or__i64(e, 9)), tlw_bool_str(((nested)->tag == OPT__OPT__I64_HAS)))));
+		gint64 tlw_o0 = 0;
+		const gchar *tlw_o1 = NULL;
+		g_autofree gchar *tlw_t2 = NULL;
+		tlw_o0 = total(t);
+		tlw_o1 = first_or__str(o, "d");
+		tlw_print((tlw_t2 = g_strdup_printf("%" G_GINT64_FORMAT " %s %" G_GINT64_FORMAT " %s", (gint64)(tlw_o0), tlw_o1, (gint64)(first_or__i64(e, 9)), tlw_bool_str(((nested)->tag == OPT__OPT__I64_HAS)))));
 	}
 }
 
