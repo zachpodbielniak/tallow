@@ -1,0 +1,60 @@
+/* code that a call runs drops the last reference to what the call was given: the call holds one of its own (0.48) */
+import GLib, Gio from gir;
+
+@gtype(final)
+struct Desk {
+	act: own ?Gio.SimpleAction,
+	each: own ?fn(i64) -> i64,
+}
+
+/* C works on the action while the handler lets go of it */
+fn disable(d: Desk) {
+	match d.act {
+		some a => a.set_enabled(false),
+		none => {}
+	};
+}
+
+/* a function of the program that uses its argument to the end */
+fn twice(f: fn(i64) -> i64) -> i64 {
+	return f(1) + f(2);
+}
+
+/* C that calls a function value from a field, which empties the field */
+fn replace(d: Desk, r: GLib.Regex) -> own str ! GError {
+	return r.replace_eval("a1b2", 0, .default, \[d = d.ref()](m, out) {
+		d.act = none;
+		out.append("<${m.fetch(0) ?? "?"}>");
+		return false;
+	})?;
+}
+
+fn main() -> int ! GError {
+	let d = Desk { act = some Gio.SimpleAction.new("lamp", none), each = none };
+	match d.act {
+		some a => {
+			a.notify.connect(\[d = d.ref()](o, p) {
+				d.act = none;
+				print("let go");
+			});
+		}
+		none => {}
+	};
+	disable(d);
+	print("${d.act == none}");
+	let tag = "tag".dup();
+	d.each = some \[d = d.ref(), tag](x) {
+		d.each = none;
+		return x + tag.len();
+	};
+	match d.each {
+		some f => print("${twice(f)}"),
+		none => {}
+	};
+	let digits = GLib.Regex.new("[0-9]", .default, .default)? ?? fail("no regex");
+	print(replace(d, digits)?);
+	/* what a getter gives out, given to C at once */
+	let loop_ = GLib.MainLoop.new(none, false);
+	print("${loop_.get_context().iteration(false)}");
+	return 0;
+}

@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs compiler
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-12-19T17:00:00-0500
-#+version: 0.41.0
+#+updated: 2026-12-26T22:20:00-0500
+#+version: 0.48.0
 
 * Pipeline
 :PROPERTIES:
@@ -36,6 +36,8 @@ The whole program is compiled at once: the root file, every module it imports (t
 | =tallowc.parser= | =parser.tlw= | items, statements, Pratt expressions, interpolation |
 | =tallowc.types= | =types.tlw= | the =Compiler= state, type table, symbols, lookup, module loading |
 | =tallowc.check= | =check.tlw= | declarations, types, modes, exhaustiveness, divergence |
+| =tallowc.girfx= | =girfx.tlw= | which GIR calls only look, and what stays (0.48): the borrow checker's tables for getters |
+| =tallowc.private= | =private.tlw= | =@private= values changed through another name (0.48, E1603) |
 | =tallowc.order= | =order.tlw= | what each expression reads and changes, and which operands need a variable to run in their place (0.48) |
 | =tallowc.borrow= | =borrow.tlw= | the borrow checker (0.17): flow graphs, places, loans, summaries, conflicts; all =pure= |
 | =tallowc.caps= | =caps.tlw= | capabilities (0.18): the call graph's needs against =uses= grants (E1001-E1004), the program's sandbox set, =check --caps= |

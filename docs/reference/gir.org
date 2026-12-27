@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs reference
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-12-19T17:00:00-0500
-#+version: 0.41.0
+#+updated: 2026-12-26T22:20:00-0500
+#+version: 0.48.0
 
 GIR is Tallow's module system for C libraries: =import Gio from gir;= makes a GObject library usable with no hand-written bindings, and =--gir= describes a Tallow library so other languages can use it. Both directions are implemented by =tallow= since 0.3.0.
 
@@ -44,7 +44,7 @@ The XML is read at compile time by =tallowc.xml=, a small reader written in Tall
 | =<enumeration>= | enum; members as =Gio.FileType.Directory= or =.directory= where the type is known | =G_FILE_TYPE_DIRECTORY= |
 | =<bitfield>= | flags enum; =\vert=, =&= and =^= combine members | =G_FILE_QUERY_INFO_NONE= |
 | =transfer-ownership="full"= | =own= (result freed with its cleanup) | =__attribute__((cleanup(..)))= / temp |
-| =transfer-ownership="none"= | =borrow= | |
+| =transfer-ownership="none"= | =borrow=; a result is a borrow of the object it was got from, and ends with a call that may change it (0.48, [[file:../language/ownership.org::#getters][getters]]) | |
 | a constructor's =none= object, any =none= =GVariant= (0.14) | =own=: the value may be floating, so it is ref_sunk and owned (=let v = GLib.Variant.new_string(s)= no longer leaks) | =g_object_ref_sink(..)= / =g_variant_ref_sink(..)= |
 | =nullable= / =allow-none= | =?T= (pass =none= for a nullable argument) | =NULL= |
 | =throws="1"= | =! GError=, used with =?= or =match=; a scalar result comes back directly (=kf.get_integer(g, k)?=), and so does a =gboolean= (=kf.get_boolean(g, k)?=; where it only means success it is =true=, and =f.delete(none)?;= may drop it). Failure is the =GError=, never the returned value. Beside out values the =gboolean= is dropped (0.13.4) | trailing =GError **=; =tlw_r = g_key_file_get_integer(kf, g, k, &tlw_err)= |

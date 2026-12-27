@@ -3,7 +3,7 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs language
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-11-11T18:00:00-0500
+#+updated: 2026-12-26T22:20:00-0500
 #+version: 0.14.0
 
 * Lexical structure

@@ -528,6 +528,39 @@ pure fn want_for(ownp: bool) -> Want {
 
 /* the argument list of a call; the receiver (method calls) first */
 /* the C code of each Tallow argument (the receiver first), cast to its parameter */
+/*
+ * hold_ref: argument `i` of call e, whose value is `code` of type t. When code
+ * the call runs may free it (the borrow checker's call_holds), the call gets a
+ * reference of its own, dropped when the statement ends.
+ */
+fn hold_ref(em: Em, e: Expr, i: i64, t: i64, code: own str) -> own str {
+	let c = em.c;
+	if c.call_holds.len() == 0 || !c.call_holds.has("${e.loc.src}|${e.loc.off}|${i}") || !can_ref(c, t) {
+		return code;
+	}
+	let x = c.types[t];
+	let b = stmt_tmp(em, t, false, "b");
+	let h = stmt_tmp(em, t, true, "h");
+	var up = "${ref_fn(c, t)}(${b})";
+	if up.starts_with("g_object_ref(") {
+		up = "((${ctype(em, t, true)})${up})";
+	}
+	if x.nullable {
+		up = "(${b} != NULL ? ${up} : NULL)";
+	}
+	em.pre().push("${b} = ${code};\n${h} = ${up};\n");
+	return h;
+}
+
+/* argument `i` of call e as the callee wants it */
+fn arg_val(em: Em, e: Expr, i: i64, a: Expr, ownp: bool) -> own str {
+	let code = emit_val(em, a, want_for(ownp));
+	if ownp {
+		return code;
+	}
+	return hold_ref(em, e, i, a.ty, code);
+}
+
 fn call_arg_codes(em: Em, e: Expr, callee: Expr, args: [Expr]) -> own [str] {
 	let c = em.c;
 	let params = item_params(c, item_of(c, e.item));
@@ -535,13 +568,13 @@ fn call_arg_codes(em: Em, e: Expr, callee: Expr, args: [Expr]) -> own [str] {
 	var off = 0;
 	if e.is_method {
 		match callee.k {
-			EField { obj, .. } => out.push(upcast(em, obj, params[0].ty, emit_val(em, obj, want_for(params[0].ownp)))),
+			EField { obj, .. } => out.push(upcast(em, obj, params[0].ty, arg_val(em, e, 0, obj, params[0].ownp))),
 			_ => {}
 		}
 		off = 1;
 	}
 	for i, a in args {
-		out.push(upcast(em, a, params[i + off].ty, emit_val(em, a, want_for(params[i + off].ownp))));
+		out.push(upcast(em, a, params[i + off].ty, arg_val(em, e, i + off, a, params[i + off].ownp)));
 	}
 	return out;
 }
@@ -1029,9 +1062,13 @@ fn emit_builtin(em: Em, e: Expr, callee: Expr, args: [Expr]) -> own CVal {
 		match callee.k {
 			EField { obj, name } => {
 				var b = buf_new();
-				b.push("${e.ctor_name}->${member(em, name)}(${emit_val(em, obj, WBorrow)}");
-				for a in args {
-					b.push(", ${emit_val(em, a, want_for(false))}");
+				b.push("${e.ctor_name}->${member(em, name)}(${arg_val(em, e, 0, obj, false)}");
+				var off = 0;
+				if e.is_method {
+					off = 1;
+				}
+				for k, a in args {
+					b.push(", ${arg_val(em, e, k + off, a, false)}");
 				}
 				b.push(")");
 				return cv(b.take(), false);
@@ -1966,8 +2003,8 @@ fn emit_op_call(em: Em, e: Expr, op: Op, l: Expr, r: ?Expr) -> own CVal {
 		/* optionals (0.34): none first, then the impl on the two values */
 		match r {
 			some rr => {
-				let a = emit_once(em, l);
-				let b = emit_once(em, rr);
+				let a = hold_ref(em, e, 0, l.ty, emit_once(em, l));
+				let b = hold_ref(em, e, 1, rr.ty, emit_once(em, rr));
 				let call = "${f.c_name}(${upcast(em, l, ps[0].ty, a)}, ${upcast(em, rr, ps[1].ty, b)})";
 				var inner = call.dup();
 				if e.op_kind == 11 {
@@ -1981,9 +2018,9 @@ fn emit_op_call(em: Em, e: Expr, op: Op, l: Expr, r: ?Expr) -> own CVal {
 		}
 	}
 	var args: [str] = [];
-	args.push(upcast(em, l, ps[0].ty, emit_val(em, l, want_for(ps[0].ownp))));
+	args.push(upcast(em, l, ps[0].ty, arg_val(em, e, 0, l, ps[0].ownp)));
 	match r {
-		some rr => args.push(upcast(em, rr, ps[1].ty, emit_val(em, rr, want_for(ps[1].ownp)))),
+		some rr => args.push(upcast(em, rr, ps[1].ty, arg_val(em, e, 1, rr, ps[1].ownp))),
 		none => {}
 	}
 	let call = "${f.c_name}(${args.join(", ")})";
@@ -4305,12 +4342,16 @@ fn emit_closure_call(em: Em, e: Expr, callee: Expr, args: [Expr]) -> own CVal {
 	}
 	var b = buf_new();
 	b.push("((${closure_fp_type(em, t)})(${f})->fn)((${f})->env");
+	var off = 0;
+	if e.is_method {
+		off = 1;
+	}
 	for i, a in args {
 		var aown = false;
 		if i < x.elems_own.len() {
 			aown = x.elems_own[i];
 		}
-		b.push(", ${emit_val(em, a, want_for(aown))}");
+		b.push(", ${arg_val(em, e, i + off, a, aown)}");
 	}
 	b.push(")");
 	return cv(b.take(), false);

@@ -1,0 +1,31 @@
+/* a call holds a reference to an argument that code it runs may free (0.48) */
+import Gio from gir;
+
+@gtype(final)
+struct Desk {
+	act: own ?Gio.SimpleAction,
+	each: own ?fn(i64) -> i64,
+}
+
+fn twice(f: fn(i64) -> i64) -> i64 {
+	return f(1) + f(2);
+}
+
+fn main() {
+	let d = Desk { act = some Gio.SimpleAction.new("lamp", none), each = none };
+	match d.act {
+		some a => {
+			a.notify.connect(\[d = d.ref()](o, p) { d.act = none; });
+			a.set_enabled(false);
+		}
+		none => {}
+	};
+	d.each = some \[d = d.ref()](x) {
+		d.each = none;
+		return x;
+	};
+	match d.each {
+		some f => print("${twice(f)}"),
+		none => {}
+	};
+}

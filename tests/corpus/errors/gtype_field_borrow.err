@@ -25,7 +25,7 @@ gtype_field_borrow.tlw:94:12: note: `k` borrows `o.kid` here
 gtype_field_borrow.tlw:96:8: note: the borrow is used here, after the change
     96 | 	print(k.title);
        | 	      ^
-gtype_field_borrow.tlw:101:4: error[E0613]: cannot assign to `o.born` while `d` borrows `o.born`; copy what is needed of it before (`.dup()`, `.ref()`)
+gtype_field_borrow.tlw:101:4: error[E0613]: cannot assign to `o.born` while `d` borrows `o.born`; keep a reference of your own instead (`.ref()`)
    101 | 	o.born = none;
        | 	  ^
 gtype_field_borrow.tlw:100:17: note: `d` borrows `o.born` here

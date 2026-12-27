@@ -73,7 +73,8 @@ fn on_activate(app: Gtk.Application) {
 
 	/* Enter in the entry adds a row */
 	entry.activate.connect(\[weak list, weak status, var added = 0](e) {
-		let text = e.get_text();
+		/* a copy: the entry's own text goes with the next change of it */
+		let text = e.get_text().dup();
 		if text.len() == 0 {
 			return;
 		}

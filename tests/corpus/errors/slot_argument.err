@@ -1,0 +1,43 @@
+slot_argument.tlw:52:2: error[E0613]: `tuple` may free `o.name`, which it is given and still uses; keep a copy instead (`.dup()`)
+    52 | 	tuple((o.name, 1), o);
+       | 	^
+slot_argument.tlw:12:4: note: `tuple` frees it here
+    12 | 	o.name = "other".dup();
+       | 	  ^
+slot_argument.tlw:53:2: error[E0613]: `view` may free `o.name`, which it is given and still uses; keep a copy instead (`.dup()`)
+    53 | 	view(View { text = o.name }, o);
+       | 	^
+slot_argument.tlw:12:4: note: `tuple` frees it here
+    12 | 	o.name = "other".dup();
+       | 	  ^
+slot_argument.tlw:54:2: error[E0613]: `list` may free `o.name`, which it is given and still uses; keep a copy instead (`.dup()`)
+    54 | 	list([o.name], o);
+       | 	^
+slot_argument.tlw:12:4: note: `tuple` frees it here
+    12 | 	o.name = "other".dup();
+       | 	  ^
+slot_argument.tlw:55:2: error[E0613]: `taken` may free `o.name`, which it is given and still uses; keep a copy instead (`.dup()`)
+    55 | 	taken([o.name], o);
+       | 	^
+slot_argument.tlw:12:4: note: `tuple` frees it here
+    12 | 	o.name = "other".dup();
+       | 	  ^
+slot_argument.tlw:56:2: error[E0613]: `maybe` may free `o.name`, which it is given and still uses; keep a copy instead (`.dup()`)
+    56 | 	maybe(some View { text = o.name }, o);
+       | 	^
+slot_argument.tlw:12:4: note: `tuple` frees it here
+    12 | 	o.name = "other".dup();
+       | 	  ^
+slot_argument.tlw:58:2: error[E0613]: `hands_on` may free `o.name`, which it is given and still uses; keep a copy instead (`.dup()`)
+    58 | 	hands_on(v, o);
+       | 	^
+slot_argument.tlw:12:4: note: `tuple` frees it here
+    12 | 	o.name = "other".dup();
+       | 	  ^
+slot_argument.tlw:60:2: error[E0613]: this call may run code that frees `o.name`, which it is given and still uses; keep a copy instead (`.dup()`)
+    60 | 	f([o.name], o);
+       | 	^
+slot_argument.tlw:12:4: note: `tuple` frees it here
+    12 | 	o.name = "other".dup();
+       | 	  ^
+tallow: 7 errors

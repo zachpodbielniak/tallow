@@ -1,0 +1,65 @@
+/* inline C that assigns a field of an object, and a result it says it borrows (0.48) */
+@gtype(final)
+struct Note {
+	name: own str,
+	count: i64,
+}
+
+fn swap(o: Note) {
+	inline c (o) {
+		g_free (o->name);
+		o->name = g_strdup ("other");
+	};
+}
+
+fn reset(o: Note) {
+	inline c (o) {
+		g_clear_pointer (&o->name, g_free);
+		o->name = g_strdup ("none");
+	};
+}
+
+/* another object of the class may be the same one */
+fn aliased(o: Note, p: Note) {
+	let s = o.name;
+	swap(p);
+	print(s);
+	let t = o.name;
+	reset(p);
+	print(t);
+}
+
+/* `-> borrow(o)`: the C code gives out a part of o */
+fn peek(o: Note) -> borrow(o) str = inline c (o) -> str {
+	return o->name;
+}
+
+fn declared(o: Note) {
+	let s = peek(o);
+	o.name = "x".dup();
+	print(s);
+}
+
+/* no error: the C only reads that field, and writes one that owns nothing */
+fn look(o: Note) -> i64 {
+	var n = 0;
+	inline c (o, n) {
+		n = o->name == NULL ? 0 : (gint64)strlen (o->name);
+		o->count = n;
+	};
+	return n;
+}
+
+fn fine(o: Note, p: Note) {
+	let s = o.name;
+	print("${look(p)} ${s}");
+	print(peek(o));
+	o.name = "x".dup();
+}
+
+fn main() {
+	let o = Note { name = "a".dup(), count = 0 };
+	aliased(o, Note { name = "b".dup(), count = 0 });
+	declared(o);
+	fine(o, o);
+}

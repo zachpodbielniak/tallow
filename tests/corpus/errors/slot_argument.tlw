@@ -1,0 +1,64 @@
+/* a tuple, struct or array that holds a borrow of a field, given to a function that frees the field (0.48) */
+@gtype(final)
+struct Note {
+	name: own str,
+}
+
+struct View {
+	text: borrow str,
+}
+
+fn tuple(t: (borrow str, i64), o: Note) {
+	o.name = "other".dup();
+	print(t.0);
+}
+
+fn view(v: View, o: Note) {
+	o.name = "other".dup();
+	print(v.text);
+}
+
+fn list(xs: [borrow str], o: Note) {
+	o.name = "other".dup();
+	print(xs[0]);
+}
+
+fn taken(xs: own [borrow str], o: Note) {
+	o.name = "other".dup();
+	print(xs[0]);
+}
+
+fn maybe(v: ?View, o: Note) {
+	o.name = "other".dup();
+	match v {
+		some x => print(x.text),
+		none => {}
+	};
+}
+
+/* hands it on */
+fn hands_on(v: View, o: Note) {
+	view(v, o);
+}
+
+/* no error: read before the change */
+fn first(v: View, o: Note) {
+	print(v.text);
+	o.name = "other".dup();
+}
+
+fn main() {
+	let o = Note { name = "a".dup() };
+	tuple((o.name, 1), o);
+	view(View { text = o.name }, o);
+	list([o.name], o);
+	taken([o.name], o);
+	maybe(some View { text = o.name }, o);
+	let v = View { text = o.name };
+	hands_on(v, o);
+	let f: fn([borrow str], Note) = list;
+	f([o.name], o);
+	first(View { text = o.name }, o);
+	let copy = o.name.dup();
+	view(View { text = copy }, o);
+}

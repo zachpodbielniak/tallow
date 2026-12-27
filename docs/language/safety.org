@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs language safety
 #+created: 2026-12-18T22:00:00-0500
-#+updated: 2026-12-18T22:00:00-0500
-#+version: 0.40.0
+#+updated: 2026-12-26T22:20:00-0500
+#+version: 0.48.0
 
 * The rule
 :PROPERTIES:
@@ -64,14 +64,12 @@ tallow check --strict src/main.tlw             # warnings are errors, @critical 
 :PROPERTIES:
 :CUSTOM_ID: open
 :END:
-Known places where a mistake still passes in silence, so that nobody relies on a check that is not there:
+Known places where a mistake still passes in silence, and why, so that nobody relies on a check that is not there:
 
-- *=tallow render= writes C's own operators*, where signed overflow is undefined. Render with =--overflow=trap=, or compile with =-fwrapv=.
-- *Casts are not checked*: =300 as u8= is 44.
-- *Unsigned arithmetic wraps*: =0 - 1= in a =u64= is the largest one.
-- *Integer division by zero* is the processor's business in C: a signal on x86_64, 0 on aarch64.
-- *The lints go by names and literals*: a bare number called =n= that holds seconds is not found.
-- *A container inside a =@private struct=* can be changed through another name for it ([[file:newtypes.org::#private][limits]]).
-- *=@secret= does not follow copies*: what =expose()= is copied into, and on suet the value itself, is not wiped.
-- *What a GIR getter returns is not followed*: =let t = label.get_text();=, then =label.set_text("x")=, then =print(t)= uses freed memory. Write =label.get_text().dup()= (=.ref()= for an object) when it is used after another call. Fields of the program's own =@gtype= objects are followed (0.47), except where C code or another thread changes them ([[file:ownership.org::#not-covered][what the borrow checker does not cover]]).
-- *A GObject from a library* is as safe as its GIR annotations are true.
+- *=tallow render= writes C's own operators*, where signed overflow and division by zero are undefined: its output is meant to be read, and compiled by you. Render with =--overflow=trap=, or compile with =-fwrapv=.
+- *A cast of a value keeps the low bits*: =n as u8= is =n & 0xff=, which is what hashes and encoders use it for. A literal that would lose bits, =300 as u8=, is an error (0.48).
+- *Unsigned arithmetic wraps*: =0 - 1= in a =u64= is the largest one. The language defines it so, as C does; use a signed type for amounts.
+- *The lints go by names and literals*: a bare number called =n= that holds seconds is not found. Nothing else in the source says what it means.
+- *=@secret= does not follow copies*: what =expose()= is copied into, and on suet the value itself, is not wiped: once it is a plain =str= it is like any other, and suet's strings are shared by its heap.
+- *What the borrow checker cannot see*: C compiled elsewhere, other threads, =unsafe= ([[file:ownership.org::#not-covered][the list]]).
+- *A GObject from a library* is as safe as its GIR annotations are true: they are all that is known of its C.

@@ -9077,6 +9077,9 @@ fn compiler_check(c: Compiler) -> bool {
 		if bc_stats_wanted() {
 			printerr(bo.stats);
 		}
+		for h in bo.holds {
+			c.call_holds[h.dup()] = true;
+		}
 		for be in bo.errs {
 			c.d.error(be.loc, be.code, be.msg);
 			for i, nl in be.note_locs {

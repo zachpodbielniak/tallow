@@ -10,6 +10,7 @@ tests/corpus/gir/callbacks.tlw: GIR callbacks (C calling a Tallow function value
 tests/corpus/gir/signals.tlw: GObject signal handlers (C calling a Tallow function value back)
 tests/corpus/gir/out_params.tlw: GIR calls with out parameters, C arrays and counted strings
 tests/corpus/gir/empty_carray.tlw: GIR calls with C array arguments
+tests/corpus/gir/held_arguments.tlw: @gtype classes (GObject subclasses defined in Tallow) and GObject signals
 tests/corpus/gir/containers.tlw: GIR calls taking or returning GList/GHashTable containers
 examples/zoo/zoo.tlw: @gtype classes (GObject subclasses defined in Tallow)
 examples/calc/calc.tlw: inline lua and inline bash blocks

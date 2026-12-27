@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow docs reference lowering contract
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-12-19T12:00:00-0500
-#+version: 0.41.0
+#+updated: 2026-12-26T22:20:00-0500
+#+version: 0.48.0
 
 * The contract
 :PROPERTIES:
@@ -97,6 +97,7 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 |--------+---+--------|
 | =show(c.n, next(c))=, =show(next(c), next(c))= (0.48) | an operand that a later one could disturb runs first, in a variable: =tlw_o0 = (c)->n; show(tlw_o0, next(c));=; =show(k, next(c))= stays as it is ([[file:../language/syntax.org::#order][evaluation order]]) | eval_order |
 | =c.seen[c.n - 1] = next(c)= (0.48) | the value first: =tlw_o3 = next(c); g_array_index(..) = tlw_o3;= | eval_order |
+| =a.set_enabled(false)= where a handler may drop =a= (0.48) | the call holds a reference: =tlw_h2 = ((GSimpleAction *)g_object_ref(tlw_b1)); g_simple_action_set_enabled(tlw_h2, FALSE);=, =tlw_h2= with a cleanup ([[file:../language/ownership.org::#held][held]]) | held_argument |
 | =f :: borrow A -> own B= | prototype + gtk-doc comment with =(transfer none)= / =(transfer full)= | ownership |
 | =obj.method(a)= | =t_method(obj, a)= | values |
 | ="${a} has ${n}"= | =g_strdup_printf("%s has %" G_GINT64_FORMAT, a, (gint64)(n))= | values |

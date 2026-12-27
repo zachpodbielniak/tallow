@@ -1,0 +1,106 @@
+gir_getter_borrow.tlw:7:6: error[E0613]: `set_application_id` may free `app.get_application_id()` while `id` borrows it; keep a copy instead (`.dup()`)
+     7 | 	app.set_application_id("org.example.second");
+       | 	    ^
+gir_getter_borrow.tlw:6:36: note: the borrow of `app.get_application_id()` is taken here
+     6 | 	let id = app.get_application_id() ?? "none";
+       | 	                                  ^
+gir_getter_borrow.tlw:8:8: note: the borrow is used here, after the change
+     8 | 	print(id);
+       | 	      ^
+gir_getter_borrow.tlw:14:21: error[E0613]: this may free `app.get_application_id()` while `id` borrows it; keep a copy instead (`.dup()`)
+    14 | 	app.application_id = "org.example.second";
+       | 	                   ^
+gir_getter_borrow.tlw:13:36: note: the borrow of `app.get_application_id()` is taken here
+    13 | 	let id = app.get_application_id() ?? "none";
+       | 	                                  ^
+gir_getter_borrow.tlw:15:8: note: the borrow is used here, after the change
+    15 | 	print(id);
+       | 	      ^
+gir_getter_borrow.tlw:29:2: error[E0613]: `change` may free `app.get_application_id()` while `id` borrows it; keep a copy instead (`.dup()`)
+    29 | 	change(app);
+       | 	^
+gir_getter_borrow.tlw:7:6: note: `setter` frees it here
+     7 | 	app.set_application_id("org.example.second");
+       | 	    ^
+gir_getter_borrow.tlw:28:11: note: the borrow of `app.get_application_id()` is taken here
+    28 | 	let id = id_of(app);
+       | 	         ^
+gir_getter_borrow.tlw:30:8: note: the borrow is used here, after the change
+    30 | 	print(id);
+       | 	      ^
+gir_getter_borrow.tlw:40:2: error[E0613]: `both` may free `app.get_application_id()`, which it is given and still uses; keep a copy instead (`.dup()`)
+    40 | 	both(app.get_application_id() ?? "none", app);
+       | 	^
+gir_getter_borrow.tlw:7:6: note: `setter` frees it here
+     7 | 	app.set_application_id("org.example.second");
+       | 	    ^
+gir_getter_borrow.tlw:51:2: error[E0613]: `change` may free `app.get_application_id()` while `l` borrows it; keep a copy instead (`.dup()`)
+    51 | 	change(app);
+       | 	^
+gir_getter_borrow.tlw:7:6: note: `setter` frees it here
+     7 | 	app.set_application_id("org.example.second");
+       | 	    ^
+gir_getter_borrow.tlw:49:10: note: the borrow of `app.get_application_id()` is taken here
+    49 | 	let l = Label { text = app.get_application_id() ?? "" };
+       | 	        ^
+gir_getter_borrow.tlw:52:8: note: the borrow is used here, after the change
+    52 | 	print(l.text);
+       | 	      ^
+gir_getter_borrow.tlw:59:4: error[E0613]: `remove_action` may free `g.lookup_action()` while `a` borrows it; keep a reference of your own instead (`.ref()`)
+    59 | 	g.remove_action("x");
+       | 	  ^
+gir_getter_borrow.tlw:58:12: note: the borrow of `g.lookup_action()` is taken here
+    58 | 	let a = g.lookup_action("x");
+       | 	          ^
+gir_getter_borrow.tlw:60:8: note: the borrow is used here, after the change
+    60 | 	match a {
+       | 	      ^
+gir_getter_borrow.tlw:69:4: error[E0613]: this call may run code that frees `l.get_context()` while `c` borrows it; keep a reference of your own instead (`.ref()`)
+    69 | 	l.run();
+       | 	  ^
+gir_getter_borrow.tlw:7:6: note: `setter` frees it here
+     7 | 	app.set_application_id("org.example.second");
+       | 	    ^
+gir_getter_borrow.tlw:68:12: note: the borrow of `l.get_context()` is taken here
+    68 | 	let c = l.get_context();
+       | 	          ^
+gir_getter_borrow.tlw:70:2: note: the borrow is used here, after the change
+    70 | 	c.wakeup();
+       | 	^
+gir_getter_borrow.tlw:79:2: error[E0613]: code that this runs (a handler, a callback, a finalizer) may free `app.get_application_id()` while `a` borrows it; keep a copy instead (`.dup()`)
+    79 | 	quit();
+       | 	^
+gir_getter_borrow.tlw:7:6: note: `setter` frees it here
+     7 | 	app.set_application_id("org.example.second");
+       | 	    ^
+gir_getter_borrow.tlw:77:35: note: the borrow of `app.get_application_id()` is taken here
+    77 | 	let a = app.get_application_id() ?? "";
+       | 	                                 ^
+gir_getter_borrow.tlw:80:8: note: the borrow is used here, after the change
+    80 | 	print(a);
+       | 	      ^
+gir_getter_borrow.tlw:82:2: error[E0613]: this call may run code that frees `app.get_application_id()` while `b` borrows it; keep a copy instead (`.dup()`)
+    82 | 	touch(app);
+       | 	^
+gir_getter_borrow.tlw:7:6: note: `setter` frees it here
+     7 | 	app.set_application_id("org.example.second");
+       | 	    ^
+gir_getter_borrow.tlw:81:35: note: the borrow of `app.get_application_id()` is taken here
+    81 | 	let b = app.get_application_id() ?? "";
+       | 	                                 ^
+gir_getter_borrow.tlw:83:8: note: the borrow is used here, after the change
+    83 | 	print(b);
+       | 	      ^
+gir_getter_borrow.tlw:85:2: error[E0613]: code that this runs (a handler, a callback, a finalizer) may free `app.get_application_id()` while `d` borrows it; keep a copy instead (`.dup()`)
+    85 | 	inline c (app) {
+       | 	^
+gir_getter_borrow.tlw:7:6: note: `setter` frees it here
+     7 | 	app.set_application_id("org.example.second");
+       | 	    ^
+gir_getter_borrow.tlw:84:35: note: the borrow of `app.get_application_id()` is taken here
+    84 | 	let d = app.get_application_id() ?? "";
+       | 	                                 ^
+gir_getter_borrow.tlw:88:8: note: the borrow is used here, after the change
+    88 | 	print(d);
+       | 	      ^
+tallow: 10 errors
