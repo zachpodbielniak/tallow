@@ -9249,6 +9249,13 @@ static G_GNUC_UNUSED const gchar *
 tc_emit_assign_op_text(
 	TcAstOp op
 );
+static G_GNUC_UNUSED gchar *
+tc_emit_place_once(
+	TcEmitEm *em,
+	TcAstExpr *target,
+	const gchar *lhs,
+	GString *core
+);
 static G_GNUC_UNUSED void
 tc_emit_emit_assign(
 	TcEmitEm *em,
@@ -66146,6 +66153,40 @@ tc_emit_assign_op_text(
 }
 
 /*
+ * tc_emit_place_once:
+ * @em: (transfer none): a `Em`
+ * @target: (transfer none): a `Expr`
+ * @lhs: (transfer none): a `str`
+ * @core: (transfer none): a `Buf`
+ *
+ * Defined at emit.tlw:4567.
+ *
+ * Returns: (transfer full): a `str`
+ */
+static gchar *
+tc_emit_place_once(
+	TcEmitEm *em,
+	TcAstExpr *target,
+	const gchar *lhs,
+	GString *core
+){
+	g_autofree gchar *at = NULL;
+	if (tc_emit_is_pure((em)->c, target)) {
+		return g_strdup(lhs);
+	}
+	{
+		g_autofree gchar *tlw_t0 = NULL;
+		g_autofree gchar *tlw_t1 = NULL;
+		at = tc_emit_stmt_tmp_raw(em, (tlw_t1 = g_strdup_printf("%s *", (tlw_t0 = tc_emit_ctype(em, (target)->ty, FALSE)))), "NULL", "s");
+	}
+	{
+		g_autofree gchar *tlw_t2 = NULL;
+		tlw_buf_push(core, (tlw_t2 = g_strdup_printf("%s = &%s;\n", at, lhs)));
+	}
+	return g_strdup_printf("(*%s)", at);
+}
+
+/*
  * tc_emit_emit_assign:
  * @em: (transfer none): a `Em`
  * @target: (transfer none): a `Expr`
@@ -66154,7 +66195,7 @@ tc_emit_assign_op_text(
  * @op: a `Op`
  * @core: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:4568.
+ * Defined at emit.tlw:4581.
  */
 static void
 tc_emit_emit_assign(
@@ -66170,7 +66211,6 @@ tc_emit_emit_assign(
 	if (compound) {
 		g_autofree gchar *vc = NULL;
 		g_autofree gchar *lhs = NULL;
-		g_autofree gchar *divided = NULL;
 		vc = tc_emit_emit_val(em, value, TC_EMIT_WANT_W_BORROW);
 		lhs = tc_emit_emit_val(em, target, TC_EMIT_WANT_W_BORROW);
 		if (((tlw_str_len(tc_emit_trap_op(op)) > 0) && tc_emit_traps(c, (target)->ty))) {
@@ -66181,27 +66221,34 @@ tc_emit_emit_assign(
 			}
 			return;
 		}
-		divided = tc_emit_emit_division(em, op, (target)->ty, value, lhs, vc, (target)->loc);
-		if ((tlw_str_len(divided) > 0)) {
-			{
-				g_autofree gchar *tlw_t2 = NULL;
-				tlw_buf_push(core, (tlw_t2 = g_strdup_printf("%s = %s;\n", lhs, divided)));
+		{
+			g_autofree gchar *tlw_t2 = NULL;
+			if ((tlw_str_len((tlw_t2 = tc_emit_emit_division(em, op, (target)->ty, value, lhs, vc, (target)->loc))) > 0)) {
+				g_autofree gchar *place = NULL;
+				place = tc_emit_place_once(em, target, lhs, core);
+				{
+					g_autofree gchar *tlw_t3 = NULL;
+					g_autofree gchar *tlw_t4 = NULL;
+					tlw_buf_push(core, (tlw_t4 = g_strdup_printf("%s = %s;\n", place, (tlw_t3 = tc_emit_emit_division(em, op, (target)->ty, value, place, vc, (target)->loc)))));
+				}
+				return;
 			}
-			return;
 		}
 		if (tc_emit_is_narrow((((TcTyType *)g_ptr_array_index((c)->types, tlw_index((target)->ty, (c)->types->len))))->kind)) {
+			g_autofree gchar *place_2 = NULL;
+			place_2 = tc_emit_place_once(em, target, lhs, core);
 			{
-				g_autofree gchar *tlw_t3 = NULL;
-				const gchar *tlw_o4 = NULL;
 				g_autofree gchar *tlw_t5 = NULL;
-				tlw_o4 = (tlw_t3 = tc_emit_ctype(em, (target)->ty, FALSE));
-				tlw_buf_push(core, (tlw_t5 = g_strdup_printf("%s = (%s)(%s %s %s);\n", lhs, tlw_o4, lhs, tc_emit_op_text(op), vc)));
+				const gchar *tlw_o6 = NULL;
+				g_autofree gchar *tlw_t7 = NULL;
+				tlw_o6 = (tlw_t5 = tc_emit_ctype(em, (target)->ty, FALSE));
+				tlw_buf_push(core, (tlw_t7 = g_strdup_printf("%s = (%s)(%s %s %s);\n", place_2, tlw_o6, place_2, tc_emit_op_text(op), vc)));
 			}
 		}
 		else {
 			{
-				g_autofree gchar *tlw_t6 = NULL;
-				tlw_buf_push(core, (tlw_t6 = g_strdup_printf("%s %s %s;\n", lhs, tc_emit_assign_op_text(op), vc)));
+				g_autofree gchar *tlw_t8 = NULL;
+				tlw_buf_push(core, (tlw_t8 = g_strdup_printf("%s %s %s;\n", lhs, tc_emit_assign_op_text(op), vc)));
 			}
 		}
 		return;
@@ -66224,13 +66271,13 @@ tc_emit_emit_assign(
 				id = (((TcTyType *)g_ptr_array_index((c)->types, tlw_index((s)->ty, (c)->types->len))))->tuple_id;
 				v = tc_emit_emit_val(em, value, TC_EMIT_WANT_W_OWN);
 				{
-					g_autofree gchar *tlw_t7 = NULL;
-					g_autofree gchar *tlw_t8 = NULL;
-					tmp = tc_emit_stmt_tmp_raw(em, (tlw_t7 = tc_emit_ctype(em, (s)->ty, TRUE)), (tlw_t8 = g_strdup_printf("tlw_tuple%" G_GINT64_FORMAT "_zero()", (gint64)(id))), "n");
+					g_autofree gchar *tlw_t9 = NULL;
+					g_autofree gchar *tlw_t10 = NULL;
+					tmp = tc_emit_stmt_tmp_raw(em, (tlw_t9 = tc_emit_ctype(em, (s)->ty, TRUE)), (tlw_t10 = g_strdup_printf("tlw_tuple%" G_GINT64_FORMAT "_zero()", (gint64)(id))), "n");
 				}
 				{
-					g_autofree gchar *tlw_t9 = NULL;
-					tlw_buf_push(core, (tlw_t9 = g_strdup_printf("%s = %s;\ntlw_tuple%" G_GINT64_FORMAT "_clear(&%s);\n%s = %s;\n", tmp, v, (gint64)(id), (s)->c_name, (s)->c_name, tmp)));
+					g_autofree gchar *tlw_t11 = NULL;
+					tlw_buf_push(core, (tlw_t11 = g_strdup_printf("%s = %s;\ntlw_tuple%" G_GINT64_FORMAT "_clear(&%s);\n%s = %s;\n", tmp, v, (gint64)(id), (s)->c_name, (s)->c_name, tmp)));
 				}
 				return;
 			}
@@ -66241,29 +66288,29 @@ tc_emit_emit_assign(
 				s_2 = ((TcTySym *)g_ptr_array_index((c)->syms, tlw_index((target)->sym, (c)->syms->len)));
 				v_2 = tc_emit_emit_val(em, value, TC_EMIT_WANT_W_OWN);
 				{
-					g_autofree gchar *tlw_t10 = NULL;
-					tmp_2 = tc_emit_stmt_tmp_raw(em, (tlw_t10 = tc_emit_ctype(em, (s_2)->ty, TRUE)), "NULL", "n");
+					g_autofree gchar *tlw_t12 = NULL;
+					tmp_2 = tc_emit_stmt_tmp_raw(em, (tlw_t12 = tc_emit_ctype(em, (s_2)->ty, TRUE)), "NULL", "n");
 				}
 				{
-					g_autofree gchar *tlw_t11 = NULL;
-					g_autofree gchar *tlw_t12 = NULL;
-					tlw_buf_push(core, (tlw_t12 = g_strdup_printf("%s = %s;\ng_clear_pointer(&%s, %s);\n%s = %s;\n", tmp_2, v_2, (s_2)->c_name, (tlw_t11 = tc_emit_free_fn(em, (s_2)->ty)), (s_2)->c_name, tmp_2)));
+					g_autofree gchar *tlw_t13 = NULL;
+					g_autofree gchar *tlw_t14 = NULL;
+					tlw_buf_push(core, (tlw_t14 = g_strdup_printf("%s = %s;\ng_clear_pointer(&%s, %s);\n%s = %s;\n", tmp_2, v_2, (s_2)->c_name, (tlw_t13 = tc_emit_free_fn(em, (s_2)->ty)), (s_2)->c_name, tmp_2)));
 				}
 				return;
 			}
 			cn = g_strdup(name);
 			if (((target)->sym >= 0)) {
 				{
-					gchar *tlw_n13 = NULL;
-					tlw_n13 = g_strdup((((TcTySym *)g_ptr_array_index((c)->syms, tlw_index((target)->sym, (c)->syms->len))))->c_name);
+					gchar *tlw_n15 = NULL;
+					tlw_n15 = g_strdup((((TcTySym *)g_ptr_array_index((c)->syms, tlw_index((target)->sym, (c)->syms->len))))->c_name);
 					g_clear_pointer(&cn, g_free);
-					cn = tlw_n13;
+					cn = tlw_n15;
 				}
 			}
 			{
-				g_autofree gchar *tlw_t14 = NULL;
-				g_autofree gchar *tlw_t15 = NULL;
-				tlw_buf_push(core, (tlw_t15 = g_strdup_printf("%s = %s;\n", cn, (tlw_t14 = tc_emit_emit_val(em, value, TC_EMIT_WANT_W_BORROW)))));
+				g_autofree gchar *tlw_t16 = NULL;
+				g_autofree gchar *tlw_t17 = NULL;
+				tlw_buf_push(core, (tlw_t17 = g_strdup_printf("%s = %s;\n", cn, (tlw_t16 = tc_emit_emit_val(em, value, TC_EMIT_WANT_W_BORROW)))));
 			}
 		}
 		else if ((((target)->k)->tag == TC_AST_EXPR_K_E_FIELD)) {
@@ -66285,27 +66332,27 @@ tc_emit_emit_assign(
 				owns = (g_array_index((x)->elems_own, gboolean, tlw_index((target)->vidx, (x)->elems_own->len)) && tc_ty_is_pointer(c, (target)->ty));
 				vc_2 = tc_emit_emit_val(em, value, tc_emit_want_for(owns));
 				{
-					g_autofree gchar *tlw_t16 = NULL;
-					const gchar *tlw_o17 = NULL;
-					tlw_o17 = (tlw_t16 = tc_emit_emit_val(em, obj, TC_EMIT_WANT_W_BORROW));
-					el = g_strdup_printf("(%s).f%" G_GINT64_FORMAT, tlw_o17, (gint64)((target)->vidx));
+					g_autofree gchar *tlw_t18 = NULL;
+					const gchar *tlw_o19 = NULL;
+					tlw_o19 = (tlw_t18 = tc_emit_emit_val(em, obj, TC_EMIT_WANT_W_BORROW));
+					el = g_strdup_printf("(%s).f%" G_GINT64_FORMAT, tlw_o19, (gint64)((target)->vidx));
 				}
 				if (owns) {
 					g_autofree gchar *tmp_3 = NULL;
 					{
-						g_autofree gchar *tlw_t18 = NULL;
-						tmp_3 = tc_emit_stmt_tmp_raw(em, (tlw_t18 = tc_emit_ctype(em, (target)->ty, TRUE)), "NULL", "n");
+						g_autofree gchar *tlw_t20 = NULL;
+						tmp_3 = tc_emit_stmt_tmp_raw(em, (tlw_t20 = tc_emit_ctype(em, (target)->ty, TRUE)), "NULL", "n");
 					}
 					{
-						g_autofree gchar *tlw_t19 = NULL;
-						g_autofree gchar *tlw_t20 = NULL;
-						tlw_buf_push(core, (tlw_t20 = g_strdup_printf("%s = %s;\ng_clear_pointer(&%s, %s);\n%s = %s;\n", tmp_3, vc_2, el, (tlw_t19 = tc_emit_free_fn(em, (target)->ty)), el, tmp_3)));
+						g_autofree gchar *tlw_t21 = NULL;
+						g_autofree gchar *tlw_t22 = NULL;
+						tlw_buf_push(core, (tlw_t22 = g_strdup_printf("%s = %s;\ng_clear_pointer(&%s, %s);\n%s = %s;\n", tmp_3, vc_2, el, (tlw_t21 = tc_emit_free_fn(em, (target)->ty)), el, tmp_3)));
 					}
 				}
 				else {
 					{
-						g_autofree gchar *tlw_t21 = NULL;
-						tlw_buf_push(core, (tlw_t21 = g_strdup_printf("%s = %s;\n", el, vc_2)));
+						g_autofree gchar *tlw_t23 = NULL;
+						tlw_buf_push(core, (tlw_t23 = g_strdup_printf("%s = %s;\n", el, vc_2)));
 					}
 				}
 				return;
@@ -66316,14 +66363,14 @@ tc_emit_emit_assign(
 				p = tc_ty_item_of(c, (target)->item);
 				vc_3 = tc_emit_emit_val(em, value, TC_EMIT_WANT_W_BORROW);
 				{
-					g_autofree gchar *tlw_t22 = NULL;
-					const gchar *tlw_o23 = NULL;
-					const gchar *tlw_o24 = NULL;
-					g_autofree gchar *tlw_t25 = NULL;
-					g_autofree gchar *tlw_t26 = NULL;
-					tlw_o23 = (tlw_t22 = tc_emit_emit_val(em, obj, TC_EMIT_WANT_W_BORROW));
-					tlw_o24 = (p)->c_name;
-					tlw_buf_push(core, (tlw_t26 = g_strdup_printf("g_object_set(%s, \"%s\", (%s)(%s), NULL);\n", tlw_o23, tlw_o24, (tlw_t25 = tc_emit_ctype(em, (target)->ty, FALSE)), vc_3)));
+					g_autofree gchar *tlw_t24 = NULL;
+					const gchar *tlw_o25 = NULL;
+					const gchar *tlw_o26 = NULL;
+					g_autofree gchar *tlw_t27 = NULL;
+					g_autofree gchar *tlw_t28 = NULL;
+					tlw_o25 = (tlw_t24 = tc_emit_emit_val(em, obj, TC_EMIT_WANT_W_BORROW));
+					tlw_o26 = (p)->c_name;
+					tlw_buf_push(core, (tlw_t28 = g_strdup_printf("g_object_set(%s, \"%s\", (%s)(%s), NULL);\n", tlw_o25, tlw_o26, (tlw_t27 = tc_emit_ctype(em, (target)->ty, FALSE)), vc_3)));
 				}
 				return;
 			}
@@ -66352,35 +66399,35 @@ tc_emit_emit_assign(
 				TcAstItem *oi = NULL;
 				oi = tc_ty_item_of(c, owner);
 				{
-					g_autofree gchar *tlw_t27 = NULL;
-					tlw_buf_push(core, (tlw_t27 = g_strdup_printf("%s_set_%s((%s *)(%s), %s);\n", (oi)->c_snake, name_2, (oi)->c_name, o, vc_4)));
+					g_autofree gchar *tlw_t29 = NULL;
+					tlw_buf_push(core, (tlw_t29 = g_strdup_printf("%s_set_%s((%s *)(%s), %s);\n", (oi)->c_snake, name_2, (oi)->c_name, o, vc_4)));
 				}
 				return;
 			}
 			if (((owner >= 0) && (owner != (((TcTyType *)g_ptr_array_index((c)->types, tlw_index((obj)->ty, (c)->types->len))))->item))) {
 				{
-					gchar *tlw_n28 = NULL;
-					tlw_n28 = g_strdup_printf("((%s *)(%s))", (tc_ty_item_of(c, owner))->c_name, o);
+					gchar *tlw_n30 = NULL;
+					tlw_n30 = g_strdup_printf("((%s *)(%s))", (tc_ty_item_of(c, owner))->c_name, o);
 					g_clear_pointer(&o, g_free);
-					o = tlw_n28;
+					o = tlw_n30;
 				}
 			}
 			if (owns_2) {
 				g_autofree gchar *tmp_4 = NULL;
 				{
-					g_autofree gchar *tlw_t29 = NULL;
-					tmp_4 = tc_emit_stmt_tmp_raw(em, (tlw_t29 = tc_emit_ctype(em, (target)->ty, TRUE)), "NULL", "n");
+					g_autofree gchar *tlw_t31 = NULL;
+					tmp_4 = tc_emit_stmt_tmp_raw(em, (tlw_t31 = tc_emit_ctype(em, (target)->ty, TRUE)), "NULL", "n");
 				}
 				{
-					g_autofree gchar *tlw_t30 = NULL;
-					g_autofree gchar *tlw_t31 = NULL;
-					tlw_buf_push(core, (tlw_t31 = g_strdup_printf("%s = %s;\ng_clear_pointer(&(%s)->%s, %s);\n(%s)->%s = %s;\n", tmp_4, vc_4, o, mname, (tlw_t30 = tc_emit_free_fn(em, (target)->ty)), o, mname, tmp_4)));
+					g_autofree gchar *tlw_t32 = NULL;
+					g_autofree gchar *tlw_t33 = NULL;
+					tlw_buf_push(core, (tlw_t33 = g_strdup_printf("%s = %s;\ng_clear_pointer(&(%s)->%s, %s);\n(%s)->%s = %s;\n", tmp_4, vc_4, o, mname, (tlw_t32 = tc_emit_free_fn(em, (target)->ty)), o, mname, tmp_4)));
 				}
 				return;
 			}
 			{
-				g_autofree gchar *tlw_t32 = NULL;
-				tlw_buf_push(core, (tlw_t32 = g_strdup_printf("(%s)->%s = %s;\n", o, mname, vc_4)));
+				g_autofree gchar *tlw_t34 = NULL;
+				tlw_buf_push(core, (tlw_t34 = g_strdup_printf("(%s)->%s = %s;\n", o, mname, vc_4)));
 			}
 		}
 		else if ((((target)->k)->tag == TC_AST_EXPR_K_E_INDEX)) {
@@ -66401,8 +66448,8 @@ tc_emit_emit_assign(
 				ic = tc_emit_emit_val(em, index_, TC_EMIT_WANT_W_BORROW);
 				if (tc_ty_is_pointer(c, (x_2)->elem)) {
 					{
-						g_autofree gchar *tlw_t33 = NULL;
-						tlw_buf_push(core, (tlw_t33 = g_strdup_printf("tlw_ptr_array_set(%s, %s, %s);\n", a, ic, vc_5)));
+						g_autofree gchar *tlw_t35 = NULL;
+						tlw_buf_push(core, (tlw_t35 = g_strdup_printf("tlw_ptr_array_set(%s, %s, %s);\n", a, ic, vc_5)));
 					}
 				}
 				else {
@@ -66412,23 +66459,23 @@ tc_emit_emit_assign(
 						g_autofree gchar *slot = NULL;
 						ect = tc_emit_ctype(em, (x_2)->elem, FALSE);
 						{
-							g_autofree gchar *tlw_t34 = NULL;
-							nv = tc_emit_stmt_tmp_raw(em, ect, (tlw_t34 = tc_emit_zero_of(em, (x_2)->elem)), "n");
-						}
-						{
-							g_autofree gchar *tlw_t35 = NULL;
-							slot = tc_emit_stmt_tmp_raw(em, (tlw_t35 = g_strdup_printf("%s *", ect)), "NULL", "s");
-						}
-						{
 							g_autofree gchar *tlw_t36 = NULL;
-							tlw_buf_push(core, (tlw_t36 = g_strdup_printf("%s = %s;\n%s = &g_array_index(%s, %s, tlw_index(%s, %s->len));\ntlw_tuple%" G_GINT64_FORMAT "_clear(%s);\n*%s = %s;\n", nv, vc_5, slot, a, ect, ic, a, (gint64)((((TcTyType *)g_ptr_array_index((c)->types, tlw_index((x_2)->elem, (c)->types->len))))->tuple_id), slot, slot, nv)));
+							nv = tc_emit_stmt_tmp_raw(em, ect, (tlw_t36 = tc_emit_zero_of(em, (x_2)->elem)), "n");
+						}
+						{
+							g_autofree gchar *tlw_t37 = NULL;
+							slot = tc_emit_stmt_tmp_raw(em, (tlw_t37 = g_strdup_printf("%s *", ect)), "NULL", "s");
+						}
+						{
+							g_autofree gchar *tlw_t38 = NULL;
+							tlw_buf_push(core, (tlw_t38 = g_strdup_printf("%s = %s;\n%s = &g_array_index(%s, %s, tlw_index(%s, %s->len));\ntlw_tuple%" G_GINT64_FORMAT "_clear(%s);\n*%s = %s;\n", nv, vc_5, slot, a, ect, ic, a, (gint64)((((TcTyType *)g_ptr_array_index((c)->types, tlw_index((x_2)->elem, (c)->types->len))))->tuple_id), slot, slot, nv)));
 						}
 					}
 					else {
 						{
-							g_autofree gchar *tlw_t37 = NULL;
-							g_autofree gchar *tlw_t38 = NULL;
-							tlw_buf_push(core, (tlw_t38 = g_strdup_printf("g_array_index(%s, %s, tlw_index(%s, %s->len)) = %s;\n", a, (tlw_t37 = tc_emit_ctype(em, (x_2)->elem, FALSE)), ic, a, vc_5)));
+							g_autofree gchar *tlw_t39 = NULL;
+							g_autofree gchar *tlw_t40 = NULL;
+							tlw_buf_push(core, (tlw_t40 = g_strdup_printf("g_array_index(%s, %s, tlw_index(%s, %s->len)) = %s;\n", a, (tlw_t39 = tc_emit_ctype(em, (x_2)->elem, FALSE)), ic, a, vc_5)));
 						}
 					}
 				}
@@ -66442,8 +66489,8 @@ tc_emit_emit_assign(
 				a_2 = tc_emit_emit_val(em, obj_2, TC_EMIT_WANT_W_BORROW);
 				k = tc_emit_map_key_code(em, (x_2)->key, index_);
 				{
-					g_autofree gchar *tlw_t39 = NULL;
-					tlw_buf_push(core, (tlw_t39 = g_strdup_printf("g_hash_table_insert(%s, %s, %s);\n", a_2, k, v_3)));
+					g_autofree gchar *tlw_t41 = NULL;
+					tlw_buf_push(core, (tlw_t41 = g_strdup_printf("g_hash_table_insert(%s, %s, %s);\n", a_2, k, v_3)));
 				}
 			}
 		}
@@ -66458,7 +66505,7 @@ tc_emit_emit_assign(
  * @e: (transfer none): a `Expr`
  * @core: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:4708.
+ * Defined at emit.tlw:4722.
  */
 static void
 tc_emit_emit_expr_stmt(
@@ -66529,7 +66576,7 @@ tc_emit_emit_expr_stmt(
  * @body: (transfer none): a `Block`
  * @out: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:4743.
+ * Defined at emit.tlw:4757.
  */
 static void
 tc_emit_emit_for(
@@ -66790,7 +66837,7 @@ tc_emit_emit_for(
  * @s: (transfer none): a `Stmt`
  * @out: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:4847.
+ * Defined at emit.tlw:4861.
  */
 static void
 tc_emit_emit_stmt(
@@ -67077,7 +67124,7 @@ tc_emit_emit_stmt(
  * @target: (transfer none): a `str`
  * @want: a `Want`
  *
- * Defined at emit.tlw:4969.
+ * Defined at emit.tlw:4983.
  *
  * Returns: (transfer full): a `str`
  */
@@ -67139,7 +67186,7 @@ tc_emit_emit_block(
  * @em: (transfer none): a `Em`
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:4997.
+ * Defined at emit.tlw:5011.
  *
  * Returns: (transfer full): a `str`
  */
@@ -67167,7 +67214,7 @@ tc_emit_fn_ret_ctype(
  * @c: (transfer none): a `Compiler`
  * @m: a `i64`
  *
- * Defined at emit.tlw:5018.
+ * Defined at emit.tlw:5032.
  *
  * Returns: a `bool`
  */
@@ -67184,7 +67231,7 @@ tc_emit_module_c_is_static(
  * @c: (transfer none): a `Compiler`
  * @it: (transfer none): a `Item`
  *
- * Defined at emit.tlw:5027.
+ * Defined at emit.tlw:5041.
  *
  * Returns: (transfer full): a `str`
  */
@@ -67203,7 +67250,7 @@ tc_emit_imported_storage_class(
  * tc_emit_make_imported_functions_internal:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at emit.tlw:5035.
+ * Defined at emit.tlw:5049.
  */
 static void
 tc_emit_make_imported_functions_internal(
@@ -67238,7 +67285,7 @@ tc_emit_make_imported_functions_internal(
  * @c: (transfer none): a `Compiler`
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:5048.
+ * Defined at emit.tlw:5062.
  *
  * Returns: a `bool`
  */
@@ -67255,7 +67302,7 @@ tc_emit_has_out_result(
  * @c: (transfer none): a `Compiler`
  * @prm: (transfer none): a `Param`
  *
- * Defined at emit.tlw:5052.
+ * Defined at emit.tlw:5066.
  *
  * Returns: (transfer full): a `str`
  */
@@ -67280,7 +67327,7 @@ tc_emit_param_cname(
  * @c: (transfer none): a `Compiler`
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:5065.
+ * Defined at emit.tlw:5079.
  *
  * Returns: a `bool`
  */
@@ -67298,7 +67345,7 @@ tc_emit_fn_signature_is_static(
  * @f: (transfer none): a `Item`
  * @proto: a `bool`
  *
- * Defined at emit.tlw:5071.
+ * Defined at emit.tlw:5085.
  *
  * Returns: (transfer full): a `str`
  */
@@ -67323,7 +67370,7 @@ tc_emit_contract_body_signature(
  * @f: (transfer none): a `Item`
  * @proto: a `bool`
  *
- * Defined at emit.tlw:5078.
+ * Defined at emit.tlw:5092.
  *
  * Returns: (transfer full): a `str`
  */
@@ -67444,7 +67491,7 @@ tc_emit_fn_signature(
  * @em: (transfer none): a `Em`
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:5144.
+ * Defined at emit.tlw:5158.
  *
  * Returns: (transfer full): a `str`
  */
@@ -67561,7 +67608,7 @@ tc_emit_fn_doc(
  * @em: (transfer none): a `Em`
  * @k: (transfer none): a `Contract`
  *
- * Defined at emit.tlw:5211.
+ * Defined at emit.tlw:5225.
  *
  * Returns: (transfer full): a `str`
  */
@@ -67615,7 +67662,7 @@ tc_emit_contract_check(
  * @f: (transfer none): a `Item`
  * @kind: (transfer none): a `str`
  *
- * Defined at emit.tlw:5235.
+ * Defined at emit.tlw:5249.
  *
  * Returns: a `bool`
  */
@@ -67643,7 +67690,7 @@ tc_emit_has_contract(
  * @f: (transfer none): a `Item`
  * @out: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:5249.
+ * Defined at emit.tlw:5263.
  */
 static void
 tc_emit_emit_contract_wrapper(
@@ -67812,7 +67859,7 @@ tc_emit_emit_contract_wrapper(
  * @e: (transfer none): a `Expr`
  * @operand: (transfer none): a `Expr`
  *
- * Defined at emit.tlw:5316.
+ * Defined at emit.tlw:5330.
  *
  * Returns: (transfer full): a `CVal`
  */
@@ -67883,7 +67930,7 @@ tc_emit_emit_old(
  * @range: a `bool`
  * @body: (transfer none): a `Expr`
  *
- * Defined at emit.tlw:5345.
+ * Defined at emit.tlw:5359.
  *
  * Returns: (transfer full): a `CVal`
  */
@@ -68058,7 +68105,7 @@ tc_emit_emit_quant(
  * @id: a `i64`
  * @out: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:5416.
+ * Defined at emit.tlw:5430.
  */
 static void
 tc_emit_emit_fn(
@@ -68341,7 +68388,7 @@ tc_emit_emit_fn(
  * @defs: (transfer none): a `Buf`
  * @header: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:5549.
+ * Defined at emit.tlw:5563.
  */
 static void
 tc_emit_emit_struct_helpers(
@@ -68490,7 +68537,7 @@ tc_emit_emit_struct_helpers(
  * @defs: (transfer none): a `Buf`
  * @header: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:5613.
+ * Defined at emit.tlw:5627.
  */
 static void
 tc_emit_emit_refcount_helpers(
@@ -68598,7 +68645,7 @@ tc_emit_emit_refcount_helpers(
  * @protos: (transfer none): a `Buf`
  * @defs: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:5650.
+ * Defined at emit.tlw:5664.
  */
 static void
 tc_emit_emit_sum_helpers(
@@ -68748,7 +68795,7 @@ tc_emit_emit_sum_helpers(
  * @em: (transfer none): a `Em`
  * @it: (transfer none): a `Item`
  *
- * Defined at emit.tlw:5699.
+ * Defined at emit.tlw:5713.
  *
  * Returns: (transfer full): a `str`
  */
@@ -68858,7 +68905,7 @@ tc_emit_type_doc(
  * @henums: (transfer none): a `Buf`
  * @htypes: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:5741.
+ * Defined at emit.tlw:5755.
  */
 static void
 tc_emit_emit_types(
@@ -69268,7 +69315,7 @@ tc_emit_emit_types(
  * @em: (transfer none): a `Em`
  * @it: (transfer none): a `Item`
  *
- * Defined at emit.tlw:5924.
+ * Defined at emit.tlw:5938.
  *
  * Returns: (transfer full): a `str`
  */
@@ -69334,7 +69381,7 @@ tc_emit_emit_enum_helpers(
  * @types: (transfer none): a `Buf`
  * @clears_out: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:5954.
+ * Defined at emit.tlw:5968.
  */
 static void
 tc_emit_emit_tuple_types(
@@ -69490,7 +69537,7 @@ tc_emit_emit_tuple_types(
  * @src: (transfer none): a `str`
  * @out_name: (transfer none): a `str`
  *
- * Defined at emit.tlw:6015.
+ * Defined at emit.tlw:6029.
  *
  * Returns: (transfer full): a `str`
  */
@@ -69652,7 +69699,7 @@ tc_emit_reindent(
  * @em: (transfer none): a `Em`
  * @out: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:6125.
+ * Defined at emit.tlw:6139.
  */
 static void
 tc_emit_emit_main_wrapper(
@@ -69765,7 +69812,7 @@ tc_emit_emit_main_wrapper(
  * @em: (transfer none): a `Em`
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:6197.
+ * Defined at emit.tlw:6211.
  *
  * Returns: (transfer full): a `[str]`
  */
@@ -69816,7 +69863,7 @@ tc_emit_rl_param_types(
  * @em: (transfer none): a `Em`
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:6216.
+ * Defined at emit.tlw:6230.
  *
  * Returns: (transfer full): a `str`
  */
@@ -69861,7 +69908,7 @@ tc_emit_rl_args(
  * @em: (transfer none): a `Em`
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:6235.
+ * Defined at emit.tlw:6249.
  *
  * Returns: (transfer full): a `str`
  */
@@ -69894,7 +69941,7 @@ tc_emit_rl_signature(
  * @em: (transfer none): a `Em`
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:6245.
+ * Defined at emit.tlw:6259.
  *
  * Returns: (transfer full): a `str`
  */
@@ -69928,7 +69975,7 @@ tc_emit_rl_member(
  * @em: (transfer none): a `Em`
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:6259.
+ * Defined at emit.tlw:6273.
  *
  * Returns: (transfer full): a `str`
  */
@@ -69977,7 +70024,7 @@ tc_emit_rl_thunk(
  * @members: (transfer none): a `str`
  * @inits: (transfer none): a `[str]`
  *
- * Defined at emit.tlw:6272.
+ * Defined at emit.tlw:6286.
  *
  * Returns: (transfer full): a `str`
  */
@@ -70017,7 +70064,7 @@ tc_emit_rl_table(
  * @types: (transfer none): a `str`
  * @has_state: a `bool`
  *
- * Defined at emit.tlw:6285.
+ * Defined at emit.tlw:6299.
  *
  * Returns: (transfer full): a `str`
  */
@@ -70074,7 +70121,7 @@ tc_emit_rl_info(
  * @m: a `i64`
  * @name: (transfer none): a `str`
  *
- * Defined at emit.tlw:6310.
+ * Defined at emit.tlw:6324.
  *
  * Returns: (transfer full): a `str`
  */
@@ -70109,7 +70156,7 @@ tc_emit_state_cname(
  * @em: (transfer none): a `Em`
  * @sid: a `i64`
  *
- * Defined at emit.tlw:6318.
+ * Defined at emit.tlw:6332.
  *
  * Returns: (transfer full): a `str`
  */
@@ -70142,7 +70189,7 @@ tc_emit_state_protos(
  * @em: (transfer none): a `Em`
  * @sid: a `i64`
  *
- * Defined at emit.tlw:6333.
+ * Defined at emit.tlw:6347.
  *
  * Returns: (transfer full): a `str`
  */
@@ -70217,7 +70264,7 @@ tc_emit_state_defs(
  * @em: (transfer none): a `Em`
  * @sid: a `i64`
  *
- * Defined at emit.tlw:6361.
+ * Defined at emit.tlw:6375.
  *
  * Returns: (transfer full): a `str`
  */
@@ -70309,7 +70356,7 @@ tc_emit_state_reload_row(
  * tc_emit_lua_host_used:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at emit.tlw:6404.
+ * Defined at emit.tlw:6418.
  *
  * Returns: a `bool`
  */
@@ -70338,7 +70385,7 @@ tc_emit_lua_host_used(
 /*
  * tc_emit_lua_host_support:
  *
- * Defined at emit.tlw:6424.
+ * Defined at emit.tlw:6438.
  *
  * Returns: (transfer full): a `str`
  */
@@ -70368,7 +70415,7 @@ tc_emit_lua_host_support(
  * @dst: (transfer none): a `str`
  * @lname: (transfer none): a `str`
  *
- * Defined at emit.tlw:6442.
+ * Defined at emit.tlw:6456.
  *
  * Returns: (transfer full): a `str`
  */
@@ -70483,7 +70530,7 @@ tc_emit_lua_arg(
  * @em: (transfer none): a `Em`
  * @out: (transfer none): a `Buf`
  *
- * Defined at emit.tlw:6495.
+ * Defined at emit.tlw:6509.
  */
 static void
 tc_emit_emit_lua_exports(
@@ -70707,7 +70754,7 @@ tc_emit_emit_lua_exports(
  * tc_emit_emit_program:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at emit.tlw:6595.
+ * Defined at emit.tlw:6609.
  *
  * Returns: (transfer full): a `str`
  */
@@ -71433,7 +71480,7 @@ tc_emit_emit_program(
  * tc_emit_drop_static_protos:
  * @text: (transfer none): a `str`
  *
- * Defined at emit.tlw:6942.
+ * Defined at emit.tlw:6956.
  *
  * Returns: (transfer full): a `str`
  */
@@ -71489,7 +71536,7 @@ tc_emit_drop_static_protos(
  * tc_emit_static_function_names:
  * @text: (transfer none): a `str`
  *
- * Defined at emit.tlw:6971.
+ * Defined at emit.tlw:6985.
  *
  * Returns: (transfer full): a `{str: bool}`
  */
@@ -71529,7 +71576,7 @@ tc_emit_static_function_names(
  * @line: (transfer none): a `str`
  * @names: (transfer none): a `{str: bool}`
  *
- * Defined at emit.tlw:6984.
+ * Defined at emit.tlw:6998.
  *
  * Returns: a `bool`
  */
@@ -71565,7 +71612,7 @@ tc_emit_calls_static_function(
  * tc_emit_public_includes:
  * @c: (transfer none): a `Compiler`
  *
- * Defined at emit.tlw:6998.
+ * Defined at emit.tlw:7012.
  *
  * Returns: (transfer full): a `[str]`
  */
@@ -71637,7 +71684,7 @@ tc_emit_public_includes(
  * @em: (transfer none): a `Em`
  * @hbody: (transfer none): a `str`
  *
- * Defined at emit.tlw:7033.
+ * Defined at emit.tlw:7047.
  *
  * Returns: (transfer full): a `str`
  */
@@ -71742,7 +71789,7 @@ tc_emit_header_foreign_types(
  * @c: (transfer none): a `Compiler`
  * @md: (transfer none): a `Module`
  *
- * Defined at emit.tlw:7076.
+ * Defined at emit.tlw:7090.
  *
  * Returns: a `bool`
  */
@@ -71779,7 +71826,7 @@ tc_emit_gir_used(
  * @em: (transfer none): a `Em`
  * @it: (transfer none): a `Item`
  *
- * Defined at emit.tlw:7091.
+ * Defined at emit.tlw:7105.
  *
  * Returns: (transfer full): a `str`
  */
@@ -71903,7 +71950,7 @@ tc_emit_type_chunk(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at emit.tlw:7138.
+ * Defined at emit.tlw:7152.
  *
  * Returns: (transfer full): a `str`
  */
@@ -71981,7 +72028,7 @@ tc_emit_gir_type_name(
  * tc_emit_xml_escape:
  * @s: (transfer none): a `str`
  *
- * Defined at emit.tlw:7152.
+ * Defined at emit.tlw:7166.
  *
  * Returns: (transfer full): a `str`
  */
@@ -72017,7 +72064,7 @@ tc_emit_xml_escape(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at emit.tlw:7162.
+ * Defined at emit.tlw:7176.
  *
  * Returns: (transfer full): a `str`
  */
@@ -72045,7 +72092,7 @@ tc_emit_gir_array_elem(
  * @t: a `i64`
  * @ownp: a `bool`
  *
- * Defined at emit.tlw:7175.
+ * Defined at emit.tlw:7189.
  *
  * Returns: (transfer full): a `str`
  */
@@ -72095,7 +72142,7 @@ tc_emit_gir_type_elem(
  * @t: a `i64`
  * @ownp: a `bool`
  *
- * Defined at emit.tlw:7194.
+ * Defined at emit.tlw:7208.
  *
  * Returns: (transfer none): a `str`
  */
@@ -72116,7 +72163,7 @@ tc_emit_gir_transfer(
  * @c: (transfer none): a `Compiler`
  * @f: (transfer none): a `Item`
  *
- * Defined at emit.tlw:7202.
+ * Defined at emit.tlw:7216.
  *
  * Returns: a `bool`
  */
@@ -72166,7 +72213,7 @@ tc_emit_gir_callable(
  * @method: a `bool`
  * @ind: (transfer none): a `str`
  *
- * Defined at emit.tlw:7226.
+ * Defined at emit.tlw:7240.
  *
  * Returns: (transfer full): a `str`
  */
@@ -72278,7 +72325,7 @@ tc_emit_gir_callable_xml(
  * @c: (transfer none): a `Compiler`
  * @it: (transfer none): a `Item`
  *
- * Defined at emit.tlw:7269.
+ * Defined at emit.tlw:7283.
  *
  * Returns: a `i64`
  */
@@ -72310,7 +72357,7 @@ tc_emit_gir_method_owner(
  * @c: (transfer none): a `Compiler`
  * @it: (transfer none): a `Item`
  *
- * Defined at emit.tlw:7287.
+ * Defined at emit.tlw:7301.
  *
  * Returns: a `i64`
  */
@@ -72341,7 +72388,7 @@ tc_emit_gir_ctor_of(
  * @cls: (transfer none): a `Item`
  * @pfx: (transfer none): a `str`
  *
- * Defined at emit.tlw:7301.
+ * Defined at emit.tlw:7315.
  *
  * Returns: (transfer full): a `str`
  */
@@ -72371,7 +72418,7 @@ tc_emit_gir_method_name(
  * @c: (transfer none): a `Compiler`
  * @it: (transfer none): a `Item`
  *
- * Defined at emit.tlw:7312.
+ * Defined at emit.tlw:7326.
  *
  * Returns: (transfer full): a `str`
  */
@@ -72400,7 +72447,7 @@ tc_emit_gir_parent_name(
  * @id: a `i64`
  * @pfx: (transfer none): a `str`
  *
- * Defined at emit.tlw:7329.
+ * Defined at emit.tlw:7343.
  *
  * Returns: (transfer full): a `str`
  */
@@ -72633,7 +72680,7 @@ tc_emit_gir_class_xml(
  * @em: (transfer none): a `Em`
  * @it: (transfer none): a `Item`
  *
- * Defined at emit.tlw:7432.
+ * Defined at emit.tlw:7446.
  *
  * Returns: (transfer full): a `str`
  */
@@ -72738,7 +72785,7 @@ tc_emit_gir_iface_xml(
  * @version: (transfer none): a `str`
  * @header: (transfer none): a `str`
  *
- * Defined at emit.tlw:7468.
+ * Defined at emit.tlw:7482.
  *
  * Returns: (transfer full): a `str`
  */
