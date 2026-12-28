@@ -50,7 +50,7 @@ typedef struct
 	gint f2;
 } TlwTuple2;
 
-static inline TlwTuple2
+static inline G_GNUC_UNUSED TlwTuple2
 tlw_tuple2_make(
 	gint a0,
 	gint a1,
@@ -76,7 +76,7 @@ tlw_tuple2_zero(
 	return t;
 }
 
-static inline TlwTuple2
+static inline G_GNUC_UNUSED TlwTuple2
 tlw_tuple2_steal(
 	TlwTuple2 *t
 ){
@@ -94,7 +94,7 @@ typedef struct
 	gchar *f1;
 } TlwTuple22;
 
-static inline TlwTuple22
+static inline G_GNUC_UNUSED TlwTuple22
 tlw_tuple22_make(
 	GArray *a0,
 	gchar *a1
@@ -117,7 +117,7 @@ tlw_tuple22_zero(
 	return t;
 }
 
-static inline TlwTuple22
+static inline G_GNUC_UNUSED TlwTuple22
 tlw_tuple22_steal(
 	TlwTuple22 *t
 ){
@@ -152,7 +152,7 @@ tlw_tuple22_clear(
 	}
 }
 
-static inline void
+static inline G_GNUC_UNUSED void
 tlw_tuple22_free(
 	TlwTuple22 *t
 ){
@@ -276,7 +276,7 @@ tlw_user_main(
 			if (tlw_err == NULL) {
 				tlw_r22 = tlw_tuple22_make(tlw_carray_to_garray((gpointer)tlw_o19, (gsize)(gssize)tlw_o20, sizeof(guint8), TRUE), ((gchar *)tlw_o21));
 			}
-			if ((tlw_err == NULL)) {
+			if (tlw_err == NULL) {
 				g_autoptr(GArray) contents = NULL;
 				g_autofree gchar *tlw_t23 = NULL;
 				contents = g_steal_pointer(&(tlw_r22).f0);

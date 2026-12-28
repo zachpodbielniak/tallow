@@ -234,7 +234,7 @@ tlw_user_main(
 ){
 	g_autoptr(Counter) c = NULL;
 	c = counter_new(0);
-	((guint64)g_signal_connect_data(c, "changed", G_CALLBACK(tlw_signal_tramp0), tlw_closure_new((GCallback)tlw_lambda0_, NULL, NULL), tlw_signal_closure_notify, (GConnectFlags)0));
+	(void)(((guint64)g_signal_connect_data(c, "changed", G_CALLBACK(tlw_signal_tramp0), tlw_closure_new((GCallback)tlw_lambda0_, NULL, NULL), tlw_signal_closure_notify, (GConnectFlags)0)));
 	bump(c);
 	bump(c);
 }

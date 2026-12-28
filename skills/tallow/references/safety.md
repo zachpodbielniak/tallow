@@ -51,3 +51,7 @@ Signed `+ - * **` and unary `-` panic when the result does not fit (`tallow: pan
 ## `@point`: positions
 
 `@point newtype Seat = i64;` (number base, else E1607): `Seat - Seat` is `i64`, `Seat ± i64` and `i64 + Seat` are `Seat`, `+=`/`-=` take `i64`; `Seat + Seat`, `* 2`, unary `-` are E0405. Combines with units (`Timestamp = i64<us>`).
+
+## The sandbox on macOS
+
+A program that declares capabilities is checked by the compiler as everywhere, but at run time nothing confines it: `tlw_caps_apply()` prints one `tallow: sandbox: ...` warning on stderr and returns false, `tlw_caps_active()` stays false, and the program runs on. Suet's own checks (`tallow-suet --sandbox`, `TallowSuet:sandbox`) do not need the kernel and work as on Linux. Tests that need the kernel's part say `@needs landlock` and are skipped.

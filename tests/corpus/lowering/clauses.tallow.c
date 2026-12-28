@@ -149,7 +149,7 @@ area(
 		gdouble r = 0.0;
 		gdouble w = 0.0;
 		gdouble h = 0.0;
-		if (((arg0)->tag == SHAPE_CIRCLE)) {
+		if ((arg0)->tag == SHAPE_CIRCLE) {
 			r = (arg0)->u.circle.r;
 			return ((3.0 * r) * r);
 		}
@@ -181,7 +181,7 @@ sign(
 	if (((n < 0))) {
 		return (-1);
 	}
-	else if (((n == 0))) {
+	else if (n == 0) {
 		return 0;
 	}
 	else {

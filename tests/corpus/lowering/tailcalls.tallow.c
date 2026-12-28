@@ -153,7 +153,7 @@ join_down(
 		g_autofree gchar *acc_owned = NULL;
 		acc_owned = acc;
 		{
-			if (((n == 0))) {
+			if (n == 0) {
 				return g_steal_pointer(&acc_owned);
 			}
 			else {
@@ -191,7 +191,7 @@ leftmost(
 				gint64 tlw_m0 = 0;
 				gint64 value = 0;
 				Tree *left = NULL;
-				if (((t)->tag == TREE_LEAF)) {
+				if ((t)->tag == TREE_LEAF) {
 					value = (t)->u.leaf.value;
 					tlw_m0 = value;
 				}

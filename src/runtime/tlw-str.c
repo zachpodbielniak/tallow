@@ -349,8 +349,9 @@ tlw_str_c_escape(
 
 	/*
 	 * Escape for a C string literal. Unlike g_strescape() this keeps
-	 * UTF-8 bytes as they are (gcc accepts them) and escapes '?' after
-	 * '?' so a trigraph can never form.
+	 * UTF-8 as it is and escapes '?' after '?' so a trigraph can never
+	 * form. A byte that is no part of UTF-8 is escaped: compilers warn
+	 * about one in a source file.
 	 */
 	out = g_string_sized_new(strlen(s) + 8);
 	for (p = (const guchar *)s; *p != '\0'; p++) {
@@ -367,10 +368,16 @@ tlw_str_c_escape(
 				g_string_append_c(out, '?');
 			break;
 		default:
-			if (*p < 0x20 || *p == 0x7f)
+			if (*p >= 0x80 && (gint32)g_utf8_get_char_validated((const gchar *)p, -1) > 0) {
+				gsize n = (gsize)g_utf8_skip[*p];
+
+				g_string_append_len(out, (const gchar *)p, (gssize)n);
+				p += n - 1;
+			} else if (*p < 0x20 || *p >= 0x7f) {
 				g_string_append_printf(out, "\\%03o", (guint)*p);
-			else
+			} else {
 				g_string_append_c(out, (gchar)*p);
+			}
 		}
 	}
 	return g_string_free_and_steal(out);

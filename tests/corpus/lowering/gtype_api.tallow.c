@@ -581,7 +581,7 @@ shop_store_sell(
 		g_propagate_error(error, g_steal_pointer(&e));
 		return -1;
 	}
-	if ((((gint64)((self)->items)->len) == 0)) {
+	if (((gint64)((self)->items)->len) == 0) {
 		g_propagate_error(error, g_error_new_literal(shop_shop_error_quark(), (gint)(SHOP_SHOP_ERROR_EMPTY), "nothing to sell"));
 		return -1;
 	}
@@ -614,13 +614,13 @@ tlw_user_main(
 		tlw_print((s)->name);
 		shop_store_set_name(s, NULL);
 		tlw_print((s)->name);
-		((guint64)g_signal_connect_data(s, "sold", G_CALLBACK(tlw_signal_tramp0), tlw_closure_new((GCallback)shop_tlw_lambda0, NULL, NULL), tlw_signal_closure_notify, (GConnectFlags)0));
-		((guint64)g_signal_connect_data(s, "refused", G_CALLBACK(tlw_signal_tramp1), tlw_closure_new((GCallback)shop_tlw_lambda1, NULL, NULL), tlw_signal_closure_notify, (GConnectFlags)0));
+		(void)(((guint64)g_signal_connect_data(s, "sold", G_CALLBACK(tlw_signal_tramp0), tlw_closure_new((GCallback)shop_tlw_lambda0, NULL, NULL), tlw_signal_closure_notify, (GConnectFlags)0)));
+		(void)(((guint64)g_signal_connect_data(s, "refused", G_CALLBACK(tlw_signal_tramp1), tlw_closure_new((GCallback)shop_tlw_lambda1, NULL, NULL), tlw_signal_closure_notify, (GConnectFlags)0)));
 		{
 			gint tlw_r1 = 0;
 			tlw_r1 = shop_store_sell(s, &tlw_err);
 			(void)tlw_r1;
-			if ((tlw_err == NULL)) {
+			if (tlw_err == NULL) {
 				gint n = 0;
 				g_autofree gchar *tlw_t2 = NULL;
 				n = tlw_r1;
@@ -640,7 +640,7 @@ tlw_user_main(
 			gint tlw_r6 = 0;
 			tlw_r6 = shop_store_sell(s, &tlw_err);
 			(void)tlw_r6;
-			if ((tlw_err == NULL)) {
+			if (tlw_err == NULL) {
 				gint n_2 = 0;
 				n_2 = tlw_r6;
 				tlw_m5 = n_2;
@@ -661,7 +661,7 @@ tlw_user_main(
 			gint tlw_r8 = 0;
 			tlw_r8 = shop_store_sell(s, &tlw_err);
 			(void)tlw_r8;
-			if ((tlw_err == NULL)) {
+			if (tlw_err == NULL) {
 				gint n_3 = 0;
 				g_autofree gchar *tlw_t9 = NULL;
 				n_3 = tlw_r8;

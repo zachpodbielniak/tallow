@@ -72,7 +72,7 @@ tlw_user_main(
 	i_2 = 0;
 	while ((i_2 < 3)) {
 		i_2 += 1;
-		if ((i_2 == 2)) {
+		if (i_2 == 2) {
 			continue;
 		}
 		{

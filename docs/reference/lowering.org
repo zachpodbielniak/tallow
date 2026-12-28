@@ -24,6 +24,7 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 |--------+---+-------+--------|
 | =i8= .. =i64=, =u8= .. =u64= | =gint8= .. =gint64=, =guint8= .. =guint64= | narrow arithmetic is cast back: =((guint8)(a + b))= | values |
 | =1 << 62=, =1000000 * 1000000= (=i64= literals) | an integer literal that fits 32 bits is a plain C constant, so an =i64= operation on two of them (or a shift of one) widens the left operand: =((gint64)1 << 62)=, =((gint64)1000000 * 1000000)= | int_literal_width |
+| =~0 << 40=, =-1 << 3= (a negative literal shifted left) | C leaves that shift undefined, so the bits are shifted unsigned: =((gint64)((guint64)(~0) << 40))= | c_warnings |
 | =int=, =f32=, =f64=, =bool= | =gint=, =gfloat=, =gdouble=, =gboolean= | | values |
 | =own str= / =borrow str= | =gchar *= declared =g_autofree= / =const gchar *= | | ownership |
 | ="literal"= | =const gchar *= literal | =g_strdup= only where an owned string is needed | ownership |
@@ -66,7 +67,7 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 | =f :: A -> i64 ! GError= | =gboolean f(A a, gint64 *out_result, GError **error)= | errors |
 | =let v = g()?;= | =tlw_r0 = g(&tlw_err); if (tlw_err != NULL) { g_propagate_error(error, tlw_err); return NULL; }= | errors |
 | =match g() { ok v => .., err e => .. }= | =tlw_r0 = g(&tlw_err); if ((tlw_err == NULL)) { v = g_steal_pointer(&tlw_r0); .. } else { g_autoptr(GError) e = g_steal_pointer(&tlw_err); .. }= | errors |
-| =match g() { ok (a, b) => .., err e => .. }= on a tuple result (0.13.4) | =if ((tlw_err == NULL)) { a = g_steal_pointer(&(tlw_r0).f0); b = (tlw_r0).f1; .. }=; =ok t= steals the whole tuple with =tlw_tuple0_steal(&tlw_r0)=; an owning tuple result's temporary is cleared when no arm takes it | gir_outs |
+| =match g() { ok (a, b) => .., err e => .. }= on a tuple result (0.13.4) | =if (tlw_err == NULL) { a = g_steal_pointer(&(tlw_r0).f0); b = (tlw_r0).f1; .. }=; =ok t= steals the whole tuple with =tlw_tuple0_steal(&tlw_r0)=; an owning tuple result's temporary is cleared when no arm takes it | gir_outs |
 | =fail("m")= | =g_set_error_literal(error, TLW_ERROR, TLW_ERROR_FAILED, "m"); return NULL;= | errors |
 | =fail(e)= | =g_propagate_error(error, g_steal_pointer(&e)); return ..;= | errors |
 | =e.message=, =e.code= | =(e)->message=, =(gint64)(e)->code= | errors |
@@ -81,7 +82,7 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 | =type Tok = Num { .. } \vert{} End= | =TokTag= enum + =struct _Tok { TokTag tag; union { struct { .. } num; } u; }= | sums |
 | =Num { value = 3 }= | =tok_new_num(3)= | sums |
 | =End= | =tok_new_end()= | sums |
-| =match t { Num { value } => .., .. }= | =if (((t)->tag == TOK_NUM)) { value = (t)->u.num.value; .. } else if .. else { .. }= | sums |
+| =match t { Num { value } => .., .. }= | =if ((t)->tag == TOK_NUM) { value = (t)->u.num.value; .. } else if .. else { .. }= | sums |
 | guard =Num { value } if value < 0= | =if (((t)->tag == TOK_NUM) && ((void)(value = (t)->u.num.value), TRUE) && ((value < 0)))= | sums |
 | last total arm | plain =else=; a non-total chain ends in =else { tlw_unreachable(); }= | sums |
 | =t is End= | =((t)->tag == TOK_END)= | sums |
@@ -224,6 +225,8 @@ Generated code is gnu89: declarations at the top of each block, =/* */= comments
 | =for k, v in m= | =g_hash_table_iter_init(&tlw_h0, m); while (g_hash_table_iter_next(&tlw_h0, &tlw_k0, &tlw_v0)) { .. }= | loops |
 | =for i in a..b= | =tlw_end0 = b; for (i = a; i < tlw_end0; i++)= | loops |
 | =while c { }= | =while (c) { }=; a condition needing statements becomes =for (;;) { { .. tlw_w0 = c; } if (!tlw_w0) break; .. }= | loops |
+| the helpers of an optional enum (=?Mark=) or of a tuple | =static inline G_GNUC_UNUSED=: a program rarely calls every one, and clang warns about an unused =static inline= in a =.c= file | c_warnings |
+| =if a == b { }=, =while a == b { }=, a =match= arm that is one ~==~ | one pair of parentheses: =if (a == b) { }=. A second pair around ~==~ is how C marks an intended ~=~, and clang warns about it | c_warnings |
 
 * Inline blocks
 :PROPERTIES:

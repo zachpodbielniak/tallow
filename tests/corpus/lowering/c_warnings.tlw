@@ -1,0 +1,59 @@
+/* C that gcc accepts and clang warns about is never written (the build has
+ * no -Wno flag for it): one pair of parentheses around the `==` of a
+ * condition, no negative number shifted left, no byte outside UTF-8 in a
+ * string, no value behind a cast dropped (signals.tlw), no helper of a
+ * tuple or of an optional enum left unused without saying so (tuples.tlw,
+ * and ?Mark below, which is never made from null) */
+module c_warnings;
+
+type Mark = Full | Half;
+
+/* only the helper that makes one from a value is called */
+fn mark_of(half: bool) -> ?Mark {
+	if half {
+		return some Half;
+	}
+	return some Full;
+}
+
+fn name_of(n: i64) -> str {
+	return match n {
+		1 => "one",
+		2 => "two",
+		_ => "many",
+	};
+}
+
+fn main() -> int {
+	let args: [str] = ["a", ")", "(("];
+	var n = 0;
+	let b: i8 = -1;
+
+	/* the pair goes, also with a parenthesis in a string or a character */
+	if n == 0 {
+		print("zero");
+	} else if n == 1 {
+		print("one");
+	}
+	if args[1].bytes()[0] == ')' {
+		print("closing");
+	}
+	while args.len() == n {
+		n += 1;
+	}
+	/* these are not one comparison: they stay as they are */
+	if n == 0 && args.len() == 3 {
+		print("both");
+	}
+	if (n == 0) == true {
+		print("nested");
+	}
+	if n != 1 || (n == 2) {
+		print("either");
+	}
+	print("${name_of(1)} ${name_of(2)} ${name_of(3)}");
+	print("${~0 << 40} ${-1 << 62} ${-3 << 2} ${1 << 4} ${b}");
+	print("${"a\xffb\xc3\xa9é".len()}");
+	print("${mark_of(true) != none}");
+	return 0;
+}

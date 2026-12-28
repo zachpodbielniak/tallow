@@ -13,8 +13,8 @@ typedef enum
 } Color;
 
 typedef struct { gboolean has; Color val; } ColorOpt;
-static inline ColorOpt color_opt_some(Color v) { ColorOpt o; o.has = TRUE; o.val = v; return o; }
-static inline ColorOpt color_opt_none(void) { ColorOpt o; o.has = FALSE; o.val = (Color)0; return o; }
+static inline G_GNUC_UNUSED ColorOpt color_opt_some(Color v) { ColorOpt o; o.has = TRUE; o.val = v; return o; }
+static inline G_GNUC_UNUSED ColorOpt color_opt_none(void) { ColorOpt o; o.has = FALSE; o.val = (Color)0; return o; }
 
 
 /* ---- prototypes ---- */

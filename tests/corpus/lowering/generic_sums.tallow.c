@@ -430,7 +430,7 @@ total(
 		Tree__i64 *left = NULL;
 		gint64 value = 0;
 		Tree__i64 *right = NULL;
-		if (((t)->tag == TREE__I64_LEAF)) {
+		if ((t)->tag == TREE__I64_LEAF) {
 			tlw_m0 = 0;
 		}
 		else {
@@ -489,7 +489,7 @@ first_or__str(
 	{
 		const gchar *tlw_m0 = NULL;
 		const gchar *value = NULL;
-		if (((o)->tag == OPT__STR_HAS)) {
+		if ((o)->tag == OPT__STR_HAS) {
 			value = (o)->u.has.value;
 			tlw_m0 = value;
 		}
@@ -517,7 +517,7 @@ first_or__i64(
 	{
 		gint64 tlw_m0 = 0;
 		gint64 value = 0;
-		if (((o)->tag == OPT__I64_HAS)) {
+		if ((o)->tag == OPT__I64_HAS) {
 			value = (o)->u.has.value;
 			tlw_m0 = value;
 		}

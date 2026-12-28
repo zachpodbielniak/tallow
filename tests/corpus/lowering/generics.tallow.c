@@ -72,7 +72,7 @@ first__i64(
 	GArray *xs,
 	gint64 dflt
 ){
-	if ((((gint64)(xs)->len) == 0)) {
+	if (((gint64)(xs)->len) == 0) {
 		return dflt;
 	}
 	return g_array_index(xs, gint64, tlw_index(0, xs->len));
@@ -92,7 +92,7 @@ first__str(
 	GPtrArray *xs,
 	const gchar *dflt
 ){
-	if ((((gint64)(xs)->len) == 0)) {
+	if (((gint64)(xs)->len) == 0) {
 		return dflt;
 	}
 	return ((gchar *)g_ptr_array_index(xs, tlw_index(0, xs->len)));

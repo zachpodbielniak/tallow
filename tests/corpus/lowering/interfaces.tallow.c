@@ -129,7 +129,7 @@ show_first(
 	GPtrArray *xs,
 	const ShowVtable *tlw_dict_a
 ){
-	if ((((gint64)(xs)->len) == 0)) {
+	if (((gint64)(xs)->len) == 0) {
 		return g_strdup("none");
 	}
 	return tlw_dict_a->show(((gpointer)g_ptr_array_index(xs, tlw_index(0, xs->len))));

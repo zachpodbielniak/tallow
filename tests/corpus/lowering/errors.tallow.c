@@ -122,7 +122,7 @@ tlw_user_main(
 		{
 			gint64 tlw_r0 = 0;
 			double_(4, &tlw_r0, &tlw_err);
-			if ((tlw_err == NULL)) {
+			if (tlw_err == NULL) {
 				gint64 v = 0;
 				g_autofree gchar *tlw_t1 = NULL;
 				v = tlw_r0;
@@ -137,7 +137,7 @@ tlw_user_main(
 		{
 			gint64 tlw_r3 = 0;
 			double_((-1), &tlw_r3, &tlw_err);
-			if ((tlw_err == NULL)) {
+			if (tlw_err == NULL) {
 				gint64 v_2 = 0;
 				g_autofree gchar *tlw_t4 = NULL;
 				v_2 = tlw_r3;

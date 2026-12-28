@@ -306,7 +306,7 @@ describe(
 	{
 		g_autofree gchar *tlw_m0 = NULL;
 		gint64 since = 0;
-		if ((((s)->mode)->tag == MODE_IDLE)) {
+		if (((s)->mode)->tag == MODE_IDLE) {
 			tlw_m0 = g_strdup("idle");
 		}
 		else {

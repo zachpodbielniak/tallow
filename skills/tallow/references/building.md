@@ -17,6 +17,14 @@ Clean then build in sequence: `make clean && make -j8` (never `make -j clean all
 
 `tallow --version` names the commit: stage 2 is `stage2/tallowc.o` linked with `stage2/build-info.o` (`tlw_build_git_sha`, rewritten only when `git rev-parse --short HEAD` changes; `-DTLW_GIT_SHA=tlw_build_git_sha -include stage2/build-info.h`), so a new commit relinks tallow without recompiling it (0.32.3; before, merges left the old hash). The hash is never in generated C, so the fixpoint is unaffected; stage 1 keeps the plain `-D`. `check-build.sh` checks it.
 
+## macOS
+
+`config.mk` sets `DARWIN=1` from `uname`; nothing is passed. Needs the Command Line Tools (`gcc` is Apple's clang) and Homebrew's `make` (run `gmake`), `pkgconf glib gobject-introspection gmp mpfr`; for the tests also `bash` (macOS has 3.2), `coreutils` (`timeout`: put `$(brew --prefix coreutils)/libexec/gnubin` on `PATH`) and `shellcheck`. Libraries are `.dylib`.
+
+- Generated C must be clean under gcc **and** clang with the same flags; there is no `-Wno-*`. When clang reports something, change the emitter and pin it in `tests/corpus/lowering/c_warnings.tlw`. GTK's own headers repeat typedefs, which clang reports under `-std=gnu89` (`-Wtypedef-redefinition`): the three GTK corpus cases fail there for that alone.
+- `tlw_self_exe()` (`tlw-io.h`) is the running program's file, links resolved: `/proc/self/exe` on Linux, dyld plus `realpath()` on macOS. Never read `/proc/self/exe` directly.
+- The kernel sandbox (Landlock, seccomp) does not exist there: see [safety.md](safety.md#the-sandbox-on-macos).
+
 | Path | What |
 |------|------|
 | `src/compiler/tallowc/` | the compiler (Tallow) |

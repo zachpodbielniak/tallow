@@ -87,7 +87,7 @@ tlw_user_main(
 		TlwLambda0Env *tlw_env0 = NULL;
 		tlw_env0 = g_new0(TlwLambda0Env, 1);
 		g_weak_ref_init(&tlw_env0->action, action);
-		((guint64)g_signal_connect_data(action, "activate", G_CALLBACK(tlw_signal_tramp0), tlw_closure_new((GCallback)tlw_lambda0_, tlw_env0, tlw_lambda0__env_free), tlw_signal_closure_notify, (GConnectFlags)0));
+		(void)(((guint64)g_signal_connect_data(action, "activate", G_CALLBACK(tlw_signal_tramp0), tlw_closure_new((GCallback)tlw_lambda0_, tlw_env0, tlw_lambda0__env_free), tlw_signal_closure_notify, (GConnectFlags)0)));
 	}
 	g_action_activate(((GAction *)(action)), NULL);
 }

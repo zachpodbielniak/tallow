@@ -20,10 +20,10 @@ name(
 ){
 	{
 		const gchar *tlw_m0 = NULL;
-		if ((c == COLOR_RED)) {
+		if (c == COLOR_RED) {
 			tlw_m0 = "red";
 		}
-		else if ((c == COLOR_GREEN)) {
+		else if (c == COLOR_GREEN) {
 			tlw_m0 = "green";
 		}
 		else {

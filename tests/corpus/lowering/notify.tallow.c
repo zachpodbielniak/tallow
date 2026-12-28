@@ -409,8 +409,8 @@ tlw_user_main(
 ){
 	g_autoptr(Square) sq = NULL;
 	sq = square_new(FALSE);
-	((guint64)g_signal_connect_data(sq, "notify", G_CALLBACK(tlw_signal_tramp0), tlw_closure_new((GCallback)tlw_lambda0_, NULL, NULL), tlw_signal_closure_notify, (GConnectFlags)0));
-	((guint64)g_signal_connect_data(sq, "drawn", G_CALLBACK(tlw_signal_tramp1), tlw_closure_new((GCallback)tlw_fnval_on_drawn, NULL, NULL), tlw_signal_closure_notify, (GConnectFlags)0));
+	(void)(((guint64)g_signal_connect_data(sq, "notify", G_CALLBACK(tlw_signal_tramp0), tlw_closure_new((GCallback)tlw_lambda0_, NULL, NULL), tlw_signal_closure_notify, (GConnectFlags)0)));
+	(void)(((guint64)g_signal_connect_data(sq, "drawn", G_CALLBACK(tlw_signal_tramp1), tlw_closure_new((GCallback)tlw_fnval_on_drawn, NULL, NULL), tlw_signal_closure_notify, (GConnectFlags)0)));
 	shape_set_sides((Shape *)(sq), 4);
 	square_set_filled((Square *)(sq), TRUE);
 	g_signal_emit(sq, shape_signals[SHAPE_SIG_DRAWN], 0, 2);

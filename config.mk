@@ -182,15 +182,6 @@ WARNINGS := -Wall -Wextra -Wshadow -Wformat=2 -Wpointer-arith \
 GEN_WARNINGS := -std=gnu89 -Wall -Wextra $(WARN_CAST_FN) -Wunused-parameter \
                 -Wshadow -Wformat=2 -Wdeclaration-after-statement
 
-# what clang reports and gcc accepts in the same C: `if ((a == b))`, a
-# `static inline` helper nobody calls, a cast in front of a call whose
-# result is dropped, `~0 << n`, bytes that are not UTF-8 in a string, and
-# GTK's headers repeating a typedef. gcc still holds the C to all the rest
-ifeq ($(DARWIN),1)
-    GEN_WARNINGS += -Wno-parentheses-equality -Wno-unused-function -Wno-unused-value \
-                    -Wno-shift-negative-value -Wno-invalid-source-encoding -Wno-typedef-redefinition
-endif
-
 CFLAGS_BASE := -std=gnu89 $(WARNINGS) -fPIC -MMD -MP \
                -DTLW_VERSION_STRING=\"$(VERSION)\" \
                -DTLW_GIT_SHA=\"$(GIT_SHA)\" \
