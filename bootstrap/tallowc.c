@@ -918,14 +918,14 @@ struct _TcLspServer
 	gint64 flush_ms;
 };
 
-/* MiReader (dap.tlw:330) */
+/* MiReader (dap.tlw:340) */
 struct _TcDapMiReader
 {
 	GArray *b;
 	gint64 pos;
 };
 
-/* Dap (dap.tlw:492) */
+/* Dap (dap.tlw:502) */
 struct _TcDapDap
 {
 	GPtrArray *search;
@@ -17221,7 +17221,7 @@ tlw_inline_c4(
 ){
 	{
 
-		g_autofree gchar *exe = g_file_read_link("/proc/self/exe", NULL);
+		g_autofree gchar *exe = tlw_self_exe();
 		g_autoptr(GFile) f = NULL;
 		g_autoptr(GFileInfo) info = NULL;
 
@@ -17246,7 +17246,7 @@ tlw_inline_c5(
 	(void)argv;
 	{
 
-		g_autofree gchar *self_exe = g_file_read_link("/proc/self/exe", NULL);
+		g_autofree gchar *self_exe = tlw_self_exe();
 		g_autofree gchar *path = NULL;
 		g_autoptr(GPtrArray) words = g_ptr_array_new();
 		guint i;
@@ -17617,7 +17617,7 @@ tlw_inline_c22(
 ){
 	{
 
-		gchar *exe = g_file_read_link("/proc/self/exe", NULL);
+		gchar *exe = tlw_self_exe();
 
 		return exe != NULL ? exe : g_strdup("tallow");
 	}
@@ -17799,7 +17799,7 @@ tlw_inline_c29(
 ){
 	{
 
-		gchar *exe = g_file_read_link("/proc/self/exe", NULL);
+		gchar *exe = tlw_self_exe();
 
 		return exe != NULL ? exe : g_strdup("tallow");
 	}
@@ -17957,20 +17957,30 @@ tlw_inline_c35(
 
 		gint m;
 		gint s;
+		gchar name[128];
+		struct termios t;
+#ifndef __APPLE__
 		gint unlock = 0;
 		guint n = 0;
-		gchar name[64];
-		struct termios t;
+#endif
 
-		/* Linux: /dev/ptmx, unlock, then the terminal is /dev/pts/N */
 		m = open("/dev/ptmx", O_RDWR | O_NOCTTY);
 		if (m < 0)
 			return g_strdup("");
+#ifdef __APPLE__
+		/* macOS: grant, unlock, and the kernel names the terminal */
+		if (ioctl(m, TIOCPTYGRANT) != 0 || ioctl(m, TIOCPTYUNLK) != 0 || ioctl(m, TIOCPTYGNAME, name) != 0) {
+			close(m);
+			return g_strdup("");
+		}
+#else
+		/* Linux: unlock, then the terminal is /dev/pts/N */
 		if (ioctl(m, TIOCSPTLCK, &unlock) != 0 || ioctl(m, TIOCGPTN, &n) != 0) {
 			close(m);
 			return g_strdup("");
 		}
 		g_snprintf(name, sizeof name, "/dev/pts/%u", n);
+#endif
 		s = open(name, O_RDWR | O_NOCTTY);
 		if (s >= 0 && tcgetattr(s, &t) == 0) {
 			cfmakeraw(&t);
@@ -17984,7 +17994,7 @@ tlw_inline_c35(
 	}
 }
 
-/* inline c block from dap.tlw:198 */
+/* inline c block from dap.tlw:208 */
 static inline gint64
 tlw_inline_c36(
 	gint64 a,
@@ -18024,7 +18034,7 @@ tlw_inline_c36(
 	}
 }
 
-/* inline c block from dap.tlw:223 */
+/* inline c block from dap.tlw:233 */
 static inline gboolean
 tlw_inline_c37(
 	gint64 fd,
@@ -18048,7 +18058,7 @@ tlw_inline_c37(
 	}
 }
 
-/* inline c block from dap.tlw:237 */
+/* inline c block from dap.tlw:247 */
 static inline void
 tlw_inline_c38(
 	gint64 fd,
@@ -18074,7 +18084,7 @@ tlw_inline_c38(
 	}
 }
 
-/* inline c block from dap.tlw:254 */
+/* inline c block from dap.tlw:264 */
 static inline gchar *
 tlw_inline_c39(
 	GString *b
@@ -18095,7 +18105,7 @@ tlw_inline_c39(
 	}
 }
 
-/* inline c block from dap.tlw:268 */
+/* inline c block from dap.tlw:278 */
 static inline gchar *
 tlw_inline_c40(
 	GString *b
@@ -18129,7 +18139,7 @@ tlw_inline_c40(
 	}
 }
 
-/* inline c block from dap.tlw:295 */
+/* inline c block from dap.tlw:305 */
 static inline gchar *
 tlw_inline_c41(
 	gint64 fd
@@ -18149,7 +18159,7 @@ tlw_inline_c41(
 	}
 }
 
-/* inline c block from dap.tlw:308 */
+/* inline c block from dap.tlw:318 */
 static inline void
 tlw_inline_c42(
 	gint64 pid
@@ -18172,7 +18182,7 @@ tlw_inline_c42(
 	}
 }
 
-/* inline c block from dap.tlw:323 */
+/* inline c block from dap.tlw:333 */
 static inline void
 tlw_inline_c43(
 	gint64 fd
@@ -18185,7 +18195,7 @@ tlw_inline_c43(
 	}
 }
 
-/* inline c block from dap.tlw:1073 */
+/* inline c block from dap.tlw:1083 */
 static inline gchar *
 tlw_inline_c44(
 	void
@@ -18196,7 +18206,7 @@ tlw_inline_c44(
 	}
 }
 
-/* inline c block from dap.tlw:1909 */
+/* inline c block from dap.tlw:1919 */
 static inline gchar *
 tlw_inline_c45(
 	GPtrArray *argv
@@ -18274,7 +18284,7 @@ tlw_inline_c47(
 ){
 	{
 
-		g_autofree gchar *exe = g_file_read_link("/proc/self/exe", NULL);
+		g_autofree gchar *exe = tlw_self_exe();
 
 		if (exe == NULL)
 			return g_strdup("");
@@ -81334,7 +81344,7 @@ tc_dap_dap_pty(
  * @d: a `i64`
  * @ms: a `i64`
  *
- * Defined at dap.tlw:198.
+ * Defined at dap.tlw:208.
  *
  * Returns: a `i64`
  */
@@ -81354,7 +81364,7 @@ tc_dap_dap_poll(
  * @fd: a `i64`
  * @b: (transfer none): a `Buf`
  *
- * Defined at dap.tlw:223.
+ * Defined at dap.tlw:233.
  *
  * Returns: a `bool`
  */
@@ -81371,7 +81381,7 @@ tc_dap_dap_fill(
  * @fd: a `i64`
  * @s: (transfer none): a `str`
  *
- * Defined at dap.tlw:237.
+ * Defined at dap.tlw:247.
  */
 static void
 tc_dap_dap_write_fd(
@@ -81386,7 +81396,7 @@ tc_dap_dap_write_fd(
  * tc_dap_dap_take_line:
  * @b: (transfer none): a `Buf`
  *
- * Defined at dap.tlw:254.
+ * Defined at dap.tlw:264.
  *
  * Returns: (transfer full) (nullable): a `?str`
  */
@@ -81401,7 +81411,7 @@ tc_dap_dap_take_line(
  * tc_dap_dap_take_frame:
  * @b: (transfer none): a `Buf`
  *
- * Defined at dap.tlw:268.
+ * Defined at dap.tlw:278.
  *
  * Returns: (transfer full) (nullable): a `?str`
  */
@@ -81416,7 +81426,7 @@ tc_dap_dap_take_frame(
  * tc_dap_dap_drain:
  * @fd: a `i64`
  *
- * Defined at dap.tlw:295.
+ * Defined at dap.tlw:305.
  *
  * Returns: (transfer full): a `str`
  */
@@ -81431,7 +81441,7 @@ tc_dap_dap_drain(
  * tc_dap_dap_reap:
  * @pid: a `i64`
  *
- * Defined at dap.tlw:308.
+ * Defined at dap.tlw:318.
  */
 static void
 tc_dap_dap_reap(
@@ -81445,7 +81455,7 @@ tc_dap_dap_reap(
  * tc_dap_dap_close:
  * @fd: a `i64`
  *
- * Defined at dap.tlw:323.
+ * Defined at dap.tlw:333.
  */
 static void
 tc_dap_dap_close(
@@ -81459,7 +81469,7 @@ tc_dap_dap_close(
  * tc_dap_mi_peek:
  * @r: (transfer none): a `MiReader`
  *
- * Defined at dap.tlw:335.
+ * Defined at dap.tlw:345.
  *
  * Returns: a `u8`
  */
@@ -81477,7 +81487,7 @@ tc_dap_mi_peek(
  * tc_dap_mi_cstring:
  * @r: (transfer none): a `MiReader`
  *
- * Defined at dap.tlw:343.
+ * Defined at dap.tlw:353.
  *
  * Returns: (transfer full): a `str`
  */
@@ -81536,7 +81546,7 @@ tc_dap_mi_cstring(
  * @r: (transfer none): a `MiReader`
  * @end: a `u8`
  *
- * Defined at dap.tlw:382.
+ * Defined at dap.tlw:392.
  *
  * Returns: (transfer full): a `Json`
  */
@@ -81577,7 +81587,7 @@ tc_dap_mi_results(
  * tc_dap_mi_value:
  * @r: (transfer none): a `MiReader`
  *
- * Defined at dap.tlw:408.
+ * Defined at dap.tlw:418.
  *
  * Returns: (transfer full): a `Json`
  */
@@ -81623,7 +81633,7 @@ tc_dap_mi_value(
  * tc_dap_mi_parse:
  * @text: (transfer none): a `str`
  *
- * Defined at dap.tlw:442.
+ * Defined at dap.tlw:452.
  *
  * Returns: (transfer full): a `Json`
  */
@@ -81642,7 +81652,7 @@ tc_dap_mi_parse(
  * tc_dap_mi_quote:
  * @s: (transfer none): a `str`
  *
- * Defined at dap.tlw:449.
+ * Defined at dap.tlw:459.
  *
  * Returns: (transfer full): a `str`
  */
@@ -81662,7 +81672,7 @@ tc_dap_mi_quote(
  * tc_dap_sh_quote:
  * @s: (transfer none): a `str`
  *
- * Defined at dap.tlw:454.
+ * Defined at dap.tlw:464.
  *
  * Returns: (transfer full): a `str`
  */
@@ -81681,7 +81691,7 @@ tc_dap_sh_quote(
  * @o: (transfer none) (nullable): a `?Json`
  * @key: (transfer none): a `str`
  *
- * Defined at dap.tlw:459.
+ * Defined at dap.tlw:469.
  *
  * Returns: (transfer none) (nullable): a `?[Json]`
  */
@@ -81717,7 +81727,7 @@ tc_dap_jo_items(
  * @o: (transfer none) (nullable): a `?Json`
  * @key: (transfer none): a `str`
  *
- * Defined at dap.tlw:472.
+ * Defined at dap.tlw:482.
  *
  * Returns: a `bool`
  */
@@ -81754,7 +81764,7 @@ tc_dap_jo_bool(
  * @key: (transfer none): a `str`
  * @dflt: a `i64`
  *
- * Defined at dap.tlw:486.
+ * Defined at dap.tlw:496.
  *
  * Returns: a `i64`
  */
@@ -81776,7 +81786,7 @@ tc_dap_mi_int(
  * @sv: (transfer none): a `Dap`
  * @body: (transfer none): a `str`
  *
- * Defined at dap.tlw:545.
+ * Defined at dap.tlw:555.
  */
 static void
 tc_dap_dap_send(
@@ -81797,7 +81807,7 @@ tc_dap_dap_send(
  * @command: (transfer none): a `str`
  * @body: (transfer none): a `str`
  *
- * Defined at dap.tlw:550.
+ * Defined at dap.tlw:560.
  */
 static void
 tc_dap_dap_respond(
@@ -81820,7 +81830,7 @@ tc_dap_dap_respond(
  * @command: (transfer none): a `str`
  * @message: (transfer none): a `str`
  *
- * Defined at dap.tlw:554.
+ * Defined at dap.tlw:564.
  */
 static void
 tc_dap_dap_fail(
@@ -81844,7 +81854,7 @@ tc_dap_dap_fail(
  * @event: (transfer none): a `str`
  * @body: (transfer none): a `str`
  *
- * Defined at dap.tlw:559.
+ * Defined at dap.tlw:569.
  */
 static void
 tc_dap_dap_event(
@@ -81862,7 +81872,7 @@ tc_dap_dap_event(
  * tc_dap_dap_flush:
  * @sv: (transfer none): a `Dap`
  *
- * Defined at dap.tlw:563.
+ * Defined at dap.tlw:573.
  */
 static void
 tc_dap_dap_flush(
@@ -81890,7 +81900,7 @@ tc_dap_dap_flush(
  * @category: (transfer none): a `str`
  * @text: (transfer none): a `str`
  *
- * Defined at dap.tlw:570.
+ * Defined at dap.tlw:580.
  */
 static void
 tc_dap_dap_output(
@@ -81912,7 +81922,7 @@ tc_dap_dap_output(
  * tc_dap_dap_pump_tty:
  * @sv: (transfer none): a `Dap`
  *
- * Defined at dap.tlw:577.
+ * Defined at dap.tlw:587.
  */
 static void
 tc_dap_dap_pump_tty(
@@ -81929,7 +81939,7 @@ tc_dap_dap_pump_tty(
  * @sv: (transfer none): a `Dap`
  * @code: a `i64`
  *
- * Defined at dap.tlw:582.
+ * Defined at dap.tlw:592.
  */
 static void
 tc_dap_dap_finish_run(
@@ -81953,7 +81963,7 @@ tc_dap_dap_finish_run(
  * @sv: (transfer none): a `Dap`
  * @rec: (transfer none): a `Json`
  *
- * Defined at dap.tlw:593.
+ * Defined at dap.tlw:603.
  */
 static void
 tc_dap_dap_on_stopped(
@@ -82037,7 +82047,7 @@ tc_dap_dap_on_stopped(
  * @sv: (transfer none): a `Dap`
  * @line: (transfer none): a `str`
  *
- * Defined at dap.tlw:636.
+ * Defined at dap.tlw:646.
  */
 static void
 tc_dap_dap_on_gdb_line(
@@ -82093,7 +82103,7 @@ tc_dap_dap_on_gdb_line(
  * tc_dap_gdb_line:
  * @sv: (transfer none): a `Dap`
  *
- * Defined at dap.tlw:662.
+ * Defined at dap.tlw:672.
  *
  * Returns: (transfer full) (nullable): a `?str`
  */
@@ -82135,7 +82145,7 @@ tc_dap_gdb_line(
  * @sv: (transfer none): a `Dap`
  * @cmd: (transfer none): a `str`
  *
- * Defined at dap.tlw:688.
+ * Defined at dap.tlw:698.
  *
  * Returns: (transfer full): a `str`
  */
@@ -82179,7 +82189,7 @@ tc_dap_gdb_cmd(
  * tc_dap_mi_error:
  * @res: (transfer none): a `str`
  *
- * Defined at dap.tlw:710.
+ * Defined at dap.tlw:720.
  *
  * Returns: (transfer full): a `str`
  */
@@ -82214,7 +82224,7 @@ tc_dap_mi_error(
  * tc_dap_mi_done:
  * @res: (transfer none): a `str`
  *
- * Defined at dap.tlw:727.
+ * Defined at dap.tlw:737.
  *
  * Returns: (transfer full): a `Json`
  */
@@ -82236,7 +82246,7 @@ tc_dap_mi_done(
  * @sv: (transfer none): a `Dap`
  * @line: (transfer none): a `str`
  *
- * Defined at dap.tlw:735.
+ * Defined at dap.tlw:745.
  *
  * Returns: (transfer full): a `str`
  */
@@ -82258,7 +82268,7 @@ tc_dap_gdb_console(
  * @m: a `i64`
  * @it: (transfer none): a `Item`
  *
- * Defined at dap.tlw:742.
+ * Defined at dap.tlw:752.
  *
  * Returns: (transfer full): a `str`
  */
@@ -82289,7 +82299,7 @@ tc_dap_item_label(
  * @c: (transfer none): a `Compiler`
  * @t: a `i64`
  *
- * Defined at dap.tlw:756.
+ * Defined at dap.tlw:766.
  *
  * Returns: (transfer full): a `str`
  */
@@ -82374,7 +82384,7 @@ tc_dap_elem_ctype(
  * @sv: (transfer none): a `Dap`
  * @c: (transfer none): a `Compiler`
  *
- * Defined at dap.tlw:783.
+ * Defined at dap.tlw:793.
  */
 static void
 tc_dap_dap_collect_names(
@@ -82484,7 +82494,7 @@ tc_dap_dap_collect_names(
  * @sv: (transfer none): a `Dap`
  * @seq: a `i64`
  *
- * Defined at dap.tlw:834.
+ * Defined at dap.tlw:844.
  */
 static void
 tc_dap_req_initialize(
@@ -82498,7 +82508,7 @@ tc_dap_req_initialize(
  * tc_dap_launch_cdeps:
  * @args: (transfer none) (nullable): a `?Json`
  *
- * Defined at dap.tlw:843.
+ * Defined at dap.tlw:853.
  *
  * Returns: (transfer full): a `[str]`
  */
@@ -82586,7 +82596,7 @@ tc_dap_launch_cdeps(
  * tc_dap_launch_args:
  * @args: (transfer none) (nullable): a `?Json`
  *
- * Defined at dap.tlw:888.
+ * Defined at dap.tlw:898.
  *
  * Returns: (transfer full): a `[str]`
  */
@@ -82630,7 +82640,7 @@ tc_dap_launch_args(
  * @sv: (transfer none): a `Dap`
  * @shown: (transfer none): a `str`
  *
- * Defined at dap.tlw:909.
+ * Defined at dap.tlw:919.
  *
  * Returns: (transfer full): a `str`
  */
@@ -82779,7 +82789,7 @@ tc_dap_dap_compile(
  * @seq: a `i64`
  * @args: (transfer none) (nullable): a `?Json`
  *
- * Defined at dap.tlw:980.
+ * Defined at dap.tlw:990.
  */
 static void
 tc_dap_req_launch(
@@ -82999,7 +83009,7 @@ tc_dap_req_launch(
 /*
  * tc_dap_dap_cwd:
  *
- * Defined at dap.tlw:1073.
+ * Defined at dap.tlw:1083.
  *
  * Returns: (transfer full): a `str`
  */
@@ -83015,7 +83025,7 @@ tc_dap_dap_cwd(
  * @sv: (transfer none): a `Dap`
  * @key: (transfer none): a `str`
  *
- * Defined at dap.tlw:1078.
+ * Defined at dap.tlw:1088.
  */
 static void
 tc_dap_clear_bps(
@@ -83045,7 +83055,7 @@ tc_dap_clear_bps(
  * @cond: (transfer none): a `str`
  * @line: a `i64`
  *
- * Defined at dap.tlw:1087.
+ * Defined at dap.tlw:1097.
  *
  * Returns: (transfer full): a `str`
  */
@@ -83136,7 +83146,7 @@ tc_dap_insert_bp(
  * @seq: a `i64`
  * @args: (transfer none) (nullable): a `?Json`
  *
- * Defined at dap.tlw:1115.
+ * Defined at dap.tlw:1125.
  */
 static void
 tc_dap_req_set_breakpoints(
@@ -83191,7 +83201,7 @@ tc_dap_req_set_breakpoints(
  * @sv: (transfer none): a `Dap`
  * @name: (transfer none): a `str`
  *
- * Defined at dap.tlw:1139.
+ * Defined at dap.tlw:1149.
  *
  * Returns: (transfer full): a `str`
  */
@@ -83224,7 +83234,7 @@ tc_dap_c_function(
  * @seq: a `i64`
  * @args: (transfer none) (nullable): a `?Json`
  *
- * Defined at dap.tlw:1148.
+ * Defined at dap.tlw:1158.
  */
 static void
 tc_dap_req_set_function_breakpoints(
@@ -83275,7 +83285,7 @@ tc_dap_req_set_function_breakpoints(
  * @sv: (transfer none): a `Dap`
  * @seq: a `i64`
  *
- * Defined at dap.tlw:1169.
+ * Defined at dap.tlw:1179.
  */
 static void
 tc_dap_req_configuration_done(
@@ -83314,7 +83324,7 @@ tc_dap_req_configuration_done(
  * @sv: (transfer none): a `Dap`
  * @seq: a `i64`
  *
- * Defined at dap.tlw:1188.
+ * Defined at dap.tlw:1198.
  */
 static void
 tc_dap_req_threads(
@@ -83382,7 +83392,7 @@ tc_dap_req_threads(
  * @seq: a `i64`
  * @args: (transfer none) (nullable): a `?Json`
  *
- * Defined at dap.tlw:1214.
+ * Defined at dap.tlw:1224.
  */
 static void
 tc_dap_req_stack_trace(
@@ -83496,7 +83506,7 @@ tc_dap_req_stack_trace(
  * @seq: a `i64`
  * @args: (transfer none) (nullable): a `?Json`
  *
- * Defined at dap.tlw:1259.
+ * Defined at dap.tlw:1269.
  */
 static void
 tc_dap_req_scopes(
@@ -83518,7 +83528,7 @@ tc_dap_req_scopes(
  * @ty: (transfer none): a `str`
  * @has_children: a `bool`
  *
- * Defined at dap.tlw:1265.
+ * Defined at dap.tlw:1275.
  *
  * Returns: (transfer full): a `str`
  */
@@ -83554,7 +83564,7 @@ tc_dap_show_value(
  * tc_dap_tallow_ctype:
  * @ct: (transfer none): a `str`
  *
- * Defined at dap.tlw:1288.
+ * Defined at dap.tlw:1298.
  *
  * Returns: (transfer full): a `str`
  */
@@ -83634,7 +83644,7 @@ tc_dap_tallow_ctype(
  * @cn: (transfer none): a `str`
  * @ty: (transfer none): a `str`
  *
- * Defined at dap.tlw:1303.
+ * Defined at dap.tlw:1313.
  *
  * Returns: (transfer full): a `str`
  */
@@ -83717,7 +83727,7 @@ tc_dap_array_var(
  * @v: (transfer none): a `Json`
  * @ty: (transfer none): a `str`
  *
- * Defined at dap.tlw:1328.
+ * Defined at dap.tlw:1338.
  *
  * Returns: (transfer full): a `str`
  */
@@ -83776,7 +83786,7 @@ tc_dap_var_json(
  * @level: a `i64`
  * @expr: (transfer none): a `str`
  *
- * Defined at dap.tlw:1348.
+ * Defined at dap.tlw:1358.
  *
  * Returns: (transfer full): a `str`
  */
@@ -83800,7 +83810,7 @@ tc_dap_var_create(
  * @thread: a `i64`
  * @level: a `i64`
  *
- * Defined at dap.tlw:1353.
+ * Defined at dap.tlw:1363.
  *
  * Returns: (transfer full): a `[str]`
  */
@@ -83844,7 +83854,7 @@ tc_dap_frame_locals(
  * @cname: (transfer none): a `str`
  * @base: (transfer none): a `str`
  *
- * Defined at dap.tlw:1368.
+ * Defined at dap.tlw:1378.
  *
  * Returns: a `i64`
  */
@@ -83870,7 +83880,7 @@ tc_dap_shadow_rank(
  * @locals: (transfer none): a `[str]`
  * @name: (transfer none): a `str`
  *
- * Defined at dap.tlw:1376.
+ * Defined at dap.tlw:1386.
  *
  * Returns: (transfer full): a `str`
  */
@@ -83920,7 +83930,7 @@ tc_dap_c_local(
  * @seq: a `i64`
  * @frame: a `i64`
  *
- * Defined at dap.tlw:1394.
+ * Defined at dap.tlw:1404.
  */
 static void
 tc_dap_frame_vars(
@@ -84081,7 +84091,7 @@ tc_dap_frame_vars(
  * @seq: a `i64`
  * @args: (transfer none) (nullable): a `?Json`
  *
- * Defined at dap.tlw:1461.
+ * Defined at dap.tlw:1471.
  */
 static void
 tc_dap_req_variables(
@@ -84174,7 +84184,7 @@ tc_dap_req_variables(
  * tc_dap_drop_vars:
  * @sv: (transfer none): a `Dap`
  *
- * Defined at dap.tlw:1503.
+ * Defined at dap.tlw:1513.
  */
 static void
 tc_dap_drop_vars(
@@ -84213,7 +84223,7 @@ tc_dap_drop_vars(
  * @mi: (transfer none): a `str`
  * @args: (transfer none) (nullable): a `?Json`
  *
- * Defined at dap.tlw:1511.
+ * Defined at dap.tlw:1521.
  */
 static void
 tc_dap_req_resume(
@@ -84257,7 +84267,7 @@ tc_dap_req_resume(
  * @sv: (transfer none): a `Dap`
  * @seq: a `i64`
  *
- * Defined at dap.tlw:1534.
+ * Defined at dap.tlw:1544.
  */
 static void
 tc_dap_req_pause(
@@ -84282,7 +84292,7 @@ tc_dap_req_pause(
  * tc_dap_head_ident:
  * @e: (transfer none): a `str`
  *
- * Defined at dap.tlw:1546.
+ * Defined at dap.tlw:1556.
  *
  * Returns: a `i64`
  */
@@ -84304,7 +84314,7 @@ tc_dap_head_ident(
  * @seq: a `i64`
  * @args: (transfer none) (nullable): a `?Json`
  *
- * Defined at dap.tlw:1558.
+ * Defined at dap.tlw:1568.
  */
 static void
 tc_dap_req_evaluate(
@@ -84441,7 +84451,7 @@ tc_dap_req_evaluate(
  * @sv: (transfer none): a `Dap`
  * @args: (transfer none): a `[str]`
  *
- * Defined at dap.tlw:1616.
+ * Defined at dap.tlw:1626.
  */
 static void
 tc_dap_dap_set_args(
@@ -84474,7 +84484,7 @@ tc_dap_dap_set_args(
  * @seq: a `i64`
  * @args: (transfer none) (nullable): a `?Json`
  *
- * Defined at dap.tlw:1637.
+ * Defined at dap.tlw:1647.
  */
 static void
 tc_dap_req_restart(
@@ -84591,7 +84601,7 @@ tc_dap_req_restart(
  * tc_dap_c_value:
  * @value: (transfer none): a `str`
  *
- * Defined at dap.tlw:1701.
+ * Defined at dap.tlw:1711.
  *
  * Returns: (transfer full): a `str`
  */
@@ -84619,7 +84629,7 @@ tc_dap_c_value(
  * @parent: (transfer none): a `str`
  * @name: (transfer none): a `str`
  *
- * Defined at dap.tlw:1716.
+ * Defined at dap.tlw:1726.
  *
  * Returns: (transfer full): a `str`
  */
@@ -84680,7 +84690,7 @@ tc_dap_child_var(
  * @seq: a `i64`
  * @args: (transfer none) (nullable): a `?Json`
  *
- * Defined at dap.tlw:1742.
+ * Defined at dap.tlw:1752.
  */
 static void
 tc_dap_req_set_variable(
@@ -84813,7 +84823,7 @@ tc_dap_req_set_variable(
  * @text: (transfer none): a `str`
  * @end: a `i64`
  *
- * Defined at dap.tlw:1798.
+ * Defined at dap.tlw:1808.
  *
  * Returns: a `i64`
  */
@@ -84840,7 +84850,7 @@ tc_dap_ident_back(
  * @start: a `i64`
  * @len: a `i64`
  *
- * Defined at dap.tlw:1807.
+ * Defined at dap.tlw:1817.
  */
 static void
 tc_dap_add_target(
@@ -84872,7 +84882,7 @@ tc_dap_add_target(
  * @seq: a `i64`
  * @args: (transfer none) (nullable): a `?Json`
  *
- * Defined at dap.tlw:1820.
+ * Defined at dap.tlw:1830.
  */
 static void
 tc_dap_req_completions(
@@ -85026,7 +85036,7 @@ tc_dap_req_completions(
  * @sv: (transfer none): a `Dap`
  * @seq: a `i64`
  *
- * Defined at dap.tlw:1886.
+ * Defined at dap.tlw:1896.
  */
 static void
 tc_dap_req_loaded_sources(
@@ -85059,7 +85069,7 @@ tc_dap_req_loaded_sources(
  * tc_dap_suet_launch:
  * @msg: (transfer none): a `Json`
  *
- * Defined at dap.tlw:1898.
+ * Defined at dap.tlw:1908.
  *
  * Returns: a `bool`
  */
@@ -85081,7 +85091,7 @@ tc_dap_suet_launch(
  * tc_dap_dap_exec:
  * @argv: (transfer none): a `[str]`
  *
- * Defined at dap.tlw:1909.
+ * Defined at dap.tlw:1919.
  *
  * Returns: (transfer full): a `str`
  */
@@ -85098,7 +85108,7 @@ tc_dap_dap_exec(
  * @seq: a `i64`
  * @body: (transfer none): a `str`
  *
- * Defined at dap.tlw:1929.
+ * Defined at dap.tlw:1939.
  */
 static void
 tc_dap_dap_suet_handover(
@@ -85160,7 +85170,7 @@ tc_dap_dap_suet_handover(
  * tc_dap_dap_shutdown:
  * @sv: (transfer none): a `Dap`
  *
- * Defined at dap.tlw:1955.
+ * Defined at dap.tlw:1965.
  */
 static void
 tc_dap_dap_shutdown(
@@ -85195,7 +85205,7 @@ tc_dap_dap_shutdown(
  * @sv: (transfer none): a `Dap`
  * @msg: (transfer none): a `Json`
  *
- * Defined at dap.tlw:1973.
+ * Defined at dap.tlw:1983.
  */
 static void
 tc_dap_dap_handle(
@@ -85299,7 +85309,7 @@ tc_dap_dap_handle(
  * @search: (transfer none): a `[str]`
  * @includes: (transfer none): a `[str]`
  *
- * Defined at dap.tlw:2043.
+ * Defined at dap.tlw:2053.
  *
  * Returns: a `int`
  */
@@ -85320,7 +85330,7 @@ tc_dap_dap_serve(
  * @includes: (transfer none): a `[str]`
  * @cdeps: (transfer none): a `[str]`
  *
- * Defined at dap.tlw:2051.
+ * Defined at dap.tlw:2061.
  *
  * Returns: a `int`
  */

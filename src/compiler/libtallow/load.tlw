@@ -32,10 +32,14 @@ struct Built {
  * The words before pkg-config's: -Bsymbolic (a host exporting a symbol of
  * the same name, such as tlw_user_main when the host is itself a Tallow
  * program, must not capture the program's calls), then the source tree's
- * runtime when libtallow runs from the tree (@dev).
+ * runtime when libtallow runs from the tree (@dev). Not @elf (macOS):
+ * its linker binds a library to its own symbols anyway and knows no such word.
  */
-pure fn base_flags(dev: bool, rt_dir: str, out_dir: str) -> own [str] {
-	var flags: [str] = ["-Wl,-Bsymbolic".dup()];
+pure fn base_flags(elf: bool, dev: bool, rt_dir: str, out_dir: str) -> own [str] {
+	var flags: [str] = [];
+	if elf {
+		flags.push("-Wl,-Bsymbolic".dup());
+	}
 	if dev {
 		flags.push("-I${rt_dir}");
 		flags.push("-L${out_dir}");

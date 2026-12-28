@@ -21,6 +21,9 @@
 #ifdef SUET_HAVE_GIREPOSITORY
 #include <girepository/girepository.h>
 #endif
+#ifdef __APPLE__
+#include <dlfcn.h>
+#endif
 #include "suet-rt.h"
 #include "suet-dispatch.h"
 
@@ -213,6 +216,36 @@ suet_ffi_free(
 	g_free(f);
 }
 
+/*
+ * A typelib names its library without a directory (libgobject-2.0.0.dylib).
+ * ELF's loader has a search path for that; dyld has none, so on macOS the
+ * repository gets the places: beside the GObject this process already uses
+ * (Homebrew's, or an application bundle's own), then the two prefixes
+ * Homebrew installs to.
+ */
+static GIRepository *
+repository_new(
+	void
+){
+	GIRepository *repo;
+#ifdef __APPLE__
+	Dl_info info;
+#endif
+
+	repo = gi_repository_new();
+#ifdef __APPLE__
+	/* the last one prepended is searched first */
+	gi_repository_prepend_library_path(repo, "/usr/local/lib");
+	gi_repository_prepend_library_path(repo, "/opt/homebrew/lib");
+	if (dladdr((gconstpointer)g_object_new, &info) != 0 && info.dli_fname != NULL) {
+		g_autofree gchar *dir = g_path_get_dirname(info.dli_fname);
+
+		gi_repository_prepend_library_path(repo, dir);
+	}
+#endif
+	return repo;
+}
+
 /**
  * suet_ffi_known:
  * @f: an engine
@@ -238,7 +271,7 @@ require_ns(
 	GError        **error
 ){
 	if (f->repo == NULL)
-		f->repo = gi_repository_new();
+		f->repo = repository_new();
 	return gi_repository_require(f->repo, ns, (version != NULL && *version != '\0') ? version : NULL, 0, error);
 }
 #endif

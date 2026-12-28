@@ -49,7 +49,7 @@ let FRAME_SHIFT = 1000;
 
 /* the path of the running tallow, to build the program with */
 fn dap_self_exe() -> own str = inline c () -> own str {
-	gchar *exe = g_file_read_link("/proc/self/exe", NULL);
+	gchar *exe = tlw_self_exe();
 
 	return exe != NULL ? exe : g_strdup("tallow");
 }
@@ -168,20 +168,30 @@ fn dap_spawn(argv: [str], cwd: str) -> own str = inline c (argv, cwd) -> own str
 fn dap_pty() -> own str = inline c () -> own str {
 	gint m;
 	gint s;
+	gchar name[128];
+	struct termios t;
+	#ifndef __APPLE__
 	gint unlock = 0;
 	guint n = 0;
-	gchar name[64];
-	struct termios t;
+	#endif
 
-	/* Linux: /dev/ptmx, unlock, then the terminal is /dev/pts/N */
 	m = open("/dev/ptmx", O_RDWR | O_NOCTTY);
 	if (m < 0)
 		return g_strdup("");
+	#ifdef __APPLE__
+	/* macOS: grant, unlock, and the kernel names the terminal */
+	if (ioctl(m, TIOCPTYGRANT) != 0 || ioctl(m, TIOCPTYUNLK) != 0 || ioctl(m, TIOCPTYGNAME, name) != 0) {
+		close(m);
+		return g_strdup("");
+	}
+	#else
+	/* Linux: unlock, then the terminal is /dev/pts/N */
 	if (ioctl(m, TIOCSPTLCK, &unlock) != 0 || ioctl(m, TIOCGPTN, &n) != 0) {
 		close(m);
 		return g_strdup("");
 	}
 	g_snprintf(name, sizeof name, "/dev/pts/%u", n);
+	#endif
 	s = open(name, O_RDWR | O_NOCTTY);
 	if (s >= 0 && tcgetattr(s, &t) == 0) {
 		cfmakeraw(&t);

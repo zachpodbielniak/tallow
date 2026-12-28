@@ -21,7 +21,8 @@ include config.mk
 # ---------------------------------------------------------------------------
 
 RT_SRCS := $(sort $(wildcard src/runtime/*.c))
-RT_HDRS := $(sort $(wildcard src/runtime/*.h))
+# tlw-compat.h is the runtime's own: not installed, not in the GIR
+RT_HDRS := $(filter-out src/runtime/tlw-compat.h,$(sort $(wildcard src/runtime/*.h)))
 RT_OBJS := $(patsubst %.c,$(OBJDIR)/%.o,$(RT_SRCS))
 # tallow.num's types exist only in a runtime built with GMP and MPFR
 ifeq ($(HAVE_GMP),1)
@@ -32,7 +33,7 @@ RT_GIR_HDRS := $(filter-out src/runtime/tlw-num.h src/runtime/tlw-gdb.h,$(RT_HDR
 RT_GIR_SRCS := $(filter-out src/runtime/tlw-num.c src/runtime/tlw-gdb.c,$(RT_SRCS))
 endif
 RT_STATIC := $(OUTDIR)/lib$(RT_NAME).a
-RT_SHARED := $(OUTDIR)/lib$(RT_NAME).so
+RT_SHARED := $(OUTDIR)/$(call shlib,$(RT_NAME))
 RT_PC     := $(OUTDIR)/$(RT_NAME).pc
 # NAME-uninstalled.pc: pkg-config prefers them when PKG_CONFIG_PATH names
 # the build directory, so a host builds against this tree without installing
@@ -49,7 +50,7 @@ LIB_HDRS    := src/libtallow/tallow.h src/libtallow/tallow-compiler.h src/libtal
 LIB_GEN_C   := $(OUTDIR)/libtallow/tlwlib.c
 LIB_GEN_H   := $(OUTDIR)/libtallow/tallow-api.h
 LIB_OBJS    := $(OBJDIR)/libtallow/tlwlib.o
-LIB_SHARED  := $(OUTDIR)/lib$(LIB_NAME).so
+LIB_SHARED  := $(OUTDIR)/$(call shlib,$(LIB_NAME))
 LIB_PC      := $(OUTDIR)/$(LIB_NAME).pc
 LIB_PC_UNINST := $(OUTDIR)/$(LIB_NAME)-uninstalled.pc
 
@@ -84,7 +85,7 @@ SUETLIB_GEN_HC := $(OUTDIR)/libtallow-suet/tlwsuet-internal.c
 SUETLIB_API_H := src/libtallow-suet/tallow-suet-api.h
 SUETLIB_HDRS  := src/libtallow-suet/tallow-suet.h $(SUETLIB_API_H) src/libtallow-suet/tallow-suet-abi.h
 SUETLIB_OBJS  := $(OBJDIR)/libtallow-suet/tlwsuet.o $(OBJDIR)/src/suet/suet-rt.o $(OBJDIR)/suet/suet-dispatch.o
-SUETLIB_SHARED := $(OUTDIR)/lib$(SUETLIB_NAME).so
+SUETLIB_SHARED := $(OUTDIR)/$(call shlib,$(SUETLIB_NAME))
 SUETLIB_STATIC := $(OUTDIR)/lib$(SUETLIB_NAME).a
 SUETLIB_PC    := $(OUTDIR)/$(SUETLIB_NAME).pc
 SUETLIB_PC_UNINST := $(OUTDIR)/$(SUETLIB_NAME)-uninstalled.pc

@@ -71,6 +71,10 @@ endif
 # Sanitized builds get their own tree: make does not notice a change of
 # compiler flags, so sharing one would silently mix plain and
 # instrumented objects.
+# macOS builds with Apple's clang (what `gcc` is there) and Homebrew's
+# libraries. DARWIN comes from uname and is never passed.
+DARWIN := $(if $(filter Darwin,$(shell uname -s)),1,0)
+
 OUTDIR := build/$(BUILD_TYPE)$(if $(filter 1,$(SANITIZE)),-sanitize)
 OBJDIR := $(OUTDIR)/obj
 
@@ -164,14 +168,28 @@ endif
 # Compiler flags
 # ---------------------------------------------------------------------------
 
+# gcc's -Wcast-function-type accepts a destroy function cast to
+# GDestroyNotify; clang gives the name to a stricter warning that refuses it
+# and calls gcc's meaning -Wcast-function-type-mismatch
+WARN_CAST_FN := $(if $(filter 1,$(DARWIN)),-Wcast-function-type-mismatch,-Wcast-function-type)
+
 WARNINGS := -Wall -Wextra -Wshadow -Wformat=2 -Wpointer-arith \
             -Wmissing-prototypes -Wstrict-prototypes -Wdeclaration-after-statement \
-            -Wundef -Wwrite-strings -Wcast-function-type -Wunused-parameter
+            -Wundef -Wwrite-strings $(WARN_CAST_FN) -Wunused-parameter
 
 # The flags every piece of *generated* C must compile cleanly under; the
 # test suite adds -Werror so a warning in generated code fails the run.
-GEN_WARNINGS := -std=gnu89 -Wall -Wextra -Wcast-function-type -Wunused-parameter \
+GEN_WARNINGS := -std=gnu89 -Wall -Wextra $(WARN_CAST_FN) -Wunused-parameter \
                 -Wshadow -Wformat=2 -Wdeclaration-after-statement
+
+# what clang reports and gcc accepts in the same C: `if ((a == b))`, a
+# `static inline` helper nobody calls, a cast in front of a call whose
+# result is dropped, `~0 << n`, bytes that are not UTF-8 in a string, and
+# GTK's headers repeating a typedef. gcc still holds the C to all the rest
+ifeq ($(DARWIN),1)
+    GEN_WARNINGS += -Wno-parentheses-equality -Wno-unused-function -Wno-unused-value \
+                    -Wno-shift-negative-value -Wno-invalid-source-encoding -Wno-typedef-redefinition
+endif
 
 CFLAGS_BASE := -std=gnu89 $(WARNINGS) -fPIC -MMD -MP \
                -DTLW_VERSION_STRING=\"$(VERSION)\" \
@@ -198,6 +216,35 @@ CFLAGS_INC := -Isrc/runtime -I$(OUTDIR)/include
 
 CFLAGS  := $(CFLAGS_BASE) $(CFLAGS_BUILD) $(CFLAGS_INC) $(CFLAGS_DEPS)
 LDFLAGS := $(LDFLAGS_SAN)
+
+# ---------------------------------------------------------------------------
+# Shared libraries: ELF, or Mach-O on macOS
+#
+#   $(call shlib,NAME)          the file name (libNAME.so)
+#   $(call shlib_soname,NAME)   the name programs record (libNAME.so.0)
+#   $(call ld_soname,NAME)      the flag that records it
+#   $(call ld_exports,MAP)      export only what a version script lists
+#   $(call ld_whole,ARCHIVE)    link every object of an archive
+#   $(LD_ORIGIN)                the directory of the loading library, for a recipe
+# ---------------------------------------------------------------------------
+
+ifeq ($(DARWIN),1)
+    SHLIB_EXT    := dylib
+    shlib_soname  = lib$(1).0.dylib
+    ld_soname     = -Wl,-install_name,@rpath/$(call shlib_soname,$(1))
+    # ld64 has no version scripts: the same map, read as a list of symbols
+    ld_exports    = $$(sed -n '/global:/,/local:/s/^[[:space:]]*\([a-z_*]*\);$$/-Wl,-exported_symbol,_\1/p' $(1))
+    ld_whole      = -Wl,-force_load,$(1)
+    LD_ORIGIN    := @loader_path
+else
+    SHLIB_EXT    := so
+    shlib_soname  = lib$(1).so.0
+    ld_soname     = -Wl,-soname,$(call shlib_soname,$(1))
+    ld_exports    = -Wl,--version-script=$(1)
+    ld_whole      = -Wl,--whole-archive $(1) -Wl,--no-whole-archive
+    LD_ORIGIN    := '$$ORIGIN'
+endif
+shlib = lib$(1).$(SHLIB_EXT)
 
 # ---------------------------------------------------------------------------
 # Agent skill install locations (mirrors agent-skills/scripts/install.sh)

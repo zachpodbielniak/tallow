@@ -161,7 +161,8 @@ The program runs with whatever the kernel can enforce and prints one warning per
 
 - no Landlock (an old kernel, or =landlock= missing from the =lsm== list): filesystem rules are not enforced; the seccomp part still is;
 - Landlock before ABI 4: =net.connect=, =net.bind= and ports cannot be told apart, so =net= is granted whole;
-- an architecture without a seccomp table here (anything but x86_64, aarch64, riscv64, ppc64le and s390x): =exec= and =net= are not enforced.
+- an architecture without a seccomp table here (anything but x86_64, aarch64, riscv64, ppc64le and s390x): =exec= and =net= are not enforced;
+- not Linux (macOS): nothing is enforced. =tlw_caps_apply()= returns false and =tlw_caps_active()= stays false. The compiler's checks and suet's own (=--sandbox=, =TallowSuet:sandbox=) work as everywhere.
 
 =TLW_CAPS_DEBUG=1= prints every rule as it is added. =tlw_caps_landlock_abi()= and =tlw_caps_active()= report what the process got.
 

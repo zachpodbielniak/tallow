@@ -751,7 +751,7 @@ fn set_search(c: Compiler, o: Opts) {
 /* the running compiler's size and modification time: a rebuilt compiler
  * (same version and commit, new code) misses the cache */
 fn self_stamp() -> own str = inline c () -> own str {
-	g_autofree gchar *exe = g_file_read_link("/proc/self/exe", NULL);
+	g_autofree gchar *exe = tlw_self_exe();
 	g_autoptr(GFile) f = NULL;
 	g_autoptr(GFileInfo) info = NULL;
 
@@ -870,7 +870,7 @@ fn exec_watch(o: Opts) -> int {
 
 /* exec NAME (beside this executable, else on PATH) with ARGV; 1 when it cannot */
 fn exec_helper(name: str, argv: [str]) -> int = inline c (name, argv) -> int {
-	g_autofree gchar *self_exe = g_file_read_link("/proc/self/exe", NULL);
+	g_autofree gchar *self_exe = tlw_self_exe();
 	g_autofree gchar *path = NULL;
 	g_autoptr(GPtrArray) words = g_ptr_array_new();
 	guint i;

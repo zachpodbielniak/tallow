@@ -23,6 +23,11 @@
  * Raw syscalls and kernel UAPI constants only: no libseccomp. The
  * constants are defined here when the installed headers are older than
  * the kernel features they name.
+ *
+ * Both are Linux's. Elsewhere (macOS) the set is parsed and checked the
+ * same way, but nothing confines the process: tlw_caps_apply() says so on
+ * stderr and returns FALSE, and tlw_caps_active() stays FALSE. suet's own
+ * sandbox (the driver's checks) does not depend on any of this.
  */
 
 /* O_PATH */
@@ -39,16 +44,19 @@
 #include <stddef.h>
 #include <string.h>
 #include <unistd.h>
-#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#ifdef __linux__
+#include <sys/prctl.h>
 #include <sys/syscall.h>
 #include <linux/audit.h>
 #include <linux/filter.h>
 #include <linux/seccomp.h>
+#endif /* __linux__ */
 
 /* ---- kernel constants (stable UAPI values) ---- */
 
+#ifdef __linux__
 #ifndef __NR_landlock_create_ruleset
 #define __NR_landlock_create_ruleset (444)
 #endif
@@ -58,6 +66,7 @@
 #ifndef __NR_landlock_restrict_self
 #define __NR_landlock_restrict_self (446)
 #endif
+#endif /* __linux__ */
 
 #define TLW_LL_CREATE_RULESET_VERSION (1U << 0)
 #define TLW_LL_RULE_PATH_BENEATH (1)
@@ -93,6 +102,7 @@
 	TLW_LL_FS_MAKE_DIR | TLW_LL_FS_MAKE_REG | TLW_LL_FS_MAKE_SOCK | TLW_LL_FS_MAKE_FIFO | TLW_LL_FS_MAKE_BLOCK | \
 	TLW_LL_FS_MAKE_SYM | TLW_LL_FS_REFER | TLW_LL_FS_TRUNCATE)
 
+#ifdef __linux__
 #ifndef SECCOMP_SET_MODE_FILTER
 #define SECCOMP_SET_MODE_FILTER (1)
 #endif
@@ -132,6 +142,7 @@ typedef struct
 	guint64 allowed_access;
 	guint64 port;
 } TlwLlPortAttr;
+#endif /* __linux__ */
 
 /* ---- the plan ---- */
 
@@ -307,6 +318,8 @@ caps_warn(
 ){
 	g_printerr("tallow: sandbox: %s\n", msg);
 }
+
+#ifdef __linux__
 
 /* ---- Landlock ---- */
 
@@ -547,6 +560,48 @@ apply_seccomp(
 #endif
 }
 
+/* what the kernel can enforce of the plan; TRUE when that is all of it */
+static gboolean
+plan_enforce(
+	TlwCapsPlan    *plan
+){
+	gboolean full;
+
+	/* no_new_privs: required by both, and set-uid programs stay unprivileged */
+	if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) {
+		g_autofree gchar *msg = g_strdup_printf("cannot set no_new_privs: %s", g_strerror(errno));
+
+		caps_warn(msg);
+		return FALSE;
+	}
+	full = apply_landlock(plan);
+	if (!apply_seccomp(plan))
+		full = FALSE;
+	caps_active = TRUE;
+	return full;
+}
+
+#else /* !__linux__ */
+
+gint
+tlw_caps_landlock_abi(
+	void
+){
+	return 0;
+}
+
+/* nothing here confines a process, and caps_active must not claim it */
+static gboolean
+plan_enforce(
+	TlwCapsPlan    *plan
+){
+	(void)plan;
+	caps_warn("not available on this system; the capabilities are checked by the compiler only");
+	return FALSE;
+}
+
+#endif /* __linux__ */
+
 /* ---- entry points ---- */
 
 gboolean
@@ -579,19 +634,8 @@ tlw_caps_apply(
 	}
 	plan_baseline(&plan);
 
-	/* no_new_privs: required by both, and set-uid programs stay unprivileged */
-	if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) {
-		g_autofree gchar *msg = g_strdup_printf("cannot set no_new_privs: %s", g_strerror(errno));
-
-		caps_warn(msg);
+	if (!plan_enforce(&plan))
 		full = FALSE;
-	} else {
-		if (!apply_landlock(&plan))
-			full = FALSE;
-		if (!apply_seccomp(&plan))
-			full = FALSE;
-		caps_active = TRUE;
-	}
 	g_array_unref(plan.paths);
 	g_array_unref(plan.connect_ports);
 	g_array_unref(plan.bind_ports);

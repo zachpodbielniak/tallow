@@ -140,6 +140,20 @@ tlw_application_run(
 	GPtrArray      *args
 );
 
+/**
+ * tlw_self_exe:
+ *
+ * The file the running program was started from, with symbolic links
+ * resolved: /proc/self/exe on Linux, dyld's answer on macOS.
+ *
+ * Returns: (transfer full) (nullable): the absolute path, or %NULL when
+ *   the system does not say
+ */
+gchar *
+tlw_self_exe(
+	void
+);
+
 G_END_DECLS
 
 #endif /* TLW_IO_H */
