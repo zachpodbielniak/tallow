@@ -30,7 +30,11 @@ gen_dispatch () {
 	local -a names=()
 	local name
 
-	mapfile -t names < <(
+	# no mapfile: macOS has bash 3.2
+	while IFS= read -r name
+	do
+		names+=("${name}")
+	done < <(
 		{
 			grep -hoE '^(pure )?extern fn [^=]*= "[A-Za-z_][A-Za-z0-9_]*"' "$@" | sed -E 's/.*= "([^"]*)"$/\1/'
 			grep -hoE '^extern type [^=]*= "[^"]*" free "[A-Za-z_][A-Za-z0-9_]*"' "$@" | sed -E 's/.*free "([^"]*)"$/\1/'

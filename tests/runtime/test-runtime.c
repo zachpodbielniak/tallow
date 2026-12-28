@@ -11,6 +11,7 @@
 #include <string.h>
 #include <setjmp.h>
 #include <glib/gstdio.h>
+#include <unistd.h>
 
 static void
 test_str_basics(
@@ -92,6 +93,7 @@ test_str_parse_escape(
 	void
 ){
 	g_autofree gchar *e = NULL;
+	g_autofree gchar *raw = NULL;
 	g_autofree gchar *d = NULL;
 	g_autofree gchar *d2 = NULL;
 
@@ -105,6 +107,9 @@ test_str_parse_escape(
 	/* C escaping: quotes, backslashes, controls, and no trigraphs */
 	e = tlw_str_c_escape("a\"b\\c\n\t\001?" "?=é");
 	g_assert_cmpstr(e, ==, "a\\\"b\\\\c\\n\\t\\001?\\?=é");
+	/* bytes that are no UTF-8: alone, cut short, before a digit, at the end */
+	raw = tlw_str_c_escape("\xff" "1\xc3\xa9\xe2\x82x\xf0\x9f\x98\x80\xc3");
+	g_assert_cmpstr(raw, ==, "\\3771\xc3\xa9\\342\\202x\xf0\x9f\x98\x80\\303");
 	/* heredoc dedent keeps relative indentation, drops the margin */
 	d = tlw_str_dedent("\n\t\tone\n\t\t\ttwo\n\t\t");
 	g_assert_cmpstr(d, ==, "one\n\ttwo\n");
@@ -812,11 +817,68 @@ test_expect(
 	g_test_trap_assert_stderr("*panic: none, but expected: checked \"above\", 100%*");
 }
 
+/* set by main() when it was started as "... --print-self-exe" */
+#define PRINT_SELF_EXE "--print-self-exe"
+
+/* the file of this program, as a run of @path sees it */
+static gchar *
+self_exe_of(
+	const gchar    *path
+){
+	const gchar *argv[] = { path, PRINT_SELF_EXE, NULL };
+	g_autoptr(GError) error = NULL;
+	gchar *out = NULL;
+	gint status = 0;
+
+	g_spawn_sync(NULL, (gchar **)argv, NULL, G_SPAWN_DEFAULT, NULL, NULL, &out, NULL, &status, &error);
+	g_assert_no_error(error);
+	g_assert_cmpint(status, ==, 0);
+	return out;
+}
+
+/* absolute, this very file, and the same through a symbolic link */
+static void
+test_self_exe(
+	void
+){
+	g_autofree gchar *exe = tlw_self_exe();
+	g_autofree gchar *base = NULL;
+	g_autofree gchar *dir = NULL;
+	g_autofree gchar *link = NULL;
+	g_autofree gchar *direct = NULL;
+	g_autofree gchar *linked = NULL;
+	g_autoptr(GError) error = NULL;
+
+	g_assert_nonnull(exe);
+	g_assert_true(g_path_is_absolute(exe));
+	g_assert_true(g_file_test(exe, G_FILE_TEST_IS_EXECUTABLE));
+	g_assert_false(g_file_test(exe, G_FILE_TEST_IS_SYMLINK));
+	base = g_path_get_basename(exe);
+	g_assert_cmpstr(base, ==, "test-runtime");
+	direct = self_exe_of(exe);
+	g_assert_cmpstr(direct, ==, exe);
+
+	dir = g_dir_make_tmp("tlw-self-exe-XXXXXX", &error);
+	g_assert_no_error(error);
+	link = g_build_filename(dir, "another-name", NULL);
+	g_assert_cmpint(symlink(exe, link), ==, 0);
+	linked = self_exe_of(link);
+	g_assert_cmpstr(linked, ==, exe);
+	g_assert_cmpint(g_unlink(link), ==, 0);
+	g_assert_cmpint(g_rmdir(dir), ==, 0);
+}
+
 int
 main(
 	int     argc,
 	char  **argv
 ){
+	if (argc == 2 && strcmp(argv[1], PRINT_SELF_EXE) == 0) {
+		g_autofree gchar *exe = tlw_self_exe();
+
+		g_print("%s", exe != NULL ? exe : "");
+		return 0;
+	}
 	g_test_init(&argc, &argv, NULL);
 	g_test_add_func("/runtime/str/basics", test_str_basics);
 	g_test_add_func("/runtime/str/transform", test_str_transform);
@@ -839,5 +901,6 @@ main(
 	g_test_add_func("/runtime/mul-div", test_mul_div);
 	g_test_add_func("/runtime/secret", test_secret);
 	g_test_add_func("/runtime/expect", test_expect);
+	g_test_add_func("/runtime/self-exe", test_self_exe);
 	return g_test_run();
 }

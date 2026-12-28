@@ -488,7 +488,7 @@ tlw_user_main__rl(
 		{
 			g_autoptr(Cache) tlw_r3 = NULL;
 			tlw_r3 = from_v0(cache_v0_new(3), &tlw_err);
-			if ((tlw_err == NULL)) {
+			if (tlw_err == NULL) {
 				g_autoptr(Cache) c = NULL;
 				c = g_steal_pointer(&tlw_r3);
 				cache_set(g_steal_pointer(&c));

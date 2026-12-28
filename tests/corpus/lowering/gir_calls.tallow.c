@@ -43,10 +43,10 @@ kind_name(
 ){
 	{
 		const gchar *tlw_m0 = NULL;
-		if ((k == G_FILE_TYPE_DIRECTORY)) {
+		if (k == G_FILE_TYPE_DIRECTORY) {
 			tlw_m0 = "directory";
 		}
-		else if ((k == G_FILE_TYPE_REGULAR)) {
+		else if (k == G_FILE_TYPE_REGULAR) {
 			tlw_m0 = "regular";
 		}
 		else {

@@ -173,11 +173,11 @@ show(
 		if (((t)->tag == TOK_NUM) && ((void)(value = (t)->u.num.value), TRUE) && ((value < 0))) {
 			tlw_m0 = g_strdup("neg");
 		}
-		else if (((t)->tag == TOK_NUM)) {
+		else if ((t)->tag == TOK_NUM) {
 			value_2 = (t)->u.num.value;
 			tlw_m0 = g_strdup_printf("num %" G_GINT64_FORMAT, (gint64)(value_2));
 		}
-		else if (((t)->tag == TOK_WORD)) {
+		else if ((t)->tag == TOK_WORD) {
 			text = (t)->u.word.text;
 			tlw_m0 = g_strdup(text);
 		}

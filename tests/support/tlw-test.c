@@ -269,9 +269,13 @@ tlw_test_build_c_pkgs(
 	g_autofree gchar *extra = NULL;
 	const gchar *argv[4];
 
-	/* extra libraries (GIR cases) come from pkg-config */
+	/* extra libraries (GIR cases) come from pkg-config. Their headers are
+	 * system headers (-isystem): what a compiler says about GTK's own (they
+	 * repeat typedefs, which clang reports in gnu89) is not ours to fix. The
+	 * generated C and the runtime's headers keep every warning. */
 	if (pkgs != NULL && *pkgs != '\0')
-		extra = g_strdup_printf("$(pkg-config --cflags --libs %s)", pkgs);
+		extra = g_strdup_printf("$(pkg-config --cflags %s | sed -E 's/(^|[[:space:]])-I/\\1-isystem /g') "
+			"$(pkg-config --libs %s)", pkgs, pkgs);
 	else
 		extra = g_strdup("");
 	/* the flag strings come from the build; let the shell split them */

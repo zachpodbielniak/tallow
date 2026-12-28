@@ -11,6 +11,7 @@
 #define _DEFAULT_SOURCE
 #endif
 
+#include "tlw-compat.h"
 #include <string.h>
 #include "tallow-rt.h"
 

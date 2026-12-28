@@ -26,10 +26,10 @@ tlw_user_main(
 	t = 1;
 	{
 		const gchar *tlw_m0 = NULL;
-		if ((t == 0)) {
+		if (t == 0) {
 			tlw_m0 = "now";
 		}
-		else if ((t == 1)) {
+		else if (t == 1) {
 			tlw_m0 = "a second";
 		}
 		else {

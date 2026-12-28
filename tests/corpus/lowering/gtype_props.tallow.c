@@ -593,7 +593,7 @@ tlw_user_main(
 		}
 		r = robot_new(1.5, 90, MOOD_CALM, g_steal_pointer(&tlw_a0), g_steal_pointer(&tlw_o1), g_steal_pointer(&tlw_c5));
 	}
-	((guint64)g_signal_connect_data(r, "notify", G_CALLBACK(tlw_signal_tramp0), tlw_closure_new((GCallback)tlw_lambda0_, NULL, NULL), tlw_signal_closure_notify, (GConnectFlags)0));
+	(void)(((guint64)g_signal_connect_data(r, "notify", G_CALLBACK(tlw_signal_tramp0), tlw_closure_new((GCallback)tlw_lambda0_, NULL, NULL), tlw_signal_closure_notify, (GConnectFlags)0)));
 	robot_set_speed((Robot *)(r), 2.5);
 	robot_set_battery((Robot *)(r), 80);
 	robot_set_mood((Robot *)(r), MOOD_BUSY);
@@ -639,8 +639,8 @@ tlw_user_main(
 		g_signal_emit(r, robot_signals[ROBOT_SIG_SCORE], 0, 3, &tlw_sr20);
 		tlw_print((tlw_t21 = g_strdup_printf("no handler: [%s] %" G_GINT64_FORMAT, tlw_o19, (gint64)(tlw_sr20))));
 	}
-	((guint64)g_signal_connect_data(r, "ask", G_CALLBACK(tlw_signal_tramp1), tlw_closure_new((GCallback)tlw_lambda1_, NULL, NULL), tlw_signal_closure_notify, (GConnectFlags)0));
-	((guint64)g_signal_connect_data(r, "score", G_CALLBACK(tlw_signal_tramp2), tlw_closure_new((GCallback)tlw_lambda2_, NULL, NULL), tlw_signal_closure_notify, (GConnectFlags)0));
+	(void)(((guint64)g_signal_connect_data(r, "ask", G_CALLBACK(tlw_signal_tramp1), tlw_closure_new((GCallback)tlw_lambda1_, NULL, NULL), tlw_signal_closure_notify, (GConnectFlags)0)));
+	(void)(((guint64)g_signal_connect_data(r, "score", G_CALLBACK(tlw_signal_tramp2), tlw_closure_new((GCallback)tlw_lambda2_, NULL, NULL), tlw_signal_closure_notify, (GConnectFlags)0)));
 	{
 		g_autofree gchar *tlw_c22 = NULL;
 		g_autofree gchar *tlw_sr23 = NULL;

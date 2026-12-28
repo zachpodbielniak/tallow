@@ -140,10 +140,10 @@ collatz(
 	tlw_tail:
 	{
 		{
-			if (((n == 1))) {
+			if (n == 1) {
 				return steps;
 			}
-			else if ((((n % 2) == 0))) {
+			else if ((n % 2) == 0) {
 				{
 					gint64 tlw_tc0 = (n / 2);
 					gint64 tlw_tc1 = (steps + 1);

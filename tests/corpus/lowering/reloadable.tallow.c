@@ -792,7 +792,7 @@ tlw_user_main__rl(
 		g_autoptr(Point) p = NULL;
 		d = dog_new(TRUE);
 		animal_set_name((Animal *)(d), "rex");
-		((guint64)g_signal_connect_data(d, "fed", G_CALLBACK(tlw_signal_tramp0), tlw_closure_new((GCallback)tlw_lambda0_, NULL, NULL), tlw_signal_closure_notify, (GConnectFlags)0));
+		(void)(((guint64)g_signal_connect_data(d, "fed", G_CALLBACK(tlw_signal_tramp0), tlw_closure_new((GCallback)tlw_lambda0_, NULL, NULL), tlw_signal_closure_notify, (GConnectFlags)0)));
 		{
 			gint64 tlw_r0 = 0;
 			half(10, &tlw_r0, &tlw_err);

@@ -218,7 +218,7 @@ tlw_user_main(
 				TlwLambda0Env *tlw_env0 = NULL;
 				tlw_env0 = g_new0(TlwLambda0Env, 1);
 				tlw_env0->d = ((Desk *)g_object_ref(d));
-				((guint64)g_signal_connect_data(a, "notify", G_CALLBACK(tlw_signal_tramp0), tlw_closure_new((GCallback)tlw_lambda0_, tlw_env0, tlw_lambda0__env_free), tlw_signal_closure_notify, (GConnectFlags)0));
+				(void)(((guint64)g_signal_connect_data(a, "notify", G_CALLBACK(tlw_signal_tramp0), tlw_closure_new((GCallback)tlw_lambda0_, tlw_env0, tlw_lambda0__env_free), tlw_signal_closure_notify, (GConnectFlags)0)));
 			}
 			{
 				GSimpleAction *tlw_b1 = NULL;

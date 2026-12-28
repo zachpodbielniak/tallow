@@ -114,6 +114,59 @@ pure fn c_string(s: str) -> own str {
 	return "\"${s.c_escape()}\"";
 }
 
+/*
+ * cond_text: `code` as the condition of an `if` or a `while`, which has
+ * parentheses of its own, so `(a == b)` loses the pair around it. A second
+ * pair is how C says that `=` is meant, and clang reports it around `==`;
+ * anything else stays as it is.
+ */
+pure fn cond_text(code: str) -> own str {
+	let b = code.bytes();
+	let n = b.len();
+	var depth = 0;
+	var equality = false;
+	var i = 0;
+	if n < 2 || b[0] != '(' || b[n - 1] != ')' {
+		return code.dup();
+	}
+	while i < n {
+		let ch = b[i];
+		if ch == '"' || ch == '\'' {
+			/* a string or character: nothing in it counts */
+			i += 1;
+			while i < n && b[i] != ch {
+				if b[i] == '\\' {
+					i += 1;
+				}
+				i += 1;
+			}
+		} else if ch == '(' || ch == '[' {
+			depth += 1;
+		} else if ch == ')' || ch == ']' {
+			depth -= 1;
+			if depth == 0 && i < n - 1 {
+				/* the first parenthesis is not around the whole */
+				return code.dup();
+			}
+		} else if depth == 1 && (ch == '?' || ch == ',' || (ch == '&' || ch == '|') && b[i + 1] == ch) {
+			/* the `==` is only a part of it */
+			return code.dup();
+		} else if depth == 1 && ch == '=' && b[i + 1] == '=' && b[i - 1] != '=' {
+			equality = true;
+		}
+		i += 1;
+	}
+	let inner = code[1..n - 1];
+	if equality {
+		return inner;
+	}
+	let deeper = cond_text(inner);
+	if deeper.len() < inner.len() {
+		return deeper;
+	}
+	return code.dup();
+}
+
 /* ---- types ---- */
 
 pure fn scalar_ctype(k: TKind) -> str {
@@ -1755,9 +1808,9 @@ fn emit_match(em: Em, scrut: Expr, arms: [Arm], target: str, want: Want) {
 			break;
 		}
 		if first {
-			em.pre().push("if (${cond}) ${body}");
+			em.pre().push("if (${cond_text(cond)}) ${body}");
 		} else {
-			em.pre().push("else if (${cond}) ${body}");
+			em.pre().push("else if (${cond_text(cond)}) ${body}");
 		}
 		first = false;
 	}
@@ -2052,6 +2105,27 @@ pure fn c_int_literal(c: Compiler, e: Expr) -> bool {
 	};
 }
 
+/* a literal below zero, or `-`/`~` of a literal: a negative constant in C */
+pure fn negative_literal(e: Expr) -> bool {
+	if e.op_fn >= 0 {
+		return false;
+	}
+	return match e.k {
+		EInt { ival, uns, .. } => !uns && ival < 0,
+		EUnary { op, operand } => (op == OpNeg || op == OpBitNot) && (operand.k is EInt || negative_literal(operand)),
+		ECast { operand, .. } => is_unit_lit(e) && negative_literal(operand),
+		_ => false,
+	};
+}
+
+/* the unsigned C type as wide as integer type k */
+pure fn unsigned_ctype(k: TKind) -> str {
+	return match k {
+		KI8 => "guint8", KI16 => "guint16", KI32 => "guint32", KInt => "guint", KI64 => "guint64",
+		_ => scalar_ctype(k),
+	};
+}
+
 fn emit_binary(em: Em, op: Op, l: Expr, r: Expr, at: Loc) -> own CVal {
 	let c = em.c;
 	let lt = l.ty;
@@ -2142,6 +2216,10 @@ fn emit_binary(em: Em, op: Op, l: Expr, r: Expr, at: Loc) -> own CVal {
 	 * widen the left operand so `1 << 62` and `1000000 * 1000000` are
 	 * 64-bit */
 	let shift = op == OpShl || op == OpShr;
+	if op == OpShl && negative_literal(l) {
+		/* C leaves `~0 << n` undefined: shift the bits as unsigned ones */
+		return cv("((${ctype(em, lt, false)})((${unsigned_ctype(c.types[lt].kind)})${lc} ${op_text(op)} ${rc}))", false);
+	}
 	if arith && c.types[lt].kind == KI64 && c_int_literal(c, l) && (shift || c_int_literal(c, r)) {
 		return cv("((gint64)${lc} ${op_text(op)} ${rc})", false);
 	}
@@ -4746,8 +4824,9 @@ fn emit_expr_stmt(em: Em, e: Expr, core: Buf) {
 		}
 	}
 	/* a call whose value was parked in a temporary (scalar `xs.pop()`) is
-	 * just that name: discard it explicitly */
-	if (e.k is ECall || e.k is EInline) && v.code.contains("(") {
+	 * just that name, and one behind a cast (`connect`: `((guint64)...)`)
+	 * is a value nobody reads: discard those explicitly */
+	if (e.k is ECall || e.k is EInline) && v.code.contains("(") && !v.code.starts_with("(") {
 		core.push("${v.code};\n");
 	} else {
 		core.push("(void)(${v.code});\n");
@@ -4924,7 +5003,7 @@ fn emit_stmt(em: Em, s: Stmt, out: Buf) {
 		SIf { cond, then_b, else_s } => {
 			let cc = emit_val(em, cond, WBorrow);
 			let tb = emit_block(em, then_b, "", none, "", WAny);
-			core.push("if (${cc}) ${tb}");
+			core.push("if (${cond_text(cc)}) ${tb}");
 			match else_s {
 				some es => {
 					var eb = buf_new();
@@ -4961,7 +5040,7 @@ fn emit_stmt(em: Em, s: Stmt, out: Buf) {
 				core.push("for (;;) ${b}");
 			} else if cdecls.len() == 0 && cpre.len() == 0 {
 				let b = emit_block(em, body, "", none, "", WAny);
-				core.push("while (${cc}) ${b}");
+				core.push("while (${cond_text(cc)}) ${b}");
 			} else {
 				let w = new_tmp(em, "w");
 				let pro = "${inv.str()}{\n${cdecls.str()}${cpre.str()}${w} = ${cc};\n}\nif (!${w})\nbreak;\n";
@@ -5926,7 +6005,7 @@ fn emit_types(em: Em, enums: Buf, types: Buf, henums: Buf, htypes: Buf) {
 		let it = item_of(c, id);
 		let n = it.c_name;
 		let sn = it.c_snake;
-		let o = "typedef struct { gboolean has; ${n} val; } ${n}Opt;\nstatic inline ${n}Opt ${sn}_opt_some(${n} v) { ${n}Opt o; o.has = TRUE; o.val = v; return o; }\nstatic inline ${n}Opt ${sn}_opt_none(void) { ${n}Opt o; o.has = FALSE; o.val = (${n})0; return o; }\n\n";
+		let o = "typedef struct { gboolean has; ${n} val; } ${n}Opt;\nstatic inline G_GNUC_UNUSED ${n}Opt ${sn}_opt_some(${n} v) { ${n}Opt o; o.has = TRUE; o.val = v; return o; }\nstatic inline G_GNUC_UNUSED ${n}Opt ${sn}_opt_none(void) { ${n}Opt o; o.has = FALSE; o.val = (${n})0; return o; }\n\n";
 		enums.push(o);
 		if it.mod_id == c.root {
 			henums.push(o);
@@ -5961,6 +6040,7 @@ fn emit_enum_helpers(em: Em, it: Item) -> own str {
  * elements f0, f1, ... and static inline helpers: _make (build), _zero
  * (the empty value), _steal (move out, leaving zero) and, when an element
  * owns a pointer, _clear (free what it owns; the cleanup of owning locals).
+ * A program that needs only some of them leaves the others unused.
  * The _clear and _free helpers go to `clears_out`, which the program
  * places after the prototypes: an element can be a struct or sum whose
  * free function is declared after the tuples.
@@ -6008,14 +6088,14 @@ fn emit_tuple_types(em: Em, types: Buf, clears_out: Buf) {
 				clears.push("if (t->f${i} != NULL) {\n${free_fn(em, el)}(t->f${i});\nt->f${i} = NULL;\n}\n");
 			}
 		}
-		types.push("static inline ${n}\n${sn}_make(\n${params.str()}){\n${n} t;\n\n${sets.str()}return t;\n}\n\n");
+		types.push("static inline G_GNUC_UNUSED ${n}\n${sn}_make(\n${params.str()}){\n${n} t;\n\n${sets.str()}return t;\n}\n\n");
 		types.push("static inline ${n}\n${sn}_zero(\nvoid\n){\n${n} t;\n\n${zeros.str()}return t;\n}\n\n");
 		if clears.len() > 0 {
 			clears_out.push("static inline void\n${sn}_clear(\n${n} *t\n){\n${clears.str()}}\n\n");
 			/* a tuple boxed as a map value: clear it, then free the box */
-			clears_out.push("static inline void\n${sn}_free(\n${n} *t\n){\n${sn}_clear(t);\ng_free(t);\n}\n\n");
+			clears_out.push("static inline G_GNUC_UNUSED void\n${sn}_free(\n${n} *t\n){\n${sn}_clear(t);\ng_free(t);\n}\n\n");
 		}
-		types.push("static inline ${n}\n${sn}_steal(\n${n} *t\n){\n${n} r;\n\nr = *t;\n*t = ${sn}_zero();\nreturn r;\n}\n\n");
+		types.push("static inline G_GNUC_UNUSED ${n}\n${sn}_steal(\n${n} *t\n){\n${n} r;\n\nr = *t;\n*t = ${sn}_zero();\nreturn r;\n}\n\n");
 	}
 }
 

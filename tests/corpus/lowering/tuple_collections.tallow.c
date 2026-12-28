@@ -12,7 +12,7 @@ typedef struct
 	gchar *f1;
 } TlwTuple0;
 
-static inline TlwTuple0
+static inline G_GNUC_UNUSED TlwTuple0
 tlw_tuple0_make(
 	gint64 a0,
 	gchar *a1
@@ -35,7 +35,7 @@ tlw_tuple0_zero(
 	return t;
 }
 
-static inline TlwTuple0
+static inline G_GNUC_UNUSED TlwTuple0
 tlw_tuple0_steal(
 	TlwTuple0 *t
 ){
@@ -65,7 +65,7 @@ tlw_tuple0_clear(
 	}
 }
 
-static inline void
+static inline G_GNUC_UNUSED void
 tlw_tuple0_free(
 	TlwTuple0 *t
 ){

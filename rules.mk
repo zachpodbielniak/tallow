@@ -33,8 +33,8 @@ $(RT_STATIC): $(RT_OBJS)
 
 $(RT_SHARED): $(RT_OBJS)
 	@echo "  LD      $@"
-	$(Q)$(CC) -shared -Wl,-soname,lib$(RT_NAME).so.0 $(LDFLAGS) -o $@ $^ $(LDFLAGS_DEPS)
-	$(Q)ln -sf lib$(RT_NAME).so $(OUTDIR)/lib$(RT_NAME).so.0
+	$(Q)$(CC) -shared $(call ld_soname,$(RT_NAME)) $(LDFLAGS) -o $@ $^ $(LDFLAGS_DEPS)
+	$(Q)ln -sf $(call shlib,$(RT_NAME)) $(OUTDIR)/$(call shlib_soname,$(RT_NAME))
 
 # ---------------------------------------------------------------------------
 # libtallow: the compiler as a GObject library
@@ -43,7 +43,7 @@ $(RT_SHARED): $(RT_OBJS)
 # libtallow and libtallow-suet find libtallow-rt beside themselves: a host
 # that links only them (its own rpath or RUNPATH does not cover the
 # libraries they need) still loads the runtime of the same tree or libdir
-RPATH_ORIGIN := -Wl,-rpath,'$$ORIGIN'
+RPATH_ORIGIN := -Wl,-rpath,$(LD_ORIGIN)
 
 # one render writes both files: a grouped target, so a missing header
 # re-renders instead of being taken as made (-j builds compiled the tests
@@ -66,9 +66,9 @@ $(OBJDIR)/libtallow/tlwlib.o: $(LIB_GEN_C)
 
 $(LIB_SHARED): $(LIB_OBJS) $(RT_SHARED) src/libtallow/libtallow.map
 	@echo "  LD      $@"
-	$(Q)$(CC) -shared -Wl,-soname,lib$(LIB_NAME).so.0 -Wl,--version-script=src/libtallow/libtallow.map \
+	$(Q)$(CC) -shared $(call ld_soname,$(LIB_NAME)) $(call ld_exports,src/libtallow/libtallow.map) \
 		$(LDFLAGS) -o $@ $(LIB_OBJS) -L$(OUTDIR) -l$(RT_NAME) $(RPATH_ORIGIN) $(LDFLAGS_DEPS) $(LDFLAGS_GCCJIT)
-	$(Q)ln -sf lib$(LIB_NAME).so $(OUTDIR)/lib$(LIB_NAME).so.0
+	$(Q)ln -sf $(call shlib,$(LIB_NAME)) $(OUTDIR)/$(call shlib_soname,$(LIB_NAME))
 
 # tallow-watch: a Tallow program on libtallow's GIR; in the tree it finds
 # libtallow through an rpath, `make install` links it again without one
@@ -168,6 +168,10 @@ ifeq ($(HAVE_GIREPO),1)
 SUET_PKGS += girepository-2.0
 SUET_DEFS := -DSUET_HAVE_GIREPOSITORY=1
 endif
+ifeq ($(DARWIN),1)
+# the SDK's ffi.h tests this macro without defining it (-Wundef)
+SUET_DEFS += -DFFI_GO_CLOSURES=0
+endif
 SUET_CFLAGS  = $(shell $(PKG_CONFIG) --cflags $(SUET_PKGS) 2>/dev/null) $(SUET_DEFS) -Isrc/suet -I$(OUTDIR)/suet
 SUET_LDFLAGS = $(shell $(PKG_CONFIG) --libs $(SUET_PKGS) 2>/dev/null)
 
@@ -202,7 +206,7 @@ $(OBJDIR)/suet/tallow-suet.o: $(SUET_GEN_C) src/suet/suet-rt.h
 # the whole runtime is linked in (and exported) so dlsym finds any of it
 $(SUET): $(SUET_OBJS) $(RT_STATIC)
 	@echo "  LD      $@"
-	$(Q)$(CC) $(LDFLAGS) -rdynamic -o $@ $(SUET_OBJS) -Wl,--whole-archive $(RT_STATIC) -Wl,--no-whole-archive \
+	$(Q)$(CC) $(LDFLAGS) -rdynamic -o $@ $(SUET_OBJS) $(call ld_whole,$(RT_STATIC)) \
 		$(LDFLAGS_DEPS) $(SUET_LDFLAGS)
 
 # grouped like libtallow's: tlwsuet.c and the public API header come from
@@ -232,9 +236,9 @@ $(OBJDIR)/libtallow-suet/tlwsuet.o: $(SUETLIB_GEN_C) src/libtallow-suet/tallow-s
 
 $(SUETLIB_SHARED): $(SUETLIB_OBJS) $(RT_SHARED) src/libtallow-suet/libtallow-suet.map
 	@echo "  LD      $@"
-	$(Q)$(CC) -shared -Wl,-soname,lib$(SUETLIB_NAME).so.0 -Wl,--version-script=src/libtallow-suet/libtallow-suet.map \
+	$(Q)$(CC) -shared $(call ld_soname,$(SUETLIB_NAME)) $(call ld_exports,src/libtallow-suet/libtallow-suet.map) \
 		$(LDFLAGS) -o $@ $(SUETLIB_OBJS) -L$(OUTDIR) -l$(RT_NAME) $(RPATH_ORIGIN) $(LDFLAGS_DEPS) $(SUET_LDFLAGS)
-	$(Q)ln -sf lib$(SUETLIB_NAME).so $(OUTDIR)/lib$(SUETLIB_NAME).so.0
+	$(Q)ln -sf $(call shlib,$(SUETLIB_NAME)) $(OUTDIR)/$(call shlib_soname,$(SUETLIB_NAME))
 
 # the static archive (0.35.4), for a host that links every dependency
 # statically: it links libtallow-rt-1.0.a itself (one runtime per process,
@@ -371,8 +375,8 @@ $(SUET_TEST_OBJS): $(SUETLIB_GEN_H) $(SUETLIB_API_H)
 $(OUTDIR)/tests/libtallow-suet/%: $(OBJDIR)/tests/libtallow-suet/%.o $(SUETLIB_OBJS) $(RT_STATIC) $(TEST_SUPPORT_OBJS)
 	@$(MKDIR_P) $(dir $@)
 	@echo "  LD      $@"
-	$(Q)$(CC) $(LDFLAGS) -rdynamic -o $@ $< $(TEST_SUPPORT_OBJS) $(SUETLIB_OBJS) -Wl,--whole-archive $(RT_STATIC) \
-		-Wl,--no-whole-archive $(LDFLAGS_DEPS) $(SUET_LDFLAGS)
+	$(Q)$(CC) $(LDFLAGS) -rdynamic -o $@ $< $(TEST_SUPPORT_OBJS) $(SUETLIB_OBJS) $(call ld_whole,$(RT_STATIC)) \
+		$(LDFLAGS_DEPS) $(SUET_LDFLAGS)
 
 $(OUTDIR)/tests/libtallow/%: $(OBJDIR)/tests/libtallow/%.o $(LIB_SHARED) $(TEST_SUPPORT_OBJS)
 	@$(MKDIR_P) $(dir $@)
@@ -539,16 +543,16 @@ install: all
 	$(INSTALL) -d $(DESTDIR)$(GDBDIR)
 	$(INSTALL) -m 644 src/gdb/tallow_gdb.py $(DESTDIR)$(GDBDIR)/
 	$(INSTALL) -m 644 $(RT_STATIC) $(DESTDIR)$(LIBDIR)/
-	$(INSTALL) -m 755 $(RT_SHARED) $(DESTDIR)$(LIBDIR)/lib$(RT_NAME).so.0
-	ln -sf lib$(RT_NAME).so.0 $(DESTDIR)$(LIBDIR)/lib$(RT_NAME).so
+	$(INSTALL) -m 755 $(RT_SHARED) $(DESTDIR)$(LIBDIR)/$(call shlib_soname,$(RT_NAME))
+	ln -sf $(call shlib_soname,$(RT_NAME)) $(DESTDIR)$(LIBDIR)/$(call shlib,$(RT_NAME))
 	$(INSTALL) -m 644 $(RT_PC) $(DESTDIR)$(PKGCONFIGDIR)/
 	$(INSTALL) -m 644 $(RT_HDRS) $(DESTDIR)$(RTINCLUDEDIR)/
 	$(INSTALL) -m 644 $(STD_SRCS) $(DESTDIR)$(STDDIR)/tallow/
 	$(INSTALL) -d $(DESTDIR)$(STDDIR)/tallow/extras/tui
 	$(INSTALL) -m 644 $(EXTRAS_TUI_SRCS) $(DESTDIR)$(STDDIR)/tallow/extras/tui/
 	$(INSTALL) -d $(DESTDIR)$(LIBINCLUDEDIR)
-	$(INSTALL) -m 755 $(LIB_SHARED) $(DESTDIR)$(LIBDIR)/lib$(LIB_NAME).so.0
-	ln -sf lib$(LIB_NAME).so.0 $(DESTDIR)$(LIBDIR)/lib$(LIB_NAME).so
+	$(INSTALL) -m 755 $(LIB_SHARED) $(DESTDIR)$(LIBDIR)/$(call shlib_soname,$(LIB_NAME))
+	ln -sf $(call shlib_soname,$(LIB_NAME)) $(DESTDIR)$(LIBDIR)/$(call shlib,$(LIB_NAME))
 	$(INSTALL) -m 644 $(LIB_PC) $(DESTDIR)$(PKGCONFIGDIR)/
 	$(INSTALL) -m 644 $(LIB_HDRS) $(DESTDIR)$(LIBINCLUDEDIR)/
 	$(CC) $(LDFLAGS) -o $(DESTDIR)$(BINDIR)/tallow-watch $(WATCH_OBJS) -L$(OUTDIR) -l$(LIB_NAME) -l$(RT_NAME) $(LDFLAGS_DEPS)
@@ -557,9 +561,9 @@ install: all
 		$(INSTALL) -m 644 $(wildcard $(OUTDIR)/*-$(API_VERSION).gir) $(DESTDIR)$(GIRDIR)/; \
 		$(INSTALL) -m 644 $(wildcard $(OUTDIR)/*-$(API_VERSION).typelib) $(DESTDIR)$(TYPELIBDIR)/; fi
 	if [ -f $(SUET) ]; then $(INSTALL) -m 755 $(SUET) $(DESTDIR)$(BINDIR)/tallow-suet; \
-		$(INSTALL) -m 755 $(SUETLIB_SHARED) $(DESTDIR)$(LIBDIR)/lib$(SUETLIB_NAME).so.0; \
+		$(INSTALL) -m 755 $(SUETLIB_SHARED) $(DESTDIR)$(LIBDIR)/$(call shlib_soname,$(SUETLIB_NAME)); \
 		$(INSTALL) -m 644 $(SUETLIB_STATIC) $(DESTDIR)$(LIBDIR)/; \
-		ln -sf lib$(SUETLIB_NAME).so.0 $(DESTDIR)$(LIBDIR)/lib$(SUETLIB_NAME).so; \
+		ln -sf $(call shlib_soname,$(SUETLIB_NAME)) $(DESTDIR)$(LIBDIR)/$(call shlib,$(SUETLIB_NAME)); \
 		$(INSTALL) -m 644 $(SUETLIB_PC) $(DESTDIR)$(PKGCONFIGDIR)/; \
 		$(INSTALL) -m 644 $(SUETLIB_HDRS) $(DESTDIR)$(LIBINCLUDEDIR)/; fi
 	$(INSTALL) -d $(DESTDIR)$(LISPDIR)

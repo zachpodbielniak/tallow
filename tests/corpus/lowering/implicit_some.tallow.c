@@ -32,7 +32,7 @@ TlwOptI64
 half(
 	gint64 n
 ){
-	if (((n % 2) == 0)) {
+	if ((n % 2) == 0) {
 		return tlw_opt_i64_some((n / 2));
 	}
 	return tlw_opt_i64_none();

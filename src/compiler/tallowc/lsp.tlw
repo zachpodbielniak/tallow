@@ -219,7 +219,7 @@ fn job_reap(pid: i64, fd: i64) = inline c (pid, fd) {
 
 /* the running tallow */
 fn self_exe() -> own str = inline c () -> own str {
-	gchar *exe = g_file_read_link("/proc/self/exe", NULL);
+	gchar *exe = tlw_self_exe();
 
 	return exe != NULL ? exe : g_strdup("tallow");
 }

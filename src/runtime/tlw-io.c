@@ -12,6 +12,10 @@
 #include <errno.h>
 #include <string.h>
 #include <glib/gstdio.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#include <stdlib.h>
+#endif
 
 void
 tlw_print(
@@ -173,4 +177,32 @@ tlw_application_run(
 	for (i = 0; i < args->len; i++)
 		argv[i] = (gchar *)g_ptr_array_index(args, i);
 	return g_application_run(app, (gint)args->len, argv);
+}
+
+gchar *
+tlw_self_exe(
+	void
+){
+#ifdef __APPLE__
+	g_autofree gchar *path = NULL;
+	gchar *resolved;
+	gchar *exe;
+	guint32 size;
+
+	/* the first call only asks for the size; the path may be relative or
+	 * a symbolic link, so realpath() finishes it */
+	size = 0;
+	(void)_NSGetExecutablePath(NULL, &size);
+	path = g_malloc(size);
+	if (_NSGetExecutablePath(path, &size) != 0)
+		return NULL;
+	resolved = realpath(path, NULL);
+	if (resolved == NULL)
+		return NULL;
+	exe = g_strdup(resolved);
+	free(resolved);
+	return exe;
+#else
+	return g_file_read_link("/proc/self/exe", NULL);
+#endif
 }

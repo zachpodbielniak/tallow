@@ -4,6 +4,7 @@
  * the version 7 generator (section 6.2, Method 2).
  */
 
+#include "tlw-compat.h"
 #include "tallow-rt.h"
 
 #include <errno.h>

@@ -720,7 +720,7 @@ tlw_user_main(
 			tlw_print((tlw_t7 = g_strdup_printf("has: %s %s", tlw_bool_str(tlw_o6), tlw_bool_str(tlw_lua_std_lua_state_has_function_(a, "nope.x")))));
 		}
 		tlw_lua_std_lua_state_dostring_(a, "host.check(-5)", "bad", &tlw_err);
-		if ((tlw_err == NULL)) {
+		if (tlw_err == NULL) {
 			tlw_print("no error?");
 		}
 		else {
@@ -729,7 +729,7 @@ tlw_user_main(
 			tlw_print((tlw_t8 = g_strdup_printf("error: %s", (e)->message)));
 		}
 		tlw_lua_std_lua_state_dostring_(a, "host.add('x', 1)", "badarg", &tlw_err);
-		if ((tlw_err == NULL)) {
+		if (tlw_err == NULL) {
 			tlw_print("no error?");
 		}
 		else {

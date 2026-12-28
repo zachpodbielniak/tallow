@@ -40,7 +40,7 @@ G_BEGIN_DECLS
  * `main`, before any thread starts. `env` and `ffi` are checked by the
  * compiler only and change nothing here.
  *
- * Parts the kernel cannot enforce (no Landlock, an old Landlock ABI, an
+ * Parts the kernel cannot enforce (off Linux all of them; no Landlock, an old Landlock ABI, an
  * architecture without a seccomp table here) are skipped with one warning
  * on stderr each; the program then runs with what could be applied.
  * Setting `TLW_CAPS_DEBUG=1` in the environment prints every rule.

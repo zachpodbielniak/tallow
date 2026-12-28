@@ -63,6 +63,15 @@ fn dev_out_dir() -> own str = inline c () -> own str {
 	return g_strdup(TLW_DEV_OUT_DIR);
 }
 
+/* what this system calls a shared library's file: "so", "dylib" on macOS */
+fn shlib_ext() -> own str = inline c () -> own str {
+	#ifdef __APPLE__
+	return g_strdup("dylib");
+	#else
+	return g_strdup("so");
+	#endif
+}
+
 /* the Lua pkg-config package the build was configured with */
 fn lua_pkg() -> own str = inline c () -> own str {
 	return g_strdup(TLW_LUA_PKG);

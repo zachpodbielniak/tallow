@@ -3,8 +3,8 @@
 #+authors: Zach Podbielniak
 #+categories: tallow roadmap versioning
 #+created: 2026-11-08T21:00:00-0500
-#+updated: 2026-12-26T22:20:00-0500
-#+version: 0.48.0
+#+updated: 2026-12-28T16:04:05-0500
+#+version: 0.49.0
 
 * Milestones
 :PROPERTIES:
@@ -64,6 +64,7 @@ Each milestone's completion sets the minor version below (see [[file:development
 | 0.46.0 | Function values are borrows | a function value read out of a place is followed like a string (E0613, E0617 to E0619, breaking for code that could call a freed closure); a call holds the closure it runs; =f.ref()= ([[file:language/ownership.org::#borrows][borrows]]) |
 | 0.47.0 | Fields of shared objects are borrows | what is read from a field of a =@gtype= object ends when any code that may run frees the field, handlers and callbacks included, decided over the whole program (E0613, breaking for code that could read freed memory) ([[file:language/ownership.org::#shared-fields][fields of shared objects]]) |
 | 0.48.0 | The last known holes | operands run left to right on every backend ([[file:language/syntax.org::#order][evaluation order]]); what GIR getters give out is a borrow ([[file:language/ownership.org::#getters][getters]]); a call holds what code it runs may free ([[file:language/ownership.org::#held][held]]); borrows inside an argument, overlaps handed through a second function, and fields that =inline c= assigns, are followed; division by zero panics; literals out of range are errors; no second name around =@private=. Breaking for code that read freed memory, or relied on C's order |
+| 0.49.0 | macOS | the runtime, the compiler and suet build and run on macOS with Apple's clang ([[file:development/building.org::#macos][macOS]]); generated C is clean under clang and gcc with the same flags, so conditions, shifted negative literals and unused helpers are written differently ([[file:reference/lowering.org][lowering]]); =tlw_self_exe()=. The kernel sandbox does not exist there: a program that declares capabilities warns and runs on |
 | 1.0.0 | — | only on the maintainer's call |
 
 * Backlog after 0.12

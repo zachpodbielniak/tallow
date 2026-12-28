@@ -398,8 +398,9 @@ fn run_tool(argv: [str], what: str, quiet: bool) -> own str ! GError {
 fn build_flags(packages: [str]) -> own [str] ! GError {
 	let rt = dev_rt_dir();
 	let out_dir = dev_out_dir();
-	let dev = file_exists("${rt}/tallow-rt.h") && file_exists("${out_dir}/libtallow-rt-1.0.so");
-	var flags = base_flags(dev, rt, out_dir);
+	let ext = shlib_ext();
+	let dev = file_exists("${rt}/tallow-rt.h") && file_exists("${out_dir}/libtallow-rt-1.0.${ext}");
+	var flags = base_flags(ext == "so", dev, rt, out_dir);
 	var argv: [str] = ["pkg-config".dup(), "--cflags".dup(), "--libs".dup()];
 	for p in pkg_list(dev, packages) {
 		argv.push(p.dup());

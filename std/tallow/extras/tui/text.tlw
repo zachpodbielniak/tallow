@@ -118,7 +118,7 @@ ttui_text_width(
  *
  * Returns: (transfer full): the character U+2800 + @dots
  */
-static inline gchar *
+static inline G_GNUC_UNUSED gchar *
 ttui_text_braille(
 	gint64          dots
 ){

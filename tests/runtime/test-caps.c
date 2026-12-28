@@ -2,7 +2,8 @@
 /*
  * test-caps.c - the capability sandbox (tallow 0.18): tlw_caps_apply in
  * subprocesses, since a sandbox cannot be lifted once applied. The
- * filesystem cases skip on kernels without Landlock.
+ * filesystem cases skip on kernels without Landlock, and off Linux, where
+ * nothing is enforced, every enforcement case does.
  */
 
 #include "tallow-rt.h"
@@ -94,14 +95,40 @@ test_caps_fs_read(
 	g_test_trap_assert_passed();
 }
 
+/* where nothing can be enforced, apply says so and never claims a sandbox */
+static void
+test_caps_unavailable(
+	void
+){
+#ifdef __linux__
+	g_test_skip("this kernel can enforce capabilities");
+#else
+	if (g_test_subprocess()) {
+		static const gchar *const caps[] = { "fs:/tmp", NULL };
+
+		g_assert_false(tlw_caps_apply(caps));
+		g_assert_false(tlw_caps_active());
+		g_assert_cmpint(tlw_caps_landlock_abi(), ==, 0);
+		return;
+	}
+	g_test_trap_subprocess(NULL, 0, G_TEST_SUBPROCESS_DEFAULT);
+	g_test_trap_assert_passed();
+	g_test_trap_assert_stderr("*sandbox: not available on this system*");
+#endif
+}
+
 /* no exec, no net: execve and inet sockets are refused, unix sockets work */
 static void
 test_caps_exec_net(
 	void
 ){
+#ifndef __linux__
+	g_test_skip("seccomp is Linux's");
+	return;
+#endif
 	if (g_test_subprocess()) {
 		static const gchar *const caps[] = { "env", "ffi", NULL };
-		const gchar *argv[] = { "/bin/true", NULL };
+		const gchar *argv[] = { "/usr/bin/true", NULL };
 		g_autoptr(GError) error = NULL;
 
 		tlw_caps_apply(caps);
@@ -124,7 +151,7 @@ test_caps_exec_net_granted(
 ){
 	if (g_test_subprocess()) {
 		static const gchar *const caps[] = { "exec", "net", NULL };
-		const gchar *argv[] = { "/bin/true", NULL };
+		const gchar *argv[] = { "/usr/bin/true", NULL };
 		gint status;
 
 		tlw_caps_apply(caps);
@@ -147,7 +174,9 @@ test_caps_unknown(
 		static const gchar *const caps[] = { "teleport", NULL };
 
 		g_assert_false(tlw_caps_apply(caps));
+#ifdef __linux__
 		g_assert_cmpint(socket_errno(AF_INET), ==, EACCES);
+#endif
 		return;
 	}
 	g_test_trap_subprocess(NULL, 0, G_TEST_SUBPROCESS_DEFAULT);
@@ -277,6 +306,7 @@ main(
 ){
 	g_test_init(&argc, &argv, NULL);
 	g_test_add_func("/caps/inactive", test_caps_inactive);
+	g_test_add_func("/caps/unavailable", test_caps_unavailable);
 	g_test_add_func("/caps/fs", test_caps_fs);
 	g_test_add_func("/caps/fs-read", test_caps_fs_read);
 	g_test_add_func("/caps/exec-net", test_caps_exec_net);
