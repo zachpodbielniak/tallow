@@ -21,7 +21,7 @@ Clean then build in sequence: `make clean && make -j8` (never `make -j clean all
 
 `config.mk` sets `DARWIN=1` from `uname`; nothing is passed. Needs the Command Line Tools (`gcc` is Apple's clang) and Homebrew's `make` (run `gmake`), `pkgconf glib gobject-introspection gmp mpfr`; for the tests also `bash` (macOS has 3.2), `coreutils` (`timeout`: put `$(brew --prefix coreutils)/libexec/gnubin` on `PATH`) and `shellcheck`. Libraries are `.dylib`.
 
-- Generated C must be clean under gcc **and** clang with the same flags; there is no `-Wno-*`. When clang reports something, change the emitter and pin it in `tests/corpus/lowering/c_warnings.tlw`. GTK's own headers repeat typedefs, which clang reports under `-std=gnu89` (`-Wtypedef-redefinition`): the three GTK corpus cases fail there for that alone.
+- Generated C must be clean under gcc **and** clang with the same flags; there is no `-Wno-*`. When clang reports something, change the emitter and pin it in `tests/corpus/lowering/c_warnings.tlw`. Another library's headers are not ours to fix (GTK's repeat typedefs, which clang reports under `-std=gnu89` as `-Wtypedef-redefinition`): the corpus runner includes the packages of a case's `.pkgs` with `-isystem`, never tallow's own headers.
 - `tlw_self_exe()` (`tlw-io.h`) is the running program's file, links resolved: `/proc/self/exe` on Linux, dyld plus `realpath()` on macOS. Never read `/proc/self/exe` directly.
 - The kernel sandbox (Landlock, seccomp) does not exist there: see [safety.md](safety.md#the-sandbox-on-macos).
 
