@@ -216,6 +216,7 @@ suet_ffi_free(
 	g_free(f);
 }
 
+#ifdef SUET_HAVE_GIREPOSITORY
 /*
  * A typelib names its library without a directory (libgobject-2.0.0.dylib).
  * ELF's loader has a search path for that; dyld has none, so on macOS the
@@ -245,6 +246,7 @@ repository_new(
 #endif
 	return repo;
 }
+#endif /* SUET_HAVE_GIREPOSITORY */
 
 /**
  * suet_ffi_known:
